@@ -17,8 +17,11 @@ import (
 // documents, which the factory keeps for every job it has run, so it sees the
 // spend of every runner, not only this machine's. The caller's visibility is
 // the queue's ([Handler.forViewer]); a repository that is off still counts,
-// because what it spent was spent.
+// because what it spent was spent. An organization reserves this report for its admin.
 func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
+	if h.mode() == api.FactoryTeam && !h.requireOperator(w, r) {
+		return
+	}
 	if !h.require(w, h.seam.Load != nil) {
 		return
 	}
