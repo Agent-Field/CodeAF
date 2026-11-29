@@ -55,7 +55,7 @@ printf '\nmore banner text\n'
 func TestInheritLoginPathPreservesExistingEntries(t *testing.T) {
 	const original = "/z:/a:/m:/a::"
 	setLoginPathTestEnv(t, original)
-	stubLoginShell(t, `printf '__CODEAF_PATH__/m:/a:/z:/stub/a\n'`, 0o755)
+	stubLoginShell(t, `printf '__codeaf_login_path__/m:/a:/z:/stub/a\n'`, 0o755)
 
 	InheritLoginPath()
 	requireProcessPath(t, original+":/stub/a")
@@ -69,7 +69,7 @@ func TestInheritLoginPathTimesOut(t *testing.T) {
 	loginPathTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { loginPathTimeout = old })
 	stubLoginShell(t, `
-printf '__CODEAF_PATH__/stub/partial\n'
+printf '__codeaf_login_path__/stub/partial\n'
 sleep 5 &
 wait
 `, 0o755)
@@ -89,10 +89,10 @@ func TestInheritLoginPathFallsBack(t *testing.T) {
 		script string
 		mode   os.FileMode
 	}{
-		{"nonzero exit", `printf '__CODEAF_PATH__/stub/a\n'; exit 7`, 0o755},
+		{"nonzero exit", `printf '__codeaf_login_path__/stub/a\n'; exit 7`, 0o755},
 		{"no marker", `printf '/stub/a\n'`, 0o755},
 		{"missing SHELL", "", 0},
-		{"not executable", `printf '__CODEAF_PATH__/stub/a\n'`, 0o644},
+		{"not executable", `printf '__codeaf_login_path__/stub/a\n'`, 0o644},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fallback := t.TempDir()
@@ -121,7 +121,7 @@ func TestInheritLoginPathChecksFallbackDirectories(t *testing.T) {
 	if err := os.MkdirAll(localBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stubLoginShell(t, `printf '__CODEAF_PATH__/stub/a\n'`, 0o755)
+	stubLoginShell(t, `printf '__codeaf_login_path__/stub/a\n'`, 0o755)
 
 	InheritLoginPath()
 	requireProcessPath(t, alreadyPresent+":/stub/a:"+installed+":"+localBin)
@@ -131,7 +131,7 @@ func TestInheritLoginPathChecksFallbackDirectories(t *testing.T) {
 func TestInheritLoginPathIsIdempotent(t *testing.T) {
 	fallback := t.TempDir()
 	setLoginPathTestEnv(t, "/usr/bin", fallback)
-	stubLoginShell(t, `printf '__CODEAF_PATH__/stub/a:/stub/a\n'`, 0o755)
+	stubLoginShell(t, `printf '__codeaf_login_path__/stub/a:/stub/a\n'`, 0o755)
 	want := "/usr/bin:/stub/a:" + fallback
 
 	InheritLoginPath()
@@ -143,7 +143,7 @@ func TestInheritLoginPathIsIdempotent(t *testing.T) {
 // Contract L7: Empty and relative entries from the login shell stay off PATH.
 func TestInheritLoginPathIgnoresRelativeAndEmptyProbeEntries(t *testing.T) {
 	setLoginPathTestEnv(t, "/usr/bin:/bin")
-	stubLoginShell(t, `printf '__CODEAF_PATH__::.:bin:/stub/a::\n'`, 0o755)
+	stubLoginShell(t, `printf '__codeaf_login_path__::.:bin:/stub/a::\n'`, 0o755)
 
 	InheritLoginPath()
 	requireProcessPath(t, "/usr/bin:/bin:/stub/a")
@@ -152,7 +152,7 @@ func TestInheritLoginPathIgnoresRelativeAndEmptyProbeEntries(t *testing.T) {
 // Contract L8: A marker embedded in banner text starts the PATH and the first newline ends it.
 func TestInheritLoginPathFindsMarkerWithinALine(t *testing.T) {
 	setLoginPathTestEnv(t, "/usr/bin")
-	stubLoginShell(t, `printf 'welcome __CODEAF_PATH__/stub/a:/stub/b\n:/another/banner\n'`, 0o755)
+	stubLoginShell(t, `printf 'welcome __codeaf_login_path__/stub/a:/stub/b\n:/another/banner\n'`, 0o755)
 
 	InheritLoginPath()
 	requireProcessPath(t, "/usr/bin:/stub/a:/stub/b")
@@ -161,7 +161,7 @@ func TestInheritLoginPathFindsMarkerWithinALine(t *testing.T) {
 // Contract L9: A child started with the default environment sees the appended PATH.
 func TestInheritLoginPathReachesChildProcesses(t *testing.T) {
 	setLoginPathTestEnv(t, "/usr/bin:/bin")
-	stubLoginShell(t, `printf '__CODEAF_PATH__/stub/a'`, 0o755)
+	stubLoginShell(t, `printf '__codeaf_login_path__/stub/a'`, 0o755)
 
 	InheritLoginPath()
 	out, err := exec.Command("/bin/sh", "-c", `printf %s "$PATH"`).Output()
