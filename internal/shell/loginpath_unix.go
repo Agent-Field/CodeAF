@@ -16,7 +16,11 @@ import (
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
-const loginPathMarker = "__CODEAF_PATH__"
+// loginPathMarker separates a login shell's banner from the PATH it prints. It
+// is lowercase on purpose: it is not an environment variable, and an uppercase
+// spelling carrying the variables' prefix is read by the settings registry's
+// scan as an unregistered pin, which failed every full run on dev.
+const loginPathMarker = "__codeaf_login_path__"
 
 var loginPathTimeout = 3 * time.Second
 var loginPathShell = func() string { return os.Getenv("SHELL") }
