@@ -27,6 +27,9 @@ func factoryCreateBody(p appwire.FactoryJobCreateParams) api.NewJob {
 		Group: p.Group, Milestone: p.Milestone, Budget: p.Budget,
 		SplitFrom: p.SplitFrom, Workstream: p.Workstream, Folder: p.Folder,
 	}
+	if p.Handoff != nil {
+		body.Source, body.FromRef = "hand-off", p.Handoff
+	}
 	if p.Start == "now" {
 		body.Start = "now"
 	}

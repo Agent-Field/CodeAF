@@ -114,6 +114,9 @@ func appMediaSource(row session.MediaRow, live session.MediaLive, probe bool) ap
 		Batch: fact.Batch, VariantIndex: fact.VariantIndex, ReturnedCount: fact.Returned, CostScope: fact.CostScope,
 		Verb: fact.Verb, Saw: fact.Saw, SawOmitted: fact.SawOmitted, SeenBy: fact.SeenBy, WorkingModel: fact.Working, Transcribed: fact.Transcribed, Charge: fact.Charge,
 	}
+	if row.Recorded && fact.TaskID != "" && fact.StepID != "" {
+		out.TaskID, out.StepID = fact.TaskID, fact.StepID
+	}
 	if out.Charge == "" {
 		out.Charge = session.MediaChargeUnknown
 	}

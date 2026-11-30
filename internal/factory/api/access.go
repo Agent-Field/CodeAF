@@ -116,3 +116,11 @@ type ConversationShareView struct {
 	Share   ConversationShare        `json:"share"`
 	Entries []SharedConversationLine `json:"entries"`
 }
+
+// LocalConversationShareNew is a client-held snapshot uploaded by the member
+// who owns the resulting copy. It cannot name an existing server resource.
+type LocalConversationShareNew struct {
+	Recipient string                   `json:"recipient"`
+	Title     string                   `json:"title,omitempty"`
+	Entries   []SharedConversationLine `json:"entries"`
+}

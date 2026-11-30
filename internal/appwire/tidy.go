@@ -33,6 +33,10 @@ const (
 // Hit is one search result: what it is, the agent it belongs to, its title,
 // and for a message the words around the match.
 type Hit struct {
+	// Role is the recorded conversation role. ToolName is the recorded tool
+	// name, when known. Other result groups omit both.
+	Role       string     `json:"role,omitempty"`
+	ToolName   string     `json:"tool_name,omitempty"`
 	Kind       string     `json:"kind" enum:"agent,crew,task,message,job"`
 	ID         string     `json:"id"`
 	Agent      string     `json:"agent,omitempty"`

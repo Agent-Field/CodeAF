@@ -1602,6 +1602,11 @@ func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
 			return appwire.Agent{}, err
 		}
 	}
+	return b.commitCreate(prep, minted)
+}
+
+func (b *appBackend) commitCreate(prep appCreatePrep, minted string) (appwire.Agent, error) {
+	ask := prep.ask
 	view, launch, err := b.createAgentHeld(prep, minted)
 	if err != nil {
 		return appwire.Agent{}, err

@@ -131,15 +131,25 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	ask := appwire.ChatStartParams{Destination: holder.Device.ID(), Model: chatsLiveModel, Text: "Reply with only this word: PAPAYA."}
+	workspace := e2TempDir(t)
+	picked := filepath.Join(e2TempDir(t), "note.txt")
+	const fileText = "This is the attached file."
+	if err := os.WriteFile(picked, []byte(fileText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ask := appwire.ChatStartParams{Destination: holder.Device.ID(), Model: chatsLiveModel, Text: "Reply with only the word in the pasted text."}
+	plain := machineCall[appwire.ChatStartResult](t, src.w, "chats.start", ask)
+	ask.Folder = workspace
+	ask.Attachments = []appwire.AttachSource{{Kind: "file", Path: picked}, {Kind: "paste", Text: "PAPAYA"}}
 	quote := machineCall[appwire.ChatStartResult](t, src.w, "chats.start", ask)
-	if quote.Estimate == nil || calls.Load() != 0 {
+	if plain.Estimate == nil || quote.Estimate == nil || quote.Estimate.USD <= plain.Estimate.USD || calls.Load() != 0 {
 		t.Fatalf("estimate = %+v after %d paid calls", quote, calls.Load())
 	}
 	ask.Approval = quote.Estimate.Approval
 	permit.Drive = &off
 	machineCall[appwire.DevicePermitResult](t, dest.w, "devices.permit", permit)
-	local, err := localChatStart(t.Context(), holderDir, origin.Device.ID(), ask)
+	transfer := appChatStartTransfer{ChatStartPayload: ChatStartPayload(ask)}
+	local, err := forwardLocalChatStart(t.Context(), holderDir, origin.Device.ID(), transfer)
 	if err != nil || local.Error == nil || local.Error.Code != appwire.CodeConflict {
 		t.Fatalf("local receiver revoked Type start = %+v, %v", local, err)
 	}
@@ -148,6 +158,15 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 	}
 	permit.Drive = &on
 	machineCall[appwire.DevicePermitResult](t, dest.w, "devices.permit", permit)
+	if err := os.WriteFile(picked, []byte("edited after the quote"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, failed := src.w.call("chats.start", ask); failed == nil || failed.Code != appwire.CodeConflict || calls.Load() != 0 {
+		t.Fatalf("changed upload start: %v after %d paid calls", failed, calls.Load())
+	}
+	if err := os.WriteFile(picked, []byte(fileText), 0600); err != nil {
+		t.Fatal(err)
+	}
 	got := machineCall[appwire.ChatStartResult](t, src.w, "chats.create", ask)
 	replayed := machineCall[appwire.ChatStartResult](t, src.w, "chats.start", ask)
 	if got.Cell == "" || replayed.Cell != got.Cell {
@@ -168,12 +187,27 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 		return true
 	})
 	entries := machineCall[appwire.EntriesResult](t, dest.w, "agents.entries", appwire.IDParams{ID: got.Cell})
+	var answered, attached bool
 	for _, row := range entries.Entries {
-		if row.Kind == appwire.EntryAnswer && strings.Contains(row.Text, "PAPAYA") && calls.Load() > 0 {
+		if row.Kind == appwire.EntryAnswer && strings.Contains(row.Text, "PAPAYA") {
+			answered = true
+		}
+		if row.Kind == appwire.EntryUser && len(row.Attachments) == 2 {
+			file := row.Attachments[0].Path
+			got, err := os.ReadFile(file)
+			if err != nil || string(got) != fileText || file == picked || filepath.Base(filepath.Dir(file)) != "attachments" {
+				t.Fatalf("destination did not keep the actual uploaded attachment: %v", err)
+			}
+			attached = true
+		}
+	}
+	agents := machineCall[struct{ Agents []appwire.Agent }](t, dest.w, "agents.list", struct{}{})
+	for _, agent := range agents.Agents {
+		if agent.ID == got.Cell && agent.Workspace == appCanonical(workspace) && answered && attached && calls.Load() > 0 {
 			return
 		}
 	}
-	t.Fatal("holder has no live reply")
+	t.Fatalf("holder did not run with the selected folder and attachments: answer=%t attachment=%t", answered, attached)
 }
 
 func TestLiveNamedAgentCommentModelRunsForOneTurn(t *testing.T) {

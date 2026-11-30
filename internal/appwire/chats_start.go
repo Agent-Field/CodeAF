@@ -9,12 +9,16 @@ import (
 const FeatureChatsStart = "chats.start"
 
 // ChatStartParams quotes the first turn with approval omitted. Send the same
-// destination, model and text with the returned approval to start the chat.
+// destination, model, text, folder and attachments with the returned approval to start the chat.
 type ChatStartParams struct {
 	Destination string `json:"destination"`
 	Text        string `json:"text"`
 	Model       string `json:"model"`
-	Approval    string `json:"approval,omitempty"`
+	// Folder is resolved on the destination. Attachment paths are picked on
+	// the origin and file bytes are transferred with the request.
+	Folder      string         `json:"folder,omitempty"`
+	Attachments []AttachSource `json:"attachments,omitempty"`
+	Approval    string         `json:"approval,omitempty"`
 }
 
 func (p *ChatStartParams) UnmarshalJSON(raw []byte) error {
@@ -56,7 +60,10 @@ func CheckChatStart(p ChatStartParams) error {
 		len(p.Text) > ChatStartTextMax || len(p.Model) > 256 || len(p.Approval) > 64 {
 		return Errorf(CodeBadParams, "invalid chat start destination, message, model or approval")
 	}
-	return nil
+	if len(p.Folder) > CheckoutPathMax || strings.ContainsRune(p.Folder, 0) {
+		return Errorf(CodeBadParams, "invalid destination folder")
+	}
+	return CheckAttachSources(p.Attachments)
 }
 
 func init() {

@@ -113,8 +113,12 @@ const (
 // Everything but State, LiveVersion and LiveBytes is the RECORD and is returned
 // unchanged whatever the file is now: a missing file keeps the size it had.
 type MediaSource struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind" enum:"image,audio,video,document"`
+	// TaskID is the recorded task reference used by tasks reads. StepID is the corresponding
+	// tools page's step ID. Both are absent when either is unknown.
+	TaskID string `json:"task_id,omitempty"`
+	StepID string `json:"step_id,omitempty"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind" enum:"image,audio,video,document"`
 	// Origin shared is a file the agent DELIBERATELY handed over with
 	// share_deliverable: never generated, never a declared shell output, never
 	// evidence, and never Made. It carries only what the file's own header said

@@ -326,3 +326,53 @@ func TestAppAcceptedAttachmentRetryDoesNotDuplicateSource(t *testing.T) {
 		t.Fatalf("retried sources = %+v %v", page, err)
 	}
 }
+
+func TestMediaGetEmitsOnlyCompleteRecordedProvenance(t *testing.T) {
+	backend, _, agent := workBackend(t, &fakeConversation{})
+	index := filepath.Join(t.TempDir(), "artifacts.jsonl")
+	old := appMediaIndex
+	appMediaIndex = func() string { return index }
+	t.Cleanup(func() { appMediaIndex = old })
+	id, _, err := backend.mediaScope(agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		step, wantTask, wantStep string
+	}{
+		{"provider-call", "task-chat:31", "provider-call"},
+		{"", "", ""},
+	} {
+		file := filepath.Join(agent.Workspace, "picture-"+tc.step+".png")
+		fact := session.GeneratedMedia(file, writePNG(t, file, 1, 1), "model")
+		raw, err := json.Marshal(fact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw[:len(raw)-1], []byte(`,"task_id":"task-chat:31","step_id":"`+tc.step+`"}`)...)
+		if err := json.Unmarshal(raw, &fact); err != nil {
+			t.Fatal(err)
+		}
+		source := session.RecordMedia(index, session.Artifact{Path: file, Session: id, Title: "picture", Kind: "image", Created: time.Now()}, fact)
+		got, err := appwire.Call(backend, "media.get", json.RawMessage(`{"agent":"`+agent.ID+`","source":"`+source+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Source struct {
+				Task string `json:"task_id"`
+				Step string `json:"step_id"`
+			}
+		}
+		if err := json.Unmarshal(encoded, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Source.Task != tc.wantTask || out.Source.Step != tc.wantStep {
+			t.Fatalf("provenance = %s", encoded)
+		}
+	}
+}

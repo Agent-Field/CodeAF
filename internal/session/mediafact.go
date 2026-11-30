@@ -180,6 +180,10 @@ type MediaFact struct {
 	Run     string `json:"run,omitempty"`
 	Message string `json:"message,omitempty"`
 	Tool    string `json:"tool,omitempty"`
+	// TaskID and StepID are written together by a managed task's actual
+	// tool invocation, using the app's task reference and the step's call ID.
+	TaskID string `json:"task_id,omitempty"`
+	StepID string `json:"step_id,omitempty"`
 	// References are the exact reference_paths the generator was given.
 	References           []string `json:"references,omitempty"`
 	InputMessages        []string `json:"input_messages,omitempty"`
@@ -449,21 +453,39 @@ type mediaMade struct {
 	Inputs    []string
 	Messages  mediaInputMessages
 	Run, Tool string
+	TaskID    string
 	// Asked is the authored message the call was made under ([askedMessageID]);
 	// empty when the call carries no such causality.
 	Asked string
+}
+
+type mediaTaskKey struct{}
+
+// withMediaTask records provenance only for a tool executing as a known
+// task node. Conversation turns and checker calls have no such binding.
+func (a *Agent) withMediaTask(ctx context.Context) context.Context {
+	task := TaskRef{Session: a.config.rootSession, ID: a.config.taskID}
+	if !task.Valid() || a.config.tasker == nil || callIDFrom(ctx) == "" ||
+		runIdentity(ctx) == "" || a.config.tasker.node(task.ID) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, mediaTaskKey{}, task.String())
 }
 
 // madeBy reads the call's identity off its context: the run is the turn's
 // immutable execution id, the tool is the provider's id for this very call.
 // Either may be absent (a test, a door with no turn) and is then left unset.
 func madeBy(ctx context.Context, inputs []string) mediaMade {
-	return mediaMade{Inputs: inputs, Messages: mediaInputsFrom(ctx), Run: runIdentity(ctx), Tool: callIDFrom(ctx), Asked: askedMessageID(ctx)}
+	task, _ := ctx.Value(mediaTaskKey{}).(string)
+	return mediaMade{Inputs: inputs, Messages: mediaInputsFrom(ctx), Run: runIdentity(ctx), Tool: callIDFrom(ctx), Asked: askedMessageID(ctx), TaskID: task}
 }
 
 // WithMade stamps the call's inputs and identity onto a fact.
 func (f MediaFact) WithMade(made mediaMade) MediaFact {
 	f.Run, f.Tool, f.Message = made.Run, made.Tool, made.Asked
+	if made.TaskID != "" && made.Tool != "" {
+		f.TaskID, f.StepID = made.TaskID, made.Tool
+	}
 	f.InputMessages = append([]string(nil), made.Messages.IDs...)
 	f.InputMessagesOmitted = made.Messages.Omitted
 	return f.WithReferences(made.Inputs)
