@@ -562,8 +562,11 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_overview_get` | `in.OrgTasksParams` | `json.RawMessage` |
 | `factory.org_workstream_task_work` | `in.OrgTaskWorkParams` | `OrgTaskWork` |
 | `factory.org_workstream_task_steer` | `in.OrgTaskSteerParams` | `OrgTaskWork` |
-| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others}` |
+| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
+| `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
+| `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
+| `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
@@ -1158,6 +1161,14 @@ chat, and every turn in a space, runs on the server whatever `agent_runner` says
 `org_myspace`, the operator is no longer told a private workstream or canvas exists:
 the `name_only` row is gone.
 
+With `org_chat_transitions` and the server's `actions` flags, a chat owner can POST
+to `.../chats/{chat}/project`, `.../chats/{chat}/always-on`, or `.../chats/{chat}/crew`.
+The project route creates a project and moves the chat through the usual resource
+move. The other routes preserve the chat and keep the new doer under the caller's
+agents. Only the crew made in a project is also listed as a project doer. The chat's
+access settings are retained. These actions require an idle chat. The Work list uses
+`factory.org_move` with kind `chat` and a project or My space destination.
+
 A server with hosted chats on (`CODEAF_HOSTED_URL`, deploy/org/README.md) also posts what
 every hosted chat's model calls cost to the caller's space: one spend row per call, `chat`
 `hosted:<chat id>` (`hosted:<chat id>:own` when the call used the person's own key), so
@@ -1410,6 +1421,11 @@ stop it first), a `done` one (403) or a Factory task (403); a person not in the
 workstream or an agent not on its list is 422. Work that ended without finishing goes
 back to `up_next`, the owner is unchanged, and the thread gains a `handed` line "from
 <old doer> to <new doer>".
+`org_task_crew_doer` adds `done_by {kind:"crew", crew_id, name}` for a crew on the
+project's list. The task still has its own owner and run. A desk passes
+`task_crew_doer: true` beside `connection`, which sends `X-Codeaf-Task-Crew-Doer: 1`
+to the server. Earlier app clients read a crew as `{kind:"agent", agent_id, name,
+crew:true}`.
 Send back is `state`
 `up_next` on a `done` task by someone other than its owner, or with a `state_reason`:
 anyone who edits may do it (a person task included), and the thread line and the
