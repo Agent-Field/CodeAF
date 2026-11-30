@@ -48,8 +48,10 @@ const OrderGroupPrefix = "order:"
 
 // WorkstreamOrder is one standing order an organization's workstream keeps.
 type WorkstreamOrder struct {
-	ID string `json:"id"`
-	WS string `json:"ws"`
+	// TrustOverride is absent on orders that follow the workstream spend rules.
+	TrustOverride WorkstreamOrderTrust `json:"trust_override,omitempty"`
+	ID            string               `json:"id"`
+	WS            string               `json:"ws"`
 	// Title is its short name, Does the brief each run carries out.
 	Title string `json:"title"`
 	Does  string `json:"does"`
@@ -105,11 +107,47 @@ func (o WorkstreamOrder) When(now time.Time) string {
 	return automation.Describe(o.Schedule(), now)
 }
 
+// WorkstreamOrderTrust is the trust rung selected by the order's steward.
+type WorkstreamOrderTrust string
+
+const (
+	OrderTrustAsksFirst WorkstreamOrderTrust = "asks_first"
+	OrderTrustEarning   WorkstreamOrderTrust = "earning"
+	OrderTrustTrusted   WorkstreamOrderTrust = "trusted"
+)
+
+func (t WorkstreamOrderTrust) Valid() bool {
+	return t == OrderTrustAsksFirst || t == OrderTrustEarning || t == OrderTrustTrusted
+}
+
+// EffectiveTrust is the order's rung under the current workstream spend rules.
+func (o WorkstreamOrder) EffectiveTrust(rules WorkstreamRules) WorkstreamOrderTrust {
+	if o.StartsAlone(rules) {
+		return OrderTrustTrusted
+	}
+	if o.TrustOverride == OrderTrustEarning {
+		return OrderTrustEarning
+	}
+	return OrderTrustAsksFirst
+}
+
+// WorkstreamOrderTrustEvent records a steward's change in the order's revision.
+type WorkstreamOrderTrustEvent struct {
+	Kind          string               `json:"kind"`
+	OrderID       string               `json:"order_id"`
+	Actor         string               `json:"actor"`
+	At            string               `json:"at"`
+	PreviousTrust WorkstreamOrderTrust `json:"previous_trust"`
+	NewTrust      WorkstreamOrderTrust `json:"new_trust"`
+	Rev           int                  `json:"rev"`
+}
+
 // StartsAlone says a run of o starts without asking under rules: only when
 // it names what one run may spend and "Start without asking" covers that.
 // The desk's wsOrders.ts startsAlone reads the same rule.
 func (o WorkstreamOrder) StartsAlone(rules WorkstreamRules) bool {
-	return o.BudgetPerRunUSD > 0 && rules.StartWithoutAskingUSD > 0 && o.BudgetPerRunUSD <= rules.StartWithoutAskingUSD
+	return (o.TrustOverride == "" || o.TrustOverride == OrderTrustTrusted) &&
+		o.BudgetPerRunUSD > 0 && rules.StartWithoutAskingUSD > 0 && o.BudgetPerRunUSD <= rules.StartWithoutAskingUSD
 }
 
 // WorkstreamOrderNew is what a new order is made from.
@@ -128,7 +166,8 @@ type WorkstreamOrderNew struct {
 
 // WorkstreamOrderPatch is what may change on an order.
 type WorkstreamOrderPatch struct {
-	On *bool `json:"on,omitempty"`
+	On    *bool                 `json:"on,omitempty"`
+	Trust *WorkstreamOrderTrust `json:"trust,omitempty"`
 }
 
 // NewWorkstreamOrder checks in and makes the order it describes, switched on
@@ -177,6 +216,13 @@ func (o WorkstreamOrder) Switch(on bool, now time.Time) WorkstreamOrder {
 		o.Next = stampOrZero(o.NextAfter(now))
 	}
 	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return o
+}
+
+// WithTrust changes the approval policy without moving the next scheduled run.
+func (o WorkstreamOrder) WithTrust(trust WorkstreamOrderTrust, now time.Time) WorkstreamOrder {
+	o.TrustOverride = trust
+	o.Rev, o.UpdatedAt = o.Rev+1, stampOrZero(now)
 	return o
 }
 

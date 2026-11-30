@@ -8,6 +8,7 @@ import "github.com/Agent-Field/codeaf/internal/factory"
 //	POST   /v1/workstreams/{id}/orders                       WorkstreamOrderNew -> WorkstreamOrder (201)
 //	PATCH  /v1/workstreams/{id}/orders/{oid}  If-Match: rev  WorkstreamOrderPatch -> WorkstreamOrder, 412 stale
 //	DELETE /v1/workstreams/{id}/orders/{oid}                 -> 204
+//	GET    /v1/workstreams/{id}/orders/{oid}/events          -> WorkstreamOrderEvents
 //
 // Reading needs view on the workstream; every write is the person who looks
 // after it. Making one, or switching one on, is refused (409) on a server that
@@ -27,12 +28,19 @@ type (
 // 09:00").
 type WorkstreamOrder struct {
 	factory.WorkstreamOrder
-	When string `json:"when"`
+	When  string                       `json:"when"`
+	Trust factory.WorkstreamOrderTrust `json:"trust"`
 }
 
 // WorkstreamOrders is a workstream's orders, oldest first, and whether this
 // server runs them.
 type WorkstreamOrders struct {
-	Runs   bool              `json:"runs"`
-	Orders []WorkstreamOrder `json:"orders"`
+	TrustOverrides bool              `json:"trust_overrides,omitempty"`
+	Runs           bool              `json:"runs"`
+	Orders         []WorkstreamOrder `json:"orders"`
+}
+
+// WorkstreamOrderEvents contains the order's recorded trust changes.
+type WorkstreamOrderEvents struct {
+	Events []factory.WorkstreamOrderTrustEvent `json:"events"`
 }

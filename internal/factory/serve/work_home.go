@@ -70,7 +70,7 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, order := range orders {
-		out.StandingOrders = append(out.StandingOrders, orderView(order, h.clock()))
+		out.StandingOrders = append(out.StandingOrders, orderView(order, ws.RulesOrDefault(), h.clock()))
 	}
 	files, err := h.foldFiles(ws)
 	if h.failed(w, err) {
