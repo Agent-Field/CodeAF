@@ -260,6 +260,9 @@ const (
 	// cmd/codeaf/appfactory_brief_writer.go, which owns the call.
 	RoleBrief Role = "brief"
 
+	// RoleDraft writes one saved-role draft after the person approves its estimate.
+	RoleDraft Role = "role_draft"
+
 	// RoleDivision reviews a DIVISION as a plan. A worker halfway through its
 	// own work has named the parts it wants to hand out, and this is the one
 	// call that reads them TOGETHER — the evidence, the parent's own brief, and
@@ -585,7 +588,7 @@ var vocabulary = []Role{
 	RoleImageGen, RoleInsight, RoleInsightAsk, RoleInsightFactoryRead,
 	RoleInsightFactoryScout, RoleInsightNotes, RoleInsightPipeline,
 	RoleInsightThemes, RoleInsightViews, RoleIntake, RoleJobName, RoleMarkReader,
-	RolePlanner, RoleReflex, RoleRepair, RoleRouter,
+	RolePlanner, RoleReflex, RoleRepair, RoleDraft, RoleRouter,
 	RoleRouterConfirm, RoleSentinel, RoleShaper, RoleSpeech,
 	RoleSpellOut, RoleTaskName, RoleTitle, RoleVideo,
 	RoleVision, RoleWorker,

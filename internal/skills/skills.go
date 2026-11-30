@@ -8,8 +8,8 @@
 // them: discovery reads them IN PLACE and reports the original directory, so
 // the caller can register the folder itself as the artifact.
 //
-// The package is pure on purpose. It reads directories the foreign harnesses
-// own and writes nothing; it takes the project and home directories as
+// Discovery reads directories the foreign harnesses own without writing to them.
+// The package takes the project and home directories as
 // arguments rather than resolving them; and it knows nothing about the store —
 // what a discovery becomes is the resident's decision. That is what keeps the
 // scan testable against fixture trees, and keeps the fact shape another

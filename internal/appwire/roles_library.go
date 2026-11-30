@@ -1,0 +1,109 @@
+package appwire
+
+import (
+	"math"
+
+	"github.com/Agent-Field/codeaf/internal/effort"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+const FeatureRoleLibrary = "roles.library"
+
+type RoleSetup struct {
+	Effort    string   `json:"effort,omitempty"`
+	Posture   string   `json:"posture,omitempty"`
+	Folder    string   `json:"folder,omitempty"`
+	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+}
+
+type RoleCreate struct {
+	Name         string `json:"name"`
+	Instructions string `json:"instructions"`
+	Model        string `json:"model,omitempty"`
+	RoleSetup
+}
+
+type RolePatch struct {
+	ID           string  `json:"id"`
+	Name         *string `json:"name,omitempty"`
+	Instructions *string `json:"instructions,omitempty"`
+	Model        *string `json:"model,omitempty"`
+	Effort       *string `json:"effort,omitempty"`
+	Posture      *string `json:"posture,omitempty"`
+	Folder       *string `json:"folder,omitempty"`
+	// Zero clears a saved cap. Positive amounts set one.
+	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+}
+
+type RoleStart struct {
+	ID         string    `json:"id"`
+	Connection string    `json:"connection,omitempty"`
+	Ask        CreateAsk `json:"ask"`
+}
+
+type RoleShare struct {
+	ID         string `json:"id"`
+	Connection string `json:"connection"`
+}
+
+type RoleLibrary interface {
+	RoleShare(RoleShare) (api.OrgLibraryRole, error)
+	SharedRoles(string) (api.OrgLibraryRoles, error)
+	RoleCreate(RoleCreate) (RoleResult, error)
+	RoleCatalog() (RolesResult, error)
+	RolePatch(RolePatch) (RoleResult, error)
+	RoleStart(RoleStart) (Agent, error)
+}
+
+func withRoleLibraryFeature(h Hello, e Engine) Hello {
+	if _, ok := e.(RoleLibrary); ok {
+		h = withFeature(h, FeatureRoleLibrary)
+	}
+	if _, ok := e.(RoleBuilder); ok {
+		h = withFeature(h, FeatureRoleBuild)
+	}
+	return h
+}
+
+func (s RoleSetup) Check() error {
+	if s.Effort != "" {
+		if _, ok := effort.Parse(s.Effort); !ok {
+			return Errorf(CodeBadParams, "choose a valid effort")
+		}
+	}
+	if s.Posture != "" {
+		if _, ok := AppApprovalPosture(s.Posture); !ok {
+			return Errorf(CodeBadParams, "choose a valid approval posture")
+		}
+	}
+	if s.BudgetUSD != nil && (*s.BudgetUSD <= 0 || math.IsNaN(*s.BudgetUSD) || math.IsInf(*s.BudgetUSD, 0)) {
+		return Errorf(CodeBadParams, "budget_usd must be positive")
+	}
+	return nil
+}
+
+func roleLibraryMethod[P, R any](call func(RoleLibrary, P) (R, error)) method {
+	return typed(func(e Engine, p P) (*R, error) {
+		lib, ok := e.(RoleLibrary)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not support saved role setup")
+		}
+		value, err := call(lib, p)
+		return &value, err
+	})
+}
+
+func init() {
+	methods["roles.share"] = roleLibraryMethod(RoleLibrary.RoleShare)
+	methods["roles.shared"] = roleLibraryMethod(func(l RoleLibrary, p struct {
+		Connection string `json:"connection"`
+	}) (api.OrgLibraryRoles, error) {
+		return l.SharedRoles(p.Connection)
+	})
+	methods["roles.create"] = roleLibraryMethod(RoleLibrary.RoleCreate)
+	methods["roles.catalog"] = roleLibraryMethod(func(l RoleLibrary, _ struct{}) (RolesResult, error) { return l.RoleCatalog() })
+	methods["roles.start"] = roleLibraryMethod(func(l RoleLibrary, p RoleStart) (agentResult, error) {
+		r, err := l.RoleStart(p)
+		return agentResult{r}, err
+	})
+}

@@ -1,0 +1,224 @@
+package main
+
+import (
+	"math"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/effort"
+)
+
+var builtInLibraryRoles = []appwire.Role{
+	{ID: "builtin:manager", Name: "Manager", BuiltIn: true, Instructions: "Plan the crew's work, hand out bounded tasks, and check their outcomes. Keep the person informed and ask for decisions that require their approval."},
+	{ID: "builtin:builder", Name: "Builder", BuiltIn: true, Instructions: "Carry out the assigned task in its own branch when working in a repository. Run focused checks and report the changes, results, and any remaining risks."},
+	{ID: "builtin:checker", Name: "Checker", BuiltIn: true, Instructions: "Verify the result against the brief. Inspect the evidence, run relevant checks, and report any concrete blockers before it lands."},
+}
+
+func builtInRole(id string) (appwire.Role, bool) {
+	for _, r := range builtInLibraryRoles {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return appwire.Role{}, false
+}
+
+func (b *appBackend) RoleCatalog() (appwire.RolesResult, error) {
+	roles := append([]appwire.Role{}, builtInLibraryRoles...)
+	for i := range roles {
+		roles[i].Copies = []appwire.RoleCopy{}
+	}
+	return appwire.RolesResult{Roles: roles}, nil
+}
+
+func roleWords(name, instructions, model string) error {
+	if name == "" || utf8.RuneCountInString(name) > 200 || strings.ContainsFunc(name, unicode.IsControl) {
+		return appwire.Errorf(appwire.CodeBadParams, "choose a role name of up to 200 characters on one line")
+	}
+	if len(instructions) > 16000 || len(model) > 512 {
+		return appwire.Errorf(appwire.CodeBadParams, "the role instructions or model are too long")
+	}
+	return nil
+}
+
+func (b *appBackend) checkedRoleSetup(set appwire.RoleSetup) (appwire.RoleSetup, error) {
+	if err := set.Check(); err != nil {
+		return set, err
+	}
+	if set.Effort != "" {
+		level, _ := effort.Parse(set.Effort)
+		set.Effort = level.String()
+	}
+	if set.Posture != "" {
+		set.Posture, _ = appwire.AppApprovalPosture(set.Posture)
+	}
+	if set.Folder = strings.TrimSpace(set.Folder); set.Folder != "" {
+		folder, err := engineWorkspace(set.Folder)
+		if err != nil {
+			return set, appwire.Errorf(appwire.CodeBadParams, "%s", err)
+		}
+		set.Folder = folder
+	}
+	return set, nil
+}
+
+func (b *appBackend) RoleCreate(p appwire.RoleCreate) (appwire.RoleResult, error) {
+	name, instructions, model := strings.TrimSpace(p.Name), strings.TrimSpace(p.Instructions), strings.TrimSpace(p.Model)
+	if err := roleWords(name, instructions, model); err != nil {
+		return appwire.RoleResult{}, err
+	}
+	if instructions == "" {
+		return appwire.RoleResult{}, appwire.Errorf(appwire.CodeBadParams, "write the role's instructions")
+	}
+	setup, err := b.checkedRoleSetup(p.RoleSetup)
+	if err != nil {
+		return appwire.RoleResult{}, err
+	}
+	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}}
+	err = b.crewLayer().write(func(f *appCrewLayerFile) error {
+		if f.Roles == nil {
+			f.Roles = map[string]*appwire.Role{}
+		}
+		if err := checkRoleName(f, "", name); err != nil {
+			return err
+		}
+		role.ID = f.next("role")
+		f.Roles[role.ID] = &role
+		return nil
+	})
+	if err != nil {
+		return appwire.RoleResult{}, asRoleError(err)
+	}
+	return appwire.RoleResult{Role: role}, nil
+}
+
+func checkRoleName(f *appCrewLayerFile, id, name string) error {
+	for _, r := range f.Roles {
+		if r != nil && r.ID != id && strings.EqualFold(r.Name, name) {
+			return appwire.Errorf(appwire.CodeConflict, "a role named %s already exists", name)
+		}
+	}
+	return nil
+}
+
+func asRoleError(err error) error {
+	var wire *appwire.Error
+	if asWire(err, &wire) {
+		return wire
+	}
+	return appEngineError(err)
+}
+
+func (b *appBackend) RolePatch(p appwire.RolePatch) (appwire.RoleResult, error) {
+	role, err := b.updateRole(p)
+	return appwire.RoleResult{Role: role}, err
+}
+
+func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
+	role, err := b.startingRole(p.Connection, p.ID)
+	if err != nil {
+		return appwire.Agent{}, err
+	}
+	ask := p.Ask
+	if ask.Org != "" || ask.Models != nil || ask.AutomaticModels != nil || (strings.TrimSpace(ask.Text) == "" && len(ask.Attachments) == 0) {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "start the role in a Personal chat with a first message or attachment")
+	}
+	if ask.BudgetUSD != nil && (*ask.BudgetUSD < 0 || math.IsNaN(*ask.BudgetUSD) || math.IsInf(*ask.BudgetUSD, 0)) {
+		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "budget_usd cannot be negative")
+	}
+	ask.CreatedBy, err = appwire.CheckCreatedBy(ask.CreatedBy)
+	if err != nil {
+		return appwire.Agent{}, err
+	}
+	if err = b.applyRoleSetup(&ask, role); err != nil {
+		return appwire.Agent{}, err
+	}
+	prep, err := b.prepareCreate(ask)
+	if err != nil {
+		return appwire.Agent{}, err
+	}
+	prep.roleInstructions = role.Instructions
+	agent, launch, err := b.createAgentHeld(prep, "")
+	if err != nil {
+		return appwire.Agent{}, err
+	}
+	launch()
+	return agent, nil
+}
+
+func (b *appBackend) startingRole(connection, id string) (appwire.Role, error) {
+	if connection != "" {
+		return b.sharedStartingRole(connection, id)
+	}
+	if role := b.roleNamed(id); role != nil && role.ID == id {
+		return *role, nil
+	}
+
+	return appwire.Role{}, appwire.Errorf(appwire.CodeNotFound, "there is no role %s", id)
+}
+
+func (b *appBackend) applyRoleSetup(ask *appwire.CreateAsk, role appwire.Role) error {
+	if role.Folder != "" {
+		if ask.Workspace != "" {
+			folder, err := engineWorkspace(ask.Workspace)
+			if err != nil || folder != role.Folder {
+				return appwire.Errorf(appwire.CodeBadParams, "this role starts in its saved folder")
+			}
+		}
+		ask.Workspace = role.Folder
+	}
+	if role.Model != "" {
+		ask.Model = role.Model
+	}
+	if role.Effort != "" {
+		ask.Effort = role.Effort
+	}
+	if role.Posture != "" {
+		ask.ApprovalPosture = role.Posture
+	}
+	setup, err := b.checkedRoleSetup(appwire.RoleSetup{Effort: ask.Effort, Posture: ask.ApprovalPosture})
+	if err != nil {
+		return err
+	}
+	ask.Effort, ask.ApprovalPosture = setup.Effort, setup.Posture
+	if role.BudgetUSD != nil {
+		folder, err := b.createWorkspace(ask.Workspace)
+		if err != nil {
+			return appwire.Errorf(appwire.CodeBadParams, "%s", err)
+		}
+		base, err := config.ProjectFloatAt(folder, b.crewProfile(), config.KeySpendRail)
+		if err != nil {
+			return appEngineError(err)
+		}
+		cap := *role.BudgetUSD
+		if base > 0 {
+			cap = min(cap, base)
+		}
+		if ask.BudgetUSD != nil && *ask.BudgetUSD > 0 {
+			cap = min(cap, *ask.BudgetUSD)
+		}
+		ask.BudgetUSD = &cap
+	}
+	return nil
+}
+
+func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
+	if p.Effort != nil {
+		r.Effort = *p.Effort
+	}
+	if p.Posture != nil {
+		r.Posture = *p.Posture
+	}
+	if p.Folder != nil {
+		r.Folder = *p.Folder
+	}
+	if p.BudgetUSD != nil {
+		r.BudgetUSD = p.BudgetUSD
+		if *p.BudgetUSD == 0 {
+			r.BudgetUSD = nil
+		}
+	}
+}

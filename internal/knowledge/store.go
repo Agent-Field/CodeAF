@@ -23,6 +23,7 @@ const knowledgeSchema = `
  CREATE INDEX IF NOT EXISTS pending_lookup ON events(partition,status,arrived,id);
  CREATE TABLE IF NOT EXISTS publications(partition TEXT PRIMARY KEY,payload TEXT NOT NULL,revision INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,model TEXT NOT NULL,role TEXT NOT NULL,cost REAL NOT NULL DEFAULT 0,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS collections(id TEXT PRIMARY KEY,title TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS overrides(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY,title TEXT NOT NULL,scope TEXT NOT NULL,payload TEXT NOT NULL);
  CREATE VIRTUAL TABLE IF NOT EXISTS page_fts USING fts5(id UNINDEXED,title,scope,body,tokenize='unicode61');
@@ -404,7 +405,7 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	snapshot.Build = BuildStatus{Phase: BuildPhase(textValue(job["phase"])), Chats: int(number(job["chats"])), Imported: int(number(job["imported"])), Sources: totalSources, Problems: int(number(job["problems"])), Error: textValue(job["error"])}
 	return snapshot, nil
 }
-func readPages(db *sql.DB) ([]Page, error) {
+func readPages(db libraryReader) ([]Page, error) {
 	rows, err := db.Query("SELECT payload FROM pages ORDER BY title,id")
 	if err != nil {
 		return nil, err
@@ -441,6 +442,12 @@ func (v *Vault) Snapshot() (Snapshot, error) {
 		return snapshot, err
 	}
 	snapshot.Pages, err = readPages(db)
+	if err == nil {
+		for i := range snapshot.Pages {
+			snapshot.Pages[i].libraryFacts()
+		}
+		snapshot.Collections, err = readCollections(db, snapshot.Pages)
+	}
 	return snapshot, err
 }
 func (v *Vault) Read(id string) (Page, error) {
@@ -471,7 +478,7 @@ func (v *Vault) Search(query string, limit int) ([]Result, error) {
 	defer db.Close()
 	terms := compilerWords.FindAllString(query, -1)
 	args := []any{}
-	statement := "SELECT payload FROM pages ORDER BY title,id LIMIT ?"
+	statement := "SELECT payload FROM pages WHERE coalesce(json_extract(payload,'$.draft'),0)=0 ORDER BY title,id LIMIT ?"
 	if len(terms) > 0 {
 		match := []string{}
 		for _, term := range terms[:min(20, len(terms))] {
@@ -586,6 +593,12 @@ func storePages(tx *sql.Tx, pages []Page) error {
 			}
 		}
 		liveRows[rowID] = true
+		if p.Draft {
+			if _, err = tx.Exec("DELETE FROM page_fts WHERE rowid=?", rowID); err != nil {
+				return err
+			}
+			continue
+		}
 		if !changed && indexed[rowID] == p.ID {
 			continue
 		}
@@ -635,23 +648,7 @@ func (v *Vault) commitPublication(vault, learning, registry document, digest, re
 	if err != nil {
 		return err
 	}
-	effective := applyNativeOverrides(clone(vault), overrides)
-	linkCompilation(effective)
-	pages, err := materializePages(effective)
-	if err != nil {
-		return err
-	}
-	pages, err = applyPageOverrides(pages, overrides)
-	if err != nil {
-		return err
-	}
-	if err = storePages(tx, pages); err != nil {
-		return err
-	}
-	if err = saveState(tx, "revision", document{"value": identity(effective)}); err != nil {
-		return err
-	}
-	if err = saveState(tx, "published", effective); err != nil {
+	if err = publishPages(tx, clone(vault), overrides); err != nil {
 		return err
 	}
 	if err = storeQuestionWatches(tx, learning); err != nil {

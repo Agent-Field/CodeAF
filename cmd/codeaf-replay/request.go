@@ -393,11 +393,12 @@ var callSiteRoles = map[string]lane.Role{
 	"caption":  lane.RoleAuxiliary,
 	// cmd/codeaf/appfactory_brief_writer.go writes a factory job's brief as an
 	// errand nobody waits on: the page keeps the previous version meanwhile.
-	"brief":   lane.RoleAuxiliary,
-	"shaper":  lane.RoleAuxiliary,
-	"intake":  lane.RoleAuxiliary,
-	"careful": lane.RoleAuxiliary,
-	"distill": lane.RoleAuxiliary,
+	"brief":      lane.RoleAuxiliary,
+	"role_draft": lane.RoleAuxiliary,
+	"shaper":     lane.RoleAuxiliary,
+	"intake":     lane.RoleAuxiliary,
+	"careful":    lane.RoleAuxiliary,
+	"distill":    lane.RoleAuxiliary,
 	// internal/session/errand_insight.go registers the page-AI family, and
 	// errandRole answers auxiliary for every one of them, so these rows are that
 	// file's own reading.

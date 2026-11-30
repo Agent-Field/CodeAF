@@ -450,6 +450,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.mySpaceRoutes()
 	h.orgAgentRoutes()
 	h.orgLibraryRoutes()
+	h.orgLibraryRoleRoutes()
 	// After presence and the documents, so a canvas registers its own
 	// presence kind and the canvas half of the documents' access.
 	h.canvasRoutes()

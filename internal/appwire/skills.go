@@ -90,6 +90,9 @@ func init() {
 }
 
 func withSkillsFeatures(hello Hello, e Engine) Hello {
+	if _, ok := e.(PersonalSkillCatalog); ok {
+		hello = withFeature(hello, FeatureSkillsCatalog)
+	}
 	if _, ok := e.(SkillShelf); !ok {
 		return hello
 	}

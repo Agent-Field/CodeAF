@@ -1,0 +1,64 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/skills"
+)
+
+func skillCatalogRow(s skills.Skill) appwire.SkillCatalogRow {
+	return appwire.SkillCatalogRow{Name: s.Name, Description: s.Description, Source: s.Root, Plugin: s.Plugin, Warning: s.Warning}
+}
+
+func (b *appBackend) SkillCatalog() ([]appwire.SkillCatalogRow, error) {
+	release, ok := b.actions.reading()
+	if !ok {
+		return nil, appActionReadsBusy()
+	}
+	defer release()
+	login, err := home.Login()
+	if err != nil {
+		return nil, appEngineError(err)
+	}
+	disk, err := skills.Discover(skills.Options{HomeDir: login, OwnHomeDir: home.OwnLogin(login), OmitSize: true})
+	if err != nil {
+		return nil, appEngineError(err)
+	}
+	rows := []appwire.SkillCatalogRow{}
+	seen := map[string]bool{}
+	for _, skill := range disk {
+		key := strings.ToLower(skill.Name)
+		if skill.Shadowed || key == "" || skill.Description == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		rows = append(rows, skillCatalogRow(skill))
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+	return rows, nil
+}
+
+func (b *appBackend) SkillCreate(p skills.NewSkill) (appwire.SkillCatalogRow, error) {
+	if err := b.pairingWorkRefusal(); err != nil {
+		return appwire.SkillCatalogRow{}, err
+	}
+	login, err := home.Login()
+	if err != nil {
+		return appwire.SkillCatalogRow{}, appEngineError(err)
+	}
+	s, err := skills.Create(home.OwnLogin(login), p)
+	switch {
+	case errors.Is(err, skills.ErrInvalidNewSkill):
+		return appwire.SkillCatalogRow{}, appwire.Errorf(appwire.CodeBadParams, "%s", err)
+	case errors.Is(err, os.ErrExist):
+		return appwire.SkillCatalogRow{}, appwire.Errorf(appwire.CodeConflict, "a Personal skill with that name already exists")
+	case err != nil:
+		return appwire.SkillCatalogRow{}, appEngineError(err)
+	}
+	return skillCatalogRow(s), nil
+}

@@ -669,6 +669,7 @@ type appBackend struct {
 	hostedEmit     appwire.Emitter
 	clientTools    appClientTools
 	libraryWatch   sync.Once
+	roleBuild      appRoleBuild
 	libraryInboxMu sync.Mutex
 	pluginPauses   map[string]appPluginPause
 	pluginOllama   appPluginOllama
@@ -1628,10 +1629,11 @@ func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
 // attachments a second time, so a file that goes away in between cannot turn
 // into a refusal after the thing it was refused for already exists.
 type appCreatePrep struct {
-	ask      appwire.CreateAsk
-	resolved string
-	text     string
-	kept     []appAttach
+	roleInstructions string
+	ask              appwire.CreateAsk
+	resolved         string
+	text             string
+	kept             []appAttach
 	// creation is what the first message states ([appSending.creation]):
 	// an explicit none from [appBackend.prepareCreate], a crew's id when a
 	// crew start sets it, nil for a bare open with no words.
@@ -1725,6 +1727,9 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			kept[i].view.ID = "at" + strconv.Itoa(a.attachN)
 		}
 		first.words = appAttachWords(text, kept)
+		if prep.roleInstructions != "" {
+			first.words = "Saved role instructions:\n" + prep.roleInstructions + "\n\nFirst message and attachments:\n" + first.words
+		}
 		// THE PERSON'S OWN WORDS are what the entry and the record show when
 		// they gave them, exactly as given, as agents.send keeps said; the
 		// model is sent first.words either way.

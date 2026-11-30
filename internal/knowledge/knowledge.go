@@ -69,6 +69,10 @@ type Conflict struct {
 	State  string   `json:"state"`
 }
 type Page struct {
+	Review               *PageReview  `json:"review,omitempty"`
+	ReviewPending        bool         `json:"review_pending,omitempty"`
+	Collection           string       `json:"collection,omitempty"`
+	Draft                bool         `json:"draft,omitempty"`
 	Resolutions          []Resolution `json:"resolutions,omitempty"`
 	Conflicts            []Conflict   `json:"conflicts,omitempty"`
 	OriginalEvidence     []Evidence   `json:"original_evidence,omitempty"`
@@ -92,6 +96,7 @@ type Page struct {
 	LearningState        string       `json:"learning_state"`
 }
 type Snapshot struct {
+	Collections []Collection
 	Revision    string
 	Build       BuildStatus
 	Enabled     bool
