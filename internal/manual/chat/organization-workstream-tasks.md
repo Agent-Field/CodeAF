@@ -115,7 +115,7 @@ When Afi makes a task it names who does it: Afi, a person in the workstream by n
 
 Reading tasks needs view on the workstream; adding, commenting, handing on and sending back need edit.
 
-## who can stop or move a task — the owner or whoever looks after the workstream
+## why can't I stop someone else's task — who can stop or move a task
 
 Stopping a task or moving it to another workstream is for the task's owner and for whoever looks after the workstream (its steward, or anyone with full access to it). Anyone else who can edit is refused with "only the task's owner or whoever looks after this workstream can stop or move it", and the desk leaves Stop and Move to another workstream out of their More. They can still comment or send it back. Answering a task's question stays the owner's alone, whoever looks after the workstream, and ticking a person's task is the owner's or the person's doing it.
 
