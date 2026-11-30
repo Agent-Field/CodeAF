@@ -260,3 +260,9 @@ A paired account whose service reports storage permission has a **relay storage*
 A row controlled at launch says `held by <variable> — unset it to change this here`.
 The name is the spelling that supplied the value. Unset that variable and start again
 to change the row in Settings. See Starting codeaf, “The old name”, for older spellings.
+
+## Save an MCP server's address and access
+
+In Connections, a desktop client can save an MCP server by name and address.
+Access is saved for that server as Yes, Ask first or Off. Saving the settings
+does not contact the server or start its tools.

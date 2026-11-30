@@ -832,3 +832,18 @@ func (st *Store) WorkstreamSpendSince(since string) (map[string]float64, error) 
 	}
 	return out, rows.Err()
 }
+
+// WorkstreamMonthSpend sums all workstream receipts in the UTC month.
+// Stored timestamps start with YYYY-MM, including receipts with fractional seconds.
+func (st *Store) WorkstreamMonthSpend(now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE at >= ? AND at < ?`,
+		start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}

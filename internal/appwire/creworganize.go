@@ -17,6 +17,8 @@ const CodeNoNamingModel = "no_naming_model"
 // OrganizeAsk chooses the free folder pass or one naming-role request.
 type OrganizeAsk struct {
 	Pass string `json:"pass"`
+	// Approval is the quoted model request the person approved.
+	Approval string `json:"approval,omitempty"`
 }
 
 // OrganizeNew is a suggested crew; Folder is present only in the folder pass.
@@ -34,9 +36,18 @@ type OrganizeAddition struct {
 	Why    string   `json:"why"`
 }
 
+// OrganizeEstimate exposes the priced request before any model is called.
+type OrganizeEstimate struct {
+	Approval  string    `json:"approval"`
+	Model     string    `json:"model"`
+	USD       float64   `json:"usd"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // OrganizeReply contains suggestions only. CostUSD is absent when usage did not
 // publish a price; it is never estimated from prompt size or catalogue prices.
 type OrganizeReply struct {
+	Estimate         *OrganizeEstimate      `json:"estimate,omitempty"`
 	AgentsUnassigned *int                   `json:"agents_unassigned,omitempty"`
 	CrewsOpen        *int                   `json:"crews_open,omitempty"`
 	New              []OrganizeNew          `json:"new"`
@@ -62,6 +73,9 @@ func withCrewsOrganizeFeature(h Hello, e Engine) Hello {
 func CheckOrganizeAsk(p OrganizeAsk) error {
 	if p.Pass != "folders" && p.Pass != "model" {
 		return Errorf(CodeBadParams, "pass is folders or model")
+	}
+	if p.Approval != "" && (p.Pass != "model" || len(p.Approval) > 128 || !noControl(p.Approval)) {
+		return Errorf(CodeBadParams, "approval must name a model estimate")
 	}
 	return nil
 }

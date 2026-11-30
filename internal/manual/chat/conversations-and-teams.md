@@ -609,3 +609,10 @@ The archive preview lists the agent's running work, outstanding tasks, and
 standing orders made in that conversation. Those orders have their own schedules.
 Archive checks the agent's work again when you confirm. Resolve any outstanding
 conversation tasks before putting the agent away.
+
+## Check the price of desktop Organize suggestions
+
+The desktop Organize card can show a price estimate before asking the naming
+model for suggestions. Approve the estimate to make the request. Folder
+suggestions are free. A changed selection or an expired estimate needs a new
+price before the request can run.

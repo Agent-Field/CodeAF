@@ -3424,6 +3424,13 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		s.session.announce()
 		return nil, nil
 
+	case MethodResetSpendRail:
+		binder, ok := agent.(interface{ ResetSpendRail() error })
+		if !ok {
+			return nil, errors.New("conversation limit cannot be reset here")
+		}
+		return nil, binder.ResetSpendRail()
+
 	case MethodSetSpendRail:
 		usd, err := arg[float64](call)
 		if err != nil {

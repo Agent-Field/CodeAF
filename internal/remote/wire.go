@@ -549,6 +549,7 @@ const (
 	MethodSetAutomaticModels    = "SetAutomaticModels"
 	MethodSetConversationModels = "SetConversationModels"
 	MethodSetModel              = "SetModel"               // string → nothing
+	MethodResetSpendRail        = "ResetSpendRail"         // nothing → nothing; inherit the session default
 	MethodSetSpendRail          = "SetSpendRail"           // dollars → nothing
 	MethodSpendRail             = "SpendRail"              // nothing → dollars, zero for none; an older engine answers "no such method"
 	MethodSetContext            = "SetContextWindow"       // legacy version-5 hint; current remote surfaces do not send it

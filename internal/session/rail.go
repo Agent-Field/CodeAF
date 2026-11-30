@@ -44,6 +44,12 @@ func (a *Agent) SetSpendRail(usd float64) error {
 	return nil
 }
 
+// ResetSpendRail restores the limit the session inherited when it opened.
+func (a *Agent) ResetSpendRail() error {
+	a.liveSpendRailSet.Store(false)
+	return nil
+}
+
 // SpendRail is the conversation limit this session checks its next turn
 // against, and zero for none: the figure a surface last bound, or the one the
 // session was built with. It is the engine's own fact, so a surface that keeps

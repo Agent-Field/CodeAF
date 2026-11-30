@@ -162,7 +162,7 @@ func classify(method string) callClass {
 		// The wall's two model asks are reads of the naming role, asked off the
 		// update loop and bounded by the wall; queued behind a turn they would
 		// wait out the wall's patience and answer nobody.
-		MethodTeamsName, MethodTeamsPropose,
+		MethodTeamsName, MethodTeamsPropose, MethodTeamsProposePriced,
 		// The desktop app's task and process readings are drawn while a reply
 		// streams, so they are never queued behind it.
 		MethodProcessList, MethodProcessPage, MethodProcessRecord, MethodProcessActions, MethodRenderList, MethodRenderGet,

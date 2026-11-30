@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // spaceRunner answers every turn with one line and spends usd.
@@ -250,5 +252,67 @@ func TestALeavingPersonsSpaceGoesToTheHeir(t *testing.T) {
 	o.do(t, "abir", "GET", "/v1/myspace", -1, nil, 200, &still)
 	if still.Workstream.ID != heirs.Workstream.ID {
 		t.Fatalf("the heir's own space changed: %q, was %q", still.Workstream.ID, heirs.Workstream.ID)
+	}
+}
+
+func TestOrgMonthlyCapIsOperatorOnlyAndStopsOtherSpaces(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(1, &turns))
+	const capPath = "/v1/org/monthly-cap"
+	limit := map[string]any{"limit_usd": 1}
+	o.do(t, "abir", "GET", capPath, -1, nil, 403, nil)
+	o.do(t, "abir", "PUT", capPath, -1, limit, 403, nil)
+	o.do(t, "owner", "PUT", capPath, -1, limit, 200, nil)
+	var first, second api.MySpace
+	o.do(t, "abir", "GET", "/v1/myspace", -1, nil, 200, &first)
+	o.do(t, "mia", "GET", "/v1/myspace", -1, nil, 200, &second)
+	o.do(t, "abir", "POST", "/v1/workstreams/"+first.Workstream.ID+"/agent/messages", -1, api.AgentMessageNew{Text: "hello"}, 202, nil)
+	o.settle()
+	var got api.WorkstreamAgent
+	o.do(t, "mia", "GET", "/v1/workstreams/"+second.Workstream.ID+"/agent", -1, nil, 200, &got)
+	if got.CanTalk || !strings.Contains(got.Cannot, "organization's monthly") {
+		t.Fatalf("second space can spend past the org cap: %+v", got)
+	}
+	var cap map[string]any
+	o.do(t, "owner", "GET", capPath, -1, nil, 200, &cap)
+	if cap["limit_usd"] != float64(1) || cap["spent_usd"] != float64(1) {
+		t.Fatalf("cap = %v", cap)
+	}
+	o.do(t, "owner", "PUT", capPath, -1, map[string]any{"limit_usd": 2}, 200, nil)
+	o.do(t, "mia", "GET", "/v1/workstreams/"+second.Workstream.ID+"/agent", -1, nil, 200, &got)
+	if !got.CanTalk {
+		t.Fatalf("raising the org cap did not reopen the second space: %+v", got)
+	}
+	o.do(t, "owner", "POST", "/v1/org/setup/messages", -1, api.AgentMessageNew{Text: "hello"}, 202, nil)
+	o.settle()
+	o.do(t, "owner", "GET", capPath, -1, nil, 200, &cap)
+	if cap["at_limit"] != true || cap["spent_usd"] != float64(2) {
+		t.Fatalf("setup spend did not reach the shared cap: %v", cap)
+	}
+	o.do(t, "owner", "PUT", capPath, -1, map[string]any{"limit_usd": 3}, 200, nil)
+	o.do(t, "owner", "PUT", "/v1/myspace/limit", -1, map[string]any{"limit_usd": 0}, 200, nil)
+	o.do(t, "mia", "GET", "/v1/workstreams/"+second.Workstream.ID+"/agent", -1, nil, 200, &got)
+	if got.CanTalk || got.Cannot != spaceAtLimit {
+		t.Fatalf("org cap displaced the person's cap: %+v", got)
+	}
+}
+
+func TestOrgMonthlyCapCountsReceiptsAtUTCBoundary(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Spend receipts"})
+	start := time.Date(o.now.Year(), o.now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for i, stamp := range []time.Time{start.Add(-time.Nanosecond), start.Add(time.Nanosecond), start.AddDate(0, 1, 0)} {
+		at := stamp.Format(time.RFC3339Nano)
+		if _, err := o.st.AddSpend(ws.ID, store.Spend{At: at, By: "abir", USD: float64(i + 1), Key: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got struct {
+		SpentUSD float64 `json:"spent_usd"`
+	}
+	o.do(t, "owner", "GET", "/v1/org/monthly-cap", -1, nil, 200, &got)
+	if got.SpentUSD != 2 {
+		t.Fatalf("spend this month = %v, want 2", got.SpentUSD)
 	}
 }

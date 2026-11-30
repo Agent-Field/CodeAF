@@ -792,3 +792,10 @@ Use `/remember` to recreate the rules you still want at their intended scope;
 use `/automations` for schedules. No rules or schedules are imported automatically.
 A remote home has its own report and acknowledgement; headless work does not
 consume the notice. A home with no old items says nothing.
+
+## Add a memory note directly from Settings
+
+A desktop client that offers **Add a note** in Settings can save a line for you
+everywhere, without opening a chat. Your profile's `remember` permission must
+allow the write. The note appears under your saved memories and can be forgotten
+there. Writing it makes no model call.

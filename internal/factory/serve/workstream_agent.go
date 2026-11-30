@@ -458,6 +458,10 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 			return false, "This workstream has spent its budget."
 		}
 	}
+	if err := h.checkOrgMonthlyCap(0); err != nil {
+		_, words := orgMonthlyCapRefused(err)
+		return false, words
+	}
 	return true, ""
 }
 
@@ -642,7 +646,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 			if h.overBudget(ws.ID, usd) {
 				return errors.New("This workstream has spent its budget.")
 			}
-			return nil
+			return h.checkOrgMonthlyCap(usd)
 		},
 		Step: func(kind, text, tool string, failed bool) {
 			switch kind {
@@ -689,12 +693,13 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	case err != nil && ctx.Err() == nil:
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + err.Error(), Turn: run.Turn})
 	}
-	// THE SET-UP CONVERSATION HAS NO WORKSTREAM TO POST TO; what it spent is
-	// in the organization's record instead (org_setup.go).
-	if end.USD > 0 && run.Org == nil {
+	if end.USD > 0 {
 		h.postAgentSpend(run, end.USD)
-	} else if end.USD > 0 {
-		h.recordAs(context.Background(), run.Asker, record.SettingsChanged, "Afi set-up spend", orgObjectFactory, strconv.FormatFloat(end.USD, 'f', -1, 64)+" USD")
+		if run.Org != nil {
+			// Setup has no project, so its receipt uses the internal setup
+			// seat for the shared cap and still goes in the org audit record.
+			h.recordAs(context.Background(), run.Asker, record.SettingsChanged, "Afi set-up spend", orgObjectFactory, strconv.FormatFloat(end.USD, 'f', -1, 64)+" USD")
+		}
 	}
 	h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 }

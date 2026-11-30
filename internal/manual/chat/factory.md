@@ -1823,3 +1823,9 @@ infer which old marks came only from viewing, so this fix does not migrate them.
 ## A selected task's side panel follows its current step
 
 The All jobs side panel reads the selected job's live details through the same source as its own job page. Its current step and round change while work continues. A publication pause keeps the publishing failure's remedy once; it does not repeat “retry publishing” after a remedy that already says it.
+
+## Pause all Factory jobs
+
+Pause all applies the normal Pause action to each visible queued or running
+job and to decisions that can be paused. Each job keeps its own permissions
+and state checks. The result shows which jobs paused and why any job refused.

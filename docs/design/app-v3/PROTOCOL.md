@@ -58,6 +58,7 @@ history when the originating conversation is archived. The write
 | `agents.archive` | `in.tidyIDs` | `Empty` |
 | `agents.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `agents.budget.get` | `in.IDParams` | `AgentBudgetResult` |
+| `agents.budget.reset` | `in.IDParams` | `AgentBudgetResult` |
 | `agents.budget.set` | `in.AgentBudgetSetWire` | `AgentBudgetResult` |
 | `agents.close` | `in.IDParams` | `Empty` |
 | `agents.compact` | `in.crewID` | `Empty` |
@@ -135,6 +136,11 @@ the mark once: held tasks carry on and, when a reply was cut, one turn carries
 on behind a `resumed_after_quit` or `resumed_after_close` footer. A second call
 answers the agent and does nothing. A person's send, queue, steer, answer or
 retry in that chat also clears the mark.
+
+`agents.budget.reset {id}` removes the chat's saved amount, explicit unlimited
+choice and temporary raise. It returns `{budget}` with `source: "inherited"`. A
+live local chat returns to the limit it inherited when it opened. A closed chat
+inherits on its next open.
 
 ## Conversation work scope
 
@@ -397,6 +403,11 @@ keeps the value in a private file the agent's commands read (the model's own
 | `competence.evidence` | `in.CompetenceEvidenceParams` | `CompetenceEvidence` |
 | `competence.map` | `in.CompetenceMapParams` | `CompetenceMap` |
 
+`counts.unchecked` counts new recorded completed results without conclusive
+checks for the requested model and scope, independent of pagination and outcome
+filters. It leaves the checked counts, evidence rows and competence classes
+alone. An unchecked-only cell can answer with no checked rows.
+
 ## crews methods
 
 | method | params | result |
@@ -427,6 +438,14 @@ keeps the value in a private file the agent's commands read (the model's own
 | `crews.unlink` | `{id, item}` | `Empty` |
 | `crews.update` | `in.CrewUpdate` | `crewResult` |
 | `crews.wrap_up` | `{id, text}` | `Empty` |
+
+`crews.organize {pass: "folders"}` stays free. A model request
+`{pass: "model"}` returns `estimate?: {model, usd, approval, expires_at}`
+before contacting the naming model. If the person approves, send
+`{pass: "model", approval}` to run on the quoted model and get suggestions
+and the recorded charge when available. The approval can be used once within
+two minutes and is bound to the offered inputs. A price change or unknown price
+requires a fresh estimate. A hosted engine must support priced proposals.
 
 ## deliverables methods
 
@@ -513,6 +532,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
+| `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
 | `factory.org_workstream_delete` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_owner` | `in.OrgWorkstreamOwnerParams` | `OrgWorkstream` |
 | `factory.org_workstream_shares` | `in.OrgWorkstreamSharesParams` | `OrgWorkstreamShared` |
@@ -586,6 +606,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
+| `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
+| `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
 | `factory.org_policy` | `in.OrgConn` | the policy |
 | `factory.org_policy_set` | `in.OrgPolicySetParams` | the saved policy |
 | `factory.org_grants` | `in.OrgResourceParams` | `{resource, grants}` |
@@ -631,6 +653,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_invites` | `in.OrgConn` | `json.RawMessage` |
+| `factory.org_sessions` | `in.OrgConn` | `Sessions` |
+| `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
 | `factory.org_invite_withdraw` | `in.OrgInviteParams` | `json.RawMessage` |
@@ -710,6 +734,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_step_rerun` | `in.FactoryJobStepParams` | `FactoryJobActed` |
 | `factory.job_step_stop` | `in.FactoryJobStepParams` | `FactoryJobActed` |
 | `factory.job_stop` | `in.FactoryJobActionParams` | `FactoryJobActed` |
+| `factory.jobs_pause_all` | `in.OrgConn` | `JobsPaused` |
 | `factory.job_unassign` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.issue_comment` | `in.FactoryIssueCommentParams` | `FactoryIssueCommented` |
 | `factory.job_undo` | `in.FactoryJobActionParams` | `FactoryJobActed` |
@@ -1053,7 +1078,10 @@ answers a workstream without them.
   `0..cap_usd`.
 - `factory.org_workstream_archive_keep {id}` `GET .../archive/keep` answers `{parent?,
   keep: [{kind: page|source, id, title}]}`: what a child could leave in its parent when it
-  is archived (nothing for a top-level one).
+  is archived (nothing for a top-level one). An authorized archiver also
+  receives `stops?: {agent?: {id, name, runner}, orders: [{id, title}]}`.
+  This reports the project agent's future turns and enabled standing orders
+  affected by archive. The read leaves the project and its work untouched.
 - `factory.org_workstream_fold {id}` `POST .../fold` turns a child back into a heading in
   its parent: its jobs move into the parent and it is archived. It answers `{parent,
   heading}`, the heading being the child's name; tasks and files fold by that heading in
@@ -1171,6 +1199,17 @@ The server's `agent.entry {id, person, entry}` and `agent.state {id, person, sta
 reach only `person`, while they can see the workstream, and are relayed as `factory.org_workstream_agent
 {connection, id, chat?, entry?, state?}`.
 
+Organization workstream summaries and full reads carry `glyph` and `color`
+when set, to callers who can read the project's content.
+`workstream.appearance.set {connection, workstream_id, glyph, color, rev}` uses the
+same write access and revision check as rename and returns the updated
+`OrgWorkstream`. Send both choices, with null for an unset choice. The HTTP patch
+carries `appearance: {glyph, color}` with `If-Match: rev`. Glyphs are `folder`,
+`flag`, `star`, `rocket`, `globe`, `chart`, `branch`, `pin`, `doc`, `runbook`,
+`deck`, `app`, `kit`, `team`, and `overview`. Colors are `rose`, `orchid`, `leaf`,
+`peach`, `lilac`, `sky`, `mint`, `clay`, `sand`, `slate`, and `pink`.
+Clients derive the mark's default from the project ID when a choice is absent.
+
 An engine whose hello carries `org_myspace` serves each person's own space inside an
 organization ("My space") and a person's own chats on the server. `factory.org_myspace`
 `GET /v1/myspace` answers the caller's space, made on first read: `{workstream,
@@ -1196,6 +1235,15 @@ keyed by visible task ID. Each value has the last recorded task event's
 Under `org_chat_live_tool`, an own chat can carry `live_tool`, the last tool
 reported in its active turn. Shared chat metadata never includes the field.
 Its absence means there is no current tool to show.
+
+The operator alone reads `factory.org_monthly_cap {connection}` and writes
+`factory.org_monthly_cap_set {connection, limit_usd}` (`GET` and `PUT /v1/org/monthly-cap`).
+They return `{month, limit_usd?, spent_usd, at_limit}`. The month is in UTC. The
+amount is absent until saved, and zero stops new spend. The allowed amount is
+0–1,000,000 USD, to the cent. The organization checks the cap alongside the space,
+workstream and chat limits before admitting turns and during task budget checks.
+Factory job starts and worker leases also check it. Job dollars use the Factory
+spending ledger's existing date placement.
 
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
@@ -1581,6 +1629,20 @@ four. `factory.org_welcome {}` `GET /v1/me/welcome` is the caller's "added you t
 `factory.org_welcome_seen {}` was sent. `factory.org_person_remove {handle}` `DELETE /v1/people/{handle}/sessions`
 is the operator removing someone: their workstreams go to the operator and the tasks they owned arrive in the
 operator's Handed to you.
+
+`factory.link_copy {factory, id}` takes a listed access link ID. It reports the
+link's current `entry.status` and only copies if the link is open and the engine still
+holds its secret for this sign-in. On `outcome: "not_copied"`, invite links can
+return `replacement: {name?, max_uses, login?, duration_seconds?}`. Use these
+choices to prefill a separate, explicit `factory.link_create` with a fresh expiry.
+An expired, used-up or revoked link is never reopened. The original `{factory, ref}`
+retry form continues to address an opaque held copy.
+
+Personal sign-ins use `factory.org_sessions {connection}` (`GET /v1/me/sessions`).
+The response has `factory` and `sessions: [{id, device, created, last_seen, current}]`,
+limited to the caller. `factory.org_sessions_end_others {connection}`
+(`POST /v1/me/sessions/signout-others`) returns `{factory, signed_out}` and preserves
+the current sign-in.
 
 An engine whose hello carries `org_workstream_decisions` adds Asks, views and decisions
 (Workstreams final spec, "Working with other people"). A task's `ask` is its OWNER's
@@ -2077,6 +2139,12 @@ Pause with `conflict` and “<job> is not running”; a stopped job refuses Resu
 with `conflict` and “<job> is not paused”. A refusal changes neither the job nor
 its activity record and starts no model round. Stop committed before Resume wins.
 No additional hello feature is needed; desks still send the same `expect` shape.
+
+`factory.jobs_pause_all {connection}` (`POST /v1/jobs/pause-all`) applies the single-job
+pause to each visible queued, running or pauseable decision job on that Factory.
+It returns `{paused: [job_id], refused: [{job, reason}]}`. It checks each job
+separately and preserves the single-job pause rules, including revision checks on
+decisions.
 
 The job's person may use these actions. `can.hold` permits a queued or running
 job, excluding a job waiting for a person, finished or publishing; `can.resume`
@@ -3059,6 +3127,12 @@ removes them. The engine keeps them in memory for its lifetime and the chat's
 | `memory.applies` | `in.MemoryAppliesAsk` | `MemoryScopeSnapshot` |
 | `memory.forget` | `in.crewID` | `Empty` |
 | `memory.list` | `{limit}` | `MemoriesResult` |
+| `memory.remember` | `in.MemoryNoteParams` | `Memory` |
+
+`memory.remember {text}` is a direct Settings write under the profile's existing
+`remember` permission. It stores a person-authored memory for the user everywhere
+and returns the saved `Memory`, including the existing row if the note is already
+saved. It requires no chat and runs no model.
 
 ## models methods
 
@@ -3316,6 +3390,9 @@ request at the stated route. Review the draft before saving it with
 |---|---|---|
 | `rules.list` | `{}` | `RulesResult` |
 | `rules.remove` | `in.crewID` | `Empty` |
+
+`rules.list` includes `answered_at` on a saved permission answer when the answer's
+UTC timestamp was recorded. Older rules without that fact omit it.
 
 ## search methods
 
@@ -4416,6 +4493,9 @@ The optional `plugins` hello feature enables these methods. They use
 | method | params | result |
 |---|---|---|
 | `plugins.list` | `{}` | `PluginsResult` |
+| `plugins.mcp_list` | `{}` | `MCPServers` |
+| `plugins.mcp_add` | `in.MCPServerSpec` | `MCPServer` |
+| `plugins.mcp_update` | `in.MCPServerUpdate` | `MCPServer` |
 | `plugins.describe` | `in.PluginID` | `PluginDescription` |
 | `plugins.connect_browser` | `in.PluginBrowserParams` | `PluginBrowserResult` |
 | `plugins.cancel` | `in.PluginID` | `Empty` |
@@ -4425,6 +4505,13 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
 
 `plugins.list` returns `{plugins, providers, featured, featured_words}`.
+
+Saved MCP server settings are profile-local. `plugins.mcp_list` returns
+`{servers: [{id, rev, name, address, access}]}`. Add supplies `name`,
+`address` and `access` (`yes`, `ask` or `off`) and returns the saved server.
+Update supplies those same choices with `id` and the read `rev`. An address
+is HTTPS or loopback HTTP without URL credentials, query or fragment. Saving
+records configuration and access without contacting the server or arming tools.
 Each plugin has `id, name, kind, category, blurb, connected, key_checkable`, and optionally
 `account, key_env, expired, connected_at, key_saved_at, ask: {label, answers?},
 key_hint: {words, url?}, also_key, local_login: {account, source}`.

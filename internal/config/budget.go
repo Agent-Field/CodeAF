@@ -230,6 +230,7 @@ func editProfile(profileDir, key string, decide func(held map[string]json.RawMes
 	if err := refuseAppCredentialUpdates(held, change); err != nil {
 		return err
 	}
+	pruneApprovalTimes(held, &change)
 	stampPreferences(profileDir, held, &change)
 	encoded, err := json.MarshalIndent(change.applyTo(held), "", "  ")
 	if err != nil {

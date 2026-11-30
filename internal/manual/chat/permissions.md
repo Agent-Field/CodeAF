@@ -1397,3 +1397,8 @@ different from `3 deny`, which hands it `denied by the person: <rule>`. A dismis
 leaves no line in the conversation's decision record, and no turn in which a
 permission was denied, dismissed or left unanswered is read for memory, so neither
 becomes a remembered rule in this or another conversation.
+
+## When a permission answer was saved
+
+Settings can show the time a standing permission answer was saved when codeaf
+recorded it. An older answer with no saved time appears without a date.

@@ -13,6 +13,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/store"
 )
 
 // settingsBackend is a backend over a profile and a home of its own.
@@ -107,5 +108,73 @@ func TestAppSpendExportWritesTheRange(t *testing.T) {
 	text := string(raw)
 	if !strings.Contains(text, "deepseek/deepseek-v4") || strings.Contains(text, "qwen/qwen3.5") || !strings.HasPrefix(text, "at,day,") {
 		t.Fatalf("the export:\n%s", text)
+	}
+}
+
+func TestAppRulesReportOnlyStoredAnswerTimes(t *testing.T) {
+	b := settingsBackend(t)
+	profile := config.ProfileDir()
+	if err := applyRow(profile, config.KeyToolApprovals, "read:allow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.RememberToolApproval(profile, "read", "allow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.RememberBashApproval(profile, "git status*"); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := b.Rules()
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+	legacy, _ := json.Marshal(rules[0])
+	saved, _ := json.Marshal(rules[1])
+	if strings.Contains(string(legacy), "answered_at") || !strings.Contains(string(saved), "answered_at") {
+		t.Fatalf("legacy = %s, saved = %s", legacy, saved)
+	}
+	if err := b.RemoveRule("bash:git status*"); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyRow(profile, config.KeyBashApprovals, "deny git status*"); err != nil {
+		t.Fatal(err)
+	}
+	rules, err = b.Rules()
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules after edit = %+v, %v", rules, err)
+	}
+	edited, _ := json.Marshal(rules[1])
+	if strings.Contains(string(edited), "answered_at") {
+		t.Fatalf("another answer inherited the prior time: %s", edited)
+	}
+}
+
+func TestSettingsRememberSavesPersonalNoteWithoutAChat(t *testing.T) {
+	b := settingsBackend(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "memories.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	b.memoryStore = func() (*store.Store, error) { return db, nil }
+	w := wireOver(t, b)
+	var first, again appwire.Memory
+	params := map[string]any{"text": "The release notes go out on Fridays."}
+	w.must("memory.remember", params, &first)
+	w.must("memory.remember", params, &again)
+	if first.ID == "" || first.ID != again.ID || first.Owner != store.OwnerUser || first.Origin != store.OriginPerson {
+		t.Fatalf("first = %+v, second = %+v", first, again)
+	}
+	var listed appwire.MemoriesResult
+	w.must("memory.list", map[string]any{}, &listed)
+	if len(listed.Memories) != 1 || listed.Memories[0].Text != params["text"] {
+		t.Fatalf("memories = %+v", listed)
+	}
+	if err := config.RememberToolApproval(config.ProfileDir(), "remember", "deny"); err != nil {
+		t.Fatal(err)
+	}
+	w.mustFail("memory.remember", map[string]any{"text": "This note is blocked."}, appwire.CodeForbidden)
+	w.must("memory.list", map[string]any{}, &listed)
+	if len(listed.Memories) != 1 {
+		t.Fatalf("refused note reached the memory store: %+v", listed)
 	}
 }
