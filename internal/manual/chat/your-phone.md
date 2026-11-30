@@ -65,7 +65,6 @@ It can:
 It cannot:
 
 - answer a question that would do something that cannot be undone, such as deleting or publishing, unless you confirm with Face ID or your fingerprint on the phone. Without that the computer refuses it;
-- have its local Watch and Type switches edited from the terminal. The phone row in `/devices` points to `codeaf devices permit`;
 - lead the computers: a phone cannot be the coordinating computer;
 - reach your keys, your files or your folders: they stay on your computers.
 
