@@ -55,14 +55,4 @@ It works the same whichever way the person joined, a named invitation or an anon
 
 ## Teams — a group you add to a workstream in one step
 
-The app can suggest a team draft from a project you can read. It shows the
-current organization members who own the project or have direct editing
-access, with the project as evidence. Review the draft before creating a
-team. Suggestions have no model cost.
-
 **Teams in <organization>** lists the organization's teams with **New team**. A team is a group of people you can add to a workstream in one step. Inviting someone with a team puts them in it when they join.
-
-## Asks to you on a person card
-
-The person card can list open Asks that person raised and you decide in
-workstreams you belong to. Choose an Ask to open its task.
