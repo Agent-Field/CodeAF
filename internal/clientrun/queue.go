@@ -585,7 +585,7 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 			result, err = r.dispatchPhoneWork(ctx, c, *listing, call)
 		}
 		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone}
-		if call.Method == clientproto.MethodStart {
+		if call.Method == clientproto.MethodStart && result.Kind == "agent" {
 			outcome.Agent = result.ID
 		}
 		switch {

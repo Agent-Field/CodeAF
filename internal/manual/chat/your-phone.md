@@ -171,3 +171,11 @@ An aside keeps those facts fixed and stays private for 24 hours. A
 model-based aside shows a quote before you confirm. The aside cannot
 answer the decision or act on the work. When you answer, choose Share
 aside if you want part of its explanation to go with your words.
+
+## Start a crew or file a Factory job from a phone
+
+Where the executor offers these kinds, choose an existing manager chat
+to create a crew with a goal, or choose a repository and file a Personal
+Factory job in backlog. The phone can suggest a kind from the words
+before you confirm. Arranging a crew or filing a backlog job starts
+without a model charge.

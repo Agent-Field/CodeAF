@@ -286,10 +286,13 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 	case "phone.search":
 		return r.searchPhoneHistory(listing, req)
 	case "phone.start.rules":
-		if strictJSON(req.Params, &struct{}{}) != nil {
+		var p struct {
+			V int `json:"v"`
+		}
+		if strictJSON(req.Params, &p) != nil || p.V < 0 || p.V > phoneStartRulesVersion {
 			return nil, "bad_call"
 		}
-		return phoneStartRules(), ""
+		return r.phoneStartRules(c, max(1, p.V)), ""
 	case "phone.start.quote":
 		return r.quotePhoneStart(c, listing, req.Params)
 	case "phone.models":

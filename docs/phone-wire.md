@@ -281,3 +281,21 @@ quote takes no action on the source.
 An eventual `phone.decide` item may include `aside_id`. A successful
 item receipt records the link. Only `share_aside:true` includes an
 excerpt from the private aside in the words sent with that answer.
+
+### Start manifest v2
+
+Request `phone.start.rules` with `{"v":2}` to discover the additional
+start kinds and separately versioned NT6 classification data. Empty
+params still return the original v1 manifest used by existing phones.
+Classification is local. Try the ordered rules after normalization.
+Job inference requires an issue or pull request link and an available
+Factory. Treat the class as a suggestion. Use the actual `kinds` list
+for supported submission and let the person override a suggestion.
+
+With the `phone.work` grant, `crew` takes `chat:<id>` for an existing
+held manager, `title` for the crew name, and `prompt` for its recorded
+goal. `factory_job` takes `repo:<owner/repo>`, `title` and optional
+`prompt` for details. These starts arrange a crew or file a backlog job
+without starting a model turn. Use an empty model, auto or empty effort,
+and the exact zero-cost quote returned for that request. The receipt
+identifies the created crew or job by its own kind and ID.

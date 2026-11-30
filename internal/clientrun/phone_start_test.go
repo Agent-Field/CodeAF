@@ -3,6 +3,7 @@ package clientrun
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +65,55 @@ func TestPhoneTypedStartBindsQuoteAndReplaysTheSameObject(t *testing.T) {
 	}
 	if got, err := g.r.phoneJournal().Read(client.ID, start.Key); err != nil || got.Reason != "quote_mismatch" || len(e.creates) != 1 {
 		t.Fatalf("changed quote %+v %v", got, err)
+	}
+}
+
+type phoneStartFactoryEngine struct {
+	phoneStartEngine
+	PhoneFactory
+	creates int
+}
+
+func (e *phoneStartFactoryEngine) PhoneFactoryCreate(_ context.Context, p appwire.FactoryJobCreateParams) (int, error) {
+	if p.Repo == "owner/repo" && p.Start == "backlog" && p.Key != "" {
+		e.creates++
+	}
+	return 42, nil
+}
+
+func TestPhoneWorkStartKeepsV1RulesAndReplaysTypedJob(t *testing.T) {
+	g := newRig(t)
+	e := &phoneStartFactoryEngine{phoneStartEngine: phoneStartEngine{newScriptedEngine(g.e)}}
+	g.r.cfg.Engine = e
+	grant := g.enroll(t, []string{"agents.list"}, clientproto.MethodStart, clientproto.MethodWork)
+	c := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := g.r.liveRead(c, listing, clientproto.LiveRequest{Method: "phone.start.rules", Params: json.RawMessage(`{}`)})
+	if rules.Error != "" || !strings.Contains(string(rules.Result), `"v":1`) || strings.Contains(string(rules.Result), "factory_job") {
+		t.Fatalf("v1 rules changed: %+v", rules)
+	}
+	rules = g.r.liveRead(c, listing, clientproto.LiveRequest{Method: "phone.start.rules", Params: json.RawMessage(`{"v":2}`)})
+	if rules.Error != "" || !strings.Contains(string(rules.Result), "factory_job") || !strings.Contains(string(rules.Result), "NT6") {
+		t.Fatalf("v2 rules missing: %+v", rules)
+	}
+	start := clientproto.Start{Key: "draft-job", Kind: "factory_job", ContextID: "repo:owner/repo", Title: "Draft this", Prompt: "Check the failure"}
+	reply := g.r.liveRead(c, listing, clientproto.LiveRequest{Method: "phone.start.quote", Params: mustJSON(start)})
+	var q startQuoteReply
+	if err := json.Unmarshal(reply.Result, &q); err != nil || reply.Error != "" || q.USD != 0 || q.Token == "" {
+		t.Fatalf("backlog quote: %+v, %v", reply, err)
+	}
+	start.Quote = q.Token
+	for number := int64(1); number <= 2; number++ {
+		g.queueCall(t, number, clientproto.MethodStart, g.s.Cert().DeviceID(), start, false, time.Minute)
+		if err := g.r.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := g.r.phoneJournal().Read(c.ID, start.Key)
+	if err != nil || got.State != "accepted" || got.Kind != "factory_job" || got.ID != "42" || e.creates != 1 {
+		t.Fatalf("typed job: %+v, %v, makes=%d", got, err, e.creates)
 	}
 }
