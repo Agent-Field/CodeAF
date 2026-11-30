@@ -4165,6 +4165,13 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
 	appMarkProgress(all, from, places, record.Progress)
+	if len(record.ReplyReferences) > 0 {
+		for i, item := range from {
+			if place := places[item]; place >= 0 {
+				all[i].References = record.ReplyReferences[place]
+			}
+		}
+	}
 	if len(kept) > 0 {
 		all, from = appInsertFooters(all, from, kept[0], items)
 	}
@@ -4279,7 +4286,9 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			page = append(page, notices[ni])
 			ni--
 		} else {
-			page = append(page, transcript[ti])
+			row := transcript[ti]
+			row.References = slices.Clone(row.References)
+			page = append(page, row)
 			ti++
 		}
 	}
@@ -4358,12 +4367,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 	from := make([]int, 0, len(items))
 	n, m, k, c := -1, 0, 0, 0
 	update := appUpdates(items)
-	var refs replyrefs.List
-	var refsRun string
 	for i, item := range items {
-		if item.Role == "user" || item.RunID != "" && refsRun != item.RunID {
-			refs, refsRun = nil, item.RunID
-		}
 		// Each entry carries the instant its own line was written; the
 		// conversation's latest moment stands in only where the record never
 		// said.
@@ -4424,7 +4428,6 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 				break
 			}
 			msg := m
-			entry.References = refs.Match(strings.TrimSpace(item.Text))
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
@@ -4445,7 +4448,6 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			if item.CallID == "" && item.Tool == "" {
 				continue
 			}
-			refs.Add(item.References)
 			call := item.CallID
 			if call == "" {
 				call = "#" + strconv.Itoa(i)
