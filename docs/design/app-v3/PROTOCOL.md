@@ -361,7 +361,20 @@ keeps the value in a private file the agent's commands read (the model's own
 |---|---|---|
 | `checkout.diff` | `in.CheckoutPathQuery` | `CheckoutDiffResult` |
 | `checkout.locate` | `in.CheckoutPathQuery` | `CheckoutLocation` |
+| `checkout.read` | `in.CheckoutReadQuery` | `CheckoutReadResult` |
 | `checkout.status` | `in.CheckoutQuery` | `CheckoutStatus` |
+
+With hello feature `checkout.read`, the method `checkout.read {agent, repo, revision, path}` reads the whole UTF-8 working
+file for one displayed status row, within the checkout read limits (up to
+1 MiB). It returns `{repo, revision, path, text}` and uses the same checkout
+authorization and row lookup as `checkout.diff`. Take the canonical
+`repo` from the diff or locate answer. A moved status or mismatched repo
+returns `conflict` with reason `stale_revision`. Deleted, unsupported and
+unsafe rows, configured filters, binary files and oversized files are refused.
+As with the diff, a status revision identifies the displayed status, including
+the index and HEAD facts. Edits to an already modified working file can retain
+the same status revision. The read confirms current status and file stability
+before returning text.
 
 ## collections methods
 
@@ -583,6 +596,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
 | `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
+| `factory.org_local_conversation_share` | `in.OrgLocalConversationShareParams` | `ConversationShare` |
 | `factory.org_conversation_share_read` | `in.OrgConversationShareID` | `ConversationShareView` |
 | `factory.org_conversation_share_revoke` | `in.OrgConversationShareID` | `Empty` |
 | `factory.org_agents` | `in.OrgConn` | `{agents}` |
@@ -667,6 +681,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_control` | `in.FactoryJobControlParams` | `FactoryJobActed` |
 | `factory.job_context_set` | `in.FactoryJobContextSetParams` | `FactoryJobActed` |
 | `factory.job_create` | `in.FactoryJobCreateParams` | `FactoryJobActed` |
+| `factory.chat_handoff` | `in.FactoryChatHandoffParams` | `FactoryJobActed` |
 | `factory.job_dismiss` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_drop` | `in.FactoryJobDropParams` | `FactoryJobActed` |
 | `factory.job_follow` | `in.FactoryJobFollowParams` | `FactoryJobActed` |
@@ -1286,6 +1301,14 @@ The owner can remove the copy with
 `factory.org_conversation_share_revoke {connection, share}`. Each read checks
 membership and the source's current sharing permissions.
 
+For a local-only Afi transcript and hello feature `org_local_conversation_share`, call
+`factory.org_local_conversation_share {connection, agent, recipient}`. The
+engine reads the locally held transcript by ID and uploads a fixed copy of its
+saved person and agent messages as the authenticated member. The upload is
+bounded to 200 messages and a 1 MiB JSON request. Read and revoke the resulting
+share through the same methods. Reads recheck current membership and the
+organization's sharing policy.
+
 An engine whose hello carries `org_bots` can manage bot identities on an organization
 server. The server returns each secret in its minting answer once. Lists show token
 metadata and a short hint.
@@ -1822,6 +1845,15 @@ terminal chips or changes budget, approval steps, rounds, effort or security.
 The job title alone supplies the draft PR title. Existing jobs are not rewritten.
 The method, reply, `factory.job_actions` hello feature and error codes are unchanged.
 Factories without the separate-title capability retain their prior behavior.
+
+With hello feature `factory.chat_handoff`,
+`factory.chat_handoff {agent, factory, repo, title, assignee, text?, …}` takes
+the backlog options for `factory.job_create` (including `folder` in place of
+`repo`, `workstream`, and the optional retry `key`). It requires a named,
+locally held chat and an assignee. The job carries the source chat reference
+and its saved person and agent messages under the existing job text limit.
+The Factory applies the ordinary create permissions. The handoff queues the
+job in the backlog and spends nothing. The normal job-start flow applies.
 
 `factory.job_create` also accepts these optional fields. Engine capabilities are
 `create_issue`, `create_group` (group and milestone), `create_budget`,
@@ -3022,6 +3054,10 @@ removes them. The engine keeps them in memory for its lifetime and the chat's
 | `media.list` | `{agent, cursor, limit}` | `MediaPage` |
 | `media.resolve` | `{agent, expect_version, path}` | `MediaResult` |
 
+A media source may carry `task_id` (the recorded task reference, as in task reads) and `step_id`
+(the producer's step ID). Both are present only when recorded together at the
+task's tool invocation.
+
 ## members methods
 
 | method | params | result |
@@ -3300,6 +3336,10 @@ request at the stated route. Review the draft before saving it with
 | method | params | result |
 |---|---|---|
 | `search.all` | `{limit_per_group, query}` | `GroupsResult2` |
+
+A message hit carries its stored `role` and carries `tool_name` if supplied by
+the source. The conversation index continues to rank visible prose. Other
+result kinds omit both fields.
 
 With hello feature `search.jobs`, `search.all` includes a `job` group alongside
 `agent`, `crew`, `task` and `message`, including empty groups (`hits: []`).
@@ -3900,10 +3940,19 @@ Example row: `{"cell":"01M7H89T8KA9W804DZX67NFAAT","title":"Todo CLI in
 Python","here":false,"status":"running","crew":"da48d479ea82","crew_name":"Todo
 crew","crew_manager":true,...}`.
 
-Starting on a paired computer. `chats.start {destination, text, model}`
+Starting on a paired computer. `chats.start {destination, text, model, folder?, attachments?}`
 returns `{estimate: {usd, approval, expires_at}}` before any chat runs. The estimate
 covers one model exchange using the destination catalog's prices (8,000 input
-tokens for context and tools plus the message, and 2,000 output tokens). Actual
+tokens for context and tools plus the message, and 2,000 output tokens). The
+estimate reserves additional input for the optional folder and attachment
+context. The initiating engine advertises `chats.start_context`; the destination
+must support the same context fields. The destination resolves the folder using its ordinary workspace
+resolution. Attachments use the same source shape as `agents.create`. Picked
+file paths are absolute on the origin, and regular files (up to 32 KiB combined)
+are sent as bytes and saved under the destination chat's attachments directory.
+Links and pasted text travel with the same request. The paired request size
+limit still applies. Approval binds the resolved folder and the file contents.
+Actual
 charges depend on usage and the destination's usual spending limits apply. Send
 the identical request with `approval` after the user approves. The destination
 rechecks Type and creates the chat using its own workspace and approval policy.

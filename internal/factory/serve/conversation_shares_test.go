@@ -58,3 +58,26 @@ func TestAfiPaneCanBeSharedByItsOwner(t *testing.T) {
 		t.Fatalf("Afi copy = %+v", copy)
 	}
 }
+
+func TestLocalConversationCopyBelongsToAuthenticatedUploader(t *testing.T) {
+	o := newWSOrg(t)
+	const uploads = "/v1/conversation-shares/local"
+	entries := []api.SharedConversationLine{{At: "2026-11-29T17:00:00Z", Kind: "person", Text: "The launch is Tuesday."}}
+	var share api.ConversationShare
+	o.do(t, "santosh", "POST", uploads, -1, map[string]any{
+		"recipient": "abir", "title": "Afi", "entries": entries,
+	}, 201, &share)
+	if share.Owner != "santosh" || share.Recipient != "abir" {
+		t.Fatalf("share owner or recipient: %+v", share)
+	}
+	path := "/v1/conversation-shares/" + share.ID
+	var copy api.ConversationShareView
+	o.do(t, "abir", "GET", path, -1, nil, 200, &copy)
+	if len(copy.Entries) != 1 || copy.Entries[0] != entries[0] {
+		t.Fatalf("copy = %+v", copy)
+	}
+	o.do(t, "mia", "GET", path, -1, nil, 404, nil)
+	o.do(t, "abir", "DELETE", path, -1, nil, 404, nil)
+	o.do(t, "santosh", "DELETE", path, -1, nil, 204, nil)
+	o.do(t, "abir", "GET", path, -1, nil, 404, nil)
+}

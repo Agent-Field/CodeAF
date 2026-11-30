@@ -15,8 +15,8 @@ import (
 )
 
 type appChatStartLocalRequest struct {
-	Device string                  `json:"device"`
-	Params appwire.ChatStartParams `json:"params"`
+	Device string               `json:"device"`
+	Params appChatStartTransfer `json:"params"`
 }
 
 const appChatStartLocalMax = 64 << 10
@@ -74,11 +74,11 @@ func (b *appBackend) receiveLocalChatStart(parent context.Context, conn net.Conn
 	if row, ok := roster.Devices[ask.Device]; !ok || row.Revoked || ask.Device == s.Device.ID() {
 		return
 	}
-	got, err := b.acceptChatStart(ctx, ask.Device, ask.Params, func() bool { return s.GrantsRemoteType(ask.Device) })
+	got, err := b.acceptChatStart(ctx, ask.Device, appwire.ChatStartParams(ask.Params.ChatStartPayload), func() bool { return s.GrantsRemoteType(ask.Device) }, ask.Params.Files...)
 	_ = json.NewEncoder(conn).Encode(appChatStartAnswer(got, err))
 }
 
-func localChatStart(ctx context.Context, home, device string, p appwire.ChatStartParams) (appChatStartReply, error) {
+func forwardLocalChatStart(ctx context.Context, home, device string, p appChatStartTransfer) (appChatStartReply, error) {
 	path, err := appChatStartSocket(home)
 	if err != nil {
 		return appChatStartReply{}, err

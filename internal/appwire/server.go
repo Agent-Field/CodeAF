@@ -237,6 +237,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withDevicesFeatures(hello, engine)
 	hello = withPairFeatures(hello, engine)
 	hello = withChatsFeatures(hello, engine)
+	if _, ok := engine.(CheckoutFileReader); ok {
+		hello = withFeature(hello, "checkout.read")
+	}
+	if _, ok := engine.(FactoryChatHandoffWriter); ok {
+		hello = withFeature(hello, "factory.chat_handoff")
+	}
+	if _, ok := engine.(OrgLocalConversationSharer); ok {
+		hello = withFeature(hello, "org_local_conversation_share")
+	}
 	hello = withFactoryFeature(hello, engine)
 	hello = withSearchJobsFeature(hello, engine)
 	hello = withFactoryActorFeature(hello, engine)

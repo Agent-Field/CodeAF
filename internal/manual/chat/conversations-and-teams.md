@@ -602,3 +602,16 @@ aside while the other devices supply theirs. Provider keys saved on this compute
 stay here.` Only an explicit yes proceeds (`y` or `yes` in a terminal). Without a
 terminal, `--replace` goes ahead without asking and prints the receipt. With share
 teams off, replacement leaves this computer's teams as they are.
+
+## Share a local Afi transcript with an organization member
+
+Use the local transcript's sharing action and choose an organization member.
+The copy contains the saved messages from you and Afi at the time you share.
+The copy is read-only and you can revoke it. The upload can contain up to 200
+messages and must fit within 1 MiB.
+
+## Hand a chat to Factory
+
+Choose the Factory, repository, job title and owner. The job goes into the
+backlog with the named local chat's saved messages and a link to its source.
+Use the Factory's usual start action when you want it to begin.
