@@ -11,6 +11,7 @@ type OrgAgent struct {
 	Instructions string `json:"instructions,omitempty"`
 	Owner        string `json:"owner"`
 	OwnerName    string `json:"owner_name,omitempty"`
+	Crew         bool   `json:"crew,omitempty"`
 	// Roster is "" (only its person knows it), "asked" (waiting for the
 	// operator) or "org" (on the organization's list).
 	Roster string `json:"roster,omitempty"`

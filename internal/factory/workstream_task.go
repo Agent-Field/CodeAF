@@ -65,6 +65,7 @@ const (
 	// TaskByAgent is a named agent or crew (org-space DESIGN §4.1), by the
 	// id the workstream's agent list knows it under.
 	TaskByAgent = "agent"
+	TaskByCrew  = "crew"
 )
 
 // The kinds of event in a task's thread.
@@ -182,6 +183,7 @@ type TaskDoneBy struct {
 	// AgentID and Crew name a named agent or crew (Kind agent).
 	AgentID string `json:"agent_id,omitempty"`
 	Crew    bool   `json:"crew,omitempty"`
+	CrewID  string `json:"crew_id,omitempty"`
 }
 
 // AgentDoes is whether an agent does t: Afi, a chat's agent or a named agent
@@ -189,7 +191,7 @@ type TaskDoneBy struct {
 // Factory job starts at the Factory.
 func AgentDoes(t WorkstreamTask) bool {
 	switch t.DoneBy.Kind {
-	case TaskByAfi, TaskByChat, TaskByAgent:
+	case TaskByAfi, TaskByChat, TaskByAgent, TaskByCrew:
 		return true
 	}
 	return false
@@ -207,7 +209,7 @@ func DoerWords(d TaskDoneBy) string {
 	if d.Name != "" {
 		return d.Name
 	}
-	return firstNonEmptyWords(d.ID, d.AgentID, d.ChatID, d.Kind)
+	return firstNonEmptyWords(d.ID, d.AgentID, d.CrewID, d.ChatID, d.Kind)
 }
 
 // TaskCameFrom is where a task came from.
@@ -1006,8 +1008,12 @@ func checkDoneBy(d TaskDoneBy) error {
 		if strings.TrimSpace(d.AgentID) == "" || strings.TrimSpace(d.Name) == "" {
 			return TaskInvalid("an agent's task names the agent: its agent_id and its name")
 		}
+	case TaskByCrew:
+		if strings.TrimSpace(d.CrewID) == "" || strings.TrimSpace(d.Name) == "" {
+			return TaskInvalid("a crew's task names the crew: its crew_id and its name")
+		}
 	default:
-		return TaskInvalid(`done_by is afi, agent, chat, factory or person`)
+		return TaskInvalid(`done_by is afi, agent, chat, crew, factory or person`)
 	}
 	return nil
 }

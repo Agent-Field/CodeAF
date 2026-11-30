@@ -43,6 +43,12 @@ func (h *Handler) wakeTaskDoer(ws factory.OrgWorkstream, t factory.WorkstreamTas
 			return errAgentNotHere
 		}
 		return h.runTaskTurn(ws, t, starter, agentTaskWords(a.Name, a.Brief, t))
+	case factory.TaskByCrew:
+		a, ok := h.taskCrew(ws, t.DoneBy.CrewID)
+		if !ok {
+			return errCrewNotHere
+		}
+		return h.runTaskTurn(ws, t, starter, agentTaskWords(a.Name, a.Brief, t))
 	case factory.TaskByChat:
 		return h.runTaskTurn(ws, t, starter, agentTaskWords(firstNonEmpty(t.DoneBy.Name, "the chat's agent"), "", t))
 	}
@@ -51,5 +57,5 @@ func (h *Handler) wakeTaskDoer(ws factory.OrgWorkstream, t factory.WorkstreamTas
 
 // wakeRefused reports whether err is a start the doer could not take.
 func wakeRefused(err error) bool {
-	return errors.Is(err, errTaskBusy) || errors.Is(err, errTaskNoRunner) || errors.Is(err, errAgentNotHere)
+	return errors.Is(err, errTaskBusy) || errors.Is(err, errTaskNoRunner) || errors.Is(err, errAgentNotHere) || errors.Is(err, errCrewNotHere)
 }

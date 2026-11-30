@@ -55,6 +55,9 @@ type chatMeta struct {
 
 func (h *Handler) chatRoutes() {
 	h.route("/v1/workstreams/{id}/chats", map[string]http.HandlerFunc{http.MethodGet: h.listAgentChats, http.MethodPost: h.createAgentChat})
+	h.route("/v1/workstreams/{id}/chats/{chat}/project", map[string]http.HandlerFunc{http.MethodPost: h.makeChatProject})
+	h.route("/v1/workstreams/{id}/chats/{chat}/always-on", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOn})
+	h.route("/v1/workstreams/{id}/chats/{chat}/crew", map[string]http.HandlerFunc{http.MethodPost: h.bringChatHelpers})
 }
 
 // chatsDir is where person's chats in ws live.
@@ -181,7 +184,7 @@ func (h *Handler) myChats(ws, person string) []api.AgentChat {
 	if err != nil {
 		return out
 	}
-	var agents factory.OrgAgents
+	agents, _ := h.config.Store.OrgAgents()
 	for _, e := range entries {
 		if !e.IsDir() || !chatIDPattern.MatchString(e.Name()) {
 			continue
@@ -194,10 +197,11 @@ func (h *Handler) myChats(ws, person string) []api.AgentChat {
 		state := h.agentOfLocked(agentSeat{ws, person, e.Name()}).state.State
 		h.agentDesk.mu.Unlock()
 		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
-		if m.Agent != "" {
-			if agents == nil {
-				agents, _ = h.config.Store.OrgAgents()
-			}
+		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
+			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
+			row.AlwaysOn = true
+			row.Crew = a.Helper != ""
+		} else if m.Agent != "" {
 			// A deleted agent still names its chat, so the chat stays readable.
 			name := "An agent that was deleted"
 			if a, ok := agents[m.Agent]; ok {
@@ -224,7 +228,10 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := h.orgActor(r)
-	h.write(w, http.StatusOK, api.AgentChatList{Chats: h.myChats(ws.ID, me), Others: h.othersChats(ws, me)})
+	h.write(w, http.StatusOK, api.AgentChatList{
+		Chats: h.myChats(ws.ID, me), Others: h.othersChats(ws, me),
+		Actions: &api.AgentChatActions{Move: true, Project: true, AlwaysOn: !ws.Space && h.config.WorkstreamAgent != nil, Crew: h.config.WorkstreamAgent != nil},
+	})
 }
 
 // othersChats are the chats in ws of everyone but me, newest activity first:
@@ -439,12 +446,22 @@ func (h *Handler) chatPersona(ws factory.OrgWorkstream, s agentSeat) (*AgentPers
 		return nil, nil
 	}
 	m, ok := readChatMeta(h.chatDir(s.ws, s.person, s.chat))
-	if !ok || m.Agent == "" {
+	if !ok {
+		return nil, nil
+	}
+	agents, err := h.config.Store.OrgAgents()
+	if err != nil {
+		return nil, err
+	}
+	if a, found := alwaysOnChatAgent(agents, s.person, s.chat); found {
+		return &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Helper: a.Helper}, nil
+	}
+	if m.Agent == "" {
 		return nil, nil
 	}
 	a, usable := h.chatAgent(ws, s.person, m.Agent)
 	if !usable {
 		return nil, chatAgentGone{name: a.Name}
 	}
-	return &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Instructions}, nil
+	return &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Helper: a.Helper}, nil
 }

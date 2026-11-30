@@ -31,14 +31,18 @@ const (
 
 // OrgAgent is one agent kept by an organization's server.
 type OrgAgent struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Instructions string    `json:"instructions"`
-	Owner        string    `json:"owner"`
-	Roster       string    `json:"roster,omitempty"`
-	Team         string    `json:"team,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Instructions string `json:"instructions"`
+	Owner        string `json:"owner"`
+	OriginChat   string `json:"origin_chat,omitempty"`
+	// Helper is the brief of the other member when this agent manages a crew.
+	Helper      string    `json:"helper,omitempty"`
+	CrewProject string    `json:"crew_project,omitempty"`
+	Roster      string    `json:"roster,omitempty"`
+	Team        string    `json:"team,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // OrgAgents is every agent, by id.

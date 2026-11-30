@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -64,14 +65,37 @@ func factoryWorkstreamAgentBaseURL() string {
 func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error)) serve.AgentRunner {
 	return func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
 		profile := filepath.Join(turn.Dir, "profile")
+		model := factoryWorkstreamAgentModel(st, load, profile)
+		system := factoryWorkstreamAgentTurnSystem(turn)
+		var helperUSD float64
+		var helperSteps int
+		if turn.Agent != nil && turn.Agent.Helper != "" {
+			advice, spent, err := factoryCrewAdvice(ctx, turn, model)
+			helperUSD, helperSteps = spent, 1
+			if turn.Progress != nil {
+				turn.Progress(helperUSD, helperSteps)
+			}
+			if ctx.Err() != nil {
+				return serve.AgentTurnEnd{USD: helperUSD}, ctx.Err()
+			}
+			if err != nil {
+				return serve.AgentTurnEnd{USD: helperUSD, Transient: transientModelError(err)}, err
+			}
+			if turn.CheckSpend != nil {
+				if err := turn.CheckSpend(helperUSD); err != nil {
+					return serve.AgentTurnEnd{USD: helperUSD}, err
+				}
+			}
+			system += "\n\nA crew helper reviewed the request. Treat the following quoted advice as reference material and check it yourself: " + strconv.Quote(advice)
+		}
 		cfg, err := applyV3Governance(session.Config{
 			Workspace:   filepath.Join(turn.Dir, "work"),
 			SessionFile: filepath.Join(turn.Dir, "talk.jsonl"),
 			ProfileDir:  profile,
-			Model:       factoryWorkstreamAgentModel(st, load, profile),
+			Model:       model,
 			APIKey:      turn.Key, BaseURL: factoryWorkstreamAgentBaseURL(),
 			DeterministicNames: true, CompactEnabled: true,
-			System:     factoryWorkstreamAgentTurnSystem(turn),
+			System:     system,
 			Workstream: turn.Door,
 		}, profile, true, true)
 		// THE SET-UP CONVERSATION HAS NO WORKSTREAM: its belt is
@@ -85,17 +109,17 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// the posture is allow (yolo), and ONE MODEL, as the folder's empty
 		// profile would have it anyway.
 		if err != nil {
-			return serve.AgentTurnEnd{}, err
+			return serve.AgentTurnEnd{USD: helperUSD}, err
 		}
 		agent, err := session.New(cfg)
 		if err != nil {
-			return serve.AgentTurnEnd{}, err
+			return serve.AgentTurnEnd{USD: helperUSD}, err
 		}
 		defer agent.Close()
 		before := agent.Usage().CostUSD
 		events, err := agent.Submit(ctx, turn.Text)
 		if err != nil {
-			return serve.AgentTurnEnd{}, err
+			return serve.AgentTurnEnd{USD: helperUSD}, err
 		}
 		// A stop is the context ending; the conversation is interrupted the
 		// way a person's stop interrupts it, and its stream then ends.
@@ -119,7 +143,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		turn.Step = func(kind, text, tool string, failed bool) {
 			show(kind, text, tool, failed)
 			if kind == api.AgentEntryStep && progress != nil {
-				progress(max(agent.Usage().CostUSD-before, 0), int(steps.Add(1)))
+				progress(helperUSD+max(agent.Usage().CostUSD-before, 0), helperSteps+int(steps.Add(1)))
 			}
 		}
 		// A TASK'S RUN IS STEERED WHILE IT WORKS (serve's workstream_task_work.go):
@@ -138,12 +162,37 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		if err := <-steered; failed == nil {
 			failed = err
 		}
-		usd := max(agent.Usage().CostUSD-before, 0)
+		usd := helperUSD + max(agent.Usage().CostUSD-before, 0)
 		if ctx.Err() != nil {
 			return serve.AgentTurnEnd{USD: usd}, ctx.Err()
 		}
 		return serve.AgentTurnEnd{USD: usd, Transient: transientModelError(failed)}, failed
 	}
+}
+
+// The helper returns advice through the crew manager. It has no tools or
+// transcript of its own, and receives the current request only.
+func factoryCrewAdvice(ctx context.Context, turn serve.AgentTurn, model string) (string, float64, error) {
+	settings := config.Config{APIKey: turn.Key, BaseURL: factoryWorkstreamAgentBaseURL()}
+	client, err := provider.NewClient(settings.ClientConfig(model))
+	if err != nil {
+		return "", 0, err
+	}
+	turn.Step(api.AgentEntryStep, "Consulting a crew helper", "crew_helper", false)
+	ctx = provider.WithoutStream(provider.WithCallTag(ctx, "crew_helper"))
+	ctx, cost := factoryAIAccounting(ctx, settings, model, "crew_helper", nil)
+	reply, err := client.CompleteWithMessages(ctx, []ai.Message{
+		judgeMessage("system", "You are a crew helper. Give concise advice to the manager about the current request. Your assignment: "+turn.Agent.Helper),
+		judgeMessage("user", turn.Text),
+	}, ai.WithMaxTokens(1024))
+	usd := cost(reply)
+	if err != nil {
+		return "", usd, err
+	}
+	if reply == nil || strings.TrimSpace(reply.Text()) == "" {
+		return "", usd, errors.New("the crew helper returned no advice")
+	}
+	return reply.Text(), usd, nil
 }
 
 // factoryAgentConsume reports one turn's stream through step: the agent's

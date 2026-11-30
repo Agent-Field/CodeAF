@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -238,5 +239,56 @@ func TestTheServerAgentWithWorkCarriesTheTaskToolsAndRaisesAnAsk(t *testing.T) {
 	}
 	if !strings.Contains(system, "Decisions is the first row in Files") || !strings.Contains(system, "Never write an id") {
 		t.Errorf("the server's prompt lacks the wording rule")
+	}
+}
+
+func TestTheServerAgentConsultsCrewHelperBeforeManager(t *testing.T) {
+	var helper, manager atomic.Bool
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "You are a crew helper") {
+			helper.Store(true)
+			if len(req.Tools) != 0 || len(req.Messages) != 2 || req.Messages[1].Content != "Plan the release." {
+				t.Errorf("helper received %+v", req)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Verify the rollout metrics.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.03}}\n\ndata: [DONE]\n\n")
+			return
+		}
+		if len(req.Tools) > 0 && len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "Verify the rollout metrics.") {
+			manager.Store(true)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The rollout metrics are in the plan.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.02}}\n\ndata: [DONE]\n\n")
+	}))
+	defer model.Close()
+	saved := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = model.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = saved })
+
+	run := factoryWorkstreamAgent(nil, nil)
+	end, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Release", Turn: "turn_1", Asker: "mia",
+		Text: "Plan the release.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{},
+		Agent: &serve.AgentPersona{Name: "Release crew", Instructions: "Plan the release.", Helper: "Review rollout metrics."},
+		Step:  func(string, string, string, bool) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !helper.Load() || !manager.Load() || end.USD < 0.049 || end.USD > 0.051 {
+		t.Fatalf("helper called=%t manager used advice=%t spend=%v", helper.Load(), manager.Load(), end.USD)
 	}
 }

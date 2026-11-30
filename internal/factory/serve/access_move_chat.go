@@ -30,7 +30,7 @@ func (e chatMoveRefusal) Error() string { return e.words }
 func (h *Handler) moveAccessChat(w http.ResponseWriter, r *http.Request, id, to string) {
 	var out api.ResourceMoved
 	var audience itemAudience
-	var by string
+	var by, from string
 	err := h.config.Store.WithResourceMove(func(move store.ResourceMove) error {
 		// Re-read permissions under the writer lock because a queued move
 		// may have waited behind a share change or another move.
@@ -39,7 +39,12 @@ func (h *Handler) moveAccessChat(w http.ResponseWriter, r *http.Request, id, to 
 			return err
 		}
 		by = v.Handle
-		out, audience, err = h.moveChat(move, v, id, to)
+		if row, found, err := h.config.Store.Resource(chatKind, id); err != nil {
+			return err
+		} else if found {
+			from = row.Parent.ID
+		}
+		out, audience, err = h.moveChat(move, v, id, to, nil)
 		return err
 	})
 	var refusal chatMoveRefusal
@@ -51,12 +56,13 @@ func (h *Handler) moveAccessChat(w http.ResponseWriter, r *http.Request, id, to 
 		h.fail(w, http.StatusInternalServerError, "The chat could not be moved.")
 	default:
 		h.publishAccessEvent(out.Resource.ResourceRef, by, audience)
+		h.publishMovedChat(from, to, by, id)
 		h.recordOrg(r, record.ResourceAccessChanged, "moved", orgObjectResource+chatKind+"/"+id, "")
 		h.write(w, http.StatusOK, out)
 	}
 }
 
-func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string) (out api.ResourceMoved, audience itemAudience, err error) {
+func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string, project *factory.OrgWorkstream) (out api.ResourceMoved, audience itemAudience, err error) {
 	row, found, err := h.config.Store.Resource(chatKind, id)
 	if err != nil {
 		return out, audience, err
@@ -75,12 +81,23 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string) (ou
 	if v.Agent != nil || !v.owns(item) || !can(v, item, acl.VerbManage) {
 		return out, audience, chatMoveRefusal{http.StatusForbidden, "Only the person who owns this chat can move it, and they need permission to manage it."}
 	}
-	if row.Parent.ID == to {
+	if project == nil && row.Parent.ID == to {
 		return out, audience, chatMoveRefusal{http.StatusConflict, "it is already there"}
 	}
-	dest, err := h.chatMoveDestination(v, to)
-	if err != nil {
-		return out, audience, err
+	var dest factory.OrgWorkstream
+	if project == nil {
+		dest, err = h.chatMoveDestination(v, to)
+		if err != nil {
+			return out, audience, err
+		}
+	} else {
+		if src.ID != to || v.Handle == "" || !v.canWrite(src) {
+			return out, audience, chatMoveRefusal{http.StatusNotFound, errChatNotHere.Error()}
+		}
+		if src.ArchivedAt != nil {
+			return out, audience, chatMoveRefusal{http.StatusConflict, workstreamArchivedWords}
+		}
+		dest = *project
 	}
 
 	h.agentDesk.mu.Lock()
@@ -89,8 +106,23 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string) (ou
 	if a := h.agentDesk.agents[seat]; a != nil && (a.state.State != api.AgentIdle || !a.runEnded()) {
 		return out, audience, chatMoveRefusal{http.StatusConflict, chatMoveBusy}
 	}
-	if !h.chatExists(seat) {
+	meta, found := readChatMeta(h.agentDir(seat))
+	if !found {
 		return out, audience, chatMoveRefusal{http.StatusNotFound, "resource not found"}
+	}
+	if project != nil && meta.Agent != "" {
+		agents, err := h.config.Store.OrgAgents()
+		if err != nil {
+			return out, audience, err
+		}
+		if _, converted := alwaysOnChatAgent(agents, seat.person, id); !converted {
+			agent, ok := agents[meta.Agent]
+			if !ok || !agentUsableBy(v.Handle, agent) {
+				return out, audience, chatMoveRefusal{http.StatusConflict, "The named agent cannot be shared into a new project."}
+			}
+			dest.Agents = []factory.WorkstreamAgentLink{{Agent: agent.ID, By: v.Handle, At: dest.CreatedAt}}
+			*project = dest
+		}
 	}
 	destSeat := agentSeat{dest.ID, row.Owner.ID, id}
 	fromDir, toDir := h.agentDir(seat), h.agentDir(destSeat)
@@ -104,11 +136,23 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string) (ou
 	if dest.Space {
 		next.Visibility = acl.Private
 	}
-	previous, err := move.MoveResource(next, dest.Space)
+	var previous store.Resource
+	if project == nil {
+		previous, err = move.MoveResource(next, dest.Space)
+	} else {
+		var grant *acl.Grant
+		if v.acc.rules().Visibility(ItemWorkstream) == acl.Org {
+			grant = orgDefaultGrant(v.acc.rules(), workstreamResource(dest).ref, dest.CreatedAt)
+		}
+		previous, err = move.MakeProjectWithChat(next, dest, grant, v.acc.rules().Rev)
+	}
 	if err != nil {
 		return out, audience, err
 	}
 	if err := renameChatFolder(fromDir, toDir); err != nil {
+		if project != nil {
+			return out, audience, errors.Join(err, move.UndoNewProject(previous, dest.ID))
+		}
 		return out, audience, errors.Join(err, move.RestoreResource(previous))
 	}
 	delete(h.agentDesk.agents, seat)
@@ -253,4 +297,10 @@ func (h *Handler) reconcileChatFolder(id string) error {
 		}
 		return err
 	})
+}
+
+func (h *Handler) publishMovedChat(from, to, person, chat string) {
+	for _, ws := range []string{from, to} {
+		h.publishAgent(agentSeat{ws, person, chat}, api.AgentEvent{AgentState: &api.AgentState{State: api.AgentIdle}})
+	}
 }

@@ -41,6 +41,9 @@ Only the person whose chat it is can move it, to a workstream they can edit or t
 
 Pages and files do not move this way: they keep **Move to workstream…** (see "Moving a document from My space into a workstream"). Afi's pane and a task's working conversation belong to their workstream and cannot be moved.
 
+
+**Make this a project** creates a project and moves your chat into it. The conversation stays yours, and the work it makes there is shared under the new project's rules. Existing files and tasks stay where they were made. If the chat uses a named agent, you must have permission to share that agent into the new project.
+
 ## A share that runs out — give someone access until a date, what happens when it ends, and who hears about it
 
 A grant can end on a date. From that moment it grants nothing, whether or not anything has noticed. The organization's server also checks for grants that ran out, at the next end date and at least once a minute, and tells the people who lost access, so their list drops the thing without a refresh; it tells nobody else, and tells each thing once. A grant that ran out while the server was off is announced the next time it starts. A grant is refused when its end date is not in the future ("an expiry must be later than now"). The record of an ended grant stays; it simply shows as ended.

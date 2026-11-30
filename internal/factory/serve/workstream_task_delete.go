@@ -154,5 +154,5 @@ func (h *Handler) restoreWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		h.keepTaskSession(key)
 	}
 	h.publishTasks(ws, h.orgActor(r), append(changed, restored)...)
-	h.write(w, 200, restored)
+	h.write(w, 200, taskForClient(r, restored))
 }

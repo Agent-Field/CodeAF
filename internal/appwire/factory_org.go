@@ -48,10 +48,11 @@ const (
 // the route (already escaped), the JSON body if any, and the rev a guarded
 // write sends as If-Match.
 type OrgRequest struct {
-	Method  string
-	Path    string
-	Body    any
-	IfMatch string
+	Method       string
+	Path         string
+	Body         any
+	IfMatch      string
+	TaskCrewDoer bool
 	// IdempotencyKey, when set, is sent as Idempotency-Key so a POST that is
 	// sent again answers what it answered the first time (spend, once).
 	IdempotencyKey string
@@ -217,8 +218,9 @@ type OrgSharePreview struct {
 // contract's word; factory, the word every older factory.* method takes, is
 // read when connection is absent so neither spelling is a trap.
 type OrgConn struct {
-	Connection string `json:"connection"`
-	Factory    string `json:"factory,omitempty"`
+	Connection   string `json:"connection"`
+	Factory      string `json:"factory,omitempty"`
+	TaskCrewDoer bool   `json:"task_crew_doer,omitempty"`
 }
 
 // OrgWorkstreamsParams is factory.org_workstreams's ask. Archived asks for the
@@ -229,6 +231,8 @@ type OrgWorkstreamsParams struct {
 	OrgConn
 	Archived bool `json:"archived,omitempty"`
 }
+
+func (c OrgConn) taskCrewDoer() bool { return c.TaskCrewDoer }
 
 func (c OrgConn) id() (string, error) {
 	id := strings.TrimSpace(c.Connection)
@@ -526,6 +530,9 @@ func orgMethod[P interface{ id() (string, error) }, R any](name string, build fu
 		req, err := build(p)
 		if err != nil {
 			return nil, err
+		}
+		if client, ok := any(p).(interface{ taskCrewDoer() bool }); ok {
+			req.TaskCrewDoer = client.taskCrewDoer()
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()

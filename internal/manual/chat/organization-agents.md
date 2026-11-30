@@ -20,7 +20,7 @@ In a workstream you can chat with any agent that workstream lists (below). If th
 
 The Agents part of a workstream's People and rules lists Afi first, then each agent the workstream may use. Anyone who can edit the workstream can add one (**Add an agent**: from your own, or from the organization's list) or take one off. You can always take your own agent off a workstream. A workstream lists 50 agents at most, and My space takes none: your agents are already there.
 
-These are the agents a task in that workstream may be given to. Ask Afi ("give the launch post to Copywriter") and it makes the task with that agent as its doer; when the task starts, the organization's server runs it as that agent, with the agent's instructions and the task's request, never a private chat. An agent the workstream has not added is refused, and one taken off the workstream, or deleted, stops being offered at once. No screen offers an agent as a doer: the Done by choices are Afi, your chats, you and the workstream's people.
+These are the agents a task in that workstream may be given to. Ask Afi ("give the launch post to Copywriter") and it makes the task with that agent as its doer; when the task starts, the organization's server runs it as that agent, with the agent's instructions and the task's request, never a private chat. An agent the workstream has not added is refused, and one taken off the workstream, or deleted, stops being offered at once. Add task and Done by list the agents and crews the project can use when its server can run them.
 
 ## The organization's list of agents — asking the operator to approve an agent for everyone
 
@@ -34,6 +34,10 @@ Nothing, until you ask for the organization's list. An agent you keep to yoursel
 
 When the operator removes someone from the organization, their agents go to the heir with the rest of their space. Workstreams they shared an agent into keep it, now shared by the heir.
 
-## What agents in an organization cannot do yet
+## Switch Always on or Bring in helpers in a project chat
 
-There are no crews in an organization: an agent works alone. Only Afi gives a task to a named agent, and only to one on the workstream's Agents list. Agents cannot be moved into a workstream (only shared). An agent cannot be given tools beyond those a chat in that place has.
+In your project chat, open the doer menu and choose **Switch Always on**. Give the agent a name and instructions. It keeps its conversation and memory in place and gains a private entry under your agents. The project's standing orders stay in the project. A chat that's answering needs to finish or stop first.
+
+**Bring in helpers** makes a two-member crew from your chat. Name the crew, tell its manager what to do, and write the helper's brief. The helper gives advice to the manager on the current request. The manager has the project's usual tools and works under its usual rules and budget. From a project, this also adds a crew doer to the project's Agents list. A task the crew does starts from the task's brief and has its own run. The chat's history stays with you.
+
+An agent cannot be given tools beyond those a chat in that place has.

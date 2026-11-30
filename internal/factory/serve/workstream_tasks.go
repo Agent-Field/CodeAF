@@ -200,7 +200,7 @@ func (h *Handler) listWorkstreamTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	h.fillForYou(ws, v, all)
 	h.fillRead(ws, all)
-	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: all})
+	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: tasksForClient(r, all)})
 }
 
 // oneTask is the workstream and the task the path names, with every task of
@@ -228,7 +228,7 @@ func (h *Handler) getWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		one := []factory.WorkstreamTask{t}
 		h.fillForYou(ws, v, one)
 		h.fillRead(ws, one)
-		h.write(w, http.StatusOK, one[0])
+		h.write(w, http.StatusOK, taskForClient(r, one[0]))
 	}
 }
 
@@ -317,7 +317,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a Factory task is its job: add the job to the workstream instead")
 		return
 	}
-	if body.DoneBy.Kind == factory.TaskByAgent {
+	if body.DoneBy.Kind == factory.TaskByAgent || body.DoneBy.Kind == factory.TaskByCrew {
 		d, err := h.checkDoer(ws, body.DoneBy)
 		if h.taskRefused(w, err) {
 			return
@@ -380,7 +380,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, "added task", made.ID)
 	h.publishTasks(ws, h.orgActor(r), made)
-	h.write(w, http.StatusCreated, nameTask(h.personNames(), made))
+	h.write(w, http.StatusCreated, taskForClient(r, nameTask(h.personNames(), made)))
 }
 
 // readTasksIn is readTasks with the kept tasks read inside a write. jobs are
@@ -515,7 +515,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		r2.SetPathValue("id", target.ID)
 		_, _, t, _, ok := h.oneTask(w, r2)
 		if ok {
-			h.write(w, http.StatusOK, t)
+			h.write(w, http.StatusOK, taskForClient(r, t))
 		}
 		return
 	}
@@ -670,7 +670,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if target.ID != "" {
 		h.publishTasks(target, h.orgActor(r), out.Task)
 	}
-	h.write(w, http.StatusOK, nameTask(h.personNames(), out.Task))
+	h.write(w, http.StatusOK, taskForClient(r, nameTask(h.personNames(), out.Task)))
 }
 
 func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
@@ -794,7 +794,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// The last Ask is answered: Afi goes on with the answer in hand.
 		h.resumeTaskRun(ws, change.Task, v.Handle, answeredWords(change.Task, asked, answerLine(asked, body), by.Name))
 	}
-	h.write(w, http.StatusOK, fresh)
+	h.write(w, http.StatusOK, taskForClient(r, fresh))
 }
 
 // answerLine is the answer in the words the person chose: the option's label,
@@ -996,7 +996,7 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 		h.publishTasks(ws, h.orgActor(r), started...)
 	}
 	nameTasks(h.personNames(), started)
-	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: started})
+	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: tasksForClient(r, started)})
 }
 
 // startTask marks one ready task running as v, with its doer woken inside the
