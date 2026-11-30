@@ -173,8 +173,7 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 		}
 		change := overrides[page.ID]
 		page.Review = change.Review
-		page.ReviewPending = reviewable(page) && (change.Review == nil || reviewFingerprint(page) != change.ReviewFingerprint)
-		page.Collection = pageCollection(page)
+		page.ReviewPending = change.Review != nil && reviewable(page) && reviewFingerprint(page) != change.ReviewFingerprint
 		visible[page.ID] = !page.Draft
 		kept = append(kept, page)
 	}

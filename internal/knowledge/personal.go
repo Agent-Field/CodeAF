@@ -244,6 +244,21 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 	if err = storePages(tx, pages); err != nil {
 		return err
 	}
+	// Keep the existing revision and publication path for vaults that have
+	// no human metadata. The compiler's idle cycle does not need to read back
+	// its just-written article payload to compute a separate metadata hash.
+	if len(overrides) == 0 {
+		var hasCollections bool
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM collections)").Scan(&hasCollections); err != nil {
+			return err
+		}
+		if !hasCollections {
+			if err = saveState(tx, "revision", document{"value": identity(effective)}); err != nil {
+				return err
+			}
+			return saveState(tx, "published", effective)
+		}
+	}
 	if err = saveState(tx, "published", effective); err != nil {
 		return err
 	}
