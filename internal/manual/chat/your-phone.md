@@ -65,7 +65,7 @@ It can:
 It cannot:
 
 - answer a question that would do something that cannot be undone, such as deleting or publishing, unless you confirm with Face ID or your fingerprint on the phone. Without that the computer refuses it;
-- be set to watch or type with `w` and `t` in `/devices`: on a phone row they say `this is set on the phone`, and `codeaf devices permit` on a phone says the same;
+- have its local Watch and Type switches edited from the terminal. The phone row in `/devices` points to `codeaf devices permit`;
 - lead the computers: a phone cannot be the coordinating computer;
 - reach your keys, your files or your folders: they stay on your computers.
 
@@ -114,7 +114,9 @@ A paired phone can ask an awake computer for recent messages, questions and
 work. The computer checks that the phone can watch and that it holds the chat.
 If the computer is asleep, the phone can show its last saved view. Type governs
 queued actions such as sending, starting and answering on that computer. A
-queued action refused because Type is off reports `type_denied`.
+queued action refused because Type is off reports `type_denied`. Use
+`codeaf devices permit <phone> --watch off` or
+`codeaf devices permit <phone> --drive off` on the executor to change a switch.
 
 ## Needs you and changes on a phone
 

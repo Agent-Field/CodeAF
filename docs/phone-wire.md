@@ -46,7 +46,8 @@ its own cursor and checks the holder at read time.
 Live errors include `bad_call`, `method_denied`, `watch_denied`,
 `not_holder`, `grant_unavailable`, `directory_unavailable`, `unavailable`,
 `response_too_large`, `cursor_reset`, and `failed`. The executor intersects
-Watch and Type with the signed read and write grants. A queue write refused
+Watch and Type with the signed read and write grants. Set these local switches
+with `codeaf devices permit <phone>` on the executor. A queue write refused
 by the local Type switch settles as `refused/type_denied`. Watch off stops
 new snapshot publication. Previously published encrypted snapshots can remain
 readable until their relay expiry.
