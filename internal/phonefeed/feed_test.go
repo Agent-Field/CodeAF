@@ -38,3 +38,27 @@ func TestPhoneFeedPagesAndReportsRemovalAndRevision(t *testing.T) {
 		t.Fatalf("cross-view cursor: %v", err)
 	}
 }
+
+func TestPhoneFeedRetainsBaselineAcrossPageAllocationAtCapacity(t *testing.T) {
+	var feed Feed
+	now := time.Now()
+	baseline, err := feed.Read("caller", "needs", Params{}, []Row{{ID: "a", Kind: "decision", State: "waiting"}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < maxCursors; i++ {
+		_, err := feed.Read("another", "needs", Params{}, []Row{{ID: "a", At: now.Add(time.Duration(i))}}, now.Add(time.Duration(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []Row{{ID: "b", Kind: "decision", State: "waiting"}}
+	page, err := feed.Read("caller", "changes", Params{Cursor: baseline.Cursor, Limit: 1}, rows, now.Add(time.Second))
+	if err != nil || len(page.Events) != 1 || page.Events[0].ID != "a" || page.Events[0].Kind != "removed" || page.Next == "" {
+		t.Fatalf("delta lost its baseline: %+v, %v", page, err)
+	}
+	last, err := feed.Read("caller", "changes", Params{Cursor: page.Next, Limit: 1}, rows, now.Add(time.Second))
+	if err != nil || len(last.Events) != 1 || last.Events[0].ID != "b" {
+		t.Fatalf("delta could not resume: %+v, %v", last, err)
+	}
+}

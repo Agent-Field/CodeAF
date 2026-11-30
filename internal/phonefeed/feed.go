@@ -152,7 +152,7 @@ func (f *Feed) Read(scope, method string, params Params, rows []Row, now time.Ti
 	if err != nil {
 		return Page{}, err
 	}
-	p.Cursor, err = f.remember(current)
+	p.Cursor, err = f.remember(current, base)
 	if err != nil {
 		return Page{}, err
 	}
@@ -227,7 +227,7 @@ func (f *Feed) resume(scope, method, cursor string, current snapshot, now time.T
 	return
 }
 
-func (f *Feed) remember(current snapshot) (string, error) {
+func (f *Feed) remember(current snapshot, baseline string) (string, error) {
 	if f.history == nil {
 		f.history = map[string]snapshot{}
 	}
@@ -236,7 +236,8 @@ func (f *Feed) remember(current snapshot) (string, error) {
 		if snap.scope == current.scope && snap.digest == current.digest {
 			return token, nil
 		}
-		if oldest == "" || snap.at.Before(f.history[oldest].at) {
+		// Keep the baseline through allocation of the token used by this delta.
+		if token != baseline && (oldest == "" || snap.at.Before(f.history[oldest].at)) {
 			oldest = token
 		}
 	}
