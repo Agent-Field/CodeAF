@@ -160,8 +160,9 @@ Registration takes `v: 1`, `token` (hex APNs device token), `key` (base64
 of 32 random bytes generated for this registration), and optional
 `quiet_until` (RFC 3339, at most 30 days ahead), `daily_limit` (0–50,
 default 12, reset at UTC midnight), `follow` (up to 32 changes row IDs),
-and `activities` (up to eight followed row IDs to ActivityKit update-token
-mappings). Refresh the registration when iOS rotates a token. Scope the
+and `activities` (up to eight followed row IDs mapped to ActivityKit
+update tokens). Personal work rows can include `task:<id>`, `crew:<id>`
+and `job:<id>`, subject to the work grant. Refresh the registration when iOS rotates a token. Scope the
 key and dedupe state to this registration. An Org registration ends with
 its session and the server checks visibility again before sending.
 

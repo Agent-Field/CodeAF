@@ -79,7 +79,7 @@ func (h *Handler) orgPhoneAsideCommit(w http.ResponseWriter, r *http.Request) {
 			}
 			return phoneops.Result{State: "refused", Reason: "evidence_unavailable"}, nil
 		}
-		if r.Context().Value(authErrorKey{}).(*authErrorState).err != nil {
+		if auth, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok && auth.err != nil {
 			return phoneops.Result{State: "refused", Reason: "evidence_unavailable"}, nil
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)

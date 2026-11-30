@@ -148,7 +148,7 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		excerpt, found := phonehistory.Excerpt(text, query)
-		if !found {
+		if !found && row.Kind != "message" {
 			excerpt, found = phonehistory.Excerpt(row.Title, query)
 		}
 		if !found {

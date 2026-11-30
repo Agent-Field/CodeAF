@@ -88,6 +88,54 @@ func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phone
 		ref := phonefeed.Ref{Kind: "executor", ID: r.cfg.Signer.Cert().DeviceID()}
 		rows = append(rows, phonefeed.Row{ID: "spend:" + ref.ID, Revision: phonefeed.Revision(spend), Object: ref, Source: ref, Kind: "spend", USD: &spend.TodayUSD})
 	}
+	if slices.Contains(c.Methods, clientproto.MethodWork) {
+		if slices.Contains(c.Reads, "tasks.list") {
+			for id := range held {
+				tasks, err := r.cfg.Engine.ListTasks(id)
+				if err != nil && !isAppwireNotFound(err) {
+					return nil, "failed"
+				}
+				for _, task := range tasks {
+					if task.Agent != id || task.Dismissed {
+						continue
+					}
+					ref := phonefeed.Ref{Kind: "agent_task", ID: task.ID}
+					row := phonefeed.Row{ID: "task:" + task.ID, Kind: "task", Object: ref, Source: phonefeed.Ref{Kind: "chat", ID: id},
+						State: task.State, Title: phonefeed.DisplayText(task.Title, 240), At: task.UpdatedAt, USD: task.SpentUSD}
+					row.Revision = phonefeed.Revision(struct {
+						Row    phonefeed.Row
+						Line   string
+						Steps  *int
+						Paused bool
+					}{row, task.Line, task.Steps, task.Paused})
+					rows = append(rows, row)
+				}
+			}
+		}
+		if crews, ok := r.cfg.Engine.(appwire.Crewer); ok && slices.Contains(c.Reads, "agents.list") {
+			teams, err := crews.CrewList(true)
+			if err != nil {
+				return nil, "failed"
+			}
+			heldIDs := slices.Collect(maps.Keys(held))
+			for _, team := range teams {
+				if team.ArchivedAt != nil || !phoneCrewHeld(team, heldIDs) {
+					continue
+				}
+				ref := phonefeed.Ref{Kind: "crew", ID: team.ID}
+				row := phonefeed.Row{ID: "crew:" + team.ID, Kind: "crew", Object: ref, Source: ref,
+					State: team.State, Title: phonefeed.DisplayText(team.Name, 240)}
+				if team.IdleSince != nil {
+					row.At = *team.IdleSince
+				}
+				row.Revision = phonefeed.Revision(struct {
+					Row     phonefeed.Row
+					Members []appwire.CrewMember
+				}{row, team.Members})
+				rows = append(rows, row)
+			}
+		}
+	}
 	if f, ok := r.cfg.Engine.(PhoneFactory); ok && slices.Contains(c.Methods, clientproto.MethodWork) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

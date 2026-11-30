@@ -383,6 +383,9 @@ func (r *Runner) applyPhoneWork(ctx context.Context, listing directory.Listing, 
 		if _, reason := r.scopedPhoneTask(p.Chat, p.ID); reason != "" {
 			return "", reason
 		}
+		if r.takeReleased(ctx, listing, p.Chat) != nil {
+			return "", "not_holder"
+		}
 		switch p.Action {
 		case "note":
 			talker, ok := engine.(appwire.Talker)
@@ -411,6 +414,9 @@ func (r *Runner) applyPhoneWork(ctx context.Context, listing directory.Listing, 
 			if p.Action != "message" || p.Member != crew.Manager {
 				return "", "not_holder"
 			}
+		}
+		if r.takeReleased(ctx, listing, p.Member) != nil {
+			return "", "not_holder"
 		}
 		switch p.Action {
 		case "message":

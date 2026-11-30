@@ -220,7 +220,7 @@ func (r *Runner) dispatchPhoneStart(ctx context.Context, c Client, listing direc
 			return refused("type_denied")
 		}
 		if p.Kind != "agent" {
-			return r.dispatchWorkStart(ctx, c, p, workspace), nil
+			return r.dispatchWorkStart(ctx, c, listing, p, workspace), nil
 		}
 		createKey := "phone.start:" + p.Key
 		engine := creationRecorder{
@@ -326,11 +326,14 @@ func (r *Runner) startWorkContext(p clientproto.Start, c Client, listing directo
 	}
 }
 
-func (r *Runner) dispatchWorkStart(ctx context.Context, c Client, p clientproto.Start, target string) phoneops.Result {
+func (r *Runner) dispatchWorkStart(ctx context.Context, c Client, listing directory.Listing, p clientproto.Start, target string) phoneops.Result {
 	result := phoneops.Result{Kind: p.Kind, State: "accepted"}
 	var err error
 	switch p.Kind {
 	case "crew":
+		if r.takeReleased(ctx, listing, target) != nil {
+			return phoneops.Result{Kind: p.Kind, State: "refused", Reason: "not_holder"}
+		}
 		var crew appwire.Crew
 		crew, err = r.cfg.Engine.(appwire.Crewer).CrewCreate(appwire.CrewCreate{
 			Name: p.Title, Goal: p.Prompt, Agents: []string{target}, Manager: target,

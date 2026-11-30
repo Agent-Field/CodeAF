@@ -129,6 +129,7 @@ func (s *Store) Register(scope string, p Registration) error {
 			delete(state.Activity, id)
 		}
 	}
+	state.Progress = filterFollow(state.Progress, p.Follow)
 	state.Registration = p
 	return s.save(scope, state)
 }
@@ -237,7 +238,6 @@ func (s *Store) Reconcile(ctx context.Context, scope string, rows []phonefeed.Ro
 			return err
 		}
 	}
-	state.Progress = filterFollow(state.Progress, state.Follow)
 	for _, id := range state.Follow {
 		row, present := byID[id]
 		if !present || row.Kind == "decision" || row.Kind == "spend" {
@@ -253,7 +253,7 @@ func (s *Store) Reconcile(ctx context.Context, scope string, rows []phonefeed.Ro
 		// An idle chat is a completion only after we have observed it active.
 		finished := completed(row.State) || row.State == "idle" && previous.State != "" && previous.State != "idle"
 		if previous != next {
-			if finished && previous.State == "" && row.Kind == "chat" || row.State == "idle" && previous.State == "" {
+			if previous.State == "" && (row.State == "idle" || finished && row.Kind == "chat") {
 				state.Progress[id] = next
 				if err := s.save(scope, state); err != nil {
 					return err

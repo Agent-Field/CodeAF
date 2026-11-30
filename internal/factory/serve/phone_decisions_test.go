@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phoneops"
 )
@@ -49,7 +51,22 @@ func TestPhoneOrgDecisionUsesCheckedVerbAndDoesNotRepeat(t *testing.T) {
 		t.Fatalf("needs %d %s %v", w.Code, w.Body, err)
 	}
 	row := needs.Rows[0]
-	b := phoneops.Batch{Key: "one", NotAfter: now.Add(time.Minute).UnixMilli(), Items: []phoneops.Decision{{ID: row.ID, Revision: row.Revision, Action: "answer", Text: "left"}}}
+	post := func(path string, body any, out any) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		w := verbRequest(h, http.MethodPost, path, string(raw))
+		if err := json.Unmarshal(w.Body.Bytes(), out); w.Code != 200 || err != nil {
+			t.Fatalf("%s: %d %s %v", path, w.Code, w.Body, err)
+		}
+	}
+	var quote phoneaside.Quote
+	post("/v1/phone/aside/quote", phoneaside.Ask{Anchor: phoneaside.Anchor{ID: row.ID, Revision: row.Revision}, Question: "What led here?"}, &quote)
+	var thread phoneops.Result
+	post("/v1/phone/aside", phoneaside.Commit{Key: "aside-one", Token: quote.Token}, &thread)
+	if thread.Aside == nil || !strings.Contains(thread.Aside.Answer, "Which file?") || answered != 0 {
+		t.Fatalf("private aside before action: %+v, answered=%d", thread, answered)
+	}
+	b := phoneops.Batch{Key: "one", NotAfter: now.Add(time.Minute).UnixMilli(), Items: []phoneops.Decision{{ID: row.ID, Revision: row.Revision, Action: "answer", Text: "left", AsideID: "aside-one"}}}
 	send := func(b phoneops.Batch) phoneops.Result {
 		t.Helper()
 		raw, _ := json.Marshal(b)
@@ -60,7 +77,7 @@ func TestPhoneOrgDecisionUsesCheckedVerbAndDoesNotRepeat(t *testing.T) {
 		}
 		return out.Items[0]
 	}
-	if out := send(b); out.State != "accepted" {
+	if out := send(b); out.State != "accepted" || out.AsideID != "aside-one" {
 		t.Fatalf("first %+v", out)
 	}
 	if out := send(b); out.State != "accepted" || answered != 1 {
