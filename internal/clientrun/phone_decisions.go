@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,7 +61,13 @@ func (r *Runner) dispatchPhoneDecisions(ctx context.Context, c Client, listing d
 				out.Items = append(out.Items, phoneops.Result{ID: item.ID, State: "expired", Reason: "expired"})
 				continue
 			}
-			result, err := r.applyPhoneDecision(ctx, c, listing, item, call.FaceID)
+			var result phoneops.Result
+			var err error
+			if strings.HasPrefix(item.ID, "job:") {
+				result, err = r.applyPersonalFactoryDecision(ctx, c, item, batch.Key, call)
+			} else {
+				result, err = r.applyPhoneDecision(ctx, c, listing, item, call.FaceID)
+			}
 			if err != nil {
 				return phoneops.Result{}, err
 			}
@@ -68,6 +75,35 @@ func (r *Runner) dispatchPhoneDecisions(ctx context.Context, c Client, listing d
 		}
 		return out, nil
 	})
+}
+
+func (r *Runner) applyPersonalFactoryDecision(ctx context.Context, c Client, item phoneops.Decision, key string, call clientproto.CallPlain) (phoneops.Result, error) {
+	refuse := func(reason string) (phoneops.Result, error) {
+		return phoneops.Result{ID: item.ID, State: "refused", Reason: reason}, nil
+	}
+	if _, drive := r.permits(c.ID); !drive || !r.isClientActive(c.ID) || !slices.Contains(c.Methods, clientproto.MethodWork) {
+		return refuse("method_denied")
+	}
+	factory, ok := r.cfg.Engine.(PhoneFactory)
+	if !ok {
+		return refuse("unavailable")
+	}
+	if !call.FaceID {
+		return refuse(clientproto.ReasonNeedsFaceID)
+	}
+	idWord, ok := strings.CutSuffix(strings.TrimPrefix(item.ID, "job:"), ":decision")
+	if id, err := strconv.Atoi(idWord); !ok || err != nil || id < 1 || len(item.Revision) != 32 {
+		return refuse("bad_call")
+	}
+	expires := min(call.NotAfter, r.cfg.Now().Add(time.Hour).UnixMilli())
+	result, err := factory.PhoneFactoryDecide(ctx, phoneops.Batch{Key: phonefeed.Revision([]string{c.ID, key, item.ID, item.Revision, item.Action, item.Option, item.Text}), NotAfter: expires, Items: []phoneops.Decision{item}})
+	if err != nil {
+		return phoneops.Result{ID: item.ID, State: "ambiguous", Reason: "delivery_unknown"}, nil
+	}
+	if len(result.Items) != 1 {
+		return refuse("action_refused")
+	}
+	return result.Items[0], nil
 }
 
 var errDecisionStale = errors.New("phone decision revision changed")

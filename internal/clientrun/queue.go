@@ -441,7 +441,7 @@ func (r *Runner) recoverStarted(ctx context.Context, c Client, e Queued, receipt
 			Reason: clientproto.ReasonFailed,
 		}
 	}
-	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart {
+	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart || receipt.Method == clientproto.MethodWork {
 		outcome.Reason = clientproto.ReasonDeliveryUnknown
 	}
 	if err := r.finishCall(receipt, outcome, createClientID); err != nil {
@@ -571,9 +571,18 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 		}
 		return nil
 	}
-	if call.Method == clientproto.MethodStart {
-		result, err := r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
-		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone, Agent: result.ID}
+	if call.Method == clientproto.MethodStart || call.Method == clientproto.MethodWork {
+		var result phoneops.Result
+		var err error
+		if call.Method == clientproto.MethodStart {
+			result, err = r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
+		} else {
+			result, err = r.dispatchPhoneWork(ctx, c, *listing, call)
+		}
+		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone}
+		if call.Method == clientproto.MethodStart {
+			outcome.Agent = result.ID
+		}
 		switch {
 		case err != nil:
 			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, clientproto.ReasonDeliveryUnknown
@@ -582,7 +591,7 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 		case result.State != "accepted":
 			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, result.Reason
 		}
-		receipt.Agent, receipt.Status, receipt.Reason = result.ID, outcome.Status, outcome.Reason
+		receipt.Agent, receipt.Status, receipt.Reason = outcome.Agent, outcome.Status, outcome.Reason
 		return receipt, outcome, nil
 	}
 	callParams := call.Params
@@ -682,11 +691,14 @@ func (e creationRecorder) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, err
 // validateCallParams decodes call.Params strictly per method, refusing unknown
 // keys or malformed routing targets with ErrCall (Step 2 item 5).
 func phoneCallNeedsHolder(method string) bool {
-	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart
+	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart && method != clientproto.MethodWork
 }
 
 func validateCallParams(call clientproto.CallPlain) (agent string, createClientID string, err error) {
 	switch call.Method {
+	case clientproto.MethodWork:
+		_, err := decodePhoneWork(call.Params)
+		return "", "", err
 	case clientproto.MethodStart:
 		_, err := decodePhoneStart(call.Params)
 		return "", "", err

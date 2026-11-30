@@ -222,3 +222,33 @@ settles as `entered`. A queued send that fails to enter can settle as
 `failed`. Use history to reconcile the retained transcript after an
 event cursor resets. Previously issued phone grants retain their signed
 method lists.
+
+## Personal work extension v1
+
+The `phone.work` enrollment grant enables these scoped reads with Watch
+on. Task reads also require `tasks.list`. Project and crew reads also
+require `agents.list`. List replies carry `v:1`, `rows`, `total`,
+state `counts` where available, and `next` when another page exists.
+Use `limit` (12 by default, 20 max) and the last `next` as `after`.
+
+- `phone.projects` lists the projects represented by this executor's
+  held chats. Supply `id` for that project's paged chat IDs.
+- `phone.tasks` requires a held `chat`. Supply `id` for a task's brief,
+  result and entry page, using an older entry ID in `after`.
+- `phone.crews` lists crews whose manager and members are held here.
+  Supply a crew `id` for its member page and spend. Use
+  `phone.crew.log` with that crew ID for its traffic cursor.
+- `phone.factory` reads this executor's own Personal Factory. Supply a
+  job number as string `id` for step progress, timestamps and allowed
+  job controls. A Factory attached by address stays on its Org path.
+
+Queue `phone.work` with `kind`, `action` and a new receipt `key`.
+A `task` takes its `chat` and `id` for `note` (with `text`), `pause`
+or `resume`. A `crew` targets a specific `member` by agent ID and takes
+the crew `id` for `message` (with `text`), `pause` or `resume`.
+A `factory_job` takes `repo`, `title` and optional `text` for `create`
+in backlog. For an existing job use its `id` and read `version` for
+`pause` or `resume`, or `id` and boolean `on` for `follow`.
+Personal Factory gate decisions appear in Needs you with a `job:` ID.
+Queue them through `phone.decide` with their revision and the envelope's
+`face_id` assertion. The Factory applies its existing action gates.

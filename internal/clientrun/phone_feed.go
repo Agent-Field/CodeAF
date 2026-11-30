@@ -1,9 +1,12 @@
 package clientrun
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientproto"
@@ -84,6 +87,36 @@ func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phone
 		}
 		ref := phonefeed.Ref{Kind: "executor", ID: r.cfg.Signer.Cert().DeviceID()}
 		rows = append(rows, phonefeed.Row{ID: "spend:" + ref.ID, Revision: phonefeed.Revision(spend), Object: ref, Source: ref, Kind: "spend", USD: &spend.TodayUSD})
+	}
+	if f, ok := r.cfg.Engine.(PhoneFactory); ok && slices.Contains(c.Methods, clientproto.MethodWork) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if jobs, err := f.PhoneFactoryQueue(ctx); err == nil {
+			needs, err := f.PhoneFactoryNeeds(ctx)
+			if err != nil {
+				return nil, "failed"
+			}
+			for _, job := range jobs.Jobs {
+				if !job.Dismissed {
+					id := strconv.Itoa(job.ID)
+					ref := phonefeed.Ref{Kind: "factory_job", ID: id}
+					row := phonefeed.Row{ID: "job:" + id, Kind: "job", Object: ref, Source: ref, State: job.State,
+						Title: phonefeed.DisplayText(job.Title, 240), At: job.CreatedAt, USD: &job.LifetimeCost}
+					row.Revision = phonefeed.Revision(projectPhoneJob(job, false))
+					rows = append(rows, row)
+				}
+			}
+			for i := range needs {
+				if !drive || !slices.Contains(c.Methods, clientproto.MethodDecision) {
+					needs[i].Actions, needs[i].Choices = nil, nil
+				} else {
+					needs[i].Guards = []string{"face_id"}
+				}
+			}
+			rows = append(rows, needs...)
+		} else if !isAppwireNotFound(err) {
+			return nil, "failed"
+		}
 	}
 	// Sources can change concurrently with collection. Prefer the active copy of
 	// a repeated decision until the next read can see the settled Inbox view.

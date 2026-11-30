@@ -154,3 +154,12 @@ Open chat history to jump by day and turn or search older messages. A
 message search hit opens at its entry. Where your phone grant offers the
 controls, steer a running turn at its next step, or queue words for after
 the turn. The phone can show when those words enter the conversation.
+
+## Open Personal projects, tasks, crews and Factory from your phone
+
+With the phone work grant, open projects and the chats the computer
+holds, read a task's own conversation, or open a crew and its traffic.
+You can send a task note or message a specific crew member. Factory
+shows this computer's jobs and step progress. Its controls include
+filing a backlog job, pausing, resuming and following a job. Factory
+gate answers on Personal require the phone's identity confirmation.
