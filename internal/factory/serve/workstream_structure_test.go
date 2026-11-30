@@ -205,3 +205,20 @@ func TestASaidOnlyRulesChangeIsAChange(t *testing.T) {
 		}
 	}
 }
+
+func TestMovingAProjectRequiresCurrentRevisionAndDestinationEdit(t *testing.T) {
+	o := newWSOrg(t)
+	parent := o.create(t, "santosh", api.WorkstreamNew{Name: "Parent"})
+	child := o.create(t, "abir", api.WorkstreamNew{Name: "Child"})
+	path := "/v1/workstreams/" + child.ID
+	move := api.WorkstreamPatch{Parent: &parent.ID}
+	o.do(t, "abir", "PATCH", path, child.Rev, move, http.StatusForbidden, nil)
+	shares := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+parent.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	o.do(t, "abir", "PATCH", path, child.Rev+1, move, http.StatusPreconditionFailed, nil)
+	var moved api.Workstream
+	o.do(t, "abir", "PATCH", path, child.Rev, move, http.StatusOK, &moved)
+	if moved.ID != child.ID || moved.Parent != parent.ID || moved.Owner.ID != parent.Owner.ID {
+		t.Fatalf("moved project did not inherit the parent: %+v", moved)
+	}
+}

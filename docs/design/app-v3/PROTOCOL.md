@@ -533,6 +533,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
+| `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
 | `factory.org_workstream_delete` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_owner` | `in.OrgWorkstreamOwnerParams` | `OrgWorkstream` |
@@ -638,6 +639,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task` | `in.OrgTaskParams` | `json.RawMessage` |
 | `factory.org_workstream_task_create` | `in.OrgTaskCreateParams` | `json.RawMessage` |
 | `factory.org_workstream_task_update` | `in.OrgTaskUpdateParams` | `json.RawMessage` |
+| `workstream.tasks.follow` | `in.orgTaskFollowParams` | `api.TaskFollowState` |
+| `workstream.tasks.transfer` | `in.orgTaskTransferParams` | `json.RawMessage` |
+| `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment` | `in.OrgTaskCommentParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment_estimate` | `in.OrgTaskCommentParams` | `TaskCommentEstimate` |
@@ -1055,7 +1059,10 @@ answers a workstream without them.
   shares and privacy onto every child in the save that changed them, so
   `factory.org_workstream_owner` and `factory.org_workstream_shares` on a child are a
   422, and `create {parent}` beside `owner` or `private` is a 422. Creating inside needs
-  edit on the parent.
+  edit on the parent. Hello `project_move` advertises `project.move {id, rev, parent}`.
+  It uses the same revision-checked update, requires the source steward and
+  edit on the destination, and returns the moved workstream. Send `parent: ""`
+  to move it to the top level.
 - `steward {id, name}` and `my_steward` (summary): who looks after it, its maker until
   handed on with `update {steward: handle}`. ONLY THE STEWARD sends `rules` or `steward`
   (else 403 `forbidden`); the steward also governs its people beside its owner, owning
@@ -1479,10 +1486,10 @@ and a task and an event are the server's shapes passed through whole: a task is 
 ws, rev, title, request, owner, done_by, came_from, state, state_reason?, step?,
 waiting_on, due?, group?, results, check?, ask?, cost_usd?, created_by, created_at,
 updated_at, done_at?, answered_by?, handed_by?, for_you?, stopped_by?, run?, queue?,
-title_by?, request_by?}`, `title_by` and `request_by` being who last wrote each (`person`,
+title_by?, request_by?, following?, follow_updates?, spend_usd?}`, `title_by` and `request_by` being who last wrote each (`person`,
 `afi`, …; server-written only, absent on older tasks), `state` one of `up_next`, `running`, `needs`,
 `done`, `failed`, `interrupted`, `stopped` (Stopped by you, to `stopped_by`; Stopped by
-<name> to everyone else), `no_report` (Didn't report back); an event is `{id, task, at, by, kind, text, steps?, duration_s?, offer?,
+<name> to everyone else), `no_report` (Didn't report back), or `wont_do`; an event is `{id, task, at, by, kind, text, steps?, duration_s?, offer?,
 undo_until?, option?, mentions?}`, `option` being the chosen answer's id on an `answered` event; a
 standing order's task names its run in `came_from.run`. A person on a task (`owner`, `done_by`, `came_from` and
 `created_by` of kind `person`) is named, in every answer that carries the task, by the
@@ -1509,14 +1516,38 @@ take it the same way; whoever asked owns it, work
 from the Factory or a standing order goes to the workstream's default owner, and a
 group named without an id joins that workstream's group of the same name and kind.
 `_task_update {ws, id, rev, ...change}` `PATCH If-Match: rev` (`edit`; rev 0 for a
-Factory task's first overlay) takes any of `title`, `request`, `owner` (hand on),
+Factory task's first overlay) takes any of `title`, `request`, `owner` (send alone),
 `waiting_on` (same workstream, never itself, never a circle: 422), `due`, `group`
 (null clears), `state`, `state_reason`, `results`, `check`, `ask` (null clears) and
 `move_to` (another workstream, edit on both; the thread moves with it). Only the owner
 ticks a person task (`state` `done`). Stopping (`state` `stopped`) and `move_to` are the
 task owner's or whoever looks after the workstream's (its steward, or full access);
 anyone else gets 403 "only the task's owner or whoever looks after this workstream can
-stop or move it". TASKS START BY THEMSELVES WHEN THEIR WAITS CLEAR (hello
+stop or move it".
+
+- Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
+  which sends `PUT .../follow` and returns `{following}`. A person who can read
+  a task can set this private preference. Changes to the task still use the
+  existing task event stream. Subsequent comments by others appear in
+  `for_you`, and other thread changes in `follow_updates: {count,last}`.
+  Opening the thread with `seen:true` clears both unread summaries.
+- Hello `workstream_task_transfer` advertises
+  `workstream.tasks.transfer {ws,id,rev,owner_id}`. It sends
+  `POST .../transfer` with If-Match and returns the task. The current owner or
+  an organization operator with edit and governance access can transfer it
+  to a member who can edit the workstream. The owner, revision, and handoff
+  line change in the same transaction. The legacy `owner` patch has the same
+  permission checks. Legacy Everyone remains collective ownership for editors.
+- Hello `workstream_task_wont_do` advertises
+  `workstream.tasks.transition {ws,id,rev,state:"wont_do",reason?}`. It sends
+  `POST .../transition` with If-Match and returns the task with its owner and
+  optional `state_reason`. Existing stop permissions apply. Open Asks close,
+  and any dependent task still needs completed work.
+- Hello `workstream_task_spend` advertises optional `spend_usd` on task
+  reads. It reports the settled task working-conversation spend or a visible
+  Factory job's recorded lifetime spend, when a positive amount is known.
+
+TASKS START BY THEMSELVES WHEN THEIR WAITS CLEAR (hello
 `org_task_starts`; owner decisions 2026-11-17, 1): when a tick or a run's `done` finishes
 the last thing an Afi task waited on, and the task starts by itself, the server starts Afi
 on it inside that same write, with the rights of whoever finished the work, and its thread

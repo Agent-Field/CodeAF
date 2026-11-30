@@ -142,3 +142,24 @@ type RequestSent struct {
 	Owner  factory.TaskOwner       `json:"owner"`
 	Task   *factory.WorkstreamTask `json:"task,omitempty"`
 }
+
+// TaskTransfer names the person taking ownership of an existing task.
+type TaskTransfer struct {
+	OwnerID string `json:"owner_id"`
+}
+
+// TaskTransition closes a task with an optional reason.
+type TaskTransition struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// TaskFollow is a viewer's preference on a readable task.
+type TaskFollow struct {
+	On *bool `json:"on"`
+}
+
+// TaskFollowState reports the viewer's saved preference.
+type TaskFollowState struct {
+	Following bool `json:"following"`
+}

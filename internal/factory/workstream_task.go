@@ -50,6 +50,7 @@ const (
 	TaskInterrupted = "interrupted"
 	TaskStopped     = "stopped"
 	TaskNoReport    = "no_report"
+	TaskWontDo      = "wont_do"
 )
 
 // The kinds of owner, doer and origin.
@@ -503,12 +504,15 @@ type WorkstreamTask struct {
 	Request string `json:"request"`
 	// Brief is what an agent needs to do the task cold; absent on a task
 	// made before briefs, which reads by its Request.
-	Brief       *TaskBrief   `json:"brief,omitempty"`
-	Owner       TaskOwner    `json:"owner"`
-	DoneBy      TaskDoneBy   `json:"done_by"`
-	CameFrom    TaskCameFrom `json:"came_from"`
-	State       string       `json:"state"`
-	StateReason string       `json:"state_reason,omitempty"`
+	Brief         *TaskBrief         `json:"brief,omitempty"`
+	Owner         TaskOwner          `json:"owner"`
+	Following     bool               `json:"following,omitempty"`
+	FollowUpdates *TaskFollowUpdates `json:"follow_updates,omitempty"`
+	SpendUSD      *float64           `json:"spend_usd,omitempty"`
+	DoneBy        TaskDoneBy         `json:"done_by"`
+	CameFrom      TaskCameFrom       `json:"came_from"`
+	State         string             `json:"state"`
+	StateReason   string             `json:"state_reason,omitempty"`
 	// Step is where a Factory task's job is, "Step 4 of 4, Review"; absent on
 	// every other task and on a job that is not running or waiting.
 	Step      string       `json:"step,omitempty"`
@@ -639,6 +643,12 @@ const (
 	TaskStartsWhenReady = "when_ready"
 	TaskStartsByHand    = "by_hand"
 )
+
+// TaskFollowUpdates summarizes unread non-comment thread changes since following.
+type TaskFollowUpdates struct {
+	Count int                 `json:"count"`
+	Last  WorkstreamTaskEvent `json:"last"`
+}
 
 // TaskForYou is what a task holds for the person reading it (SPEC "Comments
 // for you"): the unread comments on a task they own, or that name them with
@@ -831,7 +841,7 @@ func FillCoveredBy(s Standin, name string, tasks []WorkstreamTask, now time.Time
 // or by the person named as its doer.
 // MayStop is whether a may stop or move t: its owner, or whoever looks after
 // the workstream (Workstreams final spec, "Who can do what"). Anyone else who
-// edits comments, hands it on or sends it back, and asks them to stop it.
+// edits comments or sends it back, and asks them to stop it.
 func MayStop(t WorkstreamTask, a TaskActor) bool {
 	return a.owns(t) || (a.Edit && a.Govern)
 }
@@ -1227,13 +1237,16 @@ type TaskChange struct {
 // caller moves the task between workstreams. newID makes event ids.
 //
 // Who may change what (DESIGN "What a task contains"): the title and request,
-// its owner and whoever asked; the owner (handing it on), anyone who edits;
+// its owner and whoever asked; owner transfers are authorized by the server;
 // the order (waiting on, due date) and its heading, the owner; the results and
 // the check line, whoever does the work, which on a server is anyone who
 // edits; the state of a person task, its owner alone.
 func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all []WorkstreamTask, newID func() string, now time.Time) (TaskChange, error) {
 	if !a.Edit {
 		return TaskChange{}, ErrTaskNotOwner
+	}
+	if t.State == TaskWontDo && p.StateReason != nil && !MayStop(t, a) {
+		return TaskChange{}, ErrTaskNotStopper
 	}
 	p = askToDecider(t, p)
 	stamp := now.UTC().Format(time.RFC3339Nano)
@@ -1413,7 +1426,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		}
 		ask.Kind = AskKind(ask.Kind)
 		t.Ask = &ask
-		if t.State != TaskDone {
+		if t.State != TaskDone && t.State != TaskWontDo {
 			t.State = TaskNeeds
 		}
 	}
@@ -1425,8 +1438,8 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		// AN ASK MAKES THE TASK WAIT, so finished work takes none: there is
 		// nothing left to wait, and a done task's Asks close with it. A
 		// question about finished work is a comment that names the person.
-		if t.State == TaskDone {
-			return TaskChange{}, TaskInvalid("this task is done, so nothing waits on an answer; comment and @ them instead")
+		if t.State == TaskDone || t.State == TaskWontDo {
+			return TaskChange{}, TaskInvalid("this task is closed, so nothing waits on an answer; comment and @ them instead")
 		}
 		if by.Kind == TaskByPerson && NormalizeHandle(ask.Decider.ID) == NormalizeHandle(a.Handle) {
 			return TaskChange{}, TaskInvalid("an Ask goes to someone else; you decide your own questions")
@@ -1620,7 +1633,8 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if back && why == "" && by.Kind == TaskByPerson {
 			return TaskChange{}, TaskInvalid("say why it goes back")
 		}
-		if *p.State == TaskStopped && !MayStop(t, a) {
+		if (*p.State == TaskStopped && !MayStop(t, a)) ||
+			((*p.State == TaskWontDo || before.State == TaskWontDo) && !MayStop(before, a)) {
 			return TaskChange{}, ErrTaskNotStopper
 		}
 		if t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && !back {
@@ -1653,10 +1667,15 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	switch {
 	case t.State == TaskDone && before.State != TaskDone:
 		t.DoneAt, t.Ask, t.Asks, t.Undoable = stamp, nil, nil, nil
+	case t.State == TaskWontDo:
+		t.DoneAt, t.Ask, t.Asks, t.Undoable = "", nil, nil, nil
+		if before.State != TaskWontDo && p.StateReason == nil {
+			t.StateReason = ""
+		}
 	case t.State != TaskDone:
 		t.DoneAt = ""
 	}
-	if t.State != TaskFailed && !sentBack {
+	if t.State != TaskFailed && t.State != TaskWontDo && p.Owner == nil && !sentBack {
 		t.StateReason = strings.TrimSpace(t.StateReason)
 		if p.StateReason == nil {
 			t.StateReason = ""
@@ -1723,7 +1742,7 @@ func WaitAgain(o WorkstreamTask, stamp string) (WorkstreamTask, bool) {
 
 func validState(s string) bool {
 	switch s {
-	case TaskUpNext, TaskRunning, TaskNeeds, TaskDone, TaskFailed, TaskInterrupted, TaskStopped, TaskNoReport:
+	case TaskUpNext, TaskRunning, TaskNeeds, TaskDone, TaskFailed, TaskInterrupted, TaskStopped, TaskNoReport, TaskWontDo:
 		return true
 	}
 	return false
@@ -2148,6 +2167,8 @@ func StateWords(s string) string {
 		return "Stopped by you"
 	case TaskNoReport:
 		return "Didn't report back"
+	case TaskWontDo:
+		return "Won't do"
 	}
 	return s
 }
