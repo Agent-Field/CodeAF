@@ -24,21 +24,44 @@ func (h *Handler) phoneSpace(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Limit = limit
 	}
-	s, err := h.seam.Load()
-	if h.failed(w, err) {
+	now := h.clock()
+	rows, caller, err := h.phoneOrgRows(r, now)
+	if h.authFailed(w, r) || h.failed(w, err) {
 		return
 	}
+	scope := fmt.Sprintf("%x/%s", flowCaller(r), caller)
+	method := "needs"
+	if r.URL.Path == "/v1/phone/changes" {
+		method = "changes"
+	}
+	page, err := h.phoneFeed.Read(scope, method, p, rows, now)
+	switch err {
+	case nil:
+		h.write(w, http.StatusOK, page)
+	case phonefeed.ErrCursor:
+		h.fail(w, http.StatusConflict, err.Error())
+	case phonefeed.ErrParams, phonefeed.ErrTooLarge:
+		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+	default:
+		h.failed(w, err)
+	}
+}
+
+func (h *Handler) phoneOrgRows(r *http.Request, now time.Time) ([]phonefeed.Row, string, error) {
+	s, err := h.seam.Load()
+	if err != nil {
+		return nil, "", err
+	}
 	caller, err := h.callerHandle(r)
-	if h.failed(w, err) {
-		return
+	if err != nil {
+		return nil, "", err
 	}
 	s, _, whole := h.forViewer(r, s)
 	sw, err := h.repoSwitch()
-	if h.failed(w, err) || h.authFailed(w, r) {
-		return
+	if err != nil {
+		return nil, "", err
 	}
 	s = onlyOn(s, sw)
-	now := h.clock()
 	rows := make([]phonefeed.Row, 0, len(s.Items))
 	operator := h.mode() != api.FactorySolo && h.isOperator(r)
 	for _, it := range s.Items {
@@ -73,26 +96,11 @@ func (h *Handler) phoneSpace(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, phonefeed.Row{ID: "spend", Kind: "spend", Revision: phonefeed.Revision(usd), Object: ref, Source: ref, USD: &usd})
 	}
 	tasks, err := h.phoneOrgTasks(r, now)
-	if h.failed(w, err) || h.authFailed(w, r) {
-		return
+	if err != nil {
+		return nil, "", err
 	}
 	rows = append(rows, tasks...)
-	scope := fmt.Sprintf("%x/%s", flowCaller(r), caller)
-	method := "needs"
-	if r.URL.Path == "/v1/phone/changes" {
-		method = "changes"
-	}
-	page, err := h.phoneFeed.Read(scope, method, p, rows, now)
-	switch err {
-	case nil:
-		h.write(w, http.StatusOK, page)
-	case phonefeed.ErrCursor:
-		h.fail(w, http.StatusConflict, err.Error())
-	case phonefeed.ErrParams, phonefeed.ErrTooLarge:
-		h.fail(w, http.StatusUnprocessableEntity, err.Error())
-	default:
-		h.failed(w, err)
-	}
+	return rows, caller, nil
 }
 
 func factoryDecisionRow(it factory.Item, job api.Job, can api.Can) phonefeed.Row {

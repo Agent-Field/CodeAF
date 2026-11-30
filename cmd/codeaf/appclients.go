@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"os"
 	"strconv"
 	"strings"
@@ -234,6 +235,7 @@ func (b *appBackend) clientRunnerConfig(s *syncsetup.Sync, dir directory.Client,
 	book := pair.Permits()
 	return clientrun.Config{
 		Live: true,
+		Push: phonepush.FromEnvironment(),
 		Permit: func(client string) (bool, bool) {
 			return book.ForPhone(s.Identity.ID(), client)
 		},

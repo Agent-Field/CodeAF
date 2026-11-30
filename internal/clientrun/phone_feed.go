@@ -16,6 +16,23 @@ func (r *Runner) personalFeed(c Client, listing directory.Listing, request clien
 	if strictJSON(request.Params, &p) != nil {
 		return nil, "bad_call"
 	}
+	rows, reason := r.personalPhoneRows(c, listing)
+	if reason != "" {
+		return nil, reason
+	}
+	method := "needs"
+	if request.Method == "phone.changes" {
+		method = "changes"
+	}
+	scope := fmt.Sprintf("%s/%d", c.ID, c.Ver)
+	page, err := r.phoneFeed.Read(scope, method, p, rows, r.cfg.Now())
+	if err != nil {
+		return nil, err.Error()
+	}
+	return page, ""
+}
+
+func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phonefeed.Row, string) {
 	_, drive := r.permits(c.ID)
 	held := make(map[string]bool)
 	for _, id := range r.held(listing) {
@@ -76,16 +93,7 @@ func (r *Runner) personalFeed(c Client, listing directory.Listing, request clien
 			unique[row.ID] = row
 		}
 	}
-	method := "needs"
-	if request.Method == "phone.changes" {
-		method = "changes"
-	}
-	scope := fmt.Sprintf("%s/%d", c.ID, c.Ver)
-	page, err := r.phoneFeed.Read(scope, method, p, slices.Collect(maps.Values(unique)), r.cfg.Now())
-	if err != nil {
-		return nil, err.Error()
-	}
-	return page, ""
+	return slices.Collect(maps.Values(unique)), ""
 }
 
 func personalDecisionRevision(ask appwire.Ask) string {

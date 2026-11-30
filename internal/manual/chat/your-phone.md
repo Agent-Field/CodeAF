@@ -137,3 +137,13 @@ Choose the computer, the chat's working context and a model. The phone can
 ask the computer to estimate the first exchange before you send. The quote
 expires, and a start reaches only the computer you chose. Repeating a start
 with its existing request key returns the original receipt.
+
+## Phone notifications, Quiet and followed work
+
+When your computer or organization has phone push configured, enable
+notifications in the phone app to receive blocking questions and updates
+from followed work. A question that is no longer waiting is withdrawn.
+Quiet and the daily limit control new alerts. Open Needs you for the
+current question and actions. To stop delivery, turn off notifications for
+that connection in the app, remove the paired phone, or end its
+organization session.

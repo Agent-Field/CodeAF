@@ -145,3 +145,42 @@ authoritative for an expiry before dispatch. A quote that expires before
 creation settles as `expired/quote_expired` in the receipt. A retry with
 the same key and request can replay an accepted object after the quote
 expires. Never reroute a pending or ambiguous start to another executor.
+
+## Push extension v1
+
+When `phone.capabilities` advertises `push: 1`, Personal uses the sealed
+live methods `phone.push.register` and `phone.push.revoke`. These change
+notification preferences only. Registration requires Watch and a changes
+grant. Revocation takes an empty object and remains available with Watch
+off. Org uses `PUT /v1/phone/push` and `DELETE /v1/phone/push` with a
+signed-in session bearer. Registration replaces the preferences for that
+executor/phone or Org session. A successful call returns `{"v":1}`.
+
+Registration takes `v: 1`, `token` (hex APNs device token), `key` (base64
+of 32 random bytes generated for this registration), and optional
+`quiet_until` (RFC 3339, at most 30 days ahead), `daily_limit` (0–50,
+default 12, reset at UTC midnight), `follow` (up to 32 changes row IDs),
+and `activities` (up to eight followed row IDs to ActivityKit update-token
+mappings). Refresh the registration when iOS rotates a token. Scope the
+key and dedupe state to this registration. An Org registration ends with
+its session and the server checks visibility again before sending.
+
+A notification contains `phone_v: 1` and a base64 `sealed` value made
+from a 24-byte random nonce followed by NaCl secretbox ciphertext.
+Authenticated JSON fields are `v`, `id`, `kind`, `row_id`, `revision`,
+`at`, and optional `row`. Kinds are `blocking`, `withdrawn`, `progress`
+and `completed`. Use `id` to ignore retries and `row_id` to dismiss a
+withdrawn decision. An alert displays generic text until authenticated.
+A large decision may omit choices and evidence. Refresh Needs you and
+send actions through the existing revision-checked decision write.
+
+Quiet and the daily limit suppress alerts. A withdrawal for a previously
+notified decision is silent and still delivered, as is ending its
+ActivityKit counterpart when followed work ends or becomes inaccessible.
+ActivityKit content state exposes a plain work-state line only.
+
+Set `CODEAF_PHONE_PUSH_DEV=1` on the executor or Org server to log APNs
+payloads without sending them. For APNs configure `CODEAF_APNS_KEY_FILE`
+(the .p8 file), `CODEAF_APNS_KEY_ID`, `CODEAF_APNS_TEAM`, and
+`CODEAF_APNS_TOPIC` (bundle ID). Set `CODEAF_APNS_SANDBOX=1` for a
+development token. Hosts without sender configuration leave push disabled.

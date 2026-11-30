@@ -207,7 +207,18 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 				}
 			}
 		}
-		value = map[string]any{"v": clientproto.LiveVersion, "reads": reads, "queue_writes": writes}
+		capabilities := map[string]any{"v": clientproto.LiveVersion, "reads": reads, "queue_writes": writes}
+		if r.phonePush != nil {
+			capabilities["push"] = 1
+		}
+		value = capabilities
+	} else if req.Method == "phone.push.register" || req.Method == "phone.push.revoke" {
+		result, reason := r.phonePushRequest(c, req, reply.Watch)
+		if reason != "" {
+			reply.Error = reason
+			return
+		}
+		value = result
 	} else {
 		if !reply.Watch {
 			reply.Error = "watch_denied"

@@ -31,6 +31,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/identity"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"github.com/Agent-Field/codeaf/internal/reqsign"
 )
 
@@ -118,6 +119,7 @@ func (e *DirectoryRollbackError) Is(target error) bool {
 type Config struct {
 	// Live enables the scoped request/reply door on the relay carrier.
 	Live bool
+	Push phonepush.Sender
 	// Permit applies the executor's local Watch and Type switches.
 	Permit    func(client string) (watch, drive bool)
 	Home      string
@@ -175,6 +177,7 @@ type Runner struct {
 	stream    *Stream
 	phoneLog  phoneEventLog
 	phoneFeed phonefeed.Feed
+	phonePush *phonepush.Store
 
 	enrolled       map[string]clientproto.Enrollment
 	watching       map[string]watchState
@@ -242,6 +245,9 @@ func Open(cfg Config) (*Runner, error) {
 		watching:     map[string]watchState{},
 		coalesce:     map[string]func(){},
 		slotBackoffs: map[string]slotBackoff{},
+	}
+	if cfg.Push != nil {
+		r.phonePush = &phonepush.Store{Root: filepath.Join(filepath.Dir(StatePath(cfg.Home)), "push"), Sender: cfg.Push}
 	}
 	r.stream = NewStream(cfg.Now, r.afterFunc(), r.Changed)
 	if err := os.MkdirAll(filepath.Dir(StatePath(cfg.Home)), 0700); err != nil {
@@ -639,6 +645,7 @@ func (r *Runner) stepRound(ctx context.Context) (roundErr error, slotErr error) 
 		if !r.clientStillServed(listing, c.ID) {
 			continue
 		}
+		r.pushPhoneRound(ctx, c, listing)
 		if err := r.publish(ctx, c, listing); err != nil {
 			slotErrs = append(slotErrs, err)
 		}

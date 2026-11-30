@@ -22,6 +22,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory/route"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -51,6 +52,7 @@ type JobFolders interface {
 // Config is supplied by the host so the handler never reads a person's home
 // or guesses the published address from a client-controlled Host header.
 type Config struct {
+	Push phonepush.Sender
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -237,7 +239,9 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
-	phoneFeed phonefeed.Feed
+	phoneFeed     phonefeed.Feed
+	phonePush     *phonepush.Store
+	stopPhonePush func()
 	// drivers holds each organization workstream's driver hand
 	// (workstream_driver.go).
 	drivers driverHands
@@ -394,6 +398,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/jobs/{id}", h.job)
 	h.read("/v1/jobs/{id}/thread", h.thread)
 	h.read("/v1/events", h.events)
+	h.initPhonePush()
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)
@@ -484,6 +489,7 @@ func New(seam factory.Seam, config Config) *Handler {
 		h.watch = watchRoot(root)
 	}
 	h.machineEvents()
+	h.startPhonePush()
 	return h
 }
 
@@ -497,6 +503,9 @@ func (h *Handler) root(w http.ResponseWriter, r *http.Request) {
 // a change after Close is not delivered.
 func (h *Handler) Close() {
 	if h != nil {
+		if h.stopPhonePush != nil {
+			h.stopPhonePush()
+		}
 		h.closeHostedGuests()
 		h.closeHostedModels()
 		h.closeHostedRemovals()
