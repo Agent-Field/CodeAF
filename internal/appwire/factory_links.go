@@ -105,10 +105,12 @@ type FactoryLinkCreateParams struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-// FactoryLinkCopyParams names the held invitation to copy again.
+// FactoryLinkCopyParams names a listed invitation by ID, or a held copy by Ref.
+// The by-ID form reports the row even when the engine has no copy to offer.
 type FactoryLinkCopyParams struct {
 	Factory string `json:"factory"`
-	Ref     string `json:"ref"`
+	Ref     string `json:"ref,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 // FactoryLinkRevokeParams names the invitation to end, by the id a list gave.
@@ -148,18 +150,29 @@ type FactoryLinkList struct {
 	EarlierUnconfirmed bool          `json:"earlier_unconfirmed"`
 }
 
+// FactoryLinkReplacement carries the original invite choices without the old
+// expiry. DurationSeconds, when known, is measured from its recorded creation
+// to expiry. A new invite uses a new expiry and goes through link_create.
+type FactoryLinkReplacement struct {
+	Name            string `json:"name,omitempty"`
+	MaxUses         int    `json:"max_uses"`
+	Login           string `json:"login,omitempty"`
+	DurationSeconds int64  `json:"duration_seconds,omitempty"`
+}
+
 // FactoryLinkMade answers a create or a retried copy. Entry is the
 // invitation's row. Ref and HoldsUntil are present exactly when the engine is
 // holding the invitation for another try at the copy. EarlierUnconfirmed is
 // true when a previous create on this factory was never confirmed and could
 // still be live.
 type FactoryLinkMade struct {
-	Factory            string      `json:"factory"`
-	Entry              FactoryLink `json:"entry"`
-	Outcome            string      `json:"outcome" enum:"copied,not_copied,unconfirmed"`
-	Ref                string      `json:"ref,omitempty"`
-	HoldsUntil         *time.Time  `json:"holds_until,omitempty"`
-	EarlierUnconfirmed bool        `json:"earlier_unconfirmed"`
+	Factory            string                  `json:"factory"`
+	Entry              FactoryLink             `json:"entry"`
+	Outcome            string                  `json:"outcome" enum:"copied,not_copied,unconfirmed"`
+	Ref                string                  `json:"ref,omitempty"`
+	HoldsUntil         *time.Time              `json:"holds_until,omitempty"`
+	EarlierUnconfirmed bool                    `json:"earlier_unconfirmed"`
+	Replacement        *FactoryLinkReplacement `json:"replacement,omitempty"`
 }
 
 // FactoryLinkRevoked is what the factory confirmed.
@@ -310,7 +323,12 @@ func init() {
 			if p.Factory, err = factoryID(strings.TrimSpace(p.Factory)); err != nil {
 				return p, err
 			}
-			if p.Ref = strings.TrimSpace(p.Ref); !CheckLinkRef(p.Ref) {
+			p.Ref, p.ID = strings.TrimSpace(p.Ref), strings.TrimSpace(p.ID)
+			if p.ID != "" {
+				if p.Ref != "" || !CheckLinkID(p.ID) {
+					return p, Errorf(CodeBadParams, "send either a listed id or a held ref")
+				}
+			} else if !CheckLinkRef(p.Ref) {
 				return p, Errorf(CodeBadParams, "ref is not one this engine made")
 			}
 			return p, nil

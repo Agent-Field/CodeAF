@@ -424,3 +424,35 @@ func TestAgentBudgetChangedFactsReachOtherConsumers(t *testing.T) {
 		t.Fatalf("later agent event lost changed cap: %+v", view.Budget)
 	}
 }
+
+type inheritedRailConv struct {
+	*railConv
+}
+
+func (r *inheritedRailConv) ResetSpendRail() error { return r.SetSpendRail(3) }
+
+func TestAgentBudgetResetClearsOverrideAndRestoresLiveDefault(t *testing.T) {
+	conv := &inheritedRailConv{&railConv{fakeConversation: &fakeConversation{rail: 3}}}
+	b := budgetBackend(t, conv)
+	five := 5.0
+	agent, err := mustCreate(t, b, appwire.CreateAsk{Workspace: t.TempDir(), BudgetUSD: &five})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RaiseCap(appwire.CapRaise{Scope: appwire.CapAgent, ID: agent.ID, ToUSD: 7, For: appwire.RaiseToday}); err != nil {
+		t.Fatal(err)
+	}
+	wire := wireOver(t, b)
+	var got appwire.AgentBudgetResult
+	wire.must("agents.budget.reset", map[string]any{"id": agent.ID}, &got)
+	if got.Budget.Source != appwire.BudgetInherited || budgetFigure(got.Budget) != 3 || got.Budget.RaisedUntil != nil || conv.railNow() != 3 {
+		t.Fatalf("reset budget = %+v, live rail %v", got.Budget, conv.railNow())
+	}
+	if _, err := b.SetAgentBudget(appwire.AgentBudgetSet{ID: agent.ID}); err != nil {
+		t.Fatal(err)
+	}
+	wire.must("agents.budget.reset", map[string]any{"id": agent.ID}, &got)
+	if got.Budget.Source != appwire.BudgetInherited || budgetFigure(got.Budget) != 3 {
+		t.Fatalf("reset unlimited = %+v", got.Budget)
+	}
+}

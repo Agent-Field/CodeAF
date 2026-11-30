@@ -88,3 +88,11 @@ Organization pages have no version-history interface in this release. Page actio
 ## pages Afi reads appear under Uses on its task
 
 When Afi is working on a task, pages it reads through `workstream_pages` appear under Uses on that task, just like files read through `ws_file_read`. Reading the workstream includes the start of every page, so those pages count as inputs too. Reading one whole page adds that page. Afi's general workstream chat does not attach its reads to a task.
+
+## Organization monthly spending cap
+
+The organization's operator can set a shared monthly spending cap. The month
+starts at midnight UTC on the first day. My space, hosted chats, workstream runs
+and new Factory work can pause when the organization reaches the cap. The
+organization's cap applies along with each space's, workstream's and chat's
+own limits.

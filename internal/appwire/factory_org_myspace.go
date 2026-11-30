@@ -40,6 +40,12 @@ type OrgMySpaceLimitParams struct {
 	LimitUSD float64 `json:"limit_usd"`
 }
 
+// OrgMonthlyCapParams requires an explicit amount. Zero pauses new spend.
+type OrgMonthlyCapParams struct {
+	OrgConn
+	LimitUSD *float64 `json:"limit_usd"`
+}
+
 // OrgWorkstreamChatNew makes one of the caller's own chats in a workstream.
 type OrgWorkstreamChatNew struct {
 	OrgConn
@@ -78,6 +84,17 @@ func init() {
 	raw := func(name string, build func(OrgConn) (OrgRequest, error)) method {
 		return orgMethod[OrgConn, json.RawMessage](name, build)
 	}
+	const capRead = "factory.org_monthly_cap"
+	methods[capRead] = orgMethod[OrgConn, api.OrgMonthlyCap](capRead, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/org/monthly-cap"}, nil
+	})
+	const capSet = "factory.org_monthly_cap_set"
+	methods[capSet] = orgMethod[OrgMonthlyCapParams, api.OrgMonthlyCap](capSet, func(p OrgMonthlyCapParams) (OrgRequest, error) {
+		if p.LimitUSD == nil || math.IsNaN(*p.LimitUSD) || *p.LimitUSD < 0 || *p.LimitUSD > api.OrgMonthlyCapMaxUSD {
+			return OrgRequest{}, Errorf(CodeBadParams, "limit_usd must be between 0 and 1000000")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: "/v1/org/monthly-cap", Body: api.OrgMonthlyCapPut{LimitUSD: p.LimitUSD}}, nil
+	})
 	const counts = "factory.org_work_chat_counts"
 	methods[counts] = orgMethod[OrgConn, api.WorkChatCounts](counts, func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodGet, Path: "/v1/workstreams/chat-counts"}, nil

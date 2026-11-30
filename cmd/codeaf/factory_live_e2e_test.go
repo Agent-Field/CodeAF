@@ -65,6 +65,7 @@ func liveFactoryProfileDir() string {
 
 // liveRecorder is an HTTP forwarding recorder for /chat/completions.
 type liveRecorder struct {
+	model    string
 	budget   float64
 	maxCalls int
 	client   *http.Client
@@ -80,7 +81,12 @@ type liveRecorder struct {
 
 func newLiveRecorder(t *testing.T, upstream string) *liveRecorder {
 	t.Helper()
-	r := &liveRecorder{budget: liveFactoryBudget, maxCalls: liveFactoryMaxHit, client: &http.Client{}, requests: map[string]int{}, replies: map[string]int{}, statuses: map[int]int{}}
+	return newLiveRecorderForModel(t, upstream, liveFactoryModel)
+}
+
+func newLiveRecorderForModel(t *testing.T, upstream, model string) *liveRecorder {
+	t.Helper()
+	r := &liveRecorder{model: model, budget: liveFactoryBudget, maxCalls: liveFactoryMaxHit, client: &http.Client{}, requests: map[string]int{}, replies: map[string]int{}, statuses: map[int]int{}}
 	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/chat/completions") {
 			http.Error(w, "the live lane forwards chat completions only", http.StatusServiceUnavailable)
@@ -101,8 +107,8 @@ func newLiveRecorder(t *testing.T, upstream string) *liveRecorder {
 		r.requests[asked]++
 		over := ""
 		switch {
-		case asked != liveFactoryModel:
-			over = "request model " + asked + " is not " + liveFactoryModel
+		case asked != model:
+			over = "request model " + asked + " is not " + model
 		case body["models"] != nil:
 			over = "request carries a models fallback list"
 		case r.cost >= r.budget:
@@ -202,8 +208,8 @@ func (r *liveRecorder) read(chunk []byte) {
 	defer r.mu.Unlock()
 	if m.Model != "" {
 		r.replies[m.Model]++
-		if m.Model != liveFactoryModel {
-			r.problems = append(r.problems, "response model "+m.Model+" is not "+liveFactoryModel)
+		if m.Model != r.model {
+			r.problems = append(r.problems, "response model "+m.Model+" is not "+r.model)
 		}
 	}
 	r.cost += m.Usage.Cost

@@ -4775,6 +4775,11 @@ The Agent panel shows a recorded or observed individual cap, never the current g
 as a guess. If an older conversation has no saved individual limit and is not open, its cap
 can remain unknown until its engine answers. Changing the default is a separate Settings action.
 
+In desktop chat options, resetting a chat's budget clears its amount, any
+explicit Unlimited choice, and temporary raises. The open chat returns to the
+limit it inherited when it opened. When opened again it inherits the default
+then in effect.
+
 ## Desktop engine methods for crew model rules and the crew daily cap
 
 Crew pins and unpins use `settings.models.set`; task caps use `settings.set`.

@@ -130,6 +130,15 @@ func (b *appBackend) AgentBudget(id string) (appwire.AgentBudget, error) {
 // nil for none. It is written first, bound to the open conversation second,
 // and rolled back when the conversation refuses it.
 func (b *appBackend) SetAgentBudget(set appwire.AgentBudgetSet) (appwire.AgentBudget, error) {
+	return b.changeAgentBudget(set, false)
+}
+
+// ResetAgentBudget clears the override and any temporary raise.
+func (b *appBackend) ResetAgentBudget(id string) (appwire.AgentBudget, error) {
+	return b.changeAgentBudget(appwire.AgentBudgetSet{ID: id}, true)
+}
+
+func (b *appBackend) changeAgentBudget(set appwire.AgentBudgetSet, inherit bool) (appwire.AgentBudget, error) {
 	if set.USD != nil && (*set.USD <= 0 || math.IsNaN(*set.USD) || math.IsInf(*set.USD, 0)) {
 		return appwire.AgentBudget{}, appwire.Errorf(appwire.CodeBadParams, "usd must be a positive amount, or null for none")
 	}
@@ -149,8 +158,19 @@ func (b *appBackend) SetAgentBudget(set appwire.AgentBudgetSet) (appwire.AgentBu
 		return appwire.AgentBudget{}, err
 	}
 	id, scope := set.ID, "agent:"+set.ID
+	live := b.liveOf(a)
+	var resetRail func() error
+	if inherit && live != nil {
+		if b.isRootManager(id) {
+			resetRail = func() error { return live.conn.Conv.SetSpendRail(0) }
+		} else if resetter, ok := live.conn.Conv.(interface{ ResetSpendRail() error }); ok {
+			resetRail = resetter.ResetSpendRail
+		} else {
+			return appwire.AgentBudget{}, appwire.Errorf(appwire.CodeConflict, "this conversation cannot restore its inherited budget while open")
+		}
+	}
 	var oldRail *float64
-	if live := b.liveOf(a); live != nil {
+	if live != nil {
 		if reader, ok := live.conn.Conv.(appSpendRailReader); ok {
 			if value, err := reader.SpendRail(); err == nil && value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0) {
 				oldRail = &value
@@ -160,6 +180,12 @@ func (b *appBackend) SetAgentBudget(set appwire.AgentBudgetSet) (appwire.AgentBu
 	var before appBudgetEntries
 	err = b.state.write(func(f *appStateFile) error {
 		before = appBudgetEntriesOf(f, id)
+		if inherit {
+			delete(f.Budgets, id)
+			delete(f.Unlimited, id)
+			delete(f.Raises, scope)
+			return nil
+		}
 		if f.Budgets == nil {
 			f.Budgets = map[string]float64{}
 		}
@@ -181,9 +207,13 @@ func (b *appBackend) SetAgentBudget(set appwire.AgentBudgetSet) (appwire.AgentBu
 	if err != nil {
 		return appwire.AgentBudget{}, appEngineError(err)
 	}
-	live := b.liveOf(a)
 	if live != nil {
-		if err := b.bindBudgetConn(id, live.conn); err != nil {
+		if resetRail != nil {
+			err = resetRail()
+		} else {
+			err = b.bindBudgetConn(id, live.conn)
+		}
+		if err != nil {
 			// The record goes back to what the engine still holds, and the
 			// old figure is bound again in case the refusal came after it
 			// was taken.
@@ -206,7 +236,14 @@ func (b *appBackend) SetAgentBudget(set appwire.AgentBudgetSet) (appwire.AgentBu
 		}
 	}
 	receipt := "Budget set to no limit"
-	if set.USD != nil {
+	if inherit {
+		receipt = "Budget reset to inherited"
+		b.locked(func() {
+			if a.boot != nil {
+				a.boot.budget = nil
+			}
+		})
+	} else if set.USD != nil {
 		receipt = "Budget set to " + appUSD(*set.USD)
 	}
 	if b.closeMoneyAsks(a, appwire.CapAgent, appwire.OptionRaise, receipt) {

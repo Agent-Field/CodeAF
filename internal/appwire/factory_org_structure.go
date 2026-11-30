@@ -1,6 +1,10 @@
 package appwire
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
 
 // ── A WORKSTREAM'S STRUCTURE (Workstreams v5, SPEC §2.1) ───────────────────
 //
@@ -126,8 +130,9 @@ type OrgKeepCandidate struct {
 
 // OrgArchiveKeep is what a child could leave in its parent when archived.
 type OrgArchiveKeep struct {
-	Parent string             `json:"parent,omitempty"`
-	Keep   []OrgKeepCandidate `json:"keep"`
+	Parent string                      `json:"parent,omitempty"`
+	Keep   []OrgKeepCandidate          `json:"keep"`
+	Stops  *api.WorkstreamArchiveStops `json:"stops,omitempty"`
 }
 
 // OrgWorkstreamFolded is the parent after a child folded back into it, and

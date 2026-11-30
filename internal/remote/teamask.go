@@ -58,7 +58,7 @@ func teamAskWithin(budget time.Duration) (context.Context, context.CancelFunc) {
 // before these doors answers.
 func teamAskCall(agent WrappedAgent, call Frame) (json.RawMessage, bool, error) {
 	switch call.Method {
-	case MethodTeamsName, MethodTeamsPropose:
+	case MethodTeamsName, MethodTeamsPropose, MethodTeamsProposePriced:
 	default:
 		return nil, false, nil
 	}
@@ -94,6 +94,9 @@ func teamAskCall(agent WrappedAgent, call Frame) (json.RawMessage, bool, error) 
 	}
 	if args.Budget < 0 {
 		return nil, true, context.DeadlineExceeded
+	}
+	if call.Method == MethodTeamsProposePriced && !args.In.Priced {
+		return nil, true, errors.New("an Organize price request is required")
 	}
 	ctx, cancel := teamAskWithin(args.Budget)
 	defer cancel()
@@ -176,7 +179,11 @@ func (a *Agent) ProposeTeams(ctx context.Context, in session.TeamProposalInput) 
 	if !ok {
 		return session.TeamProposal{}, context.DeadlineExceeded
 	}
-	payload, err := a.c.call(ctx, MethodTeamsPropose, TeamProposeArgs{In: in, Budget: budget})
+	method := MethodTeamsPropose
+	if in.Priced {
+		method = MethodTeamsProposePriced
+	}
+	payload, err := a.c.call(ctx, method, TeamProposeArgs{In: in, Budget: budget})
 	if err != nil {
 		return session.TeamProposal{}, err
 	}

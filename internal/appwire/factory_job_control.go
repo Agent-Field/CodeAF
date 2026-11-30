@@ -3,8 +3,10 @@ package appwire
 import (
 	"context"
 	"encoding/json"
-	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"net/http"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 const FeatureFactoryJobControl = "factory.job_control"
@@ -47,5 +49,12 @@ func init() {
 		defer cancel()
 		out, err := c.FactoryJobControl(ctx, p)
 		return &out, err
+	})
+}
+
+func init() {
+	const pauseAll = "factory.jobs_pause_all"
+	methods[pauseAll] = orgMethod[OrgConn, api.JobsPaused](pauseAll, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/jobs/pause-all"}, nil
 	})
 }

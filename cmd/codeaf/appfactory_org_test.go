@@ -552,3 +552,29 @@ func TestOrgMethodsOnAnOlderServer(t *testing.T) {
 		t.Fatalf("an older server's teams = %#v", me.Teams)
 	}
 }
+
+func TestOrgPersonalSessionsUseTheCurrentConnection(t *testing.T) {
+	o, wire, connection := attachOrg(t)
+	o.mu.Lock()
+	o.answer = func(method, uri string) (int, any) {
+		switch method + " " + uri {
+		case "GET /v1/me/sessions":
+			return 200, api.Sessions{Sessions: []api.Session{{ID: "mine", Current: true}, {ID: "other"}}}
+		case "POST /v1/me/sessions/signout-others":
+			return 200, api.SignedOut{SignedOut: 1}
+		default:
+			return 0, nil
+		}
+	}
+	o.mu.Unlock()
+	var sessions api.Sessions
+	wire.must("factory.org_sessions", map[string]any{"connection": connection}, &sessions)
+	if len(sessions.Sessions) != 2 || !sessions.Sessions[0].Current {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	var ended api.SignedOut
+	wire.must("factory.org_sessions_end_others", map[string]any{"connection": connection}, &ended)
+	if ended.SignedOut != 1 {
+		t.Fatalf("ended = %+v", ended)
+	}
+}

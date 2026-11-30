@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/executor"
@@ -195,9 +196,15 @@ func (b *appBackend) PinModels(ids []string) (appwire.Settings, error) {
 // command patterns in the order they are matched.
 func (b *appBackend) Rules() ([]appwire.Rule, error) {
 	profile := config.ProfileDir()
-	tools, err := config.ParseToolApprovals(config.ToolApprovalsAt(profile))
+	tools, bash, answered, err := config.SavedApprovalAnswers(profile)
 	if err != nil {
 		return nil, appEngineError(err)
+	}
+	at := func(key, name, action string) *time.Time {
+		if when := answered(key, name, action); !when.IsZero() {
+			return &when
+		}
+		return nil
 	}
 	var rules []appwire.Rule
 	names := make([]string, 0, len(tools))
@@ -206,14 +213,10 @@ func (b *appBackend) Rules() ([]appwire.Rule, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		rules = append(rules, appwire.Rule{ID: appwire.RuleTool + ":" + name, Kind: appwire.RuleTool, Tool: name, Action: tools[name]})
-	}
-	bash, err := config.ParseBashApprovals(config.BashApprovalsAt(profile))
-	if err != nil {
-		return nil, appEngineError(err)
+		rules = append(rules, appwire.Rule{ID: appwire.RuleTool + ":" + name, Kind: appwire.RuleTool, Tool: name, Action: tools[name], AnsweredAt: at(config.KeyToolApprovals, name, tools[name])})
 	}
 	for _, rule := range bash {
-		rules = append(rules, appwire.Rule{ID: appwire.RuleBash + ":" + rule.Match, Kind: appwire.RuleBash, Tool: "bash", Match: rule.Match, Action: rule.Action})
+		rules = append(rules, appwire.Rule{ID: appwire.RuleBash + ":" + rule.Match, Kind: appwire.RuleBash, Tool: "bash", Match: rule.Match, Action: rule.Action, AnsweredAt: at(config.KeyBashApprovals, rule.Match, rule.Action)})
 	}
 	return rules, nil
 }
@@ -279,9 +282,37 @@ func (b *appBackend) Memories(limit int) ([]appwire.Memory, error) {
 	}
 	out := make([]appwire.Memory, 0, len(rows))
 	for _, m := range rows {
-		out = append(out, appwire.Memory{ID: m.ID, Title: m.Title, Text: m.Text, Owner: m.Owner, Project: m.ProjectName, Origin: m.Origin})
+		out = append(out, appMemory(m))
 	}
 	return out, nil
+}
+
+func appMemory(m store.Memory) appwire.Memory {
+	return appwire.Memory{ID: m.ID, Title: m.Title, Text: m.Text, Owner: m.Owner, Project: m.ProjectName, Origin: m.Origin}
+}
+
+// RememberMemory keeps a Settings note in the local profile's memory.
+func (b *appBackend) RememberMemory(text string) (appwire.Memory, error) {
+	policy, err := v3Policy("", config.ProfileDir(), false)
+	if err != nil {
+		return appwire.Memory{}, appEngineError(err)
+	}
+	if policy.Check("remember", nil).Action != approval.ActionAllow {
+		return appwire.Memory{}, appwire.Errorf(appwire.CodeForbidden, "the profile's remember permission does not allow saving directly from Settings")
+	}
+	brain, err := b.memoryOf()
+	if err != nil {
+		return appwire.Memory{}, err
+	}
+	note, err := session.RememberPersonalNote(brain, text)
+	if errors.Is(err, store.ErrInvalid) {
+		return appwire.Memory{}, appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
+	}
+	if err != nil {
+		return appwire.Memory{}, appEngineError(err)
+	}
+	b.chats.wakePublication()
+	return appMemory(note), nil
 }
 
 // ForgetMemory forgets one memory.
