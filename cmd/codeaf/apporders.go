@@ -88,6 +88,9 @@ func orderError(err error) error {
 	if errors.As(err, &wire) {
 		return err
 	}
+	if errors.Is(err, automation.ErrOrderArchived) || errors.Is(err, automation.ErrOrderRevision) {
+		return appwire.Errorf(appwire.CodeConflict, "%s", err)
+	}
 	if errors.Is(err, automation.ErrNotFound) {
 		return appwire.Errorf(appwire.CodeNotFound, "there is no such order")
 	}
@@ -110,6 +113,7 @@ func orderView(asking map[string]automation.Run, a automation.Automation, now ti
 		ApprovedRuns: a.Approved,
 		TrustAfter:   automation.TrustAfter,
 		CreatedAt:    a.Created,
+		ArchivedAt:   a.ArchivedAt,
 	}
 	o.Agent = orderAgent(a)
 	if a.CreatedBy != nil {

@@ -42,9 +42,21 @@ decides which combinations are accepted.
 
 ## agents methods
 
+An engine with hello's `archive_preflight` accepts
+`agents.archive_preflight {id}` for one local conversation. The result names
+`running_work` (turn number when known, task IDs, quick task IDs and process IDs), `owned_tasks` still needing the
+conversation, and `dependent_orders` that name it as their origin. Their
+outstanding runs are split into `running_runs` and `queued_runs`, with
+`asking` distinguished by phase. These orders keep their own schedule and
+history when the originating conversation is archived. The write
+`agents.archive {ids}` checks the live task ownership again and returns
+`conflict` for any outstanding task in that conversation's graph.
+
+
 | method | params | result |
 |---|---|---|
 | `agents.archive` | `in.tidyIDs` | `Empty` |
+| `agents.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `agents.budget.get` | `in.IDParams` | `AgentBudgetResult` |
 | `agents.budget.reset` | `in.IDParams` | `AgentBudgetResult` |
 | `agents.budget.set` | `in.AgentBudgetSetWire` | `AgentBudgetResult` |
@@ -3240,6 +3252,8 @@ its organisation's server, raises none.
 
 | method | params | result |
 |---|---|---|
+| `orders.archive` | `in.OrderArchiveParams` | `OrderResult` |
+| `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
 | `orders.list` | `{agent}` | `OrdersResult` |
@@ -3252,6 +3266,14 @@ its organisation's server, raises none.
 | `orders.run` | `{id, run, verdict}` | `OrderResult` |
 | `orders.runs` | `{id, limit}` | `RunsResult` |
 | `orders.stop` | `in.orderAt` | `OrderResult` |
+
+`orders.archive_preflight {id}` returns the order's revision as `rev`
+and its running, queued and approval-waiting runs in the archive preflight
+shape. A standing order can be the source of a workstream task. Those tasks
+keep their existing person or everyone owner. `orders.archive {id, rev}`
+checks the revision, retains the order and history, skips unstarted runs and
+requests a stop for runs already in hand. The reply wraps the order in `{order}` with
+`state: "stopped"` and the optional `archived_at` timestamp.
 
 Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
 It is the recorded finish time minus the recorded start time. Waiting runs
@@ -4530,6 +4552,32 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.connect_local` | `in.PluginID` | `PluginKeyResult` |
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
+
+### Custom MCP connections
+
+Hello's `plugins.mcp_connections` adds four methods to saved MCP settings.
+
+| method | params | result |
+|---|---|---|
+| `plugins.mcp_connect` | `in.CustomMCPConfig` | `CustomMCPServer` |
+| `plugins.mcp_tools` | `in.PluginID` | `MCPToolsResult` |
+| `plugins.mcp_set_tool` | `in.MCPToolSet` | `CustomMCPServer` |
+| `plugins.mcp_remove` | `in.MCPRemove` | `Empty` |
+
+Save HTTP settings with the existing address field. Save stdio settings with
+`transport: "stdio"` and an empty address. To connect, send `{id, rev}` with
+`headers?` for HTTP or `command, args?, env?` for stdio. For reconnecting the
+same saved revision, also send its `connection_rev`. Connection replies and
+the optional `connections` in `plugins.mcp_list` carry only
+`{id, rev, connection_rev}`. Transport settings passed to connect are write-only.
+A settings edit requires a fresh connection for the new revision.
+
+`plugins.mcp_tools {id}` fetches the live MCP list and returns
+`{tools: [{name, enabled}]}`. New connections start with every tool disabled.
+Set one tool with `{id, connection_rev, tool, enabled}` and use the returned
+connection revision for the next write. Custom tools are classified as acts, so the saved Yes, Ask first or Off
+choice goes through the usual acts approval gate. Off blocks connections from discovering or calling tools.
+`plugins.mcp_remove {id, rev}` clears the saved server and its credentials.
 
 `plugins.list` returns `{plugins, providers, featured, featured_words}`.
 
