@@ -136,6 +136,9 @@ func (h *Handler) pickRefused(w http.ResponseWriter, it factory.Item, pick strin
 // startRefused answers every refusal a start makes before it writes, and true
 // when it refused.
 func (h *Handler) startRefused(w http.ResponseWriter, r *http.Request, it factory.Item) bool {
+	if h.orgSpendRefused(w) {
+		return true
+	}
 	if factory.RecoveryPaused(it) {
 		h.refuse(w, http.StatusConflict, factory.DecisionPauseDetail(it), "conflict", "", nil, factory.JobState(it))
 		return true

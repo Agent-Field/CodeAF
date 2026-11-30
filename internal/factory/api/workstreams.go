@@ -70,6 +70,9 @@ type (
 // else's private workstream, which carries its id, name, owner, private and
 // updated_at and nothing else (its counts are zero and its content is 404).
 type WorkstreamSummary struct {
+	// Glyph and Color are the project's saved mark choices, when set.
+	Glyph      string          `json:"glyph,omitempty"`
+	Color      string          `json:"color,omitempty"`
 	ID         string          `json:"id"`
 	Name       string          `json:"name"`
 	Stage      string          `json:"stage" jsonschema:"enum=shaping,enum=building,enum=ongoing,enum=place,enum=done"`
@@ -213,8 +216,14 @@ type WorkstreamNew struct {
 	Rules  *WorkstreamRules `json:"rules,omitempty"`
 }
 
+// WorkstreamAppearance replaces both mark choices. Null or omission clears a choice.
+type WorkstreamAppearance struct {
+	Glyph *string `json:"glyph"`
+	Color *string `json:"color"`
+}
+
 // WorkstreamPatch is PATCH /v1/workstreams/{id}'s body: any subset, and an
-// array that is sent REPLACES the one kept.
+// array that is sent replaces the one kept.
 type WorkstreamPatch struct {
 	FoldInto  string                `json:"fold_into,omitempty"`
 	Unfold    string                `json:"unfold,omitempty"`
@@ -225,6 +234,8 @@ type WorkstreamPatch struct {
 	Decisions *[]WorkstreamDecision `json:"decisions,omitempty"`
 	Sources   *[]WorkstreamSource   `json:"sources,omitempty"`
 	Links     *[]string             `json:"links,omitempty"`
+	// Appearance replaces both mark choices when sent.
+	Appearance *WorkstreamAppearance `json:"appearance,omitempty"`
 	// BudgetUSD sets what it may spend; a negative number clears it.
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
 	// Rules replaces its rules whole, and Steward hands it on to another

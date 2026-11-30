@@ -167,6 +167,7 @@ var hostedGuestMethods = map[string]string{
 	remote.MethodSetEffort:              hostedGuestOwner,
 	remote.MethodSetModel:               hostedGuestOwner,
 	remote.MethodSetReasoningFor:        hostedGuestOwner,
+	remote.MethodResetSpendRail:         hostedGuestOwner,
 	remote.MethodSetSpendRail:           hostedGuestOwner,
 	remote.MethodSetupPlan:              hostedGuestOwner,
 	remote.MethodSideAsk:                hostedGuestOwner,

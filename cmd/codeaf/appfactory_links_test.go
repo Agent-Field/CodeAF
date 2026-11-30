@@ -1551,3 +1551,27 @@ func TestLinkRevokeSendsNoDeleteOnceTheCallerChanged(t *testing.T) {
 		t.Fatalf("%v deletes %d", err, f.deletes())
 	}
 }
+
+func TestListedExpiredLinkCopyReportsStateAndReplacementChoices(t *testing.T) {
+	f := newLinkFactory(t)
+	uses := 3
+	made, err := f.create(appwire.FactoryLinkCreateParams{Name: "Design", MaxUses: &uses})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.rows[0].Status = "expired"
+	f.mu.Unlock()
+	w := wireOver(t, f.b)
+	var out appwire.FactoryLinkMade
+	w.must("factory.link_copy", map[string]any{"factory": f.id, "id": made.Entry.ID}, &out)
+	if out.Entry.Status != "expired" || out.Outcome != appwire.LinkNotCopied {
+		t.Fatalf("copy = %+v", out)
+	}
+	if choices := out.Replacement; choices == nil || choices.Name != "Design" || choices.MaxUses != 3 || choices.DurationSeconds <= 0 {
+		t.Fatalf("replacement choices = %+v", choices)
+	}
+	if f.posts() != 1 || f.deletes() != 0 || f.clip.count() != 1 {
+		t.Fatal("copy mutated or copied the expired link")
+	}
+}

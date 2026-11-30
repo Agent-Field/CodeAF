@@ -182,21 +182,28 @@ func (h *Handler) launchLocked(r pendingRun) error {
 	owner := d.ownerLocked()
 
 	door := &agentDoor{h: h, id: ws.ID, asker: starter, wrote: &taskWrites{}, runTask: task.ID, goesOn: r.answered || resumes > 0}
+	checkSpend := func(usd float64) error {
+		var kind string
+		switch {
+		case h.overBudget(ws.ID, usd):
+			kind = pauseBudget
+		case h.checkOrgMonthlyCap(usd) != nil:
+			kind = pauseOrgBudget
+		default:
+			return nil
+		}
+		cause := runPause{kind: kind, usd: usd}
+		pause(cause)
+		return cause
+	}
 	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: starter, Text: strings.TrimSpace(r.words), LeashWords: taskLeashWords(task, r.typed), Now: now, About: h.orgAbout(),
 		Task: &AgentTask{ID: task.ID, Title: task.Title},
 		Key:  h.orgModelKey(), Dir: filepath.Join(h.taskRunDir(ws.ID, task.ID), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		// Every line is a line of the task's Working conversation, and its
 		// last step is what the running row says it is doing.
-		Step:     watch.noting(h.taskWorkStep(key, turn)),
-		Progress: watch.progress(limit, pause),
-		CheckSpend: func(usd float64) error {
-			if h.overBudget(ws.ID, usd) {
-				cause := runPause{kind: pauseBudget, usd: usd}
-				pause(cause)
-				return cause
-			}
-			return nil
-		}}
+		Step:       watch.noting(h.taskWorkStep(key, turn)),
+		Progress:   watch.progress(limit, pause),
+		CheckSpend: checkSpend}
 	guard.Go("factory workstream task", func() {
 		// Counted out last of all, after the Working conversation has closed and
 		// told its watchers: Close waits for this run, and nothing of it may
@@ -234,9 +241,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 			// Every beat: a workstream that has spent its budget pauses
 			// the run.
 			usd := watch.spent()
-			if h.overBudget(ws.ID, usd) {
-				pause(runPause{kind: pauseBudget, usd: usd})
-			}
+			_ = checkSpend(usd)
 			return usd
 		})
 		defer func() {
@@ -275,13 +280,8 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		wall := time.AfterFunc(taskWallMost, func() { pause(runPause{kind: pauseWall, usd: watch.spent()}) })
 		defer wall.Stop()
 		var end AgentTurnEnd
-		if err == nil {
-			if h.overBudget(ws.ID, 0) {
-				// Checked before the run spends anything.
-				pause(runPause{kind: pauseBudget})
-			} else {
-				end, err = h.config.WorkstreamAgent(ctx, run)
-			}
+		if err == nil && checkSpend(0) == nil {
+			end, err = h.config.WorkstreamAgent(ctx, run)
 		}
 		if ctx.Err() == nil {
 			failed = err

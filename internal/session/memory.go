@@ -627,7 +627,7 @@ func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, 
 	}
 	// EVERY DOOR REDACTS. A person pasting a token beside what they want kept
 	// must not have it stored and rendered in front of every later turn.
-	text = redact.Secrets(strings.Join(strings.Fields(text), " "))
+	text = memoryNoteText(text)
 	if text == "" {
 		return store.Memory{}, "", false, errors.New("there is nothing to keep")
 	}
@@ -662,6 +662,24 @@ func (a *Agent) keepDurable(text, scope, origin string, replaced *store.Memory, 
 		return result.Memory, reach, false, nil
 	}
 	return result.Memory, reach, true, nil
+}
+
+// RememberPersonalNote is the profile owner's explicit note from Settings.
+// Like /always everywhere, the note belongs to the person and uses the same
+// redaction, type and duplicate checks as a chat remember.
+func RememberPersonalNote(s *store.Store, text string) (store.Memory, error) {
+	text = memoryNoteText(text)
+	if text == "" {
+		return store.Memory{}, errors.New("there is nothing to keep")
+	}
+	result, err := s.Write(store.WriteRequest{
+		Owner: store.OwnerUser, Text: text, Type: memoryTypeOf(text), Origin: store.OriginPerson,
+	})
+	return result.Memory, err
+}
+
+func memoryNoteText(text string) string {
+	return redact.Secrets(strings.Join(strings.Fields(text), " "))
 }
 
 // ── forgetting ──────────────────────────────────────────────────────────────

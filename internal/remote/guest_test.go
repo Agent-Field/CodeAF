@@ -307,6 +307,7 @@ func TestEveryMethodIsRefusedToAGuestUnlessItsListSaysOtherwise(t *testing.T) {
 		{"MethodSetEffort", MethodSetEffort},
 		{"MethodSetModel", MethodSetModel},
 		{"MethodSetReasoningFor", MethodSetReasoningFor},
+		{"MethodResetSpendRail", MethodResetSpendRail},
 		{"MethodSetSpendRail", MethodSetSpendRail},
 		{"MethodSetupPlan", MethodSetupPlan},
 		{"MethodSideAsk", MethodSideAsk},
