@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://agentfield.ai/codeaf?utm_source=github-readme&utm_campaign=codeaf-readme&utm_id=codeaf-readme-banner"><img src="assets/readme/team-banner.webp" alt="CodeAF and WorkAF, opening soon as open source. Rethink work: people and agents, one team. Sheets, canvases, pipelines on AgentField, a shared knowledge base and a software factory, with agents working beside your team. Watch this repo." width="100%"></a>
+<a href="https://agentfield.ai/codeaf?utm_source=github-readme&utm_campaign=codeaf-readme&utm_id=codeaf-readme-banner"><img src="assets/readme/team-banner.webp" alt="CodeAF and WorkAF, opening soon as open source. Rethink work: people and agents, one team. Sheets, canvases, pipelines on AgentField, a shared knowledge base, a software factory and much more, with agents working beside your team. Runs on your model and your tokens: Nemotron, Kimi, GLM, DeepSeek, Qwen, MiniMax, Inkling or any model." width="100%"></a>
 
 <br>
 
