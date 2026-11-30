@@ -184,3 +184,41 @@ payloads without sending them. For APNs configure `CODEAF_APNS_KEY_FILE`
 (the .p8 file), `CODEAF_APNS_KEY_ID`, `CODEAF_APNS_TEAM`, and
 `CODEAF_APNS_TOPIC` (bundle ID). Set `CODEAF_APNS_SANDBOX=1` for a
 development token. Hosts without sender configuration leave push disabled.
+
+## History and steering extension v1
+
+Personal `phone.history` takes chat `id`, `limit` (20 by default, 40 max)
+and at most one of `before` (exclusive entry ID), `anchor` (entry ID)
+or `turn` (turn ID). Rows are chronological and `next` is the older
+page's `before`. An anchored page includes the requested entry or the
+first entry of the turn. `phone.history.index` uses `id`, `limit` and
+`before` (a turn ID) and returns chronological `turns`, each with
+`id`, `anchor` and known UTC `day`. The projected phone entry text is
+bounded and reports `truncated`. Personal `agents.entries` still returns
+the existing appwire page.
+
+Personal `phone.search` takes a case-insensitive lexical `query`,
+optional held chat `id`, `limit` and opaque `cursor`. It reads people
+and agent messages and steering text across the permitted history. A
+hit includes its kind, matching entry ID and anchor, chat container,
+author when known, time and excerpt.
+
+Org `GET /v1/workstreams/{id}/phone/history` and
+`GET /v1/workstreams/{id}/phone/history/index` use the same history
+parameters as query fields plus optional `chat`. Omitting it selects
+the caller's Afi thread. Each caller reads their own threads. Org
+`GET /v1/phone/search` takes `query`, optional `space`, `kind`
+(`chat`, `message`, `job`, `page` or `person`), `limit` and
+`cursor`. Every page checks current visibility. The result uses
+`v:1`, `hits` and optional `next`.
+
+Where advertised, queue `agents.steer` to steer the current turn or
+`agents.queue` for after-turn delivery. Both take `id`, `text`, and a
+unique `client_id` made with the same ASCII key syntax as decision keys.
+A numbered outcome reports dispatch. Entry events with `message_id`
+echoing that key carry `settlement` and `anchor`. A steer may be
+pending, consumed or fall through into the next turn. A user entry
+settles as `entered`. A queued send that fails to enter can settle as
+`failed`. Use history to reconcile the retained transcript after an
+event cursor resets. Previously issued phone grants retain their signed
+method lists.

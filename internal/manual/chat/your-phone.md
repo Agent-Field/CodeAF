@@ -147,3 +147,10 @@ Quiet and the daily limit control new alerts. Open Needs you for the
 current question and actions. To stop delivery, turn off notifications for
 that connection in the app, remove the paired phone, or end its
 organization session.
+
+## Find history and steer a chat from your phone
+
+Open chat history to jump by day and turn or search older messages. A
+message search hit opens at its entry. Where your phone grant offers the
+controls, steer a running turn at its next step, or queue words for after
+the turn. The phone can show when those words enter the conversation.

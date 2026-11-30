@@ -399,6 +399,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/jobs/{id}/thread", h.thread)
 	h.read("/v1/events", h.events)
 	h.initPhonePush()
+	h.phoneHistoryRoutes()
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)

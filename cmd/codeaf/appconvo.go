@@ -561,7 +561,7 @@ func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 			return
 		}
 		live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
-			ID: "qx" + next.id, Agent: agent, Kind: appwire.EntryError, At: b.now(), Text: "the queued message was not sent: " + err.Error(),
+			ID: "qx" + next.id, Agent: agent, ClientID: next.clientID, Kind: appwire.EntryError, At: b.now(), Text: "the queued message was not sent: " + err.Error(),
 		}})
 	}
 }

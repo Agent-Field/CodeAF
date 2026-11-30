@@ -244,7 +244,7 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search"}
 
 func allowsLiveRead(c Client, method string) bool {
 	switch method {
@@ -256,7 +256,7 @@ func allowsLiveRead(c Client, method string) bool {
 		return slices.Contains(c.Reads, "inbox.list")
 	case "phone.changes":
 		return allowsLiveRead(c, "phone.needs") || slices.Contains(c.Reads, "agents.list") || slices.Contains(c.Reads, "spend.today")
-	case "phone.events":
+	case "phone.events", "phone.history", "phone.history.index", "phone.search":
 		return slices.Contains(c.Reads, "agents.entries")
 	}
 	return slices.Contains(liveMethods, method) && slices.Contains(c.Reads, method)
@@ -267,6 +267,10 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 		return nil, "unavailable"
 	}
 	switch req.Method {
+	case "phone.history", "phone.history.index":
+		return r.phoneHistory(listing, req)
+	case "phone.search":
+		return r.searchPhoneHistory(listing, req)
 	case "phone.start.rules":
 		if strictJSON(req.Params, &struct{}{}) != nil {
 			return nil, "bad_call"

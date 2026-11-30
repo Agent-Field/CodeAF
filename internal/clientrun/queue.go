@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/phoneops"
 	"io"
 	"maps"
 	"os"
@@ -700,6 +701,17 @@ func validateCallParams(call clientproto.CallPlain) (agent string, createClientI
 			return "", "", clientproto.ErrCall
 		}
 		return "", p.ClientID, nil
+	case clientproto.MethodSteer, clientproto.MethodQueue:
+		var p struct {
+			ID       string `json:"id"`
+			Text     string `json:"text"`
+			ClientID string `json:"client_id"`
+		}
+		if strictJSON(call.Params, &p) != nil || strings.TrimSpace(p.ID) == "" ||
+			strings.TrimSpace(p.Text) == "" || !phoneops.ValidKey(p.ClientID) {
+			return "", "", clientproto.ErrCall
+		}
+		return p.ID, "", nil
 	case clientproto.MethodSend:
 		var p struct {
 			ID       string `json:"id"`
