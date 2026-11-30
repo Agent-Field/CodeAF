@@ -68,6 +68,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/remote"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -236,6 +237,7 @@ func runApp(args []string) error {
 	services := openAppServices()
 	appServiceDoor.Store(services)
 	appClientToolsBackend.Store(backend)
+	defer backend.serveChatStarts()()
 	backend.attachServices(services)
 	// And the press a job's manager makes Merge and Mark ready through, the
 	// job page's own (factory_manager_press.go).
@@ -650,6 +652,9 @@ func appConnOf(client *remote.Client, release func(), assembled bool) *appConn {
 
 // appBackend is the [appwire.Engine] over this process's conversations.
 type appBackend struct {
+	chatStartMu     sync.Mutex
+	chatStartQuotes map[string]appChatQuote
+
 	// clientRunner is open while sync is on and this computer has a shared identity.
 	clientRunner     atomic.Pointer[clientrun.Runner]
 	clientInit       sync.Mutex
@@ -3091,6 +3096,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		turnKey = b.openRouterTurnKey(live.conn.Conv.Model())
 	}
 	var reply strings.Builder
+	var refs replyrefs.List
 	// replyRun is the run that streamed the reply so far, or empty once two
 	// runs have streamed into it.
 	var replyRun string
@@ -3128,7 +3134,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		b.locked(func() { live.lastAnswer = words })
 		at := msg
 		msg++
-		entry(appwire.Entry{ID: appAnswerEntryID(n, at), Kind: kind, Text: words, Msg: &at, RunID: run})
+		entry(appwire.Entry{ID: appAnswerEntryID(n, at), Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words)})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
@@ -3248,6 +3254,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			b.callFinished(a, event)
 		case session.EventToolEnd, session.EventToolFailed:
 			succeeded := event.Kind == session.EventToolEnd
+			if succeeded {
+				refs.Add(event.References)
+			}
 			summary := event.Hint
 			if summary == "" && !succeeded {
 				summary = event.Text
@@ -4156,6 +4165,13 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
 	appMarkProgress(all, from, places, record.Progress)
+	if len(record.ReplyReferences) > 0 {
+		for i, item := range from {
+			if place := places[item]; place >= 0 {
+				all[i].References = record.ReplyReferences[place]
+			}
+		}
+	}
 	if len(kept) > 0 {
 		all, from = appInsertFooters(all, from, kept[0], items)
 	}
@@ -4270,7 +4286,9 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			page = append(page, notices[ni])
 			ni--
 		} else {
-			page = append(page, transcript[ti])
+			row := transcript[ti]
+			row.References = slices.Clone(row.References)
+			page = append(page, row)
 			ti++
 		}
 	}

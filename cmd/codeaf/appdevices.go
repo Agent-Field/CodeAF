@@ -223,7 +223,13 @@ func (b *appBackend) ListDevices() (appwire.Devices, error) {
 			return appwire.Devices{}, deviceError(err)
 		}
 	}
-	return d.snapshot()
+	view, err = d.snapshot()
+	if err == nil && config.RemoteControlOn() {
+		probe, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		readOutgoingType(probe, s, view.Devices)
+	}
+	return view, err
 }
 
 func (b *appBackend) RenameDevice(typed string) (appwire.DeviceRenameResult, error) {

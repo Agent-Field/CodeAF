@@ -1,6 +1,10 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/factory"
+import (
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
 
 // ── A WORKSTREAM'S TASKS ON THE WIRE (Workstreams v5, SPEC §2.2) ──────────
 //
@@ -86,6 +90,17 @@ type DecisionReplace struct {
 type TaskComment struct {
 	factory.TaskNote
 	Offer *TaskOfferSet `json:"offer,omitempty"`
+	// AgentChat names the commenter's private chat with the mentioned named agent.
+	AgentChat string `json:"agent_chat,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Approval  string `json:"approval,omitempty"`
+}
+
+// TaskCommentEstimate quotes the named agent's turn and authorizes one matching comment.
+type TaskCommentEstimate struct {
+	USD       float64   `json:"usd"`
+	Approval  string    `json:"approval"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // TaskOfferSet names an offer event and the state it moves to: "taken",

@@ -434,6 +434,8 @@ keeps the value in a private file the agent's commands read (the model's own
 |---|---|---|
 | `chats.list` | `{}` | `ChatsResult` |
 | `chats.live_keyboard` | `ChatLiveKeyboardParams` | `ChatLiveKeyboardResult` |
+| `chats.start` | `ChatStartParams` | `ChatStartResult` |
+| `chats.create` | `ChatStartParams` | `ChatStartResult` |
 | `chats.open_live` | `ChatOpenLiveParams` | `ChatOpenLiveResult` |
 | `chats.read` | `ChatReadParams` | `ChatReadResult` |
 | `chats.preview` | `{cell}` | `{last_user?: string, last_assistant?: string}` |
@@ -580,6 +582,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
 | `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
+| `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
+| `factory.org_conversation_share_read` | `in.OrgConversationShareID` | `ConversationShareView` |
+| `factory.org_conversation_share_revoke` | `in.OrgConversationShareID` | `Empty` |
 | `factory.org_agents` | `in.OrgConn` | `{agents}` |
 | `factory.org_agent_new` | `in.OrgAgentNewParams` | the agent |
 | `factory.org_agent_set` | `in.OrgAgentSetParams` | the agent |
@@ -599,6 +604,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task_update` | `in.OrgTaskUpdateParams` | `json.RawMessage` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment` | `in.OrgTaskCommentParams` | `json.RawMessage` |
+| `factory.org_workstream_task_comment_estimate` | `in.OrgTaskCommentParams` | `TaskCommentEstimate` |
 | `factory.org_workstream_task_events` | `in.OrgTaskParams` | `OrgTaskEvents` |
 | `factory.org_workstream_tasks_start_all` | `in.OrgTasksStartAllParams` | `OrgTasks` |
 | `factory.org_work` | `in.OrgConn` | `json.RawMessage` |
@@ -783,6 +789,16 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+A task comment can name an existing private chat with a named agent using
+`agent_chat` and select a model for the reply with `model`.
+`factory.org_workstream_task_comment_estimate {factory, ws, id, text,
+agent_chat, model}` returns `{usd, approval, expires_at}` without writing or
+running a model. Send the same fields and `approval` to
+`factory.org_workstream_task_comment`. The resulting task event carries
+`agent` and `model`. The reply runs in the commenter's named-agent chat.
+The server checks the usual comment, agent, model and spending rules.
+Existing comments and the chat's configured model keep their behavior.
 
 `factory.repos_refresh` in `hello.features` says the engine serves
 `factory.repos_refresh {factory}`. It reads `GET /v1/repos?refresh=1` with the
@@ -1258,6 +1274,17 @@ its own methods and answers `conflict` naming them.
 | Chat move answer | Adds `agent_usable` to `{resource, dropped}` and includes `agent_words` when the named agent is unavailable in the destination. The conversation stays readable and future spending goes to the destination. |
 | `factory.org_transcript {kind, id, since?}` → `GET /v1/resources/{kind}/{id}/transcript` | Reads a registered chat or session through the current view permission. Answers `{kind, id, state, seq, entries}`. With `since`, entries begin after that sequence number. The transcript offers read access only. A missing or inaccessible resource returns `not_found`. |
 | `resource.changed {kind, id}` | A chat move or a lapse of a grant on a registered resource reaches the combined old and new audience. Canvas and workstream grant lapses emit `canvas.changed` and `workstream.changed`. |
+
+A conversation owner can create a read-only copy for an organization member.
+`factory.org_conversation_share {connection, kind, id, recipient}` returns
+`{id, owner, recipient, title?, created_at}`. Use kind `chat` for a server chat
+or `session` for a registered Afi pane. The owner or recipient calls
+`factory.org_conversation_share_read {connection, share}` for
+`{share, entries: [{at, kind, text}]}`. The copy contains the retained person
+and agent messages at creation time. New messages stay in the original.
+The owner can remove the copy with
+`factory.org_conversation_share_revoke {connection, share}`. Each read checks
+membership and the source's current sharing permissions.
 
 An engine whose hello carries `org_bots` can manage bot identities on an organization
 server. The server returns each secret in its minting answer once. Lists show token
@@ -3833,6 +3860,28 @@ it, and `agents.take` still moves one member as a single chat.
 Example row: `{"cell":"01M7H89T8KA9W804DZX67NFAAT","title":"Todo CLI in
 Python","here":false,"status":"running","crew":"da48d479ea82","crew_name":"Todo
 crew","crew_manager":true,...}`.
+
+Starting on a paired computer. `chats.start {destination, text, model}`
+returns `{estimate: {usd, approval, expires_at}}` before any chat runs. The estimate
+covers one model exchange using the destination catalog's prices (8,000 input
+tokens for context and tools plus the message, and 2,000 output tokens). Actual
+charges depend on usage and the destination's usual spending limits apply. Send
+the identical request with `approval` after the user approves. The destination
+rechecks Type and creates the chat using its own workspace and approval policy.
+The result is `{cell}`. Read `chats.list` for the chat's holder and lease fence.
+Retry an uncertain result with the same approval while it is valid.
+A client can remember a destination and use the identical `chats.create` route
+for the next chat. The engine rechecks the destination each time. Omit the
+remote route and use `agents.create` for a chat on this computer.
+`devices.list` can include `grants_type` for an online peer whose door answered.
+It is that peer's current Type grant to this computer. Unknown grants are absent.
+
+Afi answers in `agents.entries`, `entry.added` and the organization agent
+read and event payloads may carry `references: [{kind, id, title}]`. Kinds
+are `task`, `workstream`, `file` and `decision`. The engine includes only
+rows returned by a supported work tool in that turn and identified by the
+reply. A title shared by multiple rows requires an explicit ID. Render
+references as tokens using the supplied title.
 
 Remote control (a live view). `chats.live` in `hello` says `chats.open_live
 {cell}` and `chats.live_keyboard {agent, take?}` exist and rows may carry

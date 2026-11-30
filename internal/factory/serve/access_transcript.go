@@ -45,6 +45,10 @@ func (h *Handler) transcriptNotFound(w http.ResponseWriter) {
 }
 
 func (h *Handler) readAccessTranscript(v Viewer, kind, id string, since int) (api.SessionTranscript, bool, error) {
+	return h.readAccessTranscriptSource(v, kind, id, since, false)
+}
+
+func (h *Handler) readAccessTranscriptSource(v Viewer, kind, id string, since int, all bool) (api.SessionTranscript, bool, error) {
 	// A move must not change the folder between the access check and the read.
 	h.agentDesk.mu.Lock()
 	defer h.agentDesk.mu.Unlock()
@@ -85,7 +89,10 @@ func (h *Handler) readAccessTranscript(v Viewer, kind, id string, since int) (ap
 		return api.SessionTranscript{}, false, nil
 	}
 
-	out.Entries = append(out.Entries, agentEntriesSince(entries, since)...)
+	if !all {
+		entries = agentEntriesSince(entries, since)
+	}
+	out.Entries = append(out.Entries, entries...)
 	return out, true, nil
 }
 

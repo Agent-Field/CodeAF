@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
 // ── AN ORGANIZATION WORKSTREAM'S AGENT ON THE ORGANIZATION'S SERVER ────────
@@ -80,14 +82,16 @@ type OrgKeySetParams struct {
 // ("person", By is them), the agent's answer ("agent"), one thing it did on
 // the way ("step", Tool, Failed), or the server saying what happened ("note").
 type OrgAgentEntry struct {
-	Seq    int    `json:"seq"`
-	At     string `json:"at"`
-	Kind   string `json:"kind"`
-	By     string `json:"by,omitempty"`
-	Text   string `json:"text"`
-	Tool   string `json:"tool,omitempty"`
-	Failed bool   `json:"failed,omitempty"`
-	Turn   string `json:"turn,omitempty"`
+	// References are real rows observed and named in this reply.
+	References []replyrefs.Reference `json:"references,omitempty"`
+	Seq        int                   `json:"seq"`
+	At         string                `json:"at"`
+	Kind       string                `json:"kind"`
+	By         string                `json:"by,omitempty"`
+	Text       string                `json:"text"`
+	Tool       string                `json:"tool,omitempty"`
+	Failed     bool                  `json:"failed,omitempty"`
+	Turn       string                `json:"turn,omitempty"`
 	// Cards is a "cards" line's proposal: tasks the agent proposes, which the
 	// person adds with factory.org_workstream_agent_cards_add.
 	Cards *OrgAgentCards `json:"cards,omitempty"`

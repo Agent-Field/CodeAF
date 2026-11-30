@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -243,6 +244,11 @@ type OrgTaskCommentParams struct {
 	Offer     json.RawMessage `json:"offer,omitempty"`
 	// Decision is, on a request_note, what the request settles in one line.
 	Decision string `json:"decision,omitempty"`
+	// AgentChat names the person's own chat with the named agent. Model and
+	// Approval select the model for this one approved turn.
+	AgentChat string `json:"agent_chat,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Approval  string `json:"approval,omitempty"`
 }
 
 // OrgTaskViewParams puts the caller's view on one of a task's Asks; Text ""
@@ -449,8 +455,20 @@ func init() {
 			DurationS int             `json:"duration_s,omitempty"`
 			Offer     json.RawMessage `json:"offer,omitempty"`
 			Decision  string          `json:"decision,omitempty"`
-		}{p.Kind, p.Text, p.OfferFor, p.Steps, p.DurationS, p.Offer, strings.TrimSpace(p.Decision)}
+			AgentChat string          `json:"agent_chat,omitempty"`
+			Model     string          `json:"model,omitempty"`
+			Approval  string          `json:"approval,omitempty"`
+		}{p.Kind, p.Text, p.OfferFor, p.Steps, p.DurationS, p.Offer, strings.TrimSpace(p.Decision), p.AgentChat, p.Model, p.Approval}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/comment", Body: body}, nil
+	})
+	methods["factory.org_workstream_task_comment_estimate"] = orgMethod[OrgTaskCommentParams, api.TaskCommentEstimate]("factory.org_workstream_task_comment_estimate", func(p OrgTaskCommentParams) (OrgRequest, error) {
+		path, err := orgTaskPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/comment/estimate", Body: api.TaskComment{
+			TaskNote: factory.TaskNote{Kind: p.Kind, Text: p.Text}, AgentChat: p.AgentChat, Model: p.Model,
+		}}, nil
 	})
 	methods["factory.org_workstream_task_events"] = filled(orgMethod[OrgTaskParams, OrgTaskEvents]("factory.org_workstream_task_events", func(p OrgTaskParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

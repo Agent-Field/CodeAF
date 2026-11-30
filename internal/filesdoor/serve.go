@@ -69,6 +69,8 @@ type ServeConfig struct {
 	SecretsPage int
 	// ChatTitle reads the name of one local conversation for a paired peer.
 	ChatTitle func(id string) string
+	// ChatStart handles one bounded request from the authenticated paired device.
+	ChatStart func(context.Context, string, []byte) []byte
 	// Live serves an authenticated live-view tunnel for device until ctx ends
 	// or the tunnel closes. When nil, live-intent connections are refused
 	// before Noise completes.
@@ -569,6 +571,11 @@ func (d *door) serveStream(ctx, registrationEnded context.Context, stream io.Rea
 		}
 		if !allowed {
 			refuse(out, RemovedLine)
+			return
+		}
+		if typ == typeChatStart && d.cfg.ChatStart != nil {
+			result := d.cfg.ChatStart(ctx, device, body)
+			_, _ = writeMessage(out, typeChatStart|answerBit, result)
 			return
 		}
 		reply, fatal := d.respond(ctx, typ, body)

@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
 // ── THE WORKSTREAM TOOLS, ANSWERED FOR THE SERVER'S AGENT ──────────────────
@@ -169,6 +170,11 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 		return s, nil
 	}
 	raw, err := json.Marshal(out)
+	if rows := replyrefs.Read(tool, string(raw)); len(rows) > 0 {
+		d.refMu.Lock()
+		d.refs.Add(rows)
+		d.refMu.Unlock()
+	}
 	return string(raw), err
 }
 

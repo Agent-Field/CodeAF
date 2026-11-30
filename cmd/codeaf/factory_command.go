@@ -327,7 +327,8 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		Scout: factoryScoutLook(st, config.Load), Read: factoryClickRead(st, config.Load),
 		// The organization's workstream agents, when the operator runs them
 		// on this server with the organization's own key.
-		WorkstreamAgent: factoryWorkstreamAgent(st, config.Load),
+		WorkstreamAgent:     factoryWorkstreamAgent(st, config.Load),
+		TaskCommentEstimate: factoryTaskCommentEstimate(home.Dir()),
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),

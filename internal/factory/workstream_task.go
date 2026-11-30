@@ -685,6 +685,9 @@ type WorkstreamTaskEvent struct {
 	// workstream's people: the comment reaches each of them (SPEC "A comment
 	// with @name reaches that person").
 	Mentions []string `json:"mentions,omitempty"`
+	// Agent and Model name the named agent and selected model for this comment's turn.
+	Agent string `json:"agent,omitempty"`
+	Model string `json:"model,omitempty"`
 	// File is, on a "made" event, the id of the document the line names.
 	File string `json:"file,omitempty"`
 	// Typed is, on an "answered" event, what the person typed with their

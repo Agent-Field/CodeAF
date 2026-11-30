@@ -4,7 +4,17 @@
 
 Remote control lets this computer open a chat that another of your computers is running, and work in it without moving it. The chat opens **live**. On Home, press `enter` on a row that says `working on tower` or `held on tower`. The chat opens marked `on tower · live`, its box says `Message tower`, and what you see is what tower is doing as it happens. Typing, steering and stopping act on tower, in tower's folder, with tower's files and tools. Nothing moves, and tower's own window keeps working. `/status` adds a row that says how it travels, `live · direct` or `live · relay`.
 
-Three things have to be true. The two computers are paired. Both are running codeaf, because the other computer has to be there to answer. And remote control is on, on both; it is off until you turn it on (see *Remote control is off*). A chat that no computer is running right now cannot be opened live. Remote control never starts a chat on another computer (to start a new chat on a computer from your phone, use the codeaf phone app — see *Your phone*). For a chat that is not running anywhere, `enter` does what it always did, and moving it here is the only way to carry on.
+Three things have to be true. The two computers are paired. Both are running codeaf, because the other computer has to be there to answer. And remote control is on, on both; it is off until you turn it on (see *Remote control is off*). A chat that no computer is running right now cannot be opened live. For a chat that is not running anywhere, `enter` does what it always did, and moving it here is the only way to carry on.
+
+## Start a new chat on a paired computer
+
+The desktop engine can start a new chat on another online computer running its
+desktop engine. Turn remote control on at both ends. In Devices on the
+destination, grant this computer **Type**. Starting there first asks for a cost
+estimate using a model that the destination offers. Approve the estimate to
+send the first message. The chat runs in the destination's own workspace and
+appears in your chat list with the destination as its holder. The terminal's
+live view opens an existing chat.
 
 ## A new chat on my other computer's Home — when it appears, while its first message is still running, working on <name>, why it says untitled
 

@@ -44,6 +44,7 @@ func (h *Handler) workstreamTaskRoutes() {
 	h.route("/v1/workstreams/{id}/tasks/{tid}/events", map[string]http.HandlerFunc{http.MethodGet: h.workstreamTaskEvents})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/answer", map[string]http.HandlerFunc{http.MethodPost: h.answerWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/comment", map[string]http.HandlerFunc{http.MethodPost: h.commentWorkstreamTask})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/comment/estimate", map[string]http.HandlerFunc{http.MethodPost: h.estimateTaskComment})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/work", map[string]http.HandlerFunc{http.MethodGet: h.getTaskWork})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/work/messages", map[string]http.HandlerFunc{http.MethodPost: h.postTaskSteer})
 }
@@ -941,7 +942,33 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 	if h.failed(w, err) {
 		return
 	}
-	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+	var turn commentTurn
+	var words string
+	var usd float64
+	if body.AgentChat != "" || body.Model != "" || body.Approval != "" {
+		if turn, ok = h.checkCommentTurn(w, r, ws, v, body); !ok {
+			return
+		}
+		if body.Approval == "" {
+			h.fail(w, http.StatusConflict, errCommentApproval.Error())
+			return
+		}
+		tasks, err := h.readTasks(r, ws)
+		if h.failed(w, err) {
+			return
+		}
+		task, found := findTask(tasks, tid)
+		if !found {
+			h.fail(w, http.StatusNotFound, store.ErrTaskGone.Error())
+			return
+		}
+		turn.title = task.Title
+		words = turn.prompt()
+		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok {
+			return
+		}
+	}
+	write := func(tw store.TaskWrite) error {
 		all, err := readTasksIn(tw, ws, jobs)
 		if err != nil {
 			return err
@@ -978,6 +1005,12 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		if out.Events[0].Kind == factory.TaskEventComment {
 			out.Events[0].Mentions = factory.Mentions(out.Events[0].Text, people)
 		}
+		if turn.agent != "" {
+			if t.Title != turn.title {
+				return errCommentApproval
+			}
+			out.Events[0].Agent, out.Events[0].Model = turn.agent, turn.model
+		}
 		ev = out.Events[0]
 		if out.Task.Rev != t.Rev {
 			if err := keepTask(tw, out.Task, t.Rev); err != nil {
@@ -985,7 +1018,28 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		return tw.Append(ws.ID, out.Events...)
-	})
+	}
+	if turn.agent == "" {
+		err = h.config.Store.EditWorkstreamTasks(write)
+	} else {
+		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, turn.model, func(p *AgentPersona) error {
+			if p == nil || p.ID != turn.agent {
+				return errCommentApproval
+			}
+			if err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd); err != nil {
+				return err
+			}
+			return h.config.Store.EditWorkstreamTasks(write)
+		})
+		switch {
+		case errors.Is(err, errCommentApproval), errors.Is(err, errAgentBusy):
+			h.fail(w, http.StatusConflict, err.Error())
+			return
+		case errors.Is(err, errChatNotHere):
+			h.fail(w, http.StatusNotFound, err.Error())
+			return
+		}
+	}
 	if h.taskRefused(w, err) {
 		return
 	}
@@ -994,7 +1048,7 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		// Taking Afi's offer hands the comment's words to the work at once:
 		// into the run going, or as a revision of the done task.
 		h.reviseWith(ws, out.Task, factory.NormalizeHandle(v.Handle), asked.By, asked.Text)
-	} else if body.Offer == nil && ev.Kind == factory.TaskEventComment && ev.By.Kind == factory.TaskByPerson {
+	} else if turn.agent == "" && body.Offer == nil && ev.Kind == factory.TaskEventComment && ev.By.Kind == factory.TaskByPerson {
 		h.offerRevision(ws, out.Task, ev)
 	}
 	if body.Offer == nil && body.Kind == factory.TaskEventRequestNote && body.Decision != "" {

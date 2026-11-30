@@ -134,6 +134,9 @@ type Config struct {
 	// key. Nil is a server that runs no agents: it never offers "server" as
 	// where they run.
 	WorkstreamAgent AgentRunner
+	// TaskCommentEstimate checks the selected model's allow rules and quotes
+	// a named-agent comment without running a model.
+	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an
@@ -238,8 +241,9 @@ type Handler struct {
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk    agentDesk
-	grantSweeper grantSweeper
+	agentDesk     agentDesk
+	commentQuotes commentQuotes
+	grantSweeper  grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
 	ordersMu     sync.Mutex

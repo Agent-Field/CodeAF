@@ -89,3 +89,30 @@ type SessionTranscript struct {
 	Seq     int          `json:"seq"`
 	Entries []AgentEntry `json:"entries"`
 }
+
+// ConversationShareNew names the member who may view a read-only copy.
+type ConversationShareNew struct {
+	Recipient string `json:"recipient"`
+}
+
+// ConversationShare is a fixed copy of its owner's conversation for one member.
+type ConversationShare struct {
+	ID        string    `json:"id"`
+	Owner     string    `json:"owner"`
+	Recipient string    `json:"recipient"`
+	Title     string    `json:"title,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// SharedConversationLine is a visible person or agent message in the copy.
+type SharedConversationLine struct {
+	At   string `json:"at"`
+	Kind string `json:"kind" enum:"person,agent"`
+	Text string `json:"text"`
+}
+
+// ConversationShareView is what the owner and recipient can read.
+type ConversationShareView struct {
+	Share   ConversationShare        `json:"share"`
+	Entries []SharedConversationLine `json:"entries"`
+}

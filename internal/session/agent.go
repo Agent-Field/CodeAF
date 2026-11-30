@@ -21,6 +21,7 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -5954,18 +5955,20 @@ func shapeEntries(messages []ai.Message, journal *sessionFile, indexes ...*prese
 	return shapeInto(messages, journal, nil, indexes...)
 }
 
-// shapeWithSteps is [shapeEntries] with each factory step line's mark
-// (its presentation's FactoryStep) by the index of its entry; nil when no line
-// has one. A record keeps the marks there ([Record.Progress]).
-func shapeWithSteps(messages []ai.Message, journal *sessionFile) ([]DisplayEntry, map[int]factory.StepProgress) {
-	var steps map[int]factory.StepProgress
-	entries := shapeInto(messages, journal, &steps)
-	return entries, steps
+// recordEntryFacts are sparse display facts, indexed by the shaped entry.
+type recordEntryFacts struct {
+	steps map[int]factory.StepProgress
+	refs  map[int][]replyrefs.Reference
 }
 
-// shapeInto is the shaping, putting each step line's mark into steps when it
-// is given.
-func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]factory.StepProgress, indexes ...*presentationIndex) []DisplayEntry {
+func shapeWithRecordFacts(messages []ai.Message, journal *sessionFile) ([]DisplayEntry, recordEntryFacts) {
+	var facts recordEntryFacts
+	entries := shapeInto(messages, journal, &facts)
+	return entries, facts
+}
+
+// shapeInto puts optional record facts beside the entries.
+func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFacts, indexes ...*presentationIndex) []DisplayEntry {
 	var presentation *presentationIndex
 	if journal != nil {
 		presentation = journal.presentation
@@ -5978,6 +5981,8 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 	// transcript full of tool batches is not grown a power of two at a time.
 	entries := make([]DisplayEntry, 0, countEntries(messages))
 	var replyTags []TaskReplyTag
+	var refs replyrefs.List
+	var refsRun string
 	for _, msg := range messages {
 		// THE MODEL'S PRIVATE CONTEXT IS NOT CONVERSATION. Use the same rule
 		// as compaction's count so hidden guidance cannot move the history seam.
@@ -6072,11 +6077,24 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 		})
 		// A STEP LINE'S MARK GOES BESIDE THE ENTRY, never on it: nearly no
 		// entry has one, and an entry is paid for on every line of every record.
-		if step != nil && steps != nil {
-			if *steps == nil {
-				*steps = map[int]factory.StepProgress{}
+		if facts != nil {
+			if step != nil {
+				if facts.steps == nil {
+					facts.steps = map[int]factory.StepProgress{}
+				}
+				facts.steps[len(entries)-1] = *step
 			}
-			(*steps)[len(entries)-1] = *step
+			if role == "user" || run != "" && refsRun != run {
+				refs, refsRun = nil, run
+			}
+			if role == "assistant" || interrupted && role == "aside" {
+				if named := refs.Match(displayText); len(named) > 0 {
+					if facts.refs == nil {
+						facts.refs = map[int][]replyrefs.Reference{}
+					}
+					facts.refs[len(entries)-1] = named
+				}
+			}
 		}
 		var rejectionCounts map[string]int
 		for callIndex := range msg.ToolCalls {
@@ -6107,6 +6125,9 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 			// the anchor the narration was recorded against. Every call that is
 			// not a batch anchor answers empty and carries nothing.
 			told, family := journal.caption(call.ID)
+			if facts != nil && answered && !result.rejected && !result.refused {
+				refs.Add(replyrefs.Read(call.Function.Name, result.text))
+			}
 			entries = append(entries, DisplayEntry{
 				Role:   "tool",
 				RunID:  run,

@@ -544,6 +544,7 @@ func recordVectors(record Record) int64 {
 	cost += int64(len(record.Requests.Recent)) * int64(unsafe.Sizeof(RequestLine{}))
 	cost += int64(len(record.Passes)) * int64(unsafe.Sizeof(CompactionFact{}))
 	cost += progressCost(record.Progress)
+	cost += replyReferencesCost(record, false)
 	for _, entries := range [][]DisplayEntry{record.Entries, record.Earlier} {
 		for i := range entries {
 			entry := &entries[i]
@@ -597,6 +598,7 @@ func recordCost(record Record) int64 {
 		cost += int64(len(record.Passes[i].Summary) + len(record.Passes[i].Model) + len(record.Passes[i].Failed))
 	}
 	cost += progressCost(record.Progress)
+	cost += replyReferencesCost(record, true)
 	for _, step := range record.Progress {
 		cost += int64(len(step.Step) + len(step.Event))
 	}
@@ -607,6 +609,19 @@ func recordCost(record Record) int64 {
 // and a mark each, the strings still shared.
 func progressCost(progress map[int]factory.StepProgress) int64 {
 	return int64(len(progress)) * int64(unsafe.Sizeof(int(0))+unsafe.Sizeof(factory.StepProgress{}))
+}
+
+func replyReferencesCost(record Record, stringsKept bool) int64 {
+	var cost int64
+	for _, refs := range record.ReplyReferences {
+		cost += int64(unsafe.Sizeof(int(0))+unsafe.Sizeof(refs)) + int64(cap(refs))*int64(unsafe.Sizeof(refs[0]))
+		if stringsKept {
+			for _, ref := range refs {
+				cost += int64(len(ref.Kind) + len(ref.ID) + len(ref.Title))
+			}
+		}
+	}
+	return cost
 }
 
 func entriesCost(entries []DisplayEntry) int64 {
@@ -691,6 +706,10 @@ func cloneRecord(record Record) Record {
 	record.Requests.Recent = slices.Clone(record.Requests.Recent)
 	record.Passes = slices.Clone(record.Passes)
 	record.Progress = maps.Clone(record.Progress)
+	record.ReplyReferences = maps.Clone(record.ReplyReferences)
+	for at, refs := range record.ReplyReferences {
+		record.ReplyReferences[at] = slices.Clone(refs)
+	}
 	return record
 }
 

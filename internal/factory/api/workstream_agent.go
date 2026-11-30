@@ -1,5 +1,7 @@
 package api
 
+import "github.com/Agent-Field/codeaf/internal/replyrefs"
+
 // ── AN ORGANIZATION WORKSTREAM'S AGENT ON ITS SERVER ───────────────────────
 //
 // While the operator runs the organization's workstream agents on its server
@@ -83,14 +85,16 @@ const (
 // AgentEntry is one line of a workstream agent's conversation. Seq counts up
 // from 1 per workstream; Turn names the message it belongs to.
 type AgentEntry struct {
-	Seq    int    `json:"seq"`
-	At     string `json:"at"`
-	Kind   string `json:"kind" jsonschema:"enum=person,enum=agent,enum=step,enum=note,enum=cards"`
-	By     string `json:"by,omitempty"`
-	Text   string `json:"text"`
-	Tool   string `json:"tool,omitempty"`
-	Failed bool   `json:"failed,omitempty"`
-	Turn   string `json:"turn,omitempty"`
+	// References are real rows observed and named in this reply.
+	References []replyrefs.Reference `json:"references,omitempty"`
+	Seq        int                   `json:"seq"`
+	At         string                `json:"at"`
+	Kind       string                `json:"kind" jsonschema:"enum=person,enum=agent,enum=step,enum=note,enum=cards"`
+	By         string                `json:"by,omitempty"`
+	Text       string                `json:"text"`
+	Tool       string                `json:"tool,omitempty"`
+	Failed     bool                  `json:"failed,omitempty"`
+	Turn       string                `json:"turn,omitempty"`
 	// Cards is a cards line's proposal.
 	Cards *AgentCards `json:"cards,omitempty"`
 	// Took is the seq of the cards line a note says was added: a cards line
