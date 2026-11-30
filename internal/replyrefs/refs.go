@@ -18,6 +18,12 @@ type Reference struct {
 const candidatesMost = 256
 const matchesMost = 32
 
+// The references ride a bounded wire line. Allow room for JSON escaping and
+// the rest of the frame even when every character of a title needs escaping.
+const wireTextMost = 24 << 10
+
+func (r Reference) textBytes() int { return len(r.Kind) + len(r.ID) + len(r.Title) }
+
 // List holds the rows observed by one turn, in observation order.
 type List []Reference
 
@@ -50,9 +56,11 @@ func (l List) Match(text string) []Reference {
 		counts[strings.ToLower(ref.Title)]++
 	}
 	var out []Reference
+	bytesLeft := wireTextMost
 	for _, ref := range l {
 		title := strings.ToLower(ref.Title)
-		if names(text, ref.ID) || counts[title] == 1 && names(words, title) {
+		if (names(text, ref.ID) || counts[title] == 1 && names(words, title)) && ref.textBytes() <= bytesLeft {
+			bytesLeft -= ref.textBytes()
 			out = append(out, ref)
 			if len(out) == matchesMost {
 				break
@@ -143,6 +151,7 @@ func Read(tool, result string) []Reference {
 		rows = data.Decisions
 	}
 	out := make([]Reference, 0, min(len(rows), candidatesMost))
+	bytesLeft := wireTextMost
 	for _, row := range rows {
 		title := row.Title
 		switch kind {
@@ -157,7 +166,12 @@ func Read(tool, result string) []Reference {
 		}) || title == "" || len(title) > 1024 {
 			continue
 		}
-		out = append(out, Reference{Kind: kind, ID: row.ID, Title: title})
+		ref := Reference{Kind: kind, ID: row.ID, Title: title}
+		if ref.textBytes() > bytesLeft {
+			continue
+		}
+		bytesLeft -= ref.textBytes()
+		out = append(out, ref)
 		if len(out) == candidatesMost {
 			break
 		}
