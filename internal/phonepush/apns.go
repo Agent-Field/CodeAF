@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/env"
 )
 
 type APNS struct {
@@ -31,20 +33,20 @@ type APNS struct {
 }
 
 func FromEnvironment() Sender {
-	if os.Getenv("CODEAF_PHONE_PUSH_DEV") == "1" {
+	if env.Get("CODEAF_PHONE_PUSH_DEV") == "1" {
 		return DevSink(log.Printf)
 	}
-	path := os.Getenv("CODEAF_APNS_KEY_FILE")
+	path := env.Get("CODEAF_APNS_KEY_FILE")
 	if path == "" {
 		return nil
 	}
-	topic, team, keyID := os.Getenv("CODEAF_APNS_TOPIC"), os.Getenv("CODEAF_APNS_TEAM"), os.Getenv("CODEAF_APNS_KEY_ID")
+	topic, team, keyID := env.Get("CODEAF_APNS_TOPIC"), env.Get("CODEAF_APNS_TEAM"), env.Get("CODEAF_APNS_KEY_ID")
 	raw, err := os.ReadFile(path)
 	block, _ := pem.Decode(raw)
 	if err == nil && block != nil && topic != "" && team != "" && keyID != "" {
 		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if ec, ok := key.(*ecdsa.PrivateKey); err == nil && ok && ec.Curve == elliptic.P256() {
-			return &APNS{Topic: topic, Team: team, KeyID: keyID, Key: ec, Development: os.Getenv("CODEAF_APNS_SANDBOX") == "1"}
+			return &APNS{Topic: topic, Team: team, KeyID: keyID, Key: ec, Development: env.Get("CODEAF_APNS_SANDBOX") == "1"}
 		}
 	}
 	log.Print("phone push is unavailable: check the APNs key file, topic, team and key ID")
