@@ -786,6 +786,16 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
 
+A task comment can name an existing private chat with a named agent using
+`agent_chat` and select a model for the reply with `model`.
+`factory.org_workstream_task_comment_estimate {factory, ws, id, text,
+agent_chat, model}` returns `{usd, approval, expires_at}` without writing or
+running a model. Send the same fields and `approval` to
+`factory.org_workstream_task_comment`. The resulting task event carries
+`agent` and `model`. The reply runs in the commenter's named-agent chat.
+The server checks the usual comment, agent, model and spending rules.
+Existing comments and the chat's configured model keep their behavior.
+
 `factory.repos_refresh` in `hello.features` says the engine serves
 `factory.repos_refresh {factory}`. It reads `GET /v1/repos?refresh=1` with the
 same caller and returns the same `FactoryRepos` shape as `factory.repos`.

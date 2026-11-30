@@ -14,6 +14,14 @@ Your Personal agents never appear in an organization window, and these never app
 
 In a workstream you can chat with any agent that workstream lists (below). If the agent is taken off the workstream or deleted, its chats stay readable but take no more messages: "Copywriter is no longer one this workstream lists, so this chat takes no more messages; start a new chat".
 
+## Choose a named agent's model for a task comment
+
+When you send a task comment to a named agent through your chat with it, you
+can select the model for that reply. The server checks which models it allows
+and shows an estimate before you approve the turn. The reply is in your chat
+with the agent. The task thread records who was asked and which model was
+selected. A later message uses the chat's usual model.
+
 ## Sharing an agent into a workstream — People and rules › Agents
 
 **Share to workstream…** on your agent's row adds it to a workstream you can edit. The workstream gets a link, not a copy: everyone in the workstream sees it by name under People and rules › Agents, as "shared by Priya from her space", and can chat with it. Only you change it. Sharing does not show the agent to people outside that workstream.

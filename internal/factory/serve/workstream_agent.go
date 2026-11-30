@@ -68,6 +68,8 @@ type AgentTurn struct {
 	// Turn names this message; Asker is the handle of who sent it.
 	Turn, Asker string
 	Text        string
+	// Model overrides the configured model for this turn only.
+	Model string
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
@@ -562,6 +564,10 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 // and runs it in the background. It is errAgentBusy while their previous
 // message is answered; other people's conversations never make it busy.
 func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool) error {
+	return h.startAgentTurnWith(ws, v, asker, chat, text, tz, cards, "", nil)
+}
+
+func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, model string, before func(*AgentPersona) error) error {
 	now := h.clock().UTC()
 	tid, err := cell.NewID(now)
 	if err != nil {
@@ -592,6 +598,12 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 		d.mu.Unlock()
 		return errAgentBusy
 	}
+	if before != nil {
+		if err := before(persona); err != nil {
+			d.mu.Unlock()
+			return err
+		}
+	}
 	// What the person wrote in this conversation, this message last: the
 	// only words its web_fetch may follow an address in.
 	leash := []string{}
@@ -618,7 +630,7 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
+	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {

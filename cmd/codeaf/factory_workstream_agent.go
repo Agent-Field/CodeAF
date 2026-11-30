@@ -30,12 +30,14 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -66,7 +68,14 @@ func factoryWorkstreamAgentBaseURL() string {
 func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error)) serve.AgentRunner {
 	return func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
 		profile := filepath.Join(turn.Dir, "profile")
-		model := factoryWorkstreamAgentModel(st, load, profile)
+		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
+		model := configuredModel
+		if turn.Model != "" {
+			if err := config.CrewPinAllowed(home.Dir(), config.CrewPin{Model: turn.Model}); err != nil {
+				return serve.AgentTurnEnd{}, err
+			}
+			model = turn.Model
+		}
 		var helperContext string
 		var helperUSD float64
 		var helperSteps int
@@ -93,7 +102,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 			Workspace:   filepath.Join(turn.Dir, "work"),
 			SessionFile: filepath.Join(turn.Dir, "talk.jsonl"),
 			ProfileDir:  profile,
-			Model:       model,
+			Model:       configuredModel,
 			APIKey:      turn.Key, BaseURL: factoryWorkstreamAgentBaseURL(),
 			DeterministicNames: true, CompactEnabled: true,
 			Workstream: turn.Door,
@@ -125,6 +134,11 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 			return serve.AgentTurnEnd{USD: helperUSD}, err
 		}
 		defer agent.Close()
+		if turn.Model != "" {
+			if err := agent.UseModelForNow(turn.Model); err != nil {
+				return serve.AgentTurnEnd{USD: helperUSD}, err
+			}
+		}
 		before := agent.Usage().CostUSD
 		events, err := agent.Submit(ctx, turn.Text)
 		if err != nil {
@@ -420,6 +434,21 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 		return factoryAgentCanvasWords(e.Args), true
 	}
 	return "", false
+}
+
+// factoryTaskCommentEstimate prices one exchange using the server's model route.
+func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
+	return func(ctx context.Context, key, model, text string) (float64, error) {
+		if err := config.CrewPinAllowed(profile, config.CrewPin{Model: model}); err != nil {
+			return 0, err
+		}
+		models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
+		row, ok := models.Model(model)
+		if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
+			return 0, errors.New("the model has no text exchange price")
+		}
+		return row.PromptPrice*(8000+float64(len(text))/4) + row.CompletionPrice*2000, nil
+	}
 }
 
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the
