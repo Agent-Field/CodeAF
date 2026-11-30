@@ -201,8 +201,9 @@ type ConversationHit struct {
 	Title string
 }
 
-// SearchConversations finds conversation by its words ACROSS EVERY THREAD, with
-// each hit carrying the name of the thread it came from.
+// SearchConversations finds the words people read across every thread, with
+// each hit carrying the name of the thread it came from. The shared index also
+// serves recall, so conversation search excludes machine records on read.
 //
 // IT IS ONE FTS QUERY AND IT STAYS ONE. The title comes from a LEFT JOIN in the
 // same statement rather than a lookup per hit, which is the difference between a
@@ -225,14 +226,20 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 	if query == "" {
 		return nil, nil
 	}
+	// The chat journal marks assistant-only tool calls, with a spill header
+	// ahead of the marker when the arguments are too large to store inline.
 	rows, err := s.db.Query(`
 		SELECT m.seq, m.ts, m.session_id, m.role, m.body, COALESCE(c.title, '')
 		FROM messages_fts
 		JOIN messages AS m ON m.seq = messages_fts.rowid
 		LEFT JOIN sessions AS c ON c.id = m.session_id
 		WHERE messages_fts MATCH ? AND m.body <> ''
+			AND (m.role = ? OR (m.role = ?
+				AND CASE WHEN m.body LIKE '[full text · %' AND instr(m.body, char(10, 10)) > 0
+					THEN substr(m.body, instr(m.body, char(10, 10)) + 2)
+					ELSE m.body END NOT LIKE '[tool call: %'))
 		ORDER BY bm25(messages_fts, 0.0, 0.0, 1.0), m.seq DESC
-		LIMIT ?`, query, limit)
+		LIMIT ?`, query, RoleUser, RoleAgent, limit)
 	if err != nil {
 		// Hostile FTS syntax is a miss, exactly as it is above.
 		return nil, nil

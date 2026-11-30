@@ -176,3 +176,38 @@ func TestASearchAcrossConversationsBoundsWhatItQuotes(t *testing.T) {
 		t.Fatalf("a hit quoted %d bytes, past the bound of %d", len(hits[0].Body), messageSearchBytes)
 	}
 }
+
+func TestConversationSearchReturnsOnlyWordsPeopleRead(t *testing.T) {
+	graph := openTestStore(t, filepath.Join(t.TempDir(), "prose.db"))
+	user := "Please draft the launch email."
+	reply := "The launch email is ready for review."
+	for _, msg := range []Message{
+		{Role: RoleUser, Body: user},
+		{Role: RoleAgent, Body: reply},
+		{Role: RoleAgent, Body: `[tool call: work_workstream_get({"title":"Launch email"})]`},
+		{Role: RoleAgent, Body: "[full text · 20000 bytes · output.txt]\n\n[tool call: work_search({\"query\":\"launch email\"})]"},
+		{Role: RoleSystem, Body: `{"task":{"done_by":"Afi","title":"Launch email"}}`},
+		{Role: RoleAgent, Body: "[full text · 20000 bytes · output.txt]\n\nThe glossary defines the marker below.\n\n[tool call: example()]"},
+	} {
+		msg.SessionID = "s1"
+		if _, err := graph.PostMessage(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limit := range []int{2, 10} {
+		hits, err := graph.SearchConversations("launch email", limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Role{}
+		for _, hit := range hits {
+			got[hit.Body] = hit.Role
+		}
+		if len(hits) != 2 || got[user] != RoleUser || got[reply] != RoleAgent {
+			t.Fatalf("limit %d: want the user's and assistant's prose, got %#v", limit, got)
+		}
+	}
+	if hits, err := graph.SearchConversations("glossary", 2); err != nil || len(hits) != 1 || !strings.Contains(hits[0].Body, "The glossary defines the marker below.") {
+		t.Fatalf("want the assistant's spilled prose, got %+v, err=%v", hits, err)
+	}
+}
