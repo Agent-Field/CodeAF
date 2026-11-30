@@ -800,7 +800,7 @@ type Settings struct {
 	TextSize    string `json:"text_size" enum:"small,medium,large"`
 	OpenAtLogin bool   `json:"open_at_login"`
 	DockBadge   bool   `json:"dock_badge"`
-	// The Models rows: the pinned models (⌥⌘1–3), the model checks run on and
+	// The Models rows: the pinned models (⌥⌘1–5), the model checks run on and
 	// the one plans are made on (empty follows the default), and the model a
 	// call falls to when its own cannot answer (empty for none).
 	PinnedModels  []string `json:"pinned_models"`

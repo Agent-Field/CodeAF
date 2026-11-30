@@ -174,7 +174,7 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 	return nil
 }
 
-// PinModels keeps the models pinned to ⌥⌘1–3, in order.
+// PinModels keeps the models pinned to ⌥⌘1–5, in order.
 func (b *appBackend) PinModels(ids []string) (appwire.Settings, error) {
 	err := b.state.write(func(f *appStateFile) error {
 		f.PinnedModels = append([]string(nil), ids...)

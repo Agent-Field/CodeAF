@@ -20,8 +20,8 @@ const (
 	TextLarge  = "large"
 )
 
-// PinnedModelsMax is how many models can be pinned (⌥⌘1–3).
-const PinnedModelsMax = 3
+// PinnedModelsMax is how many models can be pinned (⌥⌘1–5; Design 2 CP2/CP3).
+const PinnedModelsMax = 5
 
 // Rule is one always-allow rule: a tool's standing answer, or a command
 // pattern's.
