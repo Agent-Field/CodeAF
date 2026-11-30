@@ -3868,6 +3868,17 @@ rows returned by a supported work tool in that turn and identified by the
 reply. A title shared by multiple rows requires an explicit ID. Render
 references as tokens using the supplied title.
 
+A conversation owner can create a read-only copy for an organization member.
+`factory.org_conversation_share {connection, kind, id, recipient}` returns
+`{id, owner, recipient, title?, created_at}`. Use kind `chat` for a server chat
+or `session` for a registered Afi pane. The owner or recipient calls
+`factory.org_conversation_share_read {connection, share}` for
+`{share, entries: [{at, kind, text}]}`. The copy contains the retained person
+and agent messages at creation time. New messages stay in the original.
+The owner can remove the copy with
+`factory.org_conversation_share_revoke {connection, share}`. Each read checks
+membership and the source's current sharing permissions.
+
 Remote control (a live view). `chats.live` in `hello` says `chats.open_live
 {cell}` and `chats.live_keyboard {agent, take?}` exist and rows may carry
 `can_live:true`. It is absent unless the engine can dial the live door AND the

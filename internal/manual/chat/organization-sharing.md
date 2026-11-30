@@ -47,6 +47,15 @@ A person with at least **view** on a chat, Afi's pane or a task's working conver
 
 Reading changes nothing: it does not mark the chat as touched, start its agent, or leave a line on the organization's record. When a grant is removed, runs out, or the chat is moved somewhere the person does not reach, the next read is refused. A role that holds steer or run does not give a talk door in this version for a chat in a workstream: steering someone else's chat there is not built. A chat that runs on the organization's own server (a hosted chat) is the one place it is: a person with steer can interrupt and steer it, one with answer can answer its questions, and one with run (the `edit` and `full` roles) can send messages and run commands in it as its owner, with the owner's GitHub identity and files; approving, settings and files stay the owner's unless the organization's policy lets people who answer approve. See *what can someone I shared my hosted chat with do*.
 
+## Share a read-only copy of an Afi conversation
+
+The owner can share a fixed copy of an organization chat or Afi pane with one
+organization member. The copy contains the retained messages between the
+person and Afi at the time of sharing. The member opens the copy by its share
+ID. Later messages stay in the original conversation. The owner can revoke
+the copy. The server checks membership and the sharing policy when someone
+opens it.
+
 ## Moving a chat between My space and a workstream — move is not share
 
 A **move** changes where a chat lives, and so who can reach it; a **share** only adds or removes people. A chat's lines are kept under its workstream and its person, so a move relocates that folder: the chat keeps every line and is listed in its new place, and the old place no longer has it.
