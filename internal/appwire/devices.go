@@ -31,6 +31,8 @@ type Device struct {
 	// this computer's own row, on a removed one, and from an engine without the
 	// feature.
 	Permit *DevicePermit `json:"permit,omitempty"`
+	// GrantsType is what the destination grants this computer, when it answered.
+	GrantsType *bool `json:"grants_type,omitempty"`
 }
 
 // DevicePermit is the two switches kept for each paired computer: whether it

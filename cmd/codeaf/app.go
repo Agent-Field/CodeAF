@@ -650,6 +650,9 @@ func appConnOf(client *remote.Client, release func(), assembled bool) *appConn {
 
 // appBackend is the [appwire.Engine] over this process's conversations.
 type appBackend struct {
+	chatStartMu     sync.Mutex
+	chatStartQuotes map[string]appChatQuote
+
 	// clientRunner is open while sync is on and this computer has a shared identity.
 	clientRunner     atomic.Pointer[clientrun.Runner]
 	clientInit       sync.Mutex

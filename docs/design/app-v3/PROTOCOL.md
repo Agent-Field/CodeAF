@@ -434,6 +434,8 @@ keeps the value in a private file the agent's commands read (the model's own
 |---|---|---|
 | `chats.list` | `{}` | `ChatsResult` |
 | `chats.live_keyboard` | `ChatLiveKeyboardParams` | `ChatLiveKeyboardResult` |
+| `chats.start` | `ChatStartParams` | `ChatStartResult` |
+| `chats.create` | `ChatStartParams` | `ChatStartResult` |
 | `chats.open_live` | `ChatOpenLiveParams` | `ChatOpenLiveResult` |
 | `chats.read` | `ChatReadParams` | `ChatReadResult` |
 | `chats.preview` | `{cell}` | `{last_user?: string, last_assistant?: string}` |
@@ -3833,6 +3835,21 @@ it, and `agents.take` still moves one member as a single chat.
 Example row: `{"cell":"01M7H89T8KA9W804DZX67NFAAT","title":"Todo CLI in
 Python","here":false,"status":"running","crew":"da48d479ea82","crew_name":"Todo
 crew","crew_manager":true,...}`.
+
+Starting on a paired computer. `chats.start {destination, text, model}`
+returns `{estimate: {usd, approval, expires_at}}` before any chat runs. The estimate
+covers one model exchange using the destination catalog's prices (8,000 input
+tokens for context and tools plus the message, and 2,000 output tokens). Actual
+charges depend on usage and the destination's usual spending limits apply. Send
+the identical request with `approval` after the user approves. The destination
+rechecks Type and creates the chat using its own workspace and approval policy.
+The result is `{cell}`. Read `chats.list` for the chat's holder and lease fence.
+Retry an uncertain result with the same approval while it is valid.
+A client can remember a destination and use the identical `chats.create` route
+for the next chat. The engine rechecks the destination each time. Omit the
+remote route and use `agents.create` for a chat on this computer.
+`devices.list` can include `grants_type` for an online peer whose door answered.
+It is that peer's current Type grant to this computer. Unknown grants are absent.
 
 Remote control (a live view). `chats.live` in `hello` says `chats.open_live
 {cell}` and `chats.live_keyboard {agent, take?}` exist and rows may carry
