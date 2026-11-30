@@ -372,6 +372,8 @@ type AskAnswer struct {
 	// BeforeResolve checks the exact fixed target set before any answer is
 	// delivered. It is an in-process authorization hook, never wire data.
 	BeforeResolve func([]Ask) error
+	// BeforeCommit rechecks the single target under the ordinary answer gate.
+	BeforeCommit func([]Ask) error
 
 	Scope     string
 	Option    string

@@ -3889,6 +3889,10 @@ func (b *appBackend) answerAskScope(id, askID, option, text, scope string) error
 // app's UI2_WIRE_LOG). Refused here, every ordinary door refuses them at once:
 // asks.answer, its scoped and batched forms, and anything added beside them.
 func (b *appBackend) answerAskThrough(id, askID, option, text, scope string, secretDoor bool) error {
+	return b.answerAskThroughChecked(id, askID, option, text, scope, secretDoor, nil)
+}
+
+func (b *appBackend) answerAskThroughChecked(id, askID, option, text, scope string, secretDoor bool, check func([]appwire.Ask) error) error {
 	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
 		return b.answerHostedAsk(id, askID, option, text, scope, secretDoor)
 	}
@@ -3922,6 +3926,18 @@ func (b *appBackend) answerAskThrough(id, askID, option, text, scope string, sec
 		if !open {
 			refused = appwire.Errorf(appwire.CodeNotFound, "the ask %s is not open; it may have been answered elsewhere", askID)
 			return
+		}
+		if check != nil {
+			var asks []appwire.Ask
+			for _, ask := range live.asks {
+				if ask.ID == askID && live.answered[askID] == "" {
+					asks = append(asks, ask)
+					break
+				}
+			}
+			if refused = check(asks); refused != nil {
+				return
+			}
 		}
 		q = b.connectedPluginQuestion(q)
 		if q.SecretAnswer() && !secretDoor && strings.TrimSpace(text) != "" {

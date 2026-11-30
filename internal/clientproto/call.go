@@ -39,6 +39,7 @@ const (
 	MethodAnswer      = "asks.answer"
 	MethodInboxAnswer = "inbox.answer"
 	MethodTaskStart   = "tasks.start"
+	MethodDecision    = "phone.decide"
 )
 
 // PhoneReads is every read a phone is enrolled for: the snapshot slots a computer
@@ -51,7 +52,7 @@ func PhoneReads() []string {
 // PhoneMethods is every method a phone may be enrolled for, in one place so the
 // enrollment, the runner's routing and the phone's own list cannot drift apart.
 func PhoneMethods() []string {
-	return []string{MethodCreate, MethodSend, MethodStop, MethodAnswer, MethodInboxAnswer, MethodTaskStart}
+	return []string{MethodCreate, MethodSend, MethodStop, MethodAnswer, MethodInboxAnswer, MethodTaskStart, MethodDecision}
 }
 
 // ErrCall says a call did not open, is malformed, or disagrees with its outer body.

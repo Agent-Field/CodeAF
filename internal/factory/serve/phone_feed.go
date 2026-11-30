@@ -112,7 +112,7 @@ func factoryDecisionRow(it factory.Item, job api.Job, can api.Can) phonefeed.Row
 		allowed bool
 		name    string
 	}{
-		{can.Answer, "answer"}, {can.Approve, "approve"}, {can.Reject, "reject"}, {can.RejectPlan, "reject_plan"}, {can.Merge, "merge"}, {can.SpendAnswer, "spend_answer"},
+		{can.Answer, "answer"}, {can.RequestChanges, "request_changes"}, {can.Approve, "approve"}, {can.Reject, "reject"}, {can.RejectPlan, "reject_plan"}, {can.Merge, "merge"}, {can.SpendAnswer, "spend_answer"},
 	} {
 		if act.allowed {
 			row.Actions = append(row.Actions, act.name)

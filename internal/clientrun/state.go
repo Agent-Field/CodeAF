@@ -18,6 +18,7 @@ import (
 )
 
 type state struct {
+	Decisions  map[string]decisionMemo          `json:"decisions,omitempty"`
 	Secret     []byte                           `json:"secret,omitempty"`
 	LastAt     map[string]int64                 `json:"last_at,omitempty"`
 	Paused     map[string]bool                  `json:"paused,omitempty"`

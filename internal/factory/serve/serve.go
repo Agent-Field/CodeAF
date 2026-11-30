@@ -396,6 +396,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/events", h.events)
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
+	h.read("/v1/phone/receipt", h.phoneOrgReceipt)
+	h.route("/v1/phone/decide", map[string]http.HandlerFunc{http.MethodPost: h.phoneOrgDecision})
 	h.read("/v1/job-events", h.jobEvents)
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)

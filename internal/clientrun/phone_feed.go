@@ -36,7 +36,12 @@ func (r *Runner) personalFeed(c Client, listing directory.Listing, request clien
 				if !held[item.Ask.Agent] || (item.Answered != nil && item.Answered.Option == appwire.ResolvedNoLongerNeeded) {
 					continue
 				}
-				rows = append(rows, personalDecisionRow(item, drive && slices.Contains(c.Methods, clientproto.MethodAnswer)))
+				row := personalDecisionRow(item, drive && slices.Contains(c.Methods, clientproto.MethodDecision))
+				row.Revision = r.phoneDecisionRevision(item.ID, item.Ask)
+				if item.List != appwire.InboxDone && row.Revision != personalDecisionRevision(item.Ask) {
+					row.State, row.Priority, row.Until = appwire.InboxLater, 0, r.decisionMemo(item.ID).Until
+				}
+				rows = append(rows, row)
 			}
 		}
 	}
@@ -110,7 +115,7 @@ func personalDecisionRow(item appwire.InboxItem, drive bool) phonefeed.Row {
 		row.Guards = append(row.Guards, "secret_input")
 	}
 	if drive && item.List != appwire.InboxDone && ask.Secret == nil {
-		row.Actions = []string{"answer"}
+		row.Actions = []string{"answer", "snooze"}
 		for _, choice := range ask.Options[:min(len(ask.Options), 12)] {
 			row.Choices = append(row.Choices, phonefeed.Choice{ID: choice.ID, Label: phonefeed.DisplayText(choice.Label, 96)})
 		}

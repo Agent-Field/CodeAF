@@ -190,7 +190,7 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 
 	// 6. The holder: for every method except agents.create, the chat must be
 	// leased by this computer in the round's directory listing (V2, S6).
-	if call.Method != clientproto.MethodCreate {
+	if phoneCallNeedsHolder(call.Method) {
 		if !r.holdsChat(*listing, agent) {
 			return r.refuseCall(ctx, c, e, *listing, agent, clientproto.OutcomeRefused, clientproto.ReasonNotHolder)
 		}
@@ -306,7 +306,7 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 		return r.refuseCall(ctx, freshClient, e, freshListing, "", clientproto.OutcomeRefused, clientproto.ReasonTypeDenied)
 	}
 	c = freshClient
-	if call.Method != clientproto.MethodCreate && !r.holdsChat(freshListing, agent) {
+	if phoneCallNeedsHolder(call.Method) && !r.holdsChat(freshListing, agent) {
 		return r.refuseCall(ctx, c, e, freshListing, agent, clientproto.OutcomeRefused, clientproto.ReasonNotHolder)
 	}
 	if err := r.checkAsk(call, agent); err != nil {
@@ -361,7 +361,7 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 	// nobody took it first (internal/clientrun contract: a computer never acts on a
 	// chat another computer holds). Losing the take is the same refusal as a chat
 	// that moved.
-	if call.Method != clientproto.MethodCreate {
+	if phoneCallNeedsHolder(call.Method) {
 		if err := r.takeReleased(ctx, freshListing, agent); err != nil {
 			if !errors.Is(err, errNotTaken) {
 				return err
@@ -439,6 +439,9 @@ func (r *Runner) recoverStarted(ctx context.Context, c Client, e Queued, receipt
 			Agent:  r.outcomeAgent(*listing, receipt.Agent, clientproto.OutcomeRefused, chatExists),
 			Reason: clientproto.ReasonFailed,
 		}
+	}
+	if receipt.Method == clientproto.MethodDecision {
+		outcome.Reason = clientproto.ReasonDeliveryUnknown
 	}
 	if err := r.finishCall(receipt, outcome, createClientID); err != nil {
 		return err
@@ -530,6 +533,20 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 	}
 	if err := r.log(receipt); err != nil {
 		return receipt, clientproto.Outcome{}, err
+	}
+	if call.Method == clientproto.MethodDecision {
+		out, err := r.dispatchPhoneDecisions(ctx, c, *listing, call)
+		receipt.Status = clientproto.OutcomeDone
+		outcome := clientproto.Outcome{Number: e.Number, Status: receipt.Status}
+		if err != nil || out.State != "accepted" {
+			receipt.Status = clientproto.OutcomeRefused
+			receipt.Reason = out.Reason
+			if receipt.Reason == "" {
+				receipt.Reason = clientproto.ReasonDeliveryUnknown
+			}
+			outcome.Status, outcome.Reason = receipt.Status, receipt.Reason
+		}
+		return receipt, outcome, nil
 	}
 	engine := r.cfg.Engine
 	if talker, ok := engine.(appwire.Talker); ok && call.Method == clientproto.MethodAnswer {
@@ -649,8 +666,15 @@ func (e creationRecorder) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, err
 
 // validateCallParams decodes call.Params strictly per method, refusing unknown
 // keys or malformed routing targets with ErrCall (Step 2 item 5).
+func phoneCallNeedsHolder(method string) bool {
+	return method != clientproto.MethodCreate && method != clientproto.MethodDecision
+}
+
 func validateCallParams(call clientproto.CallPlain) (agent string, createClientID string, err error) {
 	switch call.Method {
+	case clientproto.MethodDecision:
+		_, err := decodeDecisionBatch(call.Params)
+		return "", "", err
 	case clientproto.MethodCreate:
 		var p struct {
 			ClientID string `json:"client_id"`

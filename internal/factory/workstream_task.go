@@ -666,6 +666,7 @@ type TaskOffer struct {
 // WorkstreamTaskEvent is one line of a task's thread.
 type WorkstreamTaskEvent struct {
 	// Question and Answer retain the two parts of an answered Ask for every surface.
+	AskID     string      `json:"ask_id,omitempty"`
 	Question  string      `json:"question,omitempty"`
 	Answer    string      `json:"answer,omitempty"`
 	ID        string      `json:"id"`

@@ -75,3 +75,35 @@ and `removed`. Except for removals, each event carries the latest `row`.
 Deltas compare the current authorized view to the baseline and are
 ordered by row ID. A view mutation during paging, expiry, or restart
 can return `cursor_reset` (Org HTTP 409). Start a fresh read on reset.
+
+## Revisioned decisions
+
+Personal queues `phone.decide` with `{"key":"<client-key>","items":[...]}`.
+Org posts the same object to `/v1/phone/decide` with required `not_after`
+(Unix milliseconds, at most one hour ahead). Personal uses the queue
+envelope deadline. A batch contains one to eight items. Use a new key for
+a new intent and send the same body when retrying. Keys are case-sensitive
+and consist of 1–120 ASCII letters, digits, dots, underscores, colons or
+hyphens.
+
+Each item takes the `id` and `revision` read from Needs you, an `action` and
+optional `option`, `text`, `scope`, and `until`. Personal supports immediate
+`answer` and `snooze` (a future RFC 3339 `until`, up to 30 days). Snooze
+changes the Personal phone feed on that executor and leaves the desktop
+Inbox's Later setting alone. Scope applies to a standing permission answer
+where the ask offers it. Send the queue's existing `face_id` assertion when
+the decision requires it. Org dispatches workstream task answers and Factory
+`answer`, `approve`, `reject`, `reject_plan`, `request_changes`, `merge` and
+`spend_answer` through their ordinary authorization and decision gates.
+
+The durable receipt is returned by Org's POST and can be read with
+`GET /v1/phone/receipt?key=...` or Personal `phone.receipt` with `{"key":"..."}`.
+Personal's numbered outcome slot separately settles the signed queue entry.
+A receipt has `state`, optional `reason`, and ordered `items` when a batch
+settled. An item returns its `id`, `state` and optional `reason`,
+`revision`, and `winner`. A winner carries option, words, actor, time and
+source when the authoritative answer is available. States include
+`waiting`, `accepted`, `refused`, `stale`, `expired`, and `ambiguous`.
+`key_conflict` means the same key was used with different content.
+`delivery_unknown` is ambiguous delivery. It is never an instruction to
+repeat a mutation. Refresh Needs you before offering a new action.

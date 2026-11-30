@@ -122,3 +122,10 @@ Needs you shows questions from chats this computer holds, with what is
 waiting, what was put aside, and what was answered. The changes feed also
 reports finished work and spending as the phone catches up. In an organization
 it shows the Factory jobs and workstream questions the signed-in person can see.
+
+## Answer or snooze from your phone
+
+Open Needs you to answer an up-to-date decision, send words with a choice or
+snooze it to a specific time. If another answer already won, the receipt shows
+the winner when the computer has that record. A decision that expired and a
+decision the computer could not confirm have separate receipts.
