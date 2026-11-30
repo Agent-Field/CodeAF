@@ -21,12 +21,14 @@ const (
 // Outcome reason codes, for the refused and expired statuses. The phone maps each
 // to a sentence; one it does not know it shows as a plain refusal.
 const (
-	ReasonNotHolder    = "not_holder"
-	ReasonNeedsFaceID  = "needs_face_id"
-	ReasonExpired      = "expired"
-	ReasonMethodDenied = "method_denied"
-	ReasonBadTarget    = "bad_target"
-	ReasonBadCall      = "bad_call"
+	ReasonNotHolder       = "not_holder"
+	ReasonNeedsFaceID     = "needs_face_id"
+	ReasonExpired         = "expired"
+	ReasonMethodDenied    = "method_denied"
+	ReasonTypeDenied      = "type_denied"
+	ReasonBadTarget       = "bad_target"
+	ReasonBadCall         = "bad_call"
+	ReasonDeliveryUnknown = "delivery_unknown"
 	// ReasonFailed says the dispatched call itself returned an error. It may have
 	// taken effect, so it is never retried: the call is acknowledged and refused.
 	ReasonFailed = "failed"

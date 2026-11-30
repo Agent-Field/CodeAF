@@ -93,8 +93,8 @@ func TestCallPastNotAfterIsExpiredNotForged(t *testing.T) {
 }
 
 // S9: only the methods the owner may enroll are names a phone can be given.
-func TestPhoneMethodsAreTheSixTheRunnerRoutes(t *testing.T) {
-	want := []string{"agents.create", "agents.send", "agents.stop", "asks.answer", "inbox.answer", "tasks.start"}
+func TestPhoneMethodsMatchTheRunnerRoutes(t *testing.T) {
+	want := []string{"agents.create", "agents.send", "agents.stop", "asks.answer", "inbox.answer", "tasks.start", "phone.decide", "phone.start"}
 	got := PhoneMethods()
 	if len(got) != len(want) {
 		t.Fatalf("PhoneMethods = %v", got)

@@ -65,7 +65,6 @@ It can:
 It cannot:
 
 - answer a question that would do something that cannot be undone, such as deleting or publishing, unless you confirm with Face ID or your fingerprint on the phone. Without that the computer refuses it;
-- be set to watch or type with `w` and `t` in `/devices`: on a phone row they say `this is set on the phone`, and `codeaf devices permit` on a phone says the same;
 - lead the computers: a phone cannot be the coordinating computer;
 - reach your keys, your files or your folders: they stay on your computers.
 
@@ -107,3 +106,34 @@ That is deliberate: a computer that cannot recognise a phone's link cannot mista
 The phone makes its own keys and keeps them. When you approve it, this computer gives it only a certificate for those keys, your identity's public key and this computer's signed card, sealed so that only the phone can read it. Your identity's secret, your sync keys and your provider keys are never sent to the phone, and nothing in between can read what passes between the phone and your computers.
 
 If phone serving pauses with a message that the device list on this sync address is older than one this computer saw, the service behind that address was probably reset. Chats and sync are untouched; only the phone is paused. Look at `/devices`, and if that is what happened, run `codeaf phone serve --accept-older-list`. It says `accepted the older device list. Phones paired before the reset must pair again.` and keeps serving.
+
+## Live phone reads and Watch and Type
+
+A paired phone can ask an awake computer for recent messages, questions and
+work. The computer checks that the phone can watch and that it holds the chat.
+If the computer is asleep, the phone can show its last saved view. Type governs
+queued actions such as sending, starting and answering on that computer. A
+queued action refused because Type is off reports `type_denied`. Use
+`codeaf devices permit <phone> --watch off` or
+`codeaf devices permit <phone> --drive off` on the executor to change a switch.
+
+## Needs you and changes on a phone
+
+Needs you shows questions from chats this computer holds, with what is
+waiting, what was put aside, and what was answered. The changes feed also
+reports finished work and spending as the phone catches up. In an organization
+it shows the Factory jobs and workstream questions the signed-in person can see.
+
+## Answer or snooze from your phone
+
+Open Needs you to answer an up-to-date decision, send words with a choice or
+snooze it to a specific time. If another answer already won, the receipt shows
+the winner when the computer has that record. A decision that expired and a
+decision the computer could not confirm have separate receipts.
+
+## Start a Personal chat from your phone
+
+Choose the computer, the chat's working context and a model. The phone can
+ask the computer to estimate the first exchange before you send. The quote
+expires, and a start reaches only the computer you chose. Repeating a start
+with its existing request key returns the original receipt.

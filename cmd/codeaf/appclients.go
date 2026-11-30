@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/furrowbin"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/pair"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 	"github.com/Agent-Field/codeaf/internal/wireauth"
@@ -56,10 +57,11 @@ func (b *appBackend) clientBefore(data any) *clientrun.Runner {
 // clientAfter schedules fresh snapshots once the engine has published the change that r was
 // told about in clientBefore. It lives on the backend's own emitter, appInboxTap, and not in a
 // wrapper around it, so b.emit keeps the one type everything else asserts on.
-func (b *appBackend) clientAfter(r *clientrun.Runner, name string) {
+func (b *appBackend) clientAfter(r *clientrun.Runner, name string, data any) {
 	if r == nil {
 		return
 	}
+	r.RecordPhoneEvent(data)
 	switch name {
 	case appwire.EventEntryAdded, appwire.EventTurnDone, appwire.EventTurnRetrying,
 		appwire.EventAskOpened, appwire.EventAskClosed, appwire.EventTaskChanged,
@@ -229,7 +231,13 @@ func (b *appBackend) clientRunnerConfig(s *syncsetup.Sync, dir directory.Client,
 		name = clientrun.DefaultCardName
 	}
 	wrapped := wrapClientDirectory(dir, b, directory.MetadataKey(s.Identity.CellKey()))
+	book := pair.Permits()
 	return clientrun.Config{
+		Live: true,
+		Permit: func(client string) (bool, bool) {
+			return book.ForPhone(s.Identity.ID(), client)
+		},
+
 		Home:           s.Home,
 		Relay:          s.Relay,
 		Name:           name,
@@ -438,13 +446,13 @@ func appClientEntry(phoneName string, receipt clientrun.Receipt) (appwire.Entry,
 	case "started":
 		// A create records its notice once its folder exists (BeforeStart or
 		// crash recovery after mint); every other method logs only when finished.
-		if receipt.Method != clientproto.MethodCreate {
+		if receipt.Method != clientproto.MethodCreate && receipt.Method != clientproto.MethodStart {
 			return appwire.Entry{}, false
 		}
 		text = phoneName + " started this chat."
 	case clientproto.OutcomeDone:
 		switch receipt.Method {
-		case clientproto.MethodCreate:
+		case clientproto.MethodCreate, clientproto.MethodStart:
 			text = phoneName + " started this chat."
 		case clientproto.MethodStop:
 			text = phoneName + " stopped this chat."

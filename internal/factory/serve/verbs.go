@@ -62,7 +62,8 @@ func (h *Handler) postJob(verb string, exists bool, action jobAction) {
 // jobPost is the single-job path used by both direct and batch actions.
 func (h *Handler) jobPost(verb string, exists bool, action jobAction) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
+		_, phoneDecision := r.Context().Value(phoneDecisionContext{}).(phoneDecisionRequest)
+		if phoneDecision || verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
 			unlock, err := h.lockConsent()
 			if h.failed(w, err) {
 				return
@@ -89,6 +90,9 @@ func (h *Handler) jobPost(verb string, exists bool, action jobAction) http.Handl
 		// THE ONE PLACE A JOB'S DOOR MEETS ITS WORKSTREAM: its person, an
 		// editor of its workstream or the operator (job_access.go).
 		if !h.mayChangeJob(w, r, it, verb) {
+			return
+		}
+		if !h.phoneJobFresh(w, r, it) {
 			return
 		}
 		if decisionAction(verb) && factory.RecoveryPaused(it) {

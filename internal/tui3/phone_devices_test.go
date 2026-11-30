@@ -103,7 +103,7 @@ func TestU1ApproveCardClientClassAndTenCharLinks(t *testing.T) {
 }
 
 // U1: /devices lists a phone with its name, "phone" and "starts chats, answers",
-// sorts phones after computers, refuses w/t toggles with "this is set on the phone",
+// sorts phones after computers, points w/t toggles to the command-line permit editor,
 // renames this computer on n, and removes the phone on r+y with existing wording
 // and Unpair notification.
 func TestU1DevicesPhoneRowOrderRemoveRenameAndNoPermitToggles(t *testing.T) {
@@ -173,15 +173,15 @@ func TestU1DevicesPhoneRowOrderRemoveRenameAndNoPermitToggles(t *testing.T) {
 		t.Fatalf("phone row hint lacked %q: %q", devicesGoneKey, hint)
 	}
 
-	// Pressing w and t on a phone row says "this is set on the phone" and calls no PermitSetter.
+	// Pressing w and t on a phone row points to the permit editor and calls no PermitSetter.
 	door.calls = nil
 	r.press("w")
-	if door.did() != "" || !strings.Contains(plain(frame(a)), "this is set on the phone") {
+	if door.did() != "" || !strings.Contains(plain(frame(a)), pair.PhonePermitSetLine) {
 		t.Fatalf("w on phone row: calls=%q screen:\n%s", door.did(), plain(frame(a)))
 	}
 	c.line = ""
 	r.press("t")
-	if door.did() != "" || !strings.Contains(plain(frame(a)), "this is set on the phone") {
+	if door.did() != "" || !strings.Contains(plain(frame(a)), pair.PhonePermitSetLine) {
 		t.Fatalf("t on phone row: calls=%q screen:\n%s", door.did(), plain(frame(a)))
 	}
 

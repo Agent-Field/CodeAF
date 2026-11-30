@@ -50,8 +50,8 @@ func (d testPhoneDir) List(ctx context.Context) (directory.Listing, error) {
 }
 
 // U2: `codeaf devices` lists a phone after computers with `phone` and
-// `starts chats, answers`; `permit` on a phone says `this is set on the phone`
-// and changes nothing; `rename` works; `revoke` removes the phone with the
+// `starts chats, answers`; `permit` edits the executor’s local switches
+// `rename` works; `revoke` removes the phone with the
 // phone removal wording and notifies an in-process runner via Unpair.
 func TestU2DevicesCLIPhoneListPermitRenameAndRevoke(t *testing.T) {
 	celltest.Available(t)
@@ -95,18 +95,18 @@ func TestU2DevicesCLIPhoneListPermitRenameAndRevoke(t *testing.T) {
 		t.Fatalf("alpha-phone did not sort after computers (desk=%d laptop=%d phone=%d):\n%s", deskAt, laptopAt, phoneAt, printed)
 	}
 
-	// 2. `codeaf devices permit` on a phone says "this is set on the phone" and changes nothing.
+	// 2. The executor keeps the phone switches in its local permit book.
 	said, err := captureStdout(t, func() error {
-		return runDevicesPermit(kinds, []string{"alpha-phone", "--watch", "off", "--drive", "on"})
+		return runDevicesPermit(kinds, []string{"alpha-phone", "--watch", "off"})
 	})
 	if err != nil {
 		t.Fatalf("permit alpha-phone: %v", err)
 	}
-	if strings.TrimSpace(said) != "this is set on the phone" {
-		t.Fatalf("permit alpha-phone = %q, want %q", strings.TrimSpace(said), "this is set on the phone")
+	if strings.TrimSpace(said) != "alpha-phone: watch off, type on" {
+		t.Fatalf("permit alpha-phone = %q", said)
 	}
-	if _, class := pair.Permits().For("id_test", phoneID); class == pair.ClassExplicit {
-		t.Fatalf("permit on phone wrote to permit book")
+	if watch, drive := pair.Permits().ForPhone("id_test", phoneID); watch || !drive {
+		t.Fatalf("stored phone permit watch=%v type=%v", watch, drive)
 	}
 
 	// 3. `codeaf devices rename <name>` works.

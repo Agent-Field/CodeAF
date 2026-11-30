@@ -122,11 +122,38 @@ func (b *PermitBook) For(identity, device string) (Permit, PermitClass) {
 	return f.effectiveFor(identity, device)
 }
 
+// ForPhone applies explicit local switches on top of signed phone enrollment.
+// A missing permit book leaves the enrollment in charge. A damaged or foreign
+// permit book fails closed so it cannot silently restore a withdrawn switch.
+func (b *PermitBook) ForPhone(identity, device string) (watch, drive bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var f permitFile
+	ok, err := b.read(&f)
+	if err != nil || (ok && f.Identity != identity) {
+		return false, false
+	}
+	if row, exists := f.Devices[device]; exists {
+		return row.Watch, row.Drive
+	}
+	return true, true
+}
+
 // Set records an explicit permit row for device under identity, changing only
 // the fields whose pointer is non-nil and starting from the device's current
 // effective permit. Writing for a different identity rebinds the file because
 // an identity rotation or replacement changes every device identifier.
 func (b *PermitBook) Set(identity, device string, watch, drive *bool, by string) error {
+	return b.set(identity, device, watch, drive, by, false)
+}
+
+// SetPhone keeps the phone's enrollment defaults for whichever switch the
+// owner did not change.
+func (b *PermitBook) SetPhone(identity, device string, watch, drive *bool, by string) error {
+	return b.set(identity, device, watch, drive, by, true)
+}
+
+func (b *PermitBook) set(identity, device string, watch, drive *bool, by string, phone bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var f permitFile
@@ -134,7 +161,10 @@ func (b *PermitBook) Set(identity, device string, watch, drive *bool, by string)
 	if f.Identity != identity {
 		f = freshPermitFile(identity)
 	}
-	cur, _ := f.effectiveFor(identity, device)
+	cur, class := f.effectiveFor(identity, device)
+	if phone && class != ClassExplicit {
+		cur.Watch, cur.Drive = true, true
+	}
 	if watch != nil {
 		cur.Watch = *watch
 	}

@@ -777,7 +777,7 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 	}
 	// A saved scope answers the selected call alone; siblings have their own scopes.
 	if answer.Option == appwire.OptionAlways {
-		return b.answerAskScope(agent, targets[0], answer.Option, text, answer.Scope)
+		return b.answerAskThroughChecked(agent, targets[0], answer.Option, text, answer.Scope, false, answer.BeforeCommit)
 	}
 	for _, target := range targets {
 		var sibling session.Question
@@ -787,7 +787,7 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 			call := live.consents[sibling.ID]
 			callText = redact.Secrets(tui3.ToolTitle(call.Tool, call.Args, ""))
 		})
-		if err := b.answerAskScope(agent, target, answer.Option, text, answer.Scope); err != nil {
+		if err := b.answerAskThroughChecked(agent, target, answer.Option, text, answer.Scope, false, answer.BeforeCommit); err != nil {
 			return err
 		}
 		if sibling.Batch != "" {

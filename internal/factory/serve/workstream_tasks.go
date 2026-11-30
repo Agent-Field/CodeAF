@@ -699,7 +699,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body api.TaskAnswer
-	if !h.decode(w, r, &body, false) {
+	if !h.decode(w, r, &body, false) || !h.phoneTaskFresh(w, r, t, body.Ask) {
 		return
 	}
 	now := h.clock().UTC()
@@ -716,6 +716,9 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		change.Events[0].Typed = strings.TrimSpace(personTyped(r, body.Text))
 	}
 	asked, _, _ := factory.FindAsk(t, body.Ask)
+	if len(change.Events) > 0 && change.Events[0].Kind == factory.TaskEventAnswered {
+		change.Events[0].AskID = asked.ID
+	}
 	// A run of a standing order kept here: Go starts Afi in this same write,
 	// Skip this one and Not right stop the task (workstream_orders.go).
 	wake := orderAnswer(&change.Task, asked.ID, body.Option)
@@ -790,6 +793,12 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// THE FIRST ANSWER DECIDES: an Ask somebody answered meanwhile
 			// is not answered twice.
+			if request, phone := r.Context().Value(phoneDecisionContext{}).(phoneDecisionRequest); phone {
+				ask, _, open := factory.FindAsk(cur, asked.ID)
+				if !found || !open || orgTaskRevision(cur, ask) != request.Item.Revision {
+					return store.ErrTaskStale
+				}
+			}
 			if _, _, open := factory.FindAsk(cur, asked.ID); !found || !open {
 				return errTaskAnswered
 			}

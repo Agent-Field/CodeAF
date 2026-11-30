@@ -30,6 +30,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/dirwatch"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/reqsign"
 )
 
@@ -115,6 +116,10 @@ func (e *DirectoryRollbackError) Is(target error) bool {
 // computer's phone runner. Home holds safety state and durable receipts under
 // <home>/clients/ and belongs to one running process at a time.
 type Config struct {
+	// Live enables the scoped request/reply door on the relay carrier.
+	Live bool
+	// Permit applies the executor's local Watch and Type switches.
+	Permit    func(client string) (watch, drive bool)
 	Home      string
 	Relay     string
 	Name      string
@@ -165,9 +170,11 @@ type Runner struct {
 	tombs   map[string]Tombstone
 	changed chan struct{}
 	// wake ends a backoff wait early; see [Runner.Wake].
-	wake   chan struct{}
-	hashes map[string]publication
-	stream *Stream
+	wake      chan struct{}
+	hashes    map[string]publication
+	stream    *Stream
+	phoneLog  phoneEventLog
+	phoneFeed phonefeed.Feed
 
 	enrolled       map[string]clientproto.Enrollment
 	watching       map[string]watchState
@@ -440,6 +447,13 @@ func (r *Runner) Run(ctx context.Context) {
 // reacts to directory version bumps, watching transitions, and revocations, and
 // falls back to the refresh timer when the socket is down (contract L4, L7, L8, P8).
 func (r *Runner) Serve(ctx context.Context) {
+	if r.cfg.Live {
+		liveCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); r.serveLive(liveCtx) }()
+		defer func() { cancel(); <-done }()
+	}
+
 	var follower dirwatch.Follower
 	if sw, ok := r.cfg.Directory.(directory.ServingWatcher); ok {
 		follower = dirwatch.OpenClock(sw.WatchServing, r.cfg.WatchClock)
