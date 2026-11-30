@@ -693,6 +693,13 @@ func (b *appBackend) restateBatch(live *appLive, q session.Question) {
 // them, one call of a batch or all of them, putting it aside for later, or
 // handing the choice back to the agent's own suggestion.
 func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) error {
+	if _, org, hosted := appwire.ParseHostedAgentID(agent); hosted {
+		if answer.Later || answer.BatchItem != "" || answer.YouDecide {
+			return b.RefuseHostedAction(org)
+		}
+		words := strings.TrimSpace(strings.TrimSpace(answer.Text) + "\n" + strings.TrimSpace(answer.Why))
+		return b.answerHostedAsk(agent, id, answer.Option, words, answer.Scope, false)
+	}
 	b.resetCloseResumes(agent)
 	if handled, err := b.answerOrderAsk(id, answer.Option); handled {
 		return err
@@ -744,6 +751,9 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 				label = option.Label
 			}
 		}
+		if err := b.checkAnswerTargets(live, []string{id}, answer.BeforeResolve); err != nil {
+			return err
+		}
 		b.locked(func() { live.answered[id] = appAnsweredMark + appDecideMark + label })
 		resolved := session.Answer{Kind: q.Kind, ID: q.ID, Ref: q.Ref, Ask: q.Ask, Key: q.Pick.Key, Picked: []string{q.Pick.Key}, Change: text}
 		if err := live.conn.Conv.ResolveQuestion(resolved); err != nil {
@@ -761,6 +771,9 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 				targets = siblings
 			}
 		})
+	}
+	if err := b.checkAnswerTargets(live, targets, answer.BeforeResolve); err != nil {
+		return err
 	}
 	// A saved scope answers the selected call alone; siblings have their own scopes.
 	if answer.Option == appwire.OptionAlways {
@@ -794,6 +807,29 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 		b.restateBatch(live, q)
 	}
 	return nil
+}
+
+// checkAnswerTargets authorizes the same fixed ids AnswerAskWith will deliver,
+// after batch selection rather than against a pre-claim snapshot of the batch.
+func (b *appBackend) checkAnswerTargets(live *appLive, targets []string, check func([]appwire.Ask) error) error {
+	if check == nil {
+		return nil
+	}
+	var asks []appwire.Ask
+	b.locked(func() {
+		for _, id := range targets {
+			for _, ask := range live.asks {
+				if ask.ID == id {
+					asks = append(asks, ask)
+					break
+				}
+			}
+		}
+	})
+	if len(asks) != len(targets) {
+		return appwire.Errorf(appwire.CodeNotFound, "the answer target is no longer open")
+	}
+	return check(asks)
 }
 
 // appDecideMark marks an ask the person handed back to the agent's own pick.
@@ -1438,6 +1474,10 @@ func (b *appBackend) sendMessage(agent string, message appwire.AgentMessage) (ui
 // sendMessageFor is [appBackend.sendMessage] stating creation, the context the
 // accepting door knows, on the submission it builds. It is never inferred.
 func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, creation *session.CreationContext) (uint64, *appSending, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(agent); hosted {
+		turn, err := b.sendHosted(agent, message)
+		return turn, nil, err
+	}
 	b.resetCloseResumes(agent)
 	ids := message.Attachments
 	if err := appwire.CheckAttachIDs(ids); err != nil {

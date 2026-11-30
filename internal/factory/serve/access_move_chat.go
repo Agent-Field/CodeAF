@@ -19,6 +19,15 @@ const chatKind = "chat"
 
 const chatMoveBusy = "stop it or wait for it to finish, then move it"
 
+// The sentences that refuse a move for want of the right to make it. The first is what every organization has always
+// read, and it is still what one that has not changed the rule reads; the second is for an organization whose policy
+// lets people with manage move a chat (acl.MoveByManage), where "only the owner" would be untrue.
+const (
+	chatMoveOwnerOnlyWords = "Only the person who owns this chat can move it, and they need permission to manage it."
+	chatMoveManageWords    = "Only the person who owns this chat, or someone with permission to manage it, can move it."
+	chatMoveOwnSpaceWords  = "Only the person who owns this chat can move it into their My space."
+)
+
 type chatMoveRefusal struct {
 	status int
 	words  string
@@ -30,7 +39,7 @@ func (e chatMoveRefusal) Error() string { return e.words }
 func (h *Handler) moveAccessChat(w http.ResponseWriter, r *http.Request, id, to string) {
 	var out api.ResourceMoved
 	var audience itemAudience
-	var by, from string
+	var by, from, person string
 	err := h.config.Store.WithResourceMove(func(move store.ResourceMove) error {
 		// Re-read permissions under the writer lock because a queued move
 		// may have waited behind a share change or another move.
@@ -42,7 +51,7 @@ func (h *Handler) moveAccessChat(w http.ResponseWriter, r *http.Request, id, to 
 		if row, found, err := h.config.Store.Resource(chatKind, id); err != nil {
 			return err
 		} else if found {
-			from = row.Parent.ID
+			from, person = row.Parent.ID, row.Owner.ID
 		}
 		out, audience, err = h.moveChat(move, v, id, to, nil)
 		return err
@@ -56,7 +65,7 @@ func (h *Handler) moveAccessChat(w http.ResponseWriter, r *http.Request, id, to 
 		h.fail(w, http.StatusInternalServerError, "The chat could not be moved.")
 	default:
 		h.publishAccessEvent(out.Resource.ResourceRef, by, audience)
-		h.publishMovedChat(from, to, by, id)
+		h.publishMovedChat(from, to, person, id)
 		h.recordOrg(r, record.ResourceAccessChanged, "moved", orgObjectResource+chatKind+"/"+id, "")
 		h.write(w, http.StatusOK, out)
 	}
@@ -78,8 +87,12 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string, pro
 	if !found || !can(v, item, acl.VerbView) {
 		return out, audience, chatMoveRefusal{http.StatusNotFound, "resource not found"}
 	}
-	if v.Agent != nil || !v.owns(item) || !can(v, item, acl.VerbManage) {
-		return out, audience, chatMoveRefusal{http.StatusForbidden, "Only the person who owns this chat can move it, and they need permission to manage it."}
+	if v.Agent != nil || !mayMoveChat(v, item) {
+		words := chatMoveOwnerOnlyWords
+		if v.acc.rules().Chats.MoveByFor() == acl.MoveByManage {
+			words = chatMoveManageWords
+		}
+		return out, audience, chatMoveRefusal{http.StatusForbidden, words}
 	}
 	if project == nil && row.Parent.ID == to {
 		return out, audience, chatMoveRefusal{http.StatusConflict, "it is already there"}
@@ -91,13 +104,19 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string, pro
 			return out, audience, err
 		}
 	} else {
-		if src.ID != to || v.Handle == "" || !v.canWrite(src) {
+		if src.ID != to || row.Owner.ID != v.Handle || !v.canWrite(src) {
 			return out, audience, chatMoveRefusal{http.StatusNotFound, errChatNotHere.Error()}
 		}
 		if src.ArchivedAt != nil {
 			return out, audience, chatMoveRefusal{http.StatusConflict, workstreamArchivedWords}
 		}
 		dest = *project
+	}
+	// A My space is its person's own. Where the policy lets someone with manage move another person's chat, the only
+	// My space they can name is their own, and a chat that is not theirs does not go into it: it would leave its owner's
+	// workstream for a place its owner does not keep, with every grant on it dropped.
+	if dest.Space && !v.owns(item) {
+		return out, audience, chatMoveRefusal{http.StatusForbidden, chatMoveOwnSpaceWords}
 	}
 
 	h.agentDesk.mu.Lock()
@@ -181,6 +200,16 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string, pro
 		out.AgentWords = agentErr.Error()
 	}
 	return out, acl.Union(before, v.acc.audienceOf(res.item)), nil
+}
+
+// mayMoveChat is the organization's rule for who moves a chat. Moving always needs manage on the chat. By default the
+// person must also own it, which is what the server did before the rule was a setting; with acl.MoveByManage, manage is
+// enough. A bot is refused before this is asked, and a policy never lets one move a chat.
+func mayMoveChat(v Viewer, item Item) bool {
+	if !can(v, item, acl.VerbManage) {
+		return false
+	}
+	return v.owns(item) || v.acc.rules().Chats.MoveByFor() == acl.MoveByManage
 }
 
 func (h *Handler) chatMoveDestination(v Viewer, id string) (factory.OrgWorkstream, error) {

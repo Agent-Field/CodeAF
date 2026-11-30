@@ -17,12 +17,24 @@ list, a failed discovery still reports its error. After a failure, a read may
 start another discovery after 30 seconds; a success restores the five-minute
 refresh interval.
 
+A read can also ask for a refresh. `GET /v1/repos?refresh=1` (over the app
+protocol, `factory.repos_refresh`, announced in `hello` as the feature of the
+same name) starts a discovery now even when the saved list is younger than five
+minutes, and waits for it, sharing one that is already running. The factory
+starts at most one discovery every 30 seconds however often it is asked,
+counting from when the last one started; inside that window the saved list is
+answered. A read that does not ask keeps the five-minute rule, and a factory
+older than this ignores the query and answers its ordinary list.
+
 A saved list belongs to the GitHub identity and credential that read it. A
 different connection must read its own list. The existing GitHub identity and
 caller-access checks still apply. A transient identity-lookup failure can reuse
 the saved list only with the same credential; a refused sign-in fails the read.
 Turning a repository on or off changes `watched` immediately, including a newly
-watched repository absent from the saved available list. A repository removed
+watched repository absent from the saved available list. On a team factory, when
+the operator turns on a repository that only the saved list could have shown
+them and the list lacks it, the factory reads GitHub once (under the same
+30-second limit) before it answers `repository not found`. A repository removed
 on GitHub disappears from the available list after the next successful discovery.
 
 Discovery preserves registered checkout folders and uses conditional GitHub reads.
@@ -31,6 +43,21 @@ it keeps the previous issue counts without another GraphQL count request. A
 partial failed walk cannot restore removed repositories on a retry. Open pipeline
 pull requests reuse their files for the same head SHA and base SHA in the bounded
 process cache. A change to either SHA reads the files again.
+
+## my new repository is not in Add repos — created it on GitHub just now, refresh the repository list, repository not found when turning it on
+
+The list Add repos shows is read from GitHub at most every five minutes, so a
+repository created a moment ago can be missing from it. Nothing has to be
+restarted: the next read after five minutes brings it in, and a client can ask
+the factory to read again sooner (`factory.repos_refresh`), at most once every 30
+seconds however often it is asked. The app's Add repos picker does not ask for
+that refresh yet; until it does, wait for the five-minute read.
+
+Turning on a repository that is missing from the list no longer fails at once on
+a team factory: the factory reads GitHub one more time, and only if the
+repository is still not there does the switch say `repository not found`. The
+factory's GitHub connection has to be able to read the repository for either
+to find it.
 
 ## save a job note after steps finish — who reads it and PR comments
 
@@ -105,7 +132,7 @@ Existing saved jobs keep their identity and work, without a migration.
 
 Every job from outside GitHub carries a trust, the same three a GitHub author has: `owner`, `collaborator` or `stranger`. It is set by whoever sends the work:
 
-- `"trust"` in the desktop's `factory.intake_add`. Left out, it is `owner`, because only the person at the factory's own machine files work there. Work relaying other people's words should be sent as `collaborator` or `stranger`.
+- `"trust"` in the desktop's `factory.intake_add`. Left out, it is `owner`, because only the person at the factory's own machine files work there. Work that passes on other people's words should be sent as `collaborator` or `stranger`.
 - AgentField work is held to the connection's trust ceiling, `collaborator` by default (see "AgentField and the factory", `factory-agentfield`).
 - Jira sets it itself: a reporter with a seat on the site, an automation, or a reporter this account cannot see is a `collaborator`; a service-desk customer who raised the ticket from a portal is a `stranger`.
 
@@ -243,7 +270,13 @@ conflict queues a bounded maintenance pass. Only the worker executing that pass
 holds a slot; completing it releases capacity and resumes background monitoring.
 Budgets, ownership, publication consent and duplicate-repair protection still apply.
 
-The config keys are `name`, `listen`, `access_token`, `repos` (a list of `owner/name`), `github_client_id` (an OAuth app with device flow on), `team` (GitHub handles), `mode` (`solo` or `team`) and the HTTPS keys `tls`, `domain`, `cert_file`, `key_file`, `cache_dir`, `trusted_proxies` and `hsts_include_subdomains` (`true` adds `includeSubDomains` to HSTS; off by default; only for a domain you own whose every name is HTTPS). Unknown keys are refused. `domain: localhost` is taken only with `tls: files` and a certificate of your own (no certificate authority issues one for it); it is how passkeys are tried on one machine. Serving plain HTTP on a non-loopback address prints a warning, because access tokens and sign-in sessions would cross the network unencrypted. `--model slug` and `--one-model` pin the model its triage reads use. `--new-operator-link` prints a fresh one-time operator recovery link. Only one service runs per codeaf home (`serve.lock`); a second one says so.
+The config keys are `name`, `listen`, `access_token`, `repos` (a list of `owner/name`), `github_client_id` (an OAuth app with device flow on), `team` (GitHub handles), `mode` (`solo` or `team`), `loopback_trust` (`true` or `false`; see below) and the HTTPS keys `tls`, `domain`, `cert_file`, `key_file`, `cache_dir`, `trusted_proxies` and `hsts_include_subdomains` (`true` adds `includeSubDomains` to HSTS; off by default; only for a domain you own whose every name is HTTPS). Unknown keys are refused. `domain: localhost` is taken only with `tls: files` and a certificate of your own (no certificate authority issues one for it); it is how passkeys are tried on one machine. Serving plain HTTP on a non-loopback address prints a warning, because access tokens and sign-in sessions would cross the network unencrypted; the warning stays quiet when `trusted_proxies` lists the reverse proxy that serves HTTPS in front. `--model slug` and `--one-model` pin the model its triage reads use. `--new-operator-link` prints a fresh one-time operator recovery link. Only one service runs per codeaf home (`serve.lock`); a second one says so.
+
+## Does a request from the server's own computer need to sign in — loopback_trust, a team factory behind a reverse proxy on the same machine
+
+On a single-person factory (`mode: solo`, and a window's own service) a request from the same computer with no sign-in is taken to be its owner: that is how the terminal and the desktop reach their own factory. On a team factory it is not. An organization's server never treats a request as a person because of where it came from: every request carries an identity, a person's token or sign-in, or a bot's token. A request from 127.0.0.1 with none is refused with the same 401 as one from another computer, so a reverse proxy, a container's health probe or a script on the server's own machine cannot act as the machine's owner.
+
+The config key `loopback_trust` sets this. Unset, it is `true` in solo mode and `false` in team mode. A team factory that really is used by one person at one computer can set `loopback_trust: true` and gets the old behaviour back. It never makes a forwarded request local: a request that arrives through a proxy carrying `X-Forwarded-For`, `X-Forwarded-Proto`, `Forwarded` or `X-Real-Ip` is not treated as coming from this computer, whatever the key says, unless a proxy listed in `trusted_proxies` names a loopback caller in `X-Forwarded-For`. `/v1/about` and the sign-in routes stay open. Registering a runner follows the same setting: on a team factory with it off, a runner on the server's own computer needs a runner credential like any remote one, the factory's access token or a signed-in person's session (`codeaf runner join <link>` or `--token`), and must name its handle unless its session does; the factory's own person never stands in for a runner that names none. On a solo factory nothing changes.
 
 ## GitHub rate limit on a team factory — "GitHub is rate-limited until", github_limited, operator access link after the reset
 
@@ -253,7 +286,7 @@ The operator access link of a fresh team factory is printed at once: it is not n
 
 ## join an organization — an invite link, joining a factory, where Factory settings went in the desktop app
 
-A person joins an **organization**, never Factory on its own. An organization is one server (`codeaf factory serve`), and joining it brings everything it holds at once: its workstreams, canvases, chats, teams and Factory's jobs and pipelines. There is no separate step to connect or join Factory; in an organization, Factory is just there, as one of its places.
+A person joins an **organization**, never Factory on its own. An organization is one server (`codeaf factory serve`), and joining it brings what it holds at once: its workstreams, canvases, teams and Factory's jobs and pipelines, and the chats shared with you (a chat is private to its owner until it is shared). There is no separate step to connect or join Factory; in an organization, Factory is just there, as one of its places.
 
 In the desktop app there are three ways in, and all three open the same **Join an organization** page:
 
@@ -359,7 +392,7 @@ A joined runner runs every step with the model provider of its own codeaf home: 
 
 Add or remove a key on that home: the runner rereads its provider before each lease poll and updates this state within one poll, without restarting. The app's `keys.set` and `keys.remove` update its running factory runner the same way. Replacing a usable key keeps queued work available, and changing a key leaves a step already running alone.
 
-## from chat to the factory — factory_add, factory_recipe, factory_item and the manager's tools
+## from chat to the factory — hand an issue to the factory with factory_add, factory_recipe, factory_item and the manager's tools
 
 On a machine with a factory set up, a conversation can hand work over. Every one of these raises a card and writes nothing until you say yes; none of them starts a job. The terminal chat draws the `factory_item` card (answered as described below); see the limit in that section for the other two.
 
@@ -488,7 +521,7 @@ The factory checks this itself, in Manual and in Auto. A press on a turn you did
 
 ## tell a job's main agent through the Factory manager — pass my words to a job, ask the job's manager to rebase from the Factory manager
 
-"Tell #12 to rebase on main": the Factory manager passes your words to that job's main agent (its manager), which gets one turn of its own conversation and answers, and the Factory manager relays the answer. The note the main agent reads begins "The person told the Factory manager, for you:". The turn is charged to the job's budget and is stopped after 3 minutes; what the main agent did before that stands.
+"Tell #12 to rebase on main": the Factory manager passes your words to that job's main agent (its manager), which gets one turn of its own conversation and answers, and the Factory manager passes the answer on. The note the main agent reads begins "The person told the Factory manager, for you:". The turn is charged to the job's budget and is stopped after 3 minutes; what the main agent did before that stands.
 
 It is refused, and nothing is passed on, when the message was not yours, when the job has no main agent conversation yet (one is made when the job starts or when you open the job's chat), when the job is finished or you stopped it, and when its budget is spent. A main agent in the middle of a turn of its own is not interrupted: the words are not passed on, and you ask again.
 
@@ -577,7 +610,7 @@ Only the factory's operator may save or stop a copy, as with the factory's own r
 
 ## make a new pipeline — a named pipeline of your own, a docs pipeline, rename or remove a pipeline
 
-A repository's `.codeaf/factory.yaml` holds one list of steps per pipeline under `pipeline:`. `issue` is the one a job runs when nothing picks another; any other name (`docs`, `quick`, `careful`) is a pipeline of your own that a person picks at Start or a routing rule names with `then.pipeline`.
+A repository's `.codeaf/factory.yaml` holds one list of steps per pipeline under `pipeline:`. Issue jobs use `issue` by default, with the factory's library or built-in steps filling in when the file omits it. A custom name such as `docs`, `quick` or `careful` names a pipeline a person can pick at Start or a routing rule can pick with `then.pipeline`.
 
 Making one is an edit of the file, previewed like adding a step (`factory.pipeline_preview` over the app protocol), so the result lands the same ways: a pull request, **Use on this factory**, or the factory's library. The app's repository editor has no New pipeline button of its own yet.
 
@@ -611,6 +644,26 @@ A pipeline's name (picked at Start, named by a routing rule, or a job's own `iss
 3. the built-in steps, which only name `issue`.
 
 **A repository pipeline of the same name wins** over the library's. For **Pick the pipeline**, the factory lists every pipeline a job on that repository can run from all of these (`factory.pipeline`, its `pipelines`), each saying where it comes from: `repo`, `factory_copy`, `library` or `built_in`, and which lower one it overrides. A name found nowhere is refused: Start answers `pipeline not found`, and a routing rule is refused with the job left unchanged. With no library, every repository runs exactly what it ran before.
+
+## my factory.yaml pipeline is ignored — jobs run the built-in steps
+
+To set the default steps for issue jobs, put `issue:` under `pipeline:` in `.codeaf/factory.yaml`.
+
+```yaml
+pipeline:
+  issue: [plan, write]
+```
+
+If the file leaves out that list, the default is the factory library's `issue` pipeline when it has one. Otherwise jobs run the built-in steps.
+
+A key such as `issues:` or `isue:` loads as a pipeline of your own, and the file's check points to its line and asks `` Did you mean `issue`? ``. A capitalized `Issue:` loads as the lowercase key and also gets a spelling suggestion.
+
+The separate `size.issue` setting controls sizing. Use `model` to have the model read the item's text, or `label` to use the sizing label on the item.
+
+When the job's pipeline is first decided, its record explains a fallback to the built-in steps with one of these lines.
+
+- `This repository has no .codeaf/factory.yaml on its main branch, so this job runs the built-in steps.`
+- `.codeaf/factory.yaml has no pipeline: issue: list, so this job runs the built-in steps.`
 
 ## my pipelines — kept on this Mac, versus the factory's library
 
@@ -1227,7 +1280,7 @@ The token from either way is kept in the system keychain, the place a pasted tok
 
 **Setup shows each repository's size** in megabytes, as GitHub quotes it, and checks a checkout folder before cloning: whether you can write there and how much free space its disk has, measured at the nearest folder that already exists. A file in the way says `~/notes.txt is a file, not a folder`, and a folder you may not open says `codeaf cannot look inside ~/private`. Checking makes no folder; on Windows it makes and removes one small check file to learn whether you can write there.
 
-## how big is a job — size of a job, complexity, the size: filter, why there is no size, risky, no price guess
+## how big is a job — size of a job, complexity, the size: filter, why does my issue have no size, risky, no price guess
 
 A job's size comes from the first of these that exists, and nothing else is a size:
 

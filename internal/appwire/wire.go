@@ -180,6 +180,7 @@ type Hello struct {
 // the first century; the emptiness law says
 // an unknown draws nothing, so UpdatedAt and LastActiveAt carry omitzero.
 type Agent struct {
+	Hosted        *HostedFacts           `json:"hosted,omitempty"`
 	Location      *Location              `json:"location,omitempty"`
 	ModelIdentity *session.ModelIdentity `json:"model_identity,omitempty"`
 	// Retryable means this backend retained the failed message for agents.retry.
@@ -722,6 +723,37 @@ type Model struct {
 	ProviderName string `json:"provider_name,omitempty"`
 	// Default marks the model a new conversation runs on.
 	Default bool `json:"default,omitempty"`
+	// Limits says where this model falls short of what the app asks of a model. Absent when nothing is known to.
+	Limits []ModelLimit `json:"limits,omitempty"`
+}
+
+// The kinds of [ModelLimit], and the ways a small window's size is known.
+const (
+	LimitSmallWindow = "small_window"
+	LimitNoTools     = "no_tools"
+
+	WindowLoaded     = "loaded"
+	WindowModelfile  = "modelfile"
+	WindowLastLoaded = "last_loaded"
+)
+
+// ModelLimit is one way a model falls short, as its server reports it.
+//
+// IT IS A FACT AND NEVER A SENTENCE. The engine says what the server answered
+// and the app words the warning, so a limit carries figures and no text; and a
+// limit is sent only where the server said something, because a warning about
+// a model nobody asked about is a guess.
+type ModelLimit struct {
+	// Kind is "small_window" or "no_tools".
+	Kind string `json:"kind" enum:"small_window,no_tools"`
+	// Window is the tokens the model has, as Source says it is known. Always sent with small_window: a window nobody measured is no limit.
+	Window int `json:"window,omitempty"`
+	// Needs is the window the app's prompts ask for (the lean threshold, 32000). Only with small_window.
+	Needs int `json:"needs,omitempty"`
+	// Most is the most the model itself can hold, when the server says. Only with small_window.
+	Most int `json:"most,omitempty"`
+	// Source says how Window is known: "loaded" (the server is running it with this window and its Modelfile sets no num_ctx), "modelfile" (its Modelfile sets num_ctx, which overrides the server's own setting and is what the app's next turn loads it with; Window is the Modelfile's figure, loaded or not, and the limit is sent when that figure, clamped to Most, is under Needs) or "last_loaded" (not loaded, nothing sets it, and this window is what this engine last saw the server running it with in /api/ps, at a list). Only with small_window. Engines before last_loaded could send "default", with no window; an app reads that as nothing measured.
+	Source string `json:"source,omitempty" enum:"loaded,modelfile,last_loaded"`
 }
 
 // FeatureAgentEffortRungs announces the terminal's full conversation effort dial.
@@ -779,6 +811,13 @@ type Settings struct {
 	// the posture ladder: the gate a conversation that follows Settings
 	// stands at. Read only; settings.set changes it through asks_before.
 	ApprovalPosture string `json:"approval_posture,omitempty" enum:"ask,guardian,allow,deny"`
+	// RemoteControl is the Remote control switch: whether another computer of
+	// this person's may open the chats this one runs. It is present only from
+	// an engine that announces settings.remote_control, and then always, off
+	// as false. RemoteControlPinnedBy names the environment variable that
+	// fixes the value, which makes the switch read only; absent is not pinned.
+	RemoteControl         *bool  `json:"remote_control,omitempty"`
+	RemoteControlPinnedBy string `json:"remote_control_pinned_by,omitempty"`
 }
 
 // SettingsPatch is settings.set's params: only the fields present change. A
@@ -788,6 +827,7 @@ type SettingsPatch struct {
 	KnowledgeModel     *string
 	WhenPlanPaused     map[string]string
 	MemoryEnabled      *bool
+	RemoteControl      *bool
 	DefaultModel       *string
 	BudgetUSD          *Figure
 	AsksBefore         *string
@@ -1183,6 +1223,16 @@ type ProviderConnector interface {
 //
 // It answers at once: the conversation is assembled behind the answer.
 type CreateAsk struct {
+	// BeforeMint reserves the transcript path durably before any chat folder
+	// is created. It is paired with BeforeStart for in-process crash recovery.
+	BeforeMint func(string) error `json:"-"`
+
+	// BeforeStart lets an in-process caller durably associate its request with
+	// the created chat before work starts or CreateAgent returns. A failure
+	// does not release the first turn. Wire callers cannot supply executable hooks.
+	BeforeStart func(Agent) error `json:"-"`
+
+	Org             string                      `json:"org,omitempty"`
 	Models          *session.ConversationModels `json:"models,omitempty"`
 	AutomaticModels *bool                       `json:"automatic_models,omitempty"`
 	Workspace       string                      `json:"workspace"`

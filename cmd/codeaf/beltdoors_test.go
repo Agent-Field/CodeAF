@@ -29,7 +29,11 @@ import (
 // The cap moves by exactly those seven lines; unrelated help growth still fails.
 // The pairing door adds its two forms and their descriptions, four lines more.
 // The devbox door adds its form and description, two lines more.
-const helpLineCap = 123
+// The devices permit door adds its form and description, two lines more.
+// The Workstreams terminal door adds org, task and task follow with their
+// descriptions, seven lines more. Both doors landed from the same base of 123,
+// so the cap moves by both: 123 + 2 + 7 = 132.
+const helpLineCap = 132
 
 // doorsOffThePage are the command words main.go dispatches that `codeaf --help`
 // deliberately does NOT name, so the check below does not demand a line for
@@ -47,8 +51,13 @@ const helpLineCap = 123
 //   - `show` and `revise` are the old top-level spellings of `plan show` and
 //     `plan revise`; the page names the commands they became.
 //   - `help` is the alias for `--help` itself.
+//   - `sessionhost` is the hosting service the organization's Compose stack
+//     starts in its own container (`probe` and `health` are the checks an
+//     operator runs there); a person never types it, and the manual's page on
+//     where hosted chats run says what it is for.
+//   - Git starts `git-credential` to ask for the chat's access over a pipe.
 var doorsOffThePage = map[string]bool{
-	"cell": true, "identity": true, "relay": true, "engine": true, "app": true, "tick": true, "clock": true, "wake": true, "show": true, "revise": true, "help": true,
+	"cell": true, "identity": true, "relay": true, "phone": true, "engine": true, "app": true, "tick": true, "clock": true, "wake": true, "show": true, "revise": true, "help": true, "sessionhost": true, "git-credential": true,
 }
 
 // THE FIRST GESTURE ON AN UNFAMILIAR DOOR IS `-h`, and it must not be a

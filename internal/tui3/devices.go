@@ -30,26 +30,51 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/pair"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 	"github.com/Agent-Field/codeaf/internal/syncwords"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
 
 const (
-	devicesNameKey    = "n rename"
-	devicesGoneKey    = "r remove"
-	devicesMoveKey    = "↑↓ choose"
-	devicesCloseKey   = "esc close"
-	devicesNameKeys   = "enter save · ctrl+u clear · esc cancel"
-	devicesNameAsk    = "name this device: "
-	devicesNameOwn    = "a device renames itself — choose this device's row, or open /devices on the one you mean."
-	devicesLoading    = "looking up your devices…"
-	devicesRemoveKeys = "y removes  ·  any other key keeps it"
-	devicesRemoveAsk  = "remove %s? it must pair again to come back  ·  " + devicesRemoveKeys
-	devicesRevoked    = "%s was removed — it can no longer reach your chats."
-	devicesSelf       = "this device"
-	devicesOwnRow     = "this device cannot remove itself — choose another row."
+	devicesNameKey        = "n rename"
+	devicesGoneKey        = "r remove"
+	devicesWatchKey       = "w watch"
+	devicesTypeKey        = "t type"
+	devicesMoveKey        = "↑↓ choose"
+	devicesCloseKey       = "esc close"
+	devicesNameKeys       = "enter save · ctrl+u clear · esc cancel"
+	devicesNameAsk        = "name this device: "
+	devicesNameOwn        = "a device renames itself — choose this device's row, or open /devices on the one you mean."
+	devicesLoading        = "looking up your devices…"
+	devicesRemoveKeys     = "y removes  ·  any other key keeps it"
+	devicesRemoveAsk      = "remove %s? it must pair again to come back  ·  " + devicesRemoveKeys
+	devicesRevoked        = "%s was removed — it can no longer reach your chats."
+	devicesSelf           = "this device"
+	devicesOwnRow         = "this device cannot remove itself — choose another row."
+	devicesAccessBoth     = "watch and type"
+	devicesAccessWatch    = "watch only"
+	devicesAccessNone     = "not shared"
+	devicesTypeKeys       = "y turns it on, any other key keeps it off"
+	devicesTypeAsk        = "let %s type into chats on this computer? " + devicesTypeKeys
+	devicesWatchOnWord    = "%s can watch chats on this computer."
+	devicesWatchOffWord   = "%s can no longer watch chats on this computer."
+	devicesTypeOnWord     = "%s can type into chats on this computer."
+	devicesTypeOffWord    = "%s can watch, not type."
+	devicesPermitNoSetter = "this build cannot change that"
+	devicesPhoneWord      = pair.PhoneWord
+	devicesPhoneAccess    = pair.PhoneAccessWord
+	devicesPhonePermitSet = pair.PhonePermitSetLine
+	devicesAddPhoneHead   = "add a phone: open this link on your phone, then choose a computer in the app:"
+	devicesAddPhoneTail   = "The phone then shows its own link; paste it here with /pair."
+	devicesAddPhoneOff    = "sync is off on this computer, so a phone cannot connect yet."
 )
+
+func devicesTypeAskFor(name string) string  { return fmt.Sprintf(devicesTypeAsk, name) }
+func devicesWatchOnFor(name string) string  { return fmt.Sprintf(devicesWatchOnWord, name) }
+func devicesWatchOffFor(name string) string { return fmt.Sprintf(devicesWatchOffWord, name) }
+func devicesTypeOnFor(name string) string   { return fmt.Sprintf(devicesTypeOnWord, name) }
+func devicesTypeOffFor(name string) string  { return fmt.Sprintf(devicesTypeOffWord, name) }
 
 // deviceCard is the list's state. Online comes from the feed when the card opens.
 type deviceCard struct {
@@ -68,6 +93,8 @@ type deviceCard struct {
 	naming *string
 	// removing freezes the chosen device across asynchronous roster refreshes.
 	removing *DeviceRow
+	// allowingType freezes the chosen device while confirming permission to type.
+	allowingType *DeviceRow
 	// notShared reads this computer's chats not shared yet; nil draws nothing.
 	notShared func() (NotShared, bool)
 	// read is the newest directory version the rows were read at, so a change another computer
@@ -212,15 +239,24 @@ func orderDevices(rows []DeviceRow) []DeviceRow {
 	return rows
 }
 
-// rank is the group a row sorts in: this device 0, online 1, away 2.
+// rank is the group a row sorts in: this device 0, online 1, away 2, phone 3.
 func (d DeviceRow) rank() int {
 	switch {
 	case d.Self:
 		return 0
+	case d.isPhone():
+		return 3
 	case d.Online:
 		return 1
 	}
 	return 2
+}
+
+func (d DeviceRow) systemWord() string {
+	if d.isPhone() {
+		return devicesPhoneWord
+	}
+	return platformOf(d.Platform).word
 }
 
 func (d DeviceRow) before(o DeviceRow) bool {
@@ -251,14 +287,35 @@ func (c *deviceCard) mark(id string) {
 	}
 }
 
+func (c *deviceCard) confirming() bool {
+	return c.removing != nil || c.allowingType != nil
+}
+
 func (c *deviceCard) hint() string {
 	if c.removing != nil {
 		return devicesRemoveKeys
+	}
+	if c.allowingType != nil {
+		return devicesTypeKeys
 	}
 	if c.naming != nil {
 		return devicesNameKeys
 	}
 	return c.keys()
+}
+
+// rowActionKeys returns the action keys offered for one device row: removal on
+// another computer or phone that is not yet removed, plus watch and type
+// switches when a computer row carries permit information.
+func (c *deviceCard) rowActionKeys(row DeviceRow) []string {
+	if row.Self || row.Revoked {
+		return nil
+	}
+	out := []string{devicesGoneKey}
+	if !row.isPhone() && row.Permit != nil {
+		out = append(out, devicesWatchKey, devicesTypeKey)
+	}
+	return out
 }
 
 // keys names only what the row under the cursor can do: `r` is absent on this
@@ -273,8 +330,8 @@ func (c *deviceCard) keys() string {
 		out = append(out, devicesMoveKey)
 	}
 	out = append(out, devicesNameKey)
-	if row, ok := c.pick(); ok && !row.Self && !row.Revoked {
-		out = append(out, devicesGoneKey)
+	if row, ok := c.pick(); ok {
+		out = append(out, c.rowActionKeys(row)...)
 	}
 	return strings.Join(append(out, devicesCloseKey), " · ")
 }
@@ -413,7 +470,7 @@ func (c *deviceCard) rowText(d DeviceRow, now time.Time, pal palette) string {
 	online, _ := c.livePresence()
 	d.Online = online[d.ID] && !d.Revoked
 	nameW, wordW := c.columns()
-	text := d.dot(pal) + " " + padTo(c.shownName(d), nameW) + "  " + padTo(platformOf(d.Platform).word, wordW)
+	text := d.dot(pal) + " " + padTo(c.shownName(d), nameW) + "  " + padTo(d.systemWord(), wordW)
 	for _, tail := range d.tails(now) {
 		text += "  " + tail
 	}
@@ -435,7 +492,7 @@ func (c *deviceCard) row(i int, d DeviceRow, width int, now time.Time, pal palet
 func (c *deviceCard) columns() (nameW, wordW int) {
 	for _, d := range c.rowsOf {
 		nameW = max(nameW, ansi.StringWidth(c.shownName(d)))
-		wordW = max(wordW, ansi.StringWidth(platformOf(d.Platform).word))
+		wordW = max(wordW, ansi.StringWidth(d.systemWord()))
 	}
 	return nameW, wordW
 }
@@ -450,18 +507,49 @@ func (d DeviceRow) dot(pal palette) string {
 	return pal.glyph(tokens.GQueued)
 }
 
+func (d DeviceRow) canEditPermit() bool {
+	return !d.Self && !d.Revoked && !d.isPhone() && d.Permit != nil
+}
+
+func (d DeviceRow) permitWord() string {
+	if !d.canEditPermit() {
+		return ""
+	}
+	switch {
+	case d.Permit.Watch && d.Permit.Drive:
+		return devicesAccessBoth
+	case d.Permit.Watch:
+		return devicesAccessWatch
+	default:
+		return devicesAccessNone
+	}
+}
+
 func (d DeviceRow) tails(now time.Time) []string {
 	switch {
 	case d.Revoked:
 		return []string{"removed"}
 	case d.Self:
 		return []string{devicesSelf}
-	case d.Online:
-		return nil
-	case d.LastSeen.IsZero():
-		return []string{"offline"}
+	case d.isPhone():
+		var out []string
+		if !d.Online && !d.LastSeen.IsZero() {
+			out = append(out, seenTail(d.LastSeen, now))
+		}
+		return append(out, devicesPhoneAccess)
 	}
-	return []string{seenTail(d.LastSeen, now)}
+	var out []string
+	switch {
+	case d.Online:
+	case d.LastSeen.IsZero():
+		out = append(out, "offline")
+	default:
+		out = append(out, seenTail(d.LastSeen, now))
+	}
+	if word := d.permitWord(); word != "" {
+		out = append(out, word)
+	}
+	return out
 }
 
 // seenTail is when an away device was last seen, in words that read whole:
@@ -487,6 +575,16 @@ func (c *deviceCard) key(a *app, name string) (tea.Cmd, bool) {
 		}
 		return nil, false
 	}
+	if c.allowingType != nil {
+		row := *c.allowingType
+		c.allowingType, c.line = nil, ""
+		c.keepCursorOn(row.ID, true)
+		if name == "y" {
+			a.setDevicePermit(c, row, boolPtr(true), boolPtr(true), DevicePermit{Watch: true, Drive: true}, devicesTypeOnFor(c.shownName(row)))
+		}
+		a.syncSheetDeviceCard(c, false)
+		return nil, false
+	}
 	move, isMove := cursorMoves[name]
 	switch {
 	case name == "esc":
@@ -500,8 +598,120 @@ func (c *deviceCard) key(a *app, name string) (tea.Cmd, bool) {
 		c.startNaming()
 	case name == "r":
 		return a.revoke(c), false
+	case name == "w":
+		a.toggleDeviceWatch(c)
+	case name == "t":
+		a.toggleDeviceType(c)
+	case name == "a":
+		c.showAddPhone(a)
+		a.syncSheetDeviceCard(c, c.loaded && c.cursor == len(c.rowsOf))
 	}
 	return nil, false
+}
+
+func (c *deviceCard) showAddPhone(a *app) {
+	addr := c.syncAddress(a)
+	if addr == "" {
+		c.line = devicesAddPhoneOff
+		return
+	}
+	c.line = devicesAddPhoneHead + "\n" + pair.SetupLink(addr) + "\n" + devicesAddPhoneTail
+}
+
+func (c *deviceCard) syncAddress(a *app) string {
+	address := c.service
+	if address == "" && a != nil {
+		address = a.syncService
+		if door, ok := a.approvals.(interface{ SyncService() string }); ok {
+			if s := door.SyncService(); s != "" {
+				address = s
+			}
+		}
+	}
+	service := syncsetup.Relay{URL: address, Off: strings.EqualFold(address, "off")}
+	if !service.On() {
+		return ""
+	}
+	return address
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (a *app) permitSetter() PermitSetter {
+	setter, _ := a.approvals.(PermitSetter)
+	return setter
+}
+
+func (a *app) toggleDeviceWatch(c *deviceCard) {
+	row, ok := c.pick()
+	if !ok {
+		return
+	}
+	if row.isPhone() && !row.Revoked {
+		c.line = devicesPhonePermitSet
+		a.syncSheetDeviceCard(c, false)
+		return
+	}
+	if !row.canEditPermit() {
+		return
+	}
+	name := c.shownName(row)
+	if row.Permit.Watch {
+		a.setDevicePermit(c, row, boolPtr(false), boolPtr(false), DevicePermit{Watch: false, Drive: false}, devicesWatchOffFor(name))
+		return
+	}
+	a.setDevicePermit(c, row, boolPtr(true), nil, DevicePermit{Watch: true, Drive: row.Permit.Drive}, devicesWatchOnFor(name))
+}
+
+func (a *app) toggleDeviceType(c *deviceCard) {
+	row, ok := c.pick()
+	if !ok {
+		return
+	}
+	if row.isPhone() && !row.Revoked {
+		c.line = devicesPhonePermitSet
+		a.syncSheetDeviceCard(c, false)
+		return
+	}
+	if !row.canEditPermit() {
+		return
+	}
+	name := c.shownName(row)
+	if row.Permit.Drive {
+		a.setDevicePermit(c, row, nil, boolPtr(false), DevicePermit{Watch: true, Drive: false}, devicesTypeOffFor(name))
+		return
+	}
+	if a.permitSetter() == nil {
+		c.line = devicesPermitNoSetter
+		a.syncSheetDeviceCard(c, false)
+		return
+	}
+	c.allowingType = &row
+	c.line = devicesTypeAskFor(name)
+	a.syncSheetDeviceCard(c, false)
+}
+
+func (a *app) setDevicePermit(c *deviceCard, row DeviceRow, watch, drive *bool, next DevicePermit, said string) {
+	setter := a.permitSetter()
+	if setter == nil {
+		c.line = devicesPermitNoSetter
+		a.syncSheetDeviceCard(c, false)
+		return
+	}
+	if err := setter.SetPermit(row.ID, watch, drive); err != nil {
+		c.line = err.Error()
+		a.syncSheetDeviceCard(c, false)
+		return
+	}
+	for i := range c.rowsOf {
+		if c.rowsOf[i].ID == row.ID {
+			permit := next
+			c.rowsOf[i].Permit = &permit
+			break
+		}
+	}
+	c.line = said
+	a.syncSheetDeviceCard(c, false)
 }
 
 var cursorMoves = map[string]int{"up": -1, "k": -1, "down": 1, "j": 1}
@@ -527,7 +737,13 @@ func (a *app) removeDevice(c *deviceCard, row DeviceRow) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), approveTimeout)
 		defer cancel()
-		return revokedMsg{card: c, row: row, err: door.Revoke(ctx, row.ID)}
+		err := door.Revoke(ctx, row.ID)
+		if err == nil && row.isPhone() {
+			if u, ok := door.(PhoneUnpairer); ok {
+				_ = u.Unpair(ctx, row.ID)
+			}
+		}
+		return revokedMsg{card: c, row: row, err: err}
 	}
 }
 
