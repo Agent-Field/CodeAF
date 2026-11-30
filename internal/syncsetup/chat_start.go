@@ -13,19 +13,25 @@ import (
 var RemoteChatStart func(ctx context.Context, home, device, local string, permitsType func() bool, raw []byte) []byte
 
 func (s *Sync) chatStartRequest(ctx context.Context, device string, raw []byte) []byte {
-	permit := func() bool {
-		p, _ := pair.Permits().For(s.Identity.ID(), device)
-		return config.RemoteControlOn() && p.Drive
-	}
+	permit := func() bool { return s.GrantsRemoteType(device) }
 	// Use a fresh roster for a request that can create a chat. The transport
 	// also authenticates the device and checks the usual roster on every call.
 	if len(raw) != 0 {
-		active, err := s.activeDevices(ctx)
+		check, cancel := context.WithTimeout(ctx, DeviceRequestWithin)
+		active, err := s.activeDevices(check)
+		cancel()
 		if err != nil || !active[device] {
 			return nil
 		}
 	}
 	return RemoteChatStart(ctx, s.Home, device, s.Device.ID(), permit, raw)
+}
+
+// GrantsRemoteType reads the Type switch this computer grants to the named
+// device. Callers independently authenticate the device against the roster.
+func (s *Sync) GrantsRemoteType(device string) bool {
+	p, _ := pair.Permits().For(s.Identity.ID(), device)
+	return config.RemoteControlOn() && p.Drive
 }
 
 func (s *Sync) AskRemoteChatStart(ctx context.Context, target string, raw []byte) ([]byte, error) {

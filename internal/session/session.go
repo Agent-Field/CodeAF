@@ -20,12 +20,11 @@
 package session
 
 import (
-	"github.com/Agent-Field/codeaf/internal/replyrefs"
-
 	"context"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/teams"
 	"sync"
 	"sync/atomic"

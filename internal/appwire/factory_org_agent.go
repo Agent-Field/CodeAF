@@ -1,13 +1,13 @@
 package appwire
 
 import (
-	"github.com/Agent-Field/codeaf/internal/replyrefs"
-
 	"net/http"
 	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
 // ── AN ORGANIZATION WORKSTREAM'S AGENT ON THE ORGANIZATION'S SERVER ────────

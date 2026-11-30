@@ -32,12 +32,14 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -71,7 +73,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
 		if turn.Model != "" {
-			if err := config.CrewPinAllowed(home.Dir(), config.CrewPin{Model: turn.Model}); err != nil {
+			if _, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text); err != nil {
 				return serve.AgentTurnEnd{}, err
 			}
 			model = turn.Model
@@ -439,13 +441,17 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 // factoryTaskCommentEstimate prices one exchange using the server's model route.
 func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
 	return func(ctx context.Context, key, model, text string) (float64, error) {
-		if err := config.CrewPinAllowed(profile, config.CrewPin{Model: model}); err != nil {
-			return 0, err
-		}
 		models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
 		row, ok := models.Model(model)
 		if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
 			return 0, errors.New("the model has no text exchange price")
+		}
+		const provider = modelsource.DefaultID
+		facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
+		if !config.CrewProvidersOffAt(profile).On(provider) ||
+			!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
+			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
+			return 0, errors.New("the organization server's model route is disallowed")
 		}
 		return row.PromptPrice*(8000+float64(len(text))/4) + row.CompletionPrice*2000, nil
 	}

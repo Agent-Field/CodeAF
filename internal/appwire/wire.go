@@ -13,11 +13,10 @@
 package appwire
 
 import (
-	"github.com/Agent-Field/codeaf/internal/replyrefs"
-
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"strings"
 	"time"

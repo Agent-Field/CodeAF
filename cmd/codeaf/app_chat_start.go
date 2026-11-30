@@ -40,36 +40,48 @@ type appChatStartReply struct {
 
 func init() {
 	syncsetup.RemoteChatStart = func(ctx context.Context, home, device, local string, permitsType func() bool, raw []byte) []byte {
-		reply := appChatStartReply{}
-		if len(raw) == 0 {
+		ctx, cancel := context.WithTimeout(ctx, appChatStartWithin)
+		defer cancel()
+		var p appwire.ChatStartParams
+		var reply appChatStartReply
+		switch {
+		case len(raw) == 0:
 			grants := permitsType()
 			reply.GrantsType = &grants
-		} else {
-			b := appClientToolsBackend.Load()
-			var p appwire.ChatStartParams
-			var err error
-			switch {
-			case b == nil || filepath.Clean(b.relayHome()) != filepath.Clean(home):
-				err = appwire.Errorf(appwire.CodeUnreachable, "open the desktop on the destination computer")
-			case json.Unmarshal(raw, &p) != nil || p.Destination != local:
-				err = appwire.Errorf(appwire.CodeBadParams, "invalid chat start request")
-			default:
-				reply.Start, err = b.acceptChatStart(ctx, device, p, permitsType)
-			}
-			if err != nil {
-				if !errors.As(err, &reply.Error) {
-					reply.Error = &appwire.Error{Code: appwire.CodeEngine, Message: "the destination could not start the chat"}
-				}
-				// The destination's filesystem paths and arbitrary error detail
-				// are private to it.
-				if reply.Error.Code == appwire.CodeEngine {
-					reply.Error = &appwire.Error{Code: appwire.CodeEngine, Message: "the destination could not start the chat"}
+		case json.Unmarshal(raw, &p) != nil || p.Destination != local:
+			reply = appChatStartAnswer(appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeBadParams, "invalid chat start request"))
+		case !permitsType():
+			reply = appChatStartAnswer(appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "the destination has not granted Type to this computer"))
+		default:
+			if b := appClientToolsBackend.Load(); b != nil && filepath.Clean(b.relayHome()) == filepath.Clean(home) {
+				got, err := b.acceptChatStart(ctx, device, p, permitsType)
+				reply = appChatStartAnswer(got, err)
+			} else {
+				got, err := localChatStart(ctx, home, device, p)
+				if err != nil {
+					reply = appChatStartAnswer(appwire.ChatStartResult{}, err)
+				} else {
+					reply = got
 				}
 			}
 		}
 		out, _ := json.Marshal(reply)
 		return out
 	}
+}
+
+func appChatStartAnswer(got appwire.ChatStartResult, err error) appChatStartReply {
+	reply := appChatStartReply{Start: got}
+	if err == nil {
+		return reply
+	}
+	var wire *appwire.Error
+	// Filesystem errors and private error detail stay on the destination.
+	if !errors.As(err, &wire) || wire.Code == appwire.CodeEngine {
+		wire = &appwire.Error{Code: appwire.CodeEngine, Message: "the destination could not start the chat"}
+	}
+	reply.Error = &appwire.Error{Code: wire.Code, Message: wire.Message}
+	return reply
 }
 
 func (b *appBackend) ChatsStartOffered() bool { return b.ChatsLiveOffered() }
@@ -178,6 +190,14 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 	b.chatStartQuotes[token] = quote
 	b.chatStartMu.Unlock()
 
+	usd, err := b.chatStartPrice(p)
+	if err != nil {
+		return appwire.ChatStartResult{}, err
+	}
+	if usd > quote.usd {
+		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "the model price changed. Get a new estimate")
+	}
+
 	// Give the normal create only the text and priced model. The destination
 	// chooses its own working folder and keeps its configured approval policy.
 	if !permitsType() || ctx.Err() != nil {
@@ -191,7 +211,13 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 			if !permitsType() {
 				return appwire.Errorf(appwire.CodeConflict, "the destination stopped granting Type")
 			}
-			return b.leaseClientChat(ctx, a)
+			if err := b.leaseClientChat(ctx, a); err != nil {
+				return err
+			}
+			if !permitsType() {
+				return appwire.Errorf(appwire.CodeConflict, "the destination stopped granting Type")
+			}
+			return ctx.Err()
 		},
 	})
 	if err != nil {
@@ -211,24 +237,32 @@ func chatStartDigest(device string, p appwire.ChatStartParams) [32]byte {
 	return sha256.Sum256(append(append([]byte(device), 0), raw...))
 }
 
-func (b *appBackend) quoteChatStart(device string, p appwire.ChatStartParams) (appwire.ChatStartResult, error) {
+func (b *appBackend) chatStartPrice(p appwire.ChatStartParams) (float64, error) {
 	rows, err := b.offeredModels()
 	if err != nil {
-		return appwire.ChatStartResult{}, err
+		return 0, err
 	}
 	i := slices.IndexFunc(rows, func(m appwire.Model) bool { return m.ID == p.Model })
 	if i < 0 {
-		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeBadParams, "choose a model available on the destination")
+		return 0, appwire.Errorf(appwire.CodeBadParams, "choose a model available on the destination")
 	}
 	model := rows[i]
 	if model.PriceInPerM == nil || model.PriceOutPerM == nil {
-		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "the destination cannot estimate this model's price")
+		return 0, appwire.Errorf(appwire.CodeConflict, "the destination cannot estimate this model's price")
 	}
 	// Use the usual catalog's per-million rates. Budget 8k input tokens for
 	// the system prompt and tools, in addition to the message, and 2k output.
 	usd := (*model.PriceInPerM*(8000+float64(len(strings.TrimSpace(p.Text)))/4) + *model.PriceOutPerM*2000) / 1e6
 	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "the destination cannot estimate this model's price")
+		return 0, appwire.Errorf(appwire.CodeConflict, "the destination cannot estimate this model's price")
+	}
+	return usd, nil
+}
+
+func (b *appBackend) quoteChatStart(device string, p appwire.ChatStartParams) (appwire.ChatStartResult, error) {
+	usd, err := b.chatStartPrice(p)
+	if err != nil {
+		return appwire.ChatStartResult{}, err
 	}
 	var entropy [16]byte
 	_, _ = rand.Read(entropy[:])

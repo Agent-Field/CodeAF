@@ -1,8 +1,6 @@
 package serve
 
 import (
-	"github.com/Agent-Field/codeaf/internal/replyrefs"
-
 	"bufio"
 	"context"
 	"encoding/json"
@@ -24,6 +22,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 

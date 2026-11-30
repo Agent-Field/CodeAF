@@ -111,15 +111,16 @@ func Read(tool, result string) []Reference {
 	}
 	var data struct {
 		resultRow
-		Task        resultRow   `json:"task"`
-		File        resultRow   `json:"file"`
-		Tasks       []resultRow `json:"tasks"`
-		Files       []resultRow `json:"files"`
-		Added       []resultRow `json:"added"`
-		Decisions   []resultRow `json:"decisions"`
-		Workstreams []resultRow `json:"workstreams"`
+		Error       json.RawMessage `json:"error"`
+		Task        resultRow       `json:"task"`
+		File        resultRow       `json:"file"`
+		Tasks       []resultRow     `json:"tasks"`
+		Files       []resultRow     `json:"files"`
+		Added       []resultRow     `json:"added"`
+		Decisions   []resultRow     `json:"decisions"`
+		Workstreams []resultRow     `json:"workstreams"`
 	}
-	if err := json.Unmarshal([]byte(result), &data); err != nil {
+	if err := json.Unmarshal([]byte(result), &data); err != nil || len(data.Error) != 0 {
 		return nil
 	}
 	var rows []resultRow

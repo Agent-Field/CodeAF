@@ -237,6 +237,7 @@ func runApp(args []string) error {
 	services := openAppServices()
 	appServiceDoor.Store(services)
 	appClientToolsBackend.Store(backend)
+	defer backend.serveChatStarts()()
 	backend.attachServices(services)
 	// And the press a job's manager makes Merge and Mark ready through, the
 	// job page's own (factory_manager_press.go).

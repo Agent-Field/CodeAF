@@ -68,8 +68,6 @@ package session
 // says which of them is holding the turn open.
 
 import (
-	"github.com/Agent-Field/codeaf/internal/replyrefs"
-
 	"bytes"
 	"context"
 	"encoding/json"
@@ -98,6 +96,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
 	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
