@@ -1008,6 +1008,17 @@ carries `outcome`, its own word (`done`, `your-call`, `incomplete`, `stopped`,
 workstream is the desk's own address for it, a Personal id or `org:<connection>/<id>`,
 opaque to the engine.
 
+The hello word `order_creator` announces the optional `Order.created_by {id, name}`
+field. A local order you started carries the profile's `you` identity. An order
+without recorded attribution omits the field. Organization workstream orders
+already carry the creator's server identity from their own endpoint.
+
+With `order_run_feedback`, `orders.change {id, edits: {trust: "asks_first", run}}`
+resets trust and approved runs for the order after validating that `run` is a
+finished, reviewable run of it. It leaves the run's outcome and any waiting ask
+in place. A trust edit with no run and `orders.run` answers keep their usual
+behavior.
+
 An engine whose hello carries `org_agent_runner` reads and keeps where an organization
 workstream's agent runs. `factory.org_agent_runner` `GET /v1/settings` answers
 `{agent_runner, agent_runners}`: the operator's choice, `driver` (on the laptop of the

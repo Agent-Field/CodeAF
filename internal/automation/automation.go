@@ -81,6 +81,15 @@ const (
 	StatusStopped Status = "stopped"
 )
 
+// Creator identifies who started an order in this profile.
+type Creator struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// PersonCreator identifies the person using the local profile.
+func PersonCreator() *Creator { return &Creator{ID: "you", Name: "You"} }
+
 // Automation is one thing codeaf does on a clock. The top half is what the
 // person agreed to; [Automation.Next] and [Automation.Seen] are the clock's
 // own present, rewritten as it works.
@@ -103,6 +112,8 @@ type Automation struct {
 	Worktree bool   `json:"worktree,omitempty"`
 	Limits   Limits `json:"limits"`
 	Origin   Origin `json:"origin,omitempty"`
+	// CreatedBy is absent for orders whose creator was never recorded.
+	CreatedBy *Creator `json:"createdBy,omitempty"`
 
 	Status  Status    `json:"status"`
 	Created time.Time `json:"created"`

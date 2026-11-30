@@ -89,7 +89,7 @@ const madeInProjection = `json_object(
  'title', a.doc -> '$.title', 'crew', a.doc -> '$.crew', 'workspace', a.doc -> '$.workspace',
  'schedule', a.doc -> '$.schedule', 'wont', a.doc -> '$.wont', 'answersIn', a.doc -> '$.answersIn',
  'trust', a.doc -> '$.trust', 'approved', a.doc -> '$.approved', 'created', a.doc -> '$.created',
- 'limits', a.doc -> '$.limits',
+ 'limits', a.doc -> '$.limits', 'createdBy', a.doc -> '$.createdBy',
  'look', CASE WHEN json_type(a.doc, '$.look') = 'object' THEN json('{}') END,
  'action', json_object('do', a.doc -> '$.action.do', 'say', a.doc -> '$.action.say'),
  'origin', json_object('sessionId', a.doc -> '$.origin.sessionId', 'transcript', a.doc -> '$.origin.transcript', 'team', a.doc -> '$.origin.team'))`

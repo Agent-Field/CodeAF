@@ -360,6 +360,7 @@ func (s *Store) Update(a Automation) (Automation, error) {
 		// the creation team recorded at create is kept whatever the caller
 		// passes, so no change can retarget, upgrade or erase it.
 		a.Origin.Team = current.Origin.Team
+		a.CreatedBy = current.CreatedBy
 		if lookChanged(current.Look, a.Look) {
 			a.Seen, a.Memo = "", ""
 		}

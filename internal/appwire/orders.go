@@ -3,6 +3,8 @@ package appwire
 import (
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // Wave 6: standing orders and reminders (PROTOCOL.md). An order IS an
@@ -11,6 +13,19 @@ import (
 // for what that store already does, plus the standing-order half the store
 // keeps beside it: the ratify step, the trust ladder and where results are
 // said.
+
+// FeatureOrderRunFeedback announces the optional run on a trust edit.
+const FeatureOrderRunFeedback = "order_run_feedback"
+
+// FeatureOrderCreator announces recorded creator attribution on local orders.
+const FeatureOrderCreator = "order_creator"
+
+func withOrderFeatures(hello Hello, e Engine) Hello {
+	if _, ok := e.(Orderer); !ok {
+		return hello
+	}
+	return withFeature(withFeature(hello, FeatureOrderRunFeedback), FeatureOrderCreator)
+}
 
 // The events of wave 6.
 const (
@@ -108,6 +123,8 @@ type Order struct {
 	// Asking is the run waiting for the person's go, when one is.
 	Asking    *OrderRun `json:"asking,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// CreatedBy is absent when the creator was never recorded.
+	CreatedBy *factory.PersonRef `json:"created_by,omitempty"`
 }
 
 // OrderRun is one run of an order.
@@ -144,6 +161,8 @@ type OrderEdits struct {
 	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
 	TimePerRunS     *int     `json:"time_per_run_s,omitempty"`
 	Trust           *string  `json:"trust,omitempty"`
+	// Run scopes an asks_first trust reset to a finished run of this order.
+	Run *int64 `json:"run,omitempty"`
 	// Workstream scopes it to a workstream, or "" to none.
 	Workstream *string `json:"workstream,omitempty"`
 }
