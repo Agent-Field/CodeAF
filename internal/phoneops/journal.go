@@ -43,11 +43,12 @@ type Decision struct {
 }
 
 type Winner struct {
-	Option string    `json:"option,omitempty"`
-	Text   string    `json:"text,omitempty"`
-	Actor  string    `json:"actor,omitempty"`
-	At     time.Time `json:"at,omitzero"`
-	Source string    `json:"source"`
+	Option  string    `json:"option,omitempty"`
+	Text    string    `json:"text,omitempty"`
+	Actor   string    `json:"actor,omitempty"`
+	ActorID string    `json:"actor_id,omitempty"`
+	At      time.Time `json:"at,omitzero"`
+	Source  string    `json:"source"`
 }
 
 type Result struct {

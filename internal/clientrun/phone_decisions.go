@@ -2,6 +2,7 @@ package clientrun
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -56,6 +57,7 @@ func (r *Runner) phoneReceipt(c Client, listing directory.Listing, req clientpro
 			}
 		}
 	}
+	r.labelPhoneWinners(&result)
 	return result, ""
 }
 
@@ -229,7 +231,7 @@ func (r *Runner) applyPhoneDecision(ctx context.Context, c Client, listing direc
 		if err != nil {
 			return refuse("answer_refused")
 		}
-		memo = decisionMemo{Revision: personalDecisionRevision(*current), Winner: &phoneops.Winner{Option: item.Option, Text: phonefeed.DisplayText(item.Text, 512), Actor: c.ID, At: r.cfg.Now().UTC(), Source: "phone"}}
+		memo = decisionMemo{Revision: personalDecisionRevision(*current), Winner: &phoneops.Winner{Option: item.Option, Text: phonefeed.DisplayText(item.Text, 512), Actor: r.phoneActorLabel(c.ID), ActorID: c.ID, At: r.cfg.Now().UTC(), Source: "phone"}}
 		if err := r.saveDecisionMemo(item.ID, memo); err != nil {
 			return phoneops.Result{}, err
 		}
@@ -281,7 +283,7 @@ func (r *Runner) phoneDecisionWinner(id string, memo decisionMemo, current *appw
 		return nil
 	}
 	if memo.Winner != nil && (current == nil || memo.Revision == personalDecisionRevision(*current)) {
-		return memo.Winner
+		return r.labelPhoneWinner(memo.Winner)
 	}
 	inbox, ok := r.cfg.Engine.(appwire.Inboxer)
 	if !ok {
@@ -298,8 +300,53 @@ func (r *Runner) phoneDecisionWinner(id string, memo decisionMemo, current *appw
 			if source == "" {
 				source = "inbox"
 			}
-			return &phoneops.Winner{Option: answer.Option, Text: phonefeed.DisplayText(answer.Text, 512), Actor: answer.By, At: answer.At, Source: source}
+			return r.labelPhoneWinner(&phoneops.Winner{Option: answer.Option, Text: phonefeed.DisplayText(answer.Text, 512), Actor: answer.By, At: answer.At, Source: source})
 		}
 	}
 	return nil
+}
+
+func (r *Runner) phoneActorLabel(id string) string {
+	device := ""
+	if r.cfg.ClientLabel != nil {
+		device = r.cfg.ClientLabel(id)
+	}
+	if device == "" || device == id {
+		device = "Phone"
+	}
+	return r.personalActorLabel(device)
+}
+
+func (r *Runner) personalActorLabel(device string) string {
+	person := strings.TrimSpace(r.cfg.PersonName)
+	if person == "" {
+		person = "You"
+	}
+	return phonefeed.DisplayText(person, 120) + " · " + phonefeed.DisplayText(device, 120)
+}
+
+func (r *Runner) labelPhoneWinner(winner *phoneops.Winner) *phoneops.Winner {
+	if winner == nil || winner.ActorID != "" {
+		return winner
+	}
+	// Existing Personal receipts stored a raw phone device ID in actor.
+	out := *winner
+	raw, prefixed := strings.CutPrefix(out.Actor, "dev_")
+	if _, err := hex.DecodeString(raw); prefixed && len(raw) == 32 && err == nil {
+		out.ActorID, out.Actor = out.Actor, r.phoneActorLabel(out.Actor)
+	} else if out.Actor == appwire.ClosedByApp {
+		name := r.cfg.Name
+		if name == "" {
+			name = "Computer"
+		}
+		out.Actor = r.personalActorLabel(name)
+	}
+	return &out
+}
+
+func (r *Runner) labelPhoneWinners(result *phoneops.Result) {
+	result.Winner = r.labelPhoneWinner(result.Winner)
+	for i := range result.Items {
+		r.labelPhoneWinners(&result.Items[i])
+	}
 }

@@ -2,6 +2,7 @@ package clientrun
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -18,6 +19,13 @@ func TestPhoneDecisionQueueKeepsWinnerAndRejectsStaleRetry(t *testing.T) {
 	g.r.cfg.Engine = e
 	g.r.cfg.LocalChats = func() ([]string, bool) { return []string{chat}, true }
 	enrollment := g.enroll(t, []string{"asks.list"}, clientproto.MethodDecision)
+	g.r.cfg.PersonName = "Santosh"
+	g.r.cfg.ClientLabel = func(id string) string {
+		if id == enrollment.Device {
+			return "iPhone"
+		}
+		return ""
+	}
 	item := phoneops.Decision{ID: chat + "/approve", Action: "answer", Revision: personalDecisionRevision(ask), Option: "yes", Text: "ship this"}
 	target := g.s.Cert().DeviceID()
 	send := func(n int64, key string, item phoneops.Decision) phoneops.Result {
@@ -42,7 +50,39 @@ func TestPhoneDecisionQueueKeepsWinnerAndRejectsStaleRetry(t *testing.T) {
 	}
 	item.Option = "no"
 	stale := send(3, "second", item)
-	if len(stale.Items) != 1 || stale.Items[0].State != "stale" || stale.Items[0].Winner == nil || stale.Items[0].Winner.Option != "yes" || stale.Items[0].Winner.Actor != enrollment.Device || len(e.answered) != 1 {
+	if len(stale.Items) != 1 || stale.Items[0].State != "stale" || stale.Items[0].Winner == nil || stale.Items[0].Winner.Option != "yes" || stale.Items[0].Winner.Actor != "Santosh · iPhone" || stale.Items[0].Winner.ActorID != enrollment.Device || len(e.answered) != 1 {
 		t.Fatalf("stale: %+v answers=%v", stale, e.answered)
 	}
+	legacy := g.r.decisionMemo(item.ID)
+	legacy.Winner.Actor = enrollment.Device
+	legacy.Winner.ActorID = ""
+	if err := g.r.saveDecisionMemo(item.ID, legacy); err != nil {
+		t.Fatal(err)
+	}
+	fromDisk := send(4, "legacy-memo", item).Items[0].Winner
+	if fromDisk == nil || fromDisk.Actor != "Santosh · iPhone" || fromDisk.ActorID != enrollment.Device {
+		t.Fatalf("legacy winner: %+v", fromDisk)
+	}
+	// An already settled idempotency receipt can also carry the old field.
+	legacyResult := stale
+	legacyResult.Items[0].Winner = legacy.Winner
+	if _, err := g.r.phoneJournal().Apply(enrollment.Device, "legacy-receipt", []byte("{}"), func() (phoneops.Result, error) {
+		return legacyResult, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := Client{ID: enrollment.Device, Methods: enrollment.Methods, Reads: enrollment.Reads}
+	reply := g.r.liveRead(client, listing, clientproto.LiveRequest{Method: "phone.receipt", Params: json.RawMessage(`{"key":"legacy-receipt"}`)})
+	var result phoneops.Result
+	if err := json.Unmarshal(reply.Result, &result); err != nil || reply.Error != "" || len(result.Items) != 1 {
+		t.Fatalf("receipt: %+v, %v", reply, err)
+	}
+	if winner := result.Items[0].Winner; winner == nil || winner.Actor != "Santosh · iPhone" || winner.ActorID != enrollment.Device {
+		t.Fatalf("receipt winner: %+v", winner)
+	}
+
 }

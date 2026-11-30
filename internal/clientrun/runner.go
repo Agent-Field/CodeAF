@@ -133,6 +133,9 @@ type Config struct {
 	Engine    appwire.Engine
 	HTTP      *http.Client
 	Now       func() time.Time
+	// PersonName and ClientLabel supply display names for decision receipts.
+	PersonName  string
+	ClientLabel func(string) string
 	// After supplies the refresh clock; nil uses time.After.
 	After func(time.Duration) <-chan time.Time
 	// AfterFunc schedules a callback on the runner's clock; nil uses

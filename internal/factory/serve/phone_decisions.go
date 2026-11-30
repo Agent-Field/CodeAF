@@ -223,17 +223,18 @@ func (h *Handler) phoneJobFresh(w http.ResponseWriter, r *http.Request, it facto
 	}
 	job := api.FromItem(it)
 	if job.NeedsYou == nil || factoryDecisionRevision(it, job.NeedsYou) != request.Item.Revision {
-		h.write(w, http.StatusConflict, phoneops.Result{ID: request.Item.ID, State: "stale", Reason: "revision_changed", Winner: factoryWinner(it)})
+		h.write(w, http.StatusConflict, phoneops.Result{ID: request.Item.ID, State: "stale", Reason: "revision_changed", Winner: h.factoryWinner(it)})
 		return false
 	}
 	return true
 }
 
-func factoryWinner(it factory.Item) *phoneops.Winner {
+func (h *Handler) factoryWinner(it factory.Item) *phoneops.Winner {
+	nameOf := h.personNames()
 	var winner *phoneops.Winner
 	offer := func(action, text, actor string, at time.Time) {
 		if !at.IsZero() && (winner == nil || at.After(winner.At)) {
-			winner = &phoneops.Winner{Option: action, Text: phonefeed.DisplayText(text, 512), Actor: actor, At: at, Source: "factory"}
+			winner = &phoneops.Winner{Option: action, Text: phonefeed.DisplayText(text, 512), Actor: nameOf(actor), ActorID: actor, At: at, Source: "factory"}
 		}
 	}
 	if a := it.Approval; a != nil {
@@ -268,10 +269,17 @@ func (h *Handler) phoneTaskFresh(w http.ResponseWriter, r *http.Request, t facto
 		e := events[i]
 		if e.Kind == factory.TaskEventAnswered && e.AskID == askID {
 			at, _ := time.Parse(time.RFC3339Nano, e.At)
-			winner = &phoneops.Winner{Option: e.Option, Text: phonefeed.DisplayText(e.Typed, 512), Actor: e.By.ID, At: at, Source: "workstream"}
+			winner = &phoneops.Winner{Option: e.Option, Text: phonefeed.DisplayText(e.Typed, 512), Actor: h.taskWinnerName(e.By), ActorID: e.By.ID, At: at, Source: "workstream"}
 			break
 		}
 	}
 	h.write(w, http.StatusConflict, phoneops.Result{ID: request.Item.ID, State: "stale", Reason: "revision_changed", Winner: winner})
 	return false
+}
+
+func (h *Handler) taskWinnerName(by factory.TaskEventBy) string {
+	if name := strings.TrimSpace(by.Name); name != "" {
+		return name
+	}
+	return h.personNames()(by.ID)
 }

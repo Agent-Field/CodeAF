@@ -84,7 +84,7 @@ func TestPhoneOrgDecisionUsesCheckedVerbAndDoesNotRepeat(t *testing.T) {
 		t.Fatalf("replay %+v calls=%d", out, answered)
 	}
 	b.Key = "two"
-	if out := send(b); out.State != "stale" || out.Winner == nil || out.Winner.Actor != "mei" || answered != 1 {
+	if out := send(b); out.State != "stale" || out.Winner == nil || out.Winner.Actor != "mei" || out.Winner.ActorID != "mei" || answered != 1 {
 		t.Fatalf("stale %+v calls=%d", out, answered)
 	}
 }

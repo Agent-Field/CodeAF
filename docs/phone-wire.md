@@ -106,7 +106,13 @@ Personal's numbered outcome slot separately settles the signed queue entry.
 A receipt has `state`, optional `reason`, and ordered `items` when a batch
 settled. An item returns its `id`, `state` and optional `reason`,
 `revision`, and `winner`. A winner carries option, words, actor, time and
-source when the authoritative answer is available. States include
+source when the authoritative answer is available. Display `winner.actor`
+as a human-readable label (for example, `Santosh · iPhone`). Compare the
+optional `winner.actor_id` when identifying the same winning actor. It
+holds the stable device ID for a Personal phone answer, or the recorded
+actor ID for an Org answer. Personal uses the local account display name
+and the paired device label, with readable fallbacks. Older Personal
+receipts with a device ID in `actor` are translated on read. States include
 `waiting`, `accepted`, `refused`, `stale`, `expired`, and `ambiguous`.
 `key_conflict` means the same key was used with different content.
 `delivery_unknown` is ambiguous delivery. It is never an instruction to
