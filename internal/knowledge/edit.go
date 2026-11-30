@@ -5,11 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
-	"time"
-	"unicode"
 )
 
 var ErrPageChanged = errors.New("knowledge page changed; reopen it before saving or deleting")
@@ -21,6 +18,12 @@ const MaxTitleRunes = 200
 // Human overrides are separate database records. Publishing generated pages
 // always overlays the latest committed edits and tombstones in its transaction.
 type pageOverride struct {
+	Review               *PageReview  `json:"review,omitempty"`
+	ReviewFingerprint    string       `json:"review_fingerprint,omitempty"`
+	Topic                *string      `json:"topic,omitempty"`
+	ManualCollection     string       `json:"manual_collection,omitempty"`
+	ManualFolder         string       `json:"manual_folder,omitempty"`
+	Draft                bool         `json:"draft,omitempty"`
 	Title                string       `json:"title,omitempty"`
 	TitleAliases         []string     `json:"title_aliases,omitempty"`
 	ChoicesOnly          bool         `json:"choices_only,omitempty"`
@@ -73,100 +76,57 @@ func PageMarkdown(page Page) string {
 }
 
 func (v *Vault) EditPage(id, expectedRevision, markdown string) error {
-	if strings.TrimSpace(markdown) == "" {
-		return errors.New("knowledge page body cannot be empty; use delete to remove the page")
-	}
-	if len(markdown) > 128*1024 {
-		return errors.New("knowledge page body exceeds 128 KiB")
-	}
-	return v.changePage(id, expectedRevision, pageOverride{ID: id, Markdown: markdown})
+	_, err := v.SavePage(id, expectedRevision, markdown)
+	return err
+}
+
+// SavePage returns the exact revision made by this write for an editor that
+// may publish the draft in its next request.
+func (v *Vault) SavePage(id, expectedRevision, markdown string) (Page, error) {
+	return v.changePage(id, expectedRevision, pageOverride{Markdown: markdown})
 }
 
 // RenamePage changes a label without turning generated prose into a manual edit.
 // The id, scope and folder stay stable, and earlier labels remain link aliases.
 func (v *Vault) RenamePage(id, expectedRevision, title string) error {
 	title = strings.TrimSpace(title)
-	if title == "" || len([]rune(title)) > MaxTitleRunes || strings.IndexFunc(title, unicode.IsControl) >= 0 || strings.ContainsAny(title, "\u2028\u2029") {
+	if !validTitle(title) {
 		return ErrInvalidTitle
 	}
-	return v.changePage(id, expectedRevision, pageOverride{ID: id, Title: title, ChoicesOnly: true})
+	_, err := v.changePage(id, expectedRevision, pageOverride{Title: title, ChoicesOnly: true})
+	return err
 }
 func (v *Vault) DeletePage(id, expectedRevision string) error {
-	return v.changePage(id, expectedRevision, pageOverride{ID: id, Deleted: true})
+	_, err := v.changePage(id, expectedRevision, pageOverride{Deleted: true})
+	return err
 }
-func (v *Vault) changePage(id, revision string, override pageOverride) error {
-	db, err := v.database()
-	if err != nil {
-		return err
+func (v *Vault) changePage(id, revision string, override pageOverride) (Page, error) {
+	if revision == "" {
+		return Page{}, ErrPageChanged
 	}
-	defer db.Close()
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var raw string
-	if err = tx.QueryRow("SELECT payload FROM pages WHERE id=?", id).Scan(&raw); err == sql.ErrNoRows {
-		return os.ErrNotExist
-	} else if err != nil {
-		return err
-	}
-	var page Page
-	if err = json.Unmarshal([]byte(raw), &page); err != nil {
-		return err
-	}
-	if revision == "" || page.Revision != revision {
-		return ErrPageChanged
-	}
-	overrides, err := readOverrides(tx)
-	if err != nil {
-		return err
-	}
-	renaming := override.Title != ""
-	prior := overrides[id]
-	override = mergeTitleChange(page, prior, override)
-	if override.Deleted {
-		override.Markdown = PageMarkdown(page)
-	}
-	if len(override.Resolutions) == 0 {
-		override.Resolutions = page.Resolutions
-	}
-	if !renaming || prior.ID == "" {
-		override.EvidenceBaselineHash = evidenceFingerprint(page.Evidence)
-	}
-	override.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	payload, err := json.Marshal(override)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO overrides(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", id, string(payload)); err != nil {
-		return err
-	}
-	generated, err := stateDocument(tx, "generated")
-	if err != nil {
-		return err
-	}
-	overrides[id] = override
-	effective := applyNativeOverrides(generated, overrides)
-	linkCompilation(effective)
-	pages, err := materializePages(effective)
-	if err != nil {
-		return err
-	}
-	pages, err = applyPageOverrides(pages, overrides)
-	if err != nil {
-		return err
-	}
-	if err = storePages(tx, pages); err != nil {
-		return err
-	}
-	if err = saveState(tx, "revision", document{"value": identity(effective)}); err != nil {
-		return err
-	}
-	if err = saveState(tx, "published", effective); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return v.changeLibraryPage(id, revision, func(_ *sql.Tx, page Page, prior pageOverride) (pageOverride, error) {
+		renaming := override.Title != ""
+		if !renaming && !override.Deleted {
+			if err := validatePageBody(override.Markdown, prior.Draft); err != nil {
+				return prior, err
+			}
+		}
+		override = mergeTitleChange(page, prior, override)
+		override.ManualCollection, override.ManualFolder, override.Draft = prior.ManualCollection, prior.ManualFolder, prior.Draft
+		override.Topic = prior.Topic
+		override.Review, override.ReviewFingerprint = prior.Review, prior.ReviewFingerprint
+		if override.Deleted {
+			override.Markdown = PageMarkdown(page)
+		}
+		if len(override.Resolutions) == 0 {
+			override.Resolutions = page.Resolutions
+		}
+		if !renaming || prior.ID == "" {
+			override.EvidenceBaselineHash = evidenceFingerprint(page.Evidence)
+		}
+		override.UpdatedAt = ""
+		return override, nil
+	})
 }
 
 // mergeTitleChange keeps body edits and their evidence baseline independent of
@@ -193,6 +153,8 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 				continue
 			}
 			page.Resolutions = override.Resolutions
+			page.Collection, page.Draft = override.ManualCollection, override.Draft
+			page.Folder = applyTopicChange(page.Folder, override.Topic)
 			if override.Title != "" {
 				page.Title, page.TitleEdited = override.Title, true
 				page.Aliases = sortedUnique(append(page.Aliases, override.TitleAliases...))
@@ -205,16 +167,23 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 				page.Markdown = override.Markdown
 				page.Sections = manualSections(override.Markdown)
 				page.Claims = nil
-				page.NeedsEditorialUpdate = override.EvidenceBaselineHash == "" || override.EvidenceBaselineHash != evidenceFingerprint(page.Evidence)
+				page.NeedsEditorialUpdate = override.ManualCollection == "" && (override.EvidenceBaselineHash == "" || override.EvidenceBaselineHash != evidenceFingerprint(page.Evidence))
 				page.LearningState = "human_edited"
 			}
 		}
-		visible[page.ID] = true
+		change := overrides[page.ID]
+		page.Review = change.Review
+		page.ReviewPending = reviewable(page) && (change.Review == nil || reviewFingerprint(page) != change.ReviewFingerprint)
+		page.Collection = pageCollection(page)
+		visible[page.ID] = !page.Draft
 		kept = append(kept, page)
 	}
 	labels := map[string]string{}
 	ambiguous := map[string]bool{}
 	for _, p := range kept {
+		if p.Draft {
+			continue
+		}
 		for _, label := range append([]string{p.Title}, p.Aliases...) {
 			key := strings.ToLower(label)
 			if prior, ok := labels[key]; ok && prior != p.ID {
@@ -284,6 +253,9 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 	}
 	incoming := map[string][]Link{}
 	for _, page := range kept {
+		if page.Draft {
+			continue
+		}
 		seen := map[string]bool{}
 		for _, section := range page.Sections {
 			for _, para := range section.Paragraphs {

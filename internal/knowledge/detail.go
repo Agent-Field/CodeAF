@@ -64,6 +64,7 @@ func (v *Vault) ReadDetail(id string) (PageDetail, error) {
 	if err = json.Unmarshal([]byte(raw), &result.Page); err != nil {
 		return result, err
 	}
+	result.Page.libraryFacts()
 	result.EditableMarkdown = PageMarkdown(result.Page)
 	result.FromChats = LearnedFromChats(result.Page)
 	published, err := stateDocument(db, "published")

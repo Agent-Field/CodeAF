@@ -24,7 +24,7 @@ func libraryError(err error) error {
 		return nil
 	case errors.Is(err, knowledge.ErrPageChanged):
 		return appwire.Errorf(appwire.CodeConflict, "Changed while you were editing. Your text is kept; reopen the page to review.")
-	case errors.Is(err, knowledge.ErrInvalidTitle):
+	case errors.Is(err, knowledge.ErrInvalidTitle), errors.Is(err, knowledge.ErrInvalidLibraryChange):
 		return appwire.Errorf(appwire.CodeBadParams, "%s", err)
 	case errors.Is(err, os.ErrNotExist):
 		return appwire.Errorf(appwire.CodeNotFound, "This page left your Library")
@@ -40,7 +40,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	if err != nil {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
-	r := appwire.KnowledgeSnapshot{CanRename: true, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
@@ -56,7 +56,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		}
 	}
 	for _, p := range s.Pages {
-		h := appwire.KnowledgeHead{ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
 		for _, e := range p.Evidence {
 			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil {
 				previous, _ := time.Parse(time.RFC3339Nano, h.UpdatedAt)
@@ -134,13 +134,12 @@ func (b *appBackend) libraryChanged() {
 	}
 }
 func (b *appBackend) KnowledgeEdit(p appwire.KnowledgeMutation) (appwire.KnowledgeRevision, error) {
-	v := b.library()
-	if e := v.EditPage(p.ID, p.Revision, p.Markdown); e != nil {
-		return appwire.KnowledgeRevision{}, libraryError(e)
+	page, err := b.library().SavePage(p.ID, p.Revision, p.Markdown)
+	if err != nil {
+		return appwire.KnowledgeRevision{}, libraryError(err)
 	}
-	page, e := v.Read(p.ID)
 	b.libraryChanged()
-	return appwire.KnowledgeRevision{Revision: page.Revision}, libraryError(e)
+	return appwire.KnowledgeRevision{Revision: page.Revision}, nil
 }
 func (b *appBackend) KnowledgeRename(p appwire.KnowledgeRename) (appwire.KnowledgeRevision, error) {
 	v := b.library()
@@ -170,12 +169,16 @@ func (b *appBackend) KnowledgeBuild() error {
 }
 
 func (b *appBackend) KnowledgeSettle(p appwire.KnowledgeSettlement) (appwire.KnowledgeRevision, error) {
-	if err := b.library().SettlePage(p.ID, p.Revision, p.Conflict, p.Keep, p.Note); err != nil {
+	keep := p.KeepClaims
+	if p.Keep != "" {
+		keep = []string{p.Keep}
+	}
+	page, err := b.library().SettlePageClaims(p.ID, p.Revision, p.Conflict, keep, p.Note)
+	if err != nil {
 		return appwire.KnowledgeRevision{}, libraryError(err)
 	}
-	page, err := b.library().Read(p.ID)
 	b.libraryChanged()
-	return appwire.KnowledgeRevision{Revision: page.Revision}, libraryError(err)
+	return appwire.KnowledgeRevision{Revision: page.Revision}, nil
 }
 func (b *appBackend) KnowledgeSource(id, source string) (appwire.KnowledgeLocation, error) {
 	page, err := b.library().ReadDetail(id)

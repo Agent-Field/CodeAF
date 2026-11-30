@@ -17,17 +17,24 @@ func applyNativeOverrides(vault document, overrides map[string]pageOverride) doc
 	applyHumanChoices(claims, overrides)
 	kept := []document{}
 	suppressed := map[string]bool{}
-	for _, note := range items(vault["notes"]) {
+	var manual []document
+	for _, change := range overrides {
+		if change.ManualCollection != "" && !change.Draft && !change.Deleted {
+			manual = append(manual, document{"id": change.ID, "title": change.Title, "scope": change.ManualFolder, "folder": []string{change.ManualFolder}, "kind": "subject"})
+		}
+	}
+	sort.Slice(manual, func(i, j int) bool { return textValue(manual[i]["id"]) < textValue(manual[j]["id"]) })
+	for _, note := range append(items(vault["notes"]), manual...) {
 		if change, ok := overrides[textValue(note["id"])]; ok {
 			applyTitleChange(note, change)
 			if change.ChoicesOnly {
 				applyAccountChoices(note, change.Resolutions, claims)
 				for _, choice := range change.Resolutions {
-					if claims[choice.Keep] == nil {
+					if !choice.available(claims) {
 						continue
 					}
 					for _, id := range choice.Claims {
-						if id != choice.Keep {
+						if !contains(choice.kept(), id) {
 							suppressed[id] = true
 						}
 					}
@@ -309,13 +316,13 @@ func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) || 
 // disagreements remain available to both the reader and the recall compiler.
 func applyAccountChoices(note document, choices []Resolution, claims map[string]document) {
 	for _, choice := range choices {
-		if claims[choice.Keep] == nil {
+		if !choice.available(claims) {
 			note["needs_editorial_update"] = true
 			continue
 		}
 		losing := map[string]bool{}
 		for _, id := range choice.Claims {
-			if id != choice.Keep {
+			if !contains(choice.kept(), id) {
 				losing[id] = true
 			}
 		}
@@ -326,32 +333,37 @@ func applyAccountChoices(note document, choices []Resolution, claims map[string]
 			}
 		}
 		note["claims"] = keptClaims
-		included := false
+		included := map[string]bool{}
 		for _, section := range items(note["sections"]) {
 			paragraphs := []document{}
 			for _, p := range items(section["paragraphs"]) {
-				omit, keep := false, false
-				for _, id := range stringsValue(p["claims"]) {
+				ids := stringsValue(p["claims"])
+				omit := false
+				for _, id := range ids {
 					if losing[id] {
 						omit = true
-					}
-					if id == choice.Keep {
-						keep = true
-						included = true
+						break
 					}
 				}
-				if !omit {
-					paragraphs = append(paragraphs, p)
-				} else if keep {
-					paragraphs = append(paragraphs, document{"text": textValue(claims[choice.Keep]["text"]), "claims": []string{choice.Keep}, "evidence": items(claims[choice.Keep]["evidence"])})
+				if omit {
+					continue
+				}
+				paragraphs = append(paragraphs, p)
+				for _, id := range ids {
+					included[id] = true
 				}
 			}
 			section["paragraphs"] = paragraphs
 		}
-
-		if !included {
-			note["sections"] = append(items(note["sections"]), document{"heading": "", "paragraphs": []document{{"text": textValue(claims[choice.Keep]["text"]), "claims": []string{choice.Keep}, "evidence": items(claims[choice.Keep]["evidence"])}}})
+		for _, id := range choice.kept() {
+			if !contains(keptClaims, id) {
+				keptClaims = append(keptClaims, id)
+			}
+			if !included[id] {
+				note["sections"] = append(items(note["sections"]), document{"heading": "", "paragraphs": []document{{"text": textValue(claims[id]["text"]), "claims": []string{id}, "evidence": items(claims[id]["evidence"])}}})
+			}
 		}
+		note["claims"] = keptClaims
 		conflicts := []document{}
 		for _, c := range items(note["conflicts"]) {
 			if ConflictID(Conflict{Claims: stringsValue(c["claims"])}) != choice.Conflict {
@@ -378,17 +390,19 @@ func applyHumanChoices(claims map[string]document, overrides map[string]pageOver
 		return a.Before(b)
 	})
 	for _, choice := range choices {
-		chosen := claims[choice.Keep]
-		if chosen == nil {
+		if !choice.available(claims) {
 			continue
 		}
 		for _, id := range choice.Claims {
-			if id != choice.Keep && claims[id] != nil {
+			if !contains(choice.kept(), id) && claims[id] != nil {
 				claims[id]["status"] = "superseded"
 			}
 		}
-		chosen["status"] = "active"
-		chosen["human_edited"] = true
-		chosen["human_edited_at"] = choice.At
+		for _, id := range choice.kept() {
+			chosen := claims[id]
+			chosen["status"] = "active"
+			chosen["human_edited"] = true
+			chosen["human_edited_at"] = choice.At
+		}
 	}
 }

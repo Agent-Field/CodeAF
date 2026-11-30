@@ -3229,7 +3229,37 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | method | params | result |
 |---|---|---|
 | `roles.list` | `{}` | `RolesResult` |
-| `roles.update` | `{id, instructions, model, name}` | `RoleResult` |
+| `roles.update` | `{id, instructions?, model?, name?, effort?, posture?, folder?, budget_usd?}` | `{role}` |
+| `roles.create` | `{name, instructions, model?, effort?, posture?, folder?, budget_usd?}` | `{role}` |
+| `roles.catalog` | `{}` | `{roles}`; engine-owned crew templates |
+| `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
+| `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
+| `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
+| `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
+| `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
+
+Hello word `roles.library` announces the saved role methods. A role's
+optional `effort`, `posture`, `folder`, and positive `budget_usd` are
+saved setup for future starts. An empty effort, posture or folder, or a
+zero budget in an update clears that saved field. The built-in catalog
+marks each template with `built_in: true` and omits a creation date.
+Starting a role applies its saved dials before the first turn. Its cap
+uses the ordinary conversation budget and keeps any tighter folder,
+profile, or request limit. The daily cap also applies.
+
+Sharing publishes a portable copy through authenticated
+`GET /v1/library/roles` and `POST /v1/library/roles` on the organization's
+server. It carries the name, instructions, model and portable dials.
+The local folder and crew assignments stay private. Repeating an
+identical share returns the existing shared role. Pass `connection`
+to start a Personal chat using a shared role.
+
+Hello word `roles.build` announces the drafting flow. Estimating does
+not send a model request. The router estimate uses its highest published
+endpoint rates, including scheduled rates. When pricing is unavailable there is no
+approval ID. An estimate expires after five minutes and covers one
+request at the stated route. Review the draft before saving it with
+`roles.create`.
 
 ## rules methods
 
@@ -3384,6 +3414,15 @@ role pins and checked as the other pins are.
 |---|---|---|
 | `skills.list` | `in.SkillsParams` | `Row`[] |
 | `skills.set` | `in.SkillSetParams` | `SkillState` |
+| `skills.catalog` | `{}` | `[{name, description, source, plugin?, warning?}]`; user-scope installed skills |
+| `skills.create` | `{name, description, markdown}` | `{name, description, source}`; creates a Personal `SKILL.md` |
+
+Hello word `skills.catalog` announces the Personal catalog and create
+methods. No chat is needed. The catalog uses the existing user-scope
+skill discovery order, including installed plugins and harness skills
+that are present on disk. Creation writes the supplied Markdown as the
+body beneath generated frontmatter. It refuses an existing Personal
+folder of the same name. Attachment still uses `skills.set` in a chat.
 
 ## slash methods
 
@@ -4456,6 +4495,32 @@ Errors contain no source text or credentials. Stale mutations return `conflict`.
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
 | `knowledge.build` | `{}` | starts the process-owned build with the profile knowledge model |
+| `knowledge.collections.create` | `{title}` | `{id, title}`; creates a Personal collection or returns the existing collection of that name |
+| `knowledge.pages.create` | `{collection, title, markdown?, draft?}` | `{id, revision}`; writes a source-free Personal page |
+| `knowledge.pages.publish` | `{id, revision}` | `{id, revision}`; publishes a saved draft with a nonempty body |
+| `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
+| `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
+
+Review takes `decision: "accepted" | "not_right"` and the revisions of selected
+learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
+snapshot `revision`. It applies to pending learned pages without unresolved
+conflicts. Page heads and detail add optional `review_pending` and
+`review: {decision, reviewed_revision, at}`. Changes to reviewed learned
+content reopen review. Review records an outcome and preserves the sources
+and published article.
+
+The topic map takes the snapshot revision and each explicitly moved page's
+revision. A topic is a name within the collection. An empty move destination
+removes membership. A supplied rename applies first, then explicit moves.
+The map preserves source provenance and the page's retrieval scope.
+
+Hello word `knowledge.personal_pages` announces these methods. The snapshot adds
+optional `collections: [{id, title}]`. Page heads and detail add optional
+`collection` and `draft`. Drafts are visible in snapshot and read, but excluded
+from search, recall and published backlinks. Save with `knowledge.edit`; publish
+with the returned revision. Published pages need a nonempty body up to 128 KiB.
+These writes do not invoke a model or change learning consent.
+
 
 | event | data |
 |---|---|
@@ -4463,13 +4528,18 @@ Errors contain no source text or credentials. Stale mutations return `conflict`.
 
 | method | params | result |
 |---|---|---|
-| `knowledge.settle` | `{id, revision, conflict, keep, note?}` | `{revision}`; keeps the chosen account and replacement history |
+| `knowledge.settle` | `{id, revision, conflict, keep?, keep_claims?, note?}` | `{revision}`; keeps the chosen accounts and replacement history |
 | `knowledge.source` | `{id, source}` | `{chat, message}`; exact message locator, or `not_found` |
 
 | method | params | result |
 |---|---|---|
 | `knowledge.capture` | `{chat, message, text}` | admits a bounded passage from an actual saved agent reply (Keep in Library); with hello word `knowledge.keep_always`, works whether or not learning is on |
 | `knowledge.capture` | `{file: {workstream, id, name?}, text}` | the file form (hello word `knowledge.capture_file`): keeps a workstream file's words, at most 64000 characters, with no chat; with `knowledge.keep_always`, works whether or not learning is on |
+
+With `knowledge.personal_pages`, settlement takes either the existing single
+claim `keep` or a distinct list `keep_claims`, including all claims for Keep
+both. Multi-account resolutions add `keep_claims` to the history. The account
+bodies and their evidence remain in the guide.
 
 Both forms are a person's deliberate add. An engine that says `knowledge.keep_always` keeps one with "learn from chats and jobs" off, and writes it into the Library then, scoped to that add's own words: no saved chat is read. With learning on the Library's ordinary build writes it. A desk that does not see the word offers Add to Library and Keep in Library only while `enabled` is true. A guide's head in `knowledge.snapshot`, and its detail in `knowledge.read`, carry `from_chats: true` when learning from chats wrote some of it (any evidence that is not a kept file or passage); the desk marks such a guide "From your chats". The Library's build never reads a conversation marked as a workstream's (`agents.set_workstream`).
 

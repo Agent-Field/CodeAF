@@ -9,17 +9,21 @@ const FeatureKnowledge = "knowledge"
 const EventKnowledgeChanged = "knowledge.changed"
 
 type KnowledgeHead struct {
-	Summary              string   `json:"summary,omitempty"`
-	UpdatedAt            string   `json:"updated_at,omitempty"`
-	ID                   string   `json:"id"`
-	Title                string   `json:"title"`
-	TitleEdited          bool     `json:"title_edited,omitempty"`
-	Folder               []string `json:"folder"`
-	Kind                 string   `json:"kind"`
-	Revision             string   `json:"revision"`
-	HumanEdited          bool     `json:"human_edited"`
-	NeedsEditorialUpdate bool     `json:"needs_editorial_update"`
-	HasConflict          bool     `json:"has_conflict"`
+	Review               *knowledge.PageReview `json:"review,omitempty"`
+	ReviewPending        bool                  `json:"review_pending,omitempty"`
+	Collection           string                `json:"collection,omitempty"`
+	Draft                bool                  `json:"draft,omitempty"`
+	Summary              string                `json:"summary,omitempty"`
+	UpdatedAt            string                `json:"updated_at,omitempty"`
+	ID                   string                `json:"id"`
+	Title                string                `json:"title"`
+	TitleEdited          bool                  `json:"title_edited,omitempty"`
+	Folder               []string              `json:"folder"`
+	Kind                 string                `json:"kind"`
+	Revision             string                `json:"revision"`
+	HumanEdited          bool                  `json:"human_edited"`
+	NeedsEditorialUpdate bool                  `json:"needs_editorial_update"`
+	HasConflict          bool                  `json:"has_conflict"`
 	// FromChats is set when learning from chats wrote some of this page, not
 	// only what a person added on purpose. The Library marks it "From your
 	// chats", and a person can remove it.
@@ -34,14 +38,15 @@ type KnowledgeBuild struct {
 	Problems int                  `json:"problems"`
 }
 type KnowledgeSnapshot struct {
-	CanRename  bool            `json:"can_rename"`
-	SavedChats *int            `json:"saved_chats,omitempty"`
-	Revision   string          `json:"revision"`
-	Enabled    bool            `json:"enabled"`
-	Build      KnowledgeBuild  `json:"build"`
-	Pending    int             `json:"pending"`
-	Model      string          `json:"model"`
-	Pages      []KnowledgeHead `json:"pages"`
+	Collections []knowledge.Collection `json:"collections,omitempty"`
+	CanRename   bool                   `json:"can_rename"`
+	SavedChats  *int                   `json:"saved_chats,omitempty"`
+	Revision    string                 `json:"revision"`
+	Enabled     bool                   `json:"enabled"`
+	Build       KnowledgeBuild         `json:"build"`
+	Pending     int                    `json:"pending"`
+	Model       string                 `json:"model"`
+	Pages       []KnowledgeHead        `json:"pages"`
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`
@@ -93,11 +98,12 @@ type KnowledgeLocation struct {
 	File    *KnowledgeFile `json:"file,omitempty"`
 }
 type KnowledgeSettlement struct {
-	ID       string `json:"id"`
-	Revision string `json:"revision"`
-	Conflict string `json:"conflict"`
-	Keep     string `json:"keep"`
-	Note     string `json:"note"`
+	KeepClaims []string `json:"keep_claims,omitempty"`
+	ID         string   `json:"id"`
+	Revision   string   `json:"revision"`
+	Conflict   string   `json:"conflict"`
+	Keep       string   `json:"keep"`
+	Note       string   `json:"note"`
 }
 type KnowledgeMutation struct {
 	ID       string `json:"id"`
@@ -133,6 +139,9 @@ type KnowledgeLibrary interface {
 }
 
 func withKnowledgeFeature(h Hello, e Engine) Hello {
+	if _, ok := e.(KnowledgePersonal); ok {
+		h = withFeature(h, FeatureKnowledgePersonal)
+	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
@@ -165,7 +174,7 @@ func init() {
 	})
 
 	methods["knowledge.settle"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeSettlement) (*KnowledgeRevision, error) {
-		if p.ID == "" || p.Revision == "" || p.Conflict == "" || p.Keep == "" || len(p.Note) > 16000 {
+		if p.ID == "" || p.Revision == "" || p.Conflict == "" || (p.Keep == "") == (len(p.KeepClaims) == 0) || len(p.Note) > 16000 {
 			return nil, Errorf(CodeBadParams, "Choose an account in the current page revision")
 		}
 		r, e := l.KnowledgeSettle(p)

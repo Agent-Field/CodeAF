@@ -1,0 +1,256 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/roles"
+	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/google/uuid"
+)
+
+const roleBuildPrompt = "Draft a reusable agent role from the user's brief. Return only JSON with a concise string name and clear string instructions. Describe the job, boundaries and how to check the result. Do not include a model, spending limit, permissions, or a folder."
+const roleBuildTokens = 1024
+const roleBuildExpiry = 5 * time.Minute
+
+func init() { roles.Register(roles.RoleDraft, roles.TierLow, "a saved role's draft") }
+
+type roleBuildQuote struct {
+	brief, model, provider, address string
+	rates                           catalog.TextRates
+	estimate                        float64
+	expires                         time.Time
+}
+
+type appRoleBuild struct {
+	mu     sync.Mutex
+	quotes map[string]roleBuildQuote
+	load   func() (config.Config, error)
+}
+
+func (state *appRoleBuild) take(id string) (roleBuildQuote, bool) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	quote, ok := state.quotes[id]
+	delete(state.quotes, id)
+	return quote, ok
+}
+
+func (b *appBackend) roleBuildSettings() (config.Config, error) {
+	if b.roleBuild.load != nil {
+		return b.roleBuild.load()
+	}
+	proc, err := b.process()
+	if err != nil {
+		return config.Config{}, err
+	}
+	settings := proc.launchSettings()
+	settings.Model = appDefaultModel()
+	// The launch settings precede catalog discovery. Use the live shelf so
+	// a priced model can be approved once its provider's catalog is ready.
+	if proc.Shelf != nil {
+		settings.Models = proc.Shelf.current.Load()
+	}
+	if settings.Models == nil {
+		settings.Models = proc.Models
+	}
+	return settings, nil
+}
+
+func roleBuildRoute(settings config.Config, model string) (string, error) {
+	if parent := factoryWorkerParent(); parent.OneModel {
+		if model != "" && model != parent.Model {
+			return "", appwire.Errorf(appwire.CodeModelNotAllowed, "use the pinned model %s", parent.Model)
+		}
+		return strings.TrimSpace(parent.Model), nil
+	}
+	pinned, one, err := factoryTaskOneModel(settings.ProfileDir, settings.Sources)
+	if err != nil {
+		return "", err
+	}
+	if one {
+		if model != "" && model != pinned {
+			return "", appwire.Errorf(appwire.CodeModelNotAllowed, "use the pinned model %s", pinned)
+		}
+		return pinned, nil
+	}
+	if model != "" {
+		return model, nil
+	}
+	return factoryRoleModel(settings, roles.RoleDraft)
+}
+
+// roleDraftRates uses the current provider's actual published rates. On a
+// router we ask its endpoint listing without making a generation request.
+func roleDraftRates(settings config.Config, cc provider.Config) (catalog.TextRates, bool) {
+	input, output, known := cc.ModelPrice(cc.Model)
+	if !known || (cc.APIKey == "" && !cc.KeyOptional) {
+		return catalog.TextRates{}, false
+	}
+	rates := catalog.TextRates{Input: input, Output: output}
+	if row, ok := settings.Models.Model(cc.Model); ok {
+		rates.Request = row.RequestPrice
+	}
+	if !cc.Direct {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		endpoints, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: cc.BaseURL, APIKey: cc.APIKey, HTTPClient: cc.HTTPClient}, cc.Model)
+		if err != nil {
+			return catalog.TextRates{}, false
+		}
+		rates.Input = max(rates.Input, endpoints.Input)
+		rates.Output = max(rates.Output, endpoints.Output)
+		rates.Request = max(rates.Request, endpoints.Request)
+	}
+	return rates, true
+}
+
+func (b *appBackend) RoleBuildEstimate(p appwire.RoleBuildRequest) (appwire.RoleBuildEstimate, error) {
+	p.Brief = strings.TrimSpace(p.Brief)
+	p.Model = strings.TrimSpace(p.Model)
+	if p.Brief == "" || len(p.Brief) > 8000 || len(p.Model) > 512 {
+		return appwire.RoleBuildEstimate{}, appwire.Errorf(appwire.CodeBadParams, "describe the role in up to 8000 bytes")
+	}
+	settings, err := b.roleBuildSettings()
+	if err != nil {
+		return appwire.RoleBuildEstimate{}, asRoleError(err)
+	}
+	model, err := roleBuildRoute(settings, p.Model)
+	if err != nil {
+		return appwire.RoleBuildEstimate{}, asRoleError(err)
+	}
+	if model == "" {
+		return appwire.RoleBuildEstimate{}, appwire.Errorf(appwire.CodeModelNotAllowed, "choose a model for the role draft")
+	}
+	cc := settings.ClientConfig(model)
+	input := session.EstimateTokens(len(roleBuildPrompt)+len(p.Brief)) + 32
+	estimate := appwire.RoleBuildEstimate{Model: model, Provider: cc.SourceID, InputTokens: input, MaxOutputTokens: roleBuildTokens}
+	rates, known := roleDraftRates(settings, cc)
+	if !known {
+		return estimate, nil
+	}
+	cost := float64(input)*rates.Input + roleBuildTokens*rates.Output + rates.Request
+	if cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
+		return estimate, nil
+	}
+	now := b.now()
+	expires := now.Add(roleBuildExpiry)
+	q := roleBuildQuote{brief: p.Brief, model: model, provider: cc.SourceID, address: cc.BaseURL, rates: rates, estimate: cost, expires: expires}
+	state := &b.roleBuild
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.quotes == nil {
+		state.quotes = map[string]roleBuildQuote{}
+	}
+	for id, prior := range state.quotes {
+		if !now.Before(prior.expires) {
+			delete(state.quotes, id)
+		}
+	}
+	if len(state.quotes) >= 64 {
+		return appwire.RoleBuildEstimate{}, appwire.Errorf(appwire.CodeConflict, "there are too many pending role estimates; use a pending estimate or wait for it to expire")
+	}
+	estimate.ID = uuid.NewString()
+	estimate.EstimatedUSD, estimate.ExpiresAt = &cost, &expires
+	state.quotes[estimate.ID] = q
+	return estimate, nil
+}
+
+func (b *appBackend) RoleBuild(p appwire.RoleBuildApproval) (appwire.RoleBuildResult, error) {
+	if !p.Approve || p.Estimate == "" {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeBadParams, "approve a role draft estimate first")
+	}
+	if err := b.pairingWorkRefusal(); err != nil {
+		return appwire.RoleBuildResult{}, err
+	}
+	if b.isClosing() {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
+	}
+	quote, ok := b.roleBuild.take(p.Estimate)
+	if !ok || !b.now().Before(quote.expires) {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeConflict, "get a fresh role draft estimate")
+	}
+	settings, err := b.roleBuildSettings()
+	if err != nil {
+		return appwire.RoleBuildResult{}, asRoleError(err)
+	}
+	model, err := roleBuildRoute(settings, quote.model)
+	if err != nil {
+		return appwire.RoleBuildResult{}, asRoleError(err)
+	}
+	cc := settings.ClientConfig(model)
+	rates, known := roleDraftRates(settings, cc)
+	if !known || rates.Input > quote.rates.Input || rates.Output > quote.rates.Output || rates.Request > quote.rates.Request || cc.SourceID != quote.provider || cc.BaseURL != quote.address {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeConflict, "the model route or price changed; get a fresh role draft estimate")
+	}
+	cc.OverflowOnPlanPause = false
+	var sent atomic.Bool
+	cc.RouteGate = func(_ context.Context, model, _ string) error {
+		if model != cc.Model || !sent.CompareAndSwap(false, true) {
+			return errors.New("this approval covered one request on the estimated model")
+		}
+		if quote.estimate == 0 {
+			return nil
+		}
+		now := b.now()
+		cap, err := b.dayCap(now)
+		if err != nil || cap <= 0 {
+			return err
+		}
+		spent, err := b.spentTodayChecked(now)
+		if err != nil {
+			return err
+		}
+		if spent+quote.estimate > cap {
+			return errors.New("the role estimate exceeds your remaining daily spending limit")
+		}
+		return nil
+	}
+	client, err := provider.NewClient(cc)
+	if err != nil {
+		return appwire.RoleBuildResult{}, asRoleError(err)
+	}
+	lifetime := context.Background()
+	if proc := openedEngineProcess(); proc != nil {
+		lifetime = proc.lifetime()
+	}
+	ctx, cancel := context.WithTimeout(lifetime, 60*time.Second)
+	defer cancel()
+	ctx = provider.WithoutStream(provider.WithCallTag(ctx, "auxiliary"))
+	ctx, record := factoryAIAccounting(ctx, settings, cc.Model, string(roles.RoleDraft), nil)
+	response, err := client.CompleteWithMessages(ctx, []ai.Message{judgeMessage("system", roleBuildPrompt), judgeMessage("user", quote.brief)}, ai.WithMaxTokens(roleBuildTokens), ai.WithTemperature(0))
+	usd := record(response)
+	if err != nil {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeEngine, "the role draft request could not complete: %s", redact.Secrets(plainWords(err.Error())))
+	}
+	if response == nil {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeEngine, "the model returned no role draft")
+	}
+	var draft appwire.RoleBuildDraft
+	raw := strings.TrimSpace(response.Text())
+	raw = strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```")
+	if err = json.Unmarshal([]byte(raw), &draft); err != nil {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeEngine, "the model did not return a role draft")
+	}
+	draft.Name, draft.Instructions = strings.TrimSpace(draft.Name), strings.TrimSpace(draft.Instructions)
+	if roleWords(draft.Name, draft.Instructions, "") != nil || draft.Instructions == "" {
+		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeEngine, "the model did not return a valid role draft")
+	}
+	out := appwire.RoleBuildResult{Draft: draft, Model: model, ServedModel: strings.TrimSpace(response.Model), Usage: appwire.ErrandUsage{CostUSD: usd}}
+	if response.Usage != nil {
+		out.Usage.In, out.Usage.Out = response.Usage.PromptTokens, response.Usage.CompletionTokens
+	}
+	return out, nil
+}

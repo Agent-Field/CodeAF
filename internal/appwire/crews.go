@@ -312,13 +312,15 @@ type RoleCopy struct {
 	Agent string `json:"agent"`
 }
 
-// Role is a named set of instructions and a model (app layer).
+// Role is a named set of instructions and setup for a conversation.
 type Role struct {
+	RoleSetup
+	BuiltIn      bool       `json:"built_in,omitempty"`
 	ID           string     `json:"id"`
 	Name         string     `json:"name"`
 	Instructions string     `json:"instructions"`
 	Model        string     `json:"model,omitempty"`
-	MadeAt       time.Time  `json:"made_at"`
+	MadeAt       time.Time  `json:"made_at,omitzero"`
 	Copies       []RoleCopy `json:"copies"`
 }
 
@@ -911,14 +913,16 @@ var crewMethods = map[string]method{
 		}
 		return &RolesResult{nonNil(roles)}, nil
 	}),
-	"roles.update": crewCall("roles.update", func(c Crewer, p struct {
-		ID           string  `json:"id"`
-		Name         *string `json:"name"`
-		Instructions *string `json:"instructions"`
-		Model        *string `json:"model"`
-	}) (*RoleResult, error) {
+	"roles.update": crewCall("roles.update", func(c Crewer, p RolePatch) (*RoleResult, error) {
 		if err := needID("roles.update", p.ID); err != nil {
 			return nil, err
+		}
+		if lib, ok := c.(RoleLibrary); ok {
+			r, err := lib.RolePatch(p)
+			return &r, err
+		}
+		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not support saved role setup")
 		}
 		role, err := c.RoleUpdate(p.ID, p.Name, p.Instructions, p.Model)
 		if err != nil {
