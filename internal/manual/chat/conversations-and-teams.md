@@ -602,3 +602,10 @@ aside while the other devices supply theirs. Provider keys saved on this compute
 stay here.` Only an explicit yes proceeds (`y` or `yes` in a terminal). Without a
 terminal, `--replace` goes ahead without asking and prints the receipt. With share
 teams off, replacement leaves this computer's teams as they are.
+
+## Preview an agent archive on desktop
+
+The archive preview lists the agent's running work, outstanding tasks, and
+standing orders made in that conversation. Those orders have their own schedules.
+Archive checks the agent's work again when you confirm. Resolve any outstanding
+conversation tasks before putting the agent away.

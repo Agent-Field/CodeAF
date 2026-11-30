@@ -1,6 +1,10 @@
 package session
 
-import "context"
+import (
+	"context"
+	"errors"
+	"os"
+)
 
 // ReadSessionTasks is every task one conversation's checkpoint holds — running,
 // waiting and finished — as the notices a surface draws, read off the disk
@@ -38,6 +42,25 @@ func ReadSessionTasks(sessionFile string) []TaskNotice {
 		}
 	}
 	return out
+}
+
+// CheckTaskCheckpoint refuses an unreadable graph at an archive boundary.
+func CheckTaskCheckpoint(sessionFile string) error {
+	path := taskCheckpointPath(sessionFile)
+	if path == "" {
+		return nil
+	}
+	_, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, ok := loadTaskCheckpoint(path); !ok {
+		return errors.New("the conversation task checkpoint could not be read")
+	}
+	return nil
 }
 
 // NeedsTaskRecovery reports work an opener must settle or present. It reads the

@@ -219,6 +219,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withConversationFeatures(hello, engine)
 	hello = withCrewsOverviewFeature(hello, engine)
 	hello = withCrewsOrganizeFeature(hello, engine)
+	hello = withArchivePreflightFeature(hello, engine)
 	hello = withReplySuggestionFeature(hello, engine)
 	hello = withUnreadFeature(hello, engine)
 	hello = withAgentScopeFeature(hello, engine)

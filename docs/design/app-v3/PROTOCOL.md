@@ -42,9 +42,21 @@ decides which combinations are accepted.
 
 ## agents methods
 
+An engine with hello's `archive_preflight` accepts
+`agents.archive_preflight {id}` for one local conversation. The result names
+`running_work` (turn number when known, task IDs, quick task IDs and process IDs), `owned_tasks` still needing the
+conversation, and `dependent_orders` that name it as their origin. Their
+outstanding runs are split into `running_runs` and `queued_runs`, with
+`asking` distinguished by phase. These orders keep their own schedule and
+history when the originating conversation is archived. The write
+`agents.archive {ids}` checks the live task ownership again and returns
+`conflict` for any outstanding task in that conversation's graph.
+
+
 | method | params | result |
 |---|---|---|
 | `agents.archive` | `in.tidyIDs` | `Empty` |
+| `agents.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `agents.budget.get` | `in.IDParams` | `AgentBudgetResult` |
 | `agents.budget.set` | `in.AgentBudgetSetWire` | `AgentBudgetResult` |
 | `agents.close` | `in.IDParams` | `Empty` |
@@ -3130,6 +3142,8 @@ its organisation's server, raises none.
 
 | method | params | result |
 |---|---|---|
+| `orders.archive` | `in.OrderArchiveParams` | `OrderResult` |
+| `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
 | `orders.list` | `{agent}` | `OrdersResult` |
@@ -3142,6 +3156,14 @@ its organisation's server, raises none.
 | `orders.run` | `{id, run, verdict}` | `OrderResult` |
 | `orders.runs` | `{id, limit}` | `RunsResult` |
 | `orders.stop` | `in.orderAt` | `OrderResult` |
+
+`orders.archive_preflight {id}` returns the order's revision as `rev`
+and its running, queued and approval-waiting runs in the archive preflight
+shape. A standing order can be the source of a workstream task. Those tasks
+keep their existing person or everyone owner. `orders.archive {id, rev}`
+checks the revision, retains the order and history, skips unstarted runs and
+requests a stop for runs already in hand. The reply wraps the order in `{order}` with
+`state: "stopped"` and the optional `archived_at` timestamp.
 
 Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
 It is the recorded finish time minus the recorded start time. Waiting runs
