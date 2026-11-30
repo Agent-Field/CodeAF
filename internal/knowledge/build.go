@@ -28,6 +28,7 @@ const (
 )
 
 type BuildStatus struct {
+	NextRunAt                *time.Time
 	Phase                    BuildPhase
 	Chats, Imported, Sources int
 	Problems                 int
@@ -190,7 +191,7 @@ func (v *Vault) Run(ctx context.Context, history History, key func() string) err
 		if !v.passQuietAt.IsZero() {
 			delay = min(delay, max(buildEvery, v.passQuietAt.Sub(buildNow())))
 		}
-		if err = waitBuildOrWake(ctx, delay, wake); err != nil {
+		if err = waitBuildOrWake(ctx, v.root, delay, wake); err != nil {
 			return err
 		}
 	}
@@ -223,9 +224,29 @@ func wakeBuild(root string) {
 	}
 }
 
-func waitBuildOrWake(ctx context.Context, delay time.Duration, wake <-chan struct{}) error {
-	timer := time.NewTimer(delay)
+// buildTimers holds only armed timers in this process. A reader cannot
+// mistake a worker's saved state for a schedule after that worker exits.
+var buildTimers sync.Map
+
+func nextBuildRun(root string) *time.Time {
+	value, ok := buildTimers.Load(filepath.Clean(root))
+	if !ok {
+		return nil
+	}
+	at := value.(time.Time)
+	if !at.After(time.Now()) {
+		return nil
+	}
+	return &at
+}
+
+func waitBuildOrWake(ctx context.Context, root string, delay time.Duration, wake <-chan struct{}) error {
+	root = filepath.Clean(root)
+	at := time.Now().Add(delay)
+	timer := time.NewTimer(time.Until(at))
 	defer timer.Stop()
+	buildTimers.Store(root, at.UTC())
+	defer buildTimers.Delete(root)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

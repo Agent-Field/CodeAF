@@ -53,3 +53,32 @@ func TestQuietVaultBacksOffAndBuildWakesIt(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestStatusShowsLiveLearningTimer(t *testing.T) {
+	profile := t.TempDir()
+	v := Open(profile)
+	if err := v.StartBuild(); err != nil {
+		t.Fatal(err)
+	}
+	status, err := v.Status()
+	if err != nil || status.Build.NextRunAt != nil {
+		t.Fatalf("without worker: %+v, %v", status.Build, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- v.Run(ctx, &countedHistory{}, func() string { return "" }) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status, err = Open(profile).Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := status.Build.NextRunAt; at != nil && at.After(time.Now()) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("running worker did not publish its next learning run time")
+}

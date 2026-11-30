@@ -3,6 +3,7 @@ package appwire
 import (
 	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"strings"
+	"time"
 )
 
 const FeatureKnowledge = "knowledge"
@@ -31,11 +32,13 @@ type KnowledgeHead struct {
 	Sections  []string `json:"sections"`
 }
 type KnowledgeBuild struct {
-	Phase    knowledge.BuildPhase `json:"phase"`
-	Chats    int                  `json:"chats"`
-	Imported int                  `json:"imported"`
-	Sources  int                  `json:"sources"`
-	Problems int                  `json:"problems"`
+	// NextRunAt is the current worker timer, when learning is enabled.
+	NextRunAt *time.Time           `json:"next_run_at,omitempty"`
+	Phase     knowledge.BuildPhase `json:"phase"`
+	Chats     int                  `json:"chats"`
+	Imported  int                  `json:"imported"`
+	Sources   int                  `json:"sources"`
+	Problems  int                  `json:"problems"`
 }
 type KnowledgeSnapshot struct {
 	Collections []knowledge.Collection `json:"collections,omitempty"`
@@ -116,10 +119,12 @@ type KnowledgeRename struct {
 	Title    string `json:"title"`
 }
 type KnowledgeSearchHit struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Folder  []string `json:"folder"`
-	Snippet string   `json:"snippet"`
+	// File identifies the original file of a saved-source hit.
+	File    *KnowledgeFile `json:"file,omitempty"`
+	ID      string         `json:"id"`
+	Title   string         `json:"title"`
+	Folder  []string       `json:"folder"`
+	Snippet string         `json:"snippet"`
 }
 
 // KnowledgeLibrary is the same profile vault the terminal reads, reached through
@@ -138,7 +143,23 @@ type KnowledgeLibrary interface {
 	KnowledgeSource(string, string) (KnowledgeLocation, error)
 }
 
+// FeatureKnowledgeSearchFiles advertises direct search of kept file sources.
+const FeatureKnowledgeSearchFiles = "knowledge.search_files"
+
+// FeatureKnowledgeNextRun advertises the optional compiler timer on snapshots.
+const FeatureKnowledgeNextRun = "knowledge.next_run"
+
+type knowledgeFileSearch interface {
+	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
+}
+
 func withKnowledgeFeature(h Hello, e Engine) Hello {
+	if _, ok := e.(knowledgeFileSearch); ok {
+		h = withFeature(h, FeatureKnowledgeSearchFiles)
+	}
+	if state, ok := e.(interface{ SaysKnowledgeNextRun() bool }); ok && state.SaysKnowledgeNextRun() {
+		h = withFeature(h, FeatureKnowledgeNextRun)
+	}
 	if _, ok := e.(KnowledgePersonal); ok {
 		h = withFeature(h, FeatureKnowledgePersonal)
 	}
@@ -156,7 +177,35 @@ func libraryCall[P, R any](call func(KnowledgeLibrary, P) (*R, error)) method {
 		return call(lib, p)
 	})
 }
+
+type knowledgeSearchParams struct {
+	Query string `json:"query"`
+	Limit int    `json:"limit"`
+}
+
+func (p *knowledgeSearchParams) check() error {
+	if len(p.Query) > 4096 {
+		return Errorf(CodeBadParams, "Search is too long")
+	}
+	if p.Limit <= 0 || p.Limit > 100 {
+		p.Limit = 30
+	}
+	return nil
+}
+
 func init() {
+	methods[FeatureKnowledgeSearchFiles] = typed(func(e Engine, p knowledgeSearchParams) (*[]KnowledgeSearchHit, error) {
+		door, ok := e.(knowledgeFileSearch)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "This version of codeaf cannot search saved file sources")
+		}
+		if err := p.check(); err != nil {
+			return nil, err
+		}
+		hits, err := door.KnowledgeSearchFiles(p.Query, p.Limit)
+		hits = nonNil(hits)
+		return &hits, err
+	})
 	methods["knowledge.capture"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeCapture) (*Empty, error) {
 		if p.File != nil {
 			if p.Chat != "" || p.Message != "" || p.File.Workstream == "" || p.File.ID == "" || len(p.File.Workstream) > 256 || len(p.File.ID) > 256 || len(p.File.Name) > 512 {
@@ -202,15 +251,9 @@ func init() {
 		r, e := l.KnowledgeRead(p.ID)
 		return &r, e
 	})
-	methods["knowledge.search"] = libraryCall(func(l KnowledgeLibrary, p struct {
-		Query string `json:"query"`
-		Limit int    `json:"limit"`
-	}) (*[]KnowledgeSearchHit, error) {
-		if len(p.Query) > 4096 {
-			return nil, Errorf(CodeBadParams, "Search is too long")
-		}
-		if p.Limit <= 0 || p.Limit > 100 {
-			p.Limit = 30
+	methods["knowledge.search"] = libraryCall(func(l KnowledgeLibrary, p knowledgeSearchParams) (*[]KnowledgeSearchHit, error) {
+		if err := p.check(); err != nil {
+			return nil, err
 		}
 		r, e := l.KnowledgeSearch(p.Query, p.Limit)
 		return &r, e
