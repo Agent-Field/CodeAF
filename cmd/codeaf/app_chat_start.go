@@ -172,23 +172,13 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 
 	token := p.Approval
 	p.Approval = ""
-	digest := chatStartDigest(device, p)
-	b.chatStartMu.Lock()
-	quote, ok := b.chatStartQuotes[token]
-	switch {
-	case !ok || quote.digest != digest || !b.now().Before(quote.expires):
-		b.chatStartMu.Unlock()
-		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
-	case quote.used:
-		b.chatStartMu.Unlock()
-		if quote.cell == "" {
-			return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeUncertain, "this start is pending or could not be confirmed")
-		}
+	quote, err := b.takeChatStartQuote(token, chatStartDigest(device, p))
+	if err != nil {
+		return appwire.ChatStartResult{}, err
+	}
+	if quote.cell != "" {
 		return appwire.ChatStartResult{Cell: quote.cell}, nil
 	}
-	quote.used = true
-	b.chatStartQuotes[token] = quote
-	b.chatStartMu.Unlock()
 
 	usd, err := b.chatStartPrice(p)
 	if err != nil {
@@ -223,13 +213,34 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 	if err != nil {
 		return appwire.ChatStartResult{}, err
 	}
-	quote.cell = agent.ID
+	b.finishChatStartQuote(token, agent.ID)
+	return appwire.ChatStartResult{Cell: agent.ID}, nil
+}
+
+// A used or expired approval never starts a second chat. A confirmed start
+// can replay its cell for the remaining life of the approval.
+func (b *appBackend) takeChatStartQuote(token string, digest [32]byte) (appChatQuote, error) {
 	b.chatStartMu.Lock()
-	if _, ok := b.chatStartQuotes[token]; ok {
+	defer b.chatStartMu.Unlock()
+	quote, ok := b.chatStartQuotes[token]
+	switch {
+	case !ok || quote.digest != digest || !b.now().Before(quote.expires):
+		return appChatQuote{}, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
+	case quote.used && quote.cell == "":
+		return appChatQuote{}, appwire.Errorf(appwire.CodeUncertain, "this start is pending or could not be confirmed")
+	}
+	quote.used = true
+	b.chatStartQuotes[token] = quote
+	return quote, nil
+}
+
+func (b *appBackend) finishChatStartQuote(token, cell string) {
+	b.chatStartMu.Lock()
+	defer b.chatStartMu.Unlock()
+	if quote, ok := b.chatStartQuotes[token]; ok {
+		quote.cell = cell
 		b.chatStartQuotes[token] = quote
 	}
-	b.chatStartMu.Unlock()
-	return appwire.ChatStartResult{Cell: agent.ID}, nil
 }
 
 func chatStartDigest(device string, p appwire.ChatStartParams) [32]byte {
