@@ -129,3 +129,10 @@ Open Needs you to answer an up-to-date decision, send words with a choice or
 snooze it to a specific time. If another answer already won, the receipt shows
 the winner when the computer has that record. A decision that expired and a
 decision the computer could not confirm have separate receipts.
+
+## Start a Personal chat from your phone
+
+Choose the computer, the chat's working context and a model. The phone can
+ask the computer to estimate the first exchange before you send. The quote
+expires, and a start reaches only the computer you chose. Repeating a start
+with its existing request key returns the original receipt.

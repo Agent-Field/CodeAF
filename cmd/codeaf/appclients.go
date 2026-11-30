@@ -446,13 +446,13 @@ func appClientEntry(phoneName string, receipt clientrun.Receipt) (appwire.Entry,
 	case "started":
 		// A create records its notice once its folder exists (BeforeStart or
 		// crash recovery after mint); every other method logs only when finished.
-		if receipt.Method != clientproto.MethodCreate {
+		if receipt.Method != clientproto.MethodCreate && receipt.Method != clientproto.MethodStart {
 			return appwire.Entry{}, false
 		}
 		text = phoneName + " started this chat."
 	case clientproto.OutcomeDone:
 		switch receipt.Method {
-		case clientproto.MethodCreate:
+		case clientproto.MethodCreate, clientproto.MethodStart:
 			text = phoneName + " started this chat."
 		case clientproto.MethodStop:
 			text = phoneName + " stopped this chat."

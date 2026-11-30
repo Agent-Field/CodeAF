@@ -107,3 +107,37 @@ source when the authoritative answer is available. States include
 `key_conflict` means the same key was used with different content.
 `delivery_unknown` is ambiguous delivery. It is never an instruction to
 repeat a mutation. Refresh Needs you before offering a new action.
+
+## Personal starts, models and quotes
+
+A start is queued as `phone.start` to one executor. Call
+`phone.start.rules` with an empty object first. Its versioned manifest
+advertises the kinds and contexts the executor can actually start,
+`default_kind`, `max_prompt_bytes` and `max_queue_seconds`. Version 1
+offers `agent`. Context `default` uses the executor's chosen working
+folder. Context `chat:<id>` uses the workspace of a Personal chat held
+by this executor and requires the `agents.list` grant.
+
+`phone.models` accepts optional `id` (exact), `after` (exclusive model
+ID) and `limit` (default and max 40). It returns `models` in ID order,
+the desktop `efforts` ladder, and a `next` ID when more models remain.
+Model rows are appwire model capabilities, including price and context
+limits when known.
+
+First call `phone.start.quote` with
+`{"key":"new-key","kind":"agent","context_id":"default","prompt":"...","model":"...","effort":"auto"}`.
+The reply has `v`, `usd`, `currency`, `token` and `expires_at`. This is
+the desktop's estimate for the first exchange. It is deterministic during
+a one-minute quote window, expires in one to two minutes, and is tied to
+the exact request, enrollment version, executor and current estimate.
+Unknown catalog prices and disabled Type are refusals. Submit the same
+object with `quote` set to `token`. Prompts are at most 2,048 bytes,
+subject to the signed queue box limit.
+
+`phone.receipt` takes the same `key`, with a shared idempotency namespace
+for decisions and starts. The accepted receipt carries `kind` and `id`.
+An absent receipt is `waiting`. The signed queue's numbered outcome is
+authoritative for an expiry before dispatch. A quote that expires before
+creation settles as `expired/quote_expired` in the receipt. A retry with
+the same key and request can replay an accepted object after the quote
+expires. Never reroute a pending or ambiguous start to another executor.

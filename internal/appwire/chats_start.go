@@ -1,6 +1,7 @@
 package appwire
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -57,6 +58,20 @@ func CheckChatStart(p ChatStartParams) error {
 		return Errorf(CodeBadParams, "invalid chat start destination, message, model or approval")
 	}
 	return nil
+}
+
+// EstimateChatStartUSD prices one first exchange from the model catalog.
+// Input includes the system prompt and tools. Output is budgeted at 2k
+// tokens. The result estimates the first exchange, not a whole conversation.
+func EstimateChatStartUSD(model Model, text string) (float64, error) {
+	if model.PriceInPerM == nil || model.PriceOutPerM == nil {
+		return 0, Errorf(CodeConflict, "the destination cannot estimate this model's price")
+	}
+	usd := (*model.PriceInPerM*(8000+float64(len(strings.TrimSpace(text)))/4) + *model.PriceOutPerM*2000) / 1e6
+	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return 0, Errorf(CodeConflict, "the destination cannot estimate this model's price")
+	}
+	return usd, nil
 }
 
 func init() {

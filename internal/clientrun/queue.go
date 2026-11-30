@@ -440,7 +440,7 @@ func (r *Runner) recoverStarted(ctx context.Context, c Client, e Queued, receipt
 			Reason: clientproto.ReasonFailed,
 		}
 	}
-	if receipt.Method == clientproto.MethodDecision {
+	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart {
 		outcome.Reason = clientproto.ReasonDeliveryUnknown
 	}
 	if err := r.finishCall(receipt, outcome, createClientID); err != nil {
@@ -570,6 +570,20 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 		}
 		return nil
 	}
+	if call.Method == clientproto.MethodStart {
+		result, err := r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
+		outcome := clientproto.Outcome{Number: e.Number, Status: clientproto.OutcomeDone, Agent: result.ID}
+		switch {
+		case err != nil:
+			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, clientproto.ReasonDeliveryUnknown
+		case result.State == "expired":
+			outcome.Status, outcome.Reason = clientproto.OutcomeExpired, clientproto.ReasonExpired
+		case result.State != "accepted":
+			outcome.Status, outcome.Reason = clientproto.OutcomeRefused, result.Reason
+		}
+		receipt.Agent, receipt.Status, receipt.Reason = result.ID, outcome.Status, outcome.Reason
+		return receipt, outcome, nil
+	}
 	callParams := call.Params
 	if call.Method == clientproto.MethodCreate {
 		// Do not forward client_id to the engine's create: the engine only uses
@@ -667,11 +681,14 @@ func (e creationRecorder) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, err
 // validateCallParams decodes call.Params strictly per method, refusing unknown
 // keys or malformed routing targets with ErrCall (Step 2 item 5).
 func phoneCallNeedsHolder(method string) bool {
-	return method != clientproto.MethodCreate && method != clientproto.MethodDecision
+	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart
 }
 
 func validateCallParams(call clientproto.CallPlain) (agent string, createClientID string, err error) {
 	switch call.Method {
+	case clientproto.MethodStart:
+		_, err := decodePhoneStart(call.Params)
+		return "", "", err
 	case clientproto.MethodDecision:
 		_, err := decodeDecisionBatch(call.Params)
 		return "", "", err
@@ -1092,7 +1109,7 @@ func (r *Runner) keepCreate(receipt Receipt, createClientID string) error {
 	previous, had := r.state.Receipts[key]
 	prevCreates := slices.Clone(r.state.Creates[receipt.Client])
 	r.state.Receipts[key] = receipt
-	if receipt.Method == clientproto.MethodCreate && receipt.Agent != "" && createClientID != "" {
+	if (receipt.Method == clientproto.MethodCreate || receipt.Method == clientproto.MethodStart) && receipt.Agent != "" && createClientID != "" {
 		r.recordCreatedChatLocked(receipt.Client, createClientID, receipt.Agent, receipt.Transcript)
 	}
 	if err := r.save(); err != nil {

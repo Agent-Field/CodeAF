@@ -7,10 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"math"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -257,17 +255,7 @@ func (b *appBackend) chatStartPrice(p appwire.ChatStartParams) (float64, error) 
 	if i < 0 {
 		return 0, appwire.Errorf(appwire.CodeBadParams, "choose a model available on the destination")
 	}
-	model := rows[i]
-	if model.PriceInPerM == nil || model.PriceOutPerM == nil {
-		return 0, appwire.Errorf(appwire.CodeConflict, "the destination cannot estimate this model's price")
-	}
-	// Use the usual catalog's per-million rates. Budget 8k input tokens for
-	// the system prompt and tools, in addition to the message, and 2k output.
-	usd := (*model.PriceInPerM*(8000+float64(len(strings.TrimSpace(p.Text)))/4) + *model.PriceOutPerM*2000) / 1e6
-	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		return 0, appwire.Errorf(appwire.CodeConflict, "the destination cannot estimate this model's price")
-	}
-	return usd, nil
+	return appwire.EstimateChatStartUSD(rows[i], p.Text)
 }
 
 func (b *appBackend) quoteChatStart(device string, p appwire.ChatStartParams) (appwire.ChatStartResult, error) {

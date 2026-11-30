@@ -216,12 +216,14 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models"}
 
 func allowsLiveRead(c Client, method string) bool {
 	switch method {
 	case "phone.receipt":
-		return slices.Contains(c.Methods, clientproto.MethodDecision)
+		return slices.Contains(c.Methods, clientproto.MethodDecision) || slices.Contains(c.Methods, clientproto.MethodStart)
+	case "phone.start.rules", "phone.start.quote", "phone.models":
+		return slices.Contains(c.Methods, clientproto.MethodStart)
 	case "phone.needs":
 		return slices.Contains(c.Reads, "inbox.list")
 	case "phone.changes":
@@ -235,6 +237,17 @@ func allowsLiveRead(c Client, method string) bool {
 func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clientproto.LiveRequest) (any, string) {
 	if r.cfg.Engine == nil {
 		return nil, "unavailable"
+	}
+	switch req.Method {
+	case "phone.start.rules":
+		if strictJSON(req.Params, &struct{}{}) != nil {
+			return nil, "bad_call"
+		}
+		return phoneStartRules(), ""
+	case "phone.start.quote":
+		return r.quotePhoneStart(c, listing, req.Params)
+	case "phone.models":
+		return r.phoneModels(req.Params)
 	}
 	if req.Method == "phone.receipt" {
 		return r.phoneReceipt(c, req)
