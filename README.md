@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.jpg" alt="CodeAF, the open-source software factory. Direct the work from your terminal, servers or phone. Built for open models: DeepSeek, Qwen, GLM, Kimi, MiniMax, Ollama and more." width="100%">
+<a href="https://github.com/Agent-Field/CodeAF/subscription"><img src="assets/readme/team-banner.webp" alt="CodeAF and WorkAF, opening soon as open source. Rethink work: people and agents, one team. Sheets, canvases, pipelines on AgentField, a shared knowledge base and a software factory, with agents working beside your team. Watch this repo." width="100%"></a>
 
 <br>
 
