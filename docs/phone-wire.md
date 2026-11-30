@@ -50,3 +50,28 @@ Watch and Type with the signed read and write grants. A queue write refused
 by the local Type switch settles as `refused/type_denied`. Watch off stops
 new snapshot publication. Previously published encrypted snapshots can remain
 readable until their relay expiry.
+
+## Needs you and changes
+
+Personal methods are `phone.needs` and `phone.changes`. Org users with a
+current Org session use `GET /v1/phone/needs` and `GET /v1/phone/changes`.
+Methods use `cursor` and `limit` (20 by default, 20 max) as JSON fields
+for Personal and query fields for Org. A reply contains `v`, `server_time`,
+`counts` (waiting, later, done), `rows`, `events`, `cursor`, and optional
+`next`. Use `next` with the same method to exhaust pages before saving
+`cursor` for the changes method. With an empty cursor, changes establishes a
+baseline. Open Needs you first for the visible decision rows.
+
+Each row has an `id` scoped to the space, a `revision`, `kind`, `state`,
+`object` and `source`. A reference has `kind` and `id`. Decision rows
+can include priority, blocking count, actions, choices, permission scopes,
+guards, evidence references, and a clock. Scope cursors to the account and,
+for Personal, to the executor. Personal changes observe granted Inbox, held
+chat and executor spend data. Org changes observe visible Factory jobs and
+workstream tasks, plus Factory-wide spend where the caller can see it.
+
+Change kinds are `new_ask`, `changed`, `finished`, `merged`, `spend`,
+and `removed`. Except for removals, each event carries the latest `row`.
+Deltas compare the current authorized view to the baseline and are
+ordered by row ID. A view mutation during paging, expiry, or restart
+can return `cursor_reset` (Org HTTP 409). Start a fresh read on reset.

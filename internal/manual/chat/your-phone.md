@@ -115,3 +115,10 @@ work. The computer checks that the phone can watch and that it holds the chat.
 If the computer is asleep, the phone can show its last saved view. Type governs
 queued actions such as sending, starting and answering on that computer. A
 queued action refused because Type is off reports `type_denied`.
+
+## Needs you and changes on a phone
+
+Needs you shows questions from chats this computer holds, with what is
+waiting, what was put aside, and what was answered. The changes feed also
+reports finished work and spending as the phone catches up. In an organization
+it shows the Factory jobs and workstream questions the signed-in person can see.

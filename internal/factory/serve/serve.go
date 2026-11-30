@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/route"
+	"github.com/Agent-Field/codeaf/internal/phonefeed"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -236,6 +237,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	phoneFeed phonefeed.Feed
 	// drivers holds each organization workstream's driver hand
 	// (workstream_driver.go).
 	drivers driverHands
@@ -392,6 +394,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/jobs/{id}", h.job)
 	h.read("/v1/jobs/{id}/thread", h.thread)
 	h.read("/v1/events", h.events)
+	h.read("/v1/phone/needs", h.phoneSpace)
+	h.read("/v1/phone/changes", h.phoneSpace)
 	h.read("/v1/job-events", h.jobEvents)
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)

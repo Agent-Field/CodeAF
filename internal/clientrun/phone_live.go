@@ -216,10 +216,15 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes"}
 
 func allowsLiveRead(c Client, method string) bool {
-	if method == "phone.events" {
+	switch method {
+	case "phone.needs":
+		return slices.Contains(c.Reads, "inbox.list")
+	case "phone.changes":
+		return allowsLiveRead(c, "phone.needs") || slices.Contains(c.Reads, "agents.list") || slices.Contains(c.Reads, "spend.today")
+	case "phone.events":
 		return slices.Contains(c.Reads, "agents.entries")
 	}
 	return slices.Contains(liveMethods, method) && slices.Contains(c.Reads, method)
@@ -228,6 +233,9 @@ func allowsLiveRead(c Client, method string) bool {
 func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clientproto.LiveRequest) (any, string) {
 	if r.cfg.Engine == nil {
 		return nil, "unavailable"
+	}
+	if req.Method == "phone.needs" || req.Method == "phone.changes" {
+		return r.personalFeed(c, listing, req)
 	}
 	var p struct {
 		ID     string `json:"id"`
