@@ -122,6 +122,23 @@ func (b *PermitBook) For(identity, device string) (Permit, PermitClass) {
 	return f.effectiveFor(identity, device)
 }
 
+// ForPhone applies explicit local switches on top of signed phone enrollment.
+// A missing permit book leaves the enrollment in charge. A damaged or foreign
+// permit book fails closed so it cannot silently restore a withdrawn switch.
+func (b *PermitBook) ForPhone(identity, device string) (watch, drive bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var f permitFile
+	ok, err := b.read(&f)
+	if err != nil || (ok && f.Identity != identity) {
+		return false, false
+	}
+	if row, exists := f.Devices[device]; exists {
+		return row.Watch, row.Drive
+	}
+	return true, true
+}
+
 // Set records an explicit permit row for device under identity, changing only
 // the fields whose pointer is non-nil and starting from the device's current
 // effective permit. Writing for a different identity rebinds the file because

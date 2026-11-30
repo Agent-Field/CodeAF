@@ -178,6 +178,10 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 		return r.refuseCall(ctx, c, e, *listing, "", clientproto.OutcomeRefused, clientproto.ReasonMethodDenied)
 	}
 
+	if _, drive := r.permits(c.ID); !drive {
+		return r.refuseCall(ctx, c, e, *listing, "", clientproto.OutcomeRefused, clientproto.ReasonTypeDenied)
+	}
+
 	// 5. The params: decode strictly per method (unknown keys refused).
 	agent, createClientID, err := validateCallParams(call)
 	if err != nil {
@@ -282,6 +286,26 @@ func (r *Runner) execute(ctx context.Context, c Client, e Queued, listing *direc
 	if !r.clientStillServed(freshListing, c.ID) {
 		return errClientStopped
 	}
+	rows, err := r.fetchEnrollments(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := r.admitEnrollments(freshListing, rows); err != nil {
+		return err
+	}
+	if !r.clientStillServed(freshListing, c.ID) {
+		return errClientStopped
+	}
+	r.mu.Lock()
+	freshClient := r.clientOfLocked(c.ID, r.enrolled[c.ID])
+	r.mu.Unlock()
+	if !slices.Contains(freshClient.Methods, call.Method) {
+		return r.refuseCall(ctx, freshClient, e, freshListing, "", clientproto.OutcomeRefused, clientproto.ReasonMethodDenied)
+	}
+	if _, drive := r.permits(c.ID); !drive {
+		return r.refuseCall(ctx, freshClient, e, freshListing, "", clientproto.OutcomeRefused, clientproto.ReasonTypeDenied)
+	}
+	c = freshClient
 	if call.Method != clientproto.MethodCreate && !r.holdsChat(freshListing, agent) {
 		return r.refuseCall(ctx, c, e, freshListing, agent, clientproto.OutcomeRefused, clientproto.ReasonNotHolder)
 	}

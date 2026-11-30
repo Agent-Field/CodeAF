@@ -25,6 +25,7 @@ const (
 	ReasonNeedsFaceID  = "needs_face_id"
 	ReasonExpired      = "expired"
 	ReasonMethodDenied = "method_denied"
+	ReasonTypeDenied   = "type_denied"
 	ReasonBadTarget    = "bad_target"
 	ReasonBadCall      = "bad_call"
 	// ReasonFailed says the dispatched call itself returned an error. It may have

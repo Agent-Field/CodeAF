@@ -78,6 +78,9 @@ func (r *Runner) publishPass(ctx context.Context, c Client, l directory.Listing)
 		errs = append(errs, err)
 	}
 	reads := c.Reads
+	if watch, _ := r.permits(c.ID); !watch {
+		reads = nil
+	}
 	if len(reads) > clientproto.MaxComputerReads {
 		reads = reads[:clientproto.MaxComputerReads]
 	}
