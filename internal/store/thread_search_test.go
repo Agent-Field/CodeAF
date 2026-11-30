@@ -211,3 +211,41 @@ func TestConversationSearchReturnsOnlyWordsPeopleRead(t *testing.T) {
 		t.Fatalf("want the assistant's spilled prose, got %+v, err=%v", hits, err)
 	}
 }
+
+func TestConversationSearchNeverIndexesEmbeddedActionPayloads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "action.db")
+	graph := openTestStore(t, path)
+	if _, err := graph.PostMessage(Message{SessionID: "s1", Role: RoleAgent,
+		Body: `The launch email is ready. {"do":"open","place":"private-inbox"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := graph.PostMessage(Message{SessionID: "s1", Role: RoleAgent,
+		Body: `[{"workstreams":[{"title":"different-private"}]}]`}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(graph *Store) {
+		t.Helper()
+		for _, query := range []string{"private", "workstreams"} {
+			if hits, err := graph.SearchConversations(query, 10); err != nil || len(hits) != 0 {
+				t.Fatalf("private payload matched %q, hits=%+v err=%v", query, hits, err)
+			}
+		}
+		hits, err := graph.SearchConversations("launch email", 10)
+		if err != nil || len(hits) != 1 || hits[0].Body != "The launch email is ready." {
+			t.Fatalf("want only the launch email prose, got %+v err=%v", hits, err)
+		}
+	}
+	check(graph)
+	if _, err := graph.db.Exec(`DROP TABLE conversation_fts`); err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestStore(t, path)
+	check(reopened)
+	if err := reopened.Rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	check(reopened)
+}

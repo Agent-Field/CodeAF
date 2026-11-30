@@ -744,6 +744,9 @@ func Open(path string) (*Store, error) {
 	if err := migrateMessagesFTS(db); err != nil {
 		return closeOnError(fmt.Errorf("migrate conversation index: %w", err))
 	}
+	if err := migrateConversationFTS(db); err != nil {
+		return closeOnError(fmt.Errorf("migrate readable conversation index: %w", err))
+	}
 	// Sessions come after messages for the same reason, twice over: the table
 	// indexes the message view, and its backfill reads it.
 	if _, err := db.Exec(sessionSchema); err != nil {

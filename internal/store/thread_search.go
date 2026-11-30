@@ -34,6 +34,28 @@ CREATE VIRTUAL TABLE messages_fts USING fts5(
 );
 `
 
+// Conversation search uses its own readable projection and leaves recall's
+// richer index on the original journal. Both are rebuilt from the same events.
+func migrateConversationFTS(db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'conversation_fts')`).Scan(&exists); err != nil || exists {
+		return err
+	}
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS conversation_fts USING fts5(body)`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT OR REPLACE INTO conversation_fts (rowid, body)
+		SELECT seq, prose FROM (SELECT seq, conversation_prose(role, body) AS prose FROM messages) WHERE prose <> ''`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // migrateMessagesFTS creates the index and backfills it from the message view.
 //
 // The backfill is the point of the whole migration: a resident three months old
@@ -77,6 +99,14 @@ func refreshMessageFTS(tx *sql.Tx, seq int64) error {
 	_, err := tx.Exec(`
 		INSERT INTO messages_fts (rowid, session_id, role, body)
 		SELECT seq, session_id, role, body FROM messages WHERE seq = ?`, seq)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM conversation_fts WHERE rowid = ?`, seq); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO conversation_fts (rowid, body)
+		SELECT seq, prose FROM (SELECT seq, conversation_prose(role, body) AS prose FROM messages WHERE seq = ?) WHERE prose <> ''`, seq)
 	return err
 }
 
@@ -202,8 +232,7 @@ type ConversationHit struct {
 }
 
 // SearchConversations finds the words people read across every thread, with
-// each hit carrying the name of the thread it came from. The shared index also
-// serves recall, so conversation search excludes machine records on read.
+// each hit carrying the name of the thread it came from.
 //
 // IT IS ONE FTS QUERY AND IT STAYS ONE. The title comes from a LEFT JOIN in the
 // same statement rather than a lookup per hit, which is the difference between a
@@ -226,20 +255,14 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 	if query == "" {
 		return nil, nil
 	}
-	// The chat journal marks assistant-only tool calls, with a spill header
-	// ahead of the marker when the arguments are too large to store inline.
 	rows, err := s.db.Query(`
-		SELECT m.seq, m.ts, m.session_id, m.role, m.body, COALESCE(c.title, '')
-		FROM messages_fts
-		JOIN messages AS m ON m.seq = messages_fts.rowid
+		SELECT m.seq, m.ts, m.session_id, m.role, conversation_fts.body, COALESCE(c.title, '')
+		FROM conversation_fts
+		JOIN messages AS m ON m.seq = conversation_fts.rowid
 		LEFT JOIN sessions AS c ON c.id = m.session_id
-		WHERE messages_fts MATCH ? AND m.body <> ''
-			AND (m.role = ? OR (m.role = ?
-				AND CASE WHEN m.body LIKE '[full text · %' AND instr(m.body, char(10, 10)) > 0
-					THEN substr(m.body, instr(m.body, char(10, 10)) + 2)
-					ELSE m.body END NOT LIKE '[tool call: %'))
-		ORDER BY bm25(messages_fts, 0.0, 0.0, 1.0), m.seq DESC
-		LIMIT ?`, query, RoleUser, RoleAgent, limit)
+		WHERE conversation_fts MATCH ?
+		ORDER BY bm25(conversation_fts), m.seq DESC
+		LIMIT ?`, query, limit)
 	if err != nil {
 		// Hostile FTS syntax is a miss, exactly as it is above.
 		return nil, nil
