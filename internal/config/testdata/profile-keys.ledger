@@ -118,6 +118,7 @@ tenure_after
 tools.approval
 tools.approvalMode
 tools.approval_answer_times
+tools.mcp_servers
 tools.bashPatterns
 ui.hints
 ui.icons

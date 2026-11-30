@@ -2198,7 +2198,7 @@ func (a *Agent) completeBeltRun(ctx context.Context, engine RunEngine, run *belt
 	a.settleBeltRun(run, summary, landing)
 	// AND WHAT ITS CHECKS PROVED is written while the store is still open
 	// (competence.go).
-	a.recordRunProven(run)
+	a.recordRunAssessment(run, summary.Outcome == beltRunOutcomeDone)
 	// THE CREW'S OUTCOME is the TASK's — was the result kept — and never the
 	// route's, which the seats' first calls wrote already (taskcrew.go). A run
 	// that finished and whose landing nobody refused is accepted: merged, in

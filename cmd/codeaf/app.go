@@ -691,6 +691,7 @@ type appBackend struct {
 
 	// organizeProposer supplies a naming door when the backend is embedded without held conversations.
 	organizeProposer session.TeamProposer
+	organizeQuote    *appOrganizeQuote
 
 	// factoryRooms runs this connection's one-time stamp of teams the factory made before the
 	// stamp was kept (factoryStampStoredRooms).

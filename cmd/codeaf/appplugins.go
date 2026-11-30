@@ -306,3 +306,31 @@ func (b *appBackend) connectedPluginQuestion(q session.Question) session.Questio
 	}
 	return q
 }
+
+// SavedMCPServers reads the owner's saved endpoints. Saving settings does not
+// arm tools or make a request to the endpoint.
+func (b *appBackend) SavedMCPServers() ([]config.MCPServer, error) {
+	rows, err := config.SavedMCPServers(b.crewProfile())
+	if err != nil {
+		return nil, appEngineError(err)
+	}
+	return rows, nil
+}
+
+func (b *appBackend) SaveMCPServer(id string, rev int, spec config.MCPServerSpec) (config.MCPServer, error) {
+	row, err := config.SaveMCPServer(b.crewProfile(), id, rev, spec)
+	switch {
+	case errors.Is(err, config.ErrMCPServerInvalid):
+		err = appwire.Errorf(appwire.CodeBadParams, "%s", err)
+	case errors.Is(err, config.ErrMCPServerStale):
+		err = appwire.Errorf(appwire.CodeConflict, "%s", err)
+	case errors.Is(err, config.ErrMCPServerMissing):
+		err = appwire.Errorf(appwire.CodeNotFound, "%s", err)
+	case err != nil:
+		err = appEngineError(err)
+	}
+	if err == nil {
+		b.emit.Emit(appwire.EventPluginsChanged, appwire.PluginsChanged{ID: row.ID})
+	}
+	return row, err
+}

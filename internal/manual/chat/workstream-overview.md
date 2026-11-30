@@ -26,3 +26,9 @@ A project editor can save an icon and color for the shared project mark. People
 who can see the project see the same choices. Clearing a choice restores the
 client's default. If someone changes the project while its appearance is open,
 refresh the project before saving again.
+
+## What archiving a project would stop
+
+The organization archive preview can name the project agent and enabled
+standing orders. Archiving prevents new turns and scheduled runs for the project.
+Opening the preview leaves the agent and orders alone.

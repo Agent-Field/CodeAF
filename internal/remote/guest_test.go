@@ -353,6 +353,7 @@ func TestEveryMethodIsRefusedToAGuestUnlessItsListSaysOtherwise(t *testing.T) {
 		{"MethodTeamsName", MethodTeamsName},
 		{"MethodTeamsPackets", MethodTeamsPackets},
 		{"MethodTeamsPropose", MethodTeamsPropose},
+		{"MethodTeamsProposePriced", MethodTeamsProposePriced},
 		{"MethodTeamsRaise", MethodTeamsRaise},
 		{"MethodTeamsRead", MethodTeamsRead},
 		{"MethodTeamsSpend", MethodTeamsSpend},

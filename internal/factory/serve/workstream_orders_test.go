@@ -187,3 +187,37 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestArchivePreviewNamesAgentAndEnabledOrdersWithoutStoppingThem(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.serverMode(t, func(context.Context, AgentTurn) (AgentTurnEnd, error) { return AgentTurnEnd{}, nil })
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	var on, off api.WorkstreamOrder
+	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{
+		When: "every 1h", Zone: "UTC", Does: "Review the project.", Title: "Review",
+	}, 201, &on)
+	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{
+		When: "every 1h", Zone: "UTC", Does: "Summarize the project.", Title: "Summary",
+	}, 201, &off)
+	disabled := false
+	o.do(t, "santosh", "PATCH", path+"/orders/"+off.ID, off.Rev, api.WorkstreamOrderPatch{On: &disabled}, 200, nil)
+	var preview struct {
+		Stops struct {
+			Agent  *struct{ ID, Runner string }
+			Orders []struct{ ID, Title string }
+		}
+	}
+	o.do(t, "santosh", "GET", path+"/archive/keep", -1, nil, 200, &preview)
+	if preview.Stops.Agent == nil || preview.Stops.Agent.ID != ws.ID || preview.Stops.Agent.Runner != factory.AgentRunnerServer ||
+		len(preview.Stops.Orders) != 1 || preview.Stops.Orders[0].ID != on.ID || preview.Stops.Orders[0].Title != on.Title {
+		t.Fatalf("archive preview = %+v", preview)
+	}
+	var read api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &read)
+	var orders api.WorkstreamOrders
+	o.do(t, "santosh", "GET", path+"/orders", -1, nil, 200, &orders)
+	if read.ArchivedAt != "" || read.Rev != ws.Rev || len(orders.Orders) != 2 || !orders.Orders[0].On {
+		t.Fatalf("preview wrote: archived %q, rev %d, orders %+v", read.ArchivedAt, read.Rev, orders)
+	}
+}

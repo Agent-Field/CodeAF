@@ -391,6 +391,11 @@ keeps the value in a private file the agent's commands read (the model's own
 | `competence.evidence` | `in.CompetenceEvidenceParams` | `CompetenceEvidence` |
 | `competence.map` | `in.CompetenceMapParams` | `CompetenceMap` |
 
+`counts.unchecked` counts new recorded completed results without conclusive
+checks for the requested model and scope, independent of pagination and outcome
+filters. It leaves the checked counts, evidence rows and competence classes
+alone. An unchecked-only cell can answer with no checked rows.
+
 ## crews methods
 
 | method | params | result |
@@ -421,6 +426,14 @@ keeps the value in a private file the agent's commands read (the model's own
 | `crews.unlink` | `{id, item}` | `Empty` |
 | `crews.update` | `in.CrewUpdate` | `crewResult` |
 | `crews.wrap_up` | `{id, text}` | `Empty` |
+
+`crews.organize {pass: "folders"}` stays free. A model request
+`{pass: "model"}` returns `estimate?: {model, usd, approval, expires_at}`
+before contacting the naming model. If the person approves, send
+`{pass: "model", approval}` to run on the quoted model and get suggestions
+and the recorded charge when available. The approval can be used once within
+two minutes and is bound to the offered inputs. A price change or unknown price
+requires a fresh estimate. A hosted engine must support priced proposals.
 
 ## deliverables methods
 
@@ -1037,7 +1050,10 @@ answers a workstream without them.
   `0..cap_usd`.
 - `factory.org_workstream_archive_keep {id}` `GET .../archive/keep` answers `{parent?,
   keep: [{kind: page|source, id, title}]}`: what a child could leave in its parent when it
-  is archived (nothing for a top-level one).
+  is archived (nothing for a top-level one). An authorized archiver also
+  receives `stops?: {agent?: {id, name, runner}, orders: [{id, title}]}`.
+  This reports the project agent's future turns and enabled standing orders
+  affected by archive. The read leaves the project and its work untouched.
 - `factory.org_workstream_fold {id}` `POST .../fold` turns a child back into a heading in
   its parent: its jobs move into the parent and it is archived. It answers `{parent,
   heading}`, the heading being the child's name; tasks and files fold by that heading in
@@ -4367,6 +4383,9 @@ The optional `plugins` hello feature enables these methods. They use
 | method | params | result |
 |---|---|---|
 | `plugins.list` | `{}` | `PluginsResult` |
+| `plugins.mcp_list` | `{}` | `MCPServers` |
+| `plugins.mcp_add` | `in.MCPServerSpec` | `MCPServer` |
+| `plugins.mcp_update` | `in.MCPServerUpdate` | `MCPServer` |
 | `plugins.describe` | `in.PluginID` | `PluginDescription` |
 | `plugins.connect_browser` | `in.PluginBrowserParams` | `PluginBrowserResult` |
 | `plugins.cancel` | `in.PluginID` | `Empty` |
@@ -4376,6 +4395,13 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
 
 `plugins.list` returns `{plugins, providers, featured, featured_words}`.
+
+Saved MCP server settings are profile-local. `plugins.mcp_list` returns
+`{servers: [{id, rev, name, address, access}]}`. Add supplies `name`,
+`address` and `access` (`yes`, `ask` or `off`) and returns the saved server.
+Update supplies those same choices with `id` and the read `rev`. An address
+is HTTPS or loopback HTTP without URL credentials, query or fragment. Saving
+records configuration and access without contacting the server or arming tools.
 Each plugin has `id, name, kind, category, blurb, connected, key_checkable`, and optionally
 `account, key_env, expired, connected_at, key_saved_at, ask: {label, answers?},
 key_hint: {words, url?}, also_key, local_login: {account, source}`.

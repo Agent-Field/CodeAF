@@ -602,3 +602,10 @@ aside while the other devices supply theirs. Provider keys saved on this compute
 stay here.` Only an explicit yes proceeds (`y` or `yes` in a terminal). Without a
 terminal, `--replace` goes ahead without asking and prints the receipt. With share
 teams off, replacement leaves this computer's teams as they are.
+
+## Check the price of desktop Organize suggestions
+
+The desktop Organize card can show a price estimate before asking the naming
+model for suggestions. Approve the estimate to make the request. Folder
+suggestions are free. A changed selection or an expired estimate needs a new
+price before the request can run.

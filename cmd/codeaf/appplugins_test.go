@@ -480,3 +480,26 @@ func TestAppPluginsGitHubIsTheFactorysGitHub(t *testing.T) {
 		t.Fatal("disconnecting GitHub left the factory's token")
 	}
 }
+
+func TestSavedMCPServersKeepSeparateAccessAcrossAppRestarts(t *testing.T) {
+	dir := t.TempDir()
+	b := newFakeBackend(newAppRecorder(), nil)
+	b.profileDir = dir
+	t.Cleanup(func() { _ = b.Close() })
+	wire := wireOver(t, b)
+	var first, second map[string]any
+	wire.must("plugins.mcp_add", map[string]any{"name": "Docs", "address": "https://docs.example/mcp", "access": "ask"}, &first)
+	wire.must("plugins.mcp_add", map[string]any{"name": "Work", "address": "https://work.example/mcp", "access": "off"}, &second)
+	var updated map[string]any
+	wire.must("plugins.mcp_update", map[string]any{"id": first["id"], "rev": first["rev"], "name": "Docs", "address": "https://docs.example/mcp", "access": "yes"}, &updated)
+	wire.mustFail("plugins.mcp_update", map[string]any{"id": first["id"], "rev": first["rev"], "name": "Docs", "address": "https://docs.example/mcp", "access": "off"}, appwire.CodeConflict)
+	wire.mustFail("plugins.mcp_add", map[string]any{"name": "Wrong", "address": "file:///tmp/private", "access": "yes"}, appwire.CodeBadParams)
+	reopened := newFakeBackend(newAppRecorder(), nil)
+	reopened.profileDir = dir
+	t.Cleanup(func() { _ = reopened.Close() })
+	var result struct{ Servers []map[string]any }
+	wireOver(t, reopened).must("plugins.mcp_list", map[string]any{}, &result)
+	if len(result.Servers) != 2 || result.Servers[0]["access"] != "yes" || result.Servers[1]["access"] != "off" {
+		t.Fatalf("saved servers = %+v", result.Servers)
+	}
+}

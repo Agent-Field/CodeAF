@@ -6,7 +6,7 @@ package session
 // session's one door into it, and the door out a reader uses to ask whether a
 // result's source still exists.
 //
-// THE DOOR IS A RUN'S DECLARED CHECKS, AS THEY RAN ([Agent.recordRunProven]).
+// THE DOOR IS A RUN'S DECLARED CHECKS, AS THEY RAN ([Agent.recordRunAssessment]).
 // This is the road every approved task takes by default (task.go's
 // commitProposalToRun): the run's check seats re-run the declared checks
 // through their bash, the plan store records each declared command's physical
@@ -45,8 +45,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/plandb"
 )
 
-// recordRunProven writes a settled run's declared-check exits as one result,
-// under the task row the conversation knows the run by.
+// recordRunAssessment writes a settled run's declared-check exits as one result
+// under its task row. A completed run without conclusive exits is unchecked.
 //
 // THE EXITS ARE THE PLAN STORE'S, read off the check's own trajectory by the
 // gate that settled it, never a checker's words: only a check task whose
@@ -63,7 +63,7 @@ import (
 // attribute; none, or an answer that named no model, is a run nobody can name.
 // Neither is guessed, and the model a seat was BUILT on is never read here. A
 // program's run is work an outside program did, and is not this ledger's.
-func (a *Agent) recordRunProven(run *beltRun) {
+func (a *Agent) recordRunAssessment(run *beltRun, complete bool) {
 	if run == nil || run.store == nil || run.delegate != nil || strings.TrimSpace(run.ground) == "" {
 		return
 	}
@@ -91,9 +91,6 @@ func (a *Agent) recordRunProven(run *beltRun) {
 			checks = append(checks, task)
 		}
 	}
-	if len(checks) == 0 {
-		return
-	}
 	model, ok := planOneWorkModel(run.store.Path(), ids)
 	if !ok {
 		return
@@ -102,13 +99,15 @@ func (a *Agent) recordRunProven(run *beltRun) {
 	// A DECLARED CHECK THAT COULD NOT RUN LEAVES THE RUN UNPROVEN, NOT PROVEN BY
 	// THE REST. Dropping it and folding the others would turn "the tests passed
 	// and the linter never started" into a pass on a run whose declared checks
-	// were not all read, so one such exit means the run is not written at all.
+	// were not all read, so one such exit leaves only an unchecked receipt when the run completed.
 	var runs []competence.CheckRun
+	conclusive := len(checks) > 0
 	for _, check := range checks {
 		for _, ran := range check.VerdictBasis.Runs {
 			outcome, read := exitReading(ran.ExitCode)
 			if !read {
-				return
+				conclusive = false
+				break
 			}
 			runs = append(runs, competence.CheckRun{Command: ran.Command, Outcome: outcome})
 		}
@@ -117,19 +116,23 @@ func (a *Agent) recordRunProven(run *beltRun) {
 		ended = time.Now()
 	}
 	task := strconv.FormatUint(run.row, 10)
-	_ = competence.Append(competence.LedgerPath(), competence.Record{
+	record := competence.Record{
 		Kind: competence.KindResult, ID: competence.TaskID(agent, task), At: ended,
 		Model: model, Place: run.ground, PlaceKind: placeKindOf(run.ground),
 		Work: competence.WorkOf(run.title), Title: run.title,
 		Source: competence.Source{Kind: competence.SourceTask, Agent: agent, Task: task, Transcript: a.config.SessionFile},
-		Checks: runs,
-	})
+	}
+	if conclusive {
+		record.Checks = runs
+		_ = competence.Append(competence.LedgerPath(), record)
+	} else if complete {
+		_ = competence.AppendUnchecked(competence.LedgerPath(), record)
+	}
 }
 
 // exitReading is what one recorded exit says: zero passed, any other exit the
 // check gave failed, and the shell's own "could not run it" codes (126, 127)
-// and a negative code are not a reading of the work — and a run holding one is
-// not written ([Agent.recordRunProven]).
+// and a negative code leave a run without a conclusive reading of the work.
 //
 // A check a signal killed arrives as the shell's 128+signal (internal/exec/
 // bare), and one the run cut off or whose ending nobody saw arrives as 1 (the

@@ -159,8 +159,27 @@ type WorkstreamMember struct {
 // what a child could leave in its parent when it is archived. The parent is
 // absent, and Keep empty, for a top-level workstream.
 type WorkstreamArchiveKeep struct {
-	Parent string          `json:"parent,omitempty"`
-	Keep   []KeepCandidate `json:"keep"`
+	Parent string                  `json:"parent,omitempty"`
+	Keep   []KeepCandidate         `json:"keep"`
+	Stops  *WorkstreamArchiveStops `json:"stops,omitempty"`
+}
+
+// WorkstreamArchiveStops identifies future agent turns and enabled orders
+// that archiving the project would stop.
+type WorkstreamArchiveStops struct {
+	Agent  *WorkstreamArchiveAgent  `json:"agent,omitempty"`
+	Orders []WorkstreamArchiveOrder `json:"orders"`
+}
+
+type WorkstreamArchiveAgent struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Runner string `json:"runner" enum:"server,driver"`
+}
+
+type WorkstreamArchiveOrder struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // WorkstreamFolded is POST /v1/workstreams/{id}/fold's answer: the parent as

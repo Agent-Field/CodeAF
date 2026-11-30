@@ -203,6 +203,7 @@ var hostedGuestMethods = map[string]string{
 	remote.MethodTeamsName:              hostedGuestOwner,
 	remote.MethodTeamsPackets:           hostedGuestOwner,
 	remote.MethodTeamsPropose:           hostedGuestOwner,
+	remote.MethodTeamsProposePriced:     hostedGuestOwner,
 	remote.MethodTeamsRaise:             hostedGuestOwner,
 	remote.MethodTeamsRead:              hostedGuestOwner,
 	remote.MethodTeamsSpend:             hostedGuestOwner,
