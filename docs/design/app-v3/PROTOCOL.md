@@ -971,6 +971,8 @@ not private and may change its owner or shares. For someone else's private
 workstream the operator gets a name-only row (`my_role` `""`, id, name, stage, owner,
 `private`, `updated_at`, zero counts, no shares), and `factory.org_workstream` on it
 answers `not_found`. `shared_with` is still answered: the team ids among `shares`.
+A direct read of the caller's My space preserves `space: true` so the app can
+keep it out of project destinations after opening it.
 `factory.org_workstream_shares` lands in one save on the server: `shares` (the whole
 list) when sent, else `teams` (the older call: each team as `edit`, person shares
 kept); `owner` when sent; `private` when sent (`true` needs a person owner and takes

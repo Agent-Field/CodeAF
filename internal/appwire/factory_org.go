@@ -113,6 +113,7 @@ type OrgWorkstreamSummary struct {
 	SharedWith []string   `json:"shared_with"`
 	Shares     []OrgShare `json:"shares"`
 	Private    bool       `json:"private"`
+	Space      bool       `json:"space,omitempty"`
 	MyRole     string     `json:"my_role"`
 	NeedsYou   int        `json:"needs_you"`
 	Merged     int        `json:"merged"`
