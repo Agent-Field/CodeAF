@@ -177,6 +177,9 @@ func (a *Agent) capabilityLive(service, tool string) bool {
 		return true
 	}
 	if record, served := a.servedRecord(tool); served {
+		if policy, ok := a.connect.(interface{ MCPToolAllowed(string, string) bool }); ok && !policy.MCPToolAllowed(service, record.tool) {
+			return false
+		}
 		return a.connect.CapabilityState(service, record.capability) != connect.StateOff
 	}
 	owner := a.connect.ToolCapability(service, tool)

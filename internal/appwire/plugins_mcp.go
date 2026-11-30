@@ -1,10 +1,14 @@
 package appwire
 
-import "github.com/Agent-Field/codeaf/internal/config"
+import (
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/connect"
+)
 
 // MCPServers is the profile's saved MCP connection settings.
 type MCPServers struct {
-	Servers []config.MCPServer `json:"servers"`
+	Servers     []config.MCPServer        `json:"servers"`
+	Connections []connect.CustomMCPServer `json:"connections,omitempty"`
 }
 
 // MCPServerUpdate replaces one saved revision's choices.
@@ -33,7 +37,13 @@ func mcpSettings[P, R any](name string, call func(savedMCPServers, P) (R, error)
 func init() {
 	methods["plugins.mcp_list"] = mcpSettings("plugins.mcp_list", func(e savedMCPServers, _ struct{}) (MCPServers, error) {
 		rows, err := e.SavedMCPServers()
-		return MCPServers{Servers: nonNil(rows)}, err
+		out := MCPServers{Servers: nonNil(rows)}
+		if live, ok := e.(interface {
+			CustomMCPConnectionList() ([]connect.CustomMCPServer, error)
+		}); ok && err == nil {
+			out.Connections, err = live.CustomMCPConnectionList()
+		}
+		return out, err
 	})
 	methods["plugins.mcp_add"] = mcpSettings("plugins.mcp_add", func(e savedMCPServers, p config.MCPServerSpec) (config.MCPServer, error) {
 		return e.SaveMCPServer("", 0, p)

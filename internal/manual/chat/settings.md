@@ -266,3 +266,13 @@ to change the row in Settings. See Starting codeaf, “The old name”, for olde
 In Connections, a desktop client can save an MCP server by name and address.
 Access is saved for that server as Yes, Ask first or Off. Saving the settings
 does not contact the server or start its tools.
+
+## Connect a custom MCP server on desktop
+
+Save a server with an HTTP endpoint or choose stdio for a local command. The
+connection takes headers for HTTP or a command, arguments and environment
+variables for stdio. The desktop keeps the connection values in the profile's
+private credential store. Open the server to fetch its current tool list, then
+enable the individual tools you want to use. The server's access setting governs
+those tools. Off prevents tool discovery and use. Removing the server also
+clears its stored connection.

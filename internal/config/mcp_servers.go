@@ -21,9 +21,10 @@ var (
 
 // MCPServerSpec is the person's saved endpoint and per-server access choice.
 type MCPServerSpec struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	Access  string `json:"access" enum:"yes,ask,off"`
+	Name      string `json:"name"`
+	Address   string `json:"address"`
+	Transport string `json:"transport,omitempty" enum:"stdio"`
+	Access    string `json:"access" enum:"yes,ask,off"`
 }
 
 // MCPServer is one saved server configuration, independent of any sign-in.
@@ -59,7 +60,10 @@ func SaveMCPServer(profile, id string, rev int, spec MCPServerSpec) (MCPServer, 
 	if spec.Name == "" || len(spec.Name) > 120 || strings.ContainsFunc(spec.Name, unicode.IsControl) {
 		return MCPServer{}, fmt.Errorf("%w: name must be one line of up to 120 bytes", ErrMCPServerInvalid)
 	}
-	if !validMCPAddress(spec.Address) {
+	if spec.Transport == "stdio" && spec.Address != "" {
+		return MCPServer{}, fmt.Errorf("%w: stdio uses a command, not an address", ErrMCPServerInvalid)
+	}
+	if spec.Transport != "stdio" && (spec.Transport != "" || !validMCPAddress(spec.Address)) {
 		return MCPServer{}, fmt.Errorf("%w: use an HTTPS endpoint or loopback HTTP, with no credentials, query or fragment", ErrMCPServerInvalid)
 	}
 	switch spec.Access {

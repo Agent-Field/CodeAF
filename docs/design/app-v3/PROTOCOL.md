@@ -4504,6 +4504,32 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
 
+### Custom MCP connections
+
+Hello's `plugins.mcp_connections` adds four methods to saved MCP settings.
+
+| method | params | result |
+|---|---|---|
+| `plugins.mcp_connect` | `in.CustomMCPConfig` | `CustomMCPServer` |
+| `plugins.mcp_tools` | `in.PluginID` | `MCPToolsResult` |
+| `plugins.mcp_set_tool` | `in.MCPToolSet` | `CustomMCPServer` |
+| `plugins.mcp_remove` | `in.MCPRemove` | `Empty` |
+
+Save HTTP settings with the existing address field. Save stdio settings with
+`transport: "stdio"` and an empty address. To connect, send `{id, rev}` with
+`headers?` for HTTP or `command, args?, env?` for stdio. For reconnecting the
+same saved revision, also send its `connection_rev`. Connection replies and
+the optional `connections` in `plugins.mcp_list` carry only
+`{id, rev, connection_rev}`. Transport settings passed to connect are write-only.
+A settings edit requires a fresh connection for the new revision.
+
+`plugins.mcp_tools {id}` fetches the live MCP list and returns
+`{tools: [{name, enabled}]}`. New connections start with every tool disabled.
+Set one tool with `{id, connection_rev, tool, enabled}` and use the returned
+connection revision for the next write. Custom tools are classified as acts, so the saved Yes, Ask first or Off
+choice goes through the usual acts approval gate. Off blocks connections from discovering or calling tools.
+`plugins.mcp_remove {id, rev}` clears the saved server and its credentials.
+
 `plugins.list` returns `{plugins, providers, featured, featured_words}`.
 
 Saved MCP server settings are profile-local. `plugins.mcp_list` returns
