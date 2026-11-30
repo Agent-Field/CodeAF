@@ -235,6 +235,7 @@ func (s *Store) Create(a Automation) (Automation, error) {
 	}
 	a.Created, a.Updated = now, now
 	a.Revision = 1
+	a.ArchivedAt = nil
 	a.Seen, a.Memo = "", ""
 	if a.Schedule.Repeats() && a.Schedule.Anchor.IsZero() && a.Schedule.Interval() > 0 {
 		a.Schedule.Anchor = now
@@ -344,6 +345,10 @@ func (s *Store) Update(a Automation) (Automation, error) {
 		if err != nil {
 			return err
 		}
+		if current.ArchivedAt != nil {
+			return ErrOrderArchived
+		}
+		a.ArchivedAt = nil
 		a.Created, a.Updated = current.Created, now
 		a.Revision = current.Revision + 1
 		workspace, err := ExpandHome(a.Workspace)
@@ -695,12 +700,19 @@ func (s *Store) QueueNow(id string) (Run, error) { return s.queueNow(id, PhaseQu
 func (s *Store) QueueAsking(id string) (Run, error) { return s.queueNow(id, PhaseAsking) }
 
 func (s *Store) queueNow(id string, phase Phase) (Run, error) {
-	if _, err := s.Get(id); err != nil {
-		return Run{}, err
-	}
 	now := s.now()
 	run := Run{AutomationID: id, Due: now, Why: WhyNow, Phase: phase}
 	err := s.write(func(tx *sql.Tx, seq int64) error {
+		a, err := scanAutomation(tx.QueryRow(`SELECT doc, status, next_ms, seen, memo, revision FROM automations WHERE id = ?`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if a.ArchivedAt != nil {
+			return ErrOrderArchived
+		}
 		var waiting int
 		if err := tx.QueryRow(`SELECT count(*) FROM runs WHERE automation_id = ? AND phase != ?`, id, string(PhaseOver)).Scan(&waiting); err != nil {
 			return err
@@ -731,6 +743,35 @@ func (s *Store) Queued() ([]Run, error) {
 // Active is every run queued or in hand.
 func (s *Store) Active() ([]Run, error) {
 	return s.queryRuns(`WHERE phase != ? ORDER BY id`, string(PhaseOver))
+}
+
+// ActiveForOrder lists an order's outstanding runs without a history limit.
+func (s *Store) ActiveForOrder(id string) ([]Run, error) {
+	return s.queryRuns(`WHERE automation_id = ? AND phase != ? ORDER BY id`, id, string(PhaseOver))
+}
+
+// startQueued claims a still-queued run against the order settings the clock read.
+func (s *Store) startQueued(id int64, a Automation) error {
+	return s.write(func(tx *sql.Tx, seq int64) error {
+		result, err := tx.Exec(`UPDATE runs SET phase = ?, started_ms = ?, seq = ? WHERE id = ? AND phase = ? AND stop = 0 AND EXISTS (SELECT 1 FROM automations WHERE id = ? AND status != ? AND revision = ?)`,
+			string(PhaseRunning), ms(s.now()), seq, id, string(PhaseQueued), a.ID, string(StatusStopped), a.Revision)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err == nil && n != 1 {
+			return ErrOrderRevision
+		}
+		return err
+	})
+}
+
+func (s *Store) finishQueued(id int64, line string) error {
+	return s.write(func(tx *sql.Tx, seq int64) error {
+		_, err := tx.Exec(`UPDATE runs SET phase = ?, finished_ms = ?, outcome = ?, line = ?, seq = ? WHERE id = ? AND phase = ?`,
+			string(PhaseOver), ms(s.now()), string(OutcomeStopped), line, seq, id, string(PhaseQueued))
+		return err
+	})
 }
 
 // Start marks a run as in hand.

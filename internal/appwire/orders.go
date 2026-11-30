@@ -134,8 +134,9 @@ type Order struct {
 	NextRuns []time.Time `json:"next_runs,omitempty"`
 	LastRun  *OrderRun   `json:"last_run,omitempty"`
 	// Asking is the run waiting for the person's go, when one is.
-	Asking    *OrderRun `json:"asking,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Asking     *OrderRun  `json:"asking,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
 	// CreatedBy is absent when the creator was never recorded.
 	CreatedBy *factory.PersonRef `json:"created_by,omitempty"`
 }

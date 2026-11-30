@@ -603,6 +603,13 @@ stay here.` Only an explicit yes proceeds (`y` or `yes` in a terminal). Without 
 terminal, `--replace` goes ahead without asking and prints the receipt. With share
 teams off, replacement leaves this computer's teams as they are.
 
+## Preview an agent archive on desktop
+
+The archive preview lists the agent's running work, outstanding tasks, and
+standing orders made in that conversation. Those orders have their own schedules.
+Archive checks the agent's work again when you confirm. Resolve any outstanding
+conversation tasks before putting the agent away.
+
 ## Check the price of desktop Organize suggestions
 
 The desktop Organize card can show a price estimate before asking the naming

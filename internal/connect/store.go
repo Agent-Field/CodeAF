@@ -23,8 +23,9 @@ const StoreFileName = "credentials.json"
 
 // stored is one service's entry in the file.
 type stored struct {
-	ConnectedAt string `json:"connected_at,omitempty"`
-	KeySavedAt  string `json:"key_saved_at,omitempty"`
+	CustomMCP   *customMCPRecord `json:"custom_mcp,omitempty"`
+	ConnectedAt string           `json:"connected_at,omitempty"`
+	KeySavedAt  string           `json:"key_saved_at,omitempty"`
 	// Account is the address the keys belong to, absent when the service
 	// never told us. See the emptiness law on [Status].
 	Account string `json:"account,omitempty"`

@@ -115,6 +115,9 @@ func MCPToolCapability(tool MCPTool) string {
 // answers yes for is armed from [Manager.MCPTools] and called with
 // [Manager.MCPCall]; one it answers no for is armed exactly as it is today.
 func (m *Manager) MCPService(service string) bool {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		return m.Connected(service)
+	}
 	_, err := m.server(service)
 	return err == nil
 }

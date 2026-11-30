@@ -115,9 +115,10 @@ type Automation struct {
 	// CreatedBy is absent for orders whose creator was never recorded.
 	CreatedBy *Creator `json:"createdBy,omitempty"`
 
-	Status  Status    `json:"status"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	Status     Status     `json:"status"`
+	Created    time.Time  `json:"created"`
+	Updated    time.Time  `json:"updated"`
 	// Revision counts the person's changes. The clock's own writes are guarded
 	// by it, so an edit made while a run was in flight is never written over.
 	Revision int64 `json:"revision"`

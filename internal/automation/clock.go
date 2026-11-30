@@ -408,9 +408,7 @@ func (c *Clock) start(ctx context.Context, run Run) {
 	if over, line := endsUnstarted(a, err); over {
 		c.mu.Unlock()
 		if line != "" {
-			run.Outcome, run.Line = OutcomeStopped, line
-			_ = c.Store.Start(run.ID)
-			c.finish(run)
+			c.finishUnstarted(run.ID, line)
 		}
 		return
 	}
@@ -441,8 +439,11 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		c.looks++
 	}
 	c.mu.Unlock()
-	if err := c.Store.Start(run.ID); err != nil {
+	if err := c.Store.startQueued(run.ID, a); err != nil {
+		cancel(err)
+		c.landed(run.ID)
 		c.log("could not start a run of " + a.Title + ": " + err.Error())
+		return
 	}
 	run.Started = c.now()
 	c.wg.Add(1)
@@ -451,6 +452,12 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		defer c.landed(run.ID)
 		c.execute(runCtx, a, run)
 	}()
+}
+
+func (c *Clock) finishUnstarted(id int64, line string) {
+	if err := c.Store.finishQueued(id, line); err != nil {
+		c.log(fmt.Sprintf("could not close queued run %d: %v", id, err))
+	}
 }
 
 // endsUnstarted says whether a queued run ends without starting, and the line
@@ -469,6 +476,8 @@ func endsUnstarted(a Automation, err error) (bool, string) {
 		return true, ""
 	case a.OrgWorkstream():
 		return true, LineOrgWorkstream
+	case a.Status == StatusStopped:
+		return true, lineStopped
 	}
 	return false, ""
 }
