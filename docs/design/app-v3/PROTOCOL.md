@@ -562,6 +562,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_overview_get` | `in.OrgTasksParams` | `json.RawMessage` |
 | `factory.org_workstream_task_work` | `in.OrgTaskWorkParams` | `OrgTaskWork` |
 | `factory.org_workstream_task_steer` | `in.OrgTaskSteerParams` | `OrgTaskWork` |
+| `factory.org_work_chat_counts` | `in.OrgConn` | `{total, running}` |
+| `factory.org_workstream_task_activity` | `in.OrgTasksParams` | `{tasks, activity?}` |
 | `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
@@ -1151,6 +1153,22 @@ it refuses tasks, shares, a new owner, a parent, a rename, archive and delete
 (`invalid`), and a workstream cannot be made inside it. `spent_usd` is what it has spent
 this calendar month (UTC); at `limit_usd` its chats answer `can_talk: false` with
 `cannot` "Paused: this month's limit for your space is reached. …". The operator's
+Both the engine hello and an organization's feature list advertise
+`org_work_chat_counts` when they serve `factory.org_work_chat_counts` / `GET
+/v1/workstreams/chat-counts`. The counts cover the caller's own server chats
+in active visible projects and their own space. Running includes stopping.
+The read opens no transcripts and does not create a space.
+
+The engine and organization advertise `org_workstream_task_activity` for
+`factory.org_workstream_task_activity {ws}`, which reads the standard task
+list with its optional activity map via `GET .../tasks?activity=1`. The map is
+keyed by visible task ID. Each value has the last recorded task event's
+`at`, `by` and `kind`. It excludes journal text and leaves read markers alone.
+
+Under `org_chat_live_tool`, an own chat can carry `live_tool`, the last tool
+reported in its active turn. Shared chat metadata never includes the field.
+Its absence means there is no current tool to show.
+
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
@@ -3097,6 +3115,10 @@ its organisation's server, raises none.
 | `orders.run` | `{id, run, verdict}` | `OrderResult` |
 | `orders.runs` | `{id, limit}` | `RunsResult` |
 | `orders.stop` | `in.orderAt` | `OrderResult` |
+
+Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
+It is the recorded finish time minus the recorded start time. Waiting runs
+and runs without both timestamps leave it out.
 
 ### Orders that ask first: one waiting run, "Go, and stop asking", trust
 

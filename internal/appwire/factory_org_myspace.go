@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── MY SPACE AND A PERSON'S OWN CHATS ON AN ORGANIZATION'S SERVER ──────────
@@ -66,6 +68,8 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgMySpace)
 		hello = withFeature(hello, FeatureOrgChatTransitions)
+		hello = withFeature(hello, api.FeatureWorkChatCounts)
+		hello = withFeature(hello, api.FeatureChatLiveTool)
 	}
 	return hello
 }
@@ -74,6 +78,10 @@ func init() {
 	raw := func(name string, build func(OrgConn) (OrgRequest, error)) method {
 		return orgMethod[OrgConn, json.RawMessage](name, build)
 	}
+	const counts = "factory.org_work_chat_counts"
+	methods[counts] = orgMethod[OrgConn, api.WorkChatCounts](counts, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/workstreams/chat-counts"}, nil
+	})
 	methods["factory.org_myspace"] = raw("factory.org_myspace", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodGet, Path: "/v1/myspace"}, nil
 	})

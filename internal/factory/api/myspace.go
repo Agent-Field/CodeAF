@@ -73,6 +73,8 @@ type AgentChat struct {
 	Agent    *AgentRef `json:"agent,omitempty"`
 	AlwaysOn bool      `json:"always_on,omitempty"`
 	Crew     bool      `json:"crew,omitempty"`
+	// LiveTool is the latest reported tool in the caller's active turn.
+	LiveTool string `json:"live_tool,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
@@ -136,4 +138,17 @@ type AgentChatCrew struct {
 	Name         string `json:"name"`
 	Instructions string `json:"instructions"`
 	Helper       string `json:"helper"`
+}
+
+// FeatureWorkChatCounts advertises the organization's own-chat count read.
+const FeatureWorkChatCounts = "org_work_chat_counts"
+
+// FeatureChatLiveTool advertises the optional own-chat active tool field.
+const FeatureChatLiveTool = "org_chat_live_tool"
+
+// WorkChatCounts is the caller's own server chats in active, visible projects
+// and their own space. Running includes chats still stopping.
+type WorkChatCounts struct {
+	Total   int `json:"total"`
+	Running int `json:"running"`
 }

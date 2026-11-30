@@ -109,6 +109,35 @@ func (st *Store) WorkstreamTaskEvents(ws, task string) ([]factory.WorkstreamTask
 	return eventsIn(db, ws, task)
 }
 
+// LatestWorkstreamTaskEvents reads at most one journal row per task, without
+// updating the viewer's read markers.
+func (st *Store) LatestWorkstreamTaskEvents(ws string) (map[string]factory.WorkstreamTaskEvent, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT doc FROM task_events WHERE seq IN (
+		SELECT max(seq) FROM task_events WHERE ws = ? GROUP BY task
+	)`, ws)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := map[string]factory.WorkstreamTaskEvent{}
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var event factory.WorkstreamTaskEvent
+		if err := json.Unmarshal([]byte(doc), &event); err != nil {
+			return nil, err
+		}
+		events[event.Task] = event
+	}
+	return events, rows.Err()
+}
+
 func eventsIn(q rowQuerier, ws, task string) ([]factory.WorkstreamTaskEvent, error) {
 	rows, err := q.Query(`SELECT doc FROM task_events WHERE ws = ? AND task = ? ORDER BY seq`, ws, task)
 	if err != nil {

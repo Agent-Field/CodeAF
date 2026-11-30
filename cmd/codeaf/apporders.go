@@ -197,6 +197,10 @@ func orderRunView(run automation.Run) appwire.OrderRun {
 	if run.Phase != automation.PhaseOver {
 		return v
 	}
+	if !run.Started.IsZero() && !run.Finished.IsZero() && !run.Finished.Before(run.Started) {
+		elapsed := run.Finished.Sub(run.Started).Milliseconds()
+		v.ElapsedMS = &elapsed
+	}
 	v.Outcome = string(run.Outcome)
 	if v.At == nil && !run.Finished.IsZero() {
 		at := run.Finished

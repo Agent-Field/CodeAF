@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── AN ORGANIZATION WORKSTREAM'S TASKS (Workstreams v5, SPEC §2.2) ────────
@@ -135,7 +137,8 @@ type (
 
 // OrgTasks is a list of tasks.
 type OrgTasks struct {
-	Tasks []json.RawMessage `json:"tasks"`
+	Tasks    []json.RawMessage           `json:"tasks"`
+	Activity map[string]api.TaskActivity `json:"activity,omitempty"`
 }
 
 // OrgTaskEvents is a task's thread, oldest first.
@@ -298,6 +301,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamTasks)
+		hello = withFeature(hello, api.FeatureWorkstreamTaskActivity)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskStart)
 		hello = withFeature(hello, FeatureOrgTaskStarts)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDoers)
@@ -344,6 +348,11 @@ func init() {
 	methods["factory.org_workstream_tasks"] = filled(orgMethod[OrgTasksParams, OrgTasks]("factory.org_workstream_tasks", func(p OrgTasksParams) (OrgRequest, error) {
 		path, err := orgTasksPath(p.WS)
 		return OrgRequest{Method: http.MethodGet, Path: path}, err
+	}), tasks)
+	const activity = "factory.org_workstream_task_activity"
+	methods[activity] = filled(orgMethod[OrgTasksParams, OrgTasks](activity, func(p OrgTasksParams) (OrgRequest, error) {
+		path, err := orgTasksPath(p.WS)
+		return OrgRequest{Method: http.MethodGet, Path: path + "?activity=1"}, err
 	}), tasks)
 	methods["factory.org_workstream_task"] = orgMethod[OrgTaskParams, OrgTask]("factory.org_workstream_task", func(p OrgTaskParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

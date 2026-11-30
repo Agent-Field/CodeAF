@@ -32,6 +32,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	}
 	// A FOLDER ON THIS COMPUTER IS PERSONAL'S DOOR ALONE (folder.go): an
 	// organization's factory never lists it, so no app offers it there.
+	if h.spacesServed() {
+		out.Features = append(out.Features, api.FeatureWorkChatCounts, api.FeatureChatLiveTool, api.FeatureWorkstreamTaskActivity)
+	}
 	if h.folderDoor() {
 		out.Features = append(out.Features, factory.FeatureLocalFolder)
 	}

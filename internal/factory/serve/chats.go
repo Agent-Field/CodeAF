@@ -55,6 +55,7 @@ type chatMeta struct {
 }
 
 func (h *Handler) chatRoutes() {
+	h.read("/v1/workstreams/chat-counts", h.workChatCounts)
 	h.route("/v1/workstreams/{id}/chats", map[string]http.HandlerFunc{http.MethodGet: h.listAgentChats, http.MethodPost: h.createAgentChat})
 	h.route("/v1/workstreams/{id}/chats/{chat}/project", map[string]http.HandlerFunc{http.MethodPost: h.makeChatProject})
 	h.route("/v1/workstreams/{id}/chats/{chat}/always-on", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOn})
@@ -176,7 +177,7 @@ func (h *Handler) chatTouched(s agentSeat, text string) {
 }
 
 // myChats are person's chats in ws, newest change first.
-func (h *Handler) myChats(ws, person string) []api.AgentChat {
+func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentChat {
 	out := []api.AgentChat{}
 	if person == "" {
 		return out
@@ -195,9 +196,14 @@ func (h *Handler) myChats(ws, person string) []api.AgentChat {
 			continue
 		}
 		h.agentDesk.mu.Lock()
-		state := h.agentOfLocked(agentSeat{ws, person, e.Name()}).state.State
+		agent := h.agentOfLocked(agentSeat{ws, person, e.Name()})
+		state := agent.state.State
+		var liveTool string
+		if includeLiveTool {
+			liveTool = liveChatTool(agent)
+		}
 		h.agentDesk.mu.Unlock()
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
 			row.AlwaysOn = true
@@ -221,6 +227,24 @@ func (h *Handler) myChats(ws, person string) []api.AgentChat {
 	return out
 }
 
+// liveChatTool reads only the active turn and only the tool name, never its
+// inputs or output. The caller holds the desk lock.
+func liveChatTool(agent *wsAgent) string {
+	if agent.state.State != api.AgentWorking || agent.state.Turn == "" {
+		return ""
+	}
+	for i := len(agent.entries) - 1; i >= 0; i-- {
+		e := agent.entries[i]
+		if e.Turn != agent.state.Turn || e.Kind == api.AgentEntryAgent {
+			return ""
+		}
+		if e.Kind == api.AgentEntryStep && e.Tool != "" {
+			return e.Tool
+		}
+	}
+	return ""
+}
+
 // listAgentChats is GET /v1/workstreams/{id}/chats: the caller's own chats,
 // and the chats of others that the caller is allowed to see, as metadata only.
 func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +256,7 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 	canEdit := me != "" && v.Agent == nil && v.canWrite(ws) && ws.ArchivedAt == nil
 	canConvert := canEdit && h.spacesServed() && h.config.WorkstreamAgent != nil
 	h.write(w, http.StatusOK, api.AgentChatList{
-		Chats: h.myChats(ws.ID, me), Others: h.othersChats(ws, me, v),
+		Chats: h.myChats(ws.ID, me, v.Agent == nil && !isBotCall(r)), Others: h.othersChats(ws, me, v),
 		Actions: &api.AgentChatActions{Move: me != "" && v.Agent == nil, Project: canEdit, AlwaysOn: canConvert && !ws.Space, Crew: canConvert},
 	})
 }
@@ -267,7 +291,7 @@ func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []a
 		if !p.IsDir() || p.Name() == me {
 			continue
 		}
-		for _, c := range h.myChats(ws.ID, p.Name()) {
+		for _, c := range h.myChats(ws.ID, p.Name(), false) {
 			if !visible[c.ID] {
 				continue
 			}
@@ -339,7 +363,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a chat's title is at most 120 bytes")
 		return
 	}
-	if len(h.myChats(ws.ID, person)) >= api.AgentChatsMost {
+	if len(h.myChats(ws.ID, person, false)) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
 	}

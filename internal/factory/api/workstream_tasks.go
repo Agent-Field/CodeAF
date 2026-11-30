@@ -34,9 +34,20 @@ type (
 // TaskCrewDoerHeader is sent by app clients that can read the crew doer kind.
 const TaskCrewDoerHeader = "X-Codeaf-Task-Crew-Doer"
 
+// FeatureWorkstreamTaskActivity advertises the optional task-list journal summary.
+const FeatureWorkstreamTaskActivity = "org_workstream_task_activity"
+
+// TaskActivity is the last recorded entry's actor, kind and time.
+type TaskActivity struct {
+	At   string              `json:"at"`
+	By   factory.TaskEventBy `json:"by"`
+	Kind string              `json:"kind"`
+}
+
 // WorkstreamTasks is a list of tasks.
 type WorkstreamTasks struct {
-	Tasks []WorkstreamTask `json:"tasks"`
+	Tasks    []WorkstreamTask        `json:"tasks"`
+	Activity map[string]TaskActivity `json:"activity,omitempty"`
 }
 
 // WorkstreamTaskEvents is a task's thread.

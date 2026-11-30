@@ -17,6 +17,9 @@ import (
 // FeatureOrderRunFeedback announces the optional run on a trust edit.
 const FeatureOrderRunFeedback = "order_run_feedback"
 
+// FeatureOrderRunElapsed announces recorded elapsed time on finished runs.
+const FeatureOrderRunElapsed = "order_run_elapsed"
+
 // FeatureOrderCreator announces recorded creator attribution on local orders.
 const FeatureOrderCreator = "order_creator"
 
@@ -24,7 +27,8 @@ func withOrderFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Orderer); !ok {
 		return hello
 	}
-	return withFeature(withFeature(hello, FeatureOrderRunFeedback), FeatureOrderCreator)
+	hello = withFeature(withFeature(hello, FeatureOrderRunFeedback), FeatureOrderCreator)
+	return withFeature(hello, FeatureOrderRunElapsed)
 }
 
 // The events of wave 6.
@@ -149,6 +153,8 @@ type OrderRun struct {
 	Result string `json:"result,omitempty" enum:"ok,quiet,incomplete,skipped,not_right"`
 	Late   bool   `json:"late,omitempty"`
 	Line   string `json:"line,omitempty"`
+	// ElapsedMS is known only when the store recorded both start and finish.
+	ElapsedMS *int64 `json:"elapsed_ms,omitempty"`
 	// Outcome is the run's own word once it is over: done, your-call,
 	// incomplete, stopped, skipped, quiet or unchecked. Result folds several of
 	// them into incomplete; a workstream task needs to tell "your call" (it

@@ -358,7 +358,7 @@ func (h *Handler) registerAccessResource(w http.ResponseWriter, r *http.Request)
 		h.fail(w, http.StatusUnprocessableEntity, "a chat's title is at most 120 bytes")
 		return
 	}
-	if len(h.myChats(parent.ID, v.Handle)) >= api.AgentChatsMost {
+	if len(h.myChats(parent.ID, v.Handle, false)) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
 	}

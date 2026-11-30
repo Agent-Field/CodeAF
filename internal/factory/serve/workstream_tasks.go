@@ -200,7 +200,20 @@ func (h *Handler) listWorkstreamTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	h.fillForYou(ws, v, all)
 	h.fillRead(ws, all)
-	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: tasksForClient(r, all)})
+	out := api.WorkstreamTasks{Tasks: tasksForClient(r, all)}
+	if r.URL.Query().Get("activity") == "1" && len(all) > 0 {
+		events, err := h.config.Store.LatestWorkstreamTaskEvents(ws.ID)
+		if h.failed(w, err) {
+			return
+		}
+		out.Activity = make(map[string]api.TaskActivity)
+		for _, task := range all {
+			if event, ok := events[task.ID]; ok {
+				out.Activity[task.ID] = api.TaskActivity{At: event.At, By: event.By, Kind: event.Kind}
+			}
+		}
+	}
+	h.write(w, http.StatusOK, out)
 }
 
 // oneTask is the workstream and the task the path names, with every task of
