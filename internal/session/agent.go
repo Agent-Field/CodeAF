@@ -1,6 +1,8 @@
 package session
 
 import (
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
+
 	"context"
 	"errors"
 	"fmt"
@@ -5604,6 +5606,8 @@ func (s *eventStream) pump() {
 // from this display shape even though the journal keeps it for model continuity;
 // nothing about the wire itself is shown to the person.
 type DisplayEntry struct {
+	// References on a completed work tool come from the saved structured result.
+	References []replyrefs.Reference `json:",omitempty"`
 	// RunID is the immutable producing turn, absent on legacy records.
 	RunID string
 	// Role is "user" | "assistant" | "tool" | "note" | "aside".
@@ -6120,9 +6124,10 @@ func shapeInto(messages []ai.Message, journal *sessionFile, steps *map[int]facto
 				// applied to the same fields the journal kept: a replayed row and
 				// the row it replaces are the same row, or replay is a second
 				// rendering of one conversation.
-				Args:     argsText(*call),
-				Output:   displayToolOutput(call.ID, result.text),
-				Answered: answered,
+				Args:       argsText(*call),
+				Output:     displayToolOutput(call.ID, result.text),
+				References: replyrefs.Read(call.Function.Name, result.text),
+				Answered:   answered,
 				// And the call's own duration, off the journal's `took` line —
 				// the same figure EventToolFinished carried while the window was
 				// open. Zero when the file never recorded one.

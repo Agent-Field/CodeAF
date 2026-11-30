@@ -68,6 +68,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/remote"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -3094,6 +3095,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		turnKey = b.openRouterTurnKey(live.conn.Conv.Model())
 	}
 	var reply strings.Builder
+	var refs replyrefs.List
 	// replyRun is the run that streamed the reply so far, or empty once two
 	// runs have streamed into it.
 	var replyRun string
@@ -3131,7 +3133,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		b.locked(func() { live.lastAnswer = words })
 		at := msg
 		msg++
-		entry(appwire.Entry{ID: appAnswerEntryID(n, at), Kind: kind, Text: words, Msg: &at, RunID: run})
+		entry(appwire.Entry{ID: appAnswerEntryID(n, at), Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words)})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
@@ -3251,6 +3253,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			b.callFinished(a, event)
 		case session.EventToolEnd, session.EventToolFailed:
 			succeeded := event.Kind == session.EventToolEnd
+			if succeeded {
+				refs.Add(event.References)
+			}
 			summary := event.Hint
 			if summary == "" && !succeeded {
 				summary = event.Text
@@ -4352,7 +4357,12 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 	from := make([]int, 0, len(items))
 	n, m, k, c := -1, 0, 0, 0
 	update := appUpdates(items)
+	var refs replyrefs.List
+	var refsRun string
 	for i, item := range items {
+		if item.Role == "user" || item.RunID != "" && refsRun != item.RunID {
+			refs, refsRun = nil, item.RunID
+		}
 		// Each entry carries the instant its own line was written; the
 		// conversation's latest moment stands in only where the record never
 		// said.
@@ -4413,6 +4423,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 				break
 			}
 			msg := m
+			entry.References = refs.Match(strings.TrimSpace(item.Text))
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
@@ -4433,6 +4444,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			if item.CallID == "" && item.Tool == "" {
 				continue
 			}
+			refs.Add(item.References)
 			call := item.CallID
 			if call == "" {
 				call = "#" + strconv.Itoa(i)

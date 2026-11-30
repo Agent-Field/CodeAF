@@ -3861,6 +3861,13 @@ remote route and use `agents.create` for a chat on this computer.
 `devices.list` can include `grants_type` for an online peer whose door answered.
 It is that peer's current Type grant to this computer. Unknown grants are absent.
 
+Afi answers in `agents.entries`, `entry.added` and the organization agent
+read and event payloads may carry `references: [{kind, id, title}]`. Kinds
+are `task`, `workstream`, `file` and `decision`. The engine includes only
+rows returned by a supported work tool in that turn and identified by the
+reply. A title shared by multiple rows requires an explicit ID. Render
+references as tokens using the supplied title.
+
 Remote control (a live view). `chats.live` in `hello` says `chats.open_live
 {cell}` and `chats.live_keyboard {agent, take?}` exist and rows may carry
 `can_live:true`. It is absent unless the engine can dial the live door AND the

@@ -20,6 +20,8 @@
 package session
 
 import (
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
+
 	"context"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
@@ -770,12 +772,14 @@ type TaskReplyTag struct {
 // today — sees all of it in order and needs no second rule; a caller that stops
 // at the terminal event stops at the terminal event of the FIRST turn.
 type Event struct {
-	ChatStart      *ChatStart     `json:",omitempty"`
-	ModelIdentity  *ModelIdentity `json:"ModelIdentity,omitempty"`
-	ModelSwitch    *ModelSwitch   `json:"ModelSwitch,omitempty"`
-	RunID          string         `json:"RunID,omitempty"`
-	ReplayCursor   ReplayCursor   `json:",omitempty"`
-	ReplayObserved bool           `json:"-"`
+	// References on a completed work tool are candidates from its structured result.
+	References     []replyrefs.Reference `json:"references,omitempty"`
+	ChatStart      *ChatStart            `json:",omitempty"`
+	ModelIdentity  *ModelIdentity        `json:"ModelIdentity,omitempty"`
+	ModelSwitch    *ModelSwitch          `json:"ModelSwitch,omitempty"`
+	RunID          string                `json:"RunID,omitempty"`
+	ReplayCursor   ReplayCursor          `json:",omitempty"`
+	ReplayObserved bool                  `json:"-"`
 
 	Discussion *QuestionDiscussion `json:",omitempty"`
 

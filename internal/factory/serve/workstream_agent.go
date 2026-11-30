@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
+
 	"bufio"
 	"context"
 	"encoding/json"
@@ -649,7 +651,13 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 			default:
 				return
 			}
-			h.addAgentEntry(seat, api.AgentEntry{Kind: kind, By: asker, Text: text, Tool: tool, Failed: failed, Turn: turn})
+			entry := api.AgentEntry{Kind: kind, By: asker, Text: text, Tool: tool, Failed: failed, Turn: turn}
+			if kind == api.AgentEntryAgent {
+				door.refMu.Lock()
+				entry.References = door.refs.Match(text)
+				door.refMu.Unlock()
+			}
+			h.addAgentEntry(seat, entry)
 		}}
 	guard.Go("factory workstream agent", func() {
 		defer d.wg.Done()
@@ -779,6 +787,8 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 // ── the door the agent reads and writes through ──
 
 type agentDoor struct {
+	refMu    sync.Mutex
+	refs     replyrefs.List
 	h        *Handler
 	id       string
 	asker    string

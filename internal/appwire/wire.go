@@ -13,6 +13,8 @@
 package appwire
 
 import (
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -506,8 +508,10 @@ type EntryLink struct {
 }
 
 type Entry struct {
-	Link *EntryLink `json:"link,omitempty"`
-	Why  string     `json:"why,omitempty"`
+	// References are real rows observed and named in this reply.
+	References []replyrefs.Reference `json:"references,omitempty"`
+	Link       *EntryLink            `json:"link,omitempty"`
+	Why        string                `json:"why,omitempty"`
 
 	RunID string    `json:"run_id,omitempty"`
 	ID    string    `json:"id"`

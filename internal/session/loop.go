@@ -68,6 +68,8 @@ package session
 // says which of them is holding the turn open.
 
 import (
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -3811,6 +3813,7 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 		// there for a person who asks to see it anyway.
 		a.sendBeltStep(ctx, hub, Event{
 			Kind:         EventToolEnd,
+			References:   replyrefs.Read(call.Function.Name, results[index].text),
 			ToolInvoked:  results[index].invoked,
 			MediaAttempt: results[index].attempt,
 			ToolProcess:  results[index].process,
