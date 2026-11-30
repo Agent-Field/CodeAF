@@ -8,10 +8,11 @@ import (
 func TestPhoneFeedPagesAndReportsRemovalAndRevision(t *testing.T) {
 	var feed Feed
 	now := time.Now()
+	beforeUSD, afterUSD := 1.0, 2.0
 	first := []Row{
 		{ID: "ask:a", Kind: "decision", State: "waiting", Revision: "a"},
 		{ID: "ask:b", Kind: "decision", State: "later", Revision: "b"},
-		{ID: "spend", Kind: "spend", Revision: "1"},
+		{ID: "spend", Kind: "spend", Revision: "1", USD: &beforeUSD},
 	}
 	page, err := feed.Read("me", "needs", Params{Limit: 1}, first, now)
 	if err != nil || len(page.Rows) != 1 || page.Rows[0].ID != "ask:a" || page.Counts["later"] != 1 || page.Next == "" {
@@ -23,14 +24,14 @@ func TestPhoneFeedPagesAndReportsRemovalAndRevision(t *testing.T) {
 	}
 	updated := []Row{
 		{ID: "ask:b", Kind: "decision", State: "waiting", Revision: "b2"},
-		{ID: "spend", Kind: "spend", Revision: "2"},
+		{ID: "spend", Kind: "spend", Revision: "2", USD: &afterUSD},
 	}
 	p, err := feed.Read("me", "changes", Params{Cursor: page.Cursor, Limit: 2}, updated, now)
 	if err != nil || len(p.Events) != 2 || p.Events[0].Kind != "removed" || p.Events[0].ID != "ask:a" || p.Events[1].Row.Revision != "b2" || p.Next == "" {
 		t.Fatalf("delta %+v, %v", p, err)
 	}
 	q, err := feed.Read("me", "changes", Params{Cursor: p.Next, Limit: 2}, updated, now)
-	if err != nil || len(q.Events) != 1 || q.Events[0].Kind != "spend" || q.Next != "" || q.Cursor == page.Cursor {
+	if err != nil || len(q.Events) != 1 || q.Events[0].Kind != "spend" || q.Events[0].DeltaUSD == nil || *q.Events[0].DeltaUSD != 1 || q.Next != "" || q.Cursor == page.Cursor {
 		t.Fatalf("delta page %+v, %v", q, err)
 	}
 	if _, err := feed.Read("someone else", "changes", Params{Cursor: page.Cursor}, updated, now); err != ErrCursor {

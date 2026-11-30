@@ -82,7 +82,7 @@ func openLive(label string, challenge [NonceSize]byte, client, executor string, 
 	return jsonUnmarshalStrict(slot.Payload, payload)
 }
 
-// ExchangeLive performs one authenticated read on an already dialed relay
+// ExchangeLive performs one authenticated read on an already dialed, reusable relay
 // stream. The caller pins the executor key from a verified card and owns the
 // stream deadline and close.
 func ExchangeLive(stream io.ReadWriter, client, executor string, own, peer *[32]byte, request LiveRequest) (LiveReply, error) {

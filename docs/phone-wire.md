@@ -9,7 +9,8 @@ relay and the hosted Worker. Derive the rendezvous name with
 key. Dial the machine with the live class. Treat an absent registration as
 unavailable and retain the existing sealed slot fallback.
 
-Each dial carries one read. The executor writes a fresh 24-byte challenge.
+A dial carries up to 128 sequential reads. For each read the executor writes
+a fresh 24-byte challenge.
 The phone then writes a four-byte big-endian length and a body of at most
 4,096 bytes. The body is the 36 ASCII bytes of the phone device ID followed by
 a v1 slot box sealed with the phone's box private key and executor card
@@ -21,7 +22,8 @@ and `ver` to zero. The slot payload is the JSON object
 The executor returns the same length framing (max 65,536 bytes) around a
 slot box named `phone.live.reply.<hex challenge>`, with the same IDs and
 a JSON payload containing boolean `watch`, boolean `type`, and either
-`result` or a string `error`. Close the stream after one reply. Verify the
+`result` or a string `error`. Reuse the stream for further reads. It closes if the first exchange takes
+more than 10 seconds or subsequent exchanges take over 25 seconds. Verify the
 challenge, the reply label, and both IDs before accepting the result.
 Unauthenticated requests get a closed stream. All writes use the signed
 queue and its existing `outcomes.<writer>` slots.
@@ -74,7 +76,8 @@ workstream tasks, plus Factory-wide spend where the caller can see it.
 Change kinds are `new_ask`, `changed`, `finished`, `merged`, `spend`,
 and `removed`. Except for removals, each event carries the latest `row`.
 Deltas compare the current authorized view to the baseline and are
-ordered by row ID. A view mutation during paging, expiry, or restart
+ordered by row ID. Spend events include `delta_usd` when the baseline had a
+spend reading. A view mutation during paging, expiry, or restart
 can return `cursor_reset` (Org HTTP 409). Start a fresh read on reset.
 
 ## Revisioned decisions

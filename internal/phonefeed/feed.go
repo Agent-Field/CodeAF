@@ -65,9 +65,10 @@ type Params struct {
 }
 
 type Event struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	Row  *Row   `json:"row,omitempty"`
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Row      *Row     `json:"row,omitempty"`
+	DeltaUSD *float64 `json:"delta_usd,omitempty"`
 }
 
 type Page struct {
@@ -83,6 +84,7 @@ type Page struct {
 type mark struct {
 	hash  string
 	state string
+	usd   *float64
 }
 
 type snapshot struct {
@@ -137,7 +139,7 @@ func (f *Feed) Read(scope, method string, params Params, rows []Row, now time.Ti
 		if i > 0 && rows[i-1].ID == row.ID {
 			return Page{}, ErrParams
 		}
-		current.rows[row.ID] = mark{Revision(row), row.State}
+		current.rows[row.ID] = mark{Revision(row), row.State, row.USD}
 		if row.Kind == "decision" {
 			decisions = append(decisions, row)
 			p.Counts[row.State]++
@@ -270,10 +272,15 @@ func diff(previous map[string]mark, rows []Row, current map[string]mark) []Event
 			kind = "new_ask"
 		case row.State == "merged" && old.state != "merged":
 			kind = "merged"
-		case row.Kind != "decision" && ((row.State == "done" && old.state != "done") || (row.Kind == "chat" && row.State == "idle" && old.state == "working")):
+		case row.Kind != "decision" && ((row.State == "done" && old.state != "done") || (row.Kind == "chat" && row.State == "idle" && (old.state == "working" || old.state == "needs_you" || old.state == "starting"))):
 			kind = "finished"
 		}
-		out = append(out, Event{ID: row.ID, Kind: kind, Row: &row})
+		event := Event{ID: row.ID, Kind: kind, Row: &row}
+		if kind == "spend" && old.usd != nil && row.USD != nil {
+			delta := *row.USD - *old.usd
+			event.DeltaUSD = &delta
+		}
+		out = append(out, event)
 	}
 	slices.SortFunc(out, func(a, b Event) int { return strings.Compare(a.ID, b.ID) })
 	return out

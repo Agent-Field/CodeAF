@@ -16,7 +16,11 @@ import (
 	"github.com/Agent-Field/codeaf/internal/relay"
 )
 
-const phoneStreamTimeout = 10 * time.Second
+const (
+	phoneFirstReadTimeout = 10 * time.Second
+	phoneNextReadTimeout  = 25 * time.Second
+	phoneReadsPerStream   = 128
+)
 
 func (r *Runner) serveLive(ctx context.Context) {
 	for ctx.Err() == nil {
@@ -72,38 +76,51 @@ func (r *Runner) acceptPhoneStreams(ctx context.Context, registration *relay.Reg
 
 func (r *Runner) servePhoneStream(ctx context.Context, stream io.ReadWriteCloser) {
 	defer stream.Close()
-	ctx, cancel := context.WithTimeout(ctx, phoneStreamTimeout)
+	timeout := phoneFirstReadTimeout
+	var client string
+	for range phoneReadsPerStream {
+		if !r.servePhoneRequest(ctx, stream, timeout, &client) {
+			return
+		}
+		timeout = phoneNextReadTimeout
+	}
+}
+
+func (r *Runner) servePhoneRequest(ctx context.Context, stream io.ReadWriteCloser, timeout time.Duration, boundClient *string) bool {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
 	challenge, err := clientproto.NewNonce()
 	if err != nil {
-		return
+		return false
 	}
 	if n, err := stream.Write(challenge[:]); err != nil || n != len(challenge) {
-		return
+		return false
 	}
 	body, err := clientproto.ReadLiveFrame(stream, clientproto.MaxLiveRequest)
 	if err != nil || len(body) <= clientproto.LiveClientIDSize {
-		return
+		return false
 	}
 	client := string(body[:clientproto.LiveClientIDSize])
+	if *boundClient != "" && *boundClient != client {
+		return false
+	}
 	sealed := body[clientproto.LiveClientIDSize:]
 	self := r.cfg.Signer.Cert().DeviceID()
 	secret := r.secretKey()
 	peer, reply, ok := r.authenticatedPhoneRead(ctx, client, self, *challenge, sealed, &secret)
 	if !ok {
-		return
+		return false
 	}
+	*boundClient = client
 	response, err := clientproto.SealLiveReply(*challenge, client, self, reply, &peer, &secret)
 	if err == nil && len(response) > clientproto.MaxLiveReply {
 		reply.Result = nil
 		reply.Error = "response_too_large"
 		response, err = clientproto.SealLiveReply(*challenge, client, self, reply, &peer, &secret)
 	}
-	if err == nil {
-		_ = clientproto.WriteLiveFrame(stream, response, clientproto.MaxLiveReply)
-	}
+	return err == nil && clientproto.WriteLiveFrame(stream, response, clientproto.MaxLiveReply) == nil
 }
 
 func (r *Runner) authenticatedPhoneRead(ctx context.Context, client, self string, challenge [clientproto.NonceSize]byte, sealed []byte, secret *[32]byte) ([32]byte, clientproto.LiveReply, bool) {
