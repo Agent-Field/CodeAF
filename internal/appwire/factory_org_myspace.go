@@ -65,6 +65,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgMySpace)
+		hello = withFeature(hello, FeatureOrgChatTransitions)
 	}
 	return hello
 }

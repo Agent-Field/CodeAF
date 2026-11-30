@@ -56,6 +56,7 @@ decides which combinations are accepted.
 | `agents.entries` | `in.EntriesParams` | `EntriesResult` |
 | `agents.errand` | `in.ErrandParams` | `Errand` |
 | `agents.errand.models` | `in.ErrandModelsParams` | `ErrandModels` |
+| `agents.hosted_list` | `{org}` | `HostedListResult` |
 | `agents.idle` | `{days}` | `IDsResult` |
 | `agents.labels` | `{ids}` | `AgentLabels` |
 | `agents.list` | `in.AgentsListParams` | `AgentsResult` |
@@ -85,6 +86,23 @@ decides which combinations are accepted.
 | `agents.steer` | `in.sayTo` | `Empty` |
 | `agents.stop` | `in.IDParams` | `Empty` |
 | `agents.suggest_reply` | `in.ReplySuggestionParams` | `ReplySuggestion` |
+
+The `agents.hosted` feature enables `agents.hosted_list` and the optional
+`org` connection ID on `agents.create`. The hosted list returns the caller's
+own and shared chats, newest first. Its `available` field is true when the
+organization's server serves hosted chats. A server with hosted chats off
+returns an empty `agents` array and `available: false`. The server's
+`hosting` policy object is included when supplied. Authentication failures
+answer `signed_out` and transport failures answer `unreachable`.
+
+Hosted rows carry `hosted` facts and use a self-describing
+`<session>_<connection>` ID. `hosted.verbs` is what the organization's server
+says the person may do in that chat, taken from the `verbs` of the server's
+list row as it stood when the list was read; the app works nothing out from a
+role name, and a row the server sent no verbs for reads `["view"]`. The
+server's wire enforces the verbs whatever a window shows. `agents.open` attaches that session's wire and
+`agents.close` releases it. Use `agents.stop` to interrupt its current turn.
+`agents.list` stays scoped to chats on this computer.
 
 `agents.stop` is a bounded stop. It interrupts the running turn and answers at
 once; a turn that has still not let go ten seconds later (one parked on a wait
@@ -415,6 +433,9 @@ keeps the value in a private file the agent's commands read (the model's own
 | method | params | result |
 |---|---|---|
 | `chats.list` | `{}` | `ChatsResult` |
+| `chats.live_keyboard` | `ChatLiveKeyboardParams` | `ChatLiveKeyboardResult` |
+| `chats.open_live` | `ChatOpenLiveParams` | `ChatOpenLiveResult` |
+| `chats.read` | `ChatReadParams` | `ChatReadResult` |
 | `chats.preview` | `{cell}` | `{last_user?: string, last_assistant?: string}` |
 | `chats.send` | `ChatSendParams` | `ChatSendResult` |
 
@@ -432,8 +453,19 @@ keeps the value in a private file the agent's commands read (the model's own
 | method | params | result |
 |---|---|---|
 | `devices.list` | `in.DeviceListParams` | `DevicesResult` |
+| `devices.permit` | `in.DevicePermitParams` | `DevicePermitResult` |
 | `devices.remove` | `in.DeviceRemoveParams` | `DeviceRemoveResult` |
 | `devices.rename` | `in.DeviceRenameParams` | `DeviceRenameResult` |
+
+## clients methods
+
+A computer that serves paired phones announces `clients.manage` in `hello.features`; one that does not refuses these methods as unknown. A phone is listed by its device id, its name, the methods and reads it was enrolled for and whether it is paused, never with a key or a secret. Pairing a phone is not a method here: it goes through the pairing link a person approves.
+
+| method | params | result |
+|---|---|---|
+| `clients.list` | `{}` | `{clients: PairedClient[]}` |
+| `clients.pause` | `{id, paused}` | `{}` |
+| `clients.unpair` | `{id}` | `{}` |
 
 ## factory methods
 
@@ -530,8 +562,11 @@ keeps the value in a private file the agent's commands read (the model's own
 | `factory.org_workstream_overview_get` | `in.OrgTasksParams` | `json.RawMessage` |
 | `factory.org_workstream_task_work` | `in.OrgTaskWorkParams` | `OrgTaskWork` |
 | `factory.org_workstream_task_steer` | `in.OrgTaskSteerParams` | `OrgTaskWork` |
-| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others}` |
+| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
+| `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
+| `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
+| `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
@@ -706,6 +741,7 @@ keeps the value in a private file the agent's commands read (the model's own
 | `factory.repo_read` | `in.FactoryRepoReadParams` | `FactoryRepoRead` |
 | `factory.repo_set` | `in.FactoryRepoSetParams` | `FactoryRepoSetDone` |
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
+| `factory.repos_refresh` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.revoke_sessions` | `in.FactoryAdminParams` | `FactoryAdminDone` |
 | `factory.rules` | `in.FactoryRef` | `FactoryRules` |
 | `factory.rules_set` | `in.FactoryRulesSetParams` | `FactoryRules` |
@@ -745,6 +781,14 @@ keeps the value in a private file the agent's commands read (the model's own
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+`factory.repos_refresh` in `hello.features` says the engine serves
+`factory.repos_refresh {factory}`. It reads `GET /v1/repos?refresh=1` with the
+same caller and returns the same `FactoryRepos` shape as `factory.repos`.
+The factory waits for an active discovery or starts one if at least 30 seconds
+have passed since the last discovery started. During the cooldown it returns
+the saved list. Older factories ignore the query and return their ordinary list.
+Clients can use `factory.repos` when the engine omits the feature.
 
 An engine whose hello carries the features `factory.default_budget`,
 `factory.auto_start_cap` and `factory.default_model` serves
@@ -1112,9 +1156,14 @@ names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 removes a person, their space goes to the heir as one private workstream named
 "<handle>'s space". `factory.org_workstream_chats {id}` `GET .../chats` lists the
 caller's own chats in a workstream (`{chats: [{id, title, state, created_at,
-updated_at}]}`, newest first) and, metadata only, everyone else's there (v2 ruling C10:
-`others: [{id, workstream, title, owner, owner_name?, state, last_activity}]`, newest
-activity first; never a line of what is said; always empty in a space). `id` is the
+updated_at}]}`, newest first) and, metadata only, the chats of others that the
+caller may view (`others: [{id, workstream, title, owner, owner_name?, state,
+last_activity}]`, newest activity first; never a line of what is said; always empty
+in a space). A chat is private by default (the policy's default for chats), and a
+private chat is listed only to its owner and to the people it is shared with, so
+`others` is empty until someone shares a chat with the caller; v2 ruling C10 once
+listed every chat of a shared workstream here whatever its own privacy, and no longer
+does. The list is decided by the same decider as `factory.org_grants`. `id` is the
 `chat_id` on the tasks and files that chat made. `factory.org_workstream_chat_new {id, title?}` `POST
 .../chats` (`edit`) makes one (`ch_` and 26 letters or digits; an empty title is the
 first message's first line). `factory.org_workstream_agent`, `_send` and `_stop` take
@@ -1123,11 +1172,42 @@ chat, and every turn in a space, runs on the server whatever `agent_runner` says
 `org_myspace`, the operator is no longer told a private workstream or canvas exists:
 the `name_only` row is gone.
 
+With `org_chat_transitions` and the server's `actions` flags, a chat owner can POST
+to `.../chats/{chat}/project`, `.../chats/{chat}/always-on`, or `.../chats/{chat}/crew`.
+The project route creates a project and moves the chat through the usual resource
+move. The other routes preserve the chat and keep the new doer under the caller's
+agents. Only the crew made in a project is also listed as a project doer. The chat's
+access settings are retained. These actions require an idle chat. The Work list uses
+`factory.org_move` with kind `chat` and a project or My space destination.
+
+A server with hosted chats on (`CODEAF_HOSTED_URL`, deploy/org/README.md) also posts what
+every hosted chat's model calls cost to the caller's space: one spend row per call, `chat`
+`hosted:<chat id>` (`hosted:<chat id>:own` when the call used the person's own key), so
+`spent_usd` and `at_limit` above count them and a person at `limit_usd` has their hosted
+chat refused with "You have reached your monthly limit of $L, so this chat is paused. The
+organization's operator can raise it in Settings." (HTTP 402 from the model door, whose every
+error carries `"door":"organization"` in its envelope so a client shows the sentence as written
+rather than as a payment failure; a chat's own cap, `CODEAF_HOSTED_SESSION_CAP_USD`, default 5, refuses with "This chat has reached its
+spending limit of $C, so it is paused. Start a new chat to carry on."). These are HTTP
+routes of the organization server with no engine method yet, answered only to a signed-in
+person and only about them: `GET /v1/hosted/keys` answers `{keys: [{provider, last4, at,
+source}]}` (`provider` is `openrouter` or `github`, `source` is `own` or `sign-in`, never
+the key), `PUT /v1/hosted/keys/{provider}` with `{key}` answers 204 (409 "This server cannot
+keep personal keys safe yet, so it did not store yours. Its operator can set that up." when
+the server has no `CODEAF_SERVER_KEY`), `DELETE /v1/hosted/keys/{provider}` answers 204, and
+`GET /v1/hosted/audit` answers `{entries: [{at, person, chat, kind: "git", host, repo,
+service}]}`, the caller's own latest git operations. A chat reaches git through
+`/v1/hosted/git/<host>/<owner>/<repo>.git/...`, authenticated by the chat's own model access
+as the password; the server adds the person's GitHub access upstream.
+
 An engine whose hello carries `org_access` serves an organization's access policy and the
 grants on its things. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
 member: `{rev, roles: [{name, verbs}], owner_role, org_role, defaults: {<kind>: {visibility}},
 sharing: {who}, operator: {role, sees_private, may_govern}, agents: {may_create, may_share,
-may_grant, default_scope, scopes?}}`, and the default policy when none was ever saved, which
+may_grant, default_scope, scopes?}, chats?: {move_by?, approvals_by?, wake_by?}}` (`chats` is present only when set, and
+each field only when set: `move_by` is `owner`, the default, or `manage`, who may move a chat; `approvals_by` is `owner`, the
+default, or `answer`, who approves a tool call in a shared hosted chat; `wake_by` is `view`, the default, `run` or `owner`, who
+may start a hosted chat that is not running), and the default policy when none was ever saved, which
 is how the server behaved before policies existed. A role is a named bundle of verbs from a
 closed list (`view`, `comment`, `edit`, `run`, `steer`, `answer`, `share`, `manage`), every
 role holds `view`, and the four names `view`, `comment`, `edit` and `full` are kept. Only
@@ -1159,6 +1239,28 @@ its own methods and answers `conflict` naming them.
 | `factory.org_transcript {kind, id, since?}` → `GET /v1/resources/{kind}/{id}/transcript` | Reads a registered chat or session through the current view permission. Answers `{kind, id, state, seq, entries}`. With `since`, entries begin after that sequence number. The transcript offers read access only. A missing or inaccessible resource returns `not_found`. |
 | `resource.changed {kind, id}` | A chat move or a lapse of a grant on a registered resource reaches the combined old and new audience. Canvas and workstream grant lapses emit `canvas.changed` and `workstream.changed`. |
 
+An engine whose hello carries `org_bots` can manage bot identities on an organization
+server. The server returns each secret in its minting answer once. Lists show token
+metadata and a short hint.
+
+| method | HTTP request | Server behavior |
+| --- | --- | --- |
+| `factory.org_bots` | `GET /v1/bots` | Lists the caller's bots and their token metadata. The operator sees all bots. |
+| `factory.org_bot_new {name, scope?}` | `POST /v1/bots` | Creates a bot and returns `{bot, token}`. The optional scope names a current organization role. |
+| `factory.org_bot_token_new {bot, label?, expires_at?}` | `POST /v1/bots/{bot}/tokens` | The bot's creator mints a token. The response includes `token_id` and `token`. |
+| `factory.org_bot_token_revoke {bot, token}` | `DELETE /v1/bots/{bot}/tokens/{token}` | The creator or operator revokes a token by ID. |
+| `factory.org_bot_remove {bot}` | `DELETE /v1/bots/{bot}` | The creator or operator removes a bot and ends its tokens. |
+
+Who an organization server takes a request to be: a person's token or sign-in, a
+bot's token, or, only where `loopback_trust` is on (solo by default, off on a team
+server), a request from the server's own computer. A request carrying a forwarding
+header is never from the server's own computer unless a listed proxy names a
+loopback client in `X-Forwarded-For`. Registering a runner (`POST /v1/workers/attach`
+and `POST /v1/runners/attach`) follows the same setting: with it off, a runner
+presents the host's access token or a signed-in person's session even from the
+server's own computer, and names its handle unless its session does; with it on,
+nothing changes. A bot token is refused there.
+
 An engine whose hello carries `org_agents` keeps an organization's agents: a name and
 instructions one person made in their space. `factory.org_agents` `GET /v1/agents`
 answers `{agents: [{id, name, instructions?, owner, owner_name?, roster?, team?, mine?,
@@ -1184,7 +1286,7 @@ no longer usable there is refused (`conflict`). When the operator removes a pers
 their agents go to the heir.
 
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
-`GET /v1/org` answers `{name, description?, set_up, by_hand?}` to anyone signed in;
+`GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
 `factory.org_profile_set {name?, description?}` `PUT /v1/org` is the operator's "Start your
 organization" (a name of 1 to 40 characters, a line of at most 200 that every Afi on the
 server is told). `factory.org_setup {since?}` `GET /v1/org/setup` is the operator's own
@@ -1258,7 +1360,9 @@ and the task `id`, the same words the desk's Tauri `workstream_task_*` commands 
 and a task and an event are the server's shapes passed through whole: a task is `{id,
 ws, rev, title, request, owner, done_by, came_from, state, state_reason?, step?,
 waiting_on, due?, group?, results, check?, ask?, cost_usd?, created_by, created_at,
-updated_at, done_at?, answered_by?, handed_by?, for_you?, stopped_by?, run?, queue?}`, `state` one of `up_next`, `running`, `needs`,
+updated_at, done_at?, answered_by?, handed_by?, for_you?, stopped_by?, run?, queue?,
+title_by?, request_by?}`, `title_by` and `request_by` being who last wrote each (`person`,
+`afi`, …; server-written only, absent on older tasks), `state` one of `up_next`, `running`, `needs`,
 `done`, `failed`, `interrupted`, `stopped` (Stopped by you, to `stopped_by`; Stopped by
 <name> to everyone else), `no_report` (Didn't report back); an event is `{id, task, at, by, kind, text, steps?, duration_s?, offer?,
 undo_until?, option?, mentions?}`, `option` being the chosen answer's id on an `answered` event; a
@@ -1279,7 +1383,11 @@ their own hand. `for_you` is the reader's own and never kept: `{comments, mentio
 last}`, the unread `comment` lines of the last fourteen days on a task the reader owns
 or that name the reader with @, not their own, and the newest of them as `last`.
 `_task_create {ws, title, request?, owner?, done_by, came_from?, waiting_on?, due?,
-group?, state?}` `POST` (`edit`) answers the task, 201; whoever asked owns it, work
+group?, state?, words_by?}` `POST` (`edit`) answers the task, 201; `words_by: "afi"` says
+the desk's Afi wrote the title and request through the person's token, and only ever lowers
+trust in them (the server agent's web_fetch follows an address only in words a person wrote);
+`"person"` or leaving it out changes nothing, and `_task_update` and `_workstream_request`
+take it the same way; whoever asked owns it, work
 from the Factory or a standing order goes to the workstream's default owner, and a
 group named without an id joins that workstream's group of the same name and kind.
 `_task_update {ws, id, rev, ...change}` `PATCH If-Match: rev` (`edit`; rev 0 for a
@@ -1324,6 +1432,11 @@ stop it first), a `done` one (403) or a Factory task (403); a person not in the
 workstream or an agent not on its list is 422. Work that ended without finishing goes
 back to `up_next`, the owner is unchanged, and the thread gains a `handed` line "from
 <old doer> to <new doer>".
+`org_task_crew_doer` adds `done_by {kind:"crew", crew_id, name}` for a crew on the
+project's list. The task still has its own owner and run. A desk passes
+`task_crew_doer: true` beside `connection`, which sends `X-Codeaf-Task-Crew-Doer: 1`
+to the server. Earlier app clients read a crew as `{kind:"agent", agent_id, name,
+crew:true}`.
 Send back is `state`
 `up_next` on a `done` task by someone other than its owner, or with a `state_reason`:
 anyone who edits may do it (a person task included), and the thread line and the
@@ -2914,6 +3027,58 @@ per-million figure, so both prices are absent, from a connected service as
 from any other. Prices are rounded to a billionth of a dollar per million, so
 $0.10 goes out as `0.1`.
 
+A `Model` may also carry `limits`, a list of `ModelLimit` saying where the model
+falls short of what the app asks of one. The engine reports the facts and the
+app words the warning. `limits` is absent when nothing is known against the
+model, and today only a model of an Ollama service (provider `ollama`) can carry
+one: on each `models.list` the engine asks that server's own API, at the
+service's address without its `/v1`, what it runs now (`GET /api/ps`) and what
+it says about each of its listed models (`POST /api/show`). Each question waits
+at most 300 ms, all of them 600 ms, inside the list's three seconds; a server
+that is absent, refuses or answers in an unknown shape reports no limit.
+
+| `kind` | sent when | other fields |
+|---|---|---|
+| `small_window` | a window the server is known to give the model is under `needs` | `window`, `needs`, `source`, and `most` when known |
+| `no_tools` | the server lists the model's capabilities and `tools` is not among them | none |
+
+`needs` is the window the app's prompts ask for, 32000 tokens (the engine's lean
+threshold). `source` says how `window` is known: `loaded` (the server is running
+the model with this window and its Modelfile sets no `num_ctx`), `modelfile`
+(its Modelfile sets `num_ctx`, which overrides the server's own setting and is
+what the app's next turn loads the model with, since the engine's requests set
+no window; `window` is the Modelfile's figure whether or not the model is
+loaded, because a running window may be another client's) or `last_loaded` (not
+loaded, nothing sets it, and `window` is what this engine last saw the server
+running the model with in `GET /api/ps`, at a list). A window of `needs` or more
+is no limit; a Modelfile's figure is judged clamped to `most`, as the server
+clamps it, so a Modelfile asking for more than the model can hold still has a
+`small_window` when `most` is under `needs`. A model that is not loaded, sets no
+`num_ctx` and has not been seen running has no `small_window`: the server
+decides its default window when it loads a model, from the machine's memory or
+the person's setting, and its API does not say what that will be. The engine
+remembers each model's last window per service address for as long as it runs,
+not on disk, and at most a few hundred models' windows, dropping the oldest.
+`most` is the most the model itself can hold, when the server says. A model the
+server only forwards to another machine has no `small_window`. A server that
+sends no capability list has no `no_tools`, and a model whose capability list
+lacks `completion` (an embedding model) has no limits at all. A list that runs out of time before
+it can ask about a model repeats that model's limits from the last list that
+could. Engines before `last_loaded` could send `source` `default` with no
+`window`; an app reads it as nothing measured and shows no warning for it.
+
+When a turn ends on an Ollama model the server was not running at the last
+`models.list`, or one that list gave a `small_window` of a size other than the
+one it had when a turn last raised such a notice, the engine emits
+`models.changed` once for that turn: the turn loaded the model, or may have
+reloaded it with a larger window after the person raised Ollama's setting, so
+the next list reads the window the server really gave it. A small window that
+stays the same raises one notice, not one per turn. A model the server lists as
+running without a window is not counted as not running, and a model the list
+after such a notice still finds not running raises no further notice for not
+running until a list sees it running. A turn of a hosted chat, which runs on
+its organisation's server, raises none.
+
 ## orders methods
 
 | method | params | result |
@@ -2930,6 +3095,41 @@ $0.10 goes out as `0.1`.
 | `orders.run` | `{id, run, verdict}` | `OrderResult` |
 | `orders.runs` | `{id, limit}` | `RunsResult` |
 | `orders.stop` | `in.orderAt` | `OrderResult` |
+
+### Orders that ask first: one waiting run, "Go, and stop asking", trust
+
+A work order that is not yet trusted (`trust` `asks_first` or `earning`) parks each run
+it starts as the Ask `order:<run>` "Run … now?" (`subkind` `order_run`) and starts it
+only on the person's word. A reminder, and a watch that only looks, never ask.
+
+**One run waits per order.** A slot that comes while a run of the order is waiting is
+passed over with nothing queued, and the store itself refuses a second waiting run: one
+that would wait beside another ends at once, `outcome` `skipped`, `result` `skipped`,
+`line` "folded into the run already waiting for you", and the run that was waiting keeps
+its id and the time it began to wait, so an answer already on its way to it still lands.
+`asks.list` and the order's `asking` show exactly that one run, and a go runs the work
+once: any other run of the order still waiting (an older engine could leave several) is
+folded into the one answered. A run that was granted and is queued or running is not
+waiting. A go given late works on what is true when it is given: the work, and a watch's
+look, begin after the go.
+
+**`orders.always`.** An engine whose hello carries `orders.always` also takes the verdict
+`always`, "Go, and stop asking", on `orders.run {id, run?, verdict: "always"}` and as the
+option `always` of `asks.answer` on `order:<run>`. It runs that run once, counts it as one
+go, and sets the order `trusted`, so its next slots start without asking. The Ask's options
+are then, in order, `go` "Go", `always` "Go, and stop asking", `skip` "Skip this one",
+`not_right` "Not right". Against an engine without the feature the verdict is `bad_params`
+("verdict is go, skip or not_right"); a surface draws the button only when hello names it.
+Once the run has left, an answer given at another door reads `always` where the order is
+now trusted with fewer than `trust_after` go's.
+
+**Trust releases the waiting run.** When an order becomes `trusted` (`orders.change` or
+`orders.ratify` with `edits {trust: "trusted"}`, or `always`) while a run of it is waiting,
+that run starts as a go would start it, in the same write, without counting a go; no
+trusted order is left with an open Ask. A paused order keeps its waiting run waiting.
+`orders.ratify` with `edits {trust: "trusted"}` on a proposed work order saves it active
+and trusted, and its first run starts with no Ask; `asks_first`, or no `trust`, keeps the
+default, which asks first. `trust` `earning` is never set by an edit.
 
 ## ping methods
 
@@ -3089,6 +3289,26 @@ calls; saved knowledge and explicit keeps remain available. Calls already in
 flight finish and are billed. Terminal Build saves an explicit on.
 `cost_note` is the shared `config.MemoryCostNote` disclosure, including the example
 of one small DeepSeek V4.1 Flash job at 39% ($0.0124 of $0.0315).
+
+An engine whose hello carries `settings.remote_control` includes
+`remote_control: bool` in Settings (`settings.get`, `settings.set`, and
+`settings.changed`), always, off as `false`, and `remote_control_pinned_by:
+string` only when an environment variable fixes the value, which makes the
+switch read only. It is the row the terminal's Settings > Devices tab writes, in
+the engine's own profile. `settings.set` takes optional `remote_control: bool`;
+any non-boolean, including null, is `bad_params`, and so is the field sent to an
+engine without the feature (`settings has no field remote_control`), so a window
+draws the switch only when the word is in the hello. A write the environment
+pins is refused whole, before any other field of the patch lands, as
+`bad_params` with `Remote control is set by CODEAF_REMOTE_CONTROL`. ON applies
+to chats opened afterwards: the holder door starts with the next chat the
+desktop opens, and chats already open stay as they were. `chats.live` and
+`devices.permit` are announced in the hello, which is read once when the engine
+starts, so they appear only after the engine restarts; a window that finds the
+switch and `devices.permit` disagreeing says so and offers the restart. OFF
+applies at once: the door stops handing chats out and every view another
+computer has of a chat this desktop holds is ended (that computer reads it as the
+chat closing); the desktop's own chats go on and keep what was said.
 
 An engine whose hello carries the feature `settings.models.auxiliary` adds a
 fourth role to the task models: `roles.auxiliary` in `settings.models.get` (and
@@ -3544,6 +3764,33 @@ chat, not the computer, is the address: a message not yet taken goes to
 whichever computer holds the chat when it is read, including the sender after a
 move. Only an engine that keeps the chat list (the app) takes messages.
 
+`chats.read {cell, before?, limit?}` answers `{entries, more, before?, head,
+sealed_at_ms?, fetched_bytes}`: one page of the transcript of a chat another
+computer holds, as that computer last sealed it, without taking the chat. A
+turn running there now is not on it. `entries` are the same `Entry`
+`agents.entries` answers for a local chat, oldest to newest within the page;
+the first call (no `before`) is the newest page, and `before` from a page is
+the opaque cursor of the next older one, read at the same `head` even after
+newer turns land. `more` is false once a page reaches the start. A page holds
+at least `limit` entries (default 50) unless it reaches the start, and never
+splits a turn, so it can hold more. Entry ids are unique within a page read;
+a client replaces its pages when `head` changes. Turn footers, notices and tool
+output facts are local records and are not on a remote page. `fetched_bytes`
+is what the call pulled from the relay (0 when every byte was held). It fetches
+only the transcript's own objects and the chunks under the page, into the
+store a later `agents.take` of the chat fetches into, so continuing the chat
+afterwards copies only the rest. No lease is taken, nothing is restored, no
+agent is opened. `chats.read.paged` in `hello` says the method exists: only
+when a relay is configured and the engine's furrow can read one path of a
+snapshot. It is a word of its own. The older `chats.read` word means something
+else and is advertised on its own terms: that `agents.entries` on a remote row
+follows a saved remote head without taking the chat. An engine may say either,
+both or neither, so a client checks `chats.read.paged` before calling the
+`chats.read` method and `chats.read` before relying on `agents.entries` for a
+chat held elsewhere. The `chats.read` method and the older `chats.read` hello word
+are different things that share a name: the method reads a page, and the word only
+says `agents.entries` follows a saved remote head.
+
 `chats.crew` in `hello` says every `chats.list` row and `chat.changed` row
 carries the crew its chat belongs to on its holder, additively: `crew` (the
 crew id), `crew_name`, `crew_manager:true` for the crew's manager chat (the one
@@ -3562,6 +3809,58 @@ it, and `agents.take` still moves one member as a single chat.
 Example row: `{"cell":"01M7H89T8KA9W804DZX67NFAAT","title":"Todo CLI in
 Python","here":false,"status":"running","crew":"da48d479ea82","crew_name":"Todo
 crew","crew_manager":true,...}`.
+
+Remote control (a live view). `chats.live` in `hello` says `chats.open_live
+{cell}` and `chats.live_keyboard {agent, take?}` exist and rows may carry
+`can_live:true`. It is absent unless the engine can dial the live door AND the
+person turned Remote control on, so a client that never sees it must never send
+either call. `can_live` is true on a row whose chat another computer holds and
+runs while that computer is online. `chats.open_live` opens that chat WITHOUT
+moving it and answers an `agent`, a local-looking one: its `location` carries
+`here:false`, the chat's `cell`, `holder`, `can_take` and `seen` as for any held
+chat (so `agents.take` still works from it) plus `live`. Everything the app does
+in a chat is the agent's own call: a live send is `agents.send` on that agent,
+never `chats.send`; steer, queue, stop, close and `asks.answer` likewise; older
+messages are `agents.entries {before, limit}`. Opening it again is how a view
+that detached or went offline is repaired, and answers the same agent id. It
+refuses with `not_found` (the chat is not listed), `unreachable` (the computer
+is not on, is not running that chat, or needs a restart, each in its own
+sentence), or `conflict` (that computer does not share its chats with this one,
+or this computer was removed). Every refusal carries the sentence a person
+reads and `detail:{kind:"live_refused", reason}` with the closed reason.
+
+`location.live` is `{state, driver?, road?, seen_at?, permit?}`. `state` is
+`live`, `reconnecting`, `offline`, `idle` (the view detached after ten quiet
+minutes and sent nothing first) or `watching` (the holder allows reading and not
+typing, or its daily allowance is used). `driver` is `{yours?, machine?, here?}`
+and is present only when another window holds the keyboard; `chats.live_keyboard
+{agent, take:true}` asks for it and answers `{driver}`. `road` is `relay`.
+`seen_at` is RFC 3339. `permit` is `{watch, drive, reason?}`; `reason` is the
+finished sentence for why typing is off, shown verbatim. Every change to any of
+these arrives as one `agent.changed` carrying the whole agent; there is no new
+event and no field on `turn.delta` or `turn.thinking`. A live agent is left out
+of `agents.list`.
+
+`location.keyboard` is `{yours?, machine?, here?}`, the same three words as a
+live view's `driver`, on a chat THIS computer holds and runs when another window
+than the one drawing it has the keyboard: another of the person's computers that
+took it, or another window here. It rides on the existing `agent.changed` of
+that agent and nowhere else, with Remote control on (`chats.live` in `hello`);
+absent says the window drawing the chat holds the keyboard, which is every chat
+nobody else has joined, and with Remote control off no agent ever carries it. A
+window that sees it draws who is typing and offers one button, which is
+`chats.live_keyboard {agent, take:true}` on the held agent itself (not a live
+one): it asks the engine for the keyboard and answers `{driver}` as it does for
+a live view. A held agent whose chat is not open to other computers answers
+`conflict` as before.
+
+`devices.permit {id, watch?, drive?}` edits ONLY this computer's own book of what
+a paired computer may do in chats here (`devices.permit` in `hello`, absent while
+Remote control is off); a switch left out keeps what it was. Each device row
+then carries `permit:{watch, drive}` (absent on this computer's own row and on a
+removed one). The answer is `{device?, line?}` and `devices.changed` follows
+with the whole roster. A permit edited by the terminal's `codeaf devices permit`
+arrives the same way.
 
 Before a move, a row says what it would copy: `folder` is the name of the
 folder the chat works in on its holder (absent for a chat in its own private

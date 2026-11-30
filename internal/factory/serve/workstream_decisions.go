@@ -296,5 +296,5 @@ func (h *Handler) conflictWorkstreamTask(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.publishTasks(ws, h.orgActor(r), out.Task)
-	h.write(w, http.StatusOK, out.Task)
+	h.write(w, http.StatusOK, taskForClient(r, out.Task))
 }

@@ -51,6 +51,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
+	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/directory"
@@ -62,11 +63,13 @@ import (
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/leave"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/ollamalimits"
 	"github.com/Agent-Field/codeaf/internal/orchestrate"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -103,6 +106,11 @@ const appReleaseWait = 5 * time.Second
 // seventy of [provider.ReceiptWait].
 const appQuitReceiptWait = 3 * time.Second
 
+// inheritLoginPath is a variable so the tests that run the app in this process
+// neither probe the developer's own login shell nor change the test binary's
+// PATH; testenv_test.go swaps it for a no-op.
+var inheritLoginPath = shell.InheritLoginPath
+
 func runApp(args []string) error {
 	localGUI := consumeAppLocalGUI()
 	names := newAppFlags()
@@ -121,6 +129,10 @@ func runApp(args []string) error {
 		_, err = os.Stdout.Write(out)
 		return err
 	}
+	// THE ENGINE'S OWN PATH IS WHAT EVERY AGENT SHELL INHERITS. The desktop app
+	// starts this process with the GUI's minimal PATH, which omits Homebrew's
+	// folders, so it is extended here, once, before anything can start a shell.
+	inheritLoginPath()
 	restoreHome, homeErr := useAppHome(*homeFlag)
 	if homeErr != nil {
 		return homeErr
@@ -174,6 +186,7 @@ func runApp(args []string) error {
 		}
 	}()
 	backend.useSyncDrives(syncDrives)
+	backend.startPhoneRunner()
 	// A chat's banked pipeline line takes the editor's road while the app
 	// holds the factory (factory_recipe_road.go).
 	appPipelineRoad.Store(backend)
@@ -314,6 +327,7 @@ type appConversation interface {
 // new one in a workspace. Minted is a folder this process minted a moment ago
 // for agents.create: nobody else can be holding it, so it is never joined.
 type appOpenAsk struct {
+	Hosted             *appHostedOpen
 	IntentSiblingNames func() []string
 	Models             *session.ConversationModels
 	AutomaticModels    *bool
@@ -334,6 +348,7 @@ type appOpenAsk struct {
 
 // appConn is an opened conversation and the one way to give it back.
 type appConn struct {
+	hosted      *appHostedLink
 	Note        string
 	Interrupted []string
 	// UserMessages comes from the opener's replay, including compacted history.
@@ -361,6 +376,18 @@ type appConn struct {
 	// Lent says this is a factory stage the factory owns, lent as a view
 	// (app_lend.go): its model, posture and budget are not the app's to set.
 	Lent bool
+	// Remote says this is a LIVE VIEW of a chat another computer holds
+	// (app_live_open.go): the conversation runs there, and its model, posture,
+	// budget and client tools are that computer's to set, never this one's.
+	Remote bool
+	// Gone is closed when the connection is released, for what watches it and
+	// must stop with it; nil where nothing does.
+	Gone <-chan struct{}
+	// Held says this desktop keeps the chat behind its holder door
+	// ([appDeskHost]), so another computer may be in it and the keyboard may be
+	// theirs. It is false with remote control off, which is the chat as it
+	// always was.
+	Held bool
 }
 
 type appOpener func(appOpenAsk) (*appConn, error)
@@ -372,13 +399,17 @@ const appHostDialTimeout = 500 * time.Millisecond
 // appHostJoinWait is one budget for discovering and joining an existing host.
 var appHostJoinWait = 5 * time.Second
 
+func appLaunchShape(ask appOpenAsk) *remote.LaunchShape {
+	clock := ask.ClockS
+	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true}
+}
+
 // appOpenInProcess opens a conversation for the app. A saved conversation that
 // a window's host already holds is JOINED there, as a second view of the same
 // conversation, because opening it here as well would be a second writer on its
 // journal. Everything else is built in this process.
 func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
-	clock := ask.ClockS
-	launch := &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true}
+	launch := appLaunchShape(ask)
 	if conn, err := appJoinExisting(ask, launch); conn != nil || err != nil {
 		if err == nil {
 			err = enableAppConversationModels(conn.Conv)
@@ -407,39 +438,52 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		// carry on by itself (appinterrupted.go).
 		HoldInterruptedWork: ask.HoldInterruptedWork,
 	}
+	return appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
+		// THE APP'S OWN OPENER FIRST, so a process half that failed for the
+		// want of a key before the window handed one over is opened again
+		// now; [assembleEngine] then finds it open. Without it a first
+		// message sent after the key arrived failed on the memo's old error.
+		if _, err := openAppEngineProcess(); err != nil {
+			return nil, err
+		}
+		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
+		if err == nil {
+			// In-process chats are the desktop's hot path. Remote surfaces keep
+			// one frame per event until someone measures them.
+			eng.DeltaWindow = remote.DefaultDeltaWindow
+			err = enableAppConversationModels(eng.Agent, ask.Models)
+		}
+		if err == nil && ask.AutomaticModels != nil {
+			if door, ok := eng.Agent.(interface{ SetAutomaticModels(bool) error }); ok {
+				err = door.SetAutomaticModels(*ask.AutomaticModels)
+			} else {
+				err = fmt.Errorf("model selection policy is unsupported")
+			}
+		}
+		return eng, err
+	})
+}
+
+// appOpenAssembled opens the conversation boot builds as the app's own, over
+// one in-process attach, and returns the connection the app holds it by.
+//
+// WHEN REMOTE CONTROL IS ON the conversation is kept by a persistent session the
+// desktop's holder door can hand to another computer's viewer ([appDeskHost]);
+// when it is off, or the door could not start, it is the loopback it has always
+// been. Either way the connection's release ends the chat, and what the app sees
+// through it is the same.
+func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engine, error)) (*appConn, error) {
 	// The agent this boot built, kept so the app can tell when somebody else
-	// closes it (below). Boot runs once, before Loopback returns.
+	// closes it (below). Boot runs once, before the attach returns.
 	var booted atomic.Pointer[closedAgent]
-	loop, err := remote.Loopback(hello, remote.Options{
-		Boot: func(h remote.Hello) (*remote.Engine, error) {
-			// THE APP'S OWN OPENER FIRST, so a process half that failed for the
-			// want of a key before the window handed one over is opened again
-			// now; [assembleEngine] then finds it open. Without it a first
-			// message sent after the key arrived failed on the memo's old error.
-			if _, err := openAppEngineProcess(); err != nil {
-				return nil, err
+	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
+		eng, err := boot(h)
+		if err == nil && eng != nil {
+			if c, ok := eng.Agent.(closedAgent); ok {
+				booted.Store(&c)
 			}
-			eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
-			if err == nil {
-				// In-process chats are the desktop's hot path. Remote surfaces keep
-				// one frame per event until someone measures them.
-				eng.DeltaWindow = remote.DefaultDeltaWindow
-				err = enableAppConversationModels(eng.Agent, ask.Models)
-			}
-			if err == nil && ask.AutomaticModels != nil {
-				if door, ok := eng.Agent.(interface{ SetAutomaticModels(bool) error }); ok {
-					err = door.SetAutomaticModels(*ask.AutomaticModels)
-				} else {
-					err = fmt.Errorf("model selection policy is unsupported")
-				}
-			}
-			if err == nil {
-				if c, ok := eng.Agent.(closedAgent); ok {
-					booted.Store(&c)
-				}
-			}
-			return eng, err
-		},
+		}
+		return eng, err
 	})
 	if err != nil {
 		return nil, err
@@ -456,13 +500,22 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 	release := func() {
 		once.Do(func() {
 			close(stop)
+			// OFF THE DOOR FIRST, so nobody joins a chat that is closing.
+			held.drop()
+			held.endViewers()
 			recordFinalSaveFailure(loop.Close())
+			held.close()
 		})
 	}
 	if c := booted.Load(); c != nil {
 		watchAgentClosed(*c, stop, release)
 	}
-	return appConnOf(loop.Client, release, true), nil
+	conn := appConnOf(loop.Client, release, true)
+	if held != nil {
+		// WHAT WATCHES THE KEYBOARD STOPS WITH THE CHAT ([appBackend.watchHeldDriver]).
+		conn.Held, conn.Gone = true, stop
+	}
+	return conn, nil
 }
 
 // appJoinExisting joins only a conversation an engine already holds.
@@ -597,6 +650,18 @@ func appConnOf(client *remote.Client, release func(), assembled bool) *appConn {
 
 // appBackend is the [appwire.Engine] over this process's conversations.
 type appBackend struct {
+	// clientRunner is open while sync is on and this computer has a shared identity.
+	clientRunner     atomic.Pointer[clientrun.Runner]
+	clientInit       sync.Mutex
+	clientCancel     context.CancelFunc
+	clientDone       chan struct{}
+	clientPhonesStop func()
+	clientNamesMu    sync.Mutex
+	clientNames      map[string]string
+
+	// Hosted views go straight to the wire and stay out of local inventory.
+	hostedAgents   map[string]*appAgent
+	hostedEmit     appwire.Emitter
 	clientTools    appClientTools
 	libraryWatch   sync.Once
 	libraryInboxMu sync.Mutex
@@ -681,7 +746,7 @@ type appBackend struct {
 	emit       appwire.Emitter
 	open       appOpener
 	// listModels answers models.list for checks that must agree with it (a
-	// factory step's model); nil is [appBackend.ListModels]. Tests set it.
+	// factory step's model); nil is [appBackend.offeredModels]. Tests set it.
 	listModels func() ([]appwire.Model, error)
 	now        func() time.Time
 	// after is the claim-expiry clock, replaceable without sleeping in tests.
@@ -690,6 +755,14 @@ type appBackend struct {
 	footerMu      sync.Mutex
 	turns         atomic.Uint64
 	assembled     atomic.Bool
+
+	// liveMu guards liveHosts, the roads to the other computers this process
+	// holds live views on (app_live_open.go). It is a leaf lock: nothing else is
+	// taken or called while it is held. liveViews counts the live agents, so the
+	// hook every agents.* call goes through costs nothing when there are none.
+	liveMu    sync.Mutex
+	liveHosts map[string]*appLiveHost
+	liveViews atomic.Int32
 
 	// unreadSay is held from working an agent's unread and saved spend out
 	// to saying them, so the last readings the window hears are the latest
@@ -743,7 +816,7 @@ type appBackend struct {
 	spent float64
 	// mint makes a new conversation's folder and answers its transcript path:
 	// the one piece of agents.create that happens before the answer.
-	mint func(workspace string) (string, error)
+	mint func(workspace string, before ...func(string) error) (string, error)
 	// unmint takes back a folder mint made when what it was made for was
 	// refused (appteamstart.go); nil is [appUnmint].
 	unmint func(transcript string)
@@ -796,6 +869,20 @@ type appBackend struct {
 	// stopModelNotices removes the model completion subscription and joins
 	// the initial catalog waiter and cancellable sender when this app closes.
 	stopModelNotices func()
+	// tellModels says models.changed through that subscription's queue;
+	// ollamaRelist is the models of the Ollama service a turn's end should ask
+	// the app to list again (not running, or a small window, at the last list),
+	// ollamaRelisted those a turn has asked that for since, ollamaQuiet those
+	// whose asked-for list still found them unloaded, ollamaToldWindow the
+	// small window the first list after such a notice read, and ollamaSeen
+	// what this app has seen of that service's models, for the lists after
+	// ([appBackend.addModelLimits]).
+	tellModels       func()
+	ollamaRelist     map[string]bool
+	ollamaRelisted   map[string]bool
+	ollamaQuiet      map[string]bool
+	ollamaToldWindow map[string]int
+	ollamaSeen       *ollamalimits.Memory
 	// state is the app's own file: setup, its settings, budgets and raises.
 	state *appState
 	// dayAuth is the daily limit's one-time hand-over from this file's old cap.
@@ -837,6 +924,7 @@ type appBackend struct {
 // appAgent is every agent this process has heard of: listed off the disk,
 // created or opened. live is nil while no conversation is held for it.
 type appAgent struct {
+	hosted *appHostedRef
 	// syncGate keeps startup facts ahead of later live drive notices.
 	syncGate      sync.Mutex
 	syncOutage    bool   // guarded by syncGate
@@ -846,6 +934,13 @@ type appAgent struct {
 	// viewOpen preserves the person's open view through idle sweeps. Retiring
 	// it would let its next read immediately take back the released hold.
 	viewOpen bool
+	// liveRemote is set once the agent has been opened as a live view of a chat
+	// another computer holds (app_live_open.go); nil for every other agent.
+	liveRemote *appLiveRemote
+	// heldKeyboard is who holds the keyboard of this chat when it is held here
+	// and another window than the desktop's own has it (app_held_keyboard.go);
+	// nil says the desktop's window holds it. Guarded by the backend's lock.
+	heldKeyboard *appwire.LiveDriver
 	// crewHeld keeps an established crew hold due after its engine closes.
 	crewHeld bool
 	// What it has said to the person (appunread.go): repliedAt its last
@@ -1127,14 +1222,20 @@ func newAppBackend(emit appwire.Emitter, open appOpener) *appBackend {
 		keys = config.NewAppCredentials()
 	}
 	b := &appBackend{
-		keys:      keys,
-		state:     &appState{},
-		chats:     appChats{publicationWake: make(chan struct{}, 1)},
-		turnLong:  appTurnLong,
-		toolQuiet: appToolQuiet,
-		follows:   map[string]*appFollow{},
-		open:      open,
-		now:       time.Now,
+		keys:       keys,
+		state:      &appState{},
+		chats:      appChats{publicationWake: make(chan struct{}, 1)},
+		turnLong:   appTurnLong,
+		toolQuiet:  appToolQuiet,
+		follows:    map[string]*appFollow{},
+		hostedEmit: emit,
+		open: func(ask appOpenAsk) (*appConn, error) {
+			if ask.Hosted != nil {
+				return ask.Hosted.dial(ask)
+			}
+			return open(ask)
+		},
+		now: time.Now,
 		after: func(d time.Duration, fn func()) func() {
 			t := time.AfterFunc(d, fn)
 			return func() { t.Stop() }
@@ -1169,8 +1270,8 @@ func newAppBackend(emit appwire.Emitter, open appOpener) *appBackend {
 // host's new conversation is minted as, with the workspace stamped as where the
 // person stood. It is a directory and a small file, so agents.create can answer
 // with the agent's lasting id before anything slow happens.
-func appMint(workspace string) (string, error) {
-	place, err := v3NextSessionFrom(session.Place{}, workspace, workspace)
+func appMint(workspace string, before ...func(string) error) (string, error) {
+	place, err := v3NextSessionFrom(session.Place{}, workspace, workspace, before...)
 	if err != nil {
 		return "", err
 	}
@@ -1315,11 +1416,18 @@ func (b *appBackend) rememberRowLocked(a *appAgent, row session.SessionRow, loca
 // find answers the agent for id, reading the disk for one this process has not
 // heard of yet.
 func (b *appBackend) find(id string) (*appAgent, error) {
+	if session, org, ok := appwire.ParseHostedAgentID(id); ok {
+		return b.findHosted(id, appHostedRef{org: org, session: session})
+	}
+	return b.findLocal(id)
+}
+
+func (b *appBackend) findLocal(id string) (*appAgent, error) {
 	var a *appAgent
 	held := false
 	b.locked(func() {
 		a = b.agents[id]
-		held = a != nil && a.transcript != ""
+		held = a != nil && (a.transcript != "" || a.liveRemote != nil)
 	})
 	if held {
 		// A cached transcript is not a lease on another window's working state.
@@ -1421,7 +1529,7 @@ func (b *appBackend) ListAgents(workspace string) ([]appwire.Agent, error) {
 	var beyond []beyondWalk
 	b.locked(func() {
 		for id, a := range b.agents {
-			if !seen[id] && !a.view.FactoryOwned && !factoryOwnedConversation(a.transcript) && (a.live != nil || a.opening) && matches(a.view.Workspace) {
+			if !seen[id] && !a.view.FactoryOwned && !a.liveOnly() && !factoryOwnedConversation(a.transcript) && (a.live != nil || a.opening) && matches(a.view.Workspace) {
 				beyond = append(beyond, beyondWalk{view: a.view, transcript: a.transcript, said: a.saidLocked()})
 			}
 		}
@@ -1473,13 +1581,36 @@ func (b *appBackend) listedView(row session.SessionRow, stale time.Time) appwire
 // agent is named by them. A conversation that cannot be opened says so as a
 // failed turn and a stopped agent.
 func (b *appBackend) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, error) {
+	if ask.Org != "" {
+		return b.createHostedAgent(ask)
+	}
 	prep, err := b.prepareCreate(ask)
 	if err != nil {
 		return appwire.Agent{}, err
 	}
-	view, launch, err := b.createAgentHeld(prep, "")
+	minted := ""
+	if ask.BeforeMint != nil {
+		minted, err = b.mint(prep.resolved, ask.BeforeMint)
+		if err != nil {
+			return appwire.Agent{}, err
+		}
+	}
+	view, launch, err := b.createAgentHeld(prep, minted)
 	if err != nil {
 		return appwire.Agent{}, err
+	}
+	if ask.BeforeStart != nil {
+		if err := ask.BeforeStart(view); err != nil {
+			a := b.agent(view.ID)
+			b.locked(func() {
+				a.opening, a.starting, a.boot = false, false, nil
+				if a.openDone != nil {
+					close(a.openDone)
+					a.openDone = nil
+				}
+			})
+			return view, err
+		}
 	}
 	launch()
 	return view, nil
@@ -1830,6 +1961,9 @@ func appSendUnsure(err error) bool {
 
 // OpenAgent attaches a conversation to a saved agent and answers it.
 func (b *appBackend) OpenAgent(id string) (appwire.Agent, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.openHostedAgent(id, false)
+	}
 	// Only a row already read for this paired identity can enable automatic
 	// pull. Ordinary local opens and single-device homes add no relay request.
 	if b.idleHandoffEnabled() {
@@ -1868,7 +2002,10 @@ func (c *appChats) rowFor(id string) (appwire.ChatRow, bool) {
 func (b *appBackend) WarmAgent(id string) (appwire.Agent, error) { return b.openAgent(id, true) }
 
 func (b *appBackend) openAgent(id string, warm bool) (appwire.Agent, error) {
-	a, err := b.find(id)
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.openHostedAgent(id, warm)
+	}
+	a, err := b.findLocal(id)
 	if err != nil {
 		return appwire.Agent{}, err
 	}
@@ -1915,6 +2052,9 @@ func (b *appBackend) ensure(a *appAgent) (appwire.Agent, bool, error) {
 
 // ensureLocked is [appBackend.ensure] for a caller already holding a.gate.
 func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
+	if a.hosted != nil {
+		return appwire.Agent{}, false, b.RefuseHostedAction(a.hosted.org)
+	}
 	// Opening includes initialization after b.open returns. Readers must not
 	// queue on the gate in the gap before the live owner is ready.
 	defer b.locked(func() {
@@ -1925,7 +2065,14 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 		}
 	})
 	var moved bool
-	b.locked(func() { moved = a.windowMoved })
+	var liveRemote *appLiveRemote
+	b.locked(func() { moved, liveRemote = a.windowMoved, a.liveRemote })
+	// A LIVE VIEW IS OPENED OVER THE LIVE DOOR, NEVER BUILT HERE: the chat runs
+	// on another computer, so this process spends nothing on it, moves nothing
+	// and is not held by the day's cap (app_live_open.go).
+	if liveRemote != nil {
+		return b.ensureLive(a, liveRemote)
+	}
 	if moved {
 		return appwire.Agent{}, false, appwire.Errorf(appwire.CodeConflict, "%s", appWindowConflict)
 	}
@@ -2040,13 +2187,9 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	return b.hold(a, conn, workspace), true, nil
 }
 
-// hold makes conn the agent's live conversation. Callers hold a.gate.
-func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.Agent {
-	if conn.Assembled {
-		b.markAssembled()
-	}
-	live := &appLive{
-		conn: conn, box: appwire.NewOutbox(b.emit), lastUse: b.now(),
+func (b *appBackend) newLive(conn *appConn, emit appwire.Emitter) *appLive {
+	return &appLive{
+		conn: conn, box: appwire.NewOutbox(emit), lastUse: b.now(),
 		tasks: map[string]appwire.Task{}, lanesDone: make(chan struct{}), asksDone: make(chan struct{}),
 		questions: map[string]session.Question{}, answered: map[string]string{},
 		consents: map[uint64]appConsentCall{}, money: map[string]appMoneyAsk{},
@@ -2054,6 +2197,14 @@ func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.
 		processes: map[string]appwire.Process{}, logs: map[string]string{},
 		said: map[string]string{}, calls: map[string]string{}, pilots: map[string]func(){},
 	}
+}
+
+// hold makes conn the agent's live conversation. Callers hold a.gate.
+func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.Agent {
+	if conn.Assembled {
+		b.markAssembled()
+	}
+	live := b.newLive(conn, b.emit)
 	replayTranscript := conn.Transcript
 	if replayTranscript == "" {
 		b.locked(func() { replayTranscript = a.transcript })
@@ -2126,6 +2277,9 @@ func (b *appBackend) hold(a *appAgent, conn *appConn, workspace string) appwire.
 	b.flushSync(a)
 	b.locked(func() { view = a.view })
 	b.openingNotices(a, conn)
+	if conn.Held {
+		b.watchHeldDriver(a, conn)
+	}
 	lane, stop := conn.Conv.WatchTaskUpdates()
 	live.stopTasks = stop
 	id := view.ID
@@ -2543,6 +2697,9 @@ func (b *appBackend) liveOf(a *appAgent) *appLive {
 // in its turn was made in no crew. Words the app writes itself go through
 // [appBackend.send] with nothing stated, and stay unknown.
 func (b *appBackend) Send(id, text, clientID string) (uint64, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.sendHosted(id, appwire.AgentMessage{Text: text, ClientID: clientID})
+	}
 	b.resetCloseResumes(id)
 	return b.send(id, text, clientID, appStated(text, appNoTeam()))
 }
@@ -2664,8 +2821,10 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
-	if err := b.workAllowed(a); err != nil {
-		return 0, err
+	if a.hosted == nil {
+		if err := b.workAllowed(a); err != nil {
+			return 0, err
+		}
 	}
 	var id string
 	var live *appLive
@@ -2737,29 +2896,31 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	}
 	// THE DAY CAP IS CHECKED BEFORE THE ENGINE HEARS OF THE TURN: a refused
 	// turn sends nothing and costs nothing, and its words wait for a raise.
-	now := b.now()
-	// A LIMIT NOBODY CAN READ REFUSES THE TURN: not the default, not none.
-	limit, limitErr := b.dayCap(now)
-	if limitErr != nil {
-		return 0, appEngineError(limitErr)
-	}
-	if limit > 0 {
-		spent, err := b.spentTodayChecked(now)
-		if err != nil {
+	if a.hosted == nil {
+		now := b.now()
+		// A LIMIT NOBODY CAN READ REFUSES THE TURN: not the default, not none.
+		limit, limitErr := b.dayCap(now)
+		if limitErr != nil {
+			return 0, appEngineError(limitErr)
+		}
+		if limit > 0 {
+			spent, err := b.spentTodayChecked(now)
+			if err != nil {
+				return 0, appEngineError(err)
+			}
+			if spent >= limit {
+				if err := b.knownWorkRefusal(a); err != nil {
+					return 0, err
+				}
+				turn := b.dayRefused(a, live, text, clientID, spent, limit)
+				b.locked(func() { a.failedShown = shown })
+				return turn, nil
+			}
+		}
+		// The agent's budget is bound again, so a raise for today ends at midnight.
+		if err := b.bindBudgetConn(id, live.conn); err != nil {
 			return 0, appEngineError(err)
 		}
-		if spent >= limit {
-			if err := b.knownWorkRefusal(a); err != nil {
-				return 0, err
-			}
-			turn := b.dayRefused(a, live, text, clientID, spent, limit)
-			b.locked(func() { a.failedShown = shown })
-			return turn, nil
-		}
-	}
-	// The agent's budget is bound again, so a raise for today ends at midnight.
-	if err := b.bindBudgetConn(id, live.conn); err != nil {
-		return 0, appEngineError(err)
 	}
 	var turn uint64
 	var n int
@@ -2825,10 +2986,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		refusedWork := errors.As(err, &workRefusal)
 		b.locked(func() {
 			live.running = false
-			if start != nil || refusedWork {
+			if start != nil || refusedWork || live.conn.hosted != nil {
 				delete(a.marks, n)
 			}
 		})
+		if live.conn.hosted != nil {
+			return 0, live.conn.hosted.wireError(err)
+		}
 		if start != nil || refusedWork {
 			return 0, appEngineError(err)
 		}
@@ -2875,10 +3039,14 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		defer long.Stop()
 		defer tails()
 		b.pump(a, id, live, turn, n, text, shown, events)
-		b.sendQueued(a, live)
+		if a.hosted == nil {
+			b.sendQueued(a, live)
+		}
 	})
-	if err := b.touchJobConversation(a.transcript); err != nil {
-		return turn, &appUnsureSend{err: appEngineError(err)}
+	if a.hosted == nil {
+		if err := b.touchJobConversation(a.transcript); err != nil {
+			return turn, &appUnsureSend{err: appEngineError(err)}
+		}
 	}
 	return turn, nil
 }
@@ -2918,7 +3086,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	defer func() {
 		b.locked(func() { live.lastN, live.lastMsgs, live.lastNotices = n, msg, notices })
 	}()
-	turnKey := b.openRouterTurnKey(live.conn.Conv.Model())
+	var turnKey string
+	if a.hosted == nil {
+		turnKey = b.openRouterTurnKey(live.conn.Conv.Model())
+	}
 	var reply strings.Builder
 	// replyRun is the run that streamed the reply so far, or empty once two
 	// runs have streamed into it.
@@ -2990,7 +3161,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				}
 			}
 		case session.EventCloseContinued:
-			b.closeWakeStarted(id, live, event.Text)
+			if a.hosted == nil {
+				b.closeWakeStarted(id, live, event.Text)
+			}
 		case session.EventTextDelta:
 			if reply.Len() == 0 {
 				replyRun = event.RunID
@@ -3063,7 +3236,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			sayReply(appwire.EntryUpdate)
 			title := redact.Secrets(tui3.ToolTitle(event.Tool, event.Args, event.Hint))
 			titles[event.CallID] = title
-			b.stepMoved(a, live, title)
+			if a.hosted == nil {
+				b.stepMoved(a, live, title)
+			}
 			row := b.callBegan(a, id, turn, event, title)
 			row.Summary = event.Hint
 			live.sayTool(row)
@@ -3142,9 +3317,13 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		case session.EventError:
 			ok = false
 			kind, status, failure = appTurnFailure(event)
-			keyFailure, _ := provider.RouteFailureOf(&provider.APIError{Status: status})
-			if keyFailure == provider.RouteAuth {
-				b.keyHealth.invalid(turnKey)
+			if a.hosted == nil {
+				keyFailure, _ := provider.RouteFailureOf(&provider.APIError{Status: status})
+				if keyFailure == provider.RouteAuth {
+					b.keyHealth.invalid(turnKey)
+				}
+			} else if strings.Contains(failure, live.conn.hosted.door.token) {
+				failure = live.conn.hosted.door.clean(failure)
 			}
 			retryable = !provider.ReasoningUnsupported(status, failure)
 		case session.EventTurnDone:
@@ -3181,7 +3360,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		}
 		a.failed, a.failedKind, a.failedShown, a.failedClient = "", "", nil, ""
 		a.view.Retryable = false
-		if !ok && retryable {
+		if !ok && retryable && a.hosted == nil {
 			a.failed, a.failedKind, a.failedShown = text, kind, shown
 			a.view.Retryable = text != ""
 		}
@@ -3211,10 +3390,15 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		_ = b.keepAppFailure(a, errEntry, keptWords)
 		entry(errEntry)
 	}
-	if ok {
+	if ok && a.hosted == nil {
 		b.resetCloseAfterReply(id)
 	}
 	live.box.Event(appwire.EventTurnDone, appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status})
+	// A hosted chat's turn ran on its organisation's server, whose models are
+	// not this computer's Ollama ones, however alike their names.
+	if a.hosted == nil {
+		b.modelLoadedBy(live.conn.Conv.Model())
+	}
 	held := false
 	var view appwire.Agent
 	b.locked(func() {
@@ -3232,7 +3416,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	if held {
 		live.box.Event(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 	}
-	b.spendMoved(func(spend appwire.Spend) { b.moneyAfter(a, live, spend.TodayUSD) })
+	if a.hosted == nil {
+		b.spendMoved(func(spend appwire.Spend) { b.moneyAfter(a, live, spend.TodayUSD) })
+	}
 }
 
 // ── entry ids ───────────────────────────────────────────────────────────────
@@ -3426,6 +3612,9 @@ func appTaskState(state string) string {
 // workEvent is one task, phase or process event, from the turn's stream or
 // the task lane: both carry the same news and each change is said once.
 func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
+	if live.conn.hosted != nil {
+		return
+	}
 	switch event.Kind {
 	case session.EventTakeover, session.EventMoved:
 		b.windowMoved(id, live, event.Kind == session.EventTakeover, event.Text)
@@ -3462,6 +3651,9 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 // started, or is interrupted the moment it is ([appBackend.bootSettle]). No
 // stop waits on the gate an open holds.
 func (b *appBackend) Stop(id string) error {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.stopHosted(id)
+	}
 	a, endRead, err := b.findCrewOwner(id)
 	if err != nil {
 		return err
@@ -3508,6 +3700,13 @@ func (b *appBackend) CloseAgent(id string) error {
 	a, err := b.find(id)
 	if err != nil {
 		return err
+	}
+	if a.hosted != nil {
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		view := b.closeAgentLocked(a)
+		b.hostedEmit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+		return nil
 	}
 	// CLOSING AN AGENT STOPS WHAT IT KEPT RUNNING, and waits for it to be
 	// gone; letting it go idle does not. A process that would not stop leaves
@@ -3561,7 +3760,9 @@ func (b *appBackend) release(a *appAgent) {
 		return
 	}
 	b.finish(live)
-	b.forgetAsksOf(id, live)
+	if a.hosted == nil {
+		b.forgetAsksOf(id, live)
+	}
 }
 
 func (b *appBackend) releaseIdle(a *appAgent) bool {
@@ -3630,6 +3831,9 @@ func (b *appBackend) finish(live *appLive) {
 // ListAsks answers the agent's open asks. An agent with no conversation held
 // has none this process can answer.
 func (b *appBackend) ListAsks(id string) ([]appwire.Ask, error) {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.listHostedAsks(id)
+	}
 	// A member at rest has no question a held conversation would add: one
 	// waiting on the person says so in its presence and is not at rest.
 	a, endRead, err := b.findCrewReader(id)
@@ -3671,6 +3875,9 @@ func (b *appBackend) answerAskScope(id, askID, option, text, scope string) error
 // app's UI2_WIRE_LOG). Refused here, every ordinary door refuses them at once:
 // asks.answer, its scoped and batched forms, and anything added beside them.
 func (b *appBackend) answerAskThrough(id, askID, option, text, scope string, secretDoor bool) error {
+	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
+		return b.answerHostedAsk(id, askID, option, text, scope, secretDoor)
+	}
 	b.resetCloseResumes(id)
 	if handled, err := b.answerOrderAsk(askID, option); handled {
 		return err
@@ -3845,6 +4052,16 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 	a, err := b.find(id)
 	if err != nil {
 		return appwire.EntriesResult{}, err
+	}
+	// A LIVE VIEW READS ITS HISTORY OVER THE LIVE DOOR, never from a folder
+	// here and never from a saved head (app_live_open.go).
+	var liveView bool
+	b.locked(func() { liveView = a.liveRemote != nil })
+	if liveView {
+		return b.liveEntries(a, before, limit)
+	}
+	if a.hosted != nil {
+		return b.hostedEntries(a, before, limit)
 	}
 	page, more, head, remoteErr := b.remoteEntries(a, before, limit)
 	if head != "" {
@@ -4313,8 +4530,8 @@ func (b *appBackend) SetModel(id, model string) (appwire.Agent, error) {
 		live = a.live
 		live.lastUse = b.now()
 	})
-	if live.conn.Lent {
-		return appwire.Agent{}, errLentStage("model")
+	if live.conn.Lent || live.conn.Remote {
+		return appwire.Agent{}, appFenceError(live.conn, "model")
 	}
 	if checked, ok := live.conn.Conv.(interface{ SetModelChecked(string) error }); ok {
 		if err := checked.SetModelChecked(model); err != nil {
@@ -4494,12 +4711,33 @@ const appModelsWait = 3 * time.Second
 // Connected is the rule providers.list answers signed_in by
 // ([appBackend.providerConnected]), so the two never disagree.
 func (b *appBackend) ListModels() ([]appwire.Model, error) {
+	// What a local server says about its models is asked inside the list's
+	// own wait, so a list that spent the wait on a catalog asks nothing.
+	until := time.Now().Add(appModelsWait)
+	models, sources, err := b.modelRows()
+	if err != nil {
+		return nil, err
+	}
+	b.addModelLimits(until, models, sources)
+	return models, nil
+}
+
+// offeredModels is [appBackend.ListModels] for a check on what a person
+// picked: the same rows, without the limits, which no check reads and which
+// cost a question to a local server.
+func (b *appBackend) offeredModels() ([]appwire.Model, error) {
+	models, _, err := b.modelRows()
+	return models, err
+}
+
+// modelRows is the rows of models.list and the services they were read from.
+func (b *appBackend) modelRows() ([]appwire.Model, modelsource.Set, error) {
 	if !b.providerConnected() {
-		return []appwire.Model{}, nil
+		return []appwire.Model{}, modelsource.Set{}, nil
 	}
 	proc, err := b.process()
 	if err != nil {
-		return nil, appEngineError(err)
+		return nil, modelsource.Set{}, appEngineError(err)
 	}
 	// THE DEFAULT SERVICE'S CATALOG IS WAITED FOR EVEN WHEN ANOTHER SERVICE HAS
 	// ANSWERED: a list read before it lands is every other service's models
@@ -4605,7 +4843,7 @@ func (b *appBackend) ListModels() ([]appwire.Model, error) {
 			models[i].Provider = id
 		}
 	}
-	return models, nil
+	return models, sources, nil
 }
 
 // appDefaultModel is the model a new conversation runs on, by the rule every
@@ -4863,10 +5101,13 @@ func (b *appBackend) Close() error {
 	}
 	b.clientTools.disconnect()
 	appClientToolsBackend.CompareAndSwap(b, nil)
+	// The links to other computers go first: a view being redialled would
+	// otherwise hold the relay's tunnel while the app leaves.
+	b.closeLive()
 	already := false
 	var waitClosed chan struct{}
 	var crews *appCrewRun
-	var agents []*appAgent
+	var agents, hosted []*appAgent
 	var warmed chan struct{}
 	var balances *appBalances
 	var stopModelNotices func()
@@ -4908,6 +5149,9 @@ func (b *appBackend) Close() error {
 		for _, a := range b.agents {
 			agents = append(agents, a)
 		}
+		for _, a := range b.hostedAgents {
+			hosted = append(hosted, a)
+		}
 	})
 	if already {
 		<-waitClosed
@@ -4936,6 +5180,7 @@ func (b *appBackend) Close() error {
 	if b.devices != nil {
 		b.devices.close()
 	}
+	b.stopClients()
 	// THIS MACHINE'S FACTORY IS LET GO BEFORE ANYTHING THAT WAITS ON A
 	// CONVERSATION. Stopping the close watch waits for a carry-on that may be
 	// opening a conversation, and nothing below it is the factory's business;
@@ -5002,13 +5247,24 @@ func (b *appBackend) Close() error {
 			// A conversation joined on a window's host is that window's, and
 			// is only detached from.
 			if live := b.liveOf(a); live != nil && live.conn.Assembled {
-				live.conn.Conv.Interrupt()
+				// The app is leaving; the person did not press stop.
+				appInterruptFor(live.conn.Conv, session.StopByClosing)
 			}
 			b.letGoTimed(a, os.Stderr)
 		})
 	}
+	for _, a := range hosted {
+		wg.Add(1)
+		guard.Go("app/hosted close", func() {
+			defer wg.Done()
+			b.letGo(a)
+		})
+	}
 	wg.Wait()
 	lap("conversations")
+	// THE HOLDER DOOR GOES DOWN LAST OF THE CHATS' BUSINESS: every chat has
+	// been let go, so nothing is left for another computer to be handed.
+	deskHost.closeListener()
 	// An unfinished crew open owns its gate but has no held conversation to
 	// release. Optional file cleanup must not join that open; retain its files.
 	var settled []*appAgent
@@ -5134,6 +5390,17 @@ func (b *appBackend) sweepAgent(a *appAgent, now time.Time) {
 		live = a.live
 		keep = live == nil || a.viewOpen || live.running || a.readers > 0 || now.Sub(live.lastUse) < appAgentIdle
 	})
+	// A CHAT ANOTHER COMPUTER IS WATCHING THROUGH THIS DESKTOP IS KEPT, whatever
+	// the clock says: the viewer is somebody looking at it, the same as a view
+	// open here (app_live.go). The clock starts again when the viewer leaves.
+	if !keep && b.deskViewed(a) {
+		b.locked(func() {
+			if a.live == live {
+				live.lastUse = b.now()
+			}
+		})
+		return
+	}
 	// A member of an open crew stays held while it has work in flight or a
 	// reason the crew would open it again at once; one with nothing to do goes
 	// like any other, and the crew opens it when traffic comes (applazy.go).

@@ -58,7 +58,8 @@ const MySpaceLimitMostUSD = 10000.0
 // AgentChat is one of a person's own chats with a workstream's agent on the
 // server, beside the one Afi conversation every workstream has. What is said
 // in it is private to the person, like Afi's conversation: nobody else reads
-// it. In a shared workstream, others see only its OtherChat row.
+// it. In a shared workstream, others see its OtherChat row only when the chat
+// is shared with them or the organization's policy makes new chats visible.
 type AgentChat struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -69,20 +70,25 @@ type AgentChat struct {
 	UpdatedAt string `json:"updated_at"`
 	// Agent is the named agent this chat talks to (org_agents.go); absent is
 	// Afi. Its name is read fresh, so a renamed agent reads renamed.
-	Agent *AgentRef `json:"agent,omitempty"`
+	Agent    *AgentRef `json:"agent,omitempty"`
+	AlwaysOn bool      `json:"always_on,omitempty"`
+	Crew     bool      `json:"crew,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
 // chats there, newest change first.
 type AgentChatList struct {
-	Chats []AgentChat `json:"chats"`
-	// Others are everyone else's chats in this workstream, metadata only
-	// (v2 ruling C10). Always empty in a space.
+	Actions *AgentChatActions `json:"actions,omitempty"`
+	Chats   []AgentChat       `json:"chats"`
+	// Others are the chats of other people in this workstream that the
+	// caller may see, metadata only. A chat is private to its owner and the
+	// people it is shared with unless the organization's policy says new chats
+	// start otherwise, so a private chat is not here. Always empty in a space.
 	Others []OtherChat `json:"others"`
 }
 
-// OtherChat is another person's chat as the workstream sees it (v2 ruling
-// C10: "Lena's chat: Onboarding emails · Working"). It carries its title, its
+// OtherChat is another person's chat as someone it is shared with sees it
+// ("Lena's chat: Onboarding emails · Working"). It carries its title, its
 // owner, its state and its last activity, and never a line of what is said.
 // ID matches the chat_id on the tasks and files it made, so a row can open
 // them.
@@ -111,3 +117,23 @@ const AgentChatsMost = 500
 
 // AgentChatTitleMost is the longest title a chat may have, in bytes.
 const AgentChatTitleMost = 120
+
+// AgentChatProject makes a project and moves the caller's chat into it.
+type AgentChatProject struct {
+	Name string `json:"name"`
+}
+
+// AgentChatActions advertises mutations supported by this server.
+type AgentChatActions struct {
+	Move     bool `json:"move"`
+	Project  bool `json:"project"`
+	AlwaysOn bool `json:"always_on"`
+	Crew     bool `json:"crew"`
+}
+
+// AgentChatCrew is the crew's name, manager instructions and helper brief.
+type AgentChatCrew struct {
+	Name         string `json:"name"`
+	Instructions string `json:"instructions"`
+	Helper       string `json:"helper"`
+}

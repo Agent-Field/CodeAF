@@ -195,6 +195,9 @@ type request struct {
 // before it returns.
 func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine Engine) error {
 	hello.Contract = Contract
+	if _, ok := engine.(PairedClientManager); ok {
+		hello = withFeature(hello, "clients.manage")
+	}
 	hello = withProviderInstancesFeature(hello, engine)
 	hello = withFeature(hello, FeatureAgentEffortRungs)
 	hello = withCollectionsFeature(hello, engine)
@@ -205,6 +208,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withSlashCatalogFeature(hello, engine)
 	hello = withSyncFeatures(hello, engine)
 	hello = withSkillsFeatures(hello, engine)
+	hello = withHostedFeatures(hello, engine)
 	hello = withPluginsFeature(hello, engine)
 	hello = withHealthFeature(hello, engine)
 	hello = withManualCorpusFeature(hello, engine)
@@ -224,6 +228,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withInboxDismissFeature(hello, engine)
 	hello = withTaskModelsAuxiliaryFeature(hello, engine)
 	hello = withMemorySettingsFeature(hello, engine)
+	hello = withRemoteControlSettingsFeature(hello, engine)
 	hello = withTaskModelsInsightFeature(hello, engine)
 	hello = withProcessFeatures(hello, engine)
 	hello = withProcessActionFeature(hello, engine)
@@ -287,6 +292,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactorySetupGitHubFeature(hello, engine)
 	hello = withFactorySetupFolderCheckFeature(hello, engine)
 	hello = withOrdersMadeFeature(hello, engine)
+	hello = withOrdersAlwaysFeature(hello, engine)
 	hello = withWorkstreamOrdersFeature(hello, engine)
 	hello = withOrderFeatures(hello, engine)
 	hello = withFactoryAdminFeature(hello, engine)
@@ -296,6 +302,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryPasswordFeature(hello, engine)
 	hello = withFactoryPasskeyFeature(hello, engine)
 	hello = withFactoryReposManageFeature(hello, engine)
+	hello = withFactoryReposRefreshFeature(hello, engine)
 	hello = withFactoryRunnerManageFeature(hello, engine)
 	hello = withFactoryRulesFeature(hello, engine)
 	hello = withFactoryRoutesFeature(hello, engine)
@@ -315,6 +322,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryOrgFilesFeature(hello, engine)
 	hello = withFactoryOrgMySpaceFeature(hello, engine)
 	hello = withFactoryOrgAccessFeature(hello, engine)
+	hello = withFactoryOrgBotsFeature(hello, engine)
 	hello = withFactoryOrgAgentsFeature(hello, engine)
 	hello = withFactoryOrgLibraryFeature(hello, engine)
 	hello = withFactoryPipelinePRFeature(hello, engine)
@@ -422,10 +430,20 @@ func (s *Server) handle(ctx context.Context, line []byte, engine Engine, infligh
 		s.send(frame{id: id, err: Errorf(CodeBadParams, "params must be an object")})
 		return false
 	}
+	// An engine that keeps live views of other computers is told of every
+	// agents.* call as it arrives, so a view that is being used is not detached
+	// for being idle. Telling it never waits and never changes the answer.
+	if noter, ok := engine.(CallNoter); ok && strings.HasPrefix(req.Method, "agents.") {
+		noter.NoteCall(req.Method, params)
+	}
 	inflight.Add(1)
 	go func() {
 		defer inflight.Done()
-		result, err := method.call(engine, params)
+		var result any
+		err := hostedActionRefusal(engine, req.Method, params)
+		if err == nil {
+			result, err = method.call(engine, params)
+		}
 		if ctx.Err() != nil && err != nil {
 			err = Errorf(CodeClosed, "codeaf is shutting down")
 		}
@@ -472,7 +490,11 @@ var methods = map[string]method{
 		if p.BudgetUSD != nil && *p.BudgetUSD < 0 {
 			return nil, Errorf(CodeBadParams, "budget_usd cannot be negative")
 		}
-		if err := CheckAttachSources(p.Attachments); err != nil {
+		if p.Org != "" {
+			if _, ok := e.(HostedChats); !ok {
+				return nil, Errorf(CodeUnknownMethod, "this engine does not serve organization chats")
+			}
+		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err
 		}
 		if p.Effort != "" {

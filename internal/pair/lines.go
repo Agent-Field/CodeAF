@@ -158,8 +158,30 @@ func CheckQuestion(check string) string {
 	return "Check number " + check + ". Approve only if the new device shows the same number."
 }
 
+// PairedControlLine tells the approving person that a newly paired computer can
+// view and type into chats on this computer and where to change that permission.
+func PairedControlLine(name string) string {
+	return name + " can also see and control your chats here. Change that in /devices."
+}
+
 // ApprovedLine is what the approving device says when it let one in.
-func ApprovedLine(name string) string { return name + " is now paired. Your chats can continue there." }
+func ApprovedLine(name string) string { return name + " is now paired. " + PairedControlLine(name) }
+
+// PhoneWantsToConnectLine is the heading when a phone asks to connect.
+const PhoneWantsToConnectLine = "A phone wants to connect."
+
+// PhoneAccessLine states what a paired phone can and cannot do across the fleet.
+const PhoneAccessLine = "It can start chats and answer on all your computers. It never gets your keys or your files."
+
+// PhoneCheckQuestion is what the approving person is asked when a phone connects.
+func PhoneCheckQuestion(check string) string {
+	return "Check number " + check + ". Approve only if the phone shows the same number."
+}
+
+// ApprovedPhoneLine is what the approving computer says when it let a phone in.
+func ApprovedPhoneLine(name string) string {
+	return name + " is now paired as a phone. It can start chats and answer on every computer you have paired. Remove it in /devices."
+}
 
 // RecordUnsaidLine is what a device says when its own record did not reach the
 // directory after a pairing that itself worked: the pairing stands, and the

@@ -31,6 +31,9 @@ type (
 	TaskCreate          = factory.TaskCreate
 )
 
+// TaskCrewDoerHeader is sent by app clients that can read the crew doer kind.
+const TaskCrewDoerHeader = "X-Codeaf-Task-Crew-Doer"
+
 // WorkstreamTasks is a list of tasks.
 type WorkstreamTasks struct {
 	Tasks []WorkstreamTask `json:"tasks"`

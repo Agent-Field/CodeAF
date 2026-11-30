@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -35,13 +36,16 @@ func (d *agentTestDoor) WritePage(_ context.Context, page, title, body string) (
 func (d *agentTestDoor) Decide(context.Context, string) (string, error) { return "proposed", nil }
 
 // THE SERVER'S AGENT IS THE ENGINE'S OWN CONVERSATION, run with the
-// organization's key and the workstream's one tool. The model is asked with
-// that key and offered that tool alone; its call reaches the workstream through
-// the door; its steps and answer are reported; and what it spent is answered.
+// organization's key and the workstream's one tool, and the web's two reading
+// hands beside it (finding #38). The model is asked with that key and offered
+// those tools alone, and told it can look things up; its call reaches the
+// workstream through the door; its steps and answer are reported; and what it
+// spent is answered.
 func TestTheServerAgentIsASessionWithTheOrgKeyAndOneTool(t *testing.T) {
 	var mu sync.Mutex
 	var auth []string
 	var tools [][]string
+	var toldWeb []bool
 	calls := 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -69,6 +73,7 @@ func TestTheServerAgentIsASessionWithTheOrgKeyAndOneTool(t *testing.T) {
 		}
 		if len(names) > 0 {
 			tools = append(tools, names)
+			toldWeb = append(toldWeb, strings.Contains(string(raw), "You can look things up on the web") && !strings.Contains(string(raw), "use the web"))
 		}
 		mu.Unlock()
 		delta, finish := map[string]any{"content": "Made the runbook."}, "stop"
@@ -109,8 +114,11 @@ func TestTheServerAgentIsASessionWithTheOrgKeyAndOneTool(t *testing.T) {
 		}
 	}
 	for i, names := range tools {
-		if strings.Join(names, ",") != session.WorkstreamPagesTool {
+		if strings.Join(names, ",") != session.WorkstreamPagesTool+",web_search,web_fetch" {
 			t.Fatalf("call %d offered %v (all %v, door %v, steps %q)", i, names, tools, door.pages, steps)
+		}
+		if !toldWeb[i] {
+			t.Fatalf("call %d offered the web but its prompt did not say so, or still said it cannot use the web", i)
 		}
 	}
 	if strings.Join(door.pages, ";") != "Runbook:Page someone." {
@@ -238,5 +246,56 @@ func TestTheServerAgentWithWorkCarriesTheTaskToolsAndRaisesAnAsk(t *testing.T) {
 	}
 	if !strings.Contains(system, "Decisions is the first row in Files") || !strings.Contains(system, "Never write an id") {
 		t.Errorf("the server's prompt lacks the wording rule")
+	}
+}
+
+func TestTheServerAgentConsultsCrewHelperBeforeManager(t *testing.T) {
+	var helper, manager atomic.Bool
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "You are a crew helper") {
+			helper.Store(true)
+			if len(req.Tools) != 0 || len(req.Messages) != 2 || req.Messages[1].Content != "Plan the release." {
+				t.Errorf("helper received %+v", req)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Verify the rollout metrics.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.03}}\n\ndata: [DONE]\n\n")
+			return
+		}
+		if len(req.Tools) > 0 && len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "Verify the rollout metrics.") {
+			manager.Store(true)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The rollout metrics are in the plan.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.02}}\n\ndata: [DONE]\n\n")
+	}))
+	defer model.Close()
+	saved := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = model.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = saved })
+
+	run := factoryWorkstreamAgent(nil, nil)
+	end, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Release", Turn: "turn_1", Asker: "mia",
+		Text: "Plan the release.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{},
+		Agent: &serve.AgentPersona{Name: "Release crew", Instructions: "Plan the release.", Helper: "Review rollout metrics."},
+		Step:  func(string, string, string, bool) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !helper.Load() || !manager.Load() || end.USD < 0.049 || end.USD > 0.051 {
+		t.Fatalf("helper called=%t manager used advice=%t spend=%v", helper.Load(), manager.Load(), end.USD)
 	}
 }

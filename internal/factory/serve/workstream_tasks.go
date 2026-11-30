@@ -200,7 +200,7 @@ func (h *Handler) listWorkstreamTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	h.fillForYou(ws, v, all)
 	h.fillRead(ws, all)
-	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: all})
+	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: tasksForClient(r, all)})
 }
 
 // oneTask is the workstream and the task the path names, with every task of
@@ -228,7 +228,7 @@ func (h *Handler) getWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		one := []factory.WorkstreamTask{t}
 		h.fillForYou(ws, v, one)
 		h.fillRead(ws, one)
-		h.write(w, http.StatusOK, one[0])
+		h.write(w, http.StatusOK, taskForClient(r, one[0]))
 	}
 }
 
@@ -262,6 +262,8 @@ func (h *Handler) taskRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, store.ErrTaskGone):
 		h.fail(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errBotRun):
+		h.fail(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, errTaskAnswered), errors.Is(err, factory.ErrTaskNoAsk), errors.Is(err, factory.ErrTaskOfferGone),
 		errors.Is(err, factory.ErrTaskUndoOver), errors.Is(err, errTaskDeleteUndoOver), errors.Is(err, factory.ErrTaskFactoryState), wakeRefused(err):
 		h.fail(w, http.StatusConflict, err.Error())
@@ -317,7 +319,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a Factory task is its job: add the job to the workstream instead")
 		return
 	}
-	if body.DoneBy.Kind == factory.TaskByAgent {
+	if body.DoneBy.Kind == factory.TaskByAgent || body.DoneBy.Kind == factory.TaskByCrew {
 		d, err := h.checkDoer(ws, body.DoneBy)
 		if h.taskRefused(w, err) {
 			return
@@ -343,6 +345,9 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		// Who wrote its words: a person, or an agent through its door, or
+		// (by its own word, which only lowers trust) a desk's Afi.
+		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
 		if made.State != factory.TaskRunning {
 			return tw.Put(made, 0)
 		}
@@ -368,7 +373,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		made, woke = out.Task, true
-		return h.wakeTaskDoer(ws, made, v.Handle)
+		return h.wakeRequestedTaskDoer(r, ws, made, v.Handle)
 	})
 	if woke && err != nil && !wakeRefused(err) {
 		// The write failed after the doer took the task: nothing says it is
@@ -380,7 +385,7 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordWorkstream(r, ws.ID, "added task", made.ID)
 	h.publishTasks(ws, h.orgActor(r), made)
-	h.write(w, http.StatusCreated, nameTask(h.personNames(), made))
+	h.write(w, http.StatusCreated, taskForClient(r, nameTask(h.personNames(), made)))
 }
 
 // readTasksIn is readTasks with the kept tasks read inside a write. jobs are
@@ -515,7 +520,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		r2.SetPathValue("id", target.ID)
 		_, _, t, _, ok := h.oneTask(w, r2)
 		if ok {
-			h.write(w, http.StatusOK, t)
+			h.write(w, http.StatusOK, taskForClient(r, t))
 		}
 		return
 	}
@@ -524,6 +529,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	var out factory.TaskChange
 	wake := false
 	_, byAgent := agentCallOf(r)
+	_, byAfi := afiCallOf(r)
 	var rewaited, autoStarted []factory.WorkstreamTask
 	jobs, err := h.workstreamJobs(r, ws)
 	if h.failed(w, err) {
@@ -550,11 +556,11 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		}
 		// A person's start wakes the doer before the task may say running
 		// (workstream_task_wake.go); the agent's own "running" is its run.
-		wake = !byAgent && target.ID == "" && t.State != factory.TaskRunning && out.Task.State == factory.TaskRunning
+		wake = !byAfi && target.ID == "" && t.State != factory.TaskRunning && out.Task.State == factory.TaskRunning
 		// START ON A TASK THAT SAYS RUNNING WITH NOTHING BEHIND IT STARTS IT
 		// AGAIN (live2 WL: it answered 200 and did nothing, and only Stop then
 		// Start recovered it). A run that is going is left alone.
-		if !byAgent && target.ID == "" && p.State != nil && *p.State == factory.TaskRunning && t.State == factory.TaskRunning &&
+		if !byAfi && target.ID == "" && p.State != nil && *p.State == factory.TaskRunning && t.State == factory.TaskRunning &&
 			t.DoneBy.Kind == factory.TaskByAfi && !h.taskTurnRunning(ws.ID, tid) {
 			wake = true
 			out.Events = append(out.Events, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: tid, At: out.Task.UpdatedAt, By: by,
@@ -627,7 +633,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			// Last, with the write still open: a doer that cannot take the
 			// task leaves nothing kept, and the run's own first write waits
 			// for this one.
-			return h.wakeTaskDoer(ws, out.Task, v.Handle)
+			return h.wakeRequestedTaskDoer(r, ws, out.Task, v.Handle)
 		}
 		return nil
 	})
@@ -670,7 +676,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if target.ID != "" {
 		h.publishTasks(target, h.orgActor(r), out.Task)
 	}
-	h.write(w, http.StatusOK, nameTask(h.personNames(), out.Task))
+	h.write(w, http.StatusOK, taskForClient(r, nameTask(h.personNames(), out.Task)))
 }
 
 func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
@@ -685,10 +691,15 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	now := h.clock().UTC()
 	actor, by := taskActor(v, ws), h.taskBy(r, v)
 	// The rules first, on the task as read: who answers, and what.
-	by.Name = h.personNames()(v.Handle)
+	if !isBotCall(r) {
+		by.Name = h.personNames()(v.Handle)
+	}
 	change, err := factory.AnswerTask(t, body.Ask, body.Option, body.Text, actor, by, taskFallback(ws), h.newTaskID("te_"), now)
 	if h.taskRefused(w, err) {
 		return
+	}
+	if len(change.Events) > 0 && change.Events[0].Kind == factory.TaskEventAnswered {
+		change.Events[0].Typed = strings.TrimSpace(personTyped(r, body.Text))
 	}
 	asked, _, _ := factory.FindAsk(t, body.Ask)
 	// A run of a standing order kept here: Go starts Afi in this same write,
@@ -707,6 +718,16 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if limit {
 		change.Decisions = nil
+	}
+	// AN ANSWER NEVER MARKS RUNNING WHAT NOTHING CAN RUN (test findings
+	// 2026-11-23 P0 #2). A server with no model key keeps the answer and
+	// leaves Afi's task Up next, saying why, instead of Running with no run
+	// behind it until the lease noticed minutes later.
+	if _, job := factory.IsJobTask(t.ID); !job && !wake && !limit && change.Task.DoneBy.Kind == factory.TaskByAfi &&
+		change.Task.State == factory.TaskRunning && !h.serverAgentServed() {
+		change.Task.State = factory.TaskUpNext
+		change.Events = append(change.Events, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: t.ID, At: change.Task.UpdatedAt,
+			By: by, Kind: factory.TaskEventState, Text: NoRunnerAnsweredLine})
 	}
 	if n, job := factory.IsJobTask(t.ID); job && ownAsk && !h.answerJob(w, r, n, t, body) {
 		return
@@ -768,12 +789,15 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if wake {
 			// Last, with the write still open: a Go Afi cannot take keeps no
 			// answer, so the question stays asked.
-			return h.wakeTaskDoer(ws, change.Task, v.Handle)
+			return h.wakeRequestedTaskDoer(r, ws, change.Task, v.Handle)
 		}
 		if limit && change.Task.State == factory.TaskRunning {
 			// Keep going: a new run on the same conversation, with a fresh
 			// allowance. A server that cannot run Afi now refuses the answer.
-			return h.startTaskRun(ws, change.Task, v.Handle, keepGoingWords(change.Task, asked, by.Name, body.Text), 0, true)
+			if isBotCall(r) {
+				return errBotRun
+			}
+			return h.startTaskRunTyped(ws, change.Task, v.Handle, keepGoingWords(change.Task, asked, by.Name, body.Text), personTyped(r, body.Text), 0, true)
 		}
 		return nil
 	})
@@ -792,9 +816,37 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	h.publishTasks(ws, h.orgActor(r), fresh)
 	if _, job := factory.IsJobTask(t.ID); !job && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
 		// The last Ask is answered: Afi goes on with the answer in hand.
-		h.resumeTaskRun(ws, change.Task, v.Handle, answeredWords(change.Task, asked, answerLine(asked, body), by.Name))
+		h.resumeTaskRun(ws, change.Task, v.Handle, answeredWords(change.Task, asked, answerLine(asked, body), by.Name), personTyped(r, body.Text))
 	}
-	h.write(w, http.StatusOK, fresh)
+	h.write(w, http.StatusOK, taskForClient(r, fresh))
+}
+
+// wordsByBot is the writer kind of words a bot sent: never a person's.
+const wordsByBot = "bot"
+
+// wordsKind is who wrote words r carries, as a kind of writer: a person
+// calling with their own token, else the agent or bot calling through its
+// door. A person's client may still carry Afi's words; it says so with
+// words_by (factory.WordsAuthor), and the terminal door's codeaf task is taken
+// as the person's own.
+func wordsKind(r *http.Request) string {
+	call, ok := agentCallOf(r)
+	switch {
+	case !ok:
+		return factory.TaskByPerson
+	case call.bot != "" || call.by.Kind == "" || call.by.Kind == factory.TaskByPerson:
+		return wordsByBot
+	}
+	return call.by.Kind
+}
+
+// personTyped is text a person typed into a request, "" when the request came
+// from an agent or a bot: an agent's own call writes words the model chose.
+func personTyped(r *http.Request, text string) string {
+	if _, ok := agentCallOf(r); ok {
+		return ""
+	}
+	return text
 }
 
 // answerLine is the answer in the words the person chose: the option's label,
@@ -996,7 +1048,7 @@ func (h *Handler) startAllWorkstreamTasks(w http.ResponseWriter, r *http.Request
 		h.publishTasks(ws, h.orgActor(r), started...)
 	}
 	nameTasks(h.personNames(), started)
-	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: started})
+	h.write(w, http.StatusOK, api.WorkstreamTasks{Tasks: tasksForClient(r, started)})
 }
 
 // startTask marks one ready task running as v, with its doer woken inside the
@@ -1023,7 +1075,7 @@ func (h *Handler) startTask(r *http.Request, ws factory.OrgWorkstream, v Viewer,
 		if err := tw.Append(ws.ID, out.Events...); err != nil {
 			return err
 		}
-		return h.wakeTaskDoer(ws, out.Task, v.Handle)
+		return h.wakeRequestedTaskDoer(r, ws, out.Task, v.Handle)
 	})
 	if err != nil && !wakeRefused(err) {
 		h.stopTaskTurn(ws.ID, tid)

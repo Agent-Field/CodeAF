@@ -48,6 +48,9 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	}
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("User-Agent", "codeaf-app")
+	if req.TaskCrewDoer {
+		r.Header.Set(api.TaskCrewDoerHeader, "1")
+	}
 	if req.RawBody != nil {
 		r.Header.Set("Content-Type", req.ContentType)
 	} else if body != nil {
