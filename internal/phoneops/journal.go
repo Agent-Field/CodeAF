@@ -14,6 +14,8 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
+	"github.com/Agent-Field/codeaf/internal/phonefeed"
 )
 
 const MaxBatch = 8
@@ -29,13 +31,15 @@ type Batch struct {
 }
 
 type Decision struct {
-	ID       string     `json:"id"`
-	Revision string     `json:"revision"`
-	Action   string     `json:"action"`
-	Option   string     `json:"option,omitempty"`
-	Text     string     `json:"text,omitempty"`
-	Scope    string     `json:"scope,omitempty"`
-	Until    *time.Time `json:"until,omitempty"`
+	ID         string     `json:"id"`
+	Revision   string     `json:"revision"`
+	Action     string     `json:"action"`
+	Option     string     `json:"option,omitempty"`
+	Text       string     `json:"text,omitempty"`
+	Scope      string     `json:"scope,omitempty"`
+	Until      *time.Time `json:"until,omitempty"`
+	AsideID    string     `json:"aside_id,omitempty"`
+	ShareAside bool       `json:"share_aside,omitempty"`
 }
 
 type Winner struct {
@@ -47,13 +51,15 @@ type Winner struct {
 }
 
 type Result struct {
-	ID       string   `json:"id,omitempty"`
-	Kind     string   `json:"kind,omitempty"`
-	State    string   `json:"state"`
-	Reason   string   `json:"reason,omitempty"`
-	Revision string   `json:"revision,omitempty"`
-	Winner   *Winner  `json:"winner,omitempty"`
-	Items    []Result `json:"items,omitempty"`
+	ID       string             `json:"id,omitempty"`
+	Kind     string             `json:"kind,omitempty"`
+	State    string             `json:"state"`
+	Reason   string             `json:"reason,omitempty"`
+	Revision string             `json:"revision,omitempty"`
+	Winner   *Winner            `json:"winner,omitempty"`
+	Items    []Result           `json:"items,omitempty"`
+	Aside    *phoneaside.Thread `json:"aside,omitempty"`
+	AsideID  string             `json:"aside_id,omitempty"`
 }
 
 type record struct {
@@ -155,4 +161,28 @@ func write(path string, row record) error {
 		return err
 	}
 	return fsreplace.SyncDir(dir)
+}
+
+// LinkAside resolves a private thread under the answer's own receipt scope.
+// Only an explicit share adds any of the thread's words to the source.
+func (j Journal) LinkAside(scope string, item Decision, now time.Time) (Decision, bool) {
+	if item.AsideID == "" {
+		return item, !item.ShareAside
+	}
+	result, err := j.Read(scope, item.AsideID)
+	if err != nil || result.Aside == nil || !now.Before(result.Aside.Expires) ||
+		result.Aside.Anchor.ID != item.ID || result.Aside.Anchor.Revision != item.Revision {
+		return item, false
+	}
+	if item.ShareAside && item.Action == "snooze" {
+		return item, false
+	}
+	if item.ShareAside {
+		if item.Text != "" {
+			item.Text += "\n\n"
+		}
+		item.Text += "Shared aside: " + phonefeed.DisplayText(result.Aside.Answer, 800)
+	}
+	item.AsideID, item.ShareAside = "", false
+	return item, true
 }

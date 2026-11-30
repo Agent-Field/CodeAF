@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/route"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phonepush"
 
@@ -52,7 +53,8 @@ type JobFolders interface {
 // Config is supplied by the host so the handler never reads a person's home
 // or guesses the published address from a client-controlled Host header.
 type Config struct {
-	Push phonepush.Sender
+	Push       phonepush.Sender
+	PhoneAside phoneaside.Model
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -239,6 +241,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	asideQuotes   phoneaside.Quotes
 	phoneFeed     phonefeed.Feed
 	phonePush     *phonepush.Store
 	stopPhonePush func()
@@ -400,6 +403,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/events", h.events)
 	h.initPhonePush()
 	h.phoneHistoryRoutes()
+	h.phoneAsideRoutes()
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)

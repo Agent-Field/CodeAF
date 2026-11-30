@@ -27,7 +27,7 @@ func (r *Runner) phoneJournal() phoneops.Journal {
 	return phoneops.Journal{Root: filepath.Join(r.cfg.Home, "clients", "phone-operations")}
 }
 
-func (r *Runner) phoneReceipt(c Client, req clientproto.LiveRequest) (any, string) {
+func (r *Runner) phoneReceipt(c Client, listing directory.Listing, req clientproto.LiveRequest) (any, string) {
 	var p struct {
 		Key string `json:"key"`
 	}
@@ -37,6 +37,24 @@ func (r *Runner) phoneReceipt(c Client, req clientproto.LiveRequest) (any, strin
 	result, err := r.phoneJournal().Read(c.ID, p.Key)
 	if err != nil {
 		return nil, "failed"
+	}
+	if result.Aside != nil {
+		thread := result.Aside
+		switch {
+		case !r.cfg.Now().Before(thread.Expires):
+			return phoneops.Result{State: "expired", Reason: "expired"}, ""
+		case !allowsLiveRead(c, "phone.evidence"):
+			return nil, "method_denied"
+		case strings.HasPrefix(thread.Anchor.ID, "job:"):
+			if !slices.Contains(c.Methods, clientproto.MethodWork) {
+				return nil, "method_denied"
+			}
+		default:
+			agent, _, _ := strings.Cut(thread.Anchor.ID, "/")
+			if !r.holdsChat(listing, agent) {
+				return nil, "not_holder"
+			}
+		}
 	}
 	return result, ""
 }
@@ -61,6 +79,12 @@ func (r *Runner) dispatchPhoneDecisions(ctx context.Context, c Client, listing d
 				out.Items = append(out.Items, phoneops.Result{ID: item.ID, State: "expired", Reason: "expired"})
 				continue
 			}
+			asideID := item.AsideID
+			item, ok := r.phoneJournal().LinkAside(c.ID, item, r.cfg.Now())
+			if !ok {
+				out.Items = append(out.Items, phoneops.Result{ID: item.ID, State: "refused", Reason: "aside_unavailable"})
+				continue
+			}
 			var result phoneops.Result
 			var err error
 			if strings.HasPrefix(item.ID, "job:") {
@@ -70,6 +94,9 @@ func (r *Runner) dispatchPhoneDecisions(ctx context.Context, c Client, listing d
 			}
 			if err != nil {
 				return phoneops.Result{}, err
+			}
+			if result.State == "accepted" {
+				result.AsideID = asideID
 			}
 			out.Items = append(out.Items, result)
 		}

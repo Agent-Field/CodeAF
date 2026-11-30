@@ -30,6 +30,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/dirwatch"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"github.com/Agent-Field/codeaf/internal/reqsign"
@@ -172,12 +173,13 @@ type Runner struct {
 	tombs   map[string]Tombstone
 	changed chan struct{}
 	// wake ends a backoff wait early; see [Runner.Wake].
-	wake      chan struct{}
-	hashes    map[string]publication
-	stream    *Stream
-	phoneLog  phoneEventLog
-	phoneFeed phonefeed.Feed
-	phonePush *phonepush.Store
+	wake        chan struct{}
+	hashes      map[string]publication
+	stream      *Stream
+	phoneLog    phoneEventLog
+	phoneFeed   phonefeed.Feed
+	asideQuotes phoneaside.Quotes
+	phonePush   *phonepush.Store
 
 	enrolled       map[string]clientproto.Enrollment
 	watching       map[string]watchState

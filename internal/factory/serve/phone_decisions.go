@@ -53,7 +53,17 @@ func (h *Handler) phoneOrgDecision(w http.ResponseWriter, r *http.Request) {
 			if h.clock().UnixMilli() > batch.NotAfter {
 				result.Items = append(result.Items, phoneops.Result{ID: item.ID, State: "expired", Reason: "expired"})
 			} else {
-				result.Items = append(result.Items, h.applyOrgPhoneDecision(r, item))
+				asideID := item.AsideID
+				linked, ok := journal.LinkAside(scope, item, h.clock())
+				if !ok {
+					result.Items = append(result.Items, phoneops.Result{ID: item.ID, State: "refused", Reason: "aside_unavailable"})
+					continue
+				}
+				applied := h.applyOrgPhoneDecision(r, linked)
+				if applied.State == "accepted" {
+					applied.AsideID = asideID
+				}
+				result.Items = append(result.Items, applied)
 			}
 		}
 		return result, nil
@@ -73,7 +83,7 @@ func (h *Handler) phoneOrgReceipt(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, result)
+	h.writePhoneReceipt(w, r, result)
 }
 
 func (h *Handler) orgPhoneJournal(w http.ResponseWriter, r *http.Request) (phoneops.Journal, string, bool) {

@@ -252,3 +252,32 @@ in backlog. For an existing job use its `id` and read `version` for
 Personal Factory gate decisions appear in Needs you with a `job:` ID.
 Queue them through `phone.decide` with their revision and the envelope's
 `face_id` assertion. The Factory applies its existing action gates.
+
+## Decision evidence and aside extension v1
+
+Personal `phone.evidence` and Org `GET /v1/phone/evidence` take decision
+`id` and `revision`. This returns `v:1`, `anchor`, `object`, `snapshot`,
+`title`, and bounded `facts` with typed references and text. The executor
+checks the current grant and decision revision. Evidence for a credential
+input is unavailable.
+
+Before starting a read-only aside, send `id`, `revision`, `question` and
+optional `model` to Personal `phone.aside.quote` or Org
+`POST /v1/phone/aside/quote`. The result binds a two-minute `token` and
+price in USD to the caller and fixed evidence snapshot. With no model,
+the aside gives a zero-cost reading of the recorded evidence. A paid
+Personal aside uses one tool-free model request under the executor's
+spending limit. Org hosts without a configured paid aside runner offer
+the evidence-only reading.
+
+Commit with `key` and `token` on the signed Personal `phone.aside` queue
+method or Org `POST /v1/phone/aside`. The Personal caller needs the
+`phone.aside` enrollment grant. A settled receipt has `aside` with its
+thread ID, snapshot, question, answer and expiry 24 hours after execution.
+Read it through the existing receipt door with that key. Retrying the
+same commit returns its earlier result when still available. Consuming a
+quote takes no action on the source.
+
+An eventual `phone.decide` item may include `aside_id`. A successful
+item receipt records the link. Only `share_aside:true` includes an
+excerpt from the private aside in the words sent with that answer.

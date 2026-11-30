@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phoneops"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -151,3 +154,25 @@ func (b *appBackend) PhoneFactoryControl(ctx context.Context, job, version int, 
 }
 
 var _ clientrun.PhoneFactory = (*appBackend)(nil)
+
+func (b *appBackend) PhoneFactoryEvidence(ctx context.Context, a phoneaside.Anchor) (phoneaside.Evidence, error) {
+	id, err := b.phoneFactoryID(ctx)
+	if err != nil {
+		return phoneaside.Evidence{}, phoneaside.ErrMissing
+	}
+	p := url.Values{"id": {a.ID}, "revision": {a.Revision}}
+	var out phoneaside.Evidence
+	err = b.factoryHub().read(ctx, id, "/v1/phone/evidence?"+p.Encode(), appFactoryBody, &out)
+	if isAppPhoneCode(err, appwire.CodeNotFound) {
+		return out, phoneaside.ErrMissing
+	}
+	if isAppPhoneCode(err, appwire.CodeConflict) {
+		return out, phoneaside.ErrStale
+	}
+	return out, err
+}
+
+func isAppPhoneCode(err error, code string) bool {
+	var wire *appwire.Error
+	return errors.As(err, &wire) && wire.Code == code
+}

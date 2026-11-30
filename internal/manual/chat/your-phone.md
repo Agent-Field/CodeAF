@@ -163,3 +163,11 @@ You can send a task note or message a specific crew member. Factory
 shows this computer's jobs and step progress. Its controls include
 filing a backlog job, pausing, resuming and following a job. Factory
 gate answers on Personal require the phone's identity confirmation.
+
+## Ask about decision evidence on your phone
+
+Open a decision's evidence to see the recorded facts that led to it.
+An aside keeps those facts fixed and stays private for 24 hours. A
+model-based aside shows a quote before you confirm. The aside cannot
+answer the decision or act on the work. When you answer, choose Share
+aside if you want part of its explanation to go with your words.

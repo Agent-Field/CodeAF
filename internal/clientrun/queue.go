@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phoneops"
 	"io"
 	"maps"
@@ -441,7 +442,7 @@ func (r *Runner) recoverStarted(ctx context.Context, c Client, e Queued, receipt
 			Reason: clientproto.ReasonFailed,
 		}
 	}
-	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart || receipt.Method == clientproto.MethodWork {
+	if receipt.Method == clientproto.MethodDecision || receipt.Method == clientproto.MethodStart || receipt.Method == clientproto.MethodWork || receipt.Method == clientproto.MethodAside {
 		outcome.Reason = clientproto.ReasonDeliveryUnknown
 	}
 	if err := r.finishCall(receipt, outcome, createClientID); err != nil {
@@ -571,11 +572,15 @@ func (r *Runner) dispatch(ctx context.Context, c Client, e Queued, call clientpr
 		}
 		return nil
 	}
-	if call.Method == clientproto.MethodStart || call.Method == clientproto.MethodWork {
+	if call.Method == clientproto.MethodStart || call.Method == clientproto.MethodWork || call.Method == clientproto.MethodAside {
 		var result phoneops.Result
 		var err error
 		if call.Method == clientproto.MethodStart {
 			result, err = r.dispatchPhoneStart(ctx, c, *listing, call, &receipt, lease)
+		} else if call.Method == clientproto.MethodAside {
+			var p phoneaside.Commit
+			_ = strictJSON(call.Params, &p)
+			result, err = r.dispatchPhoneAside(ctx, c, *listing, p)
 		} else {
 			result, err = r.dispatchPhoneWork(ctx, c, *listing, call)
 		}
@@ -691,11 +696,17 @@ func (e creationRecorder) CreateAgent(ask appwire.CreateAsk) (appwire.Agent, err
 // validateCallParams decodes call.Params strictly per method, refusing unknown
 // keys or malformed routing targets with ErrCall (Step 2 item 5).
 func phoneCallNeedsHolder(method string) bool {
-	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart && method != clientproto.MethodWork
+	return method != clientproto.MethodCreate && method != clientproto.MethodDecision && method != clientproto.MethodStart && method != clientproto.MethodWork && method != clientproto.MethodAside
 }
 
 func validateCallParams(call clientproto.CallPlain) (agent string, createClientID string, err error) {
 	switch call.Method {
+	case clientproto.MethodAside:
+		var p phoneaside.Commit
+		if strictJSON(call.Params, &p) != nil || !phoneops.ValidKey(p.Key) || !phoneops.ValidKey(p.Token) {
+			return "", "", clientproto.ErrCall
+		}
+		return "", "", nil
 	case clientproto.MethodWork:
 		_, err := decodePhoneWork(call.Params)
 		return "", "", err
