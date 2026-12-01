@@ -154,22 +154,25 @@ func ReadTaskMediaPages(ctx context.Context, transcript string) func(uint64) App
 			return AppTaskView{}
 		}
 		for _, node := range document.Nodes {
-			if node.ID != id || node.Kind == TaskKindJob || node.Kind == TaskKindQuick {
-				continue
+			if node.ID == id && node.Kind != TaskKindJob && node.Kind != TaskKindQuick {
+				return taskMediaPage(ctx, DirOf(transcript), node)
 			}
-			view := AppTaskView{Title: node.Title}
-			if path := taskMediaJournal(DirOf(transcript), node); path != "" {
-				if record, ok := readTaskMediaTranscript(ctx, path); ok {
-					record.Entries = record.Entries[record.Floor:]
-					view.Steps = appStepsOfRecord(record)
-					view.Step = len(view.Steps)
-					view.StepsKnown = !record.skipped && record.Unreadable == ""
-				}
-			}
-			return view
 		}
 		return AppTaskView{}
 	}
+}
+
+func taskMediaPage(ctx context.Context, folder string, node taskRecord) AppTaskView {
+	view := AppTaskView{Title: node.Title}
+	if path := taskMediaJournal(folder, node); path != "" {
+		if record, ok := readTaskMediaTranscript(ctx, path); ok {
+			record.Entries = record.Entries[record.Floor:]
+			view.Steps = appStepsOfRecord(record)
+			view.Step = len(view.Steps)
+			view.StepsKnown = !record.skipped && record.Unreadable == ""
+		}
+	}
+	return view
 }
 
 func readTaskMediaFile(ctx context.Context, path string) ([]byte, error) {
