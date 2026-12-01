@@ -552,6 +552,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.intake_add` | `in.FactoryIntakeParams` | `inbox.Result` |
 | `factory.features` | `in.FactoryRef` | `FactoryFeatures` |
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
+| `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?}]}` |
 | `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
@@ -926,6 +927,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+Empty teams have up to 50 suggested teammates from the visible organization
+directory, ordered by handle and excluding the caller. The suggestions add
+no members. Add a candidate through `factory.team_member_add`.
 
 Mention candidates are visible organization directory members other than the
 caller, ranked by query match and capped at 50. In a direct conversation pass

@@ -38,3 +38,7 @@ func testDirectoryCandidates(t *testing.T, method, params, want string) {
 		t.Fatalf("%s: got %s, %v, want %s", method, raw, err, want)
 	}
 }
+func TestEmptyTeamSuggestionsUseVisibleDirectory(t *testing.T) {
+	testDirectoryCandidates(t, "org.teams.teammates", `{"connection":"c1","team":"tm_empty"}`, `{"people":[{"handle":"mia","name":"Mia"}]}`)
+	testDirectoryCandidates(t, "org.teams.teammates", `{"connection":"c1","team":"tm_full"}`, `{"people":[]}`)
+}
