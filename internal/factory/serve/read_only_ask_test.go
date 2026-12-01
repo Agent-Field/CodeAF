@@ -100,7 +100,7 @@ func TestAReadOnlyHoldFollowsTheSelectedPipelineAndAnExplicitAsk(t *testing.T) {
 			t.Fatal(err)
 		}
 		real := factory.LocalSeam(f.st, now, factory.WithRunner(lease.NewDoors(desk)))
-		f.seam.NewJob, f.seam.NewJobQueued = real.NewJob, real.NewJobQueued
+		f.seam.New, f.seam.NewJob, f.seam.NewJobQueued = real.New, real.NewJob, real.NewJobQueued
 		var launched []int
 		f.seam.Launch = func(id int) error { launched = append(launched, id); return nil }
 		f.cfg.Pipeline = func(context.Context, string, string) (pipeline.File, error) { return noWrite() }
@@ -142,6 +142,15 @@ func TestAReadOnlyHoldFollowsTheSelectedPipelineAndAnExplicitAsk(t *testing.T) {
 		f, launched := setup(t)
 		var made api.JobCreated
 		send(t, f, "/v1/jobs", "", api.NewJob{Repo: "acme/api", Title: "Explain how the cache expires entries", Text: "Read only: make no changes.", Pipeline: "investigate", Source: "app", Autostart: true}, http.StatusCreated, &made)
+		notHeld(t, f, made.ID)
+		if len(*launched) != 1 {
+			t.Fatalf("launched %v; want the job started", *launched)
+		}
+	})
+	t.Run("typed words on a pipeline with no write step", func(t *testing.T) {
+		f, launched := setup(t)
+		var made api.JobCreated
+		send(t, f, "/v1/jobs", "", api.NewJob{Repo: "acme/api", Title: "Explain how the cache expires entries. Read only: make no changes.", Pipeline: "investigate", Autostart: true}, http.StatusCreated, &made)
 		notHeld(t, f, made.ID)
 		if len(*launched) != 1 {
 			t.Fatalf("launched %v; want the job started", *launched)

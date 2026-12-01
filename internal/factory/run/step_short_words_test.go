@@ -70,6 +70,12 @@ func TestAStepThatSaysWhyItIsNotDoneIsAskedAboutInItsWords(t *testing.T) {
 	if _, why := stepShort("write", write, 2, factory.StageResult{Output: "Write stage, final — no change is needed and none was written. The issue is empty."}); why != "Write stage, final — no change is needed and none was written" {
 		t.Fatalf("a plain sentence with a dash reads %q", why)
 	}
+	// A reason in plain English that shares a word with a tool is a reason.
+	for _, plain := range []string{"Could not find the schema the issue names", "The node that serves the cache is down", "Sort order is already what the issue asks"} {
+		if _, why := stepShort("write", write, 2, factory.StageResult{Output: plain}); why != plain {
+			t.Fatalf("a plain reason was dropped: %q reads %q", plain, why)
+		}
+	}
 	if _, why := stepShort("write", write, 2, factory.StageResult{}); why != "no result" {
 		t.Fatalf("a round that said nothing reads %q", why)
 	}

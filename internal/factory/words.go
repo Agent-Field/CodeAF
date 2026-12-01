@@ -298,9 +298,9 @@ func ModelID(id string) bool {
 // the public API`) is a constraint on a change: neither is this.
 var readOnlyWords = regexp.MustCompile(`\bmak(?:e|ing) no (?:code )?changes?\b|\bchange nothing\b|` +
 	`\b(?:do not|don't|dont|without) (?:chang|modify|modifi|edit|touch|writ)(?:e|es|ing)? (?:anything|any (?:code|files?))\b|` +
-	`\bread[- ]?only (?:review|audit|investigation|analysis|look|pass|check|question|research|exploration|inspection|walkthrough|survey|task|job|ask|run)\b|` +
+	`\bread[- ]?only (?:review|audit|investigation|analysis|look|pass|research|exploration|inspection|walkthrough|survey)\b|` +
 	`(?:^|[.!?;\n]\s*)read[- ]?only\s*[:—–]|\(read[- ]?only\)|` +
-	`\b(?:keep|leave|stay|stays|staying) (?:it |this |everything )?read[- ]?only\b|\b(?:this|it) is read[- ]?only\b`)
+	`\b(?:keep|leave) (?:it|this|everything) read[- ]?only\b|\b(?:this|it) is a read[- ]?only (?:job|task|ask|request)\b`)
 
 // quotedWords are words a person quotes: a name or a message they mean, not
 // what they ask.
@@ -321,6 +321,34 @@ func ReadOnlyHeld(it Item) bool {
 	return it.State == StateNeedsYou && it.QKind == QKindAskFirst && it.AskedFirstReason == ReadOnlyHoldReason
 }
 
+// DecideReadOnlyHold decides a new job's read-only hold again on the stages
+// it now has, once a pipeline was selected after it was made: it holds the
+// job ([HoldReadOnlyAsk]) or lets go of a hold its stages no longer call for.
+// It reports whether the job is held.
+func DecideReadOnlyHold(it *Item) bool {
+	if !ReadOnlyHeld(*it) {
+		return HoldReadOnlyAsk(it)
+	}
+	if readOnlyHoldDue(*it) {
+		return true
+	}
+	it.State, it.QKind, it.AskedFirstReason, it.Question = StateNew, "", "", ""
+	if it.RuleChecks != nil && it.RuleChecks.Start == CheckAsked {
+		it.RuleChecks.Start = ""
+	}
+	return false
+}
+
+// readOnlyHoldDue says its ask is to change nothing and its write step is on.
+func readOnlyHoldDue(it Item) bool {
+	words := it.Title + "\n" + it.Body
+	if it.Ask != nil {
+		words += "\n" + it.Ask.Text
+	}
+	at := StageIndex(it.Stages, "write")
+	return ReadOnlyAsk(words) && at >= 0 && it.Stages[at].On
+}
+
 // HoldReadOnlyAsk holds a new job whose ask says to change nothing before
 // its write step, which must change something: NO PIPELINE ENDS A RUN WITH NO
 // CHANGE, so the job waits for its person as a start rule holds one (start it
@@ -332,12 +360,7 @@ func HoldReadOnlyAsk(it *Item) bool {
 	if it.State != StateNew || it.Stream != nil || it.QKind != "" {
 		return false
 	}
-	words := it.Title + "\n" + it.Body
-	if it.Ask != nil {
-		words += "\n" + it.Ask.Text
-	}
-	at := StageIndex(it.Stages, "write")
-	if !ReadOnlyAsk(words) || at < 0 || !it.Stages[at].On {
+	if !readOnlyHoldDue(*it) {
 		return false
 	}
 	it.State, it.QKind, it.AskedFirstReason = StateNeedsYou, QKindAskFirst, ReadOnlyHoldReason

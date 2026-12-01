@@ -1054,10 +1054,12 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
+		// Decided on the stages the job now has: a selected pipeline with no
+		// write step lets go of a hold made on the default ones.
 		held := factory.ReadOnlyHeld(it)
-		if probe := it; !held && factory.HoldReadOnlyAsk(&probe) {
+		if probe := it; factory.DecideReadOnlyHold(&probe) != held {
 			if h.failed(w, h.config.Store.Update(id, func(cur *factory.Item) error {
-				held = factory.HoldReadOnlyAsk(cur)
+				held = factory.DecideReadOnlyHold(cur)
 				return nil
 			})) {
 				return

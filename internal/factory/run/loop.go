@@ -1752,19 +1752,20 @@ func plainWord(token string) bool {
 
 // commandWords are the programs and build tools a round names when it says
 // what it ran, matched in any case: a sentence naming one is about a command,
-// not a reason a person can answer. A word that is also English (make, go,
-// test runners named like verbs) is dropped all the same: a reason left out
-// of the question stays on the step's record, a command let in is a leak.
+// not a reason a person can answer. Only names that are rarely plain English
+// are listed, besides the few the list always held (go, make, cat, diff, echo,
+// cd): a reason that says "could not find the schema" or "the node is down"
+// is a person's reason and stays one.
 var commandWords = map[string]bool{}
 
 func init() {
-	for _, w := range strings.Fields(`go gofmt golangci-lint git gh make cmake ninja bazel npm npx yarn pnpm bun node deno
-		tsc eslint prettier jest vitest mocha playwright cypress webpack vite cargo rustc rustup clippy
-		pytest python python3 pip pip3 pipx uv poetry ruff mypy black flake8 pylint tox nox
-		java javac mvn gradle kotlinc dotnet swift swiftc xcodebuild gcc clang ruby rake bundle rspec
-		php composer phpunit perl docker kubectl helm terraform ansible
-		bash sh zsh fish ls cat grep rg sed awk cd echo diff curl wget ssh scp rsync tar zip unzip
-		find xargs chmod chown rm cp mv mkdir touch head tail wc sort jq env sudo apt brew`) {
+	for _, w := range strings.Fields(`go gofmt golangci-lint git gh make cmake bazel npm npx yarn pnpm deno
+		tsc eslint prettier jest vitest playwright cypress webpack vite cargo rustc rustup clippy
+		pytest python python3 pip pip3 pipx uv ruff mypy flake8 pylint tox nox
+		java javac mvn gradle kotlinc dotnet swiftc xcodebuild gcc clang rspec
+		phpunit perl docker kubectl terraform ansible
+		bash sh zsh ls cat grep rg sed awk cd echo diff curl wget ssh scp rsync tar unzip
+		xargs chmod chown rm cp mv mkdir wc jq sudo`) {
 		commandWords[w] = true
 	}
 }
