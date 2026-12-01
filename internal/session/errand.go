@@ -132,6 +132,22 @@ type ErrandAnswer struct {
 	Took     time.Duration `json:"took,omitempty"`
 	Cached   bool          `json:"cached,omitempty"`
 	Reason   string        `json:"reason,omitempty"`
+	// Detail is the failure's own words on one line, when it gave any: the
+	// day's crew cap and its figures, a refusal's reason. Reason stays the
+	// code a caller branches on.
+	Detail string `json:"detail,omitempty"`
+}
+
+// ErrandDetail is err on one line, at most a short sentence's length.
+func ErrandDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	words := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(words); len(r) > 300 {
+		words = string(r[:300]) + "…"
+	}
+	return words
 }
 
 func errandAskError(format string, args ...any) error {
@@ -400,6 +416,7 @@ func (a *Agent) callErrand(ctx context.Context, ask ErrandAsk, check func(string
 	}
 	answer.Provider = a.errandProvider(model)
 	if answer.Reason = a.errandFailure(ctx, err, response); answer.Reason != "" {
+		answer.Detail = ErrandDetail(err)
 		return answer
 	}
 	if strings.TrimSpace(response.Text()) == "" {

@@ -76,7 +76,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 		return appwire.FactoryJobBriefWritten{Skip: begin.Skip, Drops: []factory.BriefDrop{}, Current: current}, err
 	}
 	answer := b.briefErrand(ctx, factoryID, job, begin)
-	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: answer.Reason}
+	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: briefFailureWords(answer)}
 	raw, err = h.post(ctx, factoryID, jobPath(job, "brief/keep"), keep)
 	if err != nil {
 		return appwire.FactoryJobBriefWritten{}, err
@@ -107,12 +107,14 @@ func (b *appBackend) briefErrand(ctx context.Context, factoryID string, job int,
 		return session.ErrandAnswer{Reason: factory.PersonStopReason}
 	}
 	// Writing a brief needs a manager; reading its chats no longer creates one.
+	// A MANAGER THAT CANNOT OPEN SAYS WHY: the day's crew cap refuses it before
+	// any call, and the brief keeps those words, not only not_open.
 	if _, err := host.seam.Talk(ctx, job); err != nil {
-		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen}
+		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen, Detail: session.ErrandDetail(err)}
 	}
 	chats, err := b.FactoryJobChats(ctx, appwire.FactoryJobChatsParams{Factory: factoryID, Job: job})
 	if err != nil {
-		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen}
+		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen, Detail: session.ErrandDetail(err)}
 	}
 	ask, err := session.ErrandAsk{
 		Purpose: briefPurpose, Role: string(roles.RoleBrief), System: begin.System,
@@ -407,4 +409,16 @@ func (b *appBackend) briefJobChanged(before, after factory.Item) {
 	if factory.BriefProofApprovalWaiting(after) && !factory.BriefProofApprovalWaiting(before) {
 		b.briefs.note(after.ID, factory.BriefTriggerAsk)
 	}
+}
+
+// briefFailureWords is what a failed write keeps as its failure: the
+// failure's own words when it gave any, else its reason code.
+func briefFailureWords(answer session.ErrandAnswer) string {
+	if answer.Reason == "" {
+		return ""
+	}
+	if answer.Detail != "" {
+		return answer.Detail
+	}
+	return answer.Reason
 }
