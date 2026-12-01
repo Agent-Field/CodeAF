@@ -1,0 +1,93 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
+
+const orgMessagesSchema = `
+CREATE TABLE IF NOT EXISTS org_direct_messages (
+	id TEXT PRIMARY KEY,
+	first TEXT NOT NULL,
+	second TEXT NOT NULL,
+	position INTEGER NOT NULL,
+	doc TEXT NOT NULL,
+	UNIQUE (first, second, position)
+);
+`
+
+func directPair(a, b string) (string, string) {
+	if a > b {
+		return b, a
+	}
+	return a, b
+}
+
+type directThreadQuery interface {
+	QueryRow(string, ...any) *sql.Row
+}
+
+func directRevision(db directThreadQuery, a, b string) (int, error) {
+	var revision int
+	err := db.QueryRow(`SELECT COALESCE(MAX(position), 0) FROM org_direct_messages WHERE first = ? AND second = ?`, a, b).Scan(&revision)
+	return revision, err
+}
+
+func (st *Store) SendOrgDirectMessage(expected int, msg factory.OrgDirectMessage) error {
+	a, b := directPair(msg.Sender, msg.Recipient)
+	return st.wsTx(func(tx *sql.Tx) error {
+		current, err := directRevision(tx, a, b)
+		if err != nil {
+			return err
+		}
+		if current != expected {
+			return ErrPartStale
+		}
+		doc, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO org_direct_messages (id, first, second, position, doc) VALUES (?, ?, ?, ?, ?)`, msg.ID, a, b, current+1, doc)
+		return err
+	})
+}
+
+const orgMessagePage = 50
+
+func (st *Store) OrgDirectThread(viewer, peer string, after int) (factory.OrgDirectThread, error) {
+	out := factory.OrgDirectThread{Peer: peer, Messages: []factory.OrgDirectMessage{}}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	a, b := directPair(viewer, peer)
+	out.Revision, err = directRevision(db, a, b)
+	if err != nil {
+		return out, err
+	}
+	rows, err := db.Query(`SELECT doc FROM org_direct_messages
+		WHERE first = ? AND second = ? AND position > ? AND position <= ?
+		ORDER BY position LIMIT ?`, a, b, after, out.Revision, orgMessagePage+1)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if len(out.Messages) == orgMessagePage {
+			out.NextCursor = after + orgMessagePage
+			break
+		}
+		var doc []byte
+		var msg factory.OrgDirectMessage
+		if err := rows.Scan(&doc); err != nil {
+			return out, err
+		}
+		if err := json.Unmarshal(doc, &msg); err != nil {
+			return out, err
+		}
+		out.Messages = append(out.Messages, msg)
+	}
+	return out, rows.Err()
+}
