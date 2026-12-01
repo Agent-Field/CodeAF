@@ -166,4 +166,12 @@ func TestDraftSummaryRequiresCurrentJournalAndExactWords(t *testing.T) {
 	if len(sent) != 1 || sent[0] != text || out.DraftRevision == nil || *out.DraftRevision != 2 {
 		t.Fatalf("sent %d requests, got %+v", len(sent), out)
 	}
+
+	text += "\nA new local edit."
+	o.do(t, "abir", "POST", byFile+"/summary/quote", file.Rev, api.FollowSummaryQuoteRequest{Model: "fixture/model", FollowSummaryDraft: makeDraft()}, 200, &q)
+	o.h.config.FollowSummary = func(ctx context.Context, _, _, _ string, _ float64) (string, string, float64, error) {
+		o.do(t, "santosh", "POST", doc, -1, api.DocUpdatePost{Update: b64("edit during provider preparation"), BaseSeq: 2}, 200, nil)
+		return "", "", 0, CheckFollowSummaryDispatch(ctx)
+	}
+	o.do(t, "abir", "POST", byFile+"/summary", file.Rev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true, FollowSummaryDraft: makeDraft()}, 412, nil)
 }

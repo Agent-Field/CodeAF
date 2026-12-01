@@ -10,6 +10,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -86,6 +87,9 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 	settings := config.Config{APIKey: key, BaseURL: config.DefaultBaseURL}
 	ctx = provider.WithCallTag(provider.WithRole(ctx, lane.RoleAuxiliary), "follow_summary")
 	complete := func(input string) (string, string, float64, error) {
+		if err := serve.CheckFollowSummaryDispatch(ctx); err != nil {
+			return "", "", 0, err
+		}
 		partCeiling := followSummaryCost(len(input), row.PromptPrice, row.CompletionPrice)
 		reply, sent, err := provider.CompleteQuotedText(ctx, settings.ClientConfig(model), []ai.Message{
 			judgeMessage("system", followSummarySystem),

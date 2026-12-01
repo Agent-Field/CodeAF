@@ -186,6 +186,19 @@ func (h *Handler) withSummaryHead(q store.FollowSummary, doc string, check func(
 	return err
 }
 
+type followSummaryDispatchKey struct{}
+
+// CheckFollowSummaryDispatch rechecks the draft just before each paid request.
+func CheckFollowSummaryDispatch(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if check, ok := ctx.Value(followSummaryDispatchKey{}).(func() error); ok {
+		return check()
+	}
+	return nil
+}
+
 func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 	var body api.FollowSummaryGet
 	if !h.decode(w, r, &body, false) {
@@ -234,17 +247,19 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Prose == "" {
-		if q.DraftRevision != nil {
-			if err := h.withSummaryHead(q, doc, func() error { return nil }); err != nil {
-				q.USD = 0
-				if !h.failed(w, h.config.Store.SettleFollowSummary(q)) {
-					h.summaryRefused(w, err)
-				}
-				return
-			}
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		prose, model, usd, runErr := h.config.FollowSummary(ctx, key, q.Model, text, q.USD)
+		defer cancel()
+		if q.DraftRevision != nil {
+			ctx = context.WithValue(ctx, followSummaryDispatchKey{}, func() error {
+				return h.withSummaryHead(q, doc, func() error { return nil })
+			})
+		}
+		var prose, model string
+		var usd float64
+		runErr := CheckFollowSummaryDispatch(ctx)
+		if runErr == nil {
+			prose, model, usd, runErr = h.config.FollowSummary(ctx, key, q.Model, text, q.USD)
+		}
 		cancel()
 		if model != "" {
 			q.Model = model
@@ -257,6 +272,10 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 			q.Prose = strings.TrimSpace(prose)
 		}
 		if h.failed(w, h.config.Store.SettleFollowSummary(q)) {
+			return
+		}
+		if errors.Is(runErr, store.ErrTaskStale) {
+			h.taskRefused(w, runErr)
 			return
 		}
 		if q.Prose == "" {
