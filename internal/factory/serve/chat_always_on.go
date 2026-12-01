@@ -160,6 +160,9 @@ func (h *Handler) keepChatAgent(w http.ResponseWriter, r *http.Request, crew boo
 }
 
 func (h *Handler) switchChatAlwaysOff(w http.ResponseWriter, r *http.Request) {
+	if !h.requireVerb(w, h.spacesServed() && h.config.WorkstreamAgent != nil) {
+		return
+	}
 	ws, _, ok := h.findWorkstream(w, r)
 	if !ok {
 		return
@@ -187,8 +190,8 @@ func (h *Handler) switchChatAlwaysOff(w http.ResponseWriter, r *http.Request) {
 		if !found || v.Agent != nil || v.Handle != person || !v.canWrite(cur) {
 			return chatMoveRefusal{http.StatusNotFound, errChatNotHere.Error()}
 		}
-		if cur.ArchivedAt != nil {
-			return chatMoveRefusal{http.StatusConflict, workstreamArchivedWords}
+		if cur.Space || cur.ArchivedAt != nil {
+			return chatMoveRefusal{http.StatusConflict, "The chat must be in an active project to switch Always on off."}
 		}
 		h.agentDesk.mu.Lock()
 		defer h.agentDesk.mu.Unlock()

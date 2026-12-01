@@ -258,7 +258,7 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 	canConvert := canEdit && h.spacesServed() && h.config.WorkstreamAgent != nil
 	chats := h.myChats(ws.ID, me, v.Agent == nil && !isBotCall(r))
 	for i := range chats {
-		chats[i].Actions = &api.AgentChatRowActions{AlwaysOff: canEdit && !isBotCall(r) && chats[i].AlwaysOn}
+		chats[i].Actions = &api.AgentChatRowActions{AlwaysOff: canConvert && !ws.Space && !isBotCall(r) && chats[i].AlwaysOn}
 	}
 	h.write(w, http.StatusOK, api.AgentChatList{
 		Chats: chats, Others: h.othersChats(ws, me, v),
