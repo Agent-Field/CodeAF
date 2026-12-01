@@ -443,8 +443,19 @@ func (a *Agent) errandFailure(ctx context.Context, err error, response *ai.Respo
 		return ErrandDeadline
 	case ctx.Err() != nil:
 		return ErrandCancelled
+	case spendRefused(err):
+		// A SPEND LINE THAT REFUSED THE CALL BEFORE IT WAS MADE is money, not
+		// a model that failed: the day's crew cap, a task limit or a rail.
+		// Asking again only meets the same line.
+		return ErrandOverBudget
 	}
 	return ErrandModelFailed
+}
+
+// spendRefused says err is a spend line's refusal of the call.
+func spendRefused(err error) bool {
+	var stopped ErrSpendStopped
+	return errors.As(err, &stopped) || errors.Is(err, ErrSpendRail)
 }
 
 // shape is the raw answer as the caller asked for it.
