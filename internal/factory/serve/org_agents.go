@@ -54,7 +54,7 @@ func agentSeen(v Viewer, a factory.OrgAgent) bool {
 // agentUsableBy is whether person may put agent a into a workstream: their
 // own, or one on the organization's list.
 func agentUsableBy(person string, a factory.OrgAgent) bool {
-	return factory.NormalizeHandle(a.Owner) == person || a.Roster == factory.AgentRosterOrg
+	return !a.ChatDisabled && (factory.NormalizeHandle(a.Owner) == person || a.Roster == factory.AgentRosterOrg)
 }
 
 // linkStands is whether a workstream's link to a still means it: the agent is
@@ -62,7 +62,7 @@ func agentUsableBy(person string, a factory.OrgAgent) bool {
 // agent its person took off the list stays in the workstreams they shared it
 // into themselves, and leaves the ones others added it to.
 func linkStands(l factory.WorkstreamAgentLink, a factory.OrgAgent) bool {
-	return a.Roster == factory.AgentRosterOrg || factory.NormalizeHandle(l.By) == factory.NormalizeHandle(a.Owner)
+	return !a.ChatDisabled && (a.Roster == factory.AgentRosterOrg || factory.NormalizeHandle(l.By) == factory.NormalizeHandle(a.Owner))
 }
 
 func (h *Handler) orgAgentWire(v Viewer, a factory.OrgAgent, all factory.OrgWorkstreams, nameOf func(string) string) api.OrgAgent {

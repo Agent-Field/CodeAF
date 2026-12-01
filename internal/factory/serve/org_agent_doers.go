@@ -42,7 +42,7 @@ func (h *Handler) sharedWorkstreamAgents(ws factory.OrgWorkstream) []WorkstreamA
 func orgProjectAgentLinks(ws factory.OrgWorkstream, agents factory.OrgAgents) []factory.WorkstreamAgentLink {
 	var crews []factory.WorkstreamAgentLink
 	for id, a := range agents {
-		if a.CrewProject == ws.ID && a.Helper != "" && !slices.ContainsFunc(ws.Agents, func(link factory.WorkstreamAgentLink) bool { return link.Agent == id }) {
+		if !a.ChatDisabled && a.CrewProject == ws.ID && a.Helper != "" && !slices.ContainsFunc(ws.Agents, func(link factory.WorkstreamAgentLink) bool { return link.Agent == id }) {
 			crews = append(crews, factory.WorkstreamAgentLink{Agent: id, By: a.Owner, At: a.UpdatedAt})
 		}
 	}
