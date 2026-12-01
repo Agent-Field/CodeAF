@@ -49,7 +49,7 @@ func (r *Runner) phoneStartRules(c Client, version int) any {
 		if _, ok := r.cfg.Engine.(appwire.Crewer); ok && slices.Contains(c.Reads, "agents.list") {
 			kinds = append(kinds, map[string]any{"kind": "crew", "contexts": []string{"chat"}, "requires_quote": true, "requires_title": true})
 		}
-		if _, ok := r.cfg.Engine.(PhoneFactory); ok {
+		if _, ok := r.cfg.Engine.(PhoneFactory); ok && phoneFactoryServing(r.cfg.Engine) {
 			kinds = append(kinds, map[string]any{"kind": "factory_job", "contexts": []string{"repo"}, "requires_quote": true, "requires_title": true})
 		}
 	}
@@ -75,6 +75,13 @@ func (r *Runner) phoneStartRules(c Client, version int) any {
 		}
 	}
 	return out
+}
+
+func phoneFactoryServing(engine appwire.Engine) bool {
+	if observer, ok := engine.(interface{ PhoneFactoryServing() bool }); ok {
+		return observer.PhoneFactoryServing()
+	}
+	return true
 }
 
 func decodePhoneStart(raw json.RawMessage) (clientproto.Start, error) {
@@ -204,7 +211,7 @@ func (r *Runner) dispatchPhoneStart(ctx context.Context, c Client, listing direc
 	// The quote is part of the idempotent request. The start receipt is replayed
 	// before checking quote expiry, so a retry after an accepted turn cannot
 	// create a second object or turn an accepted receipt into an expired one.
-	return r.phoneJournal().Apply(c.ID, p.Key, mustJSON(p), func() (phoneops.Result, error) {
+	return r.phoneJournal().ApplyTracked(c.ID, p.Key, clientproto.MethodStart, mustJSON(p), func() (phoneops.Result, error) {
 		refused := func(reason string) (phoneops.Result, error) {
 			return phoneops.Result{Kind: p.Kind, State: "refused", Reason: reason}, nil
 		}

@@ -101,7 +101,7 @@ func asideReason(err error) string {
 		return ""
 	}
 	switch err.Error() {
-	case "revision_changed", "not_found", "quote_expired", "bad_call", "model_unavailable", "price_unknown", "busy":
+	case "revision_changed", "not_found", "quote_expired", "bad_call", "model_unavailable", "price_unknown", "busy", "response_too_large":
 		return err.Error()
 	default:
 		return "failed"
@@ -109,15 +109,29 @@ func asideReason(err error) string {
 }
 
 func (r *Runner) dispatchPhoneAside(ctx context.Context, c Client, listing directory.Listing, p phoneaside.Commit) (phoneops.Result, error) {
-	return r.phoneJournal().Apply(c.ID, p.Key, mustJSON(p), func() (phoneops.Result, error) {
-		if watch, drive := r.permits(c.ID); !watch || !drive || !r.isClientActive(c.ID) || !allowsLiveRead(c, "phone.evidence") {
+	return r.phoneJournal().ApplyTracked(c.ID, p.Key, clientproto.MethodAside, mustJSON(p), func() (phoneops.Result, error) {
+		if watch, drive := r.permits(c.ID); !watch || !drive || !r.isClientActive(c.ID) {
 			return phoneops.Result{State: "refused", Reason: "method_denied"}, nil
 		}
 		anchor, ok := r.asideQuotes.Anchor(asideScope(c), p.Token, r.cfg.Now())
 		if !ok {
 			return phoneops.Result{State: "expired", Reason: "quote_expired"}, nil
 		}
-		if _, err := r.personalEvidence(ctx, c, listing, anchor); err != nil {
+		kind := "aside"
+		var evidenceErr error
+		if strings.HasPrefix(anchor.ID, phoneLibraryAnchor) {
+			if !allowsLiveRead(c, "phone.library.ask.quote") {
+				return phoneops.Result{State: "refused", Reason: "method_denied"}, nil
+			}
+			kind = "library_answer"
+			_, evidenceErr = r.phoneLibraryEvidence(anchor)
+		} else {
+			if !allowsLiveRead(c, "phone.evidence") {
+				return phoneops.Result{State: "refused", Reason: "method_denied"}, nil
+			}
+			_, evidenceErr = r.personalEvidence(ctx, c, listing, anchor)
+		}
+		if err := evidenceErr; err != nil {
 			if errors.Is(err, phoneaside.ErrStale) {
 				return phoneops.Result{State: "stale", Reason: "revision_changed"}, nil
 			}
@@ -133,6 +147,6 @@ func (r *Runner) dispatchPhoneAside(ctx context.Context, c Client, listing direc
 			}
 			return phoneops.Result{State: "ambiguous", Reason: "delivery_unknown"}, nil
 		}
-		return phoneops.Result{Kind: "aside", ID: thread.ID, State: "accepted", Aside: &thread}, nil
+		return phoneops.Result{Kind: kind, ID: thread.ID, State: "accepted", Aside: &thread}, nil
 	})
 }

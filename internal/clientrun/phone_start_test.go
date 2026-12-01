@@ -76,6 +76,8 @@ type phoneStartFactoryEngine struct {
 	createErr error
 }
 
+func (e *phoneStartFactoryEngine) PhoneFactoryServing() bool { return e.createErr == nil }
+
 func (e *phoneStartFactoryEngine) PhoneFactoryCreate(_ context.Context, p appwire.FactoryJobCreateParams) (int, error) {
 	if p.Repo == "owner/repo" && p.Start == "backlog" && p.Key != "" {
 		e.creates++
@@ -135,6 +137,16 @@ func TestPhoneBacklogStartRefusesWhenPersonalFactoryIsNotServing(t *testing.T) {
 	listing, err := g.dir.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	rules := g.r.liveRead(client, listing, clientproto.LiveRequest{Method: "phone.start.rules", Params: json.RawMessage(`{"v":2}`)})
+	var manifest struct{ Kinds []struct{ Kind string } }
+	if rules.Error != "" || json.Unmarshal(rules.Result, &manifest) != nil {
+		t.Fatalf("manifest: %+v %s", rules, rules.Result)
+	}
+	for _, kind := range manifest.Kinds {
+		if kind.Kind == "factory_job" {
+			t.Fatalf("a stopped Factory was advertised: %s", rules.Result)
+		}
 	}
 	start := clientproto.Start{Key: "missing-factory", Kind: "factory_job", ContextID: "repo:owner/repo", Title: "Backlog job"}
 	reply := g.r.liveRead(client, listing, clientproto.LiveRequest{Method: "phone.start.quote", Params: mustJSON(start)})

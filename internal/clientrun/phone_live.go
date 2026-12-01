@@ -244,7 +244,7 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.runners", clientproto.ReadLibrary, clientproto.ReadArtifacts, clientproto.ReadStanding, "phone.library.search", "phone.evidence", "phone.aside.quote"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.receipts", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.runners", clientproto.ReadLibrary, clientproto.ReadArtifacts, clientproto.ReadStanding, "phone.library.search", "phone.roles", "phone.skills", "phone.library.ask.quote", "phone.evidence", "phone.aside.quote"}
 
 func allowsLiveRead(c Client, method string) bool {
 	switch method {
@@ -252,7 +252,7 @@ func allowsLiveRead(c Client, method string) bool {
 		return allowsLiveRead(c, "phone.needs")
 	case "phone.aside.quote":
 		return allowsLiveRead(c, "phone.evidence") && slices.Contains(c.Methods, clientproto.MethodAside)
-	case "phone.receipt":
+	case "phone.receipt", "phone.receipts":
 		return slices.Contains(c.Methods, clientproto.MethodDecision) || slices.Contains(c.Methods, clientproto.MethodStart) || slices.Contains(c.Methods, clientproto.MethodWork) || slices.Contains(c.Methods, clientproto.MethodAside)
 	case "phone.start.rules", "phone.start.quote", "phone.models":
 		return slices.Contains(c.Methods, clientproto.MethodStart)
@@ -262,7 +262,9 @@ func allowsLiveRead(c Client, method string) bool {
 		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "tasks.list")
 	case clientproto.ReadArtifacts:
 		return slices.Contains(c.Reads, method) && slices.Contains(c.Reads, "agents.entries")
-	case "phone.library.search":
+	case "phone.library.ask.quote":
+		return slices.Contains(c.Reads, clientproto.ReadLibrary) && slices.Contains(c.Methods, clientproto.MethodAside)
+	case "phone.library.search", "phone.roles", "phone.skills":
 		return slices.Contains(c.Reads, clientproto.ReadLibrary)
 	case "phone.factory", "phone.runners":
 		return slices.Contains(c.Methods, clientproto.MethodWork)
@@ -287,8 +289,12 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 		return r.phoneArtifacts(req.Params, r.held(listing))
 	case clientproto.ReadLibrary:
 		return r.phoneLibrary(req.Params)
+	case "phone.library.ask.quote":
+		return r.quotePhoneLibrary(c, req.Params)
 	case "phone.library.search":
 		return r.phoneLibrarySearch(req.Params)
+	case "phone.roles", "phone.skills":
+		return r.phoneDirectory(req.Method, req.Params)
 	case "phone.runners":
 		return r.phoneRunners(req.Params)
 	case "phone.evidence", "phone.aside.quote":
@@ -311,6 +317,9 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 		return r.quotePhoneStart(c, listing, req.Params)
 	case "phone.models":
 		return r.phoneModels(req.Params)
+	}
+	if req.Method == "phone.receipts" {
+		return r.phoneReceipts(c, req.Params)
 	}
 	if req.Method == "phone.receipt" {
 		return r.phoneReceipt(c, listing, req)

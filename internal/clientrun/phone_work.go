@@ -365,7 +365,7 @@ func (r *Runner) dispatchPhoneWork(ctx context.Context, c Client, listing direct
 	if err != nil {
 		return phoneops.Result{}, err
 	}
-	return r.phoneJournal().Apply(c.ID, p.Key, mustJSON(p), func() (phoneops.Result, error) {
+	return r.phoneJournal().ApplyTracked(c.ID, p.Key, clientproto.MethodWork, mustJSON(p), func() (phoneops.Result, error) {
 		id, reason := r.applyPhoneWork(ctx, listing, c, p)
 		out := phoneops.Result{Kind: p.Kind, ID: id, State: "accepted"}
 		if reason != "" {

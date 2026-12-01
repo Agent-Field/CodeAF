@@ -44,6 +44,10 @@ func (r *Runner) phoneReceipt(c Client, listing directory.Listing, req clientpro
 		switch {
 		case !r.cfg.Now().Before(thread.Expires):
 			return phoneops.Result{State: "expired", Reason: "expired"}, ""
+		case strings.HasPrefix(thread.Anchor.ID, phoneLibraryAnchor):
+			if !allowsLiveRead(c, "phone.library.ask.quote") {
+				return nil, "method_denied"
+			}
 		case !allowsLiveRead(c, "phone.evidence"):
 			return nil, "method_denied"
 		case strings.HasPrefix(thread.Anchor.ID, "job:"):
@@ -61,6 +65,23 @@ func (r *Runner) phoneReceipt(c Client, listing directory.Listing, req clientpro
 	return result, ""
 }
 
+func (r *Runner) phoneReceipts(c Client, raw json.RawMessage) (any, string) {
+	var p phoneops.HistoryParams
+	if strictJSON(raw, &p) != nil || p.Limit < 0 || p.Limit > phoneops.MaxHistoryPage {
+		return nil, "bad_call"
+	}
+	page, err := r.phoneJournal().History(c.ID, p, func(method string) bool {
+		return slices.Contains(c.Methods, method)
+	})
+	if errors.Is(err, phoneops.ErrHistoryCursor) {
+		return nil, "cursor_reset"
+	}
+	if err != nil {
+		return nil, "failed"
+	}
+	return page, ""
+}
+
 func decodeDecisionBatch(raw json.RawMessage) (phoneops.Batch, error) {
 	var batch phoneops.Batch
 	if strictJSON(raw, &batch) != nil || !phoneops.ValidKey(batch.Key) || batch.NotAfter != 0 || len(batch.Items) == 0 || len(batch.Items) > phoneops.MaxBatch {
@@ -74,7 +95,7 @@ func (r *Runner) dispatchPhoneDecisions(ctx context.Context, c Client, listing d
 	if err != nil {
 		return phoneops.Result{}, err
 	}
-	return r.phoneJournal().Apply(c.ID, batch.Key, mustJSON(batch), func() (phoneops.Result, error) {
+	return r.phoneJournal().ApplyTracked(c.ID, batch.Key, clientproto.MethodDecision, mustJSON(batch), func() (phoneops.Result, error) {
 		out := phoneops.Result{State: "accepted", Items: make([]phoneops.Result, 0, len(batch.Items))}
 		for _, item := range batch.Items {
 			if r.cfg.Now().UnixMilli() > call.NotAfter {

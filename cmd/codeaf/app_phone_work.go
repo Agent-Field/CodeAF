@@ -63,6 +63,12 @@ func (b *appBackend) phoneFactoryID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
+func (b *appBackend) PhoneFactoryServing() bool {
+	b.local.mu.Lock()
+	defer b.local.mu.Unlock()
+	return b.local.running && !b.local.closed
+}
+
 func (b *appBackend) PhoneFactoryQueue(ctx context.Context) (api.Queue, error) {
 	id, err := b.phoneFactoryID(ctx)
 	if err != nil {

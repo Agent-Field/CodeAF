@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,7 +48,7 @@ func (h *Handler) phoneOrgDecision(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	receipt, err := journal.Apply(scope, batch.Key, raw, func() (phoneops.Result, error) {
+	receipt, err := journal.ApplyTracked(scope, batch.Key, "phone.decide", raw, func() (phoneops.Result, error) {
 		result := phoneops.Result{State: "accepted", Items: make([]phoneops.Result, 0, len(batch.Items))}
 		for _, item := range batch.Items {
 			if h.clock().UnixMilli() > batch.NotAfter {
@@ -84,6 +85,29 @@ func (h *Handler) phoneOrgReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writePhoneReceipt(w, r, result)
+}
+
+func (h *Handler) phoneOrgReceipts(w http.ResponseWriter, r *http.Request) {
+	journal, scope, ok := h.orgPhoneJournal(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	p := phoneops.HistoryParams{Cursor: q.Get("cursor")}
+	if raw := q.Get("limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > phoneops.MaxHistoryPage {
+			h.fail(w, http.StatusUnprocessableEntity, "bad_call")
+			return
+		}
+		p.Limit = limit
+	}
+	page, err := journal.History(scope, p, nil)
+	if errors.Is(err, phoneops.ErrHistoryCursor) {
+		h.fail(w, http.StatusConflict, err.Error())
+	} else if !h.failed(w, err) {
+		h.write(w, http.StatusOK, page)
+	}
 }
 
 func (h *Handler) orgPhoneJournal(w http.ResponseWriter, r *http.Request) (phoneops.Journal, string, bool) {

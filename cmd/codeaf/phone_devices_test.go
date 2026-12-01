@@ -370,7 +370,7 @@ func TestU2PairApprovePhoneCLICheckedAndKeyless(t *testing.T) {
 	}
 	for _, want := range []string{
 		"A phone wants to connect.",
-		"It can start chats and answer on all your computers. It never gets your keys or your files.",
+		"With Watch it can read chats, outputs, Library pages and saved allows. With Type it can start work, answer and revoke saved allows.",
 		"Check number " + check2 + ". Approve only if the phone shows the same number.",
 		"Pixel is now paired as a phone. It can start chats and answer on every computer you have paired. Remove it in /devices.",
 	} {

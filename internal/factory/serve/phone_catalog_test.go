@@ -2,6 +2,7 @@ package serve
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -67,4 +68,23 @@ func TestOrgPhoneWorkAliasesKeepMembershipAndTaskScope(t *testing.T) {
 	}
 	o.do(t, "mia", "GET", root+"/phone/tasks/"+task.ID, -1, nil, 404, nil)
 	o.do(t, "owner", "GET", "/v1/workstreams/"+other.ID+"/phone/tasks/"+task.ID, -1, nil, 404, nil)
+}
+
+func TestOrgPhoneReceiptHistoryKeepsTheCallerScope(t *testing.T) {
+	o := newWSOrg(t)
+	o.do(t, "mia", "POST", "/v1/phone/decide", -1, map[string]any{
+		"key": "private-key", "not_after": o.h.clock().Add(time.Minute).UnixMilli(),
+		"items": []map[string]string{{"id": "no-such-object", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "action": "answer"}},
+	}, 200, nil)
+	var page struct {
+		Rows []struct{ Key, Method string }
+	}
+	o.do(t, "mia", "GET", "/v1/phone/receipts", -1, nil, 200, &page)
+	if len(page.Rows) != 1 || page.Rows[0].Key != "private-key" || page.Rows[0].Method != "phone.decide" {
+		t.Fatalf("caller's receipts: %+v", page)
+	}
+	o.do(t, "santosh", "GET", "/v1/phone/receipts", -1, nil, 200, &page)
+	if len(page.Rows) != 0 {
+		t.Fatalf("another caller's receipts: %+v", page)
+	}
 }

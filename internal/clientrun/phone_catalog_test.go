@@ -26,6 +26,14 @@ func (catalogPhoneEngine) KnowledgeSearch(string, int) ([]appwire.KnowledgeSearc
 	return []appwire.KnowledgeSearchHit{{ID: "draft", Title: "Draft only"}, {ID: "page", Title: "Guide", Snippet: "Library words"}}, nil
 }
 
+func (catalogPhoneEngine) Roles() ([]appwire.Role, error) {
+	return []appwire.Role{{ID: "review", Name: "Reviewer", Instructions: "Review the changes", Copies: []appwire.RoleCopy{{Agent: "private-chat"}}}}, nil
+}
+
+func (catalogPhoneEngine) SkillCatalog() ([]appwire.SkillCatalogRow, error) {
+	return []appwire.SkillCatalogRow{{Name: "review", Description: "Review skill", Source: "/private/path"}}, nil
+}
+
 func (catalogPhoneEngine) KnowledgeRead(id string) (knowledge.PageDetail, error) {
 	return knowledge.PageDetail{Page: knowledge.Page{ID: id, Title: "Guide", Draft: id == "draft"}, EditableMarkdown: "## Guide\n\nLibrary words"}, nil
 }
@@ -57,6 +65,9 @@ func TestPhoneCatalogReadsRequireSignedGrantAndWatch(t *testing.T) {
 		{"phone.library", `{"id":"page"}`, "Library words", "claim_details", ""},
 		{"phone.library", `{"id":"draft"}`, "", "", "not_found"},
 		{"phone.library.search", `{"query":"words"}`, "Library words", "Draft only", ""},
+		{"phone.roles", "{}", `"name":"Reviewer"`, "private-chat", ""},
+		{"phone.roles", `{"id":"review"}`, "Review the changes", "private-chat", ""},
+		{"phone.skills", `{"id":"review"}`, "Review skill", "/private/path", ""},
 		{"phone.runners", "{}", `"jobs":[42]`, "/private/checkout", ""},
 		{"phone.runners", `{"id":"studio"}`, `"name":"Studio"`, "/private/checkout", ""},
 		{"phone.runners", `{"id":"unlisted"}`, "", "", "not_found"},
@@ -133,5 +144,79 @@ func TestPhoneStandingAllowsRevokesOnlyTheReadRevision(t *testing.T) {
 			i == 1 && (!strings.Contains(string(reply.Result), "accepted") || !engine.revoked) {
 			t.Fatalf("receipt for %s: %+v %s", revision, reply, reply.Result)
 		}
+	}
+	history := read("phone.receipts", `{"limit":1}`)
+	var page struct {
+		Rows []struct {
+			Key    string
+			Method string
+			State  string
+		}
+		Next string
+	}
+	if history.Error != "" || json.Unmarshal(history.Result, &page) != nil || len(page.Rows) != 1 ||
+		page.Rows[0].Key != "revoke-2026-11-30T22:00:00Z" || page.Rows[0].Method != "phone.work" || page.Next == "" {
+		t.Fatalf("first receipt page: %+v %s", history, history.Result)
+	}
+	history = read("phone.receipts", `{"limit":1,"cursor":"`+page.Next+`"}`)
+	page.Next = ""
+	if history.Error != "" || json.Unmarshal(history.Result, &page) != nil || len(page.Rows) != 1 ||
+		page.Rows[0].Key != "revoke-2026-11-30T21:00:00Z" || page.Next != "" {
+		t.Fatalf("second receipt page: %+v %s", history, history.Result)
+	}
+
+}
+
+func (catalogPhoneEngine) QuotePhoneAside(_ context.Context, _, input string) (float64, string, error) {
+	if !strings.Contains(input, "Library words") {
+		panic("quote lost its selected page")
+	}
+	return .01, "test-route", nil
+}
+
+func (catalogPhoneEngine) AnswerPhoneAside(_ context.Context, _, input string, estimate float64, route string) (string, float64, error) {
+	if !strings.Contains(input, "What is in this guide?") || estimate != .01 || route != "test-route" {
+		panic("answer lost its quoted evidence or model route")
+	}
+	return "It contains Library words.", .005, nil
+}
+
+func TestPhoneLibraryAnswerPricesTheSelectedPublishedPage(t *testing.T) {
+	g := newRig(t)
+	g.r.cfg.Engine = catalogPhoneEngine{newScriptedEngine(g.e)}
+	grant := g.enroll(t, []string{"phone.library"}, clientproto.MethodAside)
+	c := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, params string) clientproto.LiveReply {
+		return g.r.liveRead(c, listing, clientproto.LiveRequest{Method: method, Params: json.RawMessage(params)})
+	}
+	reply := call("phone.library", `{"id":"page"}`)
+	var page struct{ Revision string }
+	if reply.Error != "" || json.Unmarshal(reply.Result, &page) != nil || page.Revision == "" {
+		t.Fatalf("page: %+v %s", reply, reply.Result)
+	}
+	reply = call("phone.library.ask.quote", `{"page_id":"page","revision":"`+page.Revision+`","question":"What is in this guide?","model":"test/model"}`)
+	var quote struct {
+		Token string
+		USD   float64
+	}
+	if reply.Error != "" || json.Unmarshal(reply.Result, &quote) != nil || quote.Token == "" || quote.USD != .01 {
+		t.Fatalf("quote: %+v %s", reply, reply.Result)
+	}
+	g.queueCall(t, 1, clientproto.MethodAside, g.s.Cert().DeviceID(), map[string]string{"key": "library-answer", "token": quote.Token}, false, time.Minute)
+	if err := g.r.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reply = call("phone.receipt", `{"key":"library-answer"}`)
+	if reply.Error != "" || !strings.Contains(string(reply.Result), `"kind":"library_answer"`) ||
+		!strings.Contains(string(reply.Result), "It contains Library words.") {
+		t.Fatalf("answer: %+v %s", reply, reply.Result)
+	}
+	c.Reads = []string{"agents.list"}
+	if reply := call("phone.receipt", `{"key":"library-answer"}`); reply.Error != "method_denied" {
+		t.Fatalf("answer survived grant removal: %+v", reply)
 	}
 }

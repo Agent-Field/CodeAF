@@ -72,6 +72,10 @@ type record struct {
 type Journal struct{ Root string }
 
 func (j Journal) Apply(scope, key string, body []byte, apply func() (Result, error)) (Result, error) {
+	return j.ApplyTracked(scope, key, "", body, apply)
+}
+
+func (j Journal) ApplyTracked(scope, key, method string, body []byte, apply func() (Result, error)) (Result, error) {
 	if !ValidKey(key) {
 		return Result{State: "refused", Reason: "bad_call"}, nil
 	}
@@ -98,6 +102,11 @@ func (j Journal) Apply(scope, key string, body []byte, apply func() (Result, err
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return Result{}, err
+	}
+	if method != "" {
+		if err := j.rememberReceipt(scope, key, method); err != nil {
+			return Result{}, err
+		}
 	}
 	pending := record{Digest: digest, Result: Result{State: "ambiguous", Reason: "delivery_unknown"}}
 	if err := write(path, pending); err != nil {
@@ -140,7 +149,7 @@ func read(path string) (record, error) {
 	return row, err
 }
 
-func write(path string, row record) error {
+func write(path string, row any) error {
 	raw, err := json.Marshal(row)
 	if err != nil {
 		return err

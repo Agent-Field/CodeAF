@@ -10,7 +10,7 @@ Yes. Pair the phone app once, at any one of your computers, and every computer y
    - `The phone then shows its own link; paste it here with /pair.`
    When sync is off it says `sync is off on this computer, so a phone cannot connect yet.` and shows no link.
 2. Open the setup link on the phone and choose a computer in the app. The phone shows its own pairing link: a 10-character code, a dot and a key, and a four-digit check number.
-3. On the computer, paste that link or `code.key` into `/pair`. The card says `A phone wants to connect.`, then `It can start chats and answer on all your computers. It never gets your keys or your files.`, then `Check number` with four digits, and to approve only if the phone shows the same number.
+3. On the computer, paste that link or `code.key` into `/pair`. The card says `A phone wants to connect.`, then `With Watch it can read chats, outputs, Library pages and saved allows. With Type it can start work, answer and revoke saved allows.`, then `Check number` with four digits, and to approve only if the phone shows the same number.
 4. Compare the number with the phone and press `a` to approve (`d` declines, `esc` leaves it for later). From a terminal without the screen, run `codeaf pair approve <link-or-token>`, or add `--check <n>` with the number the phone shows: a number that does not match approves nothing and says `that check number does not match. Nothing was approved.`
 
 When it is approved codeaf says `<name> is now paired as a phone. It can start chats and answer on every computer you have paired. Remove it in /devices.`
@@ -207,3 +207,13 @@ If a file changed since you looked, refresh the list before downloading.
 Watch also lets you inspect saved Always Allow answers. With Type on, you
 can revoke a saved answer you just reviewed. A decision made in the meantime
 can change that answer, so reload it if the revocation is refused.
+
+## Ask about a Library page or review receipts on a phone
+
+On a compatible executor, open a published Personal Library page and
+choose a priced model to ask about it. Confirm the estimate to send one
+read-only request. Find the answer in the receipt. If the page changed,
+reopen it and request a new quote. Long pages can be read in the app.
+
+Receipts lists the new phone operations the computer or organization has
+recorded for you. Open an operation to see whether its changes settled.

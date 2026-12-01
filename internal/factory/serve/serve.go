@@ -408,6 +408,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)
+	h.read("/v1/phone/receipts", h.phoneOrgReceipts)
 	h.route("/v1/phone/decide", map[string]http.HandlerFunc{http.MethodPost: h.phoneOrgDecision})
 	h.read("/v1/job-events", h.jobEvents)
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})

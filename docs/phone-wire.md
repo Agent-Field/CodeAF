@@ -308,8 +308,9 @@ Job inference requires an issue or pull request link and an available
 Factory. Treat the class as a suggestion. Use the actual `kinds` list
 for supported submission and let the person override a suggestion.
 Version 2 returns an empty `kinds` array when Type is off and advertises
-`chat` only with the required read grant. Afi, deck, task and Library
-classification suggestions have no priced start in this manifest.
+`chat` only with the required read grant. A stopped Personal Factory is omitted from version 2.
+Afi, deck and task have no priced start in this manifest. For questions
+about selected Library pages, use the separate quote and commit below.
 
 With the `phone.work` grant, `crew` takes `chat:<id>` for an existing
 held manager, `title` for the crew name, and `prompt` for its recorded
@@ -341,7 +342,7 @@ served live.
 - `phone.library` with `{"id":"<page-id>"}` returns `v:1`, `page`,
   `markdown`, `revision` and optional `next`. Append Markdown parts by
   sending the same `id`, the last `next` as `after`, and the returned
-  `revision`. A changed body returns `cursor_reset`. A draft or missing
+  `revision`. A changed page returns `cursor_reset`. A draft or missing
   page returns `not_found`.
 - `phone.runners` uses the `phone.work` grant and reads the executor's
   Personal Factory. List with optional `after` and `limit`. Supply
@@ -371,7 +372,7 @@ status to distinguish a refusal or unsupported server.
 | `/v1/workstreams/{id}/phone/overview` | Workstream overview including `tasks`, `people`, `files`, and `children`. |
 | `/v1/workstreams/{id}/phone/tasks`, `/v1/workstreams/{id}/phone/tasks/{tid}` | `{tasks:[…]}` or one task, with the existing filters, state, revision and due-date fields. |
 | `/v1/workstreams/{id}/phone/pages/{pid}` | `{id,title,body_md,kind,rev,...}`. Open here for a `kind:"page"` hit from `/v1/phone/search`, using the hit's `space` and `id`. |
-| `/v1/workstreams/{id}/phone/agents` | Existing workstream agent directory. |
+| `/v1/phone/agents`, `/v1/workstreams/{id}/phone/agents` | Existing Org and workstream agent directories. |
 | `/v1/phone/queue`, `/v1/phone/jobs/{id}` | Existing Factory queue (`jobs`, `capacity`, `needs_you` when applicable) and job detail (`steps`, `can` when applicable). |
 | `/v1/phone/runners` | `{factory,runners,people?,slots_policy?}`. Use the returned runner IDs for detail on the phone. |
 | `/v1/phone/spending` | Existing Org spending view under its normal policy. |
@@ -387,8 +388,7 @@ Personal `spend.today` for the selected executor's daily cap.
 Personal `phone.library.search` takes `{"query":"words","limit":12}` and
 returns `{v:1,hits:[{kind:"library_page",id,title,excerpt}]}`. Limit tops
 out at 20. It uses the executor's Library search and filters unpublished
-pages. Open hits with `phone.library` on the same executor. A priced
-Ask-about-page start is unavailable in the v2 start manifest.
+pages. Open hits with `phone.library` on the same executor.
 
 Org `/v1/phone/search` adds `kind:"library_page"` hits for signed-in
 members on an Org-wide query. Use `kind=library_page` or the dedicated
@@ -429,3 +429,62 @@ When `can_revoke` is true, queue `phone.work` with
 requires Watch, Type and the same read grant. The returned receipt is
 `accepted` if that exact answer was revoked or `refused/stale` if the
 saved rule changed. Read the settled result through `phone.receipt`.
+
+
+## Personal role and skill directories
+
+With the Library read grant and Watch on, `phone.roles` and `phone.skills`
+take optional `after` and `limit` and return `{v:1,rows,total,next?}`.
+Limits default to 12 and top out at 20. A role row has `id`, `name` and
+optional `model`. A skill row has `id`, `name`, `description` and optional
+`plugin`. Use `{id}` to return `{v:1,role}` or `{v:1,skill}`. Role detail
+includes bounded `instructions` when present. Skill detail exposes its
+catalog description.
+
+## Ask about a Personal Library page
+
+If `phone.capabilities` advertises `phone.library.ask.quote`, first read
+the published page with `phone.library`. Quote with
+`{page_id,revision,question,model}` using the returned page ID and
+revision. The quote returns `{v:1,token,snapshot,model,usd,currency,expires_at}`.
+The phone needs Watch, Type, the Library read grant and the `phone.aside`
+write grant. The selected model uses the page and question in one tool-free
+request. Pages longer than 6,800 Markdown bytes return `response_too_large`.
+Questions are at most 1,000 bytes.
+
+Confirm the quote by queueing `phone.aside` with `{key,token}`. Use
+`phone.receipt` to read the result. An accepted receipt has
+`kind:"library_answer"`, `state:"accepted"`, `id`, and `aside` with the
+question, answer, cost and expiry. A page revision change settles as
+`stale/revision_changed`. The answer stays private and does not edit the
+page or start a chat. Existing decision asides keep their own permissions.
+
+## Typed Factory evidence
+
+An existing Personal or Org `phone.evidence` reply for an available
+Factory decision can include `proof`. Fields appear when recorded.
+
+- `claims` rows contain `text`, `proven`, and optional evidence `kind`
+  and `ref`.
+- `tests` rows contain `step`, optional `command`, and the recorded
+  `passed`, `failed` and `skipped` totals of that check.
+- `files` lists repository-relative paths.
+- `pr` contains `number`, optional `url` and `ci`, and `checks` rows
+  with `name`, `state`, and optional `url`.
+
+Each array is bounded to 16 rows. Counts describe the recorded check for
+that step. The decision revision and job visibility still gate the read.
+
+## Receipt history
+
+Personal `phone.receipts` and Org `GET /v1/phone/receipts` take optional
+`cursor` and `limit` (default and max 20). Results are newest first as
+`{v:1,rows,next?}`. Rows carry `key`, `method`, `at`, `state` and
+optional `kind` and `reason`. Use `next` as the next cursor and reload
+on `cursor_reset` (HTTP 409 for Org).
+
+The summary belongs to the caller that made the operation. Personal
+additionally checks the current method grant. Use the existing
+`phone.receipt` route for eligible receipt details. History covers
+operations recorded after this engine upgrade. Older receipts stay
+available by their existing keys.

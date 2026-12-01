@@ -8,6 +8,7 @@ func (h *Handler) phoneCatalogRoutes() {
 	h.read("/v1/phone/library/roles", h.listOrgLibraryRoles)
 	h.read("/v1/phone/library/search", h.orgPhoneSearch)
 	h.read("/v1/phone/members", h.members)
+	h.read("/v1/phone/agents", h.listOrgAgents)
 	h.read("/v1/phone/work", h.workHome)
 	h.read("/v1/phone/queue", h.queue)
 	h.read("/v1/phone/jobs/{id}", h.job)

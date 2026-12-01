@@ -12,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/clientproto"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phonehistory"
 )
@@ -41,8 +42,18 @@ func hasPhoneCatalog(engine appwire.Engine, method string) bool {
 	case clientproto.ReadLibrary:
 		_, ok := engine.(phoneLibraryReader)
 		return ok
+	case "phone.library.ask.quote":
+		_, reader := engine.(phoneLibraryReader)
+		_, model := engine.(phoneaside.Model)
+		return reader && model
 	case "phone.library.search":
 		_, ok := engine.(phoneLibrarySearcher)
+		return ok
+	case "phone.roles":
+		_, ok := engine.(phoneRoleReader)
+		return ok
+	case "phone.skills":
+		_, ok := engine.(phoneSkillReader)
 		return ok
 	case "phone.runners":
 		_, ok := engine.(phoneRunnerReader)
@@ -84,7 +95,7 @@ func (r *Runner) phoneLibrary(raw json.RawMessage) (any, string) {
 		if err != nil {
 			return nil, "failed"
 		}
-		revision := phonefeed.Revision(page.EditableMarkdown)
+		revision := phoneLibraryRevision(page)
 		if p.Revision != "" && p.Revision != revision {
 			return nil, "cursor_reset"
 		}
@@ -96,7 +107,7 @@ func (r *Runner) phoneLibrary(raw json.RawMessage) (any, string) {
 				return nil, "bad_call"
 			}
 		}
-		end := min(start+8192, len(body))
+		end := min(start+7168, len(body))
 		for end < len(body) && !utf8.RuneStart(body[end]) {
 			end--
 		}

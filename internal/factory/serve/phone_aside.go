@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phoneops"
+	"github.com/Agent-Field/codeaf/internal/redact"
 )
 
 func (h *Handler) phoneAsideRoutes() {
@@ -68,7 +71,7 @@ func (h *Handler) orgPhoneAsideCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := json.Marshal(p)
-	result, err := journal.Apply(scope, p.Key, raw, func() (phoneops.Result, error) {
+	result, err := journal.ApplyTracked(scope, p.Key, "phone.aside", raw, func() (phoneops.Result, error) {
 		a, ok := h.asideQuotes.Anchor(scope, p.Token, h.clock())
 		if !ok {
 			return phoneops.Result{State: "expired", Reason: "quote_expired"}, nil
@@ -168,7 +171,75 @@ func (h *Handler) orgJobEvidence(a phoneaside.Anchor, row phonefeed.Row) (phonea
 			break
 		}
 	}
-	return phoneaside.Capture(a, row.Object, row.Title, facts), nil
+	return phoneaside.Capture(a, row.Object, row.Title, facts).WithFactoryProof(phoneJobProof(item, job)), nil
+}
+
+func phoneJobProof(item factory.Item, job api.Job) phoneaside.FactoryProof {
+	const limit = 16
+	line := func(s string) string { return phonefeed.DisplayText(redact.Secrets(s), 240) }
+	var proof phoneaside.FactoryProof
+	for _, claim := range job.Claims[:min(limit, len(job.Claims))] {
+		row := phoneaside.ProofClaim{Text: line(claim.Text), Proven: claim.Proven}
+		if claim.Evidence != nil {
+			row.Kind, row.Ref = line(claim.Evidence.Kind), line(claim.Evidence.Ref)
+		}
+		proof.Claims = append(proof.Claims, row)
+	}
+	seen := map[string]bool{}
+	addTest := func(step string, counts factory.TestCounts) {
+		if seen[step] || len(proof.Tests) == limit {
+			return
+		}
+		seen[step] = true
+		proof.Tests = append(proof.Tests, phoneaside.ProofTest{
+			Step: line(step), Command: line(counts.Command), Passed: counts.Passed, Failed: counts.Failed, Skipped: counts.Skipped,
+		})
+	}
+	for _, step := range job.Steps {
+		if step.Tests != nil {
+			addTest(step.Name, *step.Tests)
+		}
+	}
+	if item.Stream != nil {
+		for _, phase := range slices.Backward(item.Stream.Phases) {
+			if phase.Result != nil && phase.Result.Tests != nil {
+				addTest(phase.Name, *phase.Result.Tests)
+			}
+		}
+	}
+	if item.Change != nil {
+		for _, test := range item.Change.Tests {
+			addTest(test.Step, test.TestCounts)
+		}
+	}
+	seen = map[string]bool{}
+	for _, file := range itemFiles(item) {
+		if len(proof.Files) == limit {
+			break
+		}
+		if file != "." && len(file) <= 240 && !strings.ContainsAny(file, ":\\") && fs.ValidPath(file) && !seen[file] {
+			seen[file] = true
+			proof.Files = append(proof.Files, file)
+		}
+	}
+	if job.PR != nil {
+		proof.PR = &phoneaside.ProofPR{Number: job.PR.Number, URL: phoneProofLink(job.PR.URL), CI: line(job.PR.CI)}
+		for _, check := range job.PR.CheckRuns[:min(limit, len(job.PR.CheckRuns))] {
+			proof.PR.Checks = append(proof.PR.Checks, phoneaside.ProofCheck{
+				Name: line(check.Name), State: line(check.State), URL: phoneProofLink(check.URL),
+			})
+		}
+	}
+	return proof
+}
+
+func phoneProofLink(raw string) string {
+	link, err := url.Parse(raw)
+	if err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil || len(link.EscapedPath()) > 500 {
+		return ""
+	}
+	link.RawQuery, link.Fragment, link.RawFragment, link.ForceQuery = "", "", "", false
+	return link.String()
 }
 
 func (h *Handler) orgTaskEvidence(a phoneaside.Anchor, row phonefeed.Row) (phoneaside.Evidence, error) {

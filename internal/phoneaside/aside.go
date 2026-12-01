@@ -38,6 +38,52 @@ type Evidence struct {
 	Snapshot string        `json:"snapshot"`
 	Title    string        `json:"title"`
 	Facts    []Fact        `json:"facts"`
+	Proof    *FactoryProof `json:"proof,omitempty"`
+}
+
+type FactoryProof struct {
+	Claims []ProofClaim `json:"claims,omitempty"`
+	Tests  []ProofTest  `json:"tests,omitempty"`
+	Files  []string     `json:"files,omitempty"`
+	PR     *ProofPR     `json:"pr,omitempty"`
+}
+
+type ProofClaim struct {
+	Text   string `json:"text"`
+	Proven bool   `json:"proven"`
+	Kind   string `json:"kind,omitempty"`
+	Ref    string `json:"ref,omitempty"`
+}
+
+type ProofTest struct {
+	Step    string `json:"step"`
+	Command string `json:"command,omitempty"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	Skipped int    `json:"skipped"`
+}
+
+type ProofPR struct {
+	Number int          `json:"number"`
+	URL    string       `json:"url,omitempty"`
+	CI     string       `json:"ci,omitempty"`
+	Checks []ProofCheck `json:"checks,omitempty"`
+}
+
+type ProofCheck struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	URL   string `json:"url,omitempty"`
+}
+
+func (e Evidence) WithFactoryProof(proof FactoryProof) Evidence {
+	if len(proof.Claims)+len(proof.Tests)+len(proof.Files) == 0 && proof.PR == nil {
+		return e
+	}
+	e.Proof = &proof
+	e.Snapshot = ""
+	e.Snapshot = phonefeed.Revision(e)
+	return e
 }
 
 func Capture(a Anchor, object phonefeed.Ref, title string, facts []Fact) Evidence {
@@ -116,7 +162,7 @@ func (q *Quotes) Issue(ctx context.Context, scope string, ask Ask, ev Evidence, 
 		fmt.Fprintf(&facts, "\n[%s %s] %s", fact.Ref.Kind, fact.Ref.ID, fact.Text)
 	}
 	answer := ev.Title + facts.String()
-	input := "Decision: " + answer + "\n\nQuestion about this evidence: " + question
+	input := "Evidence: " + answer + "\n\nQuestion about this evidence: " + question
 	p := pending{scope: scope, anchor: ev.Anchor, question: question, input: input, answer: answer}
 	p.price = Quote{V: 1, Token: uuid.NewString(), Snapshot: ev.Snapshot, Model: ask.Model, Currency: "USD", Expires: now.Add(2 * time.Minute)}
 	if ask.Model != "" {

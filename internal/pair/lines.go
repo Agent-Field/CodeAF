@@ -171,7 +171,7 @@ func ApprovedLine(name string) string { return name + " is now paired. " + Paire
 const PhoneWantsToConnectLine = "A phone wants to connect."
 
 // PhoneAccessLine states what a paired phone can and cannot do across the fleet.
-const PhoneAccessLine = "It can start chats and answer on all your computers. It never gets your keys or your files."
+const PhoneAccessLine = "With Watch it can read chats, outputs, Library pages and saved allows. With Type it can start work, answer and revoke saved allows."
 
 // PhoneCheckQuestion is what the approving person is asked when a phone connects.
 func PhoneCheckQuestion(check string) string {
