@@ -827,8 +827,9 @@ func skipPhase(it *factory.Item, ph *factory.Phase, reason string, now time.Time
 func setPhaseState(ph *factory.Phase, state factory.PhaseState, now time.Time) {
 	ph.State = state
 	if state != factory.PhaseDone {
-		// Who passed an approve step is true only while it stays passed.
-		ph.Passed = nil
+		// Who passed an approve step, and an acceptance, are true only while
+		// the step stays done.
+		ph.Passed, ph.Accepted = nil, nil
 	}
 	if state != factory.PhaseSkipped {
 		ph.SkipReason = ""

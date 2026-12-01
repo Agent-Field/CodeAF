@@ -1056,7 +1056,15 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 			r.Claims[i].Medium = ""
 		}
 	}
-	r.Notes = append([]string(nil), result.Notes...)
+	// THE FACTORY'S LINES ARE THE FACTORY'S: an accepted shortfall, a guard's
+	// unresolved check and a check receipt are written after the round from
+	// what was measured, never taken from the step's own notes.
+	r.Notes = nil
+	for _, n := range result.Notes {
+		if !factory.ReservedNote(n) {
+			r.Notes = append(r.Notes, n)
+		}
+	}
 	r.Reports, r.Inferred = 0, false
 	d.mu.Lock()
 	defer d.mu.Unlock()

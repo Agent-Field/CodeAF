@@ -1358,7 +1358,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 		}
 		res = unchangedWrite(st, job, res)
-		res.Claims = factory.CarryAccepted(job.Item, res.Claims)
+		res.Claims = factory.CarryAccepted(job.Item, res)
 		lp.fold(c, it, st, i, res)
 		// Completed work is recorded before the next step asks for admission.
 		// Optional memory charges cannot turn this phase back into waiting.
@@ -3468,7 +3468,7 @@ func (lp *floorLoop) reverifyRun(c *loopCtl) {
 			lp.say(c, "fail", ph.Name+" did not finish: "+loopFirstLine(err.Error()))
 			continue
 		}
-		res.Claims = factory.CarryAccepted(job.Item, res.Claims)
+		res.Claims = factory.CarryAccepted(job.Item, res)
 		lp.fold(c, it, st, i, res)
 		if factory.Met(st, res) {
 			lp.finish(c, i, ph.Name, "")

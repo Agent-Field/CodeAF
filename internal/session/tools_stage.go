@@ -74,7 +74,8 @@ func stageResultSchemaJSON(plan, repair bool) string {
 		`"findings":{"type":"integer","minimum":0,"description":"Unresolved problems."},` +
 		`"claims":{"type":"array","items":{"type":"object","properties":{` +
 		`"text":{"type":"string"},"ok":{"type":"boolean"},"evidence":{"type":"string"},` +
-		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."}` +
+		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."},` +
+		`"check":{"type":"array","items":{"type":"string"},"description":"The exact command, word for word, of the check this claim's evidence ran."}` +
 		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true, each with its evidence."},` +
 		ownField +
 		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for the stages after this one."},` +
@@ -126,6 +127,8 @@ type stageClaim struct {
 	OK       bool   `json:"ok"`
 	Evidence string `json:"evidence"`
 	Medium   string `json:"medium"`
+	// Check is the exact command of the check the claim's evidence ran.
+	Check []string `json:"check"`
 }
 
 // stageResultArgs is `stage_result`'s arguments. Done is a pointer so a call
@@ -186,6 +189,7 @@ func parseStageResult(args json.RawMessage) (factory.StageResult, string) {
 			OK:       c.OK,
 			Evidence: strings.TrimSpace(c.Evidence),
 			Medium:   strings.ToLower(oneLine(c.Medium)),
+			Check:    factory.CheckCommand(cleanCheck(c.Check)),
 		})
 	}
 	return result, ""
@@ -440,4 +444,20 @@ func (a *Agent) rejectStageReport() {
 	if door, ok := a.config.Stage.(interface{ RejectReport() }); ok {
 		door.RejectReport()
 	}
+}
+
+// cleanCheck is a claim's check command as it was run, word for word, or nil
+// when it names none.
+func cleanCheck(args []string) []string {
+	if len(args) == 0 || len(args) > 64 {
+		return nil
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "" || len(a) > 4096 || strings.ContainsAny(a, "\x00\n") {
+			return nil
+		}
+		out = append(out, a)
+	}
+	return out
 }

@@ -378,6 +378,10 @@ type Phase struct {
 	// of the same step clears it, and clears the job's failure for this
 	// step. The record keeps the incident.
 	Failure *Failure `json:",omitempty"`
+	// Accepted is the accept door's record of this step taken as it stands
+	// ([AcceptStep]): THE ONLY ACCEPTANCE. Notes saying so are display; a
+	// step's model writes its notes. Nil once the step waits or runs again.
+	Accepted *StepAcceptance `json:",omitempty"`
 	// Passed is who passed an approve step, once it is done ([StampPassed]);
 	// nil on every other step, and again once the step waits or is sent back.
 	Passed *Passed `json:",omitempty"`
@@ -428,6 +432,10 @@ type Claim struct {
 	OK       bool
 	Evidence string
 	Medium   string // test · screenshot · transcript · benchmark · policy
+	// Check is the exact command of the check a claim's evidence ran, when it
+	// ran one, as [CheckCommand] writes it. It is what ties a failing claim to
+	// a check the owner accepted ([CarryAccepted]); its text never does.
+	Check string `json:",omitempty"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN

@@ -1,6 +1,14 @@
 package factory
 
-import "strings"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
 
 // ChoiceAccept is the person's fourth answer to a step that stopped short:
 // the step counts as finished as it stands, and the run goes on.
@@ -89,34 +97,118 @@ func OutOfAttemptChoices(it Item) []string {
 	return out
 }
 
-// AcceptStep records the person's acceptance on the step's saved result and
-// answers what was accepted. Each unresolved check becomes an accepted one,
-// word for word, so a later step's guard can tell the same failure from a new
-// one; a shortfall with no failing check (open findings, a claim not shown)
-// is kept as why. The result's own done, exit and findings stay as reported.
-func AcceptStep(ph *Phase, why string) []string {
+// StepAcceptance is the accept door's record of a step taken as it stands:
+// the round it was taken on, when, the exact checks accepted and why. Only
+// [AcceptStep] writes one, and it holds only while the step stays done on
+// that round ([acceptanceOf]).
+type StepAcceptance struct {
+	Round  int             `json:",omitempty"`
+	At     time.Time       `json:",omitzero"`
+	Checks []AcceptedCheck `json:",omitempty"`
+	Why    string          `json:",omitempty"`
+	// Result is the digest of the result accepted ([acceptedResult]): a step
+	// whose result is replaced is not the step accepted.
+	Result string `json:",omitempty"`
+}
+
+// AcceptedCheck is one failing check the owner accepted: its exact command
+// and the guard's own line for it.
+type AcceptedCheck struct {
+	Args  []string
+	Words string
+}
+
+// AcceptStep records the person's acceptance on the step, at now, and
+// answers what was accepted. Each unresolved check the factory's guard
+// recorded becomes an accepted one, word for word and by its exact command,
+// so a later step's guard can tell the same failure from a new one; a
+// shortfall with no failing check (open findings, a claim not shown) is kept
+// as why. The record ([Phase.Accepted]) is the acceptance; the notes it
+// rewrites are what a reader sees. The result's own done, exit and findings
+// stay as reported.
+func AcceptStep(ph *Phase, why string, now time.Time) []string {
 	if ph.Result == nil {
 		ph.Result = &StageResult{}
 	}
+	rec := &StepAcceptance{Round: ph.Round, At: now, Why: strings.TrimSpace(why)}
 	var accepted []string
 	notes := make([]string, 0, len(ph.Result.Notes)+1)
 	for _, n := range ph.Result.Notes {
 		if rest, ok := strings.CutPrefix(n, unresolvedCheckPrefix); ok {
 			rest = strings.TrimSpace(rest)
 			accepted = append(accepted, rest)
+			rec.Checks = append(rec.Checks, AcceptedCheck{Args: checkArgs(rest), Words: rest})
 			n = AcceptedPrefix + " " + rest
 		}
 		notes = append(notes, n)
 	}
 	if len(accepted) == 0 {
-		if why = strings.TrimSpace(why); why == "" {
-			why = ph.Name + " as it stands"
+		if rec.Why == "" {
+			rec.Why = ph.Name + " as it stands"
 		}
-		accepted = append(accepted, why)
-		notes = append(notes, AcceptedPrefix+" "+why)
+		accepted = append(accepted, rec.Why)
+		notes = append(notes, AcceptedPrefix+" "+rec.Why)
 	}
 	ph.Result.Notes = notes
+	rec.Result = acceptedResult(ph.Result)
+	ph.Accepted = rec
 	return accepted
+}
+
+// acceptanceOf is the step's acceptance while it holds: the step is done on
+// the round it was accepted on and ended when it was accepted. A step sent
+// back, run again or reopened has none.
+func acceptanceOf(ph Phase) *StepAcceptance {
+	a := ph.Accepted
+	if a == nil || ph.State != PhaseDone || a.Round != ph.Round || !a.At.Equal(ph.At) || a.Result != acceptedResult(ph.Result) {
+		return nil
+	}
+	return a
+}
+
+// acceptedResult is a digest of what a step reported, its notes left out
+// (accepting rewrites them), so an acceptance holds only for that report.
+func acceptedResult(r *StageResult) string {
+	if r == nil {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Done     bool
+		Exit     int
+		Findings int
+		Claims   []Claim
+		Output   string
+	}{r.Done, r.Exit, r.Findings, r.Claims, r.Output})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// checkArgs is the exact command a guard's line names (`'go' 'test' './...'
+// (in …) · failed` is go, test, ./...), read as the shell quoting it was
+// written in, or nil when the line names no command.
+func checkArgs(words string) []string {
+	var args []string
+	rest := words
+	for strings.HasPrefix(rest, "'") {
+		var arg strings.Builder
+		for strings.HasPrefix(rest, "'") {
+			end := strings.IndexByte(rest[1:], '\'')
+			if end < 0 {
+				return nil
+			}
+			arg.WriteString(rest[1 : end+1])
+			rest = rest[end+2:]
+			if after, ok := strings.CutPrefix(rest, "\\'"); ok {
+				arg.WriteByte('\'')
+				rest = after
+				continue
+			}
+			break
+		}
+		args = append(args, arg.String())
+		rest = strings.TrimPrefix(rest, " ")
+	}
+	return args
 }
 
 // StuckReason is a stuck step's question without the choices it ends on:
@@ -138,23 +230,25 @@ type AcceptedStep struct {
 	What []string
 }
 
-// AcceptedSteps lists every accepted shortfall on the job's finished steps,
-// in step order. A step sent back to run again has a new result and no
-// acceptance.
+// AcceptedSteps lists every acceptance that holds on the job's finished
+// steps ([acceptanceOf]), in step order: each check accepted, word for word,
+// or why when none was. A note saying a step was accepted is not one.
 func AcceptedSteps(it Item) []AcceptedStep {
 	if it.Stream == nil {
 		return nil
 	}
 	var out []AcceptedStep
 	for _, ph := range it.Stream.Phases {
-		if ph.State != PhaseDone || ph.Result == nil {
+		a := acceptanceOf(ph)
+		if a == nil {
 			continue
 		}
 		var what []string
-		for _, n := range ph.Result.Notes {
-			if rest, ok := CutAccepted(n); ok {
-				what = append(what, strings.TrimSpace(rest))
-			}
+		for _, c := range a.Checks {
+			what = append(what, c.Words)
+		}
+		if len(what) == 0 && a.Why != "" {
+			what = append(what, a.Why)
 		}
 		if len(what) > 0 {
 			out = append(out, AcceptedStep{Step: ph.Name, What: what})
@@ -232,18 +326,8 @@ func FindingAccepted(it Item, kind string, cl Claim) bool {
 	return accepted
 }
 
-// stepAccepted says the step's result carries an acceptance.
-func stepAccepted(ph Phase) bool {
-	if ph.Result == nil {
-		return false
-	}
-	for _, n := range ph.Result.Notes {
-		if _, ok := CutAccepted(n); ok {
-			return true
-		}
-	}
-	return false
-}
+// stepAccepted says the step holds an acceptance ([acceptanceOf]).
+func stepAccepted(ph Phase) bool { return acceptanceOf(ph) != nil }
 
 // ── A FAILURE THE OWNER ACCEPTED IS CARRIED INTO LATER STEPS AS ACCEPTED ────
 //
@@ -258,64 +342,119 @@ func stepAccepted(ph Phase) bool {
 // is read as an ordinary claim.
 const MediumAccepted = "accepted"
 
-// CarryAccepted is claims with each failing one that restates a check accepted
-// on an earlier finished step ([AcceptedSteps]) carried as accepted: medium
-// [MediumAccepted], never policy, and evidence saying where it was accepted.
-// A claim matches by the accepted check's own command, word for word. Every
-// other claim is as it was.
-func CarryAccepted(it Item, claims []Claim) []Claim {
-	type check struct{ step, what, command string }
-	var checks []check
-	for _, s := range AcceptedSteps(it) {
-		for _, what := range s.What {
-			if command := acceptedCommand(what); command != "" {
-				checks = append(checks, check{s.Step, what, command})
+// CarryAccepted is the step's claims with each failing one tied to a check
+// the owner accepted carried as accepted: medium [MediumAccepted], with
+// evidence saying where it was accepted. A claim is tied by its [Claim.Check]
+// alone, never its text: it names, word for word, a check this step's own
+// factory receipt measured failing as an accepted one, and that check is one
+// an acceptance on an earlier finished step recorded ([AcceptedSteps]). A
+// policy row is never carried: the repository's rules stay hard. Every other
+// claim is as it was.
+func CarryAccepted(it Item, res StageResult) []Claim {
+	type held struct {
+		step string
+		AcceptedCheck
+	}
+	var checks []held
+	if it.Stream != nil {
+		for _, ph := range it.Stream.Phases {
+			if a := acceptanceOf(ph); a != nil {
+				for _, c := range a.Checks {
+					checks = append(checks, held{ph.Name, c})
+				}
 			}
 		}
 	}
+	out := append([]Claim(nil), res.Claims...)
 	if len(checks) == 0 {
-		return claims
+		return out
 	}
-	out := append([]Claim(nil), claims...)
+	measured := acceptedReceipts(res.Notes)
 	for i, cl := range out {
-		if cl.OK || cl.Medium == MediumAccepted {
+		if cl.OK || cl.Medium == "policy" || cl.Medium == MediumAccepted || cl.Check == "" {
 			continue
 		}
-		said := plainWords(cl.Text + " " + cl.Evidence)
-		for _, c := range checks {
-			if strings.Contains(said, c.command) {
-				out[i].Medium = MediumAccepted
-				out[i].Evidence = "Accepted as it stands on " + c.step + ": " + c.what
-				break
+		for _, r := range measured {
+			if cl.Check != CheckCommand(r) && cl.Check != CheckCommand(portableArgs(r)) {
+				continue
 			}
+			for _, c := range checks {
+				if slices.Equal(c.Args, portableArgs(r)) || slices.Equal(c.Args, r) {
+					out[i].Medium = MediumAccepted
+					out[i].Evidence = "Accepted as it stands on " + c.step + ": " + c.Words
+					break
+				}
+			}
+			break
 		}
 	}
 	return out
 }
 
-// acceptedCommand is the command an accepted unresolved check names, as plain
-// words (`'python3' '-m' 'pytest' '-q' (in …) · failed` is `python3 -m pytest
-// -q`), or "" when what was accepted is not a check.
-func acceptedCommand(what string) string {
-	what = strings.TrimSpace(what)
-	if !strings.HasPrefix(what, "'") {
-		return ""
-	}
-	var words []string
-	for rest := what; strings.HasPrefix(rest, "'"); {
-		end := strings.Index(rest[1:], "'")
-		if end < 0 {
-			return ""
+// acceptedReceipts are the exact commands of the checks the factory measured
+// failing in this step and marked as accepted ones, read from its own check
+// receipts. A step's model cannot write a receipt: its notes are cleared of
+// the factory's lines when it reports (run's stage door).
+func acceptedReceipts(notes []string) [][]string {
+	var out [][]string
+	for _, n := range notes {
+		raw, ok := strings.CutPrefix(n, CheckReceiptPrefix)
+		if !ok {
+			continue
 		}
-		words = append(words, rest[1:end+1])
-		rest = strings.TrimLeft(rest[end+2:], " ")
+		var r struct {
+			Check    []string `json:"check"`
+			Outcome  string   `json:"outcome"`
+			Accepted bool     `json:"accepted"`
+		}
+		if json.Unmarshal([]byte(raw), &r) != nil || !r.Accepted || r.Outcome == "passed" || len(r.Check) == 0 {
+			continue
+		}
+		out = append(out, r.Check)
 	}
-	return plainWords(strings.Join(words, " "))
+	return out
 }
 
-// plainWords is s lowercased, its quotes and backticks dropped and its spaces
-// made single, so a command reads the same however a claim quoted it.
-func plainWords(s string) string {
-	s = strings.NewReplacer("`", "", "'", "", `"`, "").Replace(strings.ToLower(s))
-	return strings.Join(strings.Fields(s), " ")
+// CheckCommand is a check's exact command as one line: each word single
+// quoted as a shell reads it, so two commands are the same only when every
+// word is.
+func CheckCommand(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	parts := make([]string, len(args))
+	for i, a := range args {
+		parts[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(parts, " ")
 }
+
+// portableArgs is args as a guard's line names them: a program given by its
+// full path is named by its file name.
+func portableArgs(args []string) []string {
+	if len(args) == 0 || !filepath.IsAbs(args[0]) {
+		return args
+	}
+	out := slices.Clone(args)
+	out[0] = filepath.Base(out[0])
+	return out
+}
+
+// CheckReceiptPrefix leads the factory's own receipt of a check in a step's
+// notes (cmd/codeaf's stage receipts write it).
+const CheckReceiptPrefix = "Check receipt: "
+
+// ReservedNote says whether a note is the factory's own line: an accepted
+// shortfall, a guard's unresolved check, a check receipt or a check that
+// could not be recorded. A step's model never writes one; its report's
+// notes are cleared of them.
+func ReservedNote(n string) bool {
+	if _, ok := CutAccepted(n); ok {
+		return true
+	}
+	return strings.HasPrefix(n, unresolvedCheckPrefix) || strings.HasPrefix(n, CheckReceiptPrefix) || strings.HasPrefix(n, setupFailurePrefix)
+}
+
+// setupFailurePrefix is verification.SetupFailurePrefix, which this package
+// cannot import.
+const setupFailurePrefix = "Could not record verification:"

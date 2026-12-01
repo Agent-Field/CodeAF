@@ -528,7 +528,7 @@ func AcceptRefusal() error { return errors.New(sayNotAcceptable) }
 // makes the same write on its own copy (loop.go's accept).
 func acceptStored(it *factory.Item, i int, why string, now time.Time) string {
 	ph := &it.Stream.Phases[i]
-	what := factory.AcceptStep(ph, why)
+	what := factory.AcceptStep(ph, why, now)
 	setPhaseState(ph, factory.PhaseDone, now)
 	ph.Left = 0
 	ph.Note = acceptedNote(what)

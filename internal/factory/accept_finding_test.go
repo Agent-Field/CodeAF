@@ -1,6 +1,9 @@
 package factory
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // acceptedProof is a landed job whose proof step was taken as it stands with
 // one claim shown and one not.
@@ -8,7 +11,7 @@ func acceptedProof() Item {
 	shown := Claim{Text: "the ledger balances", OK: true, Evidence: "focused tests passed", Medium: "test"}
 	missing := Claim{Text: "no secret is committed", OK: false, Evidence: "a key-shaped string in testdata", Medium: "test"}
 	proof := Phase{Name: "proof", Kind: StageChat, State: PhaseDone, Round: 3, Result: &StageResult{Done: true, Claims: []Claim{shown, missing}}}
-	AcceptStep(&proof, "the string is a test fixture")
+	AcceptStep(&proof, "the string is a test fixture", time.Time{})
 	return Item{ID: 12, Kind: KindIssue, State: StateLanded, Cap: 10, Autonomy: AutonomyAuto, Assignee: "sam", Publish: "pr", HeadCommit: "abc",
 		Proof:  []Claim{shown, missing},
 		Stages: []Stage{{Name: "write", Kind: StageChat, On: true}, {Name: "proof", Kind: StageChat, On: true, Until: UntilProven}},
