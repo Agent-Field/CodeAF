@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -83,5 +85,76 @@ func TestRetryOnAStoppedRunRowStartsItsWorkAgain(t *testing.T) {
 	stop(next)
 	if err := agent.AppTaskAction(AppTaskIntent{ID: again.ID, Action: "retry"}); err != nil {
 		t.Fatalf("a second Retry: %v", err)
+	}
+}
+
+// RETRY STARTS A RUN ROW'S WORK ONCE, however many presses race. A press reads
+// the row, and a second press holding a copy read before the first press
+// marked the row retried must not start the work a second time: the row is
+// read again under the retry's guard. Concurrent presses leave one new run.
+func TestConcurrentRetriesOnARunRowStartOneRun(t *testing.T) {
+	littleMemoryHost(t)
+	t.Setenv("CODEAF_TASK_BELT", "bash")
+	double := newBeltRunDouble("done")
+	registerBeltRunEngine(t, double)
+	dir := t.TempDir()
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(cfg *Config) {
+		cfg.Workspace = newTestRepo(t)
+		cfg.Place = Place{Dir: dir}
+		cfg.SessionFile = filepath.Join(dir, placeTranscript)
+		cfg.AskConsent = false
+		cfg.TaskMaxLoad = 0
+		cfg.TaskMinFreeMB = 1 << 40
+	})
+	first, title, _, err := agent.StartTask(context.Background(), "Write once.txt with one line. Confirm the file has it.", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the held row", func() bool {
+		rows := agent.graph().runRows(first)
+		return len(rows) == 1 && rows[0].State == TaskQueued
+	})
+	if _, err := agent.Cancel(CancelTask + ":" + strconv.FormatUint(first, 10)); err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the stopped run", func() bool {
+		agent.beltMu.Lock()
+		defer agent.beltMu.Unlock()
+		return agent.beltRun == nil
+	})
+	stale, ok := agent.appRunRow(first)
+	if !ok {
+		t.Fatal("no stopped row")
+	}
+	var wg sync.WaitGroup
+	var started atomic.Int32
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if agent.RetryTask(first) == nil {
+				started.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if err := agent.retryRunRow(stale); err == nil {
+		started.Add(1)
+	}
+	if n := started.Load(); n != 1 {
+		t.Fatalf("%d retries started the stopped row's work; want exactly one", n)
+	}
+	rows, err := agent.AppTasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	successors := 0
+	for _, row := range rows {
+		if row.ID != strconv.FormatUint(first, 10) && row.Title == title {
+			successors++
+		}
+	}
+	if successors != 1 {
+		t.Fatalf("%d new runs carry the stopped row's work; want one: %+v", successors, rows)
 	}
 }

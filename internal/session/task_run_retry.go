@@ -33,7 +33,20 @@ func runRowRetryable(row TaskNotice) bool {
 // retryRunRow starts a failed or stopped run row's work again as a fresh run
 // ([runRowRetryable] says which rows). Its caller is [Agent.RetryTask], which
 // holds the journal and has checked this agent may start work.
+//
+// IT DECIDES ON THE ROW AS IT IS NOW: row may be a copy read before another
+// press retried it, so the row is read again under the per-row guard, and
+// a row an earlier press already marked retried starts nothing.
 func (a *Agent) retryRunRow(row TaskNotice) error {
+	if _, busy := a.runRetries.LoadOrStore(row.ID, true); busy {
+		return fmt.Errorf("task %d is being retried already", row.ID)
+	}
+	defer a.runRetries.Delete(row.ID)
+	asked := row.ID
+	row, ok := a.appRunRow(asked)
+	if !ok {
+		return fmt.Errorf("no task %d in this session", asked)
+	}
 	if row.State != TaskFailed {
 		return fmt.Errorf("task %d has not failed or stopped, so there is nothing to retry", row.ID)
 	}
@@ -46,10 +59,6 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 	if !runRowRetryable(row) {
 		return fmt.Errorf("task %d is a process, not a task, and cannot be retried", row.ID)
 	}
-	if _, busy := a.runRetries.LoadOrStore(row.ID, true); busy {
-		return fmt.Errorf("task %d is being retried already", row.ID)
-	}
-	defer a.runRetries.Delete(row.ID)
 	brief := a.runRowBrief(row)
 	if brief == "" {
 		return fmt.Errorf("task %d kept no instructions to run again", row.ID)
