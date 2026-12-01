@@ -118,7 +118,6 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 		Elapsed: int64(row.Elapsed.Seconds()), Deadline: row.Deadline, Held: row.Paused, Version: 1, Origin: "asked",
 	}
 	view.Group = row.Run
-	view.Waiting = row.WaitingWords()
 	view.Source, view.FinishedAt = cloneSource(row.Source), row.EndedAt
 	view.RunProgram, view.Ending, view.Branch = appRunFacts(row)
 	view.Dismissed = view.State == "failed" && row.Ending != TaskEndingStopped && a.tasker().isDismissed(view.ID)
@@ -129,6 +128,11 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 		view.Waits = append(view.Waits, strconv.FormatUint(id, 10))
 	}
 	a.appRunDetail(&view, appRunRowKey(row), read)
+	// WHY IT WAITS IS SAID ONLY OF A RUN STILL MOVING, once the store has
+	// settled its ending above: a run that ended never waits.
+	if appRunViewMoving(view.State) {
+		view.Waiting = row.WaitingWords()
+	}
 	// A RUN ROW OFFERS RETRY EXACTLY AS TASK.CHANGED DOES ([runRowOffersRetry]),
 	// and names the run that took its work on once it was retried.
 	view.Retryable = runRowOffersRetry(row)
@@ -205,10 +209,16 @@ func (a *Agent) appRunDetail(view *AppTaskView, key string, read *planTaskRead) 
 	}
 }
 
+// appRunViewMoving says an app run state has not ended: running, waiting to
+// start, or paused.
+func appRunViewMoving(state string) bool {
+	return state == "running" || state == "waiting" || state == "paused"
+}
+
 // appRunStoreEnding lets the stop's store write take effect before the last
 // worker return publishes the run row. A stale notice cannot reopen ended work.
 func appRunStoreEnding(view *AppTaskView, store *plandb.Store, task *plandb.Task) {
-	if view.State != "running" && view.State != "waiting" && view.State != "paused" {
+	if !appRunViewMoving(view.State) {
 		return
 	}
 	switch task.Status {
