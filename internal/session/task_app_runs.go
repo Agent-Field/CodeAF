@@ -133,9 +133,11 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	if appRunViewMoving(view.State) {
 		view.Waiting = row.WaitingWords()
 	}
-	// A RUN ROW OFFERS RETRY EXACTLY AS TASK.CHANGED DOES ([runRowOffersRetry]),
-	// and names the run that took its work on once it was retried.
-	view.Retryable = runRowOffersRetry(row)
+	// A RUN ROW OFFERS RETRY WHEN RETRY HAS INSTRUCTIONS TO START, found where
+	// the action finds them ([Agent.runRowBrief]): the row's own, else its
+	// store's, which the detail above read into the view, else its pending
+	// start's. It names the run that took its work on once it was retried.
+	view.Retryable = runRowOffersRetryWith(row, view.Brief)
 	if row.RetriedAs != 0 {
 		view.RetriedAs = strconv.FormatUint(row.RetriedAs, 10)
 	}

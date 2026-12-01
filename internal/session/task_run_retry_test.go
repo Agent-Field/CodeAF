@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -309,5 +310,90 @@ func TestARetryWhosePlacementIsRefusedLeavesNoRunSourceBehind(t *testing.T) {
 	agent.runSources.Range(func(any, any) bool { held++; return true })
 	if held != 0 {
 		t.Fatalf("%d run sources are held for runs that never started", held)
+	}
+}
+
+// A STOPPED ROW FROM AN OLDER CHECKPOINT STILL OFFERS RETRY. A checkpoint
+// written before rows kept their instructions has none on the row; the run's
+// store has them, and Retry starts from them. The app's read asks the same
+// sources the action does, so it offers Retry on that row, and Retry starts.
+func TestAStoppedRowFromAnOlderCheckpointStillOffersRetry(t *testing.T) {
+	littleMemoryHost(t)
+	t.Setenv("CODEAF_TASK_BELT", "bash")
+	registerBeltRunEngine(t, newBeltRunDouble("done"))
+	dir := t.TempDir()
+	workspace := newTestRepo(t)
+	configure := func(cfg *Config) {
+		cfg.Workspace = workspace
+		cfg.Place = Place{Dir: dir}
+		cfg.SessionFile = filepath.Join(dir, placeTranscript)
+		cfg.AskConsent = false
+		cfg.TaskMaxLoad = 0
+		cfg.TaskMinFreeMB = 1 << 40
+	}
+	first, _ := newTestAgent(t, &scriptedCompleter{}, configure)
+	id, _, _, err := first.StartTask(context.Background(), "Write older.txt with one line. Confirm the file has it.", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the held row", func() bool {
+		rows := first.graph().runRows(id)
+		return len(rows) == 1 && rows[0].State == TaskQueued
+	})
+	if _, err := first.Cancel(CancelTask + ":" + strconv.FormatUint(id, 10)); err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the stopped run", func() bool {
+		first.beltMu.Lock()
+		defer first.beltMu.Unlock()
+		return first.beltRun == nil
+	})
+	checkpoint := first.config.checkpointFile()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stripRunBriefs(t, checkpoint)
+
+	second, _ := newTestAgent(t, &scriptedCompleter{}, configure)
+	view, found, err := second.AppTask(strconv.FormatUint(id, 10))
+	if err != nil || !found || view.State != "stopped" {
+		t.Fatalf("reopened row = %+v found %v err %v", view, found, err)
+	}
+	if !view.Retryable {
+		t.Fatal("a stopped row whose instructions live only in its store offers no Retry")
+	}
+	if err := second.RetryTask(id); err != nil {
+		t.Fatalf("Retry on the older row: %v", err)
+	}
+}
+
+// stripRunBriefs rewrites a checkpoint as one written before run rows kept
+// their instructions: no brief on any run row or its pending start.
+func stripRunBriefs(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ := doc["runs"].([]any)
+	if len(runs) == 0 {
+		t.Fatalf("checkpoint has no run rows: %s", raw)
+	}
+	for _, run := range runs {
+		row, _ := run.(map[string]any)
+		delete(row, "brief")
+		if pending, ok := row["pendingRun"].(map[string]any); ok {
+			delete(pending, "brief")
+		}
+	}
+	if raw, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

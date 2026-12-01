@@ -35,7 +35,14 @@ func runRowRetryable(row TaskNotice) bool {
 // with. task.changed and the saved read both ask this one question, so they
 // never disagree.
 func runRowOffersRetry(row TaskNotice) bool {
-	return runRowRetryable(row) && (strings.TrimSpace(row.Brief) != "" || row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Brief) != "")
+	return runRowOffersRetryWith(row, row.Brief)
+}
+
+// runRowOffersRetryWith is [runRowOffersRetry] with the instructions a reader
+// has already found for the row (its own, or its store's): the pending
+// start's are the last place either reader looks, as [Agent.runRowBrief] does.
+func runRowOffersRetryWith(row TaskNotice, brief string) bool {
+	return runRowRetryable(row) && (strings.TrimSpace(brief) != "" || row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Brief) != "")
 }
 
 // retryRunRow starts a failed or stopped run row's work again as a fresh run
