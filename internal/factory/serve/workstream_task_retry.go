@@ -22,13 +22,14 @@ type taskRetryQuote struct {
 	input            api.TaskRetry
 	fileRevs         []int
 	packet           string
+	sourceScopeKey   string
 	expires          time.Time
 	triggerID        string
 }
 
 func (q taskRetryQuote) matches(other taskRetryQuote) bool {
 	return q.ws == other.ws && q.task == other.task && q.person == other.person &&
-		q.rev == other.rev && q.wsRev == other.wsRev && q.input.Model == other.input.Model &&
+		q.rev == other.rev && q.wsRev == other.wsRev && q.sourceScopeKey == other.sourceScopeKey && q.input.Model == other.input.Model &&
 		q.input.CapUSD == other.input.CapUSD && q.input.Scope == other.input.Scope &&
 		slices.Equal(q.input.FileRequirements, other.input.FileRequirements) &&
 		slices.Equal(q.input.FileIDs, other.input.FileIDs) && slices.Equal(q.fileRevs, other.fileRevs)
@@ -93,7 +94,7 @@ func (h *Handler) workstreamTaskRetry(w http.ResponseWriter, r *http.Request, es
 	if _, err := h.retryFiles(&q); h.taskRefused(w, err) {
 		return
 	}
-	q.packet, err = h.retryPacket(r.Context(), ws, t, q)
+	q.packet, err = h.retryPacket(r.Context(), ws, t, &q)
 	if errors.Is(err, errRetryQuote) {
 		h.fail(w, http.StatusConflict, err.Error())
 		return
@@ -165,8 +166,13 @@ func (h *Handler) retryFiles(q *taskRetryQuote) ([]factory.WorkstreamFile, error
 
 // retryPacket captures the text before admission. An explicit input must read
 // successfully at the revision seen by the quote, and is rendered only once.
-func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, q taskRetryQuote) (string, error) {
+func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, q *taskRetryQuote) (string, error) {
 	door := &agentDoor{h: h, id: ws.ID, asker: q.person}
+	sourceKey, err := door.ProjectSourceSessionKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	q.sourceScopeKey = sourceKey
 	inputs := make([]retryPacketInput, 0, len(q.input.FileIDs))
 	for i, id := range q.input.FileIDs {
 		part, name, rev, err := door.readFilePart(ctx, id, "File: ", " (approved retry input)")
@@ -350,7 +356,7 @@ func (h *Handler) applyTaskRetry(ws factory.OrgWorkstream, v wsViewer, by factor
 		}
 		out = api.TaskRetryResult{Task: change.Task, Attempt: attempt}
 		run := pendingRun{key: key, ws: fresh, task: change.Task, starter: v.Handle, words: taskWords(t),
-			retry: &attempt, retryPacket: q.packet, retryFileIDs: q.input.FileIDs, retryFileRevs: q.fileRevs, retryCommit: committed}
+			retry: &attempt, retryPacket: q.packet, retryScopeKey: q.sourceScopeKey, retryFileIDs: q.input.FileIDs, retryFileRevs: q.fileRevs, retryCommit: committed}
 		if err := h.launchTaskRetry(run); err != nil {
 			return err
 		}

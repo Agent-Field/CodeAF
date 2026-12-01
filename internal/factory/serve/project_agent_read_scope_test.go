@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -84,5 +85,24 @@ func TestProjectAgentReadScopeIntersectsAncestorFileRules(t *testing.T) {
 	args, _ := json.Marshal(map[string]string{"file": file.ID})
 	if wire, err := d.Work(context.Background(), "ws_file_read", args); err == nil {
 		t.Fatalf("child scope widened its ancestor: %s", wire)
+	}
+}
+
+func TestAgentSourceReadRechecksSponsorProjectAccess(t *testing.T) {
+	o, path := taskOrg(t, "view")
+	o.serverMode(t, spaceRunner(0, nil))
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	scope := factory.AgentReadScope{FileIDs: []string{}, RepositoryIDs: []string{}, CollectionIDs: []string{factory.OrgLibraryCollection}}
+	o.do(t, "santosh", "PUT", path+"/agent-read-scope", ws.Rev, map[string]any{"scope": scope}, 200, nil)
+	d := &agentDoor{h: o.h, id: ws.ID, asker: "abir"}
+	ctx := context.Background()
+	if _, err := (libraryDoor{d}).Library(ctx, "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	shares := []factory.Share{}
+	o.do(t, "santosh", "PUT", path+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	if _, err := (libraryDoor{d}).Library(ctx, "", "", 0); err == nil {
+		t.Fatal("revoked sponsor can still read the Library through the project agent")
 	}
 }

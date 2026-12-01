@@ -302,20 +302,26 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// ended: runTaskTurn touches no workstreams database before it returns.
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
-		var inputErr error
-		if r.retry != nil {
-			var files []factory.WorkstreamFile
-			files, inputErr = h.retryRunFiles(ctx, door, r)
-			if inputErr == nil {
-				run.Text = r.retryPacket
-				for _, f := range files {
-					door.usedByTask(ctx, f, ws)
+		sourceKey, err := door.ProjectSourceSessionKey(ctx)
+		if err == nil {
+			run.SourceScopeKey = &sourceKey
+			if r.retry != nil {
+				if sourceKey != r.retryScopeKey {
+					err = errRetryQuote
+				} else {
+					var files []factory.WorkstreamFile
+					files, err = h.retryRunFiles(ctx, door, r)
+					if err == nil {
+						run.Text = r.retryPacket
+						for _, f := range files {
+							door.usedByTask(ctx, f, ws)
+						}
+					}
 				}
+			} else {
+				run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
 			}
-		} else {
-			run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
 		}
-		err := inputErr
 		if err == nil && crewID != "" {
 			// A queued crew run has to follow the current project roster.
 			fresh, found, readErr := h.config.Store.Workstream(ws.ID)

@@ -2613,6 +2613,8 @@ type Config struct {
 	// DOOR. When it is set the belt is `workstream_pages` and nothing else:
 	// the server's agent touches no shell, file or machine.
 	Workstream WorkstreamDoor
+	// ProjectSourceGuard rechecks the hosted source policy before model dispatch.
+	ProjectSourceGuard func(context.Context) error
 	// WebLeashWords, on a server workstream agent, are the words of this run
 	// a person wrote; web_fetch reads only an address in them or in this
 	// run's web_search results (tools_web_leash.go). The text submitted is

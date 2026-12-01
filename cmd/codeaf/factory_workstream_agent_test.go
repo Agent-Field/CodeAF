@@ -299,3 +299,68 @@ func TestTheServerAgentConsultsCrewHelperBeforeManager(t *testing.T) {
 		t.Fatalf("helper called=%t manager used advice=%t spend=%v", helper.Load(), manager.Load(), end.USD)
 	}
 }
+
+type sourceStampedFactoryDoor struct {
+	serve.AgentDoor
+	key string
+}
+
+func (d *sourceStampedFactoryDoor) ProjectSourceSessionKey(context.Context) (string, error) {
+	return d.key, nil
+}
+
+func TestHostedSourcePolicyRefusesStalePacketsAndLaterDispatch(t *testing.T) {
+	ctx := context.Background()
+	door := &sourceStampedFactoryDoor{key: "current"}
+	before := "before"
+	turn := serve.AgentTurn{Door: door, SourceScopeKey: &before}
+	run := factoryWorkstreamAgent(nil, nil)
+	if _, err := run(ctx, turn); err == nil || !strings.Contains(err.Error(), "source scope changed") {
+		t.Fatalf("stale task packet admission = %v", err)
+	}
+
+	key, canDispatch, err := factoryProjectSourceGuard(ctx, serve.AgentTurn{Door: door})
+	if err != nil || key != "current" || canDispatch == nil || canDispatch(ctx) != nil {
+		t.Fatalf("current source policy could not be pinned: %q (%v)", key, err)
+	}
+	door.key = "tightened"
+	if err := canDispatch(ctx); err == nil || !strings.Contains(err.Error(), "source scope changed") {
+		t.Fatalf("later dispatch used stale scope: %v", err)
+	}
+}
+
+func TestScopedHostedTurnsDoNotReplayEarlierSourceText(t *testing.T) {
+	var second atomic.Bool
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "Second scoped prompt") {
+			second.Store(true)
+			if strings.Contains(string(body), "First scoped prompt") {
+				t.Error("second scoped turn replayed the first turn's text")
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"cost\":0.01}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(model.Close)
+	t.Setenv("CODEAF_BASE_URL", model.URL)
+	run := factoryWorkstreamAgent(nil, nil)
+	turn := serve.AgentTurn{Workstream: "ws_1", Name: "Project", Asker: "mia",
+		Key: "sk-or-v1-organization", Dir: t.TempDir(),
+		Door: &sourceStampedFactoryDoor{AgentDoor: &agentTestDoor{}, key: "scope"},
+		Step: func(string, string, string, bool) {}}
+	for i, prompt := range []string{"First scoped prompt", "Second scoped prompt"} {
+		turn.Turn = fmt.Sprintf("turn_%d", i)
+		turn.Text = prompt
+		if _, err := run(t.Context(), turn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !second.Load() {
+		t.Fatal("second turn did not reach the configured test provider")
+	}
+}

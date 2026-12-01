@@ -221,7 +221,7 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	q.packet, err = h.retryPacket(ctx, ws, t, q)
+	q.packet, err = h.retryPacket(ctx, ws, t, &q)
 	if err != nil {
 		return
 	}

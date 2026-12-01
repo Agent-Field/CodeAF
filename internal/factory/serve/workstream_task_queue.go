@@ -50,6 +50,7 @@ type pendingRun struct {
 	retried       bool
 	retry         *factory.TaskRetryAttempt
 	retryPacket   string
+	retryScopeKey string
 	retryFileIDs  []string
 	retryFileRevs []int
 	retryCommit   <-chan bool
