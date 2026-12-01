@@ -52,6 +52,8 @@ def row(d):
             c = sqlite3.connect(os.path.join(d, "graph.db"))
             columns = {r[1] for r in c.execute("pragma table_info(nodes)")}
             column = "ran" if "ran" in columns else "subharness"
+            if column not in ("ran", "subharness"):
+                raise ValueError(f"unexpected column name: {column!r}")
             meta["workers_ran"] = sorted({r[0] for r in c.execute(
                 f"select {column} from nodes where coalesce({column},'') != ''")})
             meta["workers_from_ask"] = column == "subharness"
