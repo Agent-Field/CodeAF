@@ -911,7 +911,8 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w)) {
+	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w) ||
+		home.ID != "" && h.projectSpendRefused(w, h.checkProjectMonthlyCap(home.ID, 0))) {
 		return
 	}
 	// NOR IS ONE MADE TO START THAT COULD NOT: a new job started at once on a

@@ -568,6 +568,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
+| `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
+| `limits.scope_set` | `in.scopeLimitSetParams` | `ScopeLimit` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
 | `factory.org_workstream_delete` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_owner` | `in.OrgWorkstreamOwnerParams` | `OrgWorkstream` |
@@ -1320,6 +1324,25 @@ amount is absent until saved, and zero stops new spend. The allowed amount is
 workstream and chat limits before admitting turns and during task budget checks.
 Factory job starts and worker leases also check it. Job dollars use the Factory
 spending ledger's existing date placement.
+
+Under hello `spending_scope_limits`, `limits.scope_get` takes `connection`,
+`scope` (`org` or `project`), `id` for a project and an optional current UTC
+`month`. `limits.scope_set` also takes that `month`, the read `rev` and an
+explicit `limit_usd`. Null clears the scope's cap. Zero pauses new paid work.
+An optional `alert_thresholds` list contains increasing percentages from 1
+to 100. An empty list clears the thresholds.
+The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
+`at_cap_behavior` to the monthly cap fields above, plus an
+`active_alert_thresholds` list of percentages already reached. A stale revision or month
+refuses the write. Operators manage the organization cap. Project viewers
+can read their project's cap and editors can change it.
+
+With hello `project_settings`, `project.settings_get {connection,id}` reads
+the access-checked project document and effective rules. With
+`project_factory_policy`, `project.factory_policy {connection,id}` reads the
+project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
+`manual_only`) to save. Manual only disables automatic merge dispatch for
+project jobs. The existing merge checks apply to manual merges.
 
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
@@ -3313,11 +3336,21 @@ task's tool invocation.
 | `memory.forget` | `in.crewID` | `Empty` |
 | `memory.list` | `{limit}` | `MemoriesResult` |
 | `memory.remember` | `in.MemoryNoteParams` | `Memory` |
+| `memory.note_edit` | `{id, rev, text}` | `{id, rev}` |
+| `memory.note_forget` | `{id, rev}` | `Empty` |
 
 `memory.remember {text}` is a direct Settings write under the profile's existing
 `remember` permission. It stores a person-authored memory for the user everywhere
 and returns the saved `Memory`, including the existing row if the note is already
 saved. It requires no chat and runs no model.
+
+Hello `memory.manual_notes` advertises revisioned manual note management.
+`memory.list` and `memory.remember` include `rev` for editable personal notes.
+`memory.note_edit` keeps the ID and returns the new revision. The profile's
+`remember` permission also applies to edits. `memory.note_forget` removes
+the note from the active list. Both require the read revision. A changed
+note returns `stale`. A missing note or one outside this scope returns
+`not_found`.
 
 ## models methods
 

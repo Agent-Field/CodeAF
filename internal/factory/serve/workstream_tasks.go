@@ -1080,7 +1080,7 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		}
 		turn.title = task.Title
 		words = turn.prompt()
-		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok {
+		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) {
 			return
 		}
 	}

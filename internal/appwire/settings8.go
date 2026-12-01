@@ -50,6 +50,7 @@ type Memory struct {
 	Owner   string `json:"owner"`
 	Project string `json:"project,omitempty"`
 	Origin  string `json:"origin,omitempty"`
+	Rev     int64  `json:"rev,omitempty"`
 }
 
 // MemoryNoteParams is the profile owner's explicit note from Settings.
@@ -121,8 +122,8 @@ var settingsMethods = map[string]method{
 		if !ok {
 			return nil, Errorf(CodeUnknownMethod, "this engine does not serve memory.remember")
 		}
-		if text := strings.TrimSpace(p.Text); text == "" || len(p.Text) > ActionTextMax || !noControl(p.Text) {
-			return nil, Errorf(CodeBadParams, "memory needs text of at most %d bytes", ActionTextMax)
+		if err := checkManualNoteText(p.Text); err != nil {
+			return nil, err
 		}
 		kept, err := s.RememberMemory(p.Text)
 		if err != nil {
