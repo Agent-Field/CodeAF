@@ -21,7 +21,6 @@ func TestStartNowChatHandoffQuotesBeforeCreatingAndReplaysTheQueuedJob(t *testin
 	}
 	real := factory.LocalSeam(f.st, now, factory.WithRunner(lease.NewDoors(desk)))
 	f.seam.NewJob = real.NewJob
-	f.seam.NewJobTracked = real.NewJobTracked
 	f.seam.NewJobQueued = real.NewJobQueued
 	reopenJobs(t, f)
 	assignee := "sam"
@@ -48,6 +47,14 @@ func TestStartNowChatHandoffQuotesBeforeCreatingAndReplaysTheQueuedJob(t *testin
 		}
 	}
 	request("/v1/jobs", "f7883475-053e-4d67-8f08-4ee5cbf57918", body, http.StatusUnprocessableEntity, nil)
+	const expiredID = "100c9875-444f-4ac5-acf5-d3b6d665988c"
+	var expired api.ChatHandoffQuote
+	request(api.ChatHandoffQuotePath, expiredID, body, http.StatusOK, &expired)
+	stale := body
+	stale.HandoffQuote = expired.ID
+	f.clock.Store(now.Add(3 * time.Minute).UnixNano())
+	request("/v1/jobs", expiredID, stale, http.StatusConflict, nil)
+
 	var q api.ChatHandoffQuote
 	request(api.ChatHandoffQuotePath, clientID, body, http.StatusOK, &q)
 	if q.ID == "" || q.CapUSD != 4 || q.ExpiresAt.IsZero() {
@@ -62,7 +69,7 @@ func TestStartNowChatHandoffQuotesBeforeCreatingAndReplaysTheQueuedJob(t *testin
 	body.HandoffQuote = q.ID
 	var first, replay api.JobCreated
 	request("/v1/jobs", clientID, body, http.StatusCreated, &first)
-	f.clock.Store(now.Add(3 * time.Minute).UnixNano())
+	f.clock.Store(now.Add(6 * time.Minute).UnixNano())
 	request("/v1/jobs", clientID, body, http.StatusCreated, &replay)
 	changed := body
 	changed.Title = "Changed after queue"
@@ -72,7 +79,7 @@ func TestStartNowChatHandoffQuotesBeforeCreatingAndReplaysTheQueuedJob(t *testin
 		t.Fatalf("receipts %+v %+v, items %+v, %v", first, replay, items, err)
 	}
 	it := items[0]
-	if it.State != factory.StateQueued || it.Ask.FromRef.ID != "chat" || it.Ask.Text != body.Text || it.Cap != q.CapUSD {
+	if it.State != factory.StateQueued || it.Ask.FromRef.ID != "chat" || it.Ask.Text != body.Text || it.Cap != q.CapUSD || it.StartRules == nil || it.Stream == nil || it.House == nil {
 		t.Fatalf("initial document was not the queued handoff: %+v", it)
 	}
 }

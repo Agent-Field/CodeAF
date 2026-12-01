@@ -204,7 +204,7 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 	}
 
 	attempt = jobCreateAttempt{
-		Digest: digest, At: h.clock(), State: "pending", Tracked: h.seam.NewJobTracked != nil,
+		Digest: digest, At: h.clock(), State: "pending", Tracked: h.seam.NewJobTracked != nil || h.seam.NewJobQueued != nil,
 	}
 	if h.failed(w, saveJobCreateAttempt(path, attempt)) {
 		return

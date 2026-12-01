@@ -27,7 +27,7 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 		return
 	}
 	clientID := r.Header.Get(api.JobCreateClientIDHeader)
-	if !api.ValidJobCreateClientID(clientID) || preview == (body.HandoffQuote != "") {
+	if body.Assignee == nil || !api.ValidJobCreateClientID(clientID) || preview == (body.HandoffQuote != "") {
 		h.fail(w, http.StatusUnprocessableEntity, "a Start now handoff needs a client_id and an approved quote")
 		return
 	}
@@ -83,6 +83,8 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 		h.recordHandoffQuote(w, digest, draft.Cap, now)
 		return
 	}
+	// A quote binds the client id. The durable create request holds that
+	// caller's client-id lock through checking the quote and writing the job.
 	h.handoffMu.Lock()
 	q, ok := h.handoffQuotes[token]
 	ok = ok && q.digest == digest && h.clock().Before(q.view.ExpiresAt) && q.view.CapUSD == draft.Cap
@@ -100,7 +102,10 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 	delete(h.handoffQuotes, token)
 	h.handoffMu.Unlock()
 	if h.config.Record != nil {
-		_, _ = h.config.Record.Append(r.Context(), record.Event{Kind: record.AutoStarted, Job: made.ID, Handle: by, Cost: jobCost(made)})
+		_, err := h.config.Record.Append(r.Context(), record.Event{Kind: record.AutoStarted, Job: made.ID, Handle: by, Cost: jobCost(made)})
+		if h.failed(w, err) {
+			return
+		}
 	}
 	h.write(w, http.StatusCreated, api.JobCreated{Factory: h.factory, ID: made.ID})
 }
