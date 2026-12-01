@@ -20,7 +20,10 @@ func (c *Client) CompleteQuoted(ctx context.Context, messages []ai.Message, toke
 		return nil, errors.New("quoted completion needs an OpenRouter model and finite price and token limits")
 	}
 	zero := 0.0
-	request := &ai.Request{Model: c.config.Model, Messages: messages, MaxTokens: &tokens}
+	request, err := c.newRequest(messages, []ai.Option{ai.WithMaxTokens(tokens)})
+	if err != nil {
+		return nil, err
+	}
 	knobs := knobsFrom(ctx)
 	knobs.quotedPrice = &maxPrice{Prompt: prompt, Completion: completion, Request: &zero}
 	began, logBegan := c.clock(), logNow()

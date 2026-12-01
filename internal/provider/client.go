@@ -599,13 +599,6 @@ func (c *Client) sendShaped(ctx context.Context, request *ai.Request, knobs call
 // sendRecovered is sendShaped's two recovery passes — the repairable 400s and
 // the endpoint-refusal ladder — with nothing said about pins.
 func (c *Client) sendRecovered(ctx context.Context, request *ai.Request, knobs callKnobs, stream bool) (*http.Response, error) {
-	if knobs.quotedPrice != nil {
-		body, err := c.encodeRequest(request, knobs)
-		if err != nil {
-			return nil, encodeFailure(err)
-		}
-		return c.send(ctx, request, knobs, body, stream)
-	}
 	// The moment the call really left, kept because the ONE recovery below that
 	// answers a refusal by sending a different request has to write the refused
 	// one down first (calllog.go's logNow, and [Client.widenPastTheRetiredPin]).
@@ -614,10 +607,13 @@ func (c *Client) sendRecovered(ctx context.Context, request *ai.Request, knobs c
 	// [hedgeRace.exhausted]). The request as it stands has already been refused
 	// by the arm that deferred it, so sending it again would pay the same 404 to
 	// learn nothing; what is owed is the climb.
-	if first, owed := ladderOwedFrom(ctx); owed {
+	if first, owed := ladderOwedFrom(ctx); owed && knobs.quotedPrice == nil {
 		return c.recoverFromRefusal(ctx, request, knobs, stream, first)
 	}
 	response, err := c.sendRepaired(ctx, request, knobs, stream)
+	if knobs.quotedPrice != nil {
+		return response, err
+	}
 	if err != nil {
 		// AND IT TRAVELS BACK WHOLE. A 429 the attempt loop ran out of patience
 		// on used to be answered here by walking the fallback models, silently,
@@ -815,6 +811,9 @@ func (c *Client) sendRepaired(ctx context.Context, request *ai.Request, knobs ca
 	}
 	began := logNow()
 	response, err := c.send(ctx, request, knobs, body, stream)
+	if knobs.quotedPrice != nil {
+		return response, err
+	}
 	// Each repair returns here so the next refusal can name a different field.
 	for {
 		if err == nil && response.StatusCode == http.StatusPaymentRequired && knobs.affordable == 0 && !repaired["affordable"] {
