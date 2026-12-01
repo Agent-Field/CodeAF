@@ -123,3 +123,37 @@ func recordedWeekJobSpend(items []factory.Item, now time.Time) *api.WeekJobSpend
 	}
 	return out
 }
+
+// queueFrame preserves the established reply if optional facts would push it
+// over the Desk transport limit. The trailing newline also occupies a byte.
+func queueFrame(q api.Queue) []byte {
+	raw, _ := json.Marshal(q)
+	if len(raw) < api.QueueReadMaxBytes {
+		return raw
+	}
+	if len(q.PipelinePerformance) > 0 {
+		q.PipelinePerformance = nil
+		q.PipelinePerformanceTruncated = true
+		raw, _ = json.Marshal(q)
+		if len(raw) < api.QueueReadMaxBytes {
+			return raw
+		}
+	}
+	for i := range q.Jobs {
+		job := &q.Jobs[i]
+		job.QueuePosition, job.UnassignedIntake, job.RouteRefusal = 0, false, ""
+	}
+	raw, _ = json.Marshal(q)
+	if len(raw) < api.QueueReadMaxBytes {
+		return raw
+	}
+	q.PipelinePerformanceTruncated = false
+	q.WeekJobSpend, q.HasRecordedRuns, q.SetupClaim = nil, false, nil
+	if q.Desk != nil {
+		for i := range q.Desk.Sources {
+			q.Desk.Sources[i].Tried = time.Time{}
+		}
+	}
+	raw, _ = json.Marshal(q)
+	return raw
+}

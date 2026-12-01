@@ -61,7 +61,7 @@ const (
 	appFactoryProbe   = 5 * time.Second
 	// appFactoryBody is the most a read may be: a queue is the whole floor.
 	// appFactorySmall bounds every other answer.
-	appFactoryBody  = 8 << 20
+	appFactoryBody  = api.QueueReadMaxBytes
 	appFactorySmall = 1 << 20
 	// appFactoryFlowLife is how long an access-link flow with no news is kept.
 	appFactoryFlowLife = 10 * time.Minute

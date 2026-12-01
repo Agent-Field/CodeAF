@@ -926,7 +926,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 			summarize(q.People, job.HeldBy.Handle)
 		}
 	}
-	h.write(w, http.StatusOK, q)
+	writeJSONFrame(w, queueFrame(q))
 }
 
 func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
@@ -1359,6 +1359,16 @@ func requestID() string {
 		return "00000000"
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// writeJSONFrame writes the exact preflighted bytes and the newline used by
+// the ordinary JSON responder.
+func writeJSONFrame(w http.ResponseWriter, raw []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if raw != nil {
+		_, _ = w.Write(append(raw, '\n'))
+	}
 }
 
 func (h *Handler) write(w http.ResponseWriter, status int, body any) {

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -200,5 +201,37 @@ func TestFactoryQueueBoundsOptionalPerformanceFacts(t *testing.T) {
 	f.request(t, "GET", "/v1/queue?q=absent", "operator-secret", nil, 200, &q)
 	if !q.Truncated || len(q.Performance) != 128 || q.Performance[0].Pipeline != "pipeline-000" {
 		t.Fatalf("pipeline response: %d rows, truncated=%v", len(q.Performance), q.Truncated)
+	}
+}
+
+func TestFactoryQueueKeepsBaseReplyUnderDeskReadLimit(t *testing.T) {
+	f := peopleV2Setup(t, "solo")
+	item := factory.Item{ID: 1, Kind: factory.KindIssue, State: factory.StateNew,
+		Repo: "acme/api", Origin: factory.OriginTerminal, Title: "Queue frame", RouteRefused: strings.Repeat("r", 1024)}
+	finished := factory.Item{ID: 2, Kind: factory.KindIssue, State: factory.StateShipped, Repo: "acme/api",
+		SelectedPipeline: "quick", Stream: &factory.Stream{Started: f.now.Add(-time.Minute), Ended: f.now}}
+	f.h.seam.Load = func() (factory.Snapshot, error) {
+		return factory.Snapshot{Items: []factory.Item{item, finished}}, nil
+	}
+	var base api.Queue
+	f.request(t, "GET", "/v1/queue", "operator-secret", nil, 200, &base)
+	if len(base.PipelinePerformance) != 1 || !base.HasRecordedRuns || base.Jobs[0].RouteRefusal == "" {
+		t.Fatalf("small response omitted optional facts")
+	}
+	base.WeekJobSpend, base.HasRecordedRuns, base.PipelinePerformance = nil, false, nil
+	base.Jobs[0].RouteRefusal = ""
+	small, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With one body copy in the queue job, the established fields and the
+	// newline occupy eight bytes less than the actual transport limit.
+	const limit = 8 << 20
+	item.Body = strings.Repeat("x", limit-len(small)-len(`,"body":""`)-1-8)
+	var got api.Queue
+	raw := f.request(t, "GET", "/v1/queue", "operator-secret", nil, 200, &got)
+	if len(raw) != limit-8 || len(got.Jobs) != 2 || len(got.PipelinePerformance) != 0 || got.Jobs[0].Desk == nil ||
+		len(got.Jobs[0].Desk.Body) != len(item.Body) || got.Jobs[0].RouteRefusal != "" {
+		t.Fatalf("queue boundary: %d bytes, %d jobs", len(raw), len(got.Jobs))
 	}
 }

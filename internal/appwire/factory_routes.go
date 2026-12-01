@@ -82,6 +82,8 @@ type FactoryRoutesTestParams struct {
 type FactoryRoutesTried struct {
 	Factory string        `json:"factory"`
 	Jobs    []route.Tried `json:"jobs"`
+	// TraceTruncated marks traces omitted to keep all the base rows readable.
+	TraceTruncated bool `json:"trace_truncated,omitempty"`
 }
 
 // FactoryRoutesTester is the engine's half of factory.routes_test.

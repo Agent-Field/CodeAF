@@ -77,6 +77,9 @@ const (
 // answered before anything is written, so the job's version has not moved.
 const ReasonNeedsCheckout = "needs_checkout"
 
+// QueueReadMaxBytes is the Desk transport limit for a full queue frame.
+const QueueReadMaxBytes = 8 << 20
+
 // Queue is `GET /v1/queue`: the whole floor as one person sees it.
 type Queue struct {
 	// WeekJobSpend is the whole floor's stored job spend placed in the

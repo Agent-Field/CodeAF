@@ -183,7 +183,8 @@ type routesTestBody struct {
 
 // routesTried is the POST /v1/routes/test answer, newest job first.
 type routesTried struct {
-	Jobs []route.Tried `json:"jobs"`
+	Jobs           []route.Tried `json:"jobs"`
+	TraceTruncated bool          `json:"trace_truncated,omitempty"`
 }
 
 // routesTest answers what a table would do with the newest jobs the caller
@@ -213,7 +214,21 @@ func (h *Handler) routesTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seen := h.visibleRoutingJobs(r, items)
-	h.write(w, 200, routesTried{Jobs: route.PreviewListed(rules, seen, body.Limit, h.pipelineListed(r.Context()))})
+	out := routesTried{Jobs: route.PreviewListed(rules, seen, body.Limit, h.pipelineListed(r.Context()))}
+	raw, _ := json.Marshal(out)
+	if len(raw) >= route.ReadResponseMaxBytes {
+		for i := range out.Jobs {
+			out.TraceTruncated = out.TraceTruncated || len(out.Jobs[i].Trace) > 0
+			out.Jobs[i].Trace = nil
+		}
+		raw, _ = json.Marshal(out)
+		// The base rows take precedence if only they fit in the frame.
+		if len(raw) >= route.ReadResponseMaxBytes && out.TraceTruncated {
+			out.TraceTruncated = false
+			raw, _ = json.Marshal(out)
+		}
+	}
+	writeJSONFrame(w, raw)
 }
 
 // unlisted is the refusal of the first rule in rules that sends work to a

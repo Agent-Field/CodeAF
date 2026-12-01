@@ -2711,7 +2711,10 @@ it gives; `reason` is `routing rule <name>: <repo> has no pipeline <p>`) or
 same order. `no_match` means a deterministic predicate failed, `answer_no`
 means a saved answer declined the rule, `pending` means a fresh answer was
 unavailable, `matched` identifies the first match, and `not_reached` marks
-rules skipped after a decision. A matched rule can be refused when applied
+rules skipped after a decision. The complete preview has a 1 MiB wire
+budget. If traces exceed that budget, the response retains the base rows
+and omits traces, with `trace_truncated: true` when the flag fits.
+A matched rule can be refused when applied
 as described above. It writes nothing and asks no model. `factory.routes_set` refuses, as
 `bad_params` in that same sentence, a rule that names both a repository and a
 pipeline that repository's file (or the factory's copy of it) does not list,
@@ -2918,6 +2921,10 @@ factory older than the route is `conflict`.
 - `unassigned_intake: true` marks an unworked Backlog forge or external
   source job with no recorded person or source assignees.
 - `route_refusal` is a routing refusal still saved on that readable job.
+
+The complete queue has an 8 MiB wire budget. The response drops optional
+performance, job-level facts, and then other saved queue facts as needed
+to preserve the established response.
 
 Queue-level optional fields are computed before search:
 

@@ -197,14 +197,13 @@ func (b *appBackend) FactoryRoutesTest(ctx context.Context, p appwire.FactoryRou
 	case err != nil:
 		return appwire.FactoryRoutesTried{}, err
 	}
-	var out struct {
-		Jobs []route.Tried `json:"jobs"`
-	}
+	var out appwire.FactoryRoutesTried
 	if json.Unmarshal(raw, &out) != nil {
 		return appwire.FactoryRoutesTried{}, appwire.Errorf(appwire.CodeEngine, "the factory sent a rules test this app cannot read")
 	}
 	if out.Jobs == nil {
 		out.Jobs = []route.Tried{}
 	}
-	return appwire.FactoryRoutesTried{Factory: p.Factory, Jobs: out.Jobs}, nil
+	out.Factory = p.Factory
+	return out, nil
 }

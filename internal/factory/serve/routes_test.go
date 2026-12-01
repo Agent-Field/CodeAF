@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -233,5 +234,61 @@ func TestFactoryRoutesReadChecksEachRepositoryOnce(t *testing.T) {
 	w := identityRequest(h, "GET", "/v1/routes", "", token, nil)
 	if w.Code != 200 || checks != 1 || strings.Contains(w.Body.String(), "acme/unknown") {
 		t.Fatalf("routes: HTTP %d, %d checks, %s", w.Code, checks, w.Body)
+	}
+}
+
+func TestFactoryRoutePreviewKeepsBaseRowsUnderDeskReadLimit(t *testing.T) {
+	f := peopleV2Setup(t, "solo")
+	rules := make([]route.Rule, 100)
+	for i := range rules {
+		rules[i] = route.Rule{Name: fmt.Sprintf("rule-%03d", i), Then: route.Action{Start: route.StartBacklog}}
+	}
+	writeJobs := func(padding int) {
+		t.Helper()
+		for id := 1; id <= 200; id++ {
+			titleSize := 4096 + padding/200
+			if id <= padding%200 {
+				titleSize++
+			}
+			raw, err := json.Marshal(map[string]any{"schema": 1, "revision": 1, "item": factory.Item{
+				Kind: factory.KindIssue, Title: strings.Repeat("x", titleSize),
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.st.ItemPath(id), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func(padding int) int {
+		t.Helper()
+		var got struct {
+			Jobs      []route.Tried `json:"jobs"`
+			Truncated bool          `json:"trace_truncated"`
+		}
+		raw := f.request(t, "POST", "/v1/routes/test", "operator-secret", map[string]any{"rules": rules, "limit": 200}, 200, &got)
+		if len(raw) > 1<<20 || len(got.Jobs) != 200 || !got.Truncated {
+			t.Fatalf("preview: %d bytes, %d rows, truncated=%v", len(raw), len(got.Jobs), got.Truncated)
+		}
+		titles := 0
+		for _, row := range got.Jobs {
+			titles += len(row.Title)
+			if row.Outcome != "matched" || row.Rule != "rule-000" || len(row.Trace) != 0 {
+				t.Fatalf("preview changed base fields or retained a trace for job %d", row.Job)
+			}
+		}
+		if titles != 200*4096+padding {
+			t.Fatalf("retained %d title bytes", titles)
+		}
+		return len(raw)
+	}
+	writeJobs(0)
+	size := read(0)
+	const limit = 1 << 20
+	padding := limit - size - 8
+	writeJobs(padding)
+	if size := read(padding); size != limit-8 {
+		t.Fatalf("boundary reply: %d bytes", size)
 	}
 }
