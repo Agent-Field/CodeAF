@@ -63,6 +63,9 @@ type taskPartPlan struct {
 
 func (a *Agent) taskPartPlan(ctx context.Context, runID, partID string) (taskPartPlan, error) {
 	var result taskPartPlan
+	if WorkspaceOwnershipEnabled(a.config.Place) {
+		return result, refuse(TaskRoutingUnavailable, "part retry needs a retained single-repository run")
+	}
 	n, err := strconv.ParseUint(runID, 10, 64)
 	if err != nil || n == 0 {
 		return result, refuse(TaskRoutingNotFound, "no such run")
@@ -246,9 +249,6 @@ func (a *Agent) rerunTaskPart(ctx context.Context, id string, p TaskPartRetry) (
 	}
 	idNew := g.reserve()
 	stand := taskStand{dir: part.ground, mode: TaskModeWorktree, frozen: part.at}
-	if WorkspaceOwnershipEnabled(a.config.Place) {
-		return TaskRoutingResult{}, refuse(TaskRoutingUnavailable, "part retry needs a retained single-repository run")
-	}
 	if why := standHeldRefusal(stand, a.config.Workspace); why != "" {
 		return TaskRoutingResult{}, refuse(TaskRoutingBusy, "%s", why)
 	}
