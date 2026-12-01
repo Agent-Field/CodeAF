@@ -387,3 +387,13 @@ Asks. Tasks that depend on it still wait for completed work.
 
 Task detail and list reads include recorded USD when a task has settled agent
 spend or its Factory job has recorded lifetime spend.
+
+## Follow task changes and see what needs attention
+
+Your task follows and thread read positions are private to you. Followed
+tasks show new thread activity. Opening a task's thread marks it read.
+
+Work can point to an open Ask you can answer or the next approval in a
+Factory job. The engine estimates when an approval may be ready only
+when it has at least three matching observations from jobs you can see
+in the same workstream.
