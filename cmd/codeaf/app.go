@@ -502,7 +502,7 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	// AN AGENT THE APP OWNS CAN BE CLOSED UNDERNEATH IT. A paused factory stage
 	// is booted here as the app's own conversation by a crew tick; when the
 	// stage resumes, the stage maker takes the journal by closing this agent
-	// (stageTakeJournal), which a remote.Session is never told. Without a watch
+	// (session.ReleaseIdleJournal), which a remote.Session is never told. Without a watch
 	// the view is a zombie that stays held and the resumed stage's card reaches
 	// nobody. The app owns this agent, so its own release closes it as before;
 	// the watch only learns that somebody else did.

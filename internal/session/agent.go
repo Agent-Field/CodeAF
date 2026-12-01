@@ -343,6 +343,11 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 		// the header repeats that name rather than minting a second one. A
 		// legacy flat session hands "" and the file names itself, exactly as it
 		// always did.
+		leaveAssembly, err := beginJournalAssembly(config.SessionFile, config.JournalHandoff)
+		if err != nil {
+			return nil, err
+		}
+		defer leaveAssembly()
 		file, replayed, err := openSessionFile(config.SessionFile, config.Workspace, config.Model, config.Place.ID())
 		if err != nil {
 			return nil, err
@@ -2889,11 +2894,12 @@ func (f sessionCompleter) FallbackModels(model string) []string {
 func (a *Agent) Close() (saveErr error) {
 	defer a.releaseSealsAfterClose()
 	defer func() { saveErr = SavingError(a.config.SessionFile, saveErr) }()
-	forgetLiveJournal(a)
 	// A pass a surface asked for outside any turn ends with the conversation.
 	a.mu.Lock()
+	a.journalClosing = true
 	cutPass := a.cutManualPassLocked()
 	a.mu.Unlock()
+	turnRunDoors.Delete(a)
 	cutPass()
 	// WHAT THE RECORD ALREADY HOLDS IS SETTLED BEFORE THE DOOR SHUTS, so an idle
 	// session that read a landing in its last turn does not re-tell it tomorrow.

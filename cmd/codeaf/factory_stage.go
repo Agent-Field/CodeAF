@@ -126,9 +126,15 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	// A RESUMED STAGE REOPENS ITS OWN CHAT: the transcript a pause cut short,
 	// not a new folder. It is a member of its team already.
 	resumed := strings.TrimSpace(spec.Resume) != ""
+	var handoff *session.JournalHandoff
 	if resumed {
-		// A window's view of the paused chat lets go first (factory_embed.go).
-		if err := stageTakeJournal(spec.Resume); err != nil {
+		// Hold the journal for the stage while a window's view lets go.
+		handoff, err = session.ReserveJournal(ctx, spec.Resume)
+		if err != nil {
+			return nil, err
+		}
+		defer handoff.Release()
+		if err := session.ReleaseIdleJournal(ctx, spec.Resume); err != nil {
 			return nil, err
 		}
 	}
@@ -140,6 +146,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		return nil, err
 	}
 	cfg.Workspace = where
+	cfg.JournalHandoff = handoff
 	// A STAGE'S COMMANDS ARE FENCED to its worktree (fence.go): the allow
 	// posture below opens the gate, and the fence is what still holds.
 	// Its check receipts are written beside its transcript, in codeaf's home,

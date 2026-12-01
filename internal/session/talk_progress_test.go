@@ -278,3 +278,76 @@ func TestAWrittenProgressLineIsToldOnceItLands(t *testing.T) {
 		t.Fatalf("the reader heard %+v (on disk %v)", heard, onDisk)
 	}
 }
+
+func TestClosingJournalRemainsDiscoverableWhileItsLeaseIsHeld(t *testing.T) {
+	path := seededTalk(t)
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
+	started, unblock := make(chan struct{}), make(chan struct{})
+	agent.metaStamp().Owe(func() {
+		close(started)
+		<-unblock
+	})
+	turnRunDoors.Store(agent, turnRunDoor{})
+	closed := make(chan error, 1)
+	go func() { closed <- agent.Close() }()
+	t.Cleanup(func() {
+		close(unblock)
+		if err := <-closed; err != nil {
+			t.Error(err)
+		}
+		if journalHolder(path) != nil || InUse(path) {
+			t.Error("a closed journal still has a registered owner or file lease")
+		}
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("close did not reach the pending write")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, present := turnRunDoors.Load(agent); !present {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("close did not tear down its turn door")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !InUse(path) {
+		t.Fatal("fixture lost its lease before the pending write finished")
+	}
+	if owner := journalHolder(path); owner != agent {
+		t.Fatal("close hid the lease owner before it released its journal")
+	}
+	if _, open := LiveAgentFor(path); open {
+		t.Fatal("a closing conversation was still offered to a view")
+	}
+}
+
+func TestReservedJournalRefusesCompetitorUntilResumedAgentOpens(t *testing.T) {
+	path := seededTalk(t)
+	view, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
+	claim, err := ReserveJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	if err := ReleaseIdleJournal(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	config := Config{SessionFile: path, Workspace: view.config.Workspace, Model: "test/model", System: "SYSTEM"}
+	competitor, err := newAgent(config, &scriptedCompleter{})
+	if competitor != nil {
+		_ = competitor.Close()
+	}
+	if !errors.Is(err, ErrSessionLocked) {
+		t.Fatalf("competing assembly was admitted: %v", err)
+	}
+	config.JournalHandoff = claim
+	stage, err := newAgent(config, &scriptedCompleter{})
+	if err != nil {
+		t.Fatalf("reserved stage could not open: %v", err)
+	}
+	t.Cleanup(func() { _ = stage.Close() })
+}

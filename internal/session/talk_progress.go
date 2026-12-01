@@ -2,8 +2,10 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -65,34 +67,74 @@ func journalKey(path string) string {
 
 // rememberLiveJournal registers a conversation that opened its journal.
 func rememberLiveJournal(path string, a *Agent) {
-	if key := journalKey(path); key != "" && a != nil {
-		liveJournals.Store(key, a)
+	key := journalKey(path)
+	if key == "" || a == nil {
+		return
 	}
+	if f := a.file; f != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.closed {
+			return
+		}
+		f.onRelease = func() { liveJournals.CompareAndDelete(key, a) }
+	}
+	liveJournals.Store(key, a)
 }
 
-// LiveAgentFor answers the conversation open in this process on the journal
-// at path, when one is. A factory runner's shaping turn goes THROUGH it rather
-// than opening the journal a second time, which its lock would refuse.
+func journalHolder(path string) *Agent {
+	value, _ := liveJournals.Load(journalKey(path))
+	agent, _ := value.(*Agent)
+	return agent
+}
+
+// LiveAgentFor returns a conversation that can still be lent to a view.
 func LiveAgentFor(path string) (*Agent, bool) {
-	key := journalKey(path)
-	if key == "" {
-		return nil, false
-	}
-	v, ok := liveJournals.Load(key)
-	if !ok {
-		return nil, false
-	}
-	a, _ := v.(*Agent)
+	a := journalHolder(path)
 	if a == nil {
 		return nil, false
 	}
 	a.mu.Lock()
-	closed := a.closed
-	a.mu.Unlock()
-	if closed {
+	defer a.mu.Unlock()
+	if a.journalClosing || a.closed {
 		return nil, false
 	}
 	return a, true
+}
+
+// ReleaseIdleJournal hands a locally held journal back to a resuming stage.
+// A closing agent stays discoverable until the file itself releases the lease.
+func ReleaseIdleJournal(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a := journalHolder(path)
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	closing, running, deleting, file := a.journalClosing, a.running, a.deleting, a.file
+	a.mu.Unlock()
+	if deleting {
+		return errors.New("this step's chat is being deleted")
+	}
+	if running && !closing {
+		return errors.New("this step's chat is answering in a window; run it again when that turn ends")
+	}
+	if err := a.Close(); err != nil {
+		return err
+	}
+	if file == nil {
+		return nil
+	}
+	wait, cancel := context.WithTimeout(ctx, closeGrace)
+	defer cancel()
+	select {
+	case <-file.releaseSignal():
+		return nil
+	case <-wait.Done():
+		return fmt.Errorf("this step's chat is still saving: %w", wait.Err())
+	}
 }
 
 // Closed says the conversation has been closed: a view attached to it (the
@@ -126,17 +168,6 @@ func (a *Agent) TurnRunning() bool {
 func LiveTurnRunning(path string) bool {
 	a, ok := LiveAgentFor(path)
 	return ok && a.TurnRunning()
-}
-
-// forgetLiveJournal takes a closing conversation off the registry.
-func forgetLiveJournal(a *Agent) {
-	turnRunDoors.Delete(a)
-	liveJournals.Range(func(key, value any) bool {
-		if value == a {
-			liveJournals.CompareAndDelete(key, a)
-		}
-		return true
-	})
 }
 
 // progressMessage is the line as the journal and the model keep it, with the
@@ -258,7 +289,7 @@ func tellProgress(news ProgressNews) {
 func (a *Agent) recordIdleProgress(p progressLine) (done bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.file == nil {
+	if a.journalClosing || a.closed || a.file == nil {
 		return false, nil
 	}
 	if a.running {

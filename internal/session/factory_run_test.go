@@ -178,7 +178,7 @@ func TestLiveAgentForIsTheOpenConversation(t *testing.T) {
 	}
 	a := &Agent{}
 	rememberLiveJournal(path, a)
-	t.Cleanup(func() { forgetLiveJournal(a) })
+	t.Cleanup(func() { liveJournals.CompareAndDelete(journalKey(path), a) })
 	if got, ok := LiveAgentFor(path); !ok || got != a {
 		t.Fatalf("live %v %v", got, ok)
 	}
