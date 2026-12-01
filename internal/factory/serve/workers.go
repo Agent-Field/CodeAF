@@ -825,7 +825,13 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 			capWait = false
 		}
 	}
+	admission := isRoundAdmission(report)
 	h.applyWorker(w, r, false, capWait, func(it *factory.Item) error {
+		if admission {
+			if err := h.config.Store.CheckJobTeamExecution(*it, ""); err != nil {
+				return err
+			}
+		}
 		before := failureKey(it.Failure)
 		spentBefore := factory.JobSpent(*it)
 		if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
@@ -861,6 +867,18 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		})
 		return nil
 	})
+}
+
+// A worker admits a fresh round with a proofless running-stage report before
+// its executor starts. Settlement can include running stages too, but carries
+// the results, costs, or other deltas separately.
+func isRoundAdmission(report factory.RunReport) bool {
+	if len(report.Stages) != 1 {
+		return false
+	}
+	step := report.Stages[0]
+	return step.State == factory.PhaseRunning && step.Result == nil && step.RoundCosts == nil &&
+		reflect.DeepEqual(report, factory.RunReport{Stages: report.Stages})
 }
 
 func failureKey(f *factory.Failure) string {
@@ -1009,6 +1027,10 @@ func (h *Handler) applyWorker(w http.ResponseWriter, r *http.Request, complete, 
 		invalid = apply(it)
 		return invalid
 	})
+	if errors.Is(invalid, store.ErrOrgTeamResourceDenied) {
+		h.teamResourceRefused(w, invalid)
+		return
+	}
 	if invalid != nil {
 		h.fail(w, http.StatusUnprocessableEntity, invalid.Error())
 		return

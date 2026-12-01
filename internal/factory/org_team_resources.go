@@ -29,9 +29,9 @@ func (p OrgTeamResourcePolicy) Allows(kind, id string) bool {
 }
 
 // OrgPipelineResourceID scopes a pipeline name to its repository. Empty
-// names are unknown on older stored jobs and cannot match an allowlist.
+// names and the ambiguous default alias cannot match an allowlist.
 func OrgPipelineResourceID(repo, name string) string {
-	if repo == "" || name == "" {
+	if repo == "" || name == "" || name == "default" {
 		return ""
 	}
 	return OrgRepositoryResourceID(repo) + ":" + name

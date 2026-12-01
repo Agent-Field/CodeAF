@@ -132,11 +132,7 @@ func (h *Handler) teamResourceIDs(r *http.Request, v Viewer, team, kind string, 
 			}
 			for _, id := range wanted {
 				prefix, name, ok := strings.Cut(id, ":")
-				if !ok || prefix != key || name == "" || name == "pr" || name == "ci" {
-					continue
-				}
-				if name == "default" {
-					out[id] = true
+				if !ok || prefix != key || name == "" || name == "default" || name == "pr" || name == "ci" {
 					continue
 				}
 				if h.seam.RecipeAt == nil {

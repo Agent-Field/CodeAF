@@ -331,7 +331,16 @@ func TestTeamPolicyConstrainsRepositoryAndPipelineAtJobCreation(t *testing.T) {
 	run(403)
 	set(1, `{"repos":["acme/api"],"pipelines":[]}`)
 	run(403)
-	set(2, `{"pipelines":["acme/api:default"]}`)
+	r := httptest.NewRequest(http.MethodPut, "/v1/teams/"+team.ID+"/resources", strings.NewReader(`{"pipelines":["acme/api:default"]}`))
+	r.Header.Set("Authorization", "Bearer "+sc.santosh)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("If-Match", "2")
+	w := httptest.NewRecorder()
+	sc.h.ServeHTTP(w, r)
+	if w.Code != 422 {
+		t.Fatalf("ambiguous default policy: %d %s", w.Code, w.Body)
+	}
+	set(2, `{"pipelines":null}`)
 	var made api.JobCreated
 	if err := json.Unmarshal(run(201).Body.Bytes(), &made); err != nil {
 		t.Fatal(err)

@@ -10,7 +10,10 @@ import (
 
 // teamsFile keeps the organization's teams beside its go-ahead policies. It is
 // not a number, so [Store.List] never reads it as a job.
-const teamsFile = "factory-teams.json"
+const (
+	teamsFile = "factory-teams.json"
+	teamsLock = "factory-teams.lock"
+)
 
 // Team is one group of people inside an organization (GET /v1/teams). Members
 // are GitHub handles, normalized and sorted; a team with nobody in it keeps an
@@ -55,7 +58,7 @@ func (st *Store) Teams() ([]Team, error) {
 // sees the teams kept now and edits them in place; an error from it writes
 // nothing, so a refused change is never half-saved.
 func (st *Store) ChangeTeams(change func(*[]Team) error) error {
-	return st.underLock(filepath.Join(st.root, "factory-teams.lock"), func() error {
+	return st.underLock(filepath.Join(st.root, teamsLock), func() error {
 		all, err := st.Teams()
 		if err != nil {
 			return err

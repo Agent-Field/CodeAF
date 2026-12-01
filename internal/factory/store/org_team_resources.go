@@ -154,7 +154,10 @@ func (st *Store) CheckJobTeamExecution(it factory.Item, pick string) error {
 	if strings.TrimSpace(it.RunOn) != "" {
 		pick = ""
 	}
-	source, _, _ := factory.SourceKey(it)
+	source, _, isTrigger := factory.SourceKey(it)
+	if !isTrigger {
+		source = ""
+	}
 	return st.CheckProjectTeamExecution(ws, factory.RepoOf(it), pick, source)
 }
 

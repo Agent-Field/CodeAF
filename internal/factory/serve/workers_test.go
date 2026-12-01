@@ -651,6 +651,39 @@ func TestWorkerModelHeaderRecordsExecutionModel(t *testing.T) {
 	}
 }
 
+func TestWorkerRechecksTeamPolicyBeforeNextRoundButKeepsSpend(t *testing.T) {
+	f := workerSetup(t)
+	job := f.add(t, "sam")
+	const team = "tm_test"
+	if _, err := f.st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+		all["ws_test"] = factory.OrgWorkstream{Name: "Team", Owner: factory.WorkstreamOwner{Kind: "team", ID: team}, Jobs: []int{job.ID}}
+		return []string{"ws_test"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	attached := f.attach(t, "sam")
+	pulled := f.pull(t, attached)
+	endpoint := "/v1/workers/leases/" + pulled.Lease.ID + "/report"
+	report := func(round int, status int) {
+		f.request(t, "POST", endpoint, attached.Credential, api.FromRunReport(factory.RunReport{
+			Stages: []factory.StageReport{{Name: "proof", State: factory.PhaseRunning, Round: round}},
+		}), status, nil)
+	}
+	report(1, 200)
+	if _, err := f.st.PatchOrgTeamResourcePolicy(team, 0, map[string][]string{"repos": {}}); err != nil {
+		t.Fatal(err)
+	}
+	report(2, 403)
+	f.request(t, "POST", endpoint, attached.Credential, api.FromRunReport(factory.RunReport{
+		Stages: []factory.StageReport{{Name: "proof", State: factory.PhaseRunning, Round: 1}},
+		Cost:   .25,
+	}), 200, nil)
+	saved, err := f.st.Get(job.ID)
+	if err != nil || factory.JobSpent(saved) != .25 || saved.Stream.Phases[0].Round != 1 {
+		t.Fatalf("admitted next round or lost prior spend: %+v, %v", saved.Stream, err)
+	}
+}
+
 func TestWorkerLiveChatHeaderReachesMainJob(t *testing.T) {
 	f := workerSetup(t)
 	job := f.add(t, "sam")

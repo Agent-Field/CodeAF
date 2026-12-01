@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -103,17 +105,7 @@ func (h *Handler) writeTeamCollection(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnprocessableEntity, "send a collection name and up to 200 project IDs")
 			return
 		}
-		for _, id := range body.Projects {
-			ws, found, err := h.config.Store.Workstream(id)
-			if h.failed(w, err) {
-				return
-			}
-			if !found || ws.Owner.Kind != factory.ShareToTeam || ws.Owner.ID != team.ID || !v.canSee(ws) {
-				h.fail(w, http.StatusUnprocessableEntity, "project must be visible and owned by this team")
-				return
-			}
-			next.Projects = append(next.Projects, id)
-		}
+		next.Projects = append(next.Projects, body.Projects...)
 		slices.Sort(next.Projects)
 		next.Projects = slices.Compact(next.Projects)
 	}
@@ -135,7 +127,16 @@ func (h *Handler) writeTeamCollection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clearPhase(w)
-	saved, err := h.config.Store.SaveOrgTeamCollection(next, rev, create, remove)
+	saved, err := h.config.Store.SaveOrgTeamCollection(next, rev, create, remove, func(ws factory.OrgWorkstream, access store.TeamCollectionAccess) bool {
+		// Use only authorization facts from the guarded transaction here.
+		current := v
+		rules := *v.acc
+		rules.policy, current.Teams = access.Policy, access.Teams
+		rules.now = func() time.Time { return h.clock() }
+		rules.grants = func(_, id string) []acl.Grant { return access.Grants[id] }
+		current.acc = &rules
+		return current.canSee(ws)
+	})
 	switch {
 	case errors.Is(err, store.ErrTeamCollectionMissing):
 		h.fail(w, http.StatusNotFound, err.Error())
