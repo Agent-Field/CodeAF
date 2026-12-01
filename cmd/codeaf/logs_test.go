@@ -39,6 +39,8 @@ import (
 // they stopped at a live provider instead (testenv_test.go carries the whole
 // case).
 func TestMain(m *testing.M) {
+	// A child this suite started leaves with its parent ([startOwnedChild]).
+	leaveWithTestParent()
 	// Loopback fixtures stand in for hosted providers, including their retry policy.
 	if _, pinned := os.LookupEnv(config.EnvResponsePatience); !pinned {
 		os.Setenv(config.EnvResponsePatience, "1")
