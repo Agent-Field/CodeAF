@@ -128,6 +128,7 @@ A failed step in an organization's chat says what could not finish, such as “C
 
 Preview the move to see which outputs can travel to the destination. A
 guarded move takes the chat and its transferable outputs together. It
-requires edit access in both projects and the chat's owner. If some outputs
-cannot move together, you can still choose just the chat. Undo takes back
-the items recorded by that move while their revisions still match.
+requires edit access in both projects and the organization's permission to
+move the chat. Files arrive at the top level of the destination. If some
+outputs cannot move together, you can still choose just the chat. Undo takes
+back the items recorded by that move while their revisions still match.

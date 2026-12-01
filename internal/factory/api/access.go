@@ -76,7 +76,11 @@ type ResourceMove struct {
 	Rev          string `json:"rev,omitempty"`
 }
 
-const FeatureChatMoveOutputs = "org_chat_move_outputs"
+const (
+	FeatureChatMoveOutputs = "org_chat_move_outputs"
+	MoveChatOnly           = "chat"
+	MoveChatWithOutputs    = "chat_tasks_files"
+)
 
 type ChatMovePreview struct {
 	TaskCount      int    `json:"task_count"`

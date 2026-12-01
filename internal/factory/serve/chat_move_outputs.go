@@ -37,7 +37,7 @@ func (h *Handler) ownChatMove(r *http.Request, id, to string) (chatOutputMove, e
 	if err != nil {
 		return out, err
 	}
-	if !found || !chatLocationValid(row) || !v.Member || v.Agent != nil || isBotCall(r) || row.Owner.ID != v.Handle {
+	if !found || !chatLocationValid(row) || !v.Member || v.Agent != nil || isBotCall(r) {
 		return out, chatMoveRefusal{http.StatusNotFound, "chat not found"}
 	}
 	source, found, err := h.config.Store.Workstream(row.Parent.ID)
@@ -49,7 +49,11 @@ func (h *Handler) ownChatMove(r *http.Request, id, to string) (chatOutputMove, e
 		return out, chatMoveRefusal{http.StatusNotFound, "chat not found"}
 	}
 	if !mayMoveChat(v, item) || !v.canWrite(source) {
-		return out, chatMoveRefusal{http.StatusForbidden, chatMoveOwnerOnlyWords}
+		words := chatMoveOwnerOnlyWords
+		if v.acc.rules().Chats.MoveByFor() == acl.MoveByManage {
+			words = chatMoveManageWords
+		}
+		return out, chatMoveRefusal{http.StatusForbidden, words}
 	}
 	dest, err := h.chatMoveDestination(v, to)
 	if err != nil {
@@ -63,7 +67,7 @@ func (h *Handler) ownChatMove(r *http.Request, id, to string) (chatOutputMove, e
 	}
 	return chatOutputMove{
 		row: row, from: source, to: dest, viewer: v, audience: v.acc.audienceOf(item),
-		seat: agentSeat{source.ID, v.Handle, id}, dest: agentSeat{dest.ID, v.Handle, id},
+		seat: agentSeat{source.ID, row.Owner.ID, id}, dest: agentSeat{dest.ID, row.Owner.ID, id},
 	}, nil
 }
 
@@ -125,7 +129,11 @@ func (h *Handler) planChatOutputs(m *chatOutputMove) (store.ChatMove, api.ChatMo
 			continue
 		}
 		taskIDs[t.ID] = true
-		if !h.chatTaskMovable(m.from.ID, t, m.viewer.Handle) || slices.ContainsFunc(destTasks, func(row factory.WorkstreamTask) bool { return row.ID == t.ID }) {
+		movable, err := h.chatTaskMovable(m.from.ID, t, m.viewer.Handle)
+		if err != nil {
+			return plan, out, err
+		}
+		if !movable || slices.ContainsFunc(destTasks, func(row factory.WorkstreamTask) bool { return row.ID == t.ID }) {
 			out.CanMoveOutputs = false
 			continue
 		}
@@ -178,14 +186,21 @@ func chatMoveKeepsWaits(tasks []factory.WorkstreamTask, moving map[string]bool) 
 	return true
 }
 
-func (h *Handler) chatTaskMovable(ws string, t factory.WorkstreamTask, owner string) bool {
+func (h *Handler) chatTaskMovable(ws string, t factory.WorkstreamTask, owner string) (bool, error) {
 	_, job := factory.IsJobTask(t.ID)
-	_, recorded, readErr := h.config.Store.Resource(store.SessionKind, store.TaskSessionID(ws, t.ID))
-	_, leased, leaseErr := h.config.Store.TaskRunOf(ws, t.ID)
-	return readErr == nil && leaseErr == nil && !recorded && !leased && !job && t.Owner.Kind == factory.TaskOwnerPerson && t.Owner.ID == owner &&
+	eligible := !job && t.Owner.Kind == factory.TaskOwnerPerson && t.Owner.ID == owner &&
 		(t.DoneBy.Kind == factory.TaskByAfi || t.DoneBy.Kind == factory.TaskByPerson && t.DoneBy.ID == owner) &&
 		t.State != factory.TaskRunning && t.Group == nil && t.Ask == nil && len(t.Asks) == 0 &&
 		len(t.Results) == 0 && !h.taskTurnRunning(ws, t.ID)
+	if !eligible {
+		return false, nil
+	}
+	_, recorded, err := h.config.Store.Resource(store.SessionKind, store.TaskSessionID(ws, t.ID))
+	if err != nil || recorded {
+		return false, err
+	}
+	_, leased, err := h.config.Store.TaskRunOf(ws, t.ID)
+	return err == nil && !leased, err
 }
 
 func chatFileMovable(ws factory.OrgWorkstream, viewer Viewer, file factory.WorkstreamFile) bool {
@@ -200,7 +215,7 @@ func (h *Handler) chatMoveBusyLocked(seat agentSeat) bool {
 }
 
 func (h *Handler) applyChatOutputMove(w http.ResponseWriter, r *http.Request, id string, ask api.ResourceMove) {
-	if ask.ExpectedFrom == "" || ask.Rev == "" || (ask.Include != "chat" && ask.Include != "chat_tasks_files") {
+	if ask.ExpectedFrom == "" || ask.Rev == "" || (ask.Include != api.MoveChatOnly && ask.Include != api.MoveChatWithOutputs) {
 		h.fail(w, http.StatusUnprocessableEntity, "a chat move needs include, expected_from, and the preview rev")
 		return
 	}
@@ -223,10 +238,10 @@ func (h *Handler) applyChatOutputMove(w http.ResponseWriter, r *http.Request, id
 		if preview.Rev != ask.Rev {
 			return errChatOutputMoveStale
 		}
-		if ask.Include == "chat_tasks_files" && !preview.CanMoveOutputs {
+		if ask.Include == api.MoveChatWithOutputs && !preview.CanMoveOutputs {
 			return chatMoveRefusal{http.StatusConflict, "Some of the chat's outputs cannot move to that project."}
 		}
-		if ask.Include == "chat" {
+		if ask.Include == api.MoveChatOnly {
 			plan.Tasks, plan.Files = nil, nil
 		}
 		plan.Token = rand.Text()
@@ -316,12 +331,28 @@ func (h *Handler) undoChatOutputs(w http.ResponseWriter, r *http.Request) {
 			moving := make(map[string]bool, len(plan.Tasks))
 			for _, t := range plan.Tasks {
 				moving[t.ID] = true
-				if !h.chatTaskMovable(m.from.ID, t, v.Handle) {
+				movable, err := h.chatTaskMovable(m.from.ID, t, v.Handle)
+				if err != nil {
+					return err
+				}
+				if !movable {
 					return errChatOutputMoveStale
 				}
 			}
 			if !chatMoveKeepsWaits(tasks, moving) {
 				return errChatOutputMoveStale
+			}
+		}
+		if len(plan.Files) > 0 {
+			files, err := h.config.Store.WorkstreamFiles(m.from.ID)
+			if err != nil {
+				return err
+			}
+			for _, original := range plan.Files {
+				file, found := files[original.ID]
+				if !found || !chatFileMovable(m.from, m.viewer, file) {
+					return errChatOutputMoveStale
+				}
 			}
 		}
 		return h.commitChatOutputs(move, m, plan, true)
@@ -337,7 +368,7 @@ func (h *Handler) publishChatOutputs(r *http.Request, m chatOutputMove, plan sto
 	next := m.row
 	next.Parent = workstreamResource(m.to).ref
 	h.publishAccessEvent(next.Resource, m.viewer.Handle, acl.Union(m.audience, h.access().audienceOf(h.resourceItem(next, m.to))))
-	h.publishMovedChat(m.from.ID, m.to.ID, m.viewer.Handle, next.ID)
+	h.publishMovedChat(m.from.ID, m.to.ID, m.row.Owner.ID, next.ID)
 	h.recordOrg(r, record.ResourceAccessChanged, "moved", orgObjectResource+chatKind+"/"+next.ID, "")
 	for _, ws := range []factory.OrgWorkstream{m.from, m.to} {
 		if len(plan.Tasks) > 0 {

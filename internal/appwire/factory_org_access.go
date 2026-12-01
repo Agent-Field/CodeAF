@@ -217,7 +217,7 @@ func init() {
 			return OrgRequest{}, err
 		}
 		if p.Include != "" || p.ExpectedFrom != "" || p.Rev != "" {
-			if p.Kind != "chat" || (p.Include != "chat" && p.Include != "chat_tasks_files") || !validChatMoveRevision(p.Rev) {
+			if p.Kind != "chat" || (p.Include != api.MoveChatOnly && p.Include != api.MoveChatWithOutputs) || !validChatMoveRevision(p.Rev) {
 				return OrgRequest{}, Errorf(CodeBadParams, "a guarded chat move needs include, expected_from, and the preview rev")
 			}
 			from, err := orgSegment("expected_from", p.ExpectedFrom)

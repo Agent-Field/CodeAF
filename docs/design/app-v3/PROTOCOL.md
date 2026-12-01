@@ -634,7 +634,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
 | `factory.org_chat_move_preview` | `{connection, id, to}` | `ChatMovePreview` |
 | `factory.org_chat_move_undo` | `{connection, token}` | `ChatMoveLocations` |
-| `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
+| `factory.org_move` | `in.OrgMoveParams` | `ResourceMoved` or `ChatMoveResult` for a guarded chat move |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
 | `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
 | `factory.org_local_conversation_share` | `in.OrgLocalConversationShareParams` | `ConversationShare` |

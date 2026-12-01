@@ -10,7 +10,7 @@ import (
 )
 
 const chatMoveSchema = `CREATE TABLE IF NOT EXISTS chat_moves (
-	token TEXT PRIMARY KEY, chat TEXT NOT NULL UNIQUE, doc TEXT NOT NULL
+	token TEXT PRIMARY KEY, chat TEXT NOT NULL, doc TEXT NOT NULL
 )`
 
 // ChatMove keeps the exact output revisions the move can undo.
@@ -62,7 +62,7 @@ func (m ResourceMove) SaveChatMove(next Resource, plan ChatMove, undo bool, at t
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec("INSERT INTO chat_moves(token,chat,doc) VALUES (?,?,?) ON CONFLICT(chat) DO UPDATE SET token=excluded.token,doc=excluded.doc", plan.Token, plan.Chat, string(data)); err != nil {
+			if _, err := tx.Exec("INSERT INTO chat_moves(token,chat,doc) VALUES (?,?,?)", plan.Token, plan.Chat, string(data)); err != nil {
 				return err
 			}
 		}
