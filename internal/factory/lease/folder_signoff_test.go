@@ -17,9 +17,6 @@ import (
 func TestApprovingAFolderJobLandsItsLocalBranchWithoutPublishing(t *testing.T) {
 	f := setup(t)
 	it, held := f.running(t)
-	if err := f.desk.Apply(held.ID, "w1", true, false, func(*factory.Item) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
 	if err := f.store.Update(it.ID, func(x *factory.Item) error {
 		x.Repo, x.Product = "/home/me/proj", ""
 		x.Autonomy = factory.AutonomyManual
@@ -46,6 +43,11 @@ func TestApprovingAFolderJobLandsItsLocalBranchWithoutPublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := doors.SignOff(it.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	// The worker that still holds the job finishes after the approval: its
+	// done must not take the job back to waiting for an approval it has.
+	if err := f.desk.Apply(held.ID, "w1", true, false, func(*factory.Item) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	done, err := f.store.Get(it.ID)

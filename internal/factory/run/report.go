@@ -852,6 +852,13 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 	if it.State == factory.StateNew && it.Stream != nil && !it.Stream.Ended.IsZero() {
 		return nil
 	}
+	// A folder job already finished on its local branch ([LandInFolder]) stays
+	// finished: the worker that still held it when the person approved reports
+	// after the approval, and that report neither puts it back at the gate nor
+	// is refused, which would strand the worker's lease.
+	if factory.FolderOf(*it) != "" && it.State == factory.StateShipped && it.PullRequest == nil && it.Stream != nil && !it.Stream.Ended.IsZero() {
+		return nil
+	}
 	// A paused drive releases its lease without ending the saved run. A
 	// resume already queued by the person must survive that release too.
 	if state == factory.StateNew && (storedPaused(*it) || it.State == factory.StateQueued) {
