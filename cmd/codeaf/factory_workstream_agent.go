@@ -72,17 +72,23 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		profile := filepath.Join(turn.Dir, "profile")
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
+		var priced catalog.Model
 		if turn.Model != "" {
-			row, err := factoryTaskCommentRates(ctx, home.Dir(), turn.Key, turn.Model)
+			var err error
+			priced, err = factoryPricedTextModel(ctx, home.Dir(), turn.Key, turn.Model)
 			if err != nil {
 				return serve.AgentTurnEnd{}, err
 			}
 			if turn.Quote != nil {
-				turn.Quote.PromptPerMillion = row.PromptPrice * 1e6
-				turn.Quote.CompletionPerMillion = row.CompletionPrice * 1e6
+				turn.Quote.PromptPerMillion = priced.PromptPrice * 1e6
+				turn.Quote.CompletionPerMillion = priced.CompletionPrice * 1e6
 				ctx = provider.WithQuoteBudget(ctx, turn.Quote)
 			}
 			model = turn.Model
+		}
+		if turn.SpendCapUSD > 0 {
+			// A retry approval names the model for auxiliary calls as well.
+			configuredModel = model
 		}
 		var helperContext string
 		var helperUSD float64
@@ -136,7 +142,33 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// pair is resolved, from that pair: the agent is told it can look
 		// things up exactly when web_search or web_fetch rides its belt, and
 		// told it cannot when neither does (finding #38).
+		if turn.SpendCapUSD > 0 {
+			if cfg.SpendRailUSD <= 0 || cfg.SpendRailUSD > turn.SpendCapUSD {
+				cfg.SpendRailUSD = turn.SpendCapUSD
+			}
+			cfg.ModelSpendGuard = &session.SpendGuard{
+				TaskCap: cfg.SpendRailUSD, TaskAction: "the approved retry allowance is exhausted",
+				Price: func(id string) (float64, float64, float64, bool) {
+					return priced.PromptPrice, priced.CompletionPrice, priced.CacheReadPrice, id == turn.Model
+				},
+			}
+		}
 		cfg.System = factoryWorkstreamAgentTurnSystem(turn, factoryAgentWeb{Search: cfg.SearchProvider != nil, Fetch: cfg.SearchFetcher != nil}) + helperContext
+		for _, skill := range turn.Skills {
+			cfg.System += "\n\nOrganization skill " + strconv.Quote(skill.Name) + " (text instructions only):\n" + skill.Body
+		}
+		switch turn.Preferences.Tone {
+		case "direct":
+			cfg.System += "\nUse a direct tone when replying."
+		case "warm":
+			cfg.System += "\nUse a warm tone when replying."
+		}
+		switch turn.Preferences.BriefLength {
+		case "short":
+			cfg.System += "\nKeep briefs short."
+		case "detailed":
+			cfg.System += "\nInclude more detail in briefs."
+		}
 		agent, err := session.New(cfg)
 		if err != nil {
 			return serve.AgentTurnEnd{USD: helperUSD}, err
@@ -447,7 +479,7 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 // factoryTaskCommentEstimate prices one exchange using the server's model route.
 func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
 	return func(ctx context.Context, key, model, text string) (float64, error) {
-		row, err := factoryTaskCommentRates(ctx, profile, key, model)
+		row, err := factoryPricedTextModel(ctx, profile, key, model)
 		if err != nil {
 			return 0, err
 		}
@@ -455,18 +487,18 @@ func factoryTaskCommentEstimate(profile string) func(context.Context, string, st
 	}
 }
 
-func factoryTaskCommentRates(ctx context.Context, profile, key, model string) (catalog.Model, error) {
+func factoryPricedTextModel(ctx context.Context, profile, key, model string) (catalog.Model, error) {
 	models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
 	row, ok := models.Model(model)
 	if !ok || row.ID != model || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
-		return row, errors.New("the model has no text exchange price")
+		return catalog.Model{}, errors.New("the model has no text exchange price")
 	}
 	const provider = modelsource.DefaultID
 	facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
 	if !config.CrewProvidersOffAt(profile).On(provider) ||
 		!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
 		crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
-		return row, errors.New("the organization server's model route is disallowed")
+		return catalog.Model{}, errors.New("the organization server's model route is disallowed")
 	}
 	return row, nil
 }
@@ -774,4 +806,35 @@ func factoryAgentCanvasWords(raw string) string {
 		return "read a canvas"
 	}
 	return "drew on a canvas"
+}
+
+// factoryOrgRecallModel resolves and prices the organization's selected model
+// using the same provider and eligibility settings as its workstream agents.
+func factoryOrgRecallModel(st *store.Store, profile string) serve.OrgRecallModel {
+	return func(ctx context.Context, key string) (provider.Config, catalog.TextRates, error) {
+		var none provider.Config
+		var noPrice catalog.TextRates
+		selectModel := factoryWorkstreamAgentModel(st, config.Load, profile)
+		model := config.KnowledgeModelAt(profile, selectModel)
+		base := factoryWorkstreamAgentBaseURL()
+		models := catalog.Load(ctx, catalog.Options{BaseURL: base, APIKey: key, Dir: profile, NoDedicatedMedia: true})
+		defer models.Close()
+		row, ok := models.Model(model)
+		if !ok || row.PriceUnknown {
+			return none, noPrice, errors.New("the Library model has no text price")
+		}
+		facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
+		if !config.CrewProvidersOffAt(profile).On(modelsource.DefaultID) ||
+			!config.CrewAllowedAt(profile).AdmitsOn(facts, modelsource.DefaultID) ||
+			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
+			return none, noPrice, errors.New("the organization server's model route is disallowed")
+		}
+		settings := config.Config{ProfileDir: profile, APIKey: key, BaseURL: base, Model: model, Models: models}
+		cc := settings.ClientConfig(model)
+		rates, ok := roleDraftRates(settings, cc)
+		if !ok {
+			return none, noPrice, errors.New("the Library model has no available price")
+		}
+		return cc, rates, nil
+	}
 }

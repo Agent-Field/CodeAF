@@ -39,6 +39,8 @@ import (
 // Every change publishes workstream.changed with part "tasks".
 
 func (h *Handler) workstreamTaskRoutes() {
+	h.route("/v1/workstreams/{id}/tasks/{tid}/retry/estimate", map[string]http.HandlerFunc{http.MethodPost: h.retryEstimate})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/retry", map[string]http.HandlerFunc{http.MethodPost: h.retryTask})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restoreWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamTasks, http.MethodPost: h.createWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks/start_all", map[string]http.HandlerFunc{http.MethodPost: h.startAllWorkstreamTasks})
@@ -384,7 +386,13 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// (by its own word, which only lowers trust) a desk's Afi.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
 		if made.State != factory.TaskRunning {
-			return tw.Put(made, 0)
+			if err := tw.Put(made, 0); err != nil {
+				return err
+			}
+			if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
+				return tw.RecordTurnTask(made, v.Handle, call.chat, call.turn, now.Add(taskDeleteUndo))
+			}
+			return nil
 		}
 		// A TASK MADE RUNNING IS STARTED, BY THE SAME DOOR AS START. It is
 		// kept up next and then started in the same write, so its doer is
@@ -606,6 +614,9 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
+		if t.RetryActive && p.State != nil && *p.State == factory.TaskRunning && !byAfi {
+			return errTaskBusy
+		}
 		if target.ID != "" && !factory.MayStop(t, actor) {
 			return factory.ErrTaskNotStopper
 		}
@@ -799,6 +810,15 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	change, err := factory.AnswerTask(t, body.Ask, body.Option, body.Text, actor, by, taskFallback(ws), h.newTaskID("te_"), now)
 	if h.taskRefused(w, err) {
 		return
+	}
+	if t.RetryActive && change.Task.State == factory.TaskRunning {
+		change.Task.RetryActive = false
+		change.Task.State = factory.TaskFailed
+		change.Task.StateReason = "Answer kept. Approve a new retry estimate to continue."
+		change.Events = append(change.Events, factory.WorkstreamTaskEvent{
+			ID: h.newTaskID("te_")(), Task: t.ID, At: change.Task.UpdatedAt, By: by,
+			Kind: factory.TaskEventState, Text: change.Task.StateReason,
+		})
 	}
 	if len(change.Events) > 0 && change.Events[0].Kind == factory.TaskEventAnswered {
 		change.Events[0].Typed = strings.TrimSpace(personTyped(r, body.Text))
@@ -1061,7 +1081,7 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		}
 		turn.title = task.Title
 		words = turn.prompt()
-		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok {
+		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) {
 			return
 		}
 	}

@@ -287,7 +287,8 @@ type FactoryJobCreateParams struct {
 	// ($1) up, to the cent; FactoryBudgetSteps are suggestions.
 	Budget *float64 `json:"budget,omitempty"`
 	// Key is carried as Idempotency-Key on this create request alone.
-	Key string `json:"key,omitempty"`
+	Key      string `json:"key,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
 	// SplitFrom is a visible job number on the same Factory, at least 1.
 	SplitFrom *int `json:"split_from,omitempty"`
 	// Workstream is the organization workstream the job is made in (ws_…):
@@ -324,8 +325,9 @@ type FactoryApprovalReceipt struct {
 // failed, which says nothing about the action. The next write on this job must
 // carry Current.Version, not the one before.
 type FactoryJobActed struct {
-	Factory api.Factory `json:"factory"`
-	Action  string      `json:"action"`
+	ClientID string      `json:"client_id,omitempty"`
+	Factory  api.Factory `json:"factory"`
+	Action   string      `json:"action"`
 	// Job is the job acted on, or the new job's number for create.
 	Job int `json:"job"`
 	// Approval and UndoUntil are set by approve when the factory holds the
@@ -683,6 +685,9 @@ func prepStep(p *FactoryJobStepParams) error {
 }
 
 func prepCreate(p *FactoryJobCreateParams) error {
+	if p.ClientID != "" && (!api.ValidJobCreateClientID(p.ClientID) || p.Key != "") {
+		return Errorf(CodeBadParams, "client_id must be a UUID and cannot be combined with key")
+	}
 	if err := checkCreateExtras(p); err != nil {
 		return err
 	}

@@ -18,6 +18,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -30,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/redact"
@@ -632,6 +634,39 @@ func appAskBlocking(q session.Question) *bool {
 	return nil
 }
 
+// approvalBatchItem uses the engine's conservative read-only classifier and
+// the question's stakes. Presentation stays separate from the approval gate.
+func approvalBatchItem(id string, q session.Question, call appConsentCall) appwire.BatchItem {
+	if call.Tool == "" {
+		call.Tool = q.Subject.Name
+	}
+	text := tui3.ToolTitle(call.Tool, call.Args, "")
+	if text == "" {
+		text = q.Head
+	}
+
+	p := appwire.ApprovalPresentation{Effect: "unknown", Words: "Tool action"}
+	kind := "other"
+	switch {
+	case approval.ReadOnly(call.Tool, json.RawMessage(call.Args)):
+		p.Effect, p.Words = "read_only", "Read information"
+	case call.Tool == approval.ToolBash:
+		p.Effect, p.Words, kind = "runs_command", "Run a shell command", "command"
+	case call.Tool == "tasks":
+		p.Effect, p.Words, kind = "changes_task", "Change a task", "task_change"
+	case call.Tool == "write" || call.Tool == "edit" || call.Tool == "apply_patch":
+		p.Effect, p.Words, kind = "changes_files", "Change files", "file_change"
+	}
+	if q.Stakes == session.StakesIrreversible {
+		p.Irreversible = true
+		p.Effect = "irreversible"
+	}
+	// The operation label uses only engine-authored text. Tool arguments can
+	// carry arbitrary secrets even when they do not match a known key pattern.
+	p.Details = &appwire.ApprovalDetails{Kind: kind, Operation: p.Words}
+	return appwire.BatchItem{ID: id, Text: redact.Secrets(text), Presentation: &p}
+}
+
 // batchLocked is the calls asked about together with q, open and answered,
 // and the open asks of the batch. Callers hold b.mu.
 func (b *appBackend) batchLocked(live *appLive, q session.Question) ([]appwire.BatchItem, []string) {
@@ -645,12 +680,7 @@ func (b *appBackend) batchLocked(live *appLive, q session.Question) ([]appwire.B
 		if !ok || sibling.Batch != q.Batch || sibling.Kind != session.QuestionConsent {
 			continue
 		}
-		call := live.consents[sibling.ID]
-		text := tui3.ToolTitle(call.Tool, call.Args, "")
-		if text == "" {
-			text = sibling.Head
-		}
-		items = append(items, appwire.BatchItem{ID: ask.ID, Text: redact.Secrets(text)})
+		items = append(items, approvalBatchItem(ask.ID, sibling, live.consents[sibling.ID]))
 		open = append(open, ask.ID)
 	}
 	for _, done := range live.batchDone[q.Batch] {
@@ -679,6 +709,7 @@ func (b *appBackend) restateBatch(live *appLive, q session.Question) {
 			for i := range live.asks {
 				if live.asks[i].ID == id {
 					live.asks[i].Batch = items
+					live.asks[i].BatchRev = live.approvalBatchRevision(q.Batch)
 					asks = append(asks, live.asks[i])
 				}
 			}
@@ -781,11 +812,10 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 	}
 	for _, target := range targets {
 		var sibling session.Question
-		var callText string
+		var item appwire.BatchItem
 		b.locked(func() {
 			sibling = live.questions[target]
-			call := live.consents[sibling.ID]
-			callText = redact.Secrets(tui3.ToolTitle(call.Tool, call.Args, ""))
+			item = approvalBatchItem(target, sibling, live.consents[sibling.ID])
 		})
 		if err := b.answerAskThroughChecked(agent, target, answer.Option, text, answer.Scope, false, answer.BeforeCommit); err != nil {
 			return err
@@ -799,7 +829,8 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 				if live.batchDone == nil {
 					live.batchDone = map[string][]appwire.BatchItem{}
 				}
-				live.batchDone[sibling.Batch] = append(live.batchDone[sibling.Batch], appwire.BatchItem{ID: target, Text: callText, State: state})
+				item.State = state
+				live.batchDone[sibling.Batch] = append(live.batchDone[sibling.Batch], item)
 			})
 		}
 	}

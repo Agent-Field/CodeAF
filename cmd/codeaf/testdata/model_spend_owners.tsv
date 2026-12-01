@@ -1,4 +1,5 @@
 # Exact production caller inventory. Exceptions are audit debt, not proof of missing charges.
+cmd/codeaf/appknowledge_recall.go:appBackend.KnowledgeRecallApproved:CompleteWithMessages	owner: Personal Library spend ledger (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/approles_build.go:appBackend.RoleBuild:CompleteWithMessages	owner: role draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/carried.go:wireCompleter.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:consolidateFacts:CompleteWithMessages	exception: untraced terminal helpers
@@ -14,6 +15,7 @@ cmd/codeaf/factory_afi.go:factoryAfiComplete:CompleteQuoted	owner: Afi quote res
 cmd/codeaf/factory_judge.go:factoryAICall:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_scout.go:factoryScoutChat:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_triage.go:factoryTriageCallNoting:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
+cmd/codeaf/factory_follow_summary.go:factoryFollowSummary:CompleteQuotedText	owner: Follow-summary reservation and settlement (store.ReserveFollowSummary -> store.SettleFollowSummary)
 cmd/codeaf/factory_workstream_agent.go:factoryCrewAdvice:CompleteWithMessages	owner: Crew helper accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/image.go:runImage:GenerateImage	exception: untraced image and media transport
 cmd/codeaf/poolrecord.go:poolJudgeAsk:CompleteWithMessages	exception: pool judge
@@ -56,6 +58,7 @@ internal/provider/media.go:MediaClient.getJSON:doEndpoint	exception: untraced im
 internal/provider/media.go:MediaClient.postJSON:do	exception: untraced image and media transport
 internal/provider/modelapi/server.go:Server.complete:CompleteWithMessages	exception: untraced provider routing and transport
 internal/provider/music.go:MediaClient.GenerateMusic:do	exception: music
+internal/provider/quoted_text.go:CompleteQuotedText:CompleteWithMessages	owner: Follow-summary quote reservation and settlement owned by the calling factory route
 internal/provider/openrouter_client.go:Client.executeOwnToolCallLoop:CompleteWithMessages	exception: untraced provider routing and transport
 internal/provider/openrouter_client.go:Client.finalToolTurn:CompleteWithMessages	exception: untraced provider routing and transport
 internal/provider/pool/pool.go:Client.CompleteWithMessages:CompleteWithMessages	exception: untraced provider routing and transport
@@ -87,3 +90,4 @@ internal/shaped/shaped.go:Answer:CompleteWithMessages	exception: untraced shaped
 internal/shaped/shaped.go:repair:CompleteWithMessages	exception: untraced shaped helpers
 internal/subharness/exec_model.go:modelEnv.say:CompleteWithMessages	exception: untraced execution helpers
 internal/subharness/exec_model.go:modelEnv.work:ExecuteToolCallLoop	exception: untraced execution helpers
+internal/factory/serve/org_library_recall.go:Handler.organizationRecallApply:CompleteWithMessages	owner: organization and member spend ledger (provider billing -> store.AddSpend on My space)

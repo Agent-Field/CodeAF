@@ -166,11 +166,15 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + accessSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
 	if err := addPageVersionsBasedOn(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addTaskFollowRevision(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -179,6 +183,10 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
 	if err := addSpendAsker(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
+	if err := addSpendTeam(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -408,7 +416,7 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 				for _, q := range []string{
 					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM page_versions WHERE ws = ?`,
 					`DELETE FROM parts WHERE ws = ?`, `DELETE FROM spend WHERE ws = ?`,
-					`DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
+					`DELETE FROM object_follows WHERE ws = ?`, `DELETE FROM follow_summaries WHERE ws = ?`, `DELETE FROM afi_settings WHERE ws = ?`, `DELETE FROM afi_permission_audit WHERE ws = ?`, `DELETE FROM afi_turn_files WHERE ws = ?`, `DELETE FROM afi_turn_tasks WHERE ws = ?`, `DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
 					`DELETE FROM page_comments WHERE ws = ?`, `DELETE FROM page_comment_reads WHERE ws = ?`, `DELETE FROM workstream_order_trust_events WHERE ws = ?`, `DELETE FROM workstream_orders WHERE ws = ?`,
 				} {
 					if _, err := tx.Exec(q, id); err != nil {
@@ -763,8 +771,12 @@ type Spend struct {
 func (st *Store) AddSpend(ws string, s Spend) (float64, error) {
 	var total float64
 	err := st.wsTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker); err != nil {
+		// Capture the paying project owner at the first successful post.
+		// Shares do not assign cost, and a later owner change does not move receipts.
+		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker, team)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, coalesce((SELECT json_extract(doc,'$.owner.id')
+			FROM workstreams WHERE id=? AND json_extract(doc,'$.owner.kind')='team'), ''))
+			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker, ws); err != nil {
 			return err
 		}
 		return tx.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ?`, ws).Scan(&total)
@@ -845,5 +857,20 @@ func (st *Store) WorkstreamMonthSpend(now time.Time) (float64, error) {
 	var usd float64
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE at >= ? AND at < ?`,
 		start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// ProjectMonthSpend sums project receipts for a UTC calendar month.
+// Factory jobs are counted from their own ledger.
+func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND at >= ? AND at < ?`,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }

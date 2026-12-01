@@ -23,14 +23,15 @@ type AfiDebit struct {
 }
 
 type AfiViewer struct {
-	Brief     AfiApproval
-	Quotes    map[string]AfiApproval
-	Debits    []AfiDebit
-	LastInput string
-	Notes     []time.Time
-	NextKind  string
-	Today     map[string]factory.AfiToday
-	Sources   map[string]factory.AfiSource
+	CaptureQuotes map[string]factory.AfiCaptureQuote
+	Brief         AfiApproval
+	Quotes        map[string]AfiApproval
+	Debits        []AfiDebit
+	LastInput     string
+	Notes         []time.Time
+	NextKind      string
+	Today         map[string]factory.AfiToday
+	Sources       map[string]factory.AfiSource
 }
 
 const afiFile = "afi.json"

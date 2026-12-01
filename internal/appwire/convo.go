@@ -77,9 +77,26 @@ type AskChoice struct {
 
 // BatchItem is one call of several asked about together.
 type BatchItem struct {
-	ID    string `json:"id"`
-	Text  string `json:"text"`
-	State string `json:"state,omitempty"`
+	ID           string                `json:"id"`
+	Text         string                `json:"text"`
+	State        string                `json:"state,omitempty"`
+	Presentation *ApprovalPresentation `json:"presentation,omitempty"`
+}
+
+// FeatureApprovalBatchDetails advertises structured permission rows on asks.
+const FeatureApprovalBatchDetails = "asks.batch_details"
+
+type ApprovalPresentation struct {
+	Words           string           `json:"words"`
+	Effect          string           `json:"effect"`
+	SafeToPreselect bool             `json:"safe_to_preselect"`
+	Irreversible    bool             `json:"irreversible"`
+	Details         *ApprovalDetails `json:"details,omitempty"`
+}
+
+type ApprovalDetails struct {
+	Kind      string `json:"kind"`
+	Operation string `json:"operation"`
 }
 
 // Attachment is a file, a link or a long paste that rides on a message.

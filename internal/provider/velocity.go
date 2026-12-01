@@ -554,6 +554,10 @@ func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
 		required := true
 		return &providerPrefs{RequireParameters: &required, MaxPrice: knobs.quotedPrice}
 	}
+	if c.config.quotedTariff != nil {
+		fallback, required := false, true
+		return &providerPrefs{MaxPrice: c.config.quotedTariff, AllowFallbacks: &fallback, RequireParameters: &required}
+	}
 	if knobs.noProvider {
 		// THE ONE ENCODE THAT ASKS THE OPPOSITE QUESTION. See [callKnobs] —
 		// this is the widened retry that finds out whether a base's 400 was

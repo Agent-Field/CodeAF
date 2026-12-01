@@ -27,3 +27,10 @@ the GitHub handles whose mentions you want to see. A snapshot reads using
 your GitHub connection and reports matching issue and pull request numbers,
 when the read finished, or why the source could not be read. Mail, Slack
 and calendar need viewer connections available to the organization server.
+
+## Capture Today without a schedule
+
+Choose the current date in your timezone and approve a capture quote.
+Capturing records the current task counts and references to Factory jobs
+in your visible workstreams. It costs $0 and uses the recorded work facts.
+Reopening the capture checks whether you can still see its Factory jobs.

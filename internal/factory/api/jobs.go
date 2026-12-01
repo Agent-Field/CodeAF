@@ -205,8 +205,9 @@ type JobRead struct {
 }
 
 type JobCreated struct {
-	Factory Factory `json:"factory"`
-	ID      int     `json:"id"`
+	ClientID string  `json:"client_id,omitempty"`
+	Factory  Factory `json:"factory"`
+	ID       int     `json:"id"`
 }
 
 type ActionResult struct {

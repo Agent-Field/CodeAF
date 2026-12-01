@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
@@ -12,11 +13,15 @@ import (
 )
 
 type factoryCreateKey struct{}
+type factoryCreateClientID struct{}
 
-// setFactoryCreateKey is used only by the create's write, never its later read.
-func setFactoryCreateKey(req *http.Request) {
+// setFactoryCreateHeaders is used only by the create's write, never its later read.
+func setFactoryCreateHeaders(req *http.Request) {
 	if key, _ := req.Context().Value(factoryCreateKey{}).(string); key != "" {
 		req.Header.Set("Idempotency-Key", key)
+	}
+	if id, _ := req.Context().Value(factoryCreateClientID{}).(string); id != "" {
+		req.Header.Set(api.JobCreateClientIDHeader, id)
 	}
 }
 
@@ -55,6 +60,12 @@ func (h *appFactoryHub) createJob(ctx context.Context, p appwire.FactoryJobCreat
 		if !keeps {
 			return appFactoryAnswer{}, tooOldRefusal()
 		}
+	}
+	if p.ClientID != "" {
+		if err := h.requireCreateStatus(ctx, p.Factory); err != nil {
+			return appFactoryAnswer{}, err
+		}
+		ctx = context.WithValue(ctx, factoryCreateClientID{}, p.ClientID)
 	}
 	ctx = context.WithValue(ctx, factoryCreateKey{}, p.Key)
 	return h.write(ctx, p.Factory, path, factoryCreateBody(p))
@@ -112,4 +123,34 @@ func factoryCreateFailure(req *http.Request, reply appFactoryReply) error {
 		return err
 	}
 	return tooOldRefusal()
+}
+
+func (h *appFactoryHub) requireCreateStatus(ctx context.Context, id string) error {
+	if _, _, err := h.lookup(id); err != nil {
+		return err
+	}
+	var out api.Features
+	err := h.read(ctx, id, appFactoryFeaturesRoute, appFactorySmall, &out)
+	if notFound(err) || (err == nil && !slices.Contains(out.Features, api.FeatureJobCreateStatus)) {
+		return tooOldRefusal()
+	}
+	return err
+}
+
+func (b *appBackend) FactoryJobCreateStatus(ctx context.Context, p appwire.FactoryJobCreateStatusParams) (api.JobCreateStatus, error) {
+	h := b.factoryHub()
+	var out api.JobCreateStatus
+	if err := h.requireCreateStatus(ctx, p.Factory); err != nil {
+		return out, err
+	}
+	path := "/v1/jobs/create-status?" + url.Values{"client_id": {p.ClientID}}.Encode()
+	if err := h.read(ctx, p.Factory, path, appFactorySmall, &out); err != nil {
+		return out, err
+	}
+	valid := (out.State == "created" && out.Job > 0) ||
+		((out.State == "pending" || out.State == "absent") && out.Job == 0)
+	if out.ClientID != p.ClientID || !valid {
+		return api.JobCreateStatus{}, appwire.Errorf(appwire.CodeUncertain, "the factory did not confirm this client_id's status")
+	}
+	return out, nil
 }

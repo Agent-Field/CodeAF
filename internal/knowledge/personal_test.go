@@ -1,11 +1,13 @@
 package knowledge_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
@@ -174,4 +176,50 @@ func TestSettleKeepsBothAccountsAndTheirEvidence(t *testing.T) {
 		return
 	}
 	t.Fatal("fixture has no conflict")
+}
+
+func TestGuideReadReportsOnlyCurrentEvidenceConfirmation(t *testing.T) {
+	v := editableVault(t)
+	read := func() (knowledge.PageDetail, *string) {
+		t.Helper()
+		p, err := v.ReadDetail("page")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		data, found := fields["last_confirmed_at"]
+		var at *string
+		if !found || json.Unmarshal(data, &at) != nil {
+			t.Fatalf("last_confirmed_at = %s, present = %v", data, found)
+		}
+		return p, at
+	}
+	p, at := read()
+	if at != nil {
+		t.Fatalf("an imported guide reads as confirmed at %q", *at)
+	}
+	target := knowledge.ReviewTarget{ID: p.ID, Revision: p.Revision}
+	if _, err := v.ReviewPages(knowledge.ReviewRequest{Decision: knowledge.ReviewAccepted, Pages: []knowledge.ReviewTarget{target}}); err != nil {
+		t.Fatal(err)
+	}
+	p, at = read()
+	if at == nil || p.Review == nil || *at != p.Review.At {
+		t.Fatalf("accepted revision confirmation = %v, review = %+v", at, p.Review)
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, *at); err != nil || parsed.Location() != time.UTC {
+		t.Fatalf("confirmation timestamp = %q, %v", *at, err)
+	}
+	if err := v.EditPage(p.ID, p.Revision, "Manually changed claim."); err != nil {
+		t.Fatal(err)
+	}
+	if _, at := read(); at != nil {
+		t.Fatalf("an edited guide reads as confirmed at %q", *at)
+	}
 }

@@ -269,3 +269,101 @@ func TestFilesNameTheirPersonOnLegacyAndLaterReads(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganizeFileMovesRequireCurrentRevisionsAndEditAccess(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Source"})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Destination"})
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var first, second api.WorkstreamFile
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "One", URL: "https://example.com/1"}, 201, &first)
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "document", Name: "Two", BodyMD: "Two paragraphs."}, 201, &second)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
+	body := map[string]any{"to": dst.ID, "source_rev": src.Rev, "destination_rev": dst.Rev,
+		"files": []string{first.ID, second.ID}, "revisions": map[string]int{first.ID: first.Rev, second.ID: second.Rev + 1}, "confirmed": true}
+	o.do(t, "santosh", "POST", path+"/organize", -1, body, 412, nil)
+	var unchanged api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &unchanged)
+	if fileNamed(t, unchanged.Files, "One").Rev != first.Rev || fileNamed(t, unchanged.Files, "Two").Rev != second.Rev {
+		t.Fatalf("stale batch moved a file: %+v", unchanged.Files)
+	}
+	body["revisions"] = map[string]int{first.ID: first.Rev, second.ID: second.Rev}
+	o.do(t, "mia", "POST", path+"/organize", -1, body, 404, nil)
+	body["confirmed"] = false
+	var preview api.WorkstreamFiles
+	o.do(t, "santosh", "POST", path+"/organize", -1, body, 200, &preview)
+	if len(preview.Files) != 2 || preview.Files[0].WS != src.ID {
+		t.Fatalf("expected a preview of the source files, got %+v", preview)
+	}
+	body["confirmed"] = true
+	var moved api.WorkstreamFiles
+	o.do(t, "santosh", "POST", path+"/organize", -1, body, 200, &moved)
+	if len(moved.Files) != 2 || moved.Files[0].WS != dst.ID {
+		t.Fatalf("expected two receipts at destination, got %+v", moved)
+	}
+	var project api.Workstream
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &project)
+	if project.Rev <= dst.Rev || !slices.ContainsFunc(project.Pages, func(p factory.WorkstreamPage) bool {
+		return p.ID == second.PageID && p.BodyMD == "Two paragraphs."
+	}) {
+		t.Fatalf("destination revision or document backing was not carried: %+v", project)
+	}
+}
+
+func TestOrganizePrivateChatOutputsResolveOnlyForSourceReaders(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Private", Private: true})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Shared"})
+	edit := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+dst.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &edit, Rev: &dst.Rev}, 200, nil)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &dst)
+	source := "/v1/workstreams/" + src.ID + "/files"
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", source, -1, api.FileNew{Kind: "link", Name: "Private output title", URL: "https://example.com/private-output", FromChat: "private-chat-id"}, 201, &file)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{Files: []string{file.ID}, To: dst.ID},
+		SourceRev: src.Rev, DestinationRev: dst.Rev, Revisions: map[string]int{file.ID: file.Rev}, Confirmed: true}
+	var moved api.OrganizeFilesResult
+	o.do(t, "santosh", "POST", source+"/organize", -1, p, 200, &moved)
+	alias := fileNamed(t, moved.Files, "Chat output")
+	if len(moved.Receipts) != 1 || moved.Receipts[0].SourceFile != file.ID || moved.Receipts[0].File != alias.ID || moved.Receipts[0].Action != "linked" {
+		t.Fatalf("output link receipt = %+v", moved.Receipts)
+	}
+	if alias.FromChat != "" || alias.Target != nil || alias.URL != "" || alias.ID == file.ID {
+		t.Fatalf("private metadata escaped to the destination: %+v", alias)
+	}
+	target := "/v1/workstreams/" + dst.ID + "/files/" + alias.ID + "/output"
+	o.do(t, "abir", "GET", target, -1, nil, 404, nil)
+	var resolved factory.FileTarget
+	o.do(t, "santosh", "GET", target, -1, nil, 200, &resolved)
+	if resolved.WS != src.ID || resolved.File != file.ID {
+		t.Fatalf("output no longer points to the source: %+v", resolved)
+	}
+	var files api.WorkstreamFiles
+	o.do(t, "santosh", "GET", source, -1, nil, 200, &files)
+	if fileNamed(t, files.Files, "Private output title").FromChat != "private-chat-id" {
+		t.Fatal("the private chat output lost its source")
+	}
+}
+
+func TestOrganizeSuggestsAVisibleDestinationWithoutMovingFiles(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Holding", Private: true})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Billing"})
+	o.create(t, "mia", api.WorkstreamNew{Name: "Billing", Private: true})
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "Billing plan", URL: "https://example.com/billing"}, 201, &file)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{Files: []string{file.ID}}, SourceRev: src.Rev, Revisions: map[string]int{file.ID: file.Rev}}
+	var preview struct {
+		To             string               `json:"to"`
+		DestinationRev int                  `json:"destination_rev"`
+		USD            float64              `json:"usd"`
+		Files          []api.WorkstreamFile `json:"files"`
+	}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, &preview)
+	if preview.To != dst.ID || preview.DestinationRev != dst.Rev || preview.USD != 0 || len(preview.Files) != 1 || preview.Files[0].WS != src.ID {
+		t.Fatalf("unexpected free preview: %+v", preview)
+	}
+	p.Confirmed = true
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 422, nil)
+}

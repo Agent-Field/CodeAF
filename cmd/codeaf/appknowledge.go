@@ -135,16 +135,6 @@ func (b *appBackend) KnowledgeSearchFiles(q string, limit int) ([]appwire.Knowle
 	return result, libraryError(err)
 }
 
-func (b *appBackend) KnowledgeRecall(q, scope string) (knowledge.Answer, error) {
-	proc, e := b.process()
-	if e != nil {
-		return knowledge.Answer{}, libraryError(e)
-	}
-	ctx, cancel := context.WithTimeout(proc.lifetime(), 2*time.Minute)
-	defer cancel()
-	a, e := b.library().RecallSaved(ctx, config.APIKeyAt(b.profileDir), q, scope)
-	return a, libraryError(e)
-}
 func (b *appBackend) libraryChanged() {
 	b.syncLibraryInbox()
 	if b.emit == nil {

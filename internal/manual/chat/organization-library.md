@@ -30,6 +30,14 @@ Every conversation the organization's server keeps with its agent (Afi in a work
 
 `org_library` only reads. Asked to put something in the Library, a chat says to choose **Add to Library** in the document's menu, or **Add files** on the Library's home.
 
+## Ask a question about selected organization Library pages
+
+Organization Library recall reads up to eight selected documents and quotes the
+organization's model and maximum price. Approval lasts two minutes and belongs
+to the member who requested it. The approved answer counts toward your My
+space and organization spending limits. Each citation opens its Library page
+and identifies the section and excerpt it used.
+
 ## What the organization's Library cannot do yet
 
 You cannot type a new document into the Library or change a document's words from the app: add a file instead, and remove the old document. PDFs, documents and pictures cannot be added; save them as text first. There is no learning from chats, no citations to the chat a fact came from, and no history of a document's earlier words.

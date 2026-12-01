@@ -36,6 +36,8 @@ type OrgAgent struct {
 	Instructions string `json:"instructions"`
 	Owner        string `json:"owner"`
 	OriginChat   string `json:"origin_chat,omitempty"`
+	ChatDisabled bool   `json:"chat_disabled,omitempty"`
+	ChatModeRev  int    `json:"chat_mode_rev,omitempty"`
 	// Helper is the brief of the other member when this agent manages a crew.
 	Helper      string    `json:"helper,omitempty"`
 	CrewProject string    `json:"crew_project,omitempty"`

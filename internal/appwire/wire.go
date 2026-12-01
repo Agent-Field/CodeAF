@@ -418,6 +418,7 @@ type Ask struct {
 	Choices    []AskChoice `json:"choices,omitempty"`
 	ClockUntil *time.Time  `json:"clock_until,omitempty"`
 	Batch      []BatchItem `json:"batch,omitempty"`
+	BatchRev   string      `json:"batch_rev,omitempty"`
 	HoldingUp  []string    `json:"holding_up,omitempty"`
 	// Blocking is whether the engine KNOWS something waits on this ask: true
 	// for a permission (its call is blocked) and for the model's own question
@@ -507,6 +508,7 @@ type EntryLink struct {
 }
 
 type Entry struct {
+	PermissionBatch *PermissionBatchReceipt `json:"permission_batch,omitempty"`
 	// Caveat links an unsuccessful turn receipt to the answer it retained.
 	Caveat *TurnCaveat `json:"caveat,omitempty"`
 	// References are real rows observed and named in this reply.
