@@ -134,38 +134,42 @@ func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
 			continue
 		}
 		view := AppTaskView{Title: node.Title}
-		folder := DirOf(transcript)
-		legacy := LooseTasksRoot()
-		for _, root := range []struct{ dir, anchor string }{
-			{(Place{Dir: folder, Owned: true}).NodeJournals(), folder},
-			{filepath.Join(legacy, filepath.Base(folder)), legacy},
-		} {
-			path := node.Journal
-			if path == "" {
-				path = findTaskJournal(root.dir, id)
+		if path := taskMediaJournal(DirOf(transcript), node); path != "" {
+			record := ReadTranscript(path)
+			if record.Unreadable == "" {
+				view.Steps = appStepsOfRecord(record)
+				view.Step = len(view.Steps)
 			}
-			if path == "" || root.dir == "" {
-				continue
-			}
-			base, baseErr := filepath.EvalSymlinks(root.anchor)
-			relative, relErr := filepath.Rel(root.anchor, root.dir)
-			actual, realErr := filepath.EvalSymlinks(path)
-			if baseErr != nil || relErr != nil || realErr != nil || actual != filepath.Join(base, relative, filepath.Base(path)) {
-				continue
-			}
-			info, err := os.Lstat(actual)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			record := ReadTranscript(actual)
-			if record.Unreadable != "" {
-				break
-			}
-			view.Steps = appStepsOfRecord(record)
-			view.Step = len(view.Steps)
-			break
 		}
 		return view
 	}
 	return AppTaskView{}
+}
+
+// taskMediaJournal resolves only direct children of the conversation's
+// journal directories. A spelling through a home alias names the same file.
+func taskMediaJournal(folder string, node taskRecord) string {
+	legacy := LooseTasksRoot()
+	for _, root := range []struct{ dir, anchor string }{
+		{(Place{Dir: folder, Owned: true}).NodeJournals(), folder},
+		{filepath.Join(legacy, filepath.Base(folder)), legacy},
+	} {
+		path := node.Journal
+		if path == "" {
+			path = findTaskJournal(root.dir, node.ID)
+		}
+		if path == "" || root.dir == "" {
+			continue
+		}
+		base, baseErr := filepath.EvalSymlinks(root.anchor)
+		relative, relErr := filepath.Rel(root.anchor, root.dir)
+		actual, realErr := filepath.EvalSymlinks(path)
+		if baseErr != nil || relErr != nil || realErr != nil || actual != filepath.Join(base, relative, filepath.Base(path)) {
+			continue
+		}
+		if info, err := os.Lstat(actual); err == nil && info.Mode().IsRegular() {
+			return actual
+		}
+	}
+	return ""
 }
