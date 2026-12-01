@@ -1,0 +1,68 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
+
+type AfiApproval struct {
+	Quote factory.AfiBriefQuote
+	Price factory.AfiPrice
+}
+
+type AfiDebit struct {
+	ID  string
+	At  time.Time
+	USD float64
+}
+
+type AfiViewer struct {
+	Brief     AfiApproval
+	Quotes    map[string]AfiApproval
+	Debits    []AfiDebit
+	LastInput string
+	Notes     []time.Time
+	NextKind  string
+	Today     map[string]factory.AfiToday
+	Sources   map[string]factory.AfiSource
+}
+
+const afiFile = "afi.json"
+
+func (st *Store) AfiViewers() (map[string]AfiViewer, error) {
+	out := map[string]AfiViewer{}
+	raw, err := os.ReadFile(filepath.Join(st.root, afiFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}
+
+// EditAfi serializes consent and spend changes with the durable run reservation.
+func (st *Store) EditAfi(viewer string, change func(*AfiViewer) error) error {
+	return st.underLock(filepath.Join(st.root, "afi.lock"), func() error {
+		all, err := st.AfiViewers()
+		if err != nil {
+			return err
+		}
+		cur := all[viewer]
+		if err := change(&cur); err != nil {
+			return err
+		}
+		all[viewer] = cur
+		raw, err := json.Marshal(all)
+		if err != nil {
+			return err
+		}
+		return writeAtomic(filepath.Join(st.root, afiFile), append(raw, '\n'))
+	})
+}

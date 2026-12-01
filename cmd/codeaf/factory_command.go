@@ -329,6 +329,9 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		// on this server with the organization's own key.
 		WorkstreamAgent:     factoryWorkstreamAgent(st, config.Load),
 		TaskCommentEstimate: factoryTaskCommentEstimate(home.Dir()),
+		AfiBriefModel:       func() string { return factoryWorkstreamAgentModel(st, config.Load, home.Dir()) },
+		AfiBriefPrice:       factoryAfiPrice(home.Dir()),
+		AfiBriefRun:         factoryAfiComplete,
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),
