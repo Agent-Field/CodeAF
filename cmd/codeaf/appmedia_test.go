@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"image"
@@ -415,7 +416,7 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	if err := os.WriteFile(place.Tasks(), checkpoint, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if page := session.ReadTaskMediaPage(place.Transcript(), 31); !page.StepsKnown || len(page.Steps) != 2 {
+	if page := session.ReadTaskMediaPage(context.Background(), place.Transcript(), 31); !page.StepsKnown || len(page.Steps) != 2 {
 		t.Fatalf("owned journal fixture did not supply two steps: %+v, journal: %+v", page, session.ReadTranscript(journal))
 	}
 	file := filepath.Join(agent.Workspace, "cover.png")
@@ -434,6 +435,16 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	if source == "" || foreignID == "" || liveID == "" {
 		t.Fatal("fixture media was not recorded")
 	}
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	enrich, release := backend.mediaTaskProvenance(expired, agent.ID, id)
+	defer release()
+	fallback := appwire.MediaSource{ID: source, TaskID: fact.TaskID, StepID: fact.StepID}
+	enrich(&fallback)
+	if fallback.ID != source || fallback.TaskTitle != "" || fallback.StepTitle != "" || fallback.StepOrdinal != 0 || fallback.StepCount != 0 {
+		t.Fatalf("expired enrichment budget changed media: %+v", fallback)
+	}
+
 	for _, method := range []string{"media.list", "media.get"} {
 		for _, row := range []struct {
 			id         string

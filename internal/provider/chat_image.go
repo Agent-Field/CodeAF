@@ -1,9 +1,13 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
 )
 
 // ChatImageLimit is the quote-bound route and completion token ceiling.
@@ -12,6 +16,8 @@ type ChatImageLimit struct {
 	MaxTokens int
 	USD       float64
 }
+
+const boundedChatImagePath = "/chat/completions"
 
 func (c *MediaClient) generateBoundedChatImage(ctx context.Context, r ImageRequest) (*ImageResponse, error) {
 	limit := r.ChatLimit
@@ -38,7 +44,7 @@ func (c *MediaClient) generateBoundedChatImage(ctx context.Context, r ImageReque
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	headers, err := c.postJSON(ctx, "/chat/completions", request, &reply, r.Model)
+	headers, err := c.postJSON(ctx, boundedChatImagePath, request, &reply, r.Model)
 	out := &ImageResponse{Usage: reply.Usage}
 	out.Usage = mediaUsageWithHeaders(out.Usage, headers)
 	if err != nil {
@@ -60,4 +66,32 @@ func (c *MediaClient) generateBoundedChatImage(ctx context.Context, r ImageReque
 	}
 	out.Data = []GeneratedImage{{Base64: data, MediaType: strings.TrimPrefix(meta, "data:")}}
 	return out, nil
+}
+
+// readChatImageUsage recovers a complete top-level receipt before a damaged
+// trailing field. A nested usage object is never a billing receipt.
+func readChatImageUsage(payload []byte) *ai.Usage {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return nil
+		}
+		if key == "usage" {
+			var usage ai.Usage
+			_ = decoder.Decode(&usage)
+			if confirmedQuotedUsage(&usage) {
+				return &usage
+			}
+			return nil
+		}
+		var ignored json.RawMessage
+		if decoder.Decode(&ignored) != nil {
+			return nil
+		}
+	}
+	return nil
 }

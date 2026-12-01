@@ -75,7 +75,7 @@ func readBoundedMediaBody(response *http.Response, limit int64, what string) ([]
 			return payload[:limit], nil
 		}
 		err := fmt.Errorf("%s is over the %d MB limit and was discarded: %w", what, limit>>20, ErrMediaTooLarge)
-		return nil, err
+		return payload[:limit], err
 	}
 	return payload, nil
 }
@@ -499,6 +499,9 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 		if image != nil {
 			_ = json.Unmarshal(payload, &envelope)
 			usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
+			if path == boundedChatImagePath && !confirmedQuotedUsage(usage) {
+				usage = readChatImageUsage(payload)
+			}
 			image.keepMediaUsage(usage)
 		}
 		finishMediaResponse(response, response.StatusCode, err, usage)
@@ -508,6 +511,9 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 		var usage *ai.Usage
 		if image != nil {
 			usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
+			if path == boundedChatImagePath && !confirmedQuotedUsage(usage) {
+				usage = readChatImageUsage(payload)
+			}
 			image.keepMediaUsage(usage)
 		}
 		finishMediaResponse(response, response.StatusCode, err, usage)

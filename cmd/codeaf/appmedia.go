@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"time"
@@ -48,9 +49,12 @@ func (b *appBackend) ListMedia(agent, cursor string, limit int) (appwire.MediaPa
 	// the page ends before the row that would pass the reply bound, and the
 	// cursor resumes at that row.
 	built := map[string]appwire.MediaSource{}
-	provenance, endRead := b.mediaTaskProvenance(agent, id)
+	ctx, cancel := context.WithTimeout(context.Background(), appMediaListTime)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	provenance, endRead := b.mediaTaskProvenance(ctx, agent, id)
 	defer endRead()
-	scan, err := session.ListMediaFit(appMediaIndex(), id, cursor, limit, time.Now().Add(appMediaListTime),
+	scan, err := session.ListMediaFit(appMediaIndex(), id, cursor, limit, deadline,
 		appwire.MediaReplyBudget-8192, func(row session.MediaRow) (int, error) {
 			source := appMediaSource(row, session.ResolveMedia(row, roots), false)
 			provenance(&source)
@@ -77,12 +81,15 @@ func (b *appBackend) GetMedia(agent, source string) (appwire.MediaSource, error)
 	if err != nil {
 		return appwire.MediaSource{}, err
 	}
-	row, err := session.FindMedia(appMediaIndex(), id, source, time.Now().Add(appMediaGetTime))
+	ctx, cancel := context.WithTimeout(context.Background(), appMediaGetTime)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	row, err := session.FindMedia(appMediaIndex(), id, source, deadline)
 	if err != nil {
 		return appwire.MediaSource{}, appMediaError(err)
 	}
 	got := appMediaSource(row, session.ResolveMedia(row, roots), true)
-	provenance, endRead := b.mediaTaskProvenance(agent, id)
+	provenance, endRead := b.mediaTaskProvenance(ctx, agent, id)
 	defer endRead()
 	provenance(&got)
 	if _, err := appwire.MediaSourceSize(got); err != nil {

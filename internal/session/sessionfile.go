@@ -1963,6 +1963,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 	// the time anybody has a transcript.
 	asked := false
 	var stopped StopDoor
+	skipped := false
 	scanner := bufio.NewScanner(reader)
 	// A tool result can be tens of kilobytes; the default 64KiB token limit
 	// would end the replay at the first big one.
@@ -1985,6 +1986,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		lines++
 		var entry sessionEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
+			skipped = true
 			continue
 		}
 		switch entry.Type {
@@ -1995,6 +1997,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// looking complete and is not. Say so instead.
 			var header sessionHeader
 			if err := json.Unmarshal(line, &header); err != nil {
+				skipped = true
 				continue
 			}
 			if header.Version > sessionFileVersion {
@@ -2011,9 +2014,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		case "model_switch":
 			if entry.ModelSwitch != nil {
 				modelSwitches = append(modelSwitches, *entry.ModelSwitch)
+			} else {
+				skipped = true
 			}
 		case "message":
 			if entry.Role == "" {
+				skipped = true
 				continue
 			}
 			// EVERY MESSAGE CLOSES THE SHAPE AND ONLY ONE OPENS IT. A line of
@@ -2115,6 +2121,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// showing the session to itself twice.
 			placed := true
 			if overlap = compactionOverlap(entry); overlap < 0 {
+				skipped = true
 				earlier, overlap, earlierRows, placed = earlier[:0], 0, 0, false
 			}
 			passes = appendPass(passes, entry, start, rebuild)
@@ -2151,10 +2158,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// speak twice about one step while it runs, and what a person was
 			// left looking at is what the record should give back.
 			if entry.Caption == nil {
+				skipped = true
 				continue
 			}
 			mark := *entry.Caption
 			if strings.TrimSpace(mark.CallID) == "" || strings.TrimSpace(mark.Text) == "" {
+				skipped = true
 				// A line with no anchor names no step, and a line with no words
 				// says nothing. Either would be a caption that could only ever
 				// be found by accident.
@@ -2166,10 +2175,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// said to the model here — so it only indexes, and the LAST line for
 			// a call wins the way a caption's last line does.
 			if entry.Took == nil {
+				skipped = true
 				continue
 			}
 			mark := *entry.Took
 			if strings.TrimSpace(mark.CallID) == "" || mark.DurationMS <= 0 {
+				skipped = true
 				continue
 			}
 			tooks[mark.CallID] = mark
@@ -2196,6 +2207,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// saying the thing better — so the replay drops N and keeps reading
 			// rather than stopping here.
 			if entry.Dropped <= 0 {
+				skipped = true
 				continue
 			}
 			if entry.Dropped >= len(messages) {
@@ -2210,6 +2222,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// rather than rebuild: a compaction below replaces the message window,
 			// and money spent before it stays spent.
 			if entry.Usage == nil {
+				skipped = true
 				continue
 			}
 			used := entry.Usage
@@ -2314,6 +2327,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// by looking at everything it made and being unable to say what it
 			// had made ([journalCreated]).
 			if entry.Created == nil || strings.TrimSpace(entry.Created.Path) == "" {
+				skipped = true
 				continue
 			}
 			created = append(created, fileChange{
@@ -2341,6 +2355,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 				title = named
 				shortTitle = ""
 			}
+		case "pace":
+			skipped = skipped || entry.Pace == nil
+		case "rule":
+			skipped = skipped || entry.Rule == nil
+		default:
+			skipped = true
 		}
 	}
 	// The line the reading stopped at, and zero for a file read to its end. It is
@@ -2366,6 +2386,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		remoteSeen:     remoteSeen,
 		stopped:        stopped,
 		messages:       messages,
+		skipped:        skipped,
 		unread:         unread,
 		reasoning:      reasoning,
 		earlier:        earlier,
@@ -2526,6 +2547,7 @@ func legacyCompactionNote(summary string) string {
 // the name arrived here after the other two — and a reader of a call site
 // should not have to count positions to know which bool is which.
 type replayedSession struct {
+	skipped bool
 	// readBytes lets the resume caller release a large replay's working memory
 	// after shaping, without looking up the journal's path a second time.
 	readBytes     int64

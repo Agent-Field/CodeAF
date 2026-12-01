@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -124,7 +125,10 @@ func taskNeedsAttention(state TaskState) bool {
 
 // ReadTaskMediaPage takes only the display facts of a managed node from its
 // owning checkpoint and its own journal. It never opens the conversation.
-func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
+func ReadTaskMediaPage(ctx context.Context, transcript string, id uint64) AppTaskView {
+	if ctx.Err() != nil {
+		return AppTaskView{}
+	}
 	document, ok := loadTaskCheckpoint(taskCheckpointPath(transcript))
 	if !ok {
 		return AppTaskView{}
@@ -135,17 +139,47 @@ func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
 		}
 		view := AppTaskView{Title: node.Title}
 		if path := taskMediaJournal(DirOf(transcript), node); path != "" {
-			record := ReadTranscript(path)
-			if record.Unreadable == "" {
+			record, ok := readTaskMediaTranscript(ctx, path)
+			if ok {
 				record.Entries = record.Entries[record.Floor:]
 				view.Steps = appStepsOfRecord(record)
 				view.Step = len(view.Steps)
-				view.StepsKnown = true
+				view.StepsKnown = !record.skipped && record.Unreadable == ""
 			}
 		}
 		return view
 	}
 	return AppTaskView{}
+}
+
+// Media enrichment is optional. Limit replay work even when the caller has
+// time left, and stop reading at its request deadline.
+const taskMediaJournalLimit = 4 << 20
+
+func readTaskMediaTranscript(ctx context.Context, path string) (Record, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Record{}, false
+	}
+	defer file.Close()
+	reader := &io.LimitedReader{R: taskMediaContextReader{ctx, file}, N: taskMediaJournalLimit + 1}
+	replay, err := readJournal(reader, path, false)
+	if err != nil || reader.N == 0 || ctx.Err() != nil {
+		return Record{}, false
+	}
+	return transcriptFrom(replay, nil), true
+}
+
+type taskMediaContextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r taskMediaContextReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(buf)
 }
 
 // taskMediaJournal resolves only direct children of the conversation's

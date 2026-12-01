@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,7 +19,7 @@ type liveTaskMediaReader interface {
 // mediaTaskProvenance borrows only an already-held owner. A media read must
 // never reopen a conversation, follow an artifact into another chat, or start
 // a task. Repeated media from one task share its page for this reply.
-func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.MediaSource), func()) {
+func (b *appBackend) mediaTaskProvenance(ctx context.Context, agent, owner string) (func(*appwire.MediaSource), func()) {
 	var live liveTaskMediaReader
 	var transcript string
 	endRead := func() {}
@@ -40,7 +41,7 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 	})
 	tasks := map[string]session.AppTaskView{}
 	return func(out *appwire.MediaSource) {
-		if transcript == "" || out.StepID == "" {
+		if ctx.Err() != nil || transcript == "" || out.StepID == "" {
 			return
 		}
 		chat, id, ok := appSplitID(out.TaskID)
@@ -53,7 +54,7 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 		}
 		task, found := tasks[id]
 		if !found {
-			task = session.ReadTaskMediaPage(transcript, number)
+			task = session.ReadTaskMediaPage(ctx, transcript, number)
 			tasks[id] = task
 		}
 		title := task.Title
@@ -67,6 +68,9 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 					title = active.Title
 				}
 			}
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		out.TaskTitle = clipUTF8Bytes(redact.Secrets(strings.TrimSpace(title)), 240)
 		ordinal := 0

@@ -402,6 +402,7 @@ func TestBoundedChatImageKeepsChargedErrorReceipts(t *testing.T) {
 	}{
 		{"non-success", 429, `{"error":{"message":"busy"},"usage":{"cost":0.09}}`, "", nil, 0},
 		{"malformed-image", 200, `{"choices":{},"usage":{"cost":0.09}}`, "", nil, 0},
+		{"truncated-after-usage", 200, `{"usage":{"cost":0.09},"choices":[`, "", nil, 0},
 		{"malformed-json", 200, `{"choices":`, "0.09", nil, 0},
 		{"read-error", 200, "", "0.09", io.ErrUnexpectedEOF, 0},
 		{"read-timeout", 200, "", "0.09", context.DeadlineExceeded, 0},

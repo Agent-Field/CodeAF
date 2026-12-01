@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -375,27 +376,42 @@ func TestTaskMediaPageReadsOwnedJournalWithNoLiveConversation(t *testing.T) {
 		}
 	}
 	save()
-	view := ReadTaskMediaPage(transcript, 31)
+	view := ReadTaskMediaPage(context.Background(), transcript, 31)
 	if view.Title != "Review launch" || view.Step != 2 || len(view.Steps) != 2 || view.Steps[1].Call != "c2" {
 		t.Fatalf("saved task view = %+v", view)
 	}
+	journal, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.WriteString("{broken json}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadTaskMediaPage(context.Background(), transcript, 31); got.StepsKnown || len(got.Steps) != 2 {
+		t.Fatalf("damaged journal should keep known labels without numbering: %+v", got)
+	}
+	writeStepJournal(t, path)
+
 	alias := filepath.Join(t.TempDir(), "same-conversation")
 	if err := os.Symlink(dir, alias); err == nil {
-		view = ReadTaskMediaPage(filepath.Join(alias, filepath.Base(transcript)), 31)
+		view = ReadTaskMediaPage(context.Background(), filepath.Join(alias, filepath.Base(transcript)), 31)
 		if view.Title != "Review launch" || view.Step != 2 {
 			t.Fatalf("saved task view through the same conversation path = %+v", view)
 		}
 	}
 	node.Journal = filepath.Join(t.TempDir(), filepath.Base(path))
 	save()
-	view = ReadTaskMediaPage(transcript, 31)
+	view = ReadTaskMediaPage(context.Background(), transcript, 31)
 	if !view.StepsKnown || len(view.Steps) != 2 {
 		t.Fatalf("copied task lost its owned journal: %+v", view)
 	}
 	node.Journal = filepath.Join(t.TempDir(), "foreign.jsonl")
 	writeStepJournal(t, node.Journal)
 	save()
-	view = ReadTaskMediaPage(transcript, 31)
+	view = ReadTaskMediaPage(context.Background(), transcript, 31)
 	if view.Title != "Review launch" || len(view.Steps) != 0 {
 		t.Fatalf("foreign task journal disclosed steps: %+v", view)
 	}

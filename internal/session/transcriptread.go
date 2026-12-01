@@ -84,6 +84,7 @@ import (
 // write the window's length, where the region cannot be placed and is dropped
 // rather than drawn twice ([replayedSession.earlier]).
 type Record struct {
+	skipped       bool
 	ModelSwitches []ModelSwitch
 	// userLines is immutable, sparse provenance shared by record copies. Entry
 	// vectors and live folds carry no physical addresses or graph-only bytes.
@@ -271,6 +272,7 @@ func transcriptFrom(replayed replayedSession, err error) Record {
 		Progress:        placedEntryFacts(earlierFacts.steps, len(earlier), entryFacts.steps, floor),
 		ReplyReferences: placedEntryFacts(earlierFacts.refs, len(earlier), entryFacts.refs, floor),
 		Unreadable:      unreadPastLine(replayed.unread),
+		skipped:         replayed.skipped,
 		Requests:        replayed.requests,
 	}
 }
