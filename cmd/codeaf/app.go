@@ -330,6 +330,7 @@ type appConversation interface {
 // new one in a workspace. Minted is a folder this process minted a moment ago
 // for agents.create: nobody else can be holding it, so it is never joined.
 type appOpenAsk struct {
+	firstQuote         *provider.QuoteBudget
 	Hosted             *appHostedOpen
 	IntentSiblingNames func() []string
 	Models             *session.ConversationModels
@@ -355,6 +356,7 @@ type appConsentBatchResolver interface {
 }
 
 type appConn struct {
+	firstQuote        *provider.QuoteBudget
 	consentBatch      appConsentBatchResolver
 	modelAvailability appModelAvailabilityReader
 	chatPictures      appChatPictureRenderer
@@ -448,7 +450,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		// carry on by itself (appinterrupted.go).
 		HoldInterruptedWork: ask.HoldInterruptedWork,
 	}
-	return appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
+	conn, err := appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
 		// THE APP'S OWN OPENER FIRST, so a process half that failed for the
 		// want of a key before the window handed one over is opened again
 		// now; [assembleEngine] then finds it open. Without it a first
@@ -458,6 +460,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
 		if err == nil {
+			eng.LocalSubmitContext = chatStartSubmitContext(ask.firstQuote)
 			// In-process chats are the desktop's hot path. Remote surfaces keep
 			// one frame per event until someone measures them.
 			eng.DeltaWindow = remote.DefaultDeltaWindow
@@ -472,6 +475,10 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		return eng, err
 	})
+	if err == nil {
+		conn.firstQuote = ask.firstQuote
+	}
+	return conn, err
 }
 
 // appOpenAssembled opens the conversation boot builds as the app's own, over
@@ -1106,10 +1113,11 @@ type appTurnMark struct {
 
 // appBoot is agents.create's ask, kept for the background open.
 type appBoot struct {
-	models    *session.ConversationModels
-	automatic *bool
-	model     string
-	budget    *float64
+	firstQuote *provider.QuoteBudget
+	models     *session.ConversationModels
+	automatic  *bool
+	model      string
+	budget     *float64
 }
 
 // appDials are the conversation's own dials agents.create named ("" leaves
@@ -1673,6 +1681,7 @@ func (b *appBackend) commitCreate(prep appCreatePrep, minted string) (appwire.Ag
 // attachments a second time, so a file that goes away in between cannot turn
 // into a refusal after the thing it was refused for already exists.
 type appCreatePrep struct {
+	firstQuote       *provider.QuoteBudget
 	roleInstructions string
 	ask              appwire.CreateAsk
 	resolved         string
@@ -1794,6 +1803,12 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			}
 			first.shown.creation = prep.creation
 		}
+		if prep.firstQuote != nil {
+			if first.shown == nil {
+				first.shown = &appSending{text: said, bare: true}
+			}
+			first.shown.firstQuote = prep.firstQuote
+		}
 		a.transcript = transcript
 		// THE NAME THE TAB DRAWS UNTIL THE ENGINE'S ARRIVES is the one the engine
 		// itself writes at acceptance: the person's words, or the names of the
@@ -1818,7 +1833,7 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			a.starting, a.stopAsked, a.early = true, false, nil
 		}
 		a.view.UpdatedAt = b.now()
-		a.boot = &appBoot{model: model, budget: ask.BudgetUSD, automatic: ask.AutomaticModels, models: ask.Models}
+		a.boot = &appBoot{model: model, budget: ask.BudgetUSD, automatic: ask.AutomaticModels, models: ask.Models, firstQuote: prep.firstQuote}
 		a.dials = nil
 		if ask.Effort != "" || ask.ApprovalPosture != "" {
 			a.dials = &appDials{effort: ask.Effort, posture: ask.ApprovalPosture}
@@ -1937,8 +1952,10 @@ const appStoppedBeforeStart = "stopped before it started; the message was not se
 func (b *appBackend) bootStopped(a *appAgent, first appFirst) {
 	var view appwire.Agent
 	b.locked(func() {
-		a.failed, a.failedKind, a.failedShown, a.failedClient = first.words, appwire.ErrorStopped, first.shown, first.clientID
-		a.view.Retryable = true
+		if first.shown == nil || first.shown.firstQuote == nil {
+			a.failed, a.failedKind, a.failedShown, a.failedClient = first.words, appwire.ErrorStopped, first.shown, first.clientID
+			a.view.Retryable = true
+		}
 		a.boot = nil
 		a.view.State = appwire.StateStopped
 		a.view.UpdatedAt = b.now()
@@ -1972,7 +1989,7 @@ func (b *appBackend) bootFailed(a *appAgent, first appFirst, err error) {
 	}
 	var view appwire.Agent
 	b.locked(func() {
-		if text != "" && !unsure {
+		if text != "" && !unsure && (first.shown == nil || first.shown.firstQuote == nil) {
 			a.failed, a.failedKind, a.failedShown, a.failedClient = text, appwire.ErrorOther, first.shown, first.clientID
 			a.view.Retryable = true
 		}
@@ -2179,6 +2196,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	ask.HoldInterruptedWork = b.holdOpen(view.ID, transcript)
 	if boot != nil {
 		ask.Model, ask.Minted = boot.model, true
+		ask.firstQuote = boot.firstQuote
 		ask.AutomaticModels = boot.automatic
 		ask.Models = boot.models
 	}
@@ -2905,6 +2923,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	if refused != nil {
 		return 0, refused
 	}
+	var firstQuote *provider.QuoteBudget
+	if shown != nil {
+		firstQuote = shown.firstQuote
+	}
+	if firstQuote != nil && (start != nil || live.conn.firstQuote != firstQuote || appKeptClientID(live.conn.Conv, clientID) != firstQuote.ID) {
+		return 0, provider.ErrQuoteUnsupported
+	}
 	if start == nil {
 		if err := appModelRefusal(live); err != nil {
 			return 0, err
@@ -2981,6 +3006,9 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 			if spent >= limit {
 				if err := b.knownWorkRefusal(a); err != nil {
 					return 0, err
+				}
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its daily spending limit")
 				}
 				turn := b.dayRefused(a, live, text, clientID, spent, limit)
 				b.locked(func() { a.failedShown = shown })
@@ -3132,6 +3160,8 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	retryable := true
 	kind, status := "", 0
 	var metered appwire.TurnUsage
+	var quoteOverrun *provider.QuoteOverrun
+	firstQuoted := shown != nil && shown.firstQuote != nil
 	var latestAnswer string
 	var discarded bool
 	entry := func(e appwire.Entry) {
@@ -3404,6 +3434,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			discarded = event.Discard
 			ok = false
 			kind, status, failure = appTurnFailure(event)
+			if errors.As(event.Err, &quoteOverrun) {
+				kind, status, failure = appwire.CodeQuoteOverrun, 0, quoteOverrun.Error()
+			}
+			if firstQuoted || quoteOverrun != nil {
+				metered.Input += event.Usage.Input
+				metered.Output += event.Usage.Output
+				metered.CostUSD += event.Usage.CostUSD
+			}
 			if a.hosted == nil {
 				keyFailure, _ := provider.RouteFailureOf(&provider.APIError{Status: status})
 				if keyFailure == provider.RouteAuth {
@@ -3451,7 +3489,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		}
 		a.failed, a.failedKind, a.failedShown, a.failedClient = "", "", nil, ""
 		a.view.Retryable = false
-		if !ok && retryable && a.hosted == nil {
+		if !ok && retryable && a.hosted == nil && !firstQuoted && quoteOverrun == nil {
 			a.failed, a.failedKind, a.failedShown = text, kind, shown
 			a.view.Retryable = text != ""
 		}
@@ -3482,14 +3520,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		_ = b.keepAppFailure(a, footer, keptWords)
 		entry(footer)
 	case !ok:
-		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status, Caveat: caveat}
+		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
 		_ = b.keepAppFailure(a, errEntry, keptWords)
 		entry(errEntry)
 	}
 	if ok && a.hosted == nil {
 		b.resetCloseAfterReply(id)
 	}
-	done := appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat}
+	done := appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
 	if metered != (appwire.TurnUsage{}) {
 		done.Usage = &metered
 	}

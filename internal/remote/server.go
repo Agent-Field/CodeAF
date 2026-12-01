@@ -327,6 +327,10 @@ type Engine struct {
 	// applied to a conversation another window opened, until release. Nil
 	// applies nothing.
 	JoinedWith func(shape LaunchShape) (release func())
+
+	// LocalSubmitContext binds an in-process approval to the matching first
+	// message. Paired viewers cannot supply or invoke this hook.
+	LocalSubmitContext func(context.Context, string) (context.Context, error)
 }
 
 // Options is what [Serve] needs, which is one function: how to open the
@@ -3079,6 +3083,18 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			return nil, err
 		}
 		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
+			ctx := context.Background()
+			if s.remote == nil && args.ClientID != "" {
+				s.session.mu.Lock()
+				supply := s.session.engine.LocalSubmitContext
+				s.session.mu.Unlock()
+				if supply != nil {
+					ctx, err = supply(ctx, args.ClientID)
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
 			// A MESSAGE WITH A MARK IS RECORDED WITH IT OR REFUSED WHOLE. Running
 			// only its words would silently lose what the person attached or read.
 			var events <-chan session.Event
@@ -3098,7 +3114,7 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 				if !ok {
 					return nil, errors.New("engine: this session cannot take pictures with a message; update the engine before sending it")
 				}
-				receipt, events, err := composer.SubmitComposed(context.Background(), args.submission())
+				receipt, events, err := composer.SubmitComposed(ctx, args.submission())
 				if err != nil {
 					return nil, err
 				}
@@ -3114,9 +3130,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			// can take it is handed it; one that cannot runs the words, and the team
 			// stays unknown there.
 			if hasMark || (marked && (args.Creation != nil || args.ClientID != "")) {
-				events, err = door.SubmitMessage(context.Background(), args.submission())
+				events, err = door.SubmitMessage(ctx, args.submission())
 			} else {
-				events, err = agent.Submit(context.Background(), args.Text)
+				events, err = agent.Submit(ctx, args.Text)
 			}
 			return s.stream(MethodSubmit, args.Text, events, err)
 		})
