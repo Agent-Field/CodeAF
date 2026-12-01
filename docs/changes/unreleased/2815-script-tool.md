@@ -14,12 +14,13 @@ worker carries `script`, whether a plan run or the chat started the task; with
 other tools through the same approval gate as a direct call, and only what it
 prints or returns comes back. It is not Node.js: files and commands go through
 `tools.bash`. Up to 4 calls run at once; a script stops after 200 calls, 10
-minutes or 16 MiB of output, and a call refused for its own arguments does not
+minutes or 16 MiB of output, and a call whose argument is not an object does not
 count. Inside a script, `bash` answers its output and exit code as an object
 and every other tool answers its text. A script can call only `bash`, `read`,
 `ls`, `grep`, `find`, `read_document`, `manual`, `recall`, `web_search`
-and `web_fetch`; every other tool is refused inside one, so a script cannot
-edit files, ask the person anything or start work. A script reached through a
+and `web_fetch`; every other tool is refused inside one, so the edit, ask and
+task tools stay the model's own steps. A script's `bash` can still change files
+or start work, as any `bash` can. A script reached through a
 saved program meets the same approval rules, and a script with no turn to check
 its calls against does not run. A quick task's worker never carries `script`.
 A script's memory is not limited. A script that ends without waiting for a
@@ -32,7 +33,8 @@ it even when the model ran other calls beside it. A failing check run inside a
 script counts as a check the task ran, a script's count of calls includes only
 calls that ran, and words in a script's source are not read as plan writes. A factory item's
 log captions a script as one call, and a headless turn prints a script's calls
-indented under it.
+indented under it. A script call a provider sends with no id is given one before
+it runs, so its calls still hang under it.
 
 A script is one step: it counts once against a task's step limit and in the
 step count the worker and the task's room show. The plan writes its `bash`

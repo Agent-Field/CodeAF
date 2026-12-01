@@ -102,6 +102,10 @@ type ScriptResult struct {
 // call behind it never settles.
 const neverSettles = "the script is waiting on something that can never finish"
 
+// escapedWrapper is the failure for a source that closed the async function it
+// runs in, so the program's value is not the script's promise.
+const escapedWrapper = "the script closed the async function it runs in; write only the body"
+
 // RunScript runs one script. tools is every name the script may call; a name
 // that is not a JavaScript identifier is also reachable with its other
 // characters written as _.
@@ -115,6 +119,9 @@ func RunScript(ctx context.Context, source string, tools []string, call ScriptCa
 	}
 
 	callCtx, cancel := context.WithCancel(ctx)
+	// Deferred as well as called below, so a panic on the way out still
+	// cancels every call the script started and none is left running.
+	defer cancel()
 	s := &script{
 		machine: newMachine(ctx, &recorder{}, limits{steps: ceilings.Calls, wall: ceilings.Wall, stepUnit: "tool calls"}),
 		call:    call,
@@ -124,7 +131,6 @@ func RunScript(ctx context.Context, source string, tools []string, call ScriptCa
 		done:    make(chan finished),
 	}
 	if err := s.bind(tools); err != nil {
-		cancel()
 		return ScriptResult{Failed: err.Error()}
 	}
 	s.watch()
@@ -279,10 +285,15 @@ func (s *script) run(name string, args map[string]any, resolve, reject func(any)
 }
 
 // await settles finished calls until the script's own promise does, nothing
-// is left that could, or the watchdog stops the script. The value is always a
-// promise: the source is wrapped in an async function ([RunScript]).
+// is left that could, or the watchdog stops the script. The value is the
+// wrapper's promise ([RunScript]) unless the source closed the wrapper itself,
+// which is a failure in words rather than a panic.
 func (s *script) await(value goja.Value, result *ScriptResult) {
-	promise := value.Export().(*goja.Promise)
+	promise, ok := value.Export().(*goja.Promise)
+	if !ok {
+		result.Failed = escapedWrapper
+		return
+	}
 	for promise.State() == goja.PromiseStatePending {
 		if s.inflight == 0 {
 			result.Failed = neverSettles

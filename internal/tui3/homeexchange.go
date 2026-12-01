@@ -638,6 +638,12 @@ func waitErrand(ex *homeExchange, ch <-chan session.Event) tea.Cmd {
 // event after which nothing happens until somebody answers, and this pane is
 // the only screen that holds the agent to answer it ([homeExchange.permits]).
 func (a *app) errandEvent(ex *homeExchange, ev session.Event) tea.Cmd {
+	// A SCRIPT'S OWN CALLS ARE THE SCRIPT'S BUSINESS: the pane draws the script
+	// as one row, as the app does (cmd/codeaf/app.go). A question one of them
+	// raises is not a tool event and still arrives.
+	if ev.FromScript() {
+		return nil
+	}
 	switch ev.Kind {
 	case session.EventTextDelta:
 		if ex.live < 0 || ex.live >= len(ex.rows) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/dirwatch"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -6605,6 +6606,42 @@ func (a *app) takeStream(ch <-chan session.Event) tea.Cmd {
 	return tea.Batch(waitEvent(ch, a.gen), a.wake())
 }
 
+// shiftEntryKeys moves every key at or after at down by one, for a page's
+// caption expansions, which are keyed by the caption's start entry.
+func shiftEntryKeys(open map[int]bool, at int) {
+	if len(open) == 0 {
+		return
+	}
+	moved := make(map[int]bool, len(open))
+	for key, value := range open {
+		if key >= at {
+			key++
+		}
+		moved[key] = value
+	}
+	clear(open)
+	maps.Copy(open, moved)
+}
+
+// shiftViewIndexes moves the indexes the view keeps into the list on screen
+// down by one where they sit at or after at: the selection (an entry, or a
+// caption by its start), the phone tier's open sheet and the pointer's row.
+// It is called when the list on screen took an entry ahead of others
+// ([feedHooks.inserted]).
+func (a *app) shiftViewIndexes(at int) {
+	if a.sel >= at {
+		a.sel++
+	} else if start, ok := selectedCaption(a.sel); ok && start >= at {
+		a.sel = captionSelection(start + 1)
+	}
+	if a.expand.open && a.expand.entry >= at {
+		a.expand.entry++
+	}
+	if a.hot.kind != hoverNothing && a.hot.entry >= at {
+		a.hot.entry++
+	}
+}
+
 // feedHooks is the conversation's whole declaration of what it is, as far as the
 // reducer that grows its transcript is concerned (feed.go).
 //
@@ -6624,6 +6661,14 @@ func (a *app) feedHooks(l lens) feedHooks {
 		now:    a.now,
 		follow: a.follow,
 		touch:  a.touch,
+		// The conversation's indexes move only while it is the page on screen;
+		// an open room keeps the selection and the sheet for its own list.
+		inserted: func(at int) {
+			shiftEntryKeys(a.capOpen, at)
+			if !a.roomOpen() {
+				a.shiftViewIndexes(at)
+			}
+		},
 		// THE SCREEN-READER TIER DRAWS EVERY BURST WHOLE. It is the only reason
 		// this hook exists, and both surfaces answer it the same way (reveal.go).
 		// It is one of THE PAGE's and not one of the card's: every surface with a

@@ -3659,7 +3659,8 @@ These rules hold for a task's script and a conversation's alike.
 - A script can call only `bash`, `read`, `ls`, `grep`, `find`,
   `read_document`, `manual`, `recall`, `web_search` and `web_fetch`, where
   the belt has them. Every other tool, `script` included, fails inside the
-  script: editing, asking you and starting work stay the model's own steps.
+  script, so the edit, ask and task tools stay the model's own steps. A
+  script's `bash` can still change files or start work, as any `bash` can.
 - Inside a script, `bash` answers the command's output, its exit code and
   whether the output was cut. A script sees up to 1 MiB of one command's
   output, and a non-zero exit does not fail the script. A command that timed
@@ -3671,8 +3672,9 @@ These rules hold for a task's script and a conversation's alike.
   or timer such as `setTimeout`. It reaches files and commands only through tools, mostly
   `await tools.bash({command: "..."})`.
 - A script stops after 200 tool calls, 10 minutes or 16 MiB of output, and
-  says which limit it reached. A call turned away for its own arguments never
-  ran and does not count toward the 200.
+  says which limit it reached. A call whose argument is not an object never
+  ran and does not count toward the 200; a call a tool refuses for a missing
+  or wrong field, such as `tools.bash({})`, does count.
 - What the script returns is cut to the usual result limit, with the whole
   output saved to a file the result names.
 - Up to 4 calls run at the same time; more wait their turn. When a script

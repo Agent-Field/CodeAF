@@ -292,3 +292,39 @@ func TestScriptQueuedCallsDoNotStartAfterItEnds(t *testing.T) {
 		}
 	}
 }
+
+// A SOURCE THAT CLOSES THE WRAPPER ITSELF leaves the program's value something
+// other than the wrapper's promise. The script fails in words, and a call it
+// started before escaping is cancelled rather than left running.
+func TestAScriptThatEscapesItsWrapperFailsAndCancelsItsCalls(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	block := func(ctx context.Context, _ string, _ map[string]any) (any, error) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	}
+	done := make(chan ScriptResult, 1)
+	go func() {
+		done <- RunScript(context.Background(), `}); tools.bash({command: "sleep 600"}); (function(){`, []string{"bash"}, block, ScriptLimits{})
+	}()
+	var got ScriptResult
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the script did not return")
+	}
+	if got.Failed == "" {
+		t.Errorf("the script did not fail: %+v", got)
+	}
+	select {
+	case <-started:
+		select {
+		case <-cancelled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the call the script started was never cancelled")
+		}
+	default:
+	}
+}

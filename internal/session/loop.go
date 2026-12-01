@@ -1174,6 +1174,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 		a.tellLaneNews(model, facts, hedge)
 
 		calls := response.ToolCalls()
+		nameScriptCalls(calls)
 
 		// Stop condition: the loop ends when the assistant response has NO tool
 		// call.

@@ -70,3 +70,77 @@ func TestFeedHangsAScriptsCallsUnderTheScriptInABatch(t *testing.T) {
 		t.Errorf("rows = %v, want %v", order, want)
 	}
 }
+
+// A NESTED CALL'S END NEVER CLOSES A ROW THAT IS NOT ITS OWN. A surface that
+// missed the nested begin still gets the end; it must not take the oldest
+// running bash, which here is the model's own `go test`, and the failure it
+// reports is drawn under its script rather than at the bottom.
+func TestANestedEndWithNoRowLeavesTheModelsOwnCallRunning(t *testing.T) {
+	f := &feed{live: -1, think: -1}
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "b", Args: `{"command":"go test ./..."}`})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "script", CallID: "s"})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "read", CallID: "r"})
+	f.ingest(session.Event{Kind: session.EventToolFailed, Tool: "bash", CallID: "s-script-1", Parent: "s", Args: `{"command":"ls"}`, Output: "boom"})
+	var order []string
+	for _, e := range f.entries {
+		if e.kind != entryTool {
+			continue
+		}
+		order = append(order, e.callID+":"+map[bool]string{true: "live", false: "closed"}[e.status.live()])
+		if e.callID == "b" && !e.status.live() {
+			t.Errorf("the model's own bash was closed by a script's call: %+v", e.detail)
+		}
+	}
+	if len(f.entries) < 4 || !f.entries[2].nested {
+		t.Errorf("rows = %v; want the script's failed call drawn straight under the script", order)
+	}
+}
+
+// AND AN END WITH ITS OWN ID TAKES ITS OWN ROW, whatever the arguments say.
+func TestAnEndTakesTheRowWithItsCallID(t *testing.T) {
+	f := &feed{live: -1, think: -1}
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "b", Args: `{"command":"go test ./..."}`})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "script", CallID: "s"})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "s-script-1", Parent: "s", Args: `{"command":"ls -la"}`})
+	f.ingest(session.Event{Kind: session.EventToolEnd, Tool: "bash", CallID: "s-script-1", Parent: "s", Args: `{"command":"ls…"}`, Output: "ok"})
+	for _, e := range f.entries {
+		if e.kind != entryTool {
+			continue
+		}
+		if live := e.status.live(); (e.callID == "s-script-1") == live {
+			t.Errorf("row %s live=%v after the nested call ended", e.callID, live)
+		}
+	}
+}
+
+// A ROW DRAWN ABOVE KEEPS WHAT THE PERSON SELECTED. A script's calls are
+// inserted mid-transcript; the selection follows its own row down.
+func TestAScriptsCallsDoNotMoveTheSelection(t *testing.T) {
+	a := newWaitingApp(t, 0)
+	send := func(ev session.Event) { drive(t, a, streamEventMsg{gen: a.gen, ev: ev}) }
+	send(session.Event{Kind: session.EventToolBegin, Tool: "script", CallID: "s"})
+	send(session.Event{Kind: session.EventToolBegin, Tool: "read", CallID: "r", Args: `{"path":"go.mod"}`})
+	at := -1
+	for i, e := range a.entries {
+		if e.kind == entryTool && e.callID == "r" {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatal("no read row")
+	}
+	a.sel = at
+	a.capOpen[at] = true
+	a.expand = expand{open: true, entry: at}
+	send(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "s-script-1", Parent: "s"})
+	send(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "s-script-2", Parent: "s"})
+	if a.sel < 0 || a.sel >= len(a.entries) || a.entries[a.sel].callID != "r" {
+		t.Fatalf("the selection moved off the read row to %d", a.sel)
+	}
+	if !a.capOpen[a.sel] || a.capOpen[at] {
+		t.Errorf("the caption expansion did not follow its row: %v", a.capOpen)
+	}
+	if a.expand.entry != a.sel {
+		t.Errorf("the open sheet names entry %d; want %d", a.expand.entry, a.sel)
+	}
+}

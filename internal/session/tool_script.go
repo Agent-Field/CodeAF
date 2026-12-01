@@ -128,11 +128,11 @@ func (a *Agent) runScript(ctx context.Context, args json.RawMessage) (string, bo
 		return "script needs source: the JavaScript to run", true, nil
 	}
 	ep, hub, parent := episodeFrom(ctx), eventHubFrom(ctx), callIDFrom(ctx)
-	// A SCRIPT ALWAYS HAS A PARENT ID. A provider may send a call with none,
-	// and an empty parent would make every nested call read as the model's
-	// own step, and two such scripts mint the same nested ids.
+	// A SCRIPT ALWAYS HAS A PARENT ID. The turn names an id-less script call
+	// before it runs ([nameScriptCalls]); a road that did not still must not
+	// let every nested call read as the model's own step.
 	if parent == "" {
-		parent = fmt.Sprintf("script-%d", scriptSerial.Add(1))
+		parent = newScriptID()
 	}
 	// NO TURN, NO SCRIPT. A nil episode skips the whole pre-action chain, the
 	// approval rules included ([episode.preAction]), so a road that reaches
@@ -304,9 +304,30 @@ func (a *Agent) scriptWideBash(capped bare.Tool) bare.Tool {
 
 type scriptParentKey struct{}
 
-// scriptSerial numbers the scripts whose call came with no id, for the
-// parent id [Agent.runScript] gives them.
+// scriptSerial numbers the scripts whose call came with no id ([newScriptID]).
 var scriptSerial atomic.Int64
+
+// newScriptID is an id for a script call that came with none. The process's
+// start keeps it apart from ids an earlier run wrote into the same journal, and
+// the serial keeps two in one process apart.
+func newScriptID() string {
+	return fmt.Sprintf("script-%x-%d", scriptEpoch, scriptSerial.Add(1))
+}
+
+var scriptEpoch = time.Now().UnixNano()
+
+// nameScriptCalls gives each script call in a batch that came with no id an id
+// of its own, before the batch is recorded or drawn. A script's calls name its
+// id as their parent, so a script with none would hang them under nothing; set
+// here, the id is the script row's, the transcript's and the result's alike.
+// Other calls are left as the provider sent them.
+func nameScriptCalls(calls []ai.ToolCall) {
+	for i := range calls {
+		if calls[i].ID == "" && calls[i].Function.Name == ScriptToolName {
+			calls[i].ID = newScriptID()
+		}
+	}
+}
 
 // withScriptParent marks a call a script made, by the script's own call id.
 //

@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -111,19 +113,69 @@ func TestAReopenedConversationKeepsAScriptsCallsUnderIt(t *testing.T) {
 	}
 }
 
-// THE APP'S STEP LIST NAMES EACH SCRIPT CALL'S PARENT, so a surface can hang it
-// under its script instead of drawing it as a step of its own.
-func TestTaskLiveStepsNameTheScriptTheyCameFrom(t *testing.T) {
+// THE APP'S STEP LIST HOLDS A SCRIPT AS ONE STEP. Its calls are drawn by the
+// chat and the plan page, and in the bounded step ring they would crowd out the
+// worker's own steps.
+func TestTaskLiveStepsHoldAScriptAsOneStep(t *testing.T) {
 	live := &taskLive{}
+	live.record(Event{Kind: EventToolBegin, Tool: "read", CallID: "r"})
+	live.record(Event{Kind: EventToolEnd, Tool: "read", CallID: "r"})
 	live.record(Event{Kind: EventToolBegin, Tool: ScriptToolName, CallID: "s"})
-	live.record(Event{Kind: EventToolBegin, Tool: "bash", CallID: "s-script-1", Parent: "s"})
-	live.record(Event{Kind: EventToolEnd, Tool: "bash", CallID: "s-script-1", Parent: "s"})
-	live.record(Event{Kind: EventToolEnd, Tool: ScriptToolName, CallID: "s"})
-	parents := map[string]string{}
-	for _, step := range live.liveSteps(10) {
-		parents[step.Call] = step.Parent
+	for i := 0; i < appTaskStepsMax+5; i++ {
+		id := fmt.Sprintf("s-script-%d", i)
+		live.record(Event{Kind: EventToolBegin, Tool: "bash", CallID: id, Parent: "s"})
+		live.record(Event{Kind: EventToolEnd, Tool: "bash", CallID: id, Parent: "s"})
 	}
-	if parents["s"] != "" || parents["s-script-1"] != "s" {
-		t.Errorf("step parents = %v; want the script's call under s and the script under nothing", parents)
+	live.record(Event{Kind: EventToolEnd, Tool: ScriptToolName, CallID: "s"})
+	var calls []string
+	for _, step := range live.liveSteps(appTaskStepsMax) {
+		calls = append(calls, step.Call)
+	}
+	if strings.Join(calls, " ") != "r s" {
+		t.Errorf("steps = %v; want the read and the script alone", calls)
+	}
+}
+
+// A SCRIPT CALL WITH NO ID IS GIVEN ONE BEFORE ANYTHING IS DRAWN. The script's
+// own events and its calls' parent then agree, so a surface hangs the calls
+// under it, and the id is the transcript's too, so the result pairs with it.
+func TestAScriptCallWithNoIDIsGivenOneItsCallsShare(t *testing.T) {
+	body, _ := json.Marshal(map[string]string{"source": `await tools.bash({command: "echo one"}); return "done"`})
+	completer := &scriptedCompleter{steps: []step{
+		func(context.Context, []ai.Message) (*ai.Response, error) {
+			return toolResponse("", ScriptToolName, string(body)), nil
+		},
+		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("ok"), nil },
+	}}
+	agent, _ := newTestAgent(t, completer, func(config *Config) { config.chatScript = true })
+	events, err := agent.Submit(context.Background(), "run a script")
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	var scriptID string
+	parents := map[string]bool{}
+	for ev := range events {
+		switch {
+		case ev.Kind == EventToolBegin && ev.Tool == ScriptToolName:
+			scriptID = ev.CallID
+		case ev.FromScript():
+			parents[ev.Parent] = true
+		}
+	}
+	if scriptID == "" {
+		t.Fatal("the script's begin carried no id")
+	}
+	if len(parents) != 1 || !parents[scriptID] {
+		t.Errorf("nested calls name parents %v; want only the script's own id %q", parents, scriptID)
+	}
+	for _, message := range agent.messages {
+		for _, call := range message.ToolCalls {
+			if call.Function.Name == ScriptToolName && call.ID != scriptID {
+				t.Errorf("the transcript's script call has id %q; want %q", call.ID, scriptID)
+			}
+		}
+		if message.Role == "tool" && message.ToolCallID != scriptID {
+			t.Errorf("the script's result pairs with %q; want %q", message.ToolCallID, scriptID)
+		}
 	}
 }

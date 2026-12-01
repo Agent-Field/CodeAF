@@ -112,7 +112,10 @@ func planRailNode(row session.PlanTaskRow) *taskNode {
 	node.title = taskTitleOf(node.label, "", node.id)
 	if row.Live.Step > 0 {
 		if command := strings.TrimSpace(planDisplayCommand(row.Live.Command, row.LiveParts)); command != "" {
-			node.tool, node.toolBegan = taskCallWord("bash", bashArgs(command), ""), row.Live.Since
+			// A SCRIPT IN FLIGHT IS NAMED AS ITSELF, as the task page draws it
+			// (stepRow); every other live step keeps its bash word.
+			tool, args := stepRow(row.Live.Tool, row.Live.Command, command)
+			node.tool, node.toolBegan = taskCallWord(tool, args, ""), row.Live.Since
 		}
 	}
 	return node
