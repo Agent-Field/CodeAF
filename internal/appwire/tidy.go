@@ -3,6 +3,8 @@ package appwire
 import (
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 // Wave 7: closing, archiving, finding (PROTOCOL.md). A closed agent keeps its
@@ -23,13 +25,14 @@ const (
 
 // The kinds of a search group.
 const (
-	HitAgent      = "agent"
-	HitCrew       = "crew"
-	HitTask       = "task"
-	HitMessage    = "message"
-	HitJob        = "job"
-	HitPerson     = "person"
-	HitWorkstream = "workstream"
+	HitAgent       = "agent"
+	HitCrew        = "crew"
+	HitTask        = "task"
+	HitMessage     = "message"
+	HitJob         = "job"
+	HitPerson      = "person"
+	HitWorkstream  = "workstream"
+	HitLibraryPage = "library_page"
 )
 
 // Hit is one search result: what it is, the agent it belongs to, its title,
@@ -37,20 +40,20 @@ const (
 type Hit struct {
 	// Role is the recorded conversation role. ToolName is the recorded tool
 	// name, when known. Other result groups omit both.
-	Role       string        `json:"role,omitempty"`
-	ToolName   string        `json:"tool_name,omitempty"`
-	Kind       string        `json:"kind" enum:"agent,crew,task,message,job,person,workstream"`
-	ID         string        `json:"id"`
-	Agent      string        `json:"agent,omitempty"`
-	Title      string        `json:"title"`
-	Excerpt    string        `json:"excerpt,omitempty"`
-	At         *time.Time    `json:"at,omitempty"`
-	Factory    string        `json:"factory,omitempty"`
-	DocumentID int           `json:"document_id,omitempty"`
-	Repo       string        `json:"repo,omitempty"`
-	Number     int           `json:"number,omitempty"`
-	State      string        `json:"state,omitempty"`
-	Matches    []SearchMatch `json:"matches,omitempty"`
+	Role       string             `json:"role,omitempty"`
+	ToolName   string             `json:"tool_name,omitempty"`
+	Kind       string             `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
+	ID         string             `json:"id"`
+	Agent      string             `json:"agent,omitempty"`
+	Title      string             `json:"title"`
+	Excerpt    string             `json:"excerpt,omitempty"`
+	At         *time.Time         `json:"at,omitempty"`
+	Factory    string             `json:"factory,omitempty"`
+	DocumentID int                `json:"document_id,omitempty"`
+	Repo       string             `json:"repo,omitempty"`
+	Number     int                `json:"number,omitempty"`
+	State      string             `json:"state,omitempty"`
+	Matches    []searchtext.Match `json:"matches,omitempty"`
 	// OpenAsks is the number of open Asks raised by this person and addressed to the viewer.
 	OpenAsks *int `json:"open_asks,omitempty"`
 	// Rank is the one-based position across groups in an organization search.
@@ -60,7 +63,7 @@ type Hit struct {
 
 // HitGroup is the hits of one kind.
 type HitGroup struct {
-	Kind string `json:"kind" enum:"agent,crew,task,message,job,person,workstream"`
+	Kind string `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
 	Hits []Hit  `json:"hits"`
 }
 

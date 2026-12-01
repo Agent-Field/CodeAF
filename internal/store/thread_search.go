@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 // messages_fts is the index the conversation never had.
@@ -230,6 +233,9 @@ type ConversationHit struct {
 	// not "untitled": a page draws the project or the first line instead, and
 	// never a word this store made up.
 	Title string
+	// ExcerptMatches carry the FTS matches in Body. Nil means an older source
+	// did not supply ranges, or the source text already used the delimiters.
+	ExcerptMatches []searchtext.Match
 }
 
 // SearchConversations finds the words people read across every thread, with
@@ -257,13 +263,14 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 		return nil, nil
 	}
 	rows, err := s.db.Query(`
-		SELECT m.seq, m.ts, m.session_id, m.role, conversation_fts.body, COALESCE(c.title, '')
+		SELECT m.seq, m.ts, m.session_id, m.role, conversation_fts.body,
+		       highlight(conversation_fts, 0, ?, ?), COALESCE(c.title, '')
 		FROM conversation_fts
 		JOIN messages AS m ON m.seq = conversation_fts.rowid
 		LEFT JOIN sessions AS c ON c.id = m.session_id
 		WHERE conversation_fts MATCH ?
 		ORDER BY bm25(conversation_fts), m.seq DESC
-		LIMIT ?`, query, limit)
+		LIMIT ?`, conversationMatchStart, conversationMatchEnd, query, limit)
 	if err != nil {
 		// Hostile FTS syntax is a miss, exactly as it is above.
 		return nil, nil
@@ -273,8 +280,8 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 	hits := make([]ConversationHit, 0, limit)
 	for rows.Next() {
 		var hit ConversationHit
-		var timestamp, role string
-		if err := rows.Scan(&hit.Seq, &timestamp, &hit.SessionID, &role, &hit.Body, &hit.Title); err != nil {
+		var timestamp, role, marked string
+		if err := rows.Scan(&hit.Seq, &timestamp, &hit.SessionID, &role, &hit.Body, &marked, &hit.Title); err != nil {
 			return nil, fmt.Errorf("search conversations: %w", err)
 		}
 		parsed, err := parseTime(timestamp)
@@ -284,7 +291,9 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 		hit.Role = Role(role)
 		hit.Time = parsed
 		hit.Age = AgeLabel(parsed, now)
-		hit.Body = bounded(strings.TrimSpace(hit.Body), messageSearchBytes)
+		source := hit.Body
+		hit.Body = bounded(source, messageSearchBytes)
+		hit.ExcerptMatches = conversationExcerptMatches(source, hit.Body, marked)
 		hit.Title = strings.TrimSpace(hit.Title)
 		hits = append(hits, hit)
 	}
@@ -292,4 +301,47 @@ func (s *Store) SearchConversations(terms string, limit int) ([]ConversationHit,
 		return nil, fmt.Errorf("search conversations: %w", err)
 	}
 	return hits, nil
+}
+
+const (
+	conversationMatchStart = "\x01"
+	conversationMatchEnd   = "\x02"
+)
+
+func conversationExcerptMatches(source, excerpt, marked string) []searchtext.Match {
+	if strings.ContainsAny(source, conversationMatchStart+conversationMatchEnd) {
+		return nil
+	}
+	// The clip is a prefix of the trimmed projection followed by three dots.
+	leading := len(source) - len(strings.TrimLeftFunc(source, unicode.IsSpace))
+	end := len(excerpt)
+	if len(strings.TrimSpace(source)) > messageSearchBytes {
+		end -= 3
+	}
+	var ranges [][]int
+	offset := -leading
+	for len(ranges) < 50 {
+		before, after, ok := strings.Cut(marked, conversationMatchStart)
+		if !ok {
+			break
+		}
+		phrase, rest, ok := strings.Cut(after, conversationMatchEnd)
+		if !ok {
+			return nil
+		}
+		start := offset + len(before)
+		offset = start + len(phrase)
+		if offset > end {
+			break
+		}
+		if start >= 0 {
+			ranges = append(ranges, []int{start, offset})
+		}
+		marked = rest
+	}
+	matches := searchtext.Ranges("excerpt", excerpt, ranges, true)
+	if matches == nil {
+		return []searchtext.Match{}
+	}
+	return matches
 }

@@ -3750,7 +3750,7 @@ UTC timestamp was recorded. Older rules without that fact omit it.
 
 | method | params | result |
 |---|---|---|
-| `search.all` | `{limit_per_group, query, connection?, workstream?}` | `GroupsResult2` |
+| `search.all` | `{limit_per_group, query, connection?, workstream?, include_library?}` | `GroupsResult2` |
 
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
@@ -3758,9 +3758,10 @@ result kinds omit both fields.
 
 Hits may carry `matches: [{field, start, end, section_start?}]` for
 case-insensitive query occurrences in their returned `title` or `excerpt`.
-The half-open offsets count UTF-16 code units in that field. For a message
-excerpt, `section_start` points to the enclosing Markdown heading's line
-within that same excerpt, when present. Use the hit id to open the result.
+Conversation excerpts use exact FTS matches when their source supplies them.
+The half-open offsets count UTF-16 code units in that field. In Markdown,
+`section_start` points to the enclosing heading line within the same field.
+Each field returns up to 50 ranges. Use the hit id to open the result.
 
 With the `search.org` feature, supplying a `connection` searches only that
 organization's visible work. Results include `task`, `workstream` and `person`
@@ -3772,6 +3773,13 @@ When a connection is supplied, each returned hit also has a one-based
 `rank` across groups. Exact titles or person handles rank first, then
 prefix matches, then substrings, then remaining hits. People lead at equal
 relevance, and remaining ties preserve the existing engine result order.
+
+With an organization connection, `include_library: true` adds a
+`library_page` group with offsets against the page's stored title and full
+`body`. Read the body via `factory.org_library_page` with the hit id.
+The organization host serves this read at
+`GET /v1/library/search?query=…&limit=…&workstream=…` under the Library's
+existing access rules and omits any private provenance the caller cannot see.
 
 With hello feature `search.jobs`, `search.all` includes a `job` group alongside
 `agent`, `crew`, `task` and `message`, including empty groups (`hits: []`).

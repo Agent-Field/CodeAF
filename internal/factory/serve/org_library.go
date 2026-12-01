@@ -37,6 +37,7 @@ var (
 )
 
 func (h *Handler) orgLibraryRoutes() {
+	h.read("/v1/library/search", h.searchOrgLibrary)
 	h.route("/v1/library/questions", map[string]http.HandlerFunc{http.MethodGet: h.libraryQuestions, http.MethodPost: h.addLibraryQuestion})
 	h.route("/v1/library/questions/{question}", map[string]http.HandlerFunc{http.MethodDelete: h.closeLibraryQuestion})
 	h.route("/v1/library/recall/estimate", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallEstimate})

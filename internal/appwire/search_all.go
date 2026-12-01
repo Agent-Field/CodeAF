@@ -3,7 +3,9 @@ package appwire
 import (
 	"cmp"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -13,11 +15,12 @@ import (
 const FeatureOrgSearch = "search.org"
 
 type searchAllParams struct {
-	Connection   string `json:"connection,omitempty"`
-	TaskCrewDoer bool   `json:"task_crew_doer,omitempty"`
-	Workstream   string `json:"workstream,omitempty"`
-	Query        string `json:"query"`
-	PerGroup     int    `json:"limit_per_group"`
+	Connection     string `json:"connection,omitempty"`
+	TaskCrewDoer   bool   `json:"task_crew_doer,omitempty"`
+	Workstream     string `json:"workstream,omitempty"`
+	Query          string `json:"query"`
+	PerGroup       int    `json:"limit_per_group"`
+	IncludeLibrary bool   `json:"include_library,omitempty"`
 }
 
 func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
@@ -34,6 +37,9 @@ func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
 	}
 	var groups []HitGroup
 	if p.Connection == "" {
+		if p.IncludeLibrary {
+			return nil, Errorf(CodeBadParams, "include_library needs an organization connection")
+		}
 		groups, err = t.SearchAll(query, p.PerGroup)
 		if err != nil {
 			return nil, err
@@ -116,6 +122,25 @@ func searchOrgWork(e Engine, p searchAllParams, query string) ([]HitGroup, error
 		}
 	}
 	groups := []HitGroup{taskHits, personHits, workstreamHits}
+	if p.IncludeLibrary {
+		params := url.Values{"query": {query}, "limit": {strconv.Itoa(p.PerGroup)}}
+		if p.Workstream != "" {
+			params.Set("workstream", p.Workstream)
+		}
+		var pages api.OrgLibrarySearch
+		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/library/search?" + params.Encode()}, &pages); err != nil {
+			return nil, err
+		}
+		pageHits := HitGroup{Kind: HitLibraryPage}
+		for _, page := range pages.Pages {
+			hit := Hit{Kind: HitLibraryPage, ID: page.ID, Title: page.Title, Workstream: page.FromWorkstream, Matches: page.Matches}
+			if !page.UpdatedAt.IsZero() {
+				hit.At = &page.UpdatedAt
+			}
+			pageHits.Hits = append(pageHits.Hits, hit)
+		}
+		groups = append(groups, pageHits)
+	}
 	for i := range groups {
 		group := &groups[i]
 		slices.SortStableFunc(group.Hits, func(a, b Hit) int {

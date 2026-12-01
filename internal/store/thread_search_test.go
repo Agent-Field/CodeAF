@@ -249,3 +249,21 @@ func TestConversationSearchNeverIndexesEmbeddedActionPayloads(t *testing.T) {
 	}
 	check(reopened)
 }
+
+func TestConversationSearchReturnsTheFTSTokenRanges(t *testing.T) {
+	graph := openTestStore(t, filepath.Join(t.TempDir(), "highlights.db"))
+	if _, err := graph.PostMessage(Message{SessionID: "s1", Role: RoleUser,
+		Body: "🙂\n## Notes\nCafé and launch"}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := graph.SearchConversations("cafe launch", 5)
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("found %d hits, %v", len(hits), err)
+	}
+	matches := hits[0].ExcerptMatches
+	if len(matches) != 2 || matches[0].Start != 12 || matches[0].End != 16 ||
+		matches[1].Start != 21 || matches[1].End != 27 ||
+		matches[0].SectionStart == nil || *matches[0].SectionStart != 3 {
+		t.Fatalf("exact FTS matches = %+v", matches)
+	}
+}
