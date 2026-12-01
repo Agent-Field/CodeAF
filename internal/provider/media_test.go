@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -396,17 +397,35 @@ func TestBoundedChatImageKeepsChargedErrorReceipts(t *testing.T) {
 		name         string
 		status       int
 		body, header string
+		readErr      error
+		length       int64
 	}{
-		{"non-success", 429, `{"error":{"message":"busy"},"usage":{"cost":0.09}}`, ""},
-		{"malformed-image", 200, `{"choices":{},"usage":{"cost":0.09}}`, ""},
-		{"malformed-json", 200, `{"choices":`, "0.09"},
+		{"non-success", 429, `{"error":{"message":"busy"},"usage":{"cost":0.09}}`, "", nil, 0},
+		{"malformed-image", 200, `{"choices":{},"usage":{"cost":0.09}}`, "", nil, 0},
+		{"malformed-json", 200, `{"choices":`, "0.09", nil, 0},
+		{"read-error", 200, "", "0.09", io.ErrUnexpectedEOF, 0},
+		{"read-timeout", 200, "", "0.09", context.DeadlineExceeded, 0},
+		{"read-error-with-usage", 200, `{"usage":{"cost":0.09}}`, "", io.ErrUnexpectedEOF, 0},
+		{"read-canceled", 200, "", "0.09", context.Canceled, 0},
+		{"oversize", 200, "", "0.09", nil, maxMediaResponseBytes + 1},
+		{"redirect", 302, "https://other.test/redirect", "0.09", nil, 0},
+		{"malformed-redirect", 302, "http://[invalid", "0.09", nil, 0},
+		{"partial-usage", 200, `{"usage":{"cost":0.09,"prompt_tokens":"bad"}}`, "", nil, 0},
+		{"invalid-body-cost", 429, `{"usage":{"cost":-1}}`, "0.09", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("X-OpenRouter-Cost", tc.header)
-				w.WriteHeader(tc.status)
-				_, _ = io.WriteString(w, tc.body)
-			}))
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				var body io.Reader = strings.NewReader(tc.body)
+				if tc.readErr != nil {
+					body = io.MultiReader(body, iotest.ErrReader(tc.readErr))
+				}
+				headers := make(http.Header)
+				headers.Set("X-OpenRouter-Cost", tc.header)
+				if tc.status == 302 {
+					headers.Set("Location", tc.body)
+				}
+				return &http.Response{StatusCode: tc.status, ContentLength: tc.length, Header: headers, Body: io.NopCloser(body)}, nil
+			})}
 			media, err := NewMediaClient(Config{APIKey: "test-key", BaseURL: "https://openrouter.ai/api/v1", HTTPClient: client})
 			if err != nil {
 				t.Fatal(err)

@@ -137,6 +137,7 @@ func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
 		if path := taskMediaJournal(DirOf(transcript), node); path != "" {
 			record := ReadTranscript(path)
 			if record.Unreadable == "" {
+				record.Entries = record.Entries[record.Floor:]
 				view.Steps = appStepsOfRecord(record)
 				view.Step = len(view.Steps)
 				view.StepsKnown = true

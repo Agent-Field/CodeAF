@@ -380,7 +380,7 @@ func TestMediaGetEmitsOnlyCompleteRecordedProvenance(t *testing.T) {
 func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	conv := &fakeConversation{appTasks: []session.AppTaskView{{
 		ID: "31", Title: "Review launch", Step: 4, Steps: []session.AppTaskStep{
-			{Call: "first", Target: "Read brief"}, {Call: "cover", Target: "Draft cover"},
+			{Call: "first", Target: "Read brief"}, {Call: "cover", Target: "Live cover"},
 			{Call: "third", Target: "Check artwork"}, {Call: "last", Target: "Publish"},
 		},
 	}}}
@@ -391,27 +391,54 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	old := appMediaIndex
 	appMediaIndex = func() string { return index }
 	t.Cleanup(func() { appMediaIndex = old })
+	backend.agents[agent.ID].transcript = filepath.Join(t.TempDir(), "transcript.jsonl")
 	id, _, err := backend.mediaScope(agent.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	dir := session.DirOf(backend.agents[agent.ID].transcript)
+	place := session.Place{Dir: dir, Owned: true}
+	journals := place.NodeJournals()
+	if err := os.MkdirAll(journals, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(journals, "run_31.jsonl")
+	kept := `{"type":"message","role":"assistant","toolCalls":[{"id":"first","type":"function","function":{"name":"bash","arguments":"{\"command\": \"Read brief\"}"}},{"id":"cover","type":"function","function":{"name":"bash","arguments":"{\"command\": \"Draft cover\"}"}}]}
+{"type":"message","role":"tool","toolCallId":"first","content":"read"}
+{"type":"message","role":"tool","toolCallId":"cover","content":"finished"}
+`
+	compaction := `{"type":"compaction","stubbed":3,"window":3}` + "\n"
+	if err := os.WriteFile(journal, []byte(kept+compaction+kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := []byte(`{"type":"tasks","version":1,"seq":31,"nodes":[{"id":31,"title":"Review launch","brief":"Brief","acceptance":"Done","state":"running","journal":"run_31.jsonl"}]}`)
+	if err := os.WriteFile(place.Tasks(), checkpoint, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if page := session.ReadTaskMediaPage(place.Transcript(), 31); !page.StepsKnown || len(page.Steps) != 2 {
+		t.Fatalf("owned journal fixture did not supply two steps: %+v, journal: %+v", page, session.ReadTranscript(journal))
 	}
 	file := filepath.Join(agent.Workspace, "cover.png")
 	fact := session.GeneratedMedia(file, writePNG(t, file, 1, 1), "model")
 	fact.TaskID, fact.StepID = id+":31", "cover"
 	source := session.RecordMedia(index, session.Artifact{Path: file, Session: id, Title: "Cover", Kind: "image", Created: time.Now()}, fact)
+	liveFile := filepath.Join(agent.Workspace, "check.png")
+	liveFact := session.GeneratedMedia(liveFile, writePNG(t, liveFile, 1, 1), "model")
+	liveFact.TaskID, liveFact.StepID = id+":31", "third"
+	liveID := session.RecordMedia(index, session.Artifact{Path: liveFile, Session: id, Title: "Check", Kind: "image", Created: time.Now()}, liveFact)
 	foreignFile := filepath.Join(agent.Workspace, "foreign.png")
 	foreign := session.GeneratedMedia(foreignFile, writePNG(t, foreignFile, 1, 1), "model")
 	foreign.TaskID, foreign.StepID = "another-chat:31", "cover"
 	foreignID := session.RecordMedia(index, session.Artifact{Path: foreignFile, Session: id, Title: "Foreign", Kind: "image", Created: time.Now()}, foreign)
 
-	if source == "" || foreignID == "" {
+	if source == "" || foreignID == "" || liveID == "" {
 		t.Fatal("fixture media was not recorded")
 	}
 	for _, method := range []string{"media.list", "media.get"} {
 		for _, row := range []struct {
 			id         string
 			wantLabels bool
-		}{{source, true}, {foreignID, false}} {
+		}{{source, true}, {liveID, true}, {foreignID, false}} {
 			params, _ := json.Marshal(map[string]string{"agent": agent.ID, "source": row.id})
 			if method == "media.list" {
 				params, _ = json.Marshal(map[string]string{"agent": agent.ID})
@@ -443,7 +470,10 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 			}
 			want := labels{ID: row.id}
 			if row.wantLabels {
-				want = labels{row.id, "Review launch", "Draft cover", 0, 0}
+				want = labels{row.id, "Review launch", "Draft cover", 2, 2}
+				if row.id == liveID {
+					want = labels{row.id, "Review launch", "Check artwork", 0, 0}
+				}
 			}
 			if got != want {
 				t.Errorf("%s source = %+v, want %+v", method, got, want)

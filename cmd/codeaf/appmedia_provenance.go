@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -55,20 +56,19 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 			task = session.ReadTaskMediaPage(transcript, number)
 			tasks[id] = task
 		}
-		if live != nil {
+		title := task.Title
+		hasJournalSteps := len(task.Steps) != 0
+		matches := func(step session.AppTaskStep) bool { return step.Call == out.StepID }
+		if live != nil && !slices.ContainsFunc(task.Steps, matches) {
 			if active, ok := live.LiveTaskMediaPage(number); ok {
-				for _, step := range active.Steps {
-					if step.Call == out.StepID {
-						task = active
-						break
-					}
-				}
-				if task.Title == "" {
-					task.Title = active.Title
+				task = active
+				task.StepsKnown = active.StepsKnown && !hasJournalSteps
+				if title == "" {
+					title = active.Title
 				}
 			}
 		}
-		out.TaskTitle = clipUTF8Bytes(redact.Secrets(strings.TrimSpace(task.Title)), 240)
+		out.TaskTitle = clipUTF8Bytes(redact.Secrets(strings.TrimSpace(title)), 240)
 		ordinal := 0
 		for i, step := range task.Steps {
 			if step.Call != out.StepID {

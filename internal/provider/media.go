@@ -50,25 +50,31 @@ var ErrMediaTooLarge = errors.New("media response is over the size limit")
 // able to make the client buffer the ceiling. Every failure is reported to the
 // call log here, so callers return the error as it comes.
 func readMediaBody(response *http.Response, limit int64, what string) ([]byte, error) {
+	payload, err := readBoundedMediaBody(response, limit, what)
+	if err != nil {
+		finishMediaResponse(response, response.StatusCode, err, nil)
+		return nil, err
+	}
+	return payload, nil
+}
+
+func readBoundedMediaBody(response *http.Response, limit int64, what string) ([]byte, error) {
 	failed := response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices
 	if failed {
 		limit = maxErrorPeek
 	} else if response.ContentLength > limit {
 		err := fmt.Errorf("%s is %d MB, over the %d MB limit: %w", what, response.ContentLength>>20, limit>>20, ErrMediaTooLarge)
-		finishMediaResponse(response, response.StatusCode, err, nil)
 		return nil, err
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return nil, fmt.Errorf("read %s: %w", what, err)
+		return payload[:min(int64(len(payload)), limit)], fmt.Errorf("read %s: %w", what, err)
 	}
 	if int64(len(payload)) > limit {
 		if failed {
 			return payload[:limit], nil
 		}
 		err := fmt.Errorf("%s is over the %d MB limit and was discarded: %w", what, limit>>20, ErrMediaTooLarge)
-		finishMediaResponse(response, response.StatusCode, err, nil)
 		return nil, err
 	}
 	return payload, nil
@@ -481,30 +487,27 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 	if ctx.Value(imageQuoteContextKey{}) == nil {
 		image = nil
 	}
-	payload, err := readMediaBody(response, maxMediaResponseBytes, "media response")
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		err := apiError(response.StatusCode, payload)
-		if image != nil {
-			var failed struct{ Usage *ai.Usage }
-			_ = json.Unmarshal(payload, &failed)
-			usage := mediaUsageWithHeaders(failed.Usage, response.Header)
-			image.keepMediaUsage(usage)
-			finishMediaResponse(response, response.StatusCode, err, usage)
-			return response.Header.Clone(), err
-		}
-		finishMediaResponse(response, response.StatusCode, err, nil)
-		return nil, err
-	}
+	payload, err := readBoundedMediaBody(response, maxMediaResponseBytes, "media response")
 	var envelope struct {
 		Usage *ai.Usage `json:"usage"`
+	}
+	if err == nil && (response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices) {
+		err = apiError(response.StatusCode, payload)
+	}
+	if err != nil {
+		var usage *ai.Usage
+		if image != nil {
+			_ = json.Unmarshal(payload, &envelope)
+			usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
+			image.keepMediaUsage(usage)
+		}
+		finishMediaResponse(response, response.StatusCode, err, usage)
+		return nil, err
 	}
 	if err := json.Unmarshal(payload, &envelope); err != nil {
 		var usage *ai.Usage
 		if image != nil {
-			usage = mediaUsageWithHeaders(nil, response.Header)
+			usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
 			image.keepMediaUsage(usage)
 		}
 		finishMediaResponse(response, response.StatusCode, err, usage)
@@ -562,6 +565,21 @@ func (c *MediaClient) do(ctx context.Context, path string, body []byte, model st
 	return c.doEndpoint(ctx, http.MethodPost, c.mediaEndpoint(path), body, true, model)
 }
 
+// quotedMediaTransport makes redirects terminal before net/http can parse
+// Location or discard a rejected response that carries a charge.
+type quotedMediaTransport struct{ http.RoundTripper }
+
+func (t quotedMediaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := t.RoundTripper.RoundTrip(req)
+	if err == nil && response != nil && response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest {
+		terminal := *response
+		terminal.Header = response.Header.Clone()
+		terminal.Header.Del("Location")
+		return &terminal, nil
+	}
+	return response, err
+}
+
 // doEndpoint sends one media request and, on a failure that came BEFORE the
 // request left, waits for the origin rather than giving up on it.
 //
@@ -608,7 +626,10 @@ func (c *MediaClient) doEndpoint(ctx context.Context, method, endpoint string, b
 		quoted := ctx.Value(imageQuoteContextKey{}) != nil
 		if quoted {
 			fixed := *client
-			fixed.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			if fixed.Transport == nil {
+				fixed.Transport = http.DefaultTransport
+			}
+			fixed.Transport = quotedMediaTransport{fixed.Transport}
 			client = &fixed
 			request.GetBody = nil
 		}
@@ -719,13 +740,14 @@ func videoErrorDetail(raw json.RawMessage) string {
 // comes through a header. An explicit body cost remains the authority, so two
 // ways of reporting one price cannot replace or charge it twice.
 func mediaUsageWithHeaders(usage *ai.Usage, headers http.Header) *ai.Usage {
-	if usage != nil && usage.Cost != nil {
+	if confirmedQuotedUsage(usage) {
 		return usage
 	}
 	header := usageFromHeaders(headers)
 	if usage == nil {
 		return header
 	}
+	usage.Cost = nil
 	if header != nil {
 		usage.Cost = header.Cost
 	}
@@ -739,7 +761,7 @@ func usageFromHeaders(headers http.Header) *ai.Usage {
 			continue
 		}
 		cost, err := strconv.ParseFloat(raw, 64)
-		if err == nil && cost >= 0 {
+		if err == nil && finiteNonnegative(cost) {
 			return &ai.Usage{Cost: &cost}
 		}
 	}
