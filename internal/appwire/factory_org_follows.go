@@ -1,0 +1,63 @@
+package appwire
+
+import (
+	"net/http"
+	"net/url"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+const FeatureTaskFollows = "task_follows"
+
+type followsListParams struct {
+	OrgConn
+	WS string `json:"ws"`
+}
+
+type followObjectParams struct {
+	followsListParams
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+func (p followObjectParams) path() (string, error) {
+	base, err := orgWorkstreamPath(p.WS)
+	if err != nil {
+		return "", err
+	}
+	if p.Kind != "task" {
+		return "", Errorf(CodeBadParams, "kind must be task")
+	}
+	id, err := orgSegment("id", p.ID)
+	return base + "/follows/task/" + url.PathEscape(id), err
+}
+
+func init() {
+	const list = "follows.list"
+	methods[list] = orgMethod[followsListParams, api.Follows](list, func(p followsListParams) (OrgRequest, error) {
+		base, err := orgWorkstreamPath(p.WS)
+		return OrgRequest{Method: http.MethodGet, Path: base + "/follows"}, err
+	})
+	const set = "follows.set"
+	type setParams struct {
+		followObjectParams
+		api.TaskFollow
+		Rev *int `json:"rev"`
+	}
+	methods[set] = orgMethod[setParams, api.Follow](set, func(p setParams) (OrgRequest, error) {
+		path, err := p.path()
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Rev == nil || p.On == nil {
+			return OrgRequest{}, Errorf(CodeBadParams, "rev and on are required")
+		}
+		rev, err := orgRev(*p.Rev, true)
+		return OrgRequest{Method: http.MethodPut, Path: path, Body: p.TaskFollow, IfMatch: rev}, err
+	})
+	const changes = "follows.changes"
+	methods[changes] = orgMethod[followObjectParams, api.FollowChanges](changes, func(p followObjectParams) (OrgRequest, error) {
+		path, err := p.path()
+		return OrgRequest{Method: http.MethodGet, Path: path + "/changes"}, err
+	})
+}

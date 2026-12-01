@@ -152,6 +152,18 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		for _, skill := range turn.Skills {
 			cfg.System += "\n\nOrganization skill " + strconv.Quote(skill.Name) + " (text instructions only):\n" + skill.Body
 		}
+		switch turn.Preferences.Tone {
+		case "direct":
+			cfg.System += "\nUse a direct tone when replying."
+		case "warm":
+			cfg.System += "\nUse a warm tone when replying."
+		}
+		switch turn.Preferences.BriefLength {
+		case "short":
+			cfg.System += "\nKeep briefs short."
+		case "detailed":
+			cfg.System += "\nInclude more detail in briefs."
+		}
 		agent, err := session.New(cfg)
 		if err != nil {
 			return serve.AgentTurnEnd{USD: helperUSD}, err

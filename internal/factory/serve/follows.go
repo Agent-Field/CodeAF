@@ -1,0 +1,106 @@
+package serve
+
+import (
+	"net/http"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+)
+
+func (h *Handler) followRoutes() {
+	h.route("/v1/workstreams/{id}/follows", map[string]http.HandlerFunc{http.MethodGet: h.listFollows})
+	h.route("/v1/workstreams/{id}/follows/task/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.setFollow})
+	h.route("/v1/workstreams/{id}/follows/task/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.followChanges})
+}
+
+func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool) api.Follow {
+	return api.Follow{Kind: "task", ID: t.ID, ParentID: t.WS, Following: on, Rev: t.Rev, FollowedRev: pos.FollowedRev, ReadPosition: pos.Read}
+}
+
+func (h *Handler) listFollows(w http.ResponseWriter, r *http.Request) {
+	ws, v, ok := h.findWorkstream(w, r)
+	if !ok || !h.followViewer(w, r, v) {
+		return
+	}
+	positions, err := h.config.Store.TaskFollowPositions(ws.ID, v.Handle)
+	if h.failed(w, err) {
+		return
+	}
+	out := api.Follows{Follows: []api.Follow{}}
+	if len(positions) == 0 {
+		h.write(w, http.StatusOK, out)
+		return
+	}
+	all, err := h.readTasks(r, ws)
+	if h.failed(w, err) {
+		return
+	}
+	for _, task := range all {
+		if pos, follow := positions[task.ID]; follow {
+			out.Follows = append(out.Follows, followTaskRow(task, pos, true))
+		}
+	}
+	h.write(w, http.StatusOK, out)
+}
+
+func (h *Handler) followViewer(w http.ResponseWriter, r *http.Request, v Viewer) bool {
+	_, agent := agentCallOf(r)
+	if v.Handle == "" || v.Agent != nil || agent {
+		h.fail(w, http.StatusForbidden, "only a signed-in person can follow a task")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) setFollow(w http.ResponseWriter, r *http.Request) {
+	ws, v, task, _, ok := h.oneTask(w, r)
+	if !ok || !h.followViewer(w, r, v) {
+		return
+	}
+	if _, job := factory.IsJobTask(task.ID); job {
+		h.fail(w, http.StatusUnprocessableEntity, "This route follows workstream tasks")
+		return
+	}
+	rev, ok := h.ifMatch(w, r)
+	if !ok {
+		return
+	}
+	var body api.TaskFollow
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.On == nil {
+		h.fail(w, http.StatusUnprocessableEntity, "on is required")
+		return
+	}
+	if h.taskRefused(w, h.config.Store.SetTaskFollowingAt(ws.ID, task.ID, v.Handle, *body.On, rev)) {
+		return
+	}
+	positions, err := h.config.Store.TaskFollowPositions(ws.ID, v.Handle)
+	if h.failed(w, err) {
+		return
+	}
+	pos, on := positions[task.ID]
+	h.write(w, http.StatusOK, followTaskRow(task, pos, on))
+}
+
+func (h *Handler) followChanges(w http.ResponseWriter, r *http.Request) {
+	ws, v, task, _, ok := h.oneTask(w, r)
+	if !ok || !h.followViewer(w, r, v) {
+		return
+	}
+	positions, err := h.config.Store.TaskFollowPositions(ws.ID, v.Handle)
+	if h.failed(w, err) {
+		return
+	}
+	pos, on := positions[task.ID]
+	if !on {
+		h.fail(w, http.StatusNotFound, "This task is not followed")
+		return
+	}
+	changes, err := h.config.Store.VisibleTaskFollowChanges(ws.ID, task.ID, v.Handle)
+	if !h.failed(w, err) {
+		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true), Changes: changes})
+	}
+}

@@ -1,0 +1,124 @@
+package serve
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+)
+
+const afiTaskEdits = "task_edits"
+const afiPreferences = "preferences"
+
+func (h *Handler) afiSettingsViewer(w http.ResponseWriter, r *http.Request) (string, wsViewer, bool) {
+	ws, v, ok := h.findWorkstream(w, r)
+	if !ok {
+		return "", v, false
+	}
+	if _, isAgent := agentCallOf(r); v.Handle == "" || v.Agent != nil || isAgent {
+		h.fail(w, http.StatusForbidden, "Afi settings need a signed-in person")
+		return "", v, false
+	}
+	return ws.ID, v, true
+}
+
+func (h *Handler) afiSettingSaved(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, store.ErrAfiSettingStale) {
+		h.fail(w, http.StatusPreconditionFailed, err.Error())
+		return false
+	}
+	return !h.failed(w, err)
+}
+
+func (h *Handler) afiTaskPermission(ws, viewer string) (api.AfiPermission, error) {
+	p := api.AfiPermission{Mode: "do_it"}
+	rev, err := h.config.Store.AfiSetting(ws, viewer, afiTaskEdits, &p)
+	p.Rev = rev
+	return p, err
+}
+
+func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
+	ws, v, ok := h.afiSettingsViewer(w, r)
+	if !ok {
+		return
+	}
+	if r.PathValue("action") != afiTaskEdits {
+		h.fail(w, http.StatusNotFound, "This Afi action has no policy on this server")
+		return
+	}
+	p, err := h.afiTaskPermission(ws, v.Handle)
+	if h.failed(w, err) {
+		return
+	}
+	if r.Method == http.MethodPut {
+		rev, ok := h.ifMatch(w, r)
+		if !ok {
+			return
+		}
+		var body api.AfiPermissionSet
+		if !h.decode(w, r, &body, false) {
+			return
+		}
+		switch body.Mode {
+		case "ask", "do_it", "never":
+		default:
+			h.fail(w, http.StatusUnprocessableEntity, "mode must be ask, do_it or never")
+			return
+		}
+		p = api.AfiPermission{Mode: body.Mode, Rev: rev + 1, AuditID: h.newTaskID("ap_")()}
+		if !h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, afiTaskEdits, rev, p, p.AuditID)) {
+			return
+		}
+	}
+	space, found, err := h.config.Store.Workstream(ws)
+	if h.failed(w, err) {
+		return
+	}
+	p.Effective = p.Mode == "do_it" && found && v.canWrite(space) && !space.Space && space.ArchivedAt == nil
+	h.write(w, http.StatusOK, p)
+}
+
+func (h *Handler) readAfiPreferences(ws, viewer string) (api.AfiPreferences, error) {
+	p := api.AfiPreferences{}
+	rev, err := h.config.Store.AfiSetting(ws, viewer, afiPreferences, &p.AfiPreferencesSet)
+	p.Rev = rev
+	return p, err
+}
+
+func (h *Handler) afiPreference(w http.ResponseWriter, r *http.Request) {
+	ws, v, ok := h.afiSettingsViewer(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodGet {
+		p, err := h.readAfiPreferences(ws, v.Handle)
+		if !h.failed(w, err) {
+			h.write(w, http.StatusOK, p)
+		}
+		return
+	}
+	rev, ok := h.ifMatch(w, r)
+	if !ok {
+		return
+	}
+	var body api.AfiPreferencesSet
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	switch body.Tone {
+	case "", "direct", "warm":
+	default:
+		h.fail(w, http.StatusUnprocessableEntity, "tone must be direct or warm")
+		return
+	}
+	switch body.BriefLength {
+	case "", "short", "standard", "detailed":
+	default:
+		h.fail(w, http.StatusUnprocessableEntity, "brief_length must be short, standard or detailed")
+		return
+	}
+	if h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, afiPreferences, rev, body, "")) {
+		h.write(w, http.StatusOK, api.AfiPreferences{AfiPreferencesSet: body, Rev: rev + 1})
+	}
+}

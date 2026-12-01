@@ -72,6 +72,7 @@ type AgentTurn struct {
 	// Model overrides the configured model for this turn only.
 	Model       string
 	SpendCapUSD float64
+	Preferences api.AfiPreferencesSet
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
@@ -256,6 +257,12 @@ type agentDesk struct {
 }
 
 func (h *Handler) agentRoutes() {
+	h.attentionRoutes()
+	h.followRoutes()
+	h.route("/v1/workstreams/{id}/agent/permissions/{action}", map[string]http.HandlerFunc{http.MethodGet: h.afiPermission, http.MethodPut: h.afiPermission})
+	h.route("/v1/workstreams/{id}/agent/preferences", map[string]http.HandlerFunc{http.MethodGet: h.afiPreference, http.MethodPut: h.afiPreference})
+	h.route("/v1/workstreams/{id}/agent/turns/{turn}/effects", map[string]http.HandlerFunc{http.MethodGet: h.getAfiTurnEffects})
+	h.route("/v1/workstreams/{id}/agent/turns/{turn}/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoAfiTurn})
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
@@ -639,7 +646,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		h.chatTouched(seat, text)
 	}
 	h.publishAgent(seat, api.AgentEvent{AgentState: &state})
-	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
+	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, chat: chat, turn: turn, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
 	if persona != nil {
 		door.agent = persona.ID
 	}
@@ -688,7 +695,16 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 		return
 	}
-	end, err := h.config.WorkstreamAgent(ctx, run)
+	var end AgentTurnEnd
+	var err error
+	if run.Agent == nil && run.Org == nil {
+		var p api.AfiPreferences
+		p, err = h.readAfiPreferences(run.Workstream, run.Asker)
+		run.Preferences = p.AfiPreferencesSet
+	}
+	if err == nil {
+		end, err = h.config.WorkstreamAgent(ctx, run)
+	}
 	if err == nil && ctx.Err() == nil && len(run.Skills) != 0 {
 		h.recordChatSkillUsage(run)
 	}
@@ -802,13 +818,14 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 // ── the door the agent reads and writes through ──
 
 type agentDoor struct {
-	refMu    sync.Mutex
-	refs     replyrefs.List
-	h        *Handler
-	id       string
-	asker    string
-	agent    string
-	operator bool
+	refMu      sync.Mutex
+	refs       replyrefs.List
+	h          *Handler
+	id         string
+	asker      string
+	agent      string
+	chat, turn string
+	operator   bool
 	// wrote is set for a task's run alone: the files the run made or rewrote,
 	// so a run that ends having written its work is not called a failure
 	// (finishTaskRun). A person's conversation leaves it nil.

@@ -399,3 +399,13 @@ Retry keeps the owner, starts a separate attempt and retains the earlier
 failure, results, check and handoff. It needs a free run slot. A quoted retry
 stops at its limits and requires another estimate to continue after a failure.
 It does not restart itself on a provider error or server restart.
+
+## Follow task changes and see what needs attention
+
+Your task follows and thread read positions are private to you. Followed
+tasks show new thread activity. Opening a task's thread marks it read.
+
+Work can point to an open Ask you can answer or the next approval in a
+Factory job. The engine estimates when an approval may be ready only
+when it has at least three matching observations from jobs you can see
+in the same workstream.
