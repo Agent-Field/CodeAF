@@ -38,6 +38,23 @@ func TestQARealStartupCredentialDigestsCanJoin(t *testing.T) {
 	}
 }
 
+func TestOpeningPersonalCollectionsPreservesPairingUntilOneIsCreated(t *testing.T) {
+	home := t.TempDir()
+	vault := knowledge.Open(home)
+	if _, err := vault.Status(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := identity.Joinable(home); err != nil || !ok {
+		t.Fatalf("an empty Personal Library prevented pairing: %v, %v", ok, err)
+	}
+	if _, err := vault.CreateCollection("My research"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := identity.Joinable(home); err != nil || ok {
+		t.Fatalf("a saved personal collection must prevent pairing: %v, %v", ok, err)
+	}
+}
+
 const startupChat = "v3/projects/project/chat/.cell"
 
 func startupFile(t *testing.T, home, name, text string) {
