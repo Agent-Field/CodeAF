@@ -187,14 +187,14 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(place.Tasks()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(place.Tasks(), []byte(`{"type":"tasks","version":1,"seq":31,"runs":[{"id":31,"title":"Review launch","state":"done","planTask":"t-31"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(place.Tasks(), []byte(`{"type":"tasks","version":1,"seq":31,"runs":[{"id":31,"title":"Review launch","report":"Copy the full prompt, this is not the title.","state":"done","planTask":"t-31"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	trajectory := filepath.Join(plandb.TaskDir(place.Dir, "31"), "trajectory.jsonl")
 	if err := os.MkdirAll(filepath.Dir(trajectory), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(trajectory, []byte(`{"kind":"step","step":1,"tool":"bash","command":"Copy cover"}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(trajectory, []byte(`{"kind":"step","step":1,"tool":"share_deliverable","command":"{\"operation_id\":\"share-lantern-default-1\",\"paths\":[\"lantern-default.jpg\"]}"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	params.TaskID, params.StepID = other.ID+":31", "trajectory:1"
@@ -265,6 +265,11 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	if image.TaskID != params.TaskID || image.StepID != params.StepID || image.StepOrdinal != 1 || image.StepCount != 1 {
 		t.Fatalf("generated media attribution = %+v", image)
 	}
+	got, err := b.GetMedia(a.ID, image.ID)
+	if err != nil || got.TaskTitle != "Review launch" || got.StepTitle != "Share deliverable" || got.StepOrdinal != 1 || got.StepCount != 1 {
+		t.Fatalf("compact media labels = title %q, step %q, %d of %d, %v", got.TaskTitle, got.StepTitle, got.StepOrdinal, got.StepCount, err)
+	}
+
 	if !finished || !unknown {
 		t.Fatalf("originating chat receipts miss a charged attachment or interruption: %s", raw)
 	}

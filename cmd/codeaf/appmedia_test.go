@@ -382,7 +382,7 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	conv := &fakeConversation{appTasks: []session.AppTaskView{{
 		ID: "31", Title: "Review launch", Step: 4, Steps: []session.AppTaskStep{
 			{Call: "first", Target: "Read brief"}, {Call: "cover", Target: "Live cover"},
-			{Call: "third", Target: "Check artwork"}, {Call: "last", Target: "Publish"},
+			{Call: "third", Tool: "read", Target: "Check artwork"}, {Call: "last", Target: "Publish"},
 		},
 	}}}
 	conv.mediaTask = &conv.appTasks[0]
@@ -508,9 +508,9 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 			}
 			want := labels{ID: row.id}
 			if row.wantLabels {
-				want = labels{row.id, "Review launch", "Draft cover", 2, 2}
+				want = labels{row.id, "Review launch", "Run command", 2, 2}
 				if row.id == liveID {
-					want = labels{row.id, "Review launch", "Check artwork", 0, 0}
+					want = labels{row.id, "Review launch", "Read", 0, 0}
 				}
 			}
 			if got != want {

@@ -81,7 +81,7 @@ func (b *appBackend) mediaTaskProvenance(ctx context.Context, agent, owner strin
 		}
 		out.TaskTitle = clipUTF8Bytes(redact.Secrets(strings.TrimSpace(title)), 240)
 		if at := appMediaStepIndex(task.Steps, out.StepID); at >= 0 {
-			out.StepTitle = clipUTF8Bytes(redact.Secrets(appStepTitle(task.Steps[at])), 240)
+			out.StepTitle = appStepActionTitle(task.Steps[at])
 			if task.StepsKnown {
 				out.StepOrdinal, out.StepCount = at+1, len(task.Steps)
 			}

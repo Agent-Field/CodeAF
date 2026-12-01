@@ -255,3 +255,25 @@ func ids(log []appwire.Entry) string {
 	}
 	return strings.Join(out, " ")
 }
+
+func TestTaskShareStepUsesDisplayCopyInsteadOfItsReceipt(t *testing.T) {
+	const args = `{"operation_id":"share-lantern-default-1","paths":["lantern-default.jpg"]}`
+	const receipt = `{"operation_id":"share-lantern-default-1","status":"accepted"}`
+	conv := &fakeConversation{appTasks: []session.AppTaskView{{
+		ID: "1", Title: "Share lantern", State: "done", StepsKnown: true,
+		Steps: []session.AppTaskStep{{
+			ID: "trajectory:1", Tool: "share_deliverable", Source: session.AppStepTrajectory,
+			Command: args, Args: args, Detail: receipt, Tail: []string{receipt}, OK: boolAt(true),
+		}},
+	}}}
+	backend, _, agent := workBackend(t, conv)
+	page, err := backend.GetTask(agent.ID + ":1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := entriesOfKind(page.Log, appwire.EntryTool)
+	if len(steps) != 1 || steps[0].Title != "Share deliverable" || steps[0].Detail != "" ||
+		steps[0].ToolFacts.Input != nil || len(steps[0].ToolFacts.Tail) != 0 || steps[0].OK == nil || !*steps[0].OK {
+		t.Fatalf("task share step = %+v", steps)
+	}
+}
