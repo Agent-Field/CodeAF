@@ -137,7 +137,9 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	// the action finds them ([Agent.runRowBrief]): the row's own, else its
 	// store's, which the detail above read into the view, else its pending
 	// start's. It names the run that took its work on once it was retried.
-	view.Retryable = runRowOffersRetryWith(row, view.Brief)
+	// An empty orchestration has its own retry road and carries its offer
+	// directly on the notice.
+	view.Retryable = view.Retryable || runRowOffersRetryWith(row, view.Brief)
 	if row.RetriedAs != 0 {
 		view.RetriedAs = strconv.FormatUint(row.RetriedAs, 10)
 	}
