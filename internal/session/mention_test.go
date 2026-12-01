@@ -110,3 +110,29 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+func TestMorningBriefUsesMentionAsRecordedText(t *testing.T) {
+	fixture := newTeamFixture(t, true)
+	const task = `"Review @parser"`
+	seen := false
+	completer := &scriptedCompleter{steps: []step{
+		func(_ context.Context, messages []ai.Message) (*ai.Response, error) {
+			got := messageContentText(messages[len(messages)-1])
+			if got != task {
+				t.Errorf("brief facts were expanded: %q", got)
+			}
+			seen = true
+			return textResponse("Reviewed."), nil
+		},
+	}}
+	agent := teamAgent(t, fixture, fixture.manager, completer, func(cfg *Config) {
+		cfg.automationReadOnlyBrief = true
+	})
+	if agent.mentionNote(task) == "" {
+		t.Fatal("the fixture needs a mention an ordinary submission would expand")
+	}
+	collect(t, mustSubmit(t, agent, task))
+	if !seen {
+		t.Fatal("the brief did not reach the model")
+	}
+}

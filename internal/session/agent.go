@@ -1212,22 +1212,26 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 	// A @ team or chat in the words is a reference, and the model needs a
 	// bounded digest of it (mention.go). The journal keeps the words as typed.
 	said := text
-	if note := a.mentionNote(text); note != "" {
-		text = text + "\n\n" + note
-	}
-	// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
-	// states why it is pushed rather than asked for). The digest is read here,
-	// on the person's own door, and nowhere else: a wake note, a job's ending
-	// and a steer are not sentences that can change what a task should do, and
-	// the block is the empty string whenever no run is live, which is every turn
-	// of most conversations.
-	if digest := a.planDigest(); digest != "" {
-		user := planDigested(digest, text)
-		user.said = said
-		user.person = person
-		user.answer = answer
-		user.fromPerson = !answer
-		return a.submitUser(ctx, user)
+	// A read-only brief carries a fixed set of recorded facts. Treat mentions
+	// and skill names in those facts as data instead of expanding them.
+	if !a.config.automationReadOnlyBrief {
+		if note := a.mentionNote(text); note != "" {
+			text = text + "\n\n" + note
+		}
+		// A PERSON'S TURN OPENS ON WHAT IS RUNNING, while anything is (plandigest.go
+		// states why it is pushed rather than asked for). The digest is read here,
+		// on the person's own door, and nowhere else: a wake note, a job's ending
+		// and a steer are not sentences that can change what a task should do, and
+		// the block is the empty string whenever no run is live, which is every turn
+		// of most conversations.
+		if digest := a.planDigest(); digest != "" {
+			user := planDigested(digest, text)
+			user.said = said
+			user.person = person
+			user.answer = answer
+			user.fromPerson = !answer
+			return a.submitUser(ctx, user)
+		}
 	}
 	user := userText(text)
 	if text != said {
@@ -1270,7 +1274,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	// message that arrives mid-turn is journaled like any other, and what the
 	// journal keeps is what the person said — the block rides the message the
 	// model reads and nothing else.
-	if user.bash == "" {
+	if user.bash == "" && !a.config.automationReadOnlyBrief {
 		a.attachTurnSkillsLocked(&user)
 	}
 	if a.running {
