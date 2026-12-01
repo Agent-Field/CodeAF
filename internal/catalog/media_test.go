@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -737,6 +738,33 @@ func TestImageEndpointPricesRefuseWhatTheyCannotVouchFor(t *testing.T) {
 	}
 	if router.total() != before {
 		t.Error("a refused lookup still made a request")
+	}
+}
+
+func TestImageEndpointQuoteRatesKeepUnboundedComponents(t *testing.T) {
+	router := newMediaRouter(t, map[string]mediaReply{
+		"/api/v1/images/models/a/mixed/endpoints": okReply(`{"endpoints":[
+			{"provider_slug":"route","pricing":[
+				{"billable":"output_image","unit":"image","cost_usd":0.02},
+				{"billable":"output_image","unit":"token","cost_usd":0.000008},
+				{"billable":"service_fee","unit":"call"}
+			]},
+			{"provider_name":"Display name only","pricing":[{"billable":"output_image","unit":"image","cost_usd":0.01}]}
+		]}`),
+	})
+	options := Options{BaseURL: DefaultBaseURL, HTTPClient: router.client()}
+	prices, err := ImageEndpointQuoteRates(context.Background(), options, "a/mixed")
+	if err != nil || len(prices) != 3 {
+		t.Fatalf("quote rates = %+v, %v", prices, err)
+	}
+	for _, price := range []MediaPrice{
+		{Provider: "route"},
+		{Provider: "route", Billable: "image_output", Unit: "image", USD: 0.02},
+		{Provider: "route", Billable: "image_output", Unit: "token", USD: 0.000008},
+	} {
+		if !slices.Contains(prices, price) {
+			t.Errorf("missing quote component %+v in %+v", price, prices)
+		}
 	}
 }
 

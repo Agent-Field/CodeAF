@@ -5141,7 +5141,6 @@ reads expose the current evidence confirmation date when one was recorded.
 
 Events include `models.availability_changed` for fresh evidence on a named model and provider.
 
-
 ### Pictures in chat
 
 The `pictures.chat_quote` hello feature covers both methods. Null `model`
@@ -5157,4 +5156,8 @@ quote and client ID replays the saved receipt. A new client ID requires a new
 quote. `entry.added` and `agents.entries` carry the accepted and terminal
 receipts in the originating chat. The terminal entry references the accepted
 entry and includes saved image attachments and `picture.actual_usd` when the
-provider reported a charge. Existing render events track provider progress.
+provider reported a charge. The request ID is the `call` on existing
+`render.changed` events. After an interruption, an acceptance without a
+terminal receipt reads as `unknown`. It remains replayable without dispatching
+another request. Factory job chats use their existing job turn to generate
+images so job spending stays under its own budget authority.

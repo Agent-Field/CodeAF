@@ -32,6 +32,8 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 		}, Usage: &ai.Usage{Cost: &cost}},
 	}
 	b, w, rec := newScopeWire(t)
+	var clockShift atomic.Int64
+	b.now = func() time.Time { return time.Now().Add(time.Duration(clockShift.Load())) }
 	b.open = func(ask appOpenAsk) (*appConn, error) {
 		return appOpenAssembled(remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript}, func(remote.Hello) (*remote.Engine, error) {
 			cfg := v3TestConfig(ask.Workspace, session.Place{Dir: filepath.Dir(ask.Transcript)})
@@ -131,6 +133,11 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	repriced.Store(false)
 
 	q = quote()
+	clockShift.Store(int64(3 * time.Minute))
+	ask(a.ID, q.ID, "expired", appwire.CodeConflict)
+	clockShift.Store(0)
+
+	q = quote()
 	chat, err := b.find(a.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +156,20 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	}
 	ask(a.ID, unbounded.ID, "unpriced", appwire.CodeConflict)
 	unpriced.Store(false)
+
+	q = quote()
+	var budget interface{ SetSpendRail(float64) error }
+	b.locked(func() { budget = chat.live.conn.Conv.(interface{ SetSpendRail(float64) error }) })
+	if err := budget.SetSpendRail(0.02); err != nil {
+		t.Fatal(err)
+	}
+	ask(a.ID, q.ID, "above-conversation-limit", appwire.CodeConflict)
+	if err := budget.SetSpendRail(0); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEAF_DAILY_BUDGET", "0.02")
+	ask(a.ID, q.ID, "above-daily-limit", appwire.CodeConflict)
+	t.Setenv("CODEAF_DAILY_BUDGET", "")
 	select {
 	case got := <-requests:
 		t.Fatalf("a refusal reached the provider: %+v", got)
@@ -171,6 +192,11 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 		t.Fatal("no image request")
 	}
 	rec.waitFor(t, 10*time.Second, func(name string, data any) bool {
+		event, ok := data.(appwire.RenderChanged)
+		return name == appwire.EventRenderChanged && ok && event.Agent == a.ID &&
+			event.Render.Call == result.RequestID && event.Render.State == "running"
+	})
+	rec.waitFor(t, 10*time.Second, func(name string, data any) bool {
 		row, ok := data.(appwire.EntryAdded)
 		return name == appwire.EventEntryAdded && ok && row.Entry.Picture != nil &&
 			row.Entry.Picture.RequestID == result.RequestID && row.Entry.Picture.State == appwire.ChatPictureFinished
@@ -179,6 +205,13 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 		t.Fatalf("replay = %+v, want %+v", again, result)
 	}
 	ask(a.ID, q.ID, "another-client", appwire.CodeConflict)
+	orphan := appwire.Entry{
+		ID: "picture:interrupted", Agent: a.ID, At: time.Now(), Kind: appwire.EntryReceipt,
+		Picture: &appwire.ChatPictureReceipt{RequestID: "interrupted", State: appwire.ChatPictureAccepted},
+	}
+	if err := b.keepPictureEntry(chat.transcript, orphan, "interrupted-quote"); err != nil {
+		t.Fatal(err)
+	}
 	raw, refusal = w.call("agents.entries", map[string]any{"id": a.ID})
 	if refusal != nil {
 		t.Fatal(refusal)
@@ -187,11 +220,17 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	if err := json.Unmarshal(raw, &page); err != nil {
 		t.Fatal(err)
 	}
+	var unknown, finished bool
 	for _, row := range page.Entries {
+		if row.ID == orphan.ID && row.Picture != nil && row.Picture.State == appwire.ChatPictureUnknown {
+			unknown = true
+		}
 		if row.Ref == result.EntryID && row.Picture != nil && row.Picture.ActualUSD != nil &&
 			*row.Picture.ActualUSD == cost && len(row.Attachments) == 1 && row.Attachments[0].Media.SHA256 != "" {
-			return
+			finished = true
 		}
 	}
-	t.Fatalf("originating chat has no charged result with an attachment: %s", raw)
+	if !finished || !unknown {
+		t.Fatalf("originating chat receipts miss a charged attachment or interruption: %s", raw)
+	}
 }

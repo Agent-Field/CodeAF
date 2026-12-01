@@ -964,7 +964,7 @@ type appBackend struct {
 // appAgent is every agent this process has heard of: listed off the disk,
 // created or opened. live is nil while no conversation is held for it.
 type appAgent struct {
-	pictureRunning bool // guarded by the backend mutex
+	pictureRequest string // guarded by the backend mutex
 	hosted         *appHostedRef
 	// syncGate keeps startup facts ahead of later live drive notices.
 	syncGate      sync.Mutex
@@ -1134,6 +1134,7 @@ type appFirst struct {
 
 // appLive is one conversation the process holds.
 type appLive struct {
+	pictureEpoch string // guarded by the owning agent gate
 	// replayJobs holds history facts recovered once, before the standing lane opens.
 	replayJobs map[int]session.JobNotice
 
@@ -2894,7 +2895,7 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		switch {
 		case live == nil:
 			refused = appwire.Errorf(appwire.CodeEngine, "the conversation was let go before the turn could start")
-		case a.pictureRunning:
+		case a.pictureRequest != "":
 			refused = appwire.Errorf(appwire.CodeBusy, "wait for the chat picture request to finish")
 		case live.running:
 			refused = appwire.Errorf(appwire.CodeBusy, "this agent is already working on a turn")
@@ -4200,10 +4201,13 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		}
 	}
 	err = appRecords.WithRecord(transcript, func(record session.Record) error {
+		var activePicture string
+		b.locked(func() { activePicture = a.pictureRequest })
 		footers, err := b.readAppFooters(transcript)
 		if err != nil {
 			return err
 		}
+		appMarkInterruptedPictures(footers, activePicture)
 		notes := func() (*appNoticeReader, error) { return b.noticeLog().Reader(id) }
 		rows, _ := session.ReadProcessNotices(transcript)
 		jobs := make(map[int]session.JobNotice, len(rows))

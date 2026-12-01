@@ -12,6 +12,7 @@ const (
 	ChatPictureAccepted = "accepted"
 	ChatPictureFinished = "finished"
 	ChatPictureFailed   = "failed"
+	ChatPictureUnknown  = "unknown"
 )
 
 type ChatPictureQuoteParams struct {

@@ -30,13 +30,13 @@ const (
 type appChatPictureRenderer interface {
 	ChatPictureModel(string) (string, error)
 	AdmitChatPicture(string, float64) (func(*float64), error)
-	RenderChatPicture(context.Context, string, string, session.GenerateImageArgs, []provider.ImageReference) session.ChatPictureResult
+	RenderChatPicture(context.Context, session.ChatPictureRender) session.ChatPictureResult
 }
 
 type appChatPictureQuote struct {
 	view        appwire.ChatPictureQuote
 	input       appwire.ChatPictureQuoteParams
-	live        *appLive
+	epoch       string
 	transcript  string
 	revision    os.FileInfo
 	inputDigest [32]byte
@@ -76,7 +76,12 @@ func (b *appBackend) QuoteChatPicture(p appwire.ChatPictureQuoteParams) (appwire
 	view := appwire.ChatPictureQuote{ID: rand.Text(), Model: model}
 	view.Provider, view.EstimatedUSD = b.chatPicturePrice(model, p)
 	view.ExpiresAt = b.now().UTC().Add(appChatQuoteTTL)
-	quote := appChatPictureQuote{view: view, input: p, live: live, transcript: transcript, revision: rev, inputDigest: digest}
+	if live.pictureEpoch == "" {
+		live.pictureEpoch = rand.Text()
+	}
+	quote := appChatPictureQuote{
+		view: view, input: p, epoch: live.pictureEpoch, transcript: transcript, revision: rev, inputDigest: digest,
+	}
 	b.pictureMu.Lock()
 	defer b.pictureMu.Unlock()
 	for id, old := range b.pictureQuotes {
@@ -140,7 +145,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	b.pictureMu.Lock()
 	quote, ok := b.pictureQuotes[p.QuoteID]
 	b.pictureMu.Unlock()
-	if !ok || quote.live != live || quote.input.Agent != p.Agent || quote.transcript != transcript || !b.now().Before(quote.view.ExpiresAt) {
+	if !ok || quote.epoch != live.pictureEpoch || quote.input.Agent != p.Agent || quote.transcript != transcript || !b.now().Before(quote.view.ExpiresAt) {
 		return out, staleChatPicture()
 	}
 	if quote.view.EstimatedUSD == nil {
@@ -161,7 +166,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	if maker != quote.view.Provider || usd == nil || *usd != *quote.view.EstimatedUSD || !b.now().Before(quote.view.ExpiresAt) {
 		return out, staleChatPicture()
 	}
-	if err := b.workAllowed(a); err != nil {
+	if _, _, err := b.pictureConversation(a); err != nil {
 		return out, err
 	}
 	if !quote.matchesRevision() {
@@ -174,6 +179,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	started := false
 	defer func() {
 		if !started {
+			b.locked(func() { a.pictureRequest = "" })
 			release(nil)
 		}
 	}()
@@ -184,24 +190,34 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 		ID: entryID, Agent: p.Agent, Kind: appwire.EntryReceipt, At: b.now().UTC(),
 		Text: quote.input.Prompt, ClientID: p.ClientID, Picture: &receipt,
 	}
+	b.locked(func() { a.pictureRequest = receipt.RequestID })
 	if err := b.keepPictureEntry(transcript, entry, p.QuoteID); err != nil {
 		return out, appEngineError(err)
 	}
 	b.pictureMu.Lock()
 	delete(b.pictureQuotes, p.QuoteID)
 	b.pictureMu.Unlock()
-	b.locked(func() { a.pictureRunning = true })
 	live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: entry})
 	end := endRead
 	endRead, started = nil, true
 	guard.Go("app/chat-picture", func() {
 		defer end()
-		defer b.locked(func() { a.pictureRunning = false })
+		var actual *float64
+		var terminalID string
+		defer func() {
+			release(actual)
+			b.locked(func() { a.pictureRequest = "" })
+			if terminalID != "" {
+				b.emitAppFooter(a, terminalID)
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), appPictureRenderTime)
 		defer cancel()
-		result := live.conn.chatPictures.RenderChatPicture(ctx, model, maker, args, refs)
-		release(result.ActualUSD)
-		b.finishChatPicture(a, transcript, entry, receipt, result)
+		result := live.conn.chatPictures.RenderChatPicture(ctx, session.ChatPictureRender{
+			ID: receipt.RequestID, Model: model, Endpoint: maker, Args: args, References: refs,
+		})
+		actual = result.ActualUSD
+		terminalID = b.finishChatPicture(transcript, entry, receipt, result)
 	})
 	return appwire.ChatPictureAskResult{RequestID: receipt.RequestID, EntryID: entryID}, nil
 }
@@ -213,7 +229,7 @@ func (b *appBackend) pictureConversation(a *appAgent) (*appLive, string, error) 
 	b.locked(func() {
 		live, transcript = a.live, a.transcript
 		unavailable = a.hosted != nil || a.liveRemote != nil || a.heldKeyboard != nil || b.closing
-		busy = a.pictureRunning || live != nil && live.running
+		busy = a.pictureRequest != "" || live != nil && live.running
 	})
 	if unavailable {
 		return nil, "", appwire.Errorf(appwire.CodeConflict, "picture requests require the local chat owner")
@@ -417,8 +433,18 @@ func appReadPictureInput(path string, limit int64) ([]byte, error) {
 
 func (b *appBackend) pictureHistory(agent, transcript string) (map[string]appwire.Attachment, error) {
 	rows := make(map[string]appwire.Attachment)
+	kept, err := b.readAppFooters(transcript)
+	if err != nil {
+		return nil, appEngineError(err)
+	}
 	if err := appRecords.WithRecord(transcript, func(record session.Record) error {
-		for _, entry := range appEntriesOf(agent, appRecordItems(record), b.now(), nil) {
+		items := appRecordItems(record)
+		entries, from := appEntryShapes(agent, items, b.now(), nil)
+		entries, _ = appInsertFooters(entries, from, kept, items)
+		for _, entry := range entries {
+			if entry.Agent != agent {
+				continue
+			}
 			for _, attach := range entry.Attachments {
 				if attach.ID != "" {
 					rows[attach.ID] = attach
@@ -429,17 +455,6 @@ func (b *appBackend) pictureHistory(agent, transcript string) (map[string]appwir
 	}); err != nil {
 		return nil, appEngineError(err)
 	}
-	kept, err := b.readAppFooters(transcript)
-	if err != nil {
-		return nil, appEngineError(err)
-	}
-	for _, f := range kept {
-		if f.Entry.Agent == agent && f.Entry.Picture != nil {
-			for _, attach := range f.Entry.Attachments {
-				rows[attach.ID] = attach
-			}
-		}
-	}
 	return rows, nil
 }
 
@@ -447,7 +462,7 @@ func (b *appBackend) keepPictureEntry(transcript string, entry appwire.Entry, qu
 	return b.keepEntriesInTranscript(transcript, entry.Agent, []appwire.Entry{entry}, "", appKeptFooter{PictureQuote: quote})
 }
 
-func (b *appBackend) finishChatPicture(a *appAgent, transcript string, accepted appwire.Entry, receipt appwire.ChatPictureReceipt, result session.ChatPictureResult) {
+func (b *appBackend) finishChatPicture(transcript string, accepted appwire.Entry, receipt appwire.ChatPictureReceipt, result session.ChatPictureResult) string {
 	receipt.State, receipt.ActualUSD = appwire.ChatPictureFinished, result.ActualUSD
 	entry := appwire.Entry{
 		ID: accepted.ID + ":result", Agent: accepted.Agent, Ref: accepted.ID,
@@ -465,7 +480,28 @@ func (b *appBackend) finishChatPicture(a *appAgent, transcript string, accepted 
 	}
 	if err := b.keepPictureEntry(transcript, entry, ""); err != nil {
 		recordFinalSaveFailure(err)
-		return
+		return ""
 	}
-	b.emitAppFooter(a, entry.ID)
+	return entry.ID
+}
+
+// An interrupted acceptance remains replayable; a read does not claim the
+// lost caller stopped the provider or that the provider charged nothing.
+func appMarkInterruptedPictures(kept []appKeptFooter, active string) {
+	terminal := make(map[string]bool)
+	for _, footer := range kept {
+		entry := footer.Entry
+		if entry.Picture != nil && entry.Ref != "" {
+			terminal[entry.Ref] = true
+		}
+	}
+	for i := range kept {
+		entry := &kept[i].Entry
+		if receipt := entry.Picture; receipt != nil && receipt.State == appwire.ChatPictureAccepted &&
+			receipt.RequestID != active && !terminal[entry.ID] {
+			updated := *receipt
+			updated.State = appwire.ChatPictureUnknown
+			entry.Picture = &updated
+		}
+	}
 }

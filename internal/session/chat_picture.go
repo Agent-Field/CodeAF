@@ -96,14 +96,21 @@ func (a *Agent) AdmitChatPicture(model string, estimate float64) (func(*float64)
 }
 
 // RenderChatPicture uses the existing render ledger and artifact index.
-func (a *Agent) RenderChatPicture(ctx context.Context, model, maker string, args GenerateImageArgs, references []provider.ImageReference) ChatPictureResult {
+type ChatPictureRender struct {
+	ID, Model, Endpoint string
+	Args                GenerateImageArgs
+	References          []provider.ImageReference
+}
+
+func (a *Agent) RenderChatPicture(ctx context.Context, p ChatPictureRender) ChatPictureResult {
 	var out ChatPictureResult
 	if a.config.Media == nil || a.CheckWork() != nil {
 		out.Failed = true
 		return out
 	}
+	ctx = withCallID(ctx, p.ID)
 	_, out.Failed = GenerateImage(ctx, ImageGen{
-		Client: a.config.Media, DefaultModel: model, maker: maker, references: references,
+		Client: a.config.Media, DefaultModel: p.Model, maker: p.Endpoint, references: p.References,
 		Workspace: a.config.Workspace, Directory: ImagesDir(a.config.Place, a.config.Workspace),
 		attempt: a.beginImageAttempt,
 		Account: func(model string, usage *ai.Usage) {
@@ -113,10 +120,11 @@ func (a *Agent) RenderChatPicture(ctx context.Context, model, maker string, args
 			}
 		},
 		RecordMedia: func(path, prompt string, fact MediaFact) {
+			fact = fact.WithMade(madeBy(ctx, nil))
 			a.recordImageMedia(path, prompt, fact)
 			out.Files = append(out.Files, fact)
 		},
-	}, args)
+	}, p.Args)
 	return out
 }
 
