@@ -46,8 +46,16 @@ func TestLiveChatPictureUsesBoundedQuote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.pictureChatRates = func(ctx context.Context, picked string) ([]catalog.ChatImageRates, error) {
-		return catalog.ChatImageEndpointRates(ctx, catalog.Options{BaseURL: config.DefaultBaseURL}, picked)
+	quoteOnly := os.Getenv("CODEAF_LIVE_CHAT_PICTURE_QUOTE_ONLY") == "1"
+	if quoteOnly {
+		// Exercise the app's normal catalog lookup with the current provider
+		// rates. The quote-only check never calls the generation method.
+		t.Setenv("OPENROUTER_API_KEY", liveFactoryKey)
+		t.Setenv("CODEAF_BASE_URL", config.DefaultBaseURL)
+	} else {
+		b.pictureChatRates = func(ctx context.Context, picked string) ([]catalog.ChatImageRates, error) {
+			return catalog.ChatImageEndpointRates(ctx, catalog.Options{BaseURL: config.DefaultBaseURL}, picked)
+		}
 	}
 	b.open = func(ask appOpenAsk) (*appConn, error) {
 		return appOpenAssembled(remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript}, func(remote.Hello) (*remote.Engine, error) {
@@ -76,6 +84,12 @@ func TestLiveChatPictureUsesBoundedQuote(t *testing.T) {
 		t.Fatalf("no bounded quote for %s before any send: %v", model, refuse)
 	}
 	t.Logf("model=%s provider=%s quoted_usd=%.8f", model, quote.Provider, *quote.EstimatedUSD)
+	if quoteOnly {
+		if posts.Load() != 0 {
+			t.Fatal("Get price attempted to generate an image")
+		}
+		return
+	}
 	raw, refuse = w.call(appwire.MethodChatPictureAsk, appwire.ChatPictureAskParams{
 		Agent: a.ID, QuoteID: quote.ID, ClientID: "gd6-one-live-image",
 	})

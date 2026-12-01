@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -123,38 +124,85 @@ func taskNeedsAttention(state TaskState) bool {
 	return !state.settled() || state == TaskUnverified
 }
 
-// ReadTaskMediaPage takes only the display facts of a managed node from its
-// owning checkpoint and its own journal. It never opens the conversation.
-func ReadTaskMediaPage(ctx context.Context, transcript string, id uint64) AppTaskView {
+// ReadTaskMediaPages loads the owning checkpoint and tombstones once for a
+// media request. A nil reader means enrichment must be skipped.
+func ReadTaskMediaPages(ctx context.Context, transcript string) func(uint64) AppTaskView {
+	path := taskCheckpointPath(transcript)
+	var deleted map[string]bool
+	raw, err := readTaskMediaFile(ctx, filepath.Join(filepath.Dir(path), taskDeletedFile))
+	if !os.IsNotExist(err) && (err != nil || json.Unmarshal(raw, &deleted) != nil) {
+		return nil
+	}
+	raw, err = readTaskMediaFile(ctx, path)
+	if os.IsNotExist(err) {
+		// A new conversation can have live calls before its first checkpoint.
+		return func(uint64) AppTaskView { return AppTaskView{} }
+	}
+	if err != nil {
+		return nil
+	}
+	document, err := decodeTaskCheckpoint(path, raw)
+	if err != nil {
+		return nil
+	}
 	if ctx.Err() != nil {
-		return AppTaskView{}
+		return nil
 	}
-	document, ok := loadTaskCheckpoint(taskCheckpointPath(transcript))
-	if !ok {
-		return AppTaskView{}
-	}
-	for _, node := range document.Nodes {
-		if node.ID != id || node.Kind == TaskKindJob || node.Kind == TaskKindQuick {
-			continue
+	document = filterDeletedDocument(document, deleted)
+	return func(id uint64) AppTaskView {
+		if ctx.Err() != nil {
+			return AppTaskView{}
 		}
-		view := AppTaskView{Title: node.Title}
-		if path := taskMediaJournal(DirOf(transcript), node); path != "" {
-			record, ok := readTaskMediaTranscript(ctx, path)
-			if ok {
-				record.Entries = record.Entries[record.Floor:]
-				view.Steps = appStepsOfRecord(record)
-				view.Step = len(view.Steps)
-				view.StepsKnown = !record.skipped && record.Unreadable == ""
+		for _, node := range document.Nodes {
+			if node.ID != id || node.Kind == TaskKindJob || node.Kind == TaskKindQuick {
+				continue
 			}
+			view := AppTaskView{Title: node.Title}
+			if path := taskMediaJournal(DirOf(transcript), node); path != "" {
+				if record, ok := readTaskMediaTranscript(ctx, path); ok {
+					record.Entries = record.Entries[record.Floor:]
+					view.Steps = appStepsOfRecord(record)
+					view.Step = len(view.Steps)
+					view.StepsKnown = !record.skipped && record.Unreadable == ""
+				}
+			}
+			return view
 		}
-		return view
+		return AppTaskView{}
 	}
-	return AppTaskView{}
 }
+
+func readTaskMediaFile(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > taskMediaFileLimit {
+		return nil, errTaskMediaFileLimit
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(taskMediaContextReader{ctx, file}, taskMediaFileLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > taskMediaFileLimit {
+		return nil, errTaskMediaFileLimit
+	}
+	return raw, ctx.Err()
+}
+
+var errTaskMediaFileLimit = errors.New("task media file exceeds the read limit or is not regular")
 
 // Media enrichment is optional. Limit replay work even when the caller has
 // time left, and stop reading at its request deadline.
-const taskMediaJournalLimit = 4 << 20
+const taskMediaFileLimit = 4 << 20
 
 func readTaskMediaTranscript(ctx context.Context, path string) (Record, bool) {
 	file, err := os.Open(path)
@@ -162,7 +210,7 @@ func readTaskMediaTranscript(ctx context.Context, path string) (Record, bool) {
 		return Record{}, false
 	}
 	defer file.Close()
-	reader := &io.LimitedReader{R: taskMediaContextReader{ctx, file}, N: taskMediaJournalLimit + 1}
+	reader := &io.LimitedReader{R: taskMediaContextReader{ctx, file}, N: taskMediaFileLimit + 1}
 	replay, err := readJournal(reader, path, false)
 	if err != nil || reader.N == 0 || ctx.Err() != nil {
 		return Record{}, false
@@ -216,7 +264,7 @@ func taskMediaJournal(folder string, node taskRecord) string {
 }
 
 // LiveTaskMediaPage reads the current recorder without following a stored path.
-// The caller reads durable history through ReadTaskMediaPage.
+// The caller reads durable history through ReadTaskMediaPages.
 func (a *Agent) LiveTaskMediaPage(id uint64) (AppTaskView, bool) {
 	node := a.taskNode(id)
 	if node == nil {

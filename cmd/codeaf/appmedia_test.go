@@ -416,7 +416,7 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	if err := os.WriteFile(place.Tasks(), checkpoint, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if page := session.ReadTaskMediaPage(context.Background(), place.Transcript(), 31); !page.StepsKnown || len(page.Steps) != 2 {
+	if page := session.ReadTaskMediaPages(context.Background(), place.Transcript())(31); !page.StepsKnown || len(page.Steps) != 2 {
 		t.Fatalf("owned journal fixture did not supply two steps: %+v, journal: %+v", page, session.ReadTranscript(journal))
 	}
 	file := filepath.Join(agent.Workspace, "cover.png")
@@ -435,6 +435,33 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 	if source == "" || foreignID == "" || liveID == "" {
 		t.Fatal("fixture media was not recorded")
 	}
+	for _, name := range []string{place.Tasks(), filepath.Join(filepath.Dir(place.Tasks()), ".deleted-tasks.json")} {
+		t.Run("oversized-"+filepath.Base(name), func(t *testing.T) {
+			original, err := os.ReadFile(name)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			raw := append(original, strings.Repeat(" ", 5<<20)...)
+			if original == nil {
+				raw = append(raw, '{', '}')
+			}
+			if err := os.WriteFile(name, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if original == nil {
+					_ = os.Remove(name)
+				} else {
+					_ = os.WriteFile(name, original, 0o600)
+				}
+			}()
+			got, err := backend.GetMedia(agent.ID, source)
+			if err != nil || got.ID != source || got.TaskTitle != "" || got.StepTitle != "" || got.StepOrdinal != 0 || got.StepCount != 0 {
+				t.Fatalf("oversized task data must return media without labels: %+v, %v", got, err)
+			}
+		})
+	}
+
 	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 	enrich, release := backend.mediaTaskProvenance(expired, agent.ID, id)

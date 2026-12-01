@@ -40,6 +40,8 @@ func (b *appBackend) mediaTaskProvenance(ctx context.Context, agent, owner strin
 		}
 	})
 	tasks := map[string]session.AppTaskView{}
+	var pages func(uint64) session.AppTaskView
+	var loaded bool
 	return func(out *appwire.MediaSource) {
 		if ctx.Err() != nil || transcript == "" || out.StepID == "" {
 			return
@@ -52,9 +54,16 @@ func (b *appBackend) mediaTaskProvenance(ctx context.Context, agent, owner strin
 		if err != nil || number == 0 {
 			return
 		}
+		if !loaded {
+			pages = session.ReadTaskMediaPages(ctx, transcript)
+			loaded = true
+		}
+		if pages == nil {
+			return
+		}
 		task, found := tasks[id]
 		if !found {
-			task = session.ReadTaskMediaPage(ctx, transcript, number)
+			task = pages(number)
 			tasks[id] = task
 		}
 		title := task.Title
