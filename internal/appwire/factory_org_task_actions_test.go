@@ -28,6 +28,7 @@ func TestProjectAndTaskActionsForwardOnlyTheirDeclaredRequests(t *testing.T) {
 		{"workstream.tasks.retry", `{"connection":"c","ws":"ws_1","id":"task_1","rev":3,"model":"test/model","cap_usd":0.1,"file_ids":["file_1"],"scope":"project","quote_id":"quote_1"}`, http.MethodPost, "/v1/workstreams/ws_1/tasks/task_1/retry", "3", `{"model":"test/model","cap_usd":0.1,"file_ids":["file_1"],"scope":"project","quote_id":"quote_1"}`, "workstream_task_retry"},
 		{"factory.job_retry_estimate", `{"connection":"c","job":7,"rev":3,"model":"test/model","cap_usd":0.1}`, http.MethodPost, "/v1/jobs/7/retry/estimate", "", `{"rev":3,"model":"test/model","cap_usd":0.1}`, "factory_job_retry"},
 		{"factory.job_retry", `{"connection":"c","job":7,"rev":3,"model":"test/model","cap_usd":0.1,"quote_id":"quote_1"}`, http.MethodPost, "/v1/jobs/7/retry", "", `{"rev":3,"model":"test/model","cap_usd":0.1,"quote_id":"quote_1"}`, "factory_job_retry"},
+		{"workstream.tasks.retry_on_files", `{"connection":"c","ws":"ws_1","id":"task_1","rev":3,"action":"arm","model":"test/model","cap_usd":0.1,"scope":"project","file_requirements":["Notes"],"quote_id":"quote_1"}`, http.MethodPost, "/v1/workstreams/ws_1/tasks/task_1/retry_on_files", "3", `{"action":"arm","file_requirements":["Notes"],"model":"test/model","cap_usd":0.1,"scope":"project","quote_id":"quote_1"}`, "workstream_task_retry_on_files"},
 		{"project.move", `{"connection":"c","id":"ws_1","rev":1,"parent":"ws_2"}`, http.MethodPatch, "/v1/workstreams/ws_1", "1", `{"parent":"ws_2"}`, "project_move"},
 	}
 	for _, tc := range tests {

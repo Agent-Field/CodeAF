@@ -399,3 +399,12 @@ Retry keeps the owner, starts a separate attempt and retains the earlier
 failure, results, check and handoff. It needs a free run slot. A quoted retry
 stops at its limits and requires another estimate to continue after a failure.
 It does not restart itself on a provider error or server restart.
+
+## Retry when named project files arrive
+
+Estimate a retry with exact file names, then approve the quote to arm it.
+The server waits until each name matches one live project file. It checks
+today's access, task revision and pricing, then starts one attempt within the
+approved cap. A restart preserves the armed trigger. Cancel it from the task
+using the current revision. If the task changes before the files arrive,
+cancel the earlier trigger and estimate it again.
