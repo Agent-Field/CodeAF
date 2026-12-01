@@ -142,3 +142,11 @@ func (h *Handler) githubStatus(r *http.Request, method, endpoint, token string) 
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	return response.StatusCode, nil
 }
+
+func (h *Handler) signedInMember(r *http.Request, viewer string) bool {
+	if _, agent := agentCallOf(r); agent || isBotCall(r) {
+		return false
+	}
+	s, ok := h.credential(r)
+	return ok && s.profile != nil && s.profile.Handle == viewer
+}

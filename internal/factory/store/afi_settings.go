@@ -72,3 +72,17 @@ func (st *Store) SetAfiSetting(ws, person, setting string, rev int, data any, au
 		return err
 	})
 }
+
+// CheckAfiSettingRevision checks an approval's policy in the action transaction.
+// An absent setting has revision zero.
+func (w TaskWrite) CheckAfiSettingRevision(ws, person, setting string, expected int) error {
+	var rev int
+	err := w.tx.QueryRow(`SELECT rev FROM afi_settings WHERE ws=? AND person=? AND setting=?`, ws, person, setting).Scan(&rev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if rev != expected {
+		return ErrTaskStale
+	}
+	return nil
+}

@@ -35,6 +35,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/runners/leases/{lease}/handback", map[string]http.HandlerFunc{http.MethodPost: h.handBackWorker})
 	h.route("/v1/runners/recover/{id}", map[string]http.HandlerFunc{http.MethodPost: h.recoverWorkerReport, http.MethodGet: h.workerRecoveryStatus})
 	h.read("/v1/people", h.peopleDirectory)
+	h.route("/v1/me/time-zone", map[string]http.HandlerFunc{http.MethodGet: h.personTimeZone, http.MethodPut: h.personTimeZone})
 	h.route("/v1/people/{handle}/sessions", map[string]http.HandlerFunc{http.MethodGet: h.personSessions, http.MethodDelete: h.operatorRevokePerson})
 	h.route("/v1/people/{handle}/sessions/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokePersonSession})
 	h.route("/v1/access/links", map[string]http.HandlerFunc{http.MethodGet: h.accessLinks, http.MethodPost: h.createAccessLink})

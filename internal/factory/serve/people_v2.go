@@ -117,6 +117,15 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		members = append(members, api.Member{Handle: operator, LastSeen: h.now()})
 	}
 	accounts, _ := h.loadAccounts()
+	var zones map[string]factory.PersonTimeZone
+	if h.config.Store != nil {
+		var err error
+		zones, err = h.config.Store.PersonTimeZones()
+		if h.failed(w, err) {
+			return
+		}
+	}
+	now := h.now()
 	for _, member := range members {
 		if !matches(member.Handle, member.Name) {
 			continue
@@ -129,6 +138,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: "member", You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
+		h.addPersonLocalTime(&p, zones[member.Handle].TimeZone, now)
 		last := member.LastSeen
 		if !last.IsZero() {
 			p.LastSeen = &last

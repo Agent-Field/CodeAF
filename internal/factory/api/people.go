@@ -23,6 +23,7 @@ type Person struct {
 	Role        string      `json:"role"`
 	LastSeen    *time.Time  `json:"last_seen,omitempty"`
 	TimeZone    *string     `json:"time_zone,omitempty"`
+	LocalTime   *string     `json:"local_time,omitempty"`
 	Owns        []Ownership `json:"owns"`
 	AssignedNow int         `json:"assigned_now,omitempty"`
 	WaitingOn   int         `json:"waiting_on,omitempty"`

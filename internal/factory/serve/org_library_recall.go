@@ -73,19 +73,11 @@ func (h *Handler) recallViewer(w http.ResponseWriter, r *http.Request) (string, 
 	if !ok {
 		return "", false
 	}
-	if !h.recallMember(r, v.Handle) || v.Agent != nil {
+	if !h.signedInMember(r, v.Handle) || v.Agent != nil {
 		h.fail(w, http.StatusForbidden, "a signed-in person approves Library recall")
 		return "", false
 	}
 	return v.Handle, true
-}
-
-func (h *Handler) recallMember(r *http.Request, viewer string) bool {
-	if _, agent := agentCallOf(r); agent || isBotCall(r) {
-		return false
-	}
-	s, ok := h.credential(r)
-	return ok && s.profile != nil && s.profile.Handle == viewer
 }
 
 func (h *Handler) orgRecallRoute(w http.ResponseWriter, r *http.Request) (provider.Config, catalog.TextRates, bool) {
@@ -191,7 +183,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 				return err
 			}
 		}
-		if !h.recallMember(r, viewer) {
+		if !h.signedInMember(r, viewer) {
 			return errOrgRecallMember
 		}
 		return h.checkOrgRecallSpend(space.ID, q.Estimate.USD)

@@ -69,6 +69,9 @@ func factoryWorkstreamAgentBaseURL() string {
 // factoryWorkstreamAgent answers one message to a workstream's server agent.
 func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error)) serve.AgentRunner {
 	return func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
+		if turn.Planning != nil {
+			return factoryAfiPlanningTurn(ctx, home.Dir(), turn)
+		}
 		sourceKey, checkScope, err := factoryProjectSourceGuard(ctx, turn)
 		if err != nil {
 			return serve.AgentTurnEnd{}, err

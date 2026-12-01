@@ -25,30 +25,40 @@ type FollowChanges struct {
 	Changes []factory.WorkstreamTaskEvent `json:"changes"`
 }
 
+// FollowSummaryDraft is the editor's plain-text snapshot at its live journal head.
+type FollowSummaryDraft struct {
+	DraftRevision *int64  `json:"draft_revision,omitempty"`
+	DraftText     *string `json:"draft_text,omitempty"`
+}
+
 type FollowSummaryQuoteRequest struct {
+	FollowSummaryDraft
 	Model string `json:"model"`
 }
 
 type FollowSummaryQuote struct {
-	Version   int       `json:"version,omitempty"`
-	QuoteID   string    `json:"quote_id"`
-	Rev       int       `json:"rev"`
-	Model     string    `json:"model"`
-	USD       float64   `json:"usd"`
-	ExpiresAt time.Time `json:"expires_at"`
+	DraftRevision *int64    `json:"draft_revision,omitempty"`
+	Version       int       `json:"version,omitempty"`
+	QuoteID       string    `json:"quote_id"`
+	Rev           int       `json:"rev"`
+	Model         string    `json:"model"`
+	USD           float64   `json:"usd"`
+	ExpiresAt     time.Time `json:"expires_at"`
 }
 
 type FollowSummaryGet struct {
+	FollowSummaryDraft
 	QuoteID  string `json:"quote_id"`
 	Approved bool   `json:"approved"`
 }
 
 type FollowSummaryResult struct {
-	Version int     `json:"version,omitempty"`
-	Rev     int     `json:"rev"`
-	Model   string  `json:"model"`
-	Prose   string  `json:"prose"`
-	USD     float64 `json:"usd"`
+	DraftRevision *int64  `json:"draft_revision,omitempty"`
+	Version       int     `json:"version,omitempty"`
+	Rev           int     `json:"rev"`
+	Model         string  `json:"model"`
+	Prose         string  `json:"prose"`
+	USD           float64 `json:"usd"`
 }
 
 type ObjectFollowSet struct {

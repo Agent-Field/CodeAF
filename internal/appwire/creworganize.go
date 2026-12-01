@@ -80,7 +80,7 @@ func withCrewsOrganizeFeature(h Hello, e Engine) Hello {
 
 // CheckOrganizeAsk refuses a missing or unknown pass before reading anything.
 func CheckOrganizeAsk(p OrganizeAsk) error {
-	if p.Scope != nil || p.Connection != "" {
+	if p.Scope != nil || p.Connection != "" || p.Factory != "" {
 		return Errorf(CodeBadParams, "scope and connection are only for project_links")
 	}
 	if p.Pass != "folders" && p.Pass != "model" {
