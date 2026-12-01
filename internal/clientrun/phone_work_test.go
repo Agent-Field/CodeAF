@@ -53,12 +53,16 @@ type phoneStopEngine struct {
 	applied int
 }
 
+func (e *phoneStopEngine) ListTasks(string) ([]appwire.Task, error) {
+	return []appwire.Task{e.task.Task, {ID: "failed-task", Agent: chat, State: appwire.TaskFailed}}, nil
+}
+
 func (e *phoneStopEngine) ActOnTask(id, action, _, _ string) error {
 	if id != e.task.Task.ID || action != "stop" {
 		return appwire.Errorf(appwire.CodeBadParams, "unexpected task control")
 	}
 	e.applied++
-	e.task.Task.Ending = "stopped"
+	e.task.Task.State, e.task.Task.Ending = appwire.TaskFailed, "stopped"
 	return nil
 }
 
@@ -118,8 +122,17 @@ func TestPhoneWorkStopSettlesAndReplays(t *testing.T) {
 					Method: "phone.tasks", Params: mustJSON(map[string]string{"id": id, "chat": chat}),
 				})
 				var got struct{ Task appwire.Task }
-				if reply.Error != "" || json.Unmarshal(reply.Result, &got) != nil || got.Task.Ending != "stopped" {
+				if reply.Error != "" || json.Unmarshal(reply.Result, &got) != nil || got.Task.Ending != "stopped" || got.Task.State != "stopped" {
 					t.Fatalf("task after stop = %s (error %q)", reply.Result, reply.Error)
+				}
+				list := g.r.liveRead(c, listing, clientproto.LiveRequest{
+					Method: "phone.tasks", Params: mustJSON(map[string]string{"chat": chat}),
+				})
+				var page workPage[appwire.Task]
+				if list.Error != "" || json.Unmarshal(list.Result, &page) != nil ||
+					len(page.Rows) != 2 || page.Rows[0].State != "failed" || page.Rows[1].State != "stopped" ||
+					page.Counts["stopped"] != 1 || page.Counts["failed"] != 1 {
+					t.Fatalf("task list after stop = %s (error %q)", list.Result, list.Error)
 				}
 			}
 		})

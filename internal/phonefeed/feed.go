@@ -39,6 +39,9 @@ type Choice struct {
 	Label string `json:"label"`
 }
 
+// BlockRequiresGitHub means the Personal Factory needs a signed-in GitHub identity.
+const BlockRequiresGitHub = "requires_github"
+
 type Row struct {
 	ID            string     `json:"id"`
 	Revision      string     `json:"revision"`
@@ -57,6 +60,9 @@ type Row struct {
 	At            time.Time  `json:"at,omitzero"`
 	Until         *time.Time `json:"until,omitempty"`
 	USD           *float64   `json:"usd,omitempty"`
+
+	// ActionBlocks gives the reason code for an unavailable action.
+	ActionBlocks map[string]string `json:"action_blocks,omitempty"`
 }
 
 type Params struct {

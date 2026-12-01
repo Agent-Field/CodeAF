@@ -69,7 +69,10 @@ Each row has an `id` scoped to the space, a `revision`, `kind`, `state`,
 `object` and `source`. A reference has `kind` and `id`. Decision rows
 can include priority, blocking count, actions, choices, permission scopes,
 guards, evidence references, and a clock. Scope cursors to the account and,
-for Personal, to the executor. Personal changes observe granted Inbox, held
+for Personal, to the executor. Personal Factory decisions may include
+`action_blocks: {"approve":"requires_github"}` when approval waits for a
+GitHub sign-in. Show Approve as disabled with the reason. The `actions`
+array lists executable actions only. Personal changes observe granted Inbox, held
 chat and executor spend data. Org changes observe visible Factory jobs and
 workstream tasks, plus Factory-wide spend where the caller can see it.
 
@@ -221,7 +224,7 @@ Org `GET /v1/workstreams/{id}/phone/history` and
 `GET /v1/workstreams/{id}/phone/history/index` use the same history
 parameters as query fields plus optional `chat`. Omitting it selects
 the caller's Afi thread. Each caller reads their own threads. Org
-`GET /v1/phone/search` takes `query`, optional `space`, `kind`
+`GET /v1/phone/search` takes `query` (or `q` when `query` is absent), optional `space`, `kind`
 (`chat`, `message`, `job`, `page`, `person`, `workstream` or
 `library_page`), `limit` and
 `cursor`. Every page checks current visibility. The result uses
@@ -253,7 +256,10 @@ Use `limit` (12 by default, 20 max) and the last `next` as `after`.
   detail includes the task's current `actions`. Active tasks offer
   `note`, `pause` and `stop`. A task held by the person offers `resume`
   in place of `pause`. Settled, proposed and interrupted tasks have no
-  actions on this detail route.
+  actions on this detail route. A user-stopped task has `state: "stopped"`
+  in the list, detail and Personal change rows. The list counts it under
+  `stopped`, and the task payload keeps `ending: "stopped"`. Execution
+  failures still use `state: "failed"`.
 - `phone.crews` lists crews whose manager and members are held here.
   Supply a crew `id` for its member page and spend. Use
   `phone.crew.log` with that crew ID for its traffic cursor.

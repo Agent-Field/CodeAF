@@ -101,7 +101,7 @@ func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phone
 					}
 					ref := phonefeed.Ref{Kind: "agent_task", ID: task.ID}
 					row := phonefeed.Row{ID: "task:" + task.ID, Kind: "task", Object: ref, Source: phonefeed.Ref{Kind: "chat", ID: id},
-						State: task.State, Title: phonefeed.DisplayText(task.Title, 240), At: task.UpdatedAt, USD: task.SpentUSD}
+						State: phoneTaskState(task), Title: phonefeed.DisplayText(task.Title, 240), At: task.UpdatedAt, USD: task.SpentUSD}
 					row.Revision = phonefeed.Revision(struct {
 						Row    phonefeed.Row
 						Line   string
@@ -156,7 +156,7 @@ func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phone
 			}
 			for i := range needs {
 				if !drive || !slices.Contains(c.Methods, clientproto.MethodDecision) {
-					needs[i].Actions, needs[i].Choices = nil, nil
+					needs[i].Actions, needs[i].Choices, needs[i].ActionBlocks = nil, nil, nil
 				} else {
 					needs[i].Guards = []string{"face_id"}
 				}

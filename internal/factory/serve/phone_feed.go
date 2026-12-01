@@ -90,7 +90,13 @@ func (h *Handler) phoneOrgRows(r *http.Request, now time.Time) ([]phonefeed.Row,
 					api.AsOperator(&job.Can, it, caller)
 				}
 			}
-			rows = append(rows, factoryDecisionRow(it, job))
+			decision := factoryDecisionRow(it, job)
+			if h.mode() == api.FactorySolo && caller == "" && !job.Can.Approve && !factory.RecoveryPaused(it) {
+				if approval := factory.JobApproval(it); approval != nil && approval.State == "waiting" {
+					decision.ActionBlocks = map[string]string{"approve": phonefeed.BlockRequiresGitHub}
+				}
+			}
+			rows = append(rows, decision)
 		}
 	}
 	// Factory-wide spend is restricted to the same full view as /v1/queue.

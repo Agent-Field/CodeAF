@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phonehistory"
 	"github.com/Agent-Field/codeaf/internal/phoneops"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 type PhoneProject struct {
@@ -167,7 +168,15 @@ func phoneTaskActions(task appwire.Task) []string {
 	return []string{}
 }
 
+func phoneTaskState(task appwire.Task) string {
+	if task.State == appwire.TaskFailed && task.Ending == string(session.TaskEndingStopped) {
+		return "stopped"
+	}
+	return task.State
+}
+
 func trimPhoneTask(t *appwire.Task) {
+	t.State = phoneTaskState(*t)
 	t.Files = nil
 	t.Title = phonefeed.DisplayText(t.Title, 240)
 	t.Result = phonefeed.DisplayText(t.Result, 512)

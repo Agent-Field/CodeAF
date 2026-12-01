@@ -118,7 +118,11 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Query()
-	query := strings.ToLower(strings.TrimSpace(p.Get("query")))
+	term := p.Get("query")
+	if r.URL.Path == "/v1/phone/search" && !p.Has("query") {
+		term = p.Get("q")
+	}
+	query := strings.ToLower(strings.TrimSpace(term))
 	sp, kind := p.Get("space"), p.Get("kind")
 	chatID, inChat := p.Get("chat"), p.Has("chat")
 	library := r.URL.Path == "/v1/phone/library/search"

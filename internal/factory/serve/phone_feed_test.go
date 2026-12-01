@@ -133,6 +133,9 @@ func TestPhonePersonalPlanOffersDesktopActions(t *testing.T) {
 		if row.ID != fmt.Sprintf("job:%d:decision", it.ID) {
 			continue
 		}
+		if len(row.ActionBlocks) != 0 {
+			t.Errorf("signed-in approval has blocks: %v", row.ActionBlocks)
+		}
 		for _, action := range []string{"approve", "reject_plan", "answer"} {
 			if !slices.Contains(row.Actions, action) {
 				t.Errorf("plan actions = %v, missing %q", row.Actions, action)
@@ -141,4 +144,39 @@ func TestPhonePersonalPlanOffersDesktopActions(t *testing.T) {
 		return
 	}
 	t.Fatal("phone feed omitted the plan decision")
+}
+
+func TestPhonePersonalPlanExplainsWhyApprovalIsDisabled(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.person = ""
+	f.cfg.Mode = api.FactorySolo
+	f.h = serve.New(f.seam, f.cfg)
+	plan := manualAsk(factory.AutonomyManual)
+	plan.Assignee = ""
+	plan.Question = factory.ApproveQuestion("write")
+	plan.Stages[1] = factory.Stage{Name: factory.ApproveName, Kind: factory.StageGate, On: true}
+	plan.Stream.Phases[1] = factory.Phase{Name: factory.ApproveName, Kind: factory.StageGate, State: factory.PhaseWaiting}
+	it := f.create(t, plan)
+	job := f.read(t, it)
+	if job.Can.Approve || !job.Can.Answer || !job.Can.RejectPlan {
+		t.Fatalf("desktop plan actions: %+v", job.Can)
+	}
+	f.post(t, it, "approve", "{}", 422)
+	w := verbRequest(f.h, http.MethodGet, "/v1/phone/needs", "")
+	var page struct {
+		Rows []struct {
+			ID           string
+			Actions      []string
+			ActionBlocks map[string]string `json:"action_blocks"`
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != 200 || err != nil || len(page.Rows) != 1 {
+		t.Fatalf("phone needs: %d %s (%v)", w.Code, w.Body, err)
+	}
+	row := page.Rows[0]
+	if row.ID != fmt.Sprintf("job:%d:decision", it.ID) || row.ActionBlocks["approve"] != "requires_github" ||
+		slices.Contains(row.Actions, "approve") || !slices.Contains(row.Actions, "answer") || !slices.Contains(row.Actions, "reject_plan") {
+		t.Fatalf("phone decision: %+v", row)
+	}
 }

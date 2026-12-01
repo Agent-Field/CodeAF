@@ -141,3 +141,25 @@ func TestOrgPhoneSearchFindsVisibleWorkstreamsAndOwnChat(t *testing.T) {
 		}
 	})
 }
+
+func TestOrgPhoneSearchQFindsWorkstreamAlongsideLiveCatalogKinds(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "mia", api.WorkstreamNew{Name: "RIG Phone Verification"})
+	if _, err := o.st.Create(factory.Item{Title: "RIG Verify proof", Body: "Verification steps", Repo: "workaf/rig-repo", Assignee: "mia", State: factory.StateNeedsYou}); err != nil {
+		t.Fatal(err)
+	}
+	o.create(t, "santosh", api.WorkstreamNew{Name: "Private RIG Verification", Private: true})
+	var page api.OrgLibraryPage
+	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "RIG Library proof", Body: "Verification notes"}, 201, &page)
+	for _, term := range []string{"RIG", "Verification"} {
+		t.Run(term, func(t *testing.T) {
+			var got phonehistory.Search
+			o.do(t, "mia", "GET", "/v1/phone/search?q="+term, -1, nil, 200, &got)
+			if len(got.Hits) != 3 || got.Next != "" || got.Hits[0].Kind != "job" || got.Hits[1].Kind != "library_page" ||
+				got.Hits[2].Kind != "workstream" || got.Hits[2].ID != ws.ID ||
+				got.Hits[2].Space != ws.ID || got.Hits[2].Title != "RIG Phone Verification" {
+				t.Fatalf("search hits: %+v", got)
+			}
+		})
+	}
+}
