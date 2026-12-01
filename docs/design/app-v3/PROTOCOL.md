@@ -444,6 +444,7 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.message` | `in.CrewMessage` | `EntryResult` |
 | `crews.move` | `{ids, parent}` | `Empty` |
 | `crews.organize` | `in.OrganizeAsk` | `OrganizeReply` |
+| `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |
@@ -694,6 +695,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
+| `org.teams.resources_get` | `in.OrgTeamParams` | `factory.OrgTeamResources` |
+| `org.teams.resources_set` | `in.OrgTeamResourcesSetParams` | `factory.OrgTeamResources` |
+| `org.teams.spend` | `in.OrgTeamSpendParams` | `factory.OrgTeamSpend` |
+| `org.teams.follow` | `in.OrgTeamFollowParams` | `factory.OrgTeamFollow` |
 | `skills.org_catalog` | `in.OrgSkillsCatalogParams` | `api.OrgSkillCatalog` |
 | `skills.read` | `in.OrgSkillReadParams` | `api.OrgSkill` |
 | `skills.usage` | `in.OrgSkillUsageParams` | `api.OrgSkillUsage` |

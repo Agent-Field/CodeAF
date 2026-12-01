@@ -250,6 +250,7 @@ type Handler struct {
 	commentQuotes   commentQuotes
 	taskRetryQuotes taskRetryQuotes
 	stopAfi         func()
+	organizePlans   orgOrganizePlans
 	grantSweeper    grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
@@ -464,6 +465,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.orgLibraryRoutes()
 	h.orgLibraryRoleRoutes()
 	h.orgSkillRoutes()
+	h.orgOrganizeRoutes()
 	// After presence and the documents, so a canvas registers its own
 	// presence kind and the canvas half of the documents' access.
 	h.canvasRoutes()

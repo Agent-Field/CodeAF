@@ -220,9 +220,16 @@ func (h *Handler) setOrgSkillScope(w http.ResponseWriter, r *http.Request) {
 	h.fail(w, http.StatusNotFound, "skill not found")
 }
 
-func (h *Handler) chatSkills(seat agentSeat, persona *AgentPersona) ([]api.OrgSkill, error) {
+func (h *Handler) chatSkills(ws factory.OrgWorkstream, seat agentSeat, persona *AgentPersona) ([]api.OrgSkill, error) {
 	if seat.chat == "" {
 		return nil, nil
+	}
+	policy, err := h.projectTeamResourcePolicy(ws)
+	if err != nil {
+		return nil, err
+	}
+	if persona != nil && !policy.Allows("roles", persona.ID) {
+		return nil, errors.New("the team does not permit this agent role")
 	}
 	meta, ok := readChatMeta(h.chatDir(seat.ws, seat.person, seat.chat))
 	if !ok || (len(meta.DefaultSkills) == 0 && persona == nil) {
@@ -235,6 +242,9 @@ func (h *Handler) chatSkills(seat agentSeat, persona *AgentPersona) ([]api.OrgSk
 	var out []api.OrgSkill
 	size := 0
 	for _, row := range rows {
+		if !policy.Allows("skills", row.ID) {
+			continue
+		}
 		if !slices.Contains(meta.DefaultSkills, row.ID) && (persona == nil || !slices.Contains(row.Scope.Roles, persona.ID)) {
 			continue
 		}

@@ -507,6 +507,12 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgTeams)
 		hello = withFeature(hello, FeatureOrgTeamSuggest)
+		hello = withFeature(hello, FeatureOrgTeamSpend)
+		hello = withFeature(hello, FeatureOrgTeamFollow)
+		hello = withFeature(hello, FeatureOrgTeamResourcesGet)
+		hello = withFeature(hello, FeatureOrgTeamResourcesSet)
+		hello = withFeature(hello, FeatureCrewsOrganizeProjectLinks)
+		hello = withFeature(hello, FeatureCrewsOrganizeApply)
 		hello = withFeature(hello, FeatureOrgPersonAskSummary)
 		hello = withFeature(hello, FeatureAfiBrief)
 		hello = withFeature(hello, FeatureAfiToday)

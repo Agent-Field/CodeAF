@@ -78,3 +78,21 @@ selection, while role bindings are checked on each turn. Scripts are disabled.
 The manifest can include a `supporting_files` object that maps relative names
 to text. A member can review the usage receipts for completed turns in their
 own accessible chats.
+
+The team server keeps a member's follow setting independently from team
+membership. Team members and the operator can read the team's weekly spend in
+a selected time zone. A charge counts against the team that owned the project
+when the charge was recorded. Shared projects count once, and older charges
+without a saved team attribution do not contribute to the team total.
+
+The operator can restrict named roles, skills, and standing orders for
+team-owned projects. These restrictions apply when a project uses the resource.
+Ordinary project and resource permissions still apply. Team members can read
+the policy alongside capability flags for the resource kinds the server supports.
+
+## Organize private chat outputs into a private project
+
+Organize can preview links from a chat in My space to a private project you
+own. The preview shows the output revisions and costs $0. Confirm the current
+preview to create shortcuts. Your chat and files stay in My space, and the
+destination needs the same audience. A preview expires after two minutes.
