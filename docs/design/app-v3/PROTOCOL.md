@@ -3728,6 +3728,8 @@ The field is optional and does not indicate that provider keys can sync.
 | `tasks.resume` | `in.IDParams` | `Empty` |
 | `tasks.retry` | `in.IDParams` | `Empty` |
 | `tasks.routing.act` | `in.TaskRoutingActWire` | `TaskRoutingActResult` |
+| `tasks.rerun_part_estimate` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
+| `tasks.rerun_part` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
 | `tasks.routing.get` | `{changes, id}` | `TaskRoutingResult` |
 | `tasks.routing.options` | `in.IDParams` | `TaskRoutingOptionsResult` |
 | `tasks.since` | `{after, id}` | `Since` |

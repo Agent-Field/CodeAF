@@ -529,7 +529,8 @@ const (
 
 // TaskRoutingAction is one change a person asked for on one task.
 type TaskRoutingAction struct {
-	Kind string
+	PartRetry *TaskPartRetry
+	Kind      string
 	// Picks are per-role models for Kind pick; an empty model is Auto for
 	// that role.
 	Picks map[crewroute.Seat]string
@@ -544,6 +545,7 @@ type TaskRoutingAction struct {
 
 // TaskRoutingResult is what an action did.
 type TaskRoutingResult struct {
+	Part    *TaskPartRetryResult
 	View    TaskRoutingView
 	Applied []crewroute.Seat
 	// Rerun is the id of the task a rerun started.
@@ -572,6 +574,9 @@ func refuse(code, format string, args ...any) error {
 func (a *Agent) TaskRoutingAct(ctx context.Context, id string, act TaskRoutingAction) (TaskRoutingResult, error) {
 	if err := a.CheckWork(); err != nil {
 		return TaskRoutingResult{}, err
+	}
+	if act.PartRetry != nil {
+		return a.rerunTaskPart(ctx, id, *act.PartRetry)
 	}
 	n, err := strconv.ParseUint(strings.TrimSpace(id), 10, 64)
 	if err != nil || n == 0 {
@@ -1311,9 +1316,10 @@ const TaskWaitingNoModel = "no model allowed"
 // taskRoutingBook is the conversation's per-task choices for tasks not
 // started yet, and its parked hand-offs.
 type taskRoutingBook struct {
-	mu     sync.Mutex
-	wishes map[uint64]crewWish
-	parked map[uint64]*parkedHandoff
+	partQuotes map[string]taskPartQuote // protected by beltStartMu
+	mu         sync.Mutex
+	wishes     map[uint64]crewWish
+	parked     map[uint64]*parkedHandoff
 }
 
 // parkedHandoff is an approved hand-off that waits on a model. One parked in

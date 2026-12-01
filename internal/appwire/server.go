@@ -303,6 +303,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactorySetupContinueFeature(hello, engine)
 	hello = withFactorySetupGitHubFeature(hello, engine)
 	hello = withFactorySetupFolderCheckFeature(hello, engine)
+	hello = withTaskPartRetry(hello, engine)
 	hello = withOrdersMadeFeature(hello, engine)
 	hello = withOrdersAlwaysFeature(hello, engine)
 	hello = withWorkstreamOrdersFeature(hello, engine)
