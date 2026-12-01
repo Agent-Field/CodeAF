@@ -401,12 +401,13 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				return ErrFileNoFolder
 			}
 		}
+		var workstreams factory.OrgWorkstreams
 		if guard != nil {
-			all, err := readWorkstreams(tx)
+			workstreams, err = readWorkstreams(tx)
 			if err != nil {
 				return err
 			}
-			if all[from].Rev != guard.SourceRev || all[to].Rev != guard.DestinationRev {
+			if workstreams[from].Rev != guard.SourceRev || workstreams[to].Rev != guard.DestinationRev {
 				return ErrFileStale
 			}
 		}
@@ -429,6 +430,15 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				chatOutput := f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat
 				if !chatOutput && (f.CanvasID != "" || f.Source != "") {
 					return ErrFileBackingMove
+				}
+				if !chatOutput && f.Kind == factory.FileDocument {
+					samePage := func(p factory.WorkstreamPage) bool { return p.ID == f.PageID }
+					if f.PageID == "" || !slices.ContainsFunc(workstreams[from].Pages, samePage) {
+						return ErrFileGone
+					}
+					if slices.ContainsFunc(workstreams[to].Pages, samePage) {
+						return ErrFileIDTaken
+					}
 				}
 				if guard.Preview {
 					f.OutputLink = chatOutput || f.OutputLink
@@ -467,12 +477,14 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 		if len(pages) == 0 {
 			return nil
 		}
-		all, err := readWorkstreams(tx)
-		if err != nil {
-			return err
+		if workstreams == nil {
+			workstreams, err = readWorkstreams(tx)
+			if err != nil {
+				return err
+			}
 		}
-		a, okA := all[from]
-		b, okB := all[to]
+		a, okA := workstreams[from]
+		b, okB := workstreams[to]
 		if !okA || !okB {
 			return ErrFileGone
 		}
@@ -488,6 +500,10 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			if _, err := tx.Exec(`UPDATE page_versions SET ws = ? WHERE ws = ? AND page = ?`, to, from, pid); err != nil {
 				return err
 			}
+		}
+		if guard != nil {
+			a.Rev++
+			b.Rev++
 		}
 		if err := putWorkstream(tx, normalizeWorkstream(a)); err != nil {
 			return err

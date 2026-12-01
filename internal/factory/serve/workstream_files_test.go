@@ -277,7 +277,8 @@ func TestOrganizeFileMovesRequireCurrentRevisionsAndEditAccess(t *testing.T) {
 	path := "/v1/workstreams/" + src.ID + "/files"
 	var first, second api.WorkstreamFile
 	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "One", URL: "https://example.com/1"}, 201, &first)
-	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "Two", URL: "https://example.com/2"}, 201, &second)
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "document", Name: "Two", BodyMD: "Two paragraphs."}, 201, &second)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
 	body := map[string]any{"to": dst.ID, "source_rev": src.Rev, "destination_rev": dst.Rev,
 		"files": []string{first.ID, second.ID}, "revisions": map[string]int{first.ID: first.Rev, second.ID: second.Rev + 1}, "confirmed": true}
 	o.do(t, "santosh", "POST", path+"/organize", -1, body, 412, nil)
@@ -299,6 +300,13 @@ func TestOrganizeFileMovesRequireCurrentRevisionsAndEditAccess(t *testing.T) {
 	o.do(t, "santosh", "POST", path+"/organize", -1, body, 200, &moved)
 	if len(moved.Files) != 2 || moved.Files[0].WS != dst.ID {
 		t.Fatalf("expected two receipts at destination, got %+v", moved)
+	}
+	var project api.Workstream
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &project)
+	if project.Rev <= dst.Rev || !slices.ContainsFunc(project.Pages, func(p factory.WorkstreamPage) bool {
+		return p.ID == second.PageID && p.BodyMD == "Two paragraphs."
+	}) {
+		t.Fatalf("destination revision or document backing was not carried: %+v", project)
 	}
 }
 
