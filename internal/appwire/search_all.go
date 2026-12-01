@@ -243,7 +243,11 @@ func personPriority(hit *Hit) int {
 func searchRelevance(hit *Hit, needle string) int {
 	score := searchtext.Relevance(hit.Title, needle)
 	if hit.Kind == HitPerson {
-		score = min(score, searchtext.Relevance(hit.ID, needle))
+		handleScore := searchtext.Relevance(hit.ID, needle)
+		if handleScore == 0 {
+			return -1
+		}
+		score = min(score, handleScore)
 	}
 	return score
 }

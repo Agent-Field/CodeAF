@@ -31,6 +31,28 @@ type appOrgReadScope struct {
 	check func() error
 }
 
+// FactoryOrgSoloDirectory confirms the compatibility case for the old
+// people search RPC. Only the mode from the anonymous probe is retained.
+func (b *appBackend) FactoryOrgSoloDirectory(ctx context.Context, id string) (bool, error) {
+	h := b.factoryHub()
+	row, token, err := h.lookup(id)
+	if err != nil || token != "" || row.Local || id == appLocalID || row.Mode != "" && row.Mode != api.FactorySolo {
+		return false, err
+	}
+	mode, err := h.probeMode(ctx, row)
+	if err != nil || mode != api.FactorySolo {
+		return false, err
+	}
+	current, credential, err := h.lookup(id)
+	if err != nil {
+		return false, err
+	}
+	if credential != "" || current.URL != row.URL || current.Local {
+		return false, appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")
+	}
+	return true, ctx.Err()
+}
+
 func (b *appBackend) FactoryOrgReadScope(ctx context.Context, id string) (context.Context, func() error, error) {
 	h := b.factoryHub()
 	row, token, err := h.lookup(id)

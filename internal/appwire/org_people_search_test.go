@@ -153,3 +153,48 @@ func TestExistingOrganizationPeopleMethodsWorkWithOldFactoryRoutes(t *testing.T)
 		t.Fatalf("legacy Ask summary = %v, %v", got, err)
 	}
 }
+
+type tiedPeopleSearchEngine struct{ universalPeopleSearchEngine }
+
+func (e *tiedPeopleSearchEngine) FactoryOrgCall(ctx context.Context, conn string, req OrgRequest, out any) error {
+	if directory, ok := out.(*api.People); ok {
+		return json.Unmarshal([]byte(`{"people":[{"handle":"pri","name":"Pri"},{"handle":"aaa","name":"Pri"}]}`), directory)
+	}
+	if _, ok := out.(*api.WorkHome); ok {
+		return nil
+	}
+	return e.universalPeopleSearchEngine.FactoryOrgCall(ctx, conn, req, out)
+}
+
+func TestSearchAllKeepsExactHandleAtTheSingleResultLimit(t *testing.T) {
+	got, err := Call(&tiedPeopleSearchEngine{}, "search.all", json.RawMessage(`{"connection":"c1","query":"pri","limit_per_group":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range got.(*GroupsResult2).Groups {
+		if group.Kind == HitPerson && len(group.Hits) == 1 && group.Hits[0].ID == "pri" {
+			return
+		}
+	}
+	t.Fatalf("exact handle lost at the final sort: %+v", got)
+}
+
+type tokenlessSoloPeopleEngine struct{ peopleSearchEngine }
+
+func (*tokenlessSoloPeopleEngine) FactoryOrgSoloDirectory(context.Context, string) (bool, error) {
+	return true, nil
+}
+func (*tokenlessSoloPeopleEngine) FactoryOrgReadScope(context.Context, string) (context.Context, func() error, error) {
+	return nil, nil, Errorf(CodeSignedOut, "no signed-in caller")
+}
+
+func TestOrganizationPeopleSearchReturnsAnEmptyConfirmedSoloDirectory(t *testing.T) {
+	got, err := Call(&tokenlessSoloPeopleEngine{}, "org.people.search", json.RawMessage(`{"connection":"solo","query":"mia"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	people := got.(*peopleSearchReply).People
+	if people == nil || len(people) != 0 {
+		t.Fatalf("solo directory = %+v", people)
+	}
+}

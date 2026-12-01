@@ -651,3 +651,32 @@ func TestOrganizationPeopleRPCsUseOldFactoryHTTPRoutes(t *testing.T) {
 		t.Fatalf("legacy Ask reply: %+v, probes=%d", summary, probes)
 	}
 }
+
+func TestOrganizationPeopleSearchAllowsOnlyConfirmedTokenlessSoloFactory(t *testing.T) {
+	for _, mode := range []string{api.FactorySolo, api.FactoryTeam} {
+		t.Run(mode, func(t *testing.T) {
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/me" && r.URL.Path != "/v1/about" {
+					t.Errorf("unexpected anonymous Factory read: %s", r.URL.Path)
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				orgJSON(w, 200, api.Me{Contract: api.Contract, Mode: mode, Factory: api.Factory{Name: "Fixture"}})
+			}))
+			defer host.Close()
+			wire := newFactoryWire(t, testFactoryHub(t))
+			var conn appwire.FactoryConnection
+			wire.must("factory.attach", map[string]any{"url": host.URL}, &conn)
+			params := map[string]any{"connection": conn.ID, "query": "mia"}
+			if mode == api.FactoryTeam {
+				wire.mustFail("org.people.search", params, appwire.CodeSignedOut)
+				return
+			}
+			var reply struct{ People []json.RawMessage }
+			wire.must("org.people.search", params, &reply)
+			if reply.People == nil || len(reply.People) != 0 {
+				t.Fatalf("solo directory = %+v", reply)
+			}
+		})
+	}
+}

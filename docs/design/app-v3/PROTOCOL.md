@@ -3847,12 +3847,16 @@ and named mention recipients are filtered before their server limits are applied
 Exact title matches precede prefixes and substrings. A person hit omits
 `open_asks` if the visible work projection is partial.
 
-An exact person handle precedes display-name matches. Person cards look up
+An exact person handle precedes display-name matches throughout ranking. Person cards look up
 the handle directly. The saved Work projection selects matching owners, doers
 and visible open Asks before applying its cap. The existing
 `org.people.search` and `org.people.ask_summary` methods probe the passive
 route and use the legacy Factory reads on an explicit missing-route receipt.
 The request keeps the same captured credential across either path.
+For a directly attached tokenless Factory, a fresh solo-mode confirmation
+lets `org.people.search` return an empty directory. Its anonymous probe
+uses only the reported mode. The Ask summary can include up to 50 eligible
+Asks from the same task within the reply budget.
 
 
 With the `search.org` feature, supplying a `connection` searches only that

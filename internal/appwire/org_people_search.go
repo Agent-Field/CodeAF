@@ -60,6 +60,20 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, er
 	}
 	ctx, cancel := factoryCall()
 	defer cancel()
+	if probe, ok := o.(interface {
+		FactoryOrgSoloDirectory(context.Context, string) (bool, error)
+	}); ok {
+		solo, err := probe.FactoryOrgSoloDirectory(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		if solo {
+			if _, err := peopleSearchQuery(&p); err != nil {
+				return nil, err
+			}
+			return &peopleSearchReply{People: []peopleSearchHit{}}, nil
+		}
+	}
 	ctx, check, err := orgSearchScope(ctx, o, conn)
 	if err != nil {
 		return nil, err
@@ -68,16 +82,24 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, er
 	return searchOrgPeopleScoped(ctx, o, conn, p, "", true)
 }
 
-func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams, exact string, allowLegacy bool) (*peopleSearchReply, error) {
+func peopleSearchQuery(p *peopleSearchParams) (string, error) {
 	query := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Query), "@"))
 	if query == "" || len(query) > 256 || !noControl(query) {
-		return nil, Errorf(CodeBadParams, "enter a person name or handle")
+		return "", Errorf(CodeBadParams, "enter a person name or handle")
 	}
 	if p.Workstream != "" {
 		var err error
 		if p.Workstream, err = orgSegment("workstream", p.Workstream); err != nil {
-			return nil, err
+			return "", err
 		}
+	}
+	return query, nil
+}
+
+func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams, exact string, allowLegacy bool) (*peopleSearchReply, error) {
+	query, err := peopleSearchQuery(&p)
+	if err != nil {
+		return nil, err
 	}
 	read := peopleReader(ctx, o, conn, allowLegacy)
 	var directory api.People

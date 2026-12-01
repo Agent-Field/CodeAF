@@ -123,3 +123,22 @@ func TestSearchReferenceWorkFiltersRelatedTasksAndAsksBeforeTheWindow(t *testing
 		}
 	}
 }
+
+func TestSearchReferenceKeepsAll33EligibleAsksOnOneTask(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	task := factory.WorkstreamTask{WS: ws.ID, ID: "task", Title: "Task", State: factory.TaskNeeds,
+		Owner: factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "santosh"}}
+	for i := range 33 {
+		task.Asks = append(task.Asks, factory.TaskAsk{ID: fmt.Sprint(i), Title: "Confirm?",
+			By: &factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "mia"}})
+	}
+	if err := o.st.EditWorkstreamTasks(func(w store.TaskWrite) error { return w.Put(task, 0) }); err != nil {
+		t.Fatal(err)
+	}
+	var work api.WorkHome
+	o.do(t, "santosh", "GET", "/v1/searchref/work?asked_by=mia", -1, nil, 200, &work)
+	if len(work.Tasks) != 1 || len(work.Tasks[0].Asks) != 33 || work.Truncated {
+		t.Fatalf("eligible Asks were clipped: %+v", work)
+	}
+}

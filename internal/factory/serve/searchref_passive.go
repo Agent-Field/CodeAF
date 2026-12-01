@@ -133,6 +133,11 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	askedBy := factory.NormalizeHandle(r.URL.Query().Get("asked_by"))
+	asksPerTask := 32
+	if askedBy != "" {
+		// The dedicated Ask summary can show up to 50 eligible rows.
+		asksPerTask = 50
+	}
 	v, err := h.wsViewer(r)
 	if h.failed(w, err) {
 		return
@@ -203,7 +208,7 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 								continue
 							}
 						}
-						if len(slim.Asks) == 32 {
+						if len(slim.Asks) == asksPerTask {
 							out.Truncated = true
 							break
 						}
