@@ -188,23 +188,28 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	reply := h.capture(w, r)
-	var created api.JobCreated
-	switch {
-	case reply.Status == http.StatusCreated && json.Unmarshal(reply.Body, &created) == nil && created.ID > 0:
-		attempt.State, attempt.Job, attempt.At = "created", created.ID, h.clock()
-		if h.failed(w, saveJobCreateAttempt(path, attempt)) {
+	switch reply.Status {
+	case http.StatusCreated:
+		var created api.JobCreated
+		if json.Unmarshal(reply.Body, &created) == nil && created.ID > 0 {
+			attempt.State, attempt.Job, attempt.At = "created", created.ID, h.clock()
+			if h.failed(w, saveJobCreateAttempt(path, attempt)) {
+				return
+			}
+			created.ClientID = clientID
+			w.Header().Del(api.PhaseHeader)
+			h.write(w, http.StatusCreated, created)
 			return
 		}
-		created.ClientID = clientID
-		w.Header().Del(api.PhaseHeader)
-		h.write(w, http.StatusCreated, created)
-		return
-	case reply.Header.Get(api.PhaseHeader) == api.PhasePreMutation:
-		attempt.State = "absent"
-		if h.failed(w, saveJobCreateAttempt(path, attempt)) {
-			return
+	default:
+		if reply.Header.Get(api.PhaseHeader) == api.PhasePreMutation {
+			attempt.State = "absent"
+			if h.failed(w, saveJobCreateAttempt(path, attempt)) {
+				return
+			}
 		}
 	}
+
 	for key, words := range reply.Header {
 		w.Header()[key] = words
 	}
