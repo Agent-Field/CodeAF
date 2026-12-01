@@ -146,6 +146,10 @@ type Config struct {
 	// when an actual-attempt observer is installed (attemptobserver.go), because
 	// one counted Do could then be several paid sends.
 	SingleSendTransport bool
+
+	// These limits are set only by CompleteQuotedText.
+	quotedTariff *maxPrice
+	quotedTokens int
 }
 
 // Client is codeaf's model adapter. It satisfies the harness's LoopClient and

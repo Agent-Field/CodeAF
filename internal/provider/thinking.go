@@ -244,6 +244,9 @@ func reasoningCeiling(answer int, running Effort) int {
 // and by the transport, which is the point: the wait is sized for the reply
 // the request permits, never for the figure the caller started from.
 func (c *Client) ceilingFor(request *ai.Request, knobs callKnobs) (int, bool) {
+	if c.config.quotedTokens > 0 {
+		return c.config.quotedTokens, true
+	}
 	if knobs.affordable > 0 {
 		if request.MaxTokens == nil || knobs.relaxed.has(relaxMaxTokens) {
 			return knobs.affordable, true
