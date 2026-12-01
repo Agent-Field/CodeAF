@@ -656,6 +656,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `workstream.tasks.follow` | `in.orgTaskFollowParams` | `api.TaskFollowState` |
 | `workstream.tasks.transfer` | `in.orgTaskTransferParams` | `json.RawMessage` |
 | `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
+| `workstream.tasks.retry_estimate` | `in.orgTaskRetryParams` | `api.TaskRetryEstimate` |
+| `workstream.tasks.retry` | `in.orgTaskRetryParams` | `api.TaskRetryResult` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment` | `in.OrgTaskCommentParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment_estimate` | `in.OrgTaskCommentParams` | `TaskCommentEstimate` |
@@ -1571,6 +1573,14 @@ stop or move it".
   `POST .../transition` with If-Match and returns the task with its owner and
   optional `state_reason`. Existing stop permissions apply. Open Asks close,
   and any dependent task still needs completed work.
+- Hello `workstream_task_retry` advertises `workstream.tasks.retry_estimate`
+  and `workstream.tasks.retry` for failed Afi tasks. Both take
+  `{connection,ws,id,rev,model,cap_usd,scope:"project",file_ids?}` and send the
+  task revision in If-Match. Estimate returns `{quote_id,usd,cap_usd,expires_at}`.
+  Retry takes the same inputs plus `quote_id`, and returns `{task,attempt}`.
+  The quote expires after two minutes and binds the person and the task,
+  project and selected file revisions. The caller needs project edit and
+  task stop permission. The original outcome remains in `retry_attempts`.
 - Hello `workstream_task_spend` advertises optional `spend_usd` on task
   reads. It reports the settled task working-conversation spend or a visible
   Factory job's recorded lifetime spend, when a positive amount is known.
