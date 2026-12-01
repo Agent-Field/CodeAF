@@ -183,12 +183,13 @@ const workstreamArchivedWords = "This workstream is archived."
 var errAgentBusy = errors.New("busy")
 
 type wsAgent struct {
-	loaded  bool
-	entries []api.AgentEntry
-	seq     int
-	state   api.AgentState
-	cancel  context.CancelFunc
-	done    <-chan struct{}
+	retention afiRetention
+	loaded    bool
+	entries   []api.AgentEntry
+	seq       int
+	state     api.AgentState
+	cancel    context.CancelFunc
+	done      <-chan struct{}
 }
 
 // runEnded checks the run's final signal because idle is set before the
@@ -360,6 +361,9 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 			continue
 		}
 		seq = e.Seq
+		if e.Kind == afiRetentionCursor {
+			continue
+		}
 		out = append(out, e)
 		if len(out) > 2*agentEntriesKept {
 			out = slices.Clone(out[len(out)-agentEntriesKept:])
@@ -486,8 +490,11 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 			out.AgentState, out.Seq = a.state, a.seq
 			entries := a.entries
 			if persona, err := h.chatPersona(ws, seat); err == nil && persona == nil {
-				if prefs, err := h.readAfiPreferences(ws.ID, person); err == nil {
-					entries = recentAfiEntries(entries, h.clock(), prefs.RetentionDays)
+				prefs, err := h.readAfiPreferenceState(ws.ID, person)
+				if err != nil {
+					entries = nil
+				} else {
+					entries = h.retainedAfiEntriesLocked(seat, a, prefs, h.clock())
 				}
 			}
 			out.Entries = append(out.Entries, agentEntriesSince(entries, since)...)
@@ -668,7 +675,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	}
 	entries := a.entries
 	if persona == nil {
-		prefs, err := h.readAfiPreferences(ws.ID, asker)
+		prefs, err := h.readAfiPreferenceState(ws.ID, asker)
 		if err != nil {
 			d.mu.Unlock()
 			return err
@@ -677,7 +684,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			d.mu.Unlock()
 			return store.ErrAfiPlanningQuote
 		}
-		entries = recentAfiEntries(entries, now, prefs.RetentionDays)
+		entries = h.retainedAfiEntriesLocked(seat, a, prefs, now)
 	}
 	// What the person wrote in this conversation, this message last: the
 	// only words its web_fetch may follow an address in.
@@ -765,25 +772,23 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		return
 	}
 	var err error
-	if run.Agent == nil && run.Org == nil {
-		var p api.AfiPreferences
+	var p afiPreferenceState
+	private := run.Agent == nil && run.Org == nil
+	if private {
 		err = h.checkAfiSpend(run.Workstream, run.Asker, run.Planning != nil)
 		if err == nil {
-			p, err = h.readAfiPreferences(run.Workstream, run.Asker)
+			p, err = h.readAfiPreferenceState(run.Workstream, run.Asker)
 			run.Preferences = p.AfiPreferencesSet
 			if err == nil && run.Planning != nil && (p.Rev != run.Planning.PrefsRev || p.PlanningModel != run.Model || !h.clock().Before(run.Planning.Expires)) {
 				err = store.ErrAfiPlanningQuote
 			}
 		}
 	}
-	if err == nil && run.Planning == nil && run.Preferences.RetentionDays != 0 {
-		// A fresh model session prevents expired text in the older session
-		// file from coming back through the model's conversation history.
-		var dir string
-		dir, err = os.MkdirTemp(run.Dir, "private-turn-")
-		if err == nil {
-			run.Dir = dir
-			defer os.RemoveAll(dir)
+	if err == nil && run.Planning == nil && private {
+		var cleanup func()
+		run.Dir, cleanup, err = afiSessionDir(run.Dir, p)
+		if cleanup != nil {
+			defer cleanup()
 		}
 	}
 	if err == nil {
@@ -1215,19 +1220,4 @@ func (h *Handler) pageDocLive(id, page string) (bool, error) {
 	}
 	head, err := ds.Head("ws/" + id + "/page/" + page)
 	return head > 0, err
-}
-
-func recentAfiEntries(entries []api.AgentEntry, now time.Time, days int) []api.AgentEntry {
-	if days == 0 {
-		return entries
-	}
-	cutoff := now.AddDate(0, 0, -days)
-	out := make([]api.AgentEntry, 0, len(entries))
-	for _, entry := range entries {
-		at, err := time.Parse(time.RFC3339Nano, entry.At)
-		if err == nil && !at.Before(cutoff) {
-			out = append(out, entry)
-		}
-	}
-	return out
 }

@@ -117,10 +117,8 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) readAfiPreferences(ws, viewer string) (api.AfiPreferences, error) {
-	p := api.AfiPreferences{}
-	rev, err := h.config.Store.AfiSetting(ws, viewer, afiPreferences, &p.AfiPreferencesSet)
-	p.Rev = rev
-	return p, err
+	p, err := h.readAfiPreferenceState(ws, viewer)
+	return api.AfiPreferences{AfiPreferencesSet: p.AfiPreferencesSet, Rev: p.Rev}, err
 }
 
 func (h *Handler) afiPreference(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +168,7 @@ func (h *Handler) afiPreference(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "Invalid promotion, pause or retention limit")
 		return
 	}
-	if h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, afiPreferences, rev, body, "")) {
+	if h.afiSettingSaved(w, h.saveAfiPreferences(ws, v.Handle, rev, body)) {
 		h.write(w, http.StatusOK, api.AfiPreferences{AfiPreferencesSet: body, Rev: rev + 1})
 	}
 }
