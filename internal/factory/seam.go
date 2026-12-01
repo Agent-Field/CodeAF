@@ -80,6 +80,8 @@ type Seam struct {
 	// NewJob makes an item from a separate title and details. Neither field
 	// lifts chips; the repository recipe supplies the unchanged stages.
 	NewJob func(repo, title, text string) (id int, err error)
+	// NewJobTracked keeps a caller-scoped create marker in the initial job document.
+	NewJobTracked func(repo, title, text, marker string) (id int, err error)
 	// Sync opens a terminal-made item on the forge too, or stops syncing it.
 	Sync func(id int, on bool) error
 	// AskAuthor posts the triage questions to the item's author, as a draft

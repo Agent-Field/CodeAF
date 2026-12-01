@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -18,11 +20,18 @@ import (
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 )
 
+type jobCreateMarkerKey struct{}
+
+func jobCreateMarker(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".json")
+}
+
 type jobCreateAttempt struct {
-	Digest string    `json:"digest"`
-	At     time.Time `json:"at"`
-	State  string    `json:"state"`
-	Job    int       `json:"job,omitempty"`
+	Digest  string    `json:"digest"`
+	At      time.Time `json:"at"`
+	State   string    `json:"state"`
+	Job     int       `json:"job,omitempty"`
+	Tracked bool      `json:"tracked,omitempty"`
 }
 
 func (h *Handler) jobCreateAttemptPath(w http.ResponseWriter, r *http.Request, clientID string) (string, bool) {
@@ -62,8 +71,20 @@ func (h *Handler) readJobCreateAttempt(path string) (jobCreateAttempt, error) {
 	if err := json.Unmarshal(data, &attempt); err != nil {
 		return jobCreateAttempt{}, err
 	}
-	// Keep the digest and outcome so age alone cannot authorize a duplicate
-	// create. Missing receipts on interrupted writes stay pending.
+	// The marker survives a crash before the handler finished or replied.
+	// Inspect it only after the status reader or retry has taken the lock.
+	if attempt.State == "pending" && attempt.Tracked {
+		items, err := h.config.Store.List()
+		if err != nil {
+			return jobCreateAttempt{}, err
+		}
+		for _, item := range items {
+			if item.CreateMarker == jobCreateMarker(path) {
+				attempt.State, attempt.Job = "created", item.ID
+				break
+			}
+		}
+	}
 	return attempt, nil
 }
 
@@ -182,11 +203,16 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	attempt = jobCreateAttempt{Digest: digest, At: h.clock(), State: "pending"}
+	attempt = jobCreateAttempt{
+		Digest: digest, At: h.clock(), State: "pending", Tracked: h.seam.NewJobTracked != nil,
+	}
 	if h.failed(w, saveJobCreateAttempt(path, attempt)) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	if attempt.Tracked {
+		r = r.WithContext(context.WithValue(r.Context(), jobCreateMarkerKey{}, jobCreateMarker(path)))
+	}
 	reply := h.capture(w, r)
 	switch reply.Status {
 	case http.StatusCreated:

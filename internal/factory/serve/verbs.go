@@ -974,10 +974,15 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	var id int
 	var err error
 	literal := body.Source == factory.AskApp || body.Source == "hand-off" || body.Text != ""
-	if literal && h.seam.NewJob != nil {
+	marker, _ := r.Context().Value(jobCreateMarkerKey{}).(string)
+	switch {
+	case marker != "" && literal && h.seam.NewJobTracked != nil:
+		clearPhase(w)
+		id, err = h.seam.NewJobTracked(body.Repo, body.Title, body.Text, marker)
+	case literal && h.seam.NewJob != nil:
 		clearPhase(w)
 		id, err = h.seam.NewJob(body.Repo, body.Title, body.Text)
-	} else {
+	default:
 		if !h.requireVerb(w, h.seam.New != nil) {
 			return
 		}

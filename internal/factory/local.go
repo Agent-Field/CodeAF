@@ -57,6 +57,15 @@ func LocalSeam(st ItemStore, started time.Time, opts ...LocalOption) Seam {
 			opt(&o)
 		}
 	}
+	addJob := func(repo, title, text, marker string) (int, error) {
+		it, err := localJob(repo, title, text, time.Now(), o.recipe(strings.TrimSpace(repo)))
+		if err != nil {
+			return 0, err
+		}
+		it.CreateMarker = marker
+		made, err := st.Create(it)
+		return made.ID, err
+	}
 	seam := Seam{
 		Load: func() (Snapshot, error) {
 			snap, err := localLoad(st, started, time.Now(), o.recipe)
@@ -91,13 +100,9 @@ func LocalSeam(st ItemStore, started time.Time, opts ...LocalOption) Seam {
 			return localNew(st, repo, words, time.Now(), o.recipe(strings.TrimSpace(repo)))
 		},
 		NewJob: func(repo, title, text string) (int, error) {
-			it, err := localJob(repo, title, text, time.Now(), o.recipe(strings.TrimSpace(repo)))
-			if err != nil {
-				return 0, err
-			}
-			made, err := st.Create(it)
-			return made.ID, err
+			return addJob(repo, title, text, "")
 		},
+		NewJobTracked: addJob,
 		Dismiss: func(id int) error {
 			return st.Update(id, func(it *Item) error {
 				it.State = StateDismissed

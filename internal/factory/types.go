@@ -633,6 +633,8 @@ func (it *Item) SetPublishCheck(found string) {
 }
 
 type Item struct {
+	// CreateMarker binds a recoverable HTTP create to the first job write.
+	CreateMarker string `json:",omitempty"`
 	// RunOn is an AgentField reasoner, "<node>.<reasoner>", that runs this job
 	// instead of the factory's own steps. The job is filed, queued, started,
 	// stopped and read exactly as any other; its steps are that run's
