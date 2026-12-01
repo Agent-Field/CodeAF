@@ -142,24 +142,33 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 	}
 	request.MaxTokens = &maxOutput
 	reply, err := c.completeQuotedRequest(ctx, request, q.PromptPerMillion, q.CompletionPerMillion)
-	if reply == nil || reply.Usage == nil || reply.Usage.Cost == nil || !finiteNonnegative(*reply.Usage.Cost) {
+	var usage *ai.Usage
+	if reply != nil {
+		usage = reply.Usage
+	}
+	return reply, q.settle(ctx, usage, err)
+}
+
+// settle runs under the quote lock so a concurrent dispatch sees the actual
+// receipt and any hold before it can spend again.
+func (q *QuoteBudget) settle(ctx context.Context, usage *ai.Usage, err error) error {
+	if usage == nil || usage.Cost == nil || !finiteNonnegative(*usage.Cost) {
 		q.held = ErrQuoteUnconfirmed
-		return reply, errors.Join(err, q.held)
+		return errors.Join(err, q.held)
 	}
-	q.spent += *reply.Usage.Cost
-	if q.spent > ceiling {
-		event := &QuoteOverrun{QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent}
-		q.held = event
-		slog.ErrorContext(ctx, "provider quote overrun", "quote_id", event.QuoteID, "model", event.Model,
-			"approved_usd", event.ApprovedUSD, "ceiling_usd", event.CeilingUSD, "actual_usd", event.ActualUSD)
-		if q.RecordOverrun != nil {
-			err = errors.Join(err, q.RecordOverrun(context.WithoutCancel(ctx), *event))
-		}
-		// Keep the response for accounting even when the caller must refuse
-		// the content and request a fresh quote.
-		return reply, errors.Join(err, q.held)
+	q.spent += *usage.Cost
+	ceiling := q.USD * (1 + QuoteOverrunMargin)
+	if q.spent <= ceiling {
+		return err
 	}
-	return reply, err
+	event := &QuoteOverrun{QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent}
+	q.held = event
+	slog.ErrorContext(ctx, "provider quote overrun", "quote_id", event.QuoteID, "model", event.Model,
+		"approved_usd", event.ApprovedUSD, "ceiling_usd", event.CeilingUSD, "actual_usd", event.ActualUSD)
+	if q.RecordOverrun != nil {
+		err = errors.Join(err, q.RecordOverrun(context.WithoutCancel(ctx), *event))
+	}
+	return errors.Join(err, q.held)
 }
 
 type quoteBudgetContextKey struct{}

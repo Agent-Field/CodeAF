@@ -236,20 +236,70 @@ func NewMediaClient(config Config) (*MediaClient, error) {
 	}, nil
 }
 
+// ImageQuote binds one request to the endpoint and billable image count that
+// were priced at approval. The Images API does not accept a dollar cap.
+type ImageQuote struct {
+	Budget                  *QuoteBudget
+	Endpoint, Size, Aspect  string
+	OutputCount, InputCount int
+	used                    bool
+}
+
+type imageQuoteContextKey struct{}
+
+func WithImageQuote(ctx context.Context, quote *ImageQuote) context.Context {
+	return context.WithValue(ctx, imageQuoteContextKey{}, quote)
+}
+
 func (c *MediaClient) GenerateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
 	if ctx.Value(quoteBudgetContextKey{}) != nil {
 		return nil, ErrQuoteUnsupported
 	}
+	if quote, ok := ctx.Value(imageQuoteContextKey{}).(*ImageQuote); ok {
+		size := request.Size
+		if request.Resolution != "" {
+			size = request.Resolution
+		}
+		budget := quote.Budget
+		if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
+			budget == nil || budget.ID == "" || budget.Model != request.Model ||
+			!finiteNonnegative(budget.USD*(1+QuoteOverrunMargin)) || quote.Endpoint == "" ||
+			request.N <= 0 || request.N != quote.OutputCount || len(request.InputReferences) != quote.InputCount ||
+			!strings.EqualFold(quote.Size, size) || quote.Aspect != request.AspectRatio {
+			return nil, ErrQuoteUnsupported
+		}
+		budget.mu.Lock()
+		defer budget.mu.Unlock()
+		if budget.held != nil {
+			return nil, budget.held
+		}
+		if quote.used {
+			return nil, ErrQuoteUnsupported
+		}
+		quote.used = true
+		no := false
+		request.Provider = &providerPrefs{Only: []string{quote.Endpoint}, AllowFallbacks: &no}
+		reply, err := c.generateImage(ctx, request)
+		var usage *ai.Usage
+		if reply != nil {
+			usage = reply.Usage
+		}
+		return reply, budget.settle(ctx, usage, err)
+	}
+	return c.generateImage(ctx, request)
+}
+
+func (c *MediaClient) generateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
 	if request.Provider == nil && strings.TrimSpace(request.OutputFormat) == "" {
 		request.OutputFormat = "png"
 	}
 	var response ImageResponse
 	headers, err := c.postJSON(ctx, "/images", request, &response, request.Model)
-	if err != nil {
+	response.Usage = mediaUsageWithHeaders(response.Usage, headers)
+	if err != nil && response.Usage == nil {
 		return nil, err
 	}
-	response.Usage = mediaUsageWithHeaders(response.Usage, headers)
-	return &response, nil
+	return &response, err
 }
 
 func (c *MediaClient) Speak(ctx context.Context, request SpeechRequest) (*SpeechResponse, error) {
@@ -419,6 +469,13 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		err := apiError(response.StatusCode, payload)
+		if image, quotedImage := target.(*ImageResponse); quotedImage && ctx.Value(imageQuoteContextKey{}) != nil {
+			var failed struct{ Usage *ai.Usage }
+			_ = json.Unmarshal(payload, &failed)
+			image.Usage = mediaUsageWithHeaders(failed.Usage, response.Header)
+			finishMediaResponse(response, response.StatusCode, err, image.Usage)
+			return response.Header.Clone(), err
+		}
 		finishMediaResponse(response, response.StatusCode, err, nil)
 		return nil, err
 	}
@@ -431,6 +488,9 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 	}
 	envelope.Usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
 	if err := json.Unmarshal(payload, target); err != nil {
+		if image, quotedImage := target.(*ImageResponse); quotedImage && ctx.Value(imageQuoteContextKey{}) != nil {
+			image.Usage = envelope.Usage
+		}
 		finishMediaResponse(response, response.StatusCode, err, envelope.Usage)
 		return nil, fmt.Errorf("decode media response: %w", err)
 	}
@@ -520,9 +580,17 @@ func (c *MediaClient) doEndpoint(ctx context.Context, method, endpoint string, b
 			// is inert anywhere it is not read.
 			ApplyAttribution(request.Header)
 		}
-		response, err := providerhttp.Do(c.http, request)
+		client := c.http
+		quoted := ctx.Value(imageQuoteContextKey{}) != nil
+		if quoted {
+			fixed := *client
+			fixed.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client = &fixed
+			request.GetBody = nil
+		}
+		response, err := providerhttp.Do(client, request)
 		if err != nil {
-			if authenticated && c.connection != nil && connectionFailure(err) && !sent.Load() && ctx.Err() == nil {
+			if !quoted && authenticated && c.connection != nil && connectionFailure(err) && !sent.Load() && ctx.Err() == nil {
 				if err := c.connection.recoverBeforeSend(ctx, &recovery, model, endpoint); err != nil {
 					finishMediaCall(ctx, 0, err, nil)
 					return nil, err
