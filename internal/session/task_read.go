@@ -141,7 +141,9 @@ func ReadTaskMediaPages(ctx context.Context, transcript string) func(uint64) App
 	if err != nil {
 		return nil
 	}
-	document, err := decodeTaskCheckpoint(path, raw)
+	// Media only needs the journal basename. Resolving the checkpoint codec
+	// would also read conversation metadata outside this budget.
+	document, err := decodeTasks(raw)
 	if err != nil {
 		return nil
 	}
@@ -164,7 +166,7 @@ func ReadTaskMediaPages(ctx context.Context, transcript string) func(uint64) App
 
 func taskMediaPage(ctx context.Context, folder string, node taskRecord) AppTaskView {
 	view := AppTaskView{Title: node.Title}
-	if path := taskMediaJournal(folder, node); path != "" {
+	if path := taskMediaJournal(ctx, folder, node); path != "" {
 		if record, ok := readTaskMediaTranscript(ctx, path); ok {
 			record.Entries = record.Entries[record.Floor:]
 			view.Steps = appStepsOfRecord(record)
@@ -235,13 +237,13 @@ func (r taskMediaContextReader) Read(buf []byte) (int, error) {
 
 // taskMediaJournal resolves only direct children of the conversation's
 // journal directories. A spelling through a home alias names the same file.
-func taskMediaJournal(folder string, node taskRecord) string {
+func taskMediaJournal(ctx context.Context, folder string, node taskRecord) string {
 	legacy := LooseTasksRoot()
 	for _, root := range []struct{ dir, anchor string }{
 		{(Place{Dir: folder, Owned: true}).NodeJournals(), folder},
 		{filepath.Join(legacy, filepath.Base(folder)), legacy},
 	} {
-		if root.dir == "" {
+		if root.dir == "" || ctx.Err() != nil {
 			continue
 		}
 		base, baseErr := filepath.EvalSymlinks(root.anchor)
@@ -254,7 +256,7 @@ func taskMediaJournal(folder string, node taskRecord) string {
 		if name := filepath.Base(node.Journal); filepath.Ext(name) == ".jsonl" {
 			path = filepath.Join(dir, name)
 		} else if node.Journal == "" {
-			path = findTaskJournal(dir, node.ID)
+			path = findTaskMediaJournal(ctx, dir, node.ID)
 		}
 		if path == "" {
 			continue
@@ -264,6 +266,25 @@ func taskMediaJournal(folder string, node taskRecord) string {
 		}
 	}
 	return ""
+}
+
+// Older checkpoints can omit the journal name. A directory that cannot be
+// scanned within the enrichment limit leaves the optional labels unset.
+func findTaskMediaJournal(ctx context.Context, dir string, id uint64) string {
+	const maxEntries = 4096
+	if ctx.Err() != nil {
+		return ""
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(maxEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxEntries || ctx.Err() != nil {
+		return ""
+	}
+	return latestTaskJournal(dir, id, entries)
 }
 
 // LiveTaskMediaPage reads the current recorder without following a stored path.

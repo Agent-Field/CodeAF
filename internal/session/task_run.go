@@ -8340,6 +8340,10 @@ func findTaskJournal(dir string, id uint64) string {
 	if err != nil {
 		return ""
 	}
+	return latestTaskJournal(dir, id, entries)
+}
+
+func latestTaskJournal(dir string, id uint64, entries []os.DirEntry) string {
 	want := fmt.Sprintf("_%d", id)
 	var newest string
 	for _, entry := range entries {
