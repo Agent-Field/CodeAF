@@ -77,6 +77,9 @@ func (h *Handler) readJobCreateAttempt(path string) (jobCreateAttempt, error) {
 	if attempt.State == "pending" && attempt.AtomicHandoff {
 		job, err := h.config.Store.QueuedWorkstreamJobReceipt(jobCreateMarker(path))
 		if err != nil {
+			if job > 0 {
+				return attempt, nil
+			}
 			return jobCreateAttempt{}, err
 		}
 		if job > 0 {
@@ -155,8 +158,13 @@ func (h *Handler) jobCreateStatus(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	if attempt.State == "created" && !h.visibleCreateReceipt(w, r, attempt.Job) {
-		return
+	if attempt.State == "created" {
+		if !h.visibleCreateReceipt(w, r, attempt.Job) {
+			return
+		}
+		if attempt.AtomicHandoff {
+			h.finishQueuedWorkstreamHandoff(r.Context(), attempt.Job)
+		}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`
@@ -206,6 +214,9 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 	switch attempt.State {
 	case "created":
 		if h.visibleCreateReceipt(w, r, attempt.Job) {
+			if attempt.AtomicHandoff {
+				h.finishQueuedWorkstreamHandoff(r.Context(), attempt.Job)
+			}
 			h.write(w, http.StatusCreated, api.JobCreated{Factory: h.factory, ID: attempt.Job, ClientID: clientID})
 		}
 		return

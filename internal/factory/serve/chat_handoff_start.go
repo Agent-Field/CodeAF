@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 )
 
 var errHandoffQuote = errors.New("get a new quote for this chat handoff")
+
+const freshWorkstreamHandoffQuote = "get a new quote with a fresh client_id for this chat handoff"
 
 const (
 	handoffQuoteTTL  = 2 * time.Minute
@@ -99,7 +102,11 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 	ok = ok && q.digest == digest && h.clock().Before(q.view.ExpiresAt) && q.view.CapUSD == draft.Cap
 	h.handoffMu.Unlock()
 	if !ok {
-		h.fail(w, http.StatusConflict, errHandoffQuote.Error())
+		words := errHandoffQuote.Error()
+		if home.ID != "" {
+			words = freshWorkstreamHandoffQuote
+		}
+		h.fail(w, http.StatusConflict, words)
 		return
 	}
 	var made factory.Item
@@ -110,9 +117,8 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 			return
 		}
 	} else {
-		var saved factory.OrgWorkstream
 		var admitted bool
-		made, saved, admitted, err = h.config.Store.CreateQueuedWorkstreamJob(draft, home.ID, func(cur factory.OrgWorkstream) error {
+		made, admitted, err = h.config.Store.CreateQueuedWorkstreamJob(draft, home.ID, func(cur factory.OrgWorkstream) error {
 			viewer, err := h.wsViewer(r)
 			if err != nil {
 				return err
@@ -138,27 +144,52 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 			clearPhase(w)
 		}
 		if errors.Is(err, errHandoffQuote) {
-			h.fail(w, http.StatusConflict, err.Error())
+			h.fail(w, http.StatusConflict, freshWorkstreamHandoffQuote)
 			return
 		}
 		if h.partRefused(w, err) {
 			return
 		}
-		job := strconv.Itoa(made.ID)
-		h.recordWorkstream(r, saved.ID, "added job", "job "+job)
-		h.publishWorkstreamPart(saved, api.PartJobs, job, by, saved.Rev, false)
-		h.syncStartWithoutAsking(saved.ID)
+		h.finishQueuedWorkstreamHandoff(r.Context(), made.ID)
 	}
 	h.handoffMu.Lock()
 	delete(h.handoffQuotes, token)
 	h.handoffMu.Unlock()
-	if h.config.Record != nil {
+	if home.ID == "" && h.config.Record != nil {
 		_, err := h.config.Record.Append(r.Context(), record.Event{Kind: record.AutoStarted, Job: made.ID, Handle: by, Cost: jobCost(made)})
 		if h.failed(w, err) {
 			return
 		}
 	}
 	h.write(w, http.StatusCreated, api.JobCreated{Factory: h.factory, ID: made.ID})
+}
+
+// The effects are recoverable through either create receipt door. The
+// activity record deduplicates retries, and the part event carries the
+// admission revision so subscribers can apply it idempotently.
+func (h *Handler) finishQueuedWorkstreamHandoff(ctx context.Context, job int) {
+	_ = h.config.Store.FinishQueuedWorkstreamJob(job, func(id string, rev int, by string) error {
+		key := strconv.Itoa(job)
+		if h.config.Record != nil {
+			if _, err := h.config.Record.AppendOnce(ctx, record.Event{
+				Kind: record.WorkstreamChanged, Verb: "added job", Object: orgObjectWorkstream + id,
+				Handle: by, Detail: "job " + key, Actor: record.Actor{Kind: "person", Name: "@" + by},
+			}); err != nil {
+				return err
+			}
+			if _, err := h.config.Record.AppendOnce(ctx, record.Event{Kind: record.AutoStarted, Job: job, Handle: by}); err != nil {
+				return err
+			}
+		}
+		if err := h.syncWorkstreamStartPolicy(id); err != nil {
+			return err
+		}
+		ws, found, err := h.config.Store.Workstream(id)
+		if err != nil || !found {
+			return err
+		}
+		return h.publishWorkstreamPart(ws, api.PartJobs, key, by, rev, false)
+	})
 }
 
 func (h *Handler) recordHandoffQuote(w http.ResponseWriter, digest [32]byte, cap float64, now time.Time) {

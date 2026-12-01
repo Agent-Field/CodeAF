@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
@@ -291,8 +292,10 @@ func TestTheQueueMarksARepositoryReadOnlyThroughTheOrganization(t *testing.T) {
 
 func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testing.T) {
 	var beforeQueue func()
+	var desk *lease.Desk
 	sc := newOrgRepoScene(t, func(s *factory.Seam, st *store.Store) {
-		desk, err := lease.Open(st, lease.Options{})
+		var err error
+		desk, err = lease.Open(st, lease.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -323,6 +326,9 @@ func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testin
 		sc.h.ServeHTTP(w, r)
 		if w.Code != want {
 			t.Fatalf("%s = %d, want %d: %s", path, w.Code, want, w.Body)
+		}
+		if want == http.StatusConflict && !strings.Contains(w.Body.String(), "fresh client_id") {
+			t.Fatalf("stale quote did not explain recovery: %s", w.Body)
 		}
 		if out != nil {
 			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
@@ -364,11 +370,30 @@ func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testin
 	if _, err := os.Stat(sc.st.ItemPath(1)); !os.IsNotExist(err) {
 		t.Fatalf("blocked publication exposed a queue file: %v", err)
 	}
+	other, err := sc.st.Create(factory.Item{Repo: "acme/api", Title: "Unrelated", State: factory.StateQueued, Assignee: "abir", Cap: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items, err := sc.st.List(); err != nil || len(items) != 1 || items[0].ID != other.ID {
+		t.Fatalf("unrelated listing = %v, %v", items, err)
+	}
+	if held, err := desk.Pull(lease.Worker{ID: "worker", Handle: "abir"}); err != nil || held.Job != other.ID {
+		t.Fatalf("unrelated pull = %+v, %v", held, err)
+	}
+	project := sc.do("POST", "/v1/workstreams", sc.santosh, api.WorkstreamNew{Name: "Unrelated"}, "")
+	if project.Code != http.StatusCreated {
+		t.Fatalf("unrelated workstream write = %d %s", project.Code, project.Body)
+	}
+	var pending api.JobCreateStatus
+	w := sc.do(http.MethodGet, "/v1/jobs/create-status?client_id="+client, sc.abir, nil, "")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &pending) != nil || pending.State != "pending" {
+		t.Fatalf("blocked status = %d %s", w.Code, w.Body)
+	}
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
 	var status api.JobCreateStatus
-	w := sc.do(http.MethodGet, "/v1/jobs/create-status?client_id="+client, sc.abir, nil, "")
+	w = sc.do(http.MethodGet, "/v1/jobs/create-status?client_id="+client, sc.abir, nil, "")
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.State != "created" || status.Job != 1 {
 		t.Fatalf("recovery status = %d %s", w.Code, w.Body)
 	}
@@ -376,11 +401,32 @@ func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testin
 	sc.advance(3 * time.Minute)
 	post("/v1/jobs", sc.abir, client, http.StatusCreated, &replay)
 	items, err := sc.st.List()
-	if err != nil || len(items) != 1 || items[0].State != factory.StateQueued || items[0].Ask.Text != body.Text || made.ID != items[0].ID || replay.ID != made.ID || replay.ClientID != client {
+	if err != nil || len(items) != 2 || made.ID != status.Job || replay.ID != made.ID || replay.ClientID != client {
 		t.Fatalf("jobs %v, receipts %+v and %+v, error %v", items, made, replay, err)
+	}
+	job, err := sc.st.Get(made.ID)
+	if err != nil || job.State != factory.StateQueued || job.Ask.Text != body.Text {
+		t.Fatalf("recovered job = %+v, %v", job, err)
 	}
 	ws, found, err := sc.st.Workstream(sc.ws.ID)
 	if err != nil || !found || !slices.Equal(ws.Jobs, []int{made.ID}) {
 		t.Fatalf("membership %v, found %v, error %v", ws.Jobs, found, err)
 	}
+	events, err := sc.cfg.Record.Since(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added, started int
+	for _, e := range events {
+		if e.Kind == record.WorkstreamChanged && e.Verb == "added job" && e.Object == "workstream:"+sc.ws.ID {
+			added++
+		}
+		if e.Kind == record.AutoStarted && e.Job == made.ID {
+			started++
+		}
+	}
+	if added != 1 || started != 1 {
+		t.Fatalf("recovered audit counts = added %d, started %d", added, started)
+	}
+
 }

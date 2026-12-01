@@ -252,10 +252,9 @@ func (st *Store) get(id int, hydrate bool) (factory.Item, error) {
 	}
 	d, err := st.read(st.ItemPath(id))
 	if errors.Is(err, ErrNotFound) {
-		if err := st.RecoverQueuedWorkstreamJob(); err != nil {
-			return factory.Item{}, err
+		if st.recoverQueuedWorkstreamJob(id) == nil {
+			d, err = st.read(st.ItemPath(id))
 		}
-		d, err = st.read(st.ItemPath(id))
 	}
 	if err != nil {
 		return factory.Item{}, err
@@ -285,9 +284,7 @@ func (st *Store) List() ([]factory.Item, error) { return st.list(true) }
 func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false) }
 
 func (st *Store) list(hydrate bool) ([]factory.Item, error) {
-	if err := st.RecoverQueuedWorkstreamJob(); err != nil {
-		return nil, err
-	}
+	st.RecoverQueuedWorkstreamJobs()
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -850,13 +847,21 @@ func (st *Store) underItemLock(id int, write func() error) error {
 // .json, so List never meets it.
 func (st *Store) mintLockPath() string { return filepath.Join(st.root, "mint.lock") }
 
+func (st *Store) tryItemLock(id int, write func() error) error {
+	return storeLock(filepath.Join(st.root, strconv.Itoa(id)+".lock"), true, write)
+}
+
 func (st *Store) underLock(path string, write func() error) error {
+	return storeLock(path, false, write)
+}
+
+func storeLock(path string, nonblocking bool, write func() error) error {
 	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := filelock.Lock(lock, true, false); err != nil {
+	if err := filelock.Lock(lock, true, nonblocking); err != nil {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(lock) }()

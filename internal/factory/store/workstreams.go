@@ -327,9 +327,6 @@ func (st *Store) wsTx(write func(tx *sql.Tx) error) error {
 		return err
 	}
 	return st.underLock(filepath.Join(st.root, workstreamsLock), func() error {
-		if err := st.publishQueuedWorkstreamJob(db); err != nil {
-			return err
-		}
 		return workstreamTx(db, write)
 	})
 }

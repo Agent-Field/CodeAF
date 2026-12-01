@@ -423,34 +423,40 @@ func (h *Handler) syncStartWithoutAsking(ids ...string) {
 		return
 	}
 	for _, id := range ids {
-		ws, ok, err := h.config.Store.Workstream(id)
-		if err != nil || !ok {
-			continue
-		}
-		rules := ws.RulesOrDefault()
-		_, kept, err := h.config.Store.Policy(id)
-		if err != nil || (!kept && rules.StartWithoutAskingUSD <= 0) {
-			continue
-		}
-		owner := ""
-		if rules.DefaultOwner.Kind == factory.RulesOwnerPerson {
-			owner = rules.DefaultOwner.ID
-		}
-		usd := rules.StartWithoutAskingUSD
-		if ws.ArchivedAt != nil {
-			usd = 0
-		}
-		now := h.clock()
-		changed := false
-		_, _ = h.config.Store.ChangePolicy(id, func(p *factory.GroupPolicy) error {
-			changed = factory.ApplyStartWithoutAsking(p, ws.Jobs, usd, owner, now)
-			if !changed {
-				return errNoPolicyChange
-			}
-			p.UpdatedAt = now.UTC()
-			return nil
-		})
+		_ = h.syncWorkstreamStartPolicy(id)
 	}
+}
+
+func (h *Handler) syncWorkstreamStartPolicy(id string) error {
+	ws, ok, err := h.config.Store.Workstream(id)
+	if err != nil || !ok {
+		return err
+	}
+	rules := ws.RulesOrDefault()
+	_, kept, err := h.config.Store.Policy(id)
+	if err != nil || (!kept && rules.StartWithoutAskingUSD <= 0) {
+		return err
+	}
+	owner := ""
+	if rules.DefaultOwner.Kind == factory.RulesOwnerPerson {
+		owner = rules.DefaultOwner.ID
+	}
+	usd := rules.StartWithoutAskingUSD
+	if ws.ArchivedAt != nil {
+		usd = 0
+	}
+	now := h.clock()
+	_, err = h.config.Store.ChangePolicy(id, func(p *factory.GroupPolicy) error {
+		if !factory.ApplyStartWithoutAsking(p, ws.Jobs, usd, owner, now) {
+			return errNoPolicyChange
+		}
+		p.UpdatedAt = now.UTC()
+		return nil
+	})
+	if errors.Is(err, errNoPolicyChange) {
+		return nil
+	}
+	return err
 }
 
 // errNoPolicyChange ends a policy change that would write what is kept.

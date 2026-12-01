@@ -144,11 +144,11 @@ func (h *Handler) ifMatch(w http.ResponseWriter, r *http.Request) (int, bool) {
 
 // publishWorkstreamPart records one change to one part of ws, heard by
 // everyone who can see the workstream.
-func (h *Handler) publishWorkstreamPart(ws factory.OrgWorkstream, part, partID, by string, rev int, deleted bool) {
+func (h *Handler) publishWorkstreamPart(ws factory.OrgWorkstream, part, partID, by string, rev int, deleted bool) error {
 	e := workstreamLive{WorkstreamEvent: api.WorkstreamEvent{
 		Kind: api.EventWorkstreamChanged, ID: ws.ID, Part: part, PartID: partID, By: by, Rev: rev, Deleted: deleted,
 	}, itemAudience: h.audienceOf(workstreamItem(ws))}
-	_ = live.Append(h.eventRoot(), live.New(api.EventWorkstreamChanged, 0, e))
+	return live.Append(h.eventRoot(), live.New(api.EventWorkstreamChanged, 0, e))
 }
 
 // ── pages: place, title, kind ──
