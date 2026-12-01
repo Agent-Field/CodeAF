@@ -251,6 +251,8 @@ type Handler struct {
 	agentDesk       agentDesk
 	commentQuotes   commentQuotes
 	taskRetryQuotes taskRetryQuotes
+	afiMu           sync.Mutex
+	afiClosed       bool
 	stopAfi         func()
 	organizePlans   orgOrganizePlans
 	grantSweeper    grantSweeper
@@ -478,7 +480,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.jobScreens()
 	h.scheduleJobTimer()
 	h.scheduleOrderTimer()
-	h.startAfi()
+	h.startConfiguredAfi()
 	h.scheduleInviteChase()
 	if config.Store != nil {
 		h.setupMu.Lock()
@@ -514,9 +516,7 @@ func (h *Handler) Close() {
 		h.closeHostedRemovals()
 		h.closeGrantSweep()
 		h.closeOrders()
-		if h.stopAfi != nil {
-			h.stopAfi()
-		}
+		h.closeAfi()
 		h.closeAgents()
 		h.closeDocs()
 		h.reposRead.mu.Lock()

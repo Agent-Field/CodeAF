@@ -17,8 +17,31 @@ import (
 	"github.com/Agent-Field/codeaf/internal/guard"
 )
 
+func (h *Handler) startConfiguredAfi() {
+	if h.config.Store == nil || h.config.AfiBriefRun == nil {
+		return
+	}
+	viewers, err := h.config.Store.AfiViewers()
+	if err != nil {
+		return
+	}
+	now := h.clock()
+	for _, view := range viewers {
+		q := view.Brief.Quote
+		if !q.NextRun.IsZero() && now.Before(q.ExpiresAt) {
+			h.startAfi()
+			return
+		}
+	}
+}
+
 func (h *Handler) startAfi() {
 	if h.config.Store == nil || h.config.AfiBriefRun == nil || h.config.AfiBriefModel == nil || h.config.AfiBriefPrice == nil {
+		return
+	}
+	h.afiMu.Lock()
+	defer h.afiMu.Unlock()
+	if h.stopAfi != nil || h.afiClosed {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -40,6 +63,16 @@ func (h *Handler) startAfi() {
 			}
 		}
 	})
+}
+
+func (h *Handler) closeAfi() {
+	h.afiMu.Lock()
+	h.afiClosed = true
+	stop := h.stopAfi
+	h.afiMu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (h *Handler) runAfi(ctx context.Context, now time.Time) {

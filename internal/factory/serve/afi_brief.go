@@ -154,6 +154,9 @@ func (h *Handler) afiBriefConfigure(w http.ResponseWriter, r *http.Request) {
 		out = *q
 		return nil
 	})
+	if err == nil && !out.NextRun.IsZero() {
+		h.startAfi()
+	}
 	h.afiReply(w, out, err)
 }
 
