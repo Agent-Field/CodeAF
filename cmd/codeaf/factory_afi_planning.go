@@ -17,7 +17,7 @@ import (
 
 const (
 	afiPlanningSystem = "Write a practical numbered plan for the user's request. Use facts supplied in the request and label assumptions. Offer steps without claiming to have executed them."
-	afiPlanningOutput = 1024
+	afiPlanningOutput = 4096
 )
 
 // The input ceiling allows one token per UTF-8 byte plus the router's
