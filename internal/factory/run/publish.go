@@ -43,9 +43,18 @@ var trailerShape = regexp.MustCompile(`^Factory-Approval: evt_[0-9a-f]{8} (?:@[a
 // folder job on its local branch, and never publishes anything.
 var ErrLocalApproval = errors.New("an approval made on this computer without GitHub lands a folder job locally and publishes nothing")
 
+// localTrailerShape is the trailer of an approval the record marks as made
+// at this computer ([record.ActorComputer]): its actor is the word computer,
+// never a forge login, so no login can be spelled into it.
+var localTrailerShape = regexp.MustCompile(`^Factory-Approval: evt_[0-9a-f]{8} computer(?: (?:[0-9a-f]{40}|[0-9a-f]{64}))?$`)
+
 // LocalApproval says trailer cites an approval made on this computer without
-// GitHub, which may never publish ([ErrLocalApproval]).
-func LocalApproval(trailer string) bool { return TrailerHandle(trailer) == factory.LocalRunnerHandle }
+// GitHub, which lands a folder job and may never publish ([ErrLocalApproval]).
+// It reads the record's mark, not a name. [ValidTrailer] refuses it, so every
+// publish that checks its consent refuses it too.
+func LocalApproval(trailer string) bool {
+	return localTrailerShape.MatchString(strings.TrimSpace(trailer))
+}
 
 // ErrNoApproval is a publish asked for without a recorded approval.
 var ErrNoApproval = errors.New("job requires a recorded approval before publishing")
@@ -133,11 +142,11 @@ func (r *Runner) Publish(id int, trailer string) error {
 		return err
 	}
 	trailer = strings.TrimSpace(trailer)
-	if !ValidTrailer(trailer) {
-		return ErrNoApproval
-	}
 	if LocalApproval(trailer) {
 		return ErrLocalApproval
+	}
+	if !ValidTrailer(trailer) {
+		return ErrNoApproval
 	}
 	lp := r.loop()
 	lp.mu.Lock()

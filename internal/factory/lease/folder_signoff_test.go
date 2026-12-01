@@ -68,29 +68,41 @@ func TestApprovingAFolderJobLandsItsLocalBranchWithoutPublishing(t *testing.T) {
 	}
 }
 
-// AN APPROVAL MADE ON THIS COMPUTER WITHOUT GITHUB NEVER PUBLISHES: it is
-// recorded under factory.LocalRunnerHandle, which names nobody on a forge, so
-// it may land a folder job locally and nothing more.
+// AN APPROVAL MADE ON THIS COMPUTER WITHOUT GITHUB NEVER PUBLISHES, and it is
+// known by the record's own mark for it, never by a name: a forge login that
+// happens to be spelled like the local runner's name publishes like any other.
 func TestALocalApprovalNeverPublishesARepositoryJob(t *testing.T) {
-	f := setup(t)
-	it, _ := f.running(t)
-	if err := f.store.Update(it.ID, func(x *factory.Item) error {
-		x.Autonomy = factory.AutonomyManual
-		x.State = factory.StateLanded
-		x.Proof = []factory.Claim{{Text: "true passes", OK: true}}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name  string
+		event record.Event
+		local bool
+	}{
+		{"this computer's approval", record.Event{Kind: record.Approved, Actor: record.Actor{Kind: record.ActorComputer}}, true},
+		{"a forge login spelled this-computer", record.Event{Kind: record.Approved, Handle: factory.LocalRunnerHandle}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			it, _ := f.running(t)
+			if err := f.store.Update(it.ID, func(x *factory.Item) error {
+				x.Autonomy = factory.AutonomyManual
+				x.State = factory.StateLanded
+				x.Proof = []factory.Claim{{Text: "true passes", OK: true}}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			history, err := record.Open(f.store, record.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.event.Job = it.ID
+			if _, err := history.Append(context.Background(), tc.event); err != nil {
+				t.Fatal(err)
+			}
+			_, err = lease.NewDoors(f.desk).SignOff(it.ID, false)
+			if tc.local != errors.Is(err, run.ErrLocalApproval) || !tc.local && err != nil {
+				t.Fatalf("sign-off = %v; local approval %v", err, tc.local)
+			}
+		})
 	}
-	history, err := record.Open(f.store, record.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := history.Append(context.Background(), record.Event{Kind: record.Approved, Job: it.ID, Handle: factory.LocalRunnerHandle}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := lease.NewDoors(f.desk).SignOff(it.ID, false); !errors.Is(err, run.ErrLocalApproval) {
-		t.Fatalf("a local approval on a repository job = %v, want %v", err, run.ErrLocalApproval)
-	}
-	f.state(t, it.ID, factory.StateLanded)
 }

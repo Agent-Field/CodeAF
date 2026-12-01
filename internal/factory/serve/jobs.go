@@ -1019,7 +1019,7 @@ func (h *Handler) undoJob(w http.ResponseWriter, r *http.Request, it factory.Ite
 	}
 	now := h.clock()
 	err = h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-		if a := cur.Approval; a != nil && a.State == "approving" && now.Before(a.UndoUntil) && (a.DecidedBy == who || a.DecidedBy == h.localFolderApprover(r, *cur)) {
+		if a := cur.Approval; a != nil && a.State == "approving" && now.Before(a.UndoUntil) && (a.Local && h.localFolderApprover(r, *cur) || !a.Local && a.DecidedBy == who) {
 			cur.Approval = nil
 			return nil
 		}
@@ -1100,9 +1100,13 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 			return
 		}
 	}
-	who, err := h.approverHandle(r, it)
+	who, err := h.callerHandle(r)
 	if h.failed(w, err) {
 		return
+	}
+	local := who == "" && h.localFolderApprover(r, it)
+	if local {
+		who = factory.LocalRunnerHandle
 	}
 	if who == "" && h.mode() == api.FactorySolo {
 		h.fail(w, 422, "Sign in to GitHub before approving this job")
@@ -1117,6 +1121,7 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 	a.Error = ""
 	a.State = "approving"
 	a.DecidedBy = who
+	a.Local = local
 	a.At = h.clock().UTC()
 	a.UndoUntil = a.At.Add(factory.ApprovalUndo)
 	a.Commit = it.HeadCommit

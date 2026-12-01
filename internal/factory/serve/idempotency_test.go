@@ -101,11 +101,15 @@ func TestIdempotencySurvivesRestartSerializesServersAndExpiresAt24Hours(t *testi
 	}
 }
 
-// keyedRequestFrom is keyedRequest sent from peer.
-func keyedRequestFrom(h http.Handler, peer, path, body, key string) *httptest.ResponseRecorder {
+// keyedRequestFrom is keyedRequest sent from peer, with an Authorization
+// header when one is given.
+func keyedRequestFrom(h http.Handler, peer, path, body, key string, authorization ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", path, strings.NewReader(body)).WithContext(context.WithValue(context.Background(), verbContextKey{}, "request"))
 	r.RemoteAddr = peer
 	r.Header.Set("Idempotency-Key", key)
+	for _, value := range authorization {
+		r.Header.Set("Authorization", value)
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w

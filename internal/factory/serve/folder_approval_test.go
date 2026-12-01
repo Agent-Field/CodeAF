@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 )
 
@@ -18,7 +19,7 @@ func personalWithoutGitHub(t *testing.T) *v2Jobs {
 	f := newV2Jobs(t)
 	f.h.Close()
 	f.seam.GitHub = nil
-	f.cfg.Mode, f.cfg.LoopbackTrust = api.FactorySolo, nil
+	f.cfg.Mode, f.cfg.LoopbackTrust, f.cfg.AccessToken = api.FactorySolo, nil, config.AccessToken
 	f.h = serve.New(f.seam, f.cfg)
 	t.Cleanup(func() { f.h.Close() })
 	return f
@@ -55,8 +56,8 @@ func TestAManualFolderJobIsApprovedOnThisComputerWithoutGitHub(t *testing.T) {
 		t.Fatalf("approved folder job = state %q pr %+v publishing %v", done.State, done.PullRequest, done.Publishing)
 	}
 	trailer, err := f.rec.Trailer(context.Background(), it.ID)
-	if err != nil || !strings.Contains(trailer, "@"+factory.LocalRunnerHandle) {
-		t.Fatalf("approval receipt = %q, %v; want it under %q", trailer, err, factory.LocalRunnerHandle)
+	if err != nil || !run.LocalApproval(trailer) || strings.Contains(trailer, "@") {
+		t.Fatalf("approval receipt = %q, %v; want it marked as this computer's, naming no forge login", trailer, err)
 	}
 
 	repoJob := f.landedForApproval(t, "acme/api")
@@ -74,5 +75,26 @@ func TestAManualFolderJobIsApprovedOnThisComputerWithoutGitHub(t *testing.T) {
 	}
 	if got, _ := f.st.Get(far.ID); got.State != factory.StateLanded {
 		t.Fatalf("folder job approved from another machine = %q, want it still waiting", got.State)
+	}
+}
+
+// THIS COMPUTER IS WHERE THE REQUEST COMES FROM, NOT WHO HOLDS THE TOKEN. An
+// operator on another machine holding the factory's own token is still not
+// the person at this computer, and approves no folder job as them. And the
+// local approval is the proof's alone: a folder job held to ask before it
+// starts still needs a forge handle to be approved.
+func TestOnlyThisComputerApprovesAFolderJobsProofWithoutGitHub(t *testing.T) {
+	f := personalWithoutGitHub(t)
+	far := f.landedForApproval(t, t.TempDir())
+	r := keyedRequestFrom(f.h, "192.0.2.1:1234", fmt.Sprintf("/v1/jobs/%d/approve", far.ID), `{"commit":"`+approvedHead+`"}`, "approve-token", "Bearer "+config.AccessToken)
+	if r.Code == 200 {
+		t.Fatalf("a remote operator with the floor token approved a folder job as this computer: %s", r.Body)
+	}
+	if got, _ := f.st.Get(far.ID); got.State != factory.StateLanded || got.Approval != nil && got.Approval.State != "waiting" {
+		t.Fatalf("folder job after a remote operator's approve = %q %+v, want it still waiting", got.State, got.Approval)
+	}
+	start := f.create(t, factory.Item{Repo: t.TempDir(), Autonomy: factory.AutonomyManual, State: factory.StateNeedsYou, QKind: factory.QKindAskFirst, AskedFirstReason: "label: risky", Question: "start it?"})
+	if w := keyedRequest(f.h, fmt.Sprintf("/v1/jobs/%d/approve", start.ID), `{}`, "approve-start"); w.Code == 200 {
+		t.Fatalf("a folder job's start was approved as this computer: %s", w.Body)
 	}
 }
