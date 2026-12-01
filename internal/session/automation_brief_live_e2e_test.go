@@ -57,12 +57,8 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	day := time.Now().In(zone).AddDate(0, 0, -1)
-	doneAt := time.Date(day.Year(), day.Month(), day.Day(), 6, 22, 0, 0, zone)
-	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release", doneAt)
-	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
 	store := automationStoreFor(t)
-	if err := automation.SaveBriefTimeZone(store.Root(), zone.String()); err != nil {
+	if _, err := automation.SaveBriefTimeZone(store.Root(), "https://example.test", "member", automation.BriefZonePreference{Zone: zone.String(), Rev: 1}); err != nil {
 		t.Fatal(err)
 	}
 	item, err := store.Create(automation.Automation{
@@ -102,7 +98,12 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer release()
-	clock := &automation.Clock{Store: store, Runner: runner, Presence: presence}
+	clockTime := time.Now()
+	day := clockTime.In(zone).AddDate(0, 0, -1)
+	doneAt := time.Date(day.Year(), day.Month(), day.Day(), 6, 22, 0, 0, zone)
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release", doneAt)
+	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
+	clock := &automation.Clock{Store: store, Runner: runner, Presence: presence, Now: func() time.Time { return clockTime }}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	done := make(chan error, 1)
 	go func() { done <- clock.Run(ctx) }()

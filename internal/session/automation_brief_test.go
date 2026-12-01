@@ -49,8 +49,23 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
 		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask"}, nil
 	}, store.Root()).(*automationRunner)
+	zone := time.Local
+	if status == automation.StatusPaused {
+		var err error
+		zone, err = time.LoadLocation("Asia/Kolkata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := automation.SaveBriefTimeZone(store.Root(), "https://example.test", "member", automation.BriefZonePreference{Zone: zone.String(), Rev: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Construct the two dates in the viewer's zone before storing the task in UTC.
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, zone)
+	stamp := time.Date(2026, 12, 1, 15, 30, 0, 0, zone)
+	const wantTime = "yesterday 3:30 PM"
 	path := briefDeskFixture(t)
-	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release complete")
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release complete", stamp)
 	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "outside scope secret")
 	seedMorningBriefTask(t, path, "the-project", "deleted", "discarded task title")
 	seedMorningBriefTask(t, path, "the-project", "job:42", "stale Factory overlay")
@@ -62,18 +77,6 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		t.Fatal(err)
 	}
 	db.Close()
-	// Use the viewer's calendar boundary, including a run that missed its due slot.
-	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.Local)
-	stamp := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	wantTime := "yesterday " + stamp.In(time.Local).Format("3:04 PM")
-	if status == automation.StatusPaused {
-		if err := automation.SaveBriefTimeZone(store.Root(), "Asia/Kolkata"); err != nil {
-			t.Fatal(err)
-		}
-		// It is still Dec 1 on the device at this instant in western zones.
-		now = time.Date(2026, 12, 1, 18, 40, 0, 0, time.UTC)
-		wantTime = "yesterday 3:30 PM"
-	}
 	var tools []string
 	runner.child = func(cfg Config) (*Agent, error) {
 		agent, err := newAgent(cfg, &scriptedCompleter{steps: []step{func(ctx context.Context, messages []ai.Message) (*ai.Response, error) {

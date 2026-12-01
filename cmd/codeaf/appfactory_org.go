@@ -126,10 +126,30 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 	}
 	if profile, ok := out.(*factory.PersonTimeZone); ok && token != "" && req.Path == "/v1/me/time-zone" {
-		// The clock runs outside the app and cannot use its in-memory bearer.
-		_ = automation.SaveBriefTimeZone(automationsRoot(), profile.TimeZone)
+		h.rememberBriefTimeZone(ctx, row, token, profile, !write)
 	}
 	return nil
+}
+
+// Reuse the authenticated caller lookup. The SR4 response carries a
+// revision, while /me identifies the member that revision belongs to.
+func (h *appFactoryHub) rememberBriefTimeZone(ctx context.Context, row appFactoryRow, token string, profile *factory.PersonTimeZone, read bool) {
+	reply, err := h.send(ctx, row.URL, token, http.MethodGet, "/v1/me", nil, appFactorySmall, nil)
+	var me api.Me
+	if err != nil || reply.status != http.StatusOK || json.Unmarshal(reply.body, &me) != nil || me.Handle == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.tokenLocked(row.ID) != token {
+		return
+	}
+	saved, err := automation.SaveBriefTimeZone(automationsRoot(), row.URL, me.Handle, automation.BriefZonePreference{
+		Zone: profile.TimeZone, Rev: profile.Rev,
+	})
+	if err == nil && read {
+		profile.TimeZone, profile.Rev = saved.Zone, saved.Rev
+	}
 }
 
 // orgFailure is the wire error for an organization's refusal, with the
