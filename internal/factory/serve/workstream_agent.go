@@ -831,7 +831,6 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 		return
 	}
-	var end AgentTurnEnd
 	err := h.checkCrewMonthlyCap(run.CrewID, 0)
 	if err == nil {
 		err = stampChatSourceScope(ctx, &run)
