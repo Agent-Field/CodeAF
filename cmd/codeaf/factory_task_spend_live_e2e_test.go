@@ -22,14 +22,18 @@ import (
 )
 
 func TestLiveTaskSpendAppearsOnTaskRead(t *testing.T) {
-	liveTaskSpend(t, false)
+	liveTaskSpend(t, liveFactoryModel, false, false)
 }
 
 func TestLiveTaskRetryUsesApprovedModel(t *testing.T) {
-	liveTaskSpend(t, true)
+	liveTaskSpend(t, liveFactoryModel, true, false)
 }
 
-func liveTaskSpend(t *testing.T, retry bool) {
+func TestLiveRestrictedCrewSpendUsesExactModel(t *testing.T) {
+	liveTaskSpend(t, "deepseek/deepseek-v4.1-flash-1017", false, true)
+}
+
+func liveTaskSpend(t *testing.T, model string, retry, restrictedCrew bool) {
 	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skip("opt in to the priced OpenRouter check")
@@ -37,7 +41,6 @@ func liveTaskSpend(t *testing.T, retry bool) {
 	if liveFactoryKey == "" {
 		t.Fatal("no configured OpenRouter credential")
 	}
-	const model = "deepseek/deepseek-v4.1-flash"
 	recorder := newLiveRecorderForModel(t, config.DefaultBaseURL, model)
 	t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
 	dir := t.TempDir()
@@ -87,9 +90,16 @@ func liveTaskSpend(t *testing.T, retry bool) {
 	call(http.MethodPut, "/v1/org/keys/openrouter", -1, api.OrgKeyPut{Key: liveFactoryKey}, nil, http.StatusOK)
 	var ws api.Workstream
 	call(http.MethodPost, "/v1/workstreams", -1, api.WorkstreamNew{Name: "Task spend"}, &ws, http.StatusCreated)
+	project := "/v1/workstreams/" + ws.ID
+	doer := factory.TaskDoneBy{Kind: factory.TaskByAfi}
+	var crewID string
+	if restrictedCrew {
+		crewID = liveRestrictedCrew(t, st, ws, call)
+		doer = factory.TaskDoneBy{Kind: factory.TaskByCrew, CrewID: crewID}
+	}
 	var task api.WorkstreamTask
-	path := "/v1/workstreams/" + ws.ID + "/tasks"
-	call(http.MethodPost, path, -1, api.TaskCreate{Title: "Add two and three", Request: "Return the sum in your final answer.", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}}, &task, http.StatusCreated)
+	path := project + "/tasks"
+	call(http.MethodPost, path, -1, api.TaskCreate{Title: "Add two and three", Request: "Return the sum in your final answer.", DoneBy: doer}, &task, http.StatusCreated)
 	path += "/" + task.ID
 	if retry {
 		var failed api.WorkstreamTask
@@ -110,8 +120,19 @@ func liveTaskSpend(t *testing.T, retry bool) {
 		var read api.WorkstreamTask
 		call(http.MethodGet, path, -1, nil, &read, http.StatusOK)
 		if read.SpendUSD != nil && *read.SpendUSD > 0 {
+			if restrictedCrew {
+				var limit api.ScopeLimit
+				call(http.MethodGet, "/v1/agents/"+crewID+"/limits", -1, nil, &limit, http.StatusOK)
+				spent, err := st.CrewMonthSpend(crewID, time.Now())
+				if err != nil || spent <= 0 || limit.AtLimit {
+					t.Fatalf("crew spend was not booked under its cap: %v (%v)", spent, err)
+				}
+			}
 			recorder.mu.Lock()
 			defer recorder.mu.Unlock()
+			if restrictedCrew && recorder.statuses[http.StatusOK] < 2 {
+				t.Fatalf("expected successful helper and primary calls. Statuses=%v", recorder.statuses)
+			}
 			if recorder.calls == 0 || recorder.calls != recorder.requests[model] || recorder.replies[model] == 0 || len(recorder.problems) > 0 {
 				t.Fatalf("calls=%d statuses=%v problems=%d", recorder.calls, recorder.statuses, len(recorder.problems))
 			}
@@ -122,4 +143,29 @@ func liveTaskSpend(t *testing.T, retry bool) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	t.Fatalf("task spend missing after live run. Calls=%d statuses=%v problems=%d", recorder.calls, recorder.statuses, len(recorder.problems))
+}
+
+func liveRestrictedCrew(t *testing.T, st *store.Store, ws api.Workstream, call func(string, string, int, any, any, int)) string {
+	t.Helper()
+	var agent api.OrgAgent
+	call(http.MethodPost, "/v1/agents", -1, api.OrgAgentNew{Name: "Metering crew", Instructions: "Give a short answer."}, &agent, http.StatusCreated)
+	if _, err := st.EditOrgAgents(func(all factory.OrgAgents) error {
+		crew := all[agent.ID]
+		crew.Helper = "Confirm the arithmetic concisely."
+		all[agent.ID] = crew
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	project := "/v1/workstreams/" + ws.ID
+	call(http.MethodPut, project+"/agents/"+agent.ID, -1, nil, nil, http.StatusOK)
+	call(http.MethodGet, project, -1, nil, &ws, http.StatusOK)
+	scope := factory.AgentReadScope{FileIDs: []string{}, RepositoryIDs: []string{}, CollectionIDs: []string{}}
+	call(http.MethodPut, project+"/agent-read-scope", ws.Rev, map[string]any{"scope": scope}, nil, http.StatusOK)
+	var cap api.ScopeLimit
+	capPath := "/v1/agents/" + agent.ID + "/limits"
+	call(http.MethodGet, capPath, -1, nil, &cap, http.StatusOK)
+	usd := 0.05
+	call(http.MethodPut, capPath, cap.Rev, api.ScopeLimitPut{Month: cap.Month, LimitUSD: &usd}, nil, http.StatusOK)
+	return agent.ID
 }
