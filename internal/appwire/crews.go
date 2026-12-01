@@ -233,6 +233,10 @@ type LogLine struct {
 	Turn     string `json:"turn,omitempty"`
 	Run      string `json:"run,omitempty"`
 	RunAgent string `json:"run_agent,omitempty"`
+	// AgentTurn is, on the person's own line (kind you), the turn their words
+	// opened in Agent's conversation: the same number as that entry's turn.
+	// Absent when the words waited in its queue, and on every other line.
+	AgentTurn uint64 `json:"agent_turn,omitempty"`
 }
 
 // DecisionParty is one side of a decision.

@@ -745,7 +745,7 @@ func appLogLine(t teamstore.Team, e teamstore.Entry) appwire.LogLine {
 		ID: e.ID, Crew: t.ID, At: e.At, Kind: e.Kind, From: e.From, To: e.To, Text: redact.Secrets(e.Text),
 		Handles: e.Handles, Answers: e.Answers, Files: e.Files, Member: e.Member, State: e.State,
 		Packet: e.Packet, Reply: e.Reply, Team: e.Team,
-		Turn: e.Turn, Run: e.Run,
+		Turn: e.Turn, Run: e.Run, AgentTurn: e.AgentTurn,
 	}
 	// THE AGENT THAT RAN THE RUN is named the way every other agent in this
 	// line is, from the conversation key the engine recorded. It is not the
@@ -2008,7 +2008,7 @@ func (b *appBackend) CrewMessage(ask appwire.CrewMessage) (appwire.Entry, error)
 	if err != nil {
 		return appwire.Entry{}, err
 	}
-	b.tellManager(t, member, ask.Text)
+	b.tellManager(t, member, ask.Text, turn)
 	return appwire.Entry{Agent: target, Turn: turn, Kind: appwire.EntryUser, At: b.now(), Text: ask.Text, ClientID: ask.ClientID}, nil
 }
 
@@ -2047,7 +2047,7 @@ func (b *appBackend) crewMessageWith(t teamstore.Team, member teamstore.Member, 
 		logged = "Attached: " + strings.Join(titles, ", ")
 	}
 	if strings.TrimSpace(logged) != "" {
-		b.tellManager(t, member, logged)
+		b.tellManager(t, member, logged, turn)
 	}
 	return appwire.Entry{Agent: target, Turn: turn, Kind: appwire.EntryUser, At: b.now(), Text: text, ClientID: ask.ClientID, Attachments: views, Reads: reads, From: ask.From}, nil
 }
@@ -2056,12 +2056,16 @@ func (b *appBackend) crewMessageWith(t teamstore.Team, member teamstore.Member, 
 // THE MANAGER IS TOLD AS A MEMBER'S WORDS REACH IT: one line on the crew's
 // log, in its digest at its next step. It does not wake it. Words to the
 // manager itself are not logged; it heard them.
-func (b *appBackend) tellManager(t teamstore.Team, member teamstore.Member, text string) {
+//
+// turn is the turn the words opened in the member's conversation, 0 when they
+// waited in its queue; the line carries it so a reader places it among that
+// conversation's entries.
+func (b *appBackend) tellManager(t teamstore.Team, member teamstore.Member, text string, turn uint64) {
 	if member.Key == t.Manager || t.Manager == "" {
 		return
 	}
 	_ = teamstore.AppendTraffic(b.crewProfile(), t.ID, teamstore.Entry{
-		Kind: teamstore.KindYou, From: teamstore.FromYou, To: member.Handle, ToKey: member.Key, Member: member.Key, Text: text,
+		Kind: teamstore.KindYou, From: teamstore.FromYou, To: member.Handle, ToKey: member.Key, Member: member.Key, Text: text, AgentTurn: turn,
 	})
 }
 
