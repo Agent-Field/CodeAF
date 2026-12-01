@@ -329,6 +329,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		// on this server with the organization's own key.
 		WorkstreamAgent:       factoryWorkstreamAgent(st, config.Load),
 		TaskCommentEstimate:   factoryTaskCommentEstimate(home.Dir()),
+		AfiPlanningEstimate:   factoryAfiPlanningEstimate(home.Dir()),
 		FollowSummaryEstimate: factoryFollowSummaryEstimate(home.Dir()),
 		FollowSummary: func(ctx context.Context, key, model, text string, ceiling float64) (string, string, float64, error) {
 			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)

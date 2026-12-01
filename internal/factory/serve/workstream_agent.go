@@ -72,6 +72,7 @@ type AgentTurn struct {
 	// Model overrides the configured model for this turn only.
 	Model       string
 	Preferences api.AfiPreferencesSet
+	Planning    *store.AfiPlanningQuote
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
@@ -262,6 +263,7 @@ func (h *Handler) agentRoutes() {
 	h.route("/v1/workstreams/{id}/agent/turns/{turn}/effects", map[string]http.HandlerFunc{http.MethodGet: h.getAfiTurnEffects})
 	h.route("/v1/workstreams/{id}/agent/turns/{turn}/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoAfiTurn})
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
+	h.route("/v1/workstreams/{id}/agent/planning-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiPlanning})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/cards/{seq}", map[string]http.HandlerFunc{http.MethodPost: h.postAgentCards})
@@ -559,7 +561,31 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "talking to this workstream's agent needs a signed-in person")
 		return
 	}
-	err := h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+	var err error
+	if body.PlanningApproved || body.PlanningQuoteID != "" {
+		if _, agent := agentCallOf(r); agent || v.Agent != nil {
+			h.fail(w, http.StatusForbidden, "A planning turn needs a signed-in editor")
+			return
+		}
+		if !body.PlanningApproved || body.PlanningQuoteID == "" || body.Cards || h.config.AfiPlanningEstimate == nil {
+			h.fail(w, http.StatusConflict, store.ErrAfiPlanningQuote.Error())
+			return
+		}
+		err = h.startQuotedAfiPlanning(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.PlanningQuoteID)
+	} else {
+		err = h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+	}
+	switch {
+	case errors.Is(err, store.ErrAfiPlanningQuote):
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrTaskGone):
+		h.taskRefused(w, err)
+		return
+	case errors.Is(err, errOrgMonthlyCap), errors.Is(err, errSummaryWorkstreamCap):
+		h.fail(w, http.StatusPaymentRequired, err.Error())
+		return
+	}
 	if h.afiSpendPolicyRefused(w, err) {
 		return
 	}
@@ -590,6 +616,10 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 }
 
 func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, model string, before func(*AgentPersona) error) error {
+	return h.startAgentTurnApproved(ws, v, asker, chat, text, tz, cards, model, before, nil)
+}
+
+func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, model string, before func(*AgentPersona) error, planning *store.AfiPlanningQuote) error {
 	now := h.clock().UTC()
 	tid, err := cell.NewID(now)
 	if err != nil {
@@ -608,8 +638,12 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		d.mu.Unlock()
 		return err
 	}
+	if persona != nil && planning != nil {
+		d.mu.Unlock()
+		return store.ErrAfiPlanningQuote
+	}
 	if persona == nil {
-		if err := h.checkAfiSpend(ws.ID, asker, false); err != nil {
+		if err := h.checkAfiSpend(ws.ID, asker, planning != nil); err != nil {
 			d.mu.Unlock()
 			return err
 		}
@@ -639,6 +673,10 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 			d.mu.Unlock()
 			return err
 		}
+		if planning != nil && (planning.Seq != a.seq || planning.PrefsRev != prefs.Rev || !now.Before(planning.Expires)) {
+			d.mu.Unlock()
+			return store.ErrAfiPlanningQuote
+		}
 		entries = recentAfiEntries(entries, now, prefs.RetentionDays)
 	}
 	// What the person wrote in this conversation, this message last: the
@@ -667,7 +705,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
+	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
@@ -707,25 +745,38 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 // person's conversation idle again.
 func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	seat := agentSeat{run.Workstream, run.Asker, run.Chat}
+	var end AgentTurnEnd
+	if run.Planning != nil {
+		defer func() {
+			spent := end.USD
+			if !validSummaryCost(spent) {
+				spent = run.Planning.USD
+			}
+			if err := h.config.Store.SettleAfiPlanning(*run.Planning, spent); err == nil {
+				if ws, ok, err := h.config.Store.Workstream(run.Workstream); err == nil && ok {
+					h.publishWorkstreamPart(ws, api.PartSpend, "", run.Asker, 0, false)
+				}
+			}
+		}()
+	}
 	if err := os.MkdirAll(run.Dir, 0o700); err != nil {
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not start: " + err.Error(), Turn: run.Turn})
 		h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 		return
 	}
-	var end AgentTurnEnd
 	var err error
 	if run.Agent == nil && run.Org == nil {
 		var p api.AfiPreferences
-		err = h.checkAfiSpend(run.Workstream, run.Asker, false)
+		err = h.checkAfiSpend(run.Workstream, run.Asker, run.Planning != nil)
 		if err == nil {
 			p, err = h.readAfiPreferences(run.Workstream, run.Asker)
 			run.Preferences = p.AfiPreferencesSet
-			if p.PlanningModel != "" {
-				run.Model = p.PlanningModel
+			if err == nil && run.Planning != nil && (p.Rev != run.Planning.PrefsRev || p.PlanningModel != run.Model || !h.clock().Before(run.Planning.Expires)) {
+				err = store.ErrAfiPlanningQuote
 			}
 		}
 	}
-	if err == nil && run.Preferences.RetentionDays != 0 {
+	if err == nil && run.Planning == nil && run.Preferences.RetentionDays != 0 {
 		// A fresh model session prevents expired text in the older session
 		// file from coming back through the model's conversation history.
 		var dir string
@@ -759,7 +810,7 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	case err != nil && ctx.Err() == nil:
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + err.Error(), Turn: run.Turn})
 	}
-	if end.USD > 0 {
+	if end.USD > 0 && run.Planning == nil {
 		h.postAgentSpend(run, end.USD)
 		if run.Org != nil {
 			// Setup has no project, so its receipt uses the internal setup

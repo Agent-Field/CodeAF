@@ -1,0 +1,74 @@
+package serve
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+func TestAfiPlanningModelRequiresAnExactCurrentQuote(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	base := path + "/agent"
+	now := o.h.clock()
+	o.h.config.Now = func() time.Time { return now }
+	prefs := api.AfiPreferencesSet{PlanningModel: "fixture/planning"}
+	o.do(t, "santosh", "PUT", base+"/preferences", 0, prefs, 200, nil)
+	o.do(t, "abir", "PUT", base+"/preferences", 0, prefs, 200, nil)
+	runs := make(chan AgentTurn, 2)
+	o.serverMode(t, func(_ context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		runs <- turn
+		return AgentTurnEnd{USD: .006}, nil
+	})
+	o.h.config.AfiPlanningEstimate = func(_ context.Context, _, model, text string) (float64, error) {
+		if model != prefs.PlanningModel || text != "Make a plan" {
+			t.Errorf("estimate got %q, %q", model, text)
+		}
+		return .010, nil
+	}
+
+	plan := api.AgentMessageNew{Text: "Make a plan", PlanningApproved: true}
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 409, nil)
+	o.do(t, "santosh", "POST", base+"/messages", -1, api.AgentMessageNew{Text: "Chat first"}, 202, nil)
+	o.settle()
+	if got := <-runs; got.Model != "" || got.Planning != nil {
+		t.Fatalf("ordinary message used planning: %+v", got)
+	}
+
+	var chat api.WorkstreamAgent
+	o.do(t, "santosh", "GET", base, -1, nil, 200, &chat)
+	req := api.AfiPlanningQuoteRequest{Text: plan.Text, Seq: &chat.Seq}
+	var quote api.AfiPlanningQuote
+	o.do(t, "santosh", "POST", base+"/planning-quote", 0, req, 412, nil)
+	o.do(t, "santosh", "POST", base+"/planning-quote", 1, req, 200, &quote)
+	plan.PlanningQuoteID = quote.QuoteID
+	o.do(t, "abir", "POST", base+"/messages", -1, plan, 409, nil)
+	changed := plan
+	changed.Text = "Different plan"
+	o.do(t, "santosh", "POST", base+"/messages", -1, changed, 409, nil)
+	changed = plan
+	changed.PlanningApproved = false
+	o.do(t, "santosh", "POST", base+"/messages", -1, changed, 409, nil)
+	now = now.Add(3 * time.Minute)
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 409, nil)
+	o.do(t, "santosh", "POST", base+"/planning-quote", 1, req, 200, &quote)
+	plan.PlanningQuoteID = quote.QuoteID
+	o.do(t, "santosh", "PUT", base+"/preferences", 1, prefs, 200, nil)
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 409, nil)
+	o.do(t, "santosh", "POST", base+"/planning-quote", 2, req, 200, &quote)
+	plan.PlanningQuoteID = quote.QuoteID
+
+	o.do(t, "santosh", "PUT", base+"/permissions/spend", 0, api.AfiPermissionSet{Mode: "never"}, 200, nil)
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 403, nil)
+	o.do(t, "santosh", "PUT", base+"/permissions/spend", 1, api.AfiPermissionSet{Mode: "ask"}, 200, nil)
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 202, nil)
+	o.settle()
+	if got := <-runs; got.Model != prefs.PlanningModel || got.Planning == nil || got.Planning.USD != .010 {
+		t.Fatalf("approved plan did not reach the selected bounded runner: %+v", got)
+	}
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 409, nil)
+	if len(runs) != 0 {
+		t.Fatal("an invalid planning quote reached the model")
+	}
+}

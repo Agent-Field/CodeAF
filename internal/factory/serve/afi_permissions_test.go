@@ -147,23 +147,6 @@ func TestAfiRetentionExpiresVisibleHistoryAndModelContext(t *testing.T) {
 	}
 }
 
-func TestAfiPlanningPreferenceSelectsPrivateRunnerModel(t *testing.T) {
-	o := newWSOrg(t)
-	_, ws, _, _ := o.orgScene(t)
-	seen := make(chan string, 1)
-	o.serverMode(t, func(_ context.Context, turn AgentTurn) (AgentTurnEnd, error) {
-		seen <- turn.Model
-		return AgentTurnEnd{}, nil
-	})
-	base := "/v1/workstreams/" + ws.ID + "/agent"
-	o.do(t, "santosh", "PUT", base+"/preferences", 0, api.AfiPreferencesSet{PlanningModel: "fixture/planner"}, 200, nil)
-	o.do(t, "santosh", "POST", base+"/messages", -1, api.AgentMessageNew{Text: "Plan the rollout."}, 202, nil)
-	o.settle()
-	if got := <-seen; got != "fixture/planner" {
-		t.Fatalf("model = %q", got)
-	}
-}
-
 func TestAfiOrderDefaultAndPromotionRespectAuthorPreferences(t *testing.T) {
 	o := newWSOrg(t)
 	_, ws, _, _ := o.orgScene(t)

@@ -69,18 +69,15 @@ func factoryWorkstreamAgentBaseURL() string {
 // factoryWorkstreamAgent answers one message to a workstream's server agent.
 func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error)) serve.AgentRunner {
 	return func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
+		if turn.Planning != nil {
+			return factoryAfiPlanningTurn(ctx, home.Dir(), turn)
+		}
 		profile := filepath.Join(turn.Dir, "profile")
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
 		if turn.Model != "" {
-			price, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text)
-			if err != nil {
+			if _, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text); err != nil {
 				return serve.AgentTurnEnd{}, err
-			}
-			if turn.Preferences.PlanningModel != "" && turn.CheckSpend != nil {
-				if err := turn.CheckSpend(price); err != nil {
-					return serve.AgentTurnEnd{}, err
-				}
 			}
 			model = turn.Model
 		}
