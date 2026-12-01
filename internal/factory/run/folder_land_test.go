@@ -45,3 +45,27 @@ func TestARepositoryJobStillLandsForItsApproval(t *testing.T) {
 		t.Fatalf("repository job = %q, want landed", it.State)
 	}
 }
+
+// MANUAL HOLDS EVERY JOB AT ITS PROOF APPROVAL, A FOLDER JOB TOO: it lands
+// and waits for the person, and a report that it shipped without that
+// approval is refused. Nothing is published; the approval lands it on its
+// local branch (the lease's SignOff).
+func TestAManualFolderJobWaitsForItsProofApproval(t *testing.T) {
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	fresh := func() factory.Item {
+		return factory.Item{ID: 9, Repo: "/home/me/proj", Kind: factory.KindIssue, Title: "Tidy", State: factory.StateRunning, Autonomy: factory.AutonomyManual,
+			Proof:  []factory.Claim{{Text: "tests pass", OK: true}},
+			Stream: &factory.Stream{Phases: []factory.Phase{{Name: "write", State: factory.PhaseDone}}, Log: []factory.LogLine{{Text: "branch: factory/9-tidy"}}}}
+	}
+	it := fresh()
+	if err := FinishReport(&it, factory.StateLanded, now); err != nil {
+		t.Fatal(err)
+	}
+	if it.State != factory.StateLanded || it.PullRequest != nil {
+		t.Fatalf("manual folder job = %q pr %+v, want landed and waiting for its approval", it.State, it.PullRequest)
+	}
+	it = fresh()
+	if err := FinishReport(&it, factory.StateShipped, now); err == nil || !strings.Contains(err.Error(), "requires proof approval") {
+		t.Fatalf("a manual folder job shipped without its approval: %v (state %q)", err, it.State)
+	}
+}

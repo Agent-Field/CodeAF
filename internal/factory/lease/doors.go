@@ -607,6 +607,11 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		if run.TrailerCommit(trailer) != it.HeadCommit {
 			return false, publish.ErrCommitChanged
 		}
+		// A FOLDER JOB MANUAL HELD IS APPROVED WHERE IT IS: it lands on its
+		// local branch and nothing is published, so no worker is signalled.
+		if factory.FolderWaitsForApproval(*it) {
+			return true, run.LandInFolder(it, edited, now)
+		}
 		if it.PublishStatus != nil && it.PublishStatus.State == "failed" {
 			it.State = factory.StateQueued
 			it.PublishError = ""
@@ -629,7 +634,8 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		signal(doc, id, Signal{Verb: SignalPublish, Words: trailer})
 		return true, nil
 	})
-	if err != nil || edited {
+	// A folder job landed where it is published nothing, and offers no habit.
+	if err != nil || edited || repo == "" {
 		return false, err
 	}
 	return run.HabitDue(d.desk.store, repo), nil
