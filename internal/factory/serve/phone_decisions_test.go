@@ -88,3 +88,33 @@ func TestPhoneOrgDecisionUsesCheckedVerbAndDoesNotRepeat(t *testing.T) {
 		t.Fatalf("stale %+v calls=%d", out, answered)
 	}
 }
+
+func TestPhoneSendBackQueuesRevisablePlanWithNote(t *testing.T) {
+	f := newV2Jobs(t)
+	plan := f.create(t, revisablePlan("sam", false))
+	w := verbRequest(f.h, http.MethodGet, "/v1/phone/needs", "")
+	var page phonefeed.Page
+	if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != 200 || err != nil || len(page.Rows) != 1 {
+		t.Fatalf("needs %d %s (%v)", w.Code, w.Body, err)
+	}
+	row := page.Rows[0]
+	const note = "Add regression coverage."
+	batch := phoneops.Batch{
+		Key: "send-back", NotAfter: time.Unix(0, f.clock.Load()).Add(time.Minute).UnixMilli(),
+		Items: []phoneops.Decision{{ID: row.ID, Revision: row.Revision, Action: "reject_plan", Text: note}},
+	}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = verbRequest(f.h, http.MethodPost, "/v1/phone/decide", string(raw))
+	var result phoneops.Result
+	if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != 200 || err != nil ||
+		len(result.Items) != 1 || result.Items[0].ID != row.ID || result.Items[0].State != "accepted" {
+		t.Fatalf("send back %d %s (%v)", w.Code, w.Body, err)
+	}
+	got, err := f.st.Get(plan.ID)
+	if err != nil || got.State != factory.StateQueued || strings.Join(got.Notes, "|") != note {
+		t.Fatalf("sent-back plan: state=%s notes=%q err=%v", got.State, got.Notes, err)
+	}
+}

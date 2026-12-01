@@ -188,7 +188,11 @@ func (h *Handler) phoneJobAction(id int, item phoneops.Decision) (string, any) {
 	var body = map[string]any{}
 	ver, err := h.config.Store.Revision(id)
 	if err == nil {
-		body["expect"] = &api.Expect{Version: &ver}
+		expect := &api.Expect{Version: &ver}
+		if item.Action == "reject_plan" {
+			expect.State = api.StateNeedsYou
+		}
+		body["expect"] = expect
 	}
 	switch item.Action {
 	case "approve", "reject", "reject_plan", "request_changes":
