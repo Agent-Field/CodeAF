@@ -61,11 +61,13 @@ func TestFactoryQueueReadReportsRecordedRunEvidence(t *testing.T) {
 			Login string `json:"login"`
 		} `json:"setup_claim"`
 		PipelinePerformance []struct {
-			Pipeline    string         `json:"pipeline"`
-			Runs        int            `json:"runs"`
-			DurationMS  int64          `json:"duration_ms"`
-			SpentUSD    float64        `json:"spent_usd"`
-			StopsByStep map[string]int `json:"stops_by_step"`
+			Pipeline         string         `json:"pipeline"`
+			Runs             int            `json:"runs"`
+			DurationMS       int64          `json:"duration_ms"`
+			SpentUSD         float64        `json:"spent_usd"`
+			MedianSpentUSD   float64        `json:"median_spent_usd"`
+			MedianDurationMS float64        `json:"median_duration_ms"`
+			StopsByStep      map[string]int `json:"stops_by_step"`
 		} `json:"pipeline_performance"`
 	}
 	f.request(t, "GET", "/v1/queue?q=absent", "operator-secret", nil, 200, &q)
@@ -73,7 +75,7 @@ func TestFactoryQueueReadReportsRecordedRunEvidence(t *testing.T) {
 		t.Fatalf("recorded evidence: %+v", q)
 	}
 	row := q.PipelinePerformance[0]
-	if row.Pipeline != "quick" || row.Runs != 2 || row.DurationMS != 180000 || row.SpentUSD != 5 || row.StopsByStep["verify"] != 1 {
+	if row.Pipeline != "quick" || row.Runs != 2 || row.DurationMS != 180000 || row.SpentUSD != 5 || row.MedianSpentUSD != 2.5 || row.MedianDurationMS != 90000 || row.StopsByStep["verify"] != 1 {
 		t.Fatalf("pipeline evidence: %+v", row)
 	}
 }

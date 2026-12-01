@@ -2921,7 +2921,8 @@ Queue-level optional fields are computed before search:
   The source row follows its existing freshness rule. The attempt timestamp
   is omitted for a caller with a narrower floor view.
 - `pipeline_performance[] {repo?, pipeline, runs, duration_ms, spent_usd,
-  stops_by_step?}` totals readable latest finished runs by repository and
+  median_duration_ms, median_spent_usd, stops_by_step?}` summarizes readable
+  latest finished runs by repository and
   explicitly saved pipeline name on active repositories. `runs` is the
   sample size. `stops_by_step` counts saved failures by step in that sample.
 - `week_job_spend {from, to, total_usd}` covers the current Monday through

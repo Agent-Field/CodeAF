@@ -22,7 +22,11 @@ func unassignedIntake(it factory.Item) bool {
 
 func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance, hasRun bool) {
 	type pipelineKey struct{ repo, name string }
-	byPipeline := map[pipelineKey]int{}
+	type pipelineSample struct {
+		row                  api.PipelinePerformance
+		durationMS, spentUSD []float64
+	}
+	byPipeline := map[pipelineKey]*pipelineSample{}
 	for _, it := range items {
 		run := it.Stream
 		if !factory.IsIssueJob(it) || run == nil || run.Started.IsZero() {
@@ -37,26 +41,37 @@ func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance,
 			continue
 		}
 		key := pipelineKey{factory.RepoOf(it), it.SelectedPipeline}
-		i, ok := byPipeline[key]
-		if !ok {
-			i = len(rows)
-			byPipeline[key] = i
-			rows = append(rows, api.PipelinePerformance{
-				Repo: key.repo, Pipeline: key.name, StopsByStep: map[string]int{},
-			})
+		sample := byPipeline[key]
+		if sample == nil {
+			sample = &pipelineSample{row: api.PipelinePerformance{Repo: key.repo, Pipeline: key.name, StopsByStep: map[string]int{}}}
+			byPipeline[key] = sample
 		}
-		row := &rows[i]
-		row.Runs++
-		row.DurationMS += run.Ended.Sub(run.Started).Milliseconds()
-		row.SpentUSD += run.Spent
+		duration := run.Ended.Sub(run.Started).Milliseconds()
+		sample.row.Runs++
+		sample.row.DurationMS += duration
+		sample.row.SpentUSD += run.Spent
+		sample.durationMS = append(sample.durationMS, float64(duration))
+		sample.spentUSD = append(sample.spentUSD, run.Spent)
 		if it.Failure != nil && it.Failure.Step != "" {
-			row.StopsByStep[it.Failure.Step]++
+			sample.row.StopsByStep[it.Failure.Step]++
 		}
+	}
+	for _, sample := range byPipeline {
+		sample.row.MedianDurationMS = median(sample.durationMS)
+		sample.row.MedianSpentUSD = median(sample.spentUSD)
+		rows = append(rows, sample.row)
 	}
 	slices.SortFunc(rows, func(a, b api.PipelinePerformance) int {
 		return cmp.Or(cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Pipeline, b.Pipeline))
 	})
 	return rows, hasRun
+}
+
+// median is called only for non-empty run samples.
+func median(values []float64) float64 {
+	slices.Sort(values)
+	left, right := (len(values)-1)/2, len(values)/2
+	return (values[left] + values[right]) / 2
 }
 
 func recordedWeekJobSpend(items []factory.Item, now time.Time) *api.WeekJobSpend {

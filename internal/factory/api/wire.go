@@ -136,12 +136,14 @@ type WeekJobSpend struct {
 // pipeline name. Runs is the denominator for duration, spend and stop rates.
 // StopsByStep counts runs with a saved terminal failure at the named step.
 type PipelinePerformance struct {
-	Repo        string         `json:"repo,omitempty"`
-	Pipeline    string         `json:"pipeline"`
-	Runs        int            `json:"runs"`
-	DurationMS  int64          `json:"duration_ms"`
-	SpentUSD    float64        `json:"spent_usd"`
-	StopsByStep map[string]int `json:"stops_by_step,omitempty"`
+	Repo             string         `json:"repo,omitempty"`
+	Pipeline         string         `json:"pipeline"`
+	Runs             int            `json:"runs"`
+	DurationMS       int64          `json:"duration_ms"`
+	SpentUSD         float64        `json:"spent_usd"`
+	MedianDurationMS float64        `json:"median_duration_ms"`
+	MedianSpentUSD   float64        `json:"median_spent_usd"`
+	StopsByStep      map[string]int `json:"stops_by_step,omitempty"`
 }
 
 // GitHubNotConnected is [Queue.GitHub]'s one value.
