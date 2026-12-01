@@ -1416,6 +1416,32 @@ func (b *appBackend) answerCrewAsk(agent, id, option, text, why string) (bool, e
 	return false, nil
 }
 
+// answerCrewDecisionChecked runs the answer guards on the source packet at
+// commit time. The open asks cache can lag a decision or a membership change.
+func (b *appBackend) answerCrewDecisionChecked(agent, packet string, answer appwire.AskAnswer) error {
+	_, err := b.crewDecide(packet, answer.Option, answer.Text, answer.Why, func(p teamstore.Packet) error {
+		f, err := appPacketTeams(b.crewProfile(), p)
+		if err != nil {
+			return appEngineError(err)
+		}
+		ask := appDecisionAsk(f, p)
+		if p.Team != teamstore.Person || ask.Agent != agent {
+			return appwire.Errorf(appwire.CodeNotFound, "the decision is no longer open on this chat")
+		}
+		asks := []appwire.Ask{ask}
+		if answer.BeforeResolve != nil {
+			if err := answer.BeforeResolve(asks); err != nil {
+				return err
+			}
+		}
+		if answer.BeforeCommit != nil {
+			return answer.BeforeCommit(asks)
+		}
+		return nil
+	})
+	return err
+}
+
 // ── the methods ─────────────────────────────────────────────────────────────
 
 // CrewList is every open crew, or every closed one that is not archived.
@@ -2248,6 +2274,10 @@ func (b *appBackend) CrewDecisions(id string, all bool) ([]appwire.Decision, err
 // CrewDecide is the person's decision on a packet; a closing report accepted
 // closes the crew it reports on.
 func (b *appBackend) CrewDecide(packet, option, text, reason string) (appwire.Decision, error) {
+	return b.crewDecide(packet, option, text, reason, nil)
+}
+
+func (b *appBackend) crewDecide(packet, option, text, reason string, check func(teamstore.Packet) error) (appwire.Decision, error) {
 	profile := b.crewProfile()
 	decision, err := appValidateCrewDecisionAnswer(option, text)
 	if err != nil {
@@ -2256,10 +2286,21 @@ func (b *appBackend) CrewDecide(packet, option, text, reason string) (appwire.De
 	if strings.TrimSpace(option) != "" && strings.TrimSpace(text) != "" && strings.TrimSpace(reason) == "" {
 		reason = text
 	}
-	p, err := teamstore.Decide(profile, packet, teamstore.Person, decision, strings.TrimSpace(reason))
+	var checkErr error
+	if check != nil {
+		guard := check
+		check = func(p teamstore.Packet) error {
+			checkErr = guard(p)
+			return checkErr
+		}
+	}
+	p, err := teamstore.DecideChecked(profile, packet, teamstore.Person, decision, strings.TrimSpace(reason), check)
+	if checkErr != nil {
+		return appwire.Decision{}, checkErr
+	}
 	if err != nil {
 		switch {
-		case errors.Is(err, teamstore.ErrNoPacket):
+		case errors.Is(err, teamstore.ErrNoPacket), check != nil && (errors.Is(err, teamstore.ErrDecided) || errors.Is(err, teamstore.ErrClosed)):
 			return appwire.Decision{}, appwire.Errorf(appwire.CodeNotFound, "there is no decision %s", packet)
 		case errors.Is(err, teamstore.ErrDecided):
 			return appwire.Decision{}, appwire.Errorf(appwire.CodeBadParams, "that decision was already made")

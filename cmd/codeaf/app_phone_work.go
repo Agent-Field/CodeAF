@@ -58,7 +58,7 @@ func (b *appBackend) phoneFactoryID(ctx context.Context) (string, error) {
 	b.resumeLocal(ctx)
 	id := b.localFactoryID()
 	if id == "" {
-		return "", appwire.Errorf(appwire.CodeNotFound, "this computer has no Personal Factory serving")
+		return "", appwire.Errorf(appwire.CodeFactoryNotServing, "Start Personal Factory on this computer to file a backlog job.")
 	}
 	return id, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientproto"
+	"github.com/Agent-Field/codeaf/internal/phoneops"
 )
 
 type phoneStartEngine struct{ *scriptedEngine }
@@ -71,12 +72,16 @@ func TestPhoneTypedStartBindsQuoteAndReplaysTheSameObject(t *testing.T) {
 type phoneStartFactoryEngine struct {
 	phoneStartEngine
 	PhoneFactory
-	creates int
+	creates   int
+	createErr error
 }
 
 func (e *phoneStartFactoryEngine) PhoneFactoryCreate(_ context.Context, p appwire.FactoryJobCreateParams) (int, error) {
 	if p.Repo == "owner/repo" && p.Start == "backlog" && p.Key != "" {
 		e.creates++
+	}
+	if e.createErr != nil {
+		return 0, e.createErr
 	}
 	return 42, nil
 }
@@ -115,5 +120,38 @@ func TestPhoneWorkStartKeepsV1RulesAndReplaysTypedJob(t *testing.T) {
 	got, err := g.r.phoneJournal().Read(c.ID, start.Key)
 	if err != nil || got.State != "accepted" || got.Kind != "factory_job" || got.ID != "42" || e.creates != 1 {
 		t.Fatalf("typed job: %+v, %v, makes=%d", got, err, e.creates)
+	}
+}
+
+func TestPhoneBacklogStartRefusesWhenPersonalFactoryIsNotServing(t *testing.T) {
+	g := newRig(t)
+	engine := &phoneStartFactoryEngine{
+		phoneStartEngine: phoneStartEngine{newScriptedEngine(g.e)},
+		createErr:        appwire.Errorf("factory_not_serving", "Start Personal Factory on this computer to file a backlog job."),
+	}
+	g.r.cfg.Engine = engine
+	grant := g.enroll(t, []string{"agents.list"}, clientproto.MethodStart, clientproto.MethodWork)
+	client := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := clientproto.Start{Key: "missing-factory", Kind: "factory_job", ContextID: "repo:owner/repo", Title: "Backlog job"}
+	reply := g.r.liveRead(client, listing, clientproto.LiveRequest{Method: "phone.start.quote", Params: mustJSON(start)})
+	var q startQuoteReply
+	if err := json.Unmarshal(reply.Result, &q); err != nil || reply.Error != "" || q.Token == "" {
+		t.Fatalf("backlog quote: %+v, %v", reply, err)
+	}
+	start.Quote = q.Token
+	g.queueCall(t, 1, clientproto.MethodStart, g.s.Cert().DeviceID(), start, false, time.Minute)
+	if err := g.r.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reply = g.r.liveRead(client, listing, clientproto.LiveRequest{Method: "phone.receipt", Params: json.RawMessage(`{"key":"missing-factory"}`)})
+	var receipt phoneops.Result
+	if err := json.Unmarshal(reply.Result, &receipt); err != nil || reply.Error != "" ||
+		receipt.Kind != "factory_job" || receipt.State != "refused" || receipt.Reason != "factory_not_serving" ||
+		receipt.Message != "Start Personal Factory on this computer to file a backlog job." || receipt.ID != "" {
+		t.Fatalf("backlog receipt: %+v (%s)", reply, reply.Result)
 	}
 }

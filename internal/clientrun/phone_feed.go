@@ -162,7 +162,7 @@ func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phone
 				}
 			}
 			rows = append(rows, needs...)
-		} else if !isAppwireNotFound(err) {
+		} else if !isAppwireNotFound(err) && phoneFactoryMissing(err) == nil {
 			return nil, "failed"
 		}
 	}

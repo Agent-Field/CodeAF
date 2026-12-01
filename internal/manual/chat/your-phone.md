@@ -179,4 +179,6 @@ Where the executor offers these kinds, choose an existing manager chat
 to create a crew with a goal, or choose a repository and file a Personal
 Factory job in backlog. The phone can suggest a kind from the words
 before you confirm. Arranging a crew or filing a backlog job starts
-without a model charge.
+without a model charge. If the phone says “Start Personal Factory on
+this computer to file a backlog job,” open Factory on the computer and
+start your Personal Factory. Then submit a fresh start from the phone.

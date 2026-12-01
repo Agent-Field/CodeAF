@@ -95,8 +95,9 @@ optional `option`, `text`, `scope`, and `until`. Personal supports immediate
 `answer` and `snooze` (a future RFC 3339 `until`, up to 30 days). Snooze
 changes the Personal phone feed on that executor and leaves the desktop
 Inbox's Later setting alone. Scope applies to a standing permission answer
-where the ask offers it. Send the queue's existing `face_id` assertion when
-the decision requires it. Org dispatches workstream task answers and Factory
+where the ask offers it. A Personal crew decision uses the full
+`<agent>/crew:<packet>` ID and revision from Needs you. Send the queue's
+existing `face_id` assertion when the decision requires it. Org dispatches workstream task answers and Factory
 `answer`, `approve`, `reject`, `reject_plan`, `request_changes`, `merge` and
 `spend_answer` through their ordinary authorization and decision gates.
 
@@ -309,3 +310,10 @@ goal. `factory_job` takes `repo:<owner/repo>`, `title` and optional
 without starting a model turn. Use an empty model, auto or empty effort,
 and the exact zero-cost quote returned for that request. The receipt
 identifies the created crew or job by its own kind and ID.
+
+If this executor has no Personal Factory serving, a backlog start
+settles as `state:"refused"` with `reason:"factory_not_serving"` and a
+displayable `message`: “Start Personal Factory on this computer to file a
+backlog job.” No job was filed. Once Personal Factory is serving, quote
+a new start with a new key. The `phone.work` backlog create also returns
+`refused/factory_not_serving` in this case.

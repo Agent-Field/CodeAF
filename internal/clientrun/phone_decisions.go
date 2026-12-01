@@ -142,7 +142,7 @@ func (r *Runner) applyPhoneDecision(ctx context.Context, c Client, listing direc
 		return phoneops.Result{ID: item.ID, State: "refused", Reason: reason}, nil
 	}
 	agent, id, ok := strings.Cut(item.ID, "/")
-	if !ok || id == "" || len(item.ID) > 256 || len(item.Revision) != 32 || strings.HasPrefix(id, "crew:") {
+	if !ok || id == "" || len(item.ID) > 256 || len(item.Revision) != 32 {
 		return refuse("bad_call")
 	}
 	if !r.isClientActive(c.ID) {

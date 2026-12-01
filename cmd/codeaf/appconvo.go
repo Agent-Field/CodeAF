@@ -704,6 +704,9 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 	if handled, err := b.answerOrderAsk(id, answer.Option); handled {
 		return err
 	}
+	if packet, ok := strings.CutPrefix(id, appCrewAskPrefix); ok && (answer.BeforeResolve != nil || answer.BeforeCommit != nil) {
+		return b.answerCrewDecisionChecked(agent, packet, answer)
+	}
 	if handled, err := b.answerCrewAsk(agent, id, answer.Option, answer.Text, answer.Why); handled {
 		return err
 	}

@@ -12,8 +12,17 @@ import (
 )
 
 func TestPhoneDecisionQueueKeepsWinnerAndRejectsStaleRetry(t *testing.T) {
+	for _, id := range []string{"approve", "crew:approve"} {
+		t.Run(id, func(t *testing.T) {
+			testPhoneDecisionQueueKeepsWinner(t, id)
+		})
+	}
+}
+
+func testPhoneDecisionQueueKeepsWinner(t *testing.T, id string) {
+	t.Helper()
 	g := newRig(t)
-	ask := appwire.Ask{ID: "approve", Agent: chat, Options: []appwire.AskOption{{ID: "yes"}, {ID: "no"}}}
+	ask := appwire.Ask{ID: id, Agent: chat, Options: []appwire.AskOption{{ID: "yes"}, {ID: "no"}}}
 	g.e.asks = []appwire.Ask{ask}
 	e := newScriptedEngine(g.e)
 	g.r.cfg.Engine = e
@@ -26,7 +35,7 @@ func TestPhoneDecisionQueueKeepsWinnerAndRejectsStaleRetry(t *testing.T) {
 		}
 		return ""
 	}
-	item := phoneops.Decision{ID: chat + "/approve", Action: "answer", Revision: personalDecisionRevision(ask), Option: "yes", Text: "ship this"}
+	item := phoneops.Decision{ID: chat + "/" + id, Action: "answer", Revision: personalDecisionRevision(ask), Option: "yes", Text: "ship this"}
 	target := g.s.Cert().DeviceID()
 	send := func(n int64, key string, item phoneops.Decision) phoneops.Result {
 		t.Helper()

@@ -344,6 +344,9 @@ func (r *Runner) dispatchWorkStart(ctx context.Context, c Client, listing direct
 		id, err = r.cfg.Engine.(PhoneFactory).PhoneFactoryCreate(ctx, appwire.FactoryJobCreateParams{
 			Repo: target, Title: p.Title, Text: p.Prompt, Start: "backlog", Key: phonefeed.Revision([]string{c.ID, p.Key}),
 		})
+		if refusal := phoneFactoryMissing(err); refusal != nil {
+			return phoneops.Result{Kind: p.Kind, State: "refused", Reason: refusal.Code, Message: refusal.Message}
+		}
 		if id > 0 {
 			result.ID = strconv.Itoa(id)
 		}

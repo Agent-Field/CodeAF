@@ -56,6 +56,7 @@ type Result struct {
 	Kind     string             `json:"kind,omitempty"`
 	State    string             `json:"state"`
 	Reason   string             `json:"reason,omitempty"`
+	Message  string             `json:"message,omitempty"`
 	Revision string             `json:"revision,omitempty"`
 	Winner   *Winner            `json:"winner,omitempty"`
 	Items    []Result           `json:"items,omitempty"`

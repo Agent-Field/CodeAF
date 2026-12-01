@@ -3,6 +3,7 @@ package clientrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -349,6 +350,15 @@ func decodePhoneWork(raw json.RawMessage) (phoneWorkWrite, error) {
 	return p, nil
 }
 
+// phoneFactoryMissing identifies the preflight refusal before any Factory write.
+func phoneFactoryMissing(err error) *appwire.Error {
+	var wire *appwire.Error
+	if errors.As(err, &wire) && wire.Code == appwire.CodeFactoryNotServing {
+		return wire
+	}
+	return nil
+}
+
 func (r *Runner) dispatchPhoneWork(ctx context.Context, c Client, listing directory.Listing, call clientproto.CallPlain) (phoneops.Result, error) {
 	p, err := decodePhoneWork(call.Params)
 	if err != nil {
@@ -443,6 +453,9 @@ func (r *Runner) applyPhoneWork(ctx context.Context, listing directory.Listing, 
 				return "", "bad_call"
 			}
 			job, err := factory.PhoneFactoryCreate(ctx, appwire.FactoryJobCreateParams{Title: p.Title, Repo: p.Repo, Text: p.Text, Start: "backlog", Key: phonefeed.Revision([]string{c.ID, p.Key})})
+			if phoneFactoryMissing(err) != nil {
+				return "", appwire.CodeFactoryNotServing
+			}
 			if err != nil {
 				return "", "delivery_unknown"
 			}
