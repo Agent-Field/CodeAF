@@ -846,7 +846,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		if stopped := task.stoppedAction(); stopped != "" {
 			// A TASK THAT STOPPED ON ITS ACTION buys no more helpers: every
 			// route it could reach already said no.
-			return nil, model, crewStopped{action: stopped}
+			return nil, model, crewStopped{action: stopped, spend: task.stoppedOnSpend()}
 		}
 		helper = a.helperGuard(task)
 		var err error

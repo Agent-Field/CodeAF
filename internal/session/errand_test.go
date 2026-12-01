@@ -352,9 +352,32 @@ func TestAnErrandTheDailyCrewCapRefusesAnswersOverBudget(t *testing.T) {
 	if err != nil || got.Reason != ErrandOverBudget || got.Text != "" || c.calls.Load() != 0 {
 		t.Fatalf("errand at the day's crew cap = %+v, %v after %d calls; want over_budget and no call", got, err, c.calls.Load())
 	}
-	// A task that already stopped on a spend line refuses its next helper
-	// with no cause of its own; that is the same money.
-	if why := a.errandFailure(t.Context(), crewStopped{action: "today's crew spend has reached the daily cap"}, nil); why != ErrandOverBudget {
-		t.Fatalf("a task stopped on its spend line answers %q", why)
+}
+
+// ONLY MONEY IS OVER BUDGET (review of live round 5): a task that stopped on
+// a spend line refuses its next errand as over_budget, and a task whose crew
+// stopped because every route failed, or a seat that ran out of routes, is a
+// model that failed, not money.
+func TestAnErrandOnAStoppedTaskIsOverBudgetOnlyForItsSpend(t *testing.T) {
+	c := &replyCompleter{answer: func(context.Context, []ai.Message, ai.Request) (*ai.Response, error) {
+		return textResponse(`{"line":"ok"}`), nil
+	}}
+	a, _ := newTestAgent(t, c, nil)
+	for _, tc := range []struct {
+		name string
+		stop func(*taskCrew)
+		want string
+	}{
+		{"its spend line", func(crew *taskCrew) { crew.stopForSpend("today's crew spend has reached the daily cap") }, ErrandOverBudget},
+		{"every route failed", func(crew *taskCrew) { crew.stoppedOn("no crew route answered") }, ErrandModelFailed},
+	} {
+		crew := &taskCrew{}
+		tc.stop(crew)
+		if got, err := a.RunErrand(withCrewTask(t.Context(), crew), errandAsk("pp")); err != nil || got.Reason != tc.want || c.calls.Load() != 0 {
+			t.Fatalf("errand on a task stopped on %s = %+v, %v after %d calls; want %s", tc.name, got, err, c.calls.Load(), tc.want)
+		}
+	}
+	if why := a.errandFailure(t.Context(), crewStopped{action: "no crew route answered", cause: errors.New("503 from every route")}, nil); why != ErrandModelFailed {
+		t.Fatalf("a seat out of routes answers %q", why)
 	}
 }

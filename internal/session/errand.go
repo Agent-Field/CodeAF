@@ -453,11 +453,12 @@ func (a *Agent) errandFailure(ctx context.Context, err error, response *ai.Respo
 }
 
 // spendRefused says err is a spend line's refusal of the call, a task's that
-// already stopped on one included.
+// already stopped on one included. A crew that stopped because its routes
+// failed is not money.
 func spendRefused(err error) bool {
 	var stopped ErrSpendStopped
 	var crew crewStopped
-	return errors.As(err, &stopped) || errors.As(err, &crew) || errors.Is(err, ErrSpendRail)
+	return errors.As(err, &stopped) || errors.As(err, &crew) && crew.spend || errors.Is(err, ErrSpendRail)
 }
 
 // shape is the raw answer as the caller asked for it.

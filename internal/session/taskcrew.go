@@ -95,6 +95,9 @@ type taskCrew struct {
 	// from the engine's goroutines while the row and the log read them.
 	mu       sync.Mutex
 	decision crewroute.Decision
+	// spendStop says decision.Stopped is a spend line's stop, not a crew
+	// that ran out of routes ([taskCrew.stopForSpend]).
+	spendStop bool
 	// started are the send ids that have answered a call on this task: a seat
 	// whose model has answered once has started, and a later refusal is the
 	// work's to handle, not a reason to change the crew.
@@ -1103,13 +1106,28 @@ func (a *Agent) stopCrew(run *beltRun, err error) error {
 	if !errors.As(err, &stopped) {
 		return err
 	}
-	crew := run.crew
-	crew.mu.Lock()
-	crew.decision.Stopped = stopped.Action
-	decision := crew.decision
-	crew.mu.Unlock()
+	decision := run.crew.stopForSpend(stopped.Action)
 	a.republishCrew(run, decision, stopped.Action)
 	return crewStopped{action: stopped.Action, cause: err}
+}
+
+// stopForSpend records a spend line's stop on the crew and answers the crew
+// as it now stands.
+func (c *taskCrew) stopForSpend(action string) crewroute.Decision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.decision.Stopped, c.spendStop = action, true
+	return c.decision
+}
+
+// stoppedOnSpend says the action this task stopped on is a spend line's.
+func (c *taskCrew) stoppedOnSpend() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.spendStop
 }
 
 // stoppedOn records action as the crew's stop when nothing stopped it yet. A
@@ -1140,6 +1158,9 @@ func (c *taskCrew) guardTaskCap() float64 {
 type crewStopped struct {
 	action string
 	cause  error
+	// spend says the stop is a spend line's, remembered by its task after
+	// the refusal itself is gone.
+	spend bool
 }
 
 func (e crewStopped) Error() string { return e.action }
