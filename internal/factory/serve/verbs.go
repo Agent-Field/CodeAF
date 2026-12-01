@@ -48,6 +48,7 @@ func (h *Handler) verbs() {
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
+	h.route(api.ChatHandoffQuotePath, map[string]http.HandlerFunc{http.MethodPost: h.newJob})
 	h.read("/v1/jobs/create-status", h.jobCreateStatus)
 	h.route("/v1/github/connect", map[string]http.HandlerFunc{http.MethodPost: h.connectGitHub})
 }
@@ -956,6 +957,19 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	preview := r.URL.Path == api.ChatHandoffQuotePath
+	// The desktop's quoted handoff always has a recoverable client id.
+	// Earlier HTTP callers use the existing Idempotency-Key start flow.
+	quotedStart := body.Source == "hand-off" && body.Autostart && r.Header.Get(api.JobCreateClientIDHeader) != ""
+	if preview || body.HandoffQuote != "" || quotedStart {
+		if body.Start != "now" || body.Source != "hand-off" || body.Issue || body.Assignee == nil || *body.Assignee == "" ||
+			body.Group != "" || body.Milestone != "" || body.SplitFrom != nil || body.Budget != nil {
+			h.fail(w, http.StatusUnprocessableEntity, "a Start now handoff requires a named assignee and the chat handoff fields")
+			return
+		}
+		h.queuedChatHandoff(w, r, body, home, selected, copied, decided, preview)
+		return
+	}
 	var issue api.Issue
 	if body.Issue {
 		if !h.requireVerb(w, h.config.Store != nil) {
@@ -975,10 +989,15 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	var id int
 	var err error
 	literal := body.Source == factory.AskApp || body.Source == "hand-off" || body.Text != ""
-	if literal && h.seam.NewJob != nil {
+	marker, _ := r.Context().Value(jobCreateMarkerKey{}).(string)
+	switch {
+	case marker != "" && literal && h.seam.NewJobTracked != nil:
+		clearPhase(w)
+		id, err = h.seam.NewJobTracked(body.Repo, body.Title, body.Text, marker)
+	case literal && h.seam.NewJob != nil:
 		clearPhase(w)
 		id, err = h.seam.NewJob(body.Repo, body.Title, body.Text)
-	} else {
+	default:
 		if !h.requireVerb(w, h.seam.New != nil) {
 			return
 		}

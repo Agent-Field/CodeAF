@@ -12,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 const dailyFollowSummaryUSD = 0.25
@@ -193,7 +194,9 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Prose == "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		prose, model, usd, runErr := h.config.FollowSummary(ctx, key, q.Model, text, q.USD)
+		budget := &provider.QuoteBudget{ID: q.ID, Model: q.Model, USD: q.USD, StrictLimit: true,
+			RecordOverrun: h.recordWorkstreamQuoteOverrun(q.Person, q.WS)}
+		prose, model, usd, runErr := h.config.FollowSummary(provider.WithQuoteBudget(ctx, budget), key, q.Model, text, q.USD)
 		cancel()
 		if model != "" {
 			q.Model = model
@@ -206,6 +209,15 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 			q.Prose = strings.TrimSpace(prose)
 		}
 		if h.failed(w, h.config.Store.SettleFollowSummary(q)) {
+			return
+		}
+		var overrun *provider.QuoteOverrun
+		if errors.As(runErr, &overrun) {
+			h.write(w, http.StatusConflict, map[string]any{"error": overrun.Error(), "reason": "quote_overrun", "quote_overrun": overrun})
+			return
+		}
+		if provider.IsQuoteRefusal(runErr) {
+			h.fail(w, http.StatusConflict, runErr.Error())
 			return
 		}
 		if q.Prose == "" {

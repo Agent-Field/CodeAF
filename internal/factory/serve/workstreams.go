@@ -63,6 +63,7 @@ var (
 )
 
 func (h *Handler) workstreamRoutes() {
+	h.projectTemplateRoutes()
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -74,6 +75,8 @@ func (h *Handler) workstreamRoutes() {
 	h.route("/v1/workstreams/{id}/activity", map[string]http.HandlerFunc{http.MethodGet: h.workstreamActivity})
 	h.route("/v1/workstreams/{id}/limits", map[string]http.HandlerFunc{http.MethodGet: h.projectScopeLimit, http.MethodPut: h.projectScopeLimit})
 	h.route("/v1/workstreams/{id}/factory-policy", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryPolicy, http.MethodPut: h.projectFactoryPolicy})
+	h.route("/v1/workstreams/{id}/agent-read-scope", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentReadScope, http.MethodPut: h.projectAgentReadScope})
+	h.route("/v1/workstreams/{id}/factory-proofs", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryProofs})
 	h.workstreamPartRoutes()
 	h.workstreamFileRoutes()
 	h.workstreamTaskRoutes()
@@ -329,6 +332,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 	}
 	return api.Workstream{
 		WorkstreamSummary: summary,
+		TaskHeadings:      ws.TaskHeadings,
 		Jobs:              nonNil(ws.Jobs),
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],

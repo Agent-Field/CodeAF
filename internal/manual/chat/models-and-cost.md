@@ -4919,3 +4919,11 @@ Model-only calls also keep a local receipt record until sealing succeeds. An
 older build can lose that receipt detail when it rewrites the call log. The
 pending usage journal remains the source for exact money recovery; downgrading
 can lose model-call receipt detail, never money already saved by this journal.
+
+## When the selected model is unavailable
+
+When a provider reports that the selected model is unavailable on its route,
+the desktop can show that result for the model and provider it observed.
+A send during that brief hold keeps your draft. Wait for the suggested retry
+time or deliberately pick a model you can use. A general connection error
+does not identify which model is unavailable.

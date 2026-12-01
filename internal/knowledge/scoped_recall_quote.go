@@ -30,6 +30,9 @@ type RecallQuote struct {
 }
 
 func (b *RecallQuotes) Issue(viewer string, now time.Time, cfg provider.Config, rates catalog.TextRates, input []byte) (RecallEstimate, error) {
+	if cfg.Direct || cfg.BaseURL != "https://openrouter.ai/api/v1" || rates.Request != 0 {
+		return RecallEstimate{}, provider.ErrQuoteUnsupported
+	}
 	for _, rate := range []float64{rates.Input, rates.Output, rates.Request} {
 		if rate < 0 || math.IsInf(rate, 0) || math.IsNaN(rate) {
 			return RecallEstimate{}, ErrRecallQuotePrice
@@ -68,6 +71,11 @@ func (b *RecallQuotes) Take(id, viewer string, now time.Time) (RecallQuote, bool
 	}
 	delete(b.issued, id)
 	return q, now.Before(q.Estimate.ExpiresAt)
+}
+
+func (q RecallQuote) Budget(rates catalog.TextRates) *provider.QuoteBudget {
+	return &provider.QuoteBudget{ID: q.Estimate.Quote, Model: q.Estimate.Model, USD: q.Estimate.USD, StrictLimit: true,
+		PromptPerMillion: rates.Input * 1e6, CompletionPerMillion: rates.Output * 1e6}
 }
 
 func (q RecallQuote) ForInput(input []byte) bool {

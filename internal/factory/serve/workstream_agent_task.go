@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // A TASK AFI WORKS ON THE SERVER RUNS IN A SEAT OF ITS OWN, NEVER IN A
@@ -207,6 +208,15 @@ func (h *Handler) launchLocked(r pendingRun) error {
 	owner := d.ownerLocked()
 
 	door := &agentDoor{h: h, id: ws.ID, asker: starter, wrote: &taskWrites{}, runTask: task.ID, goesOn: r.answered || resumes > 0}
+	var crewID string
+	switch task.DoneBy.Kind {
+	case factory.TaskByCrew:
+		crewID = task.DoneBy.CrewID
+	case factory.TaskByAgent:
+		if task.DoneBy.Crew {
+			crewID = task.DoneBy.AgentID
+		}
+	}
 	checkSpend := func(usd float64) error {
 		var kind string
 		switch {
@@ -214,6 +224,8 @@ func (h *Handler) launchLocked(r pendingRun) error {
 			kind = pauseBudget
 		case h.checkProjectMonthlyCap(ws.ID, usd) != nil:
 			kind = pauseProjectMonthlyBudget
+		case h.checkCrewMonthlyCap(crewID, usd) != nil:
+			kind = pauseCrewMonthlyBudget
 		case h.checkOrgMonthlyCap(usd) != nil:
 			kind = pauseOrgBudget
 		default:
@@ -223,7 +235,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		pause(cause)
 		return cause
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: starter, Text: strings.TrimSpace(r.words), LeashWords: taskLeashWords(task, r.typed), Now: now, About: h.orgAbout(),
+	run := AgentTurn{CrewID: crewID, Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: starter, Text: strings.TrimSpace(r.words), LeashWords: taskLeashWords(task, r.typed), Now: now, About: h.orgAbout(),
 		Task: &AgentTask{ID: task.ID, Title: task.Title},
 		Key:  h.orgModelKey(), Dir: filepath.Join(h.taskRunDir(ws.ID, task.ID), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		// Every line is a line of the task's Working conversation, and its
@@ -233,6 +245,8 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		CheckSpend: checkSpend}
 	if r.retry != nil {
 		run.Model, run.SpendCapUSD = r.retry.Model, r.retry.CapUSD
+		run.Quote = &provider.QuoteBudget{ID: r.retry.ID, Model: r.retry.Model, USD: r.retry.CapUSD, StrictLimit: true,
+			RecordOverrun: h.recordWorkstreamQuoteOverrun(starter, ws.ID)}
 		run.Dir = filepath.Join(h.taskRunDir(ws.ID, task.ID), "attempts", r.retry.ID, "agent")
 		run.Progress = watch.progress(r.retry.CapUSD, pause)
 	}
@@ -291,30 +305,27 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// ended: runTaskTurn touches no workstreams database before it returns.
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
-		var inputErr error
-		var extra []factory.TaskBriefInput
-		if r.retry != nil {
-			q := taskRetryQuote{ws: ws.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
-			inputErr = h.retryFiles(&q)
-			if inputErr == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
-				inputErr = errRetryQuote
-			}
-			extra = retryInputs(r.retryFileIDs)
-		}
-		if inputErr == nil {
-			run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text, extra...)
-		}
-		var crewID string
-		switch task.DoneBy.Kind {
-		case factory.TaskByCrew:
-			crewID = task.DoneBy.CrewID
-		case factory.TaskByAgent:
-			if task.DoneBy.Crew {
-				crewID = task.DoneBy.AgentID
+		sourceKey, err := door.ProjectSourceSessionKey(ctx)
+		if err == nil {
+			run.SourceScopeKey = &sourceKey
+			if r.retry != nil {
+				if sourceKey != r.retryScopeKey {
+					err = errRetryQuote
+				} else {
+					var files []factory.WorkstreamFile
+					files, err = h.retryRunFiles(ctx, door, r)
+					if err == nil {
+						run.Text = r.retryPacket
+						for _, f := range files {
+							door.usedByTask(ctx, f, ws)
+						}
+					}
+				}
+			} else {
+				run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
 			}
 		}
-		err := inputErr
-		if crewID != "" {
+		if err == nil && crewID != "" {
 			// A queued crew run has to follow the current project roster.
 			fresh, found, readErr := h.config.Store.Workstream(ws.ID)
 			a, listed := h.taskCrew(fresh, crewID)
@@ -387,6 +398,22 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		h.finishTaskRun(door, task.ID, err)
 	})
 	return nil
+}
+
+func (h *Handler) retryRunFiles(ctx context.Context, door *agentDoor, r pendingRun) ([]factory.WorkstreamFile, error) {
+	fresh, err := door.Workstream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fresh.Rev != r.ws.Rev || fresh.ArchivedAt != nil || !door.viewer().canWrite(fresh) {
+		return nil, errRetryQuote
+	}
+	q := taskRetryQuote{ws: fresh.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
+	files, err := h.retryFiles(&q)
+	if err == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
+		return nil, errRetryQuote
+	}
+	return files, err
 }
 
 // taskResume is a run to start on a task once its current one has ended.

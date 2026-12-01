@@ -214,6 +214,17 @@ func (r *Record) Root() string {
 // Append mints identity and time here, never from an agent's reported fields.
 // SYNC BEFORE CONSENT: a returned receipt must already be on disk.
 func (r *Record) Append(ctx context.Context, event Event) (Event, error) {
+	return r.append(ctx, event, false)
+}
+
+// AppendOnce records a uniquely identified action whose caller may recover.
+// Only use it where the event's kind, verb, job, object, actor handle and
+// detail identify one action for the life of the record.
+func (r *Record) AppendOnce(ctx context.Context, event Event) (Event, error) {
+	return r.append(ctx, event, true)
+}
+
+func (r *Record) append(ctx context.Context, event Event, once bool) (Event, error) {
 	// An approval without a handle must explicitly name the factory as actor.
 	if event.Kind == Approved && factory.NormalizeHandle(event.Handle) == "" && event.Actor.Kind != "factory" {
 		return Event{}, errors.New("factory record: approval requires a forge handle")
@@ -227,6 +238,15 @@ func (r *Record) Append(ctx context.Context, event Event) (Event, error) {
 		events, err := r.read(ctx)
 		if err != nil {
 			return err
+		}
+		if once {
+			for _, old := range events {
+				if old.Kind == event.Kind && old.Verb == event.Verb && old.Job == event.Job &&
+					old.Object == event.Object && old.Handle == event.Handle && old.Detail == event.Detail {
+					event = old
+					return nil
+				}
+			}
 		}
 		event.ID, err = mint(events)
 		if err != nil {

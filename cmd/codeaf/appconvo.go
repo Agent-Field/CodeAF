@@ -34,6 +34,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -1594,6 +1595,7 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 // appSending is the words and attachments of a message whose entry shows
 // them instead of the words the engine was given.
 type appSending struct {
+	firstQuote  *provider.QuoteBudget
 	text        string
 	attachments []appwire.Attachment
 	// mediaNoted travels with the same accepted message through in-process retries.

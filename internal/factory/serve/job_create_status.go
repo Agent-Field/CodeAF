@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -18,11 +20,19 @@ import (
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 )
 
+type jobCreateMarkerKey struct{}
+
+func jobCreateMarker(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".json")
+}
+
 type jobCreateAttempt struct {
-	Digest string    `json:"digest"`
-	At     time.Time `json:"at"`
-	State  string    `json:"state"`
-	Job    int       `json:"job,omitempty"`
+	Digest        string    `json:"digest"`
+	At            time.Time `json:"at"`
+	State         string    `json:"state"`
+	Job           int       `json:"job,omitempty"`
+	Tracked       bool      `json:"tracked,omitempty"`
+	AtomicHandoff bool      `json:"atomic_handoff,omitempty"`
 }
 
 func (h *Handler) jobCreateAttemptPath(w http.ResponseWriter, r *http.Request, clientID string) (string, bool) {
@@ -62,8 +72,33 @@ func (h *Handler) readJobCreateAttempt(path string) (jobCreateAttempt, error) {
 	if err := json.Unmarshal(data, &attempt); err != nil {
 		return jobCreateAttempt{}, err
 	}
-	// Keep the digest and outcome so age alone cannot authorize a duplicate
-	// create. Missing receipts on interrupted writes stay pending.
+	// The marker survives a crash before the handler finished or replied.
+	// Inspect it only after the status reader or retry has taken the lock.
+	if attempt.State == "pending" && attempt.AtomicHandoff {
+		job, err := h.config.Store.QueuedWorkstreamJobReceipt(jobCreateMarker(path))
+		if err != nil {
+			if job > 0 {
+				return attempt, nil
+			}
+			return jobCreateAttempt{}, err
+		}
+		if job > 0 {
+			attempt.State, attempt.Job = "created", job
+		} else {
+			attempt.State = "absent"
+		}
+	} else if attempt.State == "pending" && attempt.Tracked {
+		items, err := h.config.Store.List()
+		if err != nil {
+			return jobCreateAttempt{}, err
+		}
+		for _, item := range items {
+			if item.CreateMarker == jobCreateMarker(path) {
+				attempt.State, attempt.Job = "created", item.ID
+				break
+			}
+		}
+	}
 	return attempt, nil
 }
 
@@ -123,8 +158,13 @@ func (h *Handler) jobCreateStatus(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	if attempt.State == "created" && !h.visibleCreateReceipt(w, r, attempt.Job) {
-		return
+	if attempt.State == "created" {
+		if !h.visibleCreateReceipt(w, r, attempt.Job) {
+			return
+		}
+		if attempt.AtomicHandoff {
+			h.finishQueuedWorkstreamHandoff(r.Context(), attempt.Job)
+		}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`
@@ -168,12 +208,19 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if attempt.Digest != "" && attempt.Digest != digest {
-		h.fail(w, http.StatusConflict, "this client_id already names a different job create")
+		words := "this client_id already names a different job create"
+		if attempt.AtomicHandoff && attempt.State == "absent" {
+			words = freshWorkstreamHandoffQuote
+		}
+		h.fail(w, http.StatusConflict, words)
 		return
 	}
 	switch attempt.State {
 	case "created":
 		if h.visibleCreateReceipt(w, r, attempt.Job) {
+			if attempt.AtomicHandoff {
+				h.finishQueuedWorkstreamHandoff(r.Context(), attempt.Job)
+			}
 			h.write(w, http.StatusCreated, api.JobCreated{Factory: h.factory, ID: attempt.Job, ClientID: clientID})
 		}
 		return
@@ -182,11 +229,21 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	attempt = jobCreateAttempt{Digest: digest, At: h.clock(), State: "pending"}
+	var handoff api.NewJob
+	atomicHandoff := r.URL.Path == "/v1/jobs" && json.Unmarshal(body, &handoff) == nil &&
+		handoff.Source == "hand-off" && handoff.Start == "now" && !handoff.Autostart &&
+		strings.TrimSpace(handoff.Workstream) != "" && handoff.HandoffQuote != ""
+	attempt = jobCreateAttempt{
+		Digest: digest, At: h.clock(), State: "pending", Tracked: h.seam.NewJobTracked != nil || h.seam.NewJobQueued != nil,
+		AtomicHandoff: atomicHandoff,
+	}
 	if h.failed(w, saveJobCreateAttempt(path, attempt)) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	if attempt.Tracked {
+		r = r.WithContext(context.WithValue(r.Context(), jobCreateMarkerKey{}, jobCreateMarker(path)))
+	}
 	reply := h.capture(w, r)
 	switch reply.Status {
 	case http.StatusCreated:

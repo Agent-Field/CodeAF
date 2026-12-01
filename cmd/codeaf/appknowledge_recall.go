@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,8 +18,9 @@ import (
 )
 
 type appKnowledgeRecall struct {
-	quotes knowledge.RecallQuotes
-	run    sync.Mutex
+	quotes    knowledge.RecallQuotes
+	transport *http.Client
+	run       sync.Mutex
 }
 
 func (b *appBackend) recallInput(p appwire.RecallRequest) ([]knowledge.RecallSection, []byte, error) {
@@ -47,6 +49,9 @@ func (b *appBackend) recallRoute() (config.Config, provider.Config, catalog.Text
 		return settings, provider.Config{}, catalog.TextRates{}, err
 	}
 	cc := settings.ClientConfig(model)
+	if b.knowledgeRecall.transport != nil {
+		cc.HTTPClient = b.knowledgeRecall.transport
+	}
 	rates, known := roleDraftRates(settings, cc)
 	if !known {
 		return settings, cc, rates, appwire.Errorf(appwire.CodeModelNotAllowed, "the Library model has no available price")
@@ -133,13 +138,20 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	ctx = provider.WithoutStream(provider.WithCallTag(ctx, "auxiliary"))
+	ctx = provider.WithQuoteBudget(provider.WithCallTag(ctx, "auxiliary"), q.Budget(rates))
 	ctx, record := factoryAIAccounting(ctx, settings, cc.Model, "knowledge.recall", nil)
 	state.run.Lock()
 	defer state.run.Unlock()
 	response, err := client.CompleteWithMessages(ctx, []ai.Message{judgeMessage("system", knowledge.ScopedRecallPrompt), judgeMessage("user", string(raw))},
 		ai.WithMaxTokens(knowledge.ScopedRecallTokens), ai.WithTemperature(0), ai.WithJSONMode())
 	record(response)
+	var overrun *provider.QuoteOverrun
+	if errors.As(err, &overrun) {
+		return out, &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: overrun.Error(), Detail: overrun}
+	}
+	if provider.IsQuoteRefusal(err) {
+		return out, appwire.Errorf(appwire.CodeConflict, "%s", err)
+	}
 	if err != nil {
 		return out, appwire.Errorf(appwire.CodeEngine, "Library recall could not complete: %s", redact.Secrets(plainWords(err.Error())))
 	}

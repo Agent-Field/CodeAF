@@ -18,6 +18,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
@@ -111,8 +112,8 @@ func TestCrewsOrganizeProductionNamingLeavesRepairableStoreAlone(t *testing.T) {
 	if after := teamstest.JSON(t, profile); string(after) != string(body) || teamstore.Stamp(profile) != stamp {
 		t.Fatalf("naming repaired the teams before Apply: %s", after)
 	}
-	if err != nil || out.Model == "" {
-		t.Fatalf("production naming: %+v (%v), workspace %s", out, err, workspace)
+	if appwireCode(err) != appwire.CodeConflict || !strings.Contains(err.Error(), provider.ErrQuoteUnsupported.Error()) {
+		t.Fatalf("uncapped route: %+v (%v), workspace %s", out, err, workspace)
 	}
 	if b.crewRun != nil {
 		t.Fatal("naming started a crew watch")
@@ -175,8 +176,8 @@ func TestCrewsOrganizeDiscoversInitiallyUnheldHostBeforeLocalNaming(t *testing.T
 		t.Fatal("fixture already held")
 	}
 	out, err := approveOrganize(t.Context(), b)
-	if err != nil || out.Model != "test/model" {
-		t.Fatalf("unheld hosted naming: %+v (%v)", out, err)
+	if appwireCode(err) != appwire.CodeConflict || !strings.Contains(err.Error(), provider.ErrQuoteUnsupported.Error()) {
+		t.Fatalf("hosted quote refusal: %+v (%v)", out, err)
 	}
 }
 

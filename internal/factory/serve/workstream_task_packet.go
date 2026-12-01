@@ -174,12 +174,21 @@ type packetPart struct {
 // and the words of every input, inlined up to taskPacketBytes. A part that
 // cannot be read is named with why, never dropped silently. It answers the
 // packet and the names of what it inlined.
-func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words string, extra ...factory.TaskBriefInput) (string, []string) {
+func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words string) (string, []string) {
 	t, err := d.task(ctx, task)
 	if err != nil {
 		return words, nil
 	}
 	ws, _ := d.Workstream(ctx)
+	return h.assembleTaskPacket(ctx, d, ws, t, words, nil)
+}
+
+type retryPacketInput struct {
+	id, name string
+	part     packetPart
+}
+
+func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws factory.OrgWorkstream, t factory.WorkstreamTask, words string, retry []retryPacketInput) (string, []string) {
 	var out strings.Builder
 	out.WriteString(strings.TrimSpace(words))
 	b := t.Brief
@@ -232,10 +241,17 @@ func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words stri
 
 	var parts []packetPart
 	var used []string
-	for _, in := range append(packetInputs(t), extra...) {
+	for _, in := range packetInputs(t) {
+		if in.Kind == factory.TaskInputFile && slices.ContainsFunc(retry, func(f retryPacketInput) bool { return f.id == in.ID }) {
+			continue
+		}
 		ps, names := h.inputParts(ctx, d, in, current)
 		parts = append(parts, ps...)
 		used = append(used, names...)
+	}
+	for _, f := range retry {
+		parts = append(parts, f.part)
+		used = append(used, f.name)
 	}
 	if len(parts) > 0 {
 		out.WriteString("\n\nInputs. Their words are below; you do not need to look them up.")
@@ -364,22 +380,36 @@ func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskB
 // filePart reads one file through ws_file_read (so it counts as used by the
 // run's task) into a packet part, and answers the file's name.
 func (d *agentDoor) filePart(ctx context.Context, id, lead, why string) (packetPart, string) {
-	args, _ := json.Marshal(map[string]string{"file": id})
-	raw, err := d.Work(ctx, "ws_file_read", args)
+	part, name, _, err := d.readFilePart(ctx, id, lead, why)
 	if err != nil {
 		return packetPart{head: lead + id + why, lead: "It could not be read: " + packetErr(err)}, ""
 	}
-	var f struct {
-		Name     string `json:"name"`
-		Kind     string `json:"kind"`
-		Markdown string `json:"markdown"`
-		Text     string `json:"text"`
-		URL      string `json:"url"`
-		Said     string `json:"said"`
-		MoreFrom int    `json:"more_from"`
+	return part, name
+}
+
+func (d *agentDoor) readFilePart(ctx context.Context, id, lead, why string) (packetPart, string, int, error) {
+	args, _ := json.Marshal(map[string]string{"file": id})
+	raw, err := d.Work(ctx, "ws_file_read", args)
+	if err != nil {
+		return packetPart{}, "", 0, err
 	}
-	_ = json.Unmarshal([]byte(raw), &f)
-	p := packetPart{head: lead + firstNonEmpty(f.Name, id) + why, body: firstNonEmpty(f.Markdown, f.Text),
+	var f struct {
+		Name     string  `json:"name"`
+		Kind     string  `json:"kind"`
+		Version  int     `json:"version"`
+		Markdown *string `json:"markdown"`
+		Text     string  `json:"text"`
+		URL      string  `json:"url"`
+		Said     string  `json:"said"`
+		MoreFrom int     `json:"more_from"`
+	}
+	if err := json.Unmarshal([]byte(raw), &f); err != nil {
+		return packetPart{}, "", 0, err
+	}
+	if f.Kind == factory.FileDocument && f.Markdown == nil {
+		return packetPart{}, "", 0, fmt.Errorf("the document's page is unavailable")
+	}
+	p := packetPart{head: lead + firstNonEmpty(f.Name, id) + why, body: firstNonEmpty(derefString(f.Markdown), f.Text),
 		more: "ws_file_read " + id + " reads it whole."}
 	if f.MoreFrom > 0 {
 		p.more = fmt.Sprintf("ws_file_read %s with from %d reads on.", id, f.MoreFrom)
@@ -390,7 +420,7 @@ func (d *agentDoor) filePart(ctx context.Context, id, lead, why string) (packetP
 	case p.body == "" && f.Said != "":
 		p.lead = f.Said
 	}
-	return p, firstNonEmpty(f.Name, id)
+	return p, firstNonEmpty(f.Name, id), f.Version, nil
 }
 
 // cutBytes cuts s to at most n bytes on a line, else a rune, boundary.

@@ -175,6 +175,7 @@ type OrgSource struct {
 // OrgWorkstream is one workstream whole. GoAheads are the server's go-aheads
 // for it, each kept exactly as the server sent it.
 type OrgWorkstream struct {
+	TaskHeadings []string `json:"task_headings,omitempty"`
 	OrgWorkstreamSummary
 	Purpose   string            `json:"purpose"`
 	Pages     []OrgPage         `json:"pages"`

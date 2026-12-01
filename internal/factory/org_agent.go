@@ -31,13 +31,16 @@ const (
 
 // OrgAgent is one agent kept by an organization's server.
 type OrgAgent struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Instructions string `json:"instructions"`
-	Owner        string `json:"owner"`
-	OriginChat   string `json:"origin_chat,omitempty"`
-	ChatDisabled bool   `json:"chat_disabled,omitempty"`
-	ChatModeRev  int    `json:"chat_mode_rev,omitempty"`
+	MonthlyLimitRev        int      `json:"monthly_limit_rev,omitempty"`
+	MonthlyLimitUSD        *float64 `json:"monthly_limit_usd,omitempty"`
+	MonthlyAlertThresholds []int    `json:"monthly_alert_thresholds,omitempty"`
+	ID                     string   `json:"id"`
+	Name                   string   `json:"name"`
+	Instructions           string   `json:"instructions"`
+	Owner                  string   `json:"owner"`
+	OriginChat             string   `json:"origin_chat,omitempty"`
+	ChatDisabled           bool     `json:"chat_disabled,omitempty"`
+	ChatModeRev            int      `json:"chat_mode_rev,omitempty"`
 	// Helper is the brief of the other member when this agent manages a crew.
 	Helper      string    `json:"helper,omitempty"`
 	CrewProject string    `json:"crew_project,omitempty"`

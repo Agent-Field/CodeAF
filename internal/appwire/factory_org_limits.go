@@ -11,6 +11,9 @@ import (
 // FeatureSpendingScopeLimits advertises revisioned calendar-month spending limits.
 const FeatureSpendingScopeLimits = "spending_scope_limits"
 
+// FeatureCrewMonthlyLimits advertises crew attribution and monthly admission.
+const FeatureCrewMonthlyLimits = "crew_monthly_limits"
+
 // FeatureProjectSettings advertises the scoped project settings read.
 const FeatureProjectSettings = "project_settings"
 
@@ -27,11 +30,14 @@ func (p scopeLimitParams) path() (string, error) {
 		if p.ID == "" {
 			return "/v1/org/limits", nil
 		}
+	case "crew":
+		path, err := orgAgentPath(p.ID)
+		return path + "/limits", err
 	case "project":
 		path, err := orgWorkstreamPath(p.ID)
 		return path + "/limits", err
 	}
-	return "", Errorf(CodeBadParams, "scope must be org (without id) or project (with id)")
+	return "", Errorf(CodeBadParams, "scope must be org (without id), project or crew (with id)")
 }
 
 type scopeLimitSetParams struct {

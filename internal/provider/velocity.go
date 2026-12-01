@@ -551,8 +551,8 @@ func (c *Client) providerPreferences(model string, knobs callKnobs) *providerPre
 // the machine that had refused it (issue #266).
 func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
 	if knobs.quotedPrice != nil {
-		required := true
-		return &providerPrefs{RequireParameters: &required, MaxPrice: knobs.quotedPrice}
+		fallback, required := false, true
+		return &providerPrefs{RequireParameters: &required, AllowFallbacks: &fallback, MaxPrice: knobs.quotedPrice}
 	}
 	if c.config.quotedTariff != nil {
 		fallback, required := false, true

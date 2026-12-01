@@ -128,6 +128,14 @@ func (h *Handler) takeWorkstreamDriver(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusConflict, "this organization runs its workstreams' agents on its server, so nobody drives one from a laptop")
 		return
 	}
+	scopes, err := h.projectReadScopes(ws.ID)
+	if h.failed(w, err) {
+		return
+	}
+	if len(scopes) != 0 {
+		h.fail(w, http.StatusConflict, "Project agent read scopes require server-run agents.")
+		return
+	}
 	hand, changed, ok := h.drivers.take(ws.ID, v.Handle, h.clock())
 	if !ok {
 		who := hand.handle

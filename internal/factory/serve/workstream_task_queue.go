@@ -49,6 +49,8 @@ type pendingRun struct {
 	// error (workstream_task_limits.go).
 	retried       bool
 	retry         *factory.TaskRetryAttempt
+	retryPacket   string
+	retryScopeKey string
 	retryFileIDs  []string
 	retryFileRevs []int
 	retryCommit   <-chan bool

@@ -47,7 +47,7 @@ func TestNamedAgentTaskCommentRequiresEstimateAndUsesSelectedModel(t *testing.T)
 	var event api.WorkstreamTaskEvent
 	o.do(t, "santosh", "POST", comment, -1, body, 201, &event)
 	o.settle()
-	if len(turns) != 1 || turns[0].Model != "vendor/picked" || turns[0].Agent.ID != agent.ID || event.Agent != agent.ID || event.Model != "vendor/picked" {
+	if len(turns) != 1 || turns[0].Model != "vendor/picked" || turns[0].Quote == nil || turns[0].Quote.ID != quote.Approval || turns[0].Quote.USD != quote.USD || turns[0].Agent.ID != agent.ID || event.Agent != agent.ID || event.Model != "vendor/picked" {
 		t.Fatalf("turns = %+v, comment = %+v", turns, event)
 	}
 	o.do(t, "santosh", "POST", comment, -1, body, 409, nil)

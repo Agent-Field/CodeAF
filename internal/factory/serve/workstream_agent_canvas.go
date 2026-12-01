@@ -144,6 +144,9 @@ func (d *agentDoor) agentCanvas(id string, read bool) (factory.OrgCanvas, factor
 	if !found || c.Workstream != d.id || !can(v, d.h.canvasItem(c), factory.RoleView) {
 		return c, ws, errCanvasNotHere
 	}
+	if !d.canReadCanvas(ws, id) {
+		return c, ws, errProjectSourceRead
+	}
 	if !read {
 		if !can(v, d.h.canvasItem(c), factory.RoleEdit) {
 			return c, ws, errAgentNoWrite
@@ -244,7 +247,7 @@ func (d *agentDoor) canvasList(ctx context.Context) (string, error) {
 	}
 	var mine []factory.OrgCanvas
 	for _, c := range all {
-		if c.Workstream == ws.ID && can(v, d.h.canvasItem(c), factory.RoleView) {
+		if c.Workstream == ws.ID && can(v, d.h.canvasItem(c), factory.RoleView) && d.canReadCanvas(ws, c.ID) {
 			mine = append(mine, c)
 		}
 	}

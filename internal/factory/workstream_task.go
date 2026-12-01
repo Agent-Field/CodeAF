@@ -510,7 +510,19 @@ type TaskRetryAttempt struct {
 	PriorHandoff string       `json:"prior_handoff,omitempty"`
 }
 
+// TaskRetryTrigger is the durable approval to retry when all named files exist.
+type TaskRetryTrigger struct {
+	ID       string   `json:"id"`
+	State    string   `json:"state"`
+	Person   string   `json:"person"`
+	Model    string   `json:"model"`
+	CapUSD   float64  `json:"cap_usd"`
+	Names    []string `json:"file_requirements"`
+	ArmedRev int      `json:"armed_rev"`
+}
+
 type WorkstreamTask struct {
+	RetryTrigger  *TaskRetryTrigger  `json:"retry_trigger,omitempty"`
 	RetryAttempts []TaskRetryAttempt `json:"retry_attempts,omitempty"`
 	RetryActive   bool               `json:"retry_active,omitempty"`
 	ID            string             `json:"id"`

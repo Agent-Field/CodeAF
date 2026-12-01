@@ -11,6 +11,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -59,6 +60,7 @@ type TeamProposalInput struct {
 	// Priced requests either estimate without a call or use ApprovedPrice.
 	Priced        bool               `json:",omitempty"`
 	ApprovedPrice *TeamProposalPrice `json:",omitempty"`
+	QuoteID       string             `json:",omitempty"`
 	Conversations []TeamProposalConversation
 	Teams         []TeamProposalTeam
 }
@@ -174,6 +176,7 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 			return TeamProposal{}, ErrNoNamingModel
 		}
 	}
+	messages := []ai.Message{textMessage("system", teamProposeSystem), textMessage("user", ask)}
 	var options []ai.Option
 	if in.Priced {
 		call, err := reader.ResolveCall(roles.RoleTitle, model)
@@ -184,7 +187,11 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 		// Use UTF-8 bytes as a conservative prompt estimate and pass the same
 		// output token bound to the approved call.
 		const outputTokens = 2048
-		usd := (float64(len(teamProposeSystem)+len(ask)+64)*prompt + outputTokens*completion)
+		count, err := provider.QuotedPromptTokenBound(messages)
+		if err != nil {
+			return TeamProposal{}, err
+		}
+		usd := float64(count)*prompt + outputTokens*completion
 		if !known || usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
 			return TeamProposal{}, errors.New("no published price for the naming model")
 		}
@@ -197,6 +204,10 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 		}
 		// Only the quoted model may be charged, even if a fallback is configured.
 		ctx = withErrandPick(ctx, errandPick{model: call.Model, effort: call.Effort})
+		ctx = provider.WithQuoteBudget(ctx, &provider.QuoteBudget{
+			ID: in.QuoteID, Model: quote.Model, USD: quote.USD,
+			PromptPerMillion: prompt * 1e6, CompletionPerMillion: completion * 1e6,
+		})
 		options = append(options, ai.WithMaxTokens(outputTokens))
 	}
 	var cost float64
@@ -209,7 +220,7 @@ func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamPro
 		cost += *response.Usage.Cost
 	}
 	response, named, err := a.callRoleChecked(withDetachedUsage(ctx), roles.RoleTitle, model,
-		[]ai.Message{textMessage("system", teamProposeSystem), textMessage("user", ask)},
+		messages,
 		func(response *ai.Response, named string) bool {
 			if _, ok := parseTeamProposal(response.Text(), in, refs); ok {
 				return true

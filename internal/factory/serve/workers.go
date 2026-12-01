@@ -548,6 +548,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		worker.Slots = current.Worker.Slots
+		worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
 		// A worker that cannot run a step yet is answered as an asleep one is:
 		// nothing to do, so the job stays queued for a runner that can.
 		if h.workers.machineAsleepLocked(worker) || current.Needs != "" {
@@ -556,7 +557,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		floor, idle := h.idleFloor()
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned)}
+		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
+		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
 		if idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
@@ -624,10 +626,11 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 var pullLooks atomic.Int64
 
 // idleLook is what a look that found nothing read: the floor's files, the
-// worker's slots and its consent to unassigned work.
+// worker's slots, consent to unassigned work and quote enforcement capabilities.
 type idleLook struct {
-	floor, takes string
-	slots        int
+	floor, takes            string
+	slots                   int
+	modelQuote, quotedRetry bool
 }
 
 // idleFloor is the floor a look reads, as one directory read and one stat of
@@ -796,12 +799,17 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if only {
 		rest := report
-		rest.Thread, rest.Delivered = nil, nil
+		rest.Thread, rest.Delivered, rest.ModelQuote = nil, nil, nil
 		if !reflect.DeepEqual(rest, factory.RunReport{}) {
 			h.fail(w, http.StatusBadRequest, "manager reply cannot change job steps")
 			return
 		}
-		h.applyWorker(w, r, false, false, func(it *factory.Item) error { return factory.MergeThread(it, report.Thread, report.Delivered) })
+		h.applyWorker(w, r, false, false, func(it *factory.Item) error {
+			if err := run.ApplyThreadModelQuote(it, report.ModelQuote); err != nil {
+				return err
+			}
+			return factory.MergeThread(it, report.Thread, report.Delivered)
+		})
 		return
 	}
 	headers := http.Header{}

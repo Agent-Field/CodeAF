@@ -10,9 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
@@ -21,6 +26,9 @@ const (
 	appChatQuoteTTL    = 2 * time.Minute
 	appChatQuotesMax   = 128
 	appChatStartWithin = 12 * time.Second
+	// Count tool schemas and system text conservatively. The real request is
+	// counted again by the dispatcher after the conversation has opened.
+	appChatStartContextBytes = 64 << 10
 )
 
 type appChatQuote struct {
@@ -183,7 +191,7 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 	}
 	contextBytes += len(folder)
 	if p.Approval == "" {
-		return b.quoteChatStart(device, p, contextBytes, files)
+		return b.quoteChatStart(ctx, device, p, contextBytes, files)
 	}
 
 	token := p.Approval
@@ -196,7 +204,7 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 		return appwire.ChatStartResult{Cell: quote.cell}, nil
 	}
 
-	usd, err := b.chatStartPrice(p, contextBytes)
+	usd, rates, err := b.chatStartPrice(ctx, p, contextBytes)
 	if err != nil {
 		return appwire.ChatStartResult{}, err
 	}
@@ -204,6 +212,10 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "the model price changed. Get a new estimate")
 	}
 
+	firstQuote := &provider.QuoteBudget{
+		ID: token, Model: p.Model, USD: quote.usd,
+		PromptPerMillion: rates.Prompt * 1e6, CompletionPerMillion: rates.Output * 1e6,
+	}
 	// The destination keeps its configured approval policy.
 	if !permitsType() || ctx.Err() != nil {
 		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "the destination cannot accept this start now")
@@ -225,7 +237,7 @@ func (b *appBackend) acceptChatStart(ctx context.Context, device string, p appwi
 			}
 			return ctx.Err()
 		},
-	}, files)
+	}, files, firstQuote)
 	if err != nil {
 		return appwire.ChatStartResult{}, err
 	}
@@ -259,25 +271,57 @@ func (b *appBackend) finishChatStartQuote(token, cell string) {
 	}
 }
 
+// Keep the approval on the destination's own submit. A second attempt with
+// the same id is refused even when the first request never reached the model.
+func chatStartSubmitContext(quote *provider.QuoteBudget) func(context.Context, string) (context.Context, error) {
+	if quote == nil {
+		return nil
+	}
+	var used atomic.Bool
+	return func(ctx context.Context, clientID string) (context.Context, error) {
+		if clientID != quote.ID {
+			return ctx, nil
+		}
+		if !used.CompareAndSwap(false, true) {
+			return nil, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
+		}
+		return provider.WithQuoteBudget(ctx, quote), nil
+	}
+}
+
 func chatStartDigest(device string, p appwire.ChatStartParams, files ...remote.WireFile) [32]byte {
 	raw, _ := json.Marshal(appChatStartTransfer{ChatStartPayload: ChatStartPayload(p), Files: files})
 	return sha256.Sum256(append(append([]byte(device), 0), raw...))
 }
 
-func (b *appBackend) chatStartPrice(p appwire.ChatStartParams, contextBytes int) (float64, error) {
-	rows, err := b.offeredModels()
+func (b *appBackend) chatStartPrice(ctx context.Context, p appwire.ChatStartParams, contextBytes int) (float64, catalog.TextRates, error) {
+	rows, sources, err := b.modelRows()
 	if err != nil {
-		return 0, err
+		return 0, catalog.TextRates{}, err
 	}
 	i := slices.IndexFunc(rows, func(m appwire.Model) bool { return m.ID == p.Model })
 	if i < 0 {
-		return 0, appwire.Errorf(appwire.CodeBadParams, "choose a model available on the destination")
+		return 0, catalog.TextRates{}, appwire.Errorf(appwire.CodeBadParams, "choose a model available on the destination")
 	}
-	return appwire.EstimateChatStartUSD(rows[i], p.Text, contextBytes)
+	service, wire := sources.For(p.Model)
+	if service.Source.ID != modelsource.DefaultID || service.Address != config.DefaultBaseURL || wire != p.Model || !service.HasCredentials() {
+		return 0, catalog.TextRates{}, appwire.Errorf(appwire.CodeConflict, "choose an OpenRouter model with an enforceable quote ceiling on the destination")
+	}
+	rates, err := catalog.TextEndpointRates(ctx, config.CatalogOptionsFor(service, service.Home), wire)
+	if err != nil {
+		return 0, catalog.TextRates{}, appwire.Errorf(appwire.CodeConflict, "the destination cannot verify the model's endpoint prices")
+	}
+	model := rows[i]
+	input, output := rates.Input*1e6, rates.Output*1e6
+	model.PriceInPerM, model.PriceOutPerM = &input, &output
+	// User text may tokenize at a byte per token, as attachments do.
+	textBytes := len(p.Text) - len(p.Text)/4
+	usd, err := appwire.EstimateChatStartUSD(model, p.Text, contextBytes+appChatStartContextBytes+textBytes)
+	return usd, rates, err
 }
 
-func (b *appBackend) quoteChatStart(device string, p appwire.ChatStartParams, contextBytes int, files []remote.WireFile) (appwire.ChatStartResult, error) {
-	usd, err := b.chatStartPrice(p, contextBytes)
+func (b *appBackend) quoteChatStart(ctx context.Context, device string, p appwire.ChatStartParams, contextBytes int, files []remote.WireFile) (appwire.ChatStartResult, error) {
+	usd, _, err := b.chatStartPrice(ctx, p, contextBytes)
 	if err != nil {
 		return appwire.ChatStartResult{}, err
 	}

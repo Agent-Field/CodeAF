@@ -195,7 +195,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	ctx = provider.WithoutStream(provider.WithCallTag(ctx, "auxiliary"))
+	ctx = provider.WithQuoteBudget(provider.WithCallTag(ctx, "auxiliary"), q.Budget(rates))
 	var billMu sync.Mutex
 	var usd float64
 	ctx = provider.WithBilling(ctx, func(b provider.Billed) {
@@ -229,7 +229,11 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	var overrun *provider.QuoteOverrun
 	switch {
+	case errors.As(callErr, &overrun):
+		h.write(w, http.StatusConflict, map[string]any{"error": overrun.Error(), "reason": "quote_overrun", "quote_overrun": overrun})
+		return
 	case errors.Is(callErr, errOrgRecallMember):
 		h.fail(w, http.StatusForbidden, errOrgRecallMember.Error())
 		return
@@ -241,6 +245,10 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 		return
 	case errors.Is(callErr, errOrgRecallSpendCheck):
 		h.fail(w, http.StatusServiceUnavailable, errOrgRecallSpendCheck.Error())
+		return
+	}
+	if provider.IsQuoteRefusal(callErr) {
+		h.fail(w, http.StatusConflict, callErr.Error())
 		return
 	}
 	if callErr != nil || reply == nil || reply.Model != q.Estimate.Model {

@@ -82,15 +82,34 @@ func TestQuoteBudgetRecordsOverrunAndBlocksNextCall(t *testing.T) {
 	}
 }
 
+func TestQuoteBudgetCountsPublishedCacheRatesAndReplayedReasoning(t *testing.T) {
+	prices := `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000001","input_cache_write_1h":"0.0001"}}]}}`
+	client, attempts, _ := quoteBudgetFixtureWithPrices(t, 0.001, prices)
+	quote := &QuoteBudget{ID: "cached", Model: "vendor/quoted", USD: 0.01, PromptPerMillion: 10, CompletionPerMillion: 10}
+	ctx := WithMessageReasoning(t.Context(), []MessageReasoning{{Text: strings.Repeat("a", 48)}})
+	if _, err := client.CompleteWithinQuote(ctx, quote, quoteMessages("fixture"), 512); !errors.Is(err, ErrQuotePrompt) || *attempts != 0 {
+		t.Fatalf("counted provider cache and replay: attempts=%d err=%v", *attempts, err)
+	}
+}
+
 func quoteMessages(text string) []ai.Message {
 	return []ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: text}}}}
 }
 
 func quoteBudgetFixture(t *testing.T, cost float64) (*Client, *int, *int) {
 	t.Helper()
+	prices := `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000001"}}]}}`
+	return quoteBudgetFixtureWithPrices(t, cost, prices)
+}
+
+func quoteBudgetFixtureWithPrices(t *testing.T, cost float64, prices string) (*Client, *int, *int) {
+	t.Helper()
 	attempts, tokens := 0, 0
 	c, err := NewClient(Config{APIKey: "fixture", BaseURL: "https://openrouter.ai/api/v1", Model: "vendor/quoted",
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(prices))}, nil
+			}
 			attempts++
 			var body struct {
 				MaxTokens int `json:"max_tokens"`
@@ -106,4 +125,38 @@ func quoteBudgetFixture(t *testing.T, cost float64) (*Client, *int, *int) {
 		t.Fatal(err)
 	}
 	return c, &attempts, &tokens
+}
+
+func TestQuotedImageKeepsOverrunChargeAndBlocksReuse(t *testing.T) {
+	attempts := 0
+	client, err := NewMediaClient(Config{BaseURL: "https://openrouter.ai/api/v1", APIKey: "fixture",
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			var request ImageRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Fatal(err)
+			}
+			if request.N != 1 || request.Provider == nil || len(request.Provider.Only) != 1 ||
+				request.Provider.Only[0] != "maker" || request.Provider.AllowFallbacks == nil || *request.Provider.AllowFallbacks {
+				t.Fatalf("request = %+v", request)
+			}
+			raw := `{"usage":{"cost":0.20}}`
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+		})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := &ImageQuote{Budget: &QuoteBudget{ID: "image-quote", Model: "paint/model", USD: .02}, Endpoint: "maker", OutputCount: 1}
+	ctx := WithImageQuote(t.Context(), quote)
+	if _, err := client.GenerateImage(ctx, ImageRequest{Model: "paint/model", Prompt: "harbor", N: 2}); !errors.Is(err, ErrQuoteUnsupported) || attempts != 0 {
+		t.Fatalf("unapproved shape: attempts=%d err=%v", attempts, err)
+	}
+	request := ImageRequest{Model: "paint/model", Prompt: "harbor", N: 1}
+	reply, err := client.GenerateImage(ctx, request)
+	if !errors.Is(err, ErrQuoteOverrun) || reply == nil || reply.Usage == nil || reply.Usage.Cost == nil || *reply.Usage.Cost != .2 {
+		t.Fatalf("overrun: reply=%+v err=%v", reply, err)
+	}
+	if _, err := client.GenerateImage(ctx, request); !errors.Is(err, ErrQuoteOverrun) || attempts != 1 {
+		t.Fatalf("reused quote: attempts=%d err=%v", attempts, err)
+	}
 }

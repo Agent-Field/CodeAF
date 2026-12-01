@@ -45,15 +45,36 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 	}
 	settings := config.Config{APIKey: key, BaseURL: config.DefaultBaseURL}
 	ctx = provider.WithCallTag(provider.WithRole(ctx, lane.RoleAuxiliary), "follow_summary")
-	reply, sent, err := provider.CompleteQuotedText(ctx, settings.ClientConfig(model), []ai.Message{
+	budget := provider.QuoteBudgetFrom(ctx)
+	if budget == nil {
+		budget = &provider.QuoteBudget{ID: "follow-summary", Model: model, USD: ceiling, StrictLimit: true}
+	}
+	budget.PromptPerMillion, budget.CompletionPerMillion = row.PromptPrice*1e6, row.CompletionPrice*1e6
+	cc := settings.ClientConfig(model)
+	sent, previousGate := false, cc.RouteGate
+	cc.RouteGate = func(ctx context.Context, model, tag string) error {
+		if previousGate != nil {
+			if err := previousGate(ctx, model, tag); err != nil {
+				return err
+			}
+		}
+		sent = true
+		return nil
+	}
+	client, err := provider.NewClient(cc)
+	if err != nil {
+		return "", "", 0, err
+	}
+	reply, err := client.CompleteWithinQuote(ctx, budget, []ai.Message{
 		judgeMessage("system", followSummarySystem),
 		judgeMessage("user", text),
-	}, provider.QuotedTextLimit{
-		PromptUSD: row.PromptPrice, CompletionUSD: row.CompletionPrice, OutputTokens: followSummaryOutputTokens,
-	})
+	}, followSummaryOutputTokens)
 	if err != nil {
+		if reply != nil && reply.Usage != nil && reply.Usage.Cost != nil {
+			return "", reply.Model, *reply.Usage.Cost, err
+		}
 		if sent {
-			return "", "", ceiling, errors.New("the summary provider did not confirm the result")
+			return "", "", ceiling, err
 		}
 		return "", "", 0, err
 	}

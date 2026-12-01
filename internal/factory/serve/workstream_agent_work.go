@@ -262,7 +262,14 @@ func (d *agentDoor) tasks(ctx context.Context) ([]factory.WorkstreamTask, error)
 		return nil, err
 	}
 	var list api.WorkstreamTasks
-	return list.Tasks, json.Unmarshal(raw, &list)
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	scopes, err := d.h.projectReadScopes(d.id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(list.Tasks, func(t factory.WorkstreamTask) bool { return !d.scopeAllowsTask(scopes, t) }), nil
 }
 
 func (d *agentDoor) task(ctx context.Context, id string) (factory.WorkstreamTask, error) {
@@ -271,7 +278,17 @@ func (d *agentDoor) task(ctx context.Context, id string) (factory.WorkstreamTask
 		return factory.WorkstreamTask{}, err
 	}
 	var t factory.WorkstreamTask
-	return t, json.Unmarshal(raw, &t)
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return t, err
+	}
+	scopes, err := d.h.projectReadScopes(d.id)
+	if err != nil {
+		return t, err
+	}
+	if !d.scopeAllowsTask(scopes, t) {
+		return t, errProjectSourceRead
+	}
+	return t, nil
 }
 
 func (d *agentDoor) wsTasks(ctx context.Context, args json.RawMessage) (any, error) {
@@ -772,7 +789,19 @@ func (d *agentDoor) files(ctx context.Context, q string) (api.WorkstreamFiles, e
 		return api.WorkstreamFiles{}, err
 	}
 	var out api.WorkstreamFiles
-	return out, json.Unmarshal(raw, &out)
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, err
+	}
+	scopes, err := d.h.projectReadScopes(d.id)
+	if err != nil || len(scopes) == 0 {
+		return out, err
+	}
+	hide := func(f factory.WorkstreamFile) bool { return !scopes.allowsFile(f) }
+	out.Files = slices.DeleteFunc(out.Files, hide)
+	if out.From != nil {
+		out.From.Files = slices.DeleteFunc(out.From.Files, hide)
+	}
+	return out, nil
 }
 
 func fileBrief(f factory.WorkstreamFile) map[string]any {

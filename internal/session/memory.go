@@ -894,6 +894,10 @@ func memoryLines(found []store.Memory) []MemoryLine {
 // ([userMessage.authored]); a line kept from one of those would be a line about
 // the person that the person never said.
 func (a *Agent) learnFromTurn(user userMessage, answer string) {
+	a.learnFromTurnWithContext(context.Background(), user, answer)
+}
+
+func (a *Agent) learnFromTurnWithContext(ctx context.Context, user userMessage, answer string) {
 	if !a.memoryWritable() {
 		return
 	}
@@ -916,10 +920,15 @@ func (a *Agent) learnFromTurn(user userMessage, answer string) {
 	kept := append([]store.Memory(nil), a.memory.selected...)
 	usedContext := a.memory.selectionContext
 	a.memory.mu.Unlock()
+	// The reflex runs on a separate ledger and lifetime. Keep local imports
+	// while skipping the paid request when the turn is covered by a quote.
+	mayNotice := a.checkUnquotedSideCall(ctx) == nil
 	go func() {
 		defer a.memoryJobs.Done()
 		a.importMemoryFile()
-		a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		if mayNotice {
+			a.noticeTurn(words, answer, askMemory, kept, usedContext, personTyped(user))
+		}
 	}()
 }
 
@@ -964,9 +973,9 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	a.keepNoticedDurable(found.Keep, found.Scope, replaced, found.Durability)
 }
 
-// reportNoticeFailure excludes deliberate chat shutdown from provider failures.
+// reportNoticeFailure records provider failures while memory work is admitted.
 func (a *Agent) reportNoticeFailure(err error) {
-	if a.memoryCtx.Err() == nil {
+	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) {
 		a.journalMemoryFailure("notice", err)
 	}
 }
@@ -1056,6 +1065,10 @@ type billedCompleter struct {
 }
 
 func (b billedCompleter) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error) {
+	// A Factory quote may become active while a reflex job is queued.
+	if err := b.agent.checkUnquotedSideCall(ctx); err != nil {
+		return nil, err
+	}
 	// EVERY REFLEX CALL IS A MEMORY CALL, and the role is what keeps it off
 	// the status line: it runs beside an answer somebody is reading.
 	if !provider.RoleFrom(ctx).Known() {

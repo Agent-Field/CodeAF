@@ -12,6 +12,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
@@ -252,7 +253,7 @@ func (o Options) slot(ctx context.Context, slot int) {
 		o.recoverRetained(ctx, w)
 		o.releaseHandBacks(ctx, w)
 		began := time.Now()
-		pulled, ok, err := w.Pull(ctx)
+		pulled, ok, err := w.PullQuotedRetry(ctx)
 		switch {
 		case errors.Is(err, client.ErrNotAttached):
 			o.forget(slot, w)
@@ -320,12 +321,13 @@ func backoff(d time.Duration) time.Duration {
 
 // job is one leased job on this machine.
 type job struct {
-	o      Options
-	w      *client.WorkerClient
-	admits api.ReportAdmits
-	lease  string
-	id     int
-	sent   factory.Item // the mirror as last reported
+	threadOnly bool
+	o          Options
+	w          *client.WorkerClient
+	admits     api.ReportAdmits
+	lease      string
+	id         int
+	sent       factory.Item // the mirror as last reported
 
 	mu            sync.Mutex
 	replying      bool
@@ -362,7 +364,7 @@ func (o Options) work(ctx context.Context, w *client.WorkerClient, pulled api.Wo
 	defer o.cap.releaseJob(it.ID)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	j := &job{admits: pulled.Job.ReportAdmits(), o: o, w: w, lease: pulled.Lease.ID, id: it.ID, expiresAt: pulled.Lease.ExpiresAt, accepted: map[string]bool{}, acknowledged: map[string]bool{}}
+	j := &job{threadOnly: pulled.Lease.ThreadOnly, admits: pulled.Job.ReportAdmits(), o: o, w: w, lease: pulled.Lease.ID, id: it.ID, expiresAt: pulled.Lease.ExpiresAt, accepted: map[string]bool{}, acknowledged: map[string]bool{}}
 	defer j.clearMirror()
 	defer j.keepLocal(api.WorkerLease{Job: it.ID})
 	pulledTalk, pulledNotes := it.Talk, it.Notes
@@ -752,6 +754,11 @@ func (j *job) flush(ctx context.Context) bool {
 		return true
 	}
 	report, ok := run.Diff(j.sent, cur)
+	if j.threadOnly && cur.ModelQuote != nil {
+		// Only the cumulative quote receipt can settle spending on this lease.
+		report.Cost, report.Models = 0, nil
+		ok = !reflect.DeepEqual(report, factory.RunReport{})
+	}
 	var messages []factory.Message
 	for _, m := range factorythread.Read(cur.Talk) {
 		if m.From == "manager" {

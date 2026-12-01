@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -64,6 +67,9 @@ type AgentRunner func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error)
 
 // AgentTurn is one message for a workstream's agent to answer.
 type AgentTurn struct {
+	// SourceScopeKey pins the policy that admitted a task packet's inputs.
+	SourceScopeKey *string
+	CrewID         string
 	// Workstream is the workstream's id, Name its name when the turn began.
 	Workstream, Name string
 	// Turn names this message; Asker is the handle of who sent it.
@@ -73,6 +79,7 @@ type AgentTurn struct {
 	Model       string
 	SpendCapUSD float64
 	Preferences api.AfiPreferencesSet
+	Quote       *provider.QuoteBudget
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
@@ -563,7 +570,11 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "talking to this workstream's agent needs a signed-in person")
 		return
 	}
-	err := h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+	persona, err := h.chatPersona(ws, agentSeat{ws.ID, asker, chat})
+	if err == nil && h.crewSpendRefused(w, h.checkCrewMonthlyCap(crewForPersona(persona), 0)) {
+		return
+	}
+	err = h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
 	if h.afiSpendPolicyRefused(w, err) {
 		return
 	}
@@ -590,10 +601,10 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 // and runs it in the background. It is errAgentBusy while their previous
 // message is answered; other people's conversations never make it busy.
 func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool) error {
-	return h.startAgentTurnWith(ws, v, asker, chat, text, tz, cards, "", nil)
+	return h.startAgentTurnWith(ws, v, asker, chat, text, tz, cards, nil, nil)
 }
 
-func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, model string, before func(*AgentPersona) error) error {
+func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error) error {
 	now := h.clock().UTC()
 	tid, err := cell.NewID(now)
 	if err != nil {
@@ -667,7 +678,12 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
+	var model string
+	if quote != nil {
+		model = quote.Model
+		quote.RecordOverrun = h.recordWorkstreamQuoteOverrun(asker, ws.ID)
+	}
+	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Quote: quote, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
@@ -679,6 +695,9 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 				return errors.New("This workstream has spent its budget.")
 			}
 			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
+				return err
+			}
+			if err := h.checkCrewMonthlyCap(crewForPersona(persona), usd); err != nil {
 				return err
 			}
 			return h.checkOrgMonthlyCap(usd)
@@ -706,6 +725,20 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	return nil
 }
 
+func (h *Handler) recordWorkstreamQuoteOverrun(person, workstream string) func(context.Context, provider.QuoteOverrun) error {
+	return func(ctx context.Context, event provider.QuoteOverrun) error {
+		if h.config.Record == nil {
+			return nil
+		}
+		detail := fmt.Sprintf("quote %s: approved %.8f USD, ceiling %.8f USD, actual %.8f USD", event.QuoteID, event.ApprovedUSD, event.CeilingUSD, event.ActualUSD)
+		_, err := h.config.Record.Append(ctx, record.Event{
+			Kind: record.WorkstreamChanged, Verb: "model quote overrun", Object: orgObjectWorkstream + workstream,
+			Handle: person, Detail: detail, Actor: record.Actor{Kind: "person", Name: "@" + person},
+		})
+		return err
+	}
+}
+
 // runAgentTurn answers one message, posts what it spent, and leaves the
 // person's conversation idle again.
 func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
@@ -716,8 +749,11 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		return
 	}
 	var end AgentTurnEnd
-	var err error
-	if run.Agent == nil && run.Org == nil {
+	err := h.checkCrewMonthlyCap(run.CrewID, 0)
+	if err == nil {
+		err = stampChatSourceScope(ctx, &run)
+	}
+	if err == nil && run.Agent == nil && run.Org == nil {
 		var p api.AfiPreferences
 		err = h.checkAfiSpend(run.Workstream, run.Asker, false)
 		if err == nil {
@@ -757,9 +793,12 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 // postAgentSpend posts what one turn cost to its workstream, under the person
 // whose message it answered, once per turn.
 func (h *Handler) postAgentSpend(run AgentTurn, usd float64) {
-	usd = min(usd, spendOneMostUSD)
-	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Chat: "agent", Key: "agent:" + run.Turn}
+	if run.Quote == nil {
+		usd = min(usd, spendOneMostUSD)
+	}
+	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: "agent", Key: "agent:" + run.Turn}
 	if _, err := h.config.Store.AddSpend(run.Workstream, s); err != nil {
+		slog.Error("could not post workstream agent spend", "turn", run.Turn, "actual_usd", usd, "error", err)
 		return
 	}
 	if ws, ok, err := h.config.Store.Workstream(run.Workstream); err == nil && ok {
@@ -952,6 +991,9 @@ func (d *agentDoor) Workstream(context.Context) (factory.OrgWorkstream, error) {
 	}
 	if !ok || !d.viewer().canSee(ws) {
 		return factory.OrgWorkstream{}, errWorkstreamGone
+	}
+	if err := d.restrictProjectRead(&ws); err != nil {
+		return factory.OrgWorkstream{}, err
 	}
 	return ws, nil
 }

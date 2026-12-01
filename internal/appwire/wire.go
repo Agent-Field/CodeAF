@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"strings"
@@ -508,6 +509,8 @@ type EntryLink struct {
 }
 
 type Entry struct {
+	QuoteOverrun    *provider.QuoteOverrun  `json:"quote_overrun,omitempty"`
+	Picture         *ChatPictureReceipt     `json:"picture,omitempty"`
 	PermissionBatch *PermissionBatchReceipt `json:"permission_batch,omitempty"`
 	// Caveat links an unsuccessful turn receipt to the answer it retained.
 	Caveat *TurnCaveat `json:"caveat,omitempty"`
@@ -1096,14 +1099,15 @@ type (
 		ToolFacts
 	}
 	TurnDone struct {
-		Caveat    *TurnCaveat `json:"caveat,omitempty"`
-		Usage     *TurnUsage  `json:"usage,omitempty"`
-		Agent     string      `json:"agent"`
-		Turn      uint64      `json:"turn"`
-		OK        bool        `json:"ok"`
-		Error     string      `json:"error,omitempty"`
-		ErrorKind string      `json:"error_kind,omitempty"`
-		Status    int         `json:"status,omitempty"`
+		QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
+		Caveat       *TurnCaveat            `json:"caveat,omitempty"`
+		Usage        *TurnUsage             `json:"usage,omitempty"`
+		Agent        string                 `json:"agent"`
+		Turn         uint64                 `json:"turn"`
+		OK           bool                   `json:"ok"`
+		Error        string                 `json:"error,omitempty"`
+		ErrorKind    string                 `json:"error_kind,omitempty"`
+		Status       int                    `json:"status,omitempty"`
 	}
 	AskOpened struct {
 		Ask Ask `json:"ask"`

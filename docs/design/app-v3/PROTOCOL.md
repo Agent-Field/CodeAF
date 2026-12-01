@@ -565,7 +565,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
 | `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
-| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
+| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?, connection_id?, slack_filters?, timezone?}` | `AfiSource` |
 | `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
@@ -586,8 +586,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `project.templates.list` | `in.projectTemplatesListParams` | `api.ProjectTemplates` |
+| `project.templates.save` | `in.projectTemplateSaveParams` | `factory.ProjectTemplate` |
+| `project.templates.apply` | `in.projectTemplateApplyParams` | `api.ProjectTemplateResult` |
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
+| `project.factory_proofs` | `in.OrgWorkstreamParams` | `ProjectFactoryProofs` |
 | `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
 | `limits.scope_set` | `in.scopeLimitSetParams` | `ScopeLimit` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
@@ -673,7 +678,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
-| `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
+| `factory.org_chat_move_preview` | `{connection, id, to}` | `ChatMovePreview` |
+| `factory.org_chat_move_undo` | `{connection, token}` | `ChatMoveLocations` |
+| `factory.org_move` | `in.OrgMoveParams` | `ResourceMoved` or `ChatMoveResult` for a guarded chat move |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
 | `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
 | `factory.org_local_conversation_share` | `in.OrgLocalConversationShareParams` | `ConversationShare` |
@@ -702,6 +709,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
 | `factory.job_retry_estimate` | `in.orgJobRetryParams` | `api.TaskRetryEstimate` |
 | `factory.job_retry` | `in.orgJobRetryParams` | `json.RawMessage` |
+| `workstream.tasks.retry_on_files` | `in.orgTaskRetryOnFilesParams` | `api.TaskRetryTriggerState` |
 | `workstream.tasks.retry_estimate` | `in.orgTaskRetryParams` | `api.TaskRetryEstimate` |
 | `workstream.tasks.retry` | `in.orgTaskRetryParams` | `api.TaskRetryResult` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
@@ -786,6 +794,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_create_status` | `{factory, client_id}` | `JobCreateStatus` |
 | `factory.job_create` | `in.FactoryJobCreateParams` | `FactoryJobActed` |
 | `factory.chat_handoff` | `in.FactoryChatHandoffParams` | `FactoryJobActed` |
+| `factory.chat_handoff_quote` | `in.FactoryChatHandoffParams` | `{quote_id, cap_usd, expires_at}` |
 | `factory.job_dismiss` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_drop` | `in.FactoryJobDropParams` | `FactoryJobActed` |
 | `factory.job_follow` | `in.FactoryJobFollowParams` | `FactoryJobActed` |
@@ -1353,14 +1362,32 @@ The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
 `at_cap_behavior` to the monthly cap fields above, plus an
 `active_alert_thresholds` list of percentages already reached. A stale revision or month
 refuses the write. Operators manage the organization cap. Project viewers
-can read their project's cap and editors can change it.
+can read their project's cap and editors can change it. Hello
+`crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
+The crew's owner can read and set the cap.
+Receipts attribute new hosted task and chat turns to the crew they ran under.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
-the access-checked project document and effective rules. With
+the access-checked project document and effective rules. Hello
+`project_agent_read_scope` adds `project.agent_read_scope {connection,id}`.
+Send `rev` and `scope` to save the allowlist, using null to clear the local
+scope. A scope contains `file_ids`, `repository_ids` and `collection_ids`.
+The server applies every ancestor's scope as well. The response includes
+`rev`, `scope` and `inherited`. The shared Library's collection ID is
+`organization-library`. Restricted projects use the server agent. The
+scope blocks web, recall and connector reads. Scoped turns open fresh model
+context, and each dispatch checks that the source policy and project access
+still admit the turn. With
 `project_factory_policy`, `project.factory_policy {connection,id}` reads the
 project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
 `manual_only`) to save. Manual only disables automatic merge dispatch for
-project jobs. The existing merge checks apply to manual merges.
+project jobs. The existing merge checks apply to manual merges. Hello
+`project_proof_routing` adds `proof_recipients` to the policy. The revisioned
+write accepts an optional replacement list of distinct handles who can see
+the project. An empty list turns off delivery. Selected recipients read
+`project.factory_proofs {connection,id}`, which returns
+`{proofs: [{job,title,claims}]}` after checking their current project and
+repository access. The server reads claims from the original job.
 
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
@@ -2118,6 +2145,18 @@ locally held chat and an assignee. The job carries the source chat reference
 and its saved person and agent messages under the existing job text limit.
 The Factory applies the ordinary create permissions. The handoff queues the
 job in the backlog and spends nothing. The normal job-start flow applies.
+
+When both hello and the Factory's feature list contain
+`factory.chat_handoff.start_now`, ask `factory.chat_handoff_quote` with the
+handoff fields, `start:"now"` and a fresh UUID `client_id`. It returns
+`{quote_id, cap_usd, expires_at}`. On confirmation send the same fields and
+`quote_id` to `factory.chat_handoff`. Changes to the saved chat, chosen
+pipeline, assignee or budget require a new quote. The first job document
+contains the chat copy and queued run. The Factory's keyed create receipt
+returns the same job for a matching retry. Use `factory.job_create_status`
+to resolve an uncertain acknowledgement. A named workstream must be editable
+by the caller, and its revision is bound to the quote. The Factory commits
+membership and the queued job together before a worker can take it.
 
 `factory.job_create` also accepts these optional fields. Engine capabilities are
 `create_issue`, `create_group` (group and milestone), `create_budget`,
@@ -3382,6 +3421,9 @@ and cancels and joins the initial catalog waiter and wire sender.
 
 | method | params | result |
 |---|---|---|
+| `models.availability` | `{model, agent?}` | `ModelAvailability` |
+| `pictures.chat_quote` | `{agent, prompt, model, style, aspect, size, variants, reference_attachment_ids}` | `{quote_id, model, provider?, estimated_usd, expires_at}` |
+| `pictures.chat_ask` | `{agent, quote_id, client_id}` | `{request_id, entry_id}` |
 | `models.list` | `{}` | `ModelsResult` |
 | `models.pin` | `{ids}` | `SettingsResult` |
 
@@ -3852,6 +3894,8 @@ The field is optional and does not indicate that provider keys can sync.
 | `tasks.resume` | `in.IDParams` | `Empty` |
 | `tasks.retry` | `in.IDParams` | `Empty` |
 | `tasks.routing.act` | `in.TaskRoutingActWire` | `TaskRoutingActResult` |
+| `tasks.rerun_part_estimate` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
+| `tasks.rerun_part` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
 | `tasks.routing.get` | `{changes, id}` | `TaskRoutingResult` |
 | `tasks.routing.options` | `in.IDParams` | `TaskRoutingOptionsResult` |
 | `tasks.since` | `{after, id}` | `Since` |
@@ -5274,6 +5318,30 @@ Organization chat reads can offer `actions.always_off` with
 `always_on_rev` for a guarded change. Conversation share lists return copies
 made by the caller, including the metadata of revoked copies. Library guide
 reads expose the current evidence confirmation date when one was recorded.
+
+Events include `models.availability_changed` for fresh evidence on a named model and provider.
+
+### Pictures in chat
+
+The `pictures.chat_quote` hello feature covers both methods. Null `model`
+resolves the chat's configured image route. Null `style` uses the original
+prompt. A style ID names a staged text attachment in this chat. Reference
+IDs name staged image files or recorded images in this chat. A named size
+such as `1K` selects that resolution on the image endpoint. The estimate
+binds the input bytes, chat snapshot, and resolved model and provider.
+`estimated_usd:null` requires choosing a route with a published price and
+requesting a new quote before Send.
+
+`pictures.chat_ask` accepts a current quote once. A retry with the same chat,
+quote and client ID replays the saved receipt. A new client ID requires a new
+quote. `entry.added` and `agents.entries` carry the accepted and terminal
+receipts in the originating chat. The terminal entry references the accepted
+entry and includes saved image attachments and `picture.actual_usd` when the
+provider reported a charge. The request ID is the `call` on existing
+`render.changed` events. After an interruption, an acceptance without a
+terminal receipt reads as `unknown`. It remains replayable without dispatching
+another request. Factory job chats use their existing job turn to generate
+images so job spending stays under its own budget authority.
 
 ## Afi briefs, Today history and sources
 

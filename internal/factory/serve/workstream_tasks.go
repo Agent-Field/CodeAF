@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // ── A WORKSTREAM'S TASKS ───────────────────────────────────────────────────
@@ -38,6 +39,7 @@ import (
 // Every change publishes workstream.changed with part "tasks".
 
 func (h *Handler) workstreamTaskRoutes() {
+	h.route("/v1/workstreams/{id}/tasks/{tid}/retry_on_files", map[string]http.HandlerFunc{http.MethodPost: h.retryOnFiles})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/retry/estimate", map[string]http.HandlerFunc{http.MethodPost: h.retryEstimate})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/retry", map[string]http.HandlerFunc{http.MethodPost: h.retryTask})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restoreWorkstreamTask})
@@ -1080,7 +1082,8 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		}
 		turn.title = task.Title
 		words = turn.prompt()
-		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) {
+		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) ||
+			h.crewSpendRefused(w, h.checkCrewMonthlyCap(turn.crew, usd)) {
 			return
 		}
 	}
@@ -1138,13 +1141,16 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 	if turn.agent == "" {
 		err = h.config.Store.EditWorkstreamTasks(write)
 	} else {
-		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, turn.model, func(p *AgentPersona) error {
+		quote := &provider.QuoteBudget{ID: body.Approval, Model: turn.model}
+		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, quote, func(p *AgentPersona) error {
 			if p == nil || p.ID != turn.agent {
 				return errCommentApproval
 			}
-			if err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd); err != nil {
+			approved, err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd)
+			if err != nil {
 				return err
 			}
+			quote.USD = approved
 			return h.config.Store.EditWorkstreamTasks(write)
 		})
 		switch {

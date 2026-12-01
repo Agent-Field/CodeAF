@@ -23,6 +23,9 @@ import (
 func Diff(prev, cur factory.Item) (factory.RunReport, bool) {
 	ps, cs := streamOf(prev), streamOf(cur)
 	var r factory.RunReport
+	if cur.ModelQuote != nil && !reflect.DeepEqual(prev.ModelQuote, cur.ModelQuote) {
+		r.ModelQuote = cur.ModelQuote
+	}
 	if !reflect.DeepEqual(prev.FollowUp, cur.FollowUp) {
 		r.FollowUp = cur.FollowUp
 	}
