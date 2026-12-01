@@ -393,7 +393,13 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 				// different answer, or a move under the task resets the run to
 				// one; the same command with the same answer on a part of the
 				// store that stood still counts toward the note and the ending.
-				identity := event.Tool + "\x00" + stepCommand(event) + "\x00" + observationHead(event.Output)
+				// A SCRIPT'S ANSWER OPENS WITH HOW LONG IT TOOK, which differs
+				// every run; the identity reads what it found.
+				answer := event.Output
+				if event.Tool == session.ScriptToolName {
+					answer = session.ScriptReportBody(answer)
+				}
+				identity := event.Tool + "\x00" + stepCommand(event) + "\x00" + observationHead(answer)
 				moved := movedUnder(w.store, task.ID, since)
 				since = time.Now()
 				if moved || identity != lastStep {

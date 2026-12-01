@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -48,5 +49,39 @@ func TestBashWorkerPublishesAScriptAsItsLiveTool(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("the worker's run failed: %v", err)
+	}
+}
+
+// THE SAME-ACTION LAW READS A SCRIPT BY WHAT IT FOUND. A script's answer opens
+// with how long it took, which differs every run; two identical scripts with
+// identical findings on a store that stood still are the same step, and a
+// worker repeating one ends as a worker repeating a command does.
+func TestBashWorkerEndsAWorkerThatRepeatsTheSameScript(t *testing.T) {
+	t.Setenv("CODEAF_TASK_BELT", "bash")
+	t.Setenv("CODEAF_TASK_SCRIPT", "on")
+	t.Setenv("CODEAF_PLANDB_BIN", stubCLI(t))
+	store := runOpenStore(t)
+	// The sleep varies so the duration on the status line differs every run.
+	source := `await tools.bash({command: "sleep 0.0$((RANDOM % 9 + 1)); cat missing.txt"}); return "same"`
+	args, _ := json.Marshal(map[string]string{"source": source})
+	calls := 0
+	seat := &seat{ever: func(context.Context, []ai.Message) (*ai.Response, error) {
+		calls++
+		if calls%2 == 1 {
+			return &ai.Response{Choices: []ai.Choice{{Message: ai.Message{Role: "assistant", ToolCalls: []ai.ToolCall{{
+				ID: "script-1", Type: "function", Function: ai.ToolCallFunction{Name: "script", Arguments: string(args)},
+			}}}}}}, nil
+		}
+		return textReply("still working on it"), nil
+	}}
+	worker := run.NewBashWorker(store, t.TempDir(), "test/model", seat)
+
+	report, err := worker.Run(run.WithStepsPerTask(runContext(t), 40), *store.Task(store.RootID()))
+
+	if err == nil || !strings.Contains(err.Error(), "the same command") {
+		t.Fatalf("a worker repeating one script was not ended by the law: steps=%d err=%v", report.Steps, err)
+	}
+	if report.Steps != 6 {
+		t.Fatalf("report steps = %d, want the law's bound of six identical steps", report.Steps)
 	}
 }

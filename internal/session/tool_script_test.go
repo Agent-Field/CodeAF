@@ -226,3 +226,36 @@ await tools.bash({command: "true"});
 		t.Errorf("the refused call was counted:\n%s", result.text)
 	}
 }
+
+// A WORKER IS TOLD ONLY THE TOOLS IT HAS. The bash belt carries no read or
+// grep, so the description does not offer them, and a script that reaches for
+// one anyway is told why, without spending a call.
+func TestScriptOnTheBashBeltOffersOnlyTheToolsItHas(t *testing.T) {
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, scriptWorkerConfig(t))
+	var description string
+	for _, tool := range agent.beltTools() {
+		if tool.Name == ScriptToolName {
+			description = tool.Description
+		}
+	}
+	if !strings.Contains(description, "tools: bash") || strings.Contains(description, "read, ") || strings.Contains(description, "grep") {
+		t.Errorf("the worker's description offers tools it does not have:\n%s", description)
+	}
+	result := runScriptCall(t, agent, `
+try { await tools.read({path: "go.mod"}) } catch (e) { text(e.message) }
+await tools.bash({command: "true"});
+`)
+	if !strings.Contains(result.text, "read cannot be called from a script") || !strings.Contains(result.text, "after 1 call") {
+		t.Errorf("a missing tool was not refused in words, or was counted:\n%s", result.text)
+	}
+}
+
+// A SCRIPT THAT CALLED NOTHING SAYS NOTHING ABOUT CALLS: a zero reading
+// renders as nothing.
+func TestScriptThatCallsNothingShowsNoCallCount(t *testing.T) {
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, scriptWorkerConfig(t))
+	result := runScriptCall(t, agent, `return 1 + 1`)
+	if first, _, _ := strings.Cut(result.text, "\n"); strings.Contains(first, "call") || !strings.HasPrefix(first, "script finished in ") {
+		t.Errorf("status line = %q", first)
+	}
+}

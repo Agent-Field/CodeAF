@@ -34,7 +34,9 @@ script counts as a check the task ran, a script's count of calls includes only
 calls that ran, and words in a script's source are not read as plan writes. A factory item's
 log captions a script as one call, and a headless turn prints a script's calls
 indented under it. A script call a provider sends with no id is given one before
-it runs, so its calls still hang under it.
+it runs, so its calls still hang under it. A worker repeating the same script
+with the same findings is stopped as one repeating the same command is; the
+script's running time no longer makes each repeat look new.
 
 A script is one step: it counts once against a task's step limit and in the
 step count the worker and the task's room show. The plan writes its `bash`

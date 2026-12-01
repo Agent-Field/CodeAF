@@ -83,16 +83,40 @@ func switchedOn(name string) bool {
 // pilot's worker read "JavaScript" as Node, wrote require('fs') and failed
 // before its first call, because the one sentence saying otherwise came last;
 // a worked example closes it.
-var scriptDescription = "Run JavaScript that calls your other tools; only what it prints or returns comes back. " +
-	"Not Node.js: no require, import, fs, process, network or timers. Files and commands go through await tools.bash({command}). " +
-	"Use it for several calls in one step, or to filter large output down to what matters. " +
-	"The source is an async function body, so top-level await and return work. " +
-	"tools.<name>(args) takes the arguments you would pass directly; write a character an identifier cannot hold as _. " +
-	"bash resolves to {output, exit_code, truncated, full_output_path} whatever the exit code (exit_code is null when the command was moved to the background, and output then names its job), and rejects if it timed out or was stopped; " +
-	"other tools resolve to their text. A refusal or error rejects with the tool's own text. " +
-	"text(value) and console.log add output. A script can call only these tools, where you have them: " + strings.Join(scriptCallable, ", ") + "; every other tool is refused inside one. " +
-	"Example: const run = await tools.bash({command: \"go test ./...\"}); " +
-	"return {exit: run.exit_code, failures: run.output.split(\"\\n\").filter(l => l.startsWith(\"--- FAIL\"))};"
+var scriptDescription = scriptDescriptionFor(scriptCallable)
+
+// scriptDescriptionFor is the description naming the tools a script can reach
+// on one belt.
+func scriptDescriptionFor(callable []string) string {
+	return "Run JavaScript that calls your other tools; only what it prints or returns comes back. " +
+		"Not Node.js: no require, import, fs, process, network or timers. Files and commands go through await tools.bash({command}). " +
+		"Use it for several calls in one step, or to filter large output down to what matters. " +
+		"The source is an async function body, so top-level await and return work. " +
+		"tools.<name>(args) takes the arguments you would pass directly; write a character an identifier cannot hold as _. " +
+		"bash resolves to {output, exit_code, truncated, full_output_path} whatever the exit code (exit_code is null when the command was moved to the background, and output then names its job), and rejects if it timed out or was stopped; " +
+		"other tools resolve to their text. A refusal or error rejects with the tool's own text. " +
+		"text(value) and console.log add output. A script can call only these tools: " + strings.Join(callable, ", ") + "; every other tool is refused inside one. " +
+		"Example: const run = await tools.bash({command: \"go test ./...\"}); " +
+		"return {exit: run.exit_code, failures: run.output.split(\"\\n\").filter(l => l.startsWith(\"--- FAIL\"))};"
+}
+
+// describeScript tells the script tool on a finished belt which of
+// [scriptCallable] that belt carries, so a model is never told it can reach a
+// tool it does not have.
+func describeScript(tools []bare.Tool) []bare.Tool {
+	at := slices.IndexFunc(tools, func(tool bare.Tool) bool { return tool.Name == ScriptToolName })
+	if at < 0 {
+		return tools
+	}
+	var callable []string
+	for _, tool := range tools {
+		if slices.Contains(scriptCallable, tool.Name) {
+			callable = append(callable, tool.Name)
+		}
+	}
+	tools[at].Description = scriptDescriptionFor(callable)
+	return tools
+}
 
 const scriptSchema = `{"type":"object","properties":{"source":{"type":"string","description":"JavaScript: the body of an async function."}},"required":["source"],"additionalProperties":false}`
 
@@ -153,15 +177,21 @@ func (a *Agent) runScript(ctx context.Context, args json.RawMessage) (string, bo
 }
 
 // scriptNames splits the belt into the tools a script may call and the ones
-// it may not. A script that reaches for one of the second is told why it
-// cannot, in a sentence, rather than meeting a bare "is not a function", and
-// the refusal is not counted as a call it made.
+// it may not, the second including any tool a script could call elsewhere that
+// this belt does not carry. A script that reaches for one of the second is
+// told why it cannot, in a sentence, rather than meeting a bare "is not a
+// function", and the refusal is not counted as a call it made.
 func (a *Agent) scriptNames() (callable, refused []string) {
 	for _, tool := range a.beltTools() {
 		if slices.Contains(scriptCallable, tool.Name) {
 			callable = append(callable, tool.Name)
 		} else {
 			refused = append(refused, tool.Name)
+		}
+	}
+	for _, name := range scriptCallable {
+		if !slices.Contains(callable, name) {
+			refused = append(refused, name)
 		}
 	}
 	return callable, refused
@@ -240,7 +270,12 @@ func scriptReport(result jsrun.ScriptResult, took time.Duration) (string, bool) 
 	// right after this: it is copied once here and not once per join.
 	var text strings.Builder
 	text.Grow(len(result.Output) + len(closing) + 160)
-	fmt.Fprintf(&text, "script %s in %s after %d call%s", ending, took.Round(time.Millisecond), result.Calls, plural(result.Calls))
+	fmt.Fprintf(&text, "script %s in %s", ending, took.Round(time.Millisecond))
+	// A script that called nothing says nothing about calls: a zero reading
+	// renders as nothing.
+	if result.Calls > 0 {
+		fmt.Fprintf(&text, " after %d call%s", result.Calls, plural(result.Calls))
+	}
 	unawaited := ""
 	if result.Unawaited > 0 {
 		unawaited = fmt.Sprintf("the script did not wait for %d call%s; any still running were cancelled and their answers dropped", result.Unawaited, plural(result.Unawaited))
@@ -254,10 +289,11 @@ func scriptReport(result jsrun.ScriptResult, took time.Duration) (string, bool) 
 	return text.String(), closing != ""
 }
 
-// scriptReportBody is a script's result without the status line
+// ScriptReportBody is a script's result without the status line
 // [scriptReport] opens it with, which carries the script's duration and call
-// count: what the script found is everything after it.
-func scriptReportBody(text string) string {
+// count: what the script found is everything after it. A reader comparing two
+// scripts' findings compares this, because the duration differs every run.
+func ScriptReportBody(text string) string {
 	if !strings.HasPrefix(text, ScriptToolName+" ") {
 		return text
 	}

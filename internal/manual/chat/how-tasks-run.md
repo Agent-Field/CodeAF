@@ -3648,7 +3648,10 @@ A script is one step of the task: it counts once against the task's step
 limit and in the step count the worker and the task's room show, and the
 task's page and its live view list the calls it made under it, indented. A
 script that reads counts as progress, as a `bash` command that reads does, so
-a worker exploring through scripts is not stopped for making no progress.
+a worker exploring through scripts is not stopped for making no progress. A
+worker that runs the same script again and gets the same findings, while
+nothing in its task moves, is told and then stopped, as one repeating the
+same command is.
 
 ## Script tool rules and limits — what a script can call, bash in a script
 

@@ -415,9 +415,20 @@ type bashExitKey struct{}
 // arguments, a failed start, a timeout, a cancellation, a call handed to the
 // job registry, or a wait that produced no status, so a caller never has to
 // read the result text to learn any of those.
+//
+// OBSERVERS CHAIN. A context that already carries one keeps it: the new
+// observer is told first and the one it wraps after, so a caller that adds its
+// own never takes the status from a caller further out.
 func WithBashExit(ctx context.Context, observe func(code int)) context.Context {
 	if observe == nil {
 		return ctx
+	}
+	if outer, _ := ctx.Value(bashExitKey{}).(func(int)); outer != nil {
+		inner := observe
+		observe = func(code int) {
+			inner(code)
+			outer(code)
+		}
 	}
 	return context.WithValue(ctx, bashExitKey{}, observe)
 }

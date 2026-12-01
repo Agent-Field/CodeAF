@@ -166,3 +166,29 @@ func TestAScriptsCallsDoNotStrandAnEchoedLine(t *testing.T) {
 		}
 	}
 }
+
+// A SCRIPT'S CALL NEVER TAKES A ROW THE MODEL ANNOUNCED. The model's own bash
+// is queued beside the script; the script's bash begins first and is drawn
+// under its script, leaving the queued row for the call it belongs to.
+func TestAScriptsBeginDoesNotTakeTheModelsAnnouncedRow(t *testing.T) {
+	f := &feed{live: -1, think: -1}
+	f.ingest(session.Event{Kind: session.EventToolAnnounced, Tool: "script", CallID: "s"})
+	f.ingest(session.Event{Kind: session.EventToolAnnounced, Tool: "bash", CallID: "b", Args: `{"command":"ls"}`})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "script", CallID: "s"})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "s-script-1", Parent: "s", Args: `{"command":"ls"}`})
+	var model, nested int
+	for _, e := range f.entries {
+		if e.kind != entryTool || e.tool != "bash" {
+			continue
+		}
+		switch {
+		case e.nested && e.callID == "s-script-1":
+			nested++
+		case !e.nested && e.status == toolQueued:
+			model++
+		}
+	}
+	if model != 1 || nested != 1 {
+		t.Errorf("bash rows: %d queued for the model, %d nested; want 1 and 1", model, nested)
+	}
+}

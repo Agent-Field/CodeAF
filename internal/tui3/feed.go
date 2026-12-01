@@ -615,6 +615,11 @@ func claimForming(es []entry, ev session.Event) int {
 //
 // It takes the list for [claimForming]'s reason: the room runs it too.
 func claimFormed(es []entry, ev session.Event) int {
+	// A script's call is never streamed or announced: the rows forming are the
+	// model's own, and none of them is this call.
+	if ev.FromScript() {
+		return -1
+	}
 	loose := -1
 	for i := range es {
 		e := &es[i]
@@ -786,6 +791,11 @@ func (f *feed) beginTool(ev session.Event) {
 // the one case where the two rules disagree and it does not matter — two calls
 // with the same name and the same payload are the same work, in either order.
 func (f *feed) claimAnnounced(ev session.Event) int {
+	// Only the model's own calls are announced, so a script's call takes none
+	// of their queued rows ([claimFormed] says the same of forming ones).
+	if ev.FromScript() {
+		return -1
+	}
 	fallback := -1
 	for i := range f.entries {
 		e := &f.entries[i]

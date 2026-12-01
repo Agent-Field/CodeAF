@@ -7093,7 +7093,7 @@ func taughtSomething(event Event, ledger *progressLedger) bool {
 	// the script's duration: the same findings at a different speed are the
 	// same answer, and a spin must not read as news because its clock moved.
 	if event.Tool == ScriptToolName {
-		event.Output = scriptReportBody(event.Output)
+		event.Output = ScriptReportBody(event.Output)
 	}
 	return freshAnswer(event, ledger)
 }
