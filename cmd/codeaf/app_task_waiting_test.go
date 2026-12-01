@@ -26,3 +26,19 @@ func TestEveryAppTaskRoadCarriesWhyAHeldTaskWaits(t *testing.T) {
 		t.Fatalf("a settled task still says it waits: %q", done.Waiting)
 	}
 }
+
+// A RETRIED RUN ROW NAMES ITS SUCCESSOR, AND OFFERS RETRY, ALIKE ON EVERY
+// ROAD (review of live round 4): task.changed suppressed Retry the saved read
+// offered, and the run that took the work on was kept only in the checkpoint.
+func TestEveryAppTaskRoadAgreesOnRetryAndTheSuccessor(t *testing.T) {
+	changed, _ := appTaskOf("a1", &session.TaskNotice{ID: 4, Title: "tidy", State: session.TaskFailed, Stopped: true, RetriedAs: 9}, false, "", time.Now())
+	listed := appTaskOfView("a1", session.AppTaskView{ID: "4", Title: "tidy", State: "stopped", RetriedAs: "9"})
+	want := appTaskID("a1", 9)
+	if changed.RetriedAs != want || listed.RetriedAs != want {
+		t.Fatalf("retried_as: task.changed %q, tasks.list %q; want %q on both", changed.RetriedAs, listed.RetriedAs, want)
+	}
+	offered, _ := appTaskOf("a1", &session.TaskNotice{ID: 5, Title: "again", State: session.TaskFailed, Retryable: true}, false, "", time.Now())
+	if !offered.Retryable || !appTaskOfView("a1", session.AppTaskView{ID: "5", State: "failed", Retryable: true}).Retryable {
+		t.Fatal("a row the engine offers Retry on lost it on the wire")
+	}
+}

@@ -255,6 +255,9 @@ func appTaskOf(agent string, notice *session.TaskNotice, proposal bool, phase st
 		Result: redact.Secrets(strings.TrimSpace(notice.Result)), Files: appFiles(notice.Changed), SpentUSD: appFigure(notice.CostUSD),
 		Worker: strings.TrimSpace(notice.Worker), Waiting: redact.Secrets(notice.WaitingWords()),
 	}
+	if notice.RetriedAs != 0 {
+		task.RetriedAs = appTaskID(agent, notice.RetriedAs)
+	}
 	// A FAILED TASK SAYS WHAT STOPPED IT. A run row that ended without working
 	// carries its reason as the report and no result — a hand-off whose run never
 	// started is the plainest case — and the engine's own read answers the same
@@ -337,6 +340,9 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 		if p != 0 {
 			task.Parent = appTaskID(agent, p)
 		}
+	}
+	if next, err := strconv.ParseUint(view.RetriedAs, 10, 64); err == nil && next != 0 {
+		task.RetriedAs = appTaskID(agent, next)
 	}
 	switch view.State {
 	case "waiting", "paused":

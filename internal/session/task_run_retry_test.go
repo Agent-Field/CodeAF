@@ -56,6 +56,11 @@ func TestRetryOnAStoppedRunRowStartsItsWorkAgain(t *testing.T) {
 	if err != nil || !found || stopped.State != "stopped" || !stopped.Retryable {
 		t.Fatalf("stopped row = %+v found %v err %v, want a retryable stopped row", stopped, found, err)
 	}
+	// THE APP'S TWO READS AGREE: the row task.changed carried offers Retry
+	// exactly as the saved read does.
+	if published := publishedRunRow(t, agent, first); !published.Retryable {
+		t.Fatalf("published stopped row = %+v, want it to offer Retry as the saved read does", published)
+	}
 	if err := agent.AppTaskAction(AppTaskIntent{ID: id, Action: "retry"}); err != nil {
 		t.Fatalf("Retry on a stopped run row: %v", err)
 	}
@@ -76,8 +81,13 @@ func TestRetryOnAStoppedRunRowStartsItsWorkAgain(t *testing.T) {
 	if again.Brief != brief {
 		t.Fatalf("the retry runs %q, want the stopped task's own instructions %q", again.Brief, brief)
 	}
-	if kept, _, _ := agent.AppTask(id); kept.State != "stopped" || kept.Retryable {
-		t.Fatalf("the retried row = state %q retryable %v, want it kept as it ended and no longer offering Retry", kept.State, kept.Retryable)
+	if kept, _, _ := agent.AppTask(id); kept.State != "stopped" || kept.Retryable || kept.RetriedAs != again.ID {
+		t.Fatalf("the retried row = state %q retryable %v retried as %q, want it kept as it ended, no longer offering Retry, naming %s", kept.State, kept.Retryable, kept.RetriedAs, again.ID)
+	}
+	// AND TASK.CHANGED SAYS THE SAME: the row the conversation published,
+	// which is what the app is sent, names its successor and offers no Retry.
+	if published := publishedRunRow(t, agent, first); published.Retryable || strconv.FormatUint(published.RetriedAs, 10) != again.ID {
+		t.Fatalf("published row = retryable %v retried as %d, want no Retry and %s", published.Retryable, published.RetriedAs, again.ID)
 	}
 	if err := agent.AppTaskAction(AppTaskIntent{ID: id, Action: "retry"}); err == nil {
 		t.Fatal("a second Retry on the same stopped row started its work twice")
@@ -220,5 +230,37 @@ func TestRetryOnAWorkspaceSetRunKeepsItsRootsAndTheirAccess(t *testing.T) {
 	}
 	if filepath.Base(spec.Workspace) != "app" || !withinDir(place.Trees(), spec.Workspace) {
 		t.Fatalf("retried run works in %q, want a private copy of the app root", spec.Workspace)
+	}
+}
+
+// publishedRunRow is the last row the conversation published for run id: the
+// notice task.changed carried to the app.
+func publishedRunRow(t *testing.T, agent *Agent, id uint64) TaskNotice {
+	t.Helper()
+	row, ok := runRowOf(agent.graph(), id)
+	if !ok {
+		t.Fatalf("no published row for run %d", id)
+	}
+	return row
+}
+
+// A PROGRAM'S ROW NEVER OFFERS RETRY, even when the stop that settles it
+// publishes a bare notice: the program the row names is carried from an
+// earlier publish, and Retry is decided on the row as carried. An ordinary
+// row stopped the same way does offer it, on the published row itself.
+func TestAStoppedProgramRowOffersNoRetryOnItsPublishedRow(t *testing.T) {
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(*Config) {})
+	g := agent.graph()
+	for _, tc := range []struct {
+		id        uint64
+		program   string
+		retryable bool
+	}{{41, "senior-dev", false}, {42, "", true}} {
+		agent.publishRunRow(g, TaskNotice{ID: tc.id, Title: "tidy", State: TaskQueued, Program: tc.program, Brief: "Tidy the readme."})
+		agent.publishRunRow(g, TaskNotice{ID: tc.id, Title: "tidy", State: TaskFailed, Stopped: true, Ending: TaskEndingStopped})
+		row, ok := runRowOf(g, tc.id)
+		if !ok || row.Program != tc.program || row.Retryable != tc.retryable {
+			t.Fatalf("row %d = program %q retryable %v (found %v), want program %q retryable %v", tc.id, row.Program, row.Retryable, ok, tc.program, tc.retryable)
+		}
 	}
 }

@@ -783,7 +783,10 @@ type runRecord struct {
 	RanElsewhere        bool              `json:"ran_elsewhere,omitempty"`
 	RecoveredCompletion bool              `json:"recoveredCompletion,omitempty"`
 	RetriedAs           uint64            `json:"retriedAs,omitempty"`
-	CrewState           *TaskCrewRecord   `json:"crewState,omitempty"`
+	// Brief is the instructions the run was given, kept so a row that failed
+	// or stopped can be retried, and says so, after a reopen ([runRowOffersRetry]).
+	Brief     string          `json:"brief,omitempty"`
+	CrewState *TaskCrewRecord `json:"crewState,omitempty"`
 
 	ID     uint64 `json:"id"`
 	Run    string `json:"run,omitempty"`
@@ -1280,6 +1283,7 @@ func runRowRecord(notice TaskNotice) runRecord {
 		PlanTask:            notice.PlanTask,
 		RecoveredCompletion: notice.RecoveredCompletion,
 		RetriedAs:           notice.RetriedAs,
+		Brief:               notice.Brief,
 	}
 }
 
@@ -1335,6 +1339,7 @@ func runRowNotice(record runRecord) TaskNotice {
 		PlanTask:            record.PlanTask,
 		RecoveredCompletion: record.RecoveredCompletion,
 		RetriedAs:           record.RetriedAs,
+		Brief:               record.Brief,
 	}
 	if record.CrewState != nil && record.CrewState.Routed {
 		decision := record.CrewState.Decision

@@ -197,6 +197,11 @@ const FeatureTurnClientID = "turns.client_id"
 // task waits ([Task.Waiting]) on tasks.list, tasks.get and task.changed.
 const FeatureTaskWaiting = "tasks.waiting"
 
+// FeatureTaskRetriedAs is hello's word for an engine whose retried tasks name
+// the task that took their work on ([Task.RetriedAs]) on tasks.list, tasks.get
+// and task.changed, which agree on it and on retryable.
+const FeatureTaskRetriedAs = "tasks.retried_as"
+
 // FeatureMessageReads is hello's word for an engine that is a [MessageSender]:
 // agents.send and crews.message keep said and reads on the person's message.
 const FeatureMessageReads = "messages.reads"

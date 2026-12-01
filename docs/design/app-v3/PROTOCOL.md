@@ -4068,6 +4068,12 @@ Hello feature `tasks.waiting` advertises optional `waiting` on a task in
 held before it starts, as a person reads it, naming the setting that moves the
 hold when there is one (`task.max_load`, `task.min_free_mb`). It is absent when
 nothing holds the task and once the task has ended.
+Hello feature `tasks.retried_as` advertises optional `retried_as` on a task in
+`tasks.list`, `tasks.get` and `task.changed`: the id of the task that took this
+one's work on when the person retried it. Retry on a handed-over run that failed
+or stopped starts the same instructions as a new task; the old task keeps its
+ending, names the new one here, and is no longer `retryable`. `retryable` and
+`retried_as` agree on all three methods.
 
 ## Slash catalogue commands and forms
 

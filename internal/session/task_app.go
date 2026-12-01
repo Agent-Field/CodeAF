@@ -26,7 +26,10 @@ type AppTaskView struct {
 	Waits                                                  []string
 	// Waiting is why a task that has not started yet waits, in a person's
 	// words ([taskWaitingWords]); "" for a task nothing holds.
-	Waiting    string
+	Waiting string
+	// RetriedAs is the task that took a retried run row's work on
+	// ([Agent.retryRunRow]); "" for a row nobody retried.
+	RetriedAs  string
 	Deadline   time.Time
 	Held       bool
 	Cap, Spent float64

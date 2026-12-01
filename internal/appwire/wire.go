@@ -273,6 +273,10 @@ const (
 type Task struct {
 	// Retryable is supported by this task road. The actual request still validates admission.
 	Retryable bool `json:"retryable"`
+	// RetriedAs is the task that took this one's work on when the person
+	// retried it (a run row that failed or stopped starts its work again as a
+	// new task); absent until then. Announced by hello feature tasks.retried_as.
+	RetriedAs string `json:"retried_as,omitempty"`
 
 	ID    string `json:"id"`
 	Agent string `json:"agent"`

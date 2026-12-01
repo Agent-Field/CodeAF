@@ -30,6 +30,14 @@ func runRowRetryable(row TaskNotice) bool {
 	return row.State == TaskFailed && row.RetriedAs == 0 && row.Kind != TaskKindJob && strings.TrimSpace(row.Program) == ""
 }
 
+// runRowOffersRetry says the app offers Retry on a run row: its work can be
+// started again ([runRowRetryable]) and it kept the instructions to start it
+// with. task.changed and the saved read both ask this one question, so they
+// never disagree.
+func runRowOffersRetry(row TaskNotice) bool {
+	return runRowRetryable(row) && (strings.TrimSpace(row.Brief) != "" || row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Brief) != "")
+}
+
 // retryRunRow starts a failed or stopped run row's work again as a fresh run
 // ([runRowRetryable] says which rows). Its caller is [Agent.RetryTask], which
 // holds the journal and has checked this agent may start work.

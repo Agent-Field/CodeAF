@@ -1809,9 +1809,9 @@ func (a *Agent) installBeltRun(g *TaskGraph, run *beltRun) {
 // halfway through would send the place back to guessing by title exactly when
 // the work ended, which is the moment a person goes looking for its page.
 func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
-	// Retry on a run row is appRunAction's own road ([runRowRetryable]); the
-	// flag a run family sets for its empty opening is not a run row's.
-	notice.Retryable = false
+	// Retry on a run row is appRunAction's own road, offered exactly as the
+	// app's saved read offers it ([runRowOffersRetry]); the flag a run family
+	// sets for its empty opening is not a run row's.
 	notice = carryRunRow(g, notice)
 	notice = a.sourcedRunRow(g, notice)
 	notice.Dismissed = notice.State == TaskFailed && !notice.Stopped && notice.Ending != TaskEndingStopped && g.isDismissed(strconv.FormatUint(notice.ID, 10))
@@ -1838,6 +1838,9 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 		notice.CrewState = crew.record()
 	}
 	notice.Program = keptRunProgram(g, notice)
+	// Decided last, on the row as it is carried: a program's row named only by
+	// an earlier publish is still a program's, and never offers Retry.
+	notice.Retryable = runRowOffersRetry(notice)
 	if notice.Elapsed == 0 {
 		notice.Elapsed = runSpan(notice.StartedAt, notice.EndedAt)
 	}
@@ -1861,7 +1864,7 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 // carryRunRow preserves the durable identity fields across partial updates.
 // Pending admission survives queued updates only; a started run sheds it.
 func carryRunRow(g *TaskGraph, notice TaskNotice) TaskNotice {
-	if notice.Copy == nil || notice.PlanTask == "" || notice.Crew == nil || notice.CrewState == nil {
+	if notice.Copy == nil || notice.PlanTask == "" || notice.Crew == nil || notice.CrewState == nil || notice.Brief == "" || notice.State.settled() && notice.RetriedAs == 0 {
 		for _, kept := range g.runRows(notice.ID) {
 			if kept.ID != notice.ID {
 				continue
@@ -3059,6 +3062,18 @@ func carryRunIdentity(notice, kept TaskNotice) TaskNotice {
 	}
 	if notice.Crew == nil && kept.Crew != nil {
 		notice.Crew = kept.Crew
+	}
+	// THE INSTRUCTIONS AND THE RETRY ARE THE RUN'S FOR LIFE too: a stop that
+	// publishes a bare notice must not leave a row that cannot say it can be
+	// retried, nor one that forgets which run took its work on.
+	if notice.Brief == "" {
+		notice.Brief = kept.Brief
+		if notice.Brief == "" && kept.PendingRun != nil {
+			notice.Brief = kept.PendingRun.Brief
+		}
+	}
+	if notice.RetriedAs == 0 {
+		notice.RetriedAs = kept.RetriedAs
 	}
 	return notice
 }
