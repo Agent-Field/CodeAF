@@ -20,6 +20,9 @@ import (
 // counts every save, so a writer that read an older one is refused rather
 // than silently overwriting what someone else wrote.
 type OrgWorkstream struct {
+	// Glyph and Color are the project's saved mark choices, when set.
+	Glyph string          `json:"glyph,omitempty"`
+	Color string          `json:"color,omitempty"`
 	ID    string          `json:"id"`
 	Name  string          `json:"name"`
 	Stage string          `json:"stage"`

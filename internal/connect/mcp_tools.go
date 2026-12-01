@@ -69,6 +69,26 @@ var (
 // that got no tools would arm nothing and say nothing, and the person would be
 // left wondering why the thing they connected does nothing.
 func (m *Manager) MCPTools(ctx context.Context, service string) ([]MCPTool, error) {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		record, saved, err := m.customMCP(service)
+		if err != nil {
+			return nil, err
+		}
+		if saved.Access == "off" || len(record.Enabled) == 0 {
+			return nil, nil
+		}
+		tools, err := record.tools(ctx)
+		if err != nil {
+			return nil, err
+		}
+		enabled := tools[:0]
+		for _, tool := range tools {
+			if record.Enabled[tool.Name] {
+				enabled = append(enabled, tool)
+			}
+		}
+		return enabled, nil
+	}
 	plug, err := m.server(service)
 	if err != nil {
 		return nil, err
@@ -111,6 +131,9 @@ func (m *Manager) MCPTools(ctx context.Context, service string) ([]MCPTool, erro
 // the tool — is not one a caller here can act on differently, and collapsing it
 // keeps one shape for "this did not happen".
 func (m *Manager) MCPCall(ctx context.Context, service, tool string, args json.RawMessage) (string, error) {
+	if strings.HasPrefix(service, customMCPPrefix) {
+		return m.callCustomMCP(ctx, service, tool, args)
+	}
 	plug, err := m.server(service)
 	if err != nil {
 		return "", err

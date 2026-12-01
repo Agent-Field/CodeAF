@@ -10,12 +10,16 @@ import (
 const FeatureChatsStart = "chats.start"
 
 // ChatStartParams quotes the first turn with approval omitted. Send the same
-// destination, model and text with the returned approval to start the chat.
+// destination, model, text, folder and attachments with the returned approval to start the chat.
 type ChatStartParams struct {
 	Destination string `json:"destination"`
 	Text        string `json:"text"`
 	Model       string `json:"model"`
-	Approval    string `json:"approval,omitempty"`
+	// Folder is resolved on the destination. Attachment paths are picked on
+	// the origin and file bytes are transferred with the request.
+	Folder      string         `json:"folder,omitempty"`
+	Attachments []AttachSource `json:"attachments,omitempty"`
+	Approval    string         `json:"approval,omitempty"`
 }
 
 func (p *ChatStartParams) UnmarshalJSON(raw []byte) error {
@@ -57,17 +61,20 @@ func CheckChatStart(p ChatStartParams) error {
 		len(p.Text) > ChatStartTextMax || len(p.Model) > 256 || len(p.Approval) > 64 {
 		return Errorf(CodeBadParams, "invalid chat start destination, message, model or approval")
 	}
-	return nil
+	if len(p.Folder) > CheckoutPathMax || strings.ContainsRune(p.Folder, 0) {
+		return Errorf(CodeBadParams, "invalid destination folder")
+	}
+	return CheckAttachSources(p.Attachments)
 }
 
 // EstimateChatStartUSD prices one first exchange from the model catalog.
-// Input includes the system prompt and tools. Output is budgeted at 2k
+// Input includes the system prompt, tools, and destination context. Output is budgeted at 2k
 // tokens. The result estimates the first exchange, not a whole conversation.
-func EstimateChatStartUSD(model Model, text string) (float64, error) {
+func EstimateChatStartUSD(model Model, text string, contextBytes int) (float64, error) {
 	if model.PriceInPerM == nil || model.PriceOutPerM == nil {
 		return 0, Errorf(CodeConflict, "the destination cannot estimate this model's price")
 	}
-	usd := (*model.PriceInPerM*(8000+float64(len(strings.TrimSpace(text)))/4) + *model.PriceOutPerM*2000) / 1e6
+	usd := (*model.PriceInPerM*(8000+float64(len(strings.TrimSpace(text)))/4+float64(contextBytes)) + *model.PriceOutPerM*2000) / 1e6
 	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
 		return 0, Errorf(CodeConflict, "the destination cannot estimate this model's price")
 	}

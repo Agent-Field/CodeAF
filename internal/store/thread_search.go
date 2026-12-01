@@ -143,6 +143,7 @@ type MessageHit struct {
 	Seq       int64
 	SessionID string
 	Role      Role
+	ToolName  string // Recorded tool identity, when supplied by the source.
 	Body      string
 	Time      time.Time
 	Age       string

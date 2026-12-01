@@ -138,6 +138,15 @@ func (b *appBackend) MoveToClosed(ids []string) error {
 // on the gate finds the mark (a warm one is then refused, appwire.WarmOpener).
 // Only this agent's own services are touched.
 func (b *appBackend) closeOne(a *appAgent, mark func() error) error {
+	return b.closeOneChecked(a, nil, mark)
+}
+
+func (b *appBackend) closeOneChecked(a *appAgent, check, mark func() error) error {
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	var agentID string
 	b.locked(func() { agentID = a.view.ID })
 	defer b.fenceAgentServices(agentID)()
@@ -146,6 +155,11 @@ func (b *appBackend) closeOne(a *appAgent, mark func() error) error {
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	b.closeAgentLocked(a)
 	return mark()
 }
@@ -189,7 +203,7 @@ func (b *appBackend) Archive(ids []string) error {
 		if err != nil {
 			return err
 		}
-		if err := b.closeOne(a, func() error {
+		if err := b.closeOneChecked(a, func() error { return b.checkAgentArchive(a, id) }, func() error {
 			var transcript string
 			b.locked(func() { transcript = a.transcript })
 			if transcript != "" {
@@ -356,7 +370,7 @@ func (b *appBackend) SearchAll(query string, perGroup int) ([]appwire.HitGroup, 
 				if title == "" {
 					title = titles[h.SessionID]
 				}
-				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time)})
+				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName})
 			}
 		}
 	}

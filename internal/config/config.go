@@ -342,6 +342,8 @@ var nonSettingProfileFields = []string{
 	dailyAuthorityKey,
 	dailyTodayKey,
 	preferenceTimesKey,
+	approvalTimesKey,
+	mcpServersKey,
 	KeySetupSeen,
 	// The talk lane's borrow row sits beside its lane row and is read by
 	// [LaneBorrowAt], but it is set from the lane page and not from a settings

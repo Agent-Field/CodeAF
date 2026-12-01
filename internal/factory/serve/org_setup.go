@@ -203,6 +203,10 @@ func (h *Handler) orgSetupCannot() (bool, string) {
 	case h.orgModelKey() == "":
 		return false, "Afi needs the organization's model key first. Add one in Settings › Organizations, or set it up by hand."
 	}
+	if err := h.checkOrgMonthlyCap(0); err != nil {
+		_, words := orgMonthlyCapRefused(err)
+		return false, words
+	}
 	return true, ""
 }
 
@@ -341,7 +345,8 @@ func (h *Handler) startOrgSetupTurn(who, text, tz string) error {
 	profile, _ := h.orgProfile()
 	run := AgentTurn{Workstream: orgSetupSeat, Name: profile.Name, Turn: turn, Asker: who, Text: text, Now: now, TZ: tz,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), About: h.orgAbout(),
-		Org: &AgentOrg{Name: profile.Name, Description: profile.Description, Setup: &orgSetupDoor{h: h, asker: who}},
+		CheckSpend: h.checkOrgMonthlyCap,
+		Org:        &AgentOrg{Name: profile.Name, Description: profile.Description, Setup: &orgSetupDoor{h: h, asker: who}},
 		Step: func(kind, text, tool string, failed bool) {
 			switch kind {
 			case api.AgentEntryStep, api.AgentEntryAgent, api.AgentEntryNote:

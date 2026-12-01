@@ -325,6 +325,9 @@ func (v *Vault) captureTx(tx *sql.Tx, s Source) error {
 			}
 		}
 		source := document{"id": part.ID, "session": part.Session, "role": part.Role, "ts": part.TS, "text": part.Text, "provenance": document{"kind": part.Kind, "content_hash": identity(part.Text), "recorded_at": part.TS, "valid_at": part.TS, "locator": document{"session": part.Session, "message": part.ID, "project": part.Project}, "revision": nil, "independently_verified": false}}
+		if part.Kind == KindWorkstreamFile && part.Name != "" {
+			source["name"] = part.Name
+		}
 		if part.Job {
 			source["job"] = true
 		}
@@ -403,6 +406,9 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	snapshot.CostUSD = number(status["cost_usd"])
 	snapshot.Model = v.model()
 	snapshot.Build = BuildStatus{Phase: BuildPhase(textValue(job["phase"])), Chats: int(number(job["chats"])), Imported: int(number(job["imported"])), Sources: totalSources, Problems: int(number(job["problems"])), Error: textValue(job["error"])}
+	if snapshot.Enabled {
+		snapshot.Build.NextRunAt = nextBuildRun(v.root)
+	}
 	return snapshot, nil
 }
 func readPages(db libraryReader) ([]Page, error) {

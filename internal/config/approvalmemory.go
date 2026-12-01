@@ -34,9 +34,11 @@ package config
 //     duplicate every time would be a row nobody can read back.
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
 )
@@ -196,27 +198,23 @@ func RememberToolApproval(profileDir, tool, action string) error {
 	if !knownToolApprovalMode(action) {
 		return fmt.Errorf("%q is not allow, prompt or deny", action)
 	}
-	raw := ToolApprovalsAt(profileDir)
-	existing, err := ParseToolApprovals(raw)
-	if err != nil {
-		// The row is somebody's rule set and it does not parse. Rewriting it from
-		// a failed parse would drop rules they believe are in force.
-		return fmt.Errorf("settings row %q: %w", KeyToolApprovals, err)
-	}
-	if current, named := existing[tool]; named {
-		if current == action {
-			return nil
+	return rememberApproval(profileDir, KeyToolApprovals, tool, action, func(raw string) (string, error) {
+		existing, err := ParseToolApprovals(raw)
+		if err != nil {
+			return "", fmt.Errorf("settings row %q: %w", KeyToolApprovals, err)
 		}
-		return writeToolApprovals(profileDir, replacePair(raw, tool, action))
-	}
-	entry := tool + ":" + action
-	if strings.TrimSpace(raw) == "" {
-		return writeToolApprovals(profileDir, entry)
-	}
-	// APPENDING KEEPS THE PERSON'S OWN TEXT. The row is stored as they typed it
-	// (writeToolApprovals says why), and a merge that rebuilt it from the parsed
-	// map would reorder and re-space a line they can read today.
-	return writeToolApprovals(profileDir, strings.TrimRight(raw, " ,\n")+", "+entry)
+		if current, named := existing[tool]; named {
+			if current == action {
+				return "", nil
+			}
+			return replacePair(raw, tool, action), nil
+		}
+		entry := tool + ":" + action
+		if strings.TrimSpace(raw) == "" {
+			return entry, nil
+		}
+		return strings.TrimRight(raw, " ,\n") + ", " + entry, nil
+	})
 }
 
 // replacePair swaps one entry's value and leaves the order alone. It is the
@@ -286,21 +284,22 @@ func RememberBashApproval(profileDir, match string) error {
 	if !bashShapeHolds(match) {
 		return fmt.Errorf("%q names no command to allow", match)
 	}
-	raw := BashApprovalsAt(profileDir)
-	rules, err := ParseBashApprovals(raw)
-	if err != nil {
-		return fmt.Errorf("settings row %q: %w", KeyBashApprovals, err)
-	}
-	policy := approval.Policy{BashPatterns: asApprovalRules(rules)}
-	if rule, matched := policy.MatchRule(match); matched {
-		if rule.Action == approval.ActionAllow {
-			return nil
+	return rememberApproval(profileDir, KeyBashApprovals, match, string(approval.ActionAllow), func(raw string) (string, error) {
+		rules, err := ParseBashApprovals(raw)
+		if err != nil {
+			return "", fmt.Errorf("settings row %q: %w", KeyBashApprovals, err)
 		}
-		return fmt.Errorf("settings row %q already answers this command with %s (%q)",
-			KeyBashApprovals, rule.Action, rule.Match)
-	}
-	rules = append(rules, BashRule{Match: match, Action: string(approval.ActionAllow)})
-	return writeBashApprovals(profileDir, FormatBashApprovals(rules))
+		policy := approval.Policy{BashPatterns: asApprovalRules(rules)}
+		if rule, matched := policy.MatchRule(match); matched {
+			if rule.Action == approval.ActionAllow {
+				return "", nil
+			}
+			return "", fmt.Errorf("settings row %q already answers this command with %s (%q)",
+				KeyBashApprovals, rule.Action, rule.Match)
+		}
+		rules = append(rules, BashRule{Match: match, Action: string(approval.ActionAllow)})
+		return FormatBashApprovals(rules), nil
+	})
 }
 
 // asApprovalRules is the one conversion between the row's rules and the policy's.
@@ -320,4 +319,128 @@ func writeBashApprovals(profileDir, raw string) error {
 		return err
 	}
 	return writeText(profileDir, KeyBashApprovals, raw)
+}
+
+const approvalTimesKey = "tools.approval_answer_times"
+
+type approvalAnswerTime struct {
+	Action string    `json:"action"`
+	At     time.Time `json:"at"`
+}
+
+type approvalAnswerTimes map[string]map[string]approvalAnswerTime
+
+func (a approvalAnswerTimes) prune(key string, raw json.RawMessage) {
+	var text string
+	_ = json.Unmarshal(raw, &text)
+	var current map[string]string
+	if key == KeyToolApprovals {
+		current, _ = ParseToolApprovals(text)
+	} else {
+		current = map[string]string{}
+		if rules, err := ParseBashApprovals(text); err == nil {
+			for _, rule := range rules {
+				if _, exists := current[rule.Match]; !exists {
+					current[rule.Match] = rule.Action
+				}
+			}
+		}
+	}
+	for name, answer := range a[key] {
+		if current[name] != answer.Action {
+			delete(a[key], name)
+		}
+	}
+}
+
+func rememberApproval(profile, key, name, action string, decide func(string) (string, error)) error {
+	return editProfile(profile, key, func(held map[string]json.RawMessage) (profileChange, error) {
+		var raw string
+		if encoded := held[key]; len(encoded) > 0 {
+			if err := json.Unmarshal(encoded, &raw); err != nil {
+				return profileChange{}, fmt.Errorf("settings row %q: %w", key, err)
+			}
+		}
+		next, err := decide(strings.TrimSpace(raw))
+		if err != nil || next == "" {
+			return profileChange{}, err
+		}
+		if key == KeyToolApprovals {
+			if _, err := ParseToolApprovals(next); err != nil {
+				return profileChange{}, err
+			}
+		}
+		var times approvalAnswerTimes
+		_ = json.Unmarshal(held[approvalTimesKey], &times)
+		if times == nil {
+			times = approvalAnswerTimes{}
+		}
+		if times[key] == nil {
+			times[key] = map[string]approvalAnswerTime{}
+		}
+		times[key][name] = approvalAnswerTime{Action: action, At: time.Now().UTC()}
+		return encodeChange(map[string]any{key: next, approvalTimesKey: times})
+	})
+}
+
+// pruneApprovalTimes removes timestamps for rules replaced or deleted by
+// ordinary settings edits or preference sync. A restored copy cannot inherit
+// the timestamp of an unrelated answer with the same rule identifier.
+func pruneApprovalTimes(held map[string]json.RawMessage, change *profileChange) {
+	if change.set[KeyToolApprovals] == nil && change.set[KeyBashApprovals] == nil && len(change.removed) == 0 {
+		return
+	}
+	var times approvalAnswerTimes
+	raw := change.set[approvalTimesKey]
+	if raw == nil {
+		raw = held[approvalTimesKey]
+	}
+	if json.Unmarshal(raw, &times) != nil || len(times) == 0 {
+		return
+	}
+	for _, key := range []string{KeyToolApprovals, KeyBashApprovals} {
+		if next, ok := change.set[key]; ok {
+			times.prune(key, next)
+		}
+		for _, removed := range change.removed {
+			if removed == key {
+				delete(times, key)
+			}
+		}
+	}
+	next, _ := json.Marshal(times)
+	if string(next) != string(raw) {
+		if change.set == nil {
+			change.set = map[string]json.RawMessage{}
+		}
+		change.set[approvalTimesKey] = next
+	}
+}
+
+// SavedApprovalAnswers reads the two rule rows and their recorded answer times
+// from the same profile snapshot. Rules without a recorded answer have zero time.
+func SavedApprovalAnswers(profile string) (tools map[string]string, bash []BashRule, answered func(string, string, string) time.Time, err error) {
+	held, err := readProfileConfigStrict(profile)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var toolRow, bashRow string
+	_ = json.Unmarshal(held[KeyToolApprovals], &toolRow)
+	_ = json.Unmarshal(held[KeyBashApprovals], &bashRow)
+	tools, err = ParseToolApprovals(toolRow)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	bash, err = ParseBashApprovals(bashRow)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var times approvalAnswerTimes
+	_ = json.Unmarshal(held[approvalTimesKey], &times)
+	return tools, bash, func(key, name, action string) time.Time {
+		if answer := times[key][name]; answer.Action == action {
+			return answer.At
+		}
+		return time.Time{}
+	}, nil
 }

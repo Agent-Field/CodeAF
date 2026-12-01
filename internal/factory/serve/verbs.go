@@ -24,6 +24,7 @@ func (h *Handler) verbs() {
 	h.postJob("run", s.Launch != nil, h.guarded("run", h.onlyOwner(h.startJob)))
 	h.postJob("stop", s.Stop != nil, h.guarded("stop", h.stop))
 	h.postJob("pause", s.Hold != nil, h.pauseJob)
+	h.route("/v1/jobs/pause-all", map[string]http.HandlerFunc{http.MethodPost: h.pauseAllJobs})
 	h.postJob("resume", s.Hold != nil, h.guarded("resume", h.holdVerb(false)))
 	h.postJob("drop", h.config.Store != nil || s.Dismiss != nil, h.onlyOwner(h.drop))
 	h.postJob("answer", s.Answer != nil, h.notRunAnswer(h.answer))
@@ -54,47 +55,52 @@ type jobAction func(http.ResponseWriter, *http.Request, factory.Item)
 
 func (h *Handler) postJob(verb string, exists bool, action jobAction) {
 	h.route("/v1/jobs/{id}/"+verb, map[string]http.HandlerFunc{
-		http.MethodPost: func(w http.ResponseWriter, r *http.Request) {
-			_, phoneDecision := r.Context().Value(phoneDecisionContext{}).(phoneDecisionRequest)
-			if phoneDecision || verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
-				unlock, err := h.lockConsent()
-				if h.failed(w, err) {
-					return
-				}
-				defer unlock()
-			}
-			if !h.requireVerb(w, exists) {
-				return
-			}
-			it, ok := h.findJob(w, r)
-			if !ok {
-				return
-			}
-			if it.DoneHow == "closed_locally" && verb != "reopen" && verb != "close" && verb != "run-as-new" {
-				h.refuse(w, 409, "Job closed locally; Reopen keeps its work and spending.", "conflict", "", nil, "done")
-				return
-			}
-			// THE ONE PLACE A PERSON'S DOOR MEETS A REPOSITORY THAT IS OFF:
-			// every door that would work on the job is refused here, before
-			// the door reads its body or writes anything (repo_off.go).
-			if offVerbs[verb] && h.refuseOff(w, factory.RepoOf(it), factory.JobState(it)) {
-				return
-			}
-			// THE ONE PLACE A JOB'S DOOR MEETS ITS WORKSTREAM: its person, an
-			// editor of its workstream or the operator (job_access.go).
-			if !h.mayChangeJob(w, r, it, verb) {
-				return
-			}
-			if !h.phoneJobFresh(w, r, it) {
-				return
-			}
-			if decisionAction(verb) && factory.RecoveryPaused(it) {
-				h.finish(w, run.StepControlRefusal(factory.DecisionPauseDetail(it)))
-				return
-			}
-			action(w, r, it)
-		},
+		http.MethodPost: h.jobPost(verb, exists, action),
 	})
+}
+
+// jobPost is the single-job path used by both direct and batch actions.
+func (h *Handler) jobPost(verb string, exists bool, action jobAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, phoneDecision := r.Context().Value(phoneDecisionContext{}).(phoneDecisionRequest)
+		if phoneDecision || verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
+			unlock, err := h.lockConsent()
+			if h.failed(w, err) {
+				return
+			}
+			defer unlock()
+		}
+		if !h.requireVerb(w, exists) {
+			return
+		}
+		it, ok := h.findJob(w, r)
+		if !ok {
+			return
+		}
+		if it.DoneHow == "closed_locally" && verb != "reopen" && verb != "close" && verb != "run-as-new" {
+			h.refuse(w, 409, "Job closed locally; Reopen keeps its work and spending.", "conflict", "", nil, "done")
+			return
+		}
+		// THE ONE PLACE A PERSON'S DOOR MEETS A REPOSITORY THAT IS OFF:
+		// every door that would work on the job is refused here, before
+		// the door reads its body or writes anything (repo_off.go).
+		if offVerbs[verb] && h.refuseOff(w, factory.RepoOf(it), factory.JobState(it)) {
+			return
+		}
+		// THE ONE PLACE A JOB'S DOOR MEETS ITS WORKSTREAM: its person, an
+		// editor of its workstream or the operator (job_access.go).
+		if !h.mayChangeJob(w, r, it, verb) {
+			return
+		}
+		if !h.phoneJobFresh(w, r, it) {
+			return
+		}
+		if decisionAction(verb) && factory.RecoveryPaused(it) {
+			h.finish(w, run.StepControlRefusal(factory.DecisionPauseDetail(it)))
+			return
+		}
+		action(w, r, it)
+	}
 }
 
 // These actions decide the gate or grant new execution authority. Manager
@@ -904,7 +910,7 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Autostart && !h.requireVerb(w, h.seam.Launch != nil) {
+	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w)) {
 		return
 	}
 	// NOR IS ONE MADE TO START THAT COULD NOT: a new job started at once on a

@@ -102,7 +102,7 @@ A standing order is never run on a person's own computer for an organization: co
 
 Each run of a workstream's standing order adds one task to it. The task says where it came from on its document ("From the standing order Every Monday at 09:00"), is done by Afi, and is owned by the workstream's "Owner of incoming work". In Tasks, an order's tasks fold into one group named after it, so forty runs never bury the work people added by hand.
 
-When "Start without asking" covers what one run may spend, the order runs alone. Otherwise each run first asks its owner "Run … now?" on its task, with Go, Skip this one and Not right; that reaches the owner's Inbox like any question. A run that ends needing a person's call asks on its task too. A run that did not finish shows Failed with its reason; one you skip or stop shows Stopped by you.
+When "Start without asking" covers what one run may spend, the order runs alone unless its steward has set its trust to Asks first or Earning. Trusted still uses the workstream’s spending limit. The order’s trust history records who changed it and when. Existing questions still need an answer from their task owners. Otherwise each run first asks its owner "Run … now?" on its task, with Go, Skip this one and Not right; that reaches the owner's Inbox like any question. A run that ends needing a person's call asks on its task too. A run that did not finish shows Failed with its reason; one you skip or stop shows Stopped by you.
 
 ## a workstream inside a workstream — nesting, one level only, and what it shares with its parent
 

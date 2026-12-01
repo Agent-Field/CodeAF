@@ -417,3 +417,36 @@ func TestOrgWorkstreamMadeWithNoPagesStartsWithAnOverview(t *testing.T) {
 		t.Fatalf("own pages = %+v", own.Pages)
 	}
 }
+
+func TestWorkstreamAppearanceFollowsProjectAccessAndRevision(t *testing.T) {
+	o := newWSOrg(t)
+	ws, private, _, _ := o.orgScene(t)
+	path := "/v1/workstreams/" + ws.ID
+	look := map[string]any{"appearance": map[string]any{"glyph": "flag", "color": "rose"}}
+	o.do(t, "owner", "PATCH", "/v1/workstreams/"+private.ID, private.Rev, look, 403, nil)
+	o.do(t, "abir", "PATCH", path, -1, look, 428, nil)
+	o.do(t, "abir", "PATCH", path, ws.Rev, map[string]any{"appearance": map[string]any{"color": "ultraviolet"}}, 422, nil)
+	var updated map[string]any
+	o.do(t, "abir", "PATCH", path, ws.Rev, look, 200, &updated)
+	o.do(t, "mia", "PATCH", path, ws.Rev, look, 412, nil)
+	var read map[string]any
+	o.do(t, "mia", "GET", path, -1, nil, 200, &read)
+	if read["glyph"] != "flag" || read["color"] != "rose" || read["rev"] != float64(ws.Rev+1) {
+		t.Fatalf("appearance read = %v", read)
+	}
+	var list struct{ Workstreams []map[string]any }
+	o.do(t, "mia", "GET", "/v1/workstreams", -1, nil, 200, &list)
+	if !slices.ContainsFunc(list.Workstreams, func(row map[string]any) bool {
+		return row["id"] == ws.ID && row["glyph"] == "flag" && row["color"] == "rose"
+	}) {
+		t.Fatalf("appearance list = %v", list.Workstreams)
+	}
+	var cleared map[string]any
+	o.do(t, "abir", "PATCH", path, ws.Rev+1, map[string]any{"appearance": map[string]any{"glyph": nil, "color": nil}}, 200, &cleared)
+	if _, ok := cleared["glyph"]; ok {
+		t.Fatal("cleared glyph was included")
+	}
+	if _, ok := cleared["color"]; ok {
+		t.Fatal("cleared color was included")
+	}
+}

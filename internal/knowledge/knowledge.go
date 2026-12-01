@@ -25,6 +25,7 @@ const Model = config.DefaultModel
 var ErrDisabled = errors.New("knowledge is not enabled for this profile")
 
 type Source struct {
+	Name    string `json:"name,omitempty"`
 	Project string `json:"project,omitempty"`
 	ID      string `json:"id"`
 	Session string `json:"session"`

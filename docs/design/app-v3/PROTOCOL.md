@@ -42,10 +42,23 @@ decides which combinations are accepted.
 
 ## agents methods
 
+An engine with hello's `archive_preflight` accepts
+`agents.archive_preflight {id}` for one local conversation. The result names
+`running_work` (turn number when known, task IDs, quick task IDs and process IDs), `owned_tasks` still needing the
+conversation, and `dependent_orders` that name it as their origin. Their
+outstanding runs are split into `running_runs` and `queued_runs`, with
+`asking` distinguished by phase. These orders keep their own schedule and
+history when the originating conversation is archived. The write
+`agents.archive {ids}` checks the live task ownership again and returns
+`conflict` for any outstanding task in that conversation's graph.
+
+
 | method | params | result |
 |---|---|---|
 | `agents.archive` | `in.tidyIDs` | `Empty` |
+| `agents.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `agents.budget.get` | `in.IDParams` | `AgentBudgetResult` |
+| `agents.budget.reset` | `in.IDParams` | `AgentBudgetResult` |
 | `agents.budget.set` | `in.AgentBudgetSetWire` | `AgentBudgetResult` |
 | `agents.close` | `in.IDParams` | `Empty` |
 | `agents.compact` | `in.crewID` | `Empty` |
@@ -123,6 +136,11 @@ the mark once: held tasks carry on and, when a reply was cut, one turn carries
 on behind a `resumed_after_quit` or `resumed_after_close` footer. A second call
 answers the agent and does nothing. A person's send, queue, steer, answer or
 retry in that chat also clears the mark.
+
+`agents.budget.reset {id}` removes the chat's saved amount, explicit unlimited
+choice and temporary raise. It returns `{budget}` with `source: "inherited"`. A
+live local chat returns to the limit it inherited when it opened. A closed chat
+inherits on its next open.
 
 ## Conversation work scope
 
@@ -361,7 +379,20 @@ keeps the value in a private file the agent's commands read (the model's own
 |---|---|---|
 | `checkout.diff` | `in.CheckoutPathQuery` | `CheckoutDiffResult` |
 | `checkout.locate` | `in.CheckoutPathQuery` | `CheckoutLocation` |
+| `checkout.read` | `in.CheckoutReadQuery` | `CheckoutReadResult` |
 | `checkout.status` | `in.CheckoutQuery` | `CheckoutStatus` |
+
+With hello feature `checkout.read`, the method `checkout.read {agent, repo, revision, path}` reads the whole UTF-8 working
+file for one displayed status row, within the checkout read limits (up to
+1 MiB). It returns `{repo, revision, path, text}` and uses the same checkout
+authorization and row lookup as `checkout.diff`. Take the canonical
+`repo` from the diff or locate answer. A moved status or mismatched repo
+returns `conflict` with reason `stale_revision`. Deleted, unsupported and
+unsafe rows, configured filters, binary files and oversized files are refused.
+As with the diff, a status revision identifies the displayed status, including
+the index and HEAD facts. Edits to an already modified working file can retain
+the same status revision. The read confirms current status and file stability
+before returning text.
 
 ## collections methods
 
@@ -384,6 +415,11 @@ keeps the value in a private file the agent's commands read (the model's own
 |---|---|---|
 | `competence.evidence` | `in.CompetenceEvidenceParams` | `CompetenceEvidence` |
 | `competence.map` | `in.CompetenceMapParams` | `CompetenceMap` |
+
+`counts.unchecked` counts new recorded completed results without conclusive
+checks for the requested model and scope, independent of pagination and outcome
+filters. It leaves the checked counts, evidence rows and competence classes
+alone. An unchecked-only cell can answer with no checked rows.
 
 ## crews methods
 
@@ -415,6 +451,14 @@ keeps the value in a private file the agent's commands read (the model's own
 | `crews.unlink` | `{id, item}` | `Empty` |
 | `crews.update` | `in.CrewUpdate` | `crewResult` |
 | `crews.wrap_up` | `{id, text}` | `Empty` |
+
+`crews.organize {pass: "folders"}` stays free. A model request
+`{pass: "model"}` returns `estimate?: {model, usd, approval, expires_at}`
+before contacting the naming model. If the person approves, send
+`{pass: "model", approval}` to run on the quoted model and get suggestions
+and the recorded charge when available. The approval can be used once within
+two minutes and is bound to the offered inputs. A price change or unknown price
+requires a fresh estimate. A hosted engine must support priced proposals.
 
 ## deliverables methods
 
@@ -492,6 +536,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.intake_add` | `in.FactoryIntakeParams` | `inbox.Result` |
 | `factory.features` | `in.FactoryRef` | `FactoryFeatures` |
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
+| `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
+| `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
@@ -501,6 +547,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
+| `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
 | `factory.org_workstream_delete` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_owner` | `in.OrgWorkstreamOwnerParams` | `OrgWorkstream` |
 | `factory.org_workstream_shares` | `in.OrgWorkstreamSharesParams` | `OrgWorkstreamShared` |
@@ -574,6 +622,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
+| `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
+| `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
 | `factory.org_policy` | `in.OrgConn` | the policy |
 | `factory.org_policy_set` | `in.OrgPolicySetParams` | the saved policy |
 | `factory.org_grants` | `in.OrgResourceParams` | `{resource, grants}` |
@@ -583,6 +633,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
 | `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
+| `factory.org_local_conversation_share` | `in.OrgLocalConversationShareParams` | `ConversationShare` |
 | `factory.org_conversation_share_read` | `in.OrgConversationShareID` | `ConversationShareView` |
 | `factory.org_conversation_share_revoke` | `in.OrgConversationShareID` | `Empty` |
 | `factory.org_agents` | `in.OrgConn` | `{agents}` |
@@ -602,6 +653,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task` | `in.OrgTaskParams` | `json.RawMessage` |
 | `factory.org_workstream_task_create` | `in.OrgTaskCreateParams` | `json.RawMessage` |
 | `factory.org_workstream_task_update` | `in.OrgTaskUpdateParams` | `json.RawMessage` |
+| `workstream.tasks.follow` | `in.orgTaskFollowParams` | `api.TaskFollowState` |
+| `workstream.tasks.transfer` | `in.orgTaskTransferParams` | `json.RawMessage` |
+| `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment` | `in.OrgTaskCommentParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment_estimate` | `in.OrgTaskCommentParams` | `TaskCommentEstimate` |
@@ -615,10 +669,14 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_orders` | `in.OrgOrdersParams` | `json.RawMessage` |
 | `factory.org_workstream_order_create` | `in.OrgOrderCreateParams` | `json.RawMessage` |
 | `factory.org_workstream_order_update` | `in.OrgOrderUpdateParams` | `json.RawMessage` |
+| `factory.org_orders.change` | `in.OrgOrderTrustParams` | `json.RawMessage` |
+| `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_invites` | `in.OrgConn` | `json.RawMessage` |
+| `factory.org_sessions` | `in.OrgConn` | `Sessions` |
+| `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
 | `factory.org_invite_withdraw` | `in.OrgInviteParams` | `json.RawMessage` |
@@ -667,6 +725,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_control` | `in.FactoryJobControlParams` | `FactoryJobActed` |
 | `factory.job_context_set` | `in.FactoryJobContextSetParams` | `FactoryJobActed` |
 | `factory.job_create` | `in.FactoryJobCreateParams` | `FactoryJobActed` |
+| `factory.chat_handoff` | `in.FactoryChatHandoffParams` | `FactoryJobActed` |
 | `factory.job_dismiss` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_drop` | `in.FactoryJobDropParams` | `FactoryJobActed` |
 | `factory.job_follow` | `in.FactoryJobFollowParams` | `FactoryJobActed` |
@@ -698,6 +757,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_step_rerun` | `in.FactoryJobStepParams` | `FactoryJobActed` |
 | `factory.job_step_stop` | `in.FactoryJobStepParams` | `FactoryJobActed` |
 | `factory.job_stop` | `in.FactoryJobActionParams` | `FactoryJobActed` |
+| `factory.jobs_pause_all` | `in.OrgConn` | `JobsPaused` |
 | `factory.job_unassign` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.issue_comment` | `in.FactoryIssueCommentParams` | `FactoryIssueCommented` |
 | `factory.job_undo` | `in.FactoryJobActionParams` | `FactoryJobActed` |
@@ -827,6 +887,18 @@ the model. Only the factory's operator may set them (`forbidden` otherwise).
 `expect` is the three values as last read; a factory that keeps others answers
 `stale` and changes nothing. A refused value is `bad_params` before anything is
 sent; an unconfirmed write is `uncertain`.
+
+Hello feature `org.people.ask_summary` lists readable open Asks raised by
+the named person that the signed-in viewer decides. It reads the caller's
+own Work feed and supports narrowing to a workstream. Viewer identity
+comes from the connection's authenticated session.
+
+Hello feature `org.teams.suggest` offers up to ten read-only drafts from
+accessible workstreams. Each draft uses the project name and the current
+organization members who own it or have direct edit or full access. A draft
+requires at least two people. The call uses the existing workstream and
+people reads with the caller's session and has no model charge. Team
+creation still requires the ordinary authorized create call.
 
 An engine whose hello carries `org_teams` and `org_workstreams` reads and changes an
 organization's teams and workstreams, which live only on its `codeaf factory serve`
@@ -1015,7 +1087,10 @@ answers a workstream without them.
   shares and privacy onto every child in the save that changed them, so
   `factory.org_workstream_owner` and `factory.org_workstream_shares` on a child are a
   422, and `create {parent}` beside `owner` or `private` is a 422. Creating inside needs
-  edit on the parent.
+  edit on the parent. Hello `project_move` advertises `project.move {id, rev, parent}`.
+  It uses the same revision-checked update, requires the source steward and
+  edit on the destination, and returns the moved workstream. Send `parent: ""`
+  to move it to the top level.
 - `steward {id, name}` and `my_steward` (summary): who looks after it, its maker until
   handed on with `update {steward: handle}`. ONLY THE STEWARD sends `rules` or `steward`
   (else 403 `forbidden`); the steward also governs its people beside its owner, owning
@@ -1041,7 +1116,10 @@ answers a workstream without them.
   `0..cap_usd`.
 - `factory.org_workstream_archive_keep {id}` `GET .../archive/keep` answers `{parent?,
   keep: [{kind: page|source, id, title}]}`: what a child could leave in its parent when it
-  is archived (nothing for a top-level one).
+  is archived (nothing for a top-level one). An authorized archiver also
+  receives `stops?: {agent?: {id, name, runner}, orders: [{id, title}]}`.
+  This reports the project agent's future turns and enabled standing orders
+  affected by archive. The read leaves the project and its work untouched.
 - `factory.org_workstream_fold {id}` `POST .../fold` turns a child back into a heading in
   its parent: its jobs move into the parent and it is archived. It answers `{parent,
   heading}`, the heading being the child's name; tasks and files fold by that heading in
@@ -1159,6 +1237,17 @@ The server's `agent.entry {id, person, entry}` and `agent.state {id, person, sta
 reach only `person`, while they can see the workstream, and are relayed as `factory.org_workstream_agent
 {connection, id, chat?, entry?, state?}`.
 
+Organization workstream summaries and full reads carry `glyph` and `color`
+when set, to callers who can read the project's content.
+`workstream.appearance.set {connection, workstream_id, glyph, color, rev}` uses the
+same write access and revision check as rename and returns the updated
+`OrgWorkstream`. Send both choices, with null for an unset choice. The HTTP patch
+carries `appearance: {glyph, color}` with `If-Match: rev`. Glyphs are `folder`,
+`flag`, `star`, `rocket`, `globe`, `chart`, `branch`, `pin`, `doc`, `runbook`,
+`deck`, `app`, `kit`, `team`, and `overview`. Colors are `rose`, `orchid`, `leaf`,
+`peach`, `lilac`, `sky`, `mint`, `clay`, `sand`, `slate`, and `pink`.
+Clients derive the mark's default from the project ID when a choice is absent.
+
 An engine whose hello carries `org_myspace` serves each person's own space inside an
 organization ("My space") and a person's own chats on the server. `factory.org_myspace`
 `GET /v1/myspace` answers the caller's space, made on first read: `{workstream,
@@ -1184,6 +1273,15 @@ keyed by visible task ID. Each value has the last recorded task event's
 Under `org_chat_live_tool`, an own chat can carry `live_tool`, the last tool
 reported in its active turn. Shared chat metadata never includes the field.
 Its absence means there is no current tool to show.
+
+The operator alone reads `factory.org_monthly_cap {connection}` and writes
+`factory.org_monthly_cap_set {connection, limit_usd}` (`GET` and `PUT /v1/org/monthly-cap`).
+They return `{month, limit_usd?, spent_usd, at_limit}`. The month is in UTC. The
+amount is absent until saved, and zero stops new spend. The allowed amount is
+0–1,000,000 USD, to the cent. The organization checks the cap alongside the space,
+workstream and chat limits before admitting turns and during task budget checks.
+Factory job starts and worker leases also check it. Job dollars use the Factory
+spending ledger's existing date placement.
 
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
@@ -1285,6 +1383,14 @@ and agent messages at creation time. New messages stay in the original.
 The owner can remove the copy with
 `factory.org_conversation_share_revoke {connection, share}`. Each read checks
 membership and the source's current sharing permissions.
+
+For a local-only Afi transcript and hello feature `org_local_conversation_share`, call
+`factory.org_local_conversation_share {connection, agent, recipient}`. The
+engine reads the locally held transcript by ID and uploads a fixed copy of its
+saved person and agent messages as the authenticated member. The upload is
+bounded to 200 messages and a 1 MiB JSON request. Read and revoke the resulting
+share through the same methods. Reads recheck current membership and the
+organization's sharing policy.
 
 An engine whose hello carries `org_bots` can manage bot identities on an organization
 server. The server returns each secret in its minting answer once. Lists show token
@@ -1408,10 +1514,10 @@ and a task and an event are the server's shapes passed through whole: a task is 
 ws, rev, title, request, owner, done_by, came_from, state, state_reason?, step?,
 waiting_on, due?, group?, results, check?, ask?, cost_usd?, created_by, created_at,
 updated_at, done_at?, answered_by?, handed_by?, for_you?, stopped_by?, run?, queue?,
-title_by?, request_by?}`, `title_by` and `request_by` being who last wrote each (`person`,
+title_by?, request_by?, following?, follow_updates?, spend_usd?}`, `title_by` and `request_by` being who last wrote each (`person`,
 `afi`, …; server-written only, absent on older tasks), `state` one of `up_next`, `running`, `needs`,
 `done`, `failed`, `interrupted`, `stopped` (Stopped by you, to `stopped_by`; Stopped by
-<name> to everyone else), `no_report` (Didn't report back); an event is `{id, task, at, by, kind, text, steps?, duration_s?, offer?,
+<name> to everyone else), `no_report` (Didn't report back), or `wont_do`; an event is `{id, task, at, by, kind, text, steps?, duration_s?, offer?,
 undo_until?, option?, mentions?}`, `option` being the chosen answer's id on an `answered` event; a
 standing order's task names its run in `came_from.run`. A person on a task (`owner`, `done_by`, `came_from` and
 `created_by` of kind `person`) is named, in every answer that carries the task, by the
@@ -1438,14 +1544,38 @@ take it the same way; whoever asked owns it, work
 from the Factory or a standing order goes to the workstream's default owner, and a
 group named without an id joins that workstream's group of the same name and kind.
 `_task_update {ws, id, rev, ...change}` `PATCH If-Match: rev` (`edit`; rev 0 for a
-Factory task's first overlay) takes any of `title`, `request`, `owner` (hand on),
+Factory task's first overlay) takes any of `title`, `request`, `owner` (send alone),
 `waiting_on` (same workstream, never itself, never a circle: 422), `due`, `group`
 (null clears), `state`, `state_reason`, `results`, `check`, `ask` (null clears) and
 `move_to` (another workstream, edit on both; the thread moves with it). Only the owner
 ticks a person task (`state` `done`). Stopping (`state` `stopped`) and `move_to` are the
 task owner's or whoever looks after the workstream's (its steward, or full access);
 anyone else gets 403 "only the task's owner or whoever looks after this workstream can
-stop or move it". TASKS START BY THEMSELVES WHEN THEIR WAITS CLEAR (hello
+stop or move it".
+
+- Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
+  which sends `PUT .../follow` and returns `{following}`. A person who can read
+  a task can set this private preference. Changes to the task still use the
+  existing task event stream. Subsequent comments by others appear in
+  `for_you`, and other thread changes in `follow_updates: {count,last}`.
+  Opening the thread with `seen:true` clears both unread summaries.
+- Hello `workstream_task_transfer` advertises
+  `workstream.tasks.transfer {ws,id,rev,owner_id}`. It sends
+  `POST .../transfer` with If-Match and returns the task. The current owner or
+  an organization operator with edit and governance access can transfer it
+  to a member who can edit the workstream. The owner, revision, and handoff
+  line change in the same transaction. The legacy `owner` patch has the same
+  permission checks. Legacy Everyone remains collective ownership for editors.
+- Hello `workstream_task_wont_do` advertises
+  `workstream.tasks.transition {ws,id,rev,state:"wont_do",reason?}`. It sends
+  `POST .../transition` with If-Match and returns the task with its owner and
+  optional `state_reason`. Existing stop permissions apply. Open Asks close,
+  and any dependent task still needs completed work.
+- Hello `workstream_task_spend` advertises optional `spend_usd` on task
+  reads. It reports the settled task working-conversation spend or a visible
+  Factory job's recorded lifetime spend, when a positive amount is known.
+
+TASKS START BY THEMSELVES WHEN THEIR WAITS CLEAR (hello
 `org_task_starts`; owner decisions 2026-11-17, 1): when a tick or a run's `done` finishes
 the last thing an Afi task waited on, and the task starts by itself, the server starts Afi
 on it inside that same write, with the rights of whoever finished the work, and its thread
@@ -1543,6 +1673,23 @@ on the Ask `order:<run>` "Run … now?" (go, skip, not_right). Go starts the wor
 agent on the server as whoever answered; skip and not_right leave it `stopped` with the
 reason. A change relays part `orders`.
 
+ORGANIZATION ORDER TRUST (hello `org_order_trust` and the selected server's
+`trust_overrides: true` from `factory.org_workstream_orders`).
+`factory.org_orders.change {connection, ws, id, rev, trust}` patches one order
+with `If-Match: rev`. The steward can select `asks_first`, `earning`, or
+`trusted`. The returned order and list rows carry `trust` (effective under
+current workstream rules) and optional `trust_override` (steward selection).
+Asks first and earning require an Ask. Trusted still requires the existing
+start-without-asking spend rule. Pending Asks still belong to their task owners.
+A change relays part `orders`.
+
+`orders.events {connection, ws, id}` reads `GET /v1/workstreams/{ws}/orders/{id}/events`
+with workstream read access. It returns `{events: [{kind: "trust_changed",
+order_id, actor, at, previous_trust, new_trust, rev}]}` in revision order.
+The previous rung is the prior override, or the effective rung before the first
+override. Trust changes and audit entries commit together, and repeat writes
+of the same override at the current revision are idempotent.
+
 A REQUEST INTO ANOTHER WORKSTREAM (hello `org_workstream_requests`; Workstreams final
 spec, flow 7). `factory.org_workstreams_requestable {}` `GET /v1/workstreams/requestable`
 answers `{workstreams: [{id, name, parent?, in, receiver?}]}`: every open workstream
@@ -1569,6 +1716,20 @@ four. `factory.org_welcome {}` `GET /v1/me/welcome` is the caller's "added you t
 `factory.org_welcome_seen {}` was sent. `factory.org_person_remove {handle}` `DELETE /v1/people/{handle}/sessions`
 is the operator removing someone: their workstreams go to the operator and the tasks they owned arrive in the
 operator's Handed to you.
+
+`factory.link_copy {factory, id}` takes a listed access link ID. It reports the
+link's current `entry.status` and only copies if the link is open and the engine still
+holds its secret for this sign-in. On `outcome: "not_copied"`, invite links can
+return `replacement: {name?, max_uses, login?, duration_seconds?}`. Use these
+choices to prefill a separate, explicit `factory.link_create` with a fresh expiry.
+An expired, used-up or revoked link is never reopened. The original `{factory, ref}`
+retry form continues to address an opaque held copy.
+
+Personal sign-ins use `factory.org_sessions {connection}` (`GET /v1/me/sessions`).
+The response has `factory` and `sessions: [{id, device, created, last_seen, current}]`,
+limited to the caller. `factory.org_sessions_end_others {connection}`
+(`POST /v1/me/sessions/signout-others`) returns `{factory, signed_out}` and preserves
+the current sign-in.
 
 An engine whose hello carries `org_workstream_decisions` adds Asks, views and decisions
 (Workstreams final spec, "Working with other people"). A task's `ask` is its OWNER's
@@ -1823,6 +1984,15 @@ The job title alone supplies the draft PR title. Existing jobs are not rewritten
 The method, reply, `factory.job_actions` hello feature and error codes are unchanged.
 Factories without the separate-title capability retain their prior behavior.
 
+With hello feature `factory.chat_handoff`,
+`factory.chat_handoff {agent, factory, repo, title, assignee, text?, …}` takes
+the backlog options for `factory.job_create` (including `folder` in place of
+`repo`, `workstream`, and the optional retry `key`). It requires a named,
+locally held chat and an assignee. The job carries the source chat reference
+and its saved person and agent messages under the existing job text limit.
+The Factory applies the ordinary create permissions. The handoff queues the
+job in the backlog and spends nothing. The normal job-start flow applies.
+
 `factory.job_create` also accepts these optional fields. Engine capabilities are
 `create_issue`, `create_group` (group and milestone), `create_budget`,
 `create_key`, `create_split_from` and `job_context` (the separate attachment write
@@ -2065,6 +2235,12 @@ Pause with `conflict` and “<job> is not running”; a stopped job refuses Resu
 with `conflict` and “<job> is not paused”. A refusal changes neither the job nor
 its activity record and starts no model round. Stop committed before Resume wins.
 No additional hello feature is needed; desks still send the same `expect` shape.
+
+`factory.jobs_pause_all {connection}` (`POST /v1/jobs/pause-all`) applies the single-job
+pause to each visible queued, running or pauseable decision job on that Factory.
+It returns `{paused: [job_id], refused: [{job, reason}]}`. It checks each job
+separately and preserves the single-job pause rules, including revision checks on
+decisions.
 
 The job's person may use these actions. `can.hold` permits a queued or running
 job, excluding a job waiting for a person, finished or publishing; `can.resume`
@@ -3022,6 +3198,10 @@ removes them. The engine keeps them in memory for its lifetime and the chat's
 | `media.list` | `{agent, cursor, limit}` | `MediaPage` |
 | `media.resolve` | `{agent, expect_version, path}` | `MediaResult` |
 
+A media source may carry `task_id` (the recorded task reference, as in task reads) and `step_id`
+(the producer's step ID). Both are present only when recorded together at the
+task's tool invocation.
+
 ## members methods
 
 | method | params | result |
@@ -3047,6 +3227,12 @@ removes them. The engine keeps them in memory for its lifetime and the chat's
 | `memory.applies` | `in.MemoryAppliesAsk` | `MemoryScopeSnapshot` |
 | `memory.forget` | `in.crewID` | `Empty` |
 | `memory.list` | `{limit}` | `MemoriesResult` |
+| `memory.remember` | `in.MemoryNoteParams` | `Memory` |
+
+`memory.remember {text}` is a direct Settings write under the profile's existing
+`remember` permission. It stores a person-authored memory for the user everywhere
+and returns the saved `Memory`, including the existing row if the note is already
+saved. It requires no chat and runs no model.
 
 ## models methods
 
@@ -3130,6 +3316,8 @@ its organisation's server, raises none.
 
 | method | params | result |
 |---|---|---|
+| `orders.archive` | `in.OrderArchiveParams` | `OrderResult` |
+| `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
 | `orders.list` | `{agent}` | `OrdersResult` |
@@ -3142,6 +3330,14 @@ its organisation's server, raises none.
 | `orders.run` | `{id, run, verdict}` | `OrderResult` |
 | `orders.runs` | `{id, limit}` | `RunsResult` |
 | `orders.stop` | `in.orderAt` | `OrderResult` |
+
+`orders.archive_preflight {id}` returns the order's revision as `rev`
+and its running, queued and approval-waiting runs in the archive preflight
+shape. A standing order can be the source of a workstream task. Those tasks
+keep their existing person or everyone owner. `orders.archive {id, rev}`
+checks the revision, retains the order and history, skips unstarted runs and
+requests a stop for runs already in hand. The reply wraps the order in `{order}` with
+`state: "stopped"` and the optional `archived_at` timestamp.
 
 Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
 It is the recorded finish time minus the recorded start time. Waiting runs
@@ -3295,11 +3491,18 @@ request at the stated route. Review the draft before saving it with
 | `rules.list` | `{}` | `RulesResult` |
 | `rules.remove` | `in.crewID` | `Empty` |
 
+`rules.list` includes `answered_at` on a saved permission answer when the answer's
+UTC timestamp was recorded. Older rules without that fact omit it.
+
 ## search methods
 
 | method | params | result |
 |---|---|---|
 | `search.all` | `{limit_per_group, query}` | `GroupsResult2` |
+
+A message hit carries its stored `role` and carries `tool_name` if supplied by
+the source. The conversation index continues to rank visible prose. Other
+result kinds omit both fields.
 
 With hello feature `search.jobs`, `search.all` includes a `job` group alongside
 `agent`, `crew`, `task` and `message`, including empty groups (`hits: []`).
@@ -3632,6 +3835,14 @@ the step was said (the same meter as `agents.budget.get`'s `engine.spent_usd`,
 which can be ahead of the saved `Agent.spent_usd`); zero or unknown readings and
 history rows omit it, and absence means the engine did not say.
 
+Hello feature `turn.usage` advertises optional `turn.done.usage`, with
+`input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage
+reported by completed stretches of that live turn. A figure with no reading
+is absent. The receipt is an event and has no transcript replay guarantee.
+Hello feature `turn.caveat` advertises optional `caveat: {kind: "partial_result",
+entry}` on `turn.done` and on the associated error or stop transcript receipt.
+The entry id names the retained answer from that unsuccessful turn.
+
 ## Slash catalogue commands and forms
 
 `slash.catalog` lists the shared terminal vocabulary; the table is 54 commands, 93 rows, 31 aliases.
@@ -3900,10 +4111,19 @@ Example row: `{"cell":"01M7H89T8KA9W804DZX67NFAAT","title":"Todo CLI in
 Python","here":false,"status":"running","crew":"da48d479ea82","crew_name":"Todo
 crew","crew_manager":true,...}`.
 
-Starting on a paired computer. `chats.start {destination, text, model}`
+Starting on a paired computer. `chats.start {destination, text, model, folder?, attachments?}`
 returns `{estimate: {usd, approval, expires_at}}` before any chat runs. The estimate
 covers one model exchange using the destination catalog's prices (8,000 input
-tokens for context and tools plus the message, and 2,000 output tokens). Actual
+tokens for context and tools plus the message, and 2,000 output tokens). The
+estimate reserves additional input for the optional folder and attachment
+context. The initiating engine advertises `chats.start_context`; the destination
+must support the same context fields. The destination resolves the folder using its ordinary workspace
+resolution. Attachments use the same source shape as `agents.create`. Picked
+file paths are absolute on the origin, and regular files (up to 32 KiB combined)
+are sent as bytes and saved under the destination chat's attachments directory.
+Links and pasted text travel with the same request. The paired request size
+limit still applies. Approval binds the resolved folder and the file contents.
+Actual
 charges depend on usage and the destination's usual spending limits apply. Send
 the identical request with `approval` after the user approves. The destination
 rechecks Type and creates the chat using its own workspace and approval policy.
@@ -4394,6 +4614,9 @@ The optional `plugins` hello feature enables these methods. They use
 | method | params | result |
 |---|---|---|
 | `plugins.list` | `{}` | `PluginsResult` |
+| `plugins.mcp_list` | `{}` | `MCPServers` |
+| `plugins.mcp_add` | `in.MCPServerSpec` | `MCPServer` |
+| `plugins.mcp_update` | `in.MCPServerUpdate` | `MCPServer` |
 | `plugins.describe` | `in.PluginID` | `PluginDescription` |
 | `plugins.connect_browser` | `in.PluginBrowserParams` | `PluginBrowserResult` |
 | `plugins.cancel` | `in.PluginID` | `Empty` |
@@ -4402,7 +4625,40 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
 
+### Custom MCP connections
+
+Hello's `plugins.mcp_connections` adds four methods to saved MCP settings.
+
+| method | params | result |
+|---|---|---|
+| `plugins.mcp_connect` | `in.CustomMCPConfig` | `CustomMCPServer` |
+| `plugins.mcp_tools` | `in.PluginID` | `MCPToolsResult` |
+| `plugins.mcp_set_tool` | `in.MCPToolSet` | `CustomMCPServer` |
+| `plugins.mcp_remove` | `in.MCPRemove` | `Empty` |
+
+Save HTTP settings with the existing address field. Save stdio settings with
+`transport: "stdio"` and an empty address. To connect, send `{id, rev}` with
+`headers?` for HTTP or `command, args?, env?` for stdio. For reconnecting the
+same saved revision, also send its `connection_rev`. Connection replies and
+the optional `connections` in `plugins.mcp_list` carry only
+`{id, rev, connection_rev}`. Transport settings passed to connect are write-only.
+A settings edit requires a fresh connection for the new revision.
+
+`plugins.mcp_tools {id}` fetches the live MCP list and returns
+`{tools: [{name, enabled}]}`. New connections start with every tool disabled.
+Set one tool with `{id, connection_rev, tool, enabled}` and use the returned
+connection revision for the next write. Custom tools are classified as acts, so the saved Yes, Ask first or Off
+choice goes through the usual acts approval gate. Off blocks connections from discovering or calling tools.
+`plugins.mcp_remove {id, rev}` clears the saved server and its credentials.
+
 `plugins.list` returns `{plugins, providers, featured, featured_words}`.
+
+Saved MCP server settings are profile-local. `plugins.mcp_list` returns
+`{servers: [{id, rev, name, address, access}]}`. Add supplies `name`,
+`address` and `access` (`yes`, `ask` or `off`) and returns the saved server.
+Update supplies those same choices with `id` and the read `rev`. An address
+is HTTPS or loopback HTTP without URL credentials, query or fragment. Saving
+records configuration and access without contacting the server or arming tools.
 Each plugin has `id, name, kind, category, blurb, connected, key_checkable`, and optionally
 `account, key_env, expired, connected_at, key_saved_at, ask: {label, answers?},
 key_hint: {words, url?}, also_key, local_login: {account, source}`.
@@ -4534,11 +4790,21 @@ It has no plugin call history; a Lately section remains absent.
 Hello feature `knowledge` exposes the same opt-in profile vault as Memory → Knowledge.
 Errors contain no source text or credentials. Stale mutations return `conflict`.
 
+Hello feature `knowledge.search_files` exposes one hit per kept file,
+`{id, title, folder, snippet, file: {workstream, id, name?}}`. Search matches
+the saved words before compilation and visible citations after compilation.
+The outer ID identifies the captured source. Open the original using the
+nested file locator and its ordinary workstream access checks.
+Hello feature `knowledge.next_run` exposes optional `build.next_run_at` in
+`knowledge.snapshot`. This is the local worker’s currently armed timer while
+learning is enabled. A wake can bring the next pass forward.
+
 | method | params | result |
 |---|---|---|
 | `knowledge.snapshot` | `{}` | revision, enabled, build counters, pending, model, page heads |
 | `knowledge.read` | `{id}` | current Page including sections, evidence and links |
-| `knowledge.search` | `{query, limit?}` | full-text hits; no model call |
+| `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
+| `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
 | `knowledge.recall` | `{question, scope?}` | answer, abstain, citations |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |

@@ -1,5 +1,6 @@
 // Package competence keeps and reads what each model has PROVEN: the checked
-// results of its work, and the undos a person made of it.
+// results of its work, and the undos a person made of it. A companion ledger
+// lets an evidence read report how much completed work had no conclusive check.
 //
 // ── THE LAW ──
 //
@@ -15,8 +16,8 @@
 // change back is the plainest reading of it there is, and it is recorded beside
 // the result it reverses rather than replacing it, so "passed, then undone"
 // stays both of those facts. An undo of work that has no checked result is
-// dropped by every reader: work that finished without a check never counts,
-// and taking it back does not make it count. No door writes an undo today —
+// dropped by every reader: work that finished without a check never counts
+// toward the map. No door writes an undo today —
 // the one undo there is takes back quick tasks, which run no declared check.
 //
 // ── WHY A LEDGER OF ITS OWN ──
@@ -54,14 +55,15 @@ const LedgerName = "checked-results.jsonl"
 // LedgerPath is where the ledger lives for this process's home.
 func LedgerPath() string { return home.Join("v3", LedgerName) }
 
-// The two kinds of row.
+// The checked ledger holds results and undos. The companion holds unchecked work.
 const (
 	// KindResult is a piece of work's checks, as they ran. The latest result
 	// row for an id is the one that stands: a reopened task settles again.
 	KindResult = "result"
 	// KindUndo is a person undoing that work. It marks the result with the same
 	// id when one stands; with none it is no evidence and is dropped.
-	KindUndo = "undo"
+	KindUndo      = "undo"
+	kindUnchecked = "unchecked"
 )
 
 // Outcome is how one check, or one piece of work, came out.
@@ -181,6 +183,13 @@ func Append(path string, record Record) error {
 	return file.Close()
 }
 
+// AppendUnchecked records a completed result with no conclusive check. It
+// stays in a companion file so older engines can still read the checked ledger.
+func AppendUnchecked(path string, record Record) error {
+	record.Kind = kindUnchecked
+	return Append(path+".unchecked", record)
+}
+
 // normalized is a row held to the ledger's own rules: complete, bounded,
 // unambiguous, with no check that is not a pass or a failure and no secret in
 // a command.
@@ -239,10 +248,10 @@ func normalized(record Record) (Record, error) {
 			}
 		}
 		record.Checks = shownChecks(checks)
-	case KindUndo:
+	case KindUndo, kindUnchecked:
 		record.Outcome, record.Ran, record.Checks = "", 0, nil
 	default:
-		return Record{}, fmt.Errorf("a ledger row is a result or an undo, not %q", record.Kind)
+		return Record{}, fmt.Errorf("unknown ledger row kind %q", record.Kind)
 	}
 	return record, nil
 }

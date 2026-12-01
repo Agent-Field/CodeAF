@@ -164,7 +164,7 @@ func newConnectHub(config Config) connectHub {
 }
 
 func (h managerHub) Services() []connectStatus {
-	live := h.manager.Services()
+	live := append(h.manager.Services(), h.manager.CustomMCPServices()...)
 	services := make([]connectStatus, 0, len(live))
 	for _, status := range live {
 		services = append(services, asConnectStatus(status))
@@ -227,6 +227,10 @@ func (h managerHub) ToolCapability(service, tool string) string {
 
 func (h managerHub) MCPTools(ctx context.Context, service string) ([]connect.MCPTool, error) {
 	return h.manager.MCPTools(ctx, service)
+}
+
+func (h managerHub) MCPToolAllowed(service, tool string) bool {
+	return h.manager.MCPToolAllowed(service, tool)
 }
 
 func (h managerHub) MCPCall(ctx context.Context, service, tool string, args json.RawMessage) (string, error) {

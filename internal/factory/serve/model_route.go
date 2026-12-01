@@ -175,6 +175,10 @@ func (m *modelRegistry) admit(h *Handler, bearer string, row bearerRow, space fa
 	if limit, spent := h.spaceMonth(space.ID); spent >= limit {
 		return nil, hostedModelRefusal{http.StatusPaymentRequired, fmt.Sprintf(hostedMonthLimit, limitMoney(limit))}
 	}
+	if err := h.checkOrgMonthlyCap(0); err != nil {
+		status, words := orgMonthlyCapRefused(err)
+		return nil, hostedModelRefusal{status, words}
+	}
 	if entry == nil {
 		entry, err = h.openHostedModel(row, space, capUSD-spent)
 		if err != nil {

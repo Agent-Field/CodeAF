@@ -253,6 +253,9 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 		UpdatedAt: ws.UpdatedAt.UTC().Format(time.RFC3339Nano), Rev: ws.Rev,
 	}
 	withStructure(&out, ws, v)
+	if out.MyRole != "" {
+		out.Glyph, out.Color = ws.Glyph, ws.Color
+	}
 	if out.MyRole == "" {
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}
 		out.NeedsYou, out.Merged, out.Total = 0, 0, 0
@@ -569,7 +572,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if ws.Space && (body.Name != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil) && h.spaceRefused(w, ws) {
+	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil) && h.spaceRefused(w, ws) {
 		return
 	}
 	if !v.canWrite(ws) {
@@ -600,6 +603,17 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		before = cur
 		if body.Name != nil {
 			cur.Name = *body.Name
+		}
+		if look := body.Appearance; look != nil {
+			glyph, err := workstreamMarkChoice(look.Glyph, "glyph", workstreamGlyphs)
+			if err != nil {
+				return nil, err
+			}
+			color, err := workstreamMarkChoice(look.Color, "color", workstreamColors)
+			if err != nil {
+				return nil, err
+			}
+			cur.Glyph, cur.Color = glyph, color
 		}
 		if body.Purpose != nil {
 			cur.Purpose = *body.Purpose
@@ -664,6 +678,20 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	h.writeWorkstream(w, http.StatusOK, saved[ws.ID], v)
 }
 
+// These choices match the desk's icon names and ProjectMark tones.
+var workstreamGlyphs = []string{"folder", "flag", "star", "rocket", "globe", "chart", "branch", "pin", "doc", "runbook", "deck", "app", "kit", "team", "overview"}
+var workstreamColors = []string{"rose", "orchid", "leaf", "peach", "lilac", "sky", "mint", "clay", "sand", "slate", "pink"}
+
+func workstreamMarkChoice(choice *string, field string, allowed []string) (string, error) {
+	if choice == nil {
+		return "", nil
+	}
+	if !slices.Contains(allowed, *choice) {
+		return "", invalidf("unsupported workstream %s", field)
+	}
+	return *choice, nil
+}
+
 // patchedFields names the fields a patch sent, never their words: the record
 // is read by people who may not see the workstream's content tomorrow.
 func patchedFields(body api.WorkstreamPatch) string {
@@ -673,7 +701,7 @@ func patchedFields(body api.WorkstreamPatch) string {
 		sent bool
 	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil},
 		{"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
-		{"links", body.Links != nil}} {
+		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}} {
 		if f.sent {
 			out = append(out, f.name)
 		}

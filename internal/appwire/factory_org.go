@@ -106,6 +106,9 @@ type OrgShare struct {
 // caller's role; "" is the operator's name-only row for someone's private
 // workstream, whose content the server answers 404.
 type OrgWorkstreamSummary struct {
+	// Glyph and Color are the project's saved mark choices, when set.
+	Glyph      string     `json:"glyph,omitempty"`
+	Color      string     `json:"color,omitempty"`
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Stage      string     `json:"stage"`
@@ -331,6 +334,15 @@ type OrgWorkstreamUpdateParams struct {
 	OrgWorkstreamPatch
 }
 
+// WorkstreamAppearanceSetParams replaces the saved glyph and color at Rev.
+type WorkstreamAppearanceSetParams struct {
+	OrgConn
+	WorkstreamID string  `json:"workstream_id"`
+	Rev          int     `json:"rev"`
+	Glyph        *string `json:"glyph"`
+	Color        *string `json:"color"`
+}
+
 // OrgWorkstreamOwnerParams hands a workstream to a person or a team.
 type OrgWorkstreamOwnerParams struct {
 	OrgConn
@@ -494,6 +506,8 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgTeams)
+		hello = withFeature(hello, FeatureOrgTeamSuggest)
+		hello = withFeature(hello, FeatureOrgPersonAskSummary)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, "org_workstream_fold_undo")
@@ -667,6 +681,17 @@ func init() {
 			p.Name = &name
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: p.OrgWorkstreamPatch, IfMatch: strconv.Itoa(p.Rev)}, nil
+	}), ws)
+	methods["workstream.appearance.set"] = filled(orgMethod[WorkstreamAppearanceSetParams, OrgWorkstream]("workstream.appearance.set", func(p WorkstreamAppearanceSetParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.WorkstreamID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Rev < 1 {
+			return OrgRequest{}, Errorf(CodeBadParams, "rev is required: the rev the workstream was read at")
+		}
+		body := map[string]any{"appearance": map[string]*string{"glyph": p.Glyph, "color": p.Color}}
+		return OrgRequest{Method: http.MethodPatch, Path: path, Body: body, IfMatch: strconv.Itoa(p.Rev)}, nil
 	}), ws)
 	methods["factory.org_workstream_delete"] = orgMethod[OrgWorkstreamParams, Empty]("factory.org_workstream_delete", func(p OrgWorkstreamParams) (OrgRequest, error) {
 		path, err := orgWorkstreamPath(p.ID)

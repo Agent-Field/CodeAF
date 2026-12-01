@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── INVITES AND THE JOINER'S WELCOME (workstreams v2 design, J4 and J7) ───
@@ -80,6 +82,15 @@ func orgInvitePath(id string) (string, error) {
 }
 
 func init() {
+	const sessions = "factory.org_sessions"
+	methods[sessions] = orgMethod[OrgConn, api.Sessions](sessions, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/me/sessions"}, nil
+	})
+	const endOthers = "factory.org_sessions_end_others"
+	methods[endOthers] = orgMethod[OrgConn, api.SignedOut](endOthers, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/me/sessions/signout-others"}, nil
+	})
+
 	methods["factory.org_invites"] = orgMethod[OrgConn, OrgInvites]("factory.org_invites", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodGet, Path: "/v1/invites"}, nil
 	})

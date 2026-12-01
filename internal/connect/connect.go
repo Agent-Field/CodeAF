@@ -252,9 +252,10 @@ func sortPlugs(plugs []Plug) {
 // Manager is the one handle the rest of the program holds: it owns the store
 // file, the client credentials, and every connection made with them.
 type Manager struct {
-	store *store
-	creds map[string]ClientCredential
-	plugs []Plug
+	profile string
+	store   *store
+	creds   map[string]ClientCredential
+	plugs   []Plug
 	// github is how GitHub is reached, nil until [Manager.UseGitHub]. GitHub
 	// is not offered without it (github.go).
 	github *GitHubDoors
@@ -272,9 +273,10 @@ func NewManager(profileDir string, creds map[string]ClientCredential) (*Manager,
 		return nil, err
 	}
 	m := &Manager{
-		store: s,
-		creds: make(map[string]ClientCredential, len(creds)),
-		plugs: Registered(),
+		store:   s,
+		profile: profileDir,
+		creds:   make(map[string]ClientCredential, len(creds)),
+		plugs:   Registered(),
 	}
 	// The map is copied so that a caller mutating theirs afterwards cannot
 	// change which services this manager believes it can offer.
@@ -351,6 +353,10 @@ func (m *Manager) offered(service Service) bool {
 // covers what the service asks for today. Any one of them missing is a service
 // that cannot do the work the caller is about to ask for.
 func (m *Manager) Connected(id string) bool {
+	if strings.HasPrefix(id, customMCPPrefix) {
+		_, saved, err := m.customMCP(id)
+		return err == nil && saved.Access != "off"
+	}
 	plug, err := m.plug(id)
 	if err != nil {
 		return false

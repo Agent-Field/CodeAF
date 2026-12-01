@@ -1,6 +1,8 @@
 package appwire
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 
@@ -46,5 +48,47 @@ func init() {
 	methods["factory.org_conversation_share_revoke"] = orgMethod[OrgConversationShareID, Empty]("factory.org_conversation_share_revoke", func(p OrgConversationShareID) (OrgRequest, error) {
 		path, err := conversationSharePath(p)
 		return OrgRequest{Method: http.MethodDelete, Path: path}, err
+	})
+}
+
+// OrgLocalConversationShareParams names an engine-owned local conversation to
+// snapshot. The caller supplies a recipient and never supplies the messages.
+type OrgLocalConversationShareParams struct {
+	OrgConn
+	Agent     string `json:"agent"`
+	Recipient string `json:"recipient"`
+}
+
+type OrgLocalConversationSharer interface {
+	OrgLocalConversationShare(context.Context, string, string, string) (api.ConversationShare, error)
+}
+
+func init() {
+	const method = "factory.org_local_conversation_share"
+	methods[method] = shaped[OrgLocalConversationShareParams, api.ConversationShare](func(e Engine, raw json.RawMessage) (*api.ConversationShare, error) {
+		s, ok := e.(OrgLocalConversationSharer)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not serve %s", method)
+		}
+		var p OrgLocalConversationShareParams
+		if err := decodeStrict(method, raw, &p); err != nil {
+			return nil, err
+		}
+		connection, err := p.id()
+		if err != nil {
+			return nil, err
+		}
+		agent, err := required("agent", p.Agent)
+		if err != nil {
+			return nil, err
+		}
+		recipient, err := orgHandle(p.Recipient)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		out, err := s.OrgLocalConversationShare(ctx, connection, agent, recipient)
+		return &out, err
 	})
 }

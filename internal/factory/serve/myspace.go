@@ -53,6 +53,7 @@ var errSpaceFixed = errors.New("My space is yours alone: it cannot be shared, ha
 var errSpaceNoTasks = errors.New("My space holds no tasks: a task belongs in a workstream, where others can see it. Move this into a workstream, or make the task there")
 
 func (h *Handler) mySpaceRoutes() {
+	h.route("/v1/org/monthly-cap", map[string]http.HandlerFunc{http.MethodGet: h.orgMonthlyCap, http.MethodPut: h.orgMonthlyCap})
 	h.route("/v1/myspace", map[string]http.HandlerFunc{http.MethodGet: h.getMySpace})
 	h.route("/v1/myspace/totals", map[string]http.HandlerFunc{http.MethodGet: h.mySpaceTotals})
 	h.route("/v1/myspace/limit", map[string]http.HandlerFunc{http.MethodPut: h.putMySpaceLimit})

@@ -214,3 +214,58 @@ func testTurnToolSpend(t *testing.T, saved, cost float64) {
 		t.Fatal("history did not replay the tool call")
 	}
 }
+
+func TestTurnDoneReportsMeteredUsageAcrossSteeredStretches(t *testing.T) {
+	conv := &fakeConversation{cost: 17, script: []session.Event{
+		{Kind: session.EventTurnDone, Usage: session.Usage{Input: 10, Output: 2, CostUSD: .25}},
+		{Kind: session.EventTurnDone, Usage: session.Usage{Input: 15, Output: 3, CostUSD: .125}},
+	}}
+	b, rec, agent := workBackend(t, conv)
+	turn, err := b.Send(agent.ID, "check the meter", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := rec.waitFor(t, 5*time.Second, appTurnDone)
+	rec.mu.Lock()
+	done := rec.data[index].(appwire.TurnDone)
+	rec.mu.Unlock()
+	if done.Turn != turn || done.Usage == nil || done.Usage.Input != 25 || done.Usage.Output != 5 || done.Usage.CostUSD != .375 {
+		t.Fatalf("turn receipt = %+v, usage = %+v", done, done.Usage)
+	}
+}
+
+func TestFailedTurnNamesTheAnswerItKept(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		script  []session.Event
+		partial bool
+	}{
+		{"kept", []session.Event{{Kind: session.EventTextDelta, Text: "One check passed."}, {Kind: session.EventError, Err: fmt.Errorf("stream ended")}}, true},
+		{"empty", []session.Event{{Kind: session.EventError, Err: fmt.Errorf("stream ended")}}, false},
+		{"discarded", []session.Event{{Kind: session.EventTextDelta, Text: "Discarded attempt."}, {Kind: session.EventError, Err: fmt.Errorf("stream ended"), Discard: true}}, false},
+		{"recovered", []session.Event{{Kind: session.EventTextDelta, Text: "One check passed."}, {Kind: session.EventRetrying}, {Kind: session.EventTextDelta, Text: "All checks passed."}, {Kind: session.EventTurnDone}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, rec, agent := workBackend(t, &fakeConversation{script: tc.script})
+			if _, err := b.Send(agent.ID, "check the result", ""); err != nil {
+				t.Fatal(err)
+			}
+			index := rec.waitFor(t, 5*time.Second, appTurnDone)
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			done := rec.data[index].(appwire.TurnDone)
+			if got := done.Caveat != nil; got != tc.partial {
+				t.Fatalf("turn done = %+v", done)
+			}
+			if tc.partial {
+				for _, data := range rec.data[:index] {
+					if event, ok := data.(appwire.EntryAdded); ok && event.Entry.Kind == appwire.EntryAnswer &&
+						event.Entry.ID == done.Caveat.Entry && done.Caveat.Kind == "partial_result" {
+						return
+					}
+				}
+				t.Fatalf("caveat names no retained answer: %+v", done.Caveat)
+			}
+		})
+	}
+}

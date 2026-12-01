@@ -115,6 +115,9 @@ func (s *Store) rewriteIn(id string, change func(tx *sql.Tx, seq int64, a *Autom
 		if err != nil {
 			return err
 		}
+		if a.ArchivedAt != nil {
+			return ErrOrderArchived
+		}
 		if err := change(tx, seq, &a); err != nil {
 			return err
 		}
@@ -162,26 +165,37 @@ func (s *Store) Ratify(id string) (Automation, error) {
 // Stop ends an automation for good. It keeps its history and wakes for
 // nothing; the run in hand, if any, is asked to stop.
 func (s *Store) Stop(id string) (Automation, error) {
-	saved, err := s.rewrite(id, func(a *Automation) error {
-		a.Status = StatusStopped
-		a.Next = time.Time{}
-		return nil
-	})
-	if err != nil {
-		return saved, err
-	}
-	active, err := s.queryRuns(`WHERE automation_id = ? AND phase != ?`, id, string(PhaseOver))
-	if err != nil {
-		return saved, err
-	}
-	for _, run := range active {
-		if run.Phase == PhaseAsking {
-			_ = s.passOver(run, LineSkipped)
-			continue
+	return s.stop(id, nil)
+}
+
+// ErrOrderArchived refuses a change to a retained, archived order.
+var ErrOrderArchived = errors.New("the standing order is archived")
+
+// ErrOrderRevision means the order settings changed after they were read.
+var ErrOrderRevision = errors.New("the standing order changed; read it again")
+
+// Archive stops a checked standing order, retaining the order and its history.
+func (s *Store) Archive(id string, rev int64) (Automation, error) {
+	return s.stop(id, &rev)
+}
+
+func (s *Store) stop(id string, archiveRev *int64) (Automation, error) {
+	return s.rewriteIn(id, func(tx *sql.Tx, seq int64, a *Automation) error {
+		now := s.now()
+		if archiveRev != nil {
+			if *archiveRev < 1 || a.Revision != *archiveRev {
+				return ErrOrderRevision
+			}
+			a.ArchivedAt = &now
 		}
-		_ = s.RequestStop(run.ID)
-	}
-	return saved, nil
+		a.Status, a.Next = StatusStopped, time.Time{}
+		if _, err := tx.Exec(`UPDATE runs SET phase = ?, finished_ms = ?, outcome = ?, line = ?, seq = ? WHERE automation_id = ? AND phase IN (?, ?)`,
+			string(PhaseOver), ms(now), string(OutcomeSkipped), LineSkipped, seq, id, string(PhaseAsking), string(PhaseQueued)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE runs SET stop = 1, seq = ? WHERE automation_id = ? AND phase = ?`, seq, id, string(PhaseRunning))
+		return err
+	})
 }
 
 // SetTrust puts the ladder where the person says: trusted at once, or back to

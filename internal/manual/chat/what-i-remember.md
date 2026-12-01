@@ -719,6 +719,9 @@ is refused. Adding the same file again with the same words does nothing new;
 after you edit the file, adding it keeps the new words beside the old. A guide
 built from a file leads back to that file, not to a chat. Removing a file from
 Files does not take its words out of the Library; delete the guide for that.
+The Library can search kept files before learning has written a guide, and
+search their published citations once learning has processed them. Opening
+the original file uses the workstream’s usual access rules.
 The other way round, a Files shortcut can open a Library page: Copy Link on
 the page, then New › Shortcut to a File Elsewhere… in Files, and paste it.
 
@@ -792,3 +795,10 @@ Use `/remember` to recreate the rules you still want at their intended scope;
 use `/automations` for schedules. No rules or schedules are imported automatically.
 A remote home has its own report and acknowledgement; headless work does not
 consume the notice. A home with no old items says nothing.
+
+## Add a memory note directly from Settings
+
+A desktop client that offers **Add a note** in Settings can save a line for you
+everywhere, without opening a chat. Your profile's `remember` permission must
+allow the write. The note appears under your saved memories and can be forgotten
+there. Writing it makes no model call.

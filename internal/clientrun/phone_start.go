@@ -122,7 +122,7 @@ func (r *Runner) startPrice(p clientproto.Start) (float64, string) {
 		if model.ID != p.Model {
 			continue
 		}
-		usd, err := appwire.EstimateChatStartUSD(model, p.Prompt)
+		usd, err := appwire.EstimateChatStartUSD(model, p.Prompt, 0)
 		if err != nil {
 			return 0, "price_unknown"
 		}

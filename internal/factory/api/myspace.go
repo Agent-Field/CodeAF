@@ -152,3 +152,19 @@ type WorkChatCounts struct {
 	Total   int `json:"total"`
 	Running int `json:"running"`
 }
+
+// OrgMonthlyCapMaxUSD is the largest organization cap the operator may save.
+const OrgMonthlyCapMaxUSD = 1_000_000
+
+// OrgMonthlyCapPut sets the UTC calendar-month limit. Zero stops new spend.
+type OrgMonthlyCapPut struct {
+	LimitUSD *float64 `json:"limit_usd"`
+}
+
+// OrgMonthlyCap is visible only to operators. The cap is absent until set.
+type OrgMonthlyCap struct {
+	Month    string   `json:"month"`
+	LimitUSD *float64 `json:"limit_usd,omitempty"`
+	SpentUSD float64  `json:"spent_usd"`
+	AtLimit  bool     `json:"at_limit"`
+}

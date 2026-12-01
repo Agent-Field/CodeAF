@@ -187,3 +187,114 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestArchivePreviewNamesAgentAndEnabledOrdersWithoutStoppingThem(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.serverMode(t, func(context.Context, AgentTurn) (AgentTurnEnd, error) { return AgentTurnEnd{}, nil })
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	var on, off api.WorkstreamOrder
+	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{
+		When: "every 1h", Zone: "UTC", Does: "Review the project.", Title: "Review",
+	}, 201, &on)
+	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{
+		When: "every 1h", Zone: "UTC", Does: "Summarize the project.", Title: "Summary",
+	}, 201, &off)
+	disabled := false
+	o.do(t, "santosh", "PATCH", path+"/orders/"+off.ID, off.Rev, api.WorkstreamOrderPatch{On: &disabled}, 200, nil)
+	var preview struct {
+		Stops struct {
+			Agent  *struct{ ID, Runner string }
+			Orders []struct{ ID, Title string }
+		}
+	}
+	o.do(t, "santosh", "GET", path+"/archive/keep", -1, nil, 200, &preview)
+	if preview.Stops.Agent == nil || preview.Stops.Agent.ID != ws.ID || preview.Stops.Agent.Runner != factory.AgentRunnerServer ||
+		len(preview.Stops.Orders) != 1 || preview.Stops.Orders[0].ID != on.ID || preview.Stops.Orders[0].Title != on.Title {
+		t.Fatalf("archive preview = %+v", preview)
+	}
+	var read api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &read)
+	var orders api.WorkstreamOrders
+	o.do(t, "santosh", "GET", path+"/orders", -1, nil, 200, &orders)
+	if read.ArchivedAt != "" || read.Rev != ws.Rev || len(orders.Orders) != 2 || !orders.Orders[0].On {
+		t.Fatalf("preview wrote: archived %q, rev %d, orders %+v", read.ArchivedAt, read.Rev, orders)
+	}
+}
+
+func TestOrganizationOrderTrustOverrideKeepsSpendAndOwnerChecks(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.serverMode(t, func(context.Context, AgentTurn) (AgentTurnEnd, error) {
+		return AgentTurnEnd{}, nil
+	})
+	var made api.WorkstreamOrder
+	o.do(t, "santosh", "POST", path+"/orders", -1,
+		api.WorkstreamOrderNew{When: "every 1h", Does: "Read the task list.", BudgetPerRunUSD: 1}, 201, &made)
+	orderPath := path + "/orders/" + made.ID
+	change := map[string]string{"trust": "trusted"}
+	o.do(t, "abir", "PATCH", orderPath, made.Rev, change, 403, nil)
+	o.do(t, "santosh", "PATCH", orderPath, made.Rev, map[string]string{"trust": "unrecognized"}, 422, nil)
+
+	var changed struct {
+		TrustOverride string `json:"trust_override"`
+		Trust         string `json:"trust"`
+		Rev           int    `json:"rev"`
+	}
+	o.do(t, "santosh", "PATCH", orderPath, made.Rev, change, 200, &changed)
+	if changed.TrustOverride != "trusted" || changed.Trust != "asks_first" || changed.Rev != made.Rev+1 {
+		t.Fatalf("changed order = %+v", changed)
+	}
+	o.do(t, "santosh", "PATCH", orderPath, made.Rev, change, 412, nil)
+	o.do(t, "santosh", "PATCH", orderPath, changed.Rev, change, 200, nil)
+
+	var audit struct {
+		Events []struct {
+			Kind          string
+			OrderID       string `json:"order_id"`
+			Actor         string
+			At            string
+			PreviousTrust string `json:"previous_trust"`
+			NewTrust      string `json:"new_trust"`
+		}
+	}
+	o.do(t, "abir", "GET", orderPath+"/events", -1, nil, 200, &audit)
+	if len(audit.Events) != 1 {
+		t.Fatalf("audit = %+v", audit)
+	}
+	event := audit.Events[0]
+	if event.Kind != "trust_changed" || event.OrderID != made.ID || event.Actor != "santosh" ||
+		event.At == "" || event.PreviousTrust != "asks_first" || event.NewTrust != "trusted" {
+		t.Fatalf("event = %+v", event)
+	}
+	o.h.runDueOrders(time.Now().Add(2 * time.Hour))
+	tasks := o.tasks(t, "abir", path)
+	if len(tasks) != 1 || tasks[0].State != factory.TaskNeeds || tasks[0].Ask == nil || tasks[0].Owner.ID == "" {
+		t.Fatalf("trusted order outside spend policy made %+v", tasks)
+	}
+
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	rules := ws.Rules
+	rules.StartWithoutAskingUSD = 2
+	o.do(t, "santosh", "PATCH", path, ws.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+
+	var list api.WorkstreamOrders
+	o.do(t, "abir", "GET", path+"/orders", -1, nil, 200, &list)
+	if !list.TrustOverrides || len(list.Orders) != 1 || list.Orders[0].Trust != factory.OrderTrustTrusted {
+		t.Fatalf("listed orders = %+v", list)
+	}
+	o.do(t, "santosh", "PATCH", orderPath, list.Orders[0].Rev, map[string]string{"trust": "asks_first"}, 200, &changed)
+	if changed.Trust != "asks_first" {
+		t.Fatalf("changed order = %+v", changed)
+	}
+	o.h.runDueOrders(time.Now().Add(4 * time.Hour))
+	tasks = o.tasks(t, "abir", path)
+	if len(tasks) != 2 {
+		t.Fatalf("expected two order tasks, got %+v", tasks)
+	}
+	for _, task := range tasks {
+		if task.State != factory.TaskNeeds || task.Ask == nil || task.Owner.ID == "" {
+			t.Fatalf("override should leave each run with its task owner: %+v", task)
+		}
+	}
+}

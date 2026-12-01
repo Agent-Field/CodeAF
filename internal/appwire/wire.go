@@ -507,6 +507,8 @@ type EntryLink struct {
 }
 
 type Entry struct {
+	// Caveat links an unsuccessful turn receipt to the answer it retained.
+	Caveat *TurnCaveat `json:"caveat,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
 	Link       *EntryLink            `json:"link,omitempty"`
@@ -1092,12 +1094,14 @@ type (
 		ToolFacts
 	}
 	TurnDone struct {
-		Agent     string `json:"agent"`
-		Turn      uint64 `json:"turn"`
-		OK        bool   `json:"ok"`
-		Error     string `json:"error,omitempty"`
-		ErrorKind string `json:"error_kind,omitempty"`
-		Status    int    `json:"status,omitempty"`
+		Caveat    *TurnCaveat `json:"caveat,omitempty"`
+		Usage     *TurnUsage  `json:"usage,omitempty"`
+		Agent     string      `json:"agent"`
+		Turn      uint64      `json:"turn"`
+		OK        bool        `json:"ok"`
+		Error     string      `json:"error,omitempty"`
+		ErrorKind string      `json:"error_kind,omitempty"`
+		Status    int         `json:"status,omitempty"`
 	}
 	AskOpened struct {
 		Ask Ask `json:"ask"`

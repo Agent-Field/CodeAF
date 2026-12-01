@@ -574,6 +574,16 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		if err := h.checkOrgMonthlyCap(0); err != nil {
+			h.workers.mu.RUnlock()
+			if !errors.Is(err, errOrgMonthlyCap) {
+				status, words := orgMonthlyCapRefused(err)
+				h.fail(w, status, words)
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
+			return
+		}
 		pullLooks.Add(1)
 		held, err := h.workers.desk.Pull(worker)
 		h.workers.mu.RUnlock()

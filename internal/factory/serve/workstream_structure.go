@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
@@ -460,11 +461,30 @@ var errNoPolicyChange = errors.New("no change")
 // workstreamArchiveKeep answers what a child could leave in its parent when
 // it is archived, for whoever can read it.
 func (h *Handler) workstreamArchiveKeep(w http.ResponseWriter, r *http.Request) {
-	ws, _, ok := h.findWorkstream(w, r)
+	ws, viewer, ok := h.findWorkstream(w, r)
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusOK, api.WorkstreamArchiveKeep{Parent: ws.Parent, Keep: factory.ArchiveKeep(ws)})
+	out := api.WorkstreamArchiveKeep{Parent: ws.Parent, Keep: factory.ArchiveKeep(ws)}
+	if !ws.Space && ws.ArchivedAt == nil && can(viewer, workstreamItem(ws), acl.VerbManage) {
+		orders, err := h.config.Store.WorkstreamOrders(ws.ID)
+		if h.failed(w, err) {
+			return
+		}
+		stops := &api.WorkstreamArchiveStops{Orders: []api.WorkstreamArchiveOrder{}}
+		for _, order := range orders {
+			if order.On {
+				stops.Orders = append(stops.Orders, api.WorkstreamArchiveOrder{ID: order.ID, Title: order.Title})
+			}
+		}
+		runner := h.agentRunner()
+		if runner == factory.AgentRunnerServer && h.serverAgentServed() ||
+			runner == factory.AgentRunnerDriver && h.workstreamDriver(ws.ID) != nil {
+			stops.Agent = &api.WorkstreamArchiveAgent{ID: ws.ID, Name: "Afi", Runner: runner}
+		}
+		out.Stops = stops
+	}
+	h.write(w, http.StatusOK, out)
 }
 
 // foldWorkstream retains the older parent-only door, using the same complete

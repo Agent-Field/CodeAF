@@ -602,3 +602,30 @@ aside while the other devices supply theirs. Provider keys saved on this compute
 stay here.` Only an explicit yes proceeds (`y` or `yes` in a terminal). Without a
 terminal, `--replace` goes ahead without asking and prints the receipt. With share
 teams off, replacement leaves this computer's teams as they are.
+
+## Preview an agent archive on desktop
+
+The archive preview lists the agent's running work, outstanding tasks, and
+standing orders made in that conversation. Those orders have their own schedules.
+Archive checks the agent's work again when you confirm. Resolve any outstanding
+conversation tasks before putting the agent away.
+
+## Check the price of desktop Organize suggestions
+
+The desktop Organize card can show a price estimate before asking the naming
+model for suggestions. Approve the estimate to make the request. Folder
+suggestions are free. A changed selection or an expired estimate needs a new
+price before the request can run.
+
+## Share a local Afi transcript with an organization member
+
+Use the local transcript's sharing action and choose an organization member.
+The copy contains the saved messages from you and Afi at the time you share.
+The copy is read-only and you can revoke it. The upload can contain up to 200
+messages and must fit within 1 MiB.
+
+## Hand a chat to Factory
+
+Choose the Factory, repository, job title and owner. The job goes into the
+backlog with the named local chat's saved messages and a link to its source.
+Use the Factory's usual start action when you want it to begin.
