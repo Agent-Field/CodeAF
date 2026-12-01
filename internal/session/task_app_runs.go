@@ -131,6 +131,12 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 		view.Waits = append(view.Waits, strconv.FormatUint(id, 10))
 	}
 	a.appRunDetail(&view, appRunRowKey(row), read)
+	// A RUN ROW THAT FAILED OR STOPPED OFFERS RETRY when it kept the
+	// instructions to run again ([Agent.retryRunRow]); one that kept none has
+	// nothing to start.
+	if runRowRetryable(row) && (strings.TrimSpace(view.Brief) != "" || row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Brief) != "") {
+		view.Retryable = true
+	}
 	switch {
 	case row.park != nil || a.taskRouting.isParked(row.ID):
 		view.RoutingState = TaskRoutingBlocked

@@ -1,0 +1,100 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ── Retry on a run row ──────────────────────────────────────────────────────
+//
+// A TASK THE CONVERSATION HANDED OVER IS A RUN, and its row is not a node of
+// this session's tree (task_app_runs.go), so Retry, which re-arms a node,
+// found nothing and answered "no task N in this session" on a row the person
+// could see. A run row that failed or was stopped is retried here: its work
+// starts again, under the row's title and the instructions its store kept, as
+// a fresh run through the same start door every hand-off takes, admission,
+// placement and spend limits included.
+//
+// THE RETRY IS A NEW RUN WITH ITS OWN NUMBER. A run's number is its store's
+// root, and the old store is kept beside the plan for good (planArchivePaths),
+// so reusing the number would give two stores one root and the page would
+// read the old ending over the new attempt. The stopped row stays what it
+// was: what happened to that attempt does not change.
+
+// runRowRetryable says a run row's work can be started again by Retry: it
+// ended without finishing (failed, or stopped by a person or a limit), it is
+// a task's work rather than a job's process, and no program owns it.
+func runRowRetryable(row TaskNotice) bool {
+	return row.State == TaskFailed && row.Kind != TaskKindJob && strings.TrimSpace(row.Program) == ""
+}
+
+// retryRunRow starts a failed or stopped run row's work again as a fresh run
+// ([runRowRetryable] says which rows). Its caller is [Agent.RetryTask], which
+// holds the journal and has checked this agent may start work.
+func (a *Agent) retryRunRow(row TaskNotice) error {
+	if row.State != TaskFailed {
+		return fmt.Errorf("task %d has not failed or stopped, so there is nothing to retry", row.ID)
+	}
+	if name := strings.TrimSpace(row.Program); name != "" {
+		return fmt.Errorf("task %d was %s's work; ask %s for it again", row.ID, name, name)
+	}
+	if !runRowRetryable(row) {
+		return fmt.Errorf("task %d is a process, not a task, and cannot be retried", row.ID)
+	}
+	brief := a.runRowBrief(row)
+	if brief == "" {
+		return fmt.Errorf("task %d kept no instructions to run again", row.ID)
+	}
+	g := a.graph()
+	if chatRunEngine == nil || g == nil || g.planPath() == "" {
+		return errRunRoadUnavailable
+	}
+	id := g.reserve()
+	a.expectRunSource(id, row.Source)
+	title := strings.TrimSpace(row.Title)
+	if title == "" {
+		title = taskPersonTitle(brief)
+	}
+	if err := a.startKnownTaskRun(context.Background(), id, title, brief, nil, a.runRowStand(row, title, brief), ""); err != nil {
+		a.runSources.Delete(id)
+		if refusal := (standsElsewhereError{}); errors.As(err, &refusal) {
+			return refusal
+		}
+		return errors.New(runDidNotStart(id, err))
+	}
+	return nil
+}
+
+// runRowBrief is the instructions a run row's work was given: the row's own,
+// else its task's in the store it ran under, else the ones it waited with.
+func (a *Agent) runRowBrief(row TaskNotice) string {
+	if brief := strings.TrimSpace(row.Brief); brief != "" {
+		return brief
+	}
+	stores, _, closeStores := a.openPlanReadHandles()
+	defer closeStores()
+	key := appRunRowKey(row)
+	for _, store := range stores {
+		if task := store.Task(key); task != nil && strings.TrimSpace(task.Description) != "" {
+			return strings.TrimSpace(task.Description)
+		}
+	}
+	if row.PendingRun != nil {
+		return strings.TrimSpace(row.PendingRun.Brief)
+	}
+	return ""
+}
+
+// runRowStand is where a retried run works: the ground its copy was cut from
+// when it had one, else where the conversation's own task door would put it.
+func (a *Agent) runRowStand(row TaskNotice, title, brief string) taskStand {
+	if row.Copy != nil && strings.TrimSpace(row.Copy.Ground) != "" {
+		return taskStand{dir: row.Copy.Ground, mode: row.Copy.Mode}
+	}
+	if row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Ground) != "" {
+		return taskStand{dir: row.PendingRun.Ground, mode: row.PendingRun.Mode, workspaceSet: row.PendingRun.WorkspaceSet}
+	}
+	return a.taskGroundOrStandingIn(taskSpec{title: title, request: brief, brief: brief, acceptance: taskPersonAcceptance})
+}

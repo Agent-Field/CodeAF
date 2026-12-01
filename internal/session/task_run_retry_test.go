@@ -1,0 +1,84 @@
+package session
+
+import (
+	"context"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+// RETRY WORKS ON A RUN ROW THE PERSON CAN SEE. A run that was stopped before
+// it started (the day's limit, or Stop) is a persisted row, not a node of
+// this session's tree, and Retry on it answered "no task 1 in this session".
+// It now starts the same work again, under the row's title and its own
+// instructions, as a fresh run with its own number; the stopped row stays
+// what it was.
+func TestRetryOnAStoppedRunRowStartsItsWorkAgain(t *testing.T) {
+	littleMemoryHost(t)
+	t.Setenv("CODEAF_TASK_BELT", "bash")
+	double := newBeltRunDouble("done")
+	registerBeltRunEngine(t, double)
+	dir := t.TempDir()
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(cfg *Config) {
+		cfg.Workspace = newTestRepo(t)
+		cfg.Place = Place{Dir: dir}
+		cfg.SessionFile = filepath.Join(dir, placeTranscript)
+		cfg.AskConsent = false
+		cfg.TaskMaxLoad = 0
+		cfg.TaskMinFreeMB = 1 << 40
+	})
+	stop := func(id uint64) {
+		t.Helper()
+		if _, err := agent.Cancel(CancelTask + ":" + strconv.FormatUint(id, 10)); err != nil {
+			t.Fatal(err)
+		}
+		beltRunWaitFor(t, "the stopped run", func() bool {
+			agent.beltMu.Lock()
+			defer agent.beltMu.Unlock()
+			return agent.beltRun == nil
+		})
+	}
+	const brief = "Write verified.txt with W04 verified. Confirm the file contains that line."
+	first, title, _, err := agent.StartTask(context.Background(), brief, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the held row", func() bool {
+		rows := agent.graph().runRows(first)
+		return len(rows) == 1 && rows[0].State == TaskQueued
+	})
+	stop(first)
+	id := strconv.FormatUint(first, 10)
+	stopped, found, err := agent.AppTask(id)
+	if err != nil || !found || stopped.State != "stopped" || !stopped.Retryable {
+		t.Fatalf("stopped row = %+v found %v err %v, want a retryable stopped row", stopped, found, err)
+	}
+	if err := agent.AppTaskAction(AppTaskIntent{ID: id, Action: "retry"}); err != nil {
+		t.Fatalf("Retry on a stopped run row: %v", err)
+	}
+	var again AppTaskView
+	beltRunWaitFor(t, "the retried run", func() bool {
+		rows, err := agent.AppTasks()
+		if err != nil {
+			return false
+		}
+		for _, row := range rows {
+			if row.ID != id && row.Title == title && row.State == "waiting" {
+				again = row
+				return true
+			}
+		}
+		return false
+	})
+	if again.Brief != brief {
+		t.Fatalf("the retry runs %q, want the stopped task's own instructions %q", again.Brief, brief)
+	}
+	if kept, _, _ := agent.AppTask(id); kept.State != "stopped" {
+		t.Fatalf("the stopped row became %q, want it kept as it ended", kept.State)
+	}
+	next, _ := strconv.ParseUint(again.ID, 10, 64)
+	stop(next)
+	if err := agent.AppTaskAction(AppTaskIntent{ID: again.ID, Action: "retry"}); err != nil {
+		t.Fatalf("a second Retry: %v", err)
+	}
+}
