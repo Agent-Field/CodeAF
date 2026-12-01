@@ -593,7 +593,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	var out factory.TaskChange
 	wake := false
 	_, byAgent := agentCallOf(r)
-	_, byAfi := afiCallOf(r)
+	afi, byAfi := afiCallOf(r)
 	var rewaited, autoStarted []factory.WorkstreamTask
 	jobs, err := h.workstreamJobs(r, ws)
 	if h.failed(w, err) {
@@ -649,6 +649,12 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := keepTask(tw, out.Task, rev); err != nil {
 			return err
+		}
+		if byAfi && afi.firstRunTask == tid && t.DoneBy.Kind == factory.TaskByAfi &&
+			t.State == factory.TaskRunning && t.Ask == nil && out.Task.Ask != nil && p.Ask != nil {
+			if err := tw.ObserveTaskAsk(out.Task, now); err != nil {
+				return err
+			}
 		}
 		// What waited on a reopened task waits again (factory.WaitAgain), and
 		// its thread says why.

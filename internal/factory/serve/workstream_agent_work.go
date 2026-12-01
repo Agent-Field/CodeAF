@@ -54,13 +54,14 @@ type agentCallKey struct{}
 // agentCall is who an agent's request is made as: the person's handle and
 // operator standing (their rights), and who it is stamped as on a thread.
 type agentCall struct {
-	handle     string
-	agent      string
-	chat, turn string
-	bot        string
-	only       []string
-	operator   bool
-	by         factory.TaskEventBy
+	handle       string
+	agent        string
+	chat, turn   string
+	firstRunTask string
+	bot          string
+	only         []string
+	operator     bool
+	by           factory.TaskEventBy
 }
 
 func agentCallOf(r *http.Request) (agentCall, bool) {
@@ -97,7 +98,11 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 			return nil, err
 		}
 	}
-	ctx = context.WithValue(ctx, agentCallKey{}, agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy})
+	call := agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy}
+	if !d.goesOn {
+		call.firstRunTask = d.runTask
+	}
+	ctx = context.WithValue(ctx, agentCallKey{}, call)
 	r := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
 	if ifMatch >= 0 {
