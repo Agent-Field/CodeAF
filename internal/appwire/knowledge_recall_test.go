@@ -1,8 +1,11 @@
 package appwire
 
-import (
-	"testing"
-)
+import "testing"
+
+type recallValidationEngine struct {
+	fakeEngine
+	scopedKnowledgeRecall
+}
 
 func TestKnowledgeRecallRequiresAnExplicitScopeAndApproval(t *testing.T) {
 	for _, tc := range []struct{ method, params string }{
@@ -14,7 +17,7 @@ func TestKnowledgeRecallRequiresAnExplicitScopeAndApproval(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s missing", tc.method)
 		}
-		if _, err := m.call(&factoryEngine{}, []byte(tc.params)); wireCode(t, err) != CodeBadParams {
+		if _, err := m.call(&recallValidationEngine{}, []byte(tc.params)); wireCode(t, err) != CodeBadParams {
 			t.Fatalf("%s with %s: %v", tc.method, tc.params, err)
 		}
 	}

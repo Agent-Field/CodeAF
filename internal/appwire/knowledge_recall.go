@@ -85,26 +85,26 @@ func init() {
 		return orgRecallCall[RecallResult](e, p.OrgConn, "/v1/library/recall", p.RecallApproval)
 	})
 	methods[FeatureKnowledgeRecallEstimate] = typed(func(e Engine, p RecallRequest) (*RecallEstimate, error) {
-		if err := checkRecall(&p, "personal"); err != nil {
-			return nil, err
-		}
 		r, ok := e.(scopedKnowledgeRecall)
 		if !ok {
 			return nil, Errorf(CodeUnknownMethod, "this engine does not serve quoted Library recall")
+		}
+		if err := checkRecall(&p, "personal"); err != nil {
+			return nil, err
 		}
 		out, err := r.KnowledgeRecallEstimate(p)
 		return &out, err
 	})
 	methods["knowledge.recall"] = typed(func(e Engine, p RecallApproval) (*RecallResult, error) {
+		r, ok := e.(scopedKnowledgeRecall)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not serve quoted Library recall")
+		}
 		if err := checkRecall(&p.RecallRequest, "personal"); err != nil {
 			return nil, err
 		}
 		if !p.Approve || p.Quote == "" || len(p.Quote) > 128 {
 			return nil, Errorf(CodeBadParams, "approve a current Library recall estimate first")
-		}
-		r, ok := e.(scopedKnowledgeRecall)
-		if !ok {
-			return nil, Errorf(CodeUnknownMethod, "this engine does not serve quoted Library recall")
 		}
 		out, err := r.KnowledgeRecallApproved(p)
 		return &out, err

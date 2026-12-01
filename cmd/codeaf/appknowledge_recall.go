@@ -136,10 +136,10 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	ctx = provider.WithoutStream(provider.WithCallTag(ctx, "auxiliary"))
 	ctx, record := factoryAIAccounting(ctx, settings, cc.Model, "knowledge.recall", nil)
 	state.run.Lock()
+	defer state.run.Unlock()
 	response, err := client.CompleteWithMessages(ctx, []ai.Message{judgeMessage("system", knowledge.ScopedRecallPrompt), judgeMessage("user", string(raw))},
 		ai.WithMaxTokens(knowledge.ScopedRecallTokens), ai.WithTemperature(0), ai.WithJSONMode())
 	record(response)
-	state.run.Unlock()
 	if err != nil {
 		return out, appwire.Errorf(appwire.CodeEngine, "Library recall could not complete: %s", redact.Secrets(plainWords(err.Error())))
 	}
