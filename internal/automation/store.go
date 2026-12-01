@@ -366,6 +366,12 @@ func (s *Store) Update(a Automation) (Automation, error) {
 		// passes, so no change can retarget, upgrade or erase it.
 		a.Origin.Team = current.Origin.Team
 		a.CreatedBy = current.CreatedBy
+		// An edit cannot remove an approved Morning brief's read-only
+		// binding, even when a caller replaces the entire Action.
+		a.Action.MorningBriefProject = current.Action.MorningBriefProject
+		if a.Action.MorningBriefProject == "" && current.Status != StatusProposed && current.IsMorningBrief() {
+			a.Action.MorningBriefProject = current.Workstream
+		}
 		if lookChanged(current.Look, a.Look) {
 			a.Seen, a.Memo = "", ""
 		}

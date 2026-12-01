@@ -32,6 +32,14 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	item.Action = automation.Action{Do: "Summarize the recorded work."}
+	item, err = store.Update(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Action.MorningBriefProject != "the-project" {
+		t.Fatal("editing the action removed the ratified project binding")
+	}
 	item.Status = status
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
 		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask"}, nil
