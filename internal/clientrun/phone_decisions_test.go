@@ -8,8 +8,74 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientproto"
+	"github.com/Agent-Field/codeaf/internal/phonefeed"
 	"github.com/Agent-Field/codeaf/internal/phoneops"
 )
+
+type phoneDecisionFactory struct {
+	appwire.Engine
+	PhoneFactory
+	decide func(phoneops.Batch) phoneops.Result
+}
+
+func (e phoneDecisionFactory) PhoneFactoryDecide(_ context.Context, batch phoneops.Batch) (phoneops.Result, error) {
+	return e.decide(batch), nil
+}
+
+func TestQueuedPersonalFactorySendBackShowsItemStatusInHistory(t *testing.T) {
+	g := newRig(t)
+	grant := g.enroll(t, []string{"asks.list"}, clientproto.MethodDecision, clientproto.MethodWork)
+	c := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(method string, params any, out any) {
+		t.Helper()
+		reply := g.r.liveRead(c, listing, clientproto.LiveRequest{Method: method, Params: mustJSON(params)})
+		if err := json.Unmarshal(reply.Result, out); reply.Error != "" || err != nil {
+			t.Fatalf("%s: error %q, result %s (%v)", method, reply.Error, reply.Result, err)
+		}
+	}
+
+	const note = "Add regression coverage."
+	item := phoneops.Decision{
+		ID: "job:4:decision", Revision: phonefeed.Revision("test gate"), Action: "reject_plan", Text: note,
+	}
+	for i, tc := range []struct{ key, state, reason string }{
+		{"send-back-refused", "refused", "bad_input"},
+		{"send-back-applied", "accepted", ""},
+	} {
+		call := g.queueCall(t, int64(i+1), clientproto.MethodDecision, g.s.Cert().DeviceID(),
+			phoneops.Batch{Key: tc.key, Items: []phoneops.Decision{item}}, true, time.Minute)
+		g.r.cfg.Engine = phoneDecisionFactory{Engine: g.e, decide: func(batch phoneops.Batch) phoneops.Result {
+			if batch.Key == "" || batch.Key == tc.key || batch.NotAfter != call.NotAfter ||
+				len(batch.Items) != 1 || batch.Items[0] != item {
+				t.Fatalf("forwarded Factory batch: %+v", batch)
+			}
+			return phoneops.Result{State: "accepted", Items: []phoneops.Result{
+				{ID: item.ID, State: tc.state, Reason: tc.reason},
+			}}
+		}}
+		if err := g.r.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var receipt phoneops.Result
+		read("phone.receipt", map[string]string{"key": tc.key}, &receipt)
+		if receipt.State != "accepted" || len(receipt.Items) != 1 || receipt.Items[0].ID != item.ID ||
+			receipt.Items[0].State != tc.state || receipt.Items[0].Reason != tc.reason {
+			t.Fatalf("%s receipt: %+v", tc.key, receipt)
+		}
+	}
+	var history phoneops.HistoryPage
+	read("phone.receipts", struct{}{}, &history)
+	if len(history.Rows) != 2 ||
+		history.Rows[0].Key != "send-back-applied" || history.Rows[0].State != "accepted" ||
+		history.Rows[1].Key != "send-back-refused" || history.Rows[1].State != "refused" ||
+		history.Rows[1].Reason != "bad_input" {
+		t.Fatalf("Send back history: %+v", history.Rows)
+	}
+}
 
 func TestPhoneDecisionQueueKeepsWinnerAndRejectsStaleRetry(t *testing.T) {
 	for _, id := range []string{"approve", "crew:approve"} {

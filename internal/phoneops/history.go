@@ -121,6 +121,10 @@ func (j Journal) History(scope string, p HistoryParams, allowed func(string) boo
 			break
 		}
 		row.Kind, row.State, row.Reason = result.Kind, result.State, result.Reason
+		// A one-item decision summary shows the decision's outcome.
+		if len(result.Items) == 1 {
+			row.State, row.Reason = result.Items[0].State, result.Items[0].Reason
+		}
 		out.Rows = append(out.Rows, row)
 	}
 	return out, nil

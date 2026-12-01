@@ -111,7 +111,9 @@ The durable receipt is returned by Org's POST and can be read with
 `GET /v1/phone/receipt?key=...` or Personal `phone.receipt` with `{"key":"..."}`.
 Personal's numbered outcome slot separately settles the signed queue entry.
 A receipt has `state`, optional `reason`, and ordered `items` when a batch
-settled. An item returns its `id`, `state` and optional `reason`,
+settled. The batch's `state: "accepted"` means it was processed. Read each
+item's `state` to check whether its action took effect. An item returns
+its `id`, `state` and optional `reason`,
 `revision`, and `winner`. A winner carries option, words, actor, time and
 source when the authoritative answer is available. Display `winner.actor`
 as a human-readable label (for example, `Santosh · iPhone`). Compare the
@@ -498,6 +500,9 @@ Personal `phone.receipts` and Org `GET /v1/phone/receipts` take optional
 `{v:1,rows,next?}`. Rows carry `key`, `method`, `at`, `state` and
 optional `kind` and `reason`. Use `next` as the next cursor and reload
 on `cursor_reset` (HTTP 409 for Org).
+For a one-item decision, the summary's `state` and `reason` come from that
+item. For a batch with multiple decisions, open the receipt for each
+item's outcome.
 
 The summary belongs to the caller that made the operation. Personal
 additionally checks the current method grant. Use the existing
