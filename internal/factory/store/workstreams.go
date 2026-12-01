@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS spend (
 	job  INTEGER NOT NULL DEFAULT 0,
 	chat TEXT NOT NULL DEFAULT '',
 	key  TEXT NOT NULL DEFAULT '',
-	asker TEXT NOT NULL DEFAULT ''
+	asker TEXT NOT NULL DEFAULT '',
+	crew TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS spend_ws ON spend (ws);
 CREATE UNIQUE INDEX IF NOT EXISTS spend_key ON spend (ws, key) WHERE key <> '';
@@ -178,7 +179,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
-	if err := addSpendAsker(db); err != nil {
+	if err := addSpendAttribution(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -725,20 +726,22 @@ func (st *Store) PutPart(ws, part, id string, rev int, who string, now time.Time
 
 // ── spend ──
 
-// addSpendAsker migrates a P1 ledger in one write transaction so concurrent opens agree on the schema.
-func addSpendAsker(db *sql.DB) error {
+// addSpendAttribution migrates a P1 ledger in one write transaction so concurrent opens agree on the schema.
+func addSpendAttribution(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('spend') WHERE name = 'asker')`).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		if _, err := tx.Exec(`ALTER TABLE spend ADD COLUMN asker TEXT NOT NULL DEFAULT ''`); err != nil {
+	for _, column := range []string{"asker", "crew"} {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('spend') WHERE name = ?)`, column).Scan(&exists); err != nil {
 			return err
+		}
+		if !exists {
+			if _, err := tx.Exec(`ALTER TABLE spend ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -753,6 +756,7 @@ type Spend struct {
 	Chat string
 	// Asker records a guest who prompted a hosted charge billed to By.
 	Asker string
+	Crew  string
 	// Key is the poster's idempotency key: the same key posted twice is kept
 	// once.
 	Key string
@@ -763,8 +767,8 @@ type Spend struct {
 func (st *Store) AddSpend(ws string, s Spend) (float64, error) {
 	var total float64
 	err := st.wsTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker); err != nil {
+		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker, crew) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker, s.Crew); err != nil {
 			return err
 		}
 		return tx.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ?`, ws).Scan(&total)
@@ -859,6 +863,20 @@ func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var usd float64
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND at >= ? AND at < ?`,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// CrewMonthSpend uses the crew fixed on the receipt when the turn ran.
+func (st *Store) CrewMonthSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE crew = ? AND at >= ? AND at < ?`,
 		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }

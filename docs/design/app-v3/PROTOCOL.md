@@ -1297,7 +1297,10 @@ The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
 `at_cap_behavior` to the monthly cap fields above, plus an
 `active_alert_thresholds` list of percentages already reached. A stale revision or month
 refuses the write. Operators manage the organization cap. Project viewers
-can read their project's cap and editors can change it.
+can read their project's cap and editors can change it. Hello
+`crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
+The crew's owner can read and set the cap.
+Receipts attribute new hosted task and chat turns to the crew they ran under.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
 the access-checked project document and effective rules. With
