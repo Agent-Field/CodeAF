@@ -41,7 +41,17 @@ type universalPeopleSearchEngine struct {
 }
 
 func (*universalPeopleSearchEngine) SearchAll(string, int) ([]HitGroup, error) {
-	return []HitGroup{{Kind: "task", Hits: []Hit{{Kind: "task", ID: "t1", Title: "Prioritize launch"}}}}, nil
+	return []HitGroup{{Kind: "task", Hits: []Hit{{Kind: "task", ID: "t1", Title: "Prioritize private notes"}}}}, nil
+}
+
+func (e *universalPeopleSearchEngine) FactoryOrgCall(ctx context.Context, connection string, req OrgRequest, out any) error {
+	if err := e.peopleSearchEngine.FactoryOrgCall(ctx, connection, req, out); err != nil {
+		return err
+	}
+	if work, ok := out.(*api.WorkHome); ok {
+		work.Tasks[0].Title = "Prioritize organization launch"
+	}
+	return nil
 }
 
 func TestSearchAllAddsPeopleOnlyWithAnExplicitOrganization(t *testing.T) {
@@ -58,7 +68,7 @@ func TestSearchAllAddsPeopleOnlyWithAnExplicitOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := scoped.(*GroupsResult2).Groups
-	if len(groups) != 2 || groups[0].Hits[0].Rank != 2 || groups[1].Kind != HitPerson || len(groups[1].Hits) != 1 {
+	if len(groups) != 3 || groups[0].Hits[0].Rank != 2 || groups[0].Hits[0].Title != "Prioritize organization launch" || groups[1].Kind != HitPerson || len(groups[1].Hits) != 1 {
 		t.Fatalf("organization groups = %+v", groups)
 	}
 	hit := groups[1].Hits[0]

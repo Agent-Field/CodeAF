@@ -47,6 +47,10 @@ func init() {
 }
 
 func searchOrgPeople(e Engine, p peopleSearchParams) (*peopleSearchReply, error) {
+	return searchOrgPeopleUsingWork(e, p, nil)
+}
+
+func searchOrgPeopleUsingWork(e Engine, p peopleSearchParams, work *api.WorkHome) (*peopleSearchReply, error) {
 	o, err := factoryOrgOf(e, FeatureOrgPeopleSearch)
 	if err != nil {
 		return nil, err
@@ -92,13 +96,15 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (*peopleSearchReply, error)
 	if viewer == "" {
 		return nil, Errorf(CodeForbidden, "sign in as a person to search related work")
 	}
-	var work api.WorkHome
-	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/work", TaskCrewDoer: p.TaskCrewDoer}, &work); err != nil {
-		return nil, err
+	if work == nil {
+		work = &api.WorkHome{}
+		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/work", TaskCrewDoer: p.TaskCrewDoer}, work); err != nil {
+			return nil, err
+		}
 	}
 	for i := range out.People {
 		person := &out.People[i]
-		person.Related = peopleRelatedWork(work, p.Workstream, factory.NormalizeHandle(person.Handle), viewer)
+		person.Related = peopleRelatedWork(*work, p.Workstream, factory.NormalizeHandle(person.Handle), viewer)
 	}
 	return out, nil
 }

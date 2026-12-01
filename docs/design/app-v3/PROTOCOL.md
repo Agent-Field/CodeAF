@@ -3757,9 +3757,11 @@ The half-open offsets count UTF-16 code units in that field. For a message
 excerpt, `section_start` points to the enclosing Markdown heading's line
 within that same excerpt, when present. Use the hit id to open the result.
 
-Supplying an organization `connection` adds a capped `person` group, via
-`org.people.search` with the same authority and optional `workstream`
-scope for related work. A person hit has their directory handle as `id` and
+With the `search.org` feature, supplying a `connection` searches only that
+organization's visible work. Results include `task`, `workstream` and `person`
+groups. An optional `workstream` limits the matching work and related Asks.
+A task hit carries `workstream` to identify its owning project. The person
+group uses the same caller authority and directory as `org.people.search`. A person hit has their directory handle as `id` and
 `open_asks`, the number of their open Asks addressed to the caller in scope.
 When a connection is supplied, each returned hit also has a one-based
 `rank` across groups. Exact titles or person handles rank first, then

@@ -530,6 +530,9 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
 		hello = withFeature(hello, FeatureOrgLinkPolicy)
 		hello = withFeature(hello, FeatureOrgPeopleSearch)
+		if _, ok := e.(Tidier); ok {
+			hello = withFeature(hello, FeatureOrgSearch)
+		}
 		hello = withFeature(hello, FeatureOrgMentionCandidates)
 		hello = withFeature(hello, FeatureOrgPersonTimeZone)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)

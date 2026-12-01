@@ -23,12 +23,13 @@ const (
 
 // The kinds of a search group.
 const (
-	HitAgent   = "agent"
-	HitCrew    = "crew"
-	HitTask    = "task"
-	HitMessage = "message"
-	HitJob     = "job"
-	HitPerson  = "person"
+	HitAgent      = "agent"
+	HitCrew       = "crew"
+	HitTask       = "task"
+	HitMessage    = "message"
+	HitJob        = "job"
+	HitPerson     = "person"
+	HitWorkstream = "workstream"
 )
 
 // Hit is one search result: what it is, the agent it belongs to, its title,
@@ -38,7 +39,7 @@ type Hit struct {
 	// name, when known. Other result groups omit both.
 	Role       string        `json:"role,omitempty"`
 	ToolName   string        `json:"tool_name,omitempty"`
-	Kind       string        `json:"kind" enum:"agent,crew,task,message,job,person"`
+	Kind       string        `json:"kind" enum:"agent,crew,task,message,job,person,workstream"`
 	ID         string        `json:"id"`
 	Agent      string        `json:"agent,omitempty"`
 	Title      string        `json:"title"`
@@ -53,12 +54,13 @@ type Hit struct {
 	// OpenAsks is the number of open Asks raised by this person and addressed to the viewer.
 	OpenAsks *int `json:"open_asks,omitempty"`
 	// Rank is the one-based position across groups in an organization search.
-	Rank int `json:"rank,omitempty"`
+	Rank       int    `json:"rank,omitempty"`
+	Workstream string `json:"workstream,omitempty"`
 }
 
 // HitGroup is the hits of one kind.
 type HitGroup struct {
-	Kind string `json:"kind" enum:"agent,crew,task,message,job,person"`
+	Kind string `json:"kind" enum:"agent,crew,task,message,job,person,workstream"`
 	Hits []Hit  `json:"hits"`
 }
 

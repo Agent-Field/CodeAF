@@ -2,15 +2,22 @@ package appwire
 
 import (
 	"cmp"
+	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
+// FeatureOrgSearch advertises connection-scoped universal search.
+const FeatureOrgSearch = "search.org"
+
 type searchAllParams struct {
-	Connection string `json:"connection,omitempty"`
-	Workstream string `json:"workstream,omitempty"`
-	Query      string `json:"query"`
-	PerGroup   int    `json:"limit_per_group"`
+	Connection   string `json:"connection,omitempty"`
+	TaskCrewDoer bool   `json:"task_crew_doer,omitempty"`
+	Workstream   string `json:"workstream,omitempty"`
+	Query        string `json:"query"`
+	PerGroup     int    `json:"limit_per_group"`
 }
 
 func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
@@ -25,44 +32,99 @@ func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
 	if p.PerGroup <= 0 || p.PerGroup > 50 {
 		p.PerGroup = 8
 	}
-	groups, err := t.SearchAll(query, p.PerGroup)
-	if err != nil {
-		return nil, err
-	}
-	if p.Connection != "" {
-		people, err := searchOrgPeople(e, peopleSearchParams{
-			OrgConn: OrgConn{Connection: p.Connection}, Query: query, Workstream: p.Workstream,
-		})
+	var groups []HitGroup
+	if p.Connection == "" {
+		groups, err = t.SearchAll(query, p.PerGroup)
 		if err != nil {
 			return nil, err
 		}
-		personHits := HitGroup{Kind: HitPerson}
-		for _, person := range people.People {
-			open := 0
-			for _, related := range person.Related {
-				if related.Kind == "ask" {
-					open++
-				}
-			}
-			title := person.Name
-			if title == "" {
-				title = person.Handle
-			}
-			personHits.Hits = append(personHits.Hits, Hit{Kind: HitPerson, ID: person.Handle, Title: title, OpenAsks: &open})
+	} else {
+		groups, err = searchOrgWork(e, p, query)
+		if err != nil {
+			return nil, err
 		}
-		needle := strings.ToLower(strings.TrimPrefix(query, "@"))
-		slices.SortStableFunc(personHits.Hits, func(a, b Hit) int {
-			return cmp.Or(cmp.Compare(searchRelevance(&a, needle), searchRelevance(&b, needle)), cmp.Compare(a.ID, b.ID))
-		})
-		personHits.Hits = personHits.Hits[:min(p.PerGroup, len(personHits.Hits))]
-		groups = append(groups, personHits)
-		rankSearchHits(groups, needle)
 	}
 	annotateSearchMatches(groups, query)
 	for i := range groups {
 		groups[i].Hits = nonNil(groups[i].Hits)
 	}
 	return &GroupsResult2{nonNil(groups)}, nil
+}
+
+func searchOrgWork(e Engine, p searchAllParams, query string) ([]HitGroup, error) {
+	o, err := factoryOrgOf(e, "search.all")
+	if err != nil {
+		return nil, err
+	}
+	connection := OrgConn{Connection: p.Connection, TaskCrewDoer: p.TaskCrewDoer}
+	conn, err := connection.id()
+	if err != nil {
+		return nil, err
+	}
+	if p.Workstream != "" {
+		p.Workstream, err = orgSegment("workstream", p.Workstream)
+		if err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := factoryCall()
+	defer cancel()
+	var work api.WorkHome
+	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/work", TaskCrewDoer: p.TaskCrewDoer}, &work); err != nil {
+		return nil, err
+	}
+	people, err := searchOrgPeopleUsingWork(e, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, &work)
+	if err != nil {
+		return nil, err
+	}
+	personHits := HitGroup{Kind: HitPerson}
+	for _, person := range people.People {
+		open := 0
+		for _, related := range person.Related {
+			if related.Kind == "ask" {
+				open++
+			}
+		}
+		title := person.Name
+		if title == "" {
+			title = person.Handle
+		}
+		personHits.Hits = append(personHits.Hits, Hit{Kind: HitPerson, ID: person.Handle, Title: title, OpenAsks: &open})
+	}
+	needle := strings.ToLower(strings.TrimPrefix(query, "@"))
+	sortPersonHits := func(a, b Hit) int {
+		return cmp.Or(cmp.Compare(searchRelevance(&a, needle), searchRelevance(&b, needle)), cmp.Compare(a.ID, b.ID))
+	}
+	slices.SortStableFunc(personHits.Hits, sortPersonHits)
+	taskHits := HitGroup{Kind: HitTask}
+	workstreamHits := HitGroup{Kind: HitWorkstream}
+	workNeedle := strings.ToLower(query)
+	for _, task := range work.Tasks {
+		if p.Workstream != "" && p.Workstream != task.WS {
+			continue
+		}
+		if strings.Contains(strings.ToLower(task.Title), workNeedle) {
+			taskHits.Hits = append(taskHits.Hits, Hit{Kind: HitTask, ID: task.ID, Title: task.Title, State: task.State, Workstream: task.WS})
+		}
+	}
+	for _, ws := range work.Workstreams {
+		if p.Workstream != "" && p.Workstream != ws.ID {
+			continue
+		}
+		if strings.Contains(strings.ToLower(ws.Name), workNeedle) {
+			workstreamHits.Hits = append(workstreamHits.Hits, Hit{Kind: HitWorkstream, ID: ws.ID, Title: ws.Name, State: ws.Stage})
+		}
+	}
+	groups := []HitGroup{taskHits, personHits, workstreamHits}
+	for i := range groups {
+		group := &groups[i]
+		slices.SortStableFunc(group.Hits, func(a, b Hit) int {
+			return cmp.Compare(searchRelevance(&a, needle), searchRelevance(&b, needle))
+		})
+		group.Hits = group.Hits[:min(p.PerGroup, len(group.Hits))]
+	}
+	rankSearchHits(groups, needle)
+	return groups, nil
 }
 
 func rankSearchHits(groups []HitGroup, needle string) {
