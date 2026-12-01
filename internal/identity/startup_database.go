@@ -100,7 +100,7 @@ func graphStartupTables() map[string]string {
 		quoted[i] = "'" + string(kind) + "'"
 	}
 	out["events"] += " AND coalesce(kind NOT IN (" + strings.Join(quoted, ",") + "),1)"
-	addStartupIndexes(out, "messages_fts", "services_fts", "facts_fts", "graph_fts")
+	addStartupIndexes(out, "messages_fts", "conversation_fts", "services_fts", "facts_fts", "graph_fts")
 	return out
 }
 
@@ -117,7 +117,7 @@ func automationStartup(path string) (bool, error) {
 }
 
 func knowledgeStartup(path string) (bool, error) {
-	out := startupTables("state", "events", "publications", "receipts", "overrides", "pages", "history_errors", "cursors", "proposals", "source_windows", "claim_keys", "proposal_sources", "watch_terms", "watches", "wakes")
+	out := startupTables("state", "events", "publications", "receipts", "collections", "overrides", "pages", "history_errors", "cursors", "proposals", "source_windows", "claim_keys", "proposal_sources", "watch_terms", "watches", "wakes")
 	// Vault.runPass records a job with nothing in it: unbuilt while memory is off,
 	// waiting once it is on. No other state document, error, source, or
 	// person-edited configuration is startup.
