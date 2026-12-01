@@ -26,3 +26,36 @@ func TestOrgDirectMessagesArePrivateAndRevisioned(t *testing.T) {
 		t.Fatalf("operator read someone else's messages: %+v", thread)
 	}
 }
+
+func TestOrgMentionDeliveryFollowsCommittedVisibleMessage(t *testing.T) {
+	o := newWSOrg(t)
+	path := "/v1/messages/direct/mia"
+	inbox := "/v1/messages/mentions"
+	o.do(t, "santosh", "POST", path, 0, json.RawMessage(`{"text":"Hello","mentions":["abir"]}`), 403, nil)
+	body := json.RawMessage(`{"text":"Hello","mentions":["mia","@MIA"]}`)
+	var sent struct {
+		Message struct {
+			ID       string
+			Mentions []string
+		}
+	}
+	o.do(t, "santosh", "POST", path, 0, body, 201, &sent)
+	o.do(t, "santosh", "POST", path, 0, body, 409, nil)
+	if len(sent.Message.Mentions) != 1 || sent.Message.Mentions[0] != "mia" {
+		t.Fatalf("committed typed mentions: %+v", sent)
+	}
+	var got struct {
+		Notifications []struct {
+			MessageID string `json:"message_id"`
+			Sender    string
+		}
+	}
+	o.do(t, "mia", "GET", inbox, -1, nil, 200, &got)
+	if len(got.Notifications) != 1 || got.Notifications[0].MessageID != sent.Message.ID || got.Notifications[0].Sender != "santosh" {
+		t.Fatalf("recipient notifications: %+v", got)
+	}
+	o.do(t, "abir", "GET", inbox, -1, nil, 200, &got)
+	if len(got.Notifications) != 0 {
+		t.Fatalf("other member notifications: %+v", got)
+	}
+}

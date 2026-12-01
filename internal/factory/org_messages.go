@@ -29,3 +29,14 @@ type OrgMessageSent struct {
 	Revision int              `json:"revision"`
 	Message  OrgDirectMessage `json:"message"`
 }
+
+type OrgMentionNotification struct {
+	Cursor    int    `json:"cursor"`
+	MessageID string `json:"message_id"`
+	Sender    string `json:"sender"`
+}
+
+type OrgMentionInbox struct {
+	Notifications []OrgMentionNotification `json:"notifications"`
+	NextCursor    int                      `json:"next_cursor,omitempty"`
+}

@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS org_direct_messages (
 	doc TEXT NOT NULL,
 	UNIQUE (first, second, position)
 );
+CREATE TABLE IF NOT EXISTS org_message_mentions (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	recipient TEXT NOT NULL,
+	message_id TEXT NOT NULL,
+	sender TEXT NOT NULL,
+	UNIQUE (recipient, message_id)
+);
+CREATE INDEX IF NOT EXISTS org_message_mentions_inbox ON org_message_mentions (recipient, seq);
 `
 
 func directPair(a, b string) (string, string) {
@@ -50,7 +58,15 @@ func (st *Store) SendOrgDirectMessage(expected int, msg factory.OrgDirectMessage
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO org_direct_messages (id, first, second, position, doc) VALUES (?, ?, ?, ?, ?)`, msg.ID, a, b, current+1, doc)
-		return err
+		if err != nil {
+			return err
+		}
+		for _, recipient := range msg.Mentions {
+			if _, err := tx.Exec(`INSERT INTO org_message_mentions (recipient, message_id, sender) VALUES (?, ?, ?)`, recipient, msg.ID, msg.Sender); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -88,6 +104,29 @@ func (st *Store) OrgDirectThread(viewer, peer string, after int) (factory.OrgDir
 			return out, err
 		}
 		out.Messages = append(out.Messages, msg)
+	}
+	return out, rows.Err()
+}
+
+func (st *Store) OrgMentionInbox(viewer string, after int) (factory.OrgMentionInbox, error) {
+	out := factory.OrgMentionInbox{Notifications: []factory.OrgMentionNotification{}}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	rows, err := db.Query(`SELECT seq, message_id, sender FROM org_message_mentions
+		WHERE recipient = ? AND seq > ? ORDER BY seq LIMIT ?`, viewer, after, orgMessagePage)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n factory.OrgMentionNotification
+		if err := rows.Scan(&n.Cursor, &n.MessageID, &n.Sender); err != nil {
+			return out, err
+		}
+		out.Notifications = append(out.Notifications, n)
+		out.NextCursor = n.Cursor
 	}
 	return out, rows.Err()
 }

@@ -62,4 +62,17 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodGet, Path: path + "?cursor=" + strconv.Itoa(p.Cursor)}, nil
 	})
+
+	const mentions = "org.messages.mentions"
+	methods[mentions] = orgMethod[orgMentionParams, factory.OrgMentionInbox](mentions, func(p orgMentionParams) (OrgRequest, error) {
+		if p.Cursor < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "cursor cannot be negative")
+		}
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/messages/mentions?cursor=" + strconv.Itoa(p.Cursor)}, nil
+	})
+}
+
+type orgMentionParams struct {
+	OrgConn
+	Cursor int `json:"cursor,omitempty"`
 }

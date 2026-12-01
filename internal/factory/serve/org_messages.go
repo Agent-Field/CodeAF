@@ -97,12 +97,47 @@ func (h *Handler) orgDirectSend(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "message text must be 1 to 32768 bytes")
 		return
 	}
+	if len(body.Mentions) > 50 {
+		h.fail(w, http.StatusUnprocessableEntity, "a message can carry up to 50 mention references")
+		return
+	}
+	var mentions []string
+	for _, person := range body.Mentions {
+		if factory.NormalizeHandle(person) != peer {
+			h.fail(w, http.StatusForbidden, "only the recipient can see a mention in this conversation")
+			return
+		}
+		mentions = []string{peer}
+	}
 	msg := factory.OrgDirectMessage{
 		ID: "msg_" + uuid.NewString(), Sender: viewer, Recipient: peer,
-		Text: body.Text, SentAt: h.clock().UTC(), Revision: 1,
+		Text: body.Text, Mentions: mentions, SentAt: h.clock().UTC(), Revision: 1,
 	}
 	if h.orgMessageWriteFailed(w, h.config.Store.SendOrgDirectMessage(revision, msg)) {
 		return
 	}
 	h.write(w, http.StatusCreated, factory.OrgMessageSent{Revision: revision + 1, Message: msg})
+}
+
+func (h *Handler) orgMentionInbox(w http.ResponseWriter, r *http.Request) {
+	viewer, ok := h.orgMessageCaller(w, r)
+	if !ok {
+		return
+	}
+	cursor, ok := h.orgMessageCursor(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.config.Store.OrgMentionInbox(viewer, cursor)
+	if h.failed(w, err) {
+		return
+	}
+	visible := out.Notifications[:0]
+	for _, n := range out.Notifications {
+		if h.orgMessageMember(r, n.Sender) {
+			visible = append(visible, n)
+		}
+	}
+	out.Notifications = visible
+	h.write(w, http.StatusOK, out)
 }

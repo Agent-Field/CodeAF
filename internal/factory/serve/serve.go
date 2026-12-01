@@ -417,6 +417,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/members", h.members)
 	h.read("/v1/people/{handle}", h.person)
 	h.route("/v1/messages/direct/{peer}", map[string]http.HandlerFunc{http.MethodGet: h.orgDirectThread, http.MethodPost: h.orgDirectSend})
+	h.read("/v1/messages/mentions", h.orgMentionInbox)
 	h.read("/v1/me/sessions", h.mySessions)
 	h.route("/v1/me/sessions/signout-others", map[string]http.HandlerFunc{http.MethodPost: h.signOutOthers})
 	h.route("/v1/me/sessions/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.deleteSession})
