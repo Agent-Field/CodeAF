@@ -61,6 +61,7 @@ const orgSetupSeat = "org-setup"
 const orgNameMost = 40
 
 func (h *Handler) orgSetupRoutes() {
+	h.route("/v1/org/factory", map[string]http.HandlerFunc{http.MethodPut: h.putOrgFactory})
 	h.route("/v1/org", map[string]http.HandlerFunc{http.MethodGet: h.getOrgProfile, http.MethodPut: h.putOrgProfile})
 	h.route("/v1/org/setup", map[string]http.HandlerFunc{http.MethodGet: h.getOrgSetup})
 	h.route("/v1/org/setup/messages", map[string]http.HandlerFunc{http.MethodPost: h.postOrgSetupMessage})
@@ -101,6 +102,7 @@ func (h *Handler) orgProfile() (api.OrgProfile, error) {
 	if err != nil {
 		return out, err
 	}
+	out.FactoryURL, out.FactoryRevision = p.FactoryURL, p.FactoryRevision
 	out.Description, out.SetUp, out.ByHand = p.Description, p.SetUpAt != nil, p.ByHand
 	// AN ORGANIZATION THAT ALREADY HAS WORK IS SET UP, whoever set it up
 	// and however: a server from before this page never lands its operator

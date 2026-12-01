@@ -78,3 +78,33 @@ func TestJobRetryEstimateRefusesAStepThatCannotUseTheApprovedModel(t *testing.T)
 	})
 	f.post(t, it, "retry/estimate", fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":0.2}`, f.read(t, it).Version), 409)
 }
+
+func TestProofSendBackRequiresQuoteForExactReviewNote(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.h = serve.New(f.seam, f.cfg)
+	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
+	}})
+	rev := f.read(t, it).Version
+	params := func(words, quote string) string {
+		return fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":0.2,"words":%q,"quote_id":%q}`, rev, words, quote)
+	}
+	f.post(t, it, "proof/send-back", params("show the test", ""), 409)
+	f.person = "mei"
+	f.post(t, it, "proof/send-back/estimate", params("show the test", ""), 403)
+	f.person = "sam"
+	w := f.post(t, it, "proof/send-back/estimate", params("show the test", ""), 200)
+	var q api.TaskRetryEstimate
+	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil || q.QuoteID == "" {
+		t.Fatalf("estimate: %s (%v)", w.Body, err)
+	}
+	f.post(t, it, "proof/send-back", params("change the implementation", q.QuoteID), 409)
+	f.post(t, it, "proof/send-back", params("show the test", q.QuoteID), 200)
+	got, err := f.st.Get(it.ID)
+	if err != nil || got.State != factory.StateQueued || got.ModelQuote == nil || got.ModelQuote.USD != .2 ||
+		got.Stream.Phases[got.Stream.Cur].Note != "show the test" || got.Stream.Phases[got.Stream.Cur].RetryModel != "test/retry" {
+		t.Fatalf("proof send-back: %+v (%v)", got, err)
+	}
+}

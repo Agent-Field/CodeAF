@@ -649,6 +649,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_cards_add` | `in.OrgAgentCardsAddParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_stop` | `in.OrgWorkstreamAgentStopParams` | `OrgWorkstreamAgent` |
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
+| `factory.org_factory_attach` | `in.OrgFactoryAttachParams` | `OrgProfile` |
 | `factory.org_profile_set` | `in.OrgProfileSetParams` | `OrgProfile` |
 | `factory.org_setup` | `in.OrgSetupParams` | `OrgSetupView` |
 | `factory.org_setup_send` | `in.OrgSetupSendParams` | `OrgSetupView` |
@@ -811,6 +812,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_reject_plan` | `in.FactoryJobRejectPlanParams` | `FactoryJobActed` |
 | `factory.job_reopen` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_request_changes` | `in.FactoryJobChangesParams` | `FactoryJobActed` |
+| `factory.proof_send_back_estimate` | `in.FactoryProofSendBackParams` | `TaskRetryEstimate` |
+| `factory.proof_send_back` | `in.FactoryProofSendBackParams` | `ActionResult` |
 | `factory.job_answer` | `in.FactoryJobAnswerParams` | `FactoryJobActed` |
 | `factory.job_restore` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_resume` | `in.FactoryJobActionParams` | `FactoryJobActed` |
@@ -832,6 +835,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_step_stop` | `in.FactoryJobStepParams` | `FactoryJobActed` |
 | `factory.job_stop` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.jobs_pause_all` | `in.OrgConn` | `JobsPaused` |
+| `factory.jobs_resume_all` | `in.OrgConn` | `JobsResumed` |
 | `factory.job_unassign` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.issue_comment` | `in.FactoryIssueCommentParams` | `FactoryIssueCommented` |
 | `factory.job_undo` | `in.FactoryJobActionParams` | `FactoryJobActed` |
@@ -881,6 +885,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.repo_facts` | `in.FactoryRepoFactsParams` | `FactoryRepoFacts` |
 | `factory.repo_issues` | `in.FactoryRepoIssuesParams` | `FactoryRepoIssues` |
 | `factory.repo_read` | `in.FactoryRepoReadParams` | `FactoryRepoRead` |
+| `factory.runner_join_command` | `in.FactoryRef` | `FactoryRunnerJoinCommand` |
 | `factory.repo_set` | `in.FactoryRepoSetParams` | `FactoryRepoSetDone` |
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.repos_refresh` | `in.FactoryRef` | `FactoryRepos` |
@@ -892,11 +897,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.routes_test` | `in.FactoryRoutesTestParams` | `FactoryRoutesTried` |
 | `factory.runner_slots` | `in.FactoryRunnerSlotsParams` | `FactoryRunnerSlotsDone` |
 | `factory.runners` | `in.FactoryRef` | `Runners` |
+| `factory.runner_register` | `in.FactoryRef` | `FactoryRunnerRegistration` |
 | `factory.scout` | `in.FactoryScoutParams` | `ScoutLook` |
 | `factory.session_restore` | `in.FactorySessionRestoreParams` | `FactorySessionRestored` |
 | `factory.sessions_store` | `in.FactorySessionsStoreParams` | `Empty` |
 | `factory.sessions_take` | `in.Empty` | `FactorySessionsTaken` |
 | `factory.setup` | `in.FactoryRef` | `FactorySetup` |
+| `factory.setup_readiness` | `in.FactoryRef` | `FactorySetupReadiness` |
 | `factory.setup_back` | `in.FactoryLocalParams` | `FactorySetupView` |
 | `factory.setup_clone` | `in.FactorySetupFolderParams` | `FactorySetupView` |
 | `factory.setup_connect` | `in.FactorySetupConnectParams` | `FactorySetupView` |
@@ -2431,7 +2438,10 @@ No additional hello feature is needed; desks still send the same `expect` shape.
 pause to each visible queued, running or pauseable decision job on that Factory.
 It returns `{paused: [job_id], refused: [{job, reason}]}`. It checks each job
 separately and preserves the single-job pause rules, including revision checks on
-decisions.
+decisions. `factory.jobs_resume_all {connection}` (`POST /v1/jobs/resume-all`)
+uses the single-job Resume door for each visible paused queued or running job.
+It returns `{resumed: [job_id], refused: [{job, reason}]}`. Check the
+`factory.jobs_resume_all` hello feature before binding the action.
 
 The job's person may use these actions. `can.hold` permits a queued or running
 job, excluding a job waiting for a person, finished or publishing; `can.resume`
@@ -5428,3 +5438,44 @@ Connection metadata exposes ID, revision, readiness, connection status and
 read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
 message identifiers filtered by the configured search phrases, or primary
 calendar event IDs and times for the current day in the configured timezone.
+
+
+## Factory setup, proof send-back and period spending
+
+- `factory.org_factory_attach {connection, url, revision}` uses
+  `PUT /v1/org/factory` on the current organization. Its operator saves the
+  HTTPS origin of a separate Factory at the expected revision. The response
+  is the organization profile with `factory_url` and `factory_revision`.
+  Read these fields with `factory.org_profile` first and use revision 0 when
+  absent. Open or verify the target through `factory.attach` and sign in
+  there independently. The organization never forwards its credentials.
+- `factory.setup_readiness {factory}` reads the authenticated Factory's
+  `watched_repos`, `available_repos`, optional `available_read_at`,
+  `online_runners` and `runners_need_provider`. Repository availability is
+  only known as of the successful read time. Runner counts come from the
+  roster's own idle, busy and needs-provider states.
+- `factory.runner_register {factory}` starts this computer's ordinary
+  runner under the held Factory sign-in and returns `{state: "starting"}`.
+  Confirm registration with `factory.runners`. The runner ends with
+  sign-out or engine shutdown. An existing worker on this computer may hold
+  the runner lock. `factory.runner_join_command {factory}` separately returns
+  `{argv, session_arg, join_link}` for the existing CLI. Supply the person's
+  session at the zero-based slot `session_arg`, or run
+  `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
+  join-link secret is returned by the command read.
+- Request changes and Ask for more use the quoted native proof flow. If
+  `can.request_changes` is true on a landed job, call
+  `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.
+  Present the returned estimate and cap. On explicit confirmation call
+  `factory.proof_send_back` with the same inputs and the returned `quote_id`.
+  The quote binds the note, model, cap, caller and job revision, and only
+  an enforcing runner can take the queued prove round. The job retains
+  its existing spend and budget. Refresh `factory.job` after the receipt.
+- The Factory spending read and set support optional
+  `repo_daily_caps_usd` (lowercase owner/repo to USD) and `weekly_limit_usd`
+  (USD). The first replaces the cap map. Null clears either setting. Zero
+  stops new model-capable work in scope. Period settings require the last
+  spending snapshot in `expect` and operator permission. The periods are
+  UTC days and Monday-start UTC weeks. These caps apply to recorded Factory
+  job spend at start and worker admission, in addition to existing limits.
+  Work already leased may settle costs after reaching a cap.

@@ -539,6 +539,9 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamNesting)
 		hello = withFeature(hello, FeatureOrgWorkstreamRules)
 		hello = withFeature(hello, FeatureOrgSetup)
+		hello = withFeature(hello, FeatureOrgFactoryAttach)
+		hello = withFeature(hello, FeatureFactoryJobsResumeAll)
+		hello = withFeature(hello, FeatureFactoryProofSendBack)
 	}
 	return hello
 }

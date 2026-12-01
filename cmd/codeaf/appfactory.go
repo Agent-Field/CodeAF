@@ -200,10 +200,11 @@ type appFactoryHub struct {
 	// docFollow is each followed live document, keyed by connection and
 	// document, and docEvent relays what they carry (appfactory_org_docs.go);
 	// a hub with no docEvent follows none.
-	docFollow map[string]*appDocFollow
-	docEvent  func(name string, data any)
-	jobEvents *appFactoryJobEvents
-	closed    bool
+	docFollow        map[string]*appDocFollow
+	docEvent         func(name string, data any)
+	jobEvents        *appFactoryJobEvents
+	registeredRunner *appRegisteredRunner
+	closed           bool
 }
 
 // newAppFactoryHub is a registry whose HTTP client takes no ambient proxy,
@@ -255,6 +256,7 @@ func (b *appBackend) closeFactories() {
 func (h *appFactoryHub) close() {
 	h.stopJobEvents()
 	h.forgetAll()
+	h.stopRegisteredRunner()
 	h.client.CloseIdleConnections()
 }
 

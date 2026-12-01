@@ -65,3 +65,29 @@ func init() {
 		return p.request("retry_on_files", p.TaskRetryOnFiles)
 	})
 }
+
+// FeatureFactoryProofSendBack is the quoted native proof revision flow.
+const FeatureFactoryProofSendBack = "factory.proof_send_back"
+
+type FactoryProofSendBackParams struct {
+	OrgConn
+	Job int `json:"job"`
+	api.ProofSendBack
+}
+
+func (p FactoryProofSendBackParams) request(path string) (OrgRequest, error) {
+	if p.Job < 1 || p.Rev == nil || *p.Rev < 1 {
+		return OrgRequest{}, Errorf(CodeBadParams, "job and rev are required")
+	}
+	return OrgRequest{Method: http.MethodPost, Path: fmt.Sprintf("/v1/jobs/%d/proof/send-back%s", p.Job, path), Body: p.ProofSendBack}, nil
+}
+
+func init() {
+	const estimate = "factory.proof_send_back_estimate"
+	methods[estimate] = orgMethod[FactoryProofSendBackParams, api.TaskRetryEstimate](estimate, func(p FactoryProofSendBackParams) (OrgRequest, error) {
+		return p.request("/estimate")
+	})
+	methods[FeatureFactoryProofSendBack] = orgMethod[FactoryProofSendBackParams, api.ActionResult](FeatureFactoryProofSendBack, func(p FactoryProofSendBackParams) (OrgRequest, error) {
+		return p.request("")
+	})
+}

@@ -262,3 +262,26 @@ func RetryFailedStep(it *factory.Item, model string, capUSD float64, now time.Ti
 	p.Chat, p.Carry, p.State = "", nil, factory.PhasePending
 	return nil
 }
+
+// QuotedProofSendBack queues a new prove round under the approved model. The
+// job's existing budget and any remaining earlier quote still bound the action.
+func QuotedProofSendBack(it *factory.Item, model, words string, capUSD float64, now time.Time) error {
+	if it.State != factory.StateLanded || it.Publishing || factory.RecoveryPaused(*it) {
+		return StepControlRefusal("proof send-back needs a landed proof")
+	}
+	if approval := factory.JobApproval(*it); approval != nil && approval.State != "waiting" {
+		return StepControlRefusal("this proof already has a decision")
+	}
+	spent := factory.JobLifetimeSpent(*it)
+	if it.Cap <= 0 || spent+capUSD > it.Cap {
+		return StepControlRefusal("the proof cap exceeds the remaining job budget")
+	}
+	if q := it.ModelQuote; q != nil && (q.Hold != "" || capUSD+max(q.ChargedUSD, spent-q.BeforeUSD) > q.USD) {
+		return StepControlRefusal("the proof cap exceeds the remaining approved spend")
+	}
+	if err := SendBackItem(it, words, now); err != nil {
+		return StepControlRefusal(err.Error())
+	}
+	it.Stream.Phases[it.Stream.Cur].RetryModel = model
+	return nil
+}

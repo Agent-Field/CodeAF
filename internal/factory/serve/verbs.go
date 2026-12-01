@@ -25,6 +25,7 @@ func (h *Handler) verbs() {
 	h.postJob("stop", s.Stop != nil, h.guarded("stop", h.stop))
 	h.postJob("pause", s.Hold != nil, h.pauseJob)
 	h.route("/v1/jobs/pause-all", map[string]http.HandlerFunc{http.MethodPost: h.pauseAllJobs})
+	h.route("/v1/jobs/resume-all", map[string]http.HandlerFunc{http.MethodPost: h.resumeAllJobs})
 	h.postJob("resume", s.Hold != nil, h.guarded("resume", h.holdVerb(false)))
 	h.postJob("drop", h.config.Store != nil || s.Dismiss != nil, h.onlyOwner(h.drop))
 	h.postJob("answer", s.Answer != nil, h.notRunAnswer(h.answer))
@@ -65,7 +66,7 @@ func (h *Handler) postJob(verb string, exists bool, action jobAction) {
 func (h *Handler) jobPost(verb string, exists bool, action jobAction) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_, phoneDecision := r.Context().Value(phoneDecisionContext{}).(phoneDecisionRequest)
-		if phoneDecision || verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
+		if phoneDecision || verb == "pause" || verb == "publish_anyway" || verb == ResumeAutoVerb || verb == "sync" || verb == "approve" || verb == "retry_publish" || verb == "merge" || verb == "pr-ready" || verb == "open_pr" || verb == "answer" || verb == "spend_answer" || verb == "reject_plan" || verb == "proof/send-back" || verb == "undo" || verb == "assign_to_me" || verb == "change_assignee" || verb == "assignee" || verb == "unassign" || actVerb(verb) {
 			unlock, err := h.lockConsent()
 			if h.failed(w, err) {
 				return
@@ -916,7 +917,7 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if home.ID != "" && h.teamResourceRefused(w, h.config.Store.CheckProjectTeamExecution(home, body.Repo, pipelineName, "")) {
 		return
 	}
-	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w) ||
+	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w) || h.factoryPeriodRefused(w, body.Repo) ||
 		home.ID != "" && h.projectSpendRefused(w, h.checkProjectMonthlyCap(home.ID, 0))) {
 		return
 	}

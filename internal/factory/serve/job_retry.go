@@ -4,19 +4,33 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
-func (h *Handler) jobRetry(estimate bool) jobAction {
+func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 	return func(w http.ResponseWriter, r *http.Request, it factory.Item) {
 		var body api.JobRetry
-		if !h.decode(w, r, &body, false) {
+		var words string
+		if proof {
+			var input api.ProofSendBack
+			if !h.decode(w, r, &input, false) {
+				return
+			}
+			body, words = input.JobRetry, strings.TrimSpace(input.Words)
+			if words == "" || utf8.RuneCountInString(words) > 4000 {
+				h.fail(w, http.StatusUnprocessableEntity, "say what the proof should show, in at most 4000 characters")
+				return
+			}
+		} else if !h.decode(w, r, &body, false) {
 			return
 		}
 		if body.Rev == nil || *body.Rev < 1 || body.Model == "" || !factory.ModelID(body.Model) ||
@@ -55,7 +69,7 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			h.fail(w, http.StatusConflict, "this job uses a model path without an enforceable quote ceiling")
 			return
 		}
-		if it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(it) || factory.RecoveryPaused(it) {
+		if !proof && (it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(it) || factory.RecoveryPaused(it)) {
 			h.fail(w, http.StatusConflict, "retry needs a settled failed step")
 			return
 		}
@@ -64,8 +78,15 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			h.fail(w, status, words)
 			return
 		}
+		if proof && h.factoryPeriodRefused(w, factory.RepoOf(it)) {
+			return
+		}
 		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
 			input: api.TaskRetry{Model: body.Model, CapUSD: body.CapUSD}}
+		if proof {
+			q.input.Scope = "proof"
+			q.sourceScopeKey = words
+		}
 		if h.teamResourceRefused(w, h.config.Store.CheckJobTeamExecution(it, "")) {
 			return
 		}
@@ -75,10 +96,16 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 				return
 			}
 			text := it.Title + "\n" + it.Body
-			if at := factory.StageIndex(it.Stages, it.Failure.Step); at >= 0 {
-				text += "\n" + it.Stages[at].Ask
+			if proof {
+				text += "\n" + words
+				err = run.QuotedProofSendBack(&it, body.Model, words, body.CapUSD, h.clock())
+			} else {
+				if at := factory.StageIndex(it.Stages, it.Failure.Step); at >= 0 {
+					text += "\n" + it.Stages[at].Ask
+				}
+				err = run.RetryFailedStep(&it, body.Model, body.CapUSD, h.clock())
 			}
-			if err := run.RetryFailedStep(&it, body.Model, body.CapUSD, h.clock()); h.failed(w, err) {
+			if h.failed(w, err) {
 				return
 			}
 			price, ok := h.commentTurnPrice(w, r, commentTurn{model: body.Model}, text)
@@ -98,12 +125,20 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 		quotes := &h.taskRetryQuotes
 		quotes.Lock()
 		approved, found := quotes.items[body.QuoteID]
-		err = lease.NewDoors(h.workers.desk).RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, body.QuoteID, func(now time.Time) error {
+		check := func(now time.Time) error {
 			if !found || !now.Before(approved.expires) || !q.matches(approved) {
 				return errRetryQuote
 			}
 			return nil
-		})
+		}
+		doors := lease.NewDoors(h.workers.desk)
+		if proof {
+			err = h.recordAction(r, it, record.RequestChanges, words, func() error {
+				return doors.SendBackProof(it.ID, *body.Rev, body.Model, words, body.CapUSD, body.QuoteID, check)
+			})
+		} else {
+			err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, body.QuoteID, check)
+		}
 		if err == nil {
 			delete(quotes.items, body.QuoteID)
 		}

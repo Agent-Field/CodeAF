@@ -58,3 +58,12 @@ func TestAnAgentFieldPauseReadsAsTheJobsQuestionWithTheWholePlan(t *testing.T) {
 		t.Fatalf("an answered pause still offers %+v", c)
 	}
 }
+
+func TestNativeProofSendBackIsOfferedToTheJobPerson(t *testing.T) {
+	it := factory.Item{State: factory.StateLanded, Assignee: "sam", Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", State: factory.PhaseDone}},
+	}}
+	if !CanFor(it, "sam").RequestChanges || CanFor(it, "mei").RequestChanges {
+		t.Fatal("the landed proof's send-back must be offered to its person")
+	}
+}

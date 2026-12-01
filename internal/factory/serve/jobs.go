@@ -37,8 +37,10 @@ func (h *Handler) jobVerbs() {
 	h.postJob("start_now", h.seam.Launch != nil, h.guardedStart())
 	h.postJob("run-as-new", stored && h.seam.NewJob != nil && h.seam.Launch != nil, h.onlyOwner(h.runAsNew))
 	h.postJob("run_again", stored && h.seam.Launch != nil, h.guarded("run_again", h.onlyOwner(h.runAgain)))
-	h.postJob("retry/estimate", stored, h.onlyOwner(h.jobRetry(true)))
-	h.postJob("retry", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false)))
+	h.postJob("retry/estimate", stored, h.onlyOwner(h.jobRetry(true, false)))
+	h.postJob("retry", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false, false)))
+	h.postJob("proof/send-back/estimate", stored && h.config.TaskCommentEstimate != nil, h.onlyOwner(h.jobRetry(true, true)))
+	h.postJob("proof/send-back", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false, true)))
 	h.postJob("close", stored && h.workers != nil, h.closeJob)
 	// factory.job_reject on a job whose AgentField run paused is the run's
 	// Reject: the runner that owns the run carries it, then the job ends
@@ -138,7 +140,7 @@ func (h *Handler) pickRefused(w http.ResponseWriter, it factory.Item, pick strin
 // startRefused answers every refusal a start makes before it writes, and true
 // when it refused.
 func (h *Handler) startRefused(w http.ResponseWriter, r *http.Request, it factory.Item) bool {
-	if h.orgSpendRefused(w) {
+	if h.orgSpendRefused(w) || h.factoryPeriodRefused(w, factory.RepoOf(it)) {
 		return true
 	}
 	if h.projectSpendRefused(w, h.checkJobProjectMonthlyCap(it.ID)) {

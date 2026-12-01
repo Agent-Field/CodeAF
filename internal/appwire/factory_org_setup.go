@@ -30,6 +30,10 @@ const OrgSetupSeat = "org-setup"
 
 // OrgProfile is the organization's name, its line, and whether it is set up.
 type OrgProfile struct {
+	// FactoryURL names the separate Factory attached to this organization.
+	FactoryURL      string `json:"factory_url,omitempty"`
+	FactoryRevision int    `json:"factory_revision,omitempty"`
+
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	SetUp       bool   `json:"set_up"`

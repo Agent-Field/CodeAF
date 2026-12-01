@@ -1856,3 +1856,25 @@ A project's Factory policy can require a person to press Merge. Manual only stop
 Use the project's Factory policy to choose which people receive its proof sheets.
 Each recipient must be able to view the project and the proof's repository when
 they read it. Removing a recipient stops delivery. The proof stays on its source job.
+
+## Factory setup and spending limits — attach a Factory, check readiness, pause and resume all
+
+A Factory operator can attach a shared Factory address to the organization.
+Members can read that address and sign in to the Factory with their own account.
+Setup readiness uses the repository list the Factory last read successfully and
+the runner roster, including runners that say they need a model provider.
+
+Pause all applies Pause to each visible running or queued job that can be
+paused. Resume all applies Resume to paused jobs. Both return the result for
+each job and keep the usual permission checks. Request changes and Ask for more
+on a landed proof price the next prove round. Confirm the estimate and cap
+to send your note back for a new decision.
+
+An operator can set a daily job spending cap per repository and a weekly
+job spending limit for the entire Factory. The days use UTC and the week
+starts Monday. Reaching either limit blocks new work in scope. Work a runner
+already took can still report its spending.
+
+Add this computer starts the usual runner under your Factory sign-in.
+Check the runner list to confirm that it joined. Another runner already using
+this computer's worker lock must release it before this runner can start.

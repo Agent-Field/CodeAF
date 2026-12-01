@@ -114,3 +114,63 @@ func TestLiveFactoryJobRetryUsesApprovedModel(t *testing.T) {
 	}
 	t.Fatal("the Factory job retry did not reach approval")
 }
+
+func TestLiveFactoryProofSendBackUsesApprovedModel(t *testing.T) {
+	const model = "deepseek/deepseek-v4.1-flash-1017"
+	g, recorder, launch := liveFactoryLaunchModel(t, model)
+	w := newFactoryWire(t, testFactoryHub(t))
+	local := &w.backend.local
+	local.githubHTTP = (&refusingGitHub{}).client()
+	local.rules = func(context.Context, string, string) (pipeline.File, error) { return pipeline.File{}, os.ErrNotExist }
+	local.parent = func() session.Config { return launch }
+	local.seamHook = func(seam factory.Seam) factory.Seam {
+		seam.GitHub = func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: "owner"}, nil }
+		return seam
+	}
+	var status appwire.FactoryLocalStatus
+	w.must("factory.local_start", map[string]any{"caller": "live"}, &status)
+	if !status.Runner {
+		t.Fatal("the Factory worker did not start")
+	}
+	floor := local.host.floor
+	if err := floor.SetCheckout("acme/api", g.workspace); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	id, err := floor.Add(t.Context(), factory.Item{
+		Title: "Revise the proof", Repo: "acme/api", Tier: factory.TierOwner, Cap: liveFactoryBudget,
+		Assignee: "owner", State: factory.StateLanded,
+		Stream: &factory.Stream{Started: now, Ended: now, Phases: []factory.Phase{
+			{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone, Round: 1},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := floor.Revision(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{
+		"connection": status.Factory, "job": id, "rev": rev, "model": model, "cap_usd": .2,
+		"words": "Read the repository and report one concrete file you found. Then call stage_result with done true, findings 0 and a one-line output. Do not change files.",
+	}
+	var quote api.TaskRetryEstimate
+	w.must("factory.proof_send_back_estimate", params, &quote)
+	params["quote_id"] = quote.QuoteID
+	w.must("factory.proof_send_back", params, nil)
+	for deadline := time.Now().Add(liveFactoryWall); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		item, err := floor.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.State == factory.StateLanded {
+			assertLiveRecorder(t, recorder)
+			return
+		}
+		if item.Failure != nil || item.Question != "" {
+			t.Fatalf("proof send-back stopped at %s: failure=%+v question=%q", item.State, item.Failure, item.Question)
+		}
+	}
+	t.Fatal("the revised proof did not return to the approval gate")
+}

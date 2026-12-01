@@ -587,14 +587,17 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pullLooks.Add(1)
-		projectBlocked := false
+		spendBlocked := false
+		// The lease door invokes this only for a model-capable candidate.
+		periodGate := sync.OnceValues(h.factoryPeriodGate)
 		held, err := h.workers.desk.PullAllowed(worker, func(it factory.Item) bool {
-			allowed := h.checkJobProjectMonthlyCap(it.ID) == nil
-			projectBlocked = projectBlocked || !allowed
+			gate, err := periodGate()
+			allowed := err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
+			spendBlocked = spendBlocked || !allowed
 			return allowed
 		})
 		h.workers.mu.RUnlock()
-		if idle && !projectBlocked && errors.Is(err, lease.ErrNoJob) {
+		if idle && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {

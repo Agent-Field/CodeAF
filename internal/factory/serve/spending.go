@@ -2,7 +2,9 @@ package serve
 
 import (
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -31,6 +33,14 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
+		if len(saved.RepoDailyCapsUSD) > 0 && !h.isOperator(r) {
+			if allow, filter := h.repoAccess(r, slices.Collect(maps.Keys(saved.RepoDailyCapsUSD))); filter {
+				maps.DeleteFunc(saved.RepoDailyCapsUSD, func(repo string, _ float64) bool { return !allow[repo] })
+			}
+			if h.authFailed(w, r) {
+				return
+			}
+		}
 		h.write(w, 200, saved)
 		return
 	}
@@ -42,7 +52,11 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Empty() {
-		h.fail(w, http.StatusUnprocessableEntity, "name at least one of default_budget_usd, auto_start_max_usd and default_model")
+		h.fail(w, http.StatusUnprocessableEntity, "name a spending field to change")
+		return
+	}
+	if body.ChangesPeriodCaps() && body.Expect == nil {
+		h.fail(w, http.StatusUnprocessableEntity, "changing a spending limit requires expect from the last spending read")
 		return
 	}
 	// Every field the patch sends is checked before the lock: the values the
@@ -53,7 +67,7 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 	}
 	clearPhase(w)
 	saved, err := h.config.Store.ChangeSpending(func(cur *factory.Spending) error {
-		if body.Expect != nil && !body.Expect.Same(*cur) {
+		if body.Expect != nil && (!body.Expect.SameDefaults(*cur) || body.ChangesPeriodCaps() && !body.Expect.SamePeriodCaps(*cur)) {
 			return errSpendingMoved
 		}
 		next, err := body.Apply(*cur)
