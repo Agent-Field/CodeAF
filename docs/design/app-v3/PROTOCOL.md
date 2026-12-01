@@ -3252,6 +3252,7 @@ and cancels and joins the initial catalog waiter and wire sender.
 
 | method | params | result |
 |---|---|---|
+| `models.availability` | `{model, agent?}` | `ModelAvailability` |
 | `models.list` | `{}` | `ModelsResult` |
 | `models.pin` | `{ids}` | `SettingsResult` |
 
@@ -5135,3 +5136,5 @@ Organization chat reads can offer `actions.always_off` with
 `always_on_rev` for a guarded change. Conversation share lists return copies
 made by the caller, including the metadata of revoked copies. Library guide
 reads expose the current evidence confirmation date when one was recorded.
+
+Events include `models.availability_changed` for fresh evidence on a named model and provider.

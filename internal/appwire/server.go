@@ -228,6 +228,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)
+	if _, ok := engine.(modelAvailabilityReader); ok {
+		hello = withFeature(hello, FeatureModelAvailability)
+	}
 	if _, ok := engine.(approvalBatchAnswerer); ok {
 		hello = withFeature(hello, FeatureAnswerApprovalBatch)
 	}

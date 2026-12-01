@@ -354,10 +354,11 @@ type appConsentBatchResolver interface {
 }
 
 type appConn struct {
-	consentBatch appConsentBatchResolver
-	hosted       *appHostedLink
-	Note         string
-	Interrupted  []string
+	consentBatch      appConsentBatchResolver
+	modelAvailability appModelAvailabilityReader
+	hosted            *appHostedLink
+	Note              string
+	Interrupted       []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -484,11 +485,15 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	// closes it (below). Boot runs once, before the attach returns.
 	var booted atomic.Pointer[closedAgent]
 	var batchResolver atomic.Pointer[appConsentBatchResolver]
+	var modelAvailability atomic.Pointer[appModelAvailabilityReader]
 	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
 		eng, err := boot(h)
 		if err == nil && eng != nil {
 			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
 				batchResolver.Store(&batch)
+			}
+			if reader, ok := eng.Agent.(appModelAvailabilityReader); ok {
+				modelAvailability.Store(&reader)
 			}
 			if c, ok := eng.Agent.(closedAgent); ok {
 				booted.Store(&c)
@@ -524,6 +529,9 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	conn := appConnOf(loop.Client, release, true)
 	if batch := batchResolver.Load(); batch != nil {
 		conn.consentBatch = *batch
+	}
+	if reader := modelAvailability.Load(); reader != nil {
+		conn.modelAvailability = *reader
 	}
 	if held != nil {
 		// WHAT WATCHES THE KEYBOARD STOPS WITH THE CHAT ([appBackend.watchHeldDriver]).
@@ -2879,6 +2887,12 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	if refused != nil {
 		return 0, refused
 	}
+	if start == nil {
+		if err := appModelRefusal(live); err != nil {
+			return 0, err
+		}
+	}
+
 	// A HOST THAT CANNOT KEEP MARKS IS SENT THE WORDS of a message whose only
 	// extra is its creation context, exactly as it always was: it would drop the
 	// context anyway, and the team is unknown there, which is true.
@@ -3188,6 +3202,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	titles := map[string]string{}
 	for event := range events {
 		switch event.Kind {
+		case session.EventModelAvailability:
+			if event.Availability != nil && live.conn.modelAvailability != nil {
+				live.box.Event(appwire.EventModelAvailability, *event.Availability)
+			}
 		case session.EventModelIdentity:
 			if event.ModelIdentity != nil {
 				var view appwire.Agent

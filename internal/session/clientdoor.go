@@ -913,6 +913,9 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if response != nil && response.Model != "" {
 		actual = response.Model
 	}
+	if purpose == purposeTurn && (err != nil || response != nil && actual == called) {
+		a.observeModelAvailability(called, service, err)
+	}
 	if helper != nil {
 		helper.after(ctx, model, response, held, &reservation)
 		crewTaskOf(ctx).addHelperSpend(response)
