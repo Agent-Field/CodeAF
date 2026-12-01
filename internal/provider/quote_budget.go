@@ -16,8 +16,14 @@ const QuoteOverrunMargin = 0.25
 var (
 	ErrQuotePrompt      = errors.New("prompt costs more than the approved quote")
 	ErrQuoteOverrun     = errors.New("provider charge exceeded the approved quote plus 25%; approve a fresh quote")
+	ErrQuoteUnsupported = errors.New("this provider request has no enforceable quote ceiling")
 	ErrQuoteUnconfirmed = errors.New("provider charge could not be confirmed; approve a fresh quote")
 )
+
+func IsQuoteRefusal(err error) bool {
+	return errors.Is(err, ErrQuotePrompt) || errors.Is(err, ErrQuoteOverrun) ||
+		errors.Is(err, ErrQuoteUnconfirmed) || errors.Is(err, ErrQuoteUnsupported)
+}
 
 type QuoteOverrun struct {
 	QuoteID     string  `json:"quote_id"`
@@ -58,7 +64,7 @@ func QuotedPromptTokenBound(messages []ai.Message) (int, error) {
 		switch m.Role {
 		case "system", "user", "assistant", "tool":
 		default:
-			return 0, errors.New("unsupported role in quoted request")
+			return 0, ErrQuoteUnsupported
 		}
 		count += len(m.ToolCallID)
 		for _, call := range m.ToolCalls {
@@ -67,7 +73,7 @@ func QuotedPromptTokenBound(messages []ai.Message) (int, error) {
 		count += 16
 		for _, p := range m.Content {
 			if p.Type != "text" || p.ImageURL != nil || p.VideoURL != nil || p.InputAudio != nil || p.InputFile != nil {
-				return 0, errors.New("quoted text calls accept only text")
+				return 0, ErrQuoteUnsupported
 			}
 			count += len(p.Text)
 		}
@@ -87,7 +93,7 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 	if q == nil || q.ID == "" || q.Model == "" || q.Model != c.modelFor(request) ||
 		!finiteNonnegative(q.USD) || !finiteNonnegative(q.USD*(1+QuoteOverrunMargin)) ||
 		!finiteNonnegative(q.PromptPerMillion) || !finiteNonnegative(q.CompletionPerMillion) {
-		return nil, errors.New("quoted completion needs an approved budget, matching model and finite prices")
+		return nil, ErrQuoteUnsupported
 	}
 	count, err := QuotedPromptTokenBound(request.Messages)
 	if err != nil {

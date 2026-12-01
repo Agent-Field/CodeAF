@@ -2542,6 +2542,10 @@ func (c *Client) StreamComplete(ctx context.Context, prompt string, options ...a
 			}
 		}()
 
+		if ctx.Value(quoteBudgetContextKey{}) != nil {
+			errs <- ErrQuoteUnsupported
+			return
+		}
 		messages := []ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: prompt}}}}
 		request, err := c.newRequest(messages, append(append([]ai.Option(nil), options...), ai.WithStream()))
 		if err != nil {

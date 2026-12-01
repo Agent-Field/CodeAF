@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // ── A WORKSTREAM'S TASKS ───────────────────────────────────────────────────
@@ -1118,13 +1119,16 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 	if turn.agent == "" {
 		err = h.config.Store.EditWorkstreamTasks(write)
 	} else {
-		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, turn.model, func(p *AgentPersona) error {
+		quote := &provider.QuoteBudget{ID: body.Approval, Model: turn.model}
+		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, quote, func(p *AgentPersona) error {
 			if p == nil || p.ID != turn.agent {
 				return errCommentApproval
 			}
-			if err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd); err != nil {
+			approved, err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd)
+			if err != nil {
 				return err
 			}
+			quote.USD = approved
 			return h.config.Store.EditWorkstreamTasks(write)
 		})
 		switch {

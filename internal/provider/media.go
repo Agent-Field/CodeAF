@@ -229,6 +229,9 @@ func NewMediaClient(config Config) (*MediaClient, error) {
 }
 
 func (c *MediaClient) GenerateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
+	if ctx.Value(quoteBudgetContextKey{}) != nil {
+		return nil, ErrQuoteUnsupported
+	}
 	if strings.TrimSpace(request.OutputFormat) == "" {
 		request.OutputFormat = "png"
 	}

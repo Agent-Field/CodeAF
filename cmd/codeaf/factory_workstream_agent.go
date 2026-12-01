@@ -73,8 +73,14 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
 		if turn.Model != "" {
-			if _, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text); err != nil {
+			row, err := factoryTaskCommentRates(ctx, home.Dir(), turn.Key, turn.Model)
+			if err != nil {
 				return serve.AgentTurnEnd{}, err
+			}
+			if turn.Quote != nil {
+				turn.Quote.PromptPerMillion = row.PromptPrice * 1e6
+				turn.Quote.CompletionPerMillion = row.CompletionPrice * 1e6
+				ctx = provider.WithQuoteBudget(ctx, turn.Quote)
 			}
 			model = turn.Model
 		}
@@ -314,7 +320,7 @@ func factoryAgentSteers(ctx context.Context, agent *session.Agent, turn serve.Ag
 // INTO A MOVE: the provider's facts go to taxonomy.Classify, never a status
 // read here.
 func transientModelError(err error) bool {
-	if err == nil {
+	if err == nil || provider.IsQuoteRefusal(err) {
 		return false
 	}
 	if taxonomy.Classify(provider.Evidence(err), taxonomy.Limits{}.Floored()).Retries() {
@@ -441,20 +447,28 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 // factoryTaskCommentEstimate prices one exchange using the server's model route.
 func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
 	return func(ctx context.Context, key, model, text string) (float64, error) {
-		models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
-		row, ok := models.Model(model)
-		if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
-			return 0, errors.New("the model has no text exchange price")
-		}
-		const provider = modelsource.DefaultID
-		facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
-		if !config.CrewProvidersOffAt(profile).On(provider) ||
-			!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
-			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
-			return 0, errors.New("the organization server's model route is disallowed")
+		row, err := factoryTaskCommentRates(ctx, profile, key, model)
+		if err != nil {
+			return 0, err
 		}
 		return row.PromptPrice*(8000+float64(len(text))/4) + row.CompletionPrice*2000, nil
 	}
+}
+
+func factoryTaskCommentRates(ctx context.Context, profile, key, model string) (catalog.Model, error) {
+	models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
+	row, ok := models.Model(model)
+	if !ok || row.ID != model || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
+		return row, errors.New("the model has no text exchange price")
+	}
+	const provider = modelsource.DefaultID
+	facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
+	if !config.CrewProvidersOffAt(profile).On(provider) ||
+		!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
+		crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
+		return row, errors.New("the organization server's model route is disallowed")
+	}
+	return row, nil
 }
 
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the
