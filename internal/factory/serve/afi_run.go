@@ -182,6 +182,17 @@ func (h *Handler) runAfiBrief(ctx context.Context, now time.Time, person string,
 	if err != nil {
 		return
 	}
+	// An unattended observation can use the organization's watched repositories.
+	// It has no private GitHub session, so it binds only those jobs.
+	watched, err := h.config.Store.Repos()
+	if err != nil {
+		return
+	}
+	if err := h.bindTodayJobs(h.viewerOf(person), &day, loc, func(repo string) bool {
+		return afiWatchedRepo(watched, repo)
+	}); err != nil {
+		return
+	}
 	sum := sha256.Sum256([]byte(input))
 	revision := hex.EncodeToString(sum[:])
 	if state.LastInput == revision || input == "" {
@@ -230,6 +241,7 @@ func (h *Handler) runAfiBrief(ctx context.Context, now time.Time, person string,
 		}
 		stored := cur.Today[afiDayKey(day.Timezone, day.Date)]
 		stored.Entries = append(stored.Entries, entry)
+		stored.Rev++
 		cur.Today[afiDayKey(day.Timezone, day.Date)] = stored
 		return nil
 	})
@@ -256,10 +268,7 @@ func (h *Handler) reserveAfi(person string, day factory.AfiToday, old store.AfiV
 		key := afiDayKey(day.Timezone, day.Date)
 		priorDay := cur.Today[key]
 		day.Rev = priorDay.Rev + 1
-		day.Entries, day.Jobs = priorDay.Entries, priorDay.Jobs
-		for _, job := range day.Jobs {
-			day.Counts[job.State]++
-		}
+		day.Entries = priorDay.Entries
 		if day.Entries == nil {
 			day.Entries = []factory.AfiBriefEntry{}
 		}
