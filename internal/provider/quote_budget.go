@@ -176,3 +176,8 @@ type quoteBudgetContextKey struct{}
 func WithQuoteBudget(ctx context.Context, q *QuoteBudget) context.Context {
 	return context.WithValue(ctx, quoteBudgetContextKey{}, q)
 }
+
+func QuoteBudgetFrom(ctx context.Context) *QuoteBudget {
+	q, _ := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget)
+	return q
+}

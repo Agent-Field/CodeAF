@@ -674,17 +674,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	var model string
 	if quote != nil {
 		model = quote.Model
-		quote.RecordOverrun = func(ctx context.Context, event provider.QuoteOverrun) error {
-			detail := fmt.Sprintf("quote %s: approved %.8f USD, ceiling %.8f USD, actual %.8f USD", event.QuoteID, event.ApprovedUSD, event.CeilingUSD, event.ActualUSD)
-			if h.config.Record != nil {
-				_, err := h.config.Record.Append(ctx, record.Event{
-					Kind: record.WorkstreamChanged, Verb: "model quote overrun", Object: orgObjectWorkstream + ws.ID,
-					Handle: asker, Detail: detail, Actor: record.Actor{Kind: "person", Name: "@" + asker},
-				})
-				return err
-			}
-			return nil
-		}
+		quote.RecordOverrun = h.recordWorkstreamQuoteOverrun(asker, ws.ID)
 	}
 	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Quote: quote, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
@@ -723,6 +713,20 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		h.runAgentTurn(ctx, run)
 	})
 	return nil
+}
+
+func (h *Handler) recordWorkstreamQuoteOverrun(person, workstream string) func(context.Context, provider.QuoteOverrun) error {
+	return func(ctx context.Context, event provider.QuoteOverrun) error {
+		if h.config.Record == nil {
+			return nil
+		}
+		detail := fmt.Sprintf("quote %s: approved %.8f USD, ceiling %.8f USD, actual %.8f USD", event.QuoteID, event.ApprovedUSD, event.CeilingUSD, event.ActualUSD)
+		_, err := h.config.Record.Append(ctx, record.Event{
+			Kind: record.WorkstreamChanged, Verb: "model quote overrun", Object: orgObjectWorkstream + workstream,
+			Handle: person, Detail: detail, Actor: record.Actor{Kind: "person", Name: "@" + person},
+		})
+		return err
+	}
 }
 
 // runAgentTurn answers one message, posts what it spent, and leaves the
