@@ -210,3 +210,19 @@ func TestScriptFailureReportsTheError(t *testing.T) {
 		}
 	}
 }
+
+// A TOOL A SCRIPT MAY NOT CALL IS REFUSED BEFORE IT IS A CALL: the script is
+// told why, and the count it reports holds only the calls that ran.
+func TestScriptRefusedToolIsNotCountedAsACall(t *testing.T) {
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, scriptWorkerConfig(t))
+	result := runScriptCall(t, agent, `
+try { await tools.script({source: "return 1"}) } catch (e) { text(e.message) }
+await tools.bash({command: "true"});
+`)
+	if !strings.Contains(result.text, "script cannot be called from a script") {
+		t.Errorf("the refusal did not say why:\n%s", result.text)
+	}
+	if !strings.Contains(result.text, "after 1 call") {
+		t.Errorf("the refused call was counted:\n%s", result.text)
+	}
+}

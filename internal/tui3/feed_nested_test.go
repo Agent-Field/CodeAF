@@ -144,3 +144,25 @@ func TestAScriptsCallsDoNotMoveTheSelection(t *testing.T) {
 		t.Errorf("the open sheet names entry %d; want %d", a.expand.entry, a.sel)
 	}
 }
+
+// AND THE PERSON'S UNCONFIRMED LINE FOLLOWS ITS OWN ROW. A steer typed while a
+// script runs is echoed at the end; the script's next call is drawn above it,
+// and the engine's answer must still settle that line.
+func TestAScriptsCallsDoNotStrandAnEchoedLine(t *testing.T) {
+	a := newWaitingApp(t, 0)
+	a.host = "devbox"
+	send := func(ev session.Event) { drive(t, a, streamEventMsg{gen: a.gen, ev: ev}) }
+	send(session.Event{Kind: session.EventToolBegin, Tool: "script", CallID: "s"})
+	a.entries = append(a.entries, entry{kind: entryUser, text: "also check the docs"})
+	token := a.echoPending()
+	if token == 0 {
+		t.Fatal("the line was not echoed")
+	}
+	send(session.Event{Kind: session.EventToolBegin, Tool: "bash", CallID: "s-script-1", Parent: "s"})
+	a.echoConfirmed(token)
+	for _, e := range a.entries {
+		if e.kind == entryUser && e.pending {
+			t.Fatal("the echoed line stayed pending after the engine took it")
+		}
+	}
+}

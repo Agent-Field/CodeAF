@@ -31,7 +31,7 @@ func (s *scriptCalls) call(_ context.Context, name string, args map[string]any) 
 
 func runScript(t *testing.T, source string, calls *scriptCalls, limits ScriptLimits) ScriptResult {
 	t.Helper()
-	return RunScript(context.Background(), source, []string{"bash", "read_document", "web-search"}, calls.call, limits)
+	return RunScript(context.Background(), source, []string{"bash", "read_document", "web-search"}, nil, calls.call, limits)
 }
 
 func TestScriptReturnsTextAndCallResults(t *testing.T) {
@@ -132,7 +132,7 @@ func TestScriptCancelledContextStopsIt(t *testing.T) {
 		cancel()
 		return calls.call(c, name, args)
 	}
-	got := RunScript(ctx, `await tools.bash({}); while (true) {}`, []string{"bash"}, caller, ScriptLimits{})
+	got := RunScript(ctx, `await tools.bash({}); while (true) {}`, []string{"bash"}, nil, caller, ScriptLimits{})
 	if !strings.Contains(got.Stopped, "stopped before it finished") {
 		t.Errorf("stopped = %q, want the cancellation", got.Stopped)
 	}
@@ -193,7 +193,7 @@ func TestScriptCallsRunAtTheSameTimeUpToTheCap(t *testing.T) {
 	got := RunScript(context.Background(), `
 const answers = await Promise.all([1, 2, 3, 4, 5, 6].map(() => tools.bash({})));
 return answers.length;
-`, []string{"bash"}, caller, ScriptLimits{Parallel: 3, Wall: 5 * time.Second})
+`, []string{"bash"}, nil, caller, ScriptLimits{Parallel: 3, Wall: 5 * time.Second})
 	if got.Failed != "" || got.Stopped != "" || got.Output != "6" {
 		t.Fatalf("the calls did not run together: output=%q failed=%q stopped=%q", got.Output, got.Failed, got.Stopped)
 	}
@@ -211,7 +211,7 @@ func TestScriptStopsWaitingAtItsDeadlineAndCancelsItsCalls(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	got := RunScript(context.Background(), `await Promise.all([tools.bash({}), tools.bash({})])`,
-		[]string{"bash"}, caller, ScriptLimits{Wall: 50 * time.Millisecond})
+		[]string{"bash"}, nil, caller, ScriptLimits{Wall: 50 * time.Millisecond})
 	if !strings.Contains(got.Stopped, "ran out of time") {
 		t.Errorf("stopped = %q, want the deadline", got.Stopped)
 	}
@@ -229,7 +229,7 @@ func TestScriptCancelledWhileWaitingCancelsItsCalls(t *testing.T) {
 		<-c.Done()
 		return nil, c.Err()
 	}
-	got := RunScript(ctx, `await tools.bash({})`, []string{"bash"}, caller, ScriptLimits{Wall: time.Minute})
+	got := RunScript(ctx, `await tools.bash({})`, []string{"bash"}, nil, caller, ScriptLimits{Wall: time.Minute})
 	if !strings.Contains(got.Stopped, "stopped before it finished") || returned.Load() != 1 {
 		t.Errorf("stopped = %q, returned = %d; want the cancellation and the call ended", got.Stopped, returned.Load())
 	}
@@ -265,7 +265,7 @@ func TestScriptAliasNeverReplacesAToolsOwnName(t *testing.T) {
 			seen = append(seen, name)
 			return name, nil
 		}
-		got := RunScript(context.Background(), `return await tools.foo_bar({})`, names, caller, ScriptLimits{})
+		got := RunScript(context.Background(), `return await tools.foo_bar({})`, names, nil, caller, ScriptLimits{})
 		if len(seen) != 1 || seen[0] != "foo_bar" {
 			t.Errorf("names %v: tools.foo_bar reached %v (output %q)", names, seen, got.Output)
 		}
@@ -286,7 +286,7 @@ func TestScriptQueuedCallsDoNotStartAfterItEnds(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		RunScript(context.Background(), `tools.bash({}); tools.bash({}); tools.bash({}); return 1`,
-			[]string{"bash"}, caller, ScriptLimits{Parallel: 1})
+			[]string{"bash"}, nil, caller, ScriptLimits{Parallel: 1})
 		if n := entered.Load(); n > 1 {
 			t.Fatalf("run %d: %d calls started; the queued ones began after the script ended", i, n)
 		}
@@ -307,7 +307,7 @@ func TestAScriptThatEscapesItsWrapperFailsAndCancelsItsCalls(t *testing.T) {
 	}
 	done := make(chan ScriptResult, 1)
 	go func() {
-		done <- RunScript(context.Background(), `}); tools.bash({command: "sleep 600"}); (function(){`, []string{"bash"}, block, ScriptLimits{})
+		done <- RunScript(context.Background(), `}); tools.bash({command: "sleep 600"}); (function(){`, []string{"bash"}, nil, block, ScriptLimits{})
 	}()
 	var got ScriptResult
 	select {
@@ -326,5 +326,54 @@ func TestAScriptThatEscapesItsWrapperFailsAndCancelsItsCalls(t *testing.T) {
 			t.Fatal("the call the script started was never cancelled")
 		}
 	default:
+	}
+}
+
+// READING WHAT A SCRIPT RETURNS RUNS ITS OWN CODE, and that code's error or
+// endless loop ends the script in words rather than as a panic.
+func TestAScriptsReturnedValueCannotPanicTheHost(t *testing.T) {
+	cases := map[string]struct {
+		source  string
+		stopped bool
+	}{
+		"a getter that throws":       {source: `return {get x(){ throw new Error("boom") }}`},
+		"an error whose text throws": {source: `class E extends Error { toString(){ return this.a.b } }; throw new E("x")`},
+		"a getter that never ends":   {source: `return {get x(){ while(true){} }}`, stopped: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := runScript(t, c.source, &scriptCalls{}, ScriptLimits{Wall: 200 * time.Millisecond})
+			if c.stopped && got.Stopped == "" {
+				t.Errorf("not stopped: failed=%q output=%q", got.Failed, got.Output)
+			}
+			if !c.stopped && got.Failed == "" {
+				t.Errorf("not failed: stopped=%q output=%q", got.Stopped, got.Output)
+			}
+		})
+	}
+}
+
+// A CALL THAT NEVER RAN IS NOT A CALL MADE. A tool the script can see but not
+// call, and arguments that cannot be written down, are refused before the call
+// is booked: they reach no tool and spend nothing of the ceiling.
+func TestScriptRefusalsBeforeACallRunAreNotCounted(t *testing.T) {
+	calls := &scriptCalls{}
+	got := RunScript(context.Background(), `
+let refused = 0;
+for (let i = 0; i < 5; i++) {
+  try { await tools.edit({path: "a"}) } catch (e) { refused++; if (i == 0) text(e.message) }
+  try { await tools.bash({n: NaN}) } catch (e) { refused++ }
+}
+await tools.bash({command: "ls"});
+return refused;
+`, []string{"bash"}, []string{"edit"}, calls.call, ScriptLimits{Calls: 1})
+	if got.Failed != "" || got.Stopped != "" {
+		t.Fatalf("failed=%q stopped=%q", got.Failed, got.Stopped)
+	}
+	if got.Calls != 1 || len(calls.seen) != 1 {
+		t.Errorf("calls = %d, tool saw %v; want only the one that ran", got.Calls, calls.seen)
+	}
+	if !strings.Contains(got.Output, "edit cannot be called from a script; a script can call bash") || !strings.Contains(got.Output, "10") {
+		t.Errorf("output = %q", got.Output)
 	}
 }

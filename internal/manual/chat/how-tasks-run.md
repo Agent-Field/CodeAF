@@ -3652,7 +3652,7 @@ a worker exploring through scripts is not stopped for making no progress.
 
 ## Script tool rules and limits — what a script can call, bash in a script
 
-These rules hold for a task's script and a conversation's alike.
+These hold for a task's script and a conversation's alike.
 
 - Each call goes through the same approval rules as a call the worker makes
   directly. A refused call fails inside the script with the refusal's text.
@@ -3660,21 +3660,21 @@ These rules hold for a task's script and a conversation's alike.
   `read_document`, `manual`, `recall`, `web_search` and `web_fetch`, where
   the belt has them. Every other tool, `script` included, fails inside the
   script, so the edit, ask and task tools stay the model's own steps. A
-  script's `bash` can still change files or start work, as any `bash` can.
+  script's `bash` can still change files or start work.
 - Inside a script, `bash` answers the command's output, its exit code and
   whether the output was cut. A script sees up to 1 MiB of one command's
   output, and a non-zero exit does not fail the script. A command that timed
   out or was stopped fails inside the script with bash's own words. A command
   moved to the background answers no exit code, and its output names the job.
-- Every other tool answers its text, as the worker would read it; a script
-  that knows a tool answers JSON parses it itself.
+- Every other tool answers its text; a script parses JSON itself.
 - A script is not Node.js: there is no `require`, `fs`, `process`, network
-  or timer such as `setTimeout`. It reaches files and commands only through tools, mostly
-  `await tools.bash({command: "..."})`.
+  or timer such as `setTimeout`. It reaches files and commands only through
+  tools.
 - A script stops after 200 tool calls, 10 minutes or 16 MiB of output, and
-  says which limit it reached. A call whose argument is not an object never
-  ran and does not count toward the 200; a call a tool refuses for a missing
-  or wrong field, such as `tools.bash({})`, does count.
+  says which limit it reached. A call to a tool a script cannot call, or
+  whose argument is not an object, never ran and does not count toward the
+  200; a call a tool refuses for a missing field, such as `tools.bash({})`,
+  does count.
 - What the script returns is cut to the usual result limit, with the whole
   output saved to a file the result names.
 - Up to 4 calls run at the same time; more wait their turn. When a script

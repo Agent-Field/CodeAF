@@ -6665,6 +6665,11 @@ func (a *app) feedHooks(l lens) feedHooks {
 		// an open room keeps the selection and the sheet for its own list.
 		inserted: func(at int) {
 			shiftEntryKeys(a.capOpen, at)
+			// The person's unconfirmed line lives in the conversation's own entries,
+			// so it moves with them whichever page is open.
+			if a.echoAt >= at {
+				a.echoAt++
+			}
 			if !a.roomOpen() {
 				a.shiftViewIndexes(at)
 			}

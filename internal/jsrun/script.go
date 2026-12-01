@@ -108,8 +108,10 @@ const escapedWrapper = "the script closed the async function it runs in; write o
 
 // RunScript runs one script. tools is every name the script may call; a name
 // that is not a JavaScript identifier is also reachable with its other
-// characters written as _.
-func RunScript(ctx context.Context, source string, tools []string, call ScriptCaller, ceilings ScriptLimits) ScriptResult {
+// characters written as _. refused are names the script can see but not call:
+// each rejects at once with a sentence naming what it can call, and, never
+// having run, is neither counted nor spent against the call ceiling.
+func RunScript(ctx context.Context, source string, tools, refused []string, call ScriptCaller, ceilings ScriptLimits) ScriptResult {
 	ceilings = ceilings.resolve()
 	// THE WRAPPER SHARES THE FIRST LINE, so goja's line numbers in an error are
 	// the line numbers the model wrote.
@@ -130,7 +132,7 @@ func RunScript(ctx context.Context, source string, tools []string, call ScriptCa
 		slots:   make(chan struct{}, ceilings.Parallel),
 		done:    make(chan finished),
 	}
-	if err := s.bind(tools); err != nil {
+	if err := s.bind(tools, refused); err != nil {
 		return ScriptResult{Failed: err.Error()}
 	}
 	s.watch()
@@ -203,23 +205,35 @@ type finished struct {
 }
 
 // bind puts the script's surface on the machine: tools, text and console.
-func (s *script) bind(names []string) error {
+func (s *script) bind(names, refused []string) error {
 	tools := s.vm.NewObject()
-	bound := make(map[string]bool, len(names))
+	doors := make(map[string]func(goja.FunctionCall) goja.Value, len(names)+len(refused))
+	order := make([]string, 0, len(names)+len(refused))
 	for _, name := range names {
-		if err := tools.Set(name, s.tool(name)); err != nil {
+		doors[name] = s.tool(name)
+		order = append(order, name)
+	}
+	for _, name := range refused {
+		if _, callable := doors[name]; !callable {
+			doors[name] = s.refuse(name, names)
+			order = append(order, name)
+		}
+	}
+	bound := make(map[string]bool, len(order))
+	for _, name := range order {
+		if err := tools.Set(name, doors[name]); err != nil {
 			return fmt.Errorf("the script could not be given %s: %w", name, err)
 		}
 		bound[name] = true
 	}
 	// AN ALIAS NEVER TAKES A TOOL'S OWN NAME, nor another alias already given,
 	// so tools.<x> always reaches the tool spelled x when there is one.
-	for _, name := range names {
+	for _, name := range order {
 		alias := identifier(name)
 		if bound[alias] {
 			continue
 		}
-		if err := tools.Set(alias, s.tool(name)); err != nil {
+		if err := tools.Set(alias, doors[name]); err != nil {
 			return fmt.Errorf("the script could not be given %s: %w", name, err)
 		}
 		bound[alias] = true
@@ -255,6 +269,17 @@ func (s *script) tool(name string) func(goja.FunctionCall) goja.Value {
 		s.inflight++
 		s.running.Add(1)
 		go s.run(name, args, resolve, reject)
+		return s.vm.ToValue(promise)
+	}
+}
+
+// refuse is the door of a tool the script can see but not call. It rejects
+// before anything is booked, so the refusal spends no call.
+func (s *script) refuse(name string, callable []string) func(goja.FunctionCall) goja.Value {
+	why := fmt.Sprintf("%s cannot be called from a script; a script can call %s", name, strings.Join(callable, ", "))
+	return func(goja.FunctionCall) goja.Value {
+		promise, _, reject := s.vm.NewPromise()
+		_ = reject(s.error(why))
 		return s.vm.ToValue(promise)
 	}
 }
@@ -340,6 +365,11 @@ func callArguments(name string, value goja.Value) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	if args, ok := value.Export().(map[string]any); ok {
+		// Arguments that cannot be written down never reach a tool, so they
+		// are turned away here, before the call is booked.
+		if _, err := json.Marshal(args); err != nil {
+			return nil, fmt.Errorf("the arguments for tools.%s cannot be written down: %w", identifier(name), err)
+		}
 		return args, nil
 	}
 	return nil, fmt.Errorf("tools.%s takes one object of arguments, like {command: \"ls\"}", identifier(name))
@@ -385,7 +415,27 @@ func (s *script) say(into *[]string, line string) {
 
 // settle reads the script's own promise once it is no longer pending, which
 // [script.await] guarantees.
+//
+// READING THE VALUE RUNS THE SCRIPT'S OWN CODE: a getter, a toString or a
+// proxy trap. It runs here, after the interpreter has returned, so nothing of
+// goja's catches what it throws or the watchdog's interrupt; both are caught
+// here and end the script as a failure or a stop, never a panic.
 func (s *script) settle(promise *goja.Promise, result *ScriptResult) {
+	defer func() {
+		caught := recover()
+		if caught == nil {
+			return
+		}
+		err, ok := caught.(error)
+		if !ok {
+			panic(caught)
+		}
+		if why, stopped := interruption(err); stopped {
+			result.Stopped = why
+			return
+		}
+		result.Failed = brief(err)
+	}()
 	if promise.State() == goja.PromiseStateRejected {
 		result.Failed = brief(fmt.Errorf("%s", render(promise.Result())))
 		return

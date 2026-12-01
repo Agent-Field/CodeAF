@@ -43,7 +43,7 @@ func TestScriptCountsTheCallsItDidNotWaitFor(t *testing.T) {
 		return "ok", nil
 	}
 	got := RunScript(context.Background(), `tools.bash({command: "make gen"}); await tools.read_document({path: "a"}); return "started"`,
-		[]string{"bash", "read_document"}, blocking, ScriptLimits{})
+		[]string{"bash", "read_document"}, nil, blocking, ScriptLimits{})
 	if got.Failed != "" || got.Stopped != "" {
 		t.Fatalf("failed=%q stopped=%q", got.Failed, got.Stopped)
 	}
@@ -51,7 +51,7 @@ func TestScriptCountsTheCallsItDidNotWaitFor(t *testing.T) {
 		t.Errorf("unawaited = %d, want 1", got.Unawaited)
 	}
 	every := RunScript(context.Background(), `await tools.read_document({path: "a"}); return "done"`,
-		[]string{"bash", "read_document"}, blocking, ScriptLimits{})
+		[]string{"bash", "read_document"}, nil, blocking, ScriptLimits{})
 	if every.Unawaited != 0 {
 		t.Errorf("a script that waited for everything reports %d unawaited", every.Unawaited)
 	}
@@ -66,7 +66,7 @@ func TestScriptCountsOnlyTheCallsThatRan(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	got := RunScript(context.Background(), `for (let i = 0; i < 50; i++) tools.bash({command: "x"}); return "fired"`,
-		[]string{"bash"}, blocking, ScriptLimits{Parallel: 4})
+		[]string{"bash"}, nil, blocking, ScriptLimits{Parallel: 4})
 	if got.Calls > 4 {
 		t.Errorf("calls = %d; at most 4 ran, the rest were cancelled waiting", got.Calls)
 	}

@@ -14,8 +14,8 @@ worker carries `script`, whether a plan run or the chat started the task; with
 other tools through the same approval gate as a direct call, and only what it
 prints or returns comes back. It is not Node.js: files and commands go through
 `tools.bash`. Up to 4 calls run at once; a script stops after 200 calls, 10
-minutes or 16 MiB of output, and a call whose argument is not an object does not
-count. Inside a script, `bash` answers its output and exit code as an object
+minutes or 16 MiB of output, and a call to a tool a script cannot call, or whose
+argument is not an object, does not count. Inside a script, `bash` answers its output and exit code as an object
 and every other tool answers its text. A script can call only `bash`, `read`,
 `ls`, `grep`, `find`, `read_document`, `manual`, `recall`, `web_search`
 and `web_fetch`; every other tool is refused inside one, so the edit, ask and

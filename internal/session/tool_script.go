@@ -91,8 +91,8 @@ var scriptDescription = "Run JavaScript that calls your other tools; only what i
 	"bash resolves to {output, exit_code, truncated, full_output_path} whatever the exit code (exit_code is null when the command was moved to the background, and output then names its job), and rejects if it timed out or was stopped; " +
 	"other tools resolve to their text. A refusal or error rejects with the tool's own text. " +
 	"text(value) and console.log add output. A script can call only these tools, where you have them: " + strings.Join(scriptCallable, ", ") + "; every other tool is refused inside one. " +
-	"Example: for (const f of (await tools.bash({command: \"rg -l parse_date src\"})).output.trim().split(\"\\n\")) " +
-	"text(f + \": \" + (await tools.bash({command: \"rg -n 'def parse_date' \" + f})).output.trim());"
+	"Example: const run = await tools.bash({command: \"go test ./...\"}); " +
+	"return {exit: run.exit_code, failures: run.output.split(\"\\n\").filter(l => l.startsWith(\"--- FAIL\"))};"
 
 const scriptSchema = `{"type":"object","properties":{"source":{"type":"string","description":"JavaScript: the body of an async function."}},"required":["source"],"additionalProperties":false}`
 
@@ -146,27 +146,31 @@ func (a *Agent) runScript(ctx context.Context, args json.RawMessage) (string, bo
 		return a.scriptCall(ctx, ep, hub, parent, id, name, args)
 	}
 	started := time.Now()
-	result := jsrun.RunScript(ctx, in.Source, a.scriptNames(), caller, jsrun.ScriptLimits{})
+	callable, refused := a.scriptNames()
+	result := jsrun.RunScript(ctx, in.Source, callable, refused, caller, jsrun.ScriptLimits{})
 	text, isError := scriptReport(result, time.Since(started))
 	return a.cutBashResult(text), isError, nil
 }
 
-// scriptNames is every belt tool, the ones a script may not call included: a
-// script that reaches for one is told why it cannot, in a sentence, rather than
-// meeting a bare "is not a function".
-func (a *Agent) scriptNames() []string {
-	belt := a.beltTools()
-	names := make([]string, 0, len(belt))
-	for _, tool := range belt {
-		names = append(names, tool.Name)
+// scriptNames splits the belt into the tools a script may call and the ones
+// it may not. A script that reaches for one of the second is told why it
+// cannot, in a sentence, rather than meeting a bare "is not a function", and
+// the refusal is not counted as a call it made.
+func (a *Agent) scriptNames() (callable, refused []string) {
+	for _, tool := range a.beltTools() {
+		if slices.Contains(scriptCallable, tool.Name) {
+			callable = append(callable, tool.Name)
+		} else {
+			refused = append(refused, tool.Name)
+		}
 	}
-	return names
+	return callable, refused
 }
 
 // scriptCall runs one nested call and answers what the script receives. A
 // name the belt does not carry is answered by dispatch, as it is at the top
 // level; the names a script can reach are the belt's own ([Agent.scriptNames])
-// that [scriptCallable] allows.
+// that [scriptCallable] allows, and this check stands behind that split.
 func (a *Agent) scriptCall(ctx context.Context, ep *episode, hub *eventHub, parent, id, name string, args map[string]any) (any, error) {
 	if !slices.Contains(scriptCallable, name) {
 		return nil, fmt.Errorf("%s cannot be called from a script; a script can call %s", name, strings.Join(scriptCallable, ", "))
