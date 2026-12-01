@@ -87,7 +87,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (out *orgReferenceSummary,
 			return nil, err
 		}
 		handle = factory.NormalizeHandle(handle)
-		people, err := searchOrgPeopleUsingWork(ctx, o, conn, peopleSearchParams{OrgConn: p.OrgConn, Workstream: p.Workstream, Query: handle}, nil)
+		people, err := searchOrgPeopleScoped(ctx, o, conn, peopleSearchParams{OrgConn: p.OrgConn, Workstream: p.Workstream, Query: handle})
 		if err != nil {
 			return nil, err
 		}

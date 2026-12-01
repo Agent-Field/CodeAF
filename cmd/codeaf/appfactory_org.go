@@ -155,15 +155,17 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	reply := appFactoryReply{status: resp.StatusCode, header: resp.Header, body: data}
 	if reply.status < 200 || reply.status >= 300 {
 		err := orgFailure(reply, write)
-		if w, ok := err.(*appwire.Error); ok && w.Code == appwire.CodeSignedOut {
+		if w, ok := err.(*appwire.Error); scope == nil && ok && w.Code == appwire.CodeSignedOut {
 			h.refused(id, token)
 		}
 		return err
 	}
-	h.touch(id)
-	// The connection answers as an organization, so its changes are
-	// followed from here on (appfactory_org_events.go).
-	h.followOrg(id, token)
+	if scope == nil {
+		h.touch(id)
+		// Ordinary organization calls activate event following. Saved
+		// projections must never open a second, active request.
+		h.followOrg(id, token)
+	}
 	if raw, ok := out.(*appwire.OrgBytes); ok {
 		// An asset is its bytes, not JSON.
 		raw.Data, raw.Type = data, resp.Header.Get("Content-Type")

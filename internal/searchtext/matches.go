@@ -71,3 +71,18 @@ func utf16Length(value string) int {
 	}
 	return count
 }
+
+// Relevance ranks an exact name, prefix, substring, or miss, in that order.
+func Relevance(name, needle string) int {
+	name = strings.ToLower(name)
+	switch {
+	case name == needle:
+		return 0
+	case strings.HasPrefix(name, needle):
+		return 1
+	case strings.Contains(name, needle):
+		return 2
+	default:
+		return 3
+	}
+}

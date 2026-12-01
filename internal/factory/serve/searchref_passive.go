@@ -15,6 +15,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 const searchRefBudget = (1 << 20) - 4096
@@ -115,6 +116,11 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 	if !h.requireVerb(w, h.config.Store != nil) {
 		return
 	}
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+	if len(query) > 257 {
+		h.fail(w, http.StatusUnprocessableEntity, "work search is limited to 257 bytes")
+		return
+	}
 	v, err := h.wsViewer(r)
 	if h.failed(w, err) {
 		return
@@ -136,44 +142,71 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(projects, func(a, b factory.OrgWorkstream) int { return strings.Compare(a.ID, b.ID) })
+	const projectsMost, tasksMost = 100, 500
+	var projectHits [3][]api.WorkHomeRow
+	var taskHits [3][]factory.WorkstreamTask
 	nameOf := h.personNames()
 	for _, ws := range projects {
 		if r.Context().Err() != nil {
 			return
 		}
-		if len(out.Workstreams) == 100 || len(out.Tasks) == 500 {
-			out.Truncated = true
-			break
+		if rank := searchRefRank(ws.Name, query); rank < len(projectHits) {
+			if len(projectHits[rank]) == projectsMost {
+				out.Truncated = true
+			} else {
+				row := api.WorkHomeRow{WorkstreamSummary: api.WorkstreamSummary{ID: ws.ID, Name: ws.Name, Stage: ws.Stage}}
+				if query == "" {
+					row.People = h.workstreamPeople(ws, nameOf)
+				}
+				projectHits[rank] = append(projectHits[rank], row)
+			}
 		}
-		out.Workstreams = append(out.Workstreams, api.WorkHomeRow{WorkstreamSummary: api.WorkstreamSummary{ID: ws.ID, Name: ws.Name, Stage: ws.Stage}, People: h.workstreamPeople(ws, nameOf)})
 		tasks, err := h.searchRefTasks(ws, jobs[ws.ID])
 		if h.failed(w, err) {
 			return
 		}
 		for _, task := range tasks {
-			if len(out.Tasks) == 500 {
-				out.Truncated = true
-				break
+			rank := searchRefRank(task.Title, query)
+			if rank >= len(taskHits) {
+				continue
 			}
-			slim := factory.WorkstreamTask{ID: task.ID, WS: task.WS, Title: task.Title, State: task.State, Owner: task.Owner, DoneBy: task.DoneBy}
-			if task.State == factory.TaskNeeds {
-				for _, ask := range factory.OpenAsks(task) {
-					a := factory.TaskAsk{ID: ask.ID, Title: ask.Title, By: ask.By, Decider: ask.Decider, AskedAt: ask.AskedAt}
-					if len(slim.Asks) == 32 {
-						out.Truncated = true
-						break
+			if len(taskHits[rank]) == tasksMost {
+				out.Truncated = true
+				continue
+			}
+			slim := factory.WorkstreamTask{ID: task.ID, WS: task.WS, Title: task.Title, State: task.State}
+			if query == "" {
+				slim.Owner, slim.DoneBy = task.Owner, task.DoneBy
+				if task.State == factory.TaskNeeds {
+					for _, ask := range factory.OpenAsks(task) {
+						if len(slim.Asks) == 32 {
+							out.Truncated = true
+							break
+						}
+						a := factory.TaskAsk{ID: ask.ID, Title: ask.Title, By: ask.By, Decider: ask.Decider, AskedAt: ask.AskedAt}
+						slim.Asks = append(slim.Asks, a)
 					}
-					slim.Asks = append(slim.Asks, a)
 				}
 			}
-			out.Tasks = append(out.Tasks, slim)
+			taskHits[rank] = append(taskHits[rank], slim)
 		}
 	}
+	for rank := range taskHits {
+		out.Tasks = append(out.Tasks, taskHits[rank]...)
+		out.Workstreams = append(out.Workstreams, projectHits[rank]...)
+	}
 	var tasksTruncated, projectsTruncated bool
-	out.Tasks, tasksTruncated = searchRefRows(out.Tasks, 500, searchRefBudget*3/4)
-	out.Workstreams, projectsTruncated = searchRefRows(out.Workstreams, 100, searchRefBudget/4)
+	out.Tasks, tasksTruncated = searchRefRows(out.Tasks, tasksMost, searchRefBudget*3/4)
+	out.Workstreams, projectsTruncated = searchRefRows(out.Workstreams, projectsMost, searchRefBudget/4)
 	out.Truncated = out.Truncated || tasksTruncated || projectsTruncated
 	h.searchRefWrite(w, out)
+}
+
+func searchRefRank(name, query string) int {
+	if query == "" {
+		return 0
+	}
+	return searchtext.Relevance(name, query)
 }
 
 func (h *Handler) searchRefTask(w http.ResponseWriter, r *http.Request) {

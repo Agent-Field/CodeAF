@@ -3767,7 +3767,11 @@ Organization search, people lookups and reference cards query bounded
 saved projections under one revalidated connection. In these projections
 an unavailable saved repository grant or unavailable live-only detail is
 omitted. An answer with `truncated: true` has reached a count or encoded-byte
-limit. A person hit omits `open_asks` if the visible work projection is partial.
+limit. Search applies its byte budget to the entire encoded result. It can omit
+match ranges, excerpts or lower-ranked hits to fit the frame. Work title searches
+and named mention recipients are filtered before their server limits are applied.
+Exact title matches precede prefixes and substrings. A person hit omits
+`open_asks` if the visible work projection is partial.
 
 
 With the `search.org` feature, supplying a `connection` searches only that

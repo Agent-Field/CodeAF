@@ -583,7 +583,7 @@ func TestOrgSearchScopeNeverSendsAReplacementCredential(t *testing.T) {
 	server, wire, id := attachOrg(t)
 	server.answer = func(method, uri string) (int, any) {
 		switch uri {
-		case "/v1/searchref/work":
+		case "/v1/searchref/work?query=launch":
 			wire.backend.factoryHub().hold(id, "replacement-fixture-token", 0)
 			return 200, api.WorkHome{}
 		case "/v1/searchref/people?query=launch":
@@ -593,4 +593,25 @@ func TestOrgSearchScopeNeverSendsAReplacementCredential(t *testing.T) {
 		return 0, nil
 	}
 	wire.mustFail("search.all", map[string]any{"connection": id, "query": "launch"}, appwire.CodeConflict)
+}
+
+func TestOrgSearchReadLeavesConnectionAndSubscriptionUntouched(t *testing.T) {
+	server, wire, id := attachOrg(t)
+	server.answer = func(_ string, uri string) (int, any) {
+		if uri == "/v1/searchref/people?query=mia" {
+			return 200, api.People{}
+		}
+		return 0, nil
+	}
+	hub := wire.backend.factoryHub()
+	hub.mu.Lock()
+	delete(hub.seen, id)
+	hub.stopOrgFollowLocked(id)
+	hub.mu.Unlock()
+	wire.must("org.people.mention_candidates", map[string]any{"connection": id, "query": "mia"}, nil)
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if _, ok := hub.seen[id]; ok || hub.orgFollow[id] != nil {
+		t.Fatal("passive picker touched the connection or opened an event subscription")
+	}
 }

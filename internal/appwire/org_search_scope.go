@@ -33,9 +33,16 @@ func checkOrgSearchReply[R any](result **R, err *error, check func() error) {
 	}
 }
 
-func searchRefWorkPath(workstream string) string {
-	if workstream == "" {
+func searchRefWorkPath(workstream, query string) string {
+	params := url.Values{}
+	if workstream != "" {
+		params.Set("workstream", workstream)
+	}
+	if query != "" {
+		params.Set("query", query)
+	}
+	if len(params) == 0 {
 		return "/v1/work"
 	}
-	return "/v1/work?workstream=" + url.QueryEscape(workstream)
+	return "/v1/work?" + params.Encode()
 }

@@ -2,12 +2,14 @@ package appwire
 
 import (
 	"cmp"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 // FeatureOrgSearch advertises connection-scoped universal search.
@@ -34,30 +36,92 @@ func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
 	if p.PerGroup <= 0 || p.PerGroup > 50 {
 		p.PerGroup = 8
 	}
-	var groups []HitGroup
-	var truncated bool
-	if p.Connection == "" {
-		if p.IncludeLibrary {
-			return nil, Errorf(CodeBadParams, "include_library needs an organization connection")
-		}
-		groups, err = t.SearchAll(query, p.PerGroup)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		result, err := searchOrgWork(e, p, query)
-		if err != nil {
-			return nil, err
-		}
-		groups, truncated = result.Groups, result.Truncated
+	if p.Connection != "" {
+		return searchOrgWork(e, p, query)
 	}
-	if p.Connection == "" {
-		annotateSearchMatches(groups, query)
+	if p.IncludeLibrary {
+		return nil, Errorf(CodeBadParams, "include_library needs an organization connection")
 	}
+	groups, err := t.SearchAll(query, p.PerGroup)
+	if err != nil {
+		return nil, err
+	}
+	return buildSearchReply(groups, query, false)
+}
+
+const searchReplyBudget = (1 << 20) - 4096
+
+func buildSearchReply(groups []HitGroup, query string, truncated bool) (*GroupsResult2, error) {
+	annotateSearchMatches(groups, query)
 	for i := range groups {
 		groups[i].Hits = nonNil(groups[i].Hits)
 	}
-	return &GroupsResult2{Groups: nonNil(groups), Truncated: truncated}, nil
+	out := &GroupsResult2{Groups: nonNil(groups), Truncated: truncated}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= searchReplyBudget {
+		return out, nil
+	}
+
+	// Keep all result identities if removing rich match data makes them fit.
+	out.Truncated = true
+	for i := range groups {
+		for j := range groups[i].Hits {
+			groups[i].Hits[j].Matches = nil
+		}
+	}
+	raw, err = json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= searchReplyBudget {
+		return out, nil
+	}
+
+	type candidate struct {
+		group int
+		hit   Hit
+	}
+	var candidates []candidate
+	empty := make([]HitGroup, len(groups))
+	for i, group := range groups {
+		empty[i] = HitGroup{Kind: group.Kind, Hits: []Hit{}}
+		for _, hit := range group.Hits {
+			candidates = append(candidates, candidate{i, hit})
+		}
+	}
+	out.Groups = nonNil(empty)
+	raw, err = json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > searchReplyBudget {
+		return &GroupsResult2{Groups: []HitGroup{}, Truncated: true}, nil
+	}
+	remaining := searchReplyBudget - len(raw)
+	slices.SortStableFunc(candidates, func(a, b candidate) int {
+		return cmp.Compare(a.hit.Rank, b.hit.Rank)
+	})
+	for _, row := range candidates {
+		raw, err := json.Marshal(row.hit)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw)+1 > remaining && row.hit.Excerpt != "" {
+			row.hit.Excerpt = ""
+			raw, err = json.Marshal(row.hit)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if len(raw)+1 <= remaining {
+			out.Groups[row.group].Hits = append(out.Groups[row.group].Hits, row.hit)
+			remaining -= len(raw) + 1
+		}
+	}
+	return out, nil
 }
 
 func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult2, err error) {
@@ -84,10 +148,10 @@ func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult
 	}
 	defer checkOrgSearchReply(&out, &err, check)
 	var work api.WorkHome
-	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream), p.TaskCrewDoer, &work); err != nil {
+	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, query), p.TaskCrewDoer, &work); err != nil {
 		return nil, err
 	}
-	people, err := searchOrgPeopleUsingWork(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, &work)
+	people, err := searchOrgPeopleScoped(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream})
 	if err != nil {
 		return nil, err
 	}
@@ -151,8 +215,7 @@ func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult
 		group.Hits = group.Hits[:min(p.PerGroup, len(group.Hits))]
 	}
 	rankSearchHits(groups, needle)
-	annotateSearchMatches(groups, query)
-	return &GroupsResult2{Groups: groups, Truncated: people.Truncated || work.Truncated}, nil
+	return buildSearchReply(groups, query, people.Truncated || work.Truncated)
 }
 
 func rankSearchHits(groups []HitGroup, needle string) {
@@ -178,23 +241,9 @@ func personPriority(hit *Hit) int {
 }
 
 func searchRelevance(hit *Hit, needle string) int {
-	score := nameRelevance(hit.Title, needle)
+	score := searchtext.Relevance(hit.Title, needle)
 	if hit.Kind == HitPerson {
-		score = min(score, nameRelevance(hit.ID, needle))
+		score = min(score, searchtext.Relevance(hit.ID, needle))
 	}
 	return score
-}
-
-func nameRelevance(name, needle string) int {
-	name = strings.ToLower(name)
-	switch {
-	case name == needle:
-		return 0
-	case strings.HasPrefix(name, needle):
-		return 1
-	case strings.Contains(name, needle):
-		return 2
-	default:
-		return 3
-	}
 }

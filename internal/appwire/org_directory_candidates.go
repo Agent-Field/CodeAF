@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 // FeatureOrgMentionCandidates exposes the visible organization directory to the mention picker.
@@ -65,8 +66,15 @@ func init() {
 
 func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, recipient string) (*directoryCandidates, error) {
 	path := "/v1/people"
+	params := url.Values{}
 	if query != "" {
-		path += "?query=" + url.QueryEscape(query)
+		params.Set("query", query)
+	}
+	if recipient != "" {
+		params.Set("recipient", recipient)
+	}
+	if len(params) != 0 {
+		path += "?" + params.Encode()
 	}
 	var directory api.People
 	if err := searchRefRead(ctx, o, conn, path, false, &directory); err != nil {
@@ -77,7 +85,7 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 		if person.You || person.Role != "member" || person.Handle == "" || recipient != "" && person.Handle != recipient {
 			continue
 		}
-		if query != "" && nameRelevance(person.Handle, query) == 3 && nameRelevance(person.Name, query) == 3 {
+		if query != "" && searchtext.Relevance(person.Handle, query) == 3 && searchtext.Relevance(person.Name, query) == 3 {
 			continue
 		}
 		out.People = append(out.People, directoryCandidate{Handle: person.Handle, Name: person.Name})
@@ -87,7 +95,7 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 			return cmp.Compare(a.Handle, b.Handle)
 		}
 		rank := func(p directoryCandidate) int {
-			return min(nameRelevance(p.Handle, query), nameRelevance(p.Name, query))
+			return min(searchtext.Relevance(p.Handle, query), searchtext.Relevance(p.Name, query))
 		}
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.Handle, b.Handle))
 	})

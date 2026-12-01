@@ -66,7 +66,7 @@ func init() {
 			return nil, Errorf(CodeForbidden, "sign in as a person to read Asks to you")
 		}
 		var work api.WorkHome
-		if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream), p.TaskCrewDoer, &work); err != nil {
+		if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, ""), p.TaskCrewDoer, &work); err != nil {
 			return nil, err
 		}
 		person = factory.NormalizeHandle(person)

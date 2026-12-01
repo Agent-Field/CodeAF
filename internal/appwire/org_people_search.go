@@ -65,10 +65,10 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, er
 		return nil, err
 	}
 	defer checkOrgSearchReply(&out, &err, check)
-	return searchOrgPeopleUsingWork(ctx, o, conn, p, nil)
+	return searchOrgPeopleScoped(ctx, o, conn, p)
 }
 
-func searchOrgPeopleUsingWork(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams, work *api.WorkHome) (*peopleSearchReply, error) {
+func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams) (*peopleSearchReply, error) {
 	query := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Query), "@"))
 	if query == "" || len(query) > 256 || !noControl(query) {
 		return nil, Errorf(CodeBadParams, "enter a person name or handle")
@@ -105,18 +105,16 @@ func searchOrgPeopleUsingWork(ctx context.Context, o FactoryOrg, conn string, p 
 	if viewer == "" {
 		return nil, Errorf(CodeForbidden, "sign in as a person to search related work")
 	}
-	if work == nil {
-		work = &api.WorkHome{}
-		if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream), p.TaskCrewDoer, work); err != nil {
-			return nil, err
-		}
+	var work api.WorkHome
+	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, ""), p.TaskCrewDoer, &work); err != nil {
+		return nil, err
 	}
 	out.Truncated = work.Truncated || directory.Truncated
 	remaining := (1 << 20) - 4096
 	people := out.People
 	out.People = out.People[:0]
 	for _, person := range people {
-		person.Related = peopleRelatedWork(*work, p.Workstream, factory.NormalizeHandle(person.Handle), viewer)
+		person.Related = peopleRelatedWork(work, p.Workstream, factory.NormalizeHandle(person.Handle), viewer)
 		if !work.Truncated {
 			count := 0
 			for _, hit := range person.Related {

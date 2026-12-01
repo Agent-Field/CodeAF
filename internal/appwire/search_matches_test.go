@@ -2,6 +2,8 @@ package appwire
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -55,4 +57,27 @@ func TestSearchAllReturnsCharacterRangesAndSectionAnchors(t *testing.T) {
 		return
 	}
 	t.Fatalf("missing message group: %s", data)
+}
+
+type crowdedSearchMatchEngine struct{ searchMatchEngine }
+
+func (crowdedSearchMatchEngine) SearchAll(string, int) ([]HitGroup, error) {
+	group := HitGroup{Kind: HitMessage}
+	for i := range 50 {
+		group.Hits = append(group.Hits, Hit{Kind: HitMessage, ID: strconv.Itoa(i),
+			Excerpt: strings.Repeat("needle ", 50) + strings.Repeat("<", 3200)})
+	}
+	return []HitGroup{group}, nil
+}
+
+func TestSearchAllBudgetsTheWholeEncodedReplyAfterAddingMatches(t *testing.T) {
+	reply, err := Call(crowdedSearchMatchEngine{}, "search.all", json.RawMessage(`{"query":"needle","limit_per_group":50}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := reply.(*GroupsResult2)
+	raw, err := json.Marshal(result)
+	if err != nil || !result.Truncated || len(raw) >= 1<<20 || len(result.Groups[0].Hits) != 50 {
+		t.Fatalf("search reply bytes=%d hits=%d truncated=%v err=%v", len(raw), len(result.Groups[0].Hits), result.Truncated, err)
+	}
 }
