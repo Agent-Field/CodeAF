@@ -23,3 +23,12 @@ func (a Automation) morningBriefScope() bool {
 		a.CreatedBy != nil && a.CreatedBy.ID == "you" && a.AnswersIn == ScopeNotHere &&
 		a.Look == nil && !a.Worktree
 }
+
+// morningBriefBinding keeps the approved scope across whole-action edits and
+// gives older approved starter rows the same protection.
+func morningBriefBinding(current Automation) string {
+	if current.Action.MorningBriefProject == "" && current.Status != StatusProposed && current.IsMorningBrief() {
+		return current.Workstream
+	}
+	return current.Action.MorningBriefProject
+}
