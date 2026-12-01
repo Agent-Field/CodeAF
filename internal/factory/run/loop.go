@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/client"
@@ -1700,21 +1702,60 @@ func personShortfall(res factory.StageResult) string {
 }
 
 // statedReason is the first sentence of what a round said ([firstLine] bounds
-// it), for a person's question, or "" when it said nothing or that sentence
-// names a path or a command: those stay on the step's own record.
+// it), for a person's question, or "" when it said nothing or that sentence is
+// not plain words: one that names a command, a flag, a file or a path stays on
+// the step's own record.
 func statedReason(output string) string {
 	line := strings.TrimSpace(firstLine(output))
 	if end := strings.Index(line, ". "); end >= 0 {
 		line = line[:end]
 	}
 	line = strings.TrimSpace(strings.TrimSuffix(line, "."))
-	if line == "" || strings.Contains(line, "&&") || strings.Contains(line, "`") {
+	if first, _ := utf8.DecodeRuneInString(line); !unicode.IsUpper(first) {
 		return ""
 	}
-	if strings.ContainsAny(line, `/\`) {
-		return ""
+	for _, token := range strings.Fields(line) {
+		if !plainWord(token) {
+			return ""
+		}
 	}
 	return line
+}
+
+// plainWord reports whether a token of a sentence is a word a person writes:
+// letters and digits, joined only by an apostrophe or a hyphen, with the
+// sentence's own punctuation around it, or a dash on its own. A flag, a file
+// name, an identifier or a command word is not one.
+func plainWord(token string) bool {
+	switch token {
+	case "-", "\u2013", "\u2014":
+		return true
+	}
+	if strings.HasPrefix(token, "-") {
+		return false
+	}
+	word := strings.Trim(token, ",.;:!?\"'()\u2018\u2019\u201c\u201d")
+	if word == "" || commandWords[word] {
+		return false
+	}
+	for i, r := range word {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+		case (r == '\'' || r == '-' || r == '\u2019') && i > 0 && i < len(word)-1:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// commandWords are the programs a round names when it says what it ran; a
+// sentence naming one is about a command, not a reason a person can answer.
+var commandWords = map[string]bool{
+	"go": true, "git": true, "make": true, "npm": true, "npx": true, "yarn": true, "pnpm": true,
+	"cargo": true, "pytest": true, "python": true, "python3": true, "bash": true, "sh": true,
+	"zsh": true, "ls": true, "cat": true, "grep": true, "rg": true, "sed": true, "awk": true,
+	"cd": true, "echo": true, "diff": true, "curl": true,
 }
 
 // stepShortChoices is the end of that question: what the person may do, with
