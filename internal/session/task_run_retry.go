@@ -55,17 +55,8 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 	if !ok {
 		return fmt.Errorf("no task %d in this session", asked)
 	}
-	if row.State != TaskFailed {
-		return fmt.Errorf("task %d has not failed or stopped, so there is nothing to retry", row.ID)
-	}
-	if name := strings.TrimSpace(row.Program); name != "" {
-		return fmt.Errorf("task %d was %s's work; ask %s for it again", row.ID, name, name)
-	}
-	if row.RetriedAs != 0 {
-		return fmt.Errorf("task %d was already retried as task %d", row.ID, row.RetriedAs)
-	}
-	if !runRowRetryable(row) {
-		return fmt.Errorf("task %d is a process, not a task, and cannot be retried", row.ID)
+	if err := runRowRetryRefusal(row); err != nil {
+		return err
 	}
 	brief := a.runRowBrief(row)
 	if brief == "" {
@@ -97,6 +88,22 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 	if kept, ok := a.appRunRow(row.ID); ok {
 		kept.RetriedAs = id
 		a.publishRunRow(g, kept)
+	}
+	return nil
+}
+
+// runRowRetryRefusal says, in one sentence, why a run row's work cannot be
+// started again; nil when it can ([runRowRetryable]).
+func runRowRetryRefusal(row TaskNotice) error {
+	switch name := strings.TrimSpace(row.Program); {
+	case row.State != TaskFailed:
+		return fmt.Errorf("task %d has not failed or stopped, so there is nothing to retry", row.ID)
+	case name != "":
+		return fmt.Errorf("task %d was %s's work; ask %s for it again", row.ID, name, name)
+	case row.RetriedAs != 0:
+		return fmt.Errorf("task %d was already retried as task %d", row.ID, row.RetriedAs)
+	case !runRowRetryable(row):
+		return fmt.Errorf("task %d is a process, not a task, and cannot be retried", row.ID)
 	}
 	return nil
 }
