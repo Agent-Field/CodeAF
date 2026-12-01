@@ -701,6 +701,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_add` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
+| `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}]}` |
+| `org.library.questions.publish` | `{connection, question}` | The published question |
+| `org.library.questions.close` | `{connection, id}` | `Empty` (author or operator) |
 | `factory.org_library_page` | `in.OrgLibraryPageParams` | the page |
 | `factory.org_library_add` | `in.OrgLibraryAddParams` | the page |
 | `factory.org_library_set` | `in.OrgLibrarySetParams` | the page |
@@ -1647,6 +1650,13 @@ bytes of text, at most 500 pages) is Add to Library: nothing else adds a page, a
 `from_workstream` must be one the caller can see. `_set {page, title?, body?}` and
 `_delete {page}` are the person who added it, or the operator (`changeable`). Every
 chat the server runs carries the read-only `org_library` tool beside its others.
+
+The organization Library question log contains only questions explicitly
+published by a signed-in member. Recall history stays private. Readers get up
+to 50 open questions, newest first, optionally filtered by a case-insensitive
+substring. The log holds up to 500 questions of 4000 bytes each. Repeating the
+same open question as its author returns the existing row. Closing a question
+removes it from the log.
 
 An engine whose hello carries `org_workstream_tasks` reads and changes an organization
 workstream's tasks (Workstreams v5, SPEC §2.2). Every param names the workstream `ws`

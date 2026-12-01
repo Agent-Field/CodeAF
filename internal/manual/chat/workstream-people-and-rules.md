@@ -162,3 +162,10 @@ An organization starts with external link previews off. Its operator can turn
 them on in organization settings. A member still needs to allow previews for
 the link's site before the organization host fetches it. The host fetches
 public HTTPS pages with a size and time limit and sends no sign-in credentials.
+
+## Sharing an unanswered question in the organization Library
+
+After an unanswered Library search, choose whether to share the question with
+your organization. Only explicitly shared questions appear with their authors
+in the organization's unanswered question list. The author or operator can
+close the question once someone answers it.
