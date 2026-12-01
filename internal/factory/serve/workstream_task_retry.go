@@ -174,6 +174,10 @@ func (h *Handler) quoteTaskRetry(w http.ResponseWriter, r *http.Request, ws fact
 		h.fail(w, http.StatusUnprocessableEntity, "the retry estimate exceeds the approved cap")
 		return
 	}
+	h.issueTaskRetryQuote(w, q, price)
+}
+
+func (h *Handler) issueTaskRetryQuote(w http.ResponseWriter, q taskRetryQuote, price float64) {
 	now := h.clock()
 	q.expires = now.Add(2 * time.Minute)
 	id := h.newTaskID("quote_")()
@@ -194,7 +198,10 @@ func (h *Handler) quoteTaskRetry(w http.ResponseWriter, r *http.Request, ws fact
 	}
 	quotes.items[id] = q
 	quotes.Unlock()
-	h.write(w, http.StatusOK, api.TaskRetryEstimate{QuoteID: id, USD: price, CapUSD: q.input.CapUSD, ExpiresAt: q.expires})
+	h.write(w, http.StatusOK, struct {
+		Factory api.Factory `json:"factory"`
+		api.TaskRetryEstimate
+	}{h.factory, api.TaskRetryEstimate{QuoteID: id, USD: price, CapUSD: q.input.CapUSD, ExpiresAt: q.expires}})
 }
 
 func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v wsViewer, jobs map[int]factory.Item, q taskRetryQuote) (out api.TaskRetryResult, err error) {

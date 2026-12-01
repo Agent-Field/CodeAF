@@ -184,3 +184,11 @@ type TaskRetryResult struct {
 	Task    WorkstreamTask           `json:"task"`
 	Attempt factory.TaskRetryAttempt `json:"attempt"`
 }
+
+// JobRetry quotes a rerun of the job's recorded failed step.
+type JobRetry struct {
+	Rev     *int    `json:"rev"`
+	Model   string  `json:"model"`
+	CapUSD  float64 `json:"cap_usd"`
+	QuoteID string  `json:"quote_id,omitempty"`
+}

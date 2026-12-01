@@ -656,6 +656,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `workstream.tasks.follow` | `in.orgTaskFollowParams` | `api.TaskFollowState` |
 | `workstream.tasks.transfer` | `in.orgTaskTransferParams` | `json.RawMessage` |
 | `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
+| `factory.job_retry_estimate` | `in.orgJobRetryParams` | `api.TaskRetryEstimate` |
+| `factory.job_retry` | `in.orgJobRetryParams` | `json.RawMessage` |
 | `workstream.tasks.retry_estimate` | `in.orgTaskRetryParams` | `api.TaskRetryEstimate` |
 | `workstream.tasks.retry` | `in.orgTaskRetryParams` | `api.TaskRetryResult` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |

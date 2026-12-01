@@ -1,6 +1,12 @@
 package appwire
 
-import "github.com/Agent-Field/codeaf/internal/factory/api"
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
 
 const FeatureWorkstreamTaskRetry = "workstream_task_retry"
 
@@ -17,5 +23,31 @@ func init() {
 	const retry = "workstream.tasks.retry"
 	methods[retry] = orgMethod[orgTaskRetryParams, api.TaskRetryResult](retry, func(p orgTaskRetryParams) (OrgRequest, error) {
 		return p.request("retry", p.TaskRetry)
+	})
+}
+
+const FeatureFactoryJobRetry = "factory_job_retry"
+
+type orgJobRetryParams struct {
+	OrgConn
+	Job int `json:"job"`
+	api.JobRetry
+}
+
+func (p orgJobRetryParams) request(path string) (OrgRequest, error) {
+	if p.Job < 1 || p.Rev == nil || *p.Rev < 1 {
+		return OrgRequest{}, Errorf(CodeBadParams, "job and rev are required")
+	}
+	return OrgRequest{Method: http.MethodPost, Path: fmt.Sprintf("/v1/jobs/%d/%s", p.Job, path), Body: p.JobRetry}, nil
+}
+
+func init() {
+	const estimate = "factory.job_retry_estimate"
+	methods[estimate] = orgMethod[orgJobRetryParams, api.TaskRetryEstimate](estimate, func(p orgJobRetryParams) (OrgRequest, error) {
+		return p.request("retry/estimate")
+	})
+	const retry = "factory.job_retry"
+	methods[retry] = orgMethod[orgJobRetryParams, json.RawMessage](retry, func(p orgJobRetryParams) (OrgRequest, error) {
+		return p.request("retry")
 	})
 }
