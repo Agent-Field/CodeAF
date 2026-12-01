@@ -46,6 +46,14 @@ func TestAfiBriefConfigureRequiresViewerQuoteAndCurrentRevision(t *testing.T) {
 func TestAfiTodayRetainsRecordedCountsAndIsPrivate(t *testing.T) {
 	o, path := taskOrg(t, "edit")
 	o.task(t, "santosh", path, api.TaskCreate{Title: "Recorded task", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	if err := o.st.SetRepos([]string{"acme/api"}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := o.st.Create(factory.Item{Repo: "acme/api", Title: "Scheduled Factory job", State: factory.StateRunning, Assignee: "santosh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "santosh", "PUT", path+"/jobs/"+strconv.Itoa(job.ID), -1, nil, 200, nil)
 	model := "vendor/picked"
 	o.h.config.AfiBriefPrice = func(context.Context, string, string) (factory.AfiPrice, error) {
 		return factory.AfiPrice{Prompt: 0.1, Completion: 0.2}, nil
@@ -81,7 +89,8 @@ func TestAfiTodayRetainsRecordedCountsAndIsPrivate(t *testing.T) {
 	o.task(t, "santosh", path, api.TaskCreate{Title: "Later task", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
 	var snapshot factory.AfiToday
 	o.do(t, "santosh", "GET", today, -1, nil, 200, &snapshot)
-	if len(snapshot.Entries) != 1 || snapshot.Counts[factory.TaskUpNext] != 1 || snapshot.Entries[0].Model != model {
+	if len(snapshot.Entries) != 1 || snapshot.Counts[factory.TaskUpNext] != 1 || snapshot.Entries[0].Model != model ||
+		len(snapshot.Jobs) != 1 || snapshot.Jobs[0].Job != job.ID {
 		t.Fatalf("snapshot=%+v", snapshot)
 	}
 	o.do(t, "abir", "GET", today, -1, nil, 404, nil)

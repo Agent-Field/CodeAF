@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	FeatureAfiBrief        = "afi_brief"
-	FeatureAfiToday        = "afi_today"
-	FeatureAfiTodayCapture = "afi_today_capture"
-	FeatureAfiSources      = "afi_sources"
+	FeatureAfiBrief             = "afi_brief"
+	FeatureAfiToday             = "afi_today"
+	FeatureAfiTodayCapture      = "afi_today_capture"
+	FeatureAfiSources           = "afi_sources"
+	FeatureAfiSourceConnections = "afi_source_connections"
 )
 
 type afiSpaceParams struct {
@@ -42,6 +43,12 @@ type afiTodayParams struct {
 type afiCaptureParams struct {
 	OrgConn
 	factory.AfiCapture
+	Rev *int `json:"rev"`
+}
+
+type afiSourceConnectionParams struct {
+	OrgConn
+	factory.AfiConnectionRequest
 	Rev *int `json:"rev"`
 }
 
@@ -136,6 +143,27 @@ func init() {
 		}
 		req := afiReadRequest("today/"+p.Date, p.Space, url.Values{"timezone": {p.Timezone}})
 		return afiOrgCall[factory.AfiToday](e, "afi.today.get", p.OrgConn, req)
+	})
+	methods["afi.sources.connect"] = typed(func(e Engine, p afiSourceConnectionParams) (*factory.AfiConnectStart, error) {
+		req, err := afiWriteRequest(http.MethodPost, "sources/connect", p.Rev, p.AfiConnectionRequest)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiConnectStart](e, "afi.sources.connect", p.OrgConn, req)
+	})
+	methods["afi.sources.connect_finish"] = typed(func(e Engine, p afiSourceConnectionParams) (*factory.AfiConnection, error) {
+		req, err := afiWriteRequest(http.MethodPost, "sources/connect/finish", p.Rev, p.AfiConnectionRequest)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiConnection](e, "afi.sources.connect_finish", p.OrgConn, req)
+	})
+	methods["afi.sources.revoke"] = typed(func(e Engine, p afiSourceConnectionParams) (*factory.AfiConnection, error) {
+		req, err := afiWriteRequest(http.MethodDelete, "sources/connection", p.Rev, p.AfiConnectionRequest)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiConnection](e, "afi.sources.revoke", p.OrgConn, req)
 	})
 	methods["afi.sources.list"] = typed(func(e Engine, p afiSpaceParams) (*afiSourceList, error) {
 		return afiOrgCall[afiSourceList](e, "afi.sources.list", p.OrgConn, afiReadRequest("sources", p.Space, nil))

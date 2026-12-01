@@ -558,6 +558,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.sources.connect` | `{connection, space, source, rev}` | `{url, expires_at}` |
+| `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
+| `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
 | `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
@@ -5290,5 +5293,14 @@ access to a referenced workstream stops receiving the affected day.
 
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number
-for matching mentions and its successful `synced_at` time. Mail, Slack and
-calendar report their unavailable connection state on this server.
+for matching mentions and its successful `synced_at` time.
+
+Hello `afi_source_connections` enables viewer-owned Gmail, Slack and Google
+Calendar connections on organization servers. Open the URL from connect and
+redeem the receipt shown after browser consent on the original signed-in
+connection. Revoke requires the connection ID and revision. Configure sends
+the source settings revision and current connection ID when enabling a watch.
+Connection metadata exposes ID, revision, readiness, connection status and
+read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
+message identifiers filtered by the configured search phrases, or primary
+calendar event IDs and times for the current day in the configured timezone.

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"crypto/rand"
 	"net/http"
 	"slices"
@@ -73,7 +74,7 @@ func (h *Handler) afiTodayCapture(w http.ResponseWriter, r *http.Request) {
 	if _, _, err := h.afiInput(viewer.Handle, &day); h.failed(w, err) {
 		return
 	}
-	if err := h.bindTodayJobs(r, viewer, &day, loc); h.failed(w, err) {
+	if err := h.bindTodayJobs(viewer, &day, loc, func(repo string) bool { return h.repoVisible(r, repo) }); h.failed(w, err) {
 		return
 	}
 	err = h.config.Store.EditAfi(viewer.Handle, func(state *store.AfiViewer) error {
@@ -107,31 +108,58 @@ func checkAfiCapture(state store.AfiViewer, body factory.AfiCapture, key string,
 	return nil
 }
 
-func (h *Handler) bindTodayJobs(r *http.Request, viewer Viewer, day *factory.AfiToday, loc *time.Location) error {
+func (h *Handler) bindTodayJobs(viewer Viewer, day *factory.AfiToday, loc *time.Location, repoAllowed func(string) bool) error {
 	workstreams, err := h.config.Store.Workstreams()
 	if err != nil {
 		return err
 	}
+	visible := map[string]factory.OrgWorkstream{}
 	for _, ws := range workstreams {
-		if ws.ArchivedAt != nil || !inWorkstream(viewer, ws) {
-			continue
-		}
-		tasks, err := h.readTasks(r, ws)
-		if err != nil {
-			return err
-		}
-		for _, task := range tasks {
-			id, job := factory.IsJobTask(task.ID)
-			if !job {
-				continue
-			}
-			day.Jobs = append(day.Jobs, factory.AfiJobRef{
-				Job: id, Workstream: ws.ID, State: task.State, Completed: afiOnDate(task.DoneAt, day.Date, loc),
-			})
-			day.Counts[task.State]++
+		if ws.ArchivedAt == nil && inWorkstream(viewer, ws) {
+			visible[ws.ID] = ws
 		}
 	}
-	slices.SortFunc(day.Jobs, func(a, b factory.AfiJobRef) int { return strings.Compare(a.Workstream, b.Workstream) })
+	items, err := h.config.Store.List()
+	if err != nil {
+		return err
+	}
+	membership, err := h.config.Store.JobWorkstreams()
+	if err != nil {
+		return err
+	}
+	hidden := map[string]map[string]bool{}
+	for _, item := range items {
+		wsID := h.jobWorkstreamOf(item, membership)
+		ws, allowed := visible[wsID]
+		if !allowed || !repoAllowed(itemRepo(item)) {
+			continue
+		}
+		if _, checked := hidden[wsID]; !checked {
+			ids, err := h.config.Store.HiddenTaskIDs(wsID)
+			if err != nil {
+				return err
+			}
+			hidden[wsID] = ids
+		}
+		task := factory.JobTask(item, wsID, nil, taskDefaultOwner(ws))
+		if hidden[wsID][task.ID] {
+			continue
+		}
+		completed := afiOnDate(task.DoneAt, day.Date, loc)
+		day.Jobs = append(day.Jobs, factory.AfiJobRef{
+			Job: item.ID, Workstream: wsID, State: task.State, Completed: completed,
+		})
+		if completed {
+			day.Completed = append(day.Completed, factory.AfiReference{Workstream: wsID, ID: task.ID})
+		}
+		day.Counts[task.State]++
+	}
+	slices.SortFunc(day.Jobs, func(a, b factory.AfiJobRef) int {
+		if comp := strings.Compare(a.Workstream, b.Workstream); comp != 0 {
+			return comp
+		}
+		return cmp.Compare(a.Job, b.Job)
+	})
 	return nil
 }
 
