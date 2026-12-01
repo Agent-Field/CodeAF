@@ -336,3 +336,26 @@ func TestOrganizePrivateChatOutputsResolveOnlyForSourceReaders(t *testing.T) {
 		t.Fatal("the private chat output lost its source")
 	}
 }
+
+func TestOrganizeSuggestsAVisibleDestinationWithoutMovingFiles(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Holding", Private: true})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Billing"})
+	o.create(t, "mia", api.WorkstreamNew{Name: "Billing", Private: true})
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "Billing plan", URL: "https://example.com/billing"}, 201, &file)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{Files: []string{file.ID}}, SourceRev: src.Rev, Revisions: map[string]int{file.ID: file.Rev}}
+	var preview struct {
+		To             string               `json:"to"`
+		DestinationRev int                  `json:"destination_rev"`
+		USD            float64              `json:"usd"`
+		Files          []api.WorkstreamFile `json:"files"`
+	}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, &preview)
+	if preview.To != dst.ID || preview.DestinationRev != dst.Rev || preview.USD != 0 || len(preview.Files) != 1 || preview.Files[0].WS != src.ID {
+		t.Fatalf("unexpected free preview: %+v", preview)
+	}
+	p.Confirmed = true
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 422, nil)
+}

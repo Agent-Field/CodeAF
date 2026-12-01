@@ -148,7 +148,7 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 		if len(request.Messages) != 2 || strings.Contains(request.Messages[1].Content, "9443") {
 			t.Error("provider saw text outside the selected page")
 		}
-		content, _ := json.Marshal(knowledge.RecallResult{Answer: "Port 8443.", Citations: []knowledge.RecallCitation{{Page: relay.ID, Section: "Port", Quote: "The relay uses 8443."}}})
+		content, _ := json.Marshal(knowledge.RecallResult{Answer: "Port 8443.", Citations: []knowledge.RecallCitation{{Page: relay.ID, SectionID: "s1", Quote: "The relay uses 8443."}}})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "fixture", "model": "fixture/org-recall",
 			"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": string(content)}, "finish_reason": "stop"}},

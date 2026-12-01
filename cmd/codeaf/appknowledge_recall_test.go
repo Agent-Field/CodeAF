@@ -62,7 +62,7 @@ func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
 			if strings.Contains(string(body), "9443") {
 				t.Error("unselected page was sent to the provider")
 			}
-			_, _ = io.WriteString(w, `{"id":"fixture","model":"fixture/recall","choices":[{"message":{"role":"assistant","content":"{\"answer\":\"Port 8443.\",\"abstain\":false,\"citations\":[{\"page\":\"relay\",\"section\":\"Port\",\"quote\":\"The relay listens on port 8443.\"}]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":0.00011}}`)
+			_, _ = io.WriteString(w, `{"id":"fixture","model":"fixture/recall","choices":[{"message":{"role":"assistant","content":"{\"answer\":\"Port 8443.\",\"abstain\":false,\"citations\":[{\"page\":\"relay\",\"section_id\":\"s1\",\"quote\":\"The relay listens on port 8443.\"}]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":0.00011}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -97,7 +97,7 @@ func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := out.(*appwire.RecallResult)
-	if result.Model != "fixture/recall" || len(result.Citations) != 1 || result.Citations[0].Page != "relay" || result.Citations[0].Section != "Port" {
+	if result.Model != "fixture/recall" || len(result.Citations) != 1 || result.Citations[0].Page != "relay" || result.Citations[0].SectionID != "s1" || result.Citations[0].Section != "Port" {
 		t.Fatalf("unexpected recall result: %+v", result)
 	}
 	if _, err := callQuotedRecall(t, b, "knowledge.recall", approval); appwireCode(err) != appwire.CodeConflict || paid.Load() != 1 {

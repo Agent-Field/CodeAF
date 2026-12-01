@@ -443,7 +443,7 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.message` | `in.CrewMessage` | `EntryResult` |
 | `crews.move` | `{ids, parent}` | `Empty` |
 | `crews.organize` | `in.OrganizeAsk` | `OrganizeReply` |
-| `crews.organize` (files pass) | `{pass:"files", connection, source, to, source_rev, destination_rev, files, revisions, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
+| `crews.organize` (files pass) | `{pass:"files", connection, source, source_rev, files, revisions, to?, destination_rev?, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
 | `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files:[destination rows], receipts:[{source_file, file, rev, action}]}` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
@@ -464,7 +464,9 @@ two minutes and is bound to the offered inputs. A price change or unknown price
 requires a fresh estimate. A hosted engine must support priced proposals.
 
 The organization files pass is free and validates a selected batch against both
-workstream revisions and every file revision. Apply repeats those checks in the
+workstream revisions and every file revision. With no destination supplied, it
+can suggest one whose full name appears in every selected file name. Apply
+requires the reviewed destination explicitly and repeats those checks in the
 same transaction that moves the files. Chat-origin files stay at their source
 and receive an opaque shortcut at the destination. The shortcut resolves only
 for a reader of both workstreams.
@@ -4816,9 +4818,9 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
 | `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
 | `knowledge.recall_estimate` | `{question, scope:{space:"personal", pages:[id]}}` | `{quote, model, usd, expires_at}` |
-| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section, quote}], model}` |
+| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
 | `org.library.recall_estimate` | `{connection, question, scope:{space:"organization", pages:[id]}}` | `{quote, model, usd, expires_at}` |
-| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section, quote}], model}` |
+| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
@@ -4880,7 +4882,7 @@ Libraries. Request the estimate first and display its price and model. Approval
 binds the same question, pages, their contents, the model route and pricing to a
 single request within two minutes. The organization server also binds approval
 to the signed-in member and checks both organization and My space spend limits.
-Citations carry a page ID, section heading, and a verified excerpt. This explicit
+Citations carry a page ID, a section ID scoped to the quoted page snapshot, the section heading, and a verified excerpt. This explicit
 read can use published Personal pages while learning is paused.
 
 Library page detail includes `changes: [{before, after, reason}]` for automatic replacements; `claim_details` and `sources` retain the corresponding claims and chat locators.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 )
@@ -48,15 +49,15 @@ type OrganizeEstimate struct {
 // OrganizeReply contains suggestions only. CostUSD is absent when usage did not
 // publish a price; it is never estimated from prompt size or catalogue prices.
 type OrganizeReply struct {
-	FileMoves        *OrganizeFilesPreview  `json:"file_moves,omitempty"`
-	Estimate         *OrganizeEstimate      `json:"estimate,omitempty"`
-	AgentsUnassigned *int                   `json:"agents_unassigned,omitempty"`
-	CrewsOpen        *int                   `json:"crews_open,omitempty"`
-	New              []OrganizeNew          `json:"new"`
-	Additions        []OrganizeAddition     `json:"additions"`
-	Quiet            *[]teamstore.QuietCrew `json:"quiet,omitempty"`
-	CostUSD          *float64               `json:"cost_usd,omitempty"`
-	Model            string                 `json:"model,omitempty"`
+	FileMoves        *api.OrganizeFilesPreview `json:"file_moves,omitempty"`
+	Estimate         *OrganizeEstimate         `json:"estimate,omitempty"`
+	AgentsUnassigned *int                      `json:"agents_unassigned,omitempty"`
+	CrewsOpen        *int                      `json:"crews_open,omitempty"`
+	New              []OrganizeNew             `json:"new"`
+	Additions        []OrganizeAddition        `json:"additions"`
+	Quiet            *[]teamstore.QuietCrew    `json:"quiet,omitempty"`
+	CostUSD          *float64                  `json:"cost_usd,omitempty"`
+	Model            string                    `json:"model,omitempty"`
 }
 
 // CrewsOrganizer serves either pass without applying or saving suggestions.
