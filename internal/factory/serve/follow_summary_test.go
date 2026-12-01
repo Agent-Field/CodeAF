@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 func TestFollowSummaryApprovalExpiryRevisionAndCache(t *testing.T) {
@@ -180,4 +181,31 @@ func TestDraftSummaryRequiresCurrentJournalAndExactWords(t *testing.T) {
 		return "", "", 0, CheckFollowSummaryDispatch(ctx)
 	}
 	o.do(t, "abir", "POST", byFile+"/summary", file.Rev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true, FollowSummaryDraft: makeDraft()}, 412, nil)
+}
+
+func TestFollowSummaryRechecksRevisionAndRetainsUnconfirmedSpend(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.do(t, "owner", "PUT", "/v1/org/keys/openrouter", -1, api.OrgKeyPut{Key: testOrgKey}, 200, nil)
+	o.h.config.FollowSummaryEstimate = func(context.Context, string, string, string) (float64, error) { return .02, nil }
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Review the plan", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	follow := path + "/follows/task/" + task.ID
+	o.do(t, "abir", "PUT", follow, task.Rev, map[string]bool{"on": true}, 200, nil)
+	url := follow + "/summary"
+	var quote api.FollowSummaryQuote
+	o.h.config.FollowSummary = func(context.Context, string, string, string, float64) (string, string, float64, error) {
+		return "", "", .004, provider.ErrQuoteUnconfirmed
+	}
+	o.do(t, "abir", "POST", url+"/quote", task.Rev, map[string]string{"model": "fixture/model"}, 200, &quote)
+	o.do(t, "abir", "POST", url, task.Rev, api.FollowSummaryGet{QuoteID: quote.QuoteID, Approved: true}, 409, nil)
+	spend, err := o.st.WorkstreamSpend()
+	if err != nil || spend[task.WS] != quote.USD {
+		t.Errorf("unconfirmed summary spend = %v (%v), want approved ceiling %v", spend[task.WS], err, quote.USD)
+	}
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, map[string]string{"title": "Review the draft"}, 200, &task)
+	o.do(t, "abir", "POST", url+"/quote", task.Rev, map[string]string{"model": "fixture/model"}, 200, &quote)
+	o.h.config.FollowSummary = func(ctx context.Context, _, _, _ string, _ float64) (string, string, float64, error) {
+		o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, map[string]string{"title": "Changed plan"}, 200, nil)
+		return "", "", 0, CheckFollowSummaryDispatch(ctx)
+	}
+	o.do(t, "abir", "POST", url, task.Rev, api.FollowSummaryGet{QuoteID: quote.QuoteID, Approved: true}, 412, nil)
 }

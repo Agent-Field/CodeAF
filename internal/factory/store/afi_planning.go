@@ -75,8 +75,10 @@ func (st *Store) ReserveAfiPlanning(q AfiPlanningQuote, now time.Time, check fun
 		if _, err := tx.Exec(`UPDATE afi_planning_quotes SET state='pending' WHERE id=?`, q.ID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO spend (ws,at,by,usd,job,chat,key,asker) VALUES (?,?,?,?,0,'afi_planning',?,'')`,
-			q.WS, now.UTC().Format(time.RFC3339Nano), q.Person, q.USD, q.ID)
+		_, err = tx.Exec(`INSERT INTO spend (ws,at,by,usd,job,chat,key,asker,team)
+			VALUES (?,?,?,?,0,'afi_planning',?,'',coalesce((SELECT json_extract(doc,'$.owner.id')
+			FROM workstreams WHERE id=? AND json_extract(doc,'$.owner.kind')='team'), ''))`,
+			q.WS, now.UTC().Format(time.RFC3339Nano), q.Person, q.USD, q.ID, q.WS)
 		return err
 	})
 	return q, err

@@ -189,7 +189,7 @@ func (h *Handler) withSummaryHead(q store.FollowSummary, doc string, check func(
 
 type followSummaryDispatchKey struct{}
 
-// CheckFollowSummaryDispatch rechecks the draft just before each paid request.
+// CheckFollowSummaryDispatch rechecks access and source revision before each paid request.
 func CheckFollowSummaryDispatch(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -255,15 +255,30 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 	if h.afiSpendPolicyRefused(w, err) || h.summaryRefused(w, err) {
 		return
 	}
+	current := func() error {
+		ws, found, err := h.config.Store.Workstream(q.WS)
+		if err != nil {
+			return err
+		}
+		viewer, err := h.wsViewer(r)
+		if err != nil {
+			return err
+		}
+		if !found || ws.ArchivedAt != nil || viewer.Handle != q.Person || viewer.Agent != nil || !viewer.canWrite(ws) {
+			return store.ErrTaskGone
+		}
+		return h.withSummaryHead(q, doc, func() error {
+			if !h.config.Store.FollowSummaryCurrent(q) {
+				return store.ErrTaskStale
+			}
+			return nil
+		})
+	}
 	if q.Prose == "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		budget := &provider.QuoteBudget{ID: q.ID, Model: q.Model, USD: q.USD, StrictLimit: true,
 			RecordOverrun: h.recordWorkstreamQuoteOverrun(q.Person, q.WS)}
-		if q.DraftRevision != nil {
-			ctx = context.WithValue(ctx, followSummaryDispatchKey{}, func() error {
-				return h.withSummaryHead(q, doc, func() error { return nil })
-			})
-		}
+		ctx = context.WithValue(ctx, followSummaryDispatchKey{}, current)
 		var prose, model string
 		var usd float64
 		runErr := CheckFollowSummaryDispatch(ctx)
@@ -273,6 +288,9 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		if model != "" {
 			q.Model = model
+		}
+		if errors.Is(runErr, provider.ErrQuoteUnconfirmed) && validSummaryCost(usd) {
+			usd = max(usd, q.USD)
 		}
 		withinQuote := validSummaryCost(usd) && usd <= q.USD
 		if validSummaryCost(usd) {
@@ -293,7 +311,7 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusConflict, runErr.Error())
 			return
 		}
-		if errors.Is(runErr, store.ErrTaskStale) {
+		if errors.Is(runErr, store.ErrTaskStale) || errors.Is(runErr, store.ErrTaskGone) {
 			h.taskRefused(w, runErr)
 			return
 		}
@@ -302,12 +320,7 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.summaryRefused(w, h.withSummaryHead(q, doc, func() error {
-		if !h.config.Store.FollowSummaryCurrent(q) {
-			return store.ErrTaskStale
-		}
-		return nil
-	})) {
+	if h.summaryRefused(w, current()) {
 		return
 	}
 	ws, v, ok := h.findWorkstream(w, r)
