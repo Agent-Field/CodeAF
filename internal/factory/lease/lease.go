@@ -256,6 +256,9 @@ func (d *Desk) Pull(worker Worker) (Lease, error) {
 	if strings.TrimSpace(worker.ID) == "" || worker.Handle == "" {
 		return Lease{}, errors.New("factory lease: a worker needs an id and handle")
 	}
+	if err := d.store.RecoverQueuedWorkstreamJob(); err != nil {
+		return Lease{}, err
+	}
 	var taken Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		occupied := 0
@@ -416,6 +419,9 @@ func overLimit(it factory.Item) bool {
 func (d *Desk) OverLimit(worker Worker) (int, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
+	if err := d.store.RecoverQueuedWorkstreamJob(); err != nil {
+		return 0, err
+	}
 	n := 0
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		// The shared queue (queue.go), read and never written.

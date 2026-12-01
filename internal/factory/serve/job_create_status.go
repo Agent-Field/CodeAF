@@ -27,11 +27,12 @@ func jobCreateMarker(path string) string {
 }
 
 type jobCreateAttempt struct {
-	Digest  string    `json:"digest"`
-	At      time.Time `json:"at"`
-	State   string    `json:"state"`
-	Job     int       `json:"job,omitempty"`
-	Tracked bool      `json:"tracked,omitempty"`
+	Digest        string    `json:"digest"`
+	At            time.Time `json:"at"`
+	State         string    `json:"state"`
+	Job           int       `json:"job,omitempty"`
+	Tracked       bool      `json:"tracked,omitempty"`
+	AtomicHandoff bool      `json:"atomic_handoff,omitempty"`
 }
 
 func (h *Handler) jobCreateAttemptPath(w http.ResponseWriter, r *http.Request, clientID string) (string, bool) {
@@ -73,7 +74,17 @@ func (h *Handler) readJobCreateAttempt(path string) (jobCreateAttempt, error) {
 	}
 	// The marker survives a crash before the handler finished or replied.
 	// Inspect it only after the status reader or retry has taken the lock.
-	if attempt.State == "pending" && attempt.Tracked {
+	if attempt.State == "pending" && attempt.AtomicHandoff {
+		job, err := h.config.Store.QueuedWorkstreamJobReceipt(jobCreateMarker(path))
+		if err != nil {
+			return jobCreateAttempt{}, err
+		}
+		if job > 0 {
+			attempt.State, attempt.Job = "created", job
+		} else {
+			attempt.State = "absent"
+		}
+	} else if attempt.State == "pending" && attempt.Tracked {
 		items, err := h.config.Store.List()
 		if err != nil {
 			return jobCreateAttempt{}, err
@@ -203,8 +214,13 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	var handoff api.NewJob
+	atomicHandoff := r.URL.Path == "/v1/jobs" && json.Unmarshal(body, &handoff) == nil &&
+		handoff.Source == "hand-off" && handoff.Start == "now" && !handoff.Autostart &&
+		strings.TrimSpace(handoff.Workstream) != "" && handoff.HandoffQuote != ""
 	attempt = jobCreateAttempt{
 		Digest: digest, At: h.clock(), State: "pending", Tracked: h.seam.NewJobTracked != nil || h.seam.NewJobQueued != nil,
+		AtomicHandoff: atomicHandoff,
 	}
 	if h.failed(w, saveJobCreateAttempt(path, attempt)) {
 		return

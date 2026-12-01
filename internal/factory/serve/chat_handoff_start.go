@@ -4,13 +4,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
+
+var errHandoffQuote = errors.New("get a new quote for this chat handoff")
 
 const (
 	handoffQuoteTTL  = 2 * time.Minute
@@ -22,7 +26,7 @@ type handoffStartQuote struct {
 	view   api.ChatHandoffQuote
 }
 
-func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body api.NewJob, stages []factory.Stage, copied *factory.PipelineCopy, decided, preview bool) {
+func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body api.NewJob, home factory.OrgWorkstream, stages []factory.Stage, copied *factory.PipelineCopy, decided, preview bool) {
 	if !h.requireVerb(w, h.config.Store != nil && h.seam.NewJobQueued != nil) {
 		return
 	}
@@ -40,8 +44,12 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 		h.fail(w, http.StatusForbidden, "a signed-in person must hand off the chat")
 		return
 	}
-	if body.Workstream != "" {
-		h.fail(w, http.StatusConflict, "this Factory cannot queue a new handoff with workstream membership in one write")
+	if body.Workstream != "" && home.ID == "" {
+		h.fail(w, http.StatusConflict, "this Factory does not keep organization workstreams")
+		return
+	}
+	if home.ID != "" && len(home.Jobs) >= workstreamListMost {
+		h.partRefused(w, invalidf("a workstream keeps at most %d jobs", workstreamListMost))
 		return
 	}
 	marker, _ := r.Context().Value(jobCreateMarkerKey{}).(string)
@@ -68,13 +76,14 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 		return
 	}
 	payload, err := json.Marshal(struct {
-		Body     api.NewJob
-		Steps    []factory.Stage
-		Pipeline *factory.PipelineCopy
-		Rules    *factory.StartRules
-		House    *factory.HouseRules
-		Model    string
-	}{body, draft.Stages, draft.PipelineCopy, draft.StartRules, draft.House, draft.FactoryModel})
+		Body               api.NewJob
+		Steps              []factory.Stage
+		Pipeline           *factory.PipelineCopy
+		Rules              *factory.StartRules
+		House              *factory.HouseRules
+		Model              string
+		WorkstreamRevision int
+	}{body, draft.Stages, draft.PipelineCopy, draft.StartRules, draft.House, draft.FactoryModel, home.Rev})
 	if h.failed(w, err) {
 		return
 	}
@@ -90,13 +99,55 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 	ok = ok && q.digest == digest && h.clock().Before(q.view.ExpiresAt) && q.view.CapUSD == draft.Cap
 	h.handoffMu.Unlock()
 	if !ok {
-		h.fail(w, http.StatusConflict, "get a new quote for this chat handoff")
+		h.fail(w, http.StatusConflict, errHandoffQuote.Error())
 		return
 	}
-	clearPhase(w)
-	made, err := h.config.Store.Create(draft)
-	if h.failed(w, err) {
-		return
+	var made factory.Item
+	if home.ID == "" {
+		clearPhase(w)
+		made, err = h.config.Store.Create(draft)
+		if h.failed(w, err) {
+			return
+		}
+	} else {
+		var saved factory.OrgWorkstream
+		var admitted bool
+		made, saved, admitted, err = h.config.Store.CreateQueuedWorkstreamJob(draft, home.ID, func(cur factory.OrgWorkstream) error {
+			viewer, err := h.wsViewer(r)
+			if err != nil {
+				return err
+			}
+			if cur.ID == "" || !viewer.canSee(cur) {
+				return errWorkstreamGone
+			}
+			if !viewer.canWrite(cur) {
+				return errWorkstreamNoWrite
+			}
+			if cur.ArchivedAt != nil {
+				return errWorkstreamArchived
+			}
+			if cur.Rev != home.Rev || !h.clock().Before(q.view.ExpiresAt) {
+				return errHandoffQuote
+			}
+			if len(cur.Jobs) >= workstreamListMost {
+				return invalidf("a workstream keeps at most %d jobs", workstreamListMost)
+			}
+			return nil
+		})
+		if admitted {
+			clearPhase(w)
+		}
+		if errors.Is(err, errHandoffQuote) {
+			h.fail(w, http.StatusConflict, err.Error())
+			return
+		}
+		if h.partRefused(w, err) {
+			return
+		}
+		job := strconv.Itoa(made.ID)
+		h.recordWorkstream(r, saved.ID, "added job", "job "+job)
+		h.publishWorkstreamPart(saved, api.PartJobs, job, by, saved.Rev, false)
+		h.syncStartWithoutAsking(saved.ID)
 	}
 	h.handoffMu.Lock()
 	delete(h.handoffQuotes, token)

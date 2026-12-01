@@ -144,9 +144,10 @@ A later delivery can LOWER the trust, never raise it: a ticket handed to a stran
 
 In the desktop app, a named chat can hand its saved messages to a Factory job
 with a named assignee. Choose **Start now** to see the job budget before you
-confirm. Confirming saves the copy and queues the job together. If the chat
-or budget changes, get a fresh quote. Choose **Backlog** to file the handoff
-without starting it, including when filing it in a workstream.
+confirm. When you choose an organization workstream, you need edit access to
+it. Confirming saves the copy, files it in the chosen workstream and queues the
+job together. Get a fresh quote if the chat, budget or workstream changes.
+Choose **Backlog** to file the handoff for later.
 
 ## send work to the factory from Jira, a script or a webhook — built-in connectors in the app, custom triggers through AgentField
 

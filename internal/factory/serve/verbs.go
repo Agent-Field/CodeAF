@@ -966,7 +966,7 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnprocessableEntity, "a Start now handoff requires a named assignee and the chat handoff fields")
 			return
 		}
-		h.queuedChatHandoff(w, r, body, selected, copied, decided, preview)
+		h.queuedChatHandoff(w, r, body, home, selected, copied, decided, preview)
 		return
 	}
 	var issue api.Issue
