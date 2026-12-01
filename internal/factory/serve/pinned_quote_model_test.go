@@ -79,3 +79,34 @@ func TestAPinnedAfiPlanningIsQuotedAndRunOnThePin(t *testing.T) {
 		t.Fatalf("the planning turn ran on %q (quote %+v); want the pin", got.Model, got.Planning)
 	}
 }
+
+// A task retry under the pin is quoted and run on the pin, not the model the
+// person picked, so its quote and its turn name one model.
+func TestAPinnedTaskRetryIsQuotedAndRunOnThePin(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.h.config.TextModel = pinTextModel
+	runs := make(chan AgentTurn, 1)
+	o.serverMode(t, func(_ context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		runs <- turn
+		return AgentTurnEnd{USD: .001}, nil
+	})
+	o.h.config.TaskCommentEstimate = func(_ context.Context, _, model, _ string) (float64, error) {
+		if model != pinnedModel {
+			t.Errorf("estimated on %q; want the pin", model)
+		}
+		return .01, nil
+	}
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Use the notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	var failed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "failed"}, 200, &failed)
+	input := api.TaskRetry{Model: "person/pick", CapUSD: .1, Scope: "project"}
+	var quote api.TaskRetryEstimate
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 200, &quote)
+	input.QuoteID = quote.QuoteID
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, input, 200, nil)
+	o.settle()
+	if got := <-runs; got.Model != pinnedModel || got.Quote == nil || got.Quote.Model != pinnedModel {
+		t.Fatalf("the retry ran on %q with a quote for %+v; want the pin", got.Model, got.Quote)
+	}
+}

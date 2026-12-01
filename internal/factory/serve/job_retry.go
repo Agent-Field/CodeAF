@@ -83,7 +83,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return
 		}
 		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
-			input: api.TaskRetry{Model: body.Model, CapUSD: body.CapUSD}}
+			input: api.TaskRetry{Model: h.textModel(body.Model), CapUSD: body.CapUSD}}
 		if proof {
 			q.input.Scope = "proof"
 			q.sourceScopeKey = words

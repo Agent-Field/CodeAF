@@ -70,7 +70,7 @@ func (h *Handler) checkCommentTurn(w http.ResponseWriter, r *http.Request, ws fa
 		h.fail(w, http.StatusConflict, line)
 		return commentTurn{}, false
 	}
-	return commentTurn{ws: ws.ID, task: r.PathValue("tid"), asker: person, chat: chat, agent: p.ID, crew: crewForPersona(p), model: body.Model, text: text}, true
+	return commentTurn{ws: ws.ID, task: r.PathValue("tid"), asker: person, chat: chat, agent: p.ID, crew: crewForPersona(p), model: h.textModel(body.Model), text: text}, true
 }
 
 func (h *Handler) commentTurnPrice(w http.ResponseWriter, r *http.Request, turn commentTurn, text string) (float64, bool) {

@@ -112,7 +112,7 @@ func (h *Handler) retryOnFiles(w http.ResponseWriter, r *http.Request) {
 				return factory.TaskInvalid("cancel the earlier trigger before arming another")
 			}
 			t.RetryTrigger = &factory.TaskRetryTrigger{ID: h.newTaskID("trigger_")(), State: "armed", Person: v.Handle,
-				Model: body.Model, CapUSD: body.CapUSD, Names: q.input.FileRequirements, ArmedRev: t.Rev + 1}
+				Model: q.input.Model, CapUSD: body.CapUSD, Names: q.input.FileRequirements, ArmedRev: t.Rev + 1}
 			event = "Armed a retry for named project files"
 		case "cancel":
 			if t.RetryTrigger == nil || t.RetryTrigger.State != "armed" {

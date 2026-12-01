@@ -76,6 +76,7 @@ func (h *Handler) workstreamTaskRetry(w http.ResponseWriter, r *http.Request, es
 		h.fail(w, http.StatusUnprocessableEntity, "estimate named retry files separately from explicit file IDs")
 		return
 	}
+	input.Model = h.textModel(input.Model)
 	slices.Sort(input.FileIDs)
 	input.FileIDs = slices.Compact(input.FileIDs)
 	q := taskRetryQuote{ws: ws.ID, task: r.PathValue("tid"), person: v.Handle, rev: rev, wsRev: ws.Rev, input: input}
