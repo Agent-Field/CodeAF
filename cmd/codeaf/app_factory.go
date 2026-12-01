@@ -231,8 +231,15 @@ func (h *appFactoryHost) solo(_ context.Context) (http.Handler, error) {
 	// A stop nobody can ask a main agent about is the person's at once
 	// (appfactory_stops.go).
 	h.floor.AskMainAgent(h.asksMainAgent)
+	priceRetry := factoryTaskCommentEstimate(h.profile)
 	handler := serve.New(seam, serve.Config{PassJudge: factoryJudge(h.floor, config.Load), ProfileDir: h.profile, DefaultModel: h.defaultModel, RunnerModels: h.runnerModelsOrNone, GitHubToken: func(ctx context.Context) string { token, _ := factorygithub.TokenAt(ctx, h.profile); return token }, GitHubHTTPClient: h.githubHTTP, Mode: api.FactorySolo, ServedBy: "app", Address: h.address, AccessToken: h.token, Name: appLocalName, Store: h.floor, Root: h.floor.Root(), Record: history, PollingEvery: factoryPollEvery,
 		Scout: factoryScoutLook(h.floor, config.Load), Read: factoryClickRead(h.floor, config.Load),
+		TaskCommentEstimate: func(ctx context.Context, key, model, text string) (float64, error) {
+			if key == "" {
+				key = config.APIKeyAt(h.profile)
+			}
+			return priceRetry(ctx, key, model, text)
+		},
 		Route: h.routeNow,
 		// A stalled job is reported to its manager, one turn of its own
 		// conversation (appfactory_watchdog.go).
