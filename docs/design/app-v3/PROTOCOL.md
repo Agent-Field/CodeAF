@@ -5536,8 +5536,10 @@ calendar event IDs and times for the current day in the configured timezone.
   Session revocation blocks new leases immediately. The runner checks its
   bound bearer at `GET /v1/runner/session`, which returns the current
   `session_id` without updating sign-in activity or settling the floor.
-  If a prior sign-in's
-  runner is still stopping, the replacement sign-in returns `busy`.
+  A known terminal GitHub expiry ends the runner. A transient account-store
+  failure answers 502 and the runner retries with the same registration.
+  If a prior sign-in's runner is still stopping, the replacement sign-in
+  returns `busy`.
   An existing worker on this computer may hold the runner lock.
   `factory.runner_join_command {factory}` separately returns
   `{argv, session_arg, join_link}` for the existing CLI. Supply the person's

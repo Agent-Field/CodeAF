@@ -314,22 +314,27 @@ func (h *Handler) tokenRows() []tokens.Token {
 // sessionUsable is a cookie that has not reached its own expiry and, when it
 // was minted from a row, that row is still present and unexpired.
 func (h *Handler) sessionUsable(session accessSession) bool {
+	usable, _ := h.sessionUsability(session)
+	return usable
+}
+
+func (h *Handler) sessionUsability(session accessSession) (bool, error) {
 	if session.githubExpired || !h.now().Before(session.expires) {
-		return false
+		return false, nil
 	}
 	// A SESSION ENDS 90 DAYS AFTER IT WAS MADE however much it is used; its
 	// 30 days of idle life are moved forward by use in liveSessionHash.
 	if !session.created.IsZero() && !h.now().Before(session.created.Add(accessSessionLife)) {
-		return false
+		return false, nil
 	}
 	// A password person's session lives only while their account does, at
 	// the password it was made with: an operator who removes them, a change
 	// and a reset each end it. A file that cannot be read is not usable now.
 	if alive, err := h.passwordSessionAlive(session); !alive || err != nil {
-		return false
+		return false, err
 	}
 	if session.tokenID == "" {
-		return true
+		return true, nil
 	}
 	now := h.now()
 	for _, row := range h.tokenRows() {
@@ -342,13 +347,13 @@ func (h *Handler) sessionUsable(session accessSession) bool {
 		// Only while the row still counts the person: a use given back removes
 		// them, and a session of theirs left behind must not outlive it.
 		if row.Counted() {
-			return session.profile == nil || row.Has(session.profile.Handle)
+			return session.profile == nil || row.Has(session.profile.Handle), nil
 		}
 		if !row.Revoked && ((row.Operator && !row.Joined.IsZero()) || row.Expires.IsZero() || now.Before(row.Expires)) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // refuseToken answers 401 for a secret that was presented and refused.

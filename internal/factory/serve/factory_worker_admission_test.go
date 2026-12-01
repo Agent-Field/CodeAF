@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 func TestStopOnlyLeaseRejectsWorkerReports(t *testing.T) {
@@ -101,18 +102,7 @@ func TestWorkerPeriodCapCountsChargeSettledBeforeReservation(t *testing.T) {
 func TestAppWorkerPullRefusesRevokedParentSession(t *testing.T) {
 	o := newWSOrg(t)
 	o.add(t, "abir")
-	var attached api.WorkerAttached
-	r := httptest.NewRequest("POST", "/v1/workers/attach", strings.NewReader(`{"name":"runner","handle":"abir"}`))
-	r.Header.Set("Authorization", "Bearer "+o.tokens["abir"])
-	r.Header.Set(api.WorkerBindSessionHeader, "1")
-	w := httptest.NewRecorder()
-	o.h.ServeHTTP(w, r)
-	if w.Code != 201 {
-		t.Fatalf("attach: %d %s", w.Code, w.Body)
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &attached); err != nil {
-		t.Fatal(err)
-	}
+	attached := attachSessionRunner(t, o.h, o.tokens["abir"], "abir")
 	var me api.Me
 	o.do(t, "abir", "GET", "/v1/me", -1, nil, http.StatusOK, &me)
 	o.do(t, "abir", "DELETE", "/v1/me/sessions/"+me.SessionID, -1, nil, http.StatusOK, nil)
@@ -192,4 +182,96 @@ func TestWorkerOrgMonthlyCapRechecksAnUnchangedFloorAfterRollover(t *testing.T) 
 	if pulled.Lease.Job != job.ID {
 		t.Fatalf("worker leased job %d, want %d", pulled.Lease.Job, job.ID)
 	}
+}
+
+func TestRunnerRejectsLocallyTerminalGitHubExpiryWithoutRefresh(t *testing.T) {
+	o := newWSOrg(t)
+	o.add(t, "abir")
+	token := o.tokens["abir"]
+	worker := attachSessionRunner(t, o.h, token, "abir")
+	now := o.now
+	// A still-refreshable GitHub session can be checked passively.
+	setExpiry := func(refresh string, refreshExpires time.Time) {
+		o.h.sessions.mu.Lock()
+		defer o.h.sessions.mu.Unlock()
+		key := sessionHash(token)
+		session := o.h.sessions.ids[key]
+		session.githubExpires, session.githubRefresh, session.refreshExpires = now, refresh, refreshExpires
+		o.h.sessions.ids[key] = session
+	}
+	setExpiry("available-refresh", now.Add(time.Hour))
+	o.request(t, "GET", api.RunnerSessionPath, token, nil, 200, nil)
+	for _, tc := range []struct {
+		refresh string
+		expires time.Time
+	}{
+		{},
+		{refresh: "expired-refresh", expires: now},
+	} {
+		setExpiry(tc.refresh, tc.expires)
+		w := identityRequest(o.h, "GET", api.RunnerSessionPath, "", token, nil)
+		if w.Code != 401 || !strings.Contains(w.Body.String(), api.ReasonGitHubExpired) {
+			t.Errorf("terminal GitHub expiry: %d %s", w.Code, w.Body)
+		}
+		called := false
+		err := o.h.withWorkerSession(registeredWorker{ParentSession: sessionHash(token), Worker: lease.Worker{Handle: "abir"}}, func() error {
+			called = true
+			return nil
+		})
+		if err == nil || called {
+			t.Error("the reservation callback ran after terminal GitHub expiry")
+		}
+	}
+	o.request(t, "GET", "/v1/workers/pull", worker.Credential, nil, 401, nil)
+}
+
+func TestRunnerKeepsRegistrationWhenPasswordStoreIsTemporarilyUnreadable(t *testing.T) {
+	o := newPWOrg(t)
+	token := o.signUp(o.operatorLink(), "santosh", pwOperator)
+	worker := attachSessionRunner(t, o.h, token, "santosh")
+	path := tokens.AccountsPath(o.cfg.TokensPath)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct{ path, token string }{
+		{api.RunnerSessionPath, token},
+		{"/v1/runner/self", worker.Credential},
+	} {
+		if w := identityRequest(o.h, "GET", call.path, "", call.token, nil); w.Code != 502 {
+			t.Errorf("%s with unavailable account store: %d %s", call.path, w.Code, w.Body)
+		}
+	}
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct{ path, token string }{
+		{api.RunnerSessionPath, token},
+		{"/v1/runner/self", worker.Credential},
+	} {
+		if w := identityRequest(o.h, "GET", call.path, "", call.token, nil); w.Code != 200 {
+			t.Fatalf("%s after account store recovery: %d %s", call.path, w.Code, w.Body)
+		}
+	}
+}
+
+func attachSessionRunner(t *testing.T, h *Handler, token, handle string) api.WorkerAttached {
+	t.Helper()
+	raw, err := json.Marshal(api.WorkerAttach{Name: "runner", Handle: handle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/v1/workers/attach", strings.NewReader(string(raw)))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set(api.WorkerBindSessionHeader, "1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var attached api.WorkerAttached
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &attached) != nil {
+		t.Fatalf("attach: %d %s", w.Code, w.Body)
+	}
+	return attached
 }

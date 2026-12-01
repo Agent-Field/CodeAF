@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,4 +104,29 @@ func TestFactoryRunnerRegisterDoesNotReusePriorSignIn(t *testing.T) {
 	alice.w.must("factory.runner_register", params, nil)
 	hub.hold(alice.conn.ID, bob.w.backend.factoryHub().tokenFor(bob.conn.ID), time.Hour)
 	alice.w.mustFail("factory.runner_register", params, "busy")
+}
+
+func TestAttachedRunnerStopsOnlyWhenLivenessEnds(t *testing.T) {
+	hub := testFactoryHub(t)
+	for _, tc := range []struct {
+		name   string
+		status int
+		ended  bool
+	}{
+		{"terminal GitHub expiry", http.StatusUnauthorized, true},
+		{"unreadable account store", http.StatusBadGateway, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != api.RunnerSessionPath {
+					t.Errorf("liveness request: %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			if got := hub.runnerSessionEnded(t.Context(), srv.URL, "held-token", "session_fixture"); got != tc.ended {
+				t.Fatalf("liveness status %d ended=%t, want %t", tc.status, got, tc.ended)
+			}
+		})
+	}
 }

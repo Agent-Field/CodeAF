@@ -170,9 +170,12 @@ func (h *Handler) authorizeWorker(w http.ResponseWriter, r *http.Request) (*http
 	h.workers.mu.RLock()
 	worker, ok := h.workers.credentials[sha256.Sum256([]byte(bearer(r)))]
 	h.workers.mu.RUnlock()
-	if !ok || !h.workerSessionLive(worker) {
+	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="factory worker"`)
 		h.fail(w, http.StatusUnauthorized, "a bearer worker credential is required")
+		return r, false
+	}
+	if h.workerSessionRefused(w, h.withWorkerSession(worker, nil)) {
 		return r, false
 	}
 	// Heard after the lock is released: heard takes the write lock, and
@@ -287,8 +290,11 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(api.WorkerBindSessionHeader) == "1" {
 		parent = sessionHash(bearer(r))
 		identity := registeredWorker{ParentSession: parent, Worker: lease.Worker{Handle: profileHandle(session)}}
-		if bearer(r) == "" || !signedIn || !h.workerSessionLive(identity) {
+		if bearer(r) == "" || !signedIn {
 			h.fail(w, http.StatusUnauthorized, "a live person session is required to attach this runner")
+			return
+		}
+		if h.workerSessionRefused(w, h.withWorkerSession(identity, nil)) {
 			return
 		}
 	}
@@ -553,9 +559,14 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		// read lock through reservation so an owner write cannot pass between
 		// reading the cap and handing another job out. No network work is held.
 		current, known := h.workers.credentials[sha256.Sum256([]byte(bearer(r)))]
-		if !known || current.Worker.ID != worker.ID || !h.workerSessionLive(current) {
+		if !known || current.Worker.ID != worker.ID {
 			h.workers.mu.RUnlock()
 			h.fail(w, http.StatusUnauthorized, "a bearer worker credential is required")
+			return
+		}
+		if err := h.withWorkerSession(current, nil); err != nil {
+			h.workers.mu.RUnlock()
+			h.workerSessionRefused(w, err)
 			return
 		}
 		worker.Slots = current.Worker.Slots
@@ -613,8 +624,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			})
 		})
 		h.workers.mu.RUnlock()
-		if errors.Is(err, errWorkerSessionEnded) {
-			h.fail(w, http.StatusUnauthorized, "the runner’s parent session has ended")
+		if h.workerSessionRefused(w, err) {
 			return
 		}
 		// A spend denial can clear while the files stay unchanged, including
