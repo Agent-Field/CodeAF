@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -38,7 +39,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory"
-	"github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
@@ -320,11 +320,27 @@ func clockProfileTimeZone(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeout := 5 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		// The optional read gets at most a tenth of the remaining brief budget.
+		timeout = min(timeout, time.Until(deadline)/10)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	hub := newAppFactoryHub()
+	defer hub.client.CloseIdleConnections()
+	reply, err := hub.send(ctx, origin, attached.Token, http.MethodGet, "/v1/me/time-zone", nil, appFactorySmall, nil)
+	if err != nil {
+		return "", err
+	}
+	if reply.status != http.StatusOK {
+		return "", errors.New("the factory did not return a time zone")
+	}
 	var profile factory.PersonTimeZone
-	err = client.Open(origin, attached.Token).Call(ctx, http.MethodGet, "/v1/me/time-zone", nil, &profile)
-	return profile.TimeZone, err
+	if err := json.Unmarshal(reply.body, &profile); err != nil {
+		return "", err
+	}
+	return profile.TimeZone, nil
 }
 
 // parentGone says the process that started this one has ended: on unix an

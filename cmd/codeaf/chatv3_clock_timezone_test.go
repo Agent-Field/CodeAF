@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -27,8 +30,10 @@ func TestClockProfileTimeZoneReadsCurrentAttachment(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(factory.PersonTimeZone{TimeZone: "Asia/Kolkata", Rev: 8})
 		case 2:
 			_ = json.NewEncoder(w).Encode(factory.PersonTimeZone{Rev: 3})
-		default:
+		case 3:
 			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			_, _ = w.Write([]byte(`{"time_zone":"Asia/Kolkata","rev":4}` + strings.Repeat(" ", appFactorySmall)))
 		}
 	}))
 	defer server.Close()
@@ -42,5 +47,28 @@ func TestClockProfileTimeZoneReadsCurrentAttachment(t *testing.T) {
 	}
 	if got, err := clockProfileTimeZone(t.Context()); err == nil || got != "" || calls.Load() != 3 {
 		t.Fatalf("failed lookup = %q, %v after %d requests", got, err, calls.Load())
+	}
+	if got, err := clockProfileTimeZone(t.Context()); err == nil || got != "" || calls.Load() != 4 {
+		t.Fatalf("oversized lookup = %q, %v after %d requests", got, err, calls.Load())
+	}
+}
+
+func TestClockProfileTimeZoneLeavesTimeForTheBrief(t *testing.T) {
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	if err := writeFactoryAttachment(factoryAttachment{URL: server.URL, Token: "test-clock-session"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	zone, err := clockProfileTimeZone(ctx)
+	if zone != "" || err == nil {
+		t.Fatalf("stalled lookup = %q, %v", zone, err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("optional timezone request exhausted the entire brief deadline")
 	}
 }
