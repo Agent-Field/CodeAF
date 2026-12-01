@@ -71,3 +71,10 @@ catalog and read a skill at the revision they selected. Each record supplies
 `id`, `name`, `owner`, `revision`, `version`, and `skill_md`. The operator
 increments `revision` when replacing a record. These records are shared
 across the organization as text.
+
+The operator can set an enabled skill as a default for newly created chats or
+bind it to a role on the organization roster. New chats keep their default
+selection, while role bindings are checked on each turn. Scripts are disabled.
+The manifest can include a `supporting_files` object that maps relative names
+to text. A member can review the usage receipts for completed turns in their
+own accessible chats.

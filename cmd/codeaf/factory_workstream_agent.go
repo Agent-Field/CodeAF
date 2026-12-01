@@ -131,6 +131,9 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// things up exactly when web_search or web_fetch rides its belt, and
 		// told it cannot when neither does (finding #38).
 		cfg.System = factoryWorkstreamAgentTurnSystem(turn, factoryAgentWeb{Search: cfg.SearchProvider != nil, Fetch: cfg.SearchFetcher != nil}) + helperContext
+		for _, skill := range turn.Skills {
+			cfg.System += "\n\nOrganization skill " + strconv.Quote(skill.Name) + " (text instructions only):\n" + skill.Body
+		}
 		agent, err := session.New(cfg)
 		if err != nil {
 			return serve.AgentTurnEnd{USD: helperUSD}, err
