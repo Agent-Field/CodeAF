@@ -29,6 +29,10 @@ func TestTaskRetryRequiresExactApprovalAndKeepsFailedAttempt(t *testing.T) {
 		return failed.State == factory.TaskFailed
 	})
 	first := <-runs
+	o.do(t, "santosh", "PATCH", url, failed.Rev, map[string]any{
+		"results": []map[string]string{{"kind": "url", "url": "https://example.com/prior", "label": "Earlier result"}},
+		"check":   "Earlier check", "handoff": "Earlier handoff",
+	}, 200, &failed)
 
 	body := map[string]any{"model": "test/retry", "cap_usd": 0.10, "scope": "project"}
 	var quote struct {
@@ -52,6 +56,14 @@ func TestTaskRetryRequiresExactApprovalAndKeepsFailedAttempt(t *testing.T) {
 	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, body, 200, &retry)
 	if retry.Task.Owner != task.Owner || retry.Task.State != factory.TaskRunning || retry.Task.Rev != failed.Rev+1 {
 		t.Fatalf("retry task = %+v", retry.Task)
+	}
+	if len(retry.Task.Results) != 0 || retry.Task.Check != "" || retry.Task.Handoff != "" {
+		t.Fatalf("new attempt carried over old outcome: %+v", retry.Task)
+	}
+	kept := retry.Task.RetryAttempts
+	if len(kept) != 1 || len(kept[0].PriorResults) != 1 || kept[0].PriorResults[0].URL != "https://example.com/prior" ||
+		kept[0].PriorCheck != "Earlier check" || kept[0].PriorHandoff != "Earlier handoff" {
+		t.Fatalf("earlier outcome was not retained: %+v", kept)
 	}
 	second := <-runs
 	if second.Model != "test/retry" || second.Dir == first.Dir {

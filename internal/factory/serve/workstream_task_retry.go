@@ -256,6 +256,8 @@ func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v ws
 			PriorResults: slices.Clone(t.Results), PriorCheck: t.Check, PriorHandoff: t.Handoff,
 		}
 		change.Task.RetryAttempts = append(slices.Clone(t.RetryAttempts), attempt)
+		change.Task.Results = []factory.TaskResult{}
+		change.Task.Check, change.Task.Handoff = "", ""
 		change.Task.RetryActive = true
 		if err := keepTask(tw, change.Task, q.rev); err != nil {
 			return err
