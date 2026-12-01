@@ -63,11 +63,13 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 	h.workers.mu.RLock()
 	rows := []registeredWorker{}
 	live := map[string]bool{}
+	// ONE ATTESTATION: a runner follows capacity by the newest attachment
+	// across every name the viewer has for its machine, the same reading a
+	// resize that needs live capacity makes (setRunner).
 	for _, row := range h.workers.credentials {
 		rows = append(rows, row)
-		key := row.Worker.Handle + "\x00" + row.Worker.Machine
-		if _, done := live[key]; !done {
-			_, live[key] = h.workers.newestAttestationLocked([]string{row.Worker.Handle}, row.Worker.Machine)
+		if _, done := live[row.Worker.Machine]; !done {
+			_, live[row.Worker.Machine] = h.workers.newestAttestationLocked(owners, row.Worker.Machine)
 		}
 	}
 	h.workers.mu.RUnlock()
@@ -79,7 +81,7 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 		key := ownerShown(owners, row.Worker.Handle) + "\x00" + row.Worker.Machine
 		got := by[key]
 		if got == nil || row.Last.After(got.LastSeen) {
-			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: ownerShown(owners, row.Worker.Handle), Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[row.Worker.Handle+"\x00"+row.Worker.Machine], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last}
+			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: ownerShown(owners, row.Worker.Handle), Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[row.Worker.Machine], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last}
 			if got.Kind == "" {
 				got.Kind = api.RunnerCI
 			}
