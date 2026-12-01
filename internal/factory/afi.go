@@ -55,6 +55,8 @@ type AfiBriefEntry struct {
 }
 
 type AfiToday struct {
+	Rev        int             `json:"rev"`
+	Jobs       []AfiJobRef     `json:"jobs,omitempty"`
 	Space      string          `json:"space"`
 	Date       string          `json:"date"`
 	Timezone   string          `json:"timezone"`
@@ -91,4 +93,32 @@ type AfiSource struct {
 type AfiMention struct {
 	Repository string `json:"repository"`
 	Number     int    `json:"number"`
+}
+
+type AfiCaptureSettings struct {
+	Space    string `json:"space"`
+	Date     string `json:"date"`
+	Timezone string `json:"timezone"`
+}
+
+type AfiCapture struct {
+	AfiCaptureSettings
+	QuoteID string `json:"quote_id,omitempty"`
+}
+
+type AfiCaptureQuote struct {
+	AfiCaptureSettings
+	ID        string    `json:"quote_id"`
+	Rev       int       `json:"rev"`
+	PriceUSD  float64   `json:"price_usd"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AfiJobRef binds history to the Factory job store. State is the observed
+// task state used for the historical count.
+type AfiJobRef struct {
+	Job        int    `json:"job"`
+	Workstream string `json:"workstream"`
+	State      string `json:"state"`
+	Completed  bool   `json:"completed,omitempty"`
 }
