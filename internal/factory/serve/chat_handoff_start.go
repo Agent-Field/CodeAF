@@ -166,7 +166,7 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 	h.handoffMu.Lock()
 	delete(h.handoffQuotes, token)
 	h.handoffMu.Unlock()
-	if home.ID == "" && h.config.Record != nil {
+	if home.ID == "" && h.config.Record != nil && !factory.ReadOnlyHeld(made) {
 		_, err := h.config.Record.Append(r.Context(), record.Event{Kind: record.AutoStarted, Job: made.ID, Handle: by, Cost: jobCost(made)})
 		if h.failed(w, err) {
 			return
@@ -188,8 +188,13 @@ func (h *Handler) finishQueuedWorkstreamHandoff(ctx context.Context, job int) {
 			}); err != nil {
 				return err
 			}
-			if _, err := h.config.Record.AppendOnce(ctx, record.Event{Kind: record.AutoStarted, Job: job, Handle: by}); err != nil {
+			// A job held for its person was not started ([factory.ReadOnlyHeld]).
+			if it, err := h.config.Store.Get(job); err != nil {
 				return err
+			} else if !factory.ReadOnlyHeld(it) {
+				if _, err := h.config.Record.AppendOnce(ctx, record.Event{Kind: record.AutoStarted, Job: job, Handle: by}); err != nil {
+					return err
+				}
 			}
 		}
 		if err := h.syncWorkstreamStartPolicy(id); err != nil {

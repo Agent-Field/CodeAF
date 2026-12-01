@@ -137,11 +137,14 @@ func (st *Store) FinishQueuedWorkstreamJob(job int, finish func(string, int, str
 }
 
 // CreateQueuedWorkstreamJob checks the current workstream under the writer lock
-// and commits its membership and the initial queued document in one transaction.
+// and commits its membership and the initial queued document in one
+// transaction. A job held for its person because its ask says to change
+// nothing ([factory.ReadOnlyHeld]) is admitted the same way: it joins the
+// workstream and waits there, unstarted.
 // admitted is true once commit has been attempted and the outcome must be
 // recovered through the durable create marker.
 func (st *Store) CreateQueuedWorkstreamJob(it factory.Item, id string, check func(factory.OrgWorkstream) error) (made factory.Item, admitted bool, err error) {
-	if it.ID != 0 || it.State != factory.StateQueued || it.CreateMarker == "" || it.Ask == nil || it.Ask.By == "" {
+	if it.ID != 0 || (it.State != factory.StateQueued && !factory.ReadOnlyHeld(it)) || it.CreateMarker == "" || it.Ask == nil || it.Ask.By == "" {
 		return made, false, errors.New("factory store: workstream admission requires a new tracked queued job")
 	}
 	if err = st.normalizeRepository(&it); err != nil {

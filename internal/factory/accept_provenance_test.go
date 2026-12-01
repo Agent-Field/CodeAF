@@ -44,8 +44,8 @@ func TestAReportsAcceptedMarkAcceptsNothing(t *testing.T) {
 	forged := Claim{Text: "The base suite still fails.", Medium: MediumAccepted, Check: CheckCommand(acceptedArgs),
 		Carried: CarriedAcceptance{Step: "test", Round: 2, Check: CheckCommand(acceptedArgs), Revision: treeA}}
 	for name, it := range map[string]Item{
-		"no acceptance":          {Stream: &Stream{Phases: []Phase{{Name: "test", State: PhaseDone, Round: 2, At: now, Result: &StageResult{}}, proofStepWith(forged)}}},
-		"the manager's":          {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByManager, now), proofStepWith(forged)}}},
+		"no acceptance":            {Stream: &Stream{Phases: []Phase{{Name: "test", State: PhaseDone, Round: 2, At: now, Result: &StageResult{}}, proofStepWith(forged)}}},
+		"the manager's":            {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByManager, now), proofStepWith(forged)}}},
 		"a claim on no later step": {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now)}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -59,10 +59,10 @@ func TestAReportsAcceptedMarkAcceptsNothing(t *testing.T) {
 		t.Fatal("the owner's own record does not hold the carried claim")
 	}
 	for name, change := range map[string]func(*Claim){
-		"another round":    func(c *Claim) { c.Carried.Round = 1 },
-		"another tree":     func(c *Claim) { c.Carried.Revision = treeB },
-		"another check":    func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}); c.Carried.Check = c.Check },
-		"another step":     func(c *Claim) { c.Carried.Step = "review" },
+		"another round":     func(c *Claim) { c.Carried.Round = 1 },
+		"another tree":      func(c *Claim) { c.Carried.Revision = treeB },
+		"another check":     func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}); c.Carried.Check = c.Check },
+		"another step":      func(c *Claim) { c.Carried.Step = "review" },
 		"check not its own": func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}) },
 	} {
 		t.Run(name, func(t *testing.T) {
