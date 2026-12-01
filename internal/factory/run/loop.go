@@ -285,6 +285,7 @@ func (r *Runner) Launch(id int) error {
 			// be made into a phase with its stock words, and a run step of the
 			// same name (`plan`) would wear them.
 			it.Stages, it.Stream.Phases, it.AgentField = nil, nil, nil
+			it.SelectedPipeline = ""
 		}
 		loopSay(it, now, "said", "queued")
 		loopSay(it, now, "fail", unmade)
@@ -361,6 +362,9 @@ func strangerWrites(it factory.Item) error {
 
 func (lp *floorLoop) allowRound(c *loopCtl, st factory.Stage) bool {
 	it, err := lp.r.opts.Store.Get(c.id)
+	if err == nil {
+		err = lp.r.opts.Store.CheckJobTeamExecution(it, "")
+	}
 	if err == nil {
 		err = lp.r.allowWrite(c.ctx, it, st)
 	}
@@ -585,20 +589,41 @@ func (lp *floorLoop) say(c *loopCtl, tone, text string) {
 	})
 }
 
+// admitBench checks the live policy when a queued job actually takes a bench.
+// An already accepted recheck uses this same admission, without taking a bench.
+func (lp *floorLoop) admitBench(c *loopCtl) bool {
+	var refused error
+	err := lp.write(c, func(it *factory.Item) error {
+		refused = lp.r.opts.Store.CheckJobTeamExecution(*it, "")
+		if refused != nil {
+			if c.reverify {
+				it.State = factory.StateLanded
+				loopSay(it, lp.r.now(), "fail", refused.Error())
+			}
+			return nil
+		}
+		if !c.reverify {
+			it.State = factory.StateRunning
+			it.Stream.Bench = c.benchNo
+		}
+		return nil
+	})
+	if err == nil && refused != nil && !c.reverify {
+		lp.failStop(c, "", refused)
+	}
+	return err == nil && refused == nil
+}
+
 // drive is the item's goroutine: it takes the bench, runs each phase in
 // order, and lands the item.
 func (lp *floorLoop) drive(c *loopCtl) {
 	defer lp.release(c)
 	defer c.settleSpend()
-	if c.reverify {
-		lp.reverifyRun(c)
+	if !lp.admitBench(c) {
 		return
 	}
-	if err := lp.write(c, func(it *factory.Item) error {
-		it.State = factory.StateRunning
-		it.Stream.Bench = c.benchNo
-		return nil
-	}); err != nil {
+	if c.reverify {
+		lp.reverifyRun(c)
 		return
 	}
 	// A JOB RUN BY AN AGENTFIELD REASONER is handed to that run whole: its
@@ -1727,6 +1752,9 @@ func (lp *floorLoop) held(c *loopCtl) bool {
 func (lp *floorLoop) round(c *loopCtl, exec Executor, job Job, before factory.Phase) (res factory.StageResult, again bool, err error) {
 	it, err := lp.r.opts.Store.Get(c.id)
 	if err == nil {
+		err = lp.r.opts.Store.CheckJobTeamExecution(it, "")
+	}
+	if err == nil {
 		err = lp.r.allowWrite(c.ctx, it, job.Stage)
 	}
 	if err != nil {
@@ -2747,6 +2775,11 @@ func (r *Runner) setPaused(c *loopCtl, want func(was bool) bool) error {
 	}
 	now := r.now()
 	if err := lp.write(c, func(it *factory.Item) error {
+		if !paused {
+			if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+				return err
+			}
+		}
 		it.Stream.Paused = paused
 		loopSay(it, now, "said", word)
 		return nil
@@ -2799,6 +2832,9 @@ func (r *Runner) resumePaused(it factory.Item) (done bool, err error) {
 // it paused) a control again and puts it back on a bench. It goes on at the
 // phase and round it stopped in, and the phase's chat is carried on.
 func (r *Runner) revive(it factory.Item) error {
+	if err := r.opts.Store.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	if err := factory.CheckPersonStop(it); err != nil {
 		return err
 	}
@@ -3281,6 +3317,9 @@ func (r *Runner) Reverify(id int) error {
 	err := lp.write(c, func(it *factory.Item) error {
 		if it.State != factory.StateLanded || len(it.Stream.Phases) == 0 {
 			return fmt.Errorf("%s has not landed", it.Ref())
+		}
+		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
 		}
 		it.State = factory.StateRunning
 		loopSay(it, now, "test", "checking again")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -107,22 +108,51 @@ func (st *Store) JobTeamProject(job int) (factory.OrgWorkstream, error) {
 	return ws, err
 }
 
-func (st *Store) CheckJobTeamExecution(it factory.Item, pick string) error {
+// jobExecutionProject keeps Run as new subject to the original project's
+// policy when the new request has no workstream of its own.
+func (st *Store) jobExecutionProject(it factory.Item) (factory.OrgWorkstream, error) {
+	for {
+		ws, err := st.executionProject(it)
+		if err != nil || ws.ID != "" || it.FromJob <= 0 || it.FromJob >= it.ID {
+			return ws, err
+		}
+		it, err = st.GetSaved(it.FromJob)
+		if errors.Is(err, ErrNotFound) {
+			return factory.OrgWorkstream{}, nil
+		}
+		if err != nil {
+			return factory.OrgWorkstream{}, err
+		}
+	}
+}
+
+func (st *Store) executionProject(it factory.Item) (factory.OrgWorkstream, error) {
 	ws, err := st.JobTeamProject(it.ID)
 	if err != nil {
-		return err
+		return ws, err
 	}
 	if ws.ID == "" && factory.IsIssueJob(it) && it.Num > 0 {
 		all, err := st.Workstreams()
 		if err != nil {
-			return err
+			return ws, err
 		}
 		if id, found := factory.FactoryWorkstreamFor(all, it); found {
 			ws = all[id]
 		}
 	}
+	return ws, nil
+}
+
+func (st *Store) CheckJobTeamExecution(it factory.Item, pick string) error {
+	ws, err := st.jobExecutionProject(it)
+	if err != nil {
+		return err
+	}
 	if pick == "" {
 		pick = it.SelectedPipeline
+	}
+	if strings.TrimSpace(it.RunOn) != "" {
+		pick = ""
 	}
 	source, _, _ := factory.SourceKey(it)
 	return st.CheckProjectTeamExecution(ws, factory.RepoOf(it), pick, source)

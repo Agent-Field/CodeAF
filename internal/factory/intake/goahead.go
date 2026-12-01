@@ -240,11 +240,15 @@ func (in *Intake) startGoAhead(ctx context.Context, it factory.Item, c covering,
 		}
 		if file != nil {
 			cur.Stages = factory.CopyStages(file.Recipe().For(cur.Kind))
+			cur.SelectedPipeline = "default"
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(*file), ""
 			file.DecideJobPipeline(cur, now, "")
 			if cur.Cap <= 0 {
 				cur.Cap = file.DefaultBudget
 			}
+		}
+		if err := in.st.CheckJobTeamExecution(*cur, ""); err != nil {
+			return err
 		}
 		if cur.Cap <= 0 {
 			cur.Cap = factory.DefaultJobBudget

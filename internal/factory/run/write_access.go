@@ -69,5 +69,8 @@ func (r *Runner) refuseWrite(id int, step string) error {
 
 // CheckJobChat checks permission before opening a manager turn.
 func (r *Runner) CheckJobChat(ctx context.Context, it factory.Item) error {
+	if err := r.opts.Store.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	return r.allowWrite(ctx, it, factory.Stage{Name: "chat", Kind: factory.StageChat})
 }

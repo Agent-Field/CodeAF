@@ -692,6 +692,9 @@ func (r *Runner) publishBoundary(ctx context.Context, id int) error {
 		if ctx.Err() != nil || it.State == factory.StateNew || it.State == factory.StateDismissed {
 			return errLoopStopped
 		}
+		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
+		}
 		err := r.allowWrite(ctx, *it, factory.Stage{Name: "publish", Kind: factory.StagePost})
 		var refused WriteAccessRefusal
 		if errors.As(err, &refused) {

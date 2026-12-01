@@ -346,6 +346,9 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 			if err := stage(cur, f, routed); err != nil {
 				return err
 			}
+			if err := in.st.CheckJobTeamExecution(*cur, ""); err != nil {
+				return err
+			}
 			staged = cur.Stages
 			cur.StartRules, cur.RuleHold = pipeline.StartRulesOf(f), ""
 			// THE JOB'S FILE IS DECIDED WITH ITS STEPS: the launch just below

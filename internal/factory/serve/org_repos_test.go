@@ -292,7 +292,9 @@ func TestTheQueueMarksARepositoryReadOnlyThroughTheOrganization(t *testing.T) {
 }
 
 func TestTeamPolicyConstrainsRepositoryAndPipelineAtJobCreation(t *testing.T) {
-	sc := newOrgRepoScene(t)
+	sc := newOrgRepoScene(t, func(s *factory.Seam, _ *store.Store) {
+		s.Launch = func(int) error { t.Error("the team policy must refuse Start"); return nil }
+	})
 	sc.turnOn(t, "acme/api")
 	var team api.Team
 	if w := sc.do("POST", "/v1/teams", sc.santosh, map[string]string{"name": "Platform"}, ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &team) != nil {
@@ -305,12 +307,13 @@ func TestTeamPolicyConstrainsRepositoryAndPipelineAtJobCreation(t *testing.T) {
 	if w := sc.do("POST", "/v1/workstreams", sc.abir, api.WorkstreamNew{Name: "Platform project", Owner: &api.WorkstreamOwner{Kind: "team", ID: team.ID}}, ""); w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &ws) != nil {
 		t.Fatalf("project: %d %s", w.Code, w.Body)
 	}
-	run := func(status int) {
+	run := func(status int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := sc.do("POST", "/v1/jobs", sc.abir, api.NewJob{Repo: "acme/api", Title: "Build", Source: factory.AskApp, Workstream: ws.ID}, "")
 		if w.Code != status {
 			t.Fatalf("job: got %d, want %d: %s", w.Code, status, w.Body)
 		}
+		return w
 	}
 	set := func(revision int, body string) {
 		t.Helper()
@@ -329,7 +332,40 @@ func TestTeamPolicyConstrainsRepositoryAndPipelineAtJobCreation(t *testing.T) {
 	set(1, `{"repos":["acme/api"],"pipelines":[]}`)
 	run(403)
 	set(2, `{"pipelines":["acme/api:default"]}`)
-	run(201)
+	var made api.JobCreated
+	if err := json.Unmarshal(run(201).Body.Bytes(), &made); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.st.Update(made.ID, func(it *factory.Item) error {
+		it.State, it.DoneHow, it.DoneAt = factory.StateDismissed, "dropped", sc.clock()
+		it.SelectedPipeline = "checks"
+		it.Stages = []factory.Stage{{Name: "named-check", On: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.st.PatchOrgTeamResourcePolicy(team.ID, 3, map[string][]string{"pipelines": {"acme/api:checks"}}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/jobs/" + strconv.Itoa(made.ID)
+	if w := sc.do("POST", path+"/restore", sc.abir, nil, ""); w.Code != 200 {
+		t.Fatalf("Bring back: %d %s", w.Code, w.Body)
+	}
+	if w := sc.do("POST", path+"/run", sc.abir, nil, ""); w.Code != 403 {
+		t.Errorf("Start after Bring back: %d %s, want the default pipeline refused", w.Code, w.Body)
+	}
+	if it, err := sc.st.Get(made.ID); err != nil || it.SelectedPipeline != "default" {
+		t.Fatalf("restored job pipeline = %q, err = %v", it.SelectedPipeline, err)
+	}
+	if err := sc.st.Update(made.ID, func(it *factory.Item) error {
+		it.State, it.DoneHow, it.DoneAt = factory.StateDismissed, "dropped", sc.clock()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if w := sc.do("POST", path+"/run-as-new", sc.abir, nil, ""); w.Code != 403 {
+		t.Fatalf("Run as new: %d %s, want the source team's restriction", w.Code, w.Body)
+	}
 }
 
 func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testing.T) {

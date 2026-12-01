@@ -13,6 +13,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 var errHandoffQuote = errors.New("get a new quote for this chat handoff")
@@ -144,13 +145,17 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 			if len(cur.Jobs) >= workstreamListMost {
 				return invalidf("a workstream keeps at most %d jobs", workstreamListMost)
 			}
-			return nil
+			return h.config.Store.CheckProjectTeamExecution(cur, draft.Repo, draft.SelectedPipeline, "")
 		})
 		if admitted {
 			clearPhase(w)
 		}
 		if errors.Is(err, errHandoffQuote) {
 			h.fail(w, http.StatusConflict, freshWorkstreamHandoffQuote)
+			return
+		}
+		if errors.Is(err, store.ErrOrgTeamResourceDenied) {
+			h.teamResourceRefused(w, err)
 			return
 		}
 		if h.partRefused(w, err) {

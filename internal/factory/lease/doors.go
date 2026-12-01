@@ -157,6 +157,9 @@ func (d *Doors) Launch(id int) error {
 			return true, nil
 		}
 		start.apply(it, now)
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
 		if err := run.QueueItem(it, now); err != nil {
 			var refused run.WriteAccessRefusal
 			if errors.As(err, &refused) {
@@ -427,6 +430,9 @@ func (d *Doors) Hold(id int, on bool) error {
 		case held == nil && on:
 			return false, run.PauseItem(it, now)
 		case !on:
+			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return false, err
+			}
 			// Resume queues even while the old worker drains its cancelled
 			// round. It must take capacity through Pull again.
 			if err := run.ResumeItem(it, now); err != nil {
@@ -472,6 +478,11 @@ func (d *Doors) Answer(id int, yes bool, words string) error {
 		return d.desk.store.Update(id, func(it *factory.Item) error { return run.DeclineAskFirst(it, words) })
 	}
 	return d.update(id, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if yes {
+			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return false, err
+			}
+		}
 		return answerLocked(doc, held, id, it, yes, words, now)
 	})
 }
@@ -684,6 +695,9 @@ func (d *Doors) SendBack(id int, words string) error {
 // it runs its checks again rather than its steps.
 func (d *Doors) Reverify(id int) error {
 	return d.update(id, func(doc *document, _ *Lease, it *factory.Item, _ time.Time) (bool, error) {
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
 		if err := run.RecheckItem(it); err != nil {
 			return false, err
 		}

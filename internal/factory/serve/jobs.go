@@ -647,6 +647,7 @@ func forgetRun(it *factory.Item, recipe factory.Recipe) {
 	it.MergePolicy, it.Merging, it.MergeOfferedAt = nil, nil, time.Time{}
 	it.Notes = nil
 	it.Stages, it.Adapted = factory.CopyStages(recipe.For(it.Kind)), nil
+	it.SelectedPipeline = "default"
 	it.StartRules, it.RuleHold, it.RuleChecks = nil, "", nil
 	// The pipeline file it was decided on goes too: its next start decides
 	// afresh ([factory.Item.DecidePipeline]).

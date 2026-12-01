@@ -42,6 +42,11 @@ func (d *Doors) StepRerunExpected(id int, name, words, model string, revision *i
 // lease with it.
 func (d *Doors) rewind(id int, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
 	return d.updateAt(id, revision, true, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if rerun {
+			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return false, err
+			}
+		}
 		if err := control(it, now); err != nil {
 			return false, err
 		}
@@ -192,6 +197,9 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("retry needs a settled failed step")
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
 		}
 		if err := approve(now); err != nil {
 			return false, err
