@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -487,5 +489,75 @@ func TestUnpinnedOrganizationSurfacesAnswerOnTheHostsCodeafModel(t *testing.T) {
 	recall, _, err := factoryOrgRecallModel(nil, home.Dir())(t.Context(), "sk-or-v1-organization")
 	if err != nil || recall.Model != named {
 		t.Fatalf("Library recall = %q, %v; want %q", recall.Model, err, named)
+	}
+}
+
+// ONE MODEL MEANS ONE MODEL (live round 6). A host launched with --one-model
+// --model runs every text call on its pin, including a turn that names its
+// own model through an approved quote or a plan: the quote is priced on the
+// pin and the turn is sent to the pin.
+func TestAOneModelPinWinsOverAModelATurnNames(t *testing.T) {
+	const pin, other = "deepseek/deepseek-v4.1-flash", "acme/other-model"
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/endpoints") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.0000001","completion":"0.0000004"}}]}}`)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			row := `{"id":%q,"name":%q,"context_length":131072,"pricing":{"prompt":%q,"completion":%q},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}`
+			fmt.Fprintf(w, `{"data":[`+row+`,`+row+`]}`, pin, "Flash", "0.0000001", "0.0000004", other, "Other", "0.00001", "0.00004")
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) == nil && req.Model != "" {
+			mu.Lock()
+			asked = append(asked, req.Model)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.001}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = server.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+	t.Setenv(home.EnvVar, t.TempDir())
+	resetFactoryParent(t, session.Config{Model: pin, OneModel: true})
+	noKey := func() (config.Config, error) { return config.Config{}, config.ErrNoAPIKey }
+
+	// A quote or a plan is priced on the pin, never on the model it names.
+	priced, err := factoryPricedTextModel(t.Context(), home.Dir(), "sk-or-v1-organization", other)
+	if err != nil || priced.ID != pin {
+		t.Fatalf("a quote naming %s is priced on %q (%v); want the pin %s", other, priced.ID, err, pin)
+	}
+	run := factoryWorkstreamAgent(nil, noKey)
+	turn := func(id string, quote *provider.QuoteBudget) error {
+		_, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Organization Model", Turn: id, Asker: "mia",
+			Text: "Say hello.", Model: other, Quote: quote, Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{}, Step: func(string, string, string, bool) {}})
+		return err
+	}
+	if err := turn("turn_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	sent := append([]string(nil), asked...)
+	mu.Unlock()
+	if len(sent) == 0 || slices.ContainsFunc(sent, func(m string) bool { return m != pin }) {
+		t.Fatalf("a turn naming %s asked %q; want only the pin %s", other, sent, pin)
+	}
+	// An approved quote is sent only to OpenRouter itself, so this server
+	// cannot answer it; the quote it carries is bound to the pin, at the
+	// pin's rates, under the ceiling the person approved.
+	quote := &provider.QuoteBudget{ID: "q_1", Model: other, USD: 1}
+	_ = turn("turn_2", quote)
+	if quote.Model != pin || math.Abs(quote.PromptPerMillion-0.1) > 1e-9 || quote.USD != 1 {
+		t.Fatalf("the approved quote is bound to %q at %v per million prompt tokens, ceiling %v; want %s at 0.1, ceiling 1", quote.Model, quote.PromptPerMillion, quote.USD, pin)
 	}
 }

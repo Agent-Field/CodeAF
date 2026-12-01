@@ -65,7 +65,7 @@ func factoryAfiPlanning(ctx context.Context, profile string, turn serve.AgentTur
 		system += " Include more detail in the plan."
 	}
 	settings := config.Config{APIKey: turn.Key, BaseURL: config.DefaultBaseURL}
-	cfg := settings.ClientConfig(turn.Model)
+	cfg := settings.ClientConfig(row.ID)
 	previousGate := cfg.RouteGate
 	cfg.RouteGate = func(ctx context.Context, model, tag string) error {
 		if !time.Now().Before(turn.Planning.Expires) {

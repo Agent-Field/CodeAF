@@ -90,11 +90,15 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 				return serve.AgentTurnEnd{}, err
 			}
 			if turn.Quote != nil {
+				// The quote names the model that answers it: the pin's row
+				// when one model runs everything ([factoryOneModel]). Its USD
+				// ceiling is the one the person approved.
+				turn.Quote.Model = priced.ID
 				turn.Quote.PromptPerMillion = priced.PromptPrice * 1e6
 				turn.Quote.CompletionPerMillion = priced.CompletionPrice * 1e6
 				ctx = provider.WithQuoteBudget(ctx, turn.Quote)
 			}
-			model = turn.Model
+			model = priced.ID
 		}
 		if turn.SpendCapUSD > 0 {
 			// A retry approval names the model for auxiliary calls as well.
@@ -167,7 +171,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 			cfg.ModelSpendGuard = &session.SpendGuard{
 				TaskCap: cfg.SpendRailUSD, TaskAction: "the approved retry allowance is exhausted",
 				Price: func(id string) (float64, float64, float64, bool) {
-					return priced.PromptPrice, priced.CompletionPrice, priced.CacheReadPrice, id == turn.Model
+					return priced.PromptPrice, priced.CompletionPrice, priced.CacheReadPrice, id == priced.ID
 				},
 			}
 		}
@@ -193,7 +197,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		}
 		defer agent.Close()
 		if turn.Model != "" {
-			if err := agent.UseModelForNow(turn.Model); err != nil {
+			if err := agent.UseModelForNow(model); err != nil {
 				return serve.AgentTurnEnd{USD: helperUSD}, err
 			}
 		}
@@ -506,6 +510,7 @@ func factoryTaskCommentEstimate(profile string) func(context.Context, string, st
 }
 
 func factoryPricedTextModel(ctx context.Context, profile, key, model string) (catalog.Model, error) {
+	model = factoryOneModel(model)
 	models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
 	row, ok := models.Model(model)
 	if !ok || row.ID != model || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
@@ -521,14 +526,26 @@ func factoryPricedTextModel(ctx context.Context, profile, key, model string) (ca
 	return row, nil
 }
 
+// factoryOneModel is the model a text call that names model runs on: the
+// host's one-model pin when it was launched with --one-model --model, whatever
+// the call names (an approved quote, a plan, a person's pick), else model.
+// ONE MODEL MEANS ONE MODEL: a priced row ([factoryPricedTextModel]) is the
+// pin's, so a quote is priced on the model that answers it.
+func factoryOneModel(model string) string {
+	if pin := factoryWorkerParent(); pin.OneModel && strings.TrimSpace(pin.Model) != "" {
+		return strings.TrimSpace(pin.Model)
+	}
+	return model
+}
+
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the
 // host's one-model pin, which every factory text call runs on; else the
 // factory's default model; else the chat model saved on this server; else the
 // server's CODEAF_MODEL; else this server's own model; else the bottom rung
 // every headless seat stands on, read for the agent's own profile.
 func factoryWorkstreamAgentModel(st *store.Store, load func() (config.Config, error), profileDir string) string {
-	if pin := factoryWorkerParent(); pin.OneModel && strings.TrimSpace(pin.Model) != "" {
-		return strings.TrimSpace(pin.Model)
+	if pinned := factoryOneModel(""); pinned != "" {
+		return pinned
 	}
 	if st != nil {
 		if spending, err := st.Spending(); err == nil && strings.TrimSpace(spending.DefaultModel) != "" {

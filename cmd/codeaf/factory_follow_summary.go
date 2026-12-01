@@ -84,6 +84,7 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 	if err != nil || followSummaryTotal(chunks, row.PromptPrice, row.CompletionPrice) > ceiling {
 		return "", "", 0, errors.New("the model price or route changed")
 	}
+	model = row.ID
 	settings := config.Config{APIKey: key, BaseURL: config.DefaultBaseURL}
 	ctx = provider.WithCallTag(provider.WithRole(ctx, lane.RoleAuxiliary), "follow_summary")
 	budget := provider.QuoteBudgetFrom(ctx)
