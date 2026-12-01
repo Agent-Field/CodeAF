@@ -56,3 +56,25 @@ It works the same whichever way the person joined, a named invitation or an anon
 ## Teams — a group you add to a workstream in one step
 
 **Teams in <organization>** lists the organization's teams with **New team**. A team is a group of people you can add to a workstream in one step. Inviting someone with a team puts them in it when they join.
+
+## Copy an existing invitation link or sign out a single organization session
+
+The organization server lets an operator retrieve the link for an unused invitation before it expires. Copying keeps its original expiry and sends no email. **Send again** makes a fresh link.
+
+A signed-in member can list and end their own current organization sign-ins. The operator can also list and end another member's sign-ins. Ending one sign-in keeps the person in the organization and preserves their memberships, shares and work.
+
+## Read the organization's provisioned skill catalog
+
+The organization server can list text skills its operator provisions in
+`org-skills.json` in the organization store. Active members can browse the
+catalog and read a skill at the revision they selected. Each record supplies
+`id`, `name`, `owner`, `revision`, `version`, and `skill_md`. The operator
+increments `revision` when replacing a record. These records are shared
+across the organization as text.
+
+The operator can set an enabled skill as a default for newly created chats or
+bind it to a role on the organization roster. New chats keep their default
+selection, while role bindings are checked on each turn. Scripts are disabled.
+The manifest can include a `supporting_files` object that maps relative names
+to text. A member can review the usage receipts for completed turns in their
+own accessible chats.

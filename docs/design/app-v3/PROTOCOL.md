@@ -679,6 +679,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
+| `skills.org_catalog` | `in.OrgSkillsCatalogParams` | `api.OrgSkillCatalog` |
+| `skills.read` | `in.OrgSkillReadParams` | `api.OrgSkill` |
+| `skills.usage` | `in.OrgSkillUsageParams` | `api.OrgSkillUsage` |
+| `skills.scope_set` | `in.OrgSkillScopeParams` | `factory.OrgSkillScope` |
+| `factory.org_invite_copy` | `in.OrgInviteParams` | `api.InviteCopy` |
+| `factory.org_person_sessions` | `in.OrgPersonSessionsParams` | `api.PersonSessions` |
+| `factory.org_person_session_revoke` | `in.OrgPersonSessionRevokeParams` | `api.PersonSessionRevoked` |
 | `factory.org_invite_withdraw` | `in.OrgInviteParams` | `json.RawMessage` |
 | `factory.org_welcome` | `in.OrgConn` | `json.RawMessage` |
 | `factory.org_welcome_seen` | `in.OrgConn` | `json.RawMessage` |
@@ -1730,6 +1737,21 @@ The response has `factory` and `sessions: [{id, device, created, last_seen, curr
 limited to the caller. `factory.org_sessions_end_others {connection}`
 (`POST /v1/me/sessions/signout-others`) returns `{factory, signed_out}` and preserves
 the current sign-in.
+
+Hello `org_invite_copy` adds `factory.org_invite_copy {connection, id}`
+(`GET /v1/invites/{id}/copy`). Only the operator can retrieve
+`{url, expires_at}` for a pending, unused invitation. It preserves the original
+link and expiry and sends no email.
+
+Hello `org_person_sessions` adds `factory.org_person_sessions
+{connection, person, cursor?, limit?}` (`GET /v1/people/{handle}/sessions`).
+It returns `{sessions: [{id, kind, created_at, last_seen_at?, current}], next_cursor?}`
+with a default page size of 50 and maximum of 100.
+`factory.org_person_session_revoke {connection, person, id}`
+(`DELETE /v1/people/{handle}/sessions/{id}`) ends the single sign-in matched by
+its immutable ID and returns `{id}`. Members can manage their own sign-ins,
+and operators can also manage another member's sign-ins. Member removal is
+a separate call.
 
 An engine whose hello carries `org_workstream_decisions` adds Asks, views and decisions
 (Workstreams final spec, "Working with other people"). A task's `ask` is its OWNER's

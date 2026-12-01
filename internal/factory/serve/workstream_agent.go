@@ -112,6 +112,8 @@ type AgentTurn struct {
 	// Library is true when Door also reads the organization's Library
 	// (org_library.go), so the agent is told it has that tool.
 	Library bool
+	// Skills are the enabled, text-only organization skills for this chat.
+	Skills []api.OrgSkill
 	// Step reports one line of the conversation: api.AgentEntryStep with the
 	// tool's name, or api.AgentEntryAgent with the answer.
 	Step func(kind, text, tool string, failed bool)
@@ -591,6 +593,11 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		d.mu.Unlock()
 		return err
 	}
+	orgSkills, err := h.chatSkills(seat, persona)
+	if err != nil {
+		d.mu.Unlock()
+		return err
+	}
 	if d.ctx == nil {
 		d.ctx, d.stop = context.WithCancel(context.Background())
 	}
@@ -635,7 +642,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
+	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
@@ -681,6 +688,9 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		return
 	}
 	end, err := h.config.WorkstreamAgent(ctx, run)
+	if err == nil && ctx.Err() == nil && len(run.Skills) != 0 {
+		h.recordChatSkillUsage(run)
+	}
 	stopped := ""
 	h.agentDesk.mu.Lock()
 	if a := h.agentOfLocked(seat); a.state.State == api.AgentStopping {
