@@ -81,6 +81,17 @@ func TestMain(m *testing.M) {
 		removeRunnerRuntime()
 		os.Exit(code)
 	}
+	// AND IT IS NOT CODEAF. Started with a subcommand (`suite clock`, as the
+	// clock starter once started it under a name not ending in .test), a test
+	// binary ignores it and runs its whole suite with no deadline, which opens
+	// windows that start more of it. Every helper this suite starts names a
+	// test first (-test.run=...), so a first argument that is not a flag is
+	// never this suite's own, and the binary leaves.
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		fmt.Fprintf(os.Stderr, "this is cmd/codeaf's test binary, not codeaf: it does not run %q\n", os.Args[1])
+		removeRunnerRuntime()
+		os.Exit(2)
+	}
 	if err := testutil.CanonicalizeTempRoots(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		removeRunnerRuntime()
