@@ -749,8 +749,12 @@ func (r *automationRunner) setUpWork(item automation.Automation, run automation.
 		setup.cfg.Place.Workspace = tree.dir
 		setup.branchNote = "work kept on " + tree.branch + " in " + tree.dir
 	}
+	workspace := item.Workspace
+	if setup.cfg.automationReadOnlyBrief {
+		workspace = setup.cfg.Place.Workspace
+	}
 	_ = SaveMeta(runDir, Meta{
-		ID: place.ID(), Title: item.Title, Workspace: item.Workspace, Model: setup.cfg.Model, Created: time.Now(),
+		ID: place.ID(), Title: item.Title, Workspace: workspace, Model: setup.cfg.Model, Created: time.Now(),
 	})
 	return setup, nil
 }

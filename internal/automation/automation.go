@@ -448,7 +448,8 @@ type Run struct {
 	Detail string  `json:"detail,omitempty"`
 	USD    float64 `json:"usd,omitempty"`
 	// Transcript is the folder of the session a piece of work ran in.
-	Transcript string `json:"transcript,omitempty"`
+	Transcript     string `json:"transcript,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
 }
 
 // News reports whether this run is something to tell a person: over, with an

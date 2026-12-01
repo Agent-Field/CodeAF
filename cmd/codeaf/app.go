@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
@@ -2084,6 +2085,13 @@ func (b *appBackend) WarmAgent(id string) (appwire.Agent, error) { return b.open
 func (b *appBackend) openAgent(id string, warm bool) (appwire.Agent, error) {
 	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
 		return b.openHostedAgent(id, warm)
+	}
+	if run, ok := automation.ParseRunConversationID(id); ok {
+		row, err := b.findOrderBrief(id, run)
+		if err != nil {
+			return appwire.Agent{}, err
+		}
+		return appRowView(row), nil
 	}
 	a, err := b.findLocal(id)
 	if err != nil {
@@ -4212,6 +4220,9 @@ func (b *appBackend) Entries(id, before string, limit int) ([]appwire.Entry, boo
 }
 
 func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.EntriesResult, error) {
+	if run, ok := automation.ParseRunConversationID(id); ok {
+		return b.orderBriefEntries(id, run, before, limit)
+	}
 	a, err := b.find(id)
 	if err != nil {
 		return appwire.EntriesResult{}, err

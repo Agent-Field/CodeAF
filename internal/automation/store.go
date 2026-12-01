@@ -215,6 +215,9 @@ func finishAutomationSchema(ctx context.Context, tx *sql.Tx) error {
 	if err := ensureRunAsked(ctx, tx); err != nil {
 		return err
 	}
+	if err := ensureRunConversations(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -798,8 +801,18 @@ func (s *Store) Finish(run Run) error {
 	err := s.write(func(tx *sql.Tx, seq int64) error {
 		_, err := tx.Exec(`UPDATE runs SET phase = ?, finished_ms = ?, outcome = ?, line = ?, detail = ?, usd = ?, transcript = ?, seq = ? WHERE id = ?`,
 			string(PhaseOver), ms(s.now()), string(run.Outcome), run.Line, run.Detail, run.USD, run.Transcript, seq, run.ID)
-		if err != nil || !run.Closed() {
+		if err != nil {
 			return err
+		}
+		if run.ConversationID != "" {
+			if _, err := tx.Exec(`INSERT INTO run_conversations (run_id, conversation_id)
+				SELECT id, ? FROM runs WHERE id = ?
+				ON CONFLICT(run_id) DO UPDATE SET conversation_id = excluded.conversation_id`, run.ConversationID, run.ID); err != nil {
+				return err
+			}
+		}
+		if !run.Closed() {
+			return nil
 		}
 		return dueAgain(tx, seq, run.AutomationID, s.now())
 	})
@@ -986,7 +999,7 @@ func (s *Store) Cursor() (int64, error) {
 
 func (s *Store) queryRuns(where string, args ...any) ([]Run, error) {
 	// When a run asked rides along in the same read (store_asked.go).
-	rows, err := s.db.Query(`SELECT runs.id, runs.automation_id, runs.due_ms, runs.why, runs.phase, runs.started_ms, runs.finished_ms, runs.outcome, runs.line, runs.detail, runs.usd, runs.transcript, COALESCE(run_asked.asked_ms, 0) FROM runs LEFT JOIN run_asked ON run_asked.run_id = runs.id `+where, args...)
+	rows, err := s.db.Query(`SELECT runs.id, runs.automation_id, runs.due_ms, runs.why, runs.phase, runs.started_ms, runs.finished_ms, runs.outcome, runs.line, runs.detail, runs.usd, runs.transcript, COALESCE(run_asked.asked_ms, 0), COALESCE(run_conversations.conversation_id, '') FROM runs LEFT JOIN run_asked ON run_asked.run_id = runs.id LEFT JOIN run_conversations ON run_conversations.run_id = runs.id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -996,7 +1009,7 @@ func (s *Store) queryRuns(where string, args ...any) ([]Run, error) {
 		var r Run
 		var due, started, finished, asked int64
 		var why, phase, outcome string
-		if err := rows.Scan(&r.ID, &r.AutomationID, &due, &why, &phase, &started, &finished, &outcome, &r.Line, &r.Detail, &r.USD, &r.Transcript, &asked); err != nil {
+		if err := rows.Scan(&r.ID, &r.AutomationID, &due, &why, &phase, &started, &finished, &outcome, &r.Line, &r.Detail, &r.USD, &r.Transcript, &asked, &r.ConversationID); err != nil {
 			return nil, err
 		}
 		r.Due, r.Started, r.Finished, r.Asked = fromMS(due), fromMS(started), fromMS(finished), fromMS(asked)
