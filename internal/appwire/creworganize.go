@@ -17,6 +17,7 @@ const CodeNoNamingModel = "no_naming_model"
 // OrganizeAsk chooses the free folder pass or one naming-role request.
 type OrganizeAsk struct {
 	Pass string `json:"pass"`
+	OrganizeFilesParams
 	// Approval is the quoted model request the person approved.
 	Approval string `json:"approval,omitempty"`
 }
@@ -47,6 +48,7 @@ type OrganizeEstimate struct {
 // OrganizeReply contains suggestions only. CostUSD is absent when usage did not
 // publish a price; it is never estimated from prompt size or catalogue prices.
 type OrganizeReply struct {
+	FileMoves        *OrganizeFilesPreview  `json:"file_moves,omitempty"`
 	Estimate         *OrganizeEstimate      `json:"estimate,omitempty"`
 	AgentsUnassigned *int                   `json:"agents_unassigned,omitempty"`
 	CrewsOpen        *int                   `json:"crews_open,omitempty"`
@@ -82,6 +84,16 @@ func CheckOrganizeAsk(p OrganizeAsk) error {
 
 func init() {
 	methods[FeatureCrewsOrganize] = typed(func(e Engine, p OrganizeAsk) (*OrganizeReply, error) {
+		if p.Pass == "files" {
+			if p.Approval != "" || p.Confirmed {
+				return nil, Errorf(CodeBadParams, "use the apply call to confirm file moves")
+			}
+			preview, err := previewOrganizeFiles(e, p.OrganizeFilesParams)
+			if err != nil {
+				return nil, err
+			}
+			return &OrganizeReply{FileMoves: preview, New: []OrganizeNew{}, Additions: []OrganizeAddition{}}, nil
+		}
 		door, ok := e.(CrewsOrganizer)
 		if !ok {
 			return nil, Errorf(CodeUnknownMethod, "this engine does not serve crews.organize")

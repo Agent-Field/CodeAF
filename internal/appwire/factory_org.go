@@ -509,6 +509,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgTeamSuggest)
 		hello = withFeature(hello, FeatureOrgPersonAskSummary)
 		hello = withFeature(hello, FeatureOrgPeopleSearch)
+		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, "org_workstream_fold_undo")
