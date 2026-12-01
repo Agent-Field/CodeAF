@@ -12,6 +12,7 @@ import (
 // kept in its own file, apart from the runner settings, so neither write
 // can drop the other's field.
 type MySpaceSettings struct {
+	OrgLimitRev int `json:"org_limit_rev,omitempty"`
 	// OrgLimitUSD is nil until the operator sets an organization-wide monthly cap.
 	OrgLimitUSD *float64 `json:"org_limit_usd,omitempty"`
 	// LimitUSD is nil until the operator sets one, and then reads as the

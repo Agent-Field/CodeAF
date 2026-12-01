@@ -847,3 +847,18 @@ func (st *Store) WorkstreamMonthSpend(now time.Time) (float64, error) {
 		start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }
+
+// ProjectMonthSpend sums direct project charges for a UTC calendar month.
+// Factory jobs are counted from their own ledger.
+func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND job = 0 AND at >= ? AND at < ?`,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}

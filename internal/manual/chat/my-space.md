@@ -45,3 +45,9 @@ My space holds no crews, and it has no Library of its own: the organization's Li
 In My space, Afi's pane says **Looking at: All my work**. Ask “what is all my work?” to read across the workstreams you can access in this organization, including their tasks, owners, state and waiting questions. This is a read-only view: it does not let Afi change another workstream from My space. Workstreams you cannot access and other people's private spaces stay private. Your Personal work outside this organization is separate.
 
 A named chat in My space still reads its own space. The wider view belongs to Afi's pane.
+
+## Organization and project monthly spending caps
+
+The organization operator can set a USD cap for the whole organization. Project editors can set a separate USD cap for a project. The meters reset at midnight UTC on the first day of the next month. Zero pauses new work immediately. No limit clears that scope's cap. Each saved cap applies alongside the other limits on the work.
+
+At a project's cap, the server pauses hosted Afi work and stops admitting new paid Factory work for that project. A turn or Factory lease that has already started can still post its final charges.

@@ -187,6 +187,8 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		switch {
 		case h.overBudget(ws.ID, usd):
 			kind = pauseBudget
+		case h.checkProjectMonthlyCap(ws.ID, usd) != nil:
+			kind = pauseProjectMonthlyBudget
 		case h.checkOrgMonthlyCap(usd) != nil:
 			kind = pauseOrgBudget
 		default:

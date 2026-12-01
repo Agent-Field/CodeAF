@@ -1,0 +1,1 @@
+Organization operators and project editors can save a revision-checked monthly spending limit for their scope. The project cap pauses hosted Afi work and blocks new paid Factory work alongside the existing budget checks. Project Factory settings can require a person to press Merge.

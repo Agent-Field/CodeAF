@@ -458,6 +458,12 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 			return false, "This workstream has spent its budget."
 		}
 	}
+	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
+		if errors.Is(err, errProjectMonthlyCap) {
+			return false, errProjectMonthlyCap.Error()
+		}
+		return false, "The project spending cap could not be checked."
+	}
 	if err := h.checkOrgMonthlyCap(0); err != nil {
 		_, words := orgMonthlyCapRefused(err)
 		return false, words
@@ -645,6 +651,9 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 			}
 			if h.overBudget(ws.ID, usd) {
 				return errors.New("This workstream has spent its budget.")
+			}
+			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
+				return err
 			}
 			return h.checkOrgMonthlyCap(usd)
 		},

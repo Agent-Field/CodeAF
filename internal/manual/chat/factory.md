@@ -1829,3 +1829,7 @@ The All jobs side panel reads the selected job's live details through the same s
 Pause all applies the normal Pause action to each visible queued or running
 job and to decisions that can be paused. Each job keeps its own permissions
 and state checks. The result shows which jobs paused and why any job refused.
+
+## Project Factory merge policy · inherit or manual only
+
+A project's Factory policy can require a person to press Merge. Manual only stops the automatic merge pass for jobs in the project. Pressing Merge still requires the usual proof, permissions and repository checks. Inherit uses the existing pipeline merge rules.

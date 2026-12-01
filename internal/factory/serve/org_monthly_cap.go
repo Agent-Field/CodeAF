@@ -2,7 +2,6 @@ package serve
 
 import (
 	"errors"
-	"math"
 	"net/http"
 	"time"
 
@@ -17,44 +16,81 @@ const orgMonthlyCapWords = "The organization's monthly spending cap has been rea
 var errOrgMonthlyCap = errors.New(orgMonthlyCapWords)
 
 func (h *Handler) orgMonthlyCap(w http.ResponseWriter, r *http.Request) {
+	h.serveOrgScopeLimit(w, r, false)
+}
+
+func (h *Handler) orgScopeLimit(w http.ResponseWriter, r *http.Request) {
+	h.serveOrgScopeLimit(w, r, true)
+}
+
+func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, guarded bool) {
 	if !h.requireVerb(w, h.spacesServed()) || !h.requireOperator(w, r) {
 		return
 	}
+	now := h.clock().UTC()
 	var saved store.MySpaceSettings
 	var err error
 	if r.Method == http.MethodPut {
-		var body api.OrgMonthlyCapPut
-		if !h.decode(w, r, &body, false) {
+		limit, rev, ok := h.readScopeLimitWrite(w, r, now, guarded)
+		if !ok {
 			return
 		}
-		if body.LimitUSD == nil || math.IsNaN(*body.LimitUSD) || *body.LimitUSD < 0 || *body.LimitUSD > api.OrgMonthlyCapMaxUSD {
-			h.fail(w, http.StatusUnprocessableEntity, "limit_usd must be between 0 and 1000000")
-			return
-		}
-		limit := roundCents(*body.LimitUSD)
 		saved, err = h.config.Store.ChangeMySpaceSettings(func(s *store.MySpaceSettings) error {
-			s.OrgLimitUSD = &limit
+			if guarded && s.OrgLimitRev != rev {
+				return errScopeLimitStale
+			}
+			s.OrgLimitUSD = limit
+			s.OrgLimitRev++
 			return nil
 		})
+		if errors.Is(err, errScopeLimitStale) {
+			h.fail(w, http.StatusPreconditionFailed, err.Error())
+			return
+		}
 		if h.failed(w, err) {
 			return
 		}
 		h.recordOrg(r, record.SpendingChanged, "set organization monthly cap", orgObjectFactory, "")
 	} else {
+		if guarded && !h.scopeMonthOK(w, r, now) {
+			return
+		}
 		saved, err = h.config.Store.MySpaceSettings()
 		if h.failed(w, err) {
 			return
 		}
 	}
-	now := h.clock().UTC()
 	spent, err := h.orgMonthlySpend(now)
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, api.OrgMonthlyCap{
-		Month: now.Format("2006-01"), LimitUSD: saved.OrgLimitUSD, SpentUSD: roundCents(spent),
-		AtLimit: saved.OrgLimitUSD != nil && spent >= *saved.OrgLimitUSD,
-	})
+	h.write(w, http.StatusOK, scopeLimitReceipt(now, saved.OrgLimitRev, saved.OrgLimitUSD, spent))
+}
+
+var errScopeLimitStale = errors.New("the spending limit changed; read it again before saving")
+
+func validScopeLimit(limit *float64) bool {
+	return limit == nil || *limit >= 0 && *limit <= api.OrgMonthlyCapMaxUSD
+}
+
+func roundedScopeLimit(limit *float64) *float64 {
+	if limit == nil {
+		return nil
+	}
+	usd := roundCents(*limit)
+	return &usd
+}
+
+func scopeLimitReceipt(now time.Time, rev int, limit *float64, spent float64) api.ScopeLimit {
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return api.ScopeLimit{
+		OrgMonthlyCap: api.OrgMonthlyCap{
+			Month: start.Format("2006-01"), LimitUSD: limit, SpentUSD: roundCents(spent),
+			AtLimit: limit != nil && spent >= *limit,
+		},
+		Rev: rev, Currency: "USD", ResetAt: start.AddDate(0, 1, 0).Format(time.RFC3339),
+		AlertThresholds: []int{}, AtCapBehavior: "pause",
+	}
 }
 
 // orgMonthlySpend uses the same stored receipts as the space and Factory

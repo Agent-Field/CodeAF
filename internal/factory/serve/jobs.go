@@ -139,6 +139,9 @@ func (h *Handler) startRefused(w http.ResponseWriter, r *http.Request, it factor
 	if h.orgSpendRefused(w) {
 		return true
 	}
+	if h.projectSpendRefused(w, h.checkJobProjectMonthlyCap(it.ID)) {
+		return true
+	}
 	if factory.RecoveryPaused(it) {
 		h.refuse(w, http.StatusConflict, factory.DecisionPauseDetail(it), "conflict", "", nil, factory.JobState(it))
 		return true
