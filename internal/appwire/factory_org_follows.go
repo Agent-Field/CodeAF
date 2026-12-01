@@ -59,7 +59,7 @@ func init() {
 		rev, err := orgRev(*p.Rev, true)
 		var body any = p.ObjectFollowSet
 		if p.Kind == "task" {
-			if p.Seen {
+			if p.Seen || p.SeenPosition != nil {
 				return OrgRequest{}, Errorf(CodeBadParams, "open the task thread to mark its changes seen")
 			}
 			body = p.TaskFollow

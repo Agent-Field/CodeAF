@@ -135,10 +135,11 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 		if model != "" {
 			q.Model = model
 		}
+		withinQuote := validSummaryCost(usd) && usd <= q.USD
 		if validSummaryCost(usd) {
 			q.USD = usd
 		}
-		if runErr == nil && validSummaryCost(usd) {
+		if runErr == nil && withinQuote {
 			q.Prose = strings.TrimSpace(prose)
 		}
 		if h.failed(w, h.config.Store.SettleFollowSummary(q)) {
@@ -148,18 +149,18 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusBadGateway, "The summary model did not return a summary")
 			return
 		}
-		if !h.config.Store.FollowSummaryCurrent(q) {
-			h.taskRefused(w, store.ErrTaskStale)
-			return
-		}
-		ws, v, ok := h.findWorkstream(w, r)
-		if !ok {
-			return
-		}
-		if !v.canWrite(ws) {
-			h.fail(w, http.StatusForbidden, "The current viewer cannot retrieve this summary")
-			return
-		}
+	}
+	if !h.config.Store.FollowSummaryCurrent(q) {
+		h.taskRefused(w, store.ErrTaskStale)
+		return
+	}
+	ws, v, ok := h.findWorkstream(w, r)
+	if !ok {
+		return
+	}
+	if !v.canWrite(ws) {
+		h.fail(w, http.StatusForbidden, "The current viewer cannot retrieve this summary")
+		return
 	}
 	h.write(w, http.StatusOK, api.FollowSummaryResult{Rev: q.Rev, Model: q.Model, Prose: q.Prose, USD: q.USD})
 }

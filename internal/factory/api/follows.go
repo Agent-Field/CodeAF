@@ -51,7 +51,8 @@ type FollowSummaryResult struct {
 
 type ObjectFollowSet struct {
 	TaskFollow
-	Seen bool `json:"seen,omitempty"`
+	Seen         bool `json:"seen,omitempty"`
+	SeenPosition *int `json:"seen_position,omitempty"`
 }
 
 type FollowObjectChange struct {
@@ -63,5 +64,6 @@ type FollowObjectChange struct {
 
 type FollowObjectChanges struct {
 	Follow
-	Changes []FollowObjectChange `json:"changes"`
+	CurrentPosition int                  `json:"current_position"`
+	Changes         []FollowObjectChange `json:"changes"`
 }

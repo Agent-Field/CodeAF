@@ -106,6 +106,9 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 				position = max(position, version.Version)
 			}
 		}
+		if body.Seen && obj.page != "" && (body.SeenPosition == nil || *body.SeenPosition != position) {
+			return 0, 0, store.ErrTaskStale
+		}
 		return obj.Rev, position, nil
 	})
 	if h.taskRefused(w, err) {
@@ -147,7 +150,7 @@ func (h *Handler) objectFollowChanges(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "This object is not followed")
 		return
 	}
-	out := api.FollowObjectChanges{Follow: obj.Follow, Changes: []api.FollowObjectChange{}}
+	out := api.FollowObjectChanges{Follow: obj.Follow, CurrentPosition: obj.Rev, Changes: []api.FollowObjectChange{}}
 	if obj.Rev > obj.seenRev {
 		out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, At: obj.at, Kind: "updated"})
 	}
@@ -156,7 +159,9 @@ func (h *Handler) objectFollowChanges(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
+		out.CurrentPosition = 0
 		for _, version := range versions {
+			out.CurrentPosition = max(out.CurrentPosition, version.Version)
 			if int64(version.Version) > obj.ReadPosition {
 				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version"})
 			}
