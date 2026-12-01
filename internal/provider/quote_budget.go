@@ -90,7 +90,7 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 }
 
 func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, request *ai.Request) (*ai.Response, error) {
-	if q == nil || q.ID == "" || q.Model == "" || q.Model != c.modelFor(request) ||
+	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" || q == nil || q.ID == "" || q.Model == "" || q.Model != c.modelFor(request) ||
 		!finiteNonnegative(q.USD) || !finiteNonnegative(q.USD*(1+QuoteOverrunMargin)) ||
 		!finiteNonnegative(q.PromptPerMillion) || !finiteNonnegative(q.CompletionPerMillion) {
 		return nil, ErrQuoteUnsupported

@@ -1526,8 +1526,9 @@ type Welcome struct {
 	// false, and false is refused at this end before anything is written, which
 	// the wall reads as it reads any failed ask: the word it already holds, and
 	// Organize's folder pass alone.
-	TeamAsk         bool `json:"teamAsk,omitempty"`
-	ReplySuggestion bool `json:"replySuggestion,omitempty"`
+	TeamAsk          bool `json:"teamAsk,omitempty"`
+	TeamQuoteCeiling bool `json:"teamQuoteCeiling,omitempty"`
+	ReplySuggestion  bool `json:"replySuggestion,omitempty"`
 	// Errand says this engine runs [methodErrand] for the agent it has open.
 	Errand bool `json:"errand,omitempty"`
 

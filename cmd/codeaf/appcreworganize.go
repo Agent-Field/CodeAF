@@ -138,9 +138,9 @@ func (p *appPricedOrganize) ProposeTeams(ctx context.Context, in session.TeamPro
 func appOrganizeError(err error) error {
 	var overrun *provider.QuoteOverrun
 	if errors.As(err, &overrun) {
-		return &appwire.Error{Code: "quote_overrun", Message: provider.ErrQuoteOverrun.Error(), Detail: overrun}
+		return &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: provider.ErrQuoteOverrun.Error(), Detail: overrun}
 	}
-	if errors.Is(err, provider.ErrQuotePrompt) || errors.Is(err, provider.ErrQuoteUnconfirmed) {
+	if provider.IsQuoteRefusal(err) {
 		return appwire.Errorf(appwire.CodeConflict, "%s", err)
 	}
 

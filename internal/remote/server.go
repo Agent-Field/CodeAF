@@ -1530,9 +1530,10 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		// And the wrap-up's two doors, for the same reason.
 		WrapUp: true,
 		// The two model asks are the agent's, so they are asked of it.
-		TeamAsk:         teamAskKnown(sess.agent),
-		ReplySuggestion: replySuggestionKnown(sess.agent),
-		Errand:          errandKnown(sess.agent),
+		TeamAsk:          teamAskKnown(sess.agent),
+		TeamQuoteCeiling: teamAskKnown(sess.agent),
+		ReplySuggestion:  replySuggestionKnown(sess.agent),
+		Errand:           errandKnown(sess.agent),
 		// This revision checks it in the handler, for every engine behind it
 		// ([Session.agentOf]), so the answer is about the wire and not the agent.
 		SteerOwner:    true,

@@ -147,7 +147,7 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	record(response)
 	var overrun *provider.QuoteOverrun
 	if errors.As(err, &overrun) {
-		return out, &appwire.Error{Code: "quote_overrun", Message: overrun.Error(), Detail: overrun}
+		return out, &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: overrun.Error(), Detail: overrun}
 	}
 	if provider.IsQuoteRefusal(err) {
 		return out, appwire.Errorf(appwire.CodeConflict, "%s", err)
