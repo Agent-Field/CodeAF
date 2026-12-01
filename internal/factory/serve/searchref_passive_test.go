@@ -79,8 +79,9 @@ func TestSearchReferenceExactHandleWinsDisplayNameTies(t *testing.T) {
 	if len(people.People) == 0 || people.People[0].Handle != "mia" {
 		t.Fatal("exact handle was lost among display-name ties")
 	}
-	o.do(t, "santosh", "GET", "/v1/searchref/people?handle=mia", -1, nil, 200, &people)
-	if len(people.People) != 1 || people.People[0].Handle != "mia" || people.Truncated {
+	var exact api.People
+	o.do(t, "santosh", "GET", "/v1/searchref/people?handle=mia", -1, nil, 200, &exact)
+	if len(exact.People) != 1 || exact.People[0].Handle != "mia" || exact.Truncated {
 		t.Fatal("exact reference lookup included fuzzy candidates")
 	}
 }
