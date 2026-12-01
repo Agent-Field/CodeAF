@@ -923,6 +923,9 @@ func (d *agentDoor) Workstream(context.Context) (factory.OrgWorkstream, error) {
 	if !ok || !d.viewer().canSee(ws) {
 		return factory.OrgWorkstream{}, errWorkstreamGone
 	}
+	if err := d.restrictProjectRead(&ws); err != nil {
+		return factory.OrgWorkstream{}, err
+	}
 	return ws, nil
 }
 

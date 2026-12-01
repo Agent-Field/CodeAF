@@ -345,7 +345,10 @@ type libraryHit struct {
 }
 
 // Library answers org_library: a search, or one page from offset from.
-func (d libraryDoor) Library(_ context.Context, query, page string, from int) (string, error) {
+func (d libraryDoor) Library(ctx context.Context, query, page string, from int) (string, error) {
+	if !d.CanReadProjectSource(ctx, "collection", factory.OrgLibraryCollection) {
+		return "", errProjectSourceRead
+	}
 	lib, err := d.h.config.Store.OrgLibrary()
 	if err != nil {
 		return "", err

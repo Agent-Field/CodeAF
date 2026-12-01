@@ -55,3 +55,12 @@ At a project's cap, the server pauses hosted Afi work and stops admitting new pa
 A crew owner can also set a monthly cap for their crew. It counts new hosted
 chat and task spend under that crew across projects. The crew pauses before
 starting more work at its cap. The project and organization caps also apply.
+
+## Project agent read scope
+
+Project editors can allow selected files, repositories and Library collections
+for agents that run on the organization's server. A project and its ancestors
+can each restrict reads. The agent must pass every scope. The organization
+Library collection is `organization-library`. Restricted agents keep separate
+conversation context when the allowlist changes. Their workstream tools check
+file and repository scope, with web, recall and connector access disabled.
