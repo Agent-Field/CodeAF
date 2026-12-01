@@ -109,3 +109,38 @@ func TestAnOrganizationsOrderIsNotMadeOnThisComputer(t *testing.T) {
 		t.Fatalf("a refused order was kept: %+v", all)
 	}
 }
+
+func TestMorningBriefRatificationRetainsItsProjectReadScope(t *testing.T) {
+	backend, _, store := ordersBackend(t)
+	order, err := backend.CreateOrder(appwire.OrderCreate{
+		Title: "Morning brief", When: "every 24h", Workstream: "ws_pantry", Does: automation.MorningBriefStarter,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Get(order.ID)
+	if err != nil || saved.Action.MorningBriefProject != "ws_pantry" || saved.Status != automation.StatusProposed {
+		t.Fatalf("proposed Morning brief did not keep its scope: %v", err)
+	}
+	other := "ws_elsewhere"
+	if _, err := backend.RatifyOrder(order.ID, &appwire.OrderEdits{Workstream: &other}); err == nil {
+		t.Fatal("ratification moved the brief's read scope to a different project")
+	}
+	if _, err := backend.RatifyOrder(order.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = store.Get(order.ID)
+	if err != nil || saved.Action.MorningBriefProject != "ws_pantry" || saved.Status != automation.StatusActive {
+		t.Fatalf("ratified Morning brief lost its scope: %v", err)
+	}
+	custom, err := backend.CreateOrder(appwire.OrderCreate{
+		Title: "Morning brief", When: "every 24h", Workstream: "ws_pantry", Does: "Send an update.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err = store.Get(custom.ID)
+	if err != nil || saved.IsMorningBrief() {
+		t.Fatalf("an unrelated order title inherited the starter's scope: %v", err)
+	}
+}

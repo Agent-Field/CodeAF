@@ -113,6 +113,9 @@ func (b *appBackend) CreateOrder(in appwire.OrderCreate) (appwire.Order, error) 
 		Workspace: home.Dir(), Workstream: in.Workstream, AnswersIn: automation.ScopeNotHere,
 		Status: automation.StatusProposed, Trust: automation.TrustAsksFirst,
 	}
+	if a.IsMorningBrief() {
+		a.Action.MorningBriefProject = a.Workstream
+	}
 	if in.BudgetPerRunUSD != nil {
 		a.Limits.USD = *in.BudgetPerRunUSD
 	}

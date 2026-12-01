@@ -121,12 +121,22 @@ func (h *Handler) startTaskRunTyped(ws factory.OrgWorkstream, task factory.Works
 // admitTaskRun starts run now when there is room under the limits, and
 // otherwise puts it in the queue.
 func (h *Handler) admitTaskRun(run pendingRun) error {
+	return h.admitTaskRunAfter(run, 0)
+}
+
+// A delayed retry may only follow the run that scheduled it. An ordinary
+// admission has no predecessor to check.
+func (h *Handler) admitTaskRunAfter(run pendingRun, predecessor int) error {
 	d := &h.agentDesk
 	ws, key := run.ws, run.key
 	d.mu.Lock()
 	if d.ctx == nil || d.ctx.Err() != nil {
 		d.mu.Unlock()
 		return errors.New("this factory is closing")
+	}
+	if predecessor != 0 && d.gen[key] != predecessor {
+		d.mu.Unlock()
+		return errSettledElsewhere
 	}
 	if _, busy := d.tasks[key]; busy || d.queuedLocked(key) >= 0 {
 		d.mu.Unlock()
@@ -378,7 +388,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 				lease()
 				release()
 				if r.retry != nil {
-					h.finishTaskRun(door, task.ID, p)
+					h.finishTaskRun(door, task.ID, mine, p)
 				} else {
 					h.pauseTaskRun(ws, task.ID, p)
 				}
@@ -392,10 +402,10 @@ func (h *Handler) launchLocked(r pendingRun) error {
 			return
 		}
 		if err != nil && end.Transient && !r.retried && r.retry == nil {
-			h.retryTaskRun(r, err)
+			h.retryTaskRun(r, mine, err)
 			return
 		}
-		h.finishTaskRun(door, task.ID, err)
+		h.finishTaskRun(door, task.ID, mine, err)
 	})
 	return nil
 }
@@ -644,13 +654,21 @@ func (h *Handler) taskTurnRunning(ws, task string) bool {
 // restart) counts the files the task made as written: the asking run wrote
 // the page, and the run after the answer often only replies. A run that wrote
 // nothing, or ended on an error, is failed with why in plain words.
-func (h *Handler) finishTaskRun(door *agentDoor, task string, err error) {
-	ctx := context.Background()
-	t, terr := door.task(ctx, task)
-	if terr != nil || t.State != factory.TaskRunning {
+func (h *Handler) finishTaskRun(door *agentDoor, task string, generation int, err error) {
+	if err != nil {
+		h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi could not finish: "+cutRunes(err.Error(), 300))
 		return
 	}
-	if err == nil && len(t.WaitingOn) > 0 {
+	ctx := context.Background()
+	t, terr := door.task(ctx, task)
+	if terr != nil {
+		h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi could not finish settling the task")
+		return
+	}
+	if t.State != factory.TaskRunning {
+		return
+	}
+	if len(t.WaitingOn) > 0 {
 		if all, lerr := door.tasks(ctx); lerr == nil && len(factory.UnfinishedWaits(t, all)) > 0 {
 			args, _ := json.Marshal(map[string]any{"state": factory.TaskUpNext})
 			if _, perr := door.call(ctx, h.patchWorkstreamTask, http.MethodPatch, "/v1/workstreams/"+door.id+"/tasks/"+url.PathEscape(task), map[string]string{"tid": task}, json.RawMessage(args), t.Rev); perr == nil {
@@ -662,10 +680,10 @@ func (h *Handler) finishTaskRun(door *agentDoor, task string, err error) {
 		}
 	}
 	wrote := door.wrote.list()
-	if err == nil && len(wrote) == 0 && door.goesOn {
+	if len(wrote) == 0 && door.goesOn {
 		wrote = door.madeByTask(ctx, task)
 	}
-	if err == nil && len(wrote) > 0 {
+	if len(wrote) > 0 {
 		results := []map[string]string{}
 		for _, r := range t.Results {
 			switch {
@@ -697,12 +715,50 @@ func (h *Handler) finishTaskRun(door *agentDoor, task string, err error) {
 			return
 		}
 	}
-	why := "Afi stopped before saying the task was done"
-	if err != nil {
-		why = "Afi could not finish: " + cutRunes(err.Error(), 300)
+	h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi stopped before saying the task was done")
+}
+
+// failEndedTask records the engine's own failure. This is housekeeping for
+// an admitted run, even if its starter can no longer see or edit the task.
+// It confers no authority on the run's tools, results, or source reads.
+func (h *Handler) failEndedTask(key taskRunKey, generation int, reason string) {
+	var failed factory.WorkstreamTask
+	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+		all, err := tw.Tasks(key.ws)
+		if err != nil {
+			return err
+		}
+		t, ok := findTask(all, key.task)
+		if !ok || t.State != factory.TaskRunning || !factory.AgentDoes(t) {
+			return errSettledElsewhere
+		}
+		d := &h.agentDesk
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if _, resumed := d.resume[key]; resumed || d.queuedLocked(key) >= 0 || d.gen[key] != generation {
+			return errSettledElsewhere
+		}
+		stamp := h.clock().UTC().Format(time.RFC3339Nano)
+		t.State, t.StateReason, t.RetryActive = factory.TaskFailed, reason, false
+		t.Rev, t.UpdatedAt = t.Rev+1, stamp
+		t.DoneAt, t.StoppedBy = "", nil
+		if err := keepTask(tw, t, t.Rev-1); err != nil {
+			return err
+		}
+		failed = t
+		return tw.Append(key.ws, factory.WorkstreamTaskEvent{
+			ID: h.newTaskID("te_")(), Task: t.ID, At: stamp, By: afiBy,
+			Kind: factory.TaskEventState, Text: factory.StateWords(t.State),
+		})
+	})
+	if errors.Is(err, errSettledElsewhere) || errors.Is(err, store.ErrTaskGone) {
+		return
 	}
-	// An error is Failed: written straight to the task, never through the
-	// tool, which turns an agent's own "failed" into an Ask to the owner.
-	p := map[string]any{"state": factory.TaskFailed, "state_reason": why}
-	_, _ = door.call(ctx, h.patchWorkstreamTask, http.MethodPatch, "/v1/workstreams/"+door.id+"/tasks/"+url.PathEscape(task), map[string]string{"tid": task}, p, t.Rev)
+	if err != nil {
+		log.Printf("factory: workstream %s: could not settle task %s: %v", key.ws, key.task, err)
+		return
+	}
+	if ws, found, err := h.config.Store.Workstream(key.ws); err == nil && found {
+		h.publishTasks(ws, afiBy.Name, failed)
+	}
 }

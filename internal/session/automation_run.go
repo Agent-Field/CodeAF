@@ -658,11 +658,16 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 		return automation.Report{Transcript: setup.dir}, err
 	}
 	defer func() { _ = agent.Close() }()
-	events, err := agent.Submit(ctx, automationBrief(item, evidence))
+	limit := item.Limits.Effective().USD
+	brief := automationBrief(item, evidence)
+	if setup.cfg.automationReadOnlyBrief {
+		brief = readOnlyAutomationBrief(ctx, item)
+		ctx = morningBriefBudget(ctx, setup.cfg, item, run, limit)
+	}
+	events, err := agent.Submit(ctx, brief)
 	if err != nil {
 		return automation.Report{Transcript: setup.dir}, err
 	}
-	limit := item.Limits.Effective().USD
 	return workReport(agent, setup, watchWork(agent, events, limit), limit)
 }
 
@@ -703,6 +708,12 @@ func (r *automationRunner) setUpWork(item automation.Automation, run automation.
 	// NOTHING AN AUTOMATION DOES MAY ARM ANOTHER.
 	cfg.Automations = nil
 	cfg = automationBinding(cfg)
+	if item.Action.MorningBriefProject != "" && !item.IsMorningBrief() {
+		return workSetup{refused: "the Morning brief's project scope changed; create and approve a new brief"}, nil
+	}
+	if item.Status == automation.StatusActive && item.IsMorningBrief() {
+		cfg = morningBriefConfig(cfg, runDir)
+	}
 	report := &AutomationRun{}
 	cfg.AutomationRun = report
 	cfg.automationID = item.ID
@@ -774,7 +785,7 @@ func workReport(agent *Agent, setup workSetup, end workEnd, limit float64) (auto
 	switch {
 	case end.needs != "":
 		out.Outcome, out.Line = automation.OutcomeYourCall, end.needs
-	case end.capped:
+	case end.capped || setup.cfg.automationReadOnlyBrief && limit > 0 && out.USD >= limit:
 		out.Outcome, out.Line = automation.OutcomeIncomplete, fmt.Sprintf("reached its $%.2f cap", limit)
 	case end.fault != nil && !reported:
 		return out, end.fault
@@ -782,6 +793,9 @@ func workReport(agent *Agent, setup workSetup, end workEnd, limit float64) (auto
 		out.Outcome, out.Line, out.Detail = automation.OutcomeDone, firstLineOf(summary), summary
 	case reported:
 		out.Outcome, out.Line, out.Detail = automation.OutcomeIncomplete, firstLineOf(summary), summary
+	case setup.cfg.automationReadOnlyBrief && lastWords != "":
+		// A read-only brief's final text is the deliverable. No tool report is needed.
+		out.Outcome, out.Line, out.Detail = automation.OutcomeDone, firstLineOf(lastWords), lastWords
 	default:
 		// NO REPORT, NO OUTCOME: the clock reads this as incomplete, and the
 		// last thing the run said is kept as the detail, never as the result.
