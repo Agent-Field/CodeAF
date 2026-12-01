@@ -135,6 +135,9 @@ type Config struct {
 	// key. Nil is a server that runs no agents: it never offers "server" as
 	// where they run.
 	WorkstreamAgent AgentRunner
+	// AfiExternalUndoers compensates creations on the viewer's original
+	// provider connection. An absent adapter leaves its receipts visible.
+	AfiExternalUndoers map[string]AfiExternalUndoer
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
 	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)

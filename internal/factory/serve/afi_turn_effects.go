@@ -17,7 +17,7 @@ import (
 
 var errTurnUndoUnavailable = errors.New("This creation can no longer be undone")
 
-func (h *Handler) afiTurnEffects(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer) ([]api.TurnEffect, bool) {
+func (h *Handler) afiTurnEffects(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer) ([]store.TurnReceipt, bool) {
 	if _, agent := agentCallOf(r); v.Handle == "" || v.Agent != nil || agent {
 		h.fail(w, http.StatusForbidden, "Turn receipts need a signed-in person")
 		return nil, false
@@ -34,11 +34,7 @@ func (h *Handler) afiTurnEffects(w http.ResponseWriter, r *http.Request, ws fact
 		h.fail(w, http.StatusNotFound, "No effects recorded for this turn")
 		return nil, false
 	}
-	effects := make([]api.TurnEffect, 0, len(receipts))
-	for _, receipt := range receipts {
-		effects = append(effects, api.TurnEffect{Kind: receipt.Kind, ID: receipt.ID, Rev: receipt.Rev, UndoUntil: receipt.UndoUntil, Actions: []string{}})
-	}
-	return effects, true
+	return receipts, true
 }
 
 func (h *Handler) getAfiTurnEffects(w http.ResponseWriter, r *http.Request) {
@@ -46,11 +42,27 @@ func (h *Handler) getAfiTurnEffects(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	effects, ok := h.afiTurnEffects(w, r, ws, v)
+	receipts, ok := h.afiTurnEffects(w, r, ws, v)
 	if !ok {
 		return
 	}
-	if v.canWrite(ws) && ws.ArchivedAt == nil {
+	canWrite := v.canWrite(ws) && ws.ArchivedAt == nil
+	effects := make([]api.TurnEffect, 0, len(receipts))
+	for _, receipt := range receipts {
+		effect := api.TurnEffect{Kind: receipt.Kind, ID: receipt.ID, Rev: receipt.Rev, UndoUntil: receipt.UndoUntil, Actions: []string{}}
+		if target := receipt.External; target != nil {
+			effect.Provider, effect.ObjectID = target.Provider, target.ObjectID
+			if !canWrite {
+				effect.UndoUnavailableReason = errTurnUndoUnavailable.Error()
+			} else if err := h.undoAfiExternal(r, ws, v.Handle, receipt, false); err != nil {
+				_, effect.UndoUnavailableReason = externalUndoOutcome(err)
+			} else {
+				effect.Actions = append(effect.Actions, "undo")
+			}
+		}
+		effects = append(effects, effect)
+	}
+	if canWrite {
 		tasks, err := h.config.Store.WorkstreamTasks(ws.ID)
 		if h.failed(w, err) {
 			return
@@ -92,7 +104,7 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	effects, ok := h.afiTurnEffects(w, r, ws, v)
+	receipts, ok := h.afiTurnEffects(w, r, ws, v)
 	if !ok {
 		return
 	}
@@ -104,8 +116,8 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusBadRequest, "Specify the creations to undo")
 		return
 	}
-	byID := make(map[string]api.TurnEffect, len(effects))
-	for _, effect := range effects {
+	byID := make(map[string]store.TurnReceipt, len(receipts))
+	for _, effect := range receipts {
 		byID[effect.ID] = effect
 	}
 	result := api.TurnUndoResult{Outcomes: make([]api.TurnUndoOutcome, 0, len(body.Objects))}
@@ -119,8 +131,11 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 			outcome.Status, outcome.Message = http.StatusPreconditionFailed, "Expected the creation revision"
 		case !h.clock().Before(effect.UndoUntil):
 			outcome.Status, outcome.Message = http.StatusConflict, "The undo deadline has passed"
+		case effect.External != nil:
+			outcome.Status, outcome.Message = externalUndoOutcome(h.undoAfiExternal(r, ws, v.Handle, effect, true))
 		case effect.Kind == "project" || effect.Kind == "order":
-			err := h.undoAfiProjectOrOrder(r, ws, v, effect, true)
+			e := api.TurnEffect{Kind: effect.Kind, ID: effect.ID, Rev: effect.Rev, UndoUntil: effect.UndoUntil}
+			err := h.undoAfiProjectOrOrder(r, ws, v, e, true)
 			switch {
 			case err == nil:
 				outcome.Status = http.StatusOK
@@ -134,7 +149,8 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 				outcome.Status, outcome.Message = http.StatusInternalServerError, "Could not undo the creation"
 			}
 		case effect.Kind == factory.FileDocument:
-			err := h.undoAfiDocument(r, ws, v, effect, true)
+			e := api.TurnEffect{Kind: effect.Kind, ID: effect.ID, Rev: effect.Rev, UndoUntil: effect.UndoUntil}
+			err := h.undoAfiDocument(r, ws, v, e, true)
 			switch {
 			case err == nil:
 				outcome.Status = http.StatusOK
