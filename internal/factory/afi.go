@@ -74,6 +74,9 @@ type AfiOrderRun struct {
 }
 
 type AfiSourceSettings struct {
+	ConnectionID   string   `json:"connection_id,omitempty"`
+	SlackFilters   []string `json:"slack_filters,omitempty"`
+	Timezone       string   `json:"timezone,omitempty"`
 	Space          string   `json:"space"`
 	Source         string   `json:"source"`
 	Watch          bool     `json:"watch"`
@@ -82,6 +85,10 @@ type AfiSourceSettings struct {
 }
 
 type AfiSource struct {
+	Connection *AfiConnection     `json:"connection,omitempty"`
+	Mail       *AfiMailCounts     `json:"mail_counts,omitempty"`
+	Slack      []AfiSlackMatch    `json:"slack_matches,omitempty"`
+	Calendar   []AfiCalendarEvent `json:"calendar_events,omitempty"`
 	AfiSourceSettings
 	Rev        int          `json:"rev"`
 	ReadScopes []string     `json:"read_scopes"`
@@ -121,4 +128,42 @@ type AfiJobRef struct {
 	Workstream string `json:"workstream"`
 	State      string `json:"state"`
 	Completed  bool   `json:"completed,omitempty"`
+}
+
+type AfiConnectionRequest struct {
+	Space   string `json:"space"`
+	Source  string `json:"source"`
+	ID      string `json:"connection_id,omitempty"`
+	Receipt string `json:"receipt,omitempty"`
+}
+
+type AfiConnection struct {
+	ID         string   `json:"id,omitempty"`
+	Rev        int      `json:"rev"`
+	Ready      bool     `json:"ready"`
+	Connected  bool     `json:"connected"`
+	ReadScopes []string `json:"read_scopes"`
+}
+
+type AfiConnectStart struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type AfiMailCounts struct {
+	Total  int `json:"total"`
+	Unread int `json:"unread"`
+}
+
+type AfiCalendarEvent struct {
+	ID       string    `json:"id"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Timezone string    `json:"timezone"`
+	AllDay   bool      `json:"all_day,omitempty"`
+}
+
+type AfiSlackMatch struct {
+	Channel   string `json:"channel"`
+	Timestamp string `json:"timestamp"`
 }

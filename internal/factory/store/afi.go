@@ -22,6 +22,7 @@ type AfiDebit struct {
 }
 
 type AfiViewer struct {
+	Connections   map[string]AfiSourceGrant
 	CaptureQuotes map[string]factory.AfiCaptureQuote
 	Brief         AfiApproval
 	Quotes        map[string]AfiApproval

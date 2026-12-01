@@ -34,3 +34,14 @@ Choose the current date in your timezone and approve a capture quote.
 Capturing records the current task counts and references to Factory jobs
 in your visible workstreams. It costs $0 and uses the recorded work facts.
 Reopening the capture checks whether you can still see its Factory jobs.
+
+## Connect mail, Slack or calendar to Afi
+
+Select a source and open its connection URL. Approve read access in your
+browser, then enter the receipt in Afi. Enable the watch for that connection.
+Gmail shows Inbox totals, Slack uses your search phrases, and calendar shows
+primary calendar event times for the current day in your timezone.
+
+Your organization operator configures the provider app once. If the app is
+unavailable, the source shows its setup status. Revoking the connection clears
+the credential stored by the organization and turns off its watch.
