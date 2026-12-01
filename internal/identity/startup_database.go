@@ -105,7 +105,7 @@ func graphStartupTables() map[string]string {
 }
 
 func automationStartup(path string) (bool, error) {
-	out := startupTables("counter", "automations", "runs")
+	out := startupTables("counter", "automations", "runs", "run_conversations")
 	// automation.Open seeds counter id 1; clock sequencing advances it without
 	// creating an automation. The automations and runs tables decide actual use.
 	out["counter"] = "id <> 1 OR seq < 0"

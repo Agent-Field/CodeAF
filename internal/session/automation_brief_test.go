@@ -2,13 +2,17 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
-
-	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/automation"
 )
 
@@ -44,14 +48,25 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
 		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask"}, nil
 	}, store.Root()).(*automationRunner)
-	t.Setenv("CODEAF_HOME", t.TempDir())
-	seedMorningBriefTask(t, "the-project", "0123456789abcdef", "cobalt release complete")
-	seedMorningBriefTask(t, "another-project", "1123456789abcdef", "outside scope secret")
+	path := briefDeskFixture(t)
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release complete")
+	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "outside scope secret")
+	seedMorningBriefTask(t, path, "the-project", "deleted", "discarded task title")
+	seedMorningBriefTask(t, path, "the-project", "job:42", "stale Factory overlay")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO workstream_task_deletions VALUES('the-project','deleted')"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 	var tools []string
 	runner.child = func(cfg Config) (*Agent, error) {
 		agent, err := newAgent(cfg, &scriptedCompleter{steps: []step{func(ctx context.Context, messages []ai.Message) (*ai.Response, error) {
 			prompt := fmt.Sprint(messages)
-			if !strings.Contains(prompt, "cobalt release complete") || strings.Contains(prompt, "outside scope secret") {
+			if !strings.Contains(prompt, "cobalt release complete") || strings.Contains(prompt, "outside scope secret") ||
+				strings.Contains(prompt, "discarded task title") || strings.Contains(prompt, "stale Factory overlay") {
 				return nil, fmt.Errorf("brief did not contain exactly the scoped project fixture")
 			}
 			return finalText("The cobalt release is complete.")(ctx, messages)
@@ -70,12 +85,54 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	}
 }
 
-func seedMorningBriefTask(t *testing.T, project, id, title string) {
+// Use the Desk app-data layout on Linux, including the profile hash.
+func briefDeskFixture(t *testing.T) string {
 	t.Helper()
-	place := Place{Dir: filepath.Join(PlacesRoot(), "-fixture", id), Workspace: t.TempDir()}
-	if err := SaveMeta(place.Dir, Meta{ID: id, Workspace: place.Workspace, Workstream: project}); err != nil {
+	root := t.TempDir()
+	t.Setenv("CODEAF_HOME", root)
+	if runtime.GOOS != "linux" {
+		path := filepath.Join(t.TempDir(), "workstreams.db")
+		t.Setenv("WORKAF_WORKSTREAMS_DB", path)
+		return path
+	}
+	t.Setenv("WORKAF_WORKSTREAMS_DB", "")
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	writeCheckpoint(t, place.Tasks(), taskDocument{Type: taskDocumentType, Version: taskFileVersion, Seq: 1,
-		Nodes: []taskRecord{{ID: 1, Title: title, State: TaskDone, Brief: "fixture", Acceptance: "fixture"}}})
+	key := sha256.Sum256([]byte(real))
+	dir := filepath.Join(data, "ai.agentfield.workaf", "workstreams", fmt.Sprintf("%x", key[:8]))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "workstreams.db")
+}
+
+func seedMorningBriefTask(t *testing.T, path, project, id, title string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS workstreams (id TEXT PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS workstream_states (workstream_id TEXT PRIMARY KEY, deleted_at INTEGER);
+		CREATE TABLE IF NOT EXISTS workstream_task_deletions (workstream_id TEXT, id TEXT);
+		CREATE TABLE IF NOT EXISTS workstream_tasks (workstream_id TEXT, id TEXT, rev INTEGER, doc TEXT, created_at INTEGER);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := json.Marshal(map[string]string{"id": id, "ws": project, "title": title, "state": "done", "updated_at": "2026-12-01T10:00:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT OR IGNORE INTO workstreams VALUES(?)", project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO workstream_tasks VALUES(?, ?, 1, ?, 1)", project, id, string(doc)); err != nil {
+		t.Fatal(err)
+	}
 }

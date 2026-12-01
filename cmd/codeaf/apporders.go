@@ -191,6 +191,9 @@ func orderAsking(runs []automation.Run) map[string]automation.Run {
 // orderRunView is one run as an order's row says it.
 func orderRunView(run automation.Run) appwire.OrderRun {
 	v := appwire.OrderRun{ID: run.ID, DueAt: run.Due, Late: run.Why == automation.WhyLate, Line: run.Line, USD: run.USD, Transcript: run.Transcript}
+	if run.Outcome == automation.OutcomeDone && run.ConversationID != "" {
+		v.Detail, v.ConversationID = run.Detail, run.ConversationID
+	}
 	if !run.Started.IsZero() {
 		at := run.Started
 		v.At = &at

@@ -103,11 +103,12 @@ type Judgment struct {
 type Report struct {
 	// Outcome is done, incomplete or your call. A run that ends because its
 	// context ended is recorded by the clock, whatever it reports.
-	Outcome    Outcome
-	Line       string
-	Detail     string
-	USD        float64
-	Transcript string
+	Outcome        Outcome
+	Line           string
+	Detail         string
+	USD            float64
+	Transcript     string
+	ConversationID string
 }
 
 // Clock runs automations while windows are open.
@@ -597,6 +598,7 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 func (c *Clock) reported(ctx context.Context, run Run, report Report, err error, limits Limits) Run {
 	run.USD += report.USD
 	run.Transcript = firstNonEmpty(report.Transcript, run.Transcript)
+	run.ConversationID = firstNonEmpty(report.ConversationID, run.ConversationID)
 	run.Detail = firstNonEmpty(report.Detail, run.Detail)
 	if ctx.Err() != nil {
 		ended := c.ended(ctx, run, "", "", OutcomeIncomplete)
@@ -652,7 +654,9 @@ func (c *Clock) finish(run Run) {
 		run.Outcome, run.Line = OutcomeIncomplete, firstNonEmpty(run.Line, "it ended without an outcome")
 	}
 	run.Line = clipRunes(oneLine(run.Line), 400)
-	run.Detail = clipRunes(run.Detail, 16*1024)
+	if run.ConversationID == "" {
+		run.Detail = clipRunes(run.Detail, 16*1024)
+	}
 	if err := c.Store.Finish(run); err != nil {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
 	}
