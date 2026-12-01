@@ -70,7 +70,36 @@ type ResourceChanged = ResourceRef
 // ResourceMove asks to move an item into another space: To is the id of a
 // workstream, or of the caller's own space.
 type ResourceMove struct {
-	To string `json:"to"`
+	To           string `json:"to"`
+	Include      string `json:"include,omitempty"`
+	ExpectedFrom string `json:"expected_from,omitempty"`
+	Rev          string `json:"rev,omitempty"`
+}
+
+const FeatureChatMoveOutputs = "org_chat_move_outputs"
+
+type ChatMovePreview struct {
+	TaskCount      int    `json:"task_count"`
+	FileCount      int    `json:"file_count"`
+	CanMoveOutputs bool   `json:"can_move_outputs"`
+	Rev            string `json:"rev"`
+}
+
+type ChatMoveLocations struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+type ChatMoveResult struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	MovedTasks int    `json:"moved_tasks"`
+	MovedFiles int    `json:"moved_files"`
+	UndoToken  string `json:"undo_token"`
+}
+
+type ChatMoveUndo struct {
+	Token string `json:"token"`
 }
 
 // ResourceMoved answers a move with the item as it now stands and the item's

@@ -96,7 +96,10 @@ type OrgGrantRemoveParams struct {
 // workstream, or of the caller's own space.
 type OrgMoveParams struct {
 	OrgResourceParams
-	To string `json:"to"`
+	To           string `json:"to"`
+	Include      string `json:"include,omitempty"`
+	ExpectedFrom string `json:"expected_from,omitempty"`
+	Rev          string `json:"rev,omitempty"`
 }
 
 func orgResourcePath(p OrgResourceParams) (string, error) {
@@ -143,6 +146,7 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAccess)
 		hello = withFeature(hello, api.FeatureConversationShareList)
+		hello = withFeature(hello, api.FeatureChatMoveOutputs)
 	}
 	return hello
 }
@@ -212,6 +216,56 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
+		if p.Include != "" || p.ExpectedFrom != "" || p.Rev != "" {
+			if p.Kind != "chat" || (p.Include != "chat" && p.Include != "chat_tasks_files") || !validChatMoveRevision(p.Rev) {
+				return OrgRequest{}, Errorf(CodeBadParams, "a guarded chat move needs include, expected_from, and the preview rev")
+			}
+			from, err := orgSegment("expected_from", p.ExpectedFrom)
+			if err != nil {
+				return OrgRequest{}, err
+			}
+			return OrgRequest{Method: http.MethodPost, Path: path + "/move", Body: api.ResourceMove{
+				To: to, Include: p.Include, ExpectedFrom: from, Rev: p.Rev,
+			}}, nil
+		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/move", Body: map[string]string{"to": to}}, nil
+	})
+}
+
+var chatMoveRevision = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func validChatMoveRevision(rev string) bool { return chatMoveRevision.MatchString(rev) }
+
+type chatMovePreviewParams struct {
+	OrgConn
+	ID string `json:"id"`
+	To string `json:"to"`
+}
+
+type chatMoveUndoParams struct {
+	OrgConn
+	Token string `json:"token"`
+}
+
+func init() {
+	const preview = "factory.org_chat_move_preview"
+	methods[preview] = orgMethod[chatMovePreviewParams, api.ChatMovePreview](preview, func(p chatMovePreviewParams) (OrgRequest, error) {
+		id, err := orgChatID(p.ID)
+		if err != nil || id == "" {
+			return OrgRequest{}, Errorf(CodeBadParams, "a chat id is required")
+		}
+		to, err := orgSegment("to", p.To)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/resources/chat/" + id + "/move/preview?to=" + url.QueryEscape(to)}, nil
+	})
+	const undo = "factory.org_chat_move_undo"
+	methods[undo] = orgMethod[chatMoveUndoParams, api.ChatMoveLocations](undo, func(p chatMoveUndoParams) (OrgRequest, error) {
+		token, err := orgSegment("token", p.Token)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/conversation-moves/undo", Body: api.ChatMoveUndo{Token: token}}, nil
 	})
 }

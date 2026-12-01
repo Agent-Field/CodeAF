@@ -323,6 +323,7 @@ its link ends or the holder reports that the call ended; later results return
 | method | params | result |
 |---|---|---|
 | `asks.answer` | `{agent, batch_item, id, later, option, scope, text, why, you_decide}` | `Empty` |
+| `asks.answer_batch` | `{agent, id, rev, client_id, rows, why?}` | `ApprovalBatchResult` |
 | `asks.answer_secret` | `{agent, id, secret}` | `Empty` |
 | `asks.defer` | `in.askAt` | `AskResult` |
 | `asks.hold` | `{agent, id}` | `Empty` |
@@ -617,6 +618,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
+| `factory.org_workstream_chat_always_off` | `{connection, id, chat, rev}` | `AgentChatAlwaysOff` |
 | `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
@@ -630,10 +632,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
+| `factory.org_chat_move_preview` | `{connection, id, to}` | `ChatMovePreview` |
+| `factory.org_chat_move_undo` | `{connection, token}` | `ChatMoveLocations` |
 | `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
 | `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
 | `factory.org_local_conversation_share` | `in.OrgLocalConversationShareParams` | `ConversationShare` |
+| `factory.org_conversation_share_list` | `{connection, limit?, cursor?}` | `ConversationShareList` |
 | `factory.org_conversation_share_read` | `in.OrgConversationShareID` | `ConversationShareView` |
 | `factory.org_conversation_share_revoke` | `in.OrgConversationShareID` | `Empty` |
 | `factory.org_agents` | `in.OrgConn` | `{agents}` |
@@ -724,6 +729,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_close` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_control` | `in.FactoryJobControlParams` | `FactoryJobActed` |
 | `factory.job_context_set` | `in.FactoryJobContextSetParams` | `FactoryJobActed` |
+| `factory.job_create_status` | `{factory, client_id}` | `JobCreateStatus` |
 | `factory.job_create` | `in.FactoryJobCreateParams` | `FactoryJobActed` |
 | `factory.chat_handoff` | `in.FactoryChatHandoffParams` | `FactoryJobActed` |
 | `factory.job_dismiss` | `in.FactoryJobActionParams` | `FactoryJobActed` |
