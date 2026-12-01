@@ -123,7 +123,7 @@ func (a *Agent) taskShareTarget(prov ShareProvenance) (shareTarget, bool) {
 	prov.Task, prov.Step = strconv.FormatUint(sink.node.id, 10), prov.Call
 	target := shareTarget{
 		index: sink.index, session: sink.session, base: sink.dir, roots: owner.deliverableRoots(),
-		prov: prov, emit: owner.emitShared,
+		prov: prov, legacyTask: true, emit: owner.emitShared,
 	}
 	if !sink.inPlace() && strings.TrimSpace(owner.config.Place.Dir) != "" {
 		// The worker's tree is not the owner's to keep: a file there is copied

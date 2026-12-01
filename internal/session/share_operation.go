@@ -202,6 +202,12 @@ func NormalizeSharePayload(paths []string) (normalised []string, digest string, 
 // held, the hold is taken without waiting, and only then is the durable receipt
 // read and answered.
 func AdmitShareOperation(root, session, operationID string, paths []string, prov ShareProvenance, deadline time.Time) (*ShareClaim, error) {
+	return admitShareOperation(root, session, operationID, paths, prov, deadline, nil)
+}
+
+func admitShareOperation(root, session, operationID string, paths []string, prov ShareProvenance, deadline time.Time,
+	scope func(ShareReceipt, bool) bool,
+) (*ShareClaim, error) {
 	normalised, digest, err := validShareAdmission(root, session, operationID, paths)
 	if err != nil {
 		return &ShareClaim{Outcome: ShareClaimInvalid}, err
@@ -210,7 +216,7 @@ func AdmitShareOperation(root, session, operationID string, paths []string, prov
 	if err != nil {
 		return &ShareClaim{Outcome: ShareClaimBusy}, err
 	}
-	return claim.answer(session, operationID, normalised, digest, prov)
+	return claim.answer(session, operationID, normalised, digest, prov, scope)
 }
 
 // validShareAdmission is every refusal that needs nothing held: the store,
@@ -289,12 +295,16 @@ func makeShareOpDir(dir, root string) error {
 
 // answer reads the durable receipt under the held lock and decides: replay
 // the ORIGINAL, refuse a different payload, or write the pending manifest.
-func (c *ShareClaim) answer(session, operationID string, normalised []string, digest string, prov ShareProvenance) (*ShareClaim, error) {
+func (c *ShareClaim) answer(session, operationID string, normalised []string, digest string, prov ShareProvenance, scope func(ShareReceipt, bool) bool) (*ShareClaim, error) {
 	existing, raw, err := readShareReceiptRaw(c.dir)
 	if err == nil && (existing.Session != session || existing.OperationID != operationID) {
 		err = ErrShareOpInvalid
 	}
 	switch {
+	case err == nil && scope != nil && !scope(existing, existing.PayloadDigest == digest):
+		c.Outcome = ShareClaimConflict
+		c.Release()
+		return c, ErrShareOpConflict
 	case err == nil && existing.PayloadDigest != digest:
 		c.Receipt, c.Outcome = existing, ShareClaimConflict
 		c.Release()

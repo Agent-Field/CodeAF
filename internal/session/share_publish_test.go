@@ -816,3 +816,77 @@ func TestShareWrittenDeliverableSkipsUnchangedBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestBeltWorkerShareDoesNotExposeOtherReceipts(t *testing.T) {
+	w := newTaskWorld(t, "task/share-scope")
+	if err := os.WriteFile(filepath.Join(w.worktree, "chart.png"), pngOfSize(t, 2, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Workspace: w.worktree}
+	w.owner.beltWorkerShare(&beltRun{root: "worker", row: w.node.id})(&cfg, "worker", func() int { return 2 })
+	target, ok := cfg.workerShare(ShareProvenance{Call: "worker-call"})
+	if !ok {
+		t.Fatal("worker has no share target")
+	}
+	path := filepath.Join(w.worktree, "chart.png")
+	otherPath := filepath.Join(w.worktree, "different.png")
+	for _, tc := range []struct {
+		name, task, retry string
+	}{
+		{"conversation-replay", "", path},
+		{"conversation-conflict", "", otherPath},
+		{"other-task-conflict", "999", otherPath},
+		{"other-task-replay", "999", path},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim, err := AdmitShareOperation(filepath.Dir(w.index), w.sessionID, tc.name, []string{path}, ShareProvenance{Task: tc.task}, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim.Release()
+			got := publishShare(context.Background(), target, tc.name, []string{tc.retry})
+			if got.Status != shareResultConflict || len(got.Files) != 0 || len(got.RecordedIDs) != 0 || got.Replayed {
+				t.Fatalf("out-of-scope receipt was exposed: %+v", got)
+			}
+		})
+	}
+	chat := shareTarget{index: w.index, session: w.sessionID, base: w.worktree, roots: []string{w.worktree}}
+	if got := publishShare(context.Background(), chat, "chat-accepted", []string{path}); got.Status != ShareOpAccepted {
+		t.Fatalf("could not prepare accepted conversation receipt: %+v", got)
+	}
+	if got := publishShare(context.Background(), target, "chat-accepted", []string{path}); got.Status != shareResultConflict || len(got.Files) != 0 || got.Replayed {
+		t.Fatalf("accepted conversation receipt was exposed: %+v", got)
+	}
+	first := publishShare(context.Background(), target, "worker-owned", []string{path})
+	again := publishShare(context.Background(), target, "worker-owned", []string{path})
+	if first.Status != ShareOpAccepted || again.Status != ShareOpAccepted || !again.Replayed || len(again.Files) != 1 || again.Files[0].ID != first.Files[0].ID {
+		t.Fatalf("same-task replay changed: first %+v, retry %+v", first, again)
+	}
+}
+
+func TestLegacyTaskSharePendingRetryKeepsItsTask(t *testing.T) {
+	w := newTaskWorld(t, "task/legacy-share")
+	worker := shareWorker(t, w)
+	path := filepath.Join(w.worktree, "report.md")
+	if err := os.WriteFile(path, []byte("# Report\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := AdmitShareOperation(filepath.Dir(w.index), w.sessionID, "legacy-pending", []string{path},
+		ShareProvenance{Call: "original-call"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim.Release()
+	got := workerShare(t, worker, "retry-call", "legacy-pending", path)
+	if got.Status != ShareOpAccepted || len(got.Files) != 1 {
+		t.Fatalf("legacy retry = %+v", got)
+	}
+	row, err := FindDeliverable(w.index, w.sessionID, got.Files[0].ID, shareSoon())
+	if err != nil || row.Fact.Task != strconv.FormatUint(w.node.id, 10) || row.Fact.Call != "original-call" {
+		t.Fatalf("legacy attribution: %+v, %v", row.Fact, err)
+	}
+	again := workerShare(t, worker, "second-retry", "legacy-pending", path)
+	if !again.Replayed || again.Status != ShareOpAccepted || len(again.Files) != 1 || again.Files[0].ID != got.Files[0].ID {
+		t.Fatalf("settled legacy retry changed: %+v", again)
+	}
+}
