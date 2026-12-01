@@ -538,6 +538,14 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
 | `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
+| `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
+| `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
+| `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
+| `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
+| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
+| `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
@@ -5109,3 +5117,29 @@ unblocked wait for a person's Start. Undo restores unchanged dependants' waits
 and their start choice. Files and Factory jobs are untouched. Hidden task IDs
 remain suppressed across restarts; stale task writes cannot revive them. Afi's
 workstream toolbelt exposes neither verb.
+
+### Afi briefs, Today history and sources
+
+The hello capabilities are `afi_brief`, `afi_today` and `afi_sources`. Afi uses
+`space: "org"` for the organization selected by `connection`. The server
+derives the viewer from the sign-in. Brief and source revisions start at
+zero. A stale write returns 412.
+
+A brief quote includes `quote_id`, `price_per_run_usd`, `model`,
+`daily_cap_usd`, `timezone`, `next_run` when scheduled, `expires_at`,
+`rev` and `ledger`. The same settings and revision must be approved on
+configure before the quote expires. A paid call reserves the quoted ceiling
+before connecting. An uncertain charge keeps the reservation. Identical
+input is skipped. Settings with all schedules off require only the current
+revision.
+
+A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
+`references`, `completed_work_ids`, `order_runs` and `counts`. A brief entry
+records `at`, `kind`, `paragraphs`, `references`, `input_revision`, `model` and
+`spend_usd`. Historical days use saved observations. A viewer who loses
+access to a referenced workstream stops receiving the affected day.
+
+GitHub watches use the viewer's GitHub credential and repositories the
+organization watches. The source snapshot returns the repo and issue number
+for matching mentions and its successful `synced_at` time. Mail, Slack and
+calendar report their unavailable connection state on this server.
