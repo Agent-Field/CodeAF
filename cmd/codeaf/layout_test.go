@@ -39,13 +39,55 @@ func TestBothSurfacesSendTheirMachineryOutOfTheLeafsDirectory(t *testing.T) {
 
 	// The headless surface: the workspace may be a person's repository, so the
 	// machinery goes to codeaf's own state root rather than to a sibling of it.
-	headless := home.Join("scratch", "codeaf-abc123")
-	if !within(state, headless) {
-		t.Fatalf("the headless scratch home %s is outside codeaf's state root %s", headless, state)
-	}
+	// Both run doors reach it through scratchRootFor, so the claim is tested
+	// against the production function rather than a second spelling of its path.
+	stateRoot := home.Dir()
 	repository := filepath.Join(t.TempDir(), "someones-project")
+	headless, err := scratchRootFor(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !within(stateRoot, headless) {
+		t.Fatalf("the headless scratch home %s is outside codeaf's state root %s", headless, stateRoot)
+	}
 	if within(repository, headless) {
 		t.Fatalf("the headless surface put its machinery inside the person's workspace %s", repository)
+	}
+}
+
+// scratchRootFor keys the scratch home by the workspace's base name and not by
+// its full path: a resumed run of the same workspace appends to the recorders
+// the first attempt wrote, wherever the checkout moved.
+func TestScratchRootForKeysTheScratchByWorkspaceName(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv(home.EnvVar, state)
+
+	first, err := scratchRootFor(filepath.Join(t.TempDir(), "someones-project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The claim is about the STATE ROOT as the process actually resolves it.
+	// A test binary may quarantine even a root a test chose (internal/home
+	// refuses an inherited root), so home.Dir is the honest spelling.
+	if !within(home.Dir(), first) {
+		t.Fatalf("the scratch home %s is outside the state root %s", first, home.Dir())
+	}
+	if _, statErr := os.Stat(first); statErr != nil {
+		t.Fatalf("scratchRootFor did not create its home: %v", statErr)
+	}
+
+	// A second project of the SAME name gets the SAME home.
+	again, err := scratchRootFor(filepath.Join(t.TempDir(), "someones-project"))
+	if err != nil || again != first {
+		t.Fatalf("a same-named project got a different scratch home: %q vs %q (err %v)", again, first, err)
+	}
+	// A project of ANOTHER name is kept apart.
+	other, err := scratchRootFor(filepath.Join(t.TempDir(), "another-project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other == first {
+		t.Fatalf("projects of different names share one scratch home %q", first)
 	}
 }
 

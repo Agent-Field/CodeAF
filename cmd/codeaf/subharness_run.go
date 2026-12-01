@@ -146,6 +146,18 @@ func runSubharnessCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	// THE RUN'S OWN MACHINERY GOES WHERE EVERY HEADLESS DOOR SENDS IT. `--dir`
+	// may name a person's repository, and this door used to drop the leaf's
+	// turn recorder underneath `.codeaf/trace/` inside it, untracked. The
+	// bundle store a repository carries (its own `.codeaf/subharnesses/`) is
+	// intentionally tracked material and is not affected: only the harness's
+	// own files move, exactly as the exec and plan run doors send them
+	// (scratchRootFor).
+	scratchRoot, err := scratchRootFor(space.Root())
+	if err != nil {
+		return err
+	}
+	space = space.WithScratch(scratchRoot)
 	web := exec.NewWeb()
 	// The toolbox is opened HERE, above the registry, rather than beside the env
 	// below: it is what a bundle's tool guard is checked against, and the guards

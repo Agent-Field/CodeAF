@@ -158,6 +158,17 @@ func runExec(args []string) error {
 	if err != nil {
 		return err
 	}
+	// THE RUN'S OWN MACHINERY DOES NOT GO INTO THE DIRECTORY THE WORKER WORKS
+	// IN. `-w` may name a person's repository, and the machinery — the turn
+	// recorder under `.codeaf/trace/`, job logs, `.obs/` spills — used to land
+	// there as untracked files that `git add -A` published. It goes to codeaf's
+	// state root instead, keyed by the workspace's base name, exactly as the
+	// plan run door sends it (scratchRootFor).
+	scratchRoot, err := scratchRootFor(space.Root())
+	if err != nil {
+		return err
+	}
+	space = space.WithScratch(scratchRoot)
 	// AN EXEC RUN'S COMMANDS ARE FENCED to its workspace (fence.go). The seat
 	// replaces the host seat the context was opened with.
 	fence, err := unattendedFence(space.Root(), settings.ProfileDir)

@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -245,5 +248,43 @@ func TestAConversationOpenedAfterFirstRunGetsTheLiveDefaultKey(t *testing.T) {
 	}
 	if launch.Config.APIKey != "first-run-key" || launch.Config.Sources.Default().Key != "first-run-key" {
 		t.Fatalf("later conversation inherited stale account: scalar=%q source=%q", launch.Config.APIKey, launch.Config.Sources.Default().Key)
+	}
+}
+
+// #1758 ON THE CONVERSATION SURFACE, end to end: a program launched from a
+// conversation runs through the same leaf plumbing as exec — the registry's
+// runner is a fronted linear, and a linear opens its turn recorder through the
+// workspace's scratch path on every run. This surface used to build that
+// workspace without moving scratch, so a launch in a person's repository left
+// `.codeaf/trace/` untracked in it — the identical omission the issue names,
+// on the last production door. It is wired through scratchRootFor in the same
+// change as the headless doors, and pinned the same way: a real run in a fresh
+// repository leaves `git status --porcelain` empty.
+func TestAConversationSubharnessRunLeavesTheRepositoryClean(t *testing.T) {
+	workspace := gitWorkspaceOn(t, "work-branch")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	server := fakeOpenRouter(t)
+	wiring := v3Subharnesses(config.Config{APIKey: "smoke-test-key", BaseURL: server.URL}, nil, "test/model", 0, workspace, nil)
+	if wiring.Registry == nil {
+		t.Fatal("the subharness registry was not built")
+	}
+	runner, err := wiring.Registry.Subharness(exec.LinearSubharness)
+	if err != nil {
+		t.Fatalf("resolve the linear subharness: %v", err)
+	}
+	input, _ := json.Marshal(exec.TaskInput{Brief: "reply with ok"})
+	if _, err := runner.Run(context.Background(), input, nil); err != nil {
+		t.Fatalf("run subharness: %v", err)
+	}
+	out, err := gitIn(workspace, "status", "--porcelain")
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("the run left untracked machinery in the repository:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".codeaf")); !os.IsNotExist(err) {
+		t.Fatal(".codeaf exists inside the person's repository")
 	}
 }

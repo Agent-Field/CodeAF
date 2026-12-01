@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,6 +174,39 @@ func TestAHeadlessRunLeavesNoPendingJudgeRecordWhenThePoolCannotRead(t *testing.
 
 	if _, err := os.Stat(filepath.Join(profileDir, "pool", "pending.jsonl")); !os.IsNotExist(err) {
 		t.Fatalf("a pool that forbids reading was written to: %v", err)
+	}
+}
+
+// #1758 ON THE SECOND DOOR THAT SHARED THE DEFECT, end to end: `codeaf run`
+// executes its leaves through the same recorder plumbing as exec — the
+// generalist is a linear leaf, and that leaf's turn recorder used to open
+// through the workspace's scratch path, which this door never moved, so a run
+// pointed at a person's repository left its machinery under `.codeaf/trace/`
+// there, untracked. The door was wired through scratchRootFor in the same
+// change as exec, and it is pinned the same way a real `codeaf run linear` in a
+// fresh repository leaves `git status --porcelain` empty. The generalist is
+// the road to exercise: it is the leaf whose recorder this defect was about, a
+// bundle that ran its own script would not open it.
+func TestRunDoorLeavesTheRepositoryClean(t *testing.T) {
+	binary := buildCodeafStamped(t, "v0.0.0-smoke")
+	server := fakeOpenRouter(t)
+	env, _ := smokeEnv(t, server.URL)
+	workspace := gitWorkspaceOn(t, "work-branch")
+
+	stdout, stderr, code := runSmoke(t, binary, env, `{"brief":"reply with ok"}`,
+		"run", "linear", "--input", "-", "-w", workspace, "--json")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	out, err := gitIn(workspace, "status", "--porcelain")
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("the run left untracked machinery in the repository:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".codeaf")); !os.IsNotExist(err) {
+		t.Fatal(".codeaf exists inside the person's repository")
 	}
 }
 
