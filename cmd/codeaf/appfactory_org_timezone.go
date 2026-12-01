@@ -1,104 +1,65 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/automation"
-	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 type briefZoneOrdering struct {
-	owner  string
-	epoch  uint64
-	latest map[string]factory.PersonTimeZone
+	owner                                   string
+	epoch, sequence, writeBarrier, lastRead uint64
+}
+
+type briefZoneRequest struct {
+	epoch, sequence uint64
 }
 
 func briefZoneOwner(id, token string) string {
 	return fmt.Sprintf("credential:%x", bearerDigest(id+"\x00"+token))
 }
 
-func (h *appFactoryHub) beginBriefZone(id, token string) uint64 {
+func (h *appFactoryHub) beginBriefZone(id, token string, write bool) briefZoneRequest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	z := &h.briefZone
 	if h.tokenLocked(id) != token {
-		return 0
+		return briefZoneRequest{}
 	}
-	owner := briefZoneOwner(id, token)
-	if h.briefZone.owner != owner {
-		h.briefZone.owner = owner
-		h.briefZone.epoch++
-	}
-	return h.briefZone.epoch
-}
-
-func (h *appFactoryHub) confirmBriefZone(row appFactoryRow, token string, epoch uint64, data []byte, pref *factory.PersonTimeZone, read bool) {
-	owner := briefZoneOwner(row.ID, token)
-	key := briefZoneProfileKey(row.URL, owner, data)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	z := &h.briefZone
-	if epoch == 0 || z.epoch != epoch || z.owner != owner || h.tokenLocked(row.ID) != token {
-		return
-	}
-	current := *pref
-	if saved, ok := z.latest[key]; ok && saved.Rev >= current.Rev {
-		current = saved
-	}
-	if _, err := time.LoadLocation(current.TimeZone); err != nil {
-		return
-	}
-	if z.latest == nil {
-		z.latest = make(map[string]factory.PersonTimeZone)
-	}
-	z.latest[key] = current
-	_ = automation.SaveBriefZone(automationsRoot(), automation.BriefZone{Owner: owner, Zone: current.TimeZone})
-	if read {
-		*pref = current
-	}
-}
-
-func briefZoneProfileKey(origin, owner string, data []byte) string {
-	var member struct{ Handle string }
-	if json.Unmarshal(data, &member) == nil && member.Handle != "" {
-		return origin + "\x00" + member.Handle
-	}
-	return owner
-}
-
-// SR4 writes set an absolute preference. A definite 412 permits one refetch
-// and retry with the confirmed revision and the same requested preference.
-func (h *appFactoryHub) retryBriefZone(r *http.Request, row appFactoryRow, token string, epoch *uint64) (*http.Request, bool) {
-	reply, err := h.send(r.Context(), row.URL, token, http.MethodGet, "/v1/me/time-zone", nil, appFactorySmall, nil)
-	var fresh struct{ Rev *int }
-	if err != nil || reply.status != http.StatusOK || json.Unmarshal(reply.body, &fresh) != nil || fresh.Rev == nil || *fresh.Rev < 0 || r.GetBody == nil {
-		return nil, false
-	}
-	body, err := r.GetBody()
-	if err != nil {
-		return nil, false
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	z := &h.briefZone
-	owner := briefZoneOwner(row.ID, token)
-	if *epoch == 0 || z.epoch != *epoch || z.owner != owner || h.tokenLocked(row.ID) != token {
-		body.Close()
-		return nil, false
-	}
-	key := briefZoneProfileKey(row.URL, owner, reply.body)
-	if z.latest[key].Rev > *fresh.Rev {
-		delete(z.latest, key)
+	if owner := briefZoneOwner(id, token); z.owner != owner {
+		z.owner = owner
 		z.epoch++
-		*epoch = z.epoch
 	}
-	retry := r.Clone(r.Context())
-	retry.Body = body
-	retry.Header.Set("If-Match", strconv.Itoa(*fresh.Rev))
-	return retry, true
+	z.sequence++
+	if write {
+		z.writeBarrier = z.sequence
+	}
+	return briefZoneRequest{epoch: z.epoch, sequence: z.sequence}
+}
+
+// Order replies by their local request sequence, within the selected
+// credential's epoch. Factory revisions belong to the Factory.
+func (h *appFactoryHub) confirmBriefZone(id, token string, request briefZoneRequest, zone string, write bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	z := &h.briefZone
+	owner := briefZoneOwner(id, token)
+	if request.epoch != z.epoch || owner != z.owner || h.tokenLocked(id) != token ||
+		request.sequence < z.writeBarrier || (!write && request.sequence <= z.lastRead) {
+		return false
+	}
+	if write {
+		// Fence out a GET that was issued while this PUT was in flight.
+		z.sequence++
+		z.writeBarrier = z.sequence
+	} else {
+		z.lastRead = request.sequence
+	}
+	if _, err := time.LoadLocation(zone); err == nil {
+		_ = automation.SaveBriefZone(automationsRoot(), automation.BriefZone{Owner: owner, Zone: zone})
+	}
+	return true
 }
 
 // The hub lock also guards credential removal, so an old response cannot

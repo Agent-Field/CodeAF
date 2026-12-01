@@ -2,13 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +15,7 @@ import (
 )
 
 func TestBriefZoneCrossFactoryReadAndClear(t *testing.T) {
-	for _, scenario := range []string{"switch", "delayed-read-after-clear", "sign-out", "app-start", "failed-read", "backup-restore", "retry"} {
+	for _, scenario := range []string{"switch", "delayed-read-after-clear", "sign-out", "app-start", "failed-read", "backup-restore", "stale-clear", "rollout"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("CODEAF_HOME", t.TempDir())
 			waiting, release := make(chan struct{}), make(chan struct{})
@@ -38,20 +33,31 @@ func TestBriefZoneCrossFactoryReadAndClear(t *testing.T) {
 							w.WriteHeader(http.StatusServiceUnavailable)
 							return
 						}
-						if restored.Load() && r.Method == http.MethodPut {
-							puts.Add(1)
-							if r.Header.Get("If-Match") != "3" {
+						if scenario == "stale-clear" && r.Method == http.MethodPut {
+							if puts.Add(1) == 1 && r.Header.Get("If-Match") != "3" {
+								w.WriteHeader(http.StatusBadRequest)
+								return
+							}
+							if r.Header.Get("If-Match") != "4" {
 								w.WriteHeader(http.StatusPreconditionFailed)
 								return
 							}
-							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": "", "rev": 4})
+							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": "", "rev": 5})
+							return
+						}
+						if scenario == "stale-clear" {
+							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": zone, "rev": 4})
 							return
 						}
 						if restored.Load() {
-							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": zone, "rev": 3})
+							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": "Asia/Kolkata", "rev": 3})
 							return
 						}
 						if r.Method == http.MethodPut {
+							if scenario == "rollout" {
+								orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": "", "rev": 4})
+								return
+							}
 							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": "", "rev": 2})
 							return
 						}
@@ -62,9 +68,13 @@ func TestBriefZoneCrossFactoryReadAndClear(t *testing.T) {
 							case <-r.Context().Done():
 								return
 							}
+							if scenario == "rollout" {
+								orgJSON(w, 200, map[string]any{"time_zone": zone, "rev": 3})
+								return
+							}
 						}
 						rev := 1
-						if scenario == "retry" {
+						if scenario == "backup-restore" {
 							rev = 8
 						}
 						orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": zone, "rev": rev})
@@ -100,37 +110,18 @@ func TestBriefZoneCrossFactoryReadAndClear(t *testing.T) {
 				return
 			}
 			if scenario == "backup-restore" {
-				// An older app wrote rev 8 to disk. The restored Factory is at 3.
-				path := filepath.Join(automationsRoot(), "brief-time-zone")
-				row, err := wire.backend.factoryHub().rowOf(a)
-				if err != nil {
-					t.Fatal(err)
-				}
-				key := fmt.Sprintf("%x", sha256.Sum256([]byte(row.URL+"\x00member")))
-				legacy, err := json.Marshal(map[string]any{"owner": briefZoneOwner(a, testHostToken), "epoch": 1, "active": key, "profiles": map[string]any{key: map[string]any{"zone": "America/Toronto", "rev": 8}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, legacy, 0600); err != nil {
-					t.Fatal(err)
-				}
-				reopened := newFactoryWire(t, testFactoryHub(t))
 				restored.Store(true)
-				var conn appwire.FactoryConnection
-				reopened.must("factory.attach", map[string]any{"url": row.URL, "token": testHostToken}, &conn)
 				var pref factory.PersonTimeZone
-				reopened.must("org.people.time_zone_get", map[string]any{"connection": a}, &pref)
-				if pref.Rev != 3 {
-					t.Fatalf("Factory returned rev 3, got %d", pref.Rev)
+				wire.must("org.people.time_zone_get", map[string]any{"connection": a}, &pref)
+				if pref.Rev != 3 || pref.TimeZone != "Asia/Kolkata" || automation.BriefTimeZone(automationsRoot()).String() != pref.TimeZone {
+					t.Fatalf("expected restored Factory preference, got %+v", pref)
 				}
 				return
 			}
-			if scenario == "retry" {
-				restored.Store(true)
-				var pref factory.PersonTimeZone
-				wire.must("org.people.time_zone_set", map[string]any{"connection": a, "time_zone": "", "rev": 8}, &pref)
-				if pref.Rev != 4 || puts.Load() != 2 || automation.BriefTimeZone(automationsRoot()) != time.Local {
-					t.Fatalf("expected one conflict retry and confirmed clear, got %+v in %d PUTs", pref, puts.Load())
+			if scenario == "stale-clear" {
+				_, code, _ := wire.call("org.people.time_zone_set", map[string]any{"connection": a, "time_zone": "", "rev": 3})
+				if code != appwire.CodeConflict || puts.Load() != 1 || automation.BriefTimeZone(automationsRoot()).String() != "America/Toronto" {
+					t.Fatalf("expected a single rejected PUT and unchanged zone, got %q in %d PUTs", code, puts.Load())
 				}
 				return
 			}
@@ -157,20 +148,24 @@ func TestBriefZoneCrossFactoryReadAndClear(t *testing.T) {
 			if scenario == "sign-out" {
 				wire.must("factory.sign_out", map[string]any{"factory": a}, nil)
 				want = time.Local.String()
-			} else if scenario == "delayed-read-after-clear" {
+			} else if scenario == "delayed-read-after-clear" || scenario == "rollout" {
 				failMe.Store(true)
-				wire.must("org.people.time_zone_set", map[string]any{"connection": a, "time_zone": "", "rev": 1}, nil)
+				expected := 1
+				if scenario == "rollout" {
+					expected = 3
+				}
+				wire.must("org.people.time_zone_set", map[string]any{"connection": a, "time_zone": "", "rev": expected}, nil)
 				want = time.Local.String()
 			} else {
 				b := connect("Asia/Kolkata", false)
 				wire.must("org.people.time_zone_get", map[string]any{"connection": b}, nil)
 			}
 			close(release)
-			if err := <-done; err != nil && scenario != "sign-out" {
-				t.Fatal(err)
-			}
-			if scenario == "delayed-read-after-clear" && (read.TimeZone != "" || read.Rev != 2) {
-				t.Fatalf("delayed GET returned a superseded preference: %+v", read)
+			err := <-done
+			if scenario != "sign-out" {
+				if reply, ok := err.(*appwire.Error); !ok || reply.Code != appwire.CodeConflict {
+					t.Fatalf("delayed GET should report a conflict, got %v", err)
+				}
 			}
 			if got := automation.BriefTimeZone(automationsRoot()).String(); got != want {
 				t.Fatalf("delayed Factory A GET activated %q, want %q", got, want)

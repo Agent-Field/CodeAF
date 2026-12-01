@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -29,7 +28,7 @@ func (h *Handler) personTimeZone(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		zones, err := h.config.Store.PersonTimeZones()
 		if !h.failed(w, err) {
-			h.writePersonTimeZone(w, viewer, zones[viewer])
+			h.write(w, http.StatusOK, zones[viewer])
 		}
 		return
 	}
@@ -61,15 +60,8 @@ func (h *Handler) personTimeZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.failed(w, err) {
-		h.writePersonTimeZone(w, viewer, saved)
+		h.write(w, http.StatusOK, saved)
 	}
-}
-
-func (h *Handler) writePersonTimeZone(w http.ResponseWriter, handle string, pref factory.PersonTimeZone) {
-	h.write(w, http.StatusOK, struct {
-		factory.PersonTimeZone
-		Handle string `json:"handle"`
-	}{pref, handle})
 }
 
 func (h *Handler) addPersonLocalTime(p *api.Person, zone string, now time.Time) {

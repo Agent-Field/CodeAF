@@ -72,17 +72,11 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	}
 	profile, isZone := out.(*factory.PersonTimeZone)
 	isZone = isZone && token != "" && req.Path == "/v1/me/time-zone"
-	var epoch uint64
+	var zoneRequest briefZoneRequest
 	if isZone {
-		epoch = h.beginBriefZone(row.ID, token)
+		zoneRequest = h.beginBriefZone(row.ID, token, write)
 	}
 	resp, err := client.Do(r)
-	if err == nil && isZone && req.Method == http.MethodPut && resp.StatusCode == http.StatusPreconditionFailed {
-		if retry, ok := h.retryBriefZone(r, row, token, &epoch); ok {
-			resp.Body.Close()
-			resp, err = client.Do(retry)
-		}
-	}
 	if err != nil {
 		if write {
 			return orgUncertain(appFactoryWriteError(err))
@@ -136,8 +130,8 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 		}
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 	}
-	if isZone {
-		h.confirmBriefZone(row, token, epoch, data, profile, !write)
+	if isZone && !h.confirmBriefZone(row.ID, token, zoneRequest, profile.TimeZone, write) && !write {
+		return appwire.Errorf(appwire.CodeConflict, "the time zone selection changed while this was loading; read it again")
 	}
 	return nil
 }
