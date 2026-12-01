@@ -217,3 +217,22 @@ func (d *agentDoor) readableProjectScopes() (projectReadScopes, error) {
 	}
 	return d.h.projectReadScopes(d.id)
 }
+
+// stampChatSourceScope binds the chat's prelude to the current source policy.
+func stampChatSourceScope(ctx context.Context, run *AgentTurn) error {
+	door, ok := run.Door.(interface {
+		ProjectSourceSessionKey(context.Context) (string, error)
+	})
+	if !ok {
+		return nil
+	}
+	key, err := door.ProjectSourceSessionKey(ctx)
+	if err != nil {
+		return err
+	}
+	run.SourceScopeKey = &key
+	if key != "" {
+		run.Skills = nil
+	}
+	return nil
+}

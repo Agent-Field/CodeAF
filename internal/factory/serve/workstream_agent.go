@@ -727,6 +727,9 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	}
 	var end AgentTurnEnd
 	err := h.checkCrewMonthlyCap(run.CrewID, 0)
+	if err == nil {
+		err = stampChatSourceScope(ctx, &run)
+	}
 	if err == nil && run.Agent == nil && run.Org == nil {
 		var p api.AfiPreferences
 		err = h.checkAfiSpend(run.Workstream, run.Asker, false)
