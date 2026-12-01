@@ -585,9 +585,14 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pullLooks.Add(1)
-		held, err := h.workers.desk.Pull(worker)
+		projectBlocked := false
+		held, err := h.workers.desk.PullAllowed(worker, func(it factory.Item) bool {
+			allowed := h.checkJobProjectMonthlyCap(it.ID) == nil
+			projectBlocked = projectBlocked || !allowed
+			return allowed
+		})
 		h.workers.mu.RUnlock()
-		if idle && errors.Is(err, lease.ErrNoJob) {
+		if idle && !projectBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {

@@ -444,6 +444,10 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.message` | `in.CrewMessage` | `EntryResult` |
 | `crews.move` | `{ids, parent}` | `Empty` |
 | `crews.organize` | `in.OrganizeAsk` | `OrganizeReply` |
+| `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
+| `crews.organize` (files pass) | `{pass:"files", connection, source, to, source_rev, destination_rev, files, revisions, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
+| `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files: [file receipts]}` |
+| `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |
@@ -539,6 +543,21 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
 | `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
+| `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
+| `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
+| `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
+| `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
+| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
+| `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
+| `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
+| `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
+| `org.messages.mentions` | `{connection, cursor?}` | `{notifications: [{cursor, message_id, sender}], next_cursor?}` |
+| `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
+| `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
+| `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
+| `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, related}]}` |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
@@ -549,6 +568,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
+| `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
+| `limits.scope_set` | `in.scopeLimitSetParams` | `ScopeLimit` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
 | `factory.org_workstream_delete` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_owner` | `in.OrgWorkstreamOwnerParams` | `OrgWorkstream` |
@@ -661,6 +684,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `workstream.tasks.follow` | `in.orgTaskFollowParams` | `api.TaskFollowState` |
 | `workstream.tasks.transfer` | `in.orgTaskTransferParams` | `json.RawMessage` |
 | `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
+| `factory.job_retry_estimate` | `in.orgJobRetryParams` | `api.TaskRetryEstimate` |
+| `factory.job_retry` | `in.orgJobRetryParams` | `json.RawMessage` |
+| `workstream.tasks.retry_estimate` | `in.orgTaskRetryParams` | `api.TaskRetryEstimate` |
+| `workstream.tasks.retry` | `in.orgTaskRetryParams` | `api.TaskRetryResult` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment` | `in.OrgTaskCommentParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment_estimate` | `in.OrgTaskCommentParams` | `TaskCommentEstimate` |
@@ -684,6 +711,17 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
+| `org.teams.resources_get` | `in.OrgTeamParams` | `factory.OrgTeamResources` |
+| `org.teams.resources_set` | `in.OrgTeamResourcesSetParams` | `factory.OrgTeamResources` |
+| `org.teams.spend` | `in.OrgTeamSpendParams` | `factory.OrgTeamSpend` |
+| `org.teams.follow` | `in.OrgTeamFollowParams` | `factory.OrgTeamFollow` |
+| `skills.org_catalog` | `in.OrgSkillsCatalogParams` | `api.OrgSkillCatalog` |
+| `skills.read` | `in.OrgSkillReadParams` | `api.OrgSkill` |
+| `skills.usage` | `in.OrgSkillUsageParams` | `api.OrgSkillUsage` |
+| `skills.scope_set` | `in.OrgSkillScopeParams` | `factory.OrgSkillScope` |
+| `factory.org_invite_copy` | `in.OrgInviteParams` | `api.InviteCopy` |
+| `factory.org_person_sessions` | `in.OrgPersonSessionsParams` | `api.PersonSessions` |
+| `factory.org_person_session_revoke` | `in.OrgPersonSessionRevokeParams` | `api.PersonSessionRevoked` |
 | `factory.org_invite_withdraw` | `in.OrgInviteParams` | `json.RawMessage` |
 | `factory.org_welcome` | `in.OrgConn` | `json.RawMessage` |
 | `factory.org_welcome_seen` | `in.OrgConn` | `json.RawMessage` |
@@ -1290,6 +1328,25 @@ workstream and chat limits before admitting turns and during task budget checks.
 Factory job starts and worker leases also check it. Job dollars use the Factory
 spending ledger's existing date placement.
 
+Under hello `spending_scope_limits`, `limits.scope_get` takes `connection`,
+`scope` (`org` or `project`), `id` for a project and an optional current UTC
+`month`. `limits.scope_set` also takes that `month`, the read `rev` and an
+explicit `limit_usd`. Null clears the scope's cap. Zero pauses new paid work.
+An optional `alert_thresholds` list contains increasing percentages from 1
+to 100. An empty list clears the thresholds.
+The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
+`at_cap_behavior` to the monthly cap fields above, plus an
+`active_alert_thresholds` list of percentages already reached. A stale revision or month
+refuses the write. Operators manage the organization cap. Project viewers
+can read their project's cap and editors can change it.
+
+With hello `project_settings`, `project.settings_get {connection,id}` reads
+the access-checked project document and effective rules. With
+`project_factory_policy`, `project.factory_policy {connection,id}` reads the
+project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
+`manual_only`) to save. Manual only disables automatic merge dispatch for
+project jobs. The existing merge checks apply to manual merges.
+
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
@@ -1560,6 +1617,30 @@ task owner's or whoever looks after the workstream's (its steward, or full acces
 anyone else gets 403 "only the task's owner or whoever looks after this workstream can
 stop or move it".
 
+| method | params in addition to `connection, ws` | result |
+|---|---|---|
+| `afi.turn.effects` | `turn, chat?` | Private creation receipts in `{effects}` |
+| `afi.turn.undo` | `turn, chat?, objects:[{id,rev}]` | Per-object results in `{outcomes}` |
+| `afi.permissions.get` | `action:"task_edits" or "spend"` | Viewer mode, effective permission, revision and optional audit ID |
+| `afi.permissions.set` | `action, mode, rev` | Updated policy and audit ID |
+| `afi.preferences.get` | none | Viewer tone, brief length and revision |
+| `afi.preferences.set` | `tone, brief_length, rev` | Updated reply preferences |
+| `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
+| `follows.set` | `kind, id, on, rev, seen?` | Subscription, current revision and read position |
+| `follows.changes` | `kind, id` | Subscription and unread thread changes |
+| `follows.summary.quote` | `kind, id, model, rev, version?` | Estimate with quote ID, revision and expiry |
+| `follows.summary.get` | `kind, id, quote_id, approved, rev, version?` | Cached or newly generated prose, revision and charged spend |
+| `work.next_attention` | none | The viewer's next item in `{next?}` |
+| `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
+
+These methods require the corresponding hello capability:
+`afi_turn_effects`, `afi_task_policy`, `afi_spend_policy`, `afi_reply_preferences`,
+`task_follows`, `follow_summary` or `work_next_attention`. A task creation may be undone for
+30 seconds at its original revision, while Up next and without dependents.
+Policy and preference writes send `If-Match` and use revision zero before
+the first save. Follow writes carry the task revision. Attention estimates
+are omitted until the engine has three comparable observations.
+
 - Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
   which sends `PUT .../follow` and returns `{following}`. A person who can read
   a task can set this private preference. Changes to the task still use the
@@ -1578,6 +1659,14 @@ stop or move it".
   `POST .../transition` with If-Match and returns the task with its owner and
   optional `state_reason`. Existing stop permissions apply. Open Asks close,
   and any dependent task still needs completed work.
+- Hello `workstream_task_retry` advertises `workstream.tasks.retry_estimate`
+  and `workstream.tasks.retry` for failed Afi tasks. Both take
+  `{connection,ws,id,rev,model,cap_usd,scope:"project",file_ids?}` and send the
+  task revision in If-Match. Estimate returns `{quote_id,usd,cap_usd,expires_at}`.
+  Retry takes the same inputs plus `quote_id`, and returns `{task,attempt}`.
+  The quote expires after two minutes and binds the person and the task,
+  project and selected file revisions. The caller needs project edit and
+  task stop permission. The original outcome remains in `retry_attempts`.
 - Hello `workstream_task_spend` advertises optional `spend_usd` on task
   reads. It reports the settled task working-conversation spend or a visible
   Factory job's recorded lifetime spend, when a positive amount is known.
@@ -1737,6 +1826,21 @@ The response has `factory` and `sessions: [{id, device, created, last_seen, curr
 limited to the caller. `factory.org_sessions_end_others {connection}`
 (`POST /v1/me/sessions/signout-others`) returns `{factory, signed_out}` and preserves
 the current sign-in.
+
+Hello `org_invite_copy` adds `factory.org_invite_copy {connection, id}`
+(`GET /v1/invites/{id}/copy`). Only the operator can retrieve
+`{url, expires_at}` for a pending, unused invitation. It preserves the original
+link and expiry and sends no email.
+
+Hello `org_person_sessions` adds `factory.org_person_sessions
+{connection, person, cursor?, limit?}` (`GET /v1/people/{handle}/sessions`).
+It returns `{sessions: [{id, kind, created_at, last_seen_at?, current}], next_cursor?}`
+with a default page size of 50 and maximum of 100.
+`factory.org_person_session_revoke {connection, person, id}`
+(`DELETE /v1/people/{handle}/sessions/{id}`) ends the single sign-in matched by
+its immutable ID and returns `{id}`. Members can manage their own sign-ins,
+and operators can also manage another member's sign-ins. Member removal is
+a separate call.
 
 An engine whose hello carries `org_workstream_decisions` adds Asks, views and decisions
 (Workstreams final spec, "Working with other people"). A task's `ask` is its OWNER's
@@ -3247,11 +3351,21 @@ task's tool invocation.
 | `memory.forget` | `in.crewID` | `Empty` |
 | `memory.list` | `{limit}` | `MemoriesResult` |
 | `memory.remember` | `in.MemoryNoteParams` | `Memory` |
+| `memory.note_edit` | `{id, rev, text}` | `{id, rev}` |
+| `memory.note_forget` | `{id, rev}` | `Empty` |
 
 `memory.remember {text}` is a direct Settings write under the profile's existing
 `remember` permission. It stores a person-authored memory for the user everywhere
 and returns the saved `Memory`, including the existing row if the note is already
 saved. It requires no chat and runs no model.
+
+Hello `memory.manual_notes` advertises revisioned manual note management.
+`memory.list` and `memory.remember` include `rev` for editable personal notes.
+`memory.note_edit` keeps the ID and returns the new revision. The profile's
+`remember` permission also applies to edits. `memory.note_forget` removes
+the note from the active list. Both require the read revision. A changed
+note returns `stale`. A missing note or one outside this scope returns
+`not_found`.
 
 ## models methods
 
@@ -5175,3 +5289,29 @@ provider reported a charge. The request ID is the `call` on existing
 terminal receipt reads as `unknown`. It remains replayable without dispatching
 another request. Factory job chats use their existing job turn to generate
 images so job spending stays under its own budget authority.
+
+## Afi briefs, Today history and sources
+
+The hello capabilities are `afi_brief`, `afi_today` and `afi_sources`. Afi uses
+`space: "org"` for the organization selected by `connection`. The server
+derives the viewer from the sign-in. Brief and source revisions start at
+zero. A stale write returns 412.
+
+A brief quote includes `quote_id`, `price_per_run_usd`, `model`,
+`daily_cap_usd`, `timezone`, `next_run` when scheduled, `expires_at`,
+`rev` and `ledger`. The same settings and revision must be approved on
+configure before the quote expires. A paid call reserves the quoted ceiling
+before connecting. An uncertain charge keeps the reservation. Identical
+input is skipped. Settings with all schedules off require only the current
+revision.
+
+A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
+`references`, `completed_work_ids`, `order_runs` and `counts`. A brief entry
+records `at`, `kind`, `paragraphs`, `references`, `input_revision`, `model` and
+`spend_usd`. Historical days use saved observations. A viewer who loses
+access to a referenced workstream stops receiving the affected day.
+
+GitHub watches use the viewer's GitHub credential and repositories the
+organization watches. The source snapshot returns the repo and issue number
+for matching mentions and its successful `synced_at` time. Mail, Slack and
+calendar report their unavailable connection state on this server.

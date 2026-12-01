@@ -251,6 +251,11 @@ func runsBeforeRanked(a, b factory.Item, pa, pb int) bool {
 // already running its Jobs at once takes only a job a person said to start now
 // ([factory.Item.OverLimit]), and never any other.
 func (d *Desk) Pull(worker Worker) (Lease, error) {
+	return d.PullAllowed(worker, nil)
+}
+
+// PullAllowed checks the caller's additional admission rule before reserving work.
+func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
 	if strings.TrimSpace(worker.ID) == "" || worker.Handle == "" {
@@ -277,6 +282,9 @@ func (d *Desk) Pull(worker Worker) (Lease, error) {
 		}
 		for _, it := range items {
 			if !eligible(it, worker) || find(doc, it.ID) != nil || full && !overLimit(it) {
+				continue
+			}
+			if allow != nil && !approvedWriteOnly(it) && !allow(it) {
 				continue
 			}
 			var token [16]byte

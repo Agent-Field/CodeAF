@@ -54,12 +54,13 @@ type agentCallKey struct{}
 // agentCall is who an agent's request is made as: the person's handle and
 // operator standing (their rights), and who it is stamped as on a thread.
 type agentCall struct {
-	handle   string
-	agent    string
-	bot      string
-	only     []string
-	operator bool
-	by       factory.TaskEventBy
+	handle     string
+	agent      string
+	chat, turn string
+	bot        string
+	only       []string
+	operator   bool
+	by         factory.TaskEventBy
 }
 
 func agentCallOf(r *http.Request) (agentCall, bool) {
@@ -96,7 +97,7 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 			return nil, err
 		}
 	}
-	ctx = context.WithValue(ctx, agentCallKey{}, agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), by: afiBy})
+	ctx = context.WithValue(ctx, agentCallKey{}, agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy})
 	r := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
 	if ifMatch >= 0 {
@@ -133,6 +134,21 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 
 // Work answers one of session's ws_* tools.
 func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage) (string, error) {
+	if d.turn != "" && d.agent == "" {
+		switch tool {
+		case "ws_task_create", "ws_task_update", "ws_task_comment":
+			policy, err := d.h.readAfiPermission(d.id, d.asker, afiTaskEdits)
+			if err != nil {
+				return "", err
+			}
+			switch policy.Mode {
+			case "never":
+				return "", errors.New("Afi's task editing permission is Never")
+			case "ask":
+				return "", errors.New("Afi's task editing permission is Ask. Propose the change for the person to apply")
+			}
+		}
+	}
 	var out any
 	var err error
 	switch tool {
@@ -996,7 +1012,7 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 	if a.Kind == factory.FileFolder {
 		fromTask = strings.TrimSpace(a.FromTask)
 	}
-	body := api.FileNew{Kind: firstNonEmpty(a.Kind, factory.FileDocument), Name: name, Folder: a.Folder, FromTask: fromTask,
+	body := api.FileNew{Kind: firstNonEmpty(a.Kind, factory.FileDocument), Name: name, Folder: a.Folder, FromTask: fromTask, FromChat: d.chat,
 		MadeBy: &factory.FileMaker{Kind: factory.MakerAfi, Name: "Afi"}}
 	switch body.Kind {
 	case factory.FileDocument:

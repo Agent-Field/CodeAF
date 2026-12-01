@@ -88,6 +88,23 @@ func newLiveRecorderForModel(t *testing.T, upstream, model string) *liveRecorder
 	t.Helper()
 	r := &liveRecorder{model: model, budget: liveFactoryBudget, maxCalls: liveFactoryMaxHit, client: &http.Client{}, requests: map[string]int{}, replies: map[string]int{}, statuses: map[int]int{}}
 	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
+			out, err := http.NewRequestWithContext(req.Context(), http.MethodGet, upstream+"/models", nil)
+			if err != nil {
+				http.Error(w, "bad upstream", http.StatusInternalServerError)
+				return
+			}
+			resp, err := r.client.Do(out)
+			if err != nil {
+				http.Error(w, "catalog unavailable", http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+			w.WriteHeader(resp.StatusCode)
+			_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+			return
+		}
 		if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/chat/completions") {
 			http.Error(w, "the live lane forwards chat completions only", http.StatusServiceUnavailable)
 			return

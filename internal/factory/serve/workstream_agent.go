@@ -70,7 +70,9 @@ type AgentTurn struct {
 	Turn, Asker string
 	Text        string
 	// Model overrides the configured model for this turn only.
-	Model string
+	Model       string
+	SpendCapUSD float64
+	Preferences api.AfiPreferencesSet
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
@@ -112,6 +114,8 @@ type AgentTurn struct {
 	// Library is true when Door also reads the organization's Library
 	// (org_library.go), so the agent is told it has that tool.
 	Library bool
+	// Skills are the enabled, text-only organization skills for this chat.
+	Skills []api.OrgSkill
 	// Step reports one line of the conversation: api.AgentEntryStep with the
 	// tool's name, or api.AgentEntryAgent with the answer.
 	Step func(kind, text, tool string, failed bool)
@@ -253,8 +257,15 @@ type agentDesk struct {
 }
 
 func (h *Handler) agentRoutes() {
+	h.attentionRoutes()
+	h.followRoutes()
+	h.route("/v1/workstreams/{id}/agent/permissions/{action}", map[string]http.HandlerFunc{http.MethodGet: h.afiPermission, http.MethodPut: h.afiPermission})
+	h.route("/v1/workstreams/{id}/agent/preferences", map[string]http.HandlerFunc{http.MethodGet: h.afiPreference, http.MethodPut: h.afiPreference})
+	h.route("/v1/workstreams/{id}/agent/turns/{turn}/effects", map[string]http.HandlerFunc{http.MethodGet: h.getAfiTurnEffects})
+	h.route("/v1/workstreams/{id}/agent/turns/{turn}/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoAfiTurn})
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
+	h.route("/v1/workstreams/{id}/agent/messages/{turn}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissAgentUnfurl})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/cards/{seq}", map[string]http.HandlerFunc{http.MethodPost: h.postAgentCards})
 }
@@ -458,6 +469,12 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 			return false, "This workstream has spent its budget."
 		}
 	}
+	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
+		if errors.Is(err, errProjectMonthlyCap) {
+			return false, errProjectMonthlyCap.Error()
+		}
+		return false, "The project spending cap could not be checked."
+	}
 	if err := h.checkOrgMonthlyCap(0); err != nil {
 		_, words := orgMonthlyCapRefused(err)
 		return false, words
@@ -481,6 +498,7 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 			h.keepAfiSession(ws, person)
 		}
 	}
+	h.fillAgentLinkDismissals(person, out.Entries)
 	out.CanTalk, out.Cannot = h.agentCannot(ws, v, chat)
 	if person == "" {
 		out.CanTalk, out.Cannot = false, ""
@@ -546,6 +564,9 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+	if h.afiSpendPolicyRefused(w, err) {
+		return
+	}
 	if errors.Is(err, errChatNotHere) {
 		h.fail(w, http.StatusNotFound, errChatNotHere.Error())
 		return
@@ -591,6 +612,17 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		d.mu.Unlock()
 		return err
 	}
+	orgSkills, err := h.chatSkills(ws, seat, persona)
+	if err != nil {
+		d.mu.Unlock()
+		return err
+	}
+	if persona == nil {
+		if err := h.checkAfiSpend(ws.ID, asker, false); err != nil {
+			d.mu.Unlock()
+			return err
+		}
+	}
 	if d.ctx == nil {
 		d.ctx, d.stop = context.WithCancel(context.Background())
 	}
@@ -631,11 +663,11 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		h.chatTouched(seat, text)
 	}
 	h.publishAgent(seat, api.AgentEvent{AgentState: &state})
-	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
+	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, chat: chat, turn: turn, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
+	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
@@ -645,6 +677,9 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 			}
 			if h.overBudget(ws.ID, usd) {
 				return errors.New("This workstream has spent its budget.")
+			}
+			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
+				return err
 			}
 			return h.checkOrgMonthlyCap(usd)
 		},
@@ -680,7 +715,22 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
 		return
 	}
-	end, err := h.config.WorkstreamAgent(ctx, run)
+	var end AgentTurnEnd
+	var err error
+	if run.Agent == nil && run.Org == nil {
+		var p api.AfiPreferences
+		err = h.checkAfiSpend(run.Workstream, run.Asker, false)
+		if err == nil {
+			p, err = h.readAfiPreferences(run.Workstream, run.Asker)
+			run.Preferences = p.AfiPreferencesSet
+		}
+	}
+	if err == nil {
+		end, err = h.config.WorkstreamAgent(ctx, run)
+	}
+	if err == nil && ctx.Err() == nil && len(run.Skills) != 0 {
+		h.recordChatSkillUsage(run)
+	}
 	stopped := ""
 	h.agentDesk.mu.Lock()
 	if a := h.agentOfLocked(seat); a.state.State == api.AgentStopping {
@@ -791,13 +841,14 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 // ── the door the agent reads and writes through ──
 
 type agentDoor struct {
-	refMu    sync.Mutex
-	refs     replyrefs.List
-	h        *Handler
-	id       string
-	asker    string
-	agent    string
-	operator bool
+	refMu      sync.Mutex
+	refs       replyrefs.List
+	h          *Handler
+	id         string
+	asker      string
+	agent      string
+	chat, turn string
+	operator   bool
 	// wrote is set for a task's run alone: the files the run made or rewrote,
 	// so a run that ends having written its work is not called a failure
 	// (finishTaskRun). A person's conversation leaves it nil.

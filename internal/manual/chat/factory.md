@@ -1846,3 +1846,7 @@ desk used when it created the job. Use the job number from a confirmed result.
 A pending result means the Factory may still be creating the job. Look for
 it in the queue before trying another create. A confirmed receipt stays available while you can
 read the job.
+
+## Project Factory merge policy · inherit or manual only
+
+A project's Factory policy can require a person to press Merge. Manual only stops the automatic merge pass for jobs in the project. Pressing Merge still requires the usual proof, permissions and repository checks. Inherit uses the existing pipeline merge rules.

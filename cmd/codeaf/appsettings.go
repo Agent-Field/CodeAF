@@ -288,31 +288,82 @@ func (b *appBackend) Memories(limit int) ([]appwire.Memory, error) {
 }
 
 func appMemory(m store.Memory) appwire.Memory {
-	return appwire.Memory{ID: m.ID, Title: m.Title, Text: m.Text, Owner: m.Owner, Project: m.ProjectName, Origin: m.Origin}
+	out := appwire.Memory{ID: m.ID, Title: m.Title, Text: m.Text, Owner: m.Owner, Project: m.ProjectName, Origin: m.Origin}
+	if m.IsManualNote() {
+		out.Rev = m.UpdatedSeq
+	}
+	return out
+}
+
+func allowManualMemoryWrite() error {
+	policy, err := v3Policy("", config.ProfileDir(), false)
+	if err != nil {
+		return appEngineError(err)
+	}
+	if policy.Check("remember", nil).Action != approval.ActionAllow {
+		return appwire.Errorf(appwire.CodeForbidden, "the profile's remember permission does not allow saving directly from Settings")
+	}
+	return nil
 }
 
 // RememberMemory keeps a Settings note in the local profile's memory.
 func (b *appBackend) RememberMemory(text string) (appwire.Memory, error) {
-	policy, err := v3Policy("", config.ProfileDir(), false)
-	if err != nil {
-		return appwire.Memory{}, appEngineError(err)
-	}
-	if policy.Check("remember", nil).Action != approval.ActionAllow {
-		return appwire.Memory{}, appwire.Errorf(appwire.CodeForbidden, "the profile's remember permission does not allow saving directly from Settings")
+	if err := allowManualMemoryWrite(); err != nil {
+		return appwire.Memory{}, err
 	}
 	brain, err := b.memoryOf()
 	if err != nil {
 		return appwire.Memory{}, err
 	}
 	note, err := session.RememberPersonalNote(brain, text)
-	if errors.Is(err, store.ErrInvalid) {
-		return appwire.Memory{}, appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
-	}
 	if err != nil {
-		return appwire.Memory{}, appEngineError(err)
+		return appwire.Memory{}, appManualNoteError(err)
 	}
 	b.chats.wakePublication()
 	return appMemory(note), nil
+}
+
+// EditMemoryNote changes a personal Settings note at its last read revision.
+func (b *appBackend) EditMemoryNote(id, text string, rev int64) (int64, error) {
+	if err := allowManualMemoryWrite(); err != nil {
+		return 0, err
+	}
+	brain, err := b.memoryOf()
+	if err != nil {
+		return 0, err
+	}
+	saved, err := brain.UpdateManualMemoryNote(id, text, rev)
+	if err != nil {
+		return 0, appManualNoteError(err)
+	}
+	b.chats.wakePublication()
+	return saved, nil
+}
+
+// ForgetMemoryNote forgets a personal Settings note at its last read revision.
+func (b *appBackend) ForgetMemoryNote(id string, rev int64) error {
+	brain, err := b.memoryOf()
+	if err != nil {
+		return err
+	}
+	if err := brain.ForgetManualMemoryNote(id, rev); err != nil {
+		return appManualNoteError(err)
+	}
+	b.chats.wakePublication()
+	return nil
+}
+
+func appManualNoteError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrManualNoteStale):
+		return appwire.Errorf(appwire.CodeStale, "%s", err.Error())
+	case errors.Is(err, store.ErrManualNoteMissing):
+		return appwire.Errorf(appwire.CodeNotFound, "%s", err.Error())
+	case errors.Is(err, store.ErrInvalid):
+		return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
+	default:
+		return appEngineError(err)
+	}
 }
 
 // ForgetMemory forgets one memory.

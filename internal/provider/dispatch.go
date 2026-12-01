@@ -283,7 +283,7 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 	// came back as a timeout.
 	ceiling, _ := c.ceilingFor(request, knobs)
 	httpClient := c.clientFor(c.modelFor(request), stream, ceiling)
-	if observer != nil {
+	if observer != nil || knobs.quotedPrice != nil {
 		// A followed redirect is a second paid send that no single Do can see, so
 		// an observed send hands the 3xx back instead (it is then an ordinary error).
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -727,7 +727,7 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			// not a reachability fault and cannot improve under this dispatcher's
 			// machine walk; preserve the typed cause for the session's person-facing
 			// sentence and return after the one request that established it.
-			if terminalTransportFailureFrom(err) || providerhttp.IsBoundary(err) {
+			if knobs.quotedPrice != nil || terminalTransportFailureFrom(err) || providerhttp.IsBoundary(err) {
 				return nil, fmt.Errorf("execute request: %w", err)
 			}
 			lastErr = fmt.Errorf("execute request: %w", err)
@@ -830,6 +830,10 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 		// adapter can repair by itself — a knob it guessed wrong about reaches
 		// [Client.sendRepaired] a layer up, and walking it would spend a machine
 		// to discover a fact the memo already answers.
+		if knobs.quotedPrice != nil {
+			sharedLimiter.release(potentialRateLimit, named)
+			return response, nil
+		}
 		var peek []byte
 		if !retryableStatus(response.StatusCode) {
 			if !relayedByAMachine(response.StatusCode) || c.repairable(c.modelFor(request), knobs) ||

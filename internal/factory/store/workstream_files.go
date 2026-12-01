@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS workstream_files (
 	doc TEXT NOT NULL,
 	PRIMARY KEY (ws, id)
 );
+CREATE TABLE IF NOT EXISTS workstream_file_output_links (
+	id TEXT PRIMARY KEY,
+	source TEXT NOT NULL,
+	file TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS workstream_file_seeds (
 	ws TEXT PRIMARY KEY,
 	at TEXT NOT NULL
@@ -133,6 +138,10 @@ type FileEdit func(files map[string]factory.WorkstreamFile) (changed []string, s
 // changed file still present has its rev counted up by one; one edit removed
 // is deleted for good. An error from edit writes nothing.
 func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[string]factory.WorkstreamFile, error) {
+	return st.EditWorkstreamFilesWithReceipt(ws, now, nil, edit)
+}
+
+func (st *Store) EditWorkstreamFilesWithReceipt(ws, now string, receipt *FileCreationReceipt, edit FileEdit) (map[string]factory.WorkstreamFile, error) {
 	if _, err := st.filesDB(true); err != nil {
 		return nil, err
 	}
@@ -156,6 +165,9 @@ func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[
 				if _, err := tx.Exec(`DELETE FROM workstream_files WHERE ws = ? AND id = ?`, ws, id); err != nil {
 					return err
 				}
+				if _, err := tx.Exec(`DELETE FROM workstream_file_output_links WHERE id = ? OR (source = ? AND file = ?)`, id, ws, id); err != nil {
+					return err
+				}
 				continue
 			}
 			f.ID, f.WS, f.Rev = id, ws, before[id]+1
@@ -170,6 +182,11 @@ func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[
 			if _, err := tx.Exec(`INSERT INTO workstream_files (ws, id, rev, doc) VALUES (?, ?, ?, ?)
 				ON CONFLICT (ws, id) DO UPDATE SET rev = excluded.rev, doc = excluded.doc`, ws, id, f.Rev, string(doc)); err != nil {
 				return err
+			}
+			if receipt != nil && before[id] == 0 {
+				if err := receipt.record(tx, f); err != nil {
+					return err
+				}
 			}
 		}
 		if seed {
@@ -192,7 +209,12 @@ func (st *Store) DropWorkstreamFiles(ws string) error {
 		return err
 	}
 	return st.wsTx(func(tx *sql.Tx) error {
-		for _, q := range []string{`DELETE FROM workstream_files WHERE ws = ?`, `DELETE FROM workstream_file_seeds WHERE ws = ?`} {
+		for _, q := range []string{
+			`DELETE FROM workstream_file_output_links WHERE id IN (SELECT id FROM workstream_files WHERE ws = ?)`,
+			`DELETE FROM workstream_file_output_links WHERE source = ?`,
+			`DELETE FROM workstream_files WHERE ws = ?`,
+			`DELETE FROM workstream_file_seeds WHERE ws = ?`,
+		} {
 			if _, err := tx.Exec(q, ws); err != nil {
 				return err
 			}
@@ -353,6 +375,20 @@ var ErrFileIDTaken = errors.New("that workstream already keeps a file with this 
 // refused. It answers the moved files as to now keeps them; the caller moves
 // a document's live text (the docs store keys it by workstream).
 func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now, by string) ([]factory.WorkstreamFile, error) {
+	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
+}
+
+type FileMoveGuard struct {
+	SourceRev, DestinationRev int
+	Revisions                 map[string]int
+	Preview                   bool
+}
+
+func (st *Store) OrganizeWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard FileMoveGuard) ([]factory.WorkstreamFile, error) {
+	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, &guard)
+}
+
+func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard *FileMoveGuard) ([]factory.WorkstreamFile, error) {
 	if _, err := st.filesDB(true); err != nil {
 		return nil, err
 	}
@@ -371,6 +407,15 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 				return ErrFileNoFolder
 			}
 		}
+		if guard != nil {
+			all, err := readWorkstreams(tx)
+			if err != nil {
+				return err
+			}
+			if all[from].Rev != guard.SourceRev || all[to].Rev != guard.DestinationRev {
+				return ErrFileStale
+			}
+		}
 		var pages []string
 		for _, id := range ids {
 			f, ok := src[id]
@@ -382,6 +427,24 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 			if _, taken := dst[id]; taken {
 				return ErrFileIDTaken
+			}
+			if guard != nil {
+				if guard.Revisions[id] != f.Rev {
+					return ErrFileStale
+				}
+				if guard.Preview {
+					f.OutputLink = f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat || f.OutputLink
+					out = append(out, f)
+					continue
+				}
+				if f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat {
+					short, err := linkChatOutput(tx, dst, f, to, folder, now, by)
+					if err != nil {
+						return err
+					}
+					out = append(out, short)
+					continue
+				}
 			}
 			f.WS, f.Folder, f.Rev, f.ChangedBy = to, folder, f.Rev+1, by
 			if at, err := time.Parse(time.RFC3339Nano, now); err == nil {
@@ -433,5 +496,49 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 		}
 		return putWorkstream(tx, normalizeWorkstream(b))
 	})
+	return out, err
+}
+
+// linkChatOutput keeps its target in the store so a project file cannot
+// disclose the source chat, source file, or title to project readers.
+func linkChatOutput(tx *sql.Tx, dst map[string]factory.WorkstreamFile, f factory.WorkstreamFile, to, folder, now, by string) (factory.WorkstreamFile, error) {
+	sum := sha256.Sum256([]byte(f.WS + "\x00" + f.ID + "\x00" + to))
+	id := "out_" + hex.EncodeToString(sum[:16])
+	if existing, ok := dst[id]; ok {
+		if existing.OutputLink && existing.DeletedAt == nil && existing.Folder == folder {
+			return existing, nil
+		}
+		return factory.WorkstreamFile{}, ErrFileIDTaken
+	}
+	at, _ := time.Parse(time.RFC3339Nano, now)
+	short := factory.WorkstreamFile{ID: id, WS: to, Rev: 1, Folder: folder, Kind: factory.FileShortcut,
+		OutputLink: true, Name: "Chat output", MadeBy: factory.FileMaker{Kind: factory.MakerPerson, ID: by},
+		CreatedAt: at, ChangedAt: at, ChangedBy: by, UsedBy: []string{}}
+	doc, err := json.Marshal(short)
+	if err != nil {
+		return short, err
+	}
+	if _, err := tx.Exec("INSERT INTO workstream_files (ws,id,rev,doc) VALUES (?,?,?,?)", to, id, short.Rev, doc); err != nil {
+		return short, err
+	}
+	if _, err := tx.Exec("INSERT INTO workstream_file_output_links (id,source,file) VALUES (?,?,?)", id, f.WS, f.ID); err != nil {
+		return short, err
+	}
+	return short, nil
+}
+
+func (st *Store) WorkstreamOutputTarget(id string) (factory.FileTarget, error) {
+	var out factory.FileTarget
+	db, err := st.filesDB(false)
+	if err != nil {
+		return out, err
+	}
+	if db == nil {
+		return out, ErrFileGone
+	}
+	err = db.QueryRow("SELECT source,file FROM workstream_file_output_links WHERE id = ?", id).Scan(&out.WS, &out.File)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, ErrFileGone
+	}
 	return out, err
 }

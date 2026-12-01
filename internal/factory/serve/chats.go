@@ -49,9 +49,10 @@ var chatIDPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
 type chatMeta struct {
 	Title string `json:"title"`
 	// Agent is the named agent the chat talks to (org_agents.go), "" for Afi.
-	Agent     string `json:"agent,omitempty"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Agent         string   `json:"agent,omitempty"`
+	DefaultSkills []string `json:"default_skills,omitempty"`
+	CreatedAt     string   `json:"created_at"`
+	UpdatedAt     string   `json:"updated_at"`
 }
 
 func (h *Handler) chatRoutes() {
@@ -400,6 +401,17 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 		return store.Resource{}, err
 	}
 	chat := "ch_" + id
+	scopes, err := h.config.Store.OrgSkillScopes()
+	if err != nil {
+		return store.Resource{}, err
+	}
+	var defaults []string
+	for id, scope := range scopes {
+		if scope.NewChats {
+			defaults = append(defaults, id)
+		}
+	}
+	slices.Sort(defaults)
 	policy := v.acc.rules()
 	row := store.Resource{Resource: Ref{Kind: "chat", ID: chat}, Parent: workstreamResource(ws).ref,
 		Owner: acl.Subject{Kind: "person", ID: person}, CreatedBy: accessPrincipal(v), Label: title,
@@ -414,7 +426,7 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, CreatedAt: at, UpdatedAt: at})
+		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, CreatedAt: at, UpdatedAt: at})
 	})
 	if err != nil && wrote {
 		_ = os.RemoveAll(dir)
