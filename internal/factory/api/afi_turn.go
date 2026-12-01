@@ -8,6 +8,11 @@ type TurnEffect struct {
 	Rev       int       `json:"rev"`
 	UndoUntil time.Time `json:"undo_until"`
 	Actions   []string  `json:"actions"`
+	// External creations use ID as the local undo key and ObjectID for the
+	// identifier returned by Provider. Provider connection details stay private.
+	Provider              string `json:"provider,omitempty"`
+	ObjectID              string `json:"object_id,omitempty"`
+	UndoUnavailableReason string `json:"undo_unavailable_reason,omitempty"`
 }
 
 type TurnEffects struct {

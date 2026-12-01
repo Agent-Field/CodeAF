@@ -3,12 +3,43 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
+
+func TestProjectAgentScopeRefusesIntegratedRecallAndConnectorRoutes(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.serverMode(t, spaceRunner(0, nil))
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	scope := factory.AgentReadScope{FileIDs: []string{}, RepositoryIDs: []string{}, CollectionIDs: []string{}}
+	o.do(t, "santosh", "PUT", path+"/agent-read-scope", ws.Rev, map[string]any{"scope": scope}, 200, nil)
+	door := &agentDoor{h: o.h, id: ws.ID, asker: "santosh", turn: "scope-test"}
+	for _, route := range []struct {
+		method  string
+		path    string
+		handler http.HandlerFunc
+		words   string
+	}{
+		{http.MethodPost, "/v1/library/recall/estimate", o.h.organizationRecallEstimate, "a signed-in person approves Library recall"},
+		{http.MethodPost, "/v1/library/recall", o.h.organizationRecallApply, "a signed-in person approves Library recall"},
+		{http.MethodGet, "/v1/afi/sources/snapshot", o.h.afiSources, "Afi settings belong to the signed-in person"},
+		{http.MethodGet, "/v1/afi/today", o.h.afiToday, "Afi settings belong to the signed-in person"},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			_, err := door.call(t.Context(), route.handler, route.method, route.path, nil, nil, -1)
+			var refusal agentRefusal
+			if !errors.As(err, &refusal) || refusal.status != http.StatusForbidden || refusal.msg != route.words {
+				t.Fatalf("project agent got %v, want source refusal", err)
+			}
+		})
+	}
+}
 
 func TestProjectAgentReadScopeRefusesSources(t *testing.T) {
 	o, path := taskOrg(t, "edit")

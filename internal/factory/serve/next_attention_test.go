@@ -1,11 +1,13 @@
 package serve
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 func TestNextAttentionShowsOnlyTheViewersAsk(t *testing.T) {
@@ -72,5 +74,67 @@ func TestJobNextGateUsesVisibleComparableHistory(t *testing.T) {
 	o.do(t, "santosh", "GET", url, -1, nil, 200, &out)
 	if out.Next != nil {
 		t.Fatalf("another viewer received gate for Abir: %+v", out.Next)
+	}
+}
+
+func TestNextAttentionLearnsFromRealTaskRunAsks(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	now := time.Date(2026, 11, 30, 13, 0, 0, 0, time.UTC)
+	o.h.config.Now = func() time.Time { return now }
+	ws := strings.TrimPrefix(path, "/v1/workstreams/")
+	running := func(owner string, age time.Duration) factory.WorkstreamTask {
+		t.Helper()
+		task := o.task(t, owner, path, api.TaskCreate{Title: "Draft the release note", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+		prev := task.Rev
+		task.State, task.Rev = factory.TaskRunning, prev+1
+		err := o.st.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+			if err := tw.Put(task, prev); err != nil {
+				return err
+			}
+			at := now.Add(-age).Format(time.RFC3339Nano)
+			return tw.PutRun(store.TaskRun{WS: ws, Task: task.ID, Owner: "fixture", Starter: owner, Started: at, Beat: at})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	observe := func(owner string, elapsed time.Duration) {
+		t.Helper()
+		task := running(owner, elapsed)
+		d := &agentDoor{h: o.h, id: ws, asker: owner, runTask: task.ID}
+		_, err := d.call(t.Context(), o.h.patchWorkstreamTask, "PATCH", path, map[string]string{"tid": task.ID},
+			map[string]any{"ask": factory.TaskAsk{Title: "Which version?"}}, task.Rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Remove the open Ask from attention without deleting its sample.
+		fresh := o.one(t, path, task.ID)
+		err = o.st.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+			prev := fresh.Rev
+			fresh.Rev, fresh.State, fresh.Ask = prev+1, factory.TaskDone, nil
+			return tw.Put(fresh, prev)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe("santosh", 2*time.Minute)
+	observe("santosh", 3*time.Minute)
+	observe("abir", 30*time.Minute)
+	active := running("santosh", time.Minute)
+	var out api.AttentionResult
+	o.do(t, "santosh", "GET", path+"/next-attention", -1, nil, 200, &out)
+	if out.Next == nil || out.Next.WorkID != active.ID || out.Next.Observations != 2 ||
+		out.Next.Earliest != nil || out.Next.EstimateReason != insufficientAttentionHistory {
+		t.Fatalf("insufficient task history = %+v", out.Next)
+	}
+	observe("santosh", 4*time.Minute)
+	out = api.AttentionResult{}
+	o.do(t, "santosh", "GET", path+"/next-attention", -1, nil, 200, &out)
+	if out.Next == nil || out.Next.Observations != 3 || out.Next.EstimateReason != "" ||
+		out.Next.Earliest == nil || !out.Next.Earliest.Equal(now.Add(time.Minute)) ||
+		out.Next.Latest == nil || !out.Next.Latest.Equal(now.Add(3*time.Minute)) {
+		t.Fatalf("task estimate = %+v", out.Next)
 	}
 }

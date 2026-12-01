@@ -260,6 +260,8 @@ func roleOf(tag string) lane.Role {
 var callSiteRoles = map[string]lane.Role{
 	// internal/session/loop.go's laneRole: a conversation's own turn is talk.
 	"turn": lane.RoleTalk,
+	// An approved private planning reply belongs to the conversation.
+	"afi_planning": lane.RoleTalk,
 	// internal/session/checkpoint.go's draft rung: the model that has just spent
 	// the turn, asked on the turn's own transcript for the document a worker will
 	// finish from. It is made with lane.RoleAuxiliary and billed to the turn, and

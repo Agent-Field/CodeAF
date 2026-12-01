@@ -69,7 +69,7 @@ func TestLiveFollowSummary(t *testing.T) {
 		t.Skip("requires the live factory opt-in and a configured OpenRouter key")
 	}
 	const model = "deepseek/deepseek-v4.1-flash"
-	const input = "Review the release checklist to catch missing migration steps."
+	input := strings.Repeat("Review the release checklist to catch missing migration steps.\n", 210)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	profile := t.TempDir()

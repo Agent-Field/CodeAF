@@ -1,6 +1,10 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/replyrefs"
+import (
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
+)
 
 // ── AN ORGANIZATION WORKSTREAM'S AGENT ON ITS SERVER ───────────────────────
 //
@@ -154,6 +158,25 @@ type AgentMessageNew struct {
 	// agent propose tasks in its answer, so an app that cannot draw a card
 	// never holds one it cannot add.
 	Cards bool `json:"cards,omitempty"`
+	// A planning message supplies an approved quote. Ordinary messages use the
+	// tool-capable chat runner and its configured model.
+	PlanningQuoteID  string `json:"planning_quote_id,omitempty"`
+	PlanningApproved bool   `json:"planning_approved,omitempty"`
+}
+
+type AfiPlanningQuoteRequest struct {
+	Text string `json:"text"`
+	Chat string `json:"chat,omitempty"`
+	Seq  *int   `json:"seq"`
+}
+
+type AfiPlanningQuote struct {
+	QuoteID   string    `json:"quote_id"`
+	Model     string    `json:"model"`
+	USD       float64   `json:"usd"`
+	Seq       int       `json:"seq"`
+	Rev       int       `json:"rev"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // AgentEvent is agent.entry's and agent.state's body. Person is whose

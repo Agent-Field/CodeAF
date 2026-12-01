@@ -410,6 +410,10 @@ func workstreamWorkBelt(door WorkstreamWorkDoor, guard decisionGuard) []bare.Too
 }
 
 var privateAfiCreationTools = []WorkstreamWorkTool{
+	{Name: "ws_ask_answer", Category: "write", Description: "Apply the exact Ask answer a person approved through the quote screen. Only use a quote_id given by the viewer for this purpose. If it answers an Afi task, the answer can be saved without starting paid work.",
+		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"quote_id":{"type":"string"}},"required":["quote_id"]}`)},
+	{Name: "ws_mail", Category: "read", Description: "Check the availability of this viewer's Mail connection. This tool cannot send mail until the viewer has a connection.",
+		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)},
 	{Name: "ws_creation_context", Category: "read", Description: "Read the project identity and revision before creating a child project or standing order.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)},
 	{Name: "ws_project_create", Category: "create", Description: "Create a child project only when the person explicitly asks. Use the revision from ws_creation_context.",

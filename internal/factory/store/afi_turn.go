@@ -7,7 +7,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
-const afiTurnEffectsSchema = `
+const afiTurnEffectsSchema = afiExternalTurnSchema + `
 CREATE TABLE IF NOT EXISTS afi_turn_documents (
 	ws TEXT NOT NULL,
 	file TEXT NOT NULL,
@@ -49,6 +49,7 @@ type TurnReceipt struct {
 	ID        string
 	Rev       int
 	UndoUntil time.Time
+	External  *TurnExternalObject
 }
 
 func (st *Store) TurnEffects(ws, person, chat, turn string) ([]TurnReceipt, error) {
@@ -57,9 +58,11 @@ func (st *Store) TurnEffects(ws, person, chat, turn string) ([]TurnReceipt, erro
 	if err != nil || db == nil {
 		return out, err
 	}
-	rows, err := db.Query(`SELECT task, 'task', rev, deadline, rowid FROM afi_turn_tasks WHERE ws=? AND person=? AND chat=? AND turn=?
-		UNION ALL SELECT file, kind, rev, deadline, rowid FROM afi_turn_files WHERE ws=? AND person=? AND chat=? AND turn=?
-		ORDER BY deadline, 5, 1`, ws, person, chat, turn, ws, person, chat, turn)
+	rows, err := db.Query(`SELECT task, 'task', rev, deadline, rowid, '', '', '', '', 0 FROM afi_turn_tasks WHERE ws=? AND person=? AND chat=? AND turn=?
+		UNION ALL SELECT file, kind, rev, deadline, rowid, '', '', '', '', 0 FROM afi_turn_files WHERE ws=? AND person=? AND chat=? AND turn=?
+		UNION ALL SELECT id, 'external', 1, deadline, rowid, provider, connection, object_id, provider_rev, supports_undo FROM afi_turn_external
+			WHERE ws=? AND person=? AND chat=? AND turn=?
+		ORDER BY deadline, 5, 1`, ws, person, chat, turn, ws, person, chat, turn, ws, person, chat, turn)
 	if err != nil {
 		return nil, err
 	}
@@ -68,8 +71,13 @@ func (st *Store) TurnEffects(ws, person, chat, turn string) ([]TurnReceipt, erro
 		e := TurnReceipt{}
 		var deadline string
 		var order int
-		if err := rows.Scan(&e.ID, &e.Kind, &e.Rev, &deadline, &order); err != nil {
+		var external TurnExternalObject
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Rev, &deadline, &order, &external.Provider,
+			&external.ConnectionID, &external.ObjectID, &external.ProviderRevision, &external.SupportsUndo); err != nil {
 			return nil, err
+		}
+		if e.Kind == "external" {
+			e.External = &external
 		}
 		e.UndoUntil, err = time.Parse(time.RFC3339Nano, deadline)
 		if err != nil {

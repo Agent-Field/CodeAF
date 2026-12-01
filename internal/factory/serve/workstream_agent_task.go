@@ -289,7 +289,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// dropped when the run ends here (before an answer that came meanwhile
 		// starts the next run, whose lease it is not), unless the server is
 		// closing, which is exactly the cut the next start must find.
-		lease := h.holdTaskLease(ctx, key, owner, starter, run.Text, r.typed, now, resumes, func() float64 {
+		lease := h.holdTaskLease(ctx, key, owner, starter, run.Text, r.typed, now, resumes, r.answered, func() float64 {
 			// Every beat: a workstream that has spent its budget pauses
 			// the run.
 			usd := watch.spent()

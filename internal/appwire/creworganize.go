@@ -107,6 +107,9 @@ func init() {
 			}
 			return &OrganizeReply{FileMoves: preview, New: []OrganizeNew{}, Additions: []OrganizeAddition{}}, nil
 		}
+		if p.Connection != "" || p.Factory != "" {
+			return nil, Errorf(CodeBadParams, "an organization connection only serves the files pass")
+		}
 		if err := CheckOrganizeAsk(p); err != nil {
 			return nil, err
 		}
