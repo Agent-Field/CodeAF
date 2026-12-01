@@ -131,6 +131,18 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// things up exactly when web_search or web_fetch rides its belt, and
 		// told it cannot when neither does (finding #38).
 		cfg.System = factoryWorkstreamAgentTurnSystem(turn, factoryAgentWeb{Search: cfg.SearchProvider != nil, Fetch: cfg.SearchFetcher != nil}) + helperContext
+		switch turn.Preferences.Tone {
+		case "direct":
+			cfg.System += "\nUse a direct tone when replying."
+		case "warm":
+			cfg.System += "\nUse a warm tone when replying."
+		}
+		switch turn.Preferences.BriefLength {
+		case "short":
+			cfg.System += "\nKeep briefs short."
+		case "detailed":
+			cfg.System += "\nInclude more detail in briefs."
+		}
 		agent, err := session.New(cfg)
 		if err != nil {
 			return serve.AgentTurnEnd{USD: helperUSD}, err

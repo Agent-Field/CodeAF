@@ -17,6 +17,10 @@ const taskDeleteUndo = 30 * time.Second
 var errTaskDeleteUndoOver = errors.New("The time to undo this deletion has passed")
 
 func (h *Handler) deleteWorkstreamTask(w http.ResponseWriter, r *http.Request) {
+	h.deleteWorkstreamTaskBefore(w, r, time.Time{})
+}
+
+func (h *Handler) deleteWorkstreamTaskBefore(w http.ResponseWriter, r *http.Request, deadline time.Time) {
 	ws, v, ok := h.writablePart(w, r)
 	if !ok {
 		return
@@ -50,6 +54,9 @@ func (h *Handler) deleteWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
+		if !deadline.IsZero() && (!h.clock().Before(deadline) || !undoableTurnTask(t, all)) {
+			return errTurnUndoUnavailable
+		}
 		if t.State == factory.TaskRunning || h.taskTurnRunning(ws.ID, t.ID) {
 			return factory.TaskRefused("Stop this task before deleting it")
 		}
@@ -76,6 +83,10 @@ func (h *Handler) deleteWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		}
 		return tw.Hide(ws.ID, t.ID, d)
 	})
+	if errors.Is(err, errTurnUndoUnavailable) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
 	if h.taskRefused(w, err) {
 		return
 	}
