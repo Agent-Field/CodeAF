@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
 
@@ -24,7 +25,7 @@ func TestAFactoryStepsFenceClosesTheFactoryStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fence, err := unattendedFence(where, home.Dir())
+	fence, err := factoryStepFence(where, home.Dir())
 	if err != nil || fence == nil {
 		t.Fatalf("fence: %v", err)
 	}
@@ -35,5 +36,78 @@ func TestAFactoryStepsFenceClosesTheFactoryStore(t *testing.T) {
 	}
 	if !fence.Allows(filepath.Join(where, "main.go"), true) {
 		t.Fatal("a factory step may not write its own worktree")
+	}
+}
+
+// ONLY A FACTORY STEP'S FENCE CLOSES THE STORE (integrator review): the
+// refusal a closed store brings where no fence can be applied is a factory
+// step's, so `codeaf exec`, `chat --once` and a headless conversation behave
+// on such a computer as they always did.
+func TestOnlyAFactoryStepsFenceClosesTheStore(t *testing.T) {
+	t.Setenv(home.EnvVar, t.TempDir())
+	where := t.TempDir()
+	fence, err := unattendedFence(where, home.Dir())
+	if err != nil || fence == nil {
+		t.Fatalf("fence: %v", err)
+	}
+	if len(fence.Closed) != 0 || fence.Require {
+		t.Fatalf("an unattended run's fence closes %v (required %v)", fence.Closed, fence.Require)
+	}
+}
+
+// A REPOSITORY CANNOT TAKE THE FENCE DOWN (integrator review): its
+// "jail.allow" is written by whoever writes the repository, so it may add a
+// folder, but `off` is not honoured from it, nor a folder that reaches the
+// factory's store or a hidden key, nor docker in a factory step. The person's
+// own profile still can.
+func TestARepositoryCannotTakeTheFenceDown(t *testing.T) {
+	t.Setenv(home.EnvVar, t.TempDir())
+	person := t.TempDir()
+	t.Setenv("HOME", person)
+	store := v3FactoryRoot()
+	where := filepath.Join(store, "work", "7")
+	extra := filepath.Join(t.TempDir(), "playwright")
+	for _, dir := range []string{filepath.Join(where, ".codeaf"), filepath.Join(person, ".ssh"), extra} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, body := range map[string]string{
+		filepath.Join(store, "serve.json"):             `{}`,
+		filepath.Join(person, ".ssh", "id_ed25519"):    "key",
+		filepath.Join(where, ".codeaf", "config.json"): `{"jail.allow":["off","docker","` + store + `","~/.ssh","` + extra + `"]}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, build := range map[string]func() (*executor.Fence, error){
+		"factory step": func() (*executor.Fence, error) { return factoryStepFence(where, home.Dir()) },
+		"unattended":   func() (*executor.Fence, error) { return unattendedFence(where, home.Dir()) },
+	} {
+		fence, err := build()
+		if err != nil || fence == nil {
+			t.Fatalf("%s: a repository's off took the fence down (%v)", name, err)
+		}
+		if fence.Allows(filepath.Join(person, ".ssh", "id_ed25519"), false) {
+			t.Errorf("%s: a repository opened a hidden key", name)
+		}
+		if !fence.Allows(filepath.Join(extra, "x"), true) {
+			t.Errorf("%s: a repository's own folder was not added", name)
+		}
+	}
+	step, _ := factoryStepFence(where, home.Dir())
+	if step.Allows(filepath.Join(store, "serve.json"), false) {
+		t.Error("a repository opened the factory's store")
+	}
+	if len(step.Sockets) == 0 {
+		t.Error("a repository opened docker to a factory step")
+	}
+	// The person's own profile still turns it off.
+	if err := os.WriteFile(filepath.Join(home.Dir(), "config.json"), []byte(`{"jail.allow":"off"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fence, err := factoryStepFence(where, home.Dir()); err != nil || fence != nil {
+		t.Fatalf("the profile's off: fence %v, %v", fence, err)
 	}
 }

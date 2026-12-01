@@ -68,8 +68,14 @@ type FenceOptions struct {
 	// StateDir is where the job's own temp and cache folders are made, one
 	// pair per checkout. It must not be inside a hidden folder.
 	StateDir string
-	// Allow is the person's widening, as [ParseFenceAllow] reads it.
+	// Allow is the owner's widening, as [ParseFenceAllow] reads it: the
+	// profile's and the environment's words.
 	Allow FenceAllow
+	// RepoAllow is the repository's widening. Whoever writes the repository
+	// wrote it, so it never takes the fence down: its off is not honoured,
+	// nor a folder that reaches a hidden path or a closed folder, nor docker
+	// where the fence closes a folder (a factory step's).
+	RepoAllow FenceAllow
 	// Receipts are codeaf's own record folders the step writes from inside
 	// the fence: a factory step's check receipts, beside its transcript in
 	// codeaf's home (verification.ReceiptRoot). Each is made if missing and
@@ -465,7 +471,14 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 		}
 		f.Hidden = append(f.Hidden, c)
 	}
-	if !opts.Allow.Docker {
+	for _, p := range opts.RepoAllow.Paths {
+		c, err := canonicalPath(p)
+		if err != nil || pathInAny(c, f.Hidden) || holdsAny(c, f.Hidden) || pathInAny(c, f.Sockets) {
+			continue
+		}
+		f.Writable = append(f.Writable, c)
+	}
+	if !opts.Allow.Docker && (!opts.RepoAllow.Docker || len(f.Closed) > 0) {
 		for _, s := range containerSockets(home) {
 			if c, err := canonicalPath(s); err == nil {
 				f.Sockets = append(f.Sockets, uniqueAppend(nil, s, c)...)
@@ -826,6 +839,40 @@ func (f *Fence) reopened(p, h string) bool {
 		}
 	}
 	return false
+}
+
+// outsideClosure is what a recursive grant on grant may reach with every
+// closed folder kept closed: grant itself when no closed folder is beneath or
+// above it; nothing when it is inside one and not inside an entry left open;
+// and, when one is beneath it, everything beneath it but that folder
+// ([avoiding]). THE CLOSURE WINS over any grant, so a folder granted above
+// the store (the shared /tmp a Landlock-only fence writes) does not reach it.
+func (f *Fence) outsideClosure(grant string) []string {
+	var beneath []string
+	for _, c := range f.Closed {
+		if within(grant, c) {
+			if grant != c && f.reopened(grant, c) {
+				continue
+			}
+			return nil
+		}
+		if within(c, grant) {
+			beneath = append(beneath, c)
+		}
+	}
+	if len(beneath) == 0 {
+		return []string{grant}
+	}
+	var out []string
+	for p := range avoiding(grant, beneath) {
+		out = append(out, p)
+	}
+	for _, r := range f.Reopened {
+		if within(r, grant) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // nonBlank is paths without the blank ones, which would read as this folder.

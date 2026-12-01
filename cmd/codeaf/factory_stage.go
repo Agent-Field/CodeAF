@@ -156,7 +156,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if cfg.SessionFile != "" {
 		receipts = append(receipts, verification.ReceiptRoot(cfg.SessionFile))
 	}
-	if cfg.Fence, err = unattendedFence(where, m.profileDir, receipts...); err != nil {
+	if cfg.Fence, err = factoryStepFence(where, m.profileDir, receipts...); err != nil {
 		return nil, err
 	}
 	cfg.AutomaticModels = spec.AutomaticModels

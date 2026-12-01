@@ -292,3 +292,17 @@ func TestTheSeatbeltProfileClosesTheStoreAndReopensItsJobAreas(t *testing.T) {
 		t.Fatalf("deny %d, reopen %d, write %d in:\n%s", deny, reopen, write, profile)
 	}
 }
+
+// A WRITE GRANT INSIDE THE STORE DOES NOT REOPEN IT (integrator review): on
+// macOS the closed store's writable paths are granted again after its deny,
+// so only one the store leaves open may be; any other stays closed.
+func TestTheSeatbeltProfileWritesOnlyTheStoresOpenEntries(t *testing.T) {
+	store := "/Users/p/.codeaf/v3/factory"
+	f := &Fence{Root: store + "/work/7", Tmp: "/s/tmp", Cache: "/s/cache", Writable: []string{store + "/runs/7.jsonl.checks", store + "/ledger"},
+		Hidden: []string{store}, Closed: []string{store}, Reopened: []string{store + "/work", store + "/runs/7.jsonl.checks"}}
+	profile := fenceProfile(f)
+	deny := strings.Index(profile, "(deny file-read* file-write*\n    (subpath \""+store+"\")")
+	if deny < 0 || strings.Contains(profile[deny:], `(subpath "`+store+`/ledger")`) {
+		t.Fatalf("a write grant reopened the store's ledger:\n%s", profile)
+	}
+}

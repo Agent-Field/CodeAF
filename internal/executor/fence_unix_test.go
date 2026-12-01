@@ -314,7 +314,12 @@ type storeWorld struct {
 
 func newStoreWorld(t *testing.T, before func(store string)) storeWorld {
 	t.Helper()
-	base := outsideCheckout(t, "fence-store-")
+	return newStoreWorldIn(t, outsideCheckout(t, "fence-store-"), before)
+}
+
+// newStoreWorldIn is [newStoreWorld] with the store under base.
+func newStoreWorldIn(t *testing.T, base string, before func(store string)) storeWorld {
+	t.Helper()
 	w := storeWorld{store: filepath.Join(base, "home", ".codeaf", "v3", "factory")}
 	w.root = filepath.Join(w.store, "work", "7")
 	w.receipts = filepath.Join(w.store, "runs", "7.jsonl.checks")

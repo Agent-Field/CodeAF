@@ -34,11 +34,24 @@ const fenceStateMaxAge = 14 * 24 * time.Hour
 
 // unattendedFence is the fence for a run working in workspace under the
 // profile at profileDir, or nil when the person turned it off.
-func unattendedFence(workspace, profileDir string, receipts ...string) (*executor.Fence, error) {
+func unattendedFence(workspace, profileDir string) (*executor.Fence, error) {
+	return buildFence(workspace, profileDir, nil)
+}
+
+// factoryStepFence is a factory step's fence: [unattendedFence] that also
+// closes the factory's store, with the step's receipt folders writable. ONLY
+// A FACTORY STEP'S fence closes the store, since a closed store is refused
+// where this computer can apply no fence ([executor.ErrStoreUnfenced]); the
+// other unattended doors run there as they always did.
+func factoryStepFence(workspace, profileDir string, receipts ...string) (*executor.Fence, error) {
+	return buildFence(workspace, profileDir, factoryStoreClosed(), receipts...)
+}
+
+func buildFence(workspace, profileDir string, closed []executor.ClosedFolder, receipts ...string) (*executor.Fence, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return nil, fmt.Errorf("codeaf does not know which folder this run works in, so it cannot keep its commands inside it")
 	}
-	words, err := config.JailAllowAt(executor.RepositoryOf(workspace), profileDir)
+	words, err := config.JailAllowFrom(executor.RepositoryOf(workspace), profileDir)
 	if err != nil {
 		return nil, err
 	}
@@ -53,10 +66,11 @@ func unattendedFence(workspace, profileDir string, receipts ...string) (*executo
 		// app's --home, must not reach the command line's secrets either.
 		OtherCodeafHomes: otherCodeafHomes(person),
 		StateDir:         state,
-		Allow:            executor.ParseFenceAllow(person, words...),
+		Allow:            executor.ParseFenceAllow(person, words.Owner...),
+		RepoAllow:        executor.ParseFenceAllow(person, words.Repository...),
 		Receipts:         receipts,
 		Canvases:         []string{deskCanvasRoot(os.Getenv, person, runtime.GOOS)},
-		Closed:           factoryStoreClosed(),
+		Closed:           closed,
 	})
 }
 

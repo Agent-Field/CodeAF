@@ -24,7 +24,7 @@ Refused in an unattended run:
 
 - writes anywhere else: the home folder, a Homebrew prefix (`brew install` fails), `~/Library`, other repositories;
 - reads of keys and sign-ins: `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.gnupg`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.kube`, `~/.config/gcloud`, `~/.azure`, `~/.docker/config.json`, the keychain, and codeaf's own `config.json`, `credentials.json`, `identity.json`, `device.json` and `vault.enc`;
-- the factory's own folder (`~/.codeaf/v3/factory`): other jobs' records, its ledgers and the service's token, including any record made there after the run started. Only its job areas (`work`, `repos`, `chats`), the step's own checkout and its receipts stay open, to commands and to the run's `read`, `write` and `edit` tools alike;
+- in a factory step, the factory's own folder (`~/.codeaf/v3/factory`): other jobs' records, its ledgers and the service's token, including any record made there after the run started. Only its job areas (`work`, `repos`, `chats`), the step's own checkout and its receipts stay open, to commands and to the run's `read`, `write` and `edit` tools alike;
 - the docker and podman sockets, so `docker pull` and `docker run` fail;
 - writes to the repository's git hooks, its git `config`, and its `.codeaf` folder, so a step cannot leave something that runs later outside these limits.
 
@@ -54,6 +54,8 @@ Each value is a list, or one comma-separated text, of:
 { "jail.allow": ["docker", "~/.cache/ms-playwright"] }
 ```
 
+The repository's words are written by whoever writes the repository, so they never take the limits down. From the repository, `off` is ignored, as is a folder that holds or sits in a hidden path or the factory's own folder. In a factory step, `docker` from the repository is ignored too. Your profile and `CODEAF_JAIL_ALLOW` can still say each of these.
+
 A relative path is ignored. The setting is read when the run starts. A run cannot widen its own limits: its `.codeaf` folder is read-only to it, and your checkout and profile are outside what it may write.
 
 ## Its own temp and cache folders — GOCACHE, GOPATH, npm cache, pip cache, TMPDIR
@@ -70,6 +72,12 @@ On macOS the limits come from the system sandbox. On Linux they come from Landlo
 
 In that case docker is only pointed at a socket nobody may open (`DOCKER_HOST`), and a command that sets `DOCKER_HOST` itself reaches the daemon. The checkout's own `.git` hooks and `.codeaf` folder are writable, while a worktree's repository keeps its hooks read-only. `/tmp` is the shared one.
 
-With neither Landlock nor user namespaces, or with no system sandbox, an unattended run's commands are not run at all, because nothing would keep them out of the factory's own folder. Each command reads:
+With neither Landlock nor user namespaces, or with no system sandbox, a factory step's commands are not run at all, because nothing would keep them out of the factory's own folder. Each command reads:
 
 `This computer cannot keep this run's commands out of the factory's own records, so the command was not run.`
+
+`codeaf chat --once`, `codeaf exec` and a headless conversation are not factory steps: there they say once, and then run as before:
+
+`This system cannot confine commands, so this run's commands have your full permissions.`
+
+`codeaf exec` prints that line on stderr after `note: `.

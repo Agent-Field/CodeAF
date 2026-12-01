@@ -172,11 +172,20 @@ func runFenceHelper(specPath, path string, argv []string) int {
 		os.Stderr.WriteString("jail: exec: " + err.Error() + "\n")
 		return 127
 	}
+	// THE WORKING FOLDER IS TAKEN AGAIN ONCE THE FENCE IS BUILT: the command
+	// started in it before the store was covered, and a folder held from
+	// before a mount still reads what the mount covers.
+	cwd, err := os.Getwd()
+	if err != nil {
+		os.Stderr.WriteString("jail: " + err.Error() + "\n")
+		return 126
+	}
 	steps := []func() error{
 		func() error { return unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
 		func() error { return fenceTmp(&f) },
 		func() error { return fenceHide(&f) },
 		func() error { return fenceReadOnly(&f) },
+		func() error { return os.Chdir(cwd) },
 		func() error { return fenceLandlockRules(&f) },
 		dropCaps,
 	}
@@ -491,7 +500,19 @@ func fenceLandlockOnly(f *Fence) error {
 			add(p, readAccess|write)
 		}
 	}
-	for path, access := range rules {
+	// The closed folders win over every grant ([Fence.outsideClosure]); only
+	// listing stays open everywhere, as it always has.
+	granted := map[string]uint64{}
+	for p, access := range rules {
+		if p == "/" {
+			granted[p] |= access
+			continue
+		}
+		for _, q := range f.outsideClosure(p) {
+			granted[q] |= access
+		}
+	}
+	for path, access := range granted {
 		info, err := os.Stat(path)
 		if err != nil {
 			continue

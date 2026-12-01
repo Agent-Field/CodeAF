@@ -53,7 +53,7 @@ func fenceProfile(f *Fence) string {
 		parts = append(parts, clause("allow file-read*", subpaths(f.Reopened...)))
 		var write, readOnly, hidden []string
 		for _, w := range writable {
-			if pathInAny(w, f.Closed) {
+			if pathInAny(w, f.Closed) && pathInAny(w, f.Reopened) {
 				write = append(write, w)
 			}
 		}
