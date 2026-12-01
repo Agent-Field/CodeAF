@@ -3077,6 +3077,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	ok, failure := true, ""
 	retryable := true
 	kind, status := "", 0
+	var metered appwire.TurnUsage
+	var latestAnswer string
+	var discarded bool
 	entry := func(e appwire.Entry) {
 		e.Agent, e.Turn = id, turn
 		if e.At.IsZero() {
@@ -3145,7 +3148,11 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		b.locked(func() { live.lastAnswer = words })
 		at := msg
 		msg++
-		entry(appwire.Entry{ID: appAnswerEntryID(n, at), Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words)})
+		entryID := appAnswerEntryID(n, at)
+		if kind == appwire.EntryAnswer && !discarded {
+			latestAnswer = entryID
+		}
+		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words)})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
@@ -3207,6 +3214,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			}
 			live.box.Delta(id, turn, msg, appwire.DeltaThinking, event.Text)
 		case session.EventRetrying:
+			latestAnswer, discarded = "", false
 			// The attempt is void: what it streamed is dropped, here and on
 			// the page, and a move to another model is said once.
 			reply.Reset()
@@ -3335,6 +3343,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				notices++
 			}
 		case session.EventError:
+			discarded = event.Discard
 			ok = false
 			kind, status, failure = appTurnFailure(event)
 			if a.hosted == nil {
@@ -3347,6 +3356,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			}
 			retryable = !provider.ReasoningUnsupported(status, failure)
 		case session.EventTurnDone:
+			discarded = false
+			metered.Input += event.Usage.Input
+			metered.Output += event.Usage.Output
+			metered.CostUSD += event.Usage.CostUSD
 			// A turn the person steered ends once per stretch; the last ending
 			// on the stream is the turn's.
 			ok, failure, kind, status = true, "", "", 0
@@ -3386,6 +3399,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		}
 		keptWords = a.failed
 	})
+	var caveat *appwire.TurnCaveat
+	if !ok && latestAnswer != "" {
+		caveat = &appwire.TurnCaveat{Kind: appwire.TurnCaveatPartialResult, Entry: latestAnswer}
+	}
 	switch {
 	case !ok && kind == appwire.ErrorStopped:
 		// A STOP IS NOT AN ANSWER AND NOT AN ERROR. It is said once, as a
@@ -3398,22 +3415,27 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			words = "Stopped by you · " + at.Local().Format("15:04")
 		}
 		footer := appFooter(appStopEntryID(n), id, turn, appwire.FooterStoppedByYou, words, at)
+		footer.Caveat = caveat
 		_ = b.keepAppEntry(a, footer, "")
 		entry(footer)
 	case !ok && kind == appwire.ErrorProvider:
 		footer := appFooter(appErrorEntryID(n), id, turn, appwire.FooterProviderFailed, failure, b.now())
-		footer.ErrorKind, footer.Status = kind, status
+		footer.ErrorKind, footer.Status, footer.Caveat = kind, status, caveat
 		_ = b.keepAppFailure(a, footer, keptWords)
 		entry(footer)
 	case !ok:
-		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status}
+		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status, Caveat: caveat}
 		_ = b.keepAppFailure(a, errEntry, keptWords)
 		entry(errEntry)
 	}
 	if ok && a.hosted == nil {
 		b.resetCloseAfterReply(id)
 	}
-	live.box.Event(appwire.EventTurnDone, appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status})
+	done := appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat}
+	if metered != (appwire.TurnUsage{}) {
+		done.Usage = &metered
+	}
+	live.box.Event(appwire.EventTurnDone, done)
 	// A hosted chat's turn ran on its organisation's server, whose models are
 	// not this computer's Ollama ones, however alike their names.
 	if a.hosted == nil {

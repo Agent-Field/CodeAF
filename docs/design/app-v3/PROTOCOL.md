@@ -536,6 +536,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.intake_add` | `in.FactoryIntakeParams` | `inbox.Result` |
 | `factory.features` | `in.FactoryRef` | `FactoryFeatures` |
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
+| `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
+| `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
@@ -881,6 +883,18 @@ the model. Only the factory's operator may set them (`forbidden` otherwise).
 `expect` is the three values as last read; a factory that keeps others answers
 `stale` and changes nothing. A refused value is `bad_params` before anything is
 sent; an unconfirmed write is `uncertain`.
+
+Hello feature `org.people.ask_summary` lists readable open Asks raised by
+the named person that the signed-in viewer decides. It reads the caller's
+own Work feed and supports narrowing to a workstream. Viewer identity
+comes from the connection's authenticated session.
+
+Hello feature `org.teams.suggest` offers up to ten read-only drafts from
+accessible workstreams. Each draft uses the project name and the current
+organization members who own it or have direct edit or full access. A draft
+requires at least two people. The call uses the existing workstream and
+people reads with the caller's session and has no model charge. Team
+creation still requires the ordinary authorized create call.
 
 An engine whose hello carries `org_teams` and `org_workstreams` reads and changes an
 organization's teams and workstreams, which live only on its `codeaf factory serve`
@@ -3790,6 +3804,14 @@ the step was said (the same meter as `agents.budget.get`'s `engine.spent_usd`,
 which can be ahead of the saved `Agent.spent_usd`); zero or unknown readings and
 history rows omit it, and absence means the engine did not say.
 
+Hello feature `turn.usage` advertises optional `turn.done.usage`, with
+`input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage
+reported by completed stretches of that live turn. A figure with no reading
+is absent. The receipt is an event and has no transcript replay guarantee.
+Hello feature `turn.caveat` advertises optional `caveat: {kind: "partial_result",
+entry}` on `turn.done` and on the associated error or stop transcript receipt.
+The entry id names the retained answer from that unsuccessful turn.
+
 ## Slash catalogue commands and forms
 
 `slash.catalog` lists the shared terminal vocabulary; the table is 54 commands, 93 rows, 31 aliases.
@@ -4737,11 +4759,21 @@ It has no plugin call history; a Lately section remains absent.
 Hello feature `knowledge` exposes the same opt-in profile vault as Memory → Knowledge.
 Errors contain no source text or credentials. Stale mutations return `conflict`.
 
+Hello feature `knowledge.search_files` exposes one hit per kept file,
+`{id, title, folder, snippet, file: {workstream, id, name?}}`. Search matches
+the saved words before compilation and visible citations after compilation.
+The outer ID identifies the captured source. Open the original using the
+nested file locator and its ordinary workstream access checks.
+Hello feature `knowledge.next_run` exposes optional `build.next_run_at` in
+`knowledge.snapshot`. This is the local worker’s currently armed timer while
+learning is enabled. A wake can bring the next pass forward.
+
 | method | params | result |
 |---|---|---|
 | `knowledge.snapshot` | `{}` | revision, enabled, build counters, pending, model, page heads |
 | `knowledge.read` | `{id}` | current Page including sections, evidence and links |
-| `knowledge.search` | `{query, limit?}` | full-text hits; no model call |
+| `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
+| `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
 | `knowledge.recall` | `{question, scope?}` | answer, abstain, citations |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |

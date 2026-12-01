@@ -34,13 +34,17 @@ func libraryError(err error) error {
 		return appwire.Errorf(appwire.CodeEngine, "Could not read or update your Library. Try again.")
 	}
 }
+
+// SaysKnowledgeNextRun advertises the optional timer in knowledge.snapshot.
+func (*appBackend) SaysKnowledgeNextRun() bool { return true }
+
 func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	b.watchLibrary()
 	s, err := b.library().Snapshot()
 	if err != nil {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
-	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
@@ -113,6 +117,24 @@ func (b *appBackend) KnowledgeSearch(q string, limit int) ([]appwire.KnowledgeSe
 	}
 	return r, libraryError(e)
 }
+func (b *appBackend) KnowledgeSearchFiles(q string, limit int) ([]appwire.KnowledgeSearchHit, error) {
+	hits, err := b.library().SearchFileSources(q, limit)
+	result := []appwire.KnowledgeSearchHit{}
+	for _, hit := range hits {
+		file, ok := workstreamFileSource(hit.ID)
+		if !ok {
+			continue
+		}
+		file.Name = hit.Name
+		title := file.Name
+		if title == "" {
+			title = file.ID
+		}
+		result = append(result, appwire.KnowledgeSearchHit{ID: hit.ID, Title: title, Folder: []string{}, Snippet: hit.Snippet, File: &file})
+	}
+	return result, libraryError(err)
+}
+
 func (b *appBackend) KnowledgeRecall(q, scope string) (knowledge.Answer, error) {
 	proc, e := b.process()
 	if e != nil {
@@ -332,6 +354,7 @@ func (b *appBackend) captureWorkstreamFile(file appwire.KnowledgeFile, text stri
 		TS:      at.UTC().Format(time.RFC3339Nano),
 		Role:    "user",
 		Kind:    knowledge.KindWorkstreamFile,
+		Name:    strings.TrimSpace(file.Name),
 	}
 	return b.keepInLibrary(source)
 }

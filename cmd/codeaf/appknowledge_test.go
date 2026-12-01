@@ -228,3 +228,28 @@ func TestLibraryKeepsAFileWithLearningOff(t *testing.T) {
 		t.Fatalf("kept %d pending (enabled %v, %v); want the one add, learning still off", status.Pending, status.Enabled, err)
 	}
 }
+
+func TestLibrarySearchFindsKeptFileBeforeLearning(t *testing.T) {
+	profile := t.TempDir()
+	if err := config.WriteMemoryEnabled(profile, false); err != nil {
+		t.Fatal(err)
+	}
+	previous := writeKeptToLibrary
+	writeKeptToLibrary = func(*appBackend, string) {}
+	t.Cleanup(func() { writeKeptToLibrary = previous })
+	b := &appBackend{profileDir: profile}
+	file := &appwire.KnowledgeFile{Workstream: "ws-7", ID: "f-brief", Name: "Brief"}
+	for _, text := range []string{"Earlier launch plan", "Launch plan\n" + strings.Repeat(" ", 24000) + "Release QUASAR"} {
+		if err := b.KnowledgeCapture(appwire.KnowledgeCapture{File: file, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hits, err := b.KnowledgeSearchFiles("quasar", 30)
+	if err != nil || len(hits) != 1 || hits[0].File == nil || hits[0].File.ID != file.ID || hits[0].File.Workstream != file.Workstream || !strings.Contains(hits[0].Snippet, "QUASAR") {
+		t.Fatalf("saved file search = %+v, %v", hits, err)
+	}
+	hits, err = (&appBackend{profileDir: t.TempDir()}).KnowledgeSearchFiles("quasar", 30)
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("different profile's file search = %+v, %v", hits, err)
+	}
+}
