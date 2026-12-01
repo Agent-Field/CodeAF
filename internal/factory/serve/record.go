@@ -96,7 +96,7 @@ func (h *Handler) recordApproval(r *http.Request, it factory.Item, edited bool) 
 		}
 		return "", errors.New("approval requires a factory record")
 	}
-	handle, err := h.callerHandle(r)
+	handle, err := h.approverHandle(r, it)
 	if err != nil {
 		return "", err
 	}

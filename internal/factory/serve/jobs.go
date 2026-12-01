@@ -1019,7 +1019,7 @@ func (h *Handler) undoJob(w http.ResponseWriter, r *http.Request, it factory.Ite
 	}
 	now := h.clock()
 	err = h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-		if a := cur.Approval; a != nil && a.State == "approving" && now.Before(a.UndoUntil) && a.DecidedBy == who {
+		if a := cur.Approval; a != nil && a.State == "approving" && now.Before(a.UndoUntil) && (a.DecidedBy == who || a.DecidedBy == h.localFolderApprover(r, *cur)) {
 			cur.Approval = nil
 			return nil
 		}
@@ -1100,7 +1100,7 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 			return
 		}
 	}
-	who, err := h.callerHandle(r)
+	who, err := h.approverHandle(r, it)
 	if h.failed(w, err) {
 		return
 	}

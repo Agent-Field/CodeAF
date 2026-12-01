@@ -23,6 +23,34 @@ func (h *Handler) folderDoor() bool {
 	return h.mode() == api.FactorySolo && h.config.Store != nil && h.seam.Launch != nil
 }
 
+// approverHandle is who approves it: the caller's forge handle, or, for a
+// Manual folder job approved by the person on this computer of a Personal
+// factory that has no GitHub, [factory.LocalRunnerHandle] ([Handler.localFolderApprover]).
+func (h *Handler) approverHandle(r *http.Request, it factory.Item) (string, error) {
+	handle, err := h.callerHandle(r)
+	if err != nil || handle != "" {
+		return handle, err
+	}
+	return h.localFolderApprover(r, it), nil
+}
+
+// localFolderApprover is [factory.LocalRunnerHandle] when the caller is the
+// person on this computer (the app's host token, or a trusted loopback peer
+// with no other credential) approving a Manual folder job of a Personal
+// factory; "" for anyone and anything else. IT NAMES NOBODY ON A FORGE: an
+// approval recorded under it lands the job on its local branch and can never
+// publish ([run.ErrLocalApproval]). No agent and no runner is ever this
+// person, and a job on a repository still needs a forge handle.
+func (h *Handler) localFolderApprover(r *http.Request, it factory.Item) string {
+	if h.mode() != api.FactorySolo || !factory.FolderWaitsForApproval(it) {
+		return ""
+	}
+	if _, agent := agentCallOf(r); agent || r.Context().Value(workerKey{}) != nil || !h.isOperator(r) {
+		return ""
+	}
+	return factory.LocalRunnerHandle
+}
+
 // folderJob turns a new job's folder into its place: the top of the git
 // repository the folder is in, written as the job's repository. It refuses,
 // in one sentence, a folder on an organization's factory, a folder beside a

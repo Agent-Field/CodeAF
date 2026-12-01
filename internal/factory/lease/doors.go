@@ -612,6 +612,9 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		if factory.FolderWaitsForApproval(*it) {
 			return true, run.LandInFolder(it, edited, now)
 		}
+		if run.LocalApproval(trailer) {
+			return false, run.ErrLocalApproval
+		}
 		if it.PublishStatus != nil && it.PublishStatus.State == "failed" {
 			it.State = factory.StateQueued
 			it.PublishError = ""

@@ -38,6 +38,15 @@ import (
 // approved head. An older receipt remains valid only for an unreported head.
 var trailerShape = regexp.MustCompile(`^Factory-Approval: evt_[0-9a-f]{8} (?:@[a-z0-9-]+|factory)(?: (?:[0-9a-f]{40}|[0-9a-f]{64}))?$`)
 
+// ErrLocalApproval is a publish citing an approval made on this computer
+// without GitHub ([factory.LocalRunnerHandle]): that approval only lands a
+// folder job on its local branch, and never publishes anything.
+var ErrLocalApproval = errors.New("an approval made on this computer without GitHub lands a folder job locally and publishes nothing")
+
+// LocalApproval says trailer cites an approval made on this computer without
+// GitHub, which may never publish ([ErrLocalApproval]).
+func LocalApproval(trailer string) bool { return TrailerHandle(trailer) == factory.LocalRunnerHandle }
+
 // ErrNoApproval is a publish asked for without a recorded approval.
 var ErrNoApproval = errors.New("job requires a recorded approval before publishing")
 
@@ -126,6 +135,9 @@ func (r *Runner) Publish(id int, trailer string) error {
 	trailer = strings.TrimSpace(trailer)
 	if !ValidTrailer(trailer) {
 		return ErrNoApproval
+	}
+	if LocalApproval(trailer) {
+		return ErrLocalApproval
 	}
 	lp := r.loop()
 	lp.mu.Lock()

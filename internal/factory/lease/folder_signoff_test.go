@@ -2,12 +2,14 @@ package lease_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 )
 
 // APPROVING A FOLDER JOB LANDS IT ON ITS LOCAL BRANCH AND PUBLISHES NOTHING:
@@ -64,4 +66,31 @@ func TestApprovingAFolderJobLandsItsLocalBranchWithoutPublishing(t *testing.T) {
 	if next, err := f.desk.Pull(lease.Worker{ID: "w2", Handle: "sam", TakesUnassigned: map[string]bool{lease.EveryRepo: true}}); err == nil && next.Job == it.ID {
 		t.Fatalf("an approved folder job went back to a worker: %+v", next)
 	}
+}
+
+// AN APPROVAL MADE ON THIS COMPUTER WITHOUT GITHUB NEVER PUBLISHES: it is
+// recorded under factory.LocalRunnerHandle, which names nobody on a forge, so
+// it may land a folder job locally and nothing more.
+func TestALocalApprovalNeverPublishesARepositoryJob(t *testing.T) {
+	f := setup(t)
+	it, _ := f.running(t)
+	if err := f.store.Update(it.ID, func(x *factory.Item) error {
+		x.Autonomy = factory.AutonomyManual
+		x.State = factory.StateLanded
+		x.Proof = []factory.Claim{{Text: "true passes", OK: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := record.Open(f.store, record.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := history.Append(context.Background(), record.Event{Kind: record.Approved, Job: it.ID, Handle: factory.LocalRunnerHandle}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lease.NewDoors(f.desk).SignOff(it.ID, false); !errors.Is(err, run.ErrLocalApproval) {
+		t.Fatalf("a local approval on a repository job = %v, want %v", err, run.ErrLocalApproval)
+	}
+	f.state(t, it.ID, factory.StateLanded)
 }
