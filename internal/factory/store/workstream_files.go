@@ -378,6 +378,9 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
 }
 
+// ErrFileBackingMove refuses a cross-project move whose backing data is stored separately.
+var ErrFileBackingMove = errors.New("organize can move documents, uploads, links and shortcuts; a canvas or an imported source needs its own move")
+
 type FileMoveGuard struct {
 	SourceRev, DestinationRev int
 	Revisions                 map[string]int
@@ -407,12 +410,13 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				return ErrFileNoFolder
 			}
 		}
+		var workstreams factory.OrgWorkstreams
 		if guard != nil {
-			all, err := readWorkstreams(tx)
+			workstreams, err = readWorkstreams(tx)
 			if err != nil {
 				return err
 			}
-			if all[from].Rev != guard.SourceRev || all[to].Rev != guard.DestinationRev {
+			if workstreams[from].Rev != guard.SourceRev || workstreams[to].Rev != guard.DestinationRev {
 				return ErrFileStale
 			}
 		}
@@ -432,12 +436,25 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				if guard.Revisions[id] != f.Rev {
 					return ErrFileStale
 				}
+				chatOutput := f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat
+				if !chatOutput && (f.CanvasID != "" || f.Source != "") {
+					return ErrFileBackingMove
+				}
+				if !chatOutput && f.Kind == factory.FileDocument {
+					samePage := func(p factory.WorkstreamPage) bool { return p.ID == f.PageID }
+					if f.PageID == "" || !slices.ContainsFunc(workstreams[from].Pages, samePage) {
+						return ErrFileGone
+					}
+					if slices.ContainsFunc(workstreams[to].Pages, samePage) {
+						return ErrFileIDTaken
+					}
+				}
 				if guard.Preview {
-					f.OutputLink = f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat || f.OutputLink
+					f.OutputLink = chatOutput || f.OutputLink
 					out = append(out, f)
 					continue
 				}
-				if f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat {
+				if chatOutput {
 					short, err := linkChatOutput(tx, dst, f, to, folder, now, by)
 					if err != nil {
 						return err
@@ -469,12 +486,14 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 		if len(pages) == 0 {
 			return nil
 		}
-		all, err := readWorkstreams(tx)
-		if err != nil {
-			return err
+		if workstreams == nil {
+			workstreams, err = readWorkstreams(tx)
+			if err != nil {
+				return err
+			}
 		}
-		a, okA := all[from]
-		b, okB := all[to]
+		a, okA := workstreams[from]
+		b, okB := workstreams[to]
 		if !okA || !okB {
 			return ErrFileGone
 		}
@@ -490,6 +509,10 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			if _, err := tx.Exec(`UPDATE page_versions SET ws = ? WHERE ws = ? AND page = ?`, to, from, pid); err != nil {
 				return err
 			}
+		}
+		if guard != nil {
+			a.Rev++
+			b.Rev++
 		}
 		if err := putWorkstream(tx, normalizeWorkstream(a)); err != nil {
 			return err

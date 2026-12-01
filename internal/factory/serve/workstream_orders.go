@@ -134,6 +134,18 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	if !h.decode(w, r, &body, false) {
 		return
 	}
+	call, fromAfi := agentCallOf(r)
+	var sourceRev int
+	if fromAfi {
+		if call.agent != "afi" || call.turn == "" || body.On == nil || *body.On {
+			h.fail(w, http.StatusForbidden, "Afi can only draft a paused order in a private turn")
+			return
+		}
+		sourceRev, ok = h.ifMatch(w, r)
+		if !ok {
+			return
+		}
+	}
 	now := h.clock()
 	made, err := factory.NewWorkstreamOrder(ws.ID, h.newTaskID("or_")(), body, factory.PersonRef{ID: v.Handle, Name: h.personNames()(v.Handle)}, now)
 	if h.taskRefused(w, err) {
@@ -142,6 +154,18 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	// Who wrote what each run will ask (factory.WorkstreamOrder.WordsBy).
 	made.WordsBy = factory.WordsAuthor(wordsKind(r), body.WordsBy)
 	err = h.config.Store.EditWorkstreamOrders(func(ow store.OrderWrite) error {
+		if fromAfi {
+			if err := ow.RequireProjectRevision(ws.ID, sourceRev); err != nil {
+				return err
+			}
+			current, found, err := h.config.Store.Workstream(ws.ID)
+			if err != nil {
+				return err
+			}
+			if !found || !v.canWrite(current) || !v.stewards(current) || current.ArchivedAt != nil {
+				return store.ErrWorkstreamOrderGone
+			}
+		}
 		all, err := ow.Orders(ws.ID)
 		if err != nil {
 			return err
@@ -149,7 +173,14 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 		if len(all) >= factory.WorkstreamOrdersMost {
 			return errOrdersFull
 		}
-		return ow.Put(made, 0)
+		if err := ow.Put(made, 0); err != nil {
+			return err
+		}
+		if fromAfi {
+			return ow.RecordTurnCreation(store.TurnCreation{WS: ws.ID, Person: v.Handle, Chat: call.chat, Turn: call.turn,
+				ID: made.ID, Kind: "order", Rev: made.Rev, Deadline: now.Add(taskDeleteUndo)})
+		}
+		return nil
 	})
 	if h.orderRefused(w, err) {
 		return
@@ -260,7 +291,7 @@ func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, store.ErrWorkstreamOrderGone):
 		h.fail(w, http.StatusNotFound, "that standing order is not in this workstream")
-	case errors.Is(err, store.ErrWorkstreamOrderChanged):
+	case errors.Is(err, store.ErrWorkstreamOrderChanged), errors.Is(err, store.ErrTaskStale):
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, errOrdersFull):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())

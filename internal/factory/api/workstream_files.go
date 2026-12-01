@@ -95,6 +95,29 @@ type OrganizeFiles struct {
 	Confirmed      bool           `json:"confirmed"`
 }
 
+type OrganizeFilesPreview struct {
+	Source         string                   `json:"source"`
+	To             string                   `json:"to"`
+	SourceRev      int                      `json:"source_rev"`
+	DestinationRev int                      `json:"destination_rev"`
+	Folder         string                   `json:"folder"`
+	USD            float64                  `json:"usd"`
+	Files          []factory.WorkstreamFile `json:"files"`
+}
+
+// OrganizedFileReceipt maps a reviewed source file to its destination row.
+type OrganizedFileReceipt struct {
+	SourceFile string `json:"source_file"`
+	File       string `json:"file"`
+	Rev        int    `json:"rev"`
+	Action     string `json:"action"`
+}
+
+type OrganizeFilesResult struct {
+	WorkstreamFiles
+	Receipts []OrganizedFileReceipt `json:"receipts"`
+}
+
 // FilesMove moves files into Folder ("" is the top), all or none.
 type FilesMove struct {
 	Files  []string `json:"files"`

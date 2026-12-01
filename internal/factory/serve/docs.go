@@ -352,7 +352,21 @@ func (h *Handler) docSendUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hub := h.docs.hub
-	u, compact, err := store.Append(d.id, by, h.clock(), data, body.BaseSeq, body.Seed, func(u docs.Update) {
+	u, compact, err := store.AppendChecked(d.id, by, h.clock(), data, body.BaseSeq, body.Seed, func() error {
+		if d.kind != "ws" {
+			return nil
+		}
+		found, _, edit, err := h.pageDocAccess(r, d)
+		switch {
+		case err != nil:
+			return err
+		case !found:
+			return errPageGone
+		case !edit:
+			return errWorkstreamNoWrite
+		}
+		return nil
+	}, func(u docs.Update) {
 		hub.Publish(docs.Event{Kind: docs.KindUpdate, Doc: d.id, Update: &u})
 	})
 	if !h.docRefused(w, err) {
@@ -366,6 +380,10 @@ func (h *Handler) docRefused(w http.ResponseWriter, err error) bool {
 	switch {
 	case err == nil:
 		return true
+	case errors.Is(err, errPageGone):
+		h.fail(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errWorkstreamNoWrite):
+		h.fail(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, docs.ErrSnapshotNeeded):
 		h.refuse(w, http.StatusConflict, err.Error(), api.DocReasonSnapshotNeeded, "", nil, "")
 	case errors.Is(err, docs.ErrSeeded):

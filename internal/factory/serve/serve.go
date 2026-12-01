@@ -51,6 +51,8 @@ type JobFolders interface {
 // Config is supplied by the host so the handler never reads a person's home
 // or guesses the published address from a client-controlled Host header.
 type Config struct {
+	// OrgRecallModel resolves the configured organization model and text rates.
+	OrgRecallModel OrgRecallModel
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -143,6 +145,7 @@ type Config struct {
 	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
+	AfiSources            AfiSourceConfig
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an
@@ -255,6 +258,9 @@ type Handler struct {
 	afiClosed       bool
 	stopAfi         func()
 	organizePlans   orgOrganizePlans
+	orgRecall       orgRecallState
+	afiOAuth        afiOAuthState
+	afiRefresh      sync.Mutex
 	grantSweeper    grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
@@ -600,6 +606,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// unless hosted chats are turned on, which leaves every path as it was.
 	if h.modelPath(r) {
 		h.modelProxy(w, r)
+		return
+	}
+	if r.URL.Path == afiOAuthCallbackPath {
+		h.afiOAuthCallback(w, r)
 		return
 	}
 	if h.gitPath(r) {

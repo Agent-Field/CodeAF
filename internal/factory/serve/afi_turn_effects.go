@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/Agent-Field/codeaf/internal/factory/docs"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
@@ -70,6 +73,12 @@ func (h *Handler) getAfiTurnEffects(w http.ResponseWriter, r *http.Request) {
 				factory.MayStop(task, taskActor(v, ws)) {
 				e.Actions = append(e.Actions, "undo")
 			}
+			if e.Kind == factory.FileDocument && h.undoAfiDocument(r, ws, v, *e, false) == nil {
+				e.Actions = append(e.Actions, "undo")
+			}
+			if (e.Kind == "project" || e.Kind == "order") && h.undoAfiProjectOrOrder(r, ws, v, *e, false) == nil {
+				e.Actions = append(e.Actions, "undo")
+			}
 			if turnFileCanUndo(e.Kind) && isFile && file.Rev == e.Rev && undoableTurnFile(file, files, tasks) {
 				e.Actions = append(e.Actions, "undo")
 			}
@@ -110,6 +119,34 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 			outcome.Status, outcome.Message = http.StatusPreconditionFailed, "Expected the creation revision"
 		case !h.clock().Before(effect.UndoUntil):
 			outcome.Status, outcome.Message = http.StatusConflict, "The undo deadline has passed"
+		case effect.Kind == "project" || effect.Kind == "order":
+			err := h.undoAfiProjectOrOrder(r, ws, v, effect, true)
+			switch {
+			case err == nil:
+				outcome.Status = http.StatusOK
+			case errors.Is(err, store.ErrFileGone), errors.Is(err, store.ErrWorkstreamOrderGone):
+				outcome.Status, outcome.Message = http.StatusNotFound, err.Error()
+			case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrWorkstreamOrderChanged), errors.Is(err, docs.ErrAhead):
+				outcome.Status, outcome.Message = http.StatusPreconditionFailed, "The creation has changed"
+			case errors.Is(err, store.ErrTurnDocumentInUse), errors.Is(err, store.ErrTurnDocumentExpired):
+				outcome.Status, outcome.Message = http.StatusConflict, errTurnUndoUnavailable.Error()
+			default:
+				outcome.Status, outcome.Message = http.StatusInternalServerError, "Could not undo the creation"
+			}
+		case effect.Kind == factory.FileDocument:
+			err := h.undoAfiDocument(r, ws, v, effect, true)
+			switch {
+			case err == nil:
+				outcome.Status = http.StatusOK
+			case errors.Is(err, store.ErrFileGone):
+				outcome.Status, outcome.Message = http.StatusNotFound, err.Error()
+			case errors.Is(err, store.ErrFileStale), errors.Is(err, docs.ErrAhead):
+				outcome.Status, outcome.Message = http.StatusPreconditionFailed, "The document changed after creation"
+			case errors.Is(err, store.ErrTurnDocumentInUse), errors.Is(err, store.ErrTurnDocumentExpired):
+				outcome.Status, outcome.Message = http.StatusConflict, err.Error()
+			default:
+				outcome.Status, outcome.Message = http.StatusInternalServerError, "Could not undo the document"
+			}
 		case effect.Kind != "task" && !turnFileCanUndo(effect.Kind):
 			outcome.Status, outcome.Message = http.StatusConflict, errTurnUndoUnavailable.Error()
 		default:
@@ -161,4 +198,28 @@ func undoableTurnFile(f factory.WorkstreamFile, files map[string]factory.Workstr
 		}
 	}
 	return true
+}
+
+func (h *Handler) undoAfiDocument(r *http.Request, ws factory.OrgWorkstream, v wsViewer, effect api.TurnEffect, apply bool) error {
+	st := h.config.Store
+	page, err := st.TurnDocumentPage(ws.ID, effect.ID)
+	if err != nil {
+		return err
+	}
+	journal, err := h.docStore()
+	if err != nil {
+		return err
+	}
+	var saved factory.OrgWorkstream
+	err = journal.WithHead("ws/"+ws.ID+"/page/"+page, 0, func() error {
+		saved, err = st.UndoTurnDocument(ws.ID, effect.ID, page, effect.Rev, effect.UndoUntil, h.clock,
+			func(current factory.OrgWorkstream) bool { return v.canWrite(current) && current.ArchivedAt == nil }, apply)
+		return err
+	})
+	if err == nil && apply {
+		h.recordWorkstream(r, ws.ID, "undid document creation", effect.ID)
+		h.publishWorkstreamPart(saved, api.PartPage, page, v.Handle, 0, true)
+		h.publishWorkstreamPart(saved, api.PartFiles, effect.ID, v.Handle, effect.Rev+1, true)
+	}
+	return err
 }

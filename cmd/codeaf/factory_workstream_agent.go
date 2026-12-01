@@ -844,3 +844,34 @@ func factoryProjectSourceGuard(ctx context.Context, turn serve.AgentTurn) (strin
 		return nil
 	}, nil
 }
+
+// factoryOrgRecallModel resolves and prices the organization's selected model
+// using the same provider and eligibility settings as its workstream agents.
+func factoryOrgRecallModel(st *store.Store, profile string) serve.OrgRecallModel {
+	return func(ctx context.Context, key string) (provider.Config, catalog.TextRates, error) {
+		var none provider.Config
+		var noPrice catalog.TextRates
+		selectModel := factoryWorkstreamAgentModel(st, config.Load, profile)
+		model := config.KnowledgeModelAt(profile, selectModel)
+		base := factoryWorkstreamAgentBaseURL()
+		models := catalog.Load(ctx, catalog.Options{BaseURL: base, APIKey: key, Dir: profile, NoDedicatedMedia: true})
+		defer models.Close()
+		row, ok := models.Model(model)
+		if !ok || row.PriceUnknown {
+			return none, noPrice, errors.New("the Library model has no text price")
+		}
+		facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
+		if !config.CrewProvidersOffAt(profile).On(modelsource.DefaultID) ||
+			!config.CrewAllowedAt(profile).AdmitsOn(facts, modelsource.DefaultID) ||
+			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
+			return none, noPrice, errors.New("the organization server's model route is disallowed")
+		}
+		settings := config.Config{ProfileDir: profile, APIKey: key, BaseURL: base, Model: model, Models: models}
+		cc := settings.ClientConfig(model)
+		rates, ok := roleDraftRates(settings, cc)
+		if !ok {
+			return none, noPrice, errors.New("the Library model has no available price")
+		}
+		return cc, rates, nil
+	}
+}

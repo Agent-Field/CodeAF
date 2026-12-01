@@ -94,6 +94,10 @@ func personStatus(last time.Time, now time.Time) string {
 func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	out := api.People{Factory: h.factory, Mode: h.mode(), People: []api.Person{}}
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+	if len(query) > 256 {
+		h.fail(w, http.StatusUnprocessableEntity, "person search is limited to 256 bytes")
+		return
+	}
 	matches := func(handle, name string) bool {
 		return strings.Contains(strings.ToLower(handle), query) || strings.Contains(strings.ToLower(name), query)
 	}

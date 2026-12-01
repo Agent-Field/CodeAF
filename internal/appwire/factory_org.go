@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ── AN ORGANIZATION'S TEAMS AND WORKSTREAMS ─────────────────────────────────
@@ -63,6 +64,8 @@ type OrgRequest struct {
 	// MaxAnswer is the most the answer may be; zero is the carrier's usual
 	// bound. A canvas's snapshot or op log, or an asset, may be larger.
 	MaxAnswer int64
+	// Timeout allows a quoted model call to outlive a regular server request.
+	Timeout time.Duration
 }
 
 // FactoryOrg is the engine's half: carry req to the connection id with the
@@ -516,11 +519,14 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgPersonAskSummary)
 		hello = withFeature(hello, FeatureAfiBrief)
 		hello = withFeature(hello, FeatureAfiToday)
+		hello = withFeature(hello, FeatureAfiTodayCapture)
 		hello = withFeature(hello, FeatureAfiSources)
+		hello = withFeature(hello, FeatureAfiSourceConnections)
 		hello = withFeature(hello, FeatureOrgMessages)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
 		hello = withFeature(hello, FeatureOrgPeopleSearch)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
+		hello = withFeature(hello, FeatureOrgKnowledgeRecall)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, "org_workstream_fold_undo")
