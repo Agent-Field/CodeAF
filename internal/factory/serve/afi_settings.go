@@ -9,6 +9,11 @@ import (
 )
 
 const afiTaskEdits = "task_edits"
+const afiSpend = "spend"
+
+var errAfiSpendNever = errors.New("Afi's spending permission is Never")
+var errAfiSpendAsk = errors.New("Afi needs an approved estimate before spending")
+
 const afiPreferences = "preferences"
 
 func (h *Handler) afiSettingsViewer(w http.ResponseWriter, r *http.Request) (string, wsViewer, bool) {
@@ -31,9 +36,9 @@ func (h *Handler) afiSettingSaved(w http.ResponseWriter, err error) bool {
 	return !h.failed(w, err)
 }
 
-func (h *Handler) afiTaskPermission(ws, viewer string) (api.AfiPermission, error) {
+func (h *Handler) readAfiPermission(ws, viewer, action string) (api.AfiPermission, error) {
 	p := api.AfiPermission{Mode: "do_it"}
-	rev, err := h.config.Store.AfiSetting(ws, viewer, afiTaskEdits, &p)
+	rev, err := h.config.Store.AfiSetting(ws, viewer, action, &p)
 	p.Rev = rev
 	return p, err
 }
@@ -43,11 +48,12 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if r.PathValue("action") != afiTaskEdits {
+	action := r.PathValue("action")
+	if action != afiTaskEdits && action != afiSpend {
 		h.fail(w, http.StatusNotFound, "This Afi action has no policy on this server")
 		return
 	}
-	p, err := h.afiTaskPermission(ws, v.Handle)
+	p, err := h.readAfiPermission(ws, v.Handle, action)
 	if h.failed(w, err) {
 		return
 	}
@@ -67,7 +73,7 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p = api.AfiPermission{Mode: body.Mode, Rev: rev + 1, AuditID: h.newTaskID("ap_")()}
-		if !h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, afiTaskEdits, rev, p, p.AuditID)) {
+		if !h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, action, rev, p, p.AuditID)) {
 			return
 		}
 	}
@@ -75,7 +81,28 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	p.Effective = p.Mode == "do_it" && found && v.canWrite(space) && !space.Space && space.ArchivedAt == nil
+	p.Effective = p.Mode == "do_it" && found && v.canWrite(space) && space.ArchivedAt == nil
+	if action == afiTaskEdits {
+		p.Effective = p.Effective && !space.Space
+	} else {
+		cap := dailyFollowSummaryUSD
+		if space.BudgetUSD != nil {
+			cap = min(cap, *space.BudgetUSD)
+		}
+		if h.spacesServed() {
+			settings, err := h.config.Store.MySpaceSettings()
+			if h.failed(w, err) {
+				return
+			}
+			if settings.OrgLimitUSD != nil {
+				cap = min(cap, *settings.OrgLimitUSD)
+			}
+		}
+		if p.Mode == "never" || !found || !v.canWrite(space) || space.ArchivedAt != nil {
+			cap = 0
+		}
+		p.EffectiveSpendCapUSD = &cap
+	}
 	h.write(w, http.StatusOK, p)
 }
 
@@ -121,4 +148,30 @@ func (h *Handler) afiPreference(w http.ResponseWriter, r *http.Request) {
 	if h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, afiPreferences, rev, body, "")) {
 		h.write(w, http.StatusOK, api.AfiPreferences{AfiPreferencesSet: body, Rev: rev + 1})
 	}
+}
+
+func (h *Handler) checkAfiSpend(ws, who string, quoted bool) error {
+	p, err := h.readAfiPermission(ws, who, afiSpend)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.Mode == "never":
+		return errAfiSpendNever
+	case p.Mode == "ask" && !quoted:
+		return errAfiSpendAsk
+	}
+	return nil
+}
+
+func (h *Handler) afiSpendPolicyRefused(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, errAfiSpendNever):
+		h.fail(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, errAfiSpendAsk):
+		h.fail(w, http.StatusConflict, err.Error())
+	default:
+		return false
+	}
+	return true
 }

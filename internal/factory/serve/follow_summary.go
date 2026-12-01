@@ -58,6 +58,9 @@ func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "Select a model for the summary")
 		return
 	}
+	if err := h.checkAfiSpend(q.WS, q.Person, true); h.afiSpendPolicyRefused(w, err) || h.failed(w, err) {
+		return
+	}
 	price, err := h.config.FollowSummaryEstimate(r.Context(), key, body.Model, text)
 	if err != nil || !validSummaryCost(price) || price > dailyFollowSummaryUSD {
 		h.fail(w, http.StatusUnprocessableEntity, "The selected summary model is unavailable or too expensive")
@@ -123,9 +126,12 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 				return errSummaryWorkstreamCap
 			}
 		}
+		if err := h.checkAfiSpend(quoted.WS, quoted.Person, true); err != nil {
+			return err
+		}
 		return h.checkOrgMonthlyCap(quoted.USD)
 	})
-	if h.summaryRefused(w, err) {
+	if h.afiSpendPolicyRefused(w, err) || h.summaryRefused(w, err) {
 		return
 	}
 	if q.Prose == "" {

@@ -137,7 +137,7 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 	if d.turn != "" && d.agent == "" {
 		switch tool {
 		case "ws_task_create", "ws_task_update", "ws_task_comment":
-			policy, err := d.h.afiTaskPermission(d.id, d.asker)
+			policy, err := d.h.readAfiPermission(d.id, d.asker, afiTaskEdits)
 			if err != nil {
 				return "", err
 			}

@@ -1557,8 +1557,8 @@ stop or move it".
 |---|---|---|
 | `afi.turn.effects` | `turn, chat?` | Private creation receipts in `{effects}` |
 | `afi.turn.undo` | `turn, chat?, objects:[{id,rev}]` | Per-object results in `{outcomes}` |
-| `afi.permissions.get` | `action:"task_edits"` | Viewer mode, effective permission, revision and optional audit ID |
-| `afi.permissions.set` | `action:"task_edits", mode, rev` | Updated policy and audit ID |
+| `afi.permissions.get` | `action:"task_edits" or "spend"` | Viewer mode, effective permission, revision and optional audit ID |
+| `afi.permissions.set` | `action, mode, rev` | Updated policy and audit ID |
 | `afi.preferences.get` | none | Viewer tone, brief length and revision |
 | `afi.preferences.set` | `tone, brief_length, rev` | Updated reply preferences |
 | `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
@@ -1570,7 +1570,7 @@ stop or move it".
 | `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
 
 These methods require the corresponding hello capability:
-`afi_turn_effects`, `afi_task_policy`, `afi_reply_preferences`,
+`afi_turn_effects`, `afi_task_policy`, `afi_spend_policy`, `afi_reply_preferences`,
 `task_follows`, `follow_summary` or `work_next_attention`. A task creation may be undone for
 30 seconds at its original revision, while Up next and without dependents.
 Policy and preference writes send `If-Match` and use revision zero before

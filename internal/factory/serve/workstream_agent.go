@@ -553,6 +553,9 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+	if h.afiSpendPolicyRefused(w, err) {
+		return
+	}
 	if errors.Is(err, errChatNotHere) {
 		h.fail(w, http.StatusNotFound, errChatNotHere.Error())
 		return
@@ -597,6 +600,12 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	if err != nil {
 		d.mu.Unlock()
 		return err
+	}
+	if persona == nil {
+		if err := h.checkAfiSpend(ws.ID, asker, false); err != nil {
+			d.mu.Unlock()
+			return err
+		}
 	}
 	if d.ctx == nil {
 		d.ctx, d.stop = context.WithCancel(context.Background())
@@ -691,8 +700,11 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	var err error
 	if run.Agent == nil && run.Org == nil {
 		var p api.AfiPreferences
-		p, err = h.readAfiPreferences(run.Workstream, run.Asker)
-		run.Preferences = p.AfiPreferencesSet
+		err = h.checkAfiSpend(run.Workstream, run.Asker, false)
+		if err == nil {
+			p, err = h.readAfiPreferences(run.Workstream, run.Asker)
+			run.Preferences = p.AfiPreferencesSet
+		}
 	}
 	if err == nil {
 		end, err = h.config.WorkstreamAgent(ctx, run)
