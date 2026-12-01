@@ -40,6 +40,18 @@ func (a *Agent) withJobModelQuote(ctx context.Context) (context.Context, error) 
 	return provider.WithQuoteBudget(ctx, quote), nil
 }
 
+// checkUnquotedSideCall guards provider paths that cannot enforce a quote.
+func (a *Agent) checkUnquotedSideCall(ctx context.Context) error {
+	ctx, err := a.withJobModelQuote(ctx)
+	if err != nil {
+		return err
+	}
+	if provider.QuoteBudgetFrom(ctx) != nil {
+		return provider.ErrQuoteUnsupported
+	}
+	return nil
+}
+
 func (a *Agent) jobBudgetBlock() error {
 	if budget := a.jobBudgetOf(); budget != nil {
 		why := budget.Refusal()
