@@ -274,6 +274,9 @@ func (h *Handler) repoAllowed(r *http.Request, token, key string) (allow, known 
 			return false, false
 		}
 	}
+	if passiveReadOf(r) != nil {
+		return false, false
+	}
 	allow, cache, retry := h.askRepo(r, token, key)
 	switch {
 	case !retry.IsZero():

@@ -9,6 +9,20 @@ import (
 
 const FeatureOrgLinkUnfurl = "links.unfurl"
 
+// FeatureOrgLinkPolicy advertises the organization-wide preview switch.
+const FeatureOrgLinkPolicy = "links.policy"
+
+type orgLinkPolicy struct {
+	ExternalLinkPreviews bool `json:"external_link_previews"`
+	Rev                  int  `json:"external_link_previews_rev"`
+}
+
+type orgLinkPolicyParams struct {
+	OrgConn
+	ExternalLinkPreviews *bool `json:"external_link_previews"`
+	Rev                  *int  `json:"external_link_previews_rev"`
+}
+
 type orgLinkUnfurlParams struct {
 	OrgConn
 	factory.OrgLinkUnfurl
@@ -29,6 +43,17 @@ type orgAgentLinkDismissParams struct {
 }
 
 func init() {
+	methods[FeatureOrgLinkPolicy] = orgMethod[OrgConn, orgLinkPolicy](FeatureOrgLinkPolicy, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/settings"}, nil
+	})
+	const setPolicy = "links.policy.set"
+	methods[setPolicy] = orgMethod[orgLinkPolicyParams, orgLinkPolicy](setPolicy, func(p orgLinkPolicyParams) (OrgRequest, error) {
+		if p.ExternalLinkPreviews == nil || p.Rev == nil || *p.Rev < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "send external_link_previews and external_link_previews_rev")
+		}
+		return OrgRequest{Method: http.MethodPatch, Path: "/v1/settings", Body: orgLinkPolicy{ExternalLinkPreviews: *p.ExternalLinkPreviews, Rev: *p.Rev}}, nil
+	})
+
 	methods[FeatureOrgLinkUnfurl] = orgMethod[orgLinkUnfurlParams, factory.OrgLinkPreview](FeatureOrgLinkUnfurl, func(p orgLinkUnfurlParams) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodPost, Path: "/v1/links/unfurl", Body: p.OrgLinkUnfurl}, nil
 	})

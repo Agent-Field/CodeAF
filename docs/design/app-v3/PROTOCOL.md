@@ -552,7 +552,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.intake_add` | `in.FactoryIntakeParams` | `inbox.Result` |
 | `factory.features` | `in.FactoryRef` | `FactoryFeatures` |
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
+| `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?}]}` |
 | `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
+| `org.references.summary` | `{connection, kind, id, workstream?, task?, chat?}` | `{kind, id, title, workstream?, task?, state?, step?, due?, owner?, doer?, updated_at?, updated_by?, local_time?, open_asks?, options?, progress?, repo?, author?, excerpt?}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
@@ -570,10 +572,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
 | `org.messages.mentions` | `{connection, cursor?}` | `{notifications: [{cursor, message_id, sender}], next_cursor?}` |
+| `links.policy` | `{connection}` | `{external_link_previews, external_link_previews_rev}` |
+| `links.policy.set` | `{connection, external_link_previews, external_link_previews_rev}` | `{external_link_previews, external_link_previews_rev}` (operator only) |
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
-| `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}]}` |
+| `org.people.mention_candidates` | `{connection, query?, recipient?}` | `{people: [{handle, name?}]}` |
+| `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}], truncated?}` |
 | `org.people.time_zone_get` | `{connection}` | `{time_zone, rev}` |
 | `org.people.time_zone_set` | `{connection, time_zone, rev}` | `{time_zone, rev}` for the signed-in member |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
@@ -696,6 +701,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_add` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
+| `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?}` |
+| `org.library.questions.publish` | `{connection, question}` | The published question |
+| `org.library.questions.close` | `{connection, id}` | `Empty` (author or operator) |
 | `factory.org_library_page` | `in.OrgLibraryPageParams` | the page |
 | `factory.org_library_add` | `in.OrgLibraryAddParams` | the page |
 | `factory.org_library_set` | `in.OrgLibrarySetParams` | the page |
@@ -923,6 +931,36 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+Reference summaries read existing caller-visible facts for `task`, `decision`,
+`person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
+`job`, `message` and `team`. Job ids are decimal Factory document ids.
+Message ids are decimal entry sequences in the caller-visible project
+conversation and may include its `chat` id. A chat card uses the metadata
+visible in the project's chat list. Progress is `{done, total}` for a
+stored task checklist or job step count. For an open decision pass its
+Ask id and the parent task. One-click options are offered to
+the named decider with edit rights in a live workstream. Execute a chosen
+option through `factory.org_workstream_task_answer` with `{connection, ws,
+id: task, ask: decisionId, option: optionId}`. That path rechecks current
+permissions and the current Ask.
+
+Empty teams have up to 50 suggested teammates from the visible organization
+directory, ordered by handle and excluding the caller. The suggestions add
+no members. Add a candidate through `factory.team_member_add`.
+
+Mention candidates are visible organization directory members other than the
+caller, ranked by query match and capped at 50. In a direct conversation pass
+`recipient` to return only its peer. Send the chosen handle in `mentions`
+with `org.messages.send` (or `org.messages.start` for the first message).
+A committed direct message produces one mention notification for its
+recipient, including when the handle occurs multiple times.
+
+An organization starts with external link previews disabled. An operator can
+enable them for the organization in `links.policy.set`. Send the revision returned by the last read. A stale revision returns a conflict, and each accepted policy write advances it. Every `links.unfurl`
+still requires the requesting member's matching `consent_site`. The host
+fetches public HTTPS HTML with a size limit and a six-second timeout, without
+forwarding session credentials or leaving the consented host.
 
 A task comment can name an existing private chat with a named agent using
 `agent_chat` and select a model for the reply with `model`.
@@ -1617,6 +1655,13 @@ bytes of text, at most 500 pages) is Add to Library: nothing else adds a page, a
 `from_workstream` must be one the caller can see. `_set {page, title?, body?}` and
 `_delete {page}` are the person who added it, or the operator (`changeable`). Every
 chat the server runs carries the read-only `org_library` tool beside its others.
+
+The organization Library question log contains only questions explicitly
+published by a signed-in member. Recall history stays private. Readers get up
+to 50 open questions, newest first, optionally filtered by a case-insensitive
+substring. The log holds up to 500 questions of 4000 bytes each. Repeating the
+same open question as its author returns the existing row. Closing a question
+removes it from the log.
 
 An engine whose hello carries `org_workstream_tasks` reads and changes an organization
 workstream's tasks (Workstreams v5, SPEC §2.2). Every param names the workstream `ws`
@@ -3779,11 +3824,58 @@ UTC timestamp was recorded. Older rules without that fact omit it.
 
 | method | params | result |
 |---|---|---|
-| `search.all` | `{limit_per_group, query}` | `GroupsResult2` |
+| `search.all` | `{limit_per_group, query, connection?, workstream?, include_library?, task_crew_doer?}` | `GroupsResult2` |
 
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
 result kinds omit both fields.
+
+Hits may carry `matches: [{field, start, end, section_start?}]` for
+case-insensitive query occurrences in their returned `title` or `excerpt`.
+Conversation excerpts use exact FTS matches when their source supplies them.
+The half-open offsets count UTF-16 code units in that field. In Markdown,
+`section_start` points to the enclosing heading line within the same field.
+Each field returns up to 50 ranges. Use the hit id to open the result.
+
+Organization search, people lookups and reference cards query bounded
+saved projections under one revalidated connection. In these projections
+an unavailable saved repository grant or unavailable live-only detail is
+omitted. An answer with `truncated: true` has reached a count or encoded-byte
+limit. Search applies its byte budget to the entire encoded result. It can omit
+match ranges, excerpts or lower-ranked hits to fit the frame. Work title searches
+and named mention recipients are filtered before their server limits are applied.
+Exact title matches precede prefixes and substrings. A person hit omits
+`open_asks` if the visible work projection is partial.
+
+An exact person handle precedes display-name matches throughout ranking. Person cards look up
+the handle directly. The saved Work projection selects matching owners, doers
+and visible open Asks before applying its cap. The existing
+`org.people.search` and `org.people.ask_summary` methods probe the passive
+route and use the legacy Factory reads on an explicit missing-route receipt.
+The request keeps the same captured credential across either path.
+For a directly attached tokenless Factory, a fresh solo-mode confirmation
+lets `org.people.search` return an empty directory. Its anonymous probe
+uses only the reported mode. The Ask summary can include up to 50 eligible
+Asks from the same task within the reply budget.
+
+
+With the `search.org` feature, supplying a `connection` searches only that
+organization's visible work. Results include `task`, `workstream` and `person`
+groups. An optional `workstream` limits the matching work and related Asks.
+A task hit carries `workstream` to identify its owning project. The person
+group uses the same caller authority and directory as `org.people.search`. A person hit has their directory handle as `id` and
+`open_asks`, the number of their open Asks addressed to the caller in scope.
+When a connection is supplied, each returned hit also has a one-based
+`rank` across groups. Exact titles or person handles rank first, then
+prefix matches, then substrings, then remaining hits. People lead at equal
+relevance, and remaining ties preserve the existing engine result order.
+
+With an organization connection, `include_library: true` adds a
+`library_page` group with offsets against the page's stored title and full
+`body`. Read the body via `factory.org_library_page` with the hit id.
+The organization host serves this read at
+`GET /v1/library/search?query=…&limit=…&workstream=…` under the Library's
+existing access rules and omits any private provenance the caller cannot see.
 
 With hello feature `search.jobs`, `search.all` includes a `job` group alongside
 `agent`, `crew`, `task` and `message`, including empty groups (`hits: []`).

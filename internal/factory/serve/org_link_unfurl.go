@@ -58,6 +58,14 @@ func (h *Handler) orgLinkUnfurl(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "allow link previews for this site first")
 		return
 	}
+	settings, err := h.config.Store.RunnerSettings()
+	if h.failed(w, err) {
+		return
+	}
+	if !settings.ExternalLinkPreviews {
+		h.fail(w, http.StatusForbidden, "the organization has not enabled external link previews")
+		return
+	}
 	preview, err := fetchOrgLink(r.Context(), orgLinkClient(u.Hostname()), u)
 	if err != nil {
 		h.fail(w, http.StatusBadGateway, "this site did not provide a link preview")

@@ -114,6 +114,18 @@ func (h *Handler) listOrgAgents(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	if passiveReadOf(r) != nil {
+		out := api.OrgAgentList{Agents: []api.OrgAgent{}}
+		for _, a := range agents {
+			if a.ID == r.URL.Query().Get("ref") && agentSeen(v, a) {
+				out.Agents = append(out.Agents, api.OrgAgent{ID: a.ID, Name: a.Name, Owner: a.Owner,
+					UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)})
+				break
+			}
+		}
+		h.searchRefWrite(w, out)
+		return
+	}
 	all, err := h.config.Store.Workstreams()
 	if h.failed(w, err) {
 		return
@@ -427,7 +439,17 @@ func (h *Handler) listWorkstreamAgents(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, api.WorkstreamAgentList{Agents: h.workstreamAgentRows(ws, agents)})
+	rows := h.workstreamAgentRows(ws, agents)
+	if passiveReadOf(r) != nil {
+		at := slices.IndexFunc(rows, func(a api.WorkstreamAgentRow) bool { return a.ID == r.URL.Query().Get("ref") })
+		out := api.WorkstreamAgentList{Agents: []api.WorkstreamAgentRow{}}
+		if at >= 0 {
+			out.Agents = append(out.Agents, rows[at])
+		}
+		h.searchRefWrite(w, out)
+		return
+	}
+	h.write(w, http.StatusOK, api.WorkstreamAgentList{Agents: rows})
 }
 
 func (h *Handler) addWorkstreamAgent(w http.ResponseWriter, r *http.Request) {

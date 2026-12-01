@@ -3,6 +3,7 @@ package serve
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
+	"github.com/Agent-Field/codeaf/internal/searchtext"
 )
 
 const teamHandleRefusal = "this GitHub handle is not on the factory team"
@@ -92,6 +94,7 @@ func personStatus(last time.Time, now time.Time) string {
 }
 
 func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
+	passive := passiveReadOf(r) != nil
 	out := api.People{Factory: h.factory, Mode: h.mode(), People: []api.Person{}}
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
 	if len(query) > 256 {
@@ -126,7 +129,15 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := h.now()
+	var recipient, handle string
+	if passive {
+		handle = factory.NormalizeHandle(r.URL.Query().Get("handle"))
+		recipient = factory.NormalizeHandle(r.URL.Query().Get("recipient"))
+	}
 	for _, member := range members {
+		if recipient != "" && factory.NormalizeHandle(member.Handle) != recipient || handle != "" && factory.NormalizeHandle(member.Handle) != handle {
+			continue
+		}
 		if !matches(member.Handle, member.Name) {
 			continue
 		}
@@ -142,6 +153,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		last := member.LastSeen
 		if !last.IsZero() {
 			p.LastSeen = &last
+		}
+		if passive {
+			out.People = append(out.People, p)
+			continue
 		}
 		var err error
 		p.Runners, err = h.runnerList(r, member.Handle)
@@ -171,7 +186,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	// Invited links without a bound profile name people before their first sign-in.
 	for _, tok := range h.tokenRows() {
-		if tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
+		if recipient != "" || handle != "" && factory.NormalizeHandle(tok.InvitedLogin) != handle || tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
 			continue
 		}
 		if !matches(tok.InvitedLogin, tok.InvitedName) {
@@ -181,6 +196,18 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		p := api.Person{Factory: h.factory, Handle: tok.InvitedLogin, Login: tok.InvitedLogin, Status: api.PersonInvited, Runners: []api.Runner{}, Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name = tok.InvitedName
 		out.People = append(out.People, p)
+	}
+	if passive {
+		if query != "" {
+			rank := func(p api.Person) int {
+				if strings.EqualFold(p.Handle, query) {
+					return -1
+				}
+				return min(searchtext.Relevance(p.Handle, query), searchtext.Relevance(p.Name, query))
+			}
+			slices.SortStableFunc(out.People, func(a, b api.Person) int { return rank(a) - rank(b) })
+		}
+		out.People, out.Truncated = searchRefRows(out.People, 100, searchRefBudget)
 	}
 	h.write(w, http.StatusOK, out)
 }

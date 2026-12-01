@@ -518,7 +518,6 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgTeamCollections)
 		hello = withFeature(hello, FeatureCrewsOrganizeProjectLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeApply)
-		hello = withFeature(hello, FeatureOrgPersonAskSummary)
 		hello = withFeature(hello, FeatureAfiBrief)
 		hello = withFeature(hello, FeatureAfiToday)
 		hello = withFeature(hello, FeatureAfiTodayCapture)
@@ -526,7 +525,16 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureAfiSourceConnections)
 		hello = withFeature(hello, FeatureOrgMessages)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
-		hello = withFeature(hello, FeatureOrgPeopleSearch)
+		hello = withFeature(hello, FeatureOrgLinkPolicy)
+		if _, ok := e.(FactoryOrgReadScoper); ok {
+			for _, feature := range []string{FeatureOrgTeamTeammates, FeatureOrgReferenceSummary,
+				FeatureOrgPeopleSearch, FeatureOrgMentionCandidates, FeatureOrgPersonAskSummary} {
+				hello = withFeature(hello, feature)
+			}
+			if _, ok := e.(Tidier); ok {
+				hello = withFeature(hello, FeatureOrgSearch)
+			}
+		}
 		hello = withFeature(hello, FeatureOrgPersonTimeZone)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgKnowledgeRecall)

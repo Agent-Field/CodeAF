@@ -26,6 +26,9 @@ type RunnerSettings struct {
 	// the operator turns it on: off, the factory's AI reads nothing by itself
 	// and runs only when a person clicks Read or Look closer.
 	ReadOnArrival bool `json:"read_on_arrival"`
+	// ExternalLinkPreviews allows a member to request an external preview with site consent.
+	ExternalLinkPreviews    bool `json:"external_link_previews,omitempty"`
+	ExternalLinkPreviewsRev int  `json:"external_link_previews_rev"`
 	// AgentRunner is where an organization workstream's agent runs, the
 	// operator's choice (factory.AgentRunnerDriver or factory.AgentRunnerServer).
 	// EMPTY IS NO CHOICE MADE, and stays empty when another setting is saved:

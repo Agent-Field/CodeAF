@@ -14,10 +14,12 @@ import (
 type FactorySettings = store.RunnerSettings
 
 type PatchFactorySettings struct {
-	RunnerTimeoutSeconds *int  `json:"runner_timeout_s,omitempty"`
-	KeepOutputDays       *int  `json:"keep_output_days,omitempty"`
-	KeepOutputMB         *int  `json:"keep_output_mb,omitempty"`
-	ReadOnArrival        *bool `json:"read_on_arrival,omitempty"`
+	RunnerTimeoutSeconds    *int  `json:"runner_timeout_s,omitempty"`
+	KeepOutputDays          *int  `json:"keep_output_days,omitempty"`
+	KeepOutputMB            *int  `json:"keep_output_mb,omitempty"`
+	ReadOnArrival           *bool `json:"read_on_arrival,omitempty"`
+	ExternalLinkPreviews    *bool `json:"external_link_previews,omitempty"`
+	ExternalLinkPreviewsRev *int  `json:"external_link_previews_rev,omitempty"`
 	// AgentRunner is "driver" or "server" (factory.AgentRunner*), and only
 	// one of the choices the server offers in [FactorySettingsView].
 	AgentRunner *string `json:"agent_runner,omitempty"`

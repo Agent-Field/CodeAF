@@ -13,6 +13,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
+var errLinkPolicyStale = errors.New("link preview policy changed; read it again")
+
 func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 	if !h.requireVerb(w, h.config.Store != nil) {
 		return
@@ -33,7 +35,7 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings, err := h.config.Store.ChangeRunnerSettings(func(out *api.FactorySettings) error {
-		if body.RunnerTimeoutSeconds == nil && body.KeepOutputDays == nil && body.KeepOutputMB == nil && body.ReadOnArrival == nil && body.AgentRunner == nil {
+		if body.RunnerTimeoutSeconds == nil && body.KeepOutputDays == nil && body.KeepOutputMB == nil && body.ReadOnArrival == nil && body.AgentRunner == nil && body.ExternalLinkPreviews == nil {
 			return errors.New("needs at least one runner setting")
 		}
 		if body.RunnerTimeoutSeconds != nil {
@@ -47,6 +49,16 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.ReadOnArrival != nil {
 			out.ReadOnArrival = *body.ReadOnArrival
+		}
+		if body.ExternalLinkPreviews != nil {
+			if body.ExternalLinkPreviewsRev == nil || *body.ExternalLinkPreviewsRev < 0 {
+				return errors.New("external_link_previews_rev is required")
+			}
+			if *body.ExternalLinkPreviewsRev != out.ExternalLinkPreviewsRev {
+				return errLinkPolicyStale
+			}
+			out.ExternalLinkPreviews = *body.ExternalLinkPreviews
+			out.ExternalLinkPreviewsRev++
 		}
 		if body.AgentRunner != nil {
 			choice := strings.TrimSpace(*body.AgentRunner)
@@ -63,6 +75,10 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	if errors.Is(err, errLinkPolicyStale) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		h.fail(w, 422, err.Error())
 		return

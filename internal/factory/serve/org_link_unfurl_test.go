@@ -3,12 +3,13 @@ package serve
 import (
 	"context"
 	"encoding/json"
-	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"io"
 	"net/http"
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 func TestOrgLinkUnfurlRequiresExactSiteConsent(t *testing.T) {
@@ -119,4 +120,45 @@ func TestOrgAgentLinkDismissalStaysWithThePrivateMessage(t *testing.T) {
 	if len(read.Entries) != 1 || read.Entries[0].Turn != line.Turn || !read.Entries[0].UnfurlDismissed {
 		t.Fatalf("private message preview state = %+v", read)
 	}
+}
+
+func TestOrgLinkUnfurlRequiresOperatorOptIn(t *testing.T) {
+	o := newWSOrg(t)
+	const link = "/v1/links/unfurl"
+	const settings = "/v1/settings"
+	request := json.RawMessage(`{"url":"https://example.com/story","consent_site":"example.com"}`)
+	enable := json.RawMessage(`{"external_link_previews":true,"external_link_previews_rev":0}`)
+	var view struct {
+		Enabled bool `json:"external_link_previews"`
+	}
+
+	o.do(t, "mia", "POST", link, -1, request, 403, nil)
+	o.do(t, "mia", "PATCH", settings, -1, enable, 403, nil)
+	o.do(t, "owner", "PATCH", settings, -1, enable, 200, &view)
+	if !view.Enabled {
+		t.Fatal("operator opt-in missing from the settings response")
+	}
+	restartAccessOrg(t, o)
+	view.Enabled = false
+	o.do(t, "mia", "GET", settings, -1, nil, 200, &view)
+	if !view.Enabled {
+		t.Fatal("operator opt-in did not survive restart")
+	}
+	o.do(t, "mia", "POST", link, -1, json.RawMessage(`{"url":"https://example.com/story"}`), 403, nil)
+	view.Enabled = false
+	o.do(t, "owner", "PATCH", settings, -1, json.RawMessage(`{"external_link_previews":false,"external_link_previews_rev":1}`), 200, &view)
+	if view.Enabled {
+		t.Fatal("operator opt-out missing from the settings response")
+	}
+	o.do(t, "mia", "POST", link, -1, request, 403, nil)
+}
+
+func TestLinkPolicyRejectsStaleEnableAfterOptOut(t *testing.T) {
+	o := newWSOrg(t)
+	const path = "/v1/settings"
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":true}`), 422, nil)
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":true,"external_link_previews_rev":0}`), 200, nil)
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":false,"external_link_previews_rev":1}`), 200, nil)
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":true,"external_link_previews_rev":0}`), 409, nil)
+	o.do(t, "mia", "POST", "/v1/links/unfurl", -1, json.RawMessage(`{"url":"https://example.com","consent_site":"example.com"}`), 403, nil)
 }
