@@ -661,7 +661,10 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 	limit := item.Limits.Effective().USD
 	brief := automationBrief(item, evidence)
 	if setup.cfg.automationReadOnlyBrief {
-		brief = readOnlyAutomationBrief(ctx, item)
+		brief, err = readOnlyAutomationBrief(ctx, item)
+		if err != nil {
+			return automation.Report{Outcome: automation.OutcomeYourCall, Line: err.Error()}, nil
+		}
 		ctx = morningBriefBudget(ctx, setup.cfg, item, run, limit)
 	}
 	events, err := agent.Submit(ctx, brief)
@@ -686,6 +689,9 @@ type workSetup struct {
 // setUpWork builds the run's configuration from the person's own assembly.
 func (r *automationRunner) setUpWork(item automation.Automation, run automation.Run) (workSetup, error) {
 	runDir := filepath.Join(r.root, "runs", item.ID, strconv.FormatInt(run.ID, 10))
+	if item.IsMorningBrief() {
+		runDir = filepath.Join(runDir, automation.RunConversationID(run.ID))
+	}
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return workSetup{}, err
 	}
@@ -803,6 +809,7 @@ func workReport(agent *Agent, setup workSetup, end workEnd, limit float64) (auto
 	case setup.cfg.automationReadOnlyBrief && lastWords != "":
 		// A read-only brief's final text is the deliverable. No tool report is needed.
 		out.Outcome, out.Line, out.Detail = automation.OutcomeDone, firstLineOf(lastWords), lastWords
+		out.ConversationID = setup.cfg.Place.ID()
 	default:
 		// NO REPORT, NO OUTCOME: the clock reads this as incomplete, and the
 		// last thing the run said is kept as the detail, never as the result.

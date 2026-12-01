@@ -51,9 +51,9 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	if liveMorningBriefKey == "" {
 		t.Fatal("no configured OpenRouter credential")
 	}
-	t.Setenv("CODEAF_HOME", t.TempDir())
-	seedMorningBriefTask(t, "the-project", "0123456789abcdef", "cobalt release")
-	seedMorningBriefTask(t, "another-project", "1123456789abcdef", "indigo rollout")
+	path := briefDeskFixture(t)
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release")
+	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
 	store := automationStoreFor(t)
 	item, err := store.Create(automation.Automation{
 		Title: "Morning brief", Workstream: "the-project", Workspace: t.TempDir(),
