@@ -62,108 +62,134 @@ type taskPartPlan struct {
 }
 
 func (a *Agent) taskPartPlan(ctx context.Context, runID, partID string) (taskPartPlan, error) {
-	var result taskPartPlan
+	row, err := a.partRetryRun(runID)
+	if err != nil {
+		return taskPartPlan{}, err
+	}
+	source, tasks, err := a.retainedTaskPart(runID, partID)
+	if err != nil {
+		return taskPartPlan{}, err
+	}
+	ground, at, err := partRetryCommit(ctx, row.Copy, source)
+	if err != nil {
+		return taskPartPlan{}, err
+	}
+	encoded, err := json.Marshal(tasks)
+	if err != nil {
+		return taskPartPlan{}, err
+	}
+	digest := sha256.Sum256(append(encoded, at...))
+	brief, siblings := partRetryInputs(source, tasks)
+	return taskPartPlan{source: source, brief: brief, ground: ground, at: at,
+		model: partRetryModelOf(row, source), rev: hex.EncodeToString(digest[:]), others: siblings}, nil
+}
+
+func (a *Agent) partRetryRun(runID string) (TaskNotice, error) {
 	if WorkspaceOwnershipEnabled(a.config.Place) {
-		return result, refuse(TaskRoutingUnavailable, "part retry needs a retained single-repository run")
+		return TaskNotice{}, refuse(TaskRoutingUnavailable, "part retry needs a retained single-repository run")
 	}
 	n, err := strconv.ParseUint(runID, 10, 64)
 	if err != nil || n == 0 {
-		return result, refuse(TaskRoutingNotFound, "no such run")
+		return TaskNotice{}, refuse(TaskRoutingNotFound, "no such run")
 	}
 	row, ok := a.appRunRow(n)
 	if !ok || !row.State.settled() || row.Copy == nil || row.Copy.Mode != TaskModeWorktree ||
 		row.WorkspaceSet != nil || row.Program != "" || row.Remote != nil {
-		return result, refuse(TaskRoutingNotFound, "choose a settled local run with a retained repository copy")
+		return TaskNotice{}, refuse(TaskRoutingNotFound, "choose a settled local run with a retained repository copy")
 	}
+	return row, nil
+}
+
+func (a *Agent) retainedTaskPart(runID, partID string) (plandb.Task, []*plandb.Task, error) {
 	stores, plan, closeStores := a.openPlanReadHandles()
 	defer closeStores()
 	if plan == nil {
-		return result, refuse(TaskRoutingNotFound, "the retained run plan is unavailable")
+		return plandb.Task{}, nil, refuse(TaskRoutingNotFound, "the retained run plan is unavailable")
 	}
 	store, root := planTaskIn(stores, plan.chat, runID)
 	if root == nil || store.RootID() != root.ID || !terminalStoreStatus(root.Status) {
-		return result, refuse(TaskRoutingNotFound, "the retained run plan is unavailable")
+		return plandb.Task{}, nil, refuse(TaskRoutingNotFound, "the retained run plan is unavailable")
 	}
 	tasks := store.Tasks(plandb.Filter{Chat: plan.chat})
-	if len(tasks) < 2 {
-		return result, refuse(TaskRoutingNotFound, "the run has no retained parts")
-	}
 	partID = planTaskID(partID)
-	result.others = []TaskPartOutcome{}
 	for _, task := range tasks {
-		if task.ID == partID {
-			result.source = *task
+		if task.ID == partID && task.ID != root.ID && !task.Composite && terminalStoreStatus(task.Status) &&
+			(task.Role == plandb.RoleWork || task.Role == plandb.RoleCheck) {
+			return *task, tasks, nil
 		}
 	}
-	t := result.source
-	if t.ID == "" || t.ID == root.ID || t.Composite || !terminalStoreStatus(t.Status) ||
-		(t.Role != plandb.RoleWork && t.Role != plandb.RoleCheck) {
-		return result, refuse(TaskRoutingNotFound, "choose a finished worker or checker part")
-	}
-	deps := make(map[string]bool, len(t.Dependencies))
-	for _, dep := range t.Dependencies {
+	return plandb.Task{}, nil, refuse(TaskRoutingNotFound, "choose a finished worker or checker part")
+}
+
+func partRetryInputs(part plandb.Task, tasks []*plandb.Task) (string, []TaskPartOutcome) {
+	deps := make(map[string]bool, len(part.Dependencies))
+	for _, dep := range part.Dependencies {
 		deps[dep.TaskID] = true
 	}
 	var brief strings.Builder
-	brief.WriteString(t.Description)
-	if t.Acceptance != "" {
-		fmt.Fprintf(&brief, "\n\nAcceptance: %s", t.Acceptance)
+	brief.WriteString(part.Description)
+	if part.Acceptance != "" {
+		fmt.Fprintf(&brief, "\n\nAcceptance: %s", part.Acceptance)
 	}
+	siblings := []TaskPartOutcome{}
 	for _, task := range tasks {
-		if deps[task.ID] && terminalStoreStatus(task.Status) {
+		if !terminalStoreStatus(task.Status) {
+			continue
+		}
+		if deps[task.ID] {
 			fmt.Fprintf(&brief, "\n\nRetained dependency %q (%s): %s", task.Title, task.Status, appStepText(task.Result))
 			if task.Error != "" {
 				fmt.Fprintf(&brief, "\n%s", appStepText(task.Error))
 			}
 		}
-		if task.ID != t.ID && task.ParentID == t.ParentID && terminalStoreStatus(task.Status) {
-			result.others = append(result.others, TaskPartOutcome{
+		if task.ID != part.ID && task.ParentID == part.ParentID {
+			siblings = append(siblings, TaskPartOutcome{
 				ID: planStoreID(task.ID), State: string(task.Status), Result: task.Result, Error: task.Error,
 			})
 		}
 	}
-	result.brief = brief.String()
-	result.model = t.Model
-	if result.model == "" && row.Crew != nil {
-		if t.Role == plandb.RoleCheck {
-			result.model = row.Crew.Seat(crewroute.Checker).Send
+	return brief.String(), siblings
+}
+
+func partRetryModelOf(row TaskNotice, part plandb.Task) string {
+	model := part.Model
+	if model == "" && row.Crew != nil {
+		if part.Role == plandb.RoleCheck {
+			model = row.Crew.Seat(crewroute.Checker).Send
 		} else {
-			result.model = row.Crew.Seat(crewroute.Worker).Send
+			model = row.Crew.Seat(crewroute.Worker).Send
 		}
 	}
-	if result.model == "" && row.CrewState != nil {
-		result.model = row.CrewState.OneModel
+	if model == "" && row.CrewState != nil {
+		model = row.CrewState.OneModel
 	}
-	if result.model == "" && t.Role == plandb.RoleWork {
-		result.model = row.Model
+	if model == "" && part.Role == plandb.RoleWork {
+		model = row.Model
 	}
-	result.ground = row.Copy.Ground
-	if result.ground == "" {
-		result.ground = row.Copy.Root
+	return model
+}
+
+func partRetryCommit(ctx context.Context, copy *TaskCopyRecord, part plandb.Task) (ground, at string, err error) {
+	ground = copy.Ground
+	if ground == "" {
+		ground = copy.Root
 	}
 	// Workers and checkers both need the retained checkout, including work
 	// already committed by their siblings. The quote binds the resolved commit.
-	ref := row.Copy.CheckBase
-	if row.Copy.Branch != "" {
-		ref = "refs/heads/" + row.Copy.Branch
-	} else if t.Role == plandb.RoleCheck || len(t.Dependencies) != 0 {
+	ref := copy.CheckBase
+	if copy.Branch != "" {
+		ref = "refs/heads/" + copy.Branch
+	} else if part.Role == plandb.RoleCheck || len(part.Dependencies) != 0 {
 		ref = ""
 	}
-	if ref == "" || result.ground == "" {
-		return result, refuse(TaskRoutingUnavailable, "the retained run has no source commit")
+	if ref == "" || ground == "" {
+		return "", "", refuse(TaskRoutingUnavailable, "the retained run has no source commit")
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", result.ground, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", ground, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Output()
 	if err != nil {
-		return result, refuse(TaskRoutingUnavailable, "the retained run's source commit is unavailable")
+		return "", "", refuse(TaskRoutingUnavailable, "the retained run's source commit is unavailable")
 	}
-	result.at = strings.TrimSpace(string(out))
-	encoded, err := json.Marshal(tasks)
-	if err != nil {
-		return result, err
-	}
-	digest := sha256.Sum256(append(encoded, result.at...))
-	result.rev = hex.EncodeToString(digest[:])
-	return result, nil
+	return ground, strings.TrimSpace(string(out)), nil
 }
 
 func (a *Agent) rerunTaskPart(ctx context.Context, id string, p TaskPartRetry) (TaskRoutingResult, error) {
@@ -185,83 +211,118 @@ func (a *Agent) rerunTaskPart(ctx context.Context, id string, p TaskPartRetry) (
 	if err != nil {
 		return TaskRoutingResult{}, err
 	}
+	return a.quoteOrStartTaskPart(ctx, id, p, part)
+}
+
+func (a *Agent) quoteOrStartTaskPart(ctx context.Context, id string, p TaskPartRetry, part taskPartPlan) (TaskRoutingResult, error) {
 	if (p.Revision != "" || !p.Estimate) && p.Revision != part.rev {
 		return TaskRoutingResult{}, refuse(TaskRoutingBadAction, "stale part revision; read the estimate again")
 	}
-	in, out, known := a.partRetryPrice(part.model)
-	if !known {
-		return TaskRoutingResult{}, refuse(TaskRoutingUnavailable, "the part has no available priced model")
-	}
-	if err := a.admitPartModel(part); err != nil {
+	usd, err := a.priceTaskPartRetry(part, p.CapUSD)
+	if err != nil {
 		return TaskRoutingResult{}, err
 	}
-	usd := in*(8000+float64(len(part.brief))/4) + out*2000
-	limit, _ := config.CrewTaskSpendCap(a.config.ProfileDir)
-	if p.CapUSD < usd || (limit > 0 && p.CapUSD > limit) {
-		return TaskRoutingResult{}, refuse(TaskRoutingBadAction, "the retry cap does not fit the estimate or task limit")
-	}
 	result := TaskPartRetryResult{Revision: part.rev, Model: part.model, USD: usd, Siblings: part.others}
-	book := &a.taskRouting
 	now := a.taskClockNow()
 	want := taskPartQuote{run: id, revision: part.rev, part: p.PartID, model: part.model, cap: p.CapUSD}
 	if p.Estimate {
-		for id, q := range book.partQuotes {
-			if !now.Before(q.expires) {
-				delete(book.partQuotes, id)
-			}
-		}
-		if len(book.partQuotes) >= 128 {
-			return TaskRoutingResult{}, refuse(TaskRoutingBusy, "too many pending part estimates")
-		}
-		if book.partQuotes == nil {
-			book.partQuotes = make(map[string]taskPartQuote)
-		}
-		var token [16]byte
-		if _, err := rand.Read(token[:]); err != nil {
+		if err := a.keepPartQuote(now, want, &result); err != nil {
 			return TaskRoutingResult{}, err
 		}
-		want.expires = now.Add(2 * time.Minute)
-		result.QuoteID, result.ExpiresAt = hex.EncodeToString(token[:]), want.expires
-		book.partQuotes[result.QuoteID] = want
 		return TaskRoutingResult{Part: &result}, nil
 	}
+	book := &a.taskRouting
 	quote, exists := book.partQuotes[p.QuoteID]
 	want.expires = quote.expires
 	if !exists || quote != want || !now.Before(quote.expires) {
 		return TaskRoutingResult{}, refuse(TaskRoutingBadAction, "approve a current quote for this part")
 	}
+	result.Attempt, err = a.startTaskPartRetry(ctx, want, part)
+	if err != nil {
+		return TaskRoutingResult{}, err
+	}
+	delete(book.partQuotes, p.QuoteID)
+	return TaskRoutingResult{Part: &result}, nil
+}
+
+func (a *Agent) priceTaskPartRetry(part taskPartPlan, capUSD float64) (float64, error) {
+	in, out, known := a.partRetryPrice(part.model)
+	if !known {
+		return 0, refuse(TaskRoutingUnavailable, "the part has no available priced model")
+	}
+	if err := a.admitPartModel(part); err != nil {
+		return 0, err
+	}
+	usd := in*(8000+float64(len(part.brief))/4) + out*2000
+	limit, _ := config.CrewTaskSpendCap(a.config.ProfileDir)
+	if capUSD < usd || (limit > 0 && capUSD > limit) {
+		return 0, refuse(TaskRoutingBadAction, "the retry cap does not fit the estimate or task limit")
+	}
+	return usd, nil
+}
+
+func (a *Agent) keepPartQuote(now time.Time, quote taskPartQuote, result *TaskPartRetryResult) error {
+	book := &a.taskRouting
+	for id, q := range book.partQuotes {
+		if !now.Before(q.expires) {
+			delete(book.partQuotes, id)
+		}
+	}
+	if len(book.partQuotes) >= 128 {
+		return refuse(TaskRoutingBusy, "too many pending part estimates")
+	}
+	if book.partQuotes == nil {
+		book.partQuotes = make(map[string]taskPartQuote)
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
+	quote.expires = now.Add(2 * time.Minute)
+	result.QuoteID, result.ExpiresAt = hex.EncodeToString(token[:]), quote.expires
+	book.partQuotes[result.QuoteID] = quote
+	return nil
+}
+
+func (a *Agent) startTaskPartRetry(ctx context.Context, quote taskPartQuote, part taskPartPlan) (uint64, error) {
 	engine, g := chatRunEngine, a.graph()
 	if engine == nil || g == nil || g.planPath() == "" {
-		return TaskRoutingResult{}, errRunRoadUnavailable
+		return 0, errRunRoadUnavailable
 	}
+	admission, err := a.partRetryAdmission(g, quote.cap)
+	if err != nil {
+		return 0, err
+	}
+	stand := taskStand{dir: part.ground, mode: TaskModeWorktree, frozen: part.at}
+	if why := standHeldRefusal(stand, a.config.Workspace); why != "" {
+		return 0, refuse(TaskRoutingBusy, "%s", why)
+	}
+	id := g.reserve()
+	retry := &plandb.PartRetry{Run: quote.run, Part: part.source.ID, Role: part.source.Role, Model: part.model, USD: quote.cap,
+		Checks: part.source.Checks}
+	ctx = context.WithValue(context.WithoutCancel(ctx), taskPartRetryContext{}, retry)
+	if _, err := a.startAdmittedBeltRun(ctx, engine, g, g.planPath(), strconv.FormatUint(id, 10), id,
+		"Retry "+part.source.Title, part.brief, stand, "", nil, nil, admission); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+func (a *Agent) partRetryAdmission(g *TaskGraph, capUSD float64) (RunAdmission, error) {
 	a.beltMu.Lock()
 	busy := a.beltRun != nil
 	a.beltMu.Unlock()
 	if busy {
-		return TaskRoutingResult{}, refuse(TaskRoutingBusy, "wait for the current run before retrying a part")
+		return nil, refuse(TaskRoutingBusy, "wait for the current run before retrying a part")
 	}
 	admission := newRunAdmission(a.config.TaskMaxLoad, a.config.TaskMinFreeMB, a.config.ProfileDir, g.lanes)
 	if admission != nil && !admission.MayStart() {
-		return TaskRoutingResult{}, refuse(TaskRoutingBusy, "this machine cannot start another run now")
+		return nil, refuse(TaskRoutingBusy, "this machine cannot start another run now")
 	}
-	if remaining := a.railCap(0); remaining > 0 && p.CapUSD > remaining-a.Usage().CostUSD {
-		return TaskRoutingResult{}, refuse(TaskRoutingBadAction, "the retry cap exceeds the remaining conversation allowance")
+	if rail := a.railCap(0); rail > 0 && capUSD > rail-a.Usage().CostUSD {
+		return nil, refuse(TaskRoutingBadAction, "the retry cap exceeds the remaining conversation allowance")
 	}
-	idNew := g.reserve()
-	stand := taskStand{dir: part.ground, mode: TaskModeWorktree, frozen: part.at}
-	if why := standHeldRefusal(stand, a.config.Workspace); why != "" {
-		return TaskRoutingResult{}, refuse(TaskRoutingBusy, "%s", why)
-	}
-	retry := &plandb.PartRetry{Run: id, Part: part.source.ID, Role: part.source.Role, Model: part.model, USD: p.CapUSD,
-		Checks: part.source.Checks}
-	ctx = context.WithValue(context.WithoutCancel(ctx), taskPartRetryContext{}, retry)
-	if _, err := a.startAdmittedBeltRun(ctx, engine, g, g.planPath(), strconv.FormatUint(idNew, 10), idNew,
-		"Retry "+part.source.Title, part.brief, stand, "", nil, nil, admission); err != nil {
-		return TaskRoutingResult{}, err
-	}
-	delete(book.partQuotes, p.QuoteID)
-	result.Attempt = idNew
-	return TaskRoutingResult{Part: &result}, nil
+	return admission, nil
 }
 
 type taskPartRetryContext struct{}
@@ -311,24 +372,7 @@ func (c partRetryCompleter) CompleteWithMessages(ctx context.Context, messages [
 	if wire == "" {
 		wire = c.model
 	}
-	ctx, err := provider.WithActualAttemptObserver(ctx, partRetryModel(wire))
-	if err != nil {
-		return nil, err
-	}
+	ctx = provider.WithRequiredModel(ctx, wire)
 	ctx = context.WithValue(ctx, conversationModelsKey{}, ConversationModels{Main: c.model})
-	return c.agent.completeWithModel(ctx, purposeInherited, messages, c.model, append(options, ai.WithModel(c.model))...)
+	return c.agent.completeWithModel(ctx, purposeInherited, messages, c.model, options...)
 }
-
-type partRetryModel string
-
-func (m partRetryModel) BeforeAttempt(_ context.Context, info provider.ActualAttemptInfo) (provider.ActualAttemptToken, error) {
-	if info.SelectedModel != string(m) {
-		return nil, refuse(TaskRoutingUnavailable, "the approved model is unavailable for this part")
-	}
-	return partRetryModelReceipt{}, nil
-}
-
-type partRetryModelReceipt struct{}
-
-func (partRetryModelReceipt) EndTransport(provider.TransportEnd)             {}
-func (partRetryModelReceipt) ObserveFinancial(provider.FinancialObservation) {}
