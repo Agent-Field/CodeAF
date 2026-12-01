@@ -13,6 +13,12 @@ import (
 )
 
 func TestRatifiedMorningBriefCompletesWithAskAndNoTools(t *testing.T) {
+	for _, status := range []automation.Status{automation.StatusActive, automation.StatusPaused, automation.StatusFinished} {
+		t.Run(string(status), func(t *testing.T) { checkRatifiedMorningBrief(t, status) })
+	}
+}
+
+func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	store := automationStoreFor(t)
 	item, err := store.Create(automation.Automation{
 		Title: "Morning brief", Workspace: t.TempDir(), Workstream: "the-project", CreatedBy: automation.PersonCreator(), AnswersIn: automation.ScopeNotHere,
@@ -26,6 +32,7 @@ func TestRatifiedMorningBriefCompletesWithAskAndNoTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	item.Status = status
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
 		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask"}, nil
 	}, store.Root()).(*automationRunner)

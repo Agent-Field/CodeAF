@@ -711,8 +711,15 @@ func (r *automationRunner) setUpWork(item automation.Automation, run automation.
 	if item.Action.MorningBriefProject != "" && !item.IsMorningBrief() {
 		return workSetup{refused: "the Morning brief's project scope changed; create and approve a new brief"}, nil
 	}
-	if item.Status == automation.StatusActive && item.IsMorningBrief() {
-		cfg = morningBriefConfig(cfg, runDir)
+	if item.IsMorningBrief() {
+		// Taking a due one-time brief finishes its schedule before this run
+		// starts. A person can also explicitly run a paused brief.
+		switch item.Status {
+		case automation.StatusActive, automation.StatusPaused, automation.StatusFinished:
+			cfg = morningBriefConfig(cfg, runDir)
+		default:
+			return workSetup{refused: "the Morning brief has not been approved to run"}, nil
+		}
 	}
 	report := &AutomationRun{}
 	cfg.AutomationRun = report
