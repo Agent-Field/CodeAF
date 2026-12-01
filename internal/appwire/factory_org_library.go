@@ -67,6 +67,8 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgLibrary)
+		hello = withFeature(hello, FeatureOrgSkillsCatalog)
+		hello = withFeature(hello, FeatureOrgSkillsRead)
 	}
 	return hello
 }

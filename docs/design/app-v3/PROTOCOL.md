@@ -679,6 +679,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
+| `skills.org_catalog` | `in.OrgSkillsCatalogParams` | `api.OrgSkillCatalog` |
+| `skills.read` | `in.OrgSkillReadParams` | `api.OrgSkill` |
 | `factory.org_invite_copy` | `in.OrgInviteParams` | `api.InviteCopy` |
 | `factory.org_person_sessions` | `in.OrgPersonSessionsParams` | `api.PersonSessions` |
 | `factory.org_person_session_revoke` | `in.OrgPersonSessionRevokeParams` | `api.PersonSessionRevoked` |
