@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 )
 
 // ReadSessionTasks is every task one conversation's checkpoint holds — running,
@@ -119,4 +120,50 @@ func NeedsProcessRecovery(sessionFile string) bool {
 // the person or model. Announcing that landing does not answer its question.
 func taskNeedsAttention(state TaskState) bool {
 	return !state.settled() || state == TaskUnverified
+}
+
+// ReadTaskMediaPage takes only the display facts of a managed node from its
+// owning checkpoint and its own journal. It never opens the conversation.
+func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
+	document, ok := loadTaskCheckpoint(taskCheckpointPath(transcript))
+	if !ok {
+		return AppTaskView{}
+	}
+	for _, node := range document.Nodes {
+		if node.ID != id || node.Kind == TaskKindJob || node.Kind == TaskKindQuick {
+			continue
+		}
+		view := AppTaskView{Title: node.Title}
+		folder := DirOf(transcript)
+		journal := node.Journal
+		for _, dir := range []string{
+			(Place{Dir: folder, Owned: true}).NodeJournals(),
+			filepath.Join(LooseTasksRoot(), filepath.Base(folder)),
+		} {
+			path := journal
+			if path == "" {
+				path = findTaskJournal(dir, id)
+			}
+			if dir == "" || path == "" || filepath.Dir(path) != dir {
+				continue
+			}
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			root, rootErr := filepath.EvalSymlinks(dir)
+			if rootErr != nil || root != dir {
+				continue
+			}
+			record := ReadTranscript(path)
+			if record.Unreadable != "" {
+				break
+			}
+			view.Steps = appStepsOfRecord(record)
+			view.Step = len(view.Steps)
+			break
+		}
+		return view
+	}
+	return AppTaskView{}
 }

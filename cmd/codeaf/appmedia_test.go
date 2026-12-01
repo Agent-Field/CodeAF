@@ -376,3 +376,76 @@ func TestMediaGetEmitsOnlyCompleteRecordedProvenance(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
+	conv := &fakeConversation{appTasks: []session.AppTaskView{{
+		ID: "31", Title: "Review launch", Step: 4, Steps: []session.AppTaskStep{
+			{Call: "first", Target: "Read brief"}, {Call: "cover", Target: "Draft cover"},
+			{Call: "third", Target: "Check artwork"}, {Call: "last", Target: "Publish"},
+		},
+	}}}
+	backend, _, agent := workBackend(t, conv)
+	index := filepath.Join(t.TempDir(), "artifacts.jsonl")
+	old := appMediaIndex
+	appMediaIndex = func() string { return index }
+	t.Cleanup(func() { appMediaIndex = old })
+	id, _, err := backend.mediaScope(agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(agent.Workspace, "cover.png")
+	fact := session.GeneratedMedia(file, writePNG(t, file, 1, 1), "model")
+	fact.TaskID, fact.StepID = id+":31", "cover"
+	source := session.RecordMedia(index, session.Artifact{Path: file, Session: id, Title: "Cover", Kind: "image", Created: time.Now()}, fact)
+	foreignFile := filepath.Join(agent.Workspace, "foreign.png")
+	foreign := session.GeneratedMedia(foreignFile, writePNG(t, foreignFile, 1, 1), "model")
+	foreign.TaskID, foreign.StepID = "another-chat:31", "cover"
+	foreignID := session.RecordMedia(index, session.Artifact{Path: foreignFile, Session: id, Title: "Foreign", Kind: "image", Created: time.Now()}, foreign)
+
+	if source == "" || foreignID == "" {
+		t.Fatal("fixture media was not recorded")
+	}
+	for _, method := range []string{"media.list", "media.get"} {
+		for _, row := range []struct {
+			id         string
+			wantLabels bool
+		}{{source, true}, {foreignID, false}} {
+			params, _ := json.Marshal(map[string]string{"agent": agent.ID, "source": row.id})
+			if method == "media.list" {
+				params, _ = json.Marshal(map[string]string{"agent": agent.ID})
+			}
+			reply, err := appwire.Call(backend, method, params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(reply)
+			type labels struct {
+				ID      string `json:"id"`
+				Task    string `json:"task_title"`
+				Step    string `json:"step_title"`
+				Ordinal int    `json:"step_ordinal"`
+				Count   int    `json:"step_count"`
+			}
+			var result struct {
+				Source  labels   `json:"source"`
+				Sources []labels `json:"sources"`
+			}
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+			got := result.Source
+			for _, candidate := range result.Sources {
+				if candidate.ID == row.id {
+					got = candidate
+				}
+			}
+			want := labels{ID: row.id}
+			if row.wantLabels {
+				want = labels{row.id, "Review launch", "Draft cover", 2, 4}
+			}
+			if got != want {
+				t.Errorf("%s source = %+v, want %+v", method, got, want)
+			}
+		}
+	}
+}

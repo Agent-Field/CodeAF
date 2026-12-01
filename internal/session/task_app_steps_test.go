@@ -349,3 +349,41 @@ func writeStepJournal(t *testing.T, path string) {
 		t.Fatalf("the written journal shaped %d steps, want two — the fixture is wrong, not the reader", len(steps))
 	}
 }
+
+func TestTaskMediaPageReadsOwnedJournalWithNoLiveConversation(t *testing.T) {
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "history.jsonl")
+	journals := (Place{Dir: dir, Owned: true}).NodeJournals()
+	if err := os.MkdirAll(journals, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(journals, "run_31.jsonl")
+	writeStepJournal(t, path)
+	node := taskRecord{
+		ID: 31, Title: "Review launch", Brief: "Review the launch", Acceptance: "Checks pass",
+		State: TaskDone, Journal: path,
+	}
+	checkpoint := taskCheckpointPath(transcript)
+	save := func() {
+		t.Helper()
+		raw, err := json.Marshal(taskDocument{Type: taskDocumentType, Version: taskFileVersion, Seq: 31, Nodes: []taskRecord{node}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(checkpoint, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	view := ReadTaskMediaPage(transcript, 31)
+	if view.Title != "Review launch" || view.Step != 2 || len(view.Steps) != 2 || view.Steps[1].Call != "c2" {
+		t.Fatalf("saved task view = %+v", view)
+	}
+	node.Journal = filepath.Join(t.TempDir(), "foreign.jsonl")
+	writeStepJournal(t, node.Journal)
+	save()
+	view = ReadTaskMediaPage(transcript, 31)
+	if view.Title != "Review launch" || len(view.Steps) != 0 {
+		t.Fatalf("foreign task journal disclosed steps: %+v", view)
+	}
+}

@@ -3336,7 +3336,10 @@ removes them. The engine keeps them in memory for its lifetime and the chat's
 
 A media source may carry `task_id` (the recorded task reference, as in task reads) and `step_id`
 (the producer's step ID). Both are present only when recorded together at the
-task's tool invocation.
+task's tool invocation. In `media.list` and `media.get`, `task_title` and
+`step_title` are display words read from the same conversation's task record.
+`step_ordinal` is one-based. It accompanies `step_count` when the current
+task record supplies the complete step sequence and names the recorded call.
 
 ## members methods
 
