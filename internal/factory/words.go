@@ -289,16 +289,28 @@ func ModelID(id string) bool {
 	return utf8.RuneCountInString(id) <= ModelIDMost && !strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r == 0x7f })
 }
 
-// readOnlyWords are the ways a person says a whole ask is to change nothing:
-// read only, make no changes, change nothing, or do not (or without) change
-// anything or any code. A narrower don't (`don't change the public API`) is
-// a constraint on a change, not this.
-var readOnlyWords = regexp.MustCompile(`\bread[- ]?only\b|\bmak(?:e|ing) no (?:code )?changes?\b|\bchange nothing\b|` +
-	`\b(?:do not|don't|dont|without) (?:chang|modify|modifi|edit|touch|writ)(?:e|es|ing)? (?:anything|any (?:code|files?))\b`)
+// readOnlyWords are the ways a person says the whole ask is to change
+// nothing: make no changes, change nothing, do not (or without) change
+// anything or any code, and read-only said of the work itself (a read-only
+// review, "read only:" leading a sentence, "(read-only)", "keep it read-only").
+// Read-only said of a thing (the read-only flag, make the cache read-only, a
+// read-only mode) asks for a change to it, and a narrower don't (`don't change
+// the public API`) is a constraint on a change: neither is this.
+var readOnlyWords = regexp.MustCompile(`\bmak(?:e|ing) no (?:code )?changes?\b|\bchange nothing\b|` +
+	`\b(?:do not|don't|dont|without) (?:chang|modify|modifi|edit|touch|writ)(?:e|es|ing)? (?:anything|any (?:code|files?))\b|` +
+	`\bread[- ]?only (?:review|audit|investigation|analysis|look|pass|check|question|research|exploration|inspection|walkthrough|survey|task|job|ask|run)\b|` +
+	`(?:^|[.!?;\n]\s*)read[- ]?only\s*[:—–]|\(read[- ]?only\)|` +
+	`\b(?:keep|leave|stay|stays|staying) (?:it |this |everything )?read[- ]?only\b|\b(?:this|it) is read[- ]?only\b`)
 
-// ReadOnlyAsk says whether words ask for a change to nothing ([readOnlyWords]).
+// quotedWords are words a person quotes: a name or a message they mean, not
+// what they ask.
+var quotedWords = regexp.MustCompile("\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`|(?:^|[\\s(])'[^'\n]*'")
+
+// ReadOnlyAsk says whether words ask for a change to nothing ([readOnlyWords]),
+// leaving out what they quote.
 func ReadOnlyAsk(words string) bool {
-	return readOnlyWords.MatchString(strings.ToLower(strings.ReplaceAll(words, "’", "'")))
+	words = strings.ToLower(strings.ReplaceAll(words, "’", "'"))
+	return readOnlyWords.MatchString(quotedWords.ReplaceAllString(words, " "))
 }
 
 // ReadOnlyHoldReason is why [HoldReadOnlyAsk] held a job.
@@ -313,6 +325,9 @@ func ReadOnlyHeld(it Item) bool {
 // its write step, which must change something: NO PIPELINE ENDS A RUN WITH NO
 // CHANGE, so the job waits for its person as a start rule holds one (start it
 // anyway, change its pipeline, or drop it). It reports whether it held it.
+// IT IS DECIDED ON THE SELECTED PIPELINE: a caller holds a job once its
+// stages are the ones it will run, and a pipeline with no write step that is
+// on can end with no change, so it is never held.
 func HoldReadOnlyAsk(it *Item) bool {
 	if it.State != StateNew || it.Stream != nil || it.QKind != "" {
 		return false

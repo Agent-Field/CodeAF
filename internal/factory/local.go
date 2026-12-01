@@ -217,6 +217,11 @@ func LocalSeam(st ItemStore, started time.Time, opts ...LocalOption) Seam {
 			if err := stamp(&it); err != nil {
 				return Item{}, err
 			}
+			// Held on the stamped pipeline, a job waits for its person and
+			// is not queued.
+			if HoldReadOnlyAsk(&it) {
+				return it, nil
+			}
 			if err := runner.PrepareNewLaunch(ctx, &it, now); err != nil {
 				return Item{}, err
 			}
@@ -665,7 +670,6 @@ func localJob(repo, title, text string, now time.Time, recipe Recipe) (Item, err
 		Stages:           CopyStages(recipe.For(KindIssue)),
 		SelectedPipeline: "default",
 	}
-	HoldReadOnlyAsk(&it)
 	return it, nil
 }
 
@@ -735,6 +739,7 @@ func localNew(st ItemStore, repo, words string, now time.Time, recipe Recipe) (i
 		}
 		it.Stages[i].Effort = c.Effort
 	}
+	HoldReadOnlyAsk(&it)
 	made, err := st.Create(it)
 	if err != nil {
 		return 0, err
