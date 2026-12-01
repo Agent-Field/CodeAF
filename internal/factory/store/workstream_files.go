@@ -378,13 +378,11 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
 }
 
-// ErrFileBackingMove refuses a cross-project move whose backing data is stored separately.
-var ErrFileBackingMove = errors.New("organize can move documents, uploads, links and shortcuts; a canvas or an imported source needs its own move")
-
 type FileMoveGuard struct {
 	SourceRev, DestinationRev int
 	Revisions                 map[string]int
 	Preview                   bool
+	CheckCanvas               func(factory.OrgCanvas) error
 }
 
 func (st *Store) OrganizeWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard FileMoveGuard) ([]factory.WorkstreamFile, error) {
@@ -421,6 +419,9 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 		}
 		var pages []string
+		var canvases factory.OrgCanvases
+		var backingChanged, canvasesChanged bool
+		fromWS, toWS := workstreams[from], workstreams[to]
 		for _, id := range ids {
 			f, ok := src[id]
 			if !ok || f.DeletedAt != nil {
@@ -437,8 +438,63 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 					return ErrFileStale
 				}
 				chatOutput := f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat
-				if !chatOutput && (f.CanvasID != "" || f.Source != "") {
-					return ErrFileBackingMove
+				if f.Source != "" {
+					at := slices.IndexFunc(fromWS.Sources, func(source factory.WorkstreamSource) bool { return source.ID == f.Source })
+					if at < 0 {
+						return ErrFileGone
+					}
+					source := fromWS.Sources[at]
+					chatOutput = chatOutput || source.Kind == "chat"
+					if !chatOutput {
+						if slices.ContainsFunc(toWS.Sources, func(s factory.WorkstreamSource) bool { return s.ID == source.ID }) {
+							return ErrFileIDTaken
+						}
+						if !guard.Preview {
+							fromWS.Sources = slices.Delete(slices.Clone(fromWS.Sources), at, at+1)
+							toWS.Sources = append(slices.Clone(toWS.Sources), source)
+							backingChanged = true
+						}
+					}
+				}
+				if !chatOutput && f.CanvasID != "" {
+					if canvases == nil {
+						canvases, err = st.readCanvases(tx)
+						if err != nil {
+							return err
+						}
+					}
+					canvas, ok := canvases[f.CanvasID]
+					if !ok || canvas.Workstream != from {
+						return ErrFileGone
+					}
+					if guard.CheckCanvas == nil {
+						return ErrFileGone
+					}
+					if err := guard.CheckCanvas(canvas); err != nil {
+						return err
+					}
+					if !guard.Preview {
+						canvas.Workstream, canvas.UpdatedBy = to, by
+						if !canvas.AgentCreated && !(canvas.PolicyPrivate && canvas.Private) {
+							canvas.Owner = toWS.Owner
+						}
+						if toWS.Private || toWS.Space || canvas.PolicyPrivate && canvas.Private {
+							canvas.Shares = nil
+							if _, err := dropGrantsOn(tx, "canvas", canvas.ID); err != nil {
+								return err
+							}
+						}
+						parent := "workstream"
+						if toWS.Space {
+							parent = "space"
+						}
+						if _, err := tx.Exec(`UPDATE resources SET parent_kind=?, parent_id=?, owner_kind=?, owner_id=? WHERE kind='canvas' AND id=?`,
+							parent, to, canvas.Owner.Kind, canvas.Owner.ID, canvas.ID); err != nil {
+							return err
+						}
+						canvases[canvas.ID] = canvas
+						canvasesChanged, backingChanged = true, true
+					}
 				}
 				if !chatOutput && f.Kind == factory.FileDocument {
 					samePage := func(p factory.WorkstreamPage) bool { return p.ID == f.PageID }
@@ -483,7 +539,7 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				pages = append(pages, f.PageID)
 			}
 		}
-		if len(pages) == 0 {
+		if len(pages) == 0 && !backingChanged {
 			return nil
 		}
 		if workstreams == nil {
@@ -511,8 +567,14 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 		}
 		if guard != nil {
+			a.Sources, b.Sources = fromWS.Sources, toWS.Sources
 			a.Rev++
 			b.Rev++
+		}
+		if canvasesChanged {
+			if err := putCanvases(tx, canvases); err != nil {
+				return err
+			}
 		}
 		if err := putWorkstream(tx, normalizeWorkstream(a)); err != nil {
 			return err

@@ -3,11 +3,14 @@ package serve
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 func fileNamed(t *testing.T, files []api.WorkstreamFile, name string) api.WorkstreamFile {
@@ -366,4 +369,61 @@ func TestOrganizeSuggestsAVisibleDestinationWithoutMovingFiles(t *testing.T) {
 	}
 	p.Confirmed = true
 	o.do(t, "santosh", "POST", path+"/organize", -1, p, 422, nil)
+}
+
+func TestOrganizeMovesCanvasAndImportedSourceBackingRecords(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Old", Sources: []factory.WorkstreamSource{
+		{ID: "source1", Kind: "url", Ref: "https://example.com/spec", Title: "Source notes"},
+	}})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "New"})
+	const canvas = "cv_demo01234567"
+	legacy, err := json.Marshal(factory.OrgCanvases{canvas: {
+		ID: canvas, Workstream: src.ID, Owner: src.Owner,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.st.Root(), store.CanvasesFile), legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var before api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &before)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{To: dst.ID}, SourceRev: src.Rev,
+		DestinationRev: dst.Rev, Revisions: map[string]int{}}
+	for _, f := range before.Files {
+		if f.CanvasID == canvas || f.Source == "source1" {
+			p.Files = append(p.Files, f.ID)
+			p.Revisions[f.ID] = f.Rev
+		}
+	}
+	if len(p.Files) != 2 {
+		t.Fatalf("expected two backed files, got %+v", before.Files)
+	}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, nil)
+	p.Confirmed = true
+	var receipt api.OrganizeFilesResult
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, &receipt)
+	if len(receipt.Receipts) != 2 || receipt.Receipts[0].Action != "moved" || receipt.Receipts[1].Action != "moved" {
+		t.Fatalf("expected both moves: %+v", receipt)
+	}
+	var from, to api.Workstream
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &from)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &to)
+	if len(from.Sources) != 0 || len(to.Sources) != 1 || to.Sources[0].ID != "source1" {
+		t.Fatalf("source backing did not move: %+v -> %+v", from.Sources, to.Sources)
+	}
+	var resource api.OrgResource
+	o.do(t, "santosh", "GET", "/v1/resources/canvas/"+canvas, -1, nil, 200, &resource)
+	if resource.Parent == nil || resource.Parent.ID != dst.ID {
+		t.Fatalf("canvas access did not follow it: %+v", resource)
+	}
+	var after api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &after)
+	for _, f := range after.Files {
+		if f.CanvasID == canvas || f.Source == "source1" {
+			t.Fatalf("a fold resurrected a moved file: %+v", f)
+		}
+	}
 }

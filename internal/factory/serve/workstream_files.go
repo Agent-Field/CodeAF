@@ -18,6 +18,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -95,20 +96,31 @@ func (h *Handler) foldFiles(ws factory.OrgWorkstream) (map[string]factory.Workst
 	// kept list, drawn as its Decisions row (screen 12); a second, empty page
 	// of that name was one more thing called Decisions that every chat opened
 	// and found blank (live E6b, B4).
-	var canvases []factory.OrgCanvas
-	if all, err := st.Canvases(); err == nil {
+
+	var purged []factory.WorkstreamFile
+	files, err := st.EditWorkstreamFiles(ws.ID, now.Format(time.RFC3339Nano), func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
+		// Use the backing records current under the file writer lock. A
+		// concurrent fold can never recreate a file Organize just moved.
+		current, ok, err := st.Workstream(ws.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			return nil, false, errWorkstreamGone
+		}
+		ws = current
+		all, err := st.Canvases()
+		if err != nil {
+			return nil, false, err
+		}
+		var canvases []factory.OrgCanvas
 		for _, c := range all {
 			if c.Workstream == ws.ID {
 				canvases = append(canvases, c)
 			}
 		}
-	} else {
-		return nil, err
-	}
-	slices.SortFunc(canvases, func(a, b factory.OrgCanvas) int { return a.CreatedAt.Compare(b.CreatedAt) })
+		slices.SortFunc(canvases, func(a, b factory.OrgCanvas) int { return a.CreatedAt.Compare(b.CreatedAt) })
 
-	var purged []factory.WorkstreamFile
-	files, err := st.EditWorkstreamFiles(ws.ID, now.Format(time.RFC3339Nano), func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
 		var changed []string
 		pages, sources, canvasRefs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		for id, f := range files {
@@ -881,6 +893,8 @@ func (h *Handler) suggestFileDestination(source factory.OrgWorkstream, v wsViewe
 // looks after the workstream the files leave nor made them.
 var errMoveBackLate = errors.New("moving a file back to your space once its Undo has gone needs whoever looks after this workstream")
 
+var errCanvasFileNotMover = errors.New("you need permission to manage this canvas to move it")
+
 var errFileNotMover = errors.New("only whoever looks after this workstream, or the person who made a file, can move it to another workstream")
 
 // moveFilesAcross sends files to another workstream's Files (Bring along:
@@ -944,14 +958,26 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		}
 	}
 	var moved []factory.WorkstreamFile
+	canvasAudiences := map[string]itemAudience{}
 	stamp := now.Format(time.RFC3339Nano)
 	if guard == nil {
 		moved, err = h.config.Store.MoveWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle)
 	} else {
+		guard.CheckCanvas = func(c factory.OrgCanvas) error {
+			item := canvasItemIn(c, ws)
+			if !v.canSee(ws) || !can(v, item, acl.VerbManage) {
+				return errCanvasFileNotMover
+			}
+			canvasAudiences[c.ID] = v.acc.audienceOf(item)
+			return nil
+		}
 		moved, err = h.config.Store.OrganizeWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle, *guard)
 	}
 	switch {
-	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken), errors.Is(err, store.ErrFileBackingMove):
+	case errors.Is(err, errCanvasFileNotMover):
+		h.fail(w, http.StatusForbidden, err.Error())
+		return
+	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case h.fileRefused(w, err):
@@ -970,6 +996,12 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 					h.docs.hub.Remove(from)
 				}
 			}
+		}
+	}
+	for id, before := range canvasAudiences {
+		if movedCanvas, ok, err := h.config.Store.Canvas(id); err == nil && ok {
+			after := h.audienceOf(canvasItemIn(movedCanvas, other))
+			h.publishCanvasAudience(r.Context(), api.EventCanvasChanged, id, v.Handle, acl.Union(before, after))
 		}
 	}
 	out := api.WorkstreamFiles{Files: []factory.WorkstreamFile{}}
