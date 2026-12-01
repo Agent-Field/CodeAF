@@ -208,7 +208,11 @@ func (h *Handler) createJobWithClientID(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if attempt.Digest != "" && attempt.Digest != digest {
-		h.fail(w, http.StatusConflict, "this client_id already names a different job create")
+		words := "this client_id already names a different job create"
+		if attempt.AtomicHandoff && attempt.State == "absent" {
+			words = freshWorkstreamHandoffQuote
+		}
+		h.fail(w, http.StatusConflict, words)
 		return
 	}
 	switch attempt.State {

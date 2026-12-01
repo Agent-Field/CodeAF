@@ -354,6 +354,10 @@ func TestNamedWorkstreamChatHandoffBindsRevisionAndReplaysOneQueuedJob(t *testin
 	post("/v1/jobs", sc.abir, stale, http.StatusConflict, nil)
 	beforeQueue = nil
 	post("/v1/jobs", sc.abir, stale, http.StatusConflict, nil)
+	body.HandoffQuote = ""
+	post(api.ChatHandoffQuotePath, sc.abir, stale, http.StatusOK, &q)
+	body.HandoffQuote = q.ID
+	post("/v1/jobs", sc.abir, stale, http.StatusConflict, nil)
 	if items, err := sc.st.List(); err != nil || len(items) != 0 {
 		t.Fatalf("refusal left jobs: %v, %v", items, err)
 	}
