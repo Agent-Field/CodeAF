@@ -16,9 +16,10 @@ type AfiApproval struct {
 }
 
 type AfiDebit struct {
-	ID  string
-	At  time.Time
-	USD float64
+	ID      string
+	At      time.Time
+	USD     float64
+	Overrun *factory.AfiQuoteOverrun
 }
 
 type AfiViewer struct {

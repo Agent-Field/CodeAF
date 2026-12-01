@@ -11,6 +11,8 @@ const (
 type AfiPrice struct {
 	Prompt     float64
 	Completion float64
+	QuoteID    string
+	RunUSD     float64
 }
 
 type AfiBriefSettings struct {
@@ -30,13 +32,22 @@ type AfiBriefConfigure struct {
 
 type AfiBriefQuote struct {
 	AfiBriefSettings
-	ID        string    `json:"quote_id"`
-	Model     string    `json:"model"`
-	RunUSD    float64   `json:"price_per_run_usd"`
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
-	NextRun   time.Time `json:"next_run,omitzero"`
-	Rev       int       `json:"rev"`
-	Ledger    string    `json:"ledger"`
+	ID        string           `json:"quote_id"`
+	Model     string           `json:"model"`
+	RunUSD    float64          `json:"price_per_run_usd"`
+	ExpiresAt time.Time        `json:"expires_at,omitzero"`
+	NextRun   time.Time        `json:"next_run,omitzero"`
+	Rev       int              `json:"rev"`
+	Ledger    string           `json:"ledger"`
+	Overrun   *AfiQuoteOverrun `json:"overrun,omitempty"`
+}
+
+type AfiQuoteOverrun struct {
+	QuoteID     string  `json:"quote_id"`
+	Model       string  `json:"model"`
+	ApprovedUSD float64 `json:"approved_usd"`
+	CeilingUSD  float64 `json:"ceiling_usd"`
+	ActualUSD   float64 `json:"actual_usd"`
 }
 
 type AfiReference struct {

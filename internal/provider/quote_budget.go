@@ -25,6 +25,9 @@ type QuoteOverrun struct {
 	ActualUSD   float64 `json:"actual_usd"`
 }
 
+func (e *QuoteOverrun) Error() string { return ErrQuoteOverrun.Error() }
+func (e *QuoteOverrun) Unwrap() error { return ErrQuoteOverrun }
+
 // QuoteBudget belongs to one approved quote. Callers with durable quotes
 // persist overruns and restore the hold before reusing the quote on restart.
 type QuoteBudget struct {
@@ -33,6 +36,7 @@ type QuoteBudget struct {
 	USD                  float64
 	PromptPerMillion     float64
 	CompletionPerMillion float64
+	StrictLimit          bool
 	RecordOverrun        func(context.Context, QuoteOverrun) error
 
 	mu    sync.Mutex
@@ -44,9 +48,9 @@ func finiteNonnegative(n float64) bool {
 	return n >= 0 && !math.IsInf(n, 0)
 }
 
-// quotedPromptTokens uses a UTF-8 byte upper bound for plain text plus
+// QuotedPromptTokenBound uses a UTF-8 byte upper bound for plain text plus
 // framing allowances. Reject content whose provider cost is not token-priced.
-func quotedPromptTokens(messages []ai.Message) (int, error) {
+func QuotedPromptTokenBound(messages []ai.Message) (int, error) {
 	count := 64
 	for _, m := range messages {
 		if len(m.ToolCalls) != 0 || (m.Role != "system" && m.Role != "user" && m.Role != "assistant") {
@@ -69,7 +73,7 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 		!finiteNonnegative(q.PromptPerMillion) || !finiteNonnegative(q.CompletionPerMillion) {
 		return nil, errors.New("quoted completion needs an approved budget, matching model and finite prices")
 	}
-	count, err := quotedPromptTokens(messages)
+	count, err := QuotedPromptTokenBound(messages)
 	if err != nil {
 		return nil, err
 	}
@@ -83,8 +87,12 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 		return nil, ErrQuotePrompt
 	}
 	ceiling := q.USD * (1 + QuoteOverrunMargin)
+	dispatchCeiling := ceiling
+	if q.StrictLimit {
+		dispatchCeiling = q.USD
+	}
 	if q.CompletionPerMillion > 0 {
-		affordable := (ceiling - q.spent - input) * 1e6 / q.CompletionPerMillion
+		affordable := (dispatchCeiling - q.spent - input) * 1e6 / q.CompletionPerMillion
 		if affordable < float64(maxOutput) {
 			maxOutput = int(math.Floor(affordable))
 		}
@@ -99,15 +107,20 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 	}
 	q.spent += *reply.Usage.Cost
 	if q.spent > ceiling {
-		q.held = ErrQuoteOverrun
+		event := &QuoteOverrun{QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent}
+		q.held = event
 		if q.RecordOverrun != nil {
-			err = errors.Join(err, q.RecordOverrun(context.WithoutCancel(ctx), QuoteOverrun{
-				QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent,
-			}))
+			err = errors.Join(err, q.RecordOverrun(context.WithoutCancel(ctx), *event))
 		}
 		// Keep the response for accounting even when the caller must refuse
 		// the content and request a fresh quote.
 		return reply, errors.Join(err, q.held)
 	}
 	return reply, err
+}
+
+type quoteBudgetContextKey struct{}
+
+func WithQuoteBudget(ctx context.Context, q *QuoteBudget) context.Context {
+	return context.WithValue(ctx, quoteBudgetContextKey{}, q)
 }
