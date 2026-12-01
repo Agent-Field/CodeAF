@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -674,10 +675,21 @@ func TestWorkerRechecksTeamPolicyBeforeNextRoundButKeepsSpend(t *testing.T) {
 		t.Fatal(err)
 	}
 	report(2, 403)
-	f.request(t, "POST", endpoint, attached.Credential, api.FromRunReport(factory.RunReport{
-		Stages: []factory.StageReport{{Name: "proof", State: factory.PhaseRunning, Round: 1}},
+	mixed, err := client.PrepareWorkerReport(api.FromRunReport(factory.RunReport{
+		Stages: []factory.StageReport{{Name: "proof", State: factory.PhaseRunning, Round: 2}},
 		Cost:   .25,
-	}), 200, nil)
+	}), "mixed-round-revocation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := client.Open(f.server.URL, "").Worker(attached.Credential)
+	for range 2 {
+		err := cli.ReportPrepared(t.Context(), pulled.Lease.ID, mixed)
+		var refusal client.Refusal
+		if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden {
+			t.Fatalf("mixed report: %v, want 403", err)
+		}
+	}
 	saved, err := f.st.Get(job.ID)
 	if err != nil || factory.JobSpent(saved) != .25 || saved.Stream.Phases[0].Round != 1 {
 		t.Fatalf("admitted next round or lost prior spend: %+v, %v", saved.Stream, err)

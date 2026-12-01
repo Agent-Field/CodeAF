@@ -579,19 +579,9 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 	}
 	ph := &it.Stream.Phases[i]
 	if step.RoundCosts != nil {
-		for round, spent := range step.RoundCosts {
-			if round < 1 || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
-				return fmt.Errorf("round cost must have a positive round and finite nonnegative dollars")
-			}
+		if err := applyRoundCosts(it, ph, step.RoundCosts); err != nil {
+			return err
 		}
-		before := ph.StepCost()
-		if ph.RoundCosts == nil {
-			ph.RoundCosts = make(map[int]float64)
-		}
-		for round, spent := range step.RoundCosts {
-			ph.RoundCosts[round] = max(ph.RoundCosts[round], spent)
-		}
-		addCost(it, max(0, ph.StepCost()-before))
 	} else if step.Result != nil && ph.RoundCosts != nil {
 		// Cost already books this legacy receipt; retain it so later tables
 		// cannot charge the same round again.
@@ -679,6 +669,48 @@ func waitsElsewhere(it *factory.Item, i int) bool {
 		return false
 	}
 	return s.Phases[s.Cur].State == factory.PhaseWaiting
+}
+
+// ApplyReportAccounting settles an execution refusal without installing any
+// reported stage, round, result, or state transitions.
+func ApplyReportAccounting(it *factory.Item, report factory.RunReport) error {
+	if math.IsNaN(report.Cost) || math.IsInf(report.Cost, 0) || report.Cost < 0 {
+		return fmt.Errorf("cost must be a finite nonnegative dollar amount")
+	}
+	if _, err := acceptModelQuote(it, report.ModelQuote); err != nil {
+		return err
+	}
+	if it.Stream == nil {
+		it.Stream = &factory.Stream{}
+	}
+	for _, step := range report.Stages {
+		i := phaseIndex(it, step.Name)
+		if i >= 0 && len(step.RoundCosts) != 0 {
+			if err := applyRoundCosts(it, &it.Stream.Phases[i], step.RoundCosts); err != nil {
+				return err
+			}
+		}
+	}
+	addCost(it, report.Cost)
+	applyModelUses(it, report.Models)
+	return nil
+}
+
+func applyRoundCosts(it *factory.Item, ph *factory.Phase, costs map[int]float64) error {
+	for round, spent := range costs {
+		if round < 1 || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
+			return fmt.Errorf("round cost must have a positive round and finite nonnegative dollars")
+		}
+	}
+	before := ph.StepCost()
+	if ph.RoundCosts == nil {
+		ph.RoundCosts = make(map[int]float64)
+	}
+	for round, spent := range costs {
+		ph.RoundCosts[round] = max(ph.RoundCosts[round], spent)
+	}
+	addCost(it, max(0, ph.StepCost()-before))
+	return nil
 }
 
 func addCost(it *factory.Item, usd float64) { it.Stream.Spent += usd }
