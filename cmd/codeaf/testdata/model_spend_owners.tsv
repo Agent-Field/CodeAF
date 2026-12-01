@@ -50,6 +50,7 @@ internal/provider/document.go:Client.ParseDocument:send	exception: untraced prov
 internal/provider/quoted.go:Client.completeQuotedRequest:sendShaped	owner: Quoted completion dispatch, banked through completionInOnePiece and caller billing
 internal/provider/endpoints.go:Client.attemptShaped:send	exception: untraced provider routing and transport
 internal/provider/endpoints.go:Client.widenPastTheUncarriedPreference:sendRepaired	exception: untraced provider routing and transport
+internal/provider/chat_image.go:MediaClient.generateBoundedChatImage:postJSON	owner: Chat picture quote, settled by ImageQuote and the render-attempt ledger
 internal/provider/media.go:MediaClient.generateImage:postJSON	exception: untraced image and media transport
 internal/provider/media.go:MediaClient.Speak:do	exception: speech
 internal/provider/media.go:MediaClient.do:doEndpoint	exception: untraced image and media transport

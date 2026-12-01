@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/claudemodel"
+	"math"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -40,6 +41,11 @@ import (
 type ModelPrice struct {
 	InPerM  float64
 	OutPerM float64
+}
+
+type TaskModelPriceRange struct {
+	Min ModelPrice
+	Max ModelPrice
 }
 
 // TaskModelRow is one model on one connected provider's route.
@@ -92,9 +98,10 @@ type TaskModelProvider struct {
 
 // TaskModelRole is one role as configured.
 type TaskModelRole struct {
-	Pin      *CrewPin
-	Warning  string
-	Eligible int
+	Pin                *CrewPin
+	Warning            string
+	Eligible           int
+	EligiblePriceRange *TaskModelPriceRange
 	// Default is the model an unpinned role runs on because the engine chose
 	// it. ALWAYS NIL SINCE 2026-11-16: no background seat has an engine-chosen
 	// model any more (internal/roles' background.go); the field stays so the
@@ -162,12 +169,19 @@ func taskModelRowsWith(ctx context.Context, profileDir string, health crewHealth
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	return taskModelRowsFor(ctx, profileDir, health, taskModelCandidates(profileDir, health))
+}
+
+func taskModelCandidates(profileDir string, health crewHealth) []crewroute.Candidate {
+	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
+	return CrewProvidersOffAt(profileDir).Candidates(crewCandidatesWith(CrewAllowedAt(profileDir), CrewProvidersAt(profileDir), facts))
+}
+
+func taskModelRowsFor(ctx context.Context, profileDir string, health crewHealth, candidates []crewroute.Candidate) ([]TaskModelRow, error) {
 	providers := CrewProvidersAt(profileDir)
 	rule := CrewAllowedAt(profileDir)
-	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
-	off := CrewProvidersOffAt(profileDir)
 	eligible := map[string]bool{}
-	for _, c := range off.Candidates(crewCandidatesWith(rule, providers, facts)) {
+	for _, c := range candidates {
 		for _, r := range c.Routes {
 			eligible[crewroute.Lineage(c.Model.ID)+"\x00"+r.Provider] = true
 		}
@@ -453,7 +467,8 @@ func TaskModelsAt(ctx context.Context, profileDir string) (TaskModelsState, []Ta
 // taskModelsOnce is one try of [TaskModelsAt].
 func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModelsState, []TaskModelRow, error) {
 	health := crewHealthAt(profileDir)
-	rows, err := taskModelRowsWith(ctx, profileDir, health)
+	candidates := taskModelCandidates(profileDir, health)
+	rows, err := taskModelRowsFor(ctx, profileDir, health, candidates)
 	if err != nil {
 		return TaskModelsState{}, nil, err
 	}
@@ -467,11 +482,15 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	saved := CrewPinsAt(profileDir)
 	for _, seat := range crewroute.Seats {
 		role := TaskModelRole{}
-		seen := map[string]bool{}
-		for _, row := range rows {
-			if row.AutoEligible && row.Seats[seat] && !seen[crewroute.Lineage(row.Model.ID)] {
-				seen[crewroute.Lineage(row.Model.ID)] = true
-				role.Eligible++
+		for _, candidate := range candidates {
+			if !crewroute.Seatable(seat, candidate) {
+				continue
+			}
+			role.Eligible++
+			for _, route := range candidate.Routes {
+				if route.Kind == crewroute.Metered && route.Price != nil {
+					role.addEligiblePrice(&ModelPrice{InPerM: route.Price.Prompt * 1e6, OutPerM: route.Price.Completion * 1e6})
+				}
 			}
 		}
 		if pin, ok := saved[seat]; ok {
@@ -487,6 +506,21 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	state.Insight = taskInsightRoles(profileDir, providers, rows, &rule, health)
 	state.Providers = taskModelProviders(profileDir, rows, health)
 	return state, rows, nil
+}
+
+func (role *TaskModelRole) addEligiblePrice(price *ModelPrice) {
+	if price == nil || !(price.InPerM >= 0 && price.InPerM < math.Inf(1) && price.OutPerM >= 0 && price.OutPerM < math.Inf(1)) {
+		return
+	}
+	if role.EligiblePriceRange == nil {
+		role.EligiblePriceRange = &TaskModelPriceRange{Min: *price, Max: *price}
+		return
+	}
+	rangeOf := role.EligiblePriceRange
+	rangeOf.Min.InPerM = min(rangeOf.Min.InPerM, price.InPerM)
+	rangeOf.Min.OutPerM = min(rangeOf.Min.OutPerM, price.OutPerM)
+	rangeOf.Max.InPerM = max(rangeOf.Max.InPerM, price.InPerM)
+	rangeOf.Max.OutPerM = max(rangeOf.Max.OutPerM, price.OutPerM)
 }
 
 // TaskAuxiliaryPinAt is the small-jobs model a person chose, read off the

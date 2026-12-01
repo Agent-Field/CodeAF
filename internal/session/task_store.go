@@ -1513,15 +1513,23 @@ func loadTaskCheckpoint(path string) (taskDocument, bool) {
 		}
 		return taskDocument{}, false
 	}
-	document, err := decodeTasks(content)
+	document, err := decodeTaskCheckpoint(path, content)
 	if err != nil {
 		log.Printf("session: ignoring corrupt task checkpoint %s: %v", path, err)
 		return taskDocument{}, false
 	}
+	return filterDeletedDocument(document, taskDeletions(filepath.Join(filepath.Dir(path), placeTranscript))), true
+}
+
+func decodeTaskCheckpoint(path string, content []byte) (taskDocument, error) {
+	document, err := decodeTasks(content)
+	if err != nil {
+		return taskDocument{}, err
+	}
 	if codec, sealed := checkpointCodec(path); sealed {
 		document = document.mapPaths(codec.resolve)
 	}
-	return filterDeletedDocument(document, taskDeletions(filepath.Join(filepath.Dir(path), placeTranscript))), true
+	return document, nil
 }
 
 // recordOwesAcceptance reports whether a node record is one this file should

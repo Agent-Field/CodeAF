@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/competence"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -31,6 +32,9 @@ import (
 // taskModelsReadWindow bounds one read of the task models, the competence
 // map's bound: a person is waiting on the page.
 const taskModelsReadWindow = 10 * time.Second
+
+// Leave time for the Settings reply inside the desk's ten-second RPC deadline.
+const taskModelsGetWindow = 9 * time.Second
 
 // taskModelsRead reads the whole configuration inside the read window.
 func taskModelsRead(profile string) (config.TaskModelsState, []config.TaskModelRow, error) {
@@ -61,12 +65,30 @@ func taskModelsError(err error) error {
 
 // TaskModels is settings.models.get.
 func (b *appBackend) TaskModels() (appwire.TaskModels, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), taskModelsGetWindow)
+	defer cancel()
+	return b.taskModelsWithReads(ctx, config.TaskModelsAt, (competence.Reader{}).CheckedWorkerResults)
+}
+
+func (b *appBackend) taskModelsWithReads(ctx context.Context,
+	readConfig func(context.Context, string) (config.TaskModelsState, []config.TaskModelRow, error),
+	readChecked func(context.Context) (competence.Counts, error),
+) (appwire.TaskModels, error) {
 	profile := config.ProfileDir()
-	state, _, err := taskModelsRead(profile)
+	state, _, err := readConfig(ctx, profile)
 	if err != nil {
-		return appwire.TaskModels{}, err
+		return appwire.TaskModels{}, taskModelsError(err)
 	}
-	return b.taskModelsWire(profile, state), nil
+	out := b.taskModelsWire(profile, state)
+	if ctx.Err() != nil {
+		return out, nil
+	}
+	if checked, err := readChecked(ctx); err == nil {
+		out.Roles.Worker.CheckedResults = &appwire.TaskModelCheckedResults{
+			Passed: checked.Passed, Sample: checked.Passed + checked.Failed,
+		}
+	}
+	return out, nil
 }
 
 // taskModelsWire is the configuration as the wire carries it.
@@ -87,6 +109,11 @@ func (b *appBackend) taskModelsWire(profile string, state config.TaskModelsState
 	}
 	view := func(r config.TaskModelRole) appwire.TaskModelRole {
 		view := appwire.TaskModelRole{Warning: wireWord(r.Warning), EligibleCount: r.Eligible}
+		if rates := r.EligiblePriceRange; rates != nil {
+			view.EligiblePriceRange = &appwire.TaskModelPriceRange{
+				Min: appwire.TaskModelPrice(rates.Min), Max: appwire.TaskModelPrice(rates.Max),
+			}
+		}
 		if r.Pin != nil {
 			view.Pin = &appwire.ModelRef{ID: r.Pin.Model, Provider: r.Pin.Provider}
 		}

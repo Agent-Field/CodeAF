@@ -40,6 +40,7 @@ type appChatPictureQuote struct {
 	transcript  string
 	revision    os.FileInfo
 	inputDigest [32]byte
+	chatLimit   provider.ChatImageLimit
 }
 
 func (b *appBackend) pictureOwner(id string) (*appAgent, func(), error) {
@@ -65,7 +66,7 @@ func (b *appBackend) QuoteChatPicture(p appwire.ChatPictureQuoteParams) (appwire
 	if err != nil {
 		return appwire.ChatPictureQuote{}, appEngineError(err)
 	}
-	_, _, digest, err := b.pictureInputs(a, p, transcript, false)
+	args, _, digest, err := b.pictureInputs(a, p, transcript, false)
 	if err != nil {
 		return appwire.ChatPictureQuote{}, err
 	}
@@ -74,13 +75,14 @@ func (b *appBackend) QuoteChatPicture(p appwire.ChatPictureQuoteParams) (appwire
 		return appwire.ChatPictureQuote{}, appwire.Errorf(appwire.CodeBadParams, "%s", err)
 	}
 	view := appwire.ChatPictureQuote{ID: rand.Text(), Model: model}
-	view.Provider, view.EstimatedUSD = b.chatPicturePrice(model, p)
+	maker, usd, chatLimit := b.quoteChatPicturePrice(model, p, args.Prompt)
+	view.Provider, view.EstimatedUSD = maker, usd
 	view.ExpiresAt = b.now().UTC().Add(appChatQuoteTTL)
 	if live.pictureEpoch == "" {
 		live.pictureEpoch = rand.Text()
 	}
 	quote := appChatPictureQuote{
-		view: view, input: p, epoch: live.pictureEpoch, transcript: transcript, revision: rev, inputDigest: digest,
+		view: view, input: p, epoch: live.pictureEpoch, transcript: transcript, revision: rev, inputDigest: digest, chatLimit: chatLimit,
 	}
 	b.pictureMu.Lock()
 	defer b.pictureMu.Unlock()
@@ -147,7 +149,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 		return out, staleChatPicture()
 	}
 	if quote.view.EstimatedUSD == nil {
-		return out, appwire.Errorf(appwire.CodeConflict, "choose an image route with a published price and get a new estimate")
+		return out, appwire.Errorf(appwire.CodeConflict, "choose an image route with a bounded price and get a new estimate")
 	}
 	if !quote.matchesRevision() {
 		return out, staleChatPicture()
@@ -160,8 +162,8 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	if err != nil || model != quote.view.Model {
 		return out, staleChatPicture()
 	}
-	maker, usd := b.chatPicturePrice(model, quote.input)
-	if maker != quote.view.Provider || usd == nil || *usd != *quote.view.EstimatedUSD || !b.now().Before(quote.view.ExpiresAt) {
+	maker, usd, chatLimit := b.quoteChatPicturePrice(model, quote.input, args.Prompt)
+	if maker != quote.view.Provider || usd == nil || *usd != *quote.view.EstimatedUSD || chatLimit != quote.chatLimit || !b.now().Before(quote.view.ExpiresAt) {
 		return out, staleChatPicture()
 	}
 	if _, _, err := b.pictureConversation(a); err != nil {
@@ -220,7 +222,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 			OutputCount: args.N, InputCount: len(refs),
 		})
 		result := live.conn.chatPictures.RenderChatPicture(ctx, session.ChatPictureRender{
-			ID: receipt.RequestID, Model: model, Endpoint: maker, Args: args, References: refs,
+			ID: receipt.RequestID, Model: model, Endpoint: maker, Args: args, References: refs, ChatLimit: chatLimit,
 		})
 		actual = result.ActualUSD
 		if overrun != nil {
@@ -351,15 +353,23 @@ func (b *appBackend) chatPicturePrice(model string, p appwire.ChatPictureQuotePa
 }
 
 func (b *appBackend) openRouterPicturePrices(ctx context.Context, model string) ([]catalog.MediaPrice, error) {
-	proc, err := b.process()
+	opts, err := b.pictureCatalogOptions()
 	if err != nil {
 		return nil, err
 	}
+	return catalog.ImageEndpointQuoteRates(ctx, opts, model)
+}
+
+func (b *appBackend) pictureCatalogOptions() (catalog.Options, error) {
+	proc, err := b.process()
+	if err != nil {
+		return catalog.Options{}, err
+	}
 	settings := proc.launchSettings()
 	client := settings.ClientConfig(settings.Model)
-	return catalog.ImageEndpointQuoteRates(ctx, catalog.Options{
+	return catalog.Options{
 		BaseURL: client.BaseURL, APIKey: client.APIKey, Dir: settings.ProfileDir,
-	}, model)
+	}, nil
 }
 
 func (b *appBackend) pictureInputs(a *appAgent, p appwire.ChatPictureQuoteParams, transcript string, encode bool) (session.GenerateImageArgs, []provider.ImageReference, [32]byte, error) {

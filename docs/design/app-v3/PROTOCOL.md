@@ -3391,7 +3391,10 @@ removes them. The engine keeps them in memory for its lifetime and the chat's
 
 A media source may carry `task_id` (the recorded task reference, as in task reads) and `step_id`
 (the producer's step ID). Both are present only when recorded together at the
-task's tool invocation.
+task's tool invocation. In `media.list` and `media.get`, `task_title` and
+`step_title` are display words read from the same conversation's task record.
+`step_ordinal` is one-based. It accompanies `step_count` when the current
+task record supplies the complete step sequence and names the recorded call.
 
 ## members methods
 
@@ -3797,6 +3800,13 @@ switch and `devices.permit` disagreeing says so and offers the restart. OFF
 applies at once: the door stops handing chats out and every view another
 computer has of a chat this desktop holds is ended (that computer reads it as the
 chat closing); the desktop's own chats go on and keep what was said.
+
+In `settings.models.get`, a task role can carry `eligible_price_range` with
+`min` and `max`, each `{in_per_m, out_per_m}` in USD per million tokens.
+The extrema are independent for input and output, across eligible, priced
+provider routes for that role. `checked_results` is `{passed, sample}` for a
+role with a readable checked-result history. The ledger currently attributes
+checked work to the worker. Undone and unchecked work stay out of the sample.
 
 An engine whose hello carries the feature `settings.models.auxiliary` adds a
 fourth role to the task models: `roles.auxiliary` in `settings.models.get` (and
@@ -5355,8 +5365,14 @@ prompt. A style ID names a staged text attachment in this chat. Reference
 IDs name staged image files or recorded images in this chat. A named size
 such as `1K` selects that resolution on the image endpoint. The estimate
 binds the input bytes, chat snapshot, and resolved model and provider.
-`estimated_usd:null` requires choosing a route with a published price and
-requesting a new quote before Send.
+`estimated_usd:null` requires choosing a route with a bounded price and
+requesting a new quote before Send. A token-priced route needs a documented
+image-token bound for the requested resolution. The engine includes the
+prompt and completion ceiling, pins the provider with fallbacks disabled,
+and declines token-priced estimates above $0.25. The bounded Gemini route
+accepts one square 1K image without image references. If a response exceeds
+the quote or omits the charge, the engine withholds the image and records
+any charge it received.
 
 `pictures.chat_ask` accepts a current quote once. A retry with the same chat,
 quote and client ID replays the saved receipt. A new client ID requires a new

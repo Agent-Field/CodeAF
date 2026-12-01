@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"image"
@@ -373,6 +374,148 @@ func TestMediaGetEmitsOnlyCompleteRecordedProvenance(t *testing.T) {
 		}
 		if out.Source.Task != tc.wantTask || out.Source.Step != tc.wantStep {
 			t.Fatalf("provenance = %s", encoded)
+		}
+	}
+}
+
+func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
+	conv := &fakeConversation{appTasks: []session.AppTaskView{{
+		ID: "31", Title: "Review launch", Step: 4, Steps: []session.AppTaskStep{
+			{Call: "first", Target: "Read brief"}, {Call: "cover", Target: "Live cover"},
+			{Call: "third", Target: "Check artwork"}, {Call: "last", Target: "Publish"},
+		},
+	}}}
+	conv.mediaTask = &conv.appTasks[0]
+	conv.appTasks = []session.AppTaskView{{ID: "31", Title: "Foreign journal"}}
+	backend, _, agent := workBackend(t, conv)
+	index := filepath.Join(t.TempDir(), "artifacts.jsonl")
+	old := appMediaIndex
+	appMediaIndex = func() string { return index }
+	t.Cleanup(func() { appMediaIndex = old })
+	backend.agents[agent.ID].transcript = filepath.Join(t.TempDir(), "transcript.jsonl")
+	id, _, err := backend.mediaScope(agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := session.DirOf(backend.agents[agent.ID].transcript)
+	place := session.Place{Dir: dir, Owned: true}
+	journals := place.NodeJournals()
+	if err := os.MkdirAll(journals, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(journals, "run_31.jsonl")
+	kept := `{"type":"message","role":"assistant","toolCalls":[{"id":"first","type":"function","function":{"name":"bash","arguments":"{\"command\": \"Read brief\"}"}},{"id":"cover","type":"function","function":{"name":"bash","arguments":"{\"command\": \"Draft cover\"}"}}]}
+{"type":"message","role":"tool","toolCallId":"first","content":"read"}
+{"type":"message","role":"tool","toolCallId":"cover","content":"finished"}
+`
+	compaction := `{"type":"compaction","stubbed":3,"window":3}` + "\n"
+	if err := os.WriteFile(journal, []byte(kept+compaction+kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := []byte(`{"type":"tasks","version":1,"seq":31,"nodes":[{"id":31,"title":"Review launch","brief":"Brief","acceptance":"Done","state":"running","journal":"run_31.jsonl"}]}`)
+	if err := os.WriteFile(place.Tasks(), checkpoint, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if page := session.ReadTaskMediaPages(context.Background(), place.Transcript())(31); !page.StepsKnown || len(page.Steps) != 2 {
+		t.Fatalf("owned journal fixture did not supply two steps: %+v, journal: %+v", page, session.ReadTranscript(journal))
+	}
+	file := filepath.Join(agent.Workspace, "cover.png")
+	fact := session.GeneratedMedia(file, writePNG(t, file, 1, 1), "model")
+	fact.TaskID, fact.StepID = id+":31", "cover"
+	source := session.RecordMedia(index, session.Artifact{Path: file, Session: id, Title: "Cover", Kind: "image", Created: time.Now()}, fact)
+	liveFile := filepath.Join(agent.Workspace, "check.png")
+	liveFact := session.GeneratedMedia(liveFile, writePNG(t, liveFile, 1, 1), "model")
+	liveFact.TaskID, liveFact.StepID = id+":31", "third"
+	liveID := session.RecordMedia(index, session.Artifact{Path: liveFile, Session: id, Title: "Check", Kind: "image", Created: time.Now()}, liveFact)
+	foreignFile := filepath.Join(agent.Workspace, "foreign.png")
+	foreign := session.GeneratedMedia(foreignFile, writePNG(t, foreignFile, 1, 1), "model")
+	foreign.TaskID, foreign.StepID = "another-chat:31", "cover"
+	foreignID := session.RecordMedia(index, session.Artifact{Path: foreignFile, Session: id, Title: "Foreign", Kind: "image", Created: time.Now()}, foreign)
+
+	if source == "" || foreignID == "" || liveID == "" {
+		t.Fatal("fixture media was not recorded")
+	}
+	for _, name := range []string{place.Tasks(), filepath.Join(filepath.Dir(place.Tasks()), ".deleted-tasks.json")} {
+		t.Run("oversized-"+filepath.Base(name), func(t *testing.T) {
+			original, err := os.ReadFile(name)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			raw := append(original, strings.Repeat(" ", 5<<20)...)
+			if original == nil {
+				raw = append(raw, '{', '}')
+			}
+			if err := os.WriteFile(name, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if original == nil {
+					_ = os.Remove(name)
+				} else {
+					_ = os.WriteFile(name, original, 0o600)
+				}
+			}()
+			got, err := backend.GetMedia(agent.ID, source)
+			if err != nil || got.ID != source || got.TaskTitle != "" || got.StepTitle != "" || got.StepOrdinal != 0 || got.StepCount != 0 {
+				t.Fatalf("oversized task data must return media without labels: %+v, %v", got, err)
+			}
+		})
+	}
+
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	enrich, release := backend.mediaTaskProvenance(expired, agent.ID, id)
+	defer release()
+	fallback := appwire.MediaSource{ID: source, TaskID: fact.TaskID, StepID: fact.StepID}
+	enrich(&fallback)
+	if fallback.ID != source || fallback.TaskTitle != "" || fallback.StepTitle != "" || fallback.StepOrdinal != 0 || fallback.StepCount != 0 {
+		t.Fatalf("expired enrichment budget changed media: %+v", fallback)
+	}
+
+	for _, method := range []string{"media.list", "media.get"} {
+		for _, row := range []struct {
+			id         string
+			wantLabels bool
+		}{{source, true}, {liveID, true}, {foreignID, false}} {
+			params, _ := json.Marshal(map[string]string{"agent": agent.ID, "source": row.id})
+			if method == "media.list" {
+				params, _ = json.Marshal(map[string]string{"agent": agent.ID})
+			}
+			reply, err := appwire.Call(backend, method, params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(reply)
+			type labels struct {
+				ID      string `json:"id"`
+				Task    string `json:"task_title"`
+				Step    string `json:"step_title"`
+				Ordinal int    `json:"step_ordinal"`
+				Count   int    `json:"step_count"`
+			}
+			var result struct {
+				Source  labels   `json:"source"`
+				Sources []labels `json:"sources"`
+			}
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+			got := result.Source
+			for _, candidate := range result.Sources {
+				if candidate.ID == row.id {
+					got = candidate
+				}
+			}
+			want := labels{ID: row.id}
+			if row.wantLabels {
+				want = labels{row.id, "Review launch", "Draft cover", 2, 2}
+				if row.id == liveID {
+					want = labels{row.id, "Review launch", "Check artwork", 0, 0}
+				}
+			}
+			if got != want {
+				t.Errorf("%s source = %+v, want %+v", method, got, want)
+			}
 		}
 	}
 }

@@ -871,3 +871,32 @@ func decodeCursor(cursor, model, scope string) (cursorAt, error) {
 	}
 	return cursorAt{at: time.Unix(0, nanos).UTC(), id: parts[4]}, nil
 }
+
+// CheckedWorkerResults counts the ledger's checked task outcomes. The writer
+// attributes these outcomes to the model that did the work. Planner and
+// checker calls helped form the result but did not earn outcome evidence.
+func (r Reader) CheckedWorkerResults(ctx context.Context) (Counts, error) {
+	fold, err := r.read(ctx)
+	if err != nil {
+		return Counts{}, err
+	}
+	var counts Counts
+	for _, items := range fold.byModel {
+		for _, it := range items {
+			if ctx.Err() != nil {
+				return Counts{}, ctx.Err()
+			}
+			if it.source.Kind != SourceTask {
+				continue
+			}
+			switch it.outcome() {
+			case Passed:
+				counts.Passed++
+			case Failed:
+				counts.Failed++
+			}
+		}
+	}
+	counts.All = counts.Passed + counts.Failed
+	return counts, nil
+}

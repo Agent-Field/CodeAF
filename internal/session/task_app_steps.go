@@ -288,6 +288,7 @@ func (l *taskLive) findStep(call, tool string) *liveStep {
 func (l *taskLive) closeStep(event Event, at time.Time) {
 	s := l.findStep(event.CallID, event.Tool)
 	if s == nil {
+		l.callsIncomplete = true
 		// An end with no begin: the step is still a step, and the only thing
 		// unknown about it is when it started, which stays zero.
 		l.openStep(event, time.Time{})
@@ -333,6 +334,7 @@ func (l *taskLive) trimSteps() {
 	// Copied down rather than resliced, for [taskLive.push]'s own reason: a
 	// slice that only ever moves its start keeps the whole backing array alive
 	// for the life of the node.
+	l.callsIncomplete = true
 	drop := len(l.calls) - appTaskStepsMax
 	copy(l.calls, l.calls[drop:])
 	l.calls = l.calls[:appTaskStepsMax]

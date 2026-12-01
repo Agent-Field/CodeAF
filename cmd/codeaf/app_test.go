@@ -153,7 +153,8 @@ func TestAppCommandAnswersHelloPingCrewsAndUnknownMethod(t *testing.T) {
 
 // fakeConversation plays a scripted turn and counts what is asked of it.
 type fakeConversation struct {
-	mu sync.Mutex
+	mediaTask *session.AppTaskView
+	mu        sync.Mutex
 	// jobListCalls counts whole-list reads, so a bounded door can be proved
 	// never to make one.
 	jobListCalls int
@@ -2070,4 +2071,11 @@ func TestAppReopenKeepsTheSavedModel(t *testing.T) {
 	if err != nil || reopened.Model != "vendor/strong" {
 		t.Fatalf("reopened=%+v, err=%v", reopened, err)
 	}
+}
+
+func (f *fakeConversation) LiveTaskMediaPage(id uint64) (session.AppTaskView, bool) {
+	if id == 31 && f.mediaTask != nil {
+		return *f.mediaTask, true
+	}
+	return session.AppTaskView{}, false
 }

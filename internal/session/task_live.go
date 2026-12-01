@@ -94,8 +94,9 @@ type taskLive struct {
 	// from the same events, because a model asking "what is it doing" wants the
 	// sentence and a surface that groups steps by kind wants the facts, and
 	// neither can be composed from the other without losing something.
-	calls  []liveStep
-	stepAt map[string]int
+	callsIncomplete bool
+	calls           []liveStep
+	stepAt          map[string]int
 }
 
 // taskLiveState is the recorder copied out, so nothing renders under its lock.
