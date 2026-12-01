@@ -56,3 +56,9 @@ It works the same whichever way the person joined, a named invitation or an anon
 ## Teams — a group you add to a workstream in one step
 
 **Teams in <organization>** lists the organization's teams with **New team**. A team is a group of people you can add to a workstream in one step. Inviting someone with a team puts them in it when they join.
+
+## Copy an existing invitation link or sign out a single organization session
+
+The organization server lets an operator retrieve the link for an unused invitation before it expires. Copying keeps its original expiry and sends no email. **Send again** makes a fresh link.
+
+A signed-in member can list and end their own current organization sign-ins. The operator can also list and end another member's sign-ins. Ending one sign-in keeps the person in the organization and preserves their memberships, shares and work.
