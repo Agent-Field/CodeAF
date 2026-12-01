@@ -2008,8 +2008,9 @@ handoff fields, `start:"now"` and a fresh UUID `client_id`. It returns
 pipeline, assignee or budget require a new quote. The first job document
 contains the chat copy and queued run. The Factory's keyed create receipt
 returns the same job for a matching retry. Use `factory.job_create_status`
-to resolve an uncertain acknowledgement. Workstream membership is available
-through the backlog handoff.
+to resolve an uncertain acknowledgement. A named workstream must be editable
+by the caller, and its revision is bound to the quote. The Factory commits
+membership and the queued job together before a worker can take it.
 
 `factory.job_create` also accepts these optional fields. Engine capabilities are
 `create_issue`, `create_group` (group and milestone), `create_budget`,
