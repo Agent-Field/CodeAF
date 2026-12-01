@@ -3,11 +3,13 @@ package serve_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 )
 
@@ -48,4 +50,30 @@ func TestJobRetryQuotesExactRevisionAndRetainsEarlierRounds(t *testing.T) {
 		len(got.Stream.Phases[1].Rounds) == 0 {
 		t.Fatalf("retry lost earlier rounds or cap: %+v", got)
 	}
+	desk, err := lease.Open(f.st, f.cfg.LeaseOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := desk.Pull(lease.Worker{ID: "old-worker", Handle: "sam"}); !errors.Is(err, lease.ErrNoJob) {
+		t.Fatalf("worker without quoted retry support got job %d, err %v", held.Job, err)
+	}
+}
+
+func TestJobRetryEstimateRefusesAStepThatCannotUseTheApprovedModel(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
+		t.Error("priced a step that does not run a conversation")
+		return .05, nil
+	}
+	f.h = serve.New(f.seam, f.cfg)
+	failure := &factory.Failure{Step: "verify", Code: factory.CodeToolError, Detail: "command failed"}
+	stage := factory.Stage{Name: failure.Step, Kind: factory.StageCheck, On: true}
+	it := f.create(t, factory.Item{
+		State: factory.StateNew, Assignee: "sam", Failure: failure, Cap: 4, Stages: []factory.Stage{stage},
+		Stream: &factory.Stream{Phases: []factory.Phase{
+			{Name: stage.Name, State: factory.PhaseFailed, Kind: stage.Kind, Failure: failure, Round: 1},
+		}},
+	})
+	f.post(t, it, "retry/estimate", fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":0.2}`, f.read(t, it).Version), 409)
 }

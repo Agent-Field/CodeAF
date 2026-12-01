@@ -196,6 +196,33 @@ func (e *AttemptDeniedError) Unwrap() error {
 type attemptObserverKey struct{}
 type workOwnerKey struct{}
 
+// WithRequiredModel adds a wire-model constraint without losing an existing
+// observer's authority or accounting callbacks.
+func WithRequiredModel(ctx context.Context, model string) context.Context {
+	observer := modelAttemptObserver{model: model, next: actualObserverFrom(ctx)}
+	return context.WithValue(ctx, attemptObserverKey{}, observer)
+}
+
+type modelAttemptObserver struct {
+	model string
+	next  ActualAttemptObserver
+}
+
+func (o modelAttemptObserver) BeforeAttempt(ctx context.Context, info ActualAttemptInfo) (ActualAttemptToken, error) {
+	if info.SelectedModel != o.model {
+		return nil, errors.New("the approved model is unavailable for this request")
+	}
+	if o.next != nil {
+		return o.next.BeforeAttempt(ctx, info)
+	}
+	return modelAttemptToken{}, nil
+}
+
+type modelAttemptToken struct{}
+
+func (modelAttemptToken) EndTransport(TransportEnd)             {}
+func (modelAttemptToken) ObserveFinancial(FinancialObservation) {}
+
 // WithActualAttemptObserver installs the one observer for everything sent under
 // ctx. Installing the SAME comparable observer again is a no-op; installing a
 // different one is [ErrActualAttemptObserverInstalled]. A nil observer returns

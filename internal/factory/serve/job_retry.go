@@ -9,6 +9,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -69,6 +70,9 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			text := it.Title + "\n" + it.Body
 			if at := factory.StageIndex(it.Stages, it.Failure.Step); at >= 0 {
 				text += "\n" + it.Stages[at].Ask
+			}
+			if err := run.RetryFailedStep(&it, body.Model, body.CapUSD, h.clock()); h.failed(w, err) {
+				return
 			}
 			price, ok := h.commentTurnPrice(w, r, commentTurn{model: body.Model}, text)
 			if !ok {

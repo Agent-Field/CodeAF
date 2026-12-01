@@ -104,6 +104,8 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// QuotedRetry is what this pull can enforce. Old workers leave it false.
+	QuotedRetry bool
 }
 
 // Options makes time deterministic in tests; a zero TTL uses DefaultTTL.
@@ -538,6 +540,13 @@ func eligible(it factory.Item, worker Worker) bool {
 	}
 	if factory.JobState(it) == "done" {
 		return false
+	}
+	if !worker.QuotedRetry && it.Stream != nil {
+		for _, ph := range it.Stream.Phases {
+			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
+				return false
+			}
+		}
 	}
 	if it.Recovery != nil && it.Recovery.State == "waiting" {
 		return false

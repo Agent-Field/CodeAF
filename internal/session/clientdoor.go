@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -810,6 +811,13 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if _, paired := requestConversationModels(ctx); !paired && (!a.foregroundModelCall(purpose) || a.automaticModelsAllowed()) {
 		model = a.healthyModel(ctx, purpose, model)
 	}
+	var required string
+	if job, ok := a.jobBudgetOf().(interface{ QuotedRetryModel() string }); ok {
+		required = job.QuotedRetryModel()
+		if required != "" && model != required {
+			return nil, model, errors.New("the approved Factory retry model is unavailable")
+		}
+	}
 	if purpose != purposeTurn && !a.config.dailyModelExempt(model) {
 		if err := DailyLimitReached(a.config); err != nil {
 			return nil, model, err
@@ -850,6 +858,15 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	client, wire, called, service, err := a.completerWithService(model)
 	if err != nil {
 		return nil, called, err
+	}
+	if required != "" {
+		if called != required {
+			if helper != nil {
+				helper.after(ctx, model, nil, held, &reservation)
+			}
+			return nil, called, errors.New("the approved Factory retry model is unavailable")
+		}
+		ctx = provider.WithRequiredModel(ctx, wire)
 	}
 	if _, paired := requestConversationModels(ctx); a.foregroundModelCall(purpose) && (paired || !a.automaticModelsAllowed()) && called != model {
 		return nil, called, fmt.Errorf("fixed model %s is unavailable; refusing automatic substitution with %s", model, called)
