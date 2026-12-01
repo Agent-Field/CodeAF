@@ -53,9 +53,10 @@ func TestAStepThatSaysWhyItIsNotDoneIsAskedAboutInItsWords(t *testing.T) {
 	if note != "write is not done after 2 rounds" || why != "No change is needed and none was made" {
 		t.Fatalf("question = %q: %q", note, why)
 	}
-	path := factory.StageResult{Output: "/Users/ron/work/stochastic-qc-3 is clean, so nothing was written"}
-	if _, why := stepShort("write", write, 2, path); why != "no result" {
-		t.Fatalf("a reason naming a path reached the question: %q", why)
+	for _, named := range []string{"/Users/ron/work/stochastic-qc-3 is clean, so nothing was written", "internal/x.go already says it", `C:\work\x is clean`} {
+		if _, why := stepShort("write", write, 2, factory.StageResult{Output: named}); why != "no result" {
+			t.Fatalf("a reason naming a path reached the question: %q", why)
+		}
 	}
 	if _, why := stepShort("write", write, 2, factory.StageResult{}); why != "no result" {
 		t.Fatalf("a round that said nothing reads %q", why)

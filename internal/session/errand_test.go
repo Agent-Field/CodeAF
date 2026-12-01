@@ -352,4 +352,9 @@ func TestAnErrandTheDailyCrewCapRefusesAnswersOverBudget(t *testing.T) {
 	if err != nil || got.Reason != ErrandOverBudget || got.Text != "" || c.calls.Load() != 0 {
 		t.Fatalf("errand at the day's crew cap = %+v, %v after %d calls; want over_budget and no call", got, err, c.calls.Load())
 	}
+	// A task that already stopped on a spend line refuses its next helper
+	// with no cause of its own; that is the same money.
+	if why := a.errandFailure(t.Context(), crewStopped{action: "today's crew spend has reached the daily cap"}, nil); why != ErrandOverBudget {
+		t.Fatalf("a task stopped on its spend line answers %q", why)
+	}
 }

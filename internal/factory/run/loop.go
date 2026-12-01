@@ -1700,8 +1700,8 @@ func personShortfall(res factory.StageResult) string {
 }
 
 // statedReason is the first sentence of what a round said ([firstLine] bounds
-// it), for a person's question, or "" when it said nothing or that sentence names a path or a
-// command: those stay on the step's own record.
+// it), for a person's question, or "" when it said nothing or that sentence
+// names a path or a command: those stay on the step's own record.
 func statedReason(output string) string {
 	line := strings.TrimSpace(firstLine(output))
 	if end := strings.Index(line, ". "); end >= 0 {
@@ -1711,10 +1711,8 @@ func statedReason(output string) string {
 	if line == "" || strings.Contains(line, "&&") || strings.Contains(line, "`") {
 		return ""
 	}
-	for _, word := range strings.Fields(line) {
-		if strings.HasPrefix(strings.Trim(word, `("'`), "/") || strings.HasPrefix(word, "~/") {
-			return ""
-		}
+	if strings.ContainsAny(line, `/\`) {
+		return ""
 	}
 	return line
 }

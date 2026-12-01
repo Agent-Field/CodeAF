@@ -1683,6 +1683,10 @@ cost at most $0.03, and the kept versions plus one more at that cost must fit
 within 5% of the job's actual spend. Correcting a duplicate charge can therefore
 hold back an automatic write sooner. A requested retry still bypasses this guard.
 
+A brief write that the day's crew cap refuses makes no call and costs nothing.
+Its failure reads `over_budget`, never `model_failed`: retrying meets the same
+cap until it is raised (`/crew cap`) or the day turns.
+
 ## Setting a job's budget to any amount — custom budget, $1 minimum, not only $5 $10 $20 $30
 
 A Factory job's budget can be any amount from $1 up, to the cent: $2, $7.50
