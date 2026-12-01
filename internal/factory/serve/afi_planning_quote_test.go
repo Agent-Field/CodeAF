@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,31 @@ func TestAfiPlanningModelRequiresAnExactCurrentQuote(t *testing.T) {
 	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 409, nil)
 	if len(runs) != 0 {
 		t.Fatal("an invalid planning quote reached the model")
+	}
+}
+
+func TestAfiPlanningPanicKeepsAmbiguousSpendReserved(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	base := path + "/agent"
+	o.do(t, "santosh", "PUT", base+"/preferences", 0, api.AfiPreferencesSet{PlanningModel: "fixture/planning"}, 200, nil)
+	o.serverMode(t, func(context.Context, AgentTurn) (AgentTurnEnd, error) {
+		panic("fixture: runner stopped without reporting spend")
+	})
+	o.h.config.AfiPlanningEstimate = func(context.Context, string, string, string) (float64, error) { return .01, nil }
+	seq := 0
+	var quote api.AfiPlanningQuote
+	o.do(t, "santosh", "POST", base+"/planning-quote", 1, api.AfiPlanningQuoteRequest{Text: "Plan the release", Seq: &seq}, 200, &quote)
+	o.do(t, "santosh", "POST", base+"/messages", -1, api.AgentMessageNew{
+		Text: "Plan the release", PlanningApproved: true, PlanningQuoteID: quote.QuoteID,
+	}, 202, nil)
+	o.settle()
+	spent, err := o.st.WorkstreamSpend()
+	if err != nil || spent[strings.TrimPrefix(path, "/v1/workstreams/")] != .01 {
+		t.Fatalf("ambiguous spend reservation = %v, error %v", spent, err)
+	}
+	var chat api.WorkstreamAgent
+	o.do(t, "santosh", "GET", base, -1, nil, 200, &chat)
+	if chat.AgentState.State != api.AgentIdle {
+		t.Fatalf("planning fault left the conversation %s", chat.AgentState.State)
 	}
 }

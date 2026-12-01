@@ -753,8 +753,15 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	seat := agentSeat{run.Workstream, run.Asker, run.Chat}
 	var end AgentTurnEnd
+	// Once the runner can dispatch, only a returned result can settle spend.
+	runnerReturned := true
 	if run.Planning != nil {
 		defer func() {
+			if !runnerReturned {
+				h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "Planning stopped without reporting its result.", Turn: run.Turn})
+				h.setAgentState(seat, api.AgentState{State: api.AgentIdle})
+				return
+			}
 			spent := end.USD
 			if !validSummaryCost(spent) {
 				spent = run.Planning.USD
@@ -798,7 +805,9 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 			runCtx, cancel = context.WithTimeout(ctx, time.Duration(run.Preferences.PauseSeconds)*time.Second)
 			defer cancel()
 		}
+		runnerReturned = false
 		end, err = h.config.WorkstreamAgent(runCtx, run)
+		runnerReturned = true
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			err = errors.New("paused at your private turn time limit")
 		}
