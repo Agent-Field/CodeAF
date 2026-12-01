@@ -95,13 +95,34 @@ func (h *Handler) visibleCreateReceipt(w http.ResponseWriter, r *http.Request, j
 	return !h.authFailed(w, r)
 }
 
+// statusOfJobCreate checks the lock as well as the durable attempt. A
+// writer can hold the lock before it has saved its first pending record.
+func (h *Handler) statusOfJobCreate(path string) (jobCreateAttempt, error) {
+	lock, err := os.Open(path + ".lock")
+	if errors.Is(err, os.ErrNotExist) {
+		return h.readJobCreateAttempt(path)
+	}
+	if err != nil {
+		return jobCreateAttempt{}, err
+	}
+	defer lock.Close()
+	if err := filelock.Lock(lock, false, true); err != nil {
+		if filelock.IsBusy(err) {
+			return jobCreateAttempt{State: "pending"}, nil
+		}
+		return jobCreateAttempt{}, err
+	}
+	defer func() { _ = filelock.Unlock(lock) }()
+	return h.readJobCreateAttempt(path)
+}
+
 func (h *Handler) jobCreateStatus(w http.ResponseWriter, r *http.Request) {
 	clientID := r.URL.Query().Get("client_id")
 	path, ok := h.jobCreateAttemptPath(w, r, clientID)
 	if !ok {
 		return
 	}
-	attempt, err := h.readJobCreateAttempt(path)
+	attempt, err := h.statusOfJobCreate(path)
 	if h.failed(w, err) {
 		return
 	}
