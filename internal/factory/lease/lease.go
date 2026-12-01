@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -264,6 +265,31 @@ func runsBeforeRanked(a, b factory.Item, pa, pb int) bool {
 		return a.ID < b.ID
 	}
 	return a.Created.Before(b.Created)
+}
+
+// QueuePositions returns the one-based scheduler order of saved queued jobs.
+// This is the shared order before worker-specific eligibility is applied.
+func QueuePositions(items []factory.Item) map[int]int {
+	type ranked struct {
+		item *factory.Item
+		rank int
+	}
+	queued := make([]ranked, 0)
+	for i := range items {
+		it := &items[i]
+		if factory.IsIssueJob(*it) && factory.JobState(*it) == "queued" && !paused(*it) {
+			queued = append(queued, ranked{it, factory.PriorityRank(*it)})
+		}
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		a, b := queued[i], queued[j]
+		return runsBeforeRanked(*a.item, *b.item, a.rank, b.rank)
+	})
+	out := make(map[int]int, len(queued))
+	for i, row := range queued {
+		out[row.item.ID] = i + 1
+	}
+	return out
 }
 
 // Pull takes the first eligible queued item in [runsBefore]'s order. One worker holds one job; an

@@ -56,7 +56,15 @@ func TestFixtureReadsOverHTTP(t *testing.T) {
 		expected.Jobs[i].Can.RejectPlan = false
 		// Nor has it a Hold door, so no queued job offers Hold or Resume.
 		expected.Jobs[i].Can.Hold, expected.Jobs[i].Can.Resume = false, false
+		switch expected.Jobs[i].ID {
+		case 3:
+			expected.Jobs[i].QueuePosition = 1
+		case 4, 6:
+			expected.Jobs[i].UnassignedIntake = true
+		}
 	}
+	expected.HasRecordedRuns = true
+	expected.WeekJobSpend = &api.WeekJobSpend{From: "2026-10-05", To: "2026-10-11", TotalUSD: 7.07}
 	if !reflect.DeepEqual(q, expected) || len(q.Jobs) != 10 {
 		t.Fatalf("queue did not carry the fixture: got %+v", q)
 	}
@@ -66,6 +74,8 @@ func TestFixtureReadsOverHTTP(t *testing.T) {
 			api.Job
 		}
 		getJSON(t, s.URL+"/v1/jobs/"+strconv.Itoa(job.ID), &got)
+		// These fields are derived across the queue and do not appear in detail.
+		job.QueuePosition, job.UnassignedIntake, job.RouteRefusal = 0, false, ""
 		if got.Factory != q.Factory || !reflect.DeepEqual(got.Job, job) {
 			t.Fatalf("job %d differs from its queue row: %+v", job.ID, got)
 		}

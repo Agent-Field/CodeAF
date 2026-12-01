@@ -77,8 +77,26 @@ const (
 // answered before anything is written, so the job's version has not moved.
 const ReasonNeedsCheckout = "needs_checkout"
 
+// QueueReadMaxBytes is the Desk transport limit for a full queue frame.
+const QueueReadMaxBytes = 8 << 20
+
 // Queue is `GET /v1/queue`: the whole floor as one person sees it.
 type Queue struct {
+	// WeekJobSpend is the whole floor's stored job spend placed in the
+	// current calendar week. It is absent from narrower views.
+	WeekJobSpend *WeekJobSpend `json:"week_job_spend,omitempty"`
+
+	// PipelinePerformance summarizes readable latest runs with a saved
+	// pipeline name and complete start/end timestamps, before queue search.
+	PipelinePerformance []PipelinePerformance `json:"pipeline_performance,omitempty"`
+	// PipelinePerformanceTruncated marks omitted pipeline rows or step counts.
+	PipelinePerformanceTruncated bool `json:"pipeline_performance_truncated,omitempty"`
+	// HasRecordedRuns is positive evidence of one or more readable saved runs.
+	// Missing evidence gives no lifetime answer, since job runs can be cleared.
+	HasRecordedRuns bool `json:"has_recorded_runs,omitempty"`
+	// SetupClaim is the saved team operator claim, available to whole-floor viewers.
+	SetupClaim *FactorySetupClaim `json:"setup_claim,omitempty"`
+
 	Mode     string                           `json:"mode,omitempty"`
 	People   map[string]factory.PersonSummary `json:"people"`
 	Factory  Factory                          `json:"factory"`
@@ -103,6 +121,34 @@ type Queue struct {
 	// Absent when GitHub is connected, on a team server, or when the factory
 	// cannot tell.
 	GitHub string `json:"github,omitempty" jsonschema:"enum=not_connected"`
+}
+
+// FactorySetupClaim is the team operator identity recorded during setup.
+type FactorySetupClaim struct {
+	Login     string    `json:"login"`
+	ClaimedAt time.Time `json:"claimed_at"`
+}
+
+// WeekJobSpend covers Monday through the current day in the factory's zone.
+// Placement follows [factory.SpentIn]; spend outside jobs has no row here.
+type WeekJobSpend struct {
+	From     string  `json:"from"`
+	To       string  `json:"to"`
+	TotalUSD float64 `json:"total_usd"`
+}
+
+// PipelinePerformance groups latest finished runs by repository and saved
+// pipeline name. Runs is the denominator for duration, spend and stop rates.
+// StopsByStep counts runs with a saved terminal failure at the named step.
+type PipelinePerformance struct {
+	Repo             string         `json:"repo,omitempty"`
+	Pipeline         string         `json:"pipeline"`
+	Runs             int            `json:"runs"`
+	DurationMS       int64          `json:"duration_ms"`
+	SpentUSD         float64        `json:"spent_usd"`
+	MedianDurationMS float64        `json:"median_duration_ms"`
+	MedianSpentUSD   float64        `json:"median_spent_usd"`
+	StopsByStep      map[string]int `json:"stops_by_step,omitempty"`
 }
 
 // GitHubNotConnected is [Queue.GitHub]'s one value.
@@ -240,6 +286,8 @@ type Source struct {
 	// time a "checked 2 min ago" says. It is absent until a read has gone
 	// well: never a zero time.
 	Polled time.Time `json:"polled,omitzero"`
+	// Tried is when the most recent completed poll was attempted.
+	Tried time.Time `json:"tried,omitzero"`
 	// Trouble is the last read's failure in a few words ("token refused",
 	// "not reachable"); absent when the last read went well.
 	Trouble string `json:"trouble,omitempty"`
@@ -434,6 +482,15 @@ type JobReadSize struct {
 
 // Job is one unit of work on the floor (code: [factory.Item]).
 type Job struct {
+	// QueuePosition is the one-based position in the stored scheduler order
+	// before search and worker-specific admission. It is absent when the
+	// caller cannot see the whole floor or this job is outside that order.
+	QueuePosition int `json:"queue_position,omitempty"`
+	// UnassignedIntake marks an unworked, unassigned source job in Backlog.
+	UnassignedIntake bool `json:"unassigned_intake,omitempty"`
+	// RouteRefusal is the most recent routing refusal still kept on this job.
+	RouteRefusal string `json:"route_refusal,omitempty"`
+
 	// Group and Milestone are opaque labels supplied at creation.
 	Group     string `json:"group,omitempty"`
 	Milestone string `json:"milestone,omitempty"`
