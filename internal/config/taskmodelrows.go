@@ -169,12 +169,19 @@ func taskModelRowsWith(ctx context.Context, profileDir string, health crewHealth
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	return taskModelRowsFor(ctx, profileDir, health, taskModelCandidates(profileDir, health))
+}
+
+func taskModelCandidates(profileDir string, health crewHealth) []crewroute.Candidate {
+	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
+	return CrewProvidersOffAt(profileDir).Candidates(crewCandidatesWith(CrewAllowedAt(profileDir), CrewProvidersAt(profileDir), facts))
+}
+
+func taskModelRowsFor(ctx context.Context, profileDir string, health crewHealth, candidates []crewroute.Candidate) ([]TaskModelRow, error) {
 	providers := CrewProvidersAt(profileDir)
 	rule := CrewAllowedAt(profileDir)
-	facts := crewRouteFacts{free: CrewFreeRoutesAt(profileDir), health: health}
-	off := CrewProvidersOffAt(profileDir)
 	eligible := map[string]bool{}
-	for _, c := range off.Candidates(crewCandidatesWith(rule, providers, facts)) {
+	for _, c := range candidates {
 		for _, r := range c.Routes {
 			eligible[crewroute.Lineage(c.Model.ID)+"\x00"+r.Provider] = true
 		}
@@ -460,7 +467,8 @@ func TaskModelsAt(ctx context.Context, profileDir string) (TaskModelsState, []Ta
 // taskModelsOnce is one try of [TaskModelsAt].
 func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModelsState, []TaskModelRow, error) {
 	health := crewHealthAt(profileDir)
-	rows, err := taskModelRowsWith(ctx, profileDir, health)
+	candidates := taskModelCandidates(profileDir, health)
+	rows, err := taskModelRowsFor(ctx, profileDir, health, candidates)
 	if err != nil {
 		return TaskModelsState{}, nil, err
 	}
@@ -474,17 +482,16 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	saved := CrewPinsAt(profileDir)
 	for _, seat := range crewroute.Seats {
 		role := TaskModelRole{}
-		seen := map[string]bool{}
-		for _, row := range rows {
-			if !row.AutoEligible || !row.Seats[seat] {
+		for _, candidate := range candidates {
+			if !crewroute.Seatable(seat, candidate) {
 				continue
 			}
-			lineage := crewroute.Lineage(row.Model.ID)
-			if !seen[lineage] {
-				seen[lineage] = true
-				role.Eligible++
+			role.Eligible++
+			for _, route := range candidate.Routes {
+				if route.Kind == crewroute.Metered && route.Price != nil {
+					role.addEligiblePrice(&ModelPrice{InPerM: route.Price.Prompt * 1e6, OutPerM: route.Price.Completion * 1e6})
+				}
 			}
-			role.addEligiblePrice(row.Price)
 		}
 		if pin, ok := saved[seat]; ok {
 			role.Pin = &pin

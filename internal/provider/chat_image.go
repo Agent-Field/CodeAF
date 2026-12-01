@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-
-	"github.com/Agent-Field/agentfield/sdk/go/ai"
 )
 
 // ChatImageLimit is the quote-bound route and completion token ceiling.
@@ -29,6 +27,7 @@ func (c *MediaClient) generateBoundedChatImage(ctx context.Context, r ImageReque
 		"image_config": map[string]string{"image_size": r.Resolution, "aspect_ratio": r.AspectRatio},
 	}
 	var reply struct {
+		ImageResponse
 		Choices []struct {
 			Message struct {
 				Images []struct {
@@ -38,13 +37,13 @@ func (c *MediaClient) generateBoundedChatImage(ctx context.Context, r ImageReque
 				} `json:"images"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage *ai.Usage `json:"usage"`
 	}
 	headers, err := c.postJSON(ctx, "/chat/completions", request, &reply, r.Model)
+	out := &ImageResponse{Usage: reply.Usage}
+	out.Usage = mediaUsageWithHeaders(out.Usage, headers)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	out := &ImageResponse{Usage: mediaUsageWithHeaders(reply.Usage, headers)}
 	if out.Usage == nil || out.Usage.Cost == nil || !finiteNonnegative(*out.Usage.Cost) {
 		return out, errors.New("the provider did not confirm the image charge")
 	}

@@ -390,3 +390,38 @@ func TestBoundedChatImageSendsTheQuotedLimitAndKeepsTheCharge(t *testing.T) {
 		t.Fatalf("more than one image reached the provider: calls=%d, error=%v", calls, err)
 	}
 }
+
+func TestBoundedChatImageKeepsChargedErrorReceipts(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		body, header string
+	}{
+		{"non-success", 429, `{"error":{"message":"busy"},"usage":{"cost":0.09}}`, ""},
+		{"malformed-image", 200, `{"choices":{},"usage":{"cost":0.09}}`, ""},
+		{"malformed-json", 200, `{"choices":`, "0.09"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-OpenRouter-Cost", tc.header)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			media, err := NewMediaClient(Config{APIKey: "test-key", BaseURL: "https://openrouter.ai/api/v1", HTTPClient: client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := ImageRequest{Model: "fixture/image", Prompt: "A circle", N: 1, Resolution: "1K", AspectRatio: "1:1",
+				ChatLimit: ChatImageLimit{Provider: "quoted-route", MaxTokens: 2048, USD: 0.04}}
+			ctx := WithImageQuote(context.Background(), &ImageQuote{
+				Budget: &QuoteBudget{ID: "quote", Model: r.Model, USD: 0.04}, Endpoint: "quoted-route",
+				Size: "1K", Aspect: "1:1", OutputCount: 1,
+			})
+			out, err := media.GenerateImage(ctx, r)
+			if !errors.Is(err, ErrQuoteOverrun) || out == nil || out.Usage == nil || out.Usage.Cost == nil ||
+				*out.Usage.Cost != 0.09 || len(out.Data) != 0 {
+				t.Fatalf("charged error = %+v, %v", out, err)
+			}
+		})
+	}
+}

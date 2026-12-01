@@ -386,11 +386,29 @@ func TestTaskMediaPageReadsOwnedJournalWithNoLiveConversation(t *testing.T) {
 			t.Fatalf("saved task view through the same conversation path = %+v", view)
 		}
 	}
+	node.Journal = filepath.Join(t.TempDir(), filepath.Base(path))
+	save()
+	view = ReadTaskMediaPage(transcript, 31)
+	if !view.StepsKnown || len(view.Steps) != 2 {
+		t.Fatalf("copied task lost its owned journal: %+v", view)
+	}
 	node.Journal = filepath.Join(t.TempDir(), "foreign.jsonl")
 	writeStepJournal(t, node.Journal)
 	save()
 	view = ReadTaskMediaPage(transcript, 31)
 	if view.Title != "Review launch" || len(view.Steps) != 0 {
 		t.Fatalf("foreign task journal disclosed steps: %+v", view)
+	}
+}
+
+func TestLiveMediaStepsKeepLabelsAndMarkATrimmedSequenceIncomplete(t *testing.T) {
+	live := &taskLive{}
+	for i := 0; i <= appTaskStepsMax; i++ {
+		live.openStep(Event{CallID: strconv.Itoa(i), Tool: "bash", Hint: "Draft cover"}, time.Time{})
+	}
+	steps := live.liveSteps(0)
+	if !live.callsIncomplete || len(steps) != appTaskStepsMax || steps[0].Call != "1" ||
+		steps[len(steps)-1].Target != "Draft cover" {
+		t.Fatalf("trimmed media recorder = incomplete %v, steps %d", live.callsIncomplete, len(steps))
 	}
 }

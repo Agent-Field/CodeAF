@@ -10,11 +10,15 @@ import (
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
+type liveTaskMediaReader interface {
+	LiveTaskMediaPage(uint64) (session.AppTaskView, bool)
+}
+
 // mediaTaskProvenance borrows only an already-held owner. A media read must
 // never reopen a conversation, follow an artifact into another chat, or start
 // a task. Repeated media from one task share its page for this reply.
 func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.MediaSource), func()) {
-	var live appConversation
+	var live liveTaskMediaReader
 	var transcript string
 	endRead := func() {}
 	b.locked(func() {
@@ -24,12 +28,16 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 		}
 		transcript = a.transcript
 		if a.live != nil && !a.releasing {
-			live = a.live.conn.Conv
-			endRead = b.pinReaderLocked(a)
+			live = a.live.conn.mediaTasks
+			if live == nil {
+				live, _ = a.live.conn.Conv.(liveTaskMediaReader)
+			}
+			if live != nil {
+				endRead = b.pinReaderLocked(a)
+			}
 		}
 	})
 	tasks := map[string]session.AppTaskView{}
-	readLive := false
 	return func(out *appwire.MediaSource) {
 		if transcript == "" || out.StepID == "" {
 			return
@@ -42,18 +50,23 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 		if err != nil || number == 0 {
 			return
 		}
-		if live != nil && !readLive {
-			readLive = true
-			if rows, err := live.AppTasks(); err == nil {
-				for _, row := range rows {
-					tasks[row.ID] = row
-				}
-			}
-		}
 		task, found := tasks[id]
 		if !found {
 			task = session.ReadTaskMediaPage(transcript, number)
 			tasks[id] = task
+		}
+		if live != nil {
+			if active, ok := live.LiveTaskMediaPage(number); ok {
+				for _, step := range active.Steps {
+					if step.Call == out.StepID {
+						task = active
+						break
+					}
+				}
+				if task.Title == "" {
+					task.Title = active.Title
+				}
+			}
 		}
 		out.TaskTitle = clipUTF8Bytes(redact.Secrets(strings.TrimSpace(task.Title)), 240)
 		ordinal := 0
@@ -68,7 +81,7 @@ func (b *appBackend) mediaTaskProvenance(agent, owner string) (func(*appwire.Med
 		}
 		if ordinal != 0 {
 			out.StepTitle = clipUTF8Bytes(redact.Secrets(appStepTitle(task.Steps[ordinal-1])), 240)
-			if task.Step == len(task.Steps) {
+			if task.StepsKnown {
 				out.StepOrdinal, out.StepCount = ordinal, len(task.Steps)
 			}
 		}

@@ -139,6 +139,7 @@ func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
 			if record.Unreadable == "" {
 				view.Steps = appStepsOfRecord(record)
 				view.Step = len(view.Steps)
+				view.StepsKnown = true
 			}
 		}
 		return view
@@ -154,22 +155,49 @@ func taskMediaJournal(folder string, node taskRecord) string {
 		{(Place{Dir: folder, Owned: true}).NodeJournals(), folder},
 		{filepath.Join(legacy, filepath.Base(folder)), legacy},
 	} {
-		path := node.Journal
-		if path == "" {
-			path = findTaskJournal(root.dir, node.ID)
-		}
-		if path == "" || root.dir == "" {
+		if root.dir == "" {
 			continue
 		}
 		base, baseErr := filepath.EvalSymlinks(root.anchor)
 		relative, relErr := filepath.Rel(root.anchor, root.dir)
-		actual, realErr := filepath.EvalSymlinks(path)
-		if baseErr != nil || relErr != nil || realErr != nil || actual != filepath.Join(base, relative, filepath.Base(path)) {
+		dir, dirErr := filepath.EvalSymlinks(root.dir)
+		if baseErr != nil || relErr != nil || dirErr != nil || dir != filepath.Join(base, relative) {
 			continue
 		}
-		if info, err := os.Lstat(actual); err == nil && info.Mode().IsRegular() {
-			return actual
+		path := ""
+		if name := filepath.Base(node.Journal); filepath.Ext(name) == ".jsonl" {
+			path = filepath.Join(dir, name)
+		} else if node.Journal == "" {
+			path = findTaskJournal(dir, node.ID)
+		}
+		if path == "" {
+			continue
+		}
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			return path
 		}
 	}
 	return ""
+}
+
+// LiveTaskMediaPage reads the current recorder without following a stored path.
+// The caller reads durable history through ReadTaskMediaPage.
+func (a *Agent) LiveTaskMediaPage(id uint64) (AppTaskView, bool) {
+	node := a.taskNode(id)
+	if node == nil {
+		return AppTaskView{}, false
+	}
+	node.graph.mu.Lock()
+	recorder := node.room.recorder()
+	title := node.spec.title
+	fresh := node.admitBy != nil && node.attempt == 0
+	node.graph.mu.Unlock()
+	if recorder == nil {
+		return AppTaskView{}, false
+	}
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	return AppTaskView{
+		Title: title, Steps: recorder.liveSteps(0), StepsKnown: fresh && !recorder.callsIncomplete,
+	}, true
 }

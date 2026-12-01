@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -460,6 +461,10 @@ func TestTaskModelsGetReportsOnlyAttributedChecksAndEligiblePrices(t *testing.T)
 	catalogRows := config.CrewCatalog()
 	config.CrewCatalog = func() []catalog.Model {
 		rows := slices.Clone(catalogRows)
+		dated := rows[0]
+		dated.ID += "-20260101"
+		rows[0].PriceUnknown = true
+		rows = append(rows, dated)
 		return append(rows, catalog.Model{
 			ID: "z-ai/planner-short", OpenWeights: true, PromptPrice: 7e-7, CompletionPrice: 2e-6,
 			IntelligenceIndex: 48, CodingIndex: 76, AgenticIndex: 58, ContextLength: 48000,
@@ -504,5 +509,25 @@ func TestTaskModelsGetReportsOnlyAttributedChecksAndEligiblePrices(t *testing.T)
 		if row := result.TaskModels.Roles[name]; row.Checked != nil && row.Checked.Sample != 0 {
 			t.Errorf("%s counted work-seat results: %+v", name, row.Checked)
 		}
+	}
+}
+
+func TestTaskModelsDoesNotRenewBudgetForOptionalEvidence(t *testing.T) {
+	backend, _ := taskModelsBackend(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	read := func(got context.Context, _ string) (config.TaskModelsState, []config.TaskModelRow, error) {
+		if got != ctx {
+			t.Fatal("configuration received a different request context")
+		}
+		cancel()
+		return config.TaskModelsState{Revision: "saved-config"}, nil, nil
+	}
+	got, err := backend.taskModelsWithReads(ctx, read, func(context.Context) (competence.Counts, error) {
+		t.Fatal("evidence started after the request budget expired")
+		return competence.Counts{}, nil
+	})
+	if err != nil || got.Revision != "saved-config" || got.Roles.Worker.CheckedResults != nil {
+		t.Fatalf("settings after deadline = %+v, %v", got, err)
 	}
 }

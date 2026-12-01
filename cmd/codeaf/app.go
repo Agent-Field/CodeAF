@@ -360,6 +360,7 @@ type appConn struct {
 	consentBatch      appConsentBatchResolver
 	modelAvailability appModelAvailabilityReader
 	chatPictures      appChatPictureRenderer
+	mediaTasks        liveTaskMediaReader
 	hosted            *appHostedLink
 	Note              string
 	Interrupted       []string
@@ -496,11 +497,15 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	var batchResolver atomic.Pointer[appConsentBatchResolver]
 	var modelAvailability atomic.Pointer[appModelAvailabilityReader]
 	var chatPictures atomic.Pointer[appChatPictureRenderer]
+	var mediaTasks atomic.Pointer[liveTaskMediaReader]
 	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
 		eng, err := boot(h)
 		if err == nil && eng != nil {
 			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
 				batchResolver.Store(&batch)
+			}
+			if reader, ok := eng.Agent.(liveTaskMediaReader); ok {
+				mediaTasks.Store(&reader)
 			}
 			if renderer, ok := eng.Agent.(appChatPictureRenderer); ok {
 				chatPictures.Store(&renderer)
@@ -542,6 +547,9 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	conn := appConnOf(loop.Client, release, true)
 	if batch := batchResolver.Load(); batch != nil {
 		conn.consentBatch = *batch
+	}
+	if reader := mediaTasks.Load(); reader != nil {
+		conn.mediaTasks = *reader
 	}
 	if renderer := chatPictures.Load(); renderer != nil {
 		conn.chatPictures = *renderer

@@ -384,6 +384,8 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 			{Call: "third", Target: "Check artwork"}, {Call: "last", Target: "Publish"},
 		},
 	}}}
+	conv.mediaTask = &conv.appTasks[0]
+	conv.appTasks = []session.AppTaskView{{ID: "31", Title: "Foreign journal"}}
 	backend, _, agent := workBackend(t, conv)
 	index := filepath.Join(t.TempDir(), "artifacts.jsonl")
 	old := appMediaIndex
@@ -441,7 +443,7 @@ func TestMediaSourceReadsTaskAndStepLabelsInItsConversation(t *testing.T) {
 			}
 			want := labels{ID: row.id}
 			if row.wantLabels {
-				want = labels{row.id, "Review launch", "Draft cover", 2, 4}
+				want = labels{row.id, "Review launch", "Draft cover", 0, 0}
 			}
 			if got != want {
 				t.Errorf("%s source = %+v, want %+v", method, got, want)

@@ -139,6 +139,8 @@ type ImageResponse struct {
 	Usage *ai.Usage        `json:"usage,omitempty"`
 }
 
+func (r *ImageResponse) keepMediaUsage(usage *ai.Usage) { r.Usage = usage }
+
 type SpeechRequest struct {
 	Model          string `json:"model"`
 	Input          string `json:"input"`
@@ -475,17 +477,22 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 		return nil, err
 	}
 	defer response.Body.Close()
+	image, _ := target.(interface{ keepMediaUsage(*ai.Usage) })
+	if ctx.Value(imageQuoteContextKey{}) == nil {
+		image = nil
+	}
 	payload, err := readMediaBody(response, maxMediaResponseBytes, "media response")
 	if err != nil {
 		return nil, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		err := apiError(response.StatusCode, payload)
-		if image, quotedImage := target.(*ImageResponse); quotedImage && ctx.Value(imageQuoteContextKey{}) != nil {
+		if image != nil {
 			var failed struct{ Usage *ai.Usage }
 			_ = json.Unmarshal(payload, &failed)
-			image.Usage = mediaUsageWithHeaders(failed.Usage, response.Header)
-			finishMediaResponse(response, response.StatusCode, err, image.Usage)
+			usage := mediaUsageWithHeaders(failed.Usage, response.Header)
+			image.keepMediaUsage(usage)
+			finishMediaResponse(response, response.StatusCode, err, usage)
 			return response.Header.Clone(), err
 		}
 		finishMediaResponse(response, response.StatusCode, err, nil)
@@ -495,13 +502,18 @@ func (c *MediaClient) postJSON(ctx context.Context, path string, request any, ta
 		Usage *ai.Usage `json:"usage"`
 	}
 	if err := json.Unmarshal(payload, &envelope); err != nil {
-		finishMediaResponse(response, response.StatusCode, err, nil)
+		var usage *ai.Usage
+		if image != nil {
+			usage = mediaUsageWithHeaders(nil, response.Header)
+			image.keepMediaUsage(usage)
+		}
+		finishMediaResponse(response, response.StatusCode, err, usage)
 		return nil, fmt.Errorf("decode media response: %w", err)
 	}
 	envelope.Usage = mediaUsageWithHeaders(envelope.Usage, response.Header)
 	if err := json.Unmarshal(payload, target); err != nil {
-		if image, quotedImage := target.(*ImageResponse); quotedImage && ctx.Value(imageQuoteContextKey{}) != nil {
-			image.Usage = envelope.Usage
+		if image != nil {
+			image.keepMediaUsage(envelope.Usage)
 		}
 		finishMediaResponse(response, response.StatusCode, err, envelope.Usage)
 		return nil, fmt.Errorf("decode media response: %w", err)
