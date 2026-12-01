@@ -142,9 +142,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	if err != nil {
 		return out, err
 	}
-	b.pictureMu.Lock()
-	quote, ok := b.pictureQuotes[p.QuoteID]
-	b.pictureMu.Unlock()
+	quote, ok := b.pictureQuote(p.QuoteID)
 	if !ok || quote.epoch != live.pictureEpoch || quote.input.Agent != p.Agent || quote.transcript != transcript || !b.now().Before(quote.view.ExpiresAt) {
 		return out, staleChatPicture()
 	}
@@ -194,9 +192,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	if err := b.keepPictureEntry(transcript, entry, p.QuoteID); err != nil {
 		return out, appEngineError(err)
 	}
-	b.pictureMu.Lock()
-	delete(b.pictureQuotes, p.QuoteID)
-	b.pictureMu.Unlock()
+	b.discardPictureQuote(p.QuoteID)
 	live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: entry})
 	end := endRead
 	endRead, started = nil, true
@@ -220,6 +216,19 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 		terminalID = b.finishChatPicture(transcript, entry, receipt, result)
 	})
 	return appwire.ChatPictureAskResult{RequestID: receipt.RequestID, EntryID: entryID}, nil
+}
+
+func (b *appBackend) pictureQuote(token string) (appChatPictureQuote, bool) {
+	b.pictureMu.Lock()
+	defer b.pictureMu.Unlock()
+	quote, ok := b.pictureQuotes[token]
+	return quote, ok
+}
+
+func (b *appBackend) discardPictureQuote(token string) {
+	b.pictureMu.Lock()
+	defer b.pictureMu.Unlock()
+	delete(b.pictureQuotes, token)
 }
 
 func (b *appBackend) pictureConversation(a *appAgent) (*appLive, string, error) {
