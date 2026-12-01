@@ -663,6 +663,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
 		h.settleJobs(r.Method == http.MethodPost, held)
 	}
+	if clientID := r.Header.Get(api.JobCreateClientIDHeader); clientID != "" &&
+		r.Method == http.MethodPost && (r.URL.Path == "/v1/jobs" || r.URL.Path == "/v1/issues") {
+		h.createJobWithClientID(w, r, clientID)
+		return
+	}
 	h.idempotent(w, r)
 }
 
