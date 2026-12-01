@@ -120,21 +120,28 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query()
 	query := strings.ToLower(strings.TrimSpace(p.Get("query")))
 	sp, kind := p.Get("space"), p.Get("kind")
+	chatID, inChat := p.Get("chat"), p.Has("chat")
 	library := r.URL.Path == "/v1/phone/library/search"
-	if library && (kind != "" || sp != "") {
+	if library && (kind != "" || sp != "" || inChat) {
 		h.fail(w, http.StatusUnprocessableEntity, "bad_call")
 		return
 	}
 	limit, ok := orgPhoneLimit(r)
 	if !ok || query == "" || len(query) > 256 || len(sp) > 120 ||
-		!slices.Contains([]string{"", "message", "chat", "page", "job", "person"}, kind) {
+		!slices.Contains([]string{"", "message", "chat", "page", "job", "person", "library_page"}, kind) ||
+		inChat && (len(chatID) > 120 || sp == "" || kind != "" && kind != "chat" && kind != "message") ||
+		kind == "library_page" && sp != "" {
 		h.fail(w, http.StatusUnprocessableEntity, "bad_call")
 		return
 	}
 	if library {
 		kind = "library_page"
 	}
-	fingerprint := phonefeed.Revision([]string{query, sp, kind})
+	scope := []string{query, sp, kind}
+	if inChat {
+		scope = append(scope, chatID)
+	}
+	fingerprint := phonefeed.Revision(scope)
 	after := ""
 	if cursor := p.Get("cursor"); cursor != "" {
 		hash, tail, ok := strings.Cut(cursor, ".")
@@ -181,23 +188,23 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		h.write(w, http.StatusOK, out)
 	}
-	if library {
+	if kind == "library_page" {
 		if _, ok := h.libraryCaller(w, r); !ok || h.authFailed(w, r) {
 			return
 		}
-		pages, err := h.config.Store.OrgLibrary()
-		if h.failed(w, err) {
-			return
+		if h.addPhoneLibraryHits(w, add) {
+			writeHits()
 		}
-		for _, page := range pages {
-			add(phonehistory.Hit{Kind: kind, ID: page.ID, Title: page.Title, Author: page.By, At: page.UpdatedAt}, page.Body)
-		}
-		writeHits()
 		return
 	}
 	viewer, err := h.wsViewer(r)
 	if h.authFailed(w, r) || h.failed(w, err) {
 		return
+	}
+	if kind == "" && sp == "" && viewer.Handle != "" && h.spacesServed() {
+		if !h.addPhoneLibraryHits(w, add) {
+			return
+		}
 	}
 	spaces, err := h.config.Store.Workstreams()
 	if h.failed(w, err) {
@@ -208,13 +215,13 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 		if (sp != "" && id != sp) || !viewer.canSee(ws) {
 			continue
 		}
-		if kind == "" || kind == "page" {
+		if !inChat && (kind == "" || kind == "page") {
 			for _, page := range ws.Pages {
 				at, _ := time.Parse(time.RFC3339Nano, page.UpdatedAt)
 				add(phonehistory.Hit{Kind: "page", Space: id, ID: page.ID, Title: page.Title, Author: page.UpdatedBy, At: at}, page.BodyMD)
 			}
 		}
-		if kind == "" || kind == "person" {
+		if !inChat && (kind == "" || kind == "person") {
 			for _, member := range h.workstreamPeople(ws, h.personNames()) {
 				if member.Kind != api.MemberTeam {
 					add(phonehistory.Hit{Kind: "person", Space: id, ID: member.ID, Title: member.Name}, member.ID)
@@ -224,6 +231,9 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 		if person != "" && (kind == "" || kind == "chat" || kind == "message") {
 			chats := append(h.myChats(id, person, false), api.AgentChat{Title: "Afi"})
 			for _, chat := range chats {
+				if inChat && chat.ID != chatID {
+					continue
+				}
 				add(phonehistory.Hit{Kind: "chat", Space: id, ID: chat.ID, Title: chat.Title}, "")
 				if kind == "chat" {
 					continue
@@ -240,7 +250,7 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if h.seam.Load != nil && (kind == "" || kind == "job") {
+	if !inChat && h.seam.Load != nil && (kind == "" || kind == "job") {
 		s, err := h.seam.Load()
 		if h.failed(w, err) {
 			return
@@ -269,4 +279,15 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeHits()
+}
+
+func (h *Handler) addPhoneLibraryHits(w http.ResponseWriter, add func(phonehistory.Hit, string)) bool {
+	pages, err := h.config.Store.OrgLibrary()
+	if h.failed(w, err) {
+		return false
+	}
+	for _, page := range pages {
+		add(phonehistory.Hit{Kind: "library_page", ID: page.ID, Title: page.Title, Author: page.By, At: page.UpdatedAt}, page.Body)
+	}
+	return true
 }

@@ -244,7 +244,7 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.runners", clientproto.ReadLibrary, "phone.evidence", "phone.aside.quote"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.runners", clientproto.ReadLibrary, clientproto.ReadArtifacts, clientproto.ReadStanding, "phone.library.search", "phone.evidence", "phone.aside.quote"}
 
 func allowsLiveRead(c Client, method string) bool {
 	switch method {
@@ -260,6 +260,10 @@ func allowsLiveRead(c Client, method string) bool {
 		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "agents.list")
 	case "phone.tasks":
 		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "tasks.list")
+	case clientproto.ReadArtifacts:
+		return slices.Contains(c.Reads, method) && slices.Contains(c.Reads, "agents.entries")
+	case "phone.library.search":
+		return slices.Contains(c.Reads, clientproto.ReadLibrary)
 	case "phone.factory", "phone.runners":
 		return slices.Contains(c.Methods, clientproto.MethodWork)
 	case "phone.needs":
@@ -277,8 +281,14 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 		return nil, "unavailable"
 	}
 	switch req.Method {
+	case clientproto.ReadStanding:
+		return r.phoneStanding(c, req.Params)
+	case clientproto.ReadArtifacts:
+		return r.phoneArtifacts(req.Params, r.held(listing))
 	case clientproto.ReadLibrary:
 		return r.phoneLibrary(req.Params)
+	case "phone.library.search":
+		return r.phoneLibrarySearch(req.Params)
 	case "phone.runners":
 		return r.phoneRunners(req.Params)
 	case "phone.evidence", "phone.aside.quote":

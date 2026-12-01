@@ -381,3 +381,51 @@ status to distinguish a refusal or unsupported server.
 Org Factory defaults such as `default_budget_usd` and `auto_start_max_usd`
 apply per job. The Org daily summary has no shared daily cap. Use
 Personal `spend.today` for the selected executor's daily cap.
+
+## Library search and scoped Org chat search
+
+Personal `phone.library.search` takes `{"query":"words","limit":12}` and
+returns `{v:1,hits:[{kind:"library_page",id,title,excerpt}]}`. Limit tops
+out at 20. It uses the executor's Library search and filters unpublished
+pages. Open hits with `phone.library` on the same executor. A priced
+Ask-about-page start is unavailable in the v2 start manifest.
+
+Org `/v1/phone/search` adds `kind:"library_page"` hits for signed-in
+members on an Org-wide query. Use `kind=library_page` or the dedicated
+Library search route for Library-only results. Workstream page hits still
+use `kind:"page"`. Set `space=<workstream-id>&chat=<chat-id>` for a
+single workstream chat, optionally with `kind=message` or `kind=chat`.
+An explicitly empty `chat=` scopes the search to that caller's Afi thread.
+
+## Personal artifacts
+
+`phone.artifacts` requires Watch, `agents.entries` and the separately
+signed `phone.artifacts` read grant. New approvals add the grant.
+The executor checks the selected chat is still held on each request.
+
+- List with `{chat,cursor?,limit?}`. The result is `{v:1,rows,next,incomplete}`.
+  Rows contain `id`, `title`, `kind`, `origin`, `state`, `created_at`
+  and optional `mime`, `size` and `version`. Pass `next` as the next
+  cursor. Limits default to 12 and top out at 20.
+- Download with `{chat,id,version,offset?}` for an available row.
+  The result is `{v:1,bytes,version,total,next?}` with standard base64
+  bytes in blocks up to 32 KiB. Send the same version and the last
+  `next` as `offset`. The total file bound is 32 MiB.
+- A changed file returns `cursor_reset`. A gone or unreadable file
+  returns `not_found`. The phone supplies a recorded artifact ID.
+  The wire carries no host path.
+
+## Personal standing grants
+
+`phone.standing` takes optional `after` and `limit` (default 12,
+maximum 20). Watch and a separately signed `phone.standing` read grant
+are required. New approvals add that grant. Returns `{v:1,rows,total,next?}`.
+Each row carries `id`, `kind` (`tool` or `bash`), `action:"allow"`,
+the `tool` and optional `match`, `answered_at`, `revision` and `can_revoke`.
+These are saved Always Allow answers with a recorded revision.
+
+When `can_revoke` is true, queue `phone.work` with
+`{key,kind:"standing_grant",action:"revoke",id,revision}`. Revocation
+requires Watch, Type and the same read grant. The returned receipt is
+`accepted` if that exact answer was revoked or `refused/stale` if the
+saved rule changed. Read the settled result through `phone.receipt`.

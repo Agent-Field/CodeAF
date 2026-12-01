@@ -57,9 +57,23 @@ func PhoneReads() []string {
 // ReadLibrary grants live reads of the Personal Library. It has no relay slot.
 const ReadLibrary = "phone.library"
 
+// ReadArtifacts grants live reads of the recorded outputs of held chats.
+const ReadArtifacts = "phone.artifacts"
+
+// ReadStanding grants live reads of the profile's saved permission answers.
+const ReadStanding = "phone.standing"
+
+func IsLiveOnlyRead(method string) bool {
+	switch method {
+	case ReadLibrary, ReadArtifacts, ReadStanding:
+		return true
+	}
+	return false
+}
+
 // PhoneReadGrants includes the signed live-only grants alongside snapshot reads.
 func PhoneReadGrants() []string {
-	return append(PhoneReads(), ReadLibrary)
+	return append(PhoneReads(), ReadLibrary, ReadArtifacts, ReadStanding)
 }
 
 // PhoneMethods is every method a phone may be enrolled for, in one place so the

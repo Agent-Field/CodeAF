@@ -85,7 +85,7 @@ func (r *Runner) publishPass(ctx context.Context, c Client, l directory.Listing)
 		reads = reads[:clientproto.MaxComputerReads]
 	}
 	for _, method := range reads {
-		if method == clientproto.ReadLibrary {
+		if clientproto.IsLiveOnlyRead(method) {
 			continue
 		}
 		if err := r.publishMethod(ctx, c, l, method); err != nil {

@@ -329,22 +329,23 @@ func (r *Runner) phoneFactoryRead(p phoneWorkParams, drive bool) (any, string) {
 }
 
 type phoneWorkWrite struct {
-	Kind    string `json:"kind"`
-	Action  string `json:"action"`
-	ID      string `json:"id,omitempty"`
-	Chat    string `json:"chat,omitempty"`
-	Member  string `json:"member,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Key     string `json:"key"`
-	Title   string `json:"title,omitempty"`
-	Repo    string `json:"repo,omitempty"`
-	Version int    `json:"version,omitempty"`
-	On      bool   `json:"on,omitempty"`
+	Kind     string `json:"kind"`
+	Action   string `json:"action"`
+	ID       string `json:"id,omitempty"`
+	Chat     string `json:"chat,omitempty"`
+	Member   string `json:"member,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Key      string `json:"key"`
+	Title    string `json:"title,omitempty"`
+	Repo     string `json:"repo,omitempty"`
+	Version  int    `json:"version,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	On       bool   `json:"on,omitempty"`
 }
 
 func decodePhoneWork(raw json.RawMessage) (phoneWorkWrite, error) {
 	var p phoneWorkWrite
-	if strictJSON(raw, &p) != nil || !phoneops.ValidKey(p.Key) || len(p.Title) > 200 || len(p.Text) > 2000 || len(p.Repo) > 240 {
+	if strictJSON(raw, &p) != nil || !phoneops.ValidKey(p.Key) || len(p.Title) > 200 || len(p.Text) > 2000 || len(p.Repo) > 240 || len(p.Revision) > 64 || p.Kind != "standing_grant" && p.Revision != "" {
 		return p, clientproto.ErrCall
 	}
 	return p, nil
@@ -386,6 +387,8 @@ func (r *Runner) applyPhoneWork(ctx context.Context, listing directory.Listing, 
 	engine := r.cfg.Engine
 	var err error
 	switch p.Kind {
+	case "standing_grant":
+		return r.revokePhoneStanding(c, p)
 	case "task":
 		if !slices.Contains(c.Reads, "tasks.list") || p.Chat == "" || !slices.Contains(held, p.Chat) {
 			return "", "not_holder"

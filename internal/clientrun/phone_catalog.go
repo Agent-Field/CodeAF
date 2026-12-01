@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -12,11 +13,17 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
+	"github.com/Agent-Field/codeaf/internal/phonehistory"
 )
 
 type phoneLibraryReader interface {
 	KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error)
 	KnowledgeRead(string) (knowledge.PageDetail, error)
+}
+
+type phoneLibrarySearcher interface {
+	phoneLibraryReader
+	KnowledgeSearch(string, int) ([]appwire.KnowledgeSearchHit, error)
 }
 
 type phoneRunnerReader interface {
@@ -25,8 +32,17 @@ type phoneRunnerReader interface {
 
 func hasPhoneCatalog(engine appwire.Engine, method string) bool {
 	switch method {
+	case clientproto.ReadStanding:
+		_, ok := engine.(phoneStandingRules)
+		return ok
+	case clientproto.ReadArtifacts:
+		_, ok := engine.(phoneArtifactReader)
+		return ok
 	case clientproto.ReadLibrary:
 		_, ok := engine.(phoneLibraryReader)
+		return ok
+	case "phone.library.search":
+		_, ok := engine.(phoneLibrarySearcher)
 		return ok
 	case "phone.runners":
 		_, ok := engine.(phoneRunnerReader)
@@ -108,6 +124,46 @@ func (r *Runner) phoneLibrary(raw json.RawMessage) (any, string) {
 		}
 	}
 	return pageWork(rows, func(p phoneLibraryPage) string { return p.ID }, func(phoneLibraryPage) string { return "" }, p.After, p.Limit), ""
+}
+
+func (r *Runner) phoneLibrarySearch(raw json.RawMessage) (any, string) {
+	var p struct {
+		Query string `json:"query"`
+		Limit int    `json:"limit"`
+	}
+	if strictJSON(raw, &p) != nil || strings.TrimSpace(p.Query) == "" || len(p.Query) > 256 || p.Limit < 0 || p.Limit > 20 {
+		return nil, "bad_call"
+	}
+	if p.Limit == 0 {
+		p.Limit = 12
+	}
+	reader, ok := r.cfg.Engine.(phoneLibrarySearcher)
+	if !ok {
+		return nil, "unavailable"
+	}
+	hits, err := reader.KnowledgeSearch(strings.TrimSpace(p.Query), 40)
+	if err != nil {
+		return nil, "failed"
+	}
+	snapshot, err := reader.KnowledgeSnapshot()
+	if err != nil {
+		return nil, "failed"
+	}
+	visible := make(map[string]bool, len(snapshot.Pages))
+	for _, page := range snapshot.Pages {
+		visible[page.ID] = !page.Draft
+	}
+	out := phonehistory.Search{V: phonehistory.Version, Hits: []phonehistory.Hit{}}
+	for _, hit := range hits {
+		if visible[hit.ID] {
+			out.Hits = append(out.Hits, phonehistory.Hit{Kind: "library_page", ID: hit.ID,
+				Title: phonefeed.DisplayText(hit.Title, 240), Excerpt: phonefeed.DisplayText(hit.Snippet, 400)})
+			if len(out.Hits) == p.Limit {
+				break
+			}
+		}
+	}
+	return out, ""
 }
 
 type phoneRunner struct {

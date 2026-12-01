@@ -35,6 +35,10 @@ func TestOrgPhoneLibraryAndPageReadsKeepExistingVisibility(t *testing.T) {
 	if len(hits.Hits) != 1 || hits.Hits[0].ID == previous {
 		t.Fatalf("second Library search page: %+v", hits)
 	}
+	o.do(t, "mia", "GET", "/v1/phone/search?query=cobalt", -1, nil, 200, &hits)
+	if len(hits.Hits) != 2 || hits.Hits[0].Kind != "library_page" || hits.Hits[1].Kind != "library_page" {
+		t.Fatalf("global search skipped Library pages: %+v", hits)
+	}
 	path := "/v1/workstreams/" + ws.ID + "/phone/pages/" + ws.Pages[0].ID
 	var workPage factory.WorkstreamPage
 	o.do(t, "santosh", "GET", path, -1, nil, 200, &workPage)

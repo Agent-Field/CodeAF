@@ -66,7 +66,7 @@ It cannot:
 
 - answer a question that would do something that cannot be undone, such as deleting or publishing, unless you confirm with Face ID or your fingerprint on the phone. Without that the computer refuses it;
 - lead the computers: a phone cannot be the coordinating computer;
-- reach your keys, your files or your folders: they stay on your computers.
+- reach your keys or browse folders on your computers. The phone can download a recorded output from a chat you can watch.
 
 ## My phone says a computer is offline
 
@@ -197,3 +197,13 @@ start your Personal Factory. Then submit a fresh start from the phone.
 On a newly approved phone, turn on Watch to browse published Personal Library pages on the connected computer. The computer serves these pages directly when it is online. If the phone was approved before Library reading was available, pair it again to grant that access.
 
 When Personal Factory is serving on that computer, Watch also lets you see the runners it shows you, their capacity, and their active visible jobs. A remote organization uses its own signed-in Work, Library, and Factory views.
+
+## Download a chat output or revoke Always Allow on a phone
+
+With Watch on, a newly approved phone can see recorded outputs in a chat
+held by its computer. Available files up to 32 MiB can be downloaded.
+If a file changed since you looked, refresh the list before downloading.
+
+Watch also lets you inspect saved Always Allow answers. With Type on, you
+can revoke a saved answer you just reviewed. A decision made in the meantime
+can change that answer, so reload it if the revocation is refused.
