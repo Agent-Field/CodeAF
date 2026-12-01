@@ -24,6 +24,8 @@ func (e *referenceFixture) FactoryOrgCall(_ context.Context, _ string, req OrgRe
 		return json.Unmarshal([]byte(`{"id":"t1","ws":"launch","title":"Ship docs","state":"needs","owner":{"kind":"person","id":"priya"},"done_by":{"kind":"person","id":"priya"},"due":"2026-12-20","step":"Review","ask":{"id":"a1","title":"Which date?","options":[{"id":"now","label":"Now"},{"id":"later","label":"Supply a date","words":true}]}}`), dst.(*factory.WorkstreamTask))
 	case "/v1/workstreams/launch":
 		return json.Unmarshal([]byte(`{"id":"launch","my_role":"edit"}`), dst.(*OrgWorkstream))
+	case "/v1/workstreams/launch/chats":
+		return json.Unmarshal([]byte(`{"others":[{"id":"visible","title":"Launch chat","state":"working"}]}`), dst.(*api.AgentChatList))
 	case "/v1/me":
 		return json.Unmarshal([]byte(`{"handle":"`+e.viewer+`"}`), dst.(*api.Me))
 	default:
@@ -63,5 +65,20 @@ func TestReferenceSummaryUsesScopedTaskAndOnlyOffersOneClickOptionsToDecider(t *
 		if viewer == "priya" && (len(row.Options) != 1 || row.Options[0].ID != "now") || viewer != "priya" && len(row.Options) != 0 {
 			t.Fatalf("%s sees options %v", viewer, row.Options)
 		}
+	}
+}
+
+func TestReferenceSummaryReadsOnlyCallerVisibleChatMetadata(t *testing.T) {
+	e := &referenceFixture{viewer: "priya"}
+	const method = "org.references.summary"
+	out, err := Call(e, method, json.RawMessage(`{"connection":"c","workstream":"launch","kind":"chat","id":"visible"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := out.(*orgReferenceSummary); row.Title != "Launch chat" || row.State != "working" {
+		t.Fatalf("visible chat = %+v", row)
+	}
+	if _, err := Call(e, method, json.RawMessage(`{"connection":"c","workstream":"launch","kind":"chat","id":"private"}`)); err == nil {
+		t.Fatal("private chat returned a summary")
 	}
 }

@@ -554,7 +554,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
 | `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?}]}` |
 | `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
-| `org.references.summary` | `{connection, kind, id, workstream?, task?}` | `{kind, id, title, workstream?, task?, state?, step?, due?, owner?, doer?, updated_at?, updated_by?, local_time?, open_asks?, options?}` |
+| `org.references.summary` | `{connection, kind, id, workstream?, task?, chat?}` | `{kind, id, title, workstream?, task?, state?, step?, due?, owner?, doer?, updated_at?, updated_by?, local_time?, open_asks?, options?, progress?, repo?, author?, excerpt?}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
@@ -933,8 +933,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
 
 Reference summaries read existing caller-visible facts for `task`, `decision`,
-`person`, `workstream`, `page`, `file` and `library_page`. For an open
-decision pass its Ask id and the parent task. One-click options are offered to
+`person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
+`job`, `message` and `team`. Job ids are decimal Factory document ids.
+Message ids are decimal entry sequences in the caller-visible project
+conversation and may include its `chat` id. A chat card uses the metadata
+visible in the project's chat list. Progress is `{done, total}` for a
+stored task checklist or job step count. For an open decision pass its
+Ask id and the parent task. One-click options are offered to
 the named decider with edit rights in a live workstream. Execute a chosen
 option through `factory.org_workstream_task_answer` with `{connection, ws,
 id: task, ask: decisionId, option: optionId}`. That path rechecks current

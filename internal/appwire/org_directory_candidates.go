@@ -44,9 +44,13 @@ func init() {
 		if len(query) > 256 || !noControl(query) {
 			return nil, Errorf(CodeBadParams, "enter a person name or handle")
 		}
-		recipient := factory.NormalizeHandle(p.Recipient)
-		if p.Recipient != "" && recipient == "" {
-			return nil, Errorf(CodeBadParams, "recipient is required")
+		var recipient string
+		if p.Recipient != "" {
+			handle, err := orgHandle(p.Recipient)
+			if err != nil {
+				return nil, err
+			}
+			recipient = factory.NormalizeHandle(handle)
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()

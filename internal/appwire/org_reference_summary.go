@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -15,10 +17,11 @@ const FeatureOrgReferenceSummary = "org.references.summary"
 
 type orgReferenceParams struct {
 	OrgConn
-	Kind       string `json:"kind" enum:"task,decision,person,workstream,page,file,library_page"`
+	Kind       string `json:"kind" enum:"task,decision,person,workstream,page,file,library_page,agent,chat,job,message,team"`
 	ID         string `json:"id"`
 	Workstream string `json:"workstream,omitempty"`
 	Task       string `json:"task,omitempty"`
+	Chat       string `json:"chat,omitempty"`
 }
 
 type orgReferenceSummary struct {
@@ -37,6 +40,15 @@ type orgReferenceSummary struct {
 	LocalTime  *string                 `json:"local_time,omitempty"`
 	OpenAsks   []personRelatedHit      `json:"open_asks,omitempty"`
 	Options    []factory.TaskAskOption `json:"options,omitempty"`
+	Progress   *referenceProgress      `json:"progress,omitempty"`
+	Repo       string                  `json:"repo,omitempty"`
+	Author     string                  `json:"author,omitempty"`
+	Excerpt    string                  `json:"excerpt,omitempty"`
+}
+
+type referenceProgress struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
 }
 
 func init() {
@@ -93,6 +105,114 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			return nil, err
 		}
 		out.Title, out.Workstream, out.UpdatedAt, out.UpdatedBy = page.Title, page.FromWorkstream, page.UpdatedAt, page.By
+	case "agent":
+		if p.Workstream == "" {
+			var list api.OrgAgentList
+			if err := read("/v1/agents", &list); err != nil {
+				return nil, err
+			}
+			at := slices.IndexFunc(list.Agents, func(row api.OrgAgent) bool { return row.ID == id })
+			if at < 0 {
+				return nil, missing
+			}
+			row := list.Agents[at]
+			out.Title, out.UpdatedAt, out.Author = row.Name, row.UpdatedAt, row.Owner
+			return out, nil
+		}
+		path, err := orgWorkstreamPath(p.Workstream)
+		if err != nil {
+			return nil, err
+		}
+		var list api.WorkstreamAgentList
+		if err := read(path+"/agents", &list); err != nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(list.Agents, func(row api.WorkstreamAgentRow) bool { return row.ID == id })
+		if at < 0 {
+			return nil, missing
+		}
+		out.Title, out.Author = list.Agents[at].Name, list.Agents[at].Owner
+	case "chat":
+		path, err := orgWorkstreamPath(p.Workstream)
+		if err != nil {
+			return nil, err
+		}
+		var list api.AgentChatList
+		if err := read(path+"/chats", &list); err != nil {
+			return nil, err
+		}
+		for _, row := range list.Chats {
+			if row.ID == id {
+				out.Title, out.State, out.UpdatedAt = row.Title, row.State, row.UpdatedAt
+				return out, nil
+			}
+		}
+		for _, row := range list.Others {
+			if row.ID == id {
+				out.Title, out.State, out.UpdatedAt, out.Author = row.Title, row.State, row.LastActivity, row.Owner
+				return out, nil
+			}
+		}
+		return nil, missing
+	case "job":
+		jobID, err := strconv.Atoi(id)
+		if err != nil || jobID < 1 {
+			return nil, Errorf(CodeBadParams, "job reference needs a document id")
+		}
+		f, err := factoryOf(e, FeatureOrgReferenceSummary)
+		if err != nil {
+			return nil, err
+		}
+		job, err := f.FactoryJob(ctx, conn, jobID)
+		if err != nil {
+			return nil, err
+		}
+		out.Title, out.State, out.Repo = job.Title, job.State, job.Repo
+		if job.StepsTotal > 0 {
+			out.Progress = &referenceProgress{Done: job.StepsDone, Total: job.StepsTotal}
+		}
+	case "message":
+		path, err := orgWorkstreamPath(p.Workstream)
+		if err != nil {
+			return nil, err
+		}
+		chat, err := orgChatID(p.Chat)
+		if err != nil {
+			return nil, err
+		}
+		seq, err := strconv.Atoi(id)
+		if err != nil || seq < 1 {
+			return nil, Errorf(CodeBadParams, "message reference needs a positive sequence")
+		}
+		params := url.Values{"since": {strconv.Itoa(seq - 1)}}
+		if chat != "" {
+			params.Set("chat", chat)
+		}
+		var transcript OrgWorkstreamAgent
+		if err := read(path+"/agent?"+params.Encode(), &transcript); err != nil {
+			return nil, err
+		}
+		for _, row := range transcript.Entries {
+			if row.Seq == seq && (row.Kind == api.AgentEntryPerson || row.Kind == api.AgentEntryAgent) {
+				out.Author, out.UpdatedAt = row.By, row.At
+				out.Excerpt = strings.TrimSpace(row.Text)
+				if words := []rune(out.Excerpt); len(words) > 480 {
+					out.Excerpt = string(words[:480])
+				}
+				return out, nil
+			}
+		}
+		return nil, missing
+	case "team":
+		var teams OrgTeams
+		if err := read("/v1/teams", &teams); err != nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(teams.Teams, func(row OrgTeam) bool { return row.ID == id })
+		if at < 0 {
+			return nil, missing
+		}
+		out.Title, out.UpdatedAt = teams.Teams[at].Name, teams.Teams[at].UpdatedAt
 	case "task", "decision", "workstream", "page", "file":
 		wsID := p.Workstream
 		if p.Kind == "workstream" {
@@ -119,6 +239,15 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			if p.Kind == "task" {
 				out.Title, out.State, out.Step, out.Due = task.Title, task.State, task.Step, task.Due
 				out.Owner, out.Doer, out.UpdatedAt = &task.Owner, &task.DoneBy, task.UpdatedAt
+				if len(task.Checklist) > 0 {
+					progress := referenceProgress{Total: len(task.Checklist)}
+					for _, item := range task.Checklist {
+						if item.Done {
+							progress.Done++
+						}
+					}
+					out.Progress = &progress
+				}
 				return out, nil
 			}
 			ask, _, open := factory.FindAsk(task, id)

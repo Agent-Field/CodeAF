@@ -10,7 +10,7 @@ import (
 
 type candidateEngine struct{ factoryEngine }
 
-func (candidateEngine) FactoryOrgCall(_ context.Context, connection string, req OrgRequest, out any) error {
+func (*candidateEngine) FactoryOrgCall(_ context.Context, connection string, req OrgRequest, out any) error {
 	if connection != "c1" {
 		return Errorf(CodeForbidden, "wrong organization")
 	}
