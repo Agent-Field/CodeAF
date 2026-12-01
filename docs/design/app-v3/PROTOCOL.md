@@ -445,6 +445,9 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.move` | `{ids, parent}` | `Empty` |
 | `crews.organize` | `in.OrganizeAsk` | `OrganizeReply` |
 | `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
+| `crews.organize` (files pass) | `{pass:"files", connection, source, to, source_rev, destination_rev, files, revisions, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
+| `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files: [file receipts]}` |
+| `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |
@@ -554,6 +557,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
+| `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, related}]}` |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |

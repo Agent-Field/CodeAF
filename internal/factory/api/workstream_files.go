@@ -86,6 +86,15 @@ type FilePatch struct {
 	Edited   string    `json:"edited,omitempty"`
 }
 
+// OrganizeFiles reviews or applies moves to a different workstream.
+type OrganizeFiles struct {
+	FilesMove
+	SourceRev      int            `json:"source_rev"`
+	DestinationRev int            `json:"destination_rev"`
+	Revisions      map[string]int `json:"revisions"`
+	Confirmed      bool           `json:"confirmed"`
+}
+
 // FilesMove moves files into Folder ("" is the top), all or none.
 type FilesMove struct {
 	Files  []string `json:"files"`
