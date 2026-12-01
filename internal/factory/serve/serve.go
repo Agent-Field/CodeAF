@@ -800,11 +800,21 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	var positions map[int]int
+	var weekJobSpend *api.WeekJobSpend
+	if whole {
+		// Spend already incurred still counts when the repository is off.
+		weekJobSpend = recordedWeekJobSpend(s.Items, h.clock())
+	}
 	s = onlyOn(s, sw)
 	s, _ = h.withPeople(r, s)
 	if h.authFailed(w, r) {
 		return
 	}
+	if whole {
+		positions = lease.QueuePositions(s.Items)
+	}
+	performance, hasRecordedRuns := recordedPipelineRuns(s.Items)
 	query := r.URL.Query().Get("q")
 	match := factory.MatchAt(query, h.clock(), handle)
 	items := make([]factory.Item, 0, len(s.Items))
@@ -819,11 +829,29 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Items = items
 	q := api.FromSnapshot(s, handle, h.clock())
+	q.WeekJobSpend = weekJobSpend
+	q.PipelinePerformance = performance
+	q.HasRecordedRuns = hasRecordedRuns
+	if !whole && q.Desk != nil {
+		for i := range q.Desk.Sources {
+			q.Desk.Sources[i].Tried = time.Time{}
+		}
+	}
+	if whole && h.mode() == api.FactoryTeam {
+		if claim, err := tokens.LoadOperator(h.config.TokensPath); err == nil && claim.Login != "" {
+			q.SetupClaim = &api.FactorySetupClaim{Login: claim.Login, ClaimedAt: claim.ClaimedAt}
+		}
+	}
 	retention := h.retention()
 	operator := h.mode() != api.FactorySolo && h.isOperator(r)
 	issues := factory.IssueJobs(s.Items)
 	for i := range q.Jobs {
-		q.Jobs[i] = h.withVersionKept(q.Jobs[i], retention, byID)
+		job := &q.Jobs[i]
+		*job = h.withVersionKept(*job, retention, byID)
+		job.QueuePosition = positions[job.ID]
+		it := byID[job.ID]
+		job.RouteRefusal = it.RouteRefused
+		job.UnassignedIntake = unassignedIntake(it)
 		if operator && i < len(issues) {
 			api.AsOperator(&q.Jobs[i].Can, issues[i], handle)
 		}

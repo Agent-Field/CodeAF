@@ -125,3 +125,33 @@ func TestRoutesTestReportsARefusedRule(t *testing.T) {
 		t.Fatalf("tried %+v", got)
 	}
 }
+
+func TestFactoryRoutesReadCountsAndTrace(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	table := []route.Rule{
+		{Name: "documentation", When: route.Match{Labels: []string{"docs"}}, Then: route.Action{Start: route.StartBacklog}},
+		{Name: "ready", Then: route.Action{Start: route.StartBacklog}},
+		{Name: "fallback", Then: route.Action{Start: route.StartBacklog}},
+	}
+	f.request(t, "PUT", "/v1/routes", "operator-secret", map[string]any{"rules": table}, 200, nil)
+	_, err := f.st.Create(factory.Item{Repo: "acme/api", Num: 17, Kind: factory.KindIssue, Title: "Typo", Route: "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		route.MatchCounts
+	}
+	f.request(t, "GET", "/v1/routes", "operator-secret", nil, 200, &got)
+	if got.RecordedMatches["ready"] != 1 || got.RecordedMatchesByRepo["acme/api"]["ready"] != 1 {
+		t.Fatalf("recorded matches: %#v", got.RecordedMatches)
+	}
+	var preview struct {
+		Jobs []struct {
+			Trace []string `json:"trace"`
+		} `json:"jobs"`
+	}
+	f.request(t, "POST", "/v1/routes/test", "operator-secret", map[string]any{"rules": table}, 200, &preview)
+	if len(preview.Jobs) != 1 || !reflect.DeepEqual(preview.Jobs[0].Trace, []string{"no_match", "matched", "not_reached"}) {
+		t.Fatalf("preview: %+v", preview)
+	}
+}

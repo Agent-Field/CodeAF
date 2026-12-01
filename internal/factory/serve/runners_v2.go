@@ -116,6 +116,9 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 			}
 		}
 		got.Jobs = append(got.Jobs, l.Job)
+		if l.Worker != "" {
+			got.ActiveSlots = append(got.ActiveSlots, api.RunnerActiveSlot{ID: l.Worker, Job: l.Job})
+		}
 		if got.State == api.RunnerIdle {
 			got.State = api.RunnerBusy
 		}
@@ -123,6 +126,9 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 	out := []api.Runner{}
 	for _, got := range by {
 		sort.Ints(got.Jobs)
+		sort.Slice(got.ActiveSlots, func(i, j int) bool {
+			return got.ActiveSlots[i].Job < got.ActiveSlots[j].Job
+		})
 		out = append(out, *got)
 	}
 	sort.Slice(out, func(i, j int) bool {

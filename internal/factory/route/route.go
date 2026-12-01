@@ -104,11 +104,22 @@ type Outcome struct {
 // fields hold but whose question has no fresh answer stops the reading with
 // Pending. PURE: no I/O, no clock, no model — the intake owns those.
 func Decide(rules []Rule, it factory.Item, have Answers) Outcome {
-	for _, r := range rules {
+	return decide(rules, it, have, nil)
+}
+
+func decide(rules []Rule, it factory.Item, have Answers, trace []string) Outcome {
+	for i, r := range rules {
+		note := func(outcome string) {
+			if trace != nil {
+				trace[i] = outcome
+			}
+		}
 		if !Matches(r.When, it) {
+			note("no_match")
 			continue
 		}
 		if r.When.Ask == "" {
+			note(TriedMatched)
 			return Outcome{Rule: r, Matched: true}
 		}
 		v, ok := Answer{}, false
@@ -116,11 +127,14 @@ func Decide(rules []Rule, it factory.Item, have Answers) Outcome {
 			v, ok = have(r.Name)
 		}
 		if !ok || v.Key != AnswerKey(r.When.Ask, it) {
+			note(TriedPending)
 			return Outcome{Pending: r.Name}
 		}
 		if v.Yes {
+			note(TriedMatched)
 			return Outcome{Rule: r, Matched: true, Answer: &v}
 		}
+		note("answer_no")
 	}
 	return Outcome{}
 }

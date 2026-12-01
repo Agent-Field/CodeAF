@@ -35,7 +35,10 @@ const (
 )
 
 func (b *appBackend) FactoryRoutes(ctx context.Context, id string) (appwire.FactoryRoutes, error) {
-	var kept store.KeptRoutes
+	var kept struct {
+		store.KeptRoutes
+		route.MatchCounts
+	}
 	if err := b.factoryHub().read(ctx, id, appFactoryRoutesRoute, appFactorySmall, &kept); err != nil {
 		return appwire.FactoryRoutes{}, err
 	}
@@ -43,7 +46,7 @@ func (b *appBackend) FactoryRoutes(ctx context.Context, id string) (appwire.Fact
 	if err != nil {
 		return appwire.FactoryRoutes{}, appwire.Errorf(appwire.CodeEngine, "the factory sent routing rules this app cannot read")
 	}
-	return appwire.FactoryRoutes{Factory: id, Rules: rules, RulesChange: kept.RulesChange}, nil
+	return appwire.FactoryRoutes{Factory: id, Rules: rules, RulesChange: kept.RulesChange, MatchCounts: kept.MatchCounts}, nil
 }
 
 func (b *appBackend) FactoryRoutesSet(ctx context.Context, p appwire.FactoryRoutesSetParams) (appwire.FactoryRoutes, error) {

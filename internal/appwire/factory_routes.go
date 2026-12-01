@@ -42,6 +42,10 @@ type FactoryRoutes struct {
 	Factory string       `json:"factory"`
 	Rules   []route.Rule `json:"rules"`
 	factory.RulesChange
+	// RecordedMatches counts readable stored jobs carrying each current
+	// rule's name, across rule revisions. It is a snapshot of saved
+	// assignments, not a lifetime count of trigger evaluations.
+	route.MatchCounts
 }
 
 // FactoryRoutesSetParams is the whole request. Rules is a pointer so that an

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -643,5 +644,19 @@ func TestQueueSaysWhenGitHubWasLastReadWell(t *testing.T) {
 	data, _ = json.Marshal(q.Desk.Sources)
 	if string(data) != `[{"name":"github","trouble":"token refused"}]` {
 		t.Fatalf("never read well: %s", data)
+	}
+}
+
+func TestSourceWireCarriesLastAttemptSeparatelyFromSuccess(t *testing.T) {
+	at := time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
+	q := FromSnapshot(factory.Snapshot{Sources: []factory.SourceInfo{{
+		Name: "github", Polled: at.Add(-time.Hour), Tried: at, Trouble: "not reachable",
+	}}}, "", at)
+	raw, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"tried":"2026-10-11T12:00:00Z"`) {
+		t.Fatalf("last poll attempt missing: %s", raw)
 	}
 }

@@ -40,7 +40,38 @@ func (h *Handler) routes(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
-		h.write(w, 200, kept)
+		items, err := h.config.Store.ListSaved()
+		if err != nil {
+			h.write(w, 200, kept)
+			return
+		}
+		sight := h.jobSight(r)
+		counts := route.MatchCounts{
+			RecordedMatches:       make(map[string]int, len(kept.Rules)),
+			RecordedMatchesByRepo: map[string]map[string]int{},
+		}
+		for _, rule := range kept.Rules {
+			counts.RecordedMatches[rule.Name] = 0
+		}
+		for _, it := range items {
+			repo := itemRepo(it)
+			if _, known := counts.RecordedMatches[it.Route]; known && factory.IsIssueJob(it) && h.repoVisible(r, repo) && sight(it) {
+				counts.RecordedMatches[it.Route]++
+				if repo != "" {
+					if counts.RecordedMatchesByRepo[repo] == nil {
+						counts.RecordedMatchesByRepo[repo] = map[string]int{}
+					}
+					counts.RecordedMatchesByRepo[repo][it.Route]++
+				}
+			}
+		}
+		if h.authFailed(w, r) {
+			return
+		}
+		h.write(w, 200, struct {
+			store.KeptRoutes
+			route.MatchCounts
+		}{kept, counts})
 		return
 	}
 	if !h.requireOperator(w, r) {

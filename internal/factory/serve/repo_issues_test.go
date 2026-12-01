@@ -14,7 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/route"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
@@ -376,4 +379,42 @@ func (s *repoIssuesSpaces) Read(p []byte) (int, error) {
 	}
 	s.read += len(p)
 	return len(p), nil
+}
+
+func TestRepoIssuesRecommendOnlyDecidableNamedRoutesForUnimportedIssues(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	rules := []route.Rule{
+		{Name: "needs-judgment", When: route.Match{Labels: []string{"judge"}, Ask: "Is it small?"}, Then: route.Action{Start: route.StartBacklog, Pipeline: "quick"}},
+		{Name: "docs", When: route.Match{Labels: []string{"docs"}}, Then: route.Action{Start: route.StartBacklog, Pipeline: "documentation"}},
+	}
+	if _, err := h.config.Store.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.config.Store.Create(factory.Item{Kind: factory.KindIssue, Repo: "acme/api", Num: 81, Origin: factory.OriginForge}); err != nil {
+		t.Fatal(err)
+	}
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{}, `[
+			{"id":81,"number":81,"state":"open","labels":[{"name":"docs"}]},
+			{"id":82,"number":82,"state":"open","labels":[{"name":"docs"}]},
+			{"id":83,"number":83,"state":"open","labels":[{"name":"docs"},{"name":"judge"}]}
+		]`
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	var got struct {
+		Issues []struct {
+			Pipeline string `json:"recommended_pipeline"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 3 || got.Issues[0].Pipeline != "" || got.Issues[1].Pipeline != "documentation" || got.Issues[2].Pipeline != "" {
+		t.Fatalf("recommendations: %+v", got)
+	}
 }

@@ -7,16 +7,26 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/route"
 )
 
 // GitHub can return fifty full issue bodies before the public body cut.
 const repoIssuesGitHubMax = 32 << 20
 
 type githubRepoIssue struct {
+	User struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+
 	ID          int64           `json:"id"`
 	Number      int             `json:"number"`
 	Title       string          `json:"title"`
@@ -46,7 +56,11 @@ func (h *Handler) repoIssues(w http.ResponseWriter, r *http.Request) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/issues?" + query.Encode()
 	rows, ok := h.githubRepoIssues(w, r, path, token)
 	if ok {
-		h.write(w, http.StatusOK, repoIssuesOf(owner+"/"+name, rows))
+		repo := owner + "/" + name
+		recommendations := h.issueRouteRecommendations(r, repo, rows)
+		if !h.authFailed(w, r) {
+			h.write(w, http.StatusOK, repoIssuesOf(repo, rows, recommendations))
+		}
 	}
 }
 
@@ -175,7 +189,7 @@ func (h *Handler) repoIssuesRetryAt(header http.Header) time.Time {
 	return at
 }
 
-func repoIssuesOf(repo string, rows []githubRepoIssue) api.RepoIssues {
+func repoIssuesOf(repo string, rows []githubRepoIssue, recommendations map[int]string) api.RepoIssues {
 	out := api.RepoIssues{Repo: repo, Issues: []api.RepoIssue{}, Rows: len(rows)}
 	for _, row := range rows {
 		if out.Newest == nil || row.UpdatedAt.After(*out.Newest) {
@@ -187,7 +201,48 @@ func repoIssuesOf(repo string, rows []githubRepoIssue) api.RepoIssues {
 		}
 		body, cut := repoIssueBody(row.Body)
 		out.Issues = append(out.Issues, api.RepoIssue{ID: row.ID, Number: row.Number, Title: row.Title, Body: body, URL: row.URL,
-			State: row.State, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, BodyCut: cut})
+			State: row.State, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, BodyCut: cut, RecommendedPipeline: recommendations[row.Number]})
+	}
+	return out
+}
+
+// issueRouteRecommendations evaluates the existing issue read against the
+// saved table. It never asks a judge or fetches a pipeline file.
+func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows []githubRepoIssue) map[int]string {
+	if h.config.Store == nil || len(rows) == 0 {
+		return nil
+	}
+	rules, err := h.config.Store.Routes()
+	if err != nil || len(rules) == 0 {
+		return nil
+	}
+	items, err := h.config.Store.ListSaved()
+	if err != nil {
+		return nil
+	}
+	sight := h.jobSight(r)
+	imported := map[int]bool{}
+	for _, it := range items {
+		if factory.IsIssueJob(it) && it.Num > 0 &&
+			(it.Origin == factory.OriginForge || it.Origin == "") &&
+			strings.EqualFold(itemRepo(it), repo) && sight(it) {
+			imported[it.Num] = true
+		}
+	}
+	out := map[int]string{}
+	for _, row := range rows {
+		if row.State != "open" || row.Number <= 0 || imported[row.Number] ||
+			(len(row.PullRequest) != 0 && string(row.PullRequest) != "null") {
+			continue
+		}
+		item := factory.Item{Origin: factory.OriginForge, Repo: repo, Title: row.Title, Body: row.Body, Author: row.User.Login}
+		for _, label := range row.Labels {
+			item.Labels = append(item.Labels, label.Name)
+		}
+		result := route.Decide(rules, item, nil)
+		if result.Matched && strings.EqualFold(result.Rule.Then.RepoFor(item), repo) && result.Rule.Then.Pipeline != "" {
+			out[row.Number] = result.Rule.Then.Pipeline
+		}
 	}
 	return out
 }
