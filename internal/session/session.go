@@ -729,7 +729,8 @@ const (
 	// EventModelIdentity updates execution facts without adding a transcript note.
 	EventModelIdentity = EventConsentAllowed + 1
 	// EventChatStart asks the attached terminal to open an independent chat.
-	EventChatStart EventKind = iota
+	EventChatStart         EventKind = iota
+	EventModelAvailability EventKind = EventChatStart + 1
 )
 
 // TaskReplyTag is the task identity a surface places beside the answer its
@@ -771,6 +772,7 @@ type TaskReplyTag struct {
 // today — sees all of it in order and needs no second rule; a caller that stops
 // at the terminal event stops at the terminal event of the FIRST turn.
 type Event struct {
+	Availability *ModelAvailability `json:",omitempty"`
 	// References on a completed work tool are candidates from its structured result.
 	References     []replyrefs.Reference `json:"references,omitempty"`
 	ChatStart      *ChatStart            `json:",omitempty"`
@@ -2869,9 +2871,10 @@ type Agent struct {
 	// the receiver already explained this exact change on continuation.
 	continuedModelNoticed string
 
-	modelIdentity   ModelIdentity
-	automaticModels atomic.Int32
-	errands         errandState
+	modelIdentity     ModelIdentity
+	modelObservations map[string]modelObservation
+	automaticModels   atomic.Int32
+	errands           errandState
 	// rewindUndo keeps one reversible cut; a new cut replaces it.
 	rewindUndo *rewindUndo
 	debugRun   string

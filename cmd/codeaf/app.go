@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
@@ -354,10 +355,12 @@ type appConsentBatchResolver interface {
 }
 
 type appConn struct {
-	consentBatch appConsentBatchResolver
-	hosted       *appHostedLink
-	Note         string
-	Interrupted  []string
+	consentBatch      appConsentBatchResolver
+	modelAvailability appModelAvailabilityReader
+	chatPictures      appChatPictureRenderer
+	hosted            *appHostedLink
+	Note              string
+	Interrupted       []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -484,11 +487,19 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	// closes it (below). Boot runs once, before the attach returns.
 	var booted atomic.Pointer[closedAgent]
 	var batchResolver atomic.Pointer[appConsentBatchResolver]
+	var modelAvailability atomic.Pointer[appModelAvailabilityReader]
+	var chatPictures atomic.Pointer[appChatPictureRenderer]
 	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
 		eng, err := boot(h)
 		if err == nil && eng != nil {
 			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
 				batchResolver.Store(&batch)
+			}
+			if renderer, ok := eng.Agent.(appChatPictureRenderer); ok {
+				chatPictures.Store(&renderer)
+			}
+			if reader, ok := eng.Agent.(appModelAvailabilityReader); ok {
+				modelAvailability.Store(&reader)
 			}
 			if c, ok := eng.Agent.(closedAgent); ok {
 				booted.Store(&c)
@@ -524,6 +535,12 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	conn := appConnOf(loop.Client, release, true)
 	if batch := batchResolver.Load(); batch != nil {
 		conn.consentBatch = *batch
+	}
+	if renderer := chatPictures.Load(); renderer != nil {
+		conn.chatPictures = *renderer
+	}
+	if reader := modelAvailability.Load(); reader != nil {
+		conn.modelAvailability = *reader
 	}
 	if held != nil {
 		// WHAT WATCHES THE KEYBOARD STOPS WITH THE CHAT ([appBackend.watchHeldDriver]).
@@ -666,6 +683,10 @@ func appConnOf(client *remote.Client, release func(), assembled bool) *appConn {
 type appBackend struct {
 	chatStartMu     sync.Mutex
 	chatStartQuotes map[string]appChatQuote
+
+	pictureMu     sync.Mutex
+	pictureQuotes map[string]appChatPictureQuote
+	picturePrices func(context.Context, string) ([]catalog.MediaPrice, error)
 
 	// clientRunner is open while sync is on and this computer has a shared identity.
 	clientRunner     atomic.Pointer[clientrun.Runner]
@@ -944,7 +965,8 @@ type appBackend struct {
 // appAgent is every agent this process has heard of: listed off the disk,
 // created or opened. live is nil while no conversation is held for it.
 type appAgent struct {
-	hosted *appHostedRef
+	pictureRequest string // guarded by the backend mutex
+	hosted         *appHostedRef
 	// syncGate keeps startup facts ahead of later live drive notices.
 	syncGate      sync.Mutex
 	syncOutage    bool   // guarded by syncGate
@@ -1113,6 +1135,7 @@ type appFirst struct {
 
 // appLive is one conversation the process holds.
 type appLive struct {
+	pictureEpoch string // guarded by the owning agent gate
 	// replayJobs holds history facts recovered once, before the standing lane opens.
 	replayJobs map[int]session.JobNotice
 
@@ -2873,6 +2896,8 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		switch {
 		case live == nil:
 			refused = appwire.Errorf(appwire.CodeEngine, "the conversation was let go before the turn could start")
+		case a.pictureRequest != "":
+			refused = appwire.Errorf(appwire.CodeBusy, "wait for the chat picture request to finish")
 		case live.running:
 			refused = appwire.Errorf(appwire.CodeBusy, "this agent is already working on a turn")
 		}
@@ -2880,6 +2905,12 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	if refused != nil {
 		return 0, refused
 	}
+	if start == nil {
+		if err := appModelRefusal(live); err != nil {
+			return 0, err
+		}
+	}
+
 	// A HOST THAT CANNOT KEEP MARKS IS SENT THE WORDS of a message whose only
 	// extra is its creation context, exactly as it always was: it would drop the
 	// context anyway, and the team is unknown there, which is true.
@@ -3189,6 +3220,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	titles := map[string]string{}
 	for event := range events {
 		switch event.Kind {
+		case session.EventModelAvailability:
+			if event.Availability != nil && live.conn.modelAvailability != nil {
+				live.box.Event(appwire.EventModelAvailability, *event.Availability)
+			}
 		case session.EventModelIdentity:
 			if event.ModelIdentity != nil {
 				var view appwire.Agent
@@ -4167,10 +4202,13 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		}
 	}
 	err = appRecords.WithRecord(transcript, func(record session.Record) error {
+		var activePicture string
+		b.locked(func() { activePicture = a.pictureRequest })
 		footers, err := b.readAppFooters(transcript)
 		if err != nil {
 			return err
 		}
+		appMarkInterruptedPictures(footers, activePicture)
 		notes := func() (*appNoticeReader, error) { return b.noticeLog().Reader(id) }
 		rows, _ := session.ReadProcessNotices(transcript)
 		jobs := make(map[int]session.JobNotice, len(rows))

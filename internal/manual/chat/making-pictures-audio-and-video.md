@@ -49,6 +49,15 @@ and folder; an existing file there is overwritten, exactly as `write` would.
 `aspect_ratio` (for example `16:9`) and `size` (for example `1024x1024`) are
 passed to the image model untouched. Leave them out for its own default.
 
+## How do I send a picture request directly from a chat?
+
+The desktop can request an estimate for one to four pictures before sending.
+Choose an image model or use the chat's configured model. A style can come
+from a text attachment in the chat, and a reference can come from an image
+attached there. If an input or the price changes, request a fresh estimate.
+The chat shows the accepted request, its saved picture files, and the charge
+when the provider reports one.
+
 ## Can you make several versions, variants or a contact sheet of one picture?
 
 Yes: give `generate_image` an `n` from 1 to 10 (default 1). It asks the drawing

@@ -244,6 +244,9 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	handoffMu     sync.Mutex
+	handoffQuotes map[string]handoffStartQuote
+
 	phoneFeed phonefeed.Feed
 	// drivers holds each organization workstream's driver hand
 	// (workstream_driver.go).

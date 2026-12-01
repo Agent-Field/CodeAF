@@ -2,15 +2,51 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 func (b *appBackend) FactoryChatHandoff(ctx context.Context, id string, p appwire.FactoryJobCreateParams) (appwire.FactoryJobActed, error) {
-	var out appwire.FactoryJobActed
+	p, err := b.withChatHandoffCopy(id, p)
+	if err != nil {
+		return appwire.FactoryJobActed{}, err
+	}
+	return b.FactoryJobCreate(ctx, p)
+}
+
+func (b *appBackend) FactoryChatHandoffQuote(ctx context.Context, id string, p appwire.FactoryJobCreateParams) (api.ChatHandoffQuote, error) {
+	var quote api.ChatHandoffQuote
+	p, err := b.withChatHandoffCopy(id, p)
+	if err != nil {
+		return quote, err
+	}
+	h := b.factoryHub()
+	var features api.Features
+	if err := h.read(ctx, p.Factory, appFactoryFeaturesRoute, appFactorySmall, &features); err != nil {
+		return quote, err
+	}
+	if !slices.Contains(features.Features, api.FeatureChatHandoffStart) {
+		return quote, tooOldRefusal()
+	}
+	ctx = context.WithValue(ctx, factoryCreateClientID{}, p.ClientID)
+	raw, err := h.post(ctx, p.Factory, api.ChatHandoffQuotePath, factoryCreateBody(p))
+	if err != nil {
+		return quote, err
+	}
+	if json.Unmarshal(raw, &quote) != nil || quote.ID == "" || quote.CapUSD <= 0 || quote.ExpiresAt.IsZero() {
+		return api.ChatHandoffQuote{}, appwire.Errorf(appwire.CodeEngine, "the Factory did not return a readable handoff quote")
+	}
+	return quote, nil
+}
+
+func (b *appBackend) withChatHandoffCopy(id string, p appwire.FactoryJobCreateParams) (appwire.FactoryJobCreateParams, error) {
+	var out appwire.FactoryJobCreateParams
 	title, lines, err := b.localConversationCopy(id)
 	if err != nil {
 		return out, err
@@ -34,5 +70,5 @@ func (b *appBackend) FactoryChatHandoff(ctx context.Context, id string, p appwir
 	}
 	p.Text = text.String()
 	p.Handoff = &factory.SourceRef{Kind: "agent", ID: id, Title: title}
-	return b.FactoryJobCreate(ctx, p)
+	return p, nil
 }

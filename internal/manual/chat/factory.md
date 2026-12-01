@@ -140,6 +140,14 @@ What it changes: a stranger's job never runs a step that can change files ("This
 
 A later delivery can LOWER the trust, never raise it: a ticket handed to a stranger stops writing at once, while trusting someone more is done on the job, not by the outside system. Any other word is refused with "trust must be owner, collaborator or stranger".
 
+## Can I start a job when I hand a chat to the Factory?
+
+In the desktop app, a named chat can hand its saved messages to a Factory job
+with a named assignee. Choose **Start now** to see the job budget before you
+confirm. Confirming saves the copy and queues the job together. If the chat
+or budget changes, get a fresh quote. Choose **Backlog** to file the handoff
+without starting it, including when filing it in a workstream.
+
 ## send work to the factory from Jira, a script or a webhook — built-in connectors in the app, custom triggers through AgentField
 
 Work from outside GitHub becomes a factory job through one inbox, and nobody writes code to send it:

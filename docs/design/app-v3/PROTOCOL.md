@@ -665,7 +665,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
-| `factory.org_move` | `in.OrgMoveParams` | `{resource, dropped, agent_usable?, agent_words?}` |
+| `factory.org_chat_move_preview` | `{connection, id, to}` | `ChatMovePreview` |
+| `factory.org_chat_move_undo` | `{connection, token}` | `ChatMoveLocations` |
+| `factory.org_move` | `in.OrgMoveParams` | `ResourceMoved` or `ChatMoveResult` for a guarded chat move |
 | `factory.org_transcript` | `in.OrgTranscriptParams` | `{kind, id, state, seq, entries}` |
 | `factory.org_conversation_share` | `in.OrgConversationShareParams` | `ConversationShare` |
 | `factory.org_local_conversation_share` | `in.OrgLocalConversationShareParams` | `ConversationShare` |
@@ -778,6 +780,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_create_status` | `{factory, client_id}` | `JobCreateStatus` |
 | `factory.job_create` | `in.FactoryJobCreateParams` | `FactoryJobActed` |
 | `factory.chat_handoff` | `in.FactoryChatHandoffParams` | `FactoryJobActed` |
+| `factory.chat_handoff_quote` | `in.FactoryChatHandoffParams` | `{quote_id, cap_usd, expires_at}` |
 | `factory.job_dismiss` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_drop` | `in.FactoryJobDropParams` | `FactoryJobActed` |
 | `factory.job_follow` | `in.FactoryJobFollowParams` | `FactoryJobActed` |
@@ -2111,6 +2114,17 @@ and its saved person and agent messages under the existing job text limit.
 The Factory applies the ordinary create permissions. The handoff queues the
 job in the backlog and spends nothing. The normal job-start flow applies.
 
+When both hello and the Factory's feature list contain
+`factory.chat_handoff.start_now`, ask `factory.chat_handoff_quote` with the
+handoff fields, `start:"now"` and a fresh UUID `client_id`. It returns
+`{quote_id, cap_usd, expires_at}`. On confirmation send the same fields and
+`quote_id` to `factory.chat_handoff`. Changes to the saved chat, chosen
+pipeline, assignee or budget require a new quote. The first job document
+contains the chat copy and queued run. The Factory's keyed create receipt
+returns the same job for a matching retry. Use `factory.job_create_status`
+to resolve an uncertain acknowledgement. Workstream membership is available
+through the backlog handoff.
+
 `factory.job_create` also accepts these optional fields. Engine capabilities are
 `create_issue`, `create_group` (group and milestone), `create_budget`,
 `create_key`, `create_split_from` and `job_context` (the separate attachment write
@@ -3374,6 +3388,9 @@ and cancels and joins the initial catalog waiter and wire sender.
 
 | method | params | result |
 |---|---|---|
+| `models.availability` | `{model, agent?}` | `ModelAvailability` |
+| `pictures.chat_quote` | `{agent, prompt, model, style, aspect, size, variants, reference_attachment_ids}` | `{quote_id, model, provider?, estimated_usd, expires_at}` |
+| `pictures.chat_ask` | `{agent, quote_id, client_id}` | `{request_id, entry_id}` |
 | `models.list` | `{}` | `ModelsResult` |
 | `models.pin` | `{ids}` | `SettingsResult` |
 
@@ -5266,6 +5283,30 @@ Organization chat reads can offer `actions.always_off` with
 `always_on_rev` for a guarded change. Conversation share lists return copies
 made by the caller, including the metadata of revoked copies. Library guide
 reads expose the current evidence confirmation date when one was recorded.
+
+Events include `models.availability_changed` for fresh evidence on a named model and provider.
+
+### Pictures in chat
+
+The `pictures.chat_quote` hello feature covers both methods. Null `model`
+resolves the chat's configured image route. Null `style` uses the original
+prompt. A style ID names a staged text attachment in this chat. Reference
+IDs name staged image files or recorded images in this chat. A named size
+such as `1K` selects that resolution on the image endpoint. The estimate
+binds the input bytes, chat snapshot, and resolved model and provider.
+`estimated_usd:null` requires choosing a route with a published price and
+requesting a new quote before Send.
+
+`pictures.chat_ask` accepts a current quote once. A retry with the same chat,
+quote and client ID replays the saved receipt. A new client ID requires a new
+quote. `entry.added` and `agents.entries` carry the accepted and terminal
+receipts in the originating chat. The terminal entry references the accepted
+entry and includes saved image attachments and `picture.actual_usd` when the
+provider reported a charge. The request ID is the `call` on existing
+`render.changed` events. After an interruption, an acceptance without a
+terminal receipt reads as `unknown`. It remains replayable without dispatching
+another request. Factory job chats use their existing job turn to generate
+images so job spending stays under its own budget authority.
 
 ## Afi briefs, Today history and sources
 
