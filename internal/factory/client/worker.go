@@ -127,17 +127,13 @@ func (w *WorkerClient) Pull(ctx context.Context) (api.WorkerPull, bool, error) {
 	return w.pull(ctx, nil)
 }
 
-// PullQuotedRetry also offers to enforce a quoted retry's model.
+// PullQuotedRetry advertises support for the modern worker's model and budget guards.
 func (w *WorkerClient) PullQuotedRetry(ctx context.Context) (api.WorkerPull, bool, error) {
-	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}})
+	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}})
 }
 
 func (w *WorkerClient) pull(ctx context.Context, extra http.Header) (api.WorkerPull, bool, error) {
 	var out api.WorkerPull
-	if extra == nil {
-		extra = make(http.Header)
-	}
-	extra.Set(api.WorkerModelQuoteHeader, "1")
 	status, err := w.sendWith(ctx, http.MethodGet, "/v1/workers/pull", w.credential, extra, nil, &out)
 	return out, err == nil && status == http.StatusOK, err
 }

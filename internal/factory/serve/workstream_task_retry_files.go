@@ -99,6 +99,11 @@ func (h *Handler) retryOnFiles(w http.ResponseWriter, r *http.Request) {
 			if _, err := checkTaskRetry(all, q, actor); err != nil {
 				return err
 			}
+			door := &agentDoor{h: h, id: fresh.ID, asker: q.person}
+			q.sourceScopeKey, err = door.ProjectSourceSessionKey(r.Context())
+			if err != nil {
+				return err
+			}
 			approved, found := quotes.items[q.input.QuoteID]
 			if !found || fresh.Rev != q.wsRev || !h.clock().Before(approved.expires) || !q.matches(approved) {
 				return errRetryQuote

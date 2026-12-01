@@ -78,3 +78,39 @@ func TestTaskRetryOnFilesFiresOnceAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("trigger attempt missing: %+v", task)
 	}
 }
+
+func TestTaskRetryOnFilesRequiresTheQuotedInheritedScope(t *testing.T) {
+	o, parentPath := taskOrg(t, "edit")
+	o.serverMode(t, spaceRunner(0, nil))
+	o.h.config.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
+		return 0.05, nil
+	}
+	var parent api.Workstream
+	o.do(t, "santosh", "GET", parentPath, -1, nil, 200, &parent)
+	child := o.create(t, "santosh", api.WorkstreamNew{Name: "Child project", Parent: parent.ID})
+	path := "/v1/workstreams/" + child.ID
+	setScope := func(files []string) {
+		t.Helper()
+		o.do(t, "santosh", "GET", parentPath, -1, nil, 200, &parent)
+		o.do(t, "santosh", "PUT", parentPath+"/agent-read-scope", parent.Rev, map[string]any{"scope": map[string]any{
+			"file_ids": files, "repository_ids": []string{}, "collection_ids": []string{},
+		}}, 200, nil)
+	}
+	setScope([]string{})
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Build report", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	var failed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "failed"}, 200, &failed)
+
+	body := map[string]any{"model": "test/retry", "cap_usd": .1, "scope": "project", "file_requirements": []string{"Field notes"}}
+	var quote api.TaskRetryEstimate
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, body, 200, &quote)
+	setScope([]string{"file_other"})
+	body["action"], body["quote_id"] = "arm", quote.QuoteID
+	o.do(t, "santosh", "POST", url+"/retry_on_files", failed.Rev, body, 409, nil)
+	delete(body, "action")
+	delete(body, "quote_id")
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, body, 200, &quote)
+	body["action"], body["quote_id"] = "arm", quote.QuoteID
+	o.do(t, "santosh", "POST", url+"/retry_on_files", failed.Rev, body, 200, nil)
+}
