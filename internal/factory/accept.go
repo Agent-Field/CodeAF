@@ -206,6 +206,10 @@ func unresolvedChecks(notes []string) []string {
 // policy row is never accepted this way: the repository's own rules stay
 // hard.
 func FindingAccepted(it Item, kind string, cl Claim) bool {
+	if !cl.OK && kind == OverrideProof && cl.Medium == MediumAccepted {
+		// Carried as accepted from an earlier step ([CarryAccepted]).
+		return true
+	}
 	if cl.OK || kind != OverrideProof || it.Stream == nil {
 		return false
 	}
@@ -239,4 +243,79 @@ func stepAccepted(ph Phase) bool {
 		}
 	}
 	return false
+}
+
+// ── A FAILURE THE OWNER ACCEPTED IS CARRIED INTO LATER STEPS AS ACCEPTED ────
+//
+// Test accepted as it stands with a required check failing on base too, and
+// Proof restated that failure as a failing claim, filed as a repository
+// policy row, which no acceptance reaches: Proof could never pass (live round
+// 6). A failing claim that restates a check accepted on an earlier step is
+// the owner's acceptance, not a new finding.
+
+// MediumAccepted marks a claim the factory carried as accepted
+// ([CarryAccepted]). Only the factory sets it: a step's report that names it
+// is read as an ordinary claim.
+const MediumAccepted = "accepted"
+
+// CarryAccepted is claims with each failing one that restates a check accepted
+// on an earlier finished step ([AcceptedSteps]) carried as accepted: medium
+// [MediumAccepted], never policy, and evidence saying where it was accepted.
+// A claim matches by the accepted check's own command, word for word. Every
+// other claim is as it was.
+func CarryAccepted(it Item, claims []Claim) []Claim {
+	type check struct{ step, what, command string }
+	var checks []check
+	for _, s := range AcceptedSteps(it) {
+		for _, what := range s.What {
+			if command := acceptedCommand(what); command != "" {
+				checks = append(checks, check{s.Step, what, command})
+			}
+		}
+	}
+	if len(checks) == 0 {
+		return claims
+	}
+	out := append([]Claim(nil), claims...)
+	for i, cl := range out {
+		if cl.OK || cl.Medium == MediumAccepted {
+			continue
+		}
+		said := plainWords(cl.Text + " " + cl.Evidence)
+		for _, c := range checks {
+			if strings.Contains(said, c.command) {
+				out[i].Medium = MediumAccepted
+				out[i].Evidence = "Accepted as it stands on " + c.step + ": " + c.what
+				break
+			}
+		}
+	}
+	return out
+}
+
+// acceptedCommand is the command an accepted unresolved check names, as plain
+// words (`'python3' '-m' 'pytest' '-q' (in …) · failed` is `python3 -m pytest
+// -q`), or "" when what was accepted is not a check.
+func acceptedCommand(what string) string {
+	what = strings.TrimSpace(what)
+	if !strings.HasPrefix(what, "'") {
+		return ""
+	}
+	var words []string
+	for rest := what; strings.HasPrefix(rest, "'"); {
+		end := strings.Index(rest[1:], "'")
+		if end < 0 {
+			return ""
+		}
+		words = append(words, rest[1:end+1])
+		rest = strings.TrimLeft(rest[end+2:], " ")
+	}
+	return plainWords(strings.Join(words, " "))
+}
+
+// plainWords is s lowercased, its quotes and backticks dropped and its spaces
+// made single, so a command reads the same however a claim quoted it.
+func plainWords(s string) string {
+	s = strings.NewReplacer("`", "", "'", "", `"`, "").Replace(strings.ToLower(s))
+	return strings.Join(strings.Fields(s), " ")
 }

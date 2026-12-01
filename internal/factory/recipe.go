@@ -539,7 +539,9 @@ func judge(s Stage, r StageResult) (met bool, fault string) {
 			if c.OK && strings.TrimSpace(c.Evidence) == "" {
 				return false, fmt.Sprintf(faultNoEvidence, i+1)
 			}
-			if !c.OK {
+			// A failure carried as the owner accepted it on an earlier step
+			// does not count against this one ([CarryAccepted]).
+			if !c.OK && c.Medium != MediumAccepted {
 				met = false
 			}
 		}

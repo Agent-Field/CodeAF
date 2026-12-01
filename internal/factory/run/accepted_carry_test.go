@@ -1,0 +1,46 @@
+package run
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
+
+// THE CHECK BRIEF GIVES ONE RULE FOR A FAILURE THE OWNER ACCEPTED (live round
+// 6). It told the step to leave a base failure unresolved and, below, that an
+// accepted one does not count against it; the step obeyed the first and
+// raised the accepted failure as a policy row. The brief now says a failure
+// on base stays unresolved unless the owner accepted it, and an accepted one
+// is not the step's to claim or file as policy.
+func TestACheckBriefGivesOneRuleForAnAcceptedFailure(t *testing.T) {
+	accepted := "'python3' '-m' 'pytest' '-q' (in /work/16) · failed"
+	job := Job{Stage: factory.Stage{Name: "proof", Kind: factory.StageChat, Until: factory.UntilProven, On: true},
+		Item: factory.Item{ID: 16, Stream: &factory.Stream{Phases: []factory.Phase{
+			{Name: "test", State: factory.PhaseDone, Result: &factory.StageResult{Done: true, Notes: []string{factory.AcceptedPrefix + " " + accepted}}},
+			{Name: "proof", State: factory.PhaseRunning},
+		}}}}
+	brief := stageBrief(job)
+	if !strings.Contains(brief, "unless the owner accepted it") {
+		t.Fatalf("the base-failure rule has no exception for an accepted failure:\n%s", brief)
+	}
+	if !strings.Contains(brief, "not a claim") || !strings.Contains(brief, "policy") || !strings.Contains(brief, accepted) {
+		t.Fatalf("the brief does not say an accepted failure is not this step's claim or policy row:\n%s", brief)
+	}
+}
+
+// A STEP CANNOT ACCEPT ITS OWN CLAIM: only the factory carries a claim as
+// accepted, so a report that names the medium is held as an ordinary claim.
+func TestAStepCannotMarkItsOwnClaimAccepted(t *testing.T) {
+	d := newStageDoor()
+	d.stage = factory.Stage{Name: "proof", Kind: factory.StageChat, Until: factory.UntilProven, On: true}
+	if err := d.Report(context.Background(), factory.StageResult{Done: true, Claims: []factory.Claim{
+		{Text: "pytest passes", OK: false, Evidence: "exit 2", Medium: factory.MediumAccepted},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.report.Claims[0].Medium; got == factory.MediumAccepted {
+		t.Fatal("a step's own report carried a claim as accepted")
+	}
+}

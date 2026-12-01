@@ -1050,6 +1050,12 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 	}
 	r := result
 	r.Claims = append([]factory.Claim(nil), result.Claims...)
+	for i := range r.Claims {
+		// ONLY THE FACTORY CARRIES A CLAIM AS ACCEPTED ([factory.CarryAccepted]).
+		if r.Claims[i].Medium == factory.MediumAccepted {
+			r.Claims[i].Medium = ""
+		}
+	}
 	r.Notes = append([]string(nil), result.Notes...)
 	r.Reports, r.Inferred = 0, false
 	d.mu.Lock()

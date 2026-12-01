@@ -50,13 +50,13 @@ func stageRole(job Job) string {
 		if base := testBaselineCommit(job); base != "" {
 			line += "\n\nFor Go tests, run go test -json -count=1 with the relevant package and test arguments. If an assertion fails, run that same command from the same repository-relative directory in a separate clean detached worktree at the pinned base commit " + base + ". Use direct commands, with at most a leading cd. Avoid environment assignments, redirects and pipes. Report any verified base failures separately, keep their failing exit visible, and leave any new or unverified failure unresolved. If you cannot make that comparison, report the failing check as it is and do not work around it: when your round ends the factory runs each failing Go test on the base commit itself, and a failure that is already there does not count against you."
 		} else {
-			line += " If a failure also occurs on the unchanged base, report the measured comparison separately and leave the check unresolved."
+			line += " If a failure also occurs on the unchanged base, report the measured comparison separately and leave the check unresolved, unless the owner accepted it on an earlier step (listed below, when any)."
 		}
 		if accepted := factory.AcceptedFailures(job.Item); len(accepted) > 0 {
 			if len(accepted) > acceptedBriefMost {
 				accepted = append(accepted[:acceptedBriefMost:acceptedBriefMost], fmt.Sprintf("and %d more", len(accepted)-acceptedBriefMost))
 			}
-			line += "\n\nThe owner accepted these as they stand on an earlier step. They are not yours to fix, they do not count against this step, and you do not need to run them again:\n- " + strings.Join(accepted, "\n- ")
+			line += "\n\nThe owner accepted these as they stand on an earlier step. They are not yours to fix, they do not count against this step, and you do not need to run them again. An accepted failure is not a claim for this step to make and never a policy row: leave it out of your claims, and the factory carries it as accepted:\n- " + strings.Join(accepted, "\n- ")
 		}
 	}
 	return line
