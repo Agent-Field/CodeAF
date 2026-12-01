@@ -78,6 +78,9 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 		out.People = append(out.People, directoryCandidate{Handle: person.Handle, Name: person.Name})
 	}
 	slices.SortStableFunc(out.People, func(a, b directoryCandidate) int {
+		if query == "" {
+			return cmp.Compare(a.Handle, b.Handle)
+		}
 		rank := func(p directoryCandidate) int {
 			return min(nameRelevance(p.Handle, query), nameRelevance(p.Name, query))
 		}

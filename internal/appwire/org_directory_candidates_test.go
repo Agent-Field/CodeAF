@@ -16,7 +16,7 @@ func (*candidateEngine) FactoryOrgCall(_ context.Context, connection string, req
 	}
 	switch dst := out.(type) {
 	case *api.People:
-		return json.Unmarshal([]byte(`{"people":[{"handle":"mia","name":"Mia","role":"member"},{"handle":"mila","name":"Mila","status":"invited"},{"handle":"milo","name":"Milo","role":"member","you":true}]}`), dst)
+		return json.Unmarshal([]byte(`{"people":[{"handle":"mia","name":"Mia","role":"member"},{"handle":"mike","role":"member"},{"handle":"mila","name":"Mila","status":"invited"},{"handle":"milo","name":"Milo","role":"member","you":true}]}`), dst)
 	case *OrgTeams:
 		return json.Unmarshal([]byte(`{"teams":[{"id":"tm_empty","members":[]},{"id":"tm_full","members":["milo"]}]}`), dst)
 	}
@@ -39,6 +39,6 @@ func testDirectoryCandidates(t *testing.T, method, params, want string) {
 	}
 }
 func TestEmptyTeamSuggestionsUseVisibleDirectory(t *testing.T) {
-	testDirectoryCandidates(t, "org.teams.teammates", `{"connection":"c1","team":"tm_empty"}`, `{"people":[{"handle":"mia","name":"Mia"}]}`)
+	testDirectoryCandidates(t, "org.teams.teammates", `{"connection":"c1","team":"tm_empty"}`, `{"people":[{"handle":"mia","name":"Mia"},{"handle":"mike"}]}`)
 	testDirectoryCandidates(t, "org.teams.teammates", `{"connection":"c1","team":"tm_full"}`, `{"people":[]}`)
 }
