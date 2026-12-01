@@ -74,7 +74,9 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgMySpace)
 		hello = withFeature(hello, FeatureSpendingScopeLimits)
+		hello = withFeature(hello, FeatureCrewMonthlyLimits)
 		hello = withFeature(hello, FeatureProjectSettings)
+		hello = withFeature(hello, FeatureProjectAgentReadScope)
 		hello = withFeature(hello, FeatureProjectFactoryPolicy)
 		hello = withFeature(hello, FeatureOrgChatTransitions)
 		hello = withFeature(hello, api.FeatureChatAlwaysOff)

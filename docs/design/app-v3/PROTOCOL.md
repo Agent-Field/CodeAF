@@ -582,6 +582,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
 | `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
 | `limits.scope_set` | `in.scopeLimitSetParams` | `ScopeLimit` |
@@ -1348,10 +1349,21 @@ The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
 `at_cap_behavior` to the monthly cap fields above, plus an
 `active_alert_thresholds` list of percentages already reached. A stale revision or month
 refuses the write. Operators manage the organization cap. Project viewers
-can read their project's cap and editors can change it.
+can read their project's cap and editors can change it. Hello
+`crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
+The crew's owner can read and set the cap.
+Receipts attribute new hosted task and chat turns to the crew they ran under.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
-the access-checked project document and effective rules. With
+the access-checked project document and effective rules. Hello
+`project_agent_read_scope` adds `project.agent_read_scope {connection,id}`.
+Send `rev` and `scope` to save the allowlist, using null to clear the local
+scope. A scope contains `file_ids`, `repository_ids` and `collection_ids`.
+The server applies every ancestor's scope as well. The response includes
+`rev`, `scope` and `inherited`. The shared Library's collection ID is
+`organization-library`. Restricted projects use the server agent. The
+scope blocks web, recall and connector reads, and separates saved agent
+context when the scope changes. With
 `project_factory_policy`, `project.factory_policy {connection,id}` reads the
 project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
 `manual_only`) to save. Manual only disables automatic merge dispatch for

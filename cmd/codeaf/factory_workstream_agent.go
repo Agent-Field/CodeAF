@@ -69,6 +69,13 @@ func factoryWorkstreamAgentBaseURL() string {
 // factoryWorkstreamAgent answers one message to a workstream's server agent.
 func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error)) serve.AgentRunner {
 	return func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
+		sourceKey, err := factoryProjectSourceSessionKey(ctx, turn.Door)
+		if err != nil {
+			return serve.AgentTurnEnd{}, err
+		}
+		if sourceKey != "" {
+			turn.Dir = filepath.Join(turn.Dir, "source-scopes", sourceKey)
+		}
 		profile := filepath.Join(turn.Dir, "profile")
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
@@ -132,6 +139,9 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// org_propose_setup alone (session/tools_org_setup.go).
 		if turn.Org != nil {
 			cfg.Workstream, cfg.OrgSetup = nil, turn.Org.Setup
+		}
+		if sourceKey != "" {
+			cfg.SearchProvider, cfg.SearchFetcher = nil, nil
 		}
 		// THE PROMPT SAYS WHAT THE BELT CARRIES. It is written once the search
 		// pair is resolved, from that pair: the agent is told it can look
@@ -832,4 +842,13 @@ func factoryOrgRecallModel(st *store.Store, profile string) serve.OrgRecallModel
 		}
 		return cc, rates, nil
 	}
+}
+
+func factoryProjectSourceSessionKey(ctx context.Context, door serve.AgentDoor) (string, error) {
+	if scoped, ok := door.(interface {
+		ProjectSourceSessionKey(context.Context) (string, error)
+	}); ok {
+		return scoped.ProjectSourceSessionKey(ctx)
+	}
+	return "", nil
 }
