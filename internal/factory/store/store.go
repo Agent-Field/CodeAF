@@ -247,21 +247,25 @@ func (st *Store) Get(id int) (factory.Item, error) {
 }
 
 // GetWithRevision reads the item and its exact revision from the same snapshot.
-func (st *Store) GetWithRevision(id int) (factory.Item, int, error) { return st.get(id, true) }
+func (st *Store) GetWithRevision(id int) (factory.Item, int, error) { return st.get(id, true, false) }
 
 // GetSaved reads the saved snapshot for lease bookkeeping without author lookup.
 // User reads and write admission use Get instead.
 func (st *Store) GetSaved(id int) (factory.Item, error) {
-	item, _, err := st.get(id, false)
+	item, _, err := st.get(id, false, false)
 	return item, err
 }
 
-func (st *Store) get(id int, hydrate bool) (factory.Item, int, error) {
+// GetReadOnly projects a published job and its revision without recovering
+// an admission, persisting a repository migration, or hydrating the author.
+func (st *Store) GetReadOnly(id int) (factory.Item, int, error) { return st.get(id, false, true) }
+
+func (st *Store) get(id int, hydrate, readOnly bool) (factory.Item, int, error) {
 	if err := checkID(id); err != nil {
 		return factory.Item{}, 0, ErrNotFound
 	}
 	d, err := st.read(st.ItemPath(id))
-	if errors.Is(err, ErrNotFound) {
+	if !readOnly && errors.Is(err, ErrNotFound) {
 		if st.recoverQueuedWorkstreamJob(id) == nil {
 			d, err = st.read(st.ItemPath(id))
 		}
@@ -273,9 +277,13 @@ func (st *Store) get(id int, hydrate bool) (factory.Item, int, error) {
 	if err != nil {
 		return factory.Item{}, 0, err
 	}
-	d, err = st.migrateRepository(d, ids)
-	if err != nil {
-		return factory.Item{}, 0, err
+	if readOnly {
+		ids.canonicalItem(&d.Item)
+	} else {
+		d, err = st.migrateRepository(d, ids)
+		if err != nil {
+			return factory.Item{}, 0, err
+		}
 	}
 	if hydrate {
 		item, err := st.readHydrated(d.Item)
@@ -288,14 +296,20 @@ func (st *Store) get(id int, hydrate bool) (factory.Item, int, error) {
 // List reads every item, newest first by Created. An unreadable or
 // newer-schema document is skipped rather than fatal: ONE DOCUMENT FROM THE
 // FUTURE, OR ONE TORN BY A FULL DISK, MUST NOT EMPTY THE WHOLE FLOOR.
-func (st *Store) List() ([]factory.Item, error) { return st.list(true) }
+func (st *Store) List() ([]factory.Item, error) { return st.list(true, false) }
 
 // ListSaved reads the saved snapshot for source reconciliation without looking up
 // author access. User reads and admission use List or Get instead.
-func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false) }
+func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false, false) }
 
-func (st *Store) list(hydrate bool) ([]factory.Item, error) {
-	st.RecoverQueuedWorkstreamJobs()
+// ListReadOnly projects published jobs and legacy repository identities
+// without hydrating authors, recovering admissions, or rewriting documents.
+func (st *Store) ListReadOnly() ([]factory.Item, error) { return st.list(false, true) }
+
+func (st *Store) list(hydrate, readOnly bool) ([]factory.Item, error) {
+	if !readOnly {
+		st.RecoverQueuedWorkstreamJobs()
+	}
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -328,9 +342,13 @@ func (st *Store) list(hydrate bool) ([]factory.Item, error) {
 			}
 			loadedIDs = true
 		}
-		d, err = st.migrateRepository(d, ids)
-		if err != nil {
-			return nil, err
+		if readOnly {
+			ids.canonicalItem(&d.Item)
+		} else {
+			d, err = st.migrateRepository(d, ids)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if hydrate {
 			it, err := st.readHydrated(d.Item)
