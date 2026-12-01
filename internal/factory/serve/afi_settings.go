@@ -99,6 +99,9 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 		if space.BudgetUSD != nil {
 			cap = min(cap, *space.BudgetUSD)
 		}
+		if space.MonthlyLimitUSD != nil {
+			cap = min(cap, *space.MonthlyLimitUSD)
+		}
 		if h.spacesServed() {
 			settings, err := h.config.Store.MySpaceSettings()
 			if h.failed(w, err) {

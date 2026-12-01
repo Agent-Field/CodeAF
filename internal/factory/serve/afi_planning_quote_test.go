@@ -63,6 +63,12 @@ func TestAfiPlanningModelRequiresAnExactCurrentQuote(t *testing.T) {
 	o.do(t, "santosh", "PUT", base+"/permissions/spend", 0, api.AfiPermissionSet{Mode: "never"}, 200, nil)
 	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 403, nil)
 	o.do(t, "santosh", "PUT", base+"/permissions/spend", 1, api.AfiPermissionSet{Mode: "ask"}, 200, nil)
+	var limit api.ScopeLimit
+	o.do(t, "santosh", "GET", path+"/limits", -1, nil, 200, &limit)
+	cap := .009
+	o.do(t, "santosh", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: limit.Month, LimitUSD: &cap}, 200, &limit)
+	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 402, nil)
+	o.do(t, "santosh", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: limit.Month}, 200, nil)
 	o.do(t, "santosh", "POST", base+"/messages", -1, plan, 202, nil)
 	o.settle()
 	if got := <-runs; got.Model != prefs.PlanningModel || got.Planning == nil || got.Planning.USD != .010 {

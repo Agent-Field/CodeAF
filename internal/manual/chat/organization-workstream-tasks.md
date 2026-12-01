@@ -324,7 +324,7 @@ These limits are fixed for now; nobody can change them in Settings yet. On a Per
 
 ## Afi paused a task to ask whether to continue — spending cap, budget, 60 steps, 15 minutes
 
-On an organization's server, a task Afi runs is **paused with a question to the task's owner, never failed**, when it reaches a limit:
+On an organization’s server, a standard Afi task run is **paused with a question to the task's owner, never failed**, when it reaches a limit:
 
 - **Spending:** past the task's cap, the question reads "Afi has spent $0.61 on this · keep going?". The cap is the workstream's **Start without asking** amount when one is set, and **$0.50** otherwise.
 - **The workstream's budget**, once it is spent. This is checked before the run spends anything and every few seconds while it runs; raise the budget first, or Afi pauses again.
@@ -387,6 +387,18 @@ Asks. Tasks that depend on it still wait for completed work.
 
 Task detail and list reads include recorded USD when a task has settled agent
 spend or its Factory job has recorded lifetime spend.
+
+## Estimate and retry a failed Afi task
+
+On a compatible organization server, the task owner or someone who can stop
+the task can estimate a retry on a failed Afi task. Choose a model, a USD cap
+and any additional files from the project. Approve the estimate within two
+minutes. Changes to the task, project or those files require a fresh estimate.
+
+Retry keeps the owner, starts a separate attempt and retains the earlier
+failure, results, check and handoff. It needs a free run slot. A quoted retry
+stops at its limits and requires another estimate to continue after a failure.
+It does not restart itself on a provider error or server restart.
 
 ## Follow task changes and see what needs attention
 

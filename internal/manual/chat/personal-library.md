@@ -49,3 +49,9 @@ skills discovered from other tools. Create a skill with a name, description,
 and Markdown instructions. The engine writes them to a new `SKILL.md` in
 your own codeaf skill shelf. A name already in that shelf stays as it is.
 Open a conversation to attach the skill there with `/skill`.
+
+## When a guide's claims were last confirmed
+
+A guide can show the date you accepted its current evidence in Library review.
+Imports and edits carry their own dates. If the claims or supporting evidence
+change, the guide needs another review before the confirmation date appears.

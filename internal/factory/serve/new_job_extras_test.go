@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,87 @@ func TestNewJobInvalidExtrasHaveNoEffects(t *testing.T) {
 	items, err := f.st.List()
 	if err != nil || len(items) != 0 || calls != 0 {
 		t.Fatalf("invalid extras: jobs=%d GitHub=%d err=%v", len(items), calls, err)
+	}
+}
+
+func TestClientJobCreateStatusMatchesCallerAndPayload(t *testing.T) {
+	f := newCreateExtrasJobs(t)
+	newJob := f.seam.NewJob
+	started, release := make(chan struct{}), make(chan struct{})
+	f.seam.NewJob = func(repo, title, text string) (int, error) {
+		close(started)
+		<-release
+		return newJob(repo, title, text)
+	}
+	reopenJobs(t, f)
+	const id = "fe7b77b6-7904-4fc8-996b-deaeb8a2fda8"
+	const status = "/v1/jobs/create-status?client_id=" + id
+	checkStatus := func(want string, job int) {
+		t.Helper()
+		resp := verbRequest(f.h, http.MethodGet, status, "")
+		checkJSON(t, resp, http.StatusOK)
+		var got struct {
+			State    string `json:"state"`
+			Job      int    `json:"job"`
+			ClientID string `json:"client_id"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil || got.State != want || got.Job != job || got.ClientID != id {
+			t.Fatalf("status = %s, %v", resp.Body, err)
+		}
+	}
+	create := func(title string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"repo":"acme/api","title":"`+title+`","source":"app"}`))
+		r.Header.Set("X-Codeaf-Create-Client-ID", id)
+		r.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, r)
+		return w
+	}
+	checkStatus("absent", 0)
+	var made *httptest.ResponseRecorder
+	func() {
+		defer func() {
+			if release != nil {
+				close(release)
+			}
+		}()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- create("Fix") }()
+		select {
+		case <-started:
+		case early := <-done:
+			t.Fatalf("create did not reach the write: %s", early.Body)
+		case <-time.After(10 * time.Second):
+			t.Fatal("create did not reach the write")
+		}
+		checkStatus("pending", 0)
+		close(release)
+		made = <-done
+		release = nil
+	}()
+	f.seam.NewJob = newJob
+	checkJSON(t, made, http.StatusCreated)
+	var receipt struct {
+		ID       int    `json:"id"`
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(made.Body.Bytes(), &receipt); err != nil || receipt.ID < 1 || receipt.ClientID != id {
+		t.Fatalf("receipt = %s, %v", made.Body, err)
+	}
+	reopenJobs(t, f)
+	checkStatus("created", receipt.ID)
+	second := create("Fix")
+	checkJSON(t, second, http.StatusCreated)
+	if made.Body.String() != second.Body.String() {
+		t.Fatalf("replay = %s, want %s", second.Body, made.Body)
+	}
+	checkJSON(t, create("Different"), http.StatusConflict)
+	original := f.person
+	f.person = "another-person"
+	checkStatus("absent", 0)
+	f.person = original
+	items, err := f.st.List()
+	if err != nil || len(items) != 1 {
+		t.Fatalf("jobs = %d, %v", len(items), err)
 	}
 }

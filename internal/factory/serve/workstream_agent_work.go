@@ -1026,7 +1026,7 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 	if a.Kind == factory.FileFolder {
 		fromTask = strings.TrimSpace(a.FromTask)
 	}
-	body := api.FileNew{Kind: firstNonEmpty(a.Kind, factory.FileDocument), Name: name, Folder: a.Folder, FromTask: fromTask,
+	body := api.FileNew{Kind: firstNonEmpty(a.Kind, factory.FileDocument), Name: name, Folder: a.Folder, FromTask: fromTask, FromChat: d.chat,
 		MadeBy: &factory.FileMaker{Kind: factory.MakerAfi, Name: "Afi"}}
 	switch body.Kind {
 	case factory.FileDocument:

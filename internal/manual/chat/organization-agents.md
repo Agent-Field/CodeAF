@@ -49,3 +49,8 @@ In your project chat, open the doer menu and choose **Switch Always on**. Give t
 **Bring in helpers** makes a two-member crew from your chat. Name the crew, tell its manager what to do, and write the helper's brief. The helper gives advice to the manager on the current request. The manager has the project's usual tools and works under its usual rules and budget. From a project, this also adds a crew doer to the project's Agents list. A task the crew does starts from the task's brief and has its own run. The chat's history stays with you.
 
 An agent cannot be given tools beyond those a chat in that place has.
+
+With an engine that offers **Always off**, you can switch off the agent made
+from your chat. The chat keeps its messages and its place in the project.
+An active chat must finish or stop first. If the setting changed in another
+window, reopen the chat's doer menu before trying again.

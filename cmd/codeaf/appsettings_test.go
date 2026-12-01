@@ -178,3 +178,45 @@ func TestSettingsRememberSavesPersonalNoteWithoutAChat(t *testing.T) {
 		t.Fatalf("refused note reached the memory store: %+v", listed)
 	}
 }
+
+func TestSettingsManualNoteEditsAndForgetRequireTheReadRevision(t *testing.T) {
+	b := settingsBackend(t)
+	db, err := store.Open(filepath.Join(t.TempDir(), "notes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	b.memoryStore = func() (*store.Store, error) { return db, nil }
+	w := wireOver(t, b)
+	var first struct {
+		ID  string `json:"id"`
+		Rev int64  `json:"rev"`
+	}
+	w.must("memory.remember", map[string]any{"text": "Release on Fridays."}, &first)
+	var edit struct {
+		Rev int64 `json:"rev"`
+	}
+	change := map[string]any{"id": first.ID, "rev": first.Rev, "text": "Release on Thursdays."}
+	w.mustFail("memory.note_edit", map[string]any{"id": first.ID, "text": change["text"]}, appwire.CodeBadParams)
+	w.must("memory.note_edit", change, &edit)
+	if first.Rev <= 0 || edit.Rev <= first.Rev {
+		t.Fatalf("memory revision did not increase: %d to %d", first.Rev, edit.Rev)
+	}
+	w.mustFail("memory.note_edit", change, appwire.CodeStale)
+	w.mustFail("memory.note_forget", map[string]any{"id": first.ID, "rev": first.Rev}, appwire.CodeStale)
+	var memory appwire.MemoriesResult
+	w.must("memory.list", map[string]any{}, &memory)
+	if len(memory.Memories) != 1 || memory.Memories[0].Text != change["text"] {
+		t.Fatalf("stale writes changed the note: %+v", memory)
+	}
+	w.must("memory.note_forget", map[string]any{"id": first.ID, "rev": edit.Rev}, nil)
+	w.must("memory.list", map[string]any{}, &memory)
+	if len(memory.Memories) != 0 {
+		t.Fatalf("forgotten note still listed: %+v", memory)
+	}
+	learned, err := db.AddMemory(store.Memory{Owner: store.OwnerUser, Origin: store.OriginModel, Type: store.MemoryFact, Text: "Billing is reconciled each week."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mustFail("memory.note_forget", map[string]any{"id": learned.ID, "rev": learned.UpdatedSeq}, appwire.CodeNotFound)
+}

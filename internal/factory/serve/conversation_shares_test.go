@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -80,4 +82,57 @@ func TestLocalConversationCopyBelongsToAuthenticatedUploader(t *testing.T) {
 	o.do(t, "abir", "DELETE", path, -1, nil, 404, nil)
 	o.do(t, "santosh", "DELETE", path, -1, nil, 204, nil)
 	o.do(t, "abir", "GET", path, -1, nil, 404, nil)
+}
+
+func TestConversationShareListIsOwnerOnlyAndKeepsRevocation(t *testing.T) {
+	o := newWSOrg(t)
+	const path = "/v1/conversation-shares"
+	upload := func(owner, recipient, title string) api.ConversationShare {
+		t.Helper()
+		var share api.ConversationShare
+		o.do(t, owner, "POST", path+"/local", -1, api.LocalConversationShareNew{
+			Recipient: recipient, Title: title,
+			Entries: []api.SharedConversationLine{{Kind: "person", Text: "private snapshot body"}},
+		}, 201, &share)
+		return share
+	}
+	first := upload("santosh", "abir", "First")
+	second := upload("santosh", "abir", "Second")
+	theirs := upload("abir", "santosh", "From a colleague")
+	o.do(t, "santosh", "DELETE", path+"/"+first.ID, -1, nil, 204, nil)
+	o.do(t, "santosh", "GET", path+"/"+first.ID, -1, nil, 404, nil)
+
+	type metadata struct {
+		ID        string `json:"id"`
+		RevokedAt string `json:"revoked_at"`
+	}
+	type page struct {
+		Shares     []metadata `json:"shares"`
+		NextCursor string     `json:"next_cursor"`
+	}
+	var a, b page
+	var raw json.RawMessage
+	o.do(t, "santosh", "GET", path+"?limit=1", -1, nil, 200, &raw)
+	if strings.Contains(string(raw), "private snapshot body") {
+		t.Fatal("share list exposed a snapshot")
+	}
+	if err := json.Unmarshal(raw, &a); err != nil || len(a.Shares) != 1 || a.NextCursor == "" {
+		t.Fatalf("first page = %s, %v", raw, err)
+	}
+	o.do(t, "santosh", "GET", path+"?limit=1&cursor="+a.NextCursor, -1, nil, 200, &b)
+	if len(b.Shares) != 1 || b.NextCursor != "" {
+		t.Fatalf("second page = %+v", b)
+	}
+	seen := map[string]string{a.Shares[0].ID: a.Shares[0].RevokedAt, b.Shares[0].ID: b.Shares[0].RevokedAt}
+	if seen[first.ID] == "" {
+		t.Fatalf("revocation was lost: %+v", seen)
+	}
+	if revoked, found := seen[second.ID]; !found || revoked != "" {
+		t.Fatalf("active copy is missing or revoked: %+v", seen)
+	}
+	var other page
+	o.do(t, "abir", "GET", path, -1, nil, 200, &other)
+	if len(other.Shares) != 1 || other.Shares[0].ID != theirs.ID {
+		t.Fatalf("colleague list = %+v", other)
+	}
 }

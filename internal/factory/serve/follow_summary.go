@@ -163,7 +163,7 @@ func (h *Handler) summaryRefused(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, store.ErrSummaryQuote), errors.Is(err, store.ErrSummaryPending):
 		h.fail(w, http.StatusConflict, err.Error())
-	case errors.Is(err, store.ErrSummaryBudget), errors.Is(err, errSummaryWorkstreamCap), errors.Is(err, errOrgMonthlyCap):
+	case errors.Is(err, store.ErrSummaryBudget), errors.Is(err, errSummaryWorkstreamCap), errors.Is(err, errOrgMonthlyCap), errors.Is(err, errProjectMonthlyCap):
 		h.fail(w, http.StatusPaymentRequired, err.Error())
 	default:
 		return h.taskRefused(w, err)
@@ -227,6 +227,11 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 			if !found || !v.canWrite(ws) || ws.ArchivedAt != nil {
 				return store.ErrTaskGone
 			}
+			if ws.Space {
+				if limit, spent := h.spaceMonth(ws.ID); spent+quoted.USD >= limit {
+					return errSummaryWorkstreamCap
+				}
+			}
 			if ws.BudgetUSD != nil {
 				spent, err := h.config.Store.WorkstreamSpend()
 				if err != nil {
@@ -237,6 +242,9 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err := h.checkAfiSpend(quoted.WS, quoted.Person, true); err != nil {
+				return err
+			}
+			if err := h.checkProjectMonthlyCap(ws.ID, quoted.USD); err != nil {
 				return err
 			}
 			return h.checkOrgMonthlyCap(quoted.USD)

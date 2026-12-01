@@ -71,6 +71,7 @@ type AgentTurn struct {
 	Text        string
 	// Model overrides the configured model for this turn only.
 	Model       string
+	SpendCapUSD float64
 	Preferences api.AfiPreferencesSet
 	Planning    *store.AfiPlanningQuote
 	// LeashWords are words in this turn a person wrote: a chat's message and
@@ -114,6 +115,8 @@ type AgentTurn struct {
 	// Library is true when Door also reads the organization's Library
 	// (org_library.go), so the agent is told it has that tool.
 	Library bool
+	// Skills are the enabled, text-only organization skills for this chat.
+	Skills []api.OrgSkill
 	// Step reports one line of the conversation: api.AgentEntryStep with the
 	// tool's name, or api.AgentEntryAgent with the answer.
 	Step func(kind, text, tool string, failed bool)
@@ -266,6 +269,7 @@ func (h *Handler) agentRoutes() {
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/planning-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiPlanning})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
+	h.route("/v1/workstreams/{id}/agent/messages/{turn}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissAgentUnfurl})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/cards/{seq}", map[string]http.HandlerFunc{http.MethodPost: h.postAgentCards})
 }
@@ -472,6 +476,12 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 			return false, "This workstream has spent its budget."
 		}
 	}
+	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
+		if errors.Is(err, errProjectMonthlyCap) {
+			return false, errProjectMonthlyCap.Error()
+		}
+		return false, "The project spending cap could not be checked."
+	}
 	if err := h.checkOrgMonthlyCap(0); err != nil {
 		_, words := orgMonthlyCapRefused(err)
 		return false, words
@@ -504,6 +514,7 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 			h.keepAfiSession(ws, person)
 		}
 	}
+	h.fillAgentLinkDismissals(person, out.Entries)
 	out.CanTalk, out.Cannot = h.agentCannot(ws, v, chat)
 	if person == "" {
 		out.CanTalk, out.Cannot = false, ""
@@ -589,7 +600,7 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrTaskGone):
 		h.taskRefused(w, err)
 		return
-	case errors.Is(err, errOrgMonthlyCap), errors.Is(err, errSummaryWorkstreamCap):
+	case errors.Is(err, errOrgMonthlyCap), errors.Is(err, errSummaryWorkstreamCap), errors.Is(err, errProjectMonthlyCap):
 		h.fail(w, http.StatusPaymentRequired, err.Error())
 		return
 	}
@@ -648,6 +659,11 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	if persona != nil && planning != nil {
 		d.mu.Unlock()
 		return store.ErrAfiPlanningQuote
+	}
+	orgSkills, err := h.chatSkills(ws, seat, persona)
+	if err != nil {
+		d.mu.Unlock()
+		return err
 	}
 	if persona == nil {
 		if err := h.checkAfiSpend(ws.ID, asker, planning != nil); err != nil {
@@ -712,7 +728,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
+	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
@@ -722,6 +738,9 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			}
 			if h.overBudget(ws.ID, usd) {
 				return errors.New("This workstream has spent its budget.")
+			}
+			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
+				return err
 			}
 			return h.checkOrgMonthlyCap(usd)
 		},
@@ -811,6 +830,9 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			err = errors.New("paused at your private turn time limit")
 		}
+	}
+	if err == nil && ctx.Err() == nil && len(run.Skills) != 0 {
+		h.recordChatSkillUsage(run)
 	}
 	stopped := ""
 	h.agentDesk.mu.Lock()

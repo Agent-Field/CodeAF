@@ -70,9 +70,11 @@ type AgentChat struct {
 	UpdatedAt string `json:"updated_at"`
 	// Agent is the named agent this chat talks to (org_agents.go); absent is
 	// Afi. Its name is read fresh, so a renamed agent reads renamed.
-	Agent    *AgentRef `json:"agent,omitempty"`
-	AlwaysOn bool      `json:"always_on,omitempty"`
-	Crew     bool      `json:"crew,omitempty"`
+	Agent       *AgentRef            `json:"agent,omitempty"`
+	AlwaysOn    bool                 `json:"always_on,omitempty"`
+	AlwaysOnRev int                  `json:"always_on_rev,omitempty"`
+	Actions     *AgentChatRowActions `json:"actions,omitempty"`
+	Crew        bool                 `json:"crew,omitempty"`
 	// LiveTool is the latest reported tool in the caller's active turn.
 	LiveTool string `json:"live_tool,omitempty"`
 }
@@ -132,6 +134,17 @@ type AgentChatActions struct {
 	AlwaysOn bool `json:"always_on"`
 	Crew     bool `json:"crew"`
 }
+
+type AgentChatRowActions struct {
+	AlwaysOff bool `json:"always_off"`
+}
+
+type AgentChatAlwaysOff struct {
+	Chat     string `json:"chat"`
+	AlwaysOn bool   `json:"always_on"`
+}
+
+const FeatureChatAlwaysOff = "org_workstream_chat_always_off"
 
 // AgentChatCrew is the crew's name, manager instructions and helper brief.
 type AgentChatCrew struct {

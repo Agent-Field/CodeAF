@@ -1,0 +1,132 @@
+package appwire
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
+
+const (
+	FeatureAfiBrief   = "afi_brief"
+	FeatureAfiToday   = "afi_today"
+	FeatureAfiSources = "afi_sources"
+)
+
+type afiSpaceParams struct {
+	OrgConn
+	Space string `json:"space"`
+}
+
+type afiQuoteParams struct {
+	OrgConn
+	factory.AfiBriefSettings
+	Rev *int `json:"rev"`
+}
+
+type afiConfigureParams struct {
+	OrgConn
+	factory.AfiBriefConfigure
+	Rev *int `json:"rev"`
+}
+
+type afiTodayParams struct {
+	afiSpaceParams
+	Date     string `json:"date,omitempty"`
+	Timezone string `json:"timezone"`
+}
+
+type afiSourceParams struct {
+	OrgConn
+	factory.AfiSourceSettings
+	Rev *int `json:"rev"`
+}
+
+type afiBriefResult struct {
+	factory.AfiBriefQuote
+	Entries []factory.AfiBriefEntry `json:"entries"`
+}
+
+type afiDays struct {
+	Days []factory.AfiToday `json:"days"`
+}
+type afiSourceList struct {
+	Sources []factory.AfiSource `json:"sources"`
+}
+
+func afiOrgCall[T any](e Engine, name string, conn OrgConn, request OrgRequest) (*T, error) {
+	var out T
+	o, err := factoryOrgOf(e, name)
+	if err != nil {
+		return nil, err
+	}
+	id, err := conn.id()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := factoryCall()
+	defer cancel()
+	err = o.FactoryOrgCall(ctx, id, request, &out)
+	return &out, err
+}
+
+func afiWriteRequest(method, path string, rev *int, body any) (OrgRequest, error) {
+	if rev == nil || *rev < 0 {
+		return OrgRequest{}, Errorf(CodeBadParams, "send the current Afi revision")
+	}
+	return OrgRequest{Method: method, Path: "/v1/afi/" + path, Body: body, IfMatch: strconv.Itoa(*rev)}, nil
+}
+
+func afiReadRequest(path, space string, query url.Values) OrgRequest {
+	if query == nil {
+		query = url.Values{}
+	}
+	query.Set("space", space)
+	return OrgRequest{Method: http.MethodGet, Path: "/v1/afi/" + path + "?" + query.Encode()}
+}
+
+func init() {
+	methods["afi.brief.quote"] = typed(func(e Engine, p afiQuoteParams) (*factory.AfiBriefQuote, error) {
+		req, err := afiWriteRequest(http.MethodPost, "brief/quote", p.Rev, p.AfiBriefSettings)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiBriefQuote](e, "afi.brief.quote", p.OrgConn, req)
+	})
+	methods["afi.brief.configure"] = typed(func(e Engine, p afiConfigureParams) (*factory.AfiBriefQuote, error) {
+		req, err := afiWriteRequest(http.MethodPut, "brief/configure", p.Rev, p.AfiBriefConfigure)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiBriefQuote](e, "afi.brief.configure", p.OrgConn, req)
+	})
+	methods["afi.brief.get"] = typed(func(e Engine, p afiSpaceParams) (*afiBriefResult, error) {
+		return afiOrgCall[afiBriefResult](e, "afi.brief.get", p.OrgConn, afiReadRequest("brief", p.Space, nil))
+	})
+	methods["afi.today.list"] = typed(func(e Engine, p afiTodayParams) (*afiDays, error) {
+		req := afiReadRequest("today", p.Space, url.Values{"date": {p.Date}, "timezone": {p.Timezone}})
+		return afiOrgCall[afiDays](e, "afi.today.list", p.OrgConn, req)
+	})
+	methods["afi.today.get"] = typed(func(e Engine, p afiTodayParams) (*factory.AfiToday, error) {
+		if _, err := time.Parse(time.DateOnly, p.Date); err != nil {
+			return nil, Errorf(CodeBadParams, "send a date in YYYY-MM-DD format")
+		}
+		req := afiReadRequest("today/"+p.Date, p.Space, url.Values{"timezone": {p.Timezone}})
+		return afiOrgCall[factory.AfiToday](e, "afi.today.get", p.OrgConn, req)
+	})
+	methods["afi.sources.list"] = typed(func(e Engine, p afiSpaceParams) (*afiSourceList, error) {
+		return afiOrgCall[afiSourceList](e, "afi.sources.list", p.OrgConn, afiReadRequest("sources", p.Space, nil))
+	})
+	methods["afi.sources.configure"] = typed(func(e Engine, p afiSourceParams) (*factory.AfiSource, error) {
+		req, err := afiWriteRequest(http.MethodPut, "sources/configure", p.Rev, p.AfiSourceSettings)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiSource](e, "afi.sources.configure", p.OrgConn, req)
+	})
+	methods["afi.sources.snapshot"] = typed(func(e Engine, p afiSpaceParams) (*afiSourceList, error) {
+		return afiOrgCall[afiSourceList](e, "afi.sources.snapshot", p.OrgConn, afiReadRequest("sources/snapshot", p.Space, nil))
+	})
+}

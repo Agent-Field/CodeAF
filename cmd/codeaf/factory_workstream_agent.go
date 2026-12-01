@@ -75,11 +75,18 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		profile := filepath.Join(turn.Dir, "profile")
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
+		var priced catalog.Model
 		if turn.Model != "" {
-			if _, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text); err != nil {
+			var err error
+			priced, err = factoryPricedTextModel(ctx, home.Dir(), turn.Key, turn.Model)
+			if err != nil {
 				return serve.AgentTurnEnd{}, err
 			}
 			model = turn.Model
+		}
+		if turn.SpendCapUSD > 0 {
+			// A retry approval names the model for auxiliary calls as well.
+			configuredModel = model
 		}
 		var helperContext string
 		var helperUSD float64
@@ -133,7 +140,21 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// pair is resolved, from that pair: the agent is told it can look
 		// things up exactly when web_search or web_fetch rides its belt, and
 		// told it cannot when neither does (finding #38).
+		if turn.SpendCapUSD > 0 {
+			if cfg.SpendRailUSD <= 0 || cfg.SpendRailUSD > turn.SpendCapUSD {
+				cfg.SpendRailUSD = turn.SpendCapUSD
+			}
+			cfg.ModelSpendGuard = &session.SpendGuard{
+				TaskCap: cfg.SpendRailUSD, TaskAction: "the approved retry allowance is exhausted",
+				Price: func(id string) (float64, float64, float64, bool) {
+					return priced.PromptPrice, priced.CompletionPrice, priced.CacheReadPrice, id == turn.Model
+				},
+			}
+		}
 		cfg.System = factoryWorkstreamAgentTurnSystem(turn, factoryAgentWeb{Search: cfg.SearchProvider != nil, Fetch: cfg.SearchFetcher != nil}) + helperContext
+		for _, skill := range turn.Skills {
+			cfg.System += "\n\nOrganization skill " + strconv.Quote(skill.Name) + " (text instructions only):\n" + skill.Body
+		}
 		switch turn.Preferences.Tone {
 		case "direct":
 			cfg.System += "\nUse a direct tone when replying."

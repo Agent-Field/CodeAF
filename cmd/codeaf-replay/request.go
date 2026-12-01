@@ -396,6 +396,7 @@ var callSiteRoles = map[string]lane.Role{
 	// cmd/codeaf/appfactory_brief_writer.go writes a factory job's brief as an
 	// errand nobody waits on: the page keeps the previous version meanwhile.
 	"brief":      lane.RoleAuxiliary,
+	"afi_brief":  lane.RoleAuxiliary,
 	"role_draft": lane.RoleAuxiliary,
 	"shaper":     lane.RoleAuxiliary,
 	"intake":     lane.RoleAuxiliary,

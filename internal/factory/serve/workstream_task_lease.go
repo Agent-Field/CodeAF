@@ -251,7 +251,7 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 		events := []factory.WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: afiBy, Kind: factory.TaskEventState, Text: taskInterruptedLine}}
 		t.Rev++
 		t.UpdatedAt = stamp
-		if resumes < taskResumesMost && h.serverAgentServed() {
+		if !t.RetryActive && resumes < taskResumesMost && h.serverAgentServed() {
 			events = append(events, factory.WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: afiBy, Kind: factory.TaskEventState, Text: taskResumedLine})
 			if err := keepTask(tw, t, seen.Rev); err != nil {
 				return err
@@ -263,6 +263,7 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 			return h.startTaskRunTyped(ws, t, starter, resumeWords(t, l.Words), l.Typed, resumes+1, false)
 		}
 		t.State, t.StateReason = factory.TaskInterrupted, taskInterruptedWhy
+		t.RetryActive = false
 		if err := keepTask(tw, t, seen.Rev); err != nil {
 			return err
 		}

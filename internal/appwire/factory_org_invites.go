@@ -69,6 +69,8 @@ func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgInvites)
+		hello = withFeature(hello, FeatureOrgInviteCopy)
+		hello = withFeature(hello, FeatureOrgPersonSessions)
 	}
 	return hello
 }

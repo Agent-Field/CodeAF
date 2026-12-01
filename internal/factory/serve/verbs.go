@@ -48,6 +48,7 @@ func (h *Handler) verbs() {
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
+	h.read("/v1/jobs/create-status", h.jobCreateStatus)
 	h.route("/v1/github/connect", map[string]http.HandlerFunc{http.MethodPost: h.connectGitHub})
 }
 
@@ -910,7 +911,8 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w)) {
+	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w) ||
+		home.ID != "" && h.projectSpendRefused(w, h.checkProjectMonthlyCap(home.ID, 0))) {
 		return
 	}
 	// NOR IS ONE MADE TO START THAT COULD NOT: a new job started at once on a

@@ -173,6 +173,9 @@ func (h *Handler) reserveAfiPlanning(v wsViewer, q store.AfiPlanningQuote, now t
 				return errSummaryWorkstreamCap
 			}
 		}
+		if err := h.checkProjectMonthlyCap(ws.ID, price); err != nil {
+			return err
+		}
 		return h.checkOrgMonthlyCap(price)
 	})
 }

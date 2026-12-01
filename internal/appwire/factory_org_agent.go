@@ -85,6 +85,7 @@ type OrgKeySetParams struct {
 // ("person", By is them), the agent's answer ("agent"), one thing it did on
 // the way ("step", Tool, Failed), or the server saying what happened ("note").
 type OrgAgentEntry struct {
+	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
 	Seq        int                   `json:"seq"`

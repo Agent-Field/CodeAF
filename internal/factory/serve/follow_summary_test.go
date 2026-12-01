@@ -38,6 +38,12 @@ func TestFollowSummaryApprovalExpiryRevisionAndCache(t *testing.T) {
 	o.do(t, "abir", "POST", url, task.Rev, body, 409, nil)
 	o.do(t, "abir", "POST", url+"/quote", task.Rev, map[string]string{"model": "fixture/model"}, 200, &q)
 	body["quote_id"] = q.QuoteID
+	var limit api.ScopeLimit
+	o.do(t, "santosh", "GET", path+"/limits", -1, nil, 200, &limit)
+	cap := .009
+	o.do(t, "santosh", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: limit.Month, LimitUSD: &cap}, 200, &limit)
+	o.do(t, "abir", "POST", url, task.Rev, body, 402, nil)
+	o.do(t, "santosh", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: limit.Month}, 200, nil)
 	var out api.FollowSummaryResult
 	o.do(t, "abir", "POST", url, task.Rev, body, 200, &out)
 	o.do(t, "abir", "POST", url, task.Rev, body, 200, &out)
