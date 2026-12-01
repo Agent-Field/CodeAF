@@ -29,7 +29,7 @@ func TestPeopleSearchUsesVisibleWorkAndAuthenticatedDecider(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(out)
-	want := `{"people":[{"handle":"priya","name":"Priya","presence":"active","time_zone":null,"related":[{"kind":"ask","id":"a1","title":"Retry cap?","workstream":"launch","task":"t1","relationship":"raised","owner":"viewer","decider":"viewer"},{"kind":"ask","id":"a4","title":"Named decider","workstream":"launch","task":"t1","relationship":"raised","owner":"viewer","decider":"viewer"}]}]}`
+	want := `{"people":[{"handle":"priya","name":"Priya","presence":"active","time_zone":null,"local_time":null,"related":[{"kind":"ask","id":"a1","title":"Retry cap?","workstream":"launch","task":"t1","relationship":"raised","owner":"viewer","decider":"viewer"},{"kind":"ask","id":"a4","title":"Named decider","workstream":"launch","task":"t1","relationship":"raised","owner":"viewer","decider":"viewer"}]}]}`
 	if err != nil || string(raw) != want {
 		t.Fatalf("people search = %s, %v", raw, err)
 	}

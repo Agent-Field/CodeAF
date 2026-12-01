@@ -12,7 +12,7 @@ Search by display name or handle. In a workstream, related results stay within
 that workstream. A result can show workstreams the person is in, tasks they own
 or did, and open Asks they sent that you can answer. Related results follow
 your access to the work. Presence comes from the organization roster. A time
-zone appears only when the profile has one.
+zone appears after a member saves their own profile time zone. Clear it to hide local time.
 
 ## adding people or a team to a workstream — add a team, everyone in it now and later
 
