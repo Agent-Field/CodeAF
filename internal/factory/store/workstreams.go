@@ -744,6 +744,9 @@ func addSpendAttribution(db *sql.DB) error {
 			}
 		}
 	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS spend_crew_at ON spend (crew, at)`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

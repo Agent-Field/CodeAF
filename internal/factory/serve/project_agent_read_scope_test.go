@@ -59,3 +59,30 @@ func TestProjectAgentReadScopeRefusesSources(t *testing.T) {
 		t.Fatalf("restricted project pages = %+v (%v)", project.Pages, err)
 	}
 }
+
+func TestProjectAgentReadScopeIntersectsAncestorFileRules(t *testing.T) {
+	o, parentPath := taskOrg(t, "edit")
+	o.serverMode(t, spaceRunner(0, nil))
+	var parent api.Workstream
+	o.do(t, "santosh", "GET", parentPath, -1, nil, 200, &parent)
+	child := o.create(t, "santosh", api.WorkstreamNew{Name: "Child project", Parent: parent.ID})
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", parentPath+"/files", -1, api.FileNew{Kind: "document", Name: "Parent document", BodyMD: "Parent-only words"}, 201, &file)
+	o.do(t, "santosh", "GET", parentPath, -1, nil, 200, &parent)
+	o.do(t, "santosh", "PUT", parentPath+"/agent-read-scope", parent.Rev, map[string]any{"scope": map[string]any{
+		"file_ids": []string{}, "repository_ids": []string{}, "collection_ids": []string{},
+	}}, 200, nil)
+	scopePath := "/v1/workstreams/" + child.ID + "/agent-read-scope"
+	var receipt api.ProjectAgentReadScope
+	o.do(t, "santosh", "PUT", scopePath, child.Rev, map[string]any{"scope": map[string]any{
+		"file_ids": []string{file.ID}, "repository_ids": []string{}, "collection_ids": []string{},
+	}}, 200, &receipt)
+	if !receipt.Inherited {
+		t.Fatal("scope did not report an inherited limit")
+	}
+	d := &agentDoor{h: o.h, id: child.ID, asker: "santosh"}
+	args, _ := json.Marshal(map[string]string{"file": file.ID})
+	if wire, err := d.Work(context.Background(), "ws_file_read", args); err == nil {
+		t.Fatalf("child scope widened its ancestor: %s", wire)
+	}
+}
