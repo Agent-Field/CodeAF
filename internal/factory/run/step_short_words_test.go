@@ -40,3 +40,24 @@ func TestAStepOutOfRoundsOnItsChecksAsksInASentence(t *testing.T) {
 		t.Fatalf("one check reads %q", why)
 	}
 }
+
+// A STEP THAT SAYS WHY IT IS NOT DONE IS ASKED ABOUT IN ITS OWN WORDS (live
+// round 5): a write round that changed nothing answered done: false with why no
+// change was needed, as its retry asks it to, and the person was asked about
+// "no result". The step is still not done and still asks; the question says
+// the reason the step gave, never a path from it.
+func TestAStepThatSaysWhyItIsNotDoneIsAskedAboutInItsWords(t *testing.T) {
+	write := factory.Stage{Name: "write", Until: "done", Max: 2}
+	res := factory.StageResult{Output: "No change is needed and none was made. Job 3 is a read-only check of /Users/ron/work/stochastic-qc-3.\n\nCommands run: git diff"}
+	note, why := stepShort("write", write, 2, res)
+	if note != "write is not done after 2 rounds" || why != "No change is needed and none was made" {
+		t.Fatalf("question = %q: %q", note, why)
+	}
+	path := factory.StageResult{Output: "/Users/ron/work/stochastic-qc-3 is clean, so nothing was written"}
+	if _, why := stepShort("write", write, 2, path); why != "no result" {
+		t.Fatalf("a reason naming a path reached the question: %q", why)
+	}
+	if _, why := stepShort("write", write, 2, factory.StageResult{}); why != "no result" {
+		t.Fatalf("a round that said nothing reads %q", why)
+	}
+}
