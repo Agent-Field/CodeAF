@@ -142,7 +142,9 @@ type JobDisplay struct {
 // spend by day, so a run that crosses midnight or a month counts entirely on
 // its start day. A job that runs again starts its spend from nothing, so an
 // earlier run's spend is not counted. Only jobs that spent something are
-// counted, and only jobs with an owner/name repository. Repos is sorted by
+// counted, and only jobs with an owner/name repository or, in Personal, a
+// folder on this computer, which is named by its last part and never by its
+// path. Repos is sorted by
 // name and is [] when nothing was spent; total_usd is their sum.
 type SpendByRepo struct {
 	From string `json:"from"`

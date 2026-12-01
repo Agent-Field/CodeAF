@@ -4161,6 +4161,9 @@ type Agent struct {
 	// runSources is the source captured for a run row before its first publish,
 	// by the row's number (task_source.go). The first publish consumes it.
 	runSources sync.Map
+	// runRetries holds a run row's number while a Retry of it starts, so two
+	// presses of Retry start its work once ([Agent.retryRunRow]).
+	runRetries sync.Map
 	// runSummaryBusy holds the roots whose card reading is being bought right
 	// now ([Agent.RefreshRunSummary]), so a second surface that asks in the same
 	// moment keeps the last reading rather than paying for a second one.

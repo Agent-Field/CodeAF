@@ -111,6 +111,12 @@ func (h *Handler) recordApproval(r *http.Request, it factory.Item, edited bool) 
 		}
 	}
 	actor := record.Actor{}
+	// THIS COMPUTER'S APPROVAL IS KNOWN BY ITS MARK: the one its approval
+	// was given under, checked where the person pressed, or the caller here
+	// being this computer's person. Never by the name it is shown under.
+	if it.Approval != nil && it.Approval.Local && it.Approval.State == "approving" || handle == "" && h.localFolderApprover(r, it) {
+		handle, actor = "", record.Actor{Kind: record.ActorComputer, Name: "this computer"}
+	}
 	if it.Approval != nil && it.Approval.Automatic {
 		handle, actor = "", record.Actor{Kind: "factory"}
 		detail += " · Auto mode"

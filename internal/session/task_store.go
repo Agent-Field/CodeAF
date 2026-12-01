@@ -782,7 +782,11 @@ type runRecord struct {
 	Unreachable         bool              `json:"unreachable,omitempty"`
 	RanElsewhere        bool              `json:"ran_elsewhere,omitempty"`
 	RecoveredCompletion bool              `json:"recoveredCompletion,omitempty"`
-	CrewState           *TaskCrewRecord   `json:"crewState,omitempty"`
+	RetriedAs           uint64            `json:"retriedAs,omitempty"`
+	// Brief is the instructions the run was given, kept so a row that failed
+	// or stopped can be retried, and says so, after a reopen ([runRowOffersRetry]).
+	Brief     string          `json:"brief,omitempty"`
+	CrewState *TaskCrewRecord `json:"crewState,omitempty"`
 
 	ID     uint64 `json:"id"`
 	Run    string `json:"run,omitempty"`
@@ -827,6 +831,12 @@ type runRecord struct {
 	WorkspaceSet *WorkspaceSet     `json:"workspaceSet,omitempty"`
 	Copy         *TaskCopyRecord   `json:"copy,omitempty"`
 	PendingRun   *PendingRunRecord `json:"pendingRun,omitempty"`
+	// Waiting and WaitingWhy are a queued row's hold as it was last said, so
+	// the saved row of a task that sat queued says why. They are written and
+	// not read back: a row that was queued when its process went away comes
+	// back interrupted ([runRowNotice]), and the hold it had is over.
+	Waiting    string `json:"waiting,omitempty"`
+	WaitingWhy string `json:"waitingWhy,omitempty"`
 	// Park is A HAND-OFF WAITING ON A MODEL (taskrouting.go): why no role
 	// could be seated and what starting it again needs. A queued row that
 	// carries it comes back waiting, its Ask standing, rather than interrupted;
@@ -1260,6 +1270,8 @@ func runRowRecord(notice TaskNotice) runRecord {
 		Copy:                notice.Copy,
 		WorkspaceSet:        cloneWorkspaceSet(notice.WorkspaceSet),
 		PendingRun:          notice.PendingRun,
+		Waiting:             notice.Waiting,
+		WaitingWhy:          notice.WaitingWhy,
 		Park:                notice.park.bounded(),
 		Ending:              notice.Ending,
 		Branch:              notice.Branch,
@@ -1270,6 +1282,8 @@ func runRowRecord(notice TaskNotice) runRecord {
 		GroundHeld:          notice.GroundHeld,
 		PlanTask:            notice.PlanTask,
 		RecoveredCompletion: notice.RecoveredCompletion,
+		RetriedAs:           notice.RetriedAs,
+		Brief:               notice.Brief,
 	}
 }
 
@@ -1324,6 +1338,8 @@ func runRowNotice(record runRecord) TaskNotice {
 		GroundHeld:          record.GroundHeld,
 		PlanTask:            record.PlanTask,
 		RecoveredCompletion: record.RecoveredCompletion,
+		RetriedAs:           record.RetriedAs,
+		Brief:               record.Brief,
 	}
 	if record.CrewState != nil && record.CrewState.Routed {
 		decision := record.CrewState.Decision

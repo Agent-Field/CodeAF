@@ -3070,7 +3070,12 @@ func (r *Runner) SignOff(id int, edited bool) (bool, error) {
 	lp := r.loop()
 	now := r.now()
 	var repo string
+	folder := false
 	err := r.opts.Store.Update(id, func(it *factory.Item) error {
+		if factory.FolderWaitsForApproval(*it) {
+			folder = true
+			return LandInFolder(it, edited, now)
+		}
 		if err := approveStored(it, edited, now); err != nil {
 			return err
 		}
@@ -3083,6 +3088,12 @@ func (r *Runner) SignOff(id int, edited bool) (bool, error) {
 		return false, err
 	}
 	lp.emit(id, "", EventShipped, "shipped")
+	if folder {
+		if done, e := r.opts.Store.Get(id); e == nil {
+			lp.tell(id, factory.FolderFinishedWords(JobBranch(done), factory.FolderOf(done)))
+		}
+		return false, nil
+	}
 	lp.tell(id, sayShipped)
 	if edited {
 		return false, nil

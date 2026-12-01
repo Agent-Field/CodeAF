@@ -253,7 +253,10 @@ func appTaskOf(agent string, notice *session.TaskNotice, proposal bool, phase st
 		ID:        appTaskID(agent, notice.ID), Agent: agent, Title: notice.Title, State: state, Group: notice.Run, UpdatedAt: now,
 		Irreversible: notice.Irreversible, YourCall: state == appwire.TaskUnverified,
 		Result: redact.Secrets(strings.TrimSpace(notice.Result)), Files: appFiles(notice.Changed), SpentUSD: appFigure(notice.CostUSD),
-		Worker: strings.TrimSpace(notice.Worker),
+		Worker: strings.TrimSpace(notice.Worker), Waiting: redact.Secrets(notice.WaitingWords()),
+	}
+	if notice.RetriedAs != 0 {
+		task.RetriedAs = appTaskID(agent, notice.RetriedAs)
 	}
 	// A FAILED TASK SAYS WHAT STOPPED IT. A run row that ended without working
 	// carries its reason as the report and no result — a hand-off whose run never
@@ -331,12 +334,15 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	if n != 0 {
 		id = appTaskID(agent, n)
 	}
-	task := appwire.Task{Retryable: view.Retryable, ID: id, Agent: agent, Group: view.Group, Parent: view.Parent, Title: view.Title, Result: redact.Secrets(view.Result), Files: appFiles(view.Files), BudgetUSD: appFigure(view.Cap), SpentUSD: appFigure(view.Spent)}
+	task := appwire.Task{Retryable: view.Retryable, ID: id, Agent: agent, Group: view.Group, Parent: view.Parent, Title: view.Title, Result: redact.Secrets(view.Result), Files: appFiles(view.Files), BudgetUSD: appFigure(view.Cap), SpentUSD: appFigure(view.Spent), Waiting: redact.Secrets(view.Waiting)}
 	if p, err := strconv.ParseUint(view.Parent, 10, 64); err == nil {
 		task.Parent = ""
 		if p != 0 {
 			task.Parent = appTaskID(agent, p)
 		}
+	}
+	if next, err := strconv.ParseUint(view.RetriedAs, 10, 64); err == nil && next != 0 {
+		task.RetriedAs = appTaskID(agent, next)
 	}
 	switch view.State {
 	case "waiting", "paused":
