@@ -84,3 +84,8 @@ membership. Team members and the operator can read the team's weekly spend in
 a selected time zone. A charge counts against the team that owned the project
 when the charge was recorded. Shared projects count once, and older charges
 without a saved team attribution do not contribute to the team total.
+
+The operator can restrict named roles, skills, and standing orders for
+team-owned projects. These restrictions apply when a project uses the resource.
+Ordinary project and resource permissions still apply. Team members can read
+the policy alongside capability flags for the resource kinds the server supports.

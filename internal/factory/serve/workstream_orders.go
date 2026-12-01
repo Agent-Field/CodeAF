@@ -358,6 +358,10 @@ func (h *Handler) runOrder(o factory.WorkstreamOrder, now time.Time) {
 	if err != nil || !found || ws.ArchivedAt != nil {
 		return
 	}
+	policy, err := h.projectTeamResourcePolicy(ws)
+	if err != nil || !policy.Allows("orders", took.ID) {
+		return
+	}
 	starter := factory.NormalizeHandle(took.CreatedBy.ID)
 	alone := took.StartsAlone(ws.RulesOrDefault())
 	var made factory.WorkstreamTask

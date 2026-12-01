@@ -593,7 +593,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		d.mu.Unlock()
 		return err
 	}
-	orgSkills, err := h.chatSkills(seat, persona)
+	orgSkills, err := h.chatSkills(ws, seat, persona)
 	if err != nil {
 		d.mu.Unlock()
 		return err

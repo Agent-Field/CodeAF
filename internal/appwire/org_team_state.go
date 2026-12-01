@@ -66,3 +66,31 @@ func init() {
 			Body: map[string]bool{"following": *p.On}}, nil
 	})
 }
+
+const (
+	FeatureOrgTeamResourcesGet = "org.teams.resources_get"
+	FeatureOrgTeamResourcesSet = "org.teams.resources_set"
+)
+
+type OrgTeamResourcesSetParams struct {
+	OrgTeamParams
+	Revision *int                `json:"revision"`
+	Allowed  map[string][]string `json:"allowed"`
+}
+
+func init() {
+	methods[FeatureOrgTeamResourcesGet] = orgMethod[OrgTeamParams, factory.OrgTeamResources](FeatureOrgTeamResourcesGet, func(p OrgTeamParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		return OrgRequest{Method: http.MethodGet, Path: path + "/resources"}, err
+	})
+	methods[FeatureOrgTeamResourcesSet] = orgMethod[OrgTeamResourcesSetParams, factory.OrgTeamResources](FeatureOrgTeamResourcesSet, func(p OrgTeamResourcesSetParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Revision == nil || *p.Revision < 0 || len(p.Allowed) == 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "send a resource change with the revision you read")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/resources", IfMatch: strconv.Itoa(*p.Revision), Body: p.Allowed}, nil
+	})
+}
