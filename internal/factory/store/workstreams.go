@@ -412,7 +412,7 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 				for _, q := range []string{
 					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM page_versions WHERE ws = ?`,
 					`DELETE FROM parts WHERE ws = ?`, `DELETE FROM spend WHERE ws = ?`,
-					`DELETE FROM object_follows WHERE ws = ?`, `DELETE FROM follow_summaries WHERE ws = ?`, `DELETE FROM afi_settings WHERE ws = ?`, `DELETE FROM afi_permission_audit WHERE ws = ?`, `DELETE FROM afi_turn_files WHERE ws = ?`, `DELETE FROM afi_turn_tasks WHERE ws = ?`, `DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
+					`DELETE FROM object_follows WHERE ws = ?`, `DELETE FROM follow_summaries WHERE ws = ?`, `DELETE FROM afi_settings WHERE ws = ?`, `DELETE FROM afi_permission_audit WHERE ws = ?`, `DELETE FROM afi_turn_documents WHERE ws = ?`, `DELETE FROM afi_turn_files WHERE ws = ?`, `DELETE FROM afi_turn_tasks WHERE ws = ?`, `DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
 					`DELETE FROM page_comments WHERE ws = ?`, `DELETE FROM page_comment_reads WHERE ws = ?`, `DELETE FROM workstream_order_trust_events WHERE ws = ?`, `DELETE FROM workstream_orders WHERE ws = ?`,
 				} {
 					if _, err := tx.Exec(q, id); err != nil {

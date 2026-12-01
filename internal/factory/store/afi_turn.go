@@ -8,6 +8,13 @@ import (
 )
 
 const afiTurnEffectsSchema = `
+CREATE TABLE IF NOT EXISTS afi_turn_documents (
+	ws TEXT NOT NULL,
+	file TEXT NOT NULL,
+	page TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	PRIMARY KEY(ws,file)
+);
 CREATE TABLE IF NOT EXISTS afi_turn_tasks (
 	ws TEXT NOT NULL,
 	person TEXT NOT NULL,
@@ -76,10 +83,15 @@ func (st *Store) TurnEffects(ws, person, chat, turn string) ([]TurnReceipt, erro
 type FileCreationReceipt struct {
 	Person, Chat, Turn string
 	UndoUntil          time.Time
+	DocumentVersion    *int
 }
 
 func (r FileCreationReceipt) record(tx *sql.Tx, f factory.WorkstreamFile) error {
 	_, err := tx.Exec(`INSERT INTO afi_turn_files (ws, person, chat, turn, file, kind, rev, deadline) VALUES (?,?,?,?,?,?,?,?)`,
 		f.WS, r.Person, r.Chat, r.Turn, f.ID, f.Kind, f.Rev, r.UndoUntil.Format(time.RFC3339Nano))
+	if err == nil && r.DocumentVersion != nil {
+		_, err = tx.Exec(`INSERT INTO afi_turn_documents (ws,file,page,version) VALUES (?,?,?,?)`,
+			f.WS, f.ID, f.PageID, *r.DocumentVersion)
+	}
 	return err
 }
