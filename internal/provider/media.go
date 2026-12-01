@@ -87,6 +87,7 @@ type ImageRequest struct {
 	Prompt          string           `json:"prompt"`
 	N               int              `json:"n,omitempty"`
 	Size            string           `json:"size,omitempty"`
+	Resolution      string           `json:"resolution,omitempty"`
 	AspectRatio     string           `json:"aspect_ratio,omitempty"`
 	OutputFormat    string           `json:"output_format,omitempty"`
 	InputReferences []ImageReference `json:"input_references,omitempty"`

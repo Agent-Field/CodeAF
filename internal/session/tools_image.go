@@ -17,6 +17,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -286,6 +287,14 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 	}
 	if gen.maker != "" {
 		request.OutputFormat = ""
+		// Chat size may be the Images API's named resolution. Explicit
+		// pixel dimensions continue to use the existing size field.
+		size := strings.ToUpper(request.Size)
+		if tier, ok := strings.CutSuffix(size, "K"); ok {
+			if n, err := strconv.ParseFloat(tier, 64); err == nil && n > 0 {
+				request.Resolution, request.Size = size, ""
+			}
+		}
 		request.PinMaker(gen.maker)
 	}
 	response, err := gen.Client.GenerateImage(requestCtx, request)

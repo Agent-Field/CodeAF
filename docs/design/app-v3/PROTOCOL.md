@@ -5158,7 +5158,8 @@ Events include `models.availability_changed` for fresh evidence on a named model
 The `pictures.chat_quote` hello feature covers both methods. Null `model`
 resolves the chat's configured image route. Null `style` uses the original
 prompt. A style ID names a staged text attachment in this chat. Reference
-IDs name staged image files or recorded images in this chat. The estimate
+IDs name staged image files or recorded images in this chat. A named size
+such as `1K` selects that resolution on the image endpoint. The estimate
 binds the input bytes, chat snapshot, and resolved model and provider.
 `estimated_usd:null` requires choosing a route with a published price and
 requesting a new quote before Send.

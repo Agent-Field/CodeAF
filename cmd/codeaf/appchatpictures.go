@@ -275,24 +275,34 @@ func (b *appBackend) chatPicturePrice(model string, p appwire.ChatPictureQuotePa
 		return "", nil
 	}
 	// An endpoint with any unpublished or variable component cannot give a
-	// fixed estimate for Send. Sum flat output and reference rates only.
+	// bounded estimate for Send. Use the largest applicable flat rate when
+	// the endpoint publishes several resolution tiers.
 	type rates struct {
 		output, input                float64
 		hasOutput, hasInput, invalid bool
 	}
 	byMaker := make(map[string]rates)
+	type priceKey struct{ provider, billable, variant string }
+	seen := make(map[priceKey]bool, len(rows))
 	for _, row := range rows {
 		if row.Provider == "" {
 			continue
 		}
 		r := byMaker[row.Provider]
+		key := priceKey{row.Provider, row.Billable, row.Variant}
+		r.invalid = r.invalid || seen[key]
+		seen[key] = true
 		switch row.Billable {
 		case "image_output":
-			r.invalid = r.invalid || r.hasOutput || row.Unit != "image" || row.Variant != ""
-			r.output, r.hasOutput = row.USD, true
+			// Keep every output component visible so an unrecognized
+			// billable unit cannot slip past on a different tier.
+			r.invalid = r.invalid || row.Unit != "image"
+			if row.Variant == "" || !strings.HasSuffix(strings.ToUpper(p.Size), "K") || strings.EqualFold(row.Variant, p.Size) {
+				r.output, r.hasOutput = max(r.output, row.USD), true
+			}
 		case "image_input":
-			r.invalid = r.invalid || len(p.References) > 0 && (r.hasInput || row.Unit != "image" || row.Variant != "")
-			r.input, r.hasInput = row.USD, true
+			r.invalid = r.invalid || len(p.References) > 0 && row.Unit != "image"
+			r.input, r.hasInput = max(r.input, row.USD), true
 		default:
 			r.invalid = true
 		}

@@ -719,6 +719,7 @@ func endpointPrices(body []byte, forQuote bool) ([]MediaPrice, error) {
 			Pricing []struct {
 				Billable string   `json:"billable"`
 				Unit     string   `json:"unit"`
+				Variant  string   `json:"variant"`
 				Cost     *float64 `json:"cost_usd"`
 			} `json:"pricing"`
 		}
@@ -754,7 +755,11 @@ func endpointPrices(body []byte, forQuote bool) ([]MediaPrice, error) {
 			if !forQuote && unit != "image" && unit != "megapixel" {
 				continue
 			}
-			prices = append(prices, MediaPrice{Billable: billable, Unit: unit, Provider: provider, USD: *entry.Cost})
+			price := MediaPrice{Billable: billable, Unit: unit, Provider: provider, USD: *entry.Cost}
+			if forQuote {
+				price.Variant = strings.ToLower(strings.TrimSpace(entry.Variant))
+			}
+			prices = append(prices, price)
 		}
 	}
 	if len(prices) == 0 {

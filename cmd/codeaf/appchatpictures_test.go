@@ -59,7 +59,8 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 			return []catalog.MediaPrice{{Provider: "stub-maker", Billable: "image_output", Unit: "token", USD: output}}, nil
 		}
 		return []catalog.MediaPrice{
-			{Provider: "stub-maker", Billable: "image_output", Unit: "image", USD: output},
+			{Provider: "stub-maker", Billable: "image_output", Unit: "image", Variant: "1k", USD: output},
+			{Provider: "stub-maker", Billable: "image_output", Unit: "image", Variant: "2k", USD: 0.18},
 			{Provider: "stub-maker", Billable: "image_input", Unit: "image", USD: 0.01},
 		}, nil
 	}
@@ -83,7 +84,7 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	params := appwire.ChatPictureQuoteParams{Agent: a.ID, Prompt: "A lighthouse", Style: &style.ID, Variants: 1, Aspect: "1:1", Size: "256x256", References: []string{attach.ID}}
+	params := appwire.ChatPictureQuoteParams{Agent: a.ID, Prompt: "A lighthouse", Style: &style.ID, Variants: 1, Aspect: "1:1", Size: "1K", References: []string{attach.ID}}
 	quote := func() appwire.ChatPictureQuote {
 		t.Helper()
 		raw, refusal := w.call(appwire.FeatureChatPictures, params)
@@ -180,7 +181,7 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	result := ask(a.ID, q.ID, "client", "")
 	select {
 	case request := <-requests:
-		if request.Model != q.Model || request.Size != "256x256" || request.AspectRatio != "1:1" ||
+		if request.Model != q.Model || request.Resolution != "1K" || request.Size != "" || request.AspectRatio != "1:1" ||
 			request.N != 1 || !strings.Contains(request.Prompt, "Use red ink.") || len(request.InputReferences) != 1 {
 			t.Fatalf("provider request = %+v", request)
 		}
