@@ -235,12 +235,25 @@ func TestFactoryStartBadRepositoryFile(t *testing.T) {
 			}
 			chat := factoryrun.NewChatExecutor(factoryStageMaker(mirror, dir, "", launchConfig.Config))
 			var writes atomic.Int32
+			type writeOutcome struct {
+				started time.Time
+				done    bool
+				err     error
+			}
+			writeFinished := make(chan writeOutcome, 1)
 			runner := factoryrun.New(factoryrun.Options{Store: mirror, RepoDir: func(string) string { return dir }, Exec: map[factory.StageKind]factoryrun.Executor{
 				factory.StageChat: factoryrun.ExecutorFunc(func(ctx context.Context, job factoryrun.Job) (factory.StageResult, error) {
-					if job.Stage.Name != "plan" {
-						writes.Add(1)
+					if job.Stage.Name == "plan" {
+						return chat.Run(ctx, job)
 					}
-					return chat.Run(ctx, job)
+					started := time.Now()
+					writes.Add(1)
+					result, err := chat.Run(ctx, job)
+					select {
+					case writeFinished <- writeOutcome{started: started, done: result.Done, err: err}:
+					default:
+					}
+					return result, err
 				}),
 			}})
 			ctx, cancel := context.WithCancel(context.Background())
@@ -295,14 +308,32 @@ func TestFactoryStartBadRepositoryFile(t *testing.T) {
 			params["commit"] = held.HeadCommit
 			var approved appwire.FactoryJobActed
 			s.must("factory.job_approve", params, &approved)
-			for deadline := time.Now().Add(factory.ApprovalUndo + 5*time.Second); func() bool { model.mu.Lock(); defer model.mu.Unlock(); return len(model.models) == callsAtHold }() && time.Now().Before(deadline); {
-				time.Sleep(20 * time.Millisecond)
+			if approved.UndoUntil == nil {
+				t.Fatal("approval did not return its Undo deadline")
+			}
+			// Wait for the actual write stage instead of spending the Undo
+			// interval and model startup out of one fixed polling deadline.
+			// Keep a separate watchdog so a stuck worker still reaches cleanup.
+			watchdog := time.NewTimer(factory.ApprovalUndo + 45*time.Second)
+			defer watchdog.Stop()
+			select {
+			case next := <-writeFinished:
+				if next.started.Before(*approved.UndoUntil) {
+					t.Fatalf("write started at %s before approval settled at %s", next.started, approved.UndoUntil)
+				}
+				if next.err != nil || !next.done {
+					t.Fatalf("write stage did not complete: done=%v, error=%v", next.done, next.err)
+				}
+			case <-done:
+				t.Fatal("worker exited before the write stage finished")
+			case <-watchdog.C:
+				t.Fatal("worker did not finish the approved write stage")
 			}
 			model.mu.Lock()
 			callsAfterApproval := len(model.models)
 			model.mu.Unlock()
 			if writes.Load() == 0 || callsAfterApproval <= callsAtHold {
-				t.Fatal("approval did not release the next step")
+				t.Fatal("approval did not release the next step to the fake model")
 			}
 		})
 	}
