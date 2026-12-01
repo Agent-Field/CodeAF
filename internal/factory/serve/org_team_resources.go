@@ -13,7 +13,7 @@ import (
 func orgTeamResourceCaps() map[string]bool {
 	return map[string]bool{
 		"roles": true, "skills": true, "orders": true,
-		"collections": false, "repos": true, "pipelines": true, "triggers": true,
+		"collections": true, "repos": true, "pipelines": true, "triggers": true,
 	}
 }
 
@@ -90,6 +90,14 @@ func (h *Handler) orgTeamResourcesWrite(w http.ResponseWriter, r *http.Request) 
 func (h *Handler) teamResourceIDs(r *http.Request, v Viewer, team, kind string, wanted []string) (map[string]bool, error) {
 	out := make(map[string]bool)
 	switch kind {
+	case "collections":
+		rows, err := h.config.Store.OrgTeamCollections(team, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = true
+		}
 	case "roles":
 		agents, err := h.config.Store.OrgAgents()
 		if err != nil {
