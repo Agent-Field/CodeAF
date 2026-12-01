@@ -577,6 +577,9 @@ func (a *Agent) announceTitleLocked() {
 	if a.closed || strings.TrimSpace(a.title) == "" {
 		return
 	}
+	if a.presence != nil && a.presence.hostedPhoneDir != "" {
+		a.nudgePresence()
+	}
 	event := Event{Kind: EventTitleChanged, Text: a.title}
 	if a.hub != nil {
 		a.hub.send(event)

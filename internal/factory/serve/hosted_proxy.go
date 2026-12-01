@@ -420,7 +420,7 @@ func (h *Handler) hostedList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	own, others, ok := h.hostedOwnList(w, r, v)
+	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions")
 	if !ok {
 		return
 	}

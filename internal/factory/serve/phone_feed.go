@@ -110,6 +110,7 @@ func (h *Handler) phoneOrgRows(r *http.Request, now time.Time) ([]phonefeed.Row,
 		return nil, "", err
 	}
 	rows = append(rows, tasks...)
+	rows = append(rows, h.phoneOrgHostedRows(r, caller)...)
 	return rows, caller, nil
 }
 

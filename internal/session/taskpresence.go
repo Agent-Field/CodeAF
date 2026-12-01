@@ -550,11 +550,14 @@ func (p SessionPresence) Window() time.Duration {
 // keep asking questions of it while its own lock is held (see
 // [Agent.nudgePresence]).
 type presenceDesk struct {
-	agent     *Agent
-	path      string
-	last      []byte
-	refreshed time.Time
-	active    bool
+	hostedPhoneDir        string
+	hostedQuestionPresent bool
+	hostedTitle           string
+	agent                 *Agent
+	path                  string
+	last                  []byte
+	refreshed             time.Time
+	active                bool
 	// passed is when the doorstep safety pass last ran ([presenceQuietPass]).
 	passed time.Time
 	// ticks substitutes the shared maintenance clock in deterministic tests,
@@ -617,11 +620,13 @@ func (a *Agent) startPresence() {
 		return
 	}
 	desk := &presenceDesk{
-		agent: a,
-		path:  filepath.Join(dir, presenceName),
-		stop:  make(chan struct{}),
-		done:  make(chan struct{}),
-		nudge: make(chan struct{}, 1),
+		hostedPhoneDir:        a.config.HostedPhoneDir,
+		hostedQuestionPresent: a.config.HostedPhoneDir != "",
+		agent:                 a,
+		path:                  filepath.Join(dir, presenceName),
+		stop:                  make(chan struct{}),
+		done:                  make(chan struct{}),
+		nudge:                 make(chan struct{}, 1),
 	}
 	a.presence = desk
 	go desk.beat()
@@ -919,6 +924,9 @@ func (d *presenceDesk) write() {
 }
 
 func (d *presenceDesk) writeAt(now time.Time, refresh bool) {
+	if d.hostedPhoneDir != "" {
+		d.writeHostedTitle()
+	}
 	snapshot := d.agent.presenceSnapshot(time.Time{})
 	d.active = snapshot.State != PresenceIdle || len(snapshot.RunningTasks) > 0 || len(snapshot.Jobs) > 0
 	if !d.active {
@@ -937,29 +945,29 @@ func (d *presenceDesk) writeAt(now time.Time, refresh bool) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	// TEMP-AND-RENAME IN THE SAME DIRECTORY, so a reader never sees half a
-	// refresh and a crash mid-write costs one heartbeat. The dot prefix keeps
-	// a temp file that outlived its process from looking like anything a
-	// person needs to think about.
-	tmp, err := os.CreateTemp(dir, ".presence-*.json")
-	if err != nil {
-		return
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return
-	}
-	if err := fsreplace.Rename(name, d.path); err != nil {
-		os.Remove(name)
+	if !writePresenceFile(d.path, raw, 0o600) {
 		return
 	}
 	d.last, d.refreshed = content, now
+	d.writeHostedQuestion(snapshot)
+}
+
+// Publish complete snapshots by rename, so a reader never sees a partial update.
+func writePresenceFile(path string, raw []byte, mode os.FileMode) bool {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".presence-*.json")
+	if err != nil {
+		return false
+	}
+	_, writeErr := tmp.Write(append(raw, '\n'))
+	if writeErr == nil && mode != 0o600 {
+		writeErr = tmp.Chmod(mode)
+	}
+	closeErr := tmp.Close()
+	if writeErr != nil || closeErr != nil || fsreplace.Rename(tmp.Name(), path) != nil {
+		_ = os.Remove(tmp.Name())
+		return false
+	}
+	return true
 }
 
 // remove takes the file away on a clean close. Like every other write here the
@@ -968,6 +976,7 @@ func (d *presenceDesk) writeAt(now time.Time, refresh bool) {
 // one the freshness window is about to make meaningless anyway.
 func (d *presenceDesk) remove() {
 	_ = os.Remove(d.path)
+	d.writeHostedQuestion(SessionPresence{})
 }
 
 // presenceSnapshot is this session as its presence file describes it.

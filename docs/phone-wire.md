@@ -75,6 +75,12 @@ GitHub sign-in. Show Approve as disabled with the reason. The `actions`
 array lists executable actions only. Personal changes observe granted Inbox, held
 chat and executor spend data. Org changes observe visible Factory jobs and
 workstream tasks, plus Factory-wide spend where the caller can see it.
+Org Needs also includes the current blocking model question in an owned
+hosted chat the caller may run. Its object and source are the chat, with
+an ID of `<chat>/team-ask-<id>`. Open the chat to review and answer it
+through the live question wire. The row is removed when the question clears.
+Org Changes also carries `hosted_title` rows for readable hosted chats
+so a client can refresh its chat list when a title arrives or changes.
 
 Change kinds are `new_ask`, `changed`, `finished`, `merged`, `spend`,
 and `removed`. Except for removals, each event carries the latest `row`.

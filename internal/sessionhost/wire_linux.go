@@ -210,7 +210,13 @@ func (s *supervisor) startWire(id string, attach *wireAttach) *engineChild {
 	if s.registry.put(row) != nil {
 		return nil
 	}
-	attach.child, err = s.launcher.start(row.UID, folders, engineEnv(s.cfg, folders, s.creds[id]))
+	env := engineEnv(s.cfg, folders, s.creds[id])
+	if err := s.preparePhoneDir(row); err == nil {
+		env = append(env, "CODEAF_HOSTED_PHONE_DIR="+s.phoneDir(id))
+	} else {
+		s.log.Warn("could not prepare the phone status directory", "id", id)
+	}
+	attach.child, err = s.launcher.start(row.UID, folders, env)
 	if err != nil {
 		s.log.Warn("could not start the chat connection process", "id", id)
 	}
