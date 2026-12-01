@@ -427,6 +427,13 @@ var GuestWriteDeadline = 2 * time.Second
 // ([provider.AnswerOffer] says so). A person on an old engine presses `y` and
 // nothing happens, which is exactly what happened before the door existed.
 
+// AnsweredAsk identifies the question settled by this ResolveQuestion call.
+type AnsweredAsk struct {
+	ID      uint64    `json:"id"`
+	Subject string    `json:"subject"`
+	Asked   time.Time `json:"asked,omitzero"`
+}
+
 // Frame is one line on the wire, either direction.
 type Frame struct {
 	// Kind says what this frame is: "hello", "welcome", "call", "result",
@@ -453,7 +460,7 @@ type Frame struct {
 	// opened its stream. The client mints call ids; the server mints stream ids
 	// and names the stream in the call's result.
 	ID uint64 `json:"id,omitempty"`
-	// Method is the call's name, on "call" frames only — a [Method] constant.
+	// Method names a call, or identifies a ResolveQuestion result carrying an AnsweredAsk.
 	Method string `json:"method,omitempty"`
 	// Payload is the frame's body, shaped by Kind and Method.
 	Payload json.RawMessage `json:"payload,omitempty"`
@@ -570,7 +577,7 @@ const (
 	// this one is what a window that has the whole object sends.
 	// MethodClaimChatStart grants one terminal an issued chat launch.
 	MethodClaimChatStart  = "ClaimChatStart"  // string request ID → bool
-	MethodQuestionResolve = "ResolveQuestion" // QuestionArgs → nothing (or a refusal)
+	MethodQuestionResolve = "ResolveQuestion" // QuestionArgs → optional AnsweredAsk (or a refusal)
 	// MethodQuestionHold is the OTHER thing a key on a question can mean: stop
 	// the clock, do not answer. A question with a deadline takes the asker's own
 	// pick when it runs out ([session.PolicyRecommendThenAuto]), and a person

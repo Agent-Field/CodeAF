@@ -21,12 +21,13 @@ type HistoryParams struct {
 }
 
 type HistoryRow struct {
-	Key    string    `json:"key"`
-	Method string    `json:"method"`
-	At     time.Time `json:"at"`
-	Kind   string    `json:"kind,omitempty"`
-	State  string    `json:"state,omitempty"`
-	Reason string    `json:"reason,omitempty"`
+	Key     string    `json:"key"`
+	Method  string    `json:"method"`
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind,omitempty"`
+	Subject string    `json:"subject,omitempty"`
+	State   string    `json:"state,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
 }
 
 type HistoryPage struct {
@@ -120,7 +121,7 @@ func (j Journal) History(scope string, p HistoryParams, allowed func(string) boo
 			out.Next = cursor(out.Rows[len(out.Rows)-1])
 			break
 		}
-		row.Kind, row.State, row.Reason = result.Kind, result.State, result.Reason
+		row.Kind, row.State, row.Reason, row.Subject = result.Kind, result.State, result.Reason, result.Subject
 		// A one-item decision summary shows the decision's outcome.
 		if len(result.Items) == 1 {
 			row.State, row.Reason = result.Items[0].State, result.Items[0].Reason

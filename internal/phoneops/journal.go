@@ -54,6 +54,7 @@ type Winner struct {
 type Result struct {
 	ID       string             `json:"id,omitempty"`
 	Kind     string             `json:"kind,omitempty"`
+	Subject  string             `json:"subject,omitempty"`
 	State    string             `json:"state"`
 	Reason   string             `json:"reason,omitempty"`
 	Message  string             `json:"message,omitempty"`

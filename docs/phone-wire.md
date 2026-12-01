@@ -504,7 +504,7 @@ that step. The decision revision and job visibility still gate the read.
 Personal `phone.receipts` and Org `GET /v1/phone/receipts` take optional
 `cursor` and `limit` (default and max 20). Results are newest first as
 `{v:1,rows,next?}`. Rows carry `key`, `method`, `at`, `state` and
-optional `kind` and `reason`. Use `next` as the next cursor and reload
+optional `kind`, `reason` and readable `subject`. Use `next` as the next cursor and reload
 on `cursor_reset` (HTTP 409 for Org).
 For a one-item decision, the summary's `state` and `reason` come from that
 item. For a batch with multiple decisions, open the receipt for each
@@ -515,3 +515,10 @@ additionally checks the current method grant. Use the existing
 `phone.receipt` route for eligible receipt details. History covers
 operations recorded after this engine upgrade. Older receipts stay
 available by their existing keys.
+
+The iOS Org chat wire opts in with `GET /v1/hosted/sessions/{id}/wire?phone_receipts=1`.
+When `ResolveQuestion` settles a model ask, the server records a one-item
+`phone.decide` receipt with kind `ask`, state `accepted`, and the question
+as its subject. Open it via `GET /v1/phone/receipt?key=…` with the same
+credential. Empty acknowledgements, refused answers, and clarifications
+leave history alone.

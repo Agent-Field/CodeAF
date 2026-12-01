@@ -2419,6 +2419,9 @@ func (s *server) dispatch(call Frame) {
 		s.session.announce()
 	}
 	result := Frame{Kind: "result", ID: call.ID, Payload: payload}
+	if call.Method == MethodQuestionResolve && len(payload) != 0 {
+		result.Method = call.Method
+	}
 	if (call.Method == MethodClose || call.Method == MethodDetach) && s.session != nil {
 		select {
 		case <-s.session.localSaved:
@@ -2762,7 +2765,15 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			return nil, errors.New("engine: this session cannot answer questions from here")
 		}
 		args.Answer.Remote = s.remote != nil
-		if err := door.ResolveQuestion(args.Answer); err != nil {
+		var settled session.Question
+		if withOutcome, ok := agent.(interface {
+			ResolveQuestionWithOutcome(session.Answer) (session.Question, error)
+		}); ok && args.Answer.Kind == session.QuestionAsk && !args.Answer.Revises {
+			settled, err = withOutcome.ResolveQuestionWithOutcome(args.Answer)
+		} else {
+			err = door.ResolveQuestion(args.Answer)
+		}
+		if err != nil {
 			if errors.Is(err, session.ErrRemoteIrreversible) {
 				return nil, errors.New(chatlist.LiveNeedsItsOwnOK(HostName()))
 			}
@@ -2770,6 +2781,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 				return nil, errors.New(chatlist.LiveNotAllowedHere(HostName()))
 			}
 			return nil, err
+		}
+		if settled.Kind == session.QuestionAsk && !args.Answer.Dismissed {
+			return json.Marshal(AnsweredAsk{ID: settled.ID, Subject: settled.Head, Asked: settled.Asked})
 		}
 		return nil, nil
 	case MethodQuestionHold:

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -90,7 +91,16 @@ func (h *Handler) closeHostedGuests() {
 	hs.guestWG.Wait()
 }
 
-func (h *Handler) hostedGuestWire(w http.ResponseWriter, r *http.Request, item Item, owner string, v Viewer) {
+func (h *Handler) hostedFramedWire(w http.ResponseWriter, r *http.Request, item Item, owner string, v Viewer, ownerWire bool) {
+	var receipt func([]byte)
+	if r.URL.Query().Get("phone_receipts") == "1" {
+		journal, scope, ok := h.orgPhoneJournal(w, r)
+		if !ok {
+			return
+		}
+		receipt = hostedAskReceipt(journal, scope, item.ID)
+	}
+
 	hs := h.config.Hosted.state
 	heartbeat := h.config.Hosted.Heartbeat
 	if heartbeat <= 0 {
@@ -119,23 +129,30 @@ func (h *Handler) hostedGuestWire(w http.ResponseWriter, r *http.Request, item I
 	clientConn, closeClient := hostedGuestConn(ctx, client)
 	defer closeClient()
 	p.client = clientConn
-	p.rights.Store(hostedGuestRightsOf(v, item))
 	var pumps sync.WaitGroup
 	defer func() {
 		cancel()
 		pumps.Wait()
 	}()
-	pumps.Go(func() {
-		p.checkHeartbeat(func() hostedGuestRights {
-			return h.refreshHostedGuest(r, item.ID, owner, v.Handle)
+	header := http.Header{}
+	if ownerWire {
+		header.Set(hostedWindowHeader, hostedGuestLabel(v))
+		if v.Agent == nil {
+			header.Set(hostedWindowDeviceHeader, hostedWindowDeviceOwn)
+		}
+	} else {
+		p.rights.Store(hostedGuestRightsOf(v, item))
+		pumps.Go(func() {
+			p.checkHeartbeat(func() hostedGuestRights {
+				return h.refreshHostedGuest(r, item.ID, owner, v.Handle)
+			})
 		})
-	})
-
-	if words := h.hostedGuestWakeRefusal(ctx, hs, item.ID, owner, v, p.rights.Load().(hostedGuestRights)); words != "" {
-		p.fatal(words)
-		return
+		if words := h.hostedGuestWakeRefusal(ctx, hs, item.ID, owner, v, p.rights.Load().(hostedGuestRights)); words != "" {
+			p.fatal(words)
+			return
+		}
 	}
-	host, status := hs.dialGuestHost(ctx, item.ID, owner)
+	host, status := hs.dialGuestHost(ctx, item.ID, owner, header)
 	if host == nil {
 		switch status {
 		case http.StatusNotFound:
@@ -155,11 +172,16 @@ func (h *Handler) hostedGuestWire(w http.ResponseWriter, r *http.Request, item I
 	p.host = hostConn
 	pumps.Go(func() {
 		defer cancel()
-		p.fromHost()
+		p.fromHost(receipt)
 	})
-	p.fromClient(hostedGuestLabel(v), func(method, class string) {
-		h.noteHostedGuestCall(item.ID, owner, v.Handle, method, class)
-	})
+	if ownerWire {
+		hs.noteAsker(item.ID, owner)
+		_, _ = io.Copy(p.host, p.client)
+	} else {
+		p.fromClient(hostedGuestLabel(v), func(method, class string) {
+			h.noteHostedGuestCall(item.ID, owner, v.Handle, method, class)
+		})
+	}
 	cancel()
 }
 
@@ -200,14 +222,16 @@ func (h *Handler) hostedGuestWakeRefusal(ctx context.Context, hs *hostedState, i
 	return words
 }
 
-func (hs *hostedState) dialGuestHost(ctx context.Context, id, owner string) (*websocket.Conn, int) {
+func (hs *hostedState) dialGuestHost(ctx context.Context, id, owner string, header http.Header) (*websocket.Conn, int) {
 	// The dial deadline bounds only the handshake, because a live wire may last for hours.
 	ctx, cancel := context.WithTimeout(ctx, hostedCallTimeout)
 	defer cancel()
 	httpClient := &http.Client{Transport: hs.transport, CheckRedirect: hs.calls.CheckRedirect}
+	header.Set("Authorization", "Bearer "+hs.secret)
+	header.Set("X-Codeaf-Person", owner)
 	host, response, err := websocket.Dial(ctx, hs.base.String()+"/v1/sessions/"+id+"/wire", &websocket.DialOptions{
 		HTTPClient:      httpClient,
-		HTTPHeader:      http.Header{"Authorization": {"Bearer " + hs.secret}, "X-Codeaf-Person": {owner}},
+		HTTPHeader:      header,
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil && response != nil {
@@ -228,11 +252,17 @@ func hostedGuestConn(ctx context.Context, conn *websocket.Conn) (net.Conn, func(
 	}
 }
 
-func (p *hostedGuest) fromHost() {
+func (p *hostedGuest) fromHost(receipt func([]byte)) {
 	reader := bufio.NewReader(p.host)
 	for {
 		line, err := readHostedGuestLine(reader, hostedGuestHostLineCap)
-		if err != nil || p.writeClient(line) != nil {
+		if err != nil {
+			return
+		}
+		if receipt != nil {
+			receipt(line)
+		}
+		if p.writeClient(line) != nil {
 			return
 		}
 	}
