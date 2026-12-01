@@ -116,6 +116,7 @@ var Lost = map[string]string{
 	"Item.Handoff":                "service-owned: the main agent's hold on the stop the job is on and its count of rounds given; readers see the wait it makes (wait.who main_agent, then you) and the offers by main_agent",
 	"Item.PausedRecoveryQuestion": "the service owns the paused decision identity; readers see the paused presentation",
 	"Item.LastRecoveryResume":     "the service's private acknowledgment for a repeated chat retry",
+	"Item.CreateMarker":           "the Factory's private index for caller-scoped job create recovery",
 	"Item.Passing":                "service-owned: who is passing the waiting approve step, set by the approval door just before its answer and moved onto the step's phase (Step.passed carries the result)",
 	"Item.PassJudge":              "service-owned: the manager's judgement of a manager-when approval, read only by the service that decides Auto (its reason reaches the job as needs_you's words)",
 	"Item.Overrides":              "service-owned: the failing checks a person told Auto to carry on past, read only by the service that decides Auto (autonomy_why clears); each one reaches readers as a line of the job's activity and a resumed record event",
