@@ -580,6 +580,7 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	var documentVersion *int
 	if f.Kind == factory.FileDocument {
 		// A document is a page: its words live in the page's live document,
 		// its versions are the page's versions.
@@ -599,14 +600,20 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		// document Afi wrote opened History to nothing, and "Show versions"
 		// showed nothing either (L3 F-21); the first save is the one every
 		// later version is compared with.
+		initial := 0
 		if strings.TrimSpace(page.BodyMD) != "" {
-			_, _, _ = h.config.Store.AddPageVersion(ws.ID, page.ID, store.PageVersion{At: page.UpdatedAt, By: v.Handle, Title: page.Title, BodyMD: page.BodyMD, Reason: "manual"})
+			version, _, err := h.config.Store.AddPageVersion(ws.ID, page.ID, store.PageVersion{At: page.UpdatedAt, By: v.Handle, Title: page.Title, BodyMD: page.BodyMD, Reason: "manual"})
+			if err == nil && version.Version == 1 {
+				documentVersion = &version.Version
+			}
+		} else {
+			documentVersion = &initial
 		}
 	}
 	status := http.StatusCreated
 	var receipt *store.FileCreationReceipt
 	if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
-		receipt = &store.FileCreationReceipt{Person: v.Handle, Chat: call.chat, Turn: call.turn, UndoUntil: now.Add(taskDeleteUndo)}
+		receipt = &store.FileCreationReceipt{Person: v.Handle, Chat: call.chat, Turn: call.turn, UndoUntil: now.Add(taskDeleteUndo), DocumentVersion: documentVersion}
 	}
 	files, err := h.config.Store.EditWorkstreamFilesWithReceipt(ws.ID, now.Format(time.RFC3339Nano), receipt, func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
 		if !liveFolder(files, f.Folder) {
@@ -1172,6 +1179,15 @@ func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) 
 		}
 		if f.DeletedAt == nil {
 			return nil, false, errFileNotGone
+		}
+		if f.PageID != "" {
+			current, found, err := h.config.Store.Workstream(ws.ID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !found || !slices.ContainsFunc(current.Pages, func(page factory.WorkstreamPage) bool { return page.ID == f.PageID }) {
+				return nil, false, store.ErrFileGone
+			}
 		}
 		// Back where it was, unless that folder is itself gone: then at the
 		// top, so a restore never lands somewhere nobody can see.
