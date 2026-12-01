@@ -104,7 +104,8 @@ func morningBriefTime(stamp, now time.Time) string {
 	if stamp.Year() == now.Year() && stamp.YearDay() == now.YearDay() {
 		return stamp.Format("3:04 PM")
 	}
-	yesterday := now.AddDate(0, 0, -1)
+	year, month, day := now.Date()
+	yesterday := time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC)
 	if stamp.Year() == yesterday.Year() && stamp.YearDay() == yesterday.YearDay() {
 		return "yesterday " + stamp.Format("3:04 PM")
 	}

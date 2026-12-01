@@ -11,13 +11,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
-	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/redact"
@@ -25,7 +23,7 @@ import (
 
 var _ appwire.FactoryOrg = (*appBackend)(nil)
 
-// FactoryOrgCall sends req once. A read that cannot reach the server is
+// FactoryOrgCall forwards req. A read that cannot reach the server is
 // unreachable; a write that may have left is uncertain, never retried. A 2xx
 // answer is decoded into out (a 204 leaves it as it is).
 func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.OrgRequest, out any) error {
@@ -72,16 +70,19 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	if req.Timeout > client.Timeout {
 		client = &http.Client{Transport: client.Transport, Timeout: req.Timeout, CheckRedirect: client.CheckRedirect, Jar: client.Jar}
 	}
-	var zoneRequest automation.BriefZoneRequest
 	profile, isZone := out.(*factory.PersonTimeZone)
-	if isZone && token != "" && req.Path == "/v1/me/time-zone" {
-		h.mu.Lock()
-		if h.tokenLocked(row.ID) == token {
-			zoneRequest, _ = automation.BeginBriefTimeZone(automationsRoot(), briefZoneOwner(row.ID, token))
-		}
-		h.mu.Unlock()
+	isZone = isZone && token != "" && req.Path == "/v1/me/time-zone"
+	var epoch uint64
+	if isZone {
+		epoch = h.beginBriefZone(row.ID, token)
 	}
 	resp, err := client.Do(r)
+	if err == nil && isZone && req.Method == http.MethodPut && resp.StatusCode == http.StatusPreconditionFailed {
+		if retry, ok := h.retryBriefZone(r, row, token, &epoch); ok {
+			resp.Body.Close()
+			resp, err = client.Do(retry)
+		}
+	}
 	if err != nil {
 		if write {
 			return orgUncertain(appFactoryWriteError(err))
@@ -135,35 +136,10 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 		}
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 	}
-	if isZone && token != "" && req.Path == "/v1/me/time-zone" {
-		var member struct {
-			Handle string `json:"handle"`
-		}
-		_ = json.Unmarshal(data, &member)
-		h.mu.Lock()
-		if h.tokenLocked(row.ID) == token {
-			saved, err := zoneRequest.SaveBriefTimeZone(automationsRoot(), row.URL, member.Handle, automation.BriefZonePreference{
-				Zone: profile.TimeZone, Rev: profile.Rev,
-			})
-			if err == nil && !write {
-				profile.TimeZone, profile.Rev = saved.Zone, saved.Rev
-			}
-		}
-		h.mu.Unlock()
+	if isZone {
+		h.confirmBriefZone(row, token, epoch, data, profile, !write)
 	}
 	return nil
-}
-
-func briefZoneOwner(id, token string) string {
-	return fmt.Sprintf("credential:%x", bearerDigest(id+"\x00"+token))
-}
-
-// dropBriefZoneLocked invalidates outstanding responses from the credential
-// being removed. The caller holds the hub lock while changing the session.
-func (h *appFactoryHub) dropBriefZoneLocked(id, token string) {
-	if token != "" {
-		_ = automation.ForgetBriefTimeZone(automationsRoot(), briefZoneOwner(id, token))
-	}
 }
 
 // orgFailure is the wire error for an organization's refusal, with the

@@ -1,39 +1,29 @@
 package automation
 
 import (
+	"bytes"
+	"io"
 	"testing"
 	"time"
 )
 
-func TestBriefTimeZoneRevisionsBelongToTheFactoryAndMember(t *testing.T) {
+func TestBriefZoneClearWhileClockReaderIsOpen(t *testing.T) {
 	root := t.TempDir()
-	const first, second = "https://first.example", "https://second.example"
-	begin := func(owner string) BriefZoneRequest {
-		t.Helper()
-		request, err := BeginBriefTimeZone(root, owner)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return request
+	if err := SaveBriefZone(root, BriefZone{Zone: "America/Toronto"}); err != nil {
+		t.Fatal(err)
 	}
-	save := func(request BriefZoneRequest, origin, handle, zone string, rev int, want string) {
-		t.Helper()
-		if _, err := request.SaveBriefTimeZone(root, origin, handle, BriefZonePreference{Zone: zone, Rev: rev}); err != nil {
-			t.Fatal(err)
-		}
-		if got := BriefTimeZone(root).String(); got != want {
-			t.Fatalf("clock zone = %q, want %q", got, want)
-		}
+	reader, err := openBriefZone(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	alice := begin("first-alice")
-	save(alice, first, "alice", "America/Toronto", 8, "America/Toronto")
-	save(alice, first, "alice", "Asia/Kolkata", 9, "Asia/Kolkata")
-	save(alice, first, "alice", "America/Toronto", 8, "Asia/Kolkata")
-	save(alice, first, "alice", "", 10, time.Local.String())
-	save(begin("first-bob"), first, "bob", "Pacific/Kiritimati", 1, "Pacific/Kiritimati")
-	save(begin("second-alice"), second, "alice", "Pacific/Pago_Pago", 1, "Pacific/Pago_Pago")
-	save(alice, first, "alice", "Asia/Kolkata", 9, "Pacific/Pago_Pago")
-	returned := begin("first-alice")
-	save(alice, first, "alice", "Asia/Kolkata", 11, time.Local.String())
-	save(returned, first, "alice", "America/Toronto", 8, time.Local.String())
+	defer reader.Close()
+	if err := SaveBriefZone(root, BriefZone{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := BriefTimeZone(root); got != time.Local {
+		t.Fatalf("new clock reader used old zone %v", got)
+	}
+	if old, err := io.ReadAll(reader); err != nil || !bytes.Contains(old, []byte("America/Toronto")) {
+		t.Fatalf("open clock reader lost its generation: %q %v", old, err)
+	}
 }

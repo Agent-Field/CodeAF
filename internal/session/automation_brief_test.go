@@ -56,7 +56,7 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := seedBriefZone(store.Root(), zone.String()); err != nil {
+		if err := automation.SaveBriefZone(store.Root(), automation.BriefZone{Zone: zone.String()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -160,11 +160,14 @@ func seedMorningBriefTask(t *testing.T, path, project, id, title string, updated
 	}
 }
 
-func seedBriefZone(root, zone string) error {
-	request, err := automation.BeginBriefTimeZone(root, "fixture")
+func TestMorningBriefYesterdayAcrossSkippedMidnight(t *testing.T) {
+	zone, err := time.LoadLocation("America/Havana")
 	if err != nil {
-		return err
+		t.Fatal(err)
 	}
-	_, err = request.SaveBriefTimeZone(root, "https://example.test", "member", automation.BriefZonePreference{Zone: zone, Rev: 1})
-	return err
+	now := time.Date(2027, 3, 15, 0, 30, 0, 0, zone)
+	stamp := time.Date(2027, 3, 14, 12, 0, 0, 0, zone)
+	if got := morningBriefTime(stamp, now); got != "yesterday 12:00 PM" {
+		t.Fatalf("got %q", got)
+	}
 }

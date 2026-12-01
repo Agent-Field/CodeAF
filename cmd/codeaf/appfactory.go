@@ -140,12 +140,13 @@ type appFactoryHub struct {
 	// lock, so it is never called with mu held.
 	resume func(context.Context)
 
-	mu       sync.Mutex
-	loaded   bool
-	rows     []appFactoryRow
-	sessions map[string]appFactorySession
-	signIns  map[string]*appFactorySignIn
-	links    map[string]*appFactoryLink
+	mu        sync.Mutex
+	briefZone briefZoneOrdering
+	loaded    bool
+	rows      []appFactoryRow
+	sessions  map[string]appFactorySession
+	signIns   map[string]*appFactorySignIn
+	links     map[string]*appFactoryLink
 	// checkCaps remembers, per origin, whether a factory advertised
 	// access_check_post. It holds no secret, expires with a flow's life and is
 	// bounded by appwire.MaxFactoryFlows.
