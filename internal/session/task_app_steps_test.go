@@ -379,6 +379,13 @@ func TestTaskMediaPageReadsOwnedJournalWithNoLiveConversation(t *testing.T) {
 	if view.Title != "Review launch" || view.Step != 2 || len(view.Steps) != 2 || view.Steps[1].Call != "c2" {
 		t.Fatalf("saved task view = %+v", view)
 	}
+	alias := filepath.Join(t.TempDir(), "same-conversation")
+	if err := os.Symlink(dir, alias); err == nil {
+		view = ReadTaskMediaPage(filepath.Join(alias, filepath.Base(transcript)), 31)
+		if view.Title != "Review launch" || view.Step != 2 {
+			t.Fatalf("saved task view through the same conversation path = %+v", view)
+		}
+	}
 	node.Journal = filepath.Join(t.TempDir(), "foreign.jsonl")
 	writeStepJournal(t, node.Journal)
 	save()

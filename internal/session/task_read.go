@@ -135,27 +135,29 @@ func ReadTaskMediaPage(transcript string, id uint64) AppTaskView {
 		}
 		view := AppTaskView{Title: node.Title}
 		folder := DirOf(transcript)
-		journal := node.Journal
-		for _, dir := range []string{
-			(Place{Dir: folder, Owned: true}).NodeJournals(),
-			filepath.Join(LooseTasksRoot(), filepath.Base(folder)),
+		legacy := LooseTasksRoot()
+		for _, root := range []struct{ dir, anchor string }{
+			{(Place{Dir: folder, Owned: true}).NodeJournals(), folder},
+			{filepath.Join(legacy, filepath.Base(folder)), legacy},
 		} {
-			path := journal
+			path := node.Journal
 			if path == "" {
-				path = findTaskJournal(dir, id)
+				path = findTaskJournal(root.dir, id)
 			}
-			if dir == "" || path == "" || filepath.Dir(path) != dir {
+			if path == "" || root.dir == "" {
 				continue
 			}
-			info, err := os.Lstat(path)
+			base, baseErr := filepath.EvalSymlinks(root.anchor)
+			relative, relErr := filepath.Rel(root.anchor, root.dir)
+			actual, realErr := filepath.EvalSymlinks(path)
+			if baseErr != nil || relErr != nil || realErr != nil || actual != filepath.Join(base, relative, filepath.Base(path)) {
+				continue
+			}
+			info, err := os.Lstat(actual)
 			if err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			root, rootErr := filepath.EvalSymlinks(dir)
-			if rootErr != nil || root != dir {
-				continue
-			}
-			record := ReadTranscript(path)
+			record := ReadTranscript(actual)
 			if record.Unreadable != "" {
 				break
 			}
