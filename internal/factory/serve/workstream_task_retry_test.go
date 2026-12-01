@@ -108,3 +108,38 @@ func TestTaskRetryRefusesExpiredAndOverBudgetQuotes(t *testing.T) {
 		t.Fatalf("refused retry changed the task: %+v", read)
 	}
 }
+
+func TestTaskRetryRefusesInputsRemovedFromInheritedAgentReadScope(t *testing.T) {
+	o, parentPath := taskOrg(t, "edit")
+	o.serverMode(t, spaceRunner(0, nil))
+	o.h.config.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
+		return 0.05, nil
+	}
+	var parent api.Workstream
+	o.do(t, "santosh", "GET", parentPath, -1, nil, 200, &parent)
+	child := o.create(t, "santosh", api.WorkstreamNew{Name: "Child project", Parent: parent.ID})
+	path := "/v1/workstreams/" + child.ID
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", path+"/files", -1, api.FileNew{Kind: "document", Name: "Retry input"}, 201, &file)
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Build report", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	var failed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "failed"}, 200, &failed)
+
+	input := api.TaskRetry{Model: "test/retry", CapUSD: 0.10, Scope: "project", FileIDs: []string{file.ID}}
+	var quote api.TaskRetryEstimate
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 200, &quote)
+	o.do(t, "santosh", "GET", parentPath, -1, nil, 200, &parent)
+	o.do(t, "santosh", "PUT", parentPath+"/agent-read-scope", parent.Rev, map[string]any{"scope": map[string]any{
+		"file_ids": []string{}, "repository_ids": []string{}, "collection_ids": []string{},
+	}}, 200, nil)
+
+	input.QuoteID = quote.QuoteID
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, input, 422, nil)
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 422, nil)
+	var got api.WorkstreamTask
+	o.do(t, "santosh", "GET", url, -1, nil, 200, &got)
+	if got.Rev != failed.Rev || got.State != factory.TaskFailed {
+		t.Fatalf("refused retry changed the failed task: %+v", got)
+	}
+}

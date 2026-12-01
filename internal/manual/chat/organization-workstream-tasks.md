@@ -394,6 +394,8 @@ On a compatible organization server, the task owner or someone who can stop
 the task can estimate a retry on a failed Afi task. Choose a model, a USD cap
 and any additional files from the project. Approve the estimate within two
 minutes. Changes to the task, project or those files require a fresh estimate.
+Each additional file must stay readable under the project's agent read scope,
+including any inherited parent rules, until the retry starts.
 
 Retry keeps the owner, starts a separate attempt and retains the earlier
 failure, results, check and handoff. It needs a free run slot. A quoted retry

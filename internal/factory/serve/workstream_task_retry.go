@@ -125,6 +125,10 @@ func (h *Handler) retryFiles(q *taskRetryQuote) error {
 	if len(q.input.FileIDs) == 0 {
 		return nil
 	}
+	scopes, err := h.projectReadScopes(q.ws)
+	if err != nil {
+		return err
+	}
 	files, err := h.config.Store.WorkstreamFiles(q.ws)
 	if err != nil {
 		return err
@@ -132,7 +136,7 @@ func (h *Handler) retryFiles(q *taskRetryQuote) error {
 	q.fileRevs = make([]int, 0, len(q.input.FileIDs))
 	for _, id := range q.input.FileIDs {
 		f, ok := files[id]
-		if !ok || f.DeletedAt != nil || f.Kind == factory.FileFolder {
+		if !ok || f.DeletedAt != nil || f.Kind == factory.FileFolder || !scopes.allowsFile(f) {
 			return factory.TaskInvalid("each retry input must name a readable file in the project")
 		}
 		q.fileRevs = append(q.fileRevs, f.Rev)
