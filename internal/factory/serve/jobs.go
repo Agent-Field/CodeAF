@@ -37,6 +37,8 @@ func (h *Handler) jobVerbs() {
 	h.postJob("start_now", h.seam.Launch != nil, h.guardedStart())
 	h.postJob("run-as-new", stored && h.seam.NewJob != nil && h.seam.Launch != nil, h.onlyOwner(h.runAsNew))
 	h.postJob("run_again", stored && h.seam.Launch != nil, h.guarded("run_again", h.onlyOwner(h.runAgain)))
+	h.postJob("retry/estimate", stored, h.onlyOwner(h.jobRetry(true)))
+	h.postJob("retry", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false)))
 	h.postJob("close", stored && h.workers != nil, h.closeJob)
 	// factory.job_reject on a job whose AgentField run paused is the run's
 	// Reject: the runner that owns the run carries it, then the job ends

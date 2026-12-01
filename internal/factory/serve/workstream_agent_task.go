@@ -14,6 +14,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
 )
@@ -142,6 +143,30 @@ func (h *Handler) admitTaskRun(run pendingRun) error {
 	return err
 }
 
+// launchTaskRetry reserves a running place. Quoted runs require immediate admission
+// because the normal queue replays work after restart without a quote.
+func (h *Handler) launchTaskRetry(run pendingRun) error {
+	if !h.serverAgentServed() {
+		return errTaskNoRunner
+	}
+	d := &h.agentDesk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ctx == nil {
+		d.ctx, d.stop = context.WithCancel(context.Background())
+	}
+	if d.ctx.Err() != nil {
+		return errors.New("this factory is closing")
+	}
+	if _, busy := d.tasks[run.key]; busy || d.queuedLocked(run.key) >= 0 || !d.roomLocked(run.ws.ID) {
+		return errTaskBusy
+	}
+	if d.tasks == nil {
+		d.tasks = make(map[taskRunKey]context.CancelFunc)
+	}
+	return h.launchLocked(run)
+}
+
 // launchLocked starts run now. d.mu is held, and run's task has no run.
 func (h *Handler) launchLocked(r pendingRun) error {
 	now := h.clock().UTC()
@@ -204,11 +229,22 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		Step:       watch.noting(h.taskWorkStep(key, turn)),
 		Progress:   watch.progress(limit, pause),
 		CheckSpend: checkSpend}
+	if r.retry != nil {
+		run.Model, run.SpendCapUSD = r.retry.Model, r.retry.CapUSD
+		run.Dir = filepath.Join(h.taskRunDir(ws.ID, task.ID), "attempts", r.retry.ID, "agent")
+		run.Progress = watch.progress(r.retry.CapUSD, pause)
+	}
 	guard.Go("factory workstream task", func() {
 		// Counted out last of all, after the Working conversation has closed and
 		// told its watchers: Close waits for this run, and nothing of it may
 		// write once Close has returned.
 		defer d.wg.Done()
+		if r.retryCommit != nil && !<-r.retryCommit {
+			release()
+			cancel()
+			h.dispatchQueued()
+			return
+		}
 		// The Working conversation opens here, never in launchLocked: it takes
 		// the desk's lock and publishes, and launchLocked holds that lock (a
 		// queued run starts from inside it). Steers wait in its inbox until
@@ -253,7 +289,19 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// ended: runTaskTurn touches no workstreams database before it returns.
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
-		run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
+		var inputErr error
+		var extra []factory.TaskBriefInput
+		if r.retry != nil {
+			q := taskRetryQuote{ws: ws.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
+			inputErr = h.retryFiles(&q)
+			if inputErr == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
+				inputErr = errRetryQuote
+			}
+			extra = retryInputs(r.retryFileIDs)
+		}
+		if inputErr == nil {
+			run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text, extra...)
+		}
 		var crewID string
 		switch task.DoneBy.Kind {
 		case factory.TaskByCrew:
@@ -263,7 +311,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 				crewID = task.DoneBy.AgentID
 			}
 		}
-		var err error
+		err := inputErr
 		if crewID != "" {
 			// A queued crew run has to follow the current project roster.
 			fresh, found, readErr := h.config.Store.Workstream(ws.ID)
@@ -280,7 +328,11 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		wall := time.AfterFunc(taskWallMost, func() { pause(runPause{kind: pauseWall, usd: watch.spent()}) })
 		defer wall.Stop()
 		var end AgentTurnEnd
-		if err == nil && checkSpend(0) == nil {
+		pending := 0.0
+		if r.retry != nil {
+			pending = r.retry.CapUSD
+		}
+		if err == nil && ctx.Err() == nil && checkSpend(pending) == nil {
 			end, err = h.config.WorkstreamAgent(ctx, run)
 		}
 		if ctx.Err() == nil {
@@ -312,7 +364,11 @@ func (h *Handler) launchLocked(r pendingRun) error {
 				// next run at once.
 				lease()
 				release()
-				h.pauseTaskRun(ws, task.ID, p)
+				if r.retry != nil {
+					h.finishTaskRun(door, task.ID, p)
+				} else {
+					h.pauseTaskRun(ws, task.ID, p)
+				}
 			}
 			// Otherwise stopped: whoever stopped it has already said so.
 			return
@@ -322,7 +378,7 @@ func (h *Handler) launchLocked(r pendingRun) error {
 			// the answer's run is the one try, never a retry beside it.
 			return
 		}
-		if err != nil && end.Transient && !r.retried {
+		if err != nil && end.Transient && !r.retried && r.retry == nil {
 			h.retryTaskRun(r, err)
 			return
 		}

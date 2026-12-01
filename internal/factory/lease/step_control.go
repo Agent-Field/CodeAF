@@ -185,3 +185,26 @@ func stopRelease(doc *document, held Lease) {
 	delete(doc.Withdrawn, held.Worker)
 	release(doc, held.Job)
 }
+
+// RetryFailedStep admits a quoted retry under the exact job revision and
+// worker lease lock. An uncommitted or stale approval cannot queue work.
+func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if held != nil || it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(*it) {
+			return false, run.StepControlRefusal("retry needs a settled failed step")
+		}
+		if err := approve(now); err != nil {
+			return false, err
+		}
+		factory.ClearPersonStop(it)
+		left := factory.JobLifetimeSpent(*it) + capUSD
+		if it.Cap <= 0 || left < it.Cap {
+			it.Cap, it.CapChosen = left, true
+		}
+		if err := run.StepRerun(it, it.Failure.Step, "", model, now); err != nil {
+			return false, err
+		}
+		delete(doc.Signals, id)
+		return true, nil
+	})
+}

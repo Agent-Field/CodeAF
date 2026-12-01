@@ -1,0 +1,51 @@
+package serve_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/serve"
+)
+
+func TestJobRetryQuotesExactRevisionAndRetainsEarlierRounds(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
+		return 0.05, nil
+	}
+	f.h = serve.New(f.seam, f.cfg)
+	stream := recordedRun()
+	failure := &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: "provider failed"}
+	stream.Phases[1].State = factory.PhaseFailed
+	stream.Phases[1].Failure = failure
+	it := f.create(t, factory.Item{State: factory.StateNew, Assignee: "sam", Stream: stream, Failure: failure, Cap: 4,
+		Stages: []factory.Stage{{Name: "plan", Kind: factory.StageChat, On: true}, {Name: "write", Kind: factory.StageChat, On: true}}})
+	rev := f.read(t, it).Version
+	params := func(rev int, cap float64, id string) string {
+		return fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":%g,"quote_id":%q}`, rev, cap, id)
+	}
+	f.person = "mei"
+	f.post(t, it, "retry/estimate", params(rev, .2, ""), 403)
+	f.person = "sam"
+	w := f.post(t, it, "retry/estimate", params(rev, .2, ""), 200)
+	var q api.TaskRetryEstimate
+	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil || q.QuoteID == "" {
+		t.Fatalf("invalid estimate: %v", err)
+	}
+	f.post(t, it, "retry", params(rev, .3, q.QuoteID), 409)
+	f.post(t, it, "retry", params(rev, .2, q.QuoteID), 200)
+	f.post(t, it, "retry", params(rev, .2, q.QuoteID), 412)
+	got, err := f.st.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != factory.StateQueued || got.Stages[1].Model != "test/retry" ||
+		got.Cap > factory.JobLifetimeSpent(got)+.2 || got.Stream.Phases[0].State != stream.Phases[0].State ||
+		len(got.Stream.Phases[1].Rounds) == 0 {
+		t.Fatalf("retry lost earlier rounds or cap: %+v", got)
+	}
+}

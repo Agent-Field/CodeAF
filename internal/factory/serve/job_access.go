@@ -211,7 +211,7 @@ func (h *Handler) agentMay(agent, verb string) bool {
 // NOT GENERIC YET: job-door verbs.
 func jobVerbNeed(verb string) string {
 	switch verb {
-	case "run", "start", "start_now", "stop", "pause", "retry", "rerun", "resume", ResumeAutoVerb,
+	case "run", "start", "start_now", "stop", "pause", "retry", "retry/estimate", "rerun", "resume", ResumeAutoVerb,
 		"publish", "publish_anyway", "retry_publish", "open_pr", "pr-ready", "steps/{sid}/stop", "steps/{sid}/rerun":
 		return acl.VerbRun
 	case "steer", "reply", "priority", "reassign", "assignee", "change_assignee", "unassign":
