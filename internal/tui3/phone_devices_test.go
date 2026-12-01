@@ -70,7 +70,7 @@ func TestU1ApproveCardClientClassAndTenCharLinks(t *testing.T) {
 		c, ok := a.pair.card.(*approveCard)
 		return ok && c.req != nil
 	})
-	shown := plain(frame(a))
+	shown := strings.Join(strings.Fields(plain(frame(a))), " ")
 	for _, want := range []string{
 		"A phone wants to connect.",
 		"With Watch it can read chats, outputs, Library pages and saved allows. With Type it can start work, answer and revoke saved allows.",
