@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── WHO MAY DO WHAT ON AN ORGANIZATION'S SERVER ────────────────────────────
@@ -140,6 +142,7 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAccess)
+		hello = withFeature(hello, api.FeatureConversationShareList)
 	}
 	return hello
 }

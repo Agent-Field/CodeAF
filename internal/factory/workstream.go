@@ -59,8 +59,11 @@ type OrgWorkstream struct {
 	// budget. What it has spent is never kept here: spend is posted by whoever
 	// ran the work, and summing the posts keeps a spend from moving the rev a
 	// writer read.
-	BudgetUSD *float64 `json:"budget_usd,omitempty"`
-	CreatedBy string   `json:"created_by"`
+	BudgetUSD              *float64 `json:"budget_usd,omitempty"`
+	ManualMergeOnly        bool     `json:"manual_merge_only,omitempty"`
+	MonthlyLimitUSD        *float64 `json:"monthly_limit_usd,omitempty"`
+	MonthlyAlertThresholds []int    `json:"monthly_alert_thresholds,omitempty"`
+	CreatedBy              string   `json:"created_by"`
 	// FromLocalID is the Personal workstream an import came from, and
 	// ImportedBy who moved it in: together they make a repeated import answer
 	// the copy already made instead of making a second one.

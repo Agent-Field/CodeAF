@@ -191,7 +191,7 @@ func TestContractK5TranscriptHasAnAllowlistAndNeverTouchesTheConversation(t *tes
 	o.h.agentDesk.mu.Lock()
 	seatCreated := o.h.agentDesk.agents[seat] != nil
 	o.h.agentDesk.mu.Unlock()
-	if !ok || linesErr != nil || eventsErr != nil || beforeMeta != afterMeta ||
+	if !ok || linesErr != nil || eventsErr != nil || !reflect.DeepEqual(beforeMeta, afterMeta) ||
 		string(beforeLines) != string(afterLines) || beforeEvents != afterEvents || !reflect.DeepEqual(before, after) || seatCreated {
 		t.Fatal("reading the transcript changed the conversation")
 	}

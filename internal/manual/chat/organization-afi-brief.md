@@ -1,0 +1,29 @@
+# Organization Afi briefs and Today history
+
+## Schedule a morning brief, wrap or notes through the day
+
+Choose the morning and wrap times in your timezone and turn on notes
+through the day separately. The brief reads recorded task facts across the
+organization workstreams you can see. Settings show the configured model,
+the price ceiling per run, your daily cap and the next scheduled time.
+
+Approve the quote to turn on paid runs. The approval lasts seven days.
+Afi skips unchanged inputs, checks the cap over the last 24 hours and
+limits notes through the day to the number you approved. Turn off all
+schedules to stop future calls.
+
+## Reopen a recorded Today
+
+Today history keeps brief paragraphs, task references, completed work,
+standing order runs and task counts recorded by scheduled observations.
+Pick the date and timezone used when it was recorded. Your history is
+private to you, and a day can disappear if you lose access to a workstream
+it refers to.
+
+## Watch GitHub mentions in your organization
+
+Connect GitHub and choose repositories the organization watches. Enter
+the GitHub handles whose mentions you want to see. A snapshot reads using
+your GitHub connection and reports matching issue and pull request numbers,
+when the read finished, or why the source could not be read. Mail, Slack
+and calendar need viewer connections available to the organization server.

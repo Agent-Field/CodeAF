@@ -228,9 +228,13 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)
+	if _, ok := engine.(approvalBatchAnswerer); ok {
+		hello = withFeature(hello, FeatureAnswerApprovalBatch)
+	}
 	hello = withInboxDismissFeature(hello, engine)
 	hello = withTaskModelsAuxiliaryFeature(hello, engine)
 	hello = withMemorySettingsFeature(hello, engine)
+	hello = withManualMemoryNotesFeature(hello, engine)
 	hello = withRemoteControlSettingsFeature(hello, engine)
 	hello = withTaskModelsInsightFeature(hello, engine)
 	hello = withProcessFeatures(hello, engine)
@@ -323,6 +327,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryLibraryFeature(hello, engine)
 	hello = withFactorySpendingFeature(hello, engine)
 	hello = withFactoryGoAheadFeature(hello, engine)
+	if _, ok := engine.(factoryJobCreateReader); ok {
+		hello = withFeature(hello, FeatureFactoryJobCreateStatus)
+	}
 	hello = withFactoryOrgFeature(hello, engine)
 	hello = withFactoryOrgPresenceFeature(hello, engine)
 	hello = withFactoryOrgDocsFeature(hello, engine)

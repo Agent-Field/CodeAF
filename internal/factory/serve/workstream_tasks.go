@@ -386,7 +386,13 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// (by its own word, which only lowers trust) a desk's Afi.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
 		if made.State != factory.TaskRunning {
-			return tw.Put(made, 0)
+			if err := tw.Put(made, 0); err != nil {
+				return err
+			}
+			if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
+				return tw.RecordTurnTask(made, v.Handle, call.chat, call.turn, now.Add(taskDeleteUndo))
+			}
+			return nil
 		}
 		// A TASK MADE RUNNING IS STARTED, BY THE SAME DOOR AS START. It is
 		// kept up next and then started in the same write, so its doer is
@@ -1075,7 +1081,7 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		}
 		turn.title = task.Title
 		words = turn.prompt()
-		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok {
+		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) {
 			return
 		}
 	}

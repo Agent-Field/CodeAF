@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // ClaimDetail carries the claim's recorded origin, never an inference from its
@@ -31,6 +32,7 @@ type ChangeDetail struct {
 	Reason string `json:"reason"`
 }
 type PageDetail struct {
+	LastConfirmedAt  *time.Time     `json:"last_confirmed_at"`
 	Changes          []ChangeDetail `json:"changes"`
 	EditableMarkdown string         `json:"editable_markdown"`
 	Page
@@ -65,6 +67,13 @@ func (v *Vault) ReadDetail(id string) (PageDetail, error) {
 		return result, err
 	}
 	result.Page.libraryFacts()
+	if review := result.Review; review != nil && review.Decision == ReviewAccepted &&
+		!result.ReviewPending && len(result.Evidence) != 0 && reviewable(result.Page) {
+		if at, err := time.Parse(time.RFC3339Nano, review.At); err == nil && !at.IsZero() {
+			utc := at.UTC()
+			result.LastConfirmedAt = &utc
+		}
+	}
 	result.EditableMarkdown = PageMarkdown(result.Page)
 	result.FromChats = LearnedFromChats(result.Page)
 	published, err := stateDocument(db, "published")

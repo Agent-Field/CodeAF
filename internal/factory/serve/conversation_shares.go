@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
 const conversationSharePrefix = "cs_"
@@ -144,7 +147,7 @@ func (h *Handler) readConversationShare(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := r.PathValue("share")
-	if !v.Member || v.Agent != nil || !strings.HasPrefix(id, conversationSharePrefix) || !cell.ValidID(strings.TrimPrefix(id, conversationSharePrefix)) {
+	if !v.Member || v.Agent != nil || !validConversationShareID(id) {
 		h.transcriptNotFound(w)
 		return
 	}
@@ -171,12 +174,11 @@ func (h *Handler) readConversationShare(w http.ResponseWriter, r *http.Request) 
 			h.transcriptNotFound(w)
 			return
 		}
-		err := os.Remove(path)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
-			w.WriteHeader(http.StatusNoContent)
-		} else {
-			h.failed(w, err)
-		}
+		h.revokeConversationShare(w, path, v.Handle)
+		return
+	}
+	if copy.Share.RevokedAt != nil {
+		h.transcriptNotFound(w)
 		return
 	}
 
@@ -212,4 +214,123 @@ func (h *Handler) readConversationShare(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.write(w, http.StatusOK, copy.ConversationShareView)
+}
+
+func validConversationShareID(id string) bool {
+	return strings.HasPrefix(id, conversationSharePrefix) && cell.ValidID(strings.TrimPrefix(id, conversationSharePrefix))
+}
+
+func (h *Handler) listConversationShares(w http.ResponseWriter, r *http.Request) {
+	v, ok := h.accessViewer(w, r)
+	if !ok {
+		return
+	}
+	if !v.Member || v.Agent != nil || isBotCall(r) {
+		h.transcriptNotFound(w)
+		return
+	}
+	query := r.URL.Query()
+	cursor := query.Get("cursor")
+	if cursor != "" && !validConversationShareID(cursor) {
+		h.fail(w, http.StatusUnprocessableEntity, "invalid conversation share cursor")
+		return
+	}
+	limit := 25
+	if raw := query.Get("limit"); raw != "" {
+		var err error
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > api.ConversationShareListMax {
+			h.fail(w, http.StatusUnprocessableEntity, "conversation share list limit must be from 1 to 100")
+			return
+		}
+	}
+	dir := filepath.Dir(h.conversationSharePath(""))
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		h.failed(w, err)
+		return
+	}
+	all := []api.ConversationShare{}
+	for _, file := range files {
+		id, suffix := strings.CutSuffix(file.Name(), ".json")
+		if !suffix || !validConversationShareID(id) {
+			continue
+		}
+		data, err := os.ReadFile(h.conversationSharePath(id))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if h.failed(w, err) {
+			return
+		}
+		var row struct {
+			Share api.ConversationShare `json:"share"`
+		}
+		if h.failed(w, json.Unmarshal(data, &row)) {
+			return
+		}
+		if row.Share.ID == id && row.Share.Owner == v.Handle {
+			all = append(all, row.Share)
+		}
+	}
+	slices.SortFunc(all, func(a, b api.ConversationShare) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+	if cursor != "" {
+		pos := slices.IndexFunc(all, func(row api.ConversationShare) bool { return row.ID == cursor })
+		if pos == -1 {
+			h.fail(w, http.StatusUnprocessableEntity, "invalid conversation share cursor")
+			return
+		}
+		all = all[pos+1:]
+	}
+	out := api.ConversationShareList{Shares: all}
+	if len(all) > limit {
+		out.Shares = all[:limit]
+		out.NextCursor = all[limit-1].ID
+	}
+	h.write(w, http.StatusOK, out)
+}
+
+func (h *Handler) revokeConversationShare(w http.ResponseWriter, path, owner string) {
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if h.failed(w, err) {
+		return
+	}
+	defer lock.Close()
+	if h.failed(w, filelock.Lock(lock, true, false)) {
+		return
+	}
+	defer func() { _ = filelock.Unlock(lock) }()
+	data, err := os.ReadFile(path)
+	if h.failed(w, err) {
+		return
+	}
+	var current conversationShareFile
+	if h.failed(w, json.Unmarshal(data, &current)) {
+		return
+	}
+	if current.Share.Owner != owner {
+		h.transcriptNotFound(w)
+		return
+	}
+	if current.Share.RevokedAt != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	now := h.clock().UTC()
+	current.Share.RevokedAt = &now
+	// Replacing the immutable copy with its metadata removes the snapshot
+	// bodies at the same instant that the owner gains a revocation receipt.
+	tombstone := struct {
+		Share api.ConversationShare `json:"share"`
+	}{current.Share}
+	raw, err := json.Marshal(tombstone)
+	if h.failed(w, err) || h.failed(w, writeFileAtomic(path, raw)) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

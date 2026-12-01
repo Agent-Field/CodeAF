@@ -137,7 +137,12 @@ type Config struct {
 	WorkstreamAgent AgentRunner
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
-	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
+	AfiBriefModel         func() string
+	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an
@@ -247,6 +252,10 @@ type Handler struct {
 	commentQuotes           commentQuotes
 	taskRetryQuotes         taskRetryQuotes
 	projectTemplatePreviews projectTemplatePreviews
+	afiMu                   sync.Mutex
+	afiClosed               bool
+	stopAfi                 func()
+	organizePlans           orgOrganizePlans
 	grantSweeper            grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
@@ -418,6 +427,10 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.route("/v1/me/takes_unassigned", map[string]http.HandlerFunc{http.MethodPut: h.setTakes})
 	h.read("/v1/members", h.members)
 	h.read("/v1/people/{handle}", h.person)
+	h.route("/v1/messages/direct/{peer}", map[string]http.HandlerFunc{http.MethodGet: h.orgDirectThread, http.MethodPost: h.orgDirectSend})
+	h.read("/v1/messages/mentions", h.orgMentionInbox)
+	h.route("/v1/links/unfurl", map[string]http.HandlerFunc{http.MethodPost: h.orgLinkUnfurl})
+	h.route("/v1/messages/direct/{peer}/{message}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissUnfurl})
 	h.read("/v1/me/sessions", h.mySessions)
 	h.route("/v1/me/sessions/signout-others", map[string]http.HandlerFunc{http.MethodPost: h.signOutOthers})
 	h.route("/v1/me/sessions/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.deleteSession})
@@ -456,9 +469,12 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.backfillSessions()
 	h.startGrantSweep()
 	h.mySpaceRoutes()
+	h.afiRoutes()
 	h.orgAgentRoutes()
 	h.orgLibraryRoutes()
 	h.orgLibraryRoleRoutes()
+	h.orgSkillRoutes()
+	h.orgOrganizeRoutes()
 	// After presence and the documents, so a canvas registers its own
 	// presence kind and the canvas half of the documents' access.
 	h.canvasRoutes()
@@ -469,6 +485,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.jobScreens()
 	h.scheduleJobTimer()
 	h.scheduleOrderTimer()
+	h.startConfiguredAfi()
 	h.scheduleInviteChase()
 	if config.Store != nil {
 		h.setupMu.Lock()
@@ -504,6 +521,7 @@ func (h *Handler) Close() {
 		h.closeHostedRemovals()
 		h.closeGrantSweep()
 		h.closeOrders()
+		h.closeAfi()
 		h.closeAgents()
 		h.closeDocs()
 		h.reposRead.mu.Lock()
@@ -664,6 +682,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
 		h.settleJobs(r.Method == http.MethodPost, held)
+	}
+	if clientID := r.Header.Get(api.JobCreateClientIDHeader); clientID != "" &&
+		r.Method == http.MethodPost && (r.URL.Path == "/v1/jobs" || r.URL.Path == "/v1/issues") {
+		h.createJobWithClientID(w, r, clientID)
+		return
 	}
 	h.idempotent(w, r)
 }

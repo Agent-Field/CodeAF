@@ -38,3 +38,21 @@ func TestCrewsOrganizeDispatchAndFeature(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganizeProjectLinksUseTheOrganizationConnection(t *testing.T) {
+	e := &suggestTeamEngine{}
+	preview := json.RawMessage(`{"pass":"project_links","connection":"c1","scope":{"source":"ws_space","chat":"ch_1","project":"ws_p"}}`)
+	if _, err := methods[FeatureCrewsOrganize].call(e, preview); err != nil {
+		t.Fatal(err)
+	}
+	apply := json.RawMessage(`{"connection":"c1","approval":"reviewed","revision":3,"confirmed":true}`)
+	if _, err := methods[FeatureCrewsOrganizeApply].call(e, apply); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.routes) != 2 || e.routes[0] != "POST /v1/organize/preview" || e.routes[1] != "POST /v1/organize/apply" {
+		t.Fatalf("organization routes: %v", e.routes)
+	}
+	if _, err := methods[FeatureCrewsOrganizeApply].call(e, json.RawMessage(`{"connection":"c1","approval":"reviewed","confirmed":true}`)); codeOf(err) != CodeBadParams {
+		t.Fatalf("unguarded apply: %v", err)
+	}
+}
