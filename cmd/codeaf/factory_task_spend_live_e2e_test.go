@@ -22,6 +22,15 @@ import (
 )
 
 func TestLiveTaskSpendAppearsOnTaskRead(t *testing.T) {
+	liveTaskSpend(t, false)
+}
+
+func TestLiveTaskRetryUsesApprovedModel(t *testing.T) {
+	liveTaskSpend(t, true)
+}
+
+func liveTaskSpend(t *testing.T, retry bool) {
+	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skip("opt in to the priced OpenRouter check")
 	}
@@ -45,6 +54,7 @@ func TestLiveTaskSpendAppearsOnTaskRead(t *testing.T) {
 	h := serve.New(seam, serve.Config{
 		Mode: api.FactoryTeam, Name: "Task spend check", Address: "https://factory.test",
 		AccessToken: "test-floor-token", TokensPath: filepath.Join(dir, "tokens.json"), Store: st,
+		TaskCommentEstimate: factoryTaskCommentEstimate(dir),
 		WorkstreamAgent: factoryWorkstreamAgent(st, func() (config.Config, error) {
 			return config.Config{Model: model}, nil
 		}),
@@ -64,7 +74,9 @@ func TestLiveTaskSpendAppearsOnTaskRead(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != want {
-			t.Fatalf("%s %s returned %d, want %d", method, path, w.Code, want)
+			var refusal struct{ Error string }
+			_ = json.Unmarshal(w.Body.Bytes(), &refusal)
+			t.Fatalf("%s %s returned %d, want %d (%s)", method, path, w.Code, want, refusal.Error)
 		}
 		if out != nil {
 			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
@@ -79,7 +91,21 @@ func TestLiveTaskSpendAppearsOnTaskRead(t *testing.T) {
 	path := "/v1/workstreams/" + ws.ID + "/tasks"
 	call(http.MethodPost, path, -1, api.TaskCreate{Title: "Add two and three", Request: "Return the sum in your final answer.", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}}, &task, http.StatusCreated)
 	path += "/" + task.ID
-	call(http.MethodPatch, path, task.Rev, map[string]string{"state": "running"}, nil, http.StatusOK)
+	if retry {
+		var failed api.WorkstreamTask
+		call(http.MethodPatch, path, task.Rev, map[string]string{"state": "failed", "state_reason": "Earlier attempt failed"}, &failed, http.StatusOK)
+		input := api.TaskRetry{Model: model, CapUSD: 0.05, Scope: "project"}
+		var quote api.TaskRetryEstimate
+		call(http.MethodPost, path+"/retry/estimate", failed.Rev, input, &quote, http.StatusOK)
+		input.QuoteID = quote.QuoteID
+		var result api.TaskRetryResult
+		call(http.MethodPost, path+"/retry", failed.Rev, input, &result, http.StatusOK)
+		if result.Attempt.PriorReason != failed.StateReason || result.Attempt.Model != model {
+			t.Fatal("retry receipt lost the earlier failure or the approved model")
+		}
+	} else {
+		call(http.MethodPatch, path, task.Rev, map[string]string{"state": "running"}, nil, http.StatusOK)
+	}
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		var read api.WorkstreamTask
 		call(http.MethodGet, path, -1, nil, &read, http.StatusOK)

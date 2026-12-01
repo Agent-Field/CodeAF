@@ -316,3 +316,31 @@ func TestOrgMonthlyCapCountsReceiptsAtUTCBoundary(t *testing.T) {
 		t.Fatalf("spend this month = %v, want 2", got.SpentUSD)
 	}
 }
+
+func TestRevisionedOrgMonthlyCapOnlyLetsTheOperatorChangeCurrentPolicy(t *testing.T) {
+	o := newWSOrg(t)
+	const path = "/v1/org/limits"
+	var got struct {
+		Rev      int      `json:"rev"`
+		Month    string   `json:"month"`
+		LimitUSD *float64 `json:"limit_usd"`
+		AtLimit  bool     `json:"at_limit"`
+	}
+	o.do(t, "owner", "GET", path, -1, nil, 200, &got)
+	revision := got.Rev
+	zero := map[string]any{"limit_usd": 0, "month": got.Month}
+	o.do(t, "abir", "PUT", path, revision, zero, 403, nil)
+	o.do(t, "owner", "PUT", path, -1, zero, 428, nil)
+	o.do(t, "owner", "PUT", path, revision, zero, 200, &got)
+	if got.Rev != revision+1 || got.LimitUSD == nil || *got.LimitUSD != 0 || !got.AtLimit {
+		t.Fatalf("saved cap = %+v", got)
+	}
+	clear := map[string]any{"limit_usd": nil, "month": got.Month}
+	o.do(t, "owner", "PUT", path, revision, clear, 412, nil)
+	o.do(t, "owner", "PUT", path, got.Rev, clear, 200, nil)
+	got.LimitUSD = nil
+	o.do(t, "owner", "GET", path, -1, nil, 200, &got)
+	if got.LimitUSD != nil || got.AtLimit {
+		t.Fatalf("cleared cap = %+v", got)
+	}
+}

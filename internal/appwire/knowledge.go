@@ -148,6 +148,8 @@ const FeatureKnowledgeSearchFiles = "knowledge.search_files"
 // FeatureKnowledgeNextRun advertises the optional compiler timer on snapshots.
 const FeatureKnowledgeNextRun = "knowledge.next_run"
 
+const FeatureKnowledgeLastConfirmed = "knowledge.last_confirmed_at"
+
 type knowledgeFileSearch interface {
 	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
 }
@@ -166,6 +168,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgePersonal)
 	}
 	if _, ok := e.(KnowledgeLibrary); ok {
+		h = withFeature(h, FeatureKnowledgeLastConfirmed)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h

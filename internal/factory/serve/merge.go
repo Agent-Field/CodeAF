@@ -147,6 +147,12 @@ func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) 
 	default:
 		return nil
 	}
+	if ask.Auto {
+		manual, err := h.projectManualMergeOnly(it.ID)
+		if err != nil || manual {
+			return err
+		}
+	}
 	check := it
 	check.Merging = nil
 	v := factory.MergeGate(check, ask)

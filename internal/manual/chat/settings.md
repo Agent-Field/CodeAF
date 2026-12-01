@@ -276,3 +276,7 @@ private credential store. Open the server to fetch its current tool list, then
 enable the individual tools you want to use. The server's access setting governs
 those tools. Off prevents tool discovery and use. Removing the server also
 clears its stored connection.
+
+## Add, edit or forget a personal Memory note in Settings
+
+In Settings → Memory, Add a note saves your words as a personal note. Edit and Forget apply to the revision you read. If another change has moved that revision, reopen the note before saving. Adding and editing use your profile's remember permission. These actions do not call a model.

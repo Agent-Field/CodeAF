@@ -2,6 +2,8 @@ package appwire
 
 import (
 	"context"
+	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -11,6 +13,8 @@ import (
 
 // FeatureCrewsOrganize advertises both read-only suggestion passes.
 const FeatureCrewsOrganize = "crews.organize"
+const FeatureCrewsOrganizeProjectLinks = "crews.organize.project_links"
+const FeatureCrewsOrganizeApply = "crews.organize.apply"
 
 // CodeNoNamingModel lets the sheet retain its folder suggestions alone.
 const CodeNoNamingModel = "no_naming_model"
@@ -19,6 +23,7 @@ const CodeNoNamingModel = "no_naming_model"
 type OrganizeAsk struct {
 	Pass string `json:"pass"`
 	OrganizeFilesParams
+	Scope *api.OrgOrganizeScope `json:"scope,omitempty"`
 	// Approval is the quoted model request the person approved.
 	Approval string `json:"approval,omitempty"`
 }
@@ -49,6 +54,7 @@ type OrganizeEstimate struct {
 // OrganizeReply contains suggestions only. CostUSD is absent when usage did not
 // publish a price; it is never estimated from prompt size or catalogue prices.
 type OrganizeReply struct {
+	Plan             *api.OrgOrganizePlan      `json:"plan,omitempty"`
 	FileMoves        *api.OrganizeFilesPreview `json:"file_moves,omitempty"`
 	Estimate         *OrganizeEstimate         `json:"estimate,omitempty"`
 	AgentsUnassigned *int                      `json:"agents_unassigned,omitempty"`
@@ -74,6 +80,9 @@ func withCrewsOrganizeFeature(h Hello, e Engine) Hello {
 
 // CheckOrganizeAsk refuses a missing or unknown pass before reading anything.
 func CheckOrganizeAsk(p OrganizeAsk) error {
+	if p.Scope != nil || p.Connection != "" || p.Factory != "" {
+		return Errorf(CodeBadParams, "scope and connection are only for project_links")
+	}
 	if p.Pass != "folders" && p.Pass != "model" {
 		return Errorf(CodeBadParams, "pass is folders or model")
 	}
@@ -85,6 +94,9 @@ func CheckOrganizeAsk(p OrganizeAsk) error {
 
 func init() {
 	methods[FeatureCrewsOrganize] = typed(func(e Engine, p OrganizeAsk) (*OrganizeReply, error) {
+		if p.Pass == "project_links" {
+			return organizeProjectLinks(e, p)
+		}
 		if p.Pass == "files" {
 			if p.Approval != "" || p.Confirmed {
 				return nil, Errorf(CodeBadParams, "use the apply call to confirm file moves")
@@ -95,15 +107,12 @@ func init() {
 			}
 			return &OrganizeReply{FileMoves: preview, New: []OrganizeNew{}, Additions: []OrganizeAddition{}}, nil
 		}
-		if p.Connection != "" || p.Factory != "" {
-			return nil, Errorf(CodeBadParams, "an organization connection only serves the files pass")
+		if err := CheckOrganizeAsk(p); err != nil {
+			return nil, err
 		}
 		door, ok := e.(CrewsOrganizer)
 		if !ok {
 			return nil, Errorf(CodeUnknownMethod, "this engine does not serve crews.organize")
-		}
-		if err := CheckOrganizeAsk(p); err != nil {
-			return nil, err
 		}
 		wait := session.OrganizeWait
 		if p.Pass == "folders" {
@@ -113,4 +122,40 @@ func init() {
 		defer cancel()
 		return door.CrewsOrganize(ctx, p)
 	})
+
+	methods[FeatureCrewsOrganizeApply] = orgMethod[OrgOrganizeApplyParams, api.OrgOrganizeApplied](FeatureCrewsOrganizeApply, func(p OrgOrganizeApplyParams) (OrgRequest, error) {
+		if p.Revision == nil || *p.Revision < 0 || !p.Confirmed || p.Approval == "" || len(p.Approval) > 128 || !noControl(p.Approval) {
+			return OrgRequest{}, Errorf(CodeBadParams, "confirm a reviewed plan with its project revision")
+		}
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/organize/apply", IfMatch: strconv.Itoa(*p.Revision),
+			Body: map[string]any{"approval": p.Approval, "confirmed": p.Confirmed}}, nil
+	})
+}
+
+type OrgOrganizeApplyParams struct {
+	OrgConn
+	Approval  string `json:"approval"`
+	Revision  *int   `json:"revision"`
+	Confirmed bool   `json:"confirmed"`
+}
+
+func organizeProjectLinks(e Engine, p OrganizeAsk) (*OrganizeReply, error) {
+	if p.Scope == nil || p.Connection == "" || p.Approval != "" {
+		return nil, Errorf(CodeBadParams, "project_links needs an organization and scope")
+	}
+	o, err := factoryOrgOf(e, FeatureCrewsOrganizeProjectLinks)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := (OrgConn{Connection: p.Connection}).id()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := factoryCall()
+	defer cancel()
+	var plan api.OrgOrganizePlan
+	if err := o.FactoryOrgCall(ctx, connection, OrgRequest{Method: http.MethodPost, Path: "/v1/organize/preview", Body: p.Scope}, &plan); err != nil {
+		return nil, err
+	}
+	return &OrganizeReply{Plan: &plan, New: []OrganizeNew{}, Additions: []OrganizeAddition{}}, nil
 }

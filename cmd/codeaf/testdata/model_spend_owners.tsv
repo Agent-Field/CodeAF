@@ -11,9 +11,11 @@ cmd/codeaf/chat.go:reflectAcrossJobs:CompleteWithMessages	exception: untraced te
 cmd/codeaf/chat.go:repairCraft:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:titleGoal:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:unlockedWhileThinking.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
+cmd/codeaf/factory_afi.go:factoryAfiComplete:CompleteQuoted	owner: Afi quote reservation and brief settlement, with Factory usage accounting via factoryAIAccounting
 cmd/codeaf/factory_judge.go:factoryAICall:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_scout.go:factoryScoutChat:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_triage.go:factoryTriageCallNoting:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
+cmd/codeaf/factory_follow_summary.go:factoryFollowSummary:CompleteQuotedText	owner: Follow-summary reservation and settlement (store.ReserveFollowSummary -> store.SettleFollowSummary)
 cmd/codeaf/factory_workstream_agent.go:factoryCrewAdvice:CompleteWithMessages	owner: Crew helper accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/image.go:runImage:GenerateImage	exception: untraced image and media transport
 cmd/codeaf/poolrecord.go:poolJudgeAsk:CompleteWithMessages	exception: pool judge
@@ -44,6 +46,7 @@ internal/provider/client.go:Client.sendRepaired:send	exception: untraced provide
 internal/provider/client.go:Client.sendShaped:sendRecovered	exception: untraced provider routing and transport
 internal/provider/dispatch.go:Client.send:newHTTPRequestAt	exception: untraced provider routing and transport
 internal/provider/document.go:Client.ParseDocument:send	exception: untraced provider routing and transport
+internal/provider/quoted.go:Client.CompleteQuoted:sendShaped	owner: Quoted completion dispatch, banked through completionInOnePiece and caller billing
 internal/provider/endpoints.go:Client.attemptShaped:send	exception: untraced provider routing and transport
 internal/provider/endpoints.go:Client.widenPastTheUncarriedPreference:sendRepaired	exception: untraced provider routing and transport
 internal/provider/media.go:MediaClient.GenerateImage:postJSON	exception: untraced image and media transport
@@ -55,6 +58,7 @@ internal/provider/media.go:MediaClient.getJSON:doEndpoint	exception: untraced im
 internal/provider/media.go:MediaClient.postJSON:do	exception: untraced image and media transport
 internal/provider/modelapi/server.go:Server.complete:CompleteWithMessages	exception: untraced provider routing and transport
 internal/provider/music.go:MediaClient.GenerateMusic:do	exception: music
+internal/provider/quoted_text.go:CompleteQuotedText:CompleteWithMessages	owner: Follow-summary quote reservation and settlement owned by the calling factory route
 internal/provider/openrouter_client.go:Client.executeOwnToolCallLoop:CompleteWithMessages	exception: untraced provider routing and transport
 internal/provider/openrouter_client.go:Client.finalToolTurn:CompleteWithMessages	exception: untraced provider routing and transport
 internal/provider/pool/pool.go:Client.CompleteWithMessages:CompleteWithMessages	exception: untraced provider routing and transport

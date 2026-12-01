@@ -96,3 +96,26 @@ starts at midnight UTC on the first day. My space, hosted chats, workstream runs
 and new Factory work can pause when the organization reaches the cap. The
 organization's cap applies along with each space's, workstream's and chat's
 own limits.
+
+## Server Afi task receipts and reply settings
+
+Apps connected to a workstream's server Afi can show creation receipts
+for tasks made in your private conversation. You can undo a creation for 30 seconds if the task
+is still Up next at its original revision and no other task is waiting on
+it. You need the same authority as for deleting the task. Undo reports the
+outcome for each task you selected.
+
+You can set the task editing policy for your private server Afi
+conversation in each workstream. **Do it** uses your existing workstream rights. **Ask** leaves
+the edit for you to apply. **Never** blocks Afi's task editing tools. Reply
+preferences let you choose a direct or warm tone and a short, standard or
+detailed brief. Named agents have their own instructions.
+
+## Afi spending permission in a workstream
+
+**Do it** allows ordinary private server Afi messages under the
+workstream's existing budget. Task and document summaries still need an
+approved quote. **Ask** requires a quote before spending, so use an action
+that shows you a price. **Never** prevents new spending from private
+server Afi conversations and followed-item summaries. You can still read
+summaries that were already paid for.

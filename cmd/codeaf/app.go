@@ -260,7 +260,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments"}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -349,10 +349,15 @@ type appOpenAsk struct {
 }
 
 // appConn is an opened conversation and the one way to give it back.
+type appConsentBatchResolver interface {
+	ResolveConsentBatch(string, []session.Answer, func() error) error
+}
+
 type appConn struct {
-	hosted      *appHostedLink
-	Note        string
-	Interrupted []string
+	consentBatch appConsentBatchResolver
+	hosted       *appHostedLink
+	Note         string
+	Interrupted  []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -478,9 +483,13 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	// The agent this boot built, kept so the app can tell when somebody else
 	// closes it (below). Boot runs once, before the attach returns.
 	var booted atomic.Pointer[closedAgent]
+	var batchResolver atomic.Pointer[appConsentBatchResolver]
 	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
 		eng, err := boot(h)
 		if err == nil && eng != nil {
+			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
+				batchResolver.Store(&batch)
+			}
 			if c, ok := eng.Agent.(closedAgent); ok {
 				booted.Store(&c)
 			}
@@ -513,6 +522,9 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 		watchAgentClosed(*c, stop, release)
 	}
 	conn := appConnOf(loop.Client, release, true)
+	if batch := batchResolver.Load(); batch != nil {
+		conn.consentBatch = *batch
+	}
 	if held != nil {
 		// WHAT WATCHES THE KEYBOARD STOPS WITH THE CHAT ([appBackend.watchHeldDriver]).
 		conn.Held, conn.Gone = true, stop
@@ -1177,11 +1189,13 @@ type appLive struct {
 	// steers are about to become turns; batchDone are the answered calls of
 	// each batch of asks; notes are the notes sent to each task not yet
 	// read, and noteN counts them; closed says the conversation was let go.
-	steers    int
-	adopting  int
-	batchDone map[string][]appwire.BatchItem
-	notes     map[string][]appNotePending
-	noteN     int
+	steers         int
+	adopting       int
+	batchDone      map[string][]appwire.BatchItem
+	batchReceipted sync.Map
+	batchEpoch     string
+	notes          map[string][]appNotePending
+	noteN          int
 	// msgBase and noteBase are where the next turn's answer and notice counts
 	// start, and lastN, lastMsgs and lastNotices are where the last turn left
 	// them under the person's message it answered.
@@ -2522,6 +2536,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 				restated = true
 				live.questions[askID] = q
 				ask.Batch, _ = b.batchLocked(live, q)
+				if len(ask.Batch) > 0 {
+					ask.BatchRev = live.approvalBatchRevision(q.Batch)
+				}
 				for i := range live.asks {
 					if live.asks[i].ID == askID {
 						ask.Later = live.asks[i].Later
@@ -2562,6 +2579,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 					answer = &session.Answer{}
 				}
 				option = appOptionOfKey(live.questions[askID], answer.Key)
+				if _, batched := live.batchReceipted.Load(askID); batched {
+					by = appwire.ClosedByApp
+				}
 			}
 			if given := live.answered[askID]; given != "" {
 				by, option = appwire.ClosedByApp, strings.TrimPrefix(given, appAnsweredMark)
@@ -2610,8 +2630,10 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 			receipt.Text = "Always allowed · " + scope + " · you · " + at.Local().Format("15:04")
 			receipt.Link = &appwire.EntryLink{Label: "Settings › Permissions", Target: "settings:permissions"}
 		}
-		_ = b.keepAppEntry(a, receipt, q.Subject.CallID)
-		live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
+		if _, batched := live.batchReceipted.LoadAndDelete(askID); !batched {
+			_ = b.keepAppEntry(a, receipt, q.Subject.CallID)
+			live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
+		}
 		if moved {
 			live.box.Event(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 		}

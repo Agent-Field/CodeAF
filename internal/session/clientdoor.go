@@ -903,6 +903,16 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	}
 	ctx, releaseProgress := a.withBudgetProgress(ctx, called)
 	defer releaseProgress()
+	if guard := a.config.ModelSpendGuard; guard != nil {
+		known := false
+		if guard.Price != nil {
+			_, _, _, known = guard.Price(wire)
+		}
+		if !known {
+			return nil, called, ErrSpendStopped{Action: "this model has no approved price", TaskLimit: true}
+		}
+		client = guard.Wrap(wire, client)
+	}
 	response, err := client.CompleteWithMessages(toldItsWindow(ctx), materializeImageRefs(messages), append(options, ai.WithModel(wire))...)
 	if response == nil {
 		// A call the daily stop cancelled carries the limit as its cause.

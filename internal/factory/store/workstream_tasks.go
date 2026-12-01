@@ -30,7 +30,7 @@ import (
 // a tick and the tasks it releases, or a move and the waits it cuts, land
 // together or not at all.
 
-const workstreamTasksSchema = `
+const workstreamTasksSchema = afiTurnEffectsSchema + `
 CREATE TABLE IF NOT EXISTS task_deletions (ws TEXT NOT NULL, id TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY(ws,id));
 CREATE TABLE IF NOT EXISTS tasks (
 	ws  TEXT NOT NULL,
@@ -316,15 +316,20 @@ type UnreadTaskEvent struct {
 // SetTaskFollowing saves a viewer's subscription, starting after the current thread.
 func (st *Store) SetTaskFollowing(ws, task, person string, on bool) error {
 	return st.wsTx(func(tx *sql.Tx) error {
-		if !on {
-			_, err := tx.Exec(`DELETE FROM task_follows WHERE ws=? AND task=? AND person=?`, ws, task, person)
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO task_follows (ws, task, person, seq)
-			SELECT ?, ?, ?, COALESCE(MAX(seq), 0) FROM task_events WHERE ws=? AND task=?
-			ON CONFLICT DO NOTHING`, ws, task, person, ws, task)
-		return err
+		return setTaskFollowing(tx, ws, task, person, on)
 	})
+}
+
+func setTaskFollowing(tx *sql.Tx, ws, task, person string, on bool) error {
+	if !on {
+		_, err := tx.Exec(`DELETE FROM task_follows WHERE ws=? AND task=? AND person=?`, ws, task, person)
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO task_follows (ws, task, person, seq, rev)
+		SELECT ?, ?, ?, COALESCE(MAX(seq), 0), (SELECT rev FROM tasks WHERE ws=? AND id=?)
+		FROM task_events WHERE ws=? AND task=?
+		ON CONFLICT DO NOTHING`, ws, task, person, ws, task, ws, task)
+	return err
 }
 
 // FollowedTasks returns the viewer's subscriptions for the workstream.

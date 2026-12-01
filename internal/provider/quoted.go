@@ -1,0 +1,53 @@
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+)
+
+// CompleteQuoted sends one OpenRouter text completion at caller-approved
+// prompt and completion prices (USD per million tokens). The quote funds one
+// request, so dispatch cannot redirect, retry, hedge, or relax its ceilings.
+func (c *Client) CompleteQuoted(ctx context.Context, messages []ai.Message, tokens int, prompt, completion float64) (*ai.Response, error) {
+	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
+		tokens <= 0 || !(prompt >= 0 && completion >= 0) || math.IsInf(prompt, 0) || math.IsInf(completion, 0) {
+		return nil, errors.New("quoted completion needs an OpenRouter model and finite price and token limits")
+	}
+	zero := 0.0
+	request, err := c.newRequest(messages, []ai.Option{ai.WithMaxTokens(tokens)})
+	if err != nil {
+		return nil, err
+	}
+	knobs := knobsFrom(ctx)
+	knobs.quotedPrice = &maxPrice{Prompt: prompt, Completion: completion, Request: &zero}
+	began, logBegan := c.clock(), logNow()
+	defer func() {
+		c.closeOpenAttempt(ctx, knobs.trace, endedBy(ctx))
+		knobs.trace.finishAttempt()
+	}()
+	response, err := c.sendShaped(ctx, request, knobs, false)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorPeek))
+		refusal := apiError(response.StatusCode, body)
+		c.record(recordFacts{ctx: ctx, request: request, knobs: knobs, began: logBegan,
+			status: response.StatusCode, err: refusal, responseBody: body})
+		c.refuseUpstream(request, knobs, refusal, "", retryAfter(response))
+		return nil, refusal
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read completion: %w", err)
+	}
+	reply, _, err := c.completionInOnePiece(ctx, request, knobs, body, response.StatusCode, began, logBegan, false)
+	return reply, err
+}
