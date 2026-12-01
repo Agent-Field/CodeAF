@@ -27,7 +27,7 @@ import (
 // ended without finishing (failed, or stopped by a person or a limit), it is
 // a task's work rather than a job's process, and no program owns it.
 func runRowRetryable(row TaskNotice) bool {
-	return row.State == TaskFailed && row.Kind != TaskKindJob && strings.TrimSpace(row.Program) == ""
+	return row.State == TaskFailed && row.RetriedAs == 0 && row.Kind != TaskKindJob && strings.TrimSpace(row.Program) == ""
 }
 
 // retryRunRow starts a failed or stopped run row's work again as a fresh run
@@ -40,9 +40,16 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 	if name := strings.TrimSpace(row.Program); name != "" {
 		return fmt.Errorf("task %d was %s's work; ask %s for it again", row.ID, name, name)
 	}
+	if row.RetriedAs != 0 {
+		return fmt.Errorf("task %d was already retried as task %d", row.ID, row.RetriedAs)
+	}
 	if !runRowRetryable(row) {
 		return fmt.Errorf("task %d is a process, not a task, and cannot be retried", row.ID)
 	}
+	if _, busy := a.runRetries.LoadOrStore(row.ID, true); busy {
+		return fmt.Errorf("task %d is being retried already", row.ID)
+	}
+	defer a.runRetries.Delete(row.ID)
 	brief := a.runRowBrief(row)
 	if brief == "" {
 		return fmt.Errorf("task %d kept no instructions to run again", row.ID)
@@ -63,6 +70,12 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 			return refusal
 		}
 		return errors.New(runDidNotStart(id, err))
+	}
+	// THE STOPPED ROW SAYS WHICH RUN TOOK ITS WORK ON, read again so nothing
+	// published meanwhile is lost, and it offers Retry no more.
+	if kept, ok := a.appRunRow(row.ID); ok {
+		kept.RetriedAs = id
+		a.publishRunRow(g, kept)
 	}
 	return nil
 }

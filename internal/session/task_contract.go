@@ -669,6 +669,10 @@ type TaskNotice struct {
 	WorkspaceSet *WorkspaceSet
 	// RecoveredCompletion identifies a completed plan recovered before its final landing receipt.
 	RecoveredCompletion bool
+	// RetriedAs is the run a person's Retry started for this row's work
+	// ([Agent.retryRunRow]); 0 for a row nobody retried. A retried row offers
+	// Retry no more, so one stopped task is never started twice.
+	RetriedAs uint64
 	// PendingRun keeps an admitted request before it owns a working copy.
 	PendingRun *PendingRunRecord
 	// PlanTask is WHICH TASK OF THE PLAN STORE THIS ROW IS, and it is the one

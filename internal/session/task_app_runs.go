@@ -137,6 +137,13 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	if runRowRetryable(row) && (strings.TrimSpace(view.Brief) != "" || row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Brief) != "") {
 		view.Retryable = true
 	}
+	a.appRunRouting(&view, row)
+	return view
+}
+
+// appRunRouting says how the run was routed: parked, handed to a crew (with
+// the crew's task pins), or run by one doer.
+func (a *Agent) appRunRouting(view *AppTaskView, row TaskNotice) {
 	switch {
 	case row.park != nil || a.taskRouting.isParked(row.ID):
 		view.RoutingState = TaskRoutingBlocked
@@ -148,7 +155,6 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	default:
 		view.RoutingState = TaskRoutingSingle
 	}
-	return view
 }
 
 // appRunDetail fills what the row does not carry from the run's store: the

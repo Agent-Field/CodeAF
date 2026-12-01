@@ -782,6 +782,7 @@ type runRecord struct {
 	Unreachable         bool              `json:"unreachable,omitempty"`
 	RanElsewhere        bool              `json:"ran_elsewhere,omitempty"`
 	RecoveredCompletion bool              `json:"recoveredCompletion,omitempty"`
+	RetriedAs           uint64            `json:"retriedAs,omitempty"`
 	CrewState           *TaskCrewRecord   `json:"crewState,omitempty"`
 
 	ID     uint64 `json:"id"`
@@ -1278,6 +1279,7 @@ func runRowRecord(notice TaskNotice) runRecord {
 		GroundHeld:          notice.GroundHeld,
 		PlanTask:            notice.PlanTask,
 		RecoveredCompletion: notice.RecoveredCompletion,
+		RetriedAs:           notice.RetriedAs,
 	}
 }
 
@@ -1332,6 +1334,7 @@ func runRowNotice(record runRecord) TaskNotice {
 		GroundHeld:          record.GroundHeld,
 		PlanTask:            record.PlanTask,
 		RecoveredCompletion: record.RecoveredCompletion,
+		RetriedAs:           record.RetriedAs,
 	}
 	if record.CrewState != nil && record.CrewState.Routed {
 		decision := record.CrewState.Decision

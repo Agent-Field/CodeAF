@@ -73,8 +73,11 @@ func TestRetryOnAStoppedRunRowStartsItsWorkAgain(t *testing.T) {
 	if again.Brief != brief {
 		t.Fatalf("the retry runs %q, want the stopped task's own instructions %q", again.Brief, brief)
 	}
-	if kept, _, _ := agent.AppTask(id); kept.State != "stopped" {
-		t.Fatalf("the stopped row became %q, want it kept as it ended", kept.State)
+	if kept, _, _ := agent.AppTask(id); kept.State != "stopped" || kept.Retryable {
+		t.Fatalf("the retried row = state %q retryable %v, want it kept as it ended and no longer offering Retry", kept.State, kept.Retryable)
+	}
+	if err := agent.AppTaskAction(AppTaskIntent{ID: id, Action: "retry"}); err == nil {
+		t.Fatal("a second Retry on the same stopped row started its work twice")
 	}
 	next, _ := strconv.ParseUint(again.ID, 10, 64)
 	stop(next)
