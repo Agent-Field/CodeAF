@@ -562,7 +562,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
 | `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
-| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
+| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?, connection_id?, slack_filters?, timezone?}` | `AfiSource` |
 | `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |

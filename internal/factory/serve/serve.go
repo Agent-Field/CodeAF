@@ -260,7 +260,7 @@ type Handler struct {
 	organizePlans   orgOrganizePlans
 	orgRecall       orgRecallState
 	afiOAuth        afiOAuthState
-	afiRefresh      sync.Mutex
+	afiRefresh      chan struct{}
 	grantSweeper    grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
@@ -379,7 +379,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	if config.Version == "" {
 		config.Version = buildinfo.String()
 	}
-	h := &Handler{config: config,
+	h := &Handler{config: config, afiRefresh: make(chan struct{}, 1),
 		factory: api.Factory{Address: config.Address, Version: config.Version}, mux: http.NewServeMux()}
 	h.seam = h.areas.remembering(seam)
 	h.factory.Name = factory.DisplayName(config.Name, h.nameRepos())
