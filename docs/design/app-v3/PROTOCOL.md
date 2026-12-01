@@ -541,6 +541,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
 | `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.today.quote` | `{connection, space, timezone, date, rev}` | `AfiCaptureQuote` |
+| `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |

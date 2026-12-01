@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	FeatureAfiBrief   = "afi_brief"
-	FeatureAfiToday   = "afi_today"
-	FeatureAfiSources = "afi_sources"
+	FeatureAfiBrief        = "afi_brief"
+	FeatureAfiToday        = "afi_today"
+	FeatureAfiTodayCapture = "afi_today_capture"
+	FeatureAfiSources      = "afi_sources"
 )
 
 type afiSpaceParams struct {
@@ -36,6 +37,12 @@ type afiTodayParams struct {
 	afiSpaceParams
 	Date     string `json:"date,omitempty"`
 	Timezone string `json:"timezone"`
+}
+
+type afiCaptureParams struct {
+	OrgConn
+	factory.AfiCapture
+	Rev *int `json:"rev"`
 }
 
 type afiSourceParams struct {
@@ -104,6 +111,20 @@ func init() {
 	})
 	methods["afi.brief.get"] = typed(func(e Engine, p afiSpaceParams) (*afiBriefResult, error) {
 		return afiOrgCall[afiBriefResult](e, "afi.brief.get", p.OrgConn, afiReadRequest("brief", p.Space, nil))
+	})
+	methods["afi.today.quote"] = typed(func(e Engine, p afiCaptureParams) (*factory.AfiCaptureQuote, error) {
+		req, err := afiWriteRequest(http.MethodPost, "today/quote", p.Rev, p.AfiCaptureSettings)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiCaptureQuote](e, "afi.today.quote", p.OrgConn, req)
+	})
+	methods["afi.today.capture"] = typed(func(e Engine, p afiCaptureParams) (*factory.AfiToday, error) {
+		req, err := afiWriteRequest(http.MethodPost, "today/capture", p.Rev, p.AfiCapture)
+		if err != nil {
+			return nil, err
+		}
+		return afiOrgCall[factory.AfiToday](e, "afi.today.capture", p.OrgConn, req)
 	})
 	methods["afi.today.list"] = typed(func(e Engine, p afiTodayParams) (*afiDays, error) {
 		req := afiReadRequest("today", p.Space, url.Values{"date": {p.Date}, "timezone": {p.Timezone}})

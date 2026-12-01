@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -129,4 +130,34 @@ func TestAfiSourcesRejectsOutsideRepositoriesAndStaleRevision(t *testing.T) {
 			t.Fatalf("another viewer's source settings leaked: %+v", source)
 		}
 	}
+}
+
+func TestAfiTodayCaptureRequiresAnUnusedViewerQuoteAndCurrentRevision(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.task(t, "santosh", path, api.TaskCreate{Title: "Captured task", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	job, err := o.st.Create(factory.Item{Repo: "acme/api", Title: "Captured job", State: factory.StateRunning, Assignee: "santosh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "santosh", "PUT", path+"/jobs/"+strconv.Itoa(job.ID), -1, nil, 200, nil)
+	date := o.now.UTC().Format(time.DateOnly)
+	body := map[string]any{"space": "org", "timezone": "UTC", "date": date}
+	const base = "/v1/afi/today"
+	o.do(t, "santosh", "POST", base+"/capture", 0, body, 409, nil)
+	var quote struct {
+		ID string `json:"quote_id"`
+	}
+	o.do(t, "santosh", "POST", base+"/quote", 0, body, 200, &quote)
+	body["quote_id"] = quote.ID
+	o.do(t, "abir", "POST", base+"/capture", 0, body, 409, nil)
+	o.do(t, "santosh", "POST", base+"/capture", 1, body, 412, nil)
+	var snapshot factory.AfiToday
+	o.do(t, "santosh", "POST", base+"/capture", 0, body, 200, &snapshot)
+	if snapshot.Counts[factory.TaskUpNext] != 1 || snapshot.Counts[factory.TaskRunning] != 1 ||
+		len(snapshot.Jobs) != 1 || snapshot.Jobs[0].Job != job.ID {
+		t.Fatalf("counts = %v, jobs = %+v", snapshot.Counts, snapshot.Jobs)
+	}
+	o.do(t, "santosh", "POST", base+"/capture", 0, body, 412, nil)
+	o.do(t, "santosh", "POST", base+"/capture", 1, body, 409, nil)
+	o.do(t, "abir", "GET", base+"/"+date+"?space=org&timezone=UTC", -1, nil, 404, nil)
 }

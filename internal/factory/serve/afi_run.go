@@ -254,7 +254,12 @@ func (h *Handler) reserveAfi(person string, day factory.AfiToday, old store.AfiV
 			cur.Today = map[string]factory.AfiToday{}
 		}
 		key := afiDayKey(day.Timezone, day.Date)
-		day.Entries = cur.Today[key].Entries
+		priorDay := cur.Today[key]
+		day.Rev = priorDay.Rev + 1
+		day.Entries, day.Jobs = priorDay.Entries, priorDay.Jobs
+		for _, job := range day.Jobs {
+			day.Counts[job.State]++
+		}
 		if day.Entries == nil {
 			day.Entries = []factory.AfiBriefEntry{}
 		}
