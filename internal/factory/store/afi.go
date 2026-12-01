@@ -16,20 +16,23 @@ type AfiApproval struct {
 }
 
 type AfiDebit struct {
-	ID  string
-	At  time.Time
-	USD float64
+	ID      string
+	At      time.Time
+	USD     float64
+	Overrun *factory.AfiQuoteOverrun
 }
 
 type AfiViewer struct {
-	Brief     AfiApproval
-	Quotes    map[string]AfiApproval
-	Debits    []AfiDebit
-	LastInput string
-	Notes     []time.Time
-	NextKind  string
-	Today     map[string]factory.AfiToday
-	Sources   map[string]factory.AfiSource
+	Connections   map[string]AfiSourceGrant
+	CaptureQuotes map[string]factory.AfiCaptureQuote
+	Brief         AfiApproval
+	Quotes        map[string]AfiApproval
+	Debits        []AfiDebit
+	LastInput     string
+	Notes         []time.Time
+	NextKind      string
+	Today         map[string]factory.AfiToday
+	Sources       map[string]factory.AfiSource
 }
 
 const afiFile = "afi.json"

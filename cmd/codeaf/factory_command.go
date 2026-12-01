@@ -337,6 +337,11 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		FollowSummary: func(ctx context.Context, key, model, text string, ceiling float64) (string, string, float64, error) {
 			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)
 		},
+		OrgRecallModel: factoryOrgRecallModel(st, home.Dir()),
+		AfiSources: serve.AfiSourceConfig{Key: env.Get("CODEAF_AFI_SOURCE_KEY"),
+			RedirectOrigin: env.Get("CODEAF_AFI_REDIRECT_ORIGIN"),
+			GoogleID:       env.Get("CODEAF_AFI_GOOGLE_CLIENT_ID"), GoogleSecret: env.Get("CODEAF_AFI_GOOGLE_CLIENT_SECRET"),
+			SlackID: env.Get("CODEAF_AFI_SLACK_CLIENT_ID"), SlackSecret: env.Get("CODEAF_AFI_SLACK_CLIENT_SECRET")},
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),

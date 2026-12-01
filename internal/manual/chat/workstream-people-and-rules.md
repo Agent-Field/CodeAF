@@ -6,6 +6,14 @@ Every workstream has one People and rules sheet, opened from People in its heade
 
 Only the person who looks after the workstream (its steward — the person who made it, until they hand it on) changes this sheet. Everyone else in it sees the same sheet, read-only. Asking to change it when you do not look after it is refused with "only the person who looks after this workstream can change its rules or hand it on".
 
+## Search for organization people and see related work
+
+Search by display name or handle. In a workstream, related results stay within
+that workstream. A result can show workstreams the person is in, tasks they own
+or did, and open Asks they sent that you can answer. Related results follow
+your access to the work. Presence comes from the organization roster. A time
+zone appears only when the profile has one.
+
 ## adding people or a team to a workstream — add a team, everyone in it now and later
 
 "Add people or a team…" picks persons and teams of your organization. Adding a team adds everyone in it, now and later: someone who joins Engineering next month is in every workstream Engineering is in, with nothing else to do. A team is a group of people, not a place; one workstream can have several teams, and making a workstream never asks "which team".

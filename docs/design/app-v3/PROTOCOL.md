@@ -445,8 +445,8 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.move` | `{ids, parent}` | `Empty` |
 | `crews.organize` | `in.OrganizeAsk` | `OrganizeReply` |
 | `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
-| `crews.organize` (files pass) | `{pass:"files", connection, source, to, source_rev, destination_rev, files, revisions, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
-| `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files: [file receipts]}` |
+| `crews.organize` (files pass) | `{pass:"files", connection, source, source_rev, files, revisions, to?, destination_rev?, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
+| `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files:[destination rows], receipts:[{source_file, file, rev, action}]}` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
@@ -464,6 +464,14 @@ before contacting the naming model. If the person approves, send
 and the recorded charge when available. The approval can be used once within
 two minutes and is bound to the offered inputs. A price change or unknown price
 requires a fresh estimate. A hosted engine must support priced proposals.
+
+The organization files pass is free and validates a selected batch against both
+workstream revisions and every file revision. With no destination supplied, it
+can suggest one whose full name appears in every selected file name. Apply
+requires the reviewed destination explicitly and repeats those checks in the
+same transaction that moves the files. Chat-origin files stay at their source
+and receive an opaque shortcut at the destination. The shortcut resolves only
+for a reader of both workstreams.
 
 ## deliverables methods
 
@@ -546,8 +554,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
 | `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.today.quote` | `{connection, space, timezone, date, rev}` | `AfiCaptureQuote` |
+| `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.sources.connect` | `{connection, space, source, rev}` | `{url, expires_at}` |
+| `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
+| `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
 | `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
@@ -4944,7 +4957,10 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.read` | `{id}` | current Page including sections, evidence and links |
 | `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
 | `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
-| `knowledge.recall` | `{question, scope?}` | answer, abstain, citations |
+| `knowledge.recall_estimate` | `{question, scope:{space:"personal", pages:[id]}}` | `{quote, model, usd, expires_at}` |
+| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
+| `org.library.recall_estimate` | `{connection, question, scope:{space:"organization", pages:[id]}}` | `{quote, model, usd, expires_at}` |
+| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
@@ -5001,7 +5017,13 @@ The file form names no `chat` or `message`. The engine records the words as a us
 
 Settings includes `knowledge_model`; `settings.set {knowledge_model}` changes the same profile row the terminal uses. An empty `knowledge_model` means the Library follows the person's chosen model (the default); clearing it goes back to that. Building the Library never changes a saved model choice.
 
-`knowledge.recall` is an explicit read of saved guides, including while `enabled` is false. It does not enable capture, import chats or publish new knowledge. Automatic memory use remains gated by the profile setting.
+Personal and organization recall use only the named pages in their respective
+Libraries. Request the estimate first and display its price and model. Approval
+binds the same question, pages, their contents, the model route and pricing to a
+single request within two minutes. The organization server also binds approval
+to the signed-in member and checks both organization and My space spend limits.
+Citations carry a page ID, a section ID scoped to the quoted page snapshot, the section heading, and a verified excerpt. This explicit
+read can use published Personal pages while learning is paused.
 
 Library page detail includes `changes: [{before, after, reason}]` for automatic replacements; `claim_details` and `sources` retain the corresponding claims and chat locators.
 
@@ -5280,9 +5302,10 @@ A brief quote includes `quote_id`, `price_per_run_usd`, `model`,
 `daily_cap_usd`, `timezone`, `next_run` when scheduled, `expires_at`,
 `rev` and `ledger`. The same settings and revision must be approved on
 configure before the quote expires. A paid call reserves the quoted ceiling
-before connecting. An uncertain charge keeps the reservation. Identical
-input is skipped. Settings with all schedules off require only the current
-revision.
+before connecting. An unconfirmed provider charge keeps the reservation
+and stops scheduled runs until a fresh approval. An overrun records the
+actual debit and also stops scheduled runs. Identical input is skipped.
+Settings with all schedules off require only the current revision.
 
 A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
 `references`, `completed_work_ids`, `order_runs` and `counts`. A brief entry
@@ -5292,5 +5315,14 @@ access to a referenced workstream stops receiving the affected day.
 
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number
-for matching mentions and its successful `synced_at` time. Mail, Slack and
-calendar report their unavailable connection state on this server.
+for matching mentions and its successful `synced_at` time.
+
+Hello `afi_source_connections` enables viewer-owned Gmail, Slack and Google
+Calendar connections on organization servers. Open the URL from connect and
+redeem the receipt shown after browser consent on the original signed-in
+connection. Revoke requires the connection ID and revision. Configure sends
+the source settings revision and current connection ID when enabling a watch.
+Connection metadata exposes ID, revision, readiness, connection status and
+read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
+message identifiers filtered by the configured search phrases, or primary
+calendar event IDs and times for the current day in the configured timezone.
