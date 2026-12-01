@@ -50,7 +50,7 @@ func TestAfiTodayRetainsRecordedCountsAndIsPrivate(t *testing.T) {
 	}
 	o.h.config.AfiBriefModel = func() string { return model }
 	calls := 0
-	o.h.config.AfiBriefRun = func(_ context.Context, _, selected, input string, _ factory.AfiPrice) (string, float64, error) {
+	run := func(_ context.Context, _, selected, input string, _ factory.AfiPrice) (string, float64, error) {
 		calls++
 		if selected != model || !strings.Contains(input, "Recorded task") {
 			t.Fatalf("brief model=%s input=%s", selected, input)
@@ -66,6 +66,7 @@ func TestAfiTodayRetainsRecordedCountsAndIsPrivate(t *testing.T) {
 	o.do(t, "santosh", "POST", base+"/quote", 0, body, 200, &quote)
 	body["quote_id"] = quote.ID
 	o.do(t, "santosh", "PUT", base+"/configure", 0, body, 200, nil)
+	o.h.config.AfiBriefRun = run
 	o.now = quote.NextRun.Add(time.Second)
 	o.h.runAfi(t.Context(), o.now)
 	o.now = o.now.Add(time.Hour)

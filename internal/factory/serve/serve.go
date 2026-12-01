@@ -248,7 +248,9 @@ type Handler struct {
 	// conversation (workstream_agent.go).
 	agentDesk     agentDesk
 	commentQuotes commentQuotes
+	afiMu         sync.Mutex
 	stopAfi       func()
+	afiClosed     bool
 	grantSweeper  grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
@@ -472,7 +474,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.jobScreens()
 	h.scheduleJobTimer()
 	h.scheduleOrderTimer()
-	h.startAfi()
+	h.startConfiguredAfi()
 	h.scheduleInviteChase()
 	if config.Store != nil {
 		h.setupMu.Lock()
@@ -508,9 +510,7 @@ func (h *Handler) Close() {
 		h.closeHostedRemovals()
 		h.closeGrantSweep()
 		h.closeOrders()
-		if h.stopAfi != nil {
-			h.stopAfi()
-		}
+		h.closeAfi()
 		h.closeAgents()
 		h.closeDocs()
 		h.reposRead.mu.Lock()
