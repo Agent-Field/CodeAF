@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -160,4 +161,43 @@ func TestAfiTodayCaptureRequiresAnUnusedViewerQuoteAndCurrentRevision(t *testing
 	o.do(t, "santosh", "POST", base+"/capture", 0, body, 412, nil)
 	o.do(t, "santosh", "POST", base+"/capture", 1, body, 409, nil)
 	o.do(t, "abir", "GET", base+"/"+date+"?space=org&timezone=UTC", -1, nil, 404, nil)
+}
+
+func TestAfiOverrunKeepsActualDebitAndHoldsQuote(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.task(t, "santosh", path, api.TaskCreate{Title: "First saved task", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	o.h.config.AfiBriefModel = func() string { return "vendor/picked" }
+	o.h.config.AfiBriefPrice = func(context.Context, string, string) (factory.AfiPrice, error) {
+		return factory.AfiPrice{Prompt: 0.1, Completion: 0.2}, nil
+	}
+	if _, err := o.st.SetOrgKey(modelsource.DefaultID, "fixture", "santosh", ""); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"space": "org", "timezone": "UTC", "daily_cap_usd": 1, "write_through_day": true, "notes_per_day": 3}
+	var quote factory.AfiBriefQuote
+	const base = "/v1/afi/brief"
+	o.do(t, "santosh", "POST", base+"/quote", 0, body, 200, &quote)
+	body["quote_id"] = quote.ID
+	o.do(t, "santosh", "PUT", base+"/configure", 0, body, 200, nil)
+	calls := 0
+	o.h.config.AfiBriefRun = func(_ context.Context, _, _, _ string, price factory.AfiPrice) (string, float64, error) {
+		calls++
+		return "discard this brief", 10 * price.RunUSD, errors.New("provider overrun")
+	}
+	o.now = quote.NextRun.Add(time.Second)
+	o.h.runAfi(t.Context(), o.now)
+	all, err := o.st.AfiViewers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := all["santosh"]
+	if len(row.Debits) != 1 || row.Debits[0].USD != 10*quote.RunUSD || row.Debits[0].Overrun == nil || row.Brief.Quote.Overrun == nil {
+		t.Fatalf("stored settlement: %+v", row)
+	}
+	o.task(t, "santosh", path, api.TaskCreate{Title: "New input", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	o.now = o.now.Add(time.Hour)
+	o.h.runAfi(t.Context(), o.now)
+	if calls != 1 {
+		t.Fatalf("overrun quote made %d calls", calls)
+	}
 }

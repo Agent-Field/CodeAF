@@ -11,7 +11,7 @@ cmd/codeaf/chat.go:reflectAcrossJobs:CompleteWithMessages	exception: untraced te
 cmd/codeaf/chat.go:repairCraft:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:titleGoal:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:unlockedWhileThinking.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
-cmd/codeaf/factory_afi.go:factoryAfiComplete:CompleteQuoted	owner: Afi quote reservation and brief settlement, with Factory usage accounting via factoryAIAccounting
+cmd/codeaf/factory_afi.go:factoryAfiComplete:CompleteWithinQuote	owner: Afi quote reservation and brief settlement, with Factory usage accounting via factoryAIAccounting
 cmd/codeaf/factory_judge.go:factoryAICall:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_scout.go:factoryScoutChat:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_triage.go:factoryTriageCallNoting:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
@@ -47,6 +47,7 @@ internal/provider/client.go:Client.sendShaped:sendRecovered	exception: untraced 
 internal/provider/dispatch.go:Client.send:newHTTPRequestAt	exception: untraced provider routing and transport
 internal/provider/document.go:Client.ParseDocument:send	exception: untraced provider routing and transport
 internal/provider/quoted.go:Client.CompleteQuoted:sendShaped	owner: Quoted completion dispatch, banked through completionInOnePiece and caller billing
+internal/provider/quote_budget.go:Client.CompleteWithinQuote:CompleteQuoted	owner: Quote admission and provider dispatch, with actual debit settled by the calling route
 internal/provider/endpoints.go:Client.attemptShaped:send	exception: untraced provider routing and transport
 internal/provider/endpoints.go:Client.widenPastTheUncarriedPreference:sendRepaired	exception: untraced provider routing and transport
 internal/provider/media.go:MediaClient.GenerateImage:postJSON	exception: untraced image and media transport

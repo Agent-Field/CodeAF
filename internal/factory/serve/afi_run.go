@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 func (h *Handler) startConfiguredAfi() {
@@ -28,7 +30,7 @@ func (h *Handler) startConfiguredAfi() {
 	now := h.clock()
 	for _, view := range viewers {
 		q := view.Brief.Quote
-		if !q.NextRun.IsZero() && now.Before(q.ExpiresAt) {
+		if q.Overrun == nil && !q.NextRun.IsZero() && now.Before(q.ExpiresAt) {
 			h.startAfi()
 			return
 		}
@@ -85,7 +87,7 @@ func (h *Handler) runAfi(ctx context.Context, now time.Time) {
 			return
 		}
 		q := state.Brief.Quote
-		if !q.NextRun.IsZero() && !q.NextRun.After(now) && now.Before(q.ExpiresAt) &&
+		if q.Overrun == nil && !q.NextRun.IsZero() && !q.NextRun.After(now) && now.Before(q.ExpiresAt) &&
 			q.Model == h.config.AfiBriefModel() && (h.mode() == api.FactorySolo || h.isMember(person)) {
 			h.runAfiBrief(ctx, now, person, state)
 		}
@@ -165,6 +167,9 @@ func afiOnDate(timestamp, date string, loc *time.Location) bool {
 
 func (h *Handler) runAfiBrief(ctx context.Context, now time.Time, person string, state store.AfiViewer) {
 	q := state.Brief.Quote
+	if q.Overrun != nil {
+		return
+	}
 	key := h.orgModelKey()
 	if key == "" {
 		return
@@ -214,25 +219,40 @@ func (h *Handler) runAfiBrief(ctx context.Context, now time.Time, person string,
 	}
 	call, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	text, usd, err := h.config.AfiBriefRun(call, key, q.Model, input, state.Brief.Price)
-	if err != nil || !(usd >= 0) || math.IsInf(usd, 0) || usd > q.RunUSD || strings.TrimSpace(text) == "" {
+	approvedPrice := state.Brief.Price
+	approvedPrice.QuoteID, approvedPrice.RunUSD = q.ID, q.RunUSD
+	text, usd, err := h.config.AfiBriefRun(call, key, q.Model, input, approvedPrice)
+	known := usd >= 0 && !math.IsInf(usd, 0) && (err == nil || usd > 0)
+	if !known {
 		return // An uncertain charge keeps its full reservation.
+	}
+	ceiling := q.RunUSD * (1 + provider.QuoteOverrunMargin)
+	var overrun *factory.AfiQuoteOverrun
+	if usd > ceiling {
+		overrun = &factory.AfiQuoteOverrun{QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.RunUSD, CeilingUSD: ceiling, ActualUSD: usd}
 	}
 	entry := factory.AfiBriefEntry{
 		At: now, Kind: state.NextKind, Paragraphs: strings.FieldsFunc(text, func(r rune) bool { return r == '\n' }),
 		References: refs, InputRevision: revision, Model: q.Model, SpendUSD: usd,
 	}
-	_ = h.config.Store.EditAfi(person, func(cur *store.AfiViewer) error {
+	if saveErr := h.config.Store.EditAfi(person, func(cur *store.AfiViewer) error {
 		for i := range cur.Debits {
 			if cur.Debits[i].ID == id {
-				cur.Debits[i].USD = usd
+				cur.Debits[i].USD, cur.Debits[i].Overrun = usd, overrun
 			}
 		}
-		stored := cur.Today[afiDayKey(day.Timezone, day.Date)]
-		stored.Entries = append(stored.Entries, entry)
-		cur.Today[afiDayKey(day.Timezone, day.Date)] = stored
+		if overrun != nil && cur.Brief.Quote.ID == q.ID {
+			cur.Brief.Quote.Overrun = overrun
+		}
+		if err == nil && usd <= q.RunUSD && strings.TrimSpace(text) != "" {
+			stored := cur.Today[afiDayKey(day.Timezone, day.Date)]
+			stored.Entries = append(stored.Entries, entry)
+			cur.Today[afiDayKey(day.Timezone, day.Date)] = stored
+		}
 		return nil
-	})
+	}); saveErr != nil {
+		slog.Error("could not settle Afi brief spend", "quote", q.ID, "actual_usd", usd, "error", saveErr)
+	}
 }
 
 var errAfiRunMoved = errors.New("Afi run already moved")
@@ -245,7 +265,7 @@ func (h *Handler) reserveAfi(person string, day factory.AfiToday, old store.AfiV
 		now := h.clock()
 		q := &cur.Brief.Quote
 		prior := old.Brief.Quote
-		if q.ID != prior.ID || q.Rev != prior.Rev || !q.NextRun.Equal(prior.NextRun) ||
+		if q.Overrun != nil || q.ID != prior.ID || q.Rev != prior.Rev || !q.NextRun.Equal(prior.NextRun) ||
 			!now.Before(q.ExpiresAt) || q.Model != h.config.AfiBriefModel() {
 			return errAfiRunMoved
 		}
