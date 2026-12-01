@@ -3,6 +3,14 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/knowledge"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"strings"
 	"testing"
 
@@ -113,5 +121,70 @@ func TestAChatOnTheServerSearchesAndReadsTheLibrary(t *testing.T) {
 	}
 	if _, err := door.Library(context.Background(), "", "lb_gone", 0); err == nil {
 		t.Fatal("a page that is not there read as one")
+	}
+}
+
+func TestOrganizationRecallRefusesMissingPagesAndUnapprovedRequests(t *testing.T) {
+	o := newWSOrg(t)
+	const base = "/v1/library/recall"
+	ask := map[string]any{"question": "What is the relay port?", "scope": map[string]any{"space": "organization", "pages": []string{"not-found"}}}
+	o.do(t, "santosh", "POST", base+"/estimate", -1, ask, 404, nil)
+	o.do(t, "santosh", "POST", base, -1, ask, 422, nil)
+}
+
+func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
+	o := newWSOrg(t)
+	var paid atomic.Int32
+	var relay api.OrgLibraryPage
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		paid.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		var request struct{ Messages []struct{ Content string } }
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		if len(request.Messages) != 2 || strings.Contains(request.Messages[1].Content, "9443") {
+			t.Error("provider saw text outside the selected page")
+		}
+		content, _ := json.Marshal(knowledge.RecallResult{Answer: "Port 8443.", Citations: []knowledge.RecallCitation{{Page: relay.ID, Section: "Port", Quote: "The relay uses 8443."}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "fixture", "model": "fixture/org-recall",
+			"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": string(content)}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 70, "completion_tokens": 25, "cost": 0.00012},
+		})
+	}))
+	defer model.Close()
+	if _, err := o.st.SetOrgKey("openrouter", testOrgKey, "owner", o.h.clock().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	o.h.config.OrgRecallModel = func(context.Context, string) (provider.Config, catalog.TextRates, error) {
+		return provider.Config{Model: "fixture/org-recall", BaseURL: model.URL, APIKey: "fixture", HTTPClient: model.Client()}, catalog.TextRates{Input: 0.000001, Output: 0.000002}, nil
+	}
+	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Relay", Body: "## Port\nThe relay uses 8443."}, 201, &relay)
+	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Second relay", Body: "It uses 9443."}, 201, nil)
+	p := knowledge.RecallRequest{Question: "Which port?", Scope: knowledge.RecallScope{Space: "organization", Pages: []string{relay.ID}}}
+	var q knowledge.RecallEstimate
+	const base = "/v1/library/recall"
+	o.do(t, "santosh", "POST", base+"/estimate", -1, p, 200, &q)
+	approval := knowledge.RecallApproval{RecallRequest: p, Quote: q.Quote, Approve: true}
+	o.do(t, "abir", "POST", base, -1, approval, 409, nil)
+	if paid.Load() != 0 {
+		t.Fatal("estimating or using another person's quote called the model")
+	}
+	var answer knowledge.RecallResult
+	o.do(t, "santosh", "POST", base, -1, approval, 200, &answer)
+	if len(answer.Citations) != 1 || answer.Citations[0].Page != relay.ID {
+		t.Fatalf("unexpected citations: %+v", answer)
+	}
+	o.do(t, "santosh", "POST", base, -1, approval, 409, nil)
+	var cap float64
+	o.do(t, "owner", "PUT", "/v1/org/monthly-cap", -1, api.OrgMonthlyCapPut{LimitUSD: &cap}, 200, nil)
+	o.do(t, "santosh", "POST", base+"/estimate", -1, p, 200, &q)
+	approval.Quote = q.Quote
+	o.do(t, "santosh", "POST", base, -1, approval, 402, nil)
+	if paid.Load() != 1 {
+		t.Fatalf("expected one billed provider call, got %d", paid.Load())
 	}
 }

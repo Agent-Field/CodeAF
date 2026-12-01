@@ -94,6 +94,9 @@ func init() {
 			}
 			return &OrganizeReply{FileMoves: preview, New: []OrganizeNew{}, Additions: []OrganizeAddition{}}, nil
 		}
+		if p.Connection != "" || p.Factory != "" {
+			return nil, Errorf(CodeBadParams, "an organization connection only serves the files pass")
+		}
 		door, ok := e.(CrewsOrganizer)
 		if !ok {
 			return nil, Errorf(CodeUnknownMethod, "this engine does not serve crews.organize")

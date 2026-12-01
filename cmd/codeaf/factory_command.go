@@ -329,6 +329,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		// on this server with the organization's own key.
 		WorkstreamAgent:     factoryWorkstreamAgent(st, config.Load),
 		TaskCommentEstimate: factoryTaskCommentEstimate(home.Dir()),
+		OrgRecallModel:      factoryOrgRecallModel(st, home.Dir()),
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),

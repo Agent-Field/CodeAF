@@ -923,7 +923,11 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		}
 		h.recordWorkstream(r, ws.ID, "moved files to "+other.ID, strings.Join(movedIDs, " "))
 	}
-	h.recordWorkstream(r, other.ID, "received files", strings.Join(received, " "))
+	action := "received files"
+	if len(movedFiles) == len(moved) {
+		action += " from " + ws.ID
+	}
+	h.recordWorkstream(r, other.ID, action, strings.Join(received, " "))
 	if len(movedFiles) > 0 {
 		h.recordSpaceMove(r, ws, other, v, movedFiles, undo, now)
 	}

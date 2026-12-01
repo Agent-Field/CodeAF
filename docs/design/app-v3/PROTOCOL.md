@@ -463,6 +463,12 @@ and the recorded charge when available. The approval can be used once within
 two minutes and is bound to the offered inputs. A price change or unknown price
 requires a fresh estimate. A hosted engine must support priced proposals.
 
+The organization files pass is free and validates a selected batch against both
+workstream revisions and every file revision. Apply repeats those checks in the
+same transaction that moves the files. Chat-origin files stay at their source
+and receive an opaque shortcut at the destination. The shortcut resolves only
+for a reader of both workstreams.
+
 ## deliverables methods
 
 | method | params | result |
@@ -4809,7 +4815,10 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.read` | `{id}` | current Page including sections, evidence and links |
 | `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
 | `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
-| `knowledge.recall` | `{question, scope?}` | answer, abstain, citations |
+| `knowledge.recall_estimate` | `{question, scope:{space:"personal", pages:[id]}}` | `{quote, model, usd, expires_at}` |
+| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section, quote}], model}` |
+| `org.library.recall_estimate` | `{connection, question, scope:{space:"organization", pages:[id]}}` | `{quote, model, usd, expires_at}` |
+| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section, quote}], model}` |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
@@ -4866,7 +4875,13 @@ The file form names no `chat` or `message`. The engine records the words as a us
 
 Settings includes `knowledge_model`; `settings.set {knowledge_model}` changes the same profile row the terminal uses. An empty `knowledge_model` means the Library follows the person's chosen model (the default); clearing it goes back to that. Building the Library never changes a saved model choice.
 
-`knowledge.recall` is an explicit read of saved guides, including while `enabled` is false. It does not enable capture, import chats or publish new knowledge. Automatic memory use remains gated by the profile setting.
+Personal and organization recall use only the named pages in their respective
+Libraries. Request the estimate first and display its price and model. Approval
+binds the same question, pages, their contents, the model route and pricing to a
+single request within two minutes. The organization server also binds approval
+to the signed-in member and checks both organization and My space spend limits.
+Citations carry a page ID, section heading, and a verified excerpt. This explicit
+read can use published Personal pages while learning is paused.
 
 Library page detail includes `changes: [{before, after, reason}]` for automatic replacements; `claim_details` and `sources` retain the corresponding claims and chat locators.
 
