@@ -420,7 +420,10 @@ vet:
 # back out of the tree on every `check` and compared, which turns "the binary got
 # fat somewhere over the last year" into "this change added it".
 #
-# IT GATES `check` AND NOT `build`. A developer iterating rebuilds twenty times
+# PAUSED BY THE OWNER (30 Nov 2026): `check` no longer runs `size` while the
+# integration branch grows; `make size` still measures on demand.
+#
+# IT GATED `check` AND NOT `build`. A developer iterating rebuilds twenty times
 # an hour and must never be stopped by a byte count; the end-of-change ritual is
 # where a size is a decision rather than an interruption.
 #
@@ -471,7 +474,7 @@ build-cross:
 	finished=$$(date +%s%N); \
 	printf 'build-cross: total duration %ss (rounded up, an upper bound on the added time)\n' "$$(( (finished - started + 999999999) / 1000000000))"
 
-check: vet fmt-check test test-packed-manual size build-cross
+check: vet fmt-check test test-packed-manual build-cross
 
 # ── the desktop app's sidecar ───────────────────────────────────────────────
 #
