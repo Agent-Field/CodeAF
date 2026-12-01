@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // ── THE FENCE: WHAT AN UNATTENDED AGENT'S COMMANDS MAY TOUCH ────────────────
@@ -78,16 +80,18 @@ type FenceOptions struct {
 	// `canvas` command a run types writes its canvases there, and the app
 	// shows only what is there. A machine without the app has none.
 	Canvases []string
-	// Closed are folders whose entries are hidden but the ones each leaves
-	// open: a factory's store, which holds its jobs' worktrees beside its own
-	// records (job files, ledgers, the service's token). An entry that holds
-	// the Root, a receipt folder or a path the person allowed stays as it is.
+	// Closed are folders hidden by their path, with only the entries each
+	// leaves open reachable beneath: a factory's store, which holds its jobs'
+	// worktrees beside its own records (job files, ledgers, the service's
+	// token). The Root, a receipt folder and a path the person allowed inside
+	// one stay open too. NOTHING IS LISTED: a record made after the fence is
+	// built is as hidden as one made before. A fence that closes a folder is
+	// refused where this computer can apply no fence ([ErrStoreUnfenced]).
 	Closed []ClosedFolder
 }
 
 // ClosedFolder is one folder of [FenceOptions.Closed]: Dir, and the names of
-// its entries that stay open. The entries are read when the fence is built;
-// one made after it is not hidden.
+// its entries that stay open.
 type ClosedFolder struct {
 	Dir  string
 	Open []string
@@ -119,6 +123,13 @@ type Fence struct {
 	// fence is built, because it lists the folders on the way to each hidden
 	// path, and a command should not pay for that walk.
 	ReadGrants []string
+	// Closed are the hidden folders a fence closes by path
+	// ([FenceOptions.Closed]), and Reopened the paths beneath them that stay
+	// as they are: each closed folder's open entries, and the Root, receipts
+	// and allowed paths inside one. Both are left out of the helper's spec
+	// when empty.
+	Closed   []string `json:"Closed,omitempty"`
+	Reopened []string `json:"Reopened,omitempty"`
 	// Require makes the fence a promise and not a courtesy: where this
 	// computer can apply none of it, a command is REFUSED with
 	// [ErrFenceRequired] instead of running as the person's own process. Only
@@ -419,13 +430,31 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 		if strings.TrimSpace(closed.Dir) == "" {
 			continue
 		}
-		entries, err := os.ReadDir(closed.Dir)
+		// THE FOLDER ITSELF IS HIDDEN, made first if missing, since only a
+		// folder that exists can be covered: a record made in it later is
+		// then out of reach like every other.
+		if err := os.MkdirAll(closed.Dir, 0o700); err != nil {
+			return nil, err
+		}
+		dir, err := canonicalPath(closed.Dir)
 		if err != nil {
+			return nil, err
+		}
+		if pathInAny(dir, canonicalAll(nonBlank(opts.Allow.Paths))) {
 			continue
 		}
-		for _, e := range entries {
-			if !slices.Contains(closed.Open, e.Name()) {
-				hidden = append(hidden, filepath.Join(closed.Dir, e.Name()))
+		f.Closed = append(f.Closed, dir)
+		f.Hidden = append(f.Hidden, dir)
+		var open []string
+		for _, name := range closed.Open {
+			open = append(open, filepath.Join(dir, name))
+		}
+		open = append(open, root)
+		open = append(open, canonicalAll(nonBlank(opts.Receipts))...)
+		open = append(open, canonicalAll(nonBlank(opts.Allow.Paths))...)
+		for _, p := range open {
+			if within(p, dir) && p != dir {
+				f.Reopened = append(f.Reopened, p)
 			}
 		}
 	}
@@ -444,6 +473,7 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 		}
 	}
 	f.Writable, f.ReadOnly, f.Hidden, f.Sockets = dedupe(f.Writable), dedupe(f.ReadOnly), dedupe(f.Hidden), dedupe(f.Sockets)
+	f.Closed, f.Reopened = dedupe(f.Closed), dedupe(f.Reopened)
 	f.Env = fenceEnv(f, home)
 	if runtime.GOOS == "linux" {
 		var present []string
@@ -454,6 +484,12 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 		}
 		for p := range avoiding("/", present) {
 			f.ReadGrants = append(f.ReadGrants, p)
+		}
+		// A closed folder's open entries are granted by their own path.
+		for _, p := range f.Reopened {
+			if _, err := os.Lstat(p); err == nil {
+				f.ReadGrants = append(f.ReadGrants, p)
+			}
 		}
 		sort.Strings(f.ReadGrants)
 	}
@@ -759,7 +795,7 @@ func (f *Fence) Allows(path string, write bool) bool {
 		return false
 	}
 	for _, h := range append(append([]string(nil), f.Hidden...), f.Sockets...) {
-		if within(p, h) {
+		if within(p, h) && !f.reopened(p, h) {
 			return false
 		}
 	}
@@ -777,6 +813,47 @@ func (f *Fence) Allows(path string, write bool) bool {
 		}
 	}
 	return runtime.GOOS == "darwin" && (within(p, "/private/tmp") || within(p, "/private/var/folders"))
+}
+
+// reopened says p is beneath an open entry of the closed folder h.
+func (f *Fence) reopened(p, h string) bool {
+	if !slices.Contains(f.Closed, h) {
+		return false
+	}
+	for _, r := range f.Reopened {
+		if within(r, h) && within(p, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// nonBlank is paths without the blank ones, which would read as this folder.
+func nonBlank(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ErrStoreUnfenced refuses a command whose fence closes a folder (a factory's
+// store) on a computer that can apply no fence: running it would leave the
+// folder open. It is a stated reason and an [ErrFenceRequired].
+var ErrStoreUnfenced = stated.Wrap("This computer cannot keep a factory step out of the factory's own records, so the step's command was not run.", ErrFenceRequired)
+
+// mustConfine says this fence's command must be refused where no fence can be
+// applied, and why.
+func (f *Fence) mustConfine() error {
+	switch {
+	case len(f.Closed) > 0:
+		return ErrStoreUnfenced
+	case f.Require:
+		return ErrFenceRequired
+	}
+	return nil
 }
 
 // avoiding is the set of paths that, granted together, cover everything

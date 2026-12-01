@@ -275,3 +275,20 @@ func TestAFenceHidesAnotherCodeafHomesSecretsToo(t *testing.T) {
 		t.Error("an ordinary file in the other codeaf folder is hidden")
 	}
 }
+
+// A CLOSED STORE IS CLOSED ON A MAC TOO (integrator review): the profile
+// denies the store by its path, then opens its job areas, and then lets the
+// step write its own checkout and receipts there, in that order, since the
+// last rule that matches wins.
+func TestTheSeatbeltProfileClosesTheStoreAndReopensItsJobAreas(t *testing.T) {
+	store := "/Users/p/.codeaf/v3/factory"
+	f := &Fence{Root: store + "/work/7", Tmp: "/s/tmp", Cache: "/s/cache", Writable: []string{store + "/runs/7.jsonl.checks"},
+		Hidden: []string{store}, Closed: []string{store}, Reopened: []string{store + "/work", store + "/repos", store + "/runs/7.jsonl.checks"}}
+	profile := fenceProfile(f)
+	deny := strings.Index(profile, "(deny file-read* file-write*\n    (subpath \""+store+"\")")
+	reopen := strings.Index(profile, "(allow file-read*\n    (subpath \""+store+"/work\")")
+	write := strings.LastIndex(profile, "(subpath \""+store+"/work/7\")")
+	if deny < 0 || reopen < deny || write < reopen {
+		t.Fatalf("deny %d, reopen %d, write %d in:\n%s", deny, reopen, write, profile)
+	}
+}

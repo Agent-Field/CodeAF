@@ -2,6 +2,7 @@ package executor
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -42,6 +43,38 @@ func fenceProfile(f *Fence) string {
 		// Folders only: the same grant on a hidden FILE would open the file.
 		if dirs := existingDirs(f.Hidden); len(dirs) > 0 {
 			parts = append(parts, clause("allow file-read-data file-read-metadata", literals(dirs...)))
+		}
+	}
+	// A CLOSED FOLDER'S OPEN ENTRIES ARE OPENED AGAIN after it is denied by
+	// its path: read, then written where the step writes (its checkout, its
+	// receipts), then narrowed again by the read-only and hidden paths that
+	// lie within them.
+	if len(f.Reopened) > 0 {
+		parts = append(parts, clause("allow file-read*", subpaths(f.Reopened...)))
+		var write, readOnly, hidden []string
+		for _, w := range writable {
+			if pathInAny(w, f.Closed) {
+				write = append(write, w)
+			}
+		}
+		for _, ro := range f.ReadOnly {
+			if pathInAny(ro, f.Reopened) {
+				readOnly = append(readOnly, ro)
+			}
+		}
+		for _, h := range f.Hidden {
+			if !slices.Contains(f.Closed, h) && pathInAny(h, f.Reopened) {
+				hidden = append(hidden, h)
+			}
+		}
+		if len(write) > 0 {
+			parts = append(parts, clause("allow file-write*", subpaths(write...)))
+		}
+		if len(readOnly) > 0 {
+			parts = append(parts, clause("deny file-write*", subpaths(readOnly...)))
+		}
+		if len(hidden) > 0 {
+			parts = append(parts, clause("deny file-read* file-write*", subpaths(hidden...)))
 		}
 	}
 	if len(f.Sockets) > 0 {

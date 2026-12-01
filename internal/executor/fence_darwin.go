@@ -13,10 +13,7 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 		return cmd.Err
 	}
 	if !seatbeltWorks() {
-		if f.Require {
-			return ErrFenceRequired
-		}
-		return nil
+		return f.mustConfine()
 	}
 	cmd.Args = append([]string{sandboxExec, "-p", fenceProfile(f), cmd.Path}, cmd.Args[1:]...)
 	cmd.Path = sandboxExec
