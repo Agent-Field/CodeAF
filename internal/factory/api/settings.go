@@ -18,6 +18,7 @@ type PatchFactorySettings struct {
 	KeepOutputDays       *int  `json:"keep_output_days,omitempty"`
 	KeepOutputMB         *int  `json:"keep_output_mb,omitempty"`
 	ReadOnArrival        *bool `json:"read_on_arrival,omitempty"`
+	ExternalLinkPreviews *bool `json:"external_link_previews,omitempty"`
 	// AgentRunner is "driver" or "server" (factory.AgentRunner*), and only
 	// one of the choices the server offers in [FactorySettingsView].
 	AgentRunner *string `json:"agent_runner,omitempty"`

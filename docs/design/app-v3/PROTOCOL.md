@@ -570,10 +570,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
 | `org.messages.mentions` | `{connection, cursor?}` | `{notifications: [{cursor, message_id, sender}], next_cursor?}` |
+| `links.policy` | `{connection}` | `{external_link_previews}` |
+| `links.policy.set` | `{connection, external_link_previews}` | `{external_link_previews}` (operator only) |
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
 | `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}]}` |
+
 | `org.people.time_zone_get` | `{connection}` | `{time_zone, rev}` |
 | `org.people.time_zone_set` | `{connection, time_zone, rev}` | `{time_zone, rev}` for the signed-in member |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
@@ -923,6 +926,12 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+An organization starts with external link previews disabled. An operator can
+enable them for the organization in `links.policy.set`. Every `links.unfurl`
+still requires the requesting member's matching `consent_site`. The host
+fetches public HTTPS HTML with a size limit and a six-second timeout, without
+forwarding session credentials or leaving the consented host.
 
 A task comment can name an existing private chat with a named agent using
 `agent_chat` and select a model for the reply with `model`.

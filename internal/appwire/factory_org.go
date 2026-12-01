@@ -526,6 +526,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureAfiSourceConnections)
 		hello = withFeature(hello, FeatureOrgMessages)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
+		hello = withFeature(hello, FeatureOrgLinkPolicy)
 		hello = withFeature(hello, FeatureOrgPeopleSearch)
 		hello = withFeature(hello, FeatureOrgPersonTimeZone)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)

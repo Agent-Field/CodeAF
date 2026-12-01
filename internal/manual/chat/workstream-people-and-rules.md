@@ -155,3 +155,10 @@ The toast's **Undo** returns the moved work and the chats to the original workst
 Bringing a chat into a workstream also carries its recorded outputs and message attachments, files made for its tasks, and files attached as those tasks' inputs. A chat that began outside any workstream brings these into Files too. Attachments keep their original maker. Their task links remain on the files in the destination's Files. Folders and deleted files are not a chat's work.
 
 Moving a Personal workstream into an organization carries its Files, including upload bytes, documents, canvases and task links, together with its non-Factory tasks and their threads. A Personal chat brought into an organization's workstream carries just that chat's tasks and files. The chat conversation stays private on this desk and appears in the destination's Chats. Factory jobs stay where they ran. Each upload keeps the normal 25 MiB limit; the import request, including base64 and metadata, is bounded at 36 MiB. An unreadable or oversized upload prevents the move; it is never replaced with a path the organization's server cannot open.
+
+## External link preview consent
+
+An organization starts with external link previews off. Its operator can turn
+them on in organization settings. A member still needs to allow previews for
+the link's site before the organization host fetches it. The host fetches
+public HTTPS pages with a size and time limit and sends no sign-in credentials.

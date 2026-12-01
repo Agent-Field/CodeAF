@@ -33,7 +33,7 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings, err := h.config.Store.ChangeRunnerSettings(func(out *api.FactorySettings) error {
-		if body.RunnerTimeoutSeconds == nil && body.KeepOutputDays == nil && body.KeepOutputMB == nil && body.ReadOnArrival == nil && body.AgentRunner == nil {
+		if body.RunnerTimeoutSeconds == nil && body.KeepOutputDays == nil && body.KeepOutputMB == nil && body.ReadOnArrival == nil && body.AgentRunner == nil && body.ExternalLinkPreviews == nil {
 			return errors.New("needs at least one runner setting")
 		}
 		if body.RunnerTimeoutSeconds != nil {
@@ -47,6 +47,9 @@ func (h *Handler) runnerPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.ReadOnArrival != nil {
 			out.ReadOnArrival = *body.ReadOnArrival
+		}
+		if body.ExternalLinkPreviews != nil {
+			out.ExternalLinkPreviews = *body.ExternalLinkPreviews
 		}
 		if body.AgentRunner != nil {
 			choice := strings.TrimSpace(*body.AgentRunner)
