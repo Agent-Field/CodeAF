@@ -16,6 +16,8 @@ func (h *Handler) followRoutes() {
 	h.route("/v1/workstreams/{id}/follows/task/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.followChanges})
 	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.objectFollow})
 	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.objectFollowChanges})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/summary/quote", map[string]http.HandlerFunc{http.MethodPost: h.projectSummaryRoute(h.quoteFollowSummary)})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/summary", map[string]http.HandlerFunc{http.MethodPost: h.projectSummaryRoute(h.getFollowSummary)})
 }
 
 func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool) api.Follow {
@@ -110,5 +112,15 @@ func (h *Handler) followChanges(w http.ResponseWriter, r *http.Request) {
 	changes, err := h.config.Store.VisibleTaskFollowChanges(ws.ID, task.ID, v.Handle)
 	if !h.failed(w, err) {
 		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true), Changes: changes})
+	}
+}
+
+func (h *Handler) projectSummaryRoute(run http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("kind") != "project" {
+			h.fail(w, http.StatusNotFound, "Summaries are available for tasks and projects")
+			return
+		}
+		run(w, r)
 	}
 }

@@ -16,15 +16,15 @@ import (
 const dailyFollowSummaryUSD = 0.25
 
 func (h *Handler) summaryInput(w http.ResponseWriter, r *http.Request) (store.FollowSummary, string, string, bool) {
-	ws, v, t, _, ok := h.oneTask(w, r)
-	if !ok || !h.followViewer(w, r, v) {
+	ws, v, id, actual, text, followed, ok := h.summarySource(w, r)
+	if !ok {
 		return store.FollowSummary{}, "", "", false
 	}
 	rev, ok := h.ifMatch(w, r)
 	if !ok {
 		return store.FollowSummary{}, "", "", false
 	}
-	if rev != t.Rev {
+	if rev != actual {
 		h.taskRefused(w, store.ErrTaskStale)
 		return store.FollowSummary{}, "", "", false
 	}
@@ -33,16 +33,30 @@ func (h *Handler) summaryInput(w http.ResponseWriter, r *http.Request) (store.Fo
 		h.fail(w, http.StatusForbidden, "Summaries need edit access and an enabled model route")
 		return store.FollowSummary{}, "", "", false
 	}
+	if !followed {
+		h.fail(w, http.StatusNotFound, "Follow this item before generating its summary")
+		return store.FollowSummary{}, "", "", false
+	}
+	return store.FollowSummary{WS: ws.ID, Object: id, Person: v.Handle, Rev: rev}, key, cutRunes(text, 1000), true
+}
+
+func (h *Handler) summarySource(w http.ResponseWriter, r *http.Request) (factory.OrgWorkstream, Viewer, string, int, string, bool, bool) {
+	if r.PathValue("kind") == "project" {
+		ws, v, obj, ok := h.objectFollowParts(w, r)
+		if !ok || h.failed(w, h.loadObjectFollow(ws.ID, v.Handle, &obj)) {
+			return ws, v, "", 0, "", false, false
+		}
+		return ws, v, ws.ID, ws.Rev, ws.Name + "\n\n" + ws.Purpose, obj.Following, true
+	}
+	ws, v, task, _, ok := h.oneTask(w, r)
+	if !ok || !h.followViewer(w, r, v) {
+		return ws, v, "", 0, "", false, false
+	}
 	follows, err := h.config.Store.FollowedTasks(ws.ID, v.Handle)
 	if h.failed(w, err) {
-		return store.FollowSummary{}, "", "", false
+		return ws, v, "", 0, "", false, false
 	}
-	if !follows[t.ID] {
-		h.fail(w, http.StatusNotFound, "Follow this task before generating its summary")
-		return store.FollowSummary{}, "", "", false
-	}
-	text := strings.ToValidUTF8(cutRunes(t.Title+"\n\n"+t.Request, 1000), "")
-	return store.FollowSummary{WS: ws.ID, Task: t.ID, Person: v.Handle, Rev: rev}, key, text, true
+	return ws, v, task.ID, task.Rev, task.Title + "\n\n" + task.Request, follows[task.ID], true
 }
 
 func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {

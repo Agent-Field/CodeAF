@@ -76,8 +76,8 @@ func init() {
 		Rev *int `json:"rev"`
 	}
 	request := func(p summaryParams, suffix string, body any) (OrgRequest, error) {
-		if p.Kind != "task" {
-			return OrgRequest{}, Errorf(CodeBadParams, "summary kind must be task")
+		if p.Kind != "task" && p.Kind != "project" {
+			return OrgRequest{}, Errorf(CodeBadParams, "summary kind must be task or project")
 		}
 		path, err := p.path()
 		if err != nil {

@@ -23,22 +23,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS follow_summary_once
 	ON follow_summaries(ws, task, person, rev) WHERE state != 'quoted';
 `
 
-var ErrSummaryQuote = errors.New("approve a current quote for this task revision")
+var ErrSummaryQuote = errors.New("approve a current quote for this item revision")
 var ErrSummaryBudget = errors.New("the daily summary spending limit has been reached")
 var ErrSummaryPending = errors.New("a summary was already started for this revision")
 
 type FollowSummary struct {
-	ID, WS, Task, Person, Model, Prose string
-	Rev                                int
-	USD                                float64
+	ID, WS, Object, Person, Model, Prose string
+	Rev                                  int
+	USD                                  float64
 }
 
-func summaryTask(tx *sql.Tx, q FollowSummary) error {
+func summaryRevision(tx *sql.Tx, q FollowSummary) error {
 	var actual int
-	err := tx.QueryRow(`SELECT tasks.rev FROM tasks
-		JOIN task_follows f ON f.ws=tasks.ws AND f.task=tasks.id AND f.person=?
-		WHERE tasks.ws=? AND tasks.id=? AND NOT EXISTS
-		(SELECT 1 FROM task_deletions d WHERE d.ws=tasks.ws AND d.id=tasks.id)`, q.Person, q.WS, q.Task).Scan(&actual)
+	var err error
+	if q.Object == q.WS {
+		err = tx.QueryRow(`SELECT w.rev FROM workstreams w
+			JOIN object_follows f ON f.ws=w.id AND f.object=w.id AND f.kind='project' AND f.person=?
+			WHERE w.id=?`, q.Person, q.WS).Scan(&actual)
+	} else {
+		err = tx.QueryRow(`SELECT tasks.rev FROM tasks
+			JOIN task_follows f ON f.ws=tasks.ws AND f.task=tasks.id AND f.person=?
+			WHERE tasks.ws=? AND tasks.id=? AND NOT EXISTS
+			(SELECT 1 FROM task_deletions d WHERE d.ws=tasks.ws AND d.id=tasks.id)`, q.Person, q.WS, q.Object).Scan(&actual)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrTaskGone
@@ -52,18 +59,18 @@ func summaryTask(tx *sql.Tx, q FollowSummary) error {
 
 func (st *Store) QuoteFollowSummary(q FollowSummary, now, expires time.Time) error {
 	return st.wsTx(func(tx *sql.Tx) error {
-		if err := summaryTask(tx, q); err != nil {
+		if err := summaryRevision(tx, q); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM follow_summaries WHERE state='quoted' AND expires <= ?`, summaryTime(now)); err != nil {
 			return err
 		}
 		// Keep one outstanding quote per viewer and item.
-		if _, err := tx.Exec(`DELETE FROM follow_summaries WHERE ws=? AND task=? AND person=? AND state='quoted'`, q.WS, q.Task, q.Person); err != nil {
+		if _, err := tx.Exec(`DELETE FROM follow_summaries WHERE ws=? AND task=? AND person=? AND state='quoted'`, q.WS, q.Object, q.Person); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO follow_summaries (id,ws,task,person,rev,model,expires,usd)
-			VALUES (?,?,?,?,?,?,?,?)`, q.ID, q.WS, q.Task, q.Person, q.Rev, q.Model, summaryTime(expires), q.USD)
+			VALUES (?,?,?,?,?,?,?,?)`, q.ID, q.WS, q.Object, q.Person, q.Rev, q.Model, summaryTime(expires), q.USD)
 		return err
 	})
 }
@@ -72,15 +79,15 @@ func summaryTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:0
 
 // ReserveFollowSummary consumes the exact quote and records the maximum cost in
 // the spend ledger before a paid request. A crash leaves it reserved and
-// prevents a retry from paying again for the same task revision.
+// prevents a retry from paying again for the same item revision.
 func (st *Store) ReserveFollowSummary(q FollowSummary, now time.Time, cap float64, check func(FollowSummary) error) (FollowSummary, error) {
 	err := st.wsTx(func(tx *sql.Tx) error {
-		if err := summaryTask(tx, q); err != nil {
+		if err := summaryRevision(tx, q); err != nil {
 			return err
 		}
 		var state, expires string
 		err := tx.QueryRow(`SELECT state,expires,model,usd,prose FROM follow_summaries
-			WHERE id=? AND ws=? AND task=? AND person=? AND rev=?`, q.ID, q.WS, q.Task, q.Person, q.Rev).
+			WHERE id=? AND ws=? AND task=? AND person=? AND rev=?`, q.ID, q.WS, q.Object, q.Person, q.Rev).
 			Scan(&state, &expires, &q.Model, &q.USD, &q.Prose)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -97,7 +104,7 @@ func (st *Store) ReserveFollowSummary(q FollowSummary, now time.Time, cap float6
 		// An approved quote for already summarized work returns the retained
 		// receipt without spending again, even after a client lost its ID.
 		err = tx.QueryRow(`SELECT model, usd, prose FROM follow_summaries
-			WHERE ws=? AND task=? AND person=? AND rev=? AND state='done'`, q.WS, q.Task, q.Person, q.Rev).
+			WHERE ws=? AND task=? AND person=? AND rev=? AND state='done'`, q.WS, q.Object, q.Person, q.Rev).
 			Scan(&q.Model, &q.USD, &q.Prose)
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -156,5 +163,5 @@ func (st *Store) SettleFollowSummary(q FollowSummary) error {
 }
 
 func (st *Store) FollowSummaryCurrent(q FollowSummary) bool {
-	return st.wsTx(func(tx *sql.Tx) error { return summaryTask(tx, q) }) == nil
+	return st.wsTx(func(tx *sql.Tx) error { return summaryRevision(tx, q) }) == nil
 }

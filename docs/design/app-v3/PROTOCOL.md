@@ -1564,8 +1564,8 @@ stop or move it".
 | `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
 | `follows.set` | `kind, id, on, rev, seen?` | Subscription, current revision and read position |
 | `follows.changes` | `kind, id` | Subscription and unread thread changes |
-| `follows.summary.quote` | `kind:"task", id, model, rev` | Estimate with quote ID, revision and expiry |
-| `follows.summary.get` | `kind:"task", id, quote_id, approved, rev` | Cached or newly generated prose, revision and charged spend |
+| `follows.summary.quote` | `kind, id, model, rev` | Estimate with quote ID, revision and expiry |
+| `follows.summary.get` | `kind, id, quote_id, approved, rev` | Cached or newly generated prose, revision and charged spend |
 | `work.next_attention` | none | The viewer's next item in `{next?}` |
 | `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
 
