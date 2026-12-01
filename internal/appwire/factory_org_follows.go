@@ -77,7 +77,7 @@ func init() {
 		Rev     *int `json:"rev"`
 		Version int  `json:"version"`
 	}
-	request := func(p summaryParams, suffix string, body any) (OrgRequest, error) {
+	request := func(p summaryParams, draft api.FollowSummaryDraft, suffix string, body any) (OrgRequest, error) {
 		path, err := p.path()
 		if err != nil {
 			return OrgRequest{}, err
@@ -87,10 +87,14 @@ func init() {
 		}
 		path += suffix
 		if p.Kind == "page" || p.Kind == "document" {
-			if p.Version <= 0 {
-				return OrgRequest{}, Errorf(CodeBadParams, "version is required for a page or document summary")
+			if draft.DraftRevision == nil {
+				if p.Version <= 0 {
+					return OrgRequest{}, Errorf(CodeBadParams, "version or draft_revision is required for a page or document summary")
+				}
+				path += "?" + url.Values{"version": {strconv.Itoa(p.Version)}}.Encode()
+			} else if p.Version != 0 {
+				return OrgRequest{}, Errorf(CodeBadParams, "choose a saved version or a live draft")
 			}
-			path += "?" + url.Values{"version": {strconv.Itoa(p.Version)}}.Encode()
 		}
 		rev, err := orgRev(*p.Rev, true)
 		return OrgRequest{Method: http.MethodPost, Path: path, Body: body, IfMatch: rev}, err
@@ -101,7 +105,7 @@ func init() {
 	}
 	const quote = "follows.summary.quote"
 	methods[quote] = orgMethod[quoteParams, api.FollowSummaryQuote](quote, func(p quoteParams) (OrgRequest, error) {
-		return request(p.summaryParams, "/summary/quote", p.FollowSummaryQuoteRequest)
+		return request(p.summaryParams, p.FollowSummaryDraft, "/summary/quote", p.FollowSummaryQuoteRequest)
 	})
 	type getParams struct {
 		summaryParams
@@ -109,6 +113,6 @@ func init() {
 	}
 	const get = "follows.summary.get"
 	methods[get] = orgMethod[getParams, api.FollowSummaryResult](get, func(p getParams) (OrgRequest, error) {
-		return request(p.summaryParams, "/summary", p.FollowSummaryGet)
+		return request(p.summaryParams, p.FollowSummaryDraft, "/summary", p.FollowSummaryGet)
 	})
 }

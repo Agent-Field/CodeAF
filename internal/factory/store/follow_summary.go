@@ -32,6 +32,8 @@ type FollowSummary struct {
 	ID, WS, Object, Person, Model, Prose string
 	Kind                                 string
 	Version                              int
+	DraftRevision                        *int64
+	DraftDigest                          string
 	Rev                                  int
 	USD                                  float64
 }
@@ -40,6 +42,9 @@ type FollowSummary struct {
 // immutable version whose words were approved. Keep separate cache entries
 // even when saving a version did not advance the metadata revision.
 func (q FollowSummary) cacheKey() string {
+	if q.DraftRevision != nil {
+		return q.Object + "@draft:" + strconv.FormatInt(*q.DraftRevision, 10) + ":" + q.DraftDigest
+	}
 	if q.Version != 0 {
 		return q.Object + "@" + strconv.Itoa(q.Version)
 	}
@@ -80,7 +85,7 @@ func summaryRevision(tx *sql.Tx, q FollowSummary) error {
 	case actual != q.Rev:
 		return ErrTaskStale
 	}
-	if page != "" {
+	if page != "" && q.DraftRevision == nil {
 		var latest int
 		if err := tx.QueryRow(`SELECT coalesce(max(version),0) FROM page_versions WHERE ws=? AND page=?`, q.WS, page).Scan(&latest); err != nil {
 			return err

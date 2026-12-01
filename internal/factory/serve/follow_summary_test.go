@@ -130,3 +130,40 @@ func TestPageAndDocumentSummaryRefuseSupersededSavedVersion(t *testing.T) {
 		t.Fatalf("summary calls = %d, result %+v", calls, out)
 	}
 }
+
+func TestDraftSummaryRequiresCurrentJournalAndExactWords(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.do(t, "owner", "PUT", "/v1/org/keys/openrouter", -1, api.OrgKeyPut{Key: testOrgKey}, 200, nil)
+	o.h.config.FollowSummaryEstimate = func(context.Context, string, string, string) (float64, error) { return .02, nil }
+	var sent []string
+	o.h.config.FollowSummary = func(_ context.Context, _, model, text string, _ float64) (string, string, float64, error) {
+		sent = append(sent, text)
+		return "Summary of the draft.", model, .01, nil
+	}
+	var file factory.WorkstreamFile
+	o.do(t, "santosh", "POST", path+"/files", -1, api.FileNew{Kind: "document", Name: "Release", BodyMD: "Saved."}, 201, &file)
+	byFile := path + "/follows/document/" + file.ID
+	o.do(t, "abir", "PUT", byFile, file.Rev, map[string]bool{"on": true}, 200, nil)
+	doc := "/v1/docs/ws/" + strings.TrimPrefix(path, "/v1/workstreams/") + "/page/" + file.PageID + "/updates"
+	o.do(t, "abir", "POST", doc, -1, api.DocUpdatePost{Update: b64("seed"), Seed: true}, 200, nil)
+	seq := int64(1)
+	text := strings.Repeat("Unsaved draft line.\n", 80) + "Include the final milestone."
+	makeDraft := func() api.FollowSummaryDraft { return api.FollowSummaryDraft{DraftRevision: &seq, DraftText: &text} }
+	var q api.FollowSummaryQuote
+	o.do(t, "abir", "POST", byFile+"/summary/quote", file.Rev, api.FollowSummaryQuoteRequest{Model: "fixture/model", FollowSummaryDraft: makeDraft()}, 200, &q)
+	changed := "Edited locally after the quote"
+	local := api.FollowSummaryDraft{DraftRevision: &seq, DraftText: &changed}
+	o.do(t, "abir", "POST", byFile+"/summary", file.Rev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true, FollowSummaryDraft: local}, 409, nil)
+	o.do(t, "santosh", "POST", doc, -1, api.DocUpdatePost{Update: b64("later draft"), BaseSeq: 1}, 200, nil)
+	o.do(t, "abir", "POST", byFile+"/summary", file.Rev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true, FollowSummaryDraft: makeDraft()}, 412, nil)
+	if len(sent) != 0 {
+		t.Fatalf("stale draft sent %d requests", len(sent))
+	}
+	seq = 2
+	o.do(t, "abir", "POST", byFile+"/summary/quote", file.Rev, api.FollowSummaryQuoteRequest{Model: "fixture/model", FollowSummaryDraft: makeDraft()}, 200, &q)
+	var out api.FollowSummaryResult
+	o.do(t, "abir", "POST", byFile+"/summary", file.Rev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true, FollowSummaryDraft: makeDraft()}, 200, &out)
+	if len(sent) != 1 || sent[0] != text || out.DraftRevision == nil || *out.DraftRevision != 2 {
+		t.Fatalf("sent %d requests, got %+v", len(sent), out)
+	}
+}
