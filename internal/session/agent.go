@@ -102,6 +102,7 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 		config.ConversationModels = &pair
 	}
 	config.JobBudget = a.jobBudgetOf()
+	config.ModelSpendGuard = a.config.ModelSpendGuard
 	// THE CHILD ACTS FOR THE SAME AGENT. A task worker hangs its own fragment
 	// off the agent's DID (agent_identity.go); any other child acts as its
 	// builder does.

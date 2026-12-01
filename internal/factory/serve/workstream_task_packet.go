@@ -174,7 +174,7 @@ type packetPart struct {
 // and the words of every input, inlined up to taskPacketBytes. A part that
 // cannot be read is named with why, never dropped silently. It answers the
 // packet and the names of what it inlined.
-func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words string) (string, []string) {
+func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words string, extra ...factory.TaskBriefInput) (string, []string) {
 	t, err := d.task(ctx, task)
 	if err != nil {
 		return words, nil
@@ -232,7 +232,7 @@ func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words stri
 
 	var parts []packetPart
 	var used []string
-	for _, in := range packetInputs(t) {
+	for _, in := range append(packetInputs(t), extra...) {
 		ps, names := h.inputParts(ctx, d, in, current)
 		parts = append(parts, ps...)
 		used = append(used, names...)

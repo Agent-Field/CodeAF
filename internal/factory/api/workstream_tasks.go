@@ -163,3 +163,24 @@ type TaskFollow struct {
 type TaskFollowState struct {
 	Following bool `json:"following"`
 }
+
+// TaskRetry specifies the inputs approved for a new attempt on a failed task.
+type TaskRetry struct {
+	Model   string   `json:"model"`
+	CapUSD  float64  `json:"cap_usd"`
+	FileIDs []string `json:"file_ids,omitempty"`
+	Scope   string   `json:"scope"`
+	QuoteID string   `json:"quote_id,omitempty"`
+}
+
+type TaskRetryEstimate struct {
+	QuoteID   string    `json:"quote_id"`
+	USD       float64   `json:"usd"`
+	CapUSD    float64   `json:"cap_usd"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type TaskRetryResult struct {
+	Task    WorkstreamTask           `json:"task"`
+	Attempt factory.TaskRetryAttempt `json:"attempt"`
+}

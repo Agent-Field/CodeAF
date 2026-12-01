@@ -1,0 +1,98 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+func TestTaskRetryRequiresExactApprovalAndKeepsFailedAttempt(t *testing.T) {
+	o, path := taskOrg(t, "view")
+	runs := make(chan AgentTurn, 2)
+	o.serverMode(t, func(_ context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		runs <- turn
+		return AgentTurnEnd{}, errors.New("provider failed")
+	})
+	o.h.config.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
+		return 0.05, nil
+	}
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Build the report", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "running"}, 200, nil)
+	var failed api.WorkstreamTask
+	waitFor(t, func() bool {
+		o.do(t, "santosh", "GET", url, -1, nil, 200, &failed)
+		return failed.State == factory.TaskFailed
+	})
+	first := <-runs
+
+	body := map[string]any{"model": "test/retry", "cap_usd": 0.10, "scope": "project"}
+	var quote struct {
+		QuoteID string `json:"quote_id"`
+	}
+	o.do(t, "abir", "POST", url+"/retry/estimate", failed.Rev, body, 403, nil)
+	o.do(t, "santosh", "POST", url+"/retry/estimate", task.Rev, body, 412, nil)
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, body, 200, &quote)
+	if quote.QuoteID == "" {
+		t.Fatal("estimate returned no quote")
+	}
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, body, 409, nil)
+	body["quote_id"] = quote.QuoteID
+	body["model"] = "test/changed"
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, body, 409, nil)
+
+	body["model"] = "test/retry"
+	var retry struct {
+		Task api.WorkstreamTask `json:"task"`
+	}
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, body, 200, &retry)
+	if retry.Task.Owner != task.Owner || retry.Task.State != factory.TaskRunning || retry.Task.Rev != failed.Rev+1 {
+		t.Fatalf("retry task = %+v", retry.Task)
+	}
+	second := <-runs
+	if second.Model != "test/retry" || second.Dir == first.Dir {
+		t.Fatalf("retry model = %q, reused attempt directory = %t", second.Model, second.Dir == first.Dir)
+	}
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, body, 412, nil)
+
+	var events api.WorkstreamTaskEvents
+	o.do(t, "santosh", "GET", url+"/events", -1, nil, 200, &events)
+	for _, event := range events.Events {
+		if event.Text == "Retrying task after failure: "+failed.StateReason {
+			return
+		}
+	}
+	t.Fatalf("prior failure missing from event thread: %+v", events.Events)
+}
+
+func TestTaskRetryRefusesExpiredAndOverBudgetQuotes(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.h.config.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
+		return 0.05, nil
+	}
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Build the report", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	var failed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "failed"}, 200, &failed)
+	input := api.TaskRetry{Model: "test/retry", CapUSD: 0.01, Scope: "project"}
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 422, nil)
+	input.CapUSD = 0.10
+	o.do(t, "abir", "POST", url+"/retry/estimate", failed.Rev, input, 403, nil)
+	input.FileIDs = []string{"file_other_project"}
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 422, nil)
+	input.FileIDs = nil
+	var quote api.TaskRetryEstimate
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 200, &quote)
+	o.now = o.now.Add(2 * time.Minute)
+	input.QuoteID = quote.QuoteID
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, input, 409, nil)
+	var read api.WorkstreamTask
+	o.do(t, "santosh", "GET", url, -1, nil, 200, &read)
+	if read.Rev != failed.Rev || read.Owner != failed.Owner || len(read.RetryAttempts) != 0 {
+		t.Fatalf("refused retry changed the task: %+v", read)
+	}
+}

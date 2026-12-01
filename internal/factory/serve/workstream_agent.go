@@ -70,7 +70,8 @@ type AgentTurn struct {
 	Turn, Asker string
 	Text        string
 	// Model overrides the configured model for this turn only.
-	Model string
+	Model       string
+	SpendCapUSD float64
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
