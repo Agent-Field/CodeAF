@@ -522,13 +522,24 @@ func factoryPricedTextModel(ctx context.Context, profile, key, model string) (ca
 }
 
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the
-// factory's default model, else this server's own model, else the bottom rung
-// every headless seat stands on, read for the agent's own profile.
+// host's one-model pin, which every factory text call runs on; else the
+// factory's default model; else the chat model saved on this server; else this
+// server's own model; else the bottom rung every headless seat stands on, read
+// for the agent's own profile.
 func factoryWorkstreamAgentModel(st *store.Store, load func() (config.Config, error), profileDir string) string {
+	if pin := factoryWorkerParent(); pin.OneModel && strings.TrimSpace(pin.Model) != "" {
+		return strings.TrimSpace(pin.Model)
+	}
 	if st != nil {
 		if spending, err := st.Spending(); err == nil && strings.TrimSpace(spending.DefaultModel) != "" {
 			return spending.DefaultModel
 		}
+	}
+	// THE SAVED CHOICE IS READ ON ITS OWN: the server's profile keeps no key
+	// when the organization's key lives in its store, and a load that fails
+	// for want of one fell through to the built-in default.
+	if saved := config.ChatModelAt(config.ProfileDir()); saved != "" {
+		return saved
 	}
 	if load != nil {
 		if settings, err := load(); err == nil && strings.TrimSpace(settings.Model) != "" {
