@@ -12,19 +12,11 @@ import (
 
 const chatPictureUSDLimit = 0.25
 
-// This is a capability, not a choice of default model. Google documents
-// 1,120 image tokens at the Lite route's only resolution (1K). Its native
-// output token limit also limits the number of images, so a cap below 2,240
-// can return at most one. Reference images are outside this bound.
-func hasBoundedChatPicture(model string) bool {
-	return model == "google/gemini-3.1-flash-lite-image"
-}
-
 func boundedChatPicture(model, size, aspect string, count, refs int, prompt string, rates []catalog.ChatImageRates) (provider.ChatImageLimit, *float64) {
-	if !hasBoundedChatPicture(model) || !strings.EqualFold(size, "1K") || aspect != "1:1" || count != 1 || refs != 0 {
+	imageTokens, maxOutput := catalog.FixedChatImageTokens(model)
+	if imageTokens == 0 || !strings.EqualFold(size, "1K") || aspect != "1:1" || count != 1 || refs != 0 {
 		return provider.ChatImageLimit{}, nil
 	}
-	const imageTokens, maxOutput = 1120, 2048
 	input, err := provider.QuotedPromptTokenBound([]ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: prompt}}}})
 	if err != nil {
 		return provider.ChatImageLimit{}, nil
@@ -35,7 +27,7 @@ func boundedChatPicture(model, size, aspect string, count, refs int, prompt stri
 		if r.Provider != "google-vertex/global" && r.Provider != "google-ai-studio" {
 			continue
 		}
-		usd := float64(input)*r.Prompt + imageTokens*r.Image + maxOutput*r.Completion
+		usd := float64(input)*r.Prompt + float64(imageTokens)*r.Image + float64(maxOutput)*r.Completion
 		if !(usd >= 0 && usd <= chatPictureUSDLimit) {
 			continue
 		}
@@ -48,7 +40,7 @@ func boundedChatPicture(model, size, aspect string, count, refs int, prompt stri
 }
 
 func (b *appBackend) quoteChatPicturePrice(model string, p appwire.ChatPictureQuoteParams, prompt string) (string, *float64, provider.ChatImageLimit) {
-	if hasBoundedChatPicture(model) {
+	if imageTokens, _ := catalog.FixedChatImageTokens(model); imageTokens != 0 {
 		load := b.pictureChatRates
 		if load == nil {
 			load = b.openRouterChatPictureRates

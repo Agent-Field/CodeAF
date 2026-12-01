@@ -29,6 +29,10 @@ import (
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
 )
 
+// geminiFlashLiteImage identifies the catalog row whose 1K output token
+// count is documented for the bounded chat-picture route.
+const geminiFlashLiteImage = "google/gemini-3.1-flash-lite-image"
+
 const (
 	TTL = 24 * time.Hour
 	// MaxCatalogBytes is the model-list response bound shared by discovery and

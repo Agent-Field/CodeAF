@@ -10,6 +10,17 @@ import (
 	"strings"
 )
 
+// FixedChatImageTokens returns the published token count and an output
+// ceiling below the cost of two images. This is catalog capability data.
+func FixedChatImageTokens(model string) (imageTokens, maxOutput int) {
+	if model == geminiFlashLiteImage {
+		// Google documents 1,120 output tokens at this model's only
+		// resolution (1K) and applies its output limit to image count.
+		return 1120, 2048
+	}
+	return 0, 0
+}
+
 // ChatImageRates is the actual chat endpoint tariff, in USD per token.
 type ChatImageRates struct {
 	Provider                  string
