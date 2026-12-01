@@ -149,7 +149,7 @@ func fetchOrgLink(ctx context.Context, client *http.Client, u *url.URL) (factory
 		return factory.OrgLinkPreview{}, err
 	}
 	req.Header.Set("Accept", "text/html")
-	req.Header.Set("User-Agent", "CodeAF-LinkPreview")
+	req.Header.Set("User-Agent", "codeaf-link-preview")
 	resp, err := client.Do(req)
 	if err != nil {
 		return factory.OrgLinkPreview{}, err
