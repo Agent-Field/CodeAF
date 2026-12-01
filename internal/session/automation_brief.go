@@ -99,6 +99,20 @@ func morningBriefFacts(ctx context.Context, project string, now time.Time) (stri
 	return out.String(), nil
 }
 
+// Resolve the profile preference once for this run. The device zone is
+// available even when the viewer has no reachable authenticated profile.
+func briefViewerTimeZone(ctx context.Context, lookup func(context.Context) (string, error)) *time.Location {
+	if lookup != nil {
+		name, err := lookup(ctx)
+		if err == nil && name != "" {
+			if loc, err := time.LoadLocation(name); err == nil {
+				return loc
+			}
+		}
+	}
+	return time.Local
+}
+
 // Compare calendar dates in the viewer's zone, including across DST changes.
 func morningBriefTime(stamp, now time.Time) string {
 	if stamp.Year() == now.Year() && stamp.YearDay() == now.YearDay() {

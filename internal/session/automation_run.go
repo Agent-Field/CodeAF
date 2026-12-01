@@ -665,7 +665,7 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 		if now.IsZero() {
 			now = time.Now()
 		}
-		brief, err = readOnlyAutomationBrief(ctx, item, now.In(automation.BriefTimeZone(r.root)))
+		brief, err = readOnlyAutomationBrief(ctx, item, now.In(briefViewerTimeZone(ctx, setup.cfg.BriefTimeZone)))
 		if err != nil {
 			return automation.Report{Outcome: automation.OutcomeYourCall, Line: err.Error()}, nil
 		}

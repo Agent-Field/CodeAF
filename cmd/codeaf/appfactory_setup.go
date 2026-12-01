@@ -510,7 +510,7 @@ func (h *appFactoryHub) showLocal(id, origin string, owned bool) error {
 	known := false
 	for _, row := range h.rows {
 		if row.Local && row.ID != id {
-			h.removeFactorySessionLocked(row.ID)
+			delete(h.sessions, row.ID)
 			continue
 		}
 		if row.ID == id {
@@ -534,7 +534,7 @@ func (h *appFactoryHub) showLocal(id, origin string, owned bool) error {
 func (h *appFactoryHub) releaseLocal(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.removeFactorySessionLocked(id)
+	delete(h.sessions, id)
 }
 
 // closeLocalFactory ends what start began. It is idempotent and runs before

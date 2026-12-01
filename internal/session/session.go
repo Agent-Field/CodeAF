@@ -1409,6 +1409,9 @@ type TaskLanding struct {
 }
 
 type Config struct {
+	// BriefTimeZone reads the run's authenticated profile preference on demand.
+	BriefTimeZone func(context.Context) (string, error)
+
 	// JournalHandoff admits the assembly that reserved the transcript.
 	JournalHandoff *JournalHandoff
 

@@ -140,13 +140,12 @@ type appFactoryHub struct {
 	// lock, so it is never called with mu held.
 	resume func(context.Context)
 
-	mu        sync.Mutex
-	briefZone briefZoneOrdering
-	loaded    bool
-	rows      []appFactoryRow
-	sessions  map[string]appFactorySession
-	signIns   map[string]*appFactorySignIn
-	links     map[string]*appFactoryLink
+	mu       sync.Mutex
+	loaded   bool
+	rows     []appFactoryRow
+	sessions map[string]appFactorySession
+	signIns  map[string]*appFactorySignIn
+	links    map[string]*appFactoryLink
 	// checkCaps remembers, per origin, whether a factory advertised
 	// access_check_post. It holds no secret, expires with a flow's life and is
 	// bounded by appwire.MaxFactoryFlows.
@@ -517,7 +516,7 @@ func (h *appFactoryHub) holdAt(id, url, token string, lives time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.closed {
-		h.setFactorySessionLocked(id, s)
+		h.sessions[id] = s
 		h.keepSessionLocked(id, url, s)
 		// A different caller does not inherit an invitation held for the last.
 		if h.linkSt != nil {
@@ -1122,7 +1121,7 @@ func (b *appBackend) FactoryDetach(_ context.Context, id string) error {
 		return appwire.Errorf(appwire.CodeNotFound, "no such factory")
 	}
 	h.rows = kept
-	h.removeFactorySessionLocked(id)
+	delete(h.sessions, id)
 	delete(h.devices, id)
 	h.forgetDeviceLocked(id)
 	delete(h.seen, id)
@@ -1490,7 +1489,7 @@ func (h *appFactoryHub) accessWith(ctx context.Context, caller, link string, ask
 		h.holdDeviceLocked(id, out.DeviceToken)
 		// An explicit completed sign-in changes the caller, including when a
 		// local authority was previously reached through its operator bearer.
-		h.setFactorySessionLocked(id, appFactorySession{token: granted})
+		h.sessions[id] = appFactorySession{token: granted}
 		h.keepSessionLocked(id, origin, h.sessions[id])
 	}
 	if joined {

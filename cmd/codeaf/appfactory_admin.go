@@ -113,7 +113,7 @@ func (h *appFactoryHub) dropSession(id, token string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if s, ok := h.sessions[id]; ok && s.token == token {
-		h.removeFactorySessionLocked(id)
+		delete(h.sessions, id)
 		h.dropHeldLocked(id)
 		h.forgetKeptLocked(id)
 	}

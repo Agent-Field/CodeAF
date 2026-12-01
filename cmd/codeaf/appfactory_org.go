@@ -16,14 +16,13 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
-	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
 
 var _ appwire.FactoryOrg = (*appBackend)(nil)
 
-// FactoryOrgCall forwards req. A read that cannot reach the server is
+// FactoryOrgCall sends req once. A read that cannot reach the server is
 // unreachable; a write that may have left is uncertain, never retried. A 2xx
 // answer is decoded into out (a 204 leaves it as it is).
 func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.OrgRequest, out any) error {
@@ -69,12 +68,6 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	client := h.client
 	if req.Timeout > client.Timeout {
 		client = &http.Client{Transport: client.Transport, Timeout: req.Timeout, CheckRedirect: client.CheckRedirect, Jar: client.Jar}
-	}
-	profile, isZone := out.(*factory.PersonTimeZone)
-	isZone = isZone && token != "" && req.Path == "/v1/me/time-zone"
-	var zoneRequest briefZoneRequest
-	if isZone {
-		zoneRequest = h.beginBriefZone(row.ID, token, write)
 	}
 	resp, err := client.Do(r)
 	if err != nil {
@@ -129,9 +122,6 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 			return appwire.Errorf(appwire.CodeUncertain, "the organization did not confirm the change; read it again before trying again")
 		}
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
-	}
-	if isZone && !h.confirmBriefZone(row.ID, token, zoneRequest, profile.TimeZone, write) && !write {
-		return appwire.Errorf(appwire.CodeConflict, "the time zone selection changed while this was loading; read it again")
 	}
 	return nil
 }

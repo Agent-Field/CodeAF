@@ -46,20 +46,27 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		t.Fatal("editing the action removed the ratified project binding")
 	}
 	item.Status = status
-	runner := NewAutomationRunner(func(workspace string) (Config, error) {
-		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask"}, nil
-	}, store.Root()).(*automationRunner)
 	zone := time.Local
-	if status == automation.StatusPaused {
-		var err error
-		zone, err = time.LoadLocation("Asia/Kolkata")
+	var savedZone string
+	var lookupErr error
+	switch status {
+	case automation.StatusActive:
+		savedZone, lookupErr = "Asia/Kolkata", fmt.Errorf("factory unavailable")
+	case automation.StatusPaused:
+		savedZone = "Asia/Kolkata"
+		zone, err = time.LoadLocation(savedZone)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := automation.SaveBriefZone(store.Root(), automation.BriefZone{Zone: zone.String()}); err != nil {
-			t.Fatal(err)
-		}
 	}
+	lookups := 0
+	runner := NewAutomationRunner(func(workspace string) (Config, error) {
+		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask",
+			BriefTimeZone: func(context.Context) (string, error) {
+				lookups++
+				return savedZone, lookupErr
+			}}, nil
+	}, store.Root()).(*automationRunner)
 	// Construct the two dates in the viewer's zone before storing the task in UTC.
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, zone)
 	stamp := time.Date(2026, 12, 1, 15, 30, 0, 0, zone)
@@ -98,6 +105,9 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	result, err := runner.Work(t.Context(), item, automation.Run{ID: 1, AutomationID: item.ID, Started: now, Due: now.AddDate(0, 0, -1)}, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if lookups != 1 {
+		t.Fatalf("expected one fresh profile lookup, got %d", lookups)
 	}
 	if result.Outcome != automation.OutcomeDone || !strings.Contains(result.Detail, "cobalt release is complete") || len(tools) != 0 {
 		t.Fatalf("read-only brief did not finish with an empty tool belt: result=%+v tools=%v", result, tools)

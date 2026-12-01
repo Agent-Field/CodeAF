@@ -58,9 +58,6 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 		t.Fatal(err)
 	}
 	store := automationStoreFor(t)
-	if err := automation.SaveBriefZone(store.Root(), automation.BriefZone{Zone: zone.String()}); err != nil {
-		t.Fatal(err)
-	}
 	item, err := store.Create(automation.Automation{
 		Title: "Morning brief", Workstream: "the-project", Workspace: t.TempDir(),
 		CreatedBy: automation.PersonCreator(), AnswersIn: automation.ScopeNotHere,
@@ -78,7 +75,7 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
 		return Config{Workspace: workspace, ProfileDir: t.TempDir(), ApprovalPosture: "ask",
 			Model: liveMorningBriefModel, APIKey: liveMorningBriefKey, BaseURL: config.DefaultBaseURL,
-			ContextWindow: 1_048_576}, nil
+			ContextWindow: 1_048_576, BriefTimeZone: func(context.Context) (string, error) { return zone.String(), nil }}, nil
 	}, store.Root())
 	attempts := &morningBriefLiveAttempts{}
 	ctx, err := provider.WithActualAttemptObserver(t.Context(), attempts)

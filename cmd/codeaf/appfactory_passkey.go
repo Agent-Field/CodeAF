@@ -322,7 +322,7 @@ func (b *appBackend) FactoryPasskeyPoll(ctx context.Context, p appwire.FactoryPa
 	if lives > 0 {
 		s.expires = h.now().Add(lives)
 	}
-	h.setFactorySessionLocked(id, s)
+	h.sessions[id] = s
 	h.keepSessionLocked(id, f.origin, s)
 	if err := h.attachLocked(id, f.origin, name); err != nil {
 		return appwire.FactoryPasskeyPolled{}, err
