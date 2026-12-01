@@ -44,7 +44,7 @@ func init() {
 		return OrgRequest{Method: http.MethodGet, Path: path + "/output"}, err
 	})
 
-	methods[methodCrewsOrganizeApply] = orgMethod[OrganizeFilesParams, OrgWorkstreamFiles](methodCrewsOrganizeApply, func(p OrganizeFilesParams) (OrgRequest, error) {
+	methods[methodCrewsOrganizeApply] = orgMethod[OrganizeFilesParams, api.OrganizeFilesResult](methodCrewsOrganizeApply, func(p OrganizeFilesParams) (OrgRequest, error) {
 		if !p.Confirmed {
 			return OrgRequest{}, Errorf(CodeBadParams, "confirm the proposed file moves")
 		}

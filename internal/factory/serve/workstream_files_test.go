@@ -314,9 +314,12 @@ func TestOrganizePrivateChatOutputsResolveOnlyForSourceReaders(t *testing.T) {
 	o.do(t, "santosh", "POST", source, -1, api.FileNew{Kind: "link", Name: "Private output title", URL: "https://example.com/private-output", FromChat: "private-chat-id"}, 201, &file)
 	p := api.OrganizeFiles{FilesMove: api.FilesMove{Files: []string{file.ID}, To: dst.ID},
 		SourceRev: src.Rev, DestinationRev: dst.Rev, Revisions: map[string]int{file.ID: file.Rev}, Confirmed: true}
-	var moved api.WorkstreamFiles
+	var moved api.OrganizeFilesResult
 	o.do(t, "santosh", "POST", source+"/organize", -1, p, 200, &moved)
 	alias := fileNamed(t, moved.Files, "Chat output")
+	if len(moved.Receipts) != 1 || moved.Receipts[0].SourceFile != file.ID || moved.Receipts[0].File != alias.ID || moved.Receipts[0].Action != "linked" {
+		t.Fatalf("output link receipt = %+v", moved.Receipts)
+	}
 	if alias.FromChat != "" || alias.Target != nil || alias.URL != "" || alias.ID == file.ID {
 		t.Fatalf("private metadata escaped to the destination: %+v", alias)
 	}

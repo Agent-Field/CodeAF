@@ -933,6 +933,18 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	if len(movedFiles) > 0 {
 		h.recordSpaceMove(r, ws, other, v, movedFiles, undo, now)
 	}
+	if guard != nil {
+		result := api.OrganizeFilesResult{WorkstreamFiles: out, Receipts: make([]api.OrganizedFileReceipt, 0, len(ids))}
+		for i, f := range out.Files {
+			action := "moved"
+			if f.ID != ids[i] {
+				action = "linked"
+			}
+			result.Receipts = append(result.Receipts, api.OrganizedFileReceipt{SourceFile: ids[i], File: f.ID, Rev: f.Rev, Action: action})
+		}
+		h.write(w, http.StatusOK, result)
+		return
+	}
 	h.write(w, http.StatusOK, out)
 }
 
