@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -51,8 +52,8 @@ func (h *Handler) v2Routes() {
 // row is built rather than being trimmed from the result. Repository
 // visibility still bounds the job ids and checkouts of the caller's own rows.
 func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error) {
-	caller := h.machineViewer(r)
-	if caller == "" || (owner != "" && factory.NormalizeHandle(owner) != caller) {
+	owners := h.machineOwners(r, h.machineViewer(r))
+	if len(owners) == 0 || (owner != "" && !slices.Contains(owners, factory.NormalizeHandle(owner))) {
 		return []api.Runner{}, nil
 	}
 	held, err := h.leases()
@@ -72,7 +73,7 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 	h.workers.mu.RUnlock()
 	by := map[string]*api.Runner{}
 	for _, row := range rows {
-		if factory.NormalizeHandle(row.Worker.Handle) != caller {
+		if !slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
 			continue
 		}
 		key := row.Worker.Handle + "\x00" + row.Worker.Machine

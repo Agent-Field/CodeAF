@@ -235,7 +235,7 @@ func (h *Handler) person(w http.ResponseWriter, r *http.Request) {
 	// Another person's card keeps its job counts and status, never a machine.
 	var machines []api.Machine
 	if h.machineViewer(r) == handle {
-		if machines, err = h.viewerMachines(handle); h.failed(w, err) {
+		if machines, err = h.viewerMachines(h.machineOwners(r, handle)); h.failed(w, err) {
 			return
 		}
 	}
