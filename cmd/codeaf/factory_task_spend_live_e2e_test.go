@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -22,22 +24,26 @@ import (
 )
 
 func TestLiveTaskSpendAppearsOnTaskRead(t *testing.T) {
-	liveTaskSpend(t, liveFactoryModel, "", false)
+	liveTaskSpend(t, liveFactoryModel, "", false, false)
 }
 
 func TestLiveTaskRetryUsesApprovedModel(t *testing.T) {
-	liveTaskSpend(t, liveFactoryModel, "retry", false)
+	liveTaskSpend(t, liveFactoryModel, "retry", false, false)
 }
 
 func TestLiveTaskRetryOnFilesUsesApprovedModel(t *testing.T) {
-	liveTaskSpend(t, liveFactoryModel, "files", false)
+	liveTaskSpend(t, liveFactoryModel, "files", false, false)
 }
 
 func TestLiveRestrictedCrewSpendUsesExactModel(t *testing.T) {
-	liveTaskSpend(t, "deepseek/deepseek-v4.1-flash-1017", "", true)
+	liveTaskSpend(t, "deepseek/deepseek-v4.1-flash-1017", "", true, false)
 }
 
-func liveTaskSpend(t *testing.T, model string, retry string, restrictedCrew bool) {
+func TestLiveWorkstreamFailureSettlesTaskDetailAndList(t *testing.T) {
+	liveTaskSpend(t, liveFactoryModel, "", false, true)
+}
+
+func liveTaskSpend(t *testing.T, model string, retry string, restrictedCrew, failedRun bool) {
 	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skip("opt in to the priced OpenRouter check")
@@ -58,13 +64,28 @@ func liveTaskSpend(t *testing.T, model string, retry string, restrictedCrew bool
 	seam := factory.Seam{GitHub: func(context.Context) (factory.GitHubLink, error) {
 		return factory.GitHubLink{Login: "owner"}, nil
 	}}
+	runner := factoryWorkstreamAgent(st, func() (config.Config, error) {
+		return config.Config{Model: model}, nil
+	})
+	if failedRun {
+		liveRunner := runner
+		runner = func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
+			// Dispatch to the real model, then simulate a terminal failure.
+			// The fixture removes the tool so the model cannot settle the task.
+			turn.Door = nil
+			end, err := liveRunner(ctx, turn)
+			if err == nil {
+				err = errors.New("fixture: task runner failed after dispatch")
+			}
+			end.Transient = false
+			return end, err
+		}
+	}
 	h := serve.New(seam, serve.Config{
 		Mode: api.FactoryTeam, Name: "Task spend check", Address: "https://factory.test",
 		AccessToken: "test-floor-token", TokensPath: filepath.Join(dir, "tokens.json"), Store: st,
 		TaskCommentEstimate: factoryTaskCommentEstimate(dir),
-		WorkstreamAgent: factoryWorkstreamAgent(st, func() (config.Config, error) {
-			return config.Config{Model: model}, nil
-		}),
+		WorkstreamAgent:     runner,
 	})
 	t.Cleanup(h.Close)
 	call := func(method, path string, rev int, body, out any, want int) {
@@ -137,6 +158,17 @@ func liveTaskSpend(t *testing.T, model string, retry string, restrictedCrew bool
 		var read api.WorkstreamTask
 		call(http.MethodGet, path, -1, nil, &read, http.StatusOK)
 		if read.SpendUSD != nil && *read.SpendUSD > 0 {
+			if failedRun {
+				if read.State == factory.TaskRunning {
+					continue
+				}
+				var listed api.WorkstreamTasks
+				call(http.MethodGet, project+"/tasks", -1, nil, &listed, http.StatusOK)
+				i := slices.IndexFunc(listed.Tasks, func(task api.WorkstreamTask) bool { return task.ID == read.ID })
+				if read.State != factory.TaskFailed || i < 0 || listed.Tasks[i].State != read.State || listed.Tasks[i].Rev != read.Rev {
+					t.Fatalf("detail state=%s revision=%d, list=%+v", read.State, read.Rev, listed.Tasks)
+				}
+			}
 			if retry == "files" && (read.RetryTrigger == nil || read.RetryTrigger.State != "fired" || len(read.RetryAttempts) != 1) {
 				t.Fatal("the trigger did not record exactly one execution")
 			}

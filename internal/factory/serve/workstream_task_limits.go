@@ -232,7 +232,7 @@ func retryLine() string {
 
 // retryTaskRun gives a run cut by a model error that may pass its one more
 // try, once taskRetryAfter has gone by, if its task still says running.
-func (h *Handler) retryTaskRun(r pendingRun, cause error) {
+func (h *Handler) retryTaskRun(r pendingRun, generation int, cause error) {
 	ws := r.ws
 	stamp := h.clock().UTC().Format(time.RFC3339Nano)
 	_ = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
@@ -249,12 +249,16 @@ func (h *Handler) retryTaskRun(r pendingRun, cause error) {
 		}
 		door := &agentDoor{h: h, id: ws.ID, asker: r.starter, wrote: &taskWrites{}}
 		t, err := door.task(context.Background(), r.key.task)
-		if err != nil || t.State != factory.TaskRunning {
+		if err != nil {
+			h.finishTaskRun(door, r.key.task, generation, cause)
+			return
+		}
+		if t.State != factory.TaskRunning {
 			return
 		}
 		r.retried = true
-		if err := h.admitTaskRun(r); err != nil && !errors.Is(err, errTaskBusy) {
-			h.finishTaskRun(door, t.ID, cause)
+		if err := h.admitTaskRunAfter(r, generation); err != nil && !errors.Is(err, errTaskBusy) && !errors.Is(err, errSettledElsewhere) {
+			h.finishTaskRun(door, t.ID, generation, cause)
 		}
 	})
 }

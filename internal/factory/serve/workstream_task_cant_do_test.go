@@ -90,7 +90,7 @@ func TestAnAgentThatCannotDoATaskAsksTheOwnerInsteadOfFailing(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.wrote = &taskWrites{}
-	o.h.finishTaskRun(d, errID, context.DeadlineExceeded)
+	o.h.finishTaskRun(d, errID, 0, context.DeadlineExceeded)
 	if got, _ := d.task(ctx, errID); got.State != factory.TaskFailed || !strings.Contains(got.StateReason, "could not finish") {
 		t.Fatalf("a run that broke off is %q (%q), want Failed", got.State, got.StateReason)
 	}
