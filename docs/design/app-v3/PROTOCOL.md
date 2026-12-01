@@ -1564,12 +1564,14 @@ stop or move it".
 | `follows.list` | none | The viewer's visible task subscriptions in `{follows}` |
 | `follows.set` | `kind:"task", id, on, rev` | Subscription, current revision and read position |
 | `follows.changes` | `kind:"task", id` | Subscription and unread thread changes |
+| `follows.summary.quote` | `kind:"task", id, model, rev` | Estimate with quote ID, revision and expiry |
+| `follows.summary.get` | `kind:"task", id, quote_id, approved, rev` | Cached or newly generated prose, revision and charged spend |
 | `work.next_attention` | none | The viewer's next item in `{next?}` |
 | `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
 
 These methods require the corresponding hello capability:
 `afi_turn_effects`, `afi_task_policy`, `afi_reply_preferences`,
-`task_follows` or `work_next_attention`. A task creation may be undone for
+`task_follows`, `follow_summary` or `work_next_attention`. A task creation may be undone for
 30 seconds at its original revision, while Up next and without dependents.
 Policy and preference writes send `If-Match` and use revision zero before
 the first save. Follow writes carry the task revision. Attention estimates

@@ -8,6 +8,7 @@ import (
 )
 
 const FeatureTaskFollows = "task_follows"
+const FeatureFollowSummary = "follow_summary"
 
 type followsListParams struct {
 	OrgConn
@@ -59,5 +60,36 @@ func init() {
 	methods[changes] = orgMethod[followObjectParams, api.FollowChanges](changes, func(p followObjectParams) (OrgRequest, error) {
 		path, err := p.path()
 		return OrgRequest{Method: http.MethodGet, Path: path + "/changes"}, err
+	})
+	type summaryParams struct {
+		followObjectParams
+		Rev *int `json:"rev"`
+	}
+	request := func(p summaryParams, suffix string, body any) (OrgRequest, error) {
+		path, err := p.path()
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Rev == nil {
+			return OrgRequest{}, Errorf(CodeBadParams, "rev is required")
+		}
+		rev, err := orgRev(*p.Rev, true)
+		return OrgRequest{Method: http.MethodPost, Path: path + suffix, Body: body, IfMatch: rev}, err
+	}
+	type quoteParams struct {
+		summaryParams
+		api.FollowSummaryQuoteRequest
+	}
+	const quote = "follows.summary.quote"
+	methods[quote] = orgMethod[quoteParams, api.FollowSummaryQuote](quote, func(p quoteParams) (OrgRequest, error) {
+		return request(p.summaryParams, "/summary/quote", p.FollowSummaryQuoteRequest)
+	})
+	type getParams struct {
+		summaryParams
+		api.FollowSummaryGet
+	}
+	const get = "follows.summary.get"
+	methods[get] = orgMethod[getParams, api.FollowSummaryResult](get, func(p getParams) (OrgRequest, error) {
+		return request(p.summaryParams, "/summary", p.FollowSummaryGet)
 	})
 }

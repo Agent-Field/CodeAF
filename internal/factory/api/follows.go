@@ -1,6 +1,9 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/factory"
+import (
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"time"
+)
 
 type Follow struct {
 	Kind         string `json:"kind"`
@@ -19,4 +22,28 @@ type Follows struct {
 type FollowChanges struct {
 	Follow
 	Changes []factory.WorkstreamTaskEvent `json:"changes"`
+}
+
+type FollowSummaryQuoteRequest struct {
+	Model string `json:"model"`
+}
+
+type FollowSummaryQuote struct {
+	QuoteID   string    `json:"quote_id"`
+	Rev       int       `json:"rev"`
+	Model     string    `json:"model"`
+	USD       float64   `json:"usd"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type FollowSummaryGet struct {
+	QuoteID  string `json:"quote_id"`
+	Approved bool   `json:"approved"`
+}
+
+type FollowSummaryResult struct {
+	Rev   int     `json:"rev"`
+	Model string  `json:"model"`
+	Prose string  `json:"prose"`
+	USD   float64 `json:"usd"`
 }

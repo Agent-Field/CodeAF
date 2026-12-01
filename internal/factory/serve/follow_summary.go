@@ -1,0 +1,165 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+)
+
+const dailyFollowSummaryUSD = 0.25
+
+func (h *Handler) summaryInput(w http.ResponseWriter, r *http.Request) (store.FollowSummary, string, string, bool) {
+	ws, v, t, _, ok := h.oneTask(w, r)
+	if !ok || !h.followViewer(w, r, v) {
+		return store.FollowSummary{}, "", "", false
+	}
+	rev, ok := h.ifMatch(w, r)
+	if !ok {
+		return store.FollowSummary{}, "", "", false
+	}
+	if rev != t.Rev {
+		h.taskRefused(w, store.ErrTaskStale)
+		return store.FollowSummary{}, "", "", false
+	}
+	key := h.orgModelKey()
+	if !v.canWrite(ws) || ws.ArchivedAt != nil || h.config.FollowSummary == nil || h.config.FollowSummaryEstimate == nil || key == "" {
+		h.fail(w, http.StatusForbidden, "Summaries need edit access and an enabled model route")
+		return store.FollowSummary{}, "", "", false
+	}
+	follows, err := h.config.Store.FollowedTasks(ws.ID, v.Handle)
+	if h.failed(w, err) {
+		return store.FollowSummary{}, "", "", false
+	}
+	if !follows[t.ID] {
+		h.fail(w, http.StatusNotFound, "Follow this task before generating its summary")
+		return store.FollowSummary{}, "", "", false
+	}
+	text := strings.ToValidUTF8(cutRunes(t.Title+"\n\n"+t.Request, 1000), "")
+	return store.FollowSummary{WS: ws.ID, Task: t.ID, Person: v.Handle, Rev: rev}, key, text, true
+}
+
+func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {
+	q, key, text, ok := h.summaryInput(w, r)
+	if !ok {
+		return
+	}
+	var body api.FollowSummaryQuoteRequest
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.Model == "" || !factory.ModelID(body.Model) {
+		h.fail(w, http.StatusUnprocessableEntity, "Select a model for the summary")
+		return
+	}
+	price, err := h.config.FollowSummaryEstimate(r.Context(), key, body.Model, text)
+	if err != nil || !validSummaryCost(price) || price > dailyFollowSummaryUSD {
+		h.fail(w, http.StatusUnprocessableEntity, "The selected summary model is unavailable or too expensive")
+		return
+	}
+	now := h.clock()
+	expires := now.Add(2 * time.Minute)
+	q.ID, q.Model, q.USD = h.newTaskID("summary_")(), body.Model, price
+	if h.summaryRefused(w, h.config.Store.QuoteFollowSummary(q, now, expires)) {
+		return
+	}
+	h.write(w, http.StatusOK, api.FollowSummaryQuote{QuoteID: q.ID, Rev: q.Rev, Model: q.Model, USD: q.USD, ExpiresAt: expires})
+}
+
+var errSummaryWorkstreamCap = errors.New("the workstream's spending cap has been reached")
+
+func validSummaryCost(v float64) bool { return v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v) }
+
+func (h *Handler) summaryRefused(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, store.ErrSummaryQuote), errors.Is(err, store.ErrSummaryPending):
+		h.fail(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrSummaryBudget), errors.Is(err, errSummaryWorkstreamCap), errors.Is(err, errOrgMonthlyCap):
+		h.fail(w, http.StatusPaymentRequired, err.Error())
+	default:
+		return h.taskRefused(w, err)
+	}
+	return true
+}
+
+func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
+	q, key, text, ok := h.summaryInput(w, r)
+	if !ok {
+		return
+	}
+	var body api.FollowSummaryGet
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if !body.Approved || body.QuoteID == "" {
+		h.summaryRefused(w, store.ErrSummaryQuote)
+		return
+	}
+	q.ID = body.QuoteID
+	q, err := h.config.Store.ReserveFollowSummary(q, h.clock(), dailyFollowSummaryUSD, func(quoted store.FollowSummary) error {
+		ws, found, err := h.config.Store.Workstream(quoted.WS)
+		if err != nil {
+			return err
+		}
+		v, err := h.wsViewer(r)
+		if err != nil {
+			return err
+		}
+		if !found || !v.canWrite(ws) || ws.ArchivedAt != nil {
+			return store.ErrTaskGone
+		}
+		if ws.BudgetUSD != nil {
+			spent, err := h.config.Store.WorkstreamSpend()
+			if err != nil {
+				return err
+			}
+			if spent[ws.ID]+quoted.USD >= *ws.BudgetUSD {
+				return errSummaryWorkstreamCap
+			}
+		}
+		return h.checkOrgMonthlyCap(quoted.USD)
+	})
+	if h.summaryRefused(w, err) {
+		return
+	}
+	if q.Prose == "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		prose, model, usd, runErr := h.config.FollowSummary(ctx, key, q.Model, text, q.USD)
+		cancel()
+		if model != "" {
+			q.Model = model
+		}
+		if validSummaryCost(usd) {
+			q.USD = usd
+		}
+		if runErr == nil && validSummaryCost(usd) {
+			q.Prose = strings.TrimSpace(prose)
+		}
+		if h.failed(w, h.config.Store.SettleFollowSummary(q)) {
+			return
+		}
+		if q.Prose == "" {
+			h.fail(w, http.StatusBadGateway, "The summary model did not return a summary")
+			return
+		}
+		if !h.config.Store.FollowSummaryCurrent(q) {
+			h.taskRefused(w, store.ErrTaskStale)
+			return
+		}
+		ws, v, ok := h.findWorkstream(w, r)
+		if !ok {
+			return
+		}
+		if !v.canWrite(ws) {
+			h.fail(w, http.StatusForbidden, "The current viewer cannot retrieve this summary")
+			return
+		}
+	}
+	h.write(w, http.StatusOK, api.FollowSummaryResult{Rev: q.Rev, Model: q.Model, Prose: q.Prose, USD: q.USD})
+}

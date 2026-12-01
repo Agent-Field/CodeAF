@@ -453,20 +453,28 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 // factoryTaskCommentEstimate prices one exchange using the server's model route.
 func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
 	return func(ctx context.Context, key, model, text string) (float64, error) {
-		models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
-		row, ok := models.Model(model)
-		if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
-			return 0, errors.New("the model has no text exchange price")
-		}
-		const provider = modelsource.DefaultID
-		facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
-		if !config.CrewProvidersOffAt(profile).On(provider) ||
-			!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
-			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
-			return 0, errors.New("the organization server's model route is disallowed")
+		row, err := factoryPricedTextModel(ctx, profile, key, model)
+		if err != nil {
+			return 0, err
 		}
 		return row.PromptPrice*(8000+float64(len(text))/4) + row.CompletionPrice*2000, nil
 	}
+}
+
+func factoryPricedTextModel(ctx context.Context, profile, key, model string) (catalog.Model, error) {
+	models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
+	row, ok := models.Model(model)
+	if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
+		return catalog.Model{}, errors.New("the model has no text exchange price")
+	}
+	const provider = modelsource.DefaultID
+	facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
+	if !config.CrewProvidersOffAt(profile).On(provider) ||
+		!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
+		crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
+		return catalog.Model{}, errors.New("the organization server's model route is disallowed")
+	}
+	return row, nil
 }
 
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the

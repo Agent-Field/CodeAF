@@ -9,6 +9,8 @@ import (
 )
 
 func (h *Handler) followRoutes() {
+	h.route("/v1/workstreams/{id}/follows/task/{tid}/summary/quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteFollowSummary})
+	h.route("/v1/workstreams/{id}/follows/task/{tid}/summary", map[string]http.HandlerFunc{http.MethodPost: h.getFollowSummary})
 	h.route("/v1/workstreams/{id}/follows", map[string]http.HandlerFunc{http.MethodGet: h.listFollows})
 	h.route("/v1/workstreams/{id}/follows/task/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.setFollow})
 	h.route("/v1/workstreams/{id}/follows/task/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.followChanges})
