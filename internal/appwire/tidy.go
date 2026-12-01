@@ -35,19 +35,20 @@ const (
 type Hit struct {
 	// Role is the recorded conversation role. ToolName is the recorded tool
 	// name, when known. Other result groups omit both.
-	Role       string     `json:"role,omitempty"`
-	ToolName   string     `json:"tool_name,omitempty"`
-	Kind       string     `json:"kind" enum:"agent,crew,task,message,job"`
-	ID         string     `json:"id"`
-	Agent      string     `json:"agent,omitempty"`
-	Title      string     `json:"title"`
-	Excerpt    string     `json:"excerpt,omitempty"`
-	At         *time.Time `json:"at,omitempty"`
-	Factory    string     `json:"factory,omitempty"`
-	DocumentID int        `json:"document_id,omitempty"`
-	Repo       string     `json:"repo,omitempty"`
-	Number     int        `json:"number,omitempty"`
-	State      string     `json:"state,omitempty"`
+	Role       string        `json:"role,omitempty"`
+	ToolName   string        `json:"tool_name,omitempty"`
+	Kind       string        `json:"kind" enum:"agent,crew,task,message,job"`
+	ID         string        `json:"id"`
+	Agent      string        `json:"agent,omitempty"`
+	Title      string        `json:"title"`
+	Excerpt    string        `json:"excerpt,omitempty"`
+	At         *time.Time    `json:"at,omitempty"`
+	Factory    string        `json:"factory,omitempty"`
+	DocumentID int           `json:"document_id,omitempty"`
+	Repo       string        `json:"repo,omitempty"`
+	Number     int           `json:"number,omitempty"`
+	State      string        `json:"state,omitempty"`
+	Matches    []SearchMatch `json:"matches,omitempty"`
 }
 
 // HitGroup is the hits of one kind.
@@ -198,6 +199,7 @@ var tidyMethods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
+		annotateSearchMatches(groups, strings.TrimSpace(p.Query))
 		for i := range groups {
 			groups[i].Hits = nonNil(groups[i].Hits)
 		}

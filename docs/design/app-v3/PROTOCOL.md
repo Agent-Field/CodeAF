@@ -3711,6 +3711,12 @@ A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
 result kinds omit both fields.
 
+Hits may carry `matches: [{field, start, end, section_start?}]` for
+case-insensitive query occurrences in their returned `title` or `excerpt`.
+The half-open offsets count UTF-16 code units in that field. For a message
+excerpt, `section_start` points to the enclosing Markdown heading's line
+within that same excerpt, when present. Use the hit id to open the result.
+
 With hello feature `search.jobs`, `search.all` includes a `job` group alongside
 `agent`, `crew`, `task` and `message`, including empty groups (`hits: []`).
 Each job hit has `{kind: "job", id: "<factory>#<document_id>", title,
