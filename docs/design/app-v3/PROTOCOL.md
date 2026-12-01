@@ -1553,6 +1553,28 @@ task owner's or whoever looks after the workstream's (its steward, or full acces
 anyone else gets 403 "only the task's owner or whoever looks after this workstream can
 stop or move it".
 
+| method | params in addition to `connection, ws` | result |
+|---|---|---|
+| `afi.turn.effects` | `turn, chat?` | Private creation receipts in `{effects}` |
+| `afi.turn.undo` | `turn, chat?, objects:[{id,rev}]` | Per-object results in `{outcomes}` |
+| `afi.permissions.get` | `action:"task_edits"` | Viewer mode, effective permission, revision and optional audit ID |
+| `afi.permissions.set` | `action:"task_edits", mode, rev` | Updated policy and audit ID |
+| `afi.preferences.get` | none | Viewer tone, brief length and revision |
+| `afi.preferences.set` | `tone, brief_length, rev` | Updated reply preferences |
+| `follows.list` | none | The viewer's visible task subscriptions in `{follows}` |
+| `follows.set` | `kind:"task", id, on, rev` | Subscription, current revision and read position |
+| `follows.changes` | `kind:"task", id` | Subscription and unread thread changes |
+| `work.next_attention` | none | The viewer's next item in `{next?}` |
+| `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
+
+These methods require the corresponding hello capability:
+`afi_turn_effects`, `afi_task_policy`, `afi_reply_preferences`,
+`task_follows` or `work_next_attention`. A task creation may be undone for
+30 seconds at its original revision, while Up next and without dependents.
+Policy and preference writes send `If-Match` and use revision zero before
+the first save. Follow writes carry the task revision. Attention estimates
+are omitted until the engine has three comparable observations.
+
 - Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
   which sends `PUT .../follow` and returns `{following}`. A person who can read
   a task can set this private preference. Changes to the task still use the
