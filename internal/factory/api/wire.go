@@ -647,6 +647,8 @@ type Job struct {
 	// start, for its life (factory.Item.DecidePipeline): pipeline_copy, or
 	// main's file alone when that is absent. Absent before its first start.
 	PipelineDecided bool `json:"pipeline_decided,omitempty"`
+	// SelectedPipeline is the named pipeline selected for the job, if any.
+	SelectedPipeline string `json:"selected_pipeline,omitempty"`
 	// StartRules are the ask-first and never lines the job was started under
 	// (factory.StartRules); RuleHold is the rule and file that make its
 	// approval a person's (factory.Item.RuleHold): the plan's, by a planned

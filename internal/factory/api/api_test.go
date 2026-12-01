@@ -102,6 +102,22 @@ func wire(t *testing.T, s factory.Snapshot) factory.Snapshot {
 	return ToSnapshot(q, nil)
 }
 
+func TestSelectedPipelineSurvivesSnapshotRoundTrip(t *testing.T) {
+	want := factory.Snapshot{Items: []factory.Item{
+		{ID: 1, Kind: factory.KindIssue, SelectedPipeline: "checks"},
+		{ID: 2, Kind: factory.KindIssue},
+	}}
+	got := wire(t, want)
+	if len(got.Items) != len(want.Items) {
+		t.Fatalf("items: %d, want %d", len(got.Items), len(want.Items))
+	}
+	for i, item := range got.Items {
+		if item.SelectedPipeline != want.Items[i].SelectedPipeline {
+			t.Errorf("item %d selected pipeline = %q, want %q", i, item.SelectedPipeline, want.Items[i].SelectedPipeline)
+		}
+	}
+}
+
 // TestFixtureRoundTrips: the fixture floor the TUI page is drawn from comes
 // back whole.
 func TestFixtureRoundTrips(t *testing.T) {
