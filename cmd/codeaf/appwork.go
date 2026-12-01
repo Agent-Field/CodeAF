@@ -15,6 +15,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -816,9 +817,7 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 	entry.ToolFacts = appStepFacts(step)
 	entry.ToolFacts.Task = task
 	if step.Tool == appShareTool {
-		// The share outcome is already carried by OK. Its raw receipt
-		// includes internal operation IDs and should not become display copy.
-		entry.Detail = ""
+		entry.OK, entry.Detail = appShareOutcome(step.Detail, step.OK)
 		entry.ToolFacts.Input = nil
 		entry.ToolFacts.Tail = nil
 	}
@@ -843,6 +842,51 @@ const (
 	appShareTool  = "share_deliverable"
 	appShareTitle = "Share deliverable"
 )
+
+func appShareOutcome(output string, ok *bool) (*bool, string) {
+	if ok != nil && *ok {
+		return ok, ""
+	}
+	status, reason := appShareReceiptOutcome(output)
+	if ok == nil && status != "" {
+		accepted := status == session.ShareOpAccepted
+		ok = &accepted
+	}
+	if ok == nil || *ok {
+		return ok, ""
+	}
+	reason = appDetail(redact.Secrets(reason))
+	if reason == "" {
+		reason = "The files were not shared."
+	}
+	return ok, reason
+}
+
+// The status appears ahead of file metadata, which may be clipped in a
+// trajectory. Read complete fields only and never display their raw JSON.
+func appShareReceiptOutcome(output string) (status, reason string) {
+	decoder := json.NewDecoder(strings.NewReader(output))
+	if first, err := decoder.Token(); err != nil || first != json.Delim('{') {
+		return "", ""
+	}
+	for decoder.More() {
+		field, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			break
+		}
+		switch field {
+		case "status":
+			_ = json.Unmarshal(value, &status)
+		case "reason":
+			_ = json.Unmarshal(value, &reason)
+		}
+	}
+	return status, reason
+}
 
 // Compact labels come from the registered action, without its arguments,
 // command, result, or tool identifier.

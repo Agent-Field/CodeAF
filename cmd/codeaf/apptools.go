@@ -431,7 +431,8 @@ func (b *appBackend) callEnded(a *appAgent, agent string, turn uint64, event ses
 			c.title = title
 		}
 		if event.Tool == appShareTool {
-			summary, detail = "", ""
+			_, detail = appShareOutcome(event.Output, &ok)
+			summary = ""
 		}
 		c.summary, c.detail, c.ok = summary, detail, &ok
 		c.facts.Handoff = appHandoff(event.Tool, event.Args, event.Output)

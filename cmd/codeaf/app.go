@@ -4533,6 +4533,7 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 	}
 	entry.Title = appChatToolTitle(item.Tool, item.Args, item.Hint)
 	if item.Tool == appShareTool {
+		entry.OK, entry.Detail = appShareOutcome(item.Output, entry.OK)
 		return
 	}
 	entry.Summary = redact.Secrets(item.Hint)
