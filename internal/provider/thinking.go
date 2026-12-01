@@ -247,6 +247,9 @@ func (c *Client) ceilingFor(request *ai.Request, knobs callKnobs) (int, bool) {
 	if knobs.quotedPrice != nil {
 		return *request.MaxTokens, true
 	}
+	if c.config.quotedTokens > 0 {
+		return c.config.quotedTokens, true
+	}
 	if knobs.affordable > 0 {
 		if request.MaxTokens == nil || knobs.relaxed.has(relaxMaxTokens) {
 			return knobs.affordable, true

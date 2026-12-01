@@ -409,3 +409,15 @@ Work can point to an open Ask you can answer or the next approval in a
 Factory job. The engine estimates when an approval may be ready only
 when it has at least three matching observations from jobs you can see
 in the same workstream.
+
+## Approve a summary of a followed item
+
+A connected app can request a price for summarizing a followed task,
+project, page or document in a workstream you can edit. Approve the quote
+within two minutes before Afi uses the selected model. The quote covers
+the item's current revision. For a page or document it also names the
+latest saved version, which supplies the text.
+
+An updated revision or saved version needs a new quote. A saved summary
+for the current revision can be retrieved without another charge.
+The server limits summary spending to $0.25 per viewer per UTC day.

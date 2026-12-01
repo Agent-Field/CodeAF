@@ -60,3 +60,34 @@ func TestAfiPreferencesAreRevisionedAndReachThePrivateTurn(t *testing.T) {
 		t.Fatalf("turn preferences = %+v", want)
 	}
 }
+
+func TestAfiSpendPolicyBlocksUnapprovedPrivateTurns(t *testing.T) {
+	o := newWSOrg(t)
+	ws, _, _, _ := o.orgScene(t)
+	calls := make(chan struct{}, 1)
+	o.serverMode(t, func(context.Context, AgentTurn) (AgentTurnEnd, error) {
+		calls <- struct{}{}
+		return AgentTurnEnd{}, nil
+	})
+	base := "/v1/workstreams/" + ws.ID + "/agent"
+	message := api.AgentMessageNew{Text: "Check the plan"}
+	path := base + "/permissions/spend"
+	var p api.AfiPermission
+	o.do(t, "mia", "PUT", path, 0, map[string]string{"mode": "never"}, 200, &p)
+	if p.Effective || p.EffectiveSpendCapUSD == nil || *p.EffectiveSpendCapUSD != 0 {
+		t.Fatalf("policy = %+v", p)
+	}
+	o.do(t, "mia", "POST", base+"/messages", -1, message, 403, nil)
+	o.do(t, "mia", "PUT", path, p.Rev, map[string]string{"mode": "ask"}, 200, &p)
+	o.do(t, "mia", "POST", base+"/messages", -1, message, 409, nil)
+	o.settle()
+	if len(calls) != 0 {
+		t.Fatal("a blocked private turn called the model")
+	}
+	o.do(t, "mia", "PUT", path, p.Rev, map[string]string{"mode": "do_it"}, 200, &p)
+	o.do(t, "mia", "POST", base+"/messages", -1, message, 202, nil)
+	o.settle()
+	if len(calls) != 1 {
+		t.Fatal("existing unquoted route was unavailable under its default policy")
+	}
+}

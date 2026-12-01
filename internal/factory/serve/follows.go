@@ -9,9 +9,15 @@ import (
 )
 
 func (h *Handler) followRoutes() {
+	h.route("/v1/workstreams/{id}/follows/task/{tid}/summary/quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteFollowSummary})
+	h.route("/v1/workstreams/{id}/follows/task/{tid}/summary", map[string]http.HandlerFunc{http.MethodPost: h.getFollowSummary})
 	h.route("/v1/workstreams/{id}/follows", map[string]http.HandlerFunc{http.MethodGet: h.listFollows})
 	h.route("/v1/workstreams/{id}/follows/task/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.setFollow})
 	h.route("/v1/workstreams/{id}/follows/task/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.followChanges})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.objectFollow})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.objectFollowChanges})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/summary/quote", map[string]http.HandlerFunc{http.MethodPost: h.objectSummaryRoute(h.quoteFollowSummary)})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/summary", map[string]http.HandlerFunc{http.MethodPost: h.objectSummaryRoute(h.getFollowSummary)})
 }
 
 func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool) api.Follow {
@@ -27,7 +33,11 @@ func (h *Handler) listFollows(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	out := api.Follows{Follows: []api.Follow{}}
+	objects, err := h.visibleObjectFollows(ws, v.Handle)
+	if h.failed(w, err) {
+		return
+	}
+	out := api.Follows{Follows: objects}
 	if len(positions) == 0 {
 		h.write(w, http.StatusOK, out)
 		return
@@ -102,5 +112,16 @@ func (h *Handler) followChanges(w http.ResponseWriter, r *http.Request) {
 	changes, err := h.config.Store.VisibleTaskFollowChanges(ws.ID, task.ID, v.Handle)
 	if !h.failed(w, err) {
 		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true), Changes: changes})
+	}
+}
+
+func (h *Handler) objectSummaryRoute(run http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("kind") {
+		case "project", "page", "document":
+			run(w, r)
+		default:
+			h.fail(w, http.StatusNotFound, "This item does not support summaries")
+		}
 	}
 }

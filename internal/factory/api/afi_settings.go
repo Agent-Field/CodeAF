@@ -1,10 +1,11 @@
 package api
 
 type AfiPermission struct {
-	Mode      string `json:"mode"`
-	Effective bool   `json:"effective"`
-	Rev       int    `json:"rev"`
-	AuditID   string `json:"audit_id,omitempty"`
+	EffectiveSpendCapUSD *float64 `json:"effective_spend_cap_usd,omitempty"`
+	Mode                 string   `json:"mode"`
+	Effective            bool     `json:"effective"`
+	Rev                  int      `json:"rev"`
+	AuditID              string   `json:"audit_id,omitempty"`
 }
 
 type AfiPermissionSet struct {

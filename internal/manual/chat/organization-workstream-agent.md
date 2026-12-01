@@ -110,3 +110,12 @@ conversation in each workstream. **Do it** uses your existing workstream rights.
 the edit for you to apply. **Never** blocks Afi's task editing tools. Reply
 preferences let you choose a direct or warm tone and a short, standard or
 detailed brief. Named agents have their own instructions.
+
+## Afi spending permission in a workstream
+
+**Do it** allows ordinary private server Afi messages under the
+workstream's existing budget. Task and document summaries still need an
+approved quote. **Ask** requires a quote before spending, so use an action
+that shows you a price. **Never** prevents new spending from private
+server Afi conversations and followed-item summaries. You can still read
+summaries that were already paid for.

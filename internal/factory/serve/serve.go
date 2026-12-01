@@ -137,10 +137,12 @@ type Config struct {
 	WorkstreamAgent AgentRunner
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
-	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
-	AfiBriefModel       func() string
-	AfiBriefPrice       func(context.Context, string, string) (factory.AfiPrice, error)
-	AfiBriefRun         func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
+	AfiBriefModel         func() string
+	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an

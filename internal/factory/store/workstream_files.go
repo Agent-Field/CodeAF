@@ -133,6 +133,10 @@ type FileEdit func(files map[string]factory.WorkstreamFile) (changed []string, s
 // changed file still present has its rev counted up by one; one edit removed
 // is deleted for good. An error from edit writes nothing.
 func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[string]factory.WorkstreamFile, error) {
+	return st.EditWorkstreamFilesWithReceipt(ws, now, nil, edit)
+}
+
+func (st *Store) EditWorkstreamFilesWithReceipt(ws, now string, receipt *FileCreationReceipt, edit FileEdit) (map[string]factory.WorkstreamFile, error) {
 	if _, err := st.filesDB(true); err != nil {
 		return nil, err
 	}
@@ -170,6 +174,11 @@ func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[
 			if _, err := tx.Exec(`INSERT INTO workstream_files (ws, id, rev, doc) VALUES (?, ?, ?, ?)
 				ON CONFLICT (ws, id) DO UPDATE SET rev = excluded.rev, doc = excluded.doc`, ws, id, f.Rev, string(doc)); err != nil {
 				return err
+			}
+			if receipt != nil && before[id] == 0 {
+				if err := receipt.record(tx, f); err != nil {
+					return err
+				}
 			}
 		}
 		if seed {

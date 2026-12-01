@@ -275,6 +275,8 @@ var callSiteRoles = map[string]lane.Role{
 	"factory scout": lane.RoleAuxiliary,
 	// A project chat or task waits for the crew helper before the manager works.
 	"crew_helper": lane.RoleAuxiliary,
+	// The caller waits for one summary paragraph.
+	"follow_summary": lane.RoleAuxiliary,
 	// cmd/codeaf/factory_judge.go: an AI filter's one yes/no question about
 	// one arriving item, on the read's model unless the factory names one.
 	"factory filter": lane.RoleAuxiliary,

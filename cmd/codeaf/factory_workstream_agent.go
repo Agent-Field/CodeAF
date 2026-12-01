@@ -75,7 +75,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		var priced catalog.Model
 		if turn.Model != "" {
 			var err error
-			priced, err = factoryPricedTaskModel(ctx, home.Dir(), turn.Key, turn.Model)
+			priced, err = factoryPricedTextModel(ctx, home.Dir(), turn.Key, turn.Model)
 			if err != nil {
 				return serve.AgentTurnEnd{}, err
 			}
@@ -474,7 +474,7 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 // factoryTaskCommentEstimate prices one exchange using the server's model route.
 func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
 	return func(ctx context.Context, key, model, text string) (float64, error) {
-		row, err := factoryPricedTaskModel(ctx, profile, key, model)
+		row, err := factoryPricedTextModel(ctx, profile, key, model)
 		if err != nil {
 			return 0, err
 		}
@@ -482,7 +482,7 @@ func factoryTaskCommentEstimate(profile string) func(context.Context, string, st
 	}
 }
 
-func factoryPricedTaskModel(ctx context.Context, profile, key, model string) (catalog.Model, error) {
+func factoryPricedTextModel(ctx context.Context, profile, key, model string) (catalog.Model, error) {
 	models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
 	row, ok := models.Model(model)
 	if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
