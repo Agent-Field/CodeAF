@@ -489,6 +489,10 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// of it for a while, could not see the demand a rescue adds, and offered a
 	// pinned request no first rung at all (issue #266).
 	wire.Provider = c.wirePreferences(model, knobs)
+	ceiling, hasCeiling, thinking, err = c.budgetWire(&scrubbed, knobs, messages, tools, &wire.Provider, ceiling, hasCeiling, thinking)
+	if err != nil {
+		return nil, err
+	}
 	// AND THE DEMANDED SET THAT TRAVELLED IS KEPT FOR THE ROW. `provider.only`
 	// as it was just composed is this attempt's real demand - narrowed by a
 	// rescue to one arm, by a refusal to the machines that have not refused - and
@@ -509,10 +513,6 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// refusal carries none — so this is set at the one line that puts the
 	// object on the bytes, true or false, and nowhere earlier (prefcarry.go).
 	c.prefWentOut(wire.Provider != nil)
-	ceiling, hasCeiling, thinking, err = c.budgetWire(&scrubbed, knobs, messages, tools, wire.Provider, ceiling, hasCeiling, thinking)
-	if err != nil {
-		return nil, err
-	}
 	if !knobs.relaxed.has(relaxReasoning) {
 		if c.config.ReasoningDialect == modelsource.ReasoningEffortLowHighMax {
 			// The endpoint reads its own word and drops the object unread, so
