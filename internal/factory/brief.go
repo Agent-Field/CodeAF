@@ -227,10 +227,13 @@ type BriefVersion struct {
 // BriefWriting is a write of the next version on its way, or the last one
 // that failed. Nil is neither: the kept versions are current.
 type BriefWriting struct {
-	State     string    `json:",omitempty"`
-	AfterStep string    `json:",omitempty"`
-	Failure   string    `json:",omitempty"`
-	At        time.Time `json:",omitzero"`
+	State     string `json:",omitempty"`
+	AfterStep string `json:",omitempty"`
+	Failure   string `json:",omitempty"`
+	// FailureWords are the failure's stated reason for a person, apart from
+	// the code in Failure.
+	FailureWords string    `json:",omitempty"`
+	At           time.Time `json:",omitzero"`
 	// Hash is the input hash the write was begun on.
 	Hash string `json:",omitempty"`
 }

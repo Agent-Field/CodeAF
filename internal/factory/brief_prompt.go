@@ -74,6 +74,8 @@ type BriefWritten struct {
 	CostUSD float64
 	Draft   []byte
 	Failure string
+	// FailureWords are Failure's stated reason for a person, if any.
+	FailureWords string
 }
 
 // BeginBrief marks a write on its way after the job's last finished step,
@@ -110,7 +112,11 @@ func (it *Item) EndBrief(w BriefWritten, now time.Time) (BriefVersion, []BriefDr
 		after = it.BriefWriting.AfterStep
 	}
 	fail := func(why string) (BriefVersion, []BriefDrop, bool) {
-		it.BriefWriting = &BriefWriting{State: BriefFailed, AfterStep: after, Failure: why, At: now, Hash: w.Hash}
+		words := ""
+		if why == w.Failure {
+			words = w.FailureWords
+		}
+		it.BriefWriting = &BriefWriting{State: BriefFailed, AfterStep: after, Failure: why, FailureWords: words, At: now, Hash: w.Hash}
 		return BriefVersion{}, nil, false
 	}
 	if StoppedByPerson(*it) {

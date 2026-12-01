@@ -323,6 +323,7 @@ type JobBrief struct {
 	Status           string               `json:"status"`
 	Failure          string               `json:"failure,omitempty"`
 	FailureKind      string               `json:"failure_kind,omitempty"`
+	FailureWords     string               `json:"failure_words,omitempty"`
 	FailedAfter      string               `json:"failed_after,omitempty"`
 	Since            int                  `json:"since,omitempty"`
 	Brief            factory.BriefVersion `json:"brief"`
@@ -366,6 +367,9 @@ type BriefKeepRequest struct {
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	Draft   string  `json:"draft,omitempty"`
 	Failure string  `json:"failure,omitempty"`
+	// FailureWords are the failure's safe words for a person, kept apart
+	// from its code ([internal/stated]); never an upstream body.
+	FailureWords string `json:"failure_words,omitempty"`
 }
 
 // BriefKept is the job's brief after a write ended: Kept says a new version

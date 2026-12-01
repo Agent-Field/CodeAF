@@ -22,6 +22,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -76,7 +78,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 		return appwire.FactoryJobBriefWritten{Skip: begin.Skip, Drops: []factory.BriefDrop{}, Current: current}, err
 	}
 	answer := b.briefErrand(ctx, factoryID, job, begin)
-	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: briefFailureWords(answer)}
+	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: answer.Reason, FailureWords: answer.Detail}
 	raw, err = h.post(ctx, factoryID, jobPath(job, "brief/keep"), keep)
 	if err != nil {
 		return appwire.FactoryJobBriefWritten{}, err
@@ -89,7 +91,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 	return appwire.FactoryJobBriefWritten{
 		Kept: kept.Kept, Drops: orDrops(kept.Drops), Model: answer.Model, CostUSD: answer.Usage.CostUSD,
 		Current: appwire.FactoryJobBrief{
-			Factory: factoryID, Job: job, Status: kept.Status, Failure: kept.Failure, FailureKind: kept.FailureKind, FailedAfter: kept.FailedAfter,
+			Factory: factoryID, Job: job, Status: kept.Status, Failure: kept.Failure, FailureKind: kept.FailureKind, FailureWords: kept.FailureWords, FailedAfter: kept.FailedAfter,
 			Brief: kept.Brief, VerdictBehind: kept.VerdictBehind, ChangedSinceSeen: orKeys(kept.ChangedSinceSeen),
 		},
 	}, nil
@@ -110,11 +112,13 @@ func (b *appBackend) briefErrand(ctx context.Context, factoryID string, job int,
 	// A MANAGER THAT CANNOT OPEN SAYS WHY: the day's crew cap refuses it before
 	// any call, and the brief keeps those words, not only not_open.
 	if _, err := host.seam.Talk(ctx, job); err != nil {
-		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen, Detail: session.ErrandDetail(err)}
+		fmt.Fprintf(errandLog, "codeaf app: job %d brief: the manager did not open: %v\n", job, err)
+		return session.ErrandAnswer{Reason: notOpenReason(err), Detail: session.ErrandDetail(err)}
 	}
 	chats, err := b.FactoryJobChats(ctx, appwire.FactoryJobChatsParams{Factory: factoryID, Job: job})
 	if err != nil {
-		return session.ErrandAnswer{Reason: appwire.ErrandNotOpen, Detail: session.ErrandDetail(err)}
+		fmt.Fprintf(errandLog, "codeaf app: job %d brief: its chats did not open: %v\n", job, err)
+		return session.ErrandAnswer{Reason: notOpenReason(err), Detail: session.ErrandDetail(err)}
 	}
 	ask, err := session.ErrandAsk{
 		Purpose: briefPurpose, Role: string(roles.RoleBrief), System: begin.System,
@@ -411,14 +415,12 @@ func (b *appBackend) briefJobChanged(before, after factory.Item) {
 	}
 }
 
-// briefFailureWords is what a failed write keeps as its failure: the
-// failure's own words when it gave any, else its reason code.
-func briefFailureWords(answer session.ErrandAnswer) string {
-	if answer.Reason == "" {
-		return ""
+// notOpenReason is the code of a manager that did not open: the day's crew
+// cap is over_budget, so the app still offers to raise the limit; anything
+// else is not_open.
+func notOpenReason(err error) string {
+	if errors.Is(err, config.ErrCrewAtCap) {
+		return session.ErrandOverBudget
 	}
-	if answer.Detail != "" {
-		return answer.Detail
-	}
-	return answer.Reason
+	return appwire.ErrandNotOpen
 }

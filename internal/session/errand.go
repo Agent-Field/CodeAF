@@ -18,6 +18,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // ── ERRANDS: ONE SHORT, DETACHED, METERED COMPLETION WITH THE CALLER'S PROMPT ──
@@ -138,12 +139,16 @@ type ErrandAnswer struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// ErrandDetail is err on one line, at most a short sentence's length.
+// ErrandDetail is the words a person may read about err: a stated reason
+// (internal/stated) on one line, such as the day's crew cap with its figures,
+// or "" for any other error, whose own text (a provider's body, a path) is
+// for the logs only.
 func ErrandDetail(err error) string {
-	if err == nil {
+	words, ok := stated.Words(err)
+	if !ok {
 		return ""
 	}
-	words := strings.Join(strings.Fields(err.Error()), " ")
+	words = strings.Join(strings.Fields(words), " ")
 	if r := []rune(words); len(r) > 300 {
 		words = string(r[:300]) + "…"
 	}

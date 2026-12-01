@@ -11,6 +11,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // stoppedJob is a job the store wrote at work and then out of rounds: its
@@ -184,6 +185,9 @@ func TestAStopTurnAtTheDailyCrewCapSaysWhy(t *testing.T) {
 	_, err := turns.Stopped(context.Background(), it, under, nil)
 	if !errors.Is(err, config.ErrCrewAtCap) {
 		t.Fatalf("err = %v; want the daily crew cap", err)
+	}
+	if words, ok := stated.Words(err); !ok || words != err.Error() {
+		t.Fatalf("the cap refusal is not a stated reason: %q", words)
 	}
 	for _, want := range []string{"$5.00", "$1.00", "/crew cap"} {
 		if !strings.Contains(err.Error(), want) {

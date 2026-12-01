@@ -47,11 +47,12 @@ func jobBrief(f api.Factory, it factory.Item, since int) api.JobBrief {
 		Brief: factory.LatestBrief(it), VerdictBehind: factory.BriefVerdictBehind(it), ChangedSinceSeen: factory.BriefChangedSince(it.Briefs, since),
 	}
 	if w := it.BriefWriting; out.Status == factory.BriefStatusFailed && w != nil {
-		out.Failure, out.FailedAfter = w.Failure, w.AfterStep
+		out.Failure, out.FailureWords, out.FailedAfter = w.Failure, w.FailureWords, w.AfterStep
 	}
 	if factory.StoppedByPerson(it) {
 		out.Failure = factory.PersonStopReason
 		out.FailureKind = factory.CodeStopped
+		out.FailureWords = ""
 	}
 	return out
 }
@@ -99,7 +100,7 @@ func (h *Handler) keepBrief(w http.ResponseWriter, r *http.Request, it factory.I
 	var out api.BriefKept
 	err := h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 		_, drops, kept := cur.EndBrief(factory.BriefWritten{
-			Hash: body.Hash, Model: body.Model, CostUSD: body.CostUSD, Draft: []byte(body.Draft), Failure: body.Failure,
+			Hash: body.Hash, Model: body.Model, CostUSD: body.CostUSD, Draft: []byte(body.Draft), Failure: body.Failure, FailureWords: body.FailureWords,
 		}, h.clock())
 		out = api.BriefKept{JobBrief: jobBrief(h.factory, *cur, 0), Kept: kept, Drops: drops}
 		return nil

@@ -153,9 +153,21 @@ type Error struct {
 	// Detail is the typed account of a refusal that has one: a [CodeTooLarge]
 	// carries what did not fit, by how much and which smaller scope to ask for.
 	Detail any `json:"detail,omitempty"`
+	// cause is the refusal this one was made from, when made in process, so
+	// a caller can still read its type (a stated reason, the crew cap). It
+	// never crosses the wire.
+	cause error
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Unwrap is the refusal the error was made from, or nil.
+func (e *Error) Unwrap() error { return e.cause }
+
+// Because is an [Error] that keeps the refusal it was made from.
+func Because(code, message string, cause error) *Error {
+	return &Error{Code: code, Message: message, cause: cause}
+}
 
 // Errorf builds an [Error] with a formatted sentence.
 func Errorf(code, format string, args ...any) *Error {

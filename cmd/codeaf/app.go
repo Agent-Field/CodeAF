@@ -5658,7 +5658,7 @@ func appEngineError(err error) error {
 	if errors.Is(err, directory.ErrRevoked) {
 		return &appwire.Error{Code: appwire.CodeEngine, Message: appRemoved}
 	}
-	return &appwire.Error{Code: appwire.CodeEngine, Message: redact.Secrets(plainWords(err.Error()))}
+	return appwire.Because(appwire.CodeEngine, redact.Secrets(plainWords(err.Error())), err)
 }
 
 // appMissingKey says whether err is the refusal for want of any provider: the

@@ -46,11 +46,14 @@ type FactoryJobBriefParams struct {
 // ready, generating, failed or stub; Failure and FailedAfter are set only
 // while it is failed.
 type FactoryJobBrief struct {
-	Factory          string               `json:"factory"`
-	Job              int                  `json:"job"`
-	Status           string               `json:"status" enum:"ready,generating,failed,stub"`
-	Failure          string               `json:"failure,omitempty"`
-	FailureKind      string               `json:"failure_kind,omitempty"`
+	Factory     string `json:"factory"`
+	Job         int    `json:"job"`
+	Status      string `json:"status" enum:"ready,generating,failed,stub"`
+	Failure     string `json:"failure,omitempty"`
+	FailureKind string `json:"failure_kind,omitempty"`
+	// FailureWords say a failure's reason to a person when it stated one;
+	// Failure stays the code the app acts on.
+	FailureWords     string               `json:"failure_words,omitempty"`
 	FailedAfter      string               `json:"failed_after,omitempty"`
 	Since            int                  `json:"since,omitempty"`
 	Brief            factory.BriefVersion `json:"brief"`

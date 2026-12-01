@@ -1330,7 +1330,10 @@ func CrewAtCapError(profileDir string) error {
 type crewAtCap struct{ words string }
 
 func (c crewAtCap) Error() string { return c.words }
-func (crewAtCap) Unwrap() error   { return ErrCrewAtCap }
+
+// Stated says the cap's sentence is written for a person (internal/stated).
+func (c crewAtCap) Stated() string { return c.words }
+func (crewAtCap) Unwrap() error    { return ErrCrewAtCap }
 
 // CrewHistory is how the router's log reaches crew routing: today's crew
 // spend and the learned offsets, read out of the profile's router-events log

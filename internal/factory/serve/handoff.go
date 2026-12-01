@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // EVERY STOP THE MAIN AGENT MAY DECIDE GOES TO THE MAIN AGENT FIRST, AS A PASS.
@@ -173,14 +174,15 @@ func (h *Handler) runStopTurn(ctx context.Context, it factory.Item, hd factory.H
 	h.scheduleJobTimer()
 }
 
-// handoffFailedWith is [factory.HandoffFailed] with the cause the turn gave,
-// on one line, as a sentence.
+// handoffFailedWith is [factory.HandoffFailed] with the turn's stated reason
+// (internal/stated), as a sentence, or HandoffFailed alone for any other
+// error: an upstream error's own text goes to the service's log only.
 func handoffFailedWith(err error) string {
-	cause := strings.TrimSuffix(oneLine(err.Error()), ".")
-	if cause == "" {
-		return factory.HandoffFailed
+	words, ok := stated.Words(err)
+	if cause := strings.TrimSuffix(oneLine(words), "."); ok && cause != "" {
+		return strings.TrimSuffix(factory.HandoffFailed, ".") + ": " + cause + "."
 	}
-	return strings.TrimSuffix(factory.HandoffFailed, ".") + ": " + cause + "."
+	return factory.HandoffFailed
 }
 
 // Wake has the service look at its jobs now. A host calls it when a write it
