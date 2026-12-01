@@ -126,3 +126,15 @@ func TestProjectMonthlyCapSkipsOnlyItsPaidFactoryQueue(t *testing.T) {
 		t.Fatalf("capped job left the queue: %s (%v)", saved.State, err)
 	}
 }
+
+func TestProjectMonthlySpendIncludesJobAttributedProjectReceipts(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Spend receipts"})
+	path := "/v1/workstreams/" + ws.ID
+	o.do(t, "abir", "POST", path+"/spend", -1, map[string]any{"usd": 0.12, "job": 42}, 200, nil)
+	var limit api.ScopeLimit
+	o.do(t, "abir", "GET", path+"/limits", -1, nil, 200, &limit)
+	if limit.SpentUSD != 0.12 {
+		t.Fatalf("project receipts = %v, want 0.12", limit.SpentUSD)
+	}
+}
