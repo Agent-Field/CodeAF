@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS task_reads (
 	seq    INTEGER NOT NULL,
 	PRIMARY KEY (ws, task, person)
 );
+CREATE TABLE IF NOT EXISTS task_follows (
+	ws TEXT NOT NULL,
+	task TEXT NOT NULL,
+	person TEXT NOT NULL,
+	seq INTEGER NOT NULL,
+	PRIMARY KEY (ws, task, person)
+);
 `
 
 // ErrTaskStale is a task write whose rev is not the one kept.
@@ -224,7 +231,7 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 // Delete forgets task id of ws; its thread stays only when the task moves
 // (Move), never here.
 func (w TaskWrite) Delete(ws, id string) error {
-	for _, q := range []string{`DELETE FROM tasks WHERE ws = ? AND id = ?`, `DELETE FROM task_events WHERE ws = ? AND task = ?`, `DELETE FROM task_reads WHERE ws = ? AND task = ?`, `DELETE FROM task_runs WHERE ws = ? AND task = ?`} {
+	for _, q := range []string{`DELETE FROM tasks WHERE ws = ? AND id = ?`, `DELETE FROM task_events WHERE ws = ? AND task = ?`, `DELETE FROM task_reads WHERE ws = ? AND task = ?`, `DELETE FROM task_follows WHERE ws = ? AND task = ?`, `DELETE FROM task_runs WHERE ws = ? AND task = ?`} {
 		if _, err := w.tx.Exec(q, ws, id); err != nil {
 			return err
 		}
@@ -241,6 +248,9 @@ func (w TaskWrite) Move(from, to, id string) error {
 		return err
 	}
 	if _, err := w.tx.Exec(`UPDATE task_reads SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
+		return err
+	}
+	if _, err := w.tx.Exec(`UPDATE task_follows SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
 		return err
 	}
 	return deleteResource(w.tx, SessionKind, TaskSessionID(from, id))
@@ -296,43 +306,81 @@ func CountWorkstreamTasks(tasks []factory.WorkstreamTask) int {
 // person has read. A comment after it is unread; reading the thread from a
 // screen moves the mark to its end ([Store.MarkTaskRead]).
 
-// TaskComment is one comment with the task it is on.
-type TaskComment struct {
-	Task  string
-	Event factory.WorkstreamTaskEvent
+// UnreadTaskEvent is one comment with the task it is on.
+type UnreadTaskEvent struct {
+	Task     string
+	Event    factory.WorkstreamTaskEvent
+	Followed bool
 }
 
-// UnreadComments are the comments in ws that person has not read, oldest
-// first, except their own and those older than `since` (RFC 3339): a
-// person who never opened a task is not handed its whole history.
-func (st *Store) UnreadComments(ws, person, since string) ([]TaskComment, error) {
+// SetTaskFollowing saves a viewer's subscription, starting after the current thread.
+func (st *Store) SetTaskFollowing(ws, task, person string, on bool) error {
+	return st.wsTx(func(tx *sql.Tx) error {
+		if !on {
+			_, err := tx.Exec(`DELETE FROM task_follows WHERE ws=? AND task=? AND person=?`, ws, task, person)
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO task_follows (ws, task, person, seq)
+			SELECT ?, ?, ?, COALESCE(MAX(seq), 0) FROM task_events WHERE ws=? AND task=?
+			ON CONFLICT DO NOTHING`, ws, task, person, ws, task)
+		return err
+	})
+}
+
+// FollowedTasks returns the viewer's subscriptions for the workstream.
+func (st *Store) FollowedTasks(ws, person string) (map[string]bool, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT task FROM task_follows WHERE ws=? AND person=?`, ws, person)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// UnreadTaskEvents returns unread comments and followed thread events, oldest
+// first. It excludes the viewer's own events and events older than since.
+func (st *Store) UnreadTaskEvents(ws, person, since string) ([]UnreadTaskEvent, error) {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return nil, err
 	}
 	person = factory.NormalizeHandle(person)
-	rows, err := db.Query(`SELECT e.task, e.doc FROM task_events e
+	rows, err := db.Query(`SELECT e.task, e.doc, COALESCE(e.seq > f.seq, 0) FROM task_events e
+		LEFT JOIN task_follows f ON f.ws = e.ws AND f.task = e.task AND f.person = ?
 		LEFT JOIN task_reads r ON r.ws = e.ws AND r.task = e.task AND r.person = ?
-		WHERE e.ws = ? AND e.seq > COALESCE(r.seq, 0) AND e.doc LIKE '%"kind":"comment"%'
-		ORDER BY e.seq`, person, ws)
+		WHERE e.ws = ? AND e.seq > COALESCE(r.seq, 0) AND (e.seq > f.seq OR e.doc LIKE '%"kind":"comment"%')
+		ORDER BY e.seq`, person, person, ws)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []TaskComment
+	var out []UnreadTaskEvent
 	for rows.Next() {
 		var task, doc string
-		if err := rows.Scan(&task, &doc); err != nil {
+		var followed bool
+		if err := rows.Scan(&task, &doc, &followed); err != nil {
 			return nil, err
 		}
 		var e factory.WorkstreamTaskEvent
 		if err := json.Unmarshal([]byte(doc), &e); err != nil {
 			return nil, err
 		}
-		if e.Kind != factory.TaskEventComment || e.At < since || (e.By.Kind == factory.TaskByPerson && factory.NormalizeHandle(e.By.ID) == person) {
+		if (!followed && e.Kind != factory.TaskEventComment) || e.At < since || (e.By.Kind == factory.TaskByPerson && factory.NormalizeHandle(e.By.ID) == person) {
 			continue
 		}
-		out = append(out, TaskComment{Task: task, Event: e})
+		out = append(out, UnreadTaskEvent{Task: task, Event: e, Followed: followed})
 	}
 	return out, rows.Err()
 }

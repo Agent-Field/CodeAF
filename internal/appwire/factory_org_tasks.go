@@ -315,6 +315,11 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDelete)
 		hello = withFeature(hello, FeatureOrgWorkstreamRequests)
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)
+		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
+		hello = withFeature(hello, FeatureWorkstreamTaskTransfer)
+		hello = withFeature(hello, FeatureWorkstreamTaskWontDo)
+		hello = withFeature(hello, FeatureWorkstreamTaskSpend)
+		hello = withFeature(hello, FeatureProjectMove)
 	}
 	return withFactoryOrgTaskWorkFeature(hello, e)
 }

@@ -1,0 +1,67 @@
+package appwire
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+)
+
+type orgTaskActionEngine struct {
+	factoryEngine
+	request OrgRequest
+}
+
+func (e *orgTaskActionEngine) FactoryOrgCall(_ context.Context, _ string, req OrgRequest, out any) error {
+	e.request = req
+	return json.Unmarshal([]byte(`{"id":"task_1","following":true,"spend_usd":0.25}`), out)
+}
+
+func TestProjectAndTaskActionsForwardOnlyTheirDeclaredRequests(t *testing.T) {
+	tests := []struct {
+		method, params, verb, path, match, body, feature string
+	}{
+		{"workstream.tasks.transfer", `{"connection":"c","ws":"ws_1","id":"task_1","rev":0,"owner_id":"abir"}`, http.MethodPost, "/v1/workstreams/ws_1/tasks/task_1/transfer", "0", `{"owner_id":"abir"}`, "workstream_task_transfer"},
+		{"workstream.tasks.transition", `{"connection":"c","ws":"ws_1","id":"task_1","rev":1,"state":"wont_do","reason":"obsolete"}`, http.MethodPost, "/v1/workstreams/ws_1/tasks/task_1/transition", "1", `{"state":"wont_do","reason":"obsolete"}`, "workstream_task_wont_do"},
+		{"workstream.tasks.follow", `{"connection":"c","ws":"ws_1","id":"task_1","on":false}`, http.MethodPut, "/v1/workstreams/ws_1/tasks/task_1/follow", "", `{"on":false}`, "workstream_task_follow"},
+		{"project.move", `{"connection":"c","id":"ws_1","rev":1,"parent":"ws_2"}`, http.MethodPatch, "/v1/workstreams/ws_1", "1", `{"parent":"ws_2"}`, "project_move"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method, func(t *testing.T) {
+			e := &orgTaskActionEngine{}
+			bind, ok := methods[tc.method]
+			if !ok {
+				t.Fatal("method is missing")
+			}
+			if _, err := bind.call(e, json.RawMessage(tc.params)); err != nil {
+				t.Fatal(err)
+			}
+			got := e.request
+			body, err := json.Marshal(got.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Method != tc.verb || got.Path != tc.path || got.IfMatch != tc.match || string(body) != tc.body {
+				t.Fatalf("request %+v body %s", got, body)
+			}
+			hello := withFactoryOrgTasksFeature(Hello{}, e)
+			wire, err := json.Marshal(hello)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				Features []string `json:"features"`
+			}
+			if err := json.Unmarshal(wire, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, feature := range decoded.Features {
+				found = found || feature == tc.feature
+			}
+			if !found {
+				t.Fatalf("feature %s missing in %s", tc.feature, wire)
+			}
+		})
+	}
+}

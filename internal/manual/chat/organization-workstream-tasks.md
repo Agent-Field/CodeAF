@@ -109,15 +109,15 @@ When Afi makes a task it names who does it: Afi, a person in the workstream by n
 ## tick a person task, change the owner, move it to another workstream
 
 - Tick: a person's task is ticked by its owner or by the person doing it ("only the task's owner or the person doing it ticks it" otherwise). A task made for Marco, by you or by Add on Afi's cards, stays yours to answer for, and Marco ticks its checklist and marks it done, with no hand-over first. Ticking it unblocks the tasks that were waiting only on it: a person's task loses its "waiting on", and an Afi or chat task starts by itself (see *a workstream task starts automatically*) or, where it waits for a person's Start, stays in Up next with the line "Ready to start: <the ticked task> is done".
-- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. Anyone who can edit the workstream changes a task's owner to another person: anyone named on the workstream, or in one of the teams it is shared with. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. Who does the work is a separate choice; see *change who does a task*.
+- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. Who does the work is a separate choice; see *change who does a task*.
 - Move: More › **Move to another workstream** moves a task, with its whole conversation, to another workstream you can edit. Tasks that waited on it here stop waiting. Only the task's owner or whoever looks after the workstream moves it.
 - Send back: see *send a done task back* below.
 
 Reading tasks needs view on the workstream; adding, commenting, handing on and sending back need edit.
 
-## who can stop or move a task — the owner or whoever looks after the workstream
+## why can't I stop someone else's task — who can stop or move a task
 
-Stopping a task or moving it to another workstream is for the task's owner and for whoever looks after the workstream (its steward, or anyone with full access to it). Anyone else who can edit is refused with "only the task's owner or whoever looks after this workstream can stop or move it", and the desk leaves Stop and Move to another workstream out of their More. They can still comment, hand it to someone or send it back. Answering a task's question stays the owner's alone, whoever looks after the workstream, and ticking a person's task is the owner's or the person's doing it.
+Stopping a task or moving it to another workstream is for the task's owner and for whoever looks after the workstream (its steward, or anyone with full access to it). Anyone else who can edit is refused with "only the task's owner or whoever looks after this workstream can stop or move it", and the desk leaves Stop and Move to another workstream out of their More. They can still comment or send it back. Answering a task's question stays the owner's alone, whoever looks after the workstream, and ticking a person's task is the owner's or the person's doing it.
 
 ## I answered Afi's question and nothing happened — an answer puts Afi back to work, unless the task still waits on other work
 
@@ -183,7 +183,7 @@ This works in an organization workstream. A Personal workstream has only you in 
 
 ## someone left the workstream — who gets their tasks, handed to me, the remover, or the fallback
 
-When a person is removed from an organization workstream, each of their unfinished tasks there (and in every workstream inside it) is handed to whoever removed them, so it is theirs to hand on. Someone who takes themselves out leaves their tasks to the workstream's fallback person, or to the person who looks after the workstream when there is none. The thread says "Handed to Mia", by name. Done tasks keep who did them, and a person's own checkbox task moves with the hand-off. Anyone who can edit can hand a task on again by hand.
+When a person is removed from an organization workstream, each of their unfinished tasks there (and in every workstream inside it) is handed to whoever removed them, so it is theirs to hand on. Someone who takes themselves out leaves their tasks to the workstream's fallback person, or to the person who looks after the workstream when there is none. The thread says "Handed to Mia", by name. Done tasks keep who did them, and a person's own checkbox task moves with the hand-off. The new owner can hand the task on again.
 
 Someone removed from the whole organization is different: the tasks they owned go to the admin who removed them, into that admin's **Handed to you**, to hand on. A task given to someone invited who has not joined yet waits until they join.
 
@@ -374,3 +374,16 @@ of dependent tasks that have not changed since deletion. It preserves newer edit
 and does not restore waits on prerequisites that have since been deleted. Both
 stores allow thirty seconds for the Undo request to arrive; after that it is
 refused. Afi has no task delete or restore tool: these are a person's actions.
+
+## Follow a task, close it as Won’t do, and read task spend
+
+On a compatible organization server, following a readable task is a private
+preference. New comments appear in Comments for you, and task reads include
+unread thread updates. Opening the task thread marks its updates as read.
+
+The owner or someone allowed to stop a task can close it as Won’t do with an
+optional reason. The task stays in the list with its owner and closes its open
+Asks. Tasks that depend on it still wait for completed work.
+
+Task detail and list reads include recorded USD when a task has settled agent
+spend or its Factory job has recorded lifetime spend.

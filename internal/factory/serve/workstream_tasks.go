@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -24,9 +25,9 @@ import (
 // what they change:
 //
 //   - VIEW READS, EDIT WRITES. Anyone who can see the workstream reads its
-//     tasks and threads; anyone who can edit it adds a task, comments, hands a
-//     task on, moves it and starts a group. An archived workstream takes no
-//     change.
+//     tasks and threads. Editors add tasks, comment and start groups. Moving
+//     tasks and transferring ownership have additional checks. An archived
+//     workstream takes no task change.
 //   - THE ASK IS THE OWNER'S, and the tick of a person task. With owner
 //     Everyone, anyone who edits; the first answer decides.
 //   - A JOB OF THE WORKSTREAM IS A TASK, read from the job each time
@@ -41,6 +42,9 @@ func (h *Handler) workstreamTaskRoutes() {
 	h.route("/v1/workstreams/{id}/tasks", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamTasks, http.MethodPost: h.createWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks/start_all", map[string]http.HandlerFunc{http.MethodPost: h.startAllWorkstreamTasks})
 	h.route("/v1/workstreams/{id}/tasks/{tid}", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamTask, http.MethodPatch: h.patchWorkstreamTask, http.MethodDelete: h.deleteWorkstreamTask})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/transfer", map[string]http.HandlerFunc{http.MethodPost: h.patchWorkstreamTask})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/transition", map[string]http.HandlerFunc{http.MethodPost: h.patchWorkstreamTask})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/follow", map[string]http.HandlerFunc{http.MethodPut: h.followWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/events", map[string]http.HandlerFunc{http.MethodGet: h.workstreamTaskEvents})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/answer", map[string]http.HandlerFunc{http.MethodPost: h.answerWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/comment", map[string]http.HandlerFunc{http.MethodPost: h.commentWorkstreamTask})
@@ -175,6 +179,22 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 		}
 		out = append(out, factory.JobTask(jobs[n], ws.ID, overlays[n], owner))
 	}
+	for i := range out {
+		t := &out[i]
+		var usd float64
+		if n, ok := factory.IsJobTask(t.ID); ok {
+			usd = factory.JobLifetimeSpent(jobs[n])
+		} else {
+			key := taskRunKey{ws.ID, t.ID}
+			h.agentDesk.mu.Lock()
+			usd = h.readTaskSpend(key)
+			h.agentDesk.mu.Unlock()
+		}
+		if usd > 0 && !math.IsInf(usd, 0) {
+			t.SpendUSD = &usd
+		}
+	}
+
 	slices.SortStableFunc(out, func(a, b factory.WorkstreamTask) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
 	nameTasks(h.personNames(), out)
 	h.fillRuns(ws.ID, out)
@@ -436,6 +456,26 @@ func readTasksIn(tw store.TaskWrite, ws factory.OrgWorkstream, jobs map[int]fact
 // decodeTaskPatch reads a PATCH body, telling a null (clear) from an absent
 // field.
 func (h *Handler) decodeTaskPatch(w http.ResponseWriter, r *http.Request) (factory.TaskPatch, bool) {
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/transfer") {
+		var body api.TaskTransfer
+		if !h.decode(w, r, &body, false) {
+			return factory.TaskPatch{}, false
+		}
+		return factory.TaskPatch{Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: body.OwnerID}}, true
+	}
+
+	if r.Method == http.MethodPost {
+		var body api.TaskTransition
+		if !h.decode(w, r, &body, false) {
+			return factory.TaskPatch{}, false
+		}
+		if body.State != factory.TaskWontDo {
+			h.taskRefused(w, factory.TaskInvalid("transition requires state wont_do"))
+			return factory.TaskPatch{}, false
+		}
+		return factory.TaskPatch{State: &body.State, StateReason: &body.Reason}, true
+	}
+
 	var raw map[string]json.RawMessage
 	if !h.decode(w, r, &raw, false) {
 		return factory.TaskPatch{}, false
@@ -444,6 +484,10 @@ func (h *Handler) decodeTaskPatch(w http.ResponseWriter, r *http.Request) (facto
 	data, _ := json.Marshal(raw)
 	if err := json.Unmarshal(data, &p); err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, "this task change cannot be read: "+err.Error())
+		return p, false
+	}
+	if p.Owner != nil && len(raw) != 1 {
+		h.taskRefused(w, factory.TaskInvalid("transfer ownership in a separate task change"))
 		return p, false
 	}
 	isNull := func(k string) bool { v, ok := raw[k]; return ok && string(v) == "null" }
@@ -564,6 +608,23 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if target.ID != "" && !factory.MayStop(t, actor) {
 			return factory.ErrTaskNotStopper
 		}
+		if p.Owner != nil {
+			fresh, found, err := h.config.Store.Workstream(ws.ID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return store.ErrTaskGone
+			}
+			v.acc = h.access()
+			if fresh.ArchivedAt != nil || !v.canWrite(fresh) {
+				return factory.ErrTaskNotOwner
+			}
+			if err := h.checkTaskTransfer(r, fresh, v, t, p.Owner); err != nil {
+				return err
+			}
+		}
+
 		out, err = factory.ApplyPatch(t, p, actor, by, all, h.newTaskID("te_"), now)
 		if err != nil {
 			return err
@@ -691,6 +752,32 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		h.publishTasks(target, h.orgActor(r), out.Task)
 	}
 	h.write(w, http.StatusOK, taskForClient(r, nameTask(h.personNames(), out.Task)))
+}
+
+// checkTaskTransfer is shared by the transfer route and the legacy owner patch.
+func (h *Handler) checkTaskTransfer(r *http.Request, ws factory.OrgWorkstream, v Viewer, t factory.WorkstreamTask, to *factory.TaskOwner) error {
+	_, agent := agentCallOf(r)
+	_, afi := afiCallOf(r)
+	owns := t.Owner.Kind == factory.TaskOwnerEveryone ||
+		(t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == v.Handle)
+	admin := v.Operator && v.canGovern(ws)
+	if agent || afi || (!owns && !admin) {
+		return factory.ErrTaskNotOwner
+	}
+	if to.Kind == factory.TaskOwnerEveryone && r.Method == http.MethodPatch {
+		*to = factory.TaskOwner{Kind: factory.TaskOwnerEveryone}
+		return nil
+	}
+	handle := factory.NormalizeHandle(to.ID)
+	if to.Kind != factory.TaskOwnerPerson || handle == "" || factory.InvitedPerson(handle) {
+		return factory.TaskInvalid("the new owner must be a joined person")
+	}
+	name, in := h.wsPeopleNames(ws)[handle]
+	if !in || !h.viewerOf(handle).canWrite(ws) {
+		return factory.TaskInvalid("the new owner needs edit access to this workstream")
+	}
+	*to = factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: handle, Name: name}
+	return nil
 }
 
 func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
