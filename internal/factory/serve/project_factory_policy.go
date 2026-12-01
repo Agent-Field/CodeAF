@@ -25,8 +25,8 @@ func (h *Handler) projectFactoryPolicy(w http.ResponseWriter, r *http.Request) {
 		if !h.decode(w, r, &body, false) {
 			return
 		}
-		if body.MergePolicy != api.ProjectMergeInherit && body.MergePolicy != api.ProjectMergeManualOnly {
-			h.fail(w, http.StatusUnprocessableEntity, "merge_policy must be inherit or manual_only")
+		if err := body.Validate(); err != nil {
+			h.fail(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 		if !h.saveProjectFactoryPolicy(w, r, &ws, viewer, rev, body) {
@@ -40,10 +40,18 @@ func (h *Handler) projectFactoryPolicy(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, api.ProjectFactoryPolicy{
 		Rev: ws.Rev, MergePolicy: policy,
 		AllowedMergePolicies: []string{api.ProjectMergeInherit, api.ProjectMergeManualOnly},
+		ProofRecipients:      append([]string{}, ws.FactoryProofRecipients...),
 	})
 }
 
 func (h *Handler) saveProjectFactoryPolicy(w http.ResponseWriter, r *http.Request, ws *factory.OrgWorkstream, viewer wsViewer, rev int, body api.ProjectFactoryPolicyPut) bool {
+	if body.ProofRecipients != nil {
+		recipients, err := h.projectProofRecipients(r, *ws, *body.ProofRecipients)
+		if h.workstreamRefused(w, err) {
+			return false
+		}
+		body.ProofRecipients = &recipients
+	}
 	// Auto-merge takes the same lock before reading and sending a merge.
 	unlock, err := h.lockConsent()
 	if h.failed(w, err) {
@@ -54,14 +62,24 @@ func (h *Handler) saveProjectFactoryPolicy(w http.ResponseWriter, r *http.Reques
 		if cur.Rev != rev {
 			return false, errWorkstreamStale
 		}
-		cur.ManualMergeOnly = body.MergePolicy == api.ProjectMergeManualOnly
+		if body.MergePolicy != "" {
+			cur.ManualMergeOnly = body.MergePolicy == api.ProjectMergeManualOnly
+		}
+		if body.ProofRecipients != nil {
+			cur.FactoryProofRecipients = *body.ProofRecipients
+		}
 		return true, nil
 	})
 	if h.workstreamRefused(w, err) {
 		return false
 	}
 	*ws = saved
-	h.recordWorkstream(r, ws.ID, "set Factory merge policy", body.MergePolicy)
+	if body.MergePolicy != "" {
+		h.recordWorkstream(r, ws.ID, "set Factory merge policy", body.MergePolicy)
+	}
+	if body.ProofRecipients != nil {
+		h.recordWorkstream(r, ws.ID, "set Factory proof recipients", "")
+	}
 	h.publishWorkstreamPart(*ws, api.PartWorkstream, "", h.orgActor(r), ws.Rev, false)
 	return true
 }

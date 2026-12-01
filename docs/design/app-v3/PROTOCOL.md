@@ -584,6 +584,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
+| `project.factory_proofs` | `in.OrgWorkstreamParams` | `ProjectFactoryProofs` |
 | `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
 | `limits.scope_set` | `in.scopeLimitSetParams` | `ScopeLimit` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
@@ -1367,7 +1368,13 @@ context when the scope changes. With
 `project_factory_policy`, `project.factory_policy {connection,id}` reads the
 project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
 `manual_only`) to save. Manual only disables automatic merge dispatch for
-project jobs. The existing merge checks apply to manual merges.
+project jobs. The existing merge checks apply to manual merges. Hello
+`project_proof_routing` adds `proof_recipients` to the policy. The revisioned
+write accepts an optional replacement list of distinct handles who can see
+the project. An empty list turns off delivery. Selected recipients read
+`project.factory_proofs {connection,id}`, which returns
+`{proofs: [{job,title,claims}]}` after checking their current project and
+repository access. The server reads claims from the original job.
 
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it

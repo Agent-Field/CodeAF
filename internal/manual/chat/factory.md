@@ -1841,3 +1841,9 @@ read the job.
 ## Project Factory merge policy · inherit or manual only
 
 A project's Factory policy can require a person to press Merge. Manual only stops the automatic merge pass for jobs in the project. Pressing Merge still requires the usual proof, permissions and repository checks. Inherit uses the existing pipeline merge rules.
+
+## Project Factory proof recipients
+
+Use the project's Factory policy to choose which people receive its proof sheets.
+Each recipient must be able to view the project and the proof's repository when
+they read it. Removing a recipient stops delivery. The proof stays on its source job.
