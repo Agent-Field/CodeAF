@@ -2,9 +2,7 @@ package appwire
 
 import (
 	"context"
-	"errors"
 	"strings"
-	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
@@ -12,15 +10,10 @@ import (
 const FeatureFactorySetupReadiness = "factory.setup_readiness"
 const FeatureFactoryRunnerJoinCommand = "factory.runner_join_command"
 
-// FactorySetupReadiness combines the authenticated repository and runner
-// reads. AvailableRepos is from the source's last successful repository read;
-// an absent read time means reachability is unknown.
-type FactorySetupReadiness struct {
-	WatchedRepos        []string   `json:"watched_repos"`
-	AvailableRepos      *[]string  `json:"available_repos,omitempty"`
-	AvailableReadAt     *time.Time `json:"available_read_at,omitempty"`
-	OnlineRunners       *int       `json:"online_runners,omitempty"`
-	RunnersNeedProvider *int       `json:"runners_need_provider,omitempty"`
+type FactorySetupReadiness = api.FactorySetupReadiness
+
+type FactoryReadinessReader interface {
+	FactorySetupReadiness(context.Context, string) (FactorySetupReadiness, error)
 }
 
 // FactoryRunnerJoinCommand is the CLI argument template for this connection.
@@ -39,9 +32,9 @@ type FactoryRunnerJoiner interface {
 
 func init() {
 	methods[FeatureFactorySetupReadiness] = typed(func(e Engine, p FactoryRef) (*FactorySetupReadiness, error) {
-		f, err := factoryOf(e, FeatureFactorySetupReadiness)
-		if err != nil {
-			return nil, err
+		f, ok := e.(FactoryReadinessReader)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not offer setup readiness")
 		}
 		id, err := factoryID(strings.TrimSpace(p.Factory))
 		if err != nil {
@@ -49,38 +42,8 @@ func init() {
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()
-		repos, err := f.FactoryRepos(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		out := FactorySetupReadiness{WatchedRepos: nonNil(repos.Watched)}
-		if !repos.AvailableReadAt.IsZero() {
-			out.AvailableReadAt = &repos.AvailableReadAt
-			available := make([]string, 0, len(repos.Available))
-			for _, repo := range repos.Available {
-				available = append(available, repo.Full)
-			}
-			out.AvailableRepos = &available
-		}
-		runners, err := f.FactoryRunners(ctx, id)
-		if err != nil {
-			var wire *Error
-			if errors.As(err, &wire) && wire.Code == CodeNotFound {
-				return &out, nil
-			}
-			return nil, err
-		}
-		online, needProvider := 0, 0
-		for _, runner := range runners.Runners {
-			switch runner.State {
-			case api.RunnerIdle, api.RunnerBusy:
-				online++
-			case api.RunnerNeedsProvider:
-				needProvider++
-			}
-		}
-		out.OnlineRunners, out.RunnersNeedProvider = &online, &needProvider
-		return &out, nil
+		out, err := f.FactorySetupReadiness(ctx, id)
+		return &out, err
 	})
 	methods[FeatureFactoryRunnerJoinCommand] = typed(func(e Engine, p FactoryRef) (*FactoryRunnerJoinCommand, error) {
 		f, ok := e.(FactoryRunnerJoiner)

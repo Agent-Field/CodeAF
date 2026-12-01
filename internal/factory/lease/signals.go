@@ -115,6 +115,9 @@ func (d *Desk) drain(id, worker string, publishing bool, acknowledged ...[]strin
 			}
 			return false, err
 		}
+		if held.StopOnly {
+			return false, nil
+		}
 		it, err := d.store.GetSaved(held.Job)
 		if err != nil {
 			return false, err

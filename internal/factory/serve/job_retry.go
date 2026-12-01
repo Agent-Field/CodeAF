@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strings"
@@ -133,16 +134,35 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		doors := lease.NewDoors(h.workers.desk)
 		if proof {
-			err = h.recordAction(r, it, record.RequestChanges, words, func() error {
-				return doors.SendBackProof(it.ID, *body.Rev, body.Model, words, body.CapUSD, body.QuoteID, check)
-			})
+			err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, body.CapUSD, body.QuoteID, check)
 		} else {
 			err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, body.QuoteID, check)
 		}
-		if err == nil {
+		committed := err == nil
+		if proof && !committed && found && q.matches(approved) {
+			// A secondary lease-file write may fail after the job saved.
+			// The durable quote identity, rather than the secondary error,
+			// decides whether the caller's paid round was accepted.
+			saved, _, readErr := h.config.Store.GetReadOnly(it.ID)
+			committed = readErr == nil && saved.ModelQuote != nil && saved.ModelQuote.ID == body.QuoteID
+			if committed {
+				slog.Error("factory proof committed but lease bookkeeping failed", "job", it.ID, "error", err)
+				err = nil
+			}
+		}
+		if committed {
 			delete(quotes.items, body.QuoteID)
 		}
 		quotes.Unlock()
+		if proof && err == nil && h.config.Record != nil {
+			// The note and quote are already durable on the job. Failure of
+			// the secondary audit append cannot undo the paid queue write.
+			if _, auditErr := h.config.Record.Append(r.Context(), record.Event{
+				Kind: record.RequestChanges, Job: it.ID, Handle: who, Cost: jobCost(it), Detail: words,
+			}); auditErr != nil {
+				slog.Error("factory proof committed but activity append failed", "job", it.ID, "error", auditErr)
+			}
+		}
 		var stale *store.StaleError
 		switch {
 		case errors.As(err, &stale):
@@ -166,4 +186,19 @@ func quoteCapableJob(it factory.Item) bool {
 		}
 	}
 	return true
+}
+
+func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller string) bool {
+	if h.config.Store == nil || h.config.TaskCommentEstimate == nil || h.workers == nil ||
+		caller == "" || isBotCall(r) || h.mode() != api.FactorySolo && it.Person() != factory.NormalizeHandle(caller) ||
+		!quoteCapableJob(it) {
+		return false
+	}
+	h.workers.mu.RLock()
+	defer h.workers.mu.RUnlock()
+	if h.workers.desk == nil || h.workers.err != nil {
+		return false
+	}
+	_, err := run.ProofSendBackBudget(it)
+	return err == nil
 }

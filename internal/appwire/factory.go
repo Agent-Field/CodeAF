@@ -477,7 +477,9 @@ func withFactoryFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactory)
 		hello = withFeature(hello, FeatureFactoryPlanFilesAnswer)
-		hello = withFeature(hello, FeatureFactorySetupReadiness)
+		if _, ok := e.(FactoryReadinessReader); ok {
+			hello = withFeature(hello, FeatureFactorySetupReadiness)
+		}
 		if _, ok := e.(FactoryRunnerJoiner); ok {
 			hello = withFeature(hello, FeatureFactoryRunnerJoinCommand)
 		}

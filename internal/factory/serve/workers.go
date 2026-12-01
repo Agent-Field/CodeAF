@@ -532,6 +532,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
+		periodPolicy, periodGate, periodErr := h.factoryPeriodGate()
 		// Authorization already recorded this request's heartbeat. The
 		// fixed pull deadline makes the next request renew it before expiry.
 		h.sweepQuietRunners(worker)
@@ -576,25 +577,20 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		if err := h.checkOrgMonthlyCap(0); err != nil {
-			h.workers.mu.RUnlock()
-			if !errors.Is(err, errOrgMonthlyCap) {
-				status, words := orgMonthlyCapRefused(err)
-				h.fail(w, status, words)
-			} else {
-				w.WriteHeader(http.StatusNoContent)
-			}
-			return
-		}
+		orgCapErr := h.checkOrgMonthlyCap(0)
 		pullLooks.Add(1)
 		spendBlocked := false
-		// The lease door invokes this only for a model-capable candidate.
-		periodGate := sync.OnceValues(h.factoryPeriodGate)
-		held, err := h.workers.desk.PullAllowed(worker, func(it factory.Item) bool {
-			gate, err := periodGate()
-			allowed := err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
-			spendBlocked = spendBlocked || !allowed
-			return allowed
+		var held lease.Lease
+		err = h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
+			capReadable := periodErr == nil && policyErr == nil && current.SamePeriodCaps(periodPolicy)
+			var err error
+			held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+				allowed := capReadable && orgCapErr == nil &&
+					periodGate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
+				spendBlocked = spendBlocked || !allowed
+				return allowed
+			})
+			return err
 		})
 		h.workers.mu.RUnlock()
 		if idle && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
@@ -610,6 +606,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		if !errors.Is(err, lease.ErrNoJob) {
 			h.workerError(w, err)
+			return
+		}
+		if orgCapErr != nil {
+			if errors.Is(orgCapErr, errOrgMonthlyCap) {
+				w.WriteHeader(http.StatusNoContent)
+			} else {
+				status, words := orgMonthlyCapRefused(orgCapErr)
+				h.fail(w, status, words)
+			}
 			return
 		}
 		wait.Reset(time.Until(deadline))
@@ -710,7 +715,7 @@ func (h *Handler) blindLooks() (<-chan time.Time, func()) {
 }
 
 func workerLease(held lease.Lease) api.WorkerLease {
-	return api.WorkerLease{Runner: held.Machine, Owner: held.Handle, ThreadOnly: held.ThreadOnly, ID: held.ID, Job: held.Job, Worker: held.Worker, Machine: held.Machine, Handle: held.Handle, ExpiresAt: held.ExpiresAt}
+	return api.WorkerLease{Runner: held.Machine, Owner: held.Handle, ThreadOnly: held.ThreadOnly, StopOnly: held.StopOnly, ID: held.ID, Job: held.Job, Worker: held.Worker, Machine: held.Machine, Handle: held.Handle, ExpiresAt: held.ExpiresAt}
 }
 
 func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Lease) {
@@ -718,9 +723,15 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 	if h.failed(w, err) {
 		return
 	}
-	signals, err := h.workers.desk.Drain(held.ID, held.Worker)
-	if h.workerError(w, err) {
-		return
+	var signals []lease.Signal
+	if held.StopOnly {
+		// Even an older worker must only carry the external cancellation.
+		it.Thread, it.Talk = nil, ""
+	} else {
+		signals, err = h.workers.desk.Drain(held.ID, held.Worker)
+		if h.workerError(w, err) {
+			return
+		}
 	}
 	job := h.withVersion(api.WorkerJob(it))
 	job.Can = api.CanFor(it, requestWorker(r).Handle)

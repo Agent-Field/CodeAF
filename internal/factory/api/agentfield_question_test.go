@@ -59,11 +59,11 @@ func TestAnAgentFieldPauseReadsAsTheJobsQuestionWithTheWholePlan(t *testing.T) {
 	}
 }
 
-func TestNativeProofSendBackIsOfferedToTheJobPerson(t *testing.T) {
+func TestNativeProofDoesNotOfferUnquotedReasonerAction(t *testing.T) {
 	it := factory.Item{State: factory.StateLanded, Assignee: "sam", Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", State: factory.PhaseDone}},
 	}}
-	if !CanFor(it, "sam").RequestChanges || CanFor(it, "mei").RequestChanges {
-		t.Fatal("the landed proof's send-back must be offered to its person")
+	if CanFor(it, "sam").RequestChanges || CanFor(it, "mei").RequestChanges {
+		t.Fatal("the landed proof offered the unquoted reasoner action")
 	}
 }

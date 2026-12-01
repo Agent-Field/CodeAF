@@ -17,18 +17,18 @@ var (
 // factoryPeriodGate reads the existing job spending ledger once for one
 // admission pass. The configured periods use UTC and the same job spend
 // placement rule as the spending report.
-func (h *Handler) factoryPeriodGate() (func(string) error, error) {
+func (h *Handler) factoryPeriodGate() (factory.Spending, func(string) error, error) {
 	allow := func(string) error { return nil }
 	if h.config.Store == nil {
-		return allow, nil
+		return factory.Spending{}, allow, nil
 	}
 	policy, err := h.config.Store.Spending()
 	if err != nil || len(policy.RepoDailyCapsUSD) == 0 && policy.WeeklyLimitUSD == nil {
-		return allow, err
+		return policy, allow, err
 	}
-	items, err := h.config.Store.List()
+	items, err := h.config.Store.ListReadOnly()
 	if err != nil {
-		return allow, err
+		return policy, allow, err
 	}
 	now := h.clock().UTC()
 	year, month, day := now.Date()
@@ -46,7 +46,7 @@ func (h *Handler) factoryPeriodGate() (func(string) error, error) {
 			daily[strings.ToLower(factory.RepoOf(item))] += usd
 		}
 	}
-	return func(repo string) error {
+	return policy, func(repo string) error {
 		if policy.WeeklyLimitUSD != nil && weekly >= *policy.WeeklyLimitUSD {
 			return errFactoryWeeklyLimit
 		}
@@ -59,7 +59,7 @@ func (h *Handler) factoryPeriodGate() (func(string) error, error) {
 }
 
 func (h *Handler) factoryPeriodRefused(w http.ResponseWriter, repo string) bool {
-	gate, err := h.factoryPeriodGate()
+	_, gate, err := h.factoryPeriodGate()
 	if err != nil {
 		h.fail(w, http.StatusServiceUnavailable, "The Factory spending limits could not be checked.")
 		return true

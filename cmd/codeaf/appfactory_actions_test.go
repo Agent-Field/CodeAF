@@ -33,15 +33,17 @@ const actionTestCredential = "factory-actions-fixture-bearer-credential"
 // start a model or write to GitHub: Launch only queues, and the seam has no
 // door that opens an issue or a pull request.
 type actionFactory struct {
-	URL      string
-	clock    *factoryClock
-	github   *fakeGitHub
-	st       *store.Store
-	rec      *record.Record
-	launched atomic.Int64
-	sentBack atomic.Value // the words SendBack was handed
-	mu       sync.Mutex
-	posts    []string // every POST the factory received, "path"
+	URL               string
+	clock             *factoryClock
+	github            *fakeGitHub
+	st                *store.Store
+	rec               *record.Record
+	launched          atomic.Int64
+	sentBack          atomic.Value // the words SendBack was handed
+	mu                sync.Mutex
+	reads             []string
+	runnerAttachAfter time.Time
+	posts             []string // every POST the factory received, "path"
 	// insideDesk, when set, is asked every time the server's own lease desk
 	// reads its clock, which it does holding the desk's lock and before any
 	// job document is read under it; it is cleared the first time it answers
@@ -103,10 +105,28 @@ func startActionFactoryWith(t *testing.T, more func(*serve.Config)) *actionFacto
 	}
 	h := serve.New(seam, config)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			f.mu.Lock()
+			f.reads = append(f.reads, r.URL.Path)
+			if r.Header.Get("Authorization") == "Bearer previous-worker-fixture" {
+				f.reads = append(f.reads, "used previous worker")
+			}
+			f.mu.Unlock()
+		}
 		if r.Method == http.MethodPost {
 			f.mu.Lock()
 			f.posts = append(f.posts, r.URL.Path)
+			attachAfter := f.runnerAttachAfter
 			f.mu.Unlock()
+			if r.URL.Path == "/v1/workers/attach" && !attachAfter.IsZero() {
+				timer := time.NewTimer(time.Until(attachAfter))
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-r.Context().Done():
+					return
+				}
+			}
 		}
 		r.Header.Set("X-Forwarded-For", "203.0.113.9")
 		h.ServeHTTP(w, r)

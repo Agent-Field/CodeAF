@@ -862,8 +862,10 @@ type Can struct {
 	// and may be taken as it stands ([factory.OffersAccept]).
 	AcceptStep bool `json:"accept_step,omitempty"`
 	// RequestChanges permits request_changes with the person's words for a
-	// landed proof or an AgentField run's approval.
+	// waiting AgentField run's approval.
 	RequestChanges bool `json:"request_changes,omitempty"`
+	// ProofSendBack offers the separate estimate and confirm flow for native proof.
+	ProofSendBack bool `json:"proof_send_back,omitempty"`
 	// Reject is POST /v1/jobs/{id}/reject for this caller right now: the job
 	// waits on an approval the caller may answer, and a no ends the job with
 	// the caller's words ([factory.WaitsOnApproval]).

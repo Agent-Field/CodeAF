@@ -425,6 +425,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)
 	h.route("/v1/phone/decide", map[string]http.HandlerFunc{http.MethodPost: h.phoneOrgDecision})
 	h.read("/v1/job-events", h.jobEvents)
+	h.markPassiveRead(http.MethodGet, "/v1/setup/readiness")
+	h.read("/v1/setup/readiness", h.setupReadiness)
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
@@ -943,6 +945,8 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	}
 	if sw.OffJob(it) {
 		offJob(&jobs[0])
+	} else {
+		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`

@@ -67,7 +67,8 @@ type appFactoryHost struct {
 	// resume and setup, so those spend nothing; only an explicit
 	// factory.local_run ends the quiet, through [appFactoryHost.readLoops]
 	// (appfactory_setup.go).
-	quiet bool
+	quiet                      bool
+	transientWorkerCredentials bool
 	// answered names the requests whose first answer the startup trace has
 	// recorded (startup.log on the floor): the first of all, the queue, a job.
 	// allAnswered is set once all three are, so every later answer skips the
@@ -925,6 +926,9 @@ func (h *appFactoryHost) runnerModelsOrNone() factory.RunnerModels {
 func (h *appFactoryHost) runnerDial(target factoryTarget) *factoryWorkerDial {
 	dial := newFactoryWorkerDial(h.floor, func() (factoryTarget, error) { return target, nil })
 	dial.awake = func() bool { return !h.asleep.Load() }
+	if h.transientWorkerCredentials {
+		dial.transient = make(map[string][]string)
+	}
 	return dial
 }
 

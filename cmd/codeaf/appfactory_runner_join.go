@@ -88,7 +88,7 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	runCtx, cancel := context.WithCancel(context.Background())
 	run := &appRegisteredRunner{factory: id, cancel: cancel, done: make(chan struct{})}
 	h.registeredRunner = run
-	host := &appFactoryHost{ctx: runCtx, floor: floor, workspace: factoryHostWorkspace(dir), profile: config.ProfileDir(), pin: factoryWorkerParent}
+	host := &appFactoryHost{ctx: runCtx, floor: floor, workspace: factoryHostWorkspace(dir), profile: config.ProfileDir(), pin: factoryWorkerParent, transientWorkerCredentials: true}
 	guard.Go("app/attached factory runner", func() {
 		defer func() {
 			release()
@@ -98,7 +98,7 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 			close(run.done)
 		}()
 		watchDone := make(chan struct{})
-		go func() {
+		guard.Go("app/attached runner credential", func() {
 			defer close(watchDone)
 			tick := time.NewTicker(time.Second)
 			defer tick.Stop()
@@ -113,18 +113,21 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 					}
 				}
 			}
-		}()
+		})
 		defer func() { cancel(); <-watchDone }()
 		host.runWorker(runCtx, factoryTarget{row.URL, token}, nil)
 	})
 	return started, nil
 }
 
-func (h *appFactoryHub) stopRegisteredRunner() {
+func (h *appFactoryHub) registeredRunnerSnapshot() *appRegisteredRunner {
 	h.mu.Lock()
-	active := h.registeredRunner
-	h.mu.Unlock()
-	if active != nil {
+	defer h.mu.Unlock()
+	return h.registeredRunner
+}
+
+func (h *appFactoryHub) stopRegisteredRunner() {
+	if active := h.registeredRunnerSnapshot(); active != nil {
 		active.cancel()
 		<-active.done
 	}

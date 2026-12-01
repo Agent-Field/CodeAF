@@ -1,6 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -14,6 +19,12 @@ func TestFactoryReadinessAndJoinUseExistingConnection(t *testing.T) {
 		Watched *[]string `json:"watched_repos"`
 	}
 	alice.w.must("factory.setup_readiness", params, &ready)
+	f.mu.Lock()
+	reads := slices.Clone(f.reads)
+	f.mu.Unlock()
+	if slices.Contains(reads, "/v1/repos") || slices.Contains(reads, "/v1/runners") {
+		t.Fatalf("readiness called operational reads: %v", reads)
+	}
 	if ready.Runners == nil || *ready.Runners != 0 || ready.Watched == nil {
 		t.Fatalf("readiness: %+v", ready)
 	}
@@ -30,15 +41,30 @@ func TestFactoryReadinessAndJoinUseExistingConnection(t *testing.T) {
 func TestFactoryRunnerRegisterAppearsInRoster(t *testing.T) {
 	f := startActionFactory(t)
 	alice := signedIn(t, f, 1, "alice")
+	floor, err := store.Open(v3FactoryRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string][]string{f.URL: {"previous-worker-fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(floor.Root(), "worker.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	var out struct {
 		State string
 	}
 	params := map[string]string{"factory": alice.conn.ID}
+	// Let the independent five-second capacity tick run before attach.
+	f.mu.Lock()
+	f.runnerAttachAfter = time.Now().Add(6 * time.Second)
+	f.mu.Unlock()
 	alice.w.must("factory.runner_register", params, &out)
 	if out.State != "starting" {
 		t.Fatalf("registration: %+v", out)
 	}
-	until := time.Now().Add(5 * time.Second)
+	until := time.Now().Add(12 * time.Second)
 	for time.Now().Before(until) {
 		var roster struct {
 			Runners []struct{ Owner string }
@@ -46,6 +72,12 @@ func TestFactoryRunnerRegisterAppearsInRoster(t *testing.T) {
 		alice.w.must("factory.runners", params, &roster)
 		for _, runner := range roster.Runners {
 			if runner.Owner == "alice" {
+				f.mu.Lock()
+				reads := slices.Clone(f.reads)
+				f.mu.Unlock()
+				if slices.Contains(reads, "used previous worker") {
+					t.Fatal("runner used a previous person's worker credential")
+				}
 				return
 			}
 		}

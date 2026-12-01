@@ -5449,11 +5449,12 @@ calendar event IDs and times for the current day in the configured timezone.
   Read these fields with `factory.org_profile` first and use revision 0 when
   absent. Open or verify the target through `factory.attach` and sign in
   there independently. The organization never forwards its credentials.
-- `factory.setup_readiness {factory}` reads the authenticated Factory's
+- `factory.setup_readiness {factory}` uses one passive, authenticated
+  `GET /v1/setup/readiness` and reads the Factory's
   `watched_repos`, `available_repos`, optional `available_read_at`,
   `online_runners` and `runners_need_provider`. Repository availability is
-  only known as of the successful read time. Runner counts come from the
-  roster's own idle, busy and needs-provider states.
+  only known as of the successful read time and when the request can prove
+  the saved forge identity and grant. Runner counts use saved registry facts.
 - `factory.runner_register {factory}` starts this computer's ordinary
   runner under the held Factory sign-in and returns `{state: "starting"}`.
   Confirm registration with `factory.runners`. The runner ends with
@@ -5464,7 +5465,7 @@ calendar event IDs and times for the current day in the configured timezone.
   `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
   join-link secret is returned by the command read.
 - Request changes and Ask for more use the quoted native proof flow. If
-  `can.request_changes` is true on a landed job, call
+  `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.
   Present the returned estimate and cap. On explicit confirmation call
   `factory.proof_send_back` with the same inputs and the returned `quote_id`.

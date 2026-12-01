@@ -412,6 +412,7 @@ type WorkerLease struct {
 	Runner     string    `json:"runner,omitempty"`
 	Owner      string    `json:"owner,omitempty"`
 	ThreadOnly bool      `json:"thread_only,omitempty"`
+	StopOnly   bool      `json:"stop_only,omitempty"`
 	ID         string    `json:"id"`
 	Job        int       `json:"job"`
 	Worker     string    `json:"worker"`
