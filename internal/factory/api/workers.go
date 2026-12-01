@@ -67,12 +67,15 @@ type WorkerAttach struct {
 	// changes its running slots to match. WorkerClient.Attach never writes it
 	// into the body (see LiveCapacityHeader); the server still reads it from
 	// the body for direct callers. Older workers never attest.
-	LiveCapacity    bool            `json:"live_capacity,omitempty"`
-	Checkouts       []Checkout      `json:"checkouts,omitempty"`
-	Machine         string          `json:"machine,omitempty"`
-	Name            string          `json:"name"`
-	Handle          string          `json:"handle"`
-	OS              string          `json:"os,omitempty"`
+	LiveCapacity bool       `json:"live_capacity,omitempty"`
+	Checkouts    []Checkout `json:"checkouts,omitempty"`
+	Machine      string     `json:"machine,omitempty"`
+	Name         string     `json:"name"`
+	Handle       string     `json:"handle"`
+	OS           string     `json:"os,omitempty"`
+	// Cores is how many logical CPUs the worker's machine has; 0 is an older
+	// worker that does not say.
+	Cores           int             `json:"cores,omitempty"`
 	CodeafVersion   string          `json:"codeaf_version,omitempty"`
 	TakesUnassigned map[string]bool `json:"takes_unassigned,omitempty"`
 	// Needs is a runner state word naming what this worker lacks before it
