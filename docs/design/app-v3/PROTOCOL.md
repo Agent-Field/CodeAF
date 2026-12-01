@@ -1291,8 +1291,11 @@ Under hello `spending_scope_limits`, `limits.scope_get` takes `connection`,
 `scope` (`org` or `project`), `id` for a project and an optional current UTC
 `month`. `limits.scope_set` also takes that `month`, the read `rev` and an
 explicit `limit_usd`. Null clears the scope's cap. Zero pauses new paid work.
+An optional `alert_thresholds` list contains increasing percentages from 1
+to 100. An empty list clears the thresholds.
 The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
-`at_cap_behavior` to the monthly cap fields above. A stale revision or month
+`at_cap_behavior` to the monthly cap fields above, plus an
+`active_alert_thresholds` list of percentages already reached. A stale revision or month
 refuses the write. Operators manage the organization cap. Project viewers
 can read their project's cap and editors can change it.
 

@@ -13,29 +13,46 @@ import (
 
 var errProjectMonthlyCap = errors.New("This project has reached its monthly spending cap.")
 
-func (h *Handler) readScopeLimitWrite(w http.ResponseWriter, r *http.Request, now time.Time, guarded bool) (limit *float64, rev int, ok bool) {
+func (h *Handler) readScopeLimitWrite(w http.ResponseWriter, r *http.Request, now time.Time, guarded bool) (change api.ScopeLimitPut, rev int, ok bool) {
 	var body struct {
-		Month    string          `json:"month"`
-		LimitUSD json.RawMessage `json:"limit_usd"`
+		Month           string          `json:"month"`
+		LimitUSD        json.RawMessage `json:"limit_usd"`
+		AlertThresholds *[]int          `json:"alert_thresholds"`
 	}
 	if !h.decode(w, r, &body, false) {
-		return nil, 0, false
+		return change, 0, false
 	}
 	if guarded {
 		rev, ok = h.ifMatch(w, r)
 		if !ok {
-			return nil, 0, false
+			return change, 0, false
 		}
 		if body.Month != now.Format("2006-01") {
 			h.fail(w, http.StatusPreconditionFailed, "read the cap for the current UTC month")
-			return nil, 0, false
+			return change, 0, false
 		}
 	}
-	if json.Unmarshal(body.LimitUSD, &limit) != nil || !validScopeLimit(limit) || !guarded && limit == nil {
+	if json.Unmarshal(body.LimitUSD, &change.LimitUSD) != nil || !validScopeLimit(change.LimitUSD) || !guarded && change.LimitUSD == nil {
 		h.fail(w, http.StatusUnprocessableEntity, "limit_usd must name a cap between 0 and 1000000, or null to clear a revisioned cap")
-		return nil, 0, false
+		return change, 0, false
 	}
-	return roundedScopeLimit(limit), rev, true
+	if body.AlertThresholds != nil {
+		previous := 0
+		for _, level := range *body.AlertThresholds {
+			if level <= previous || level > 100 {
+				h.fail(w, http.StatusUnprocessableEntity, "alert_thresholds must be increasing percentages from 1 to 100")
+				return change, 0, false
+			}
+			previous = level
+		}
+		if !guarded {
+			h.fail(w, http.StatusUnprocessableEntity, "alert_thresholds require a revisioned cap")
+			return change, 0, false
+		}
+	}
+	change.LimitUSD = roundedScopeLimit(change.LimitUSD)
+	change.AlertThresholds = body.AlertThresholds
+	return change, rev, true
 }
 
 func (h *Handler) scopeMonthOK(w http.ResponseWriter, r *http.Request, now time.Time) bool {
@@ -57,7 +74,7 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusForbidden, errWorkstreamNoWrite.Error())
 			return
 		}
-		limit, rev, ok := h.readScopeLimitWrite(w, r, now, true)
+		change, rev, ok := h.readScopeLimitWrite(w, r, now, true)
 		if !ok {
 			return
 		}
@@ -65,7 +82,10 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 			if cur.Rev != rev {
 				return false, errWorkstreamStale
 			}
-			cur.MonthlyLimitUSD = limit
+			cur.MonthlyLimitUSD = change.LimitUSD
+			if change.AlertThresholds != nil {
+				cur.MonthlyAlertThresholds = *change.AlertThresholds
+			}
 			return true, nil
 		})
 		if h.workstreamRefused(w, err) {
@@ -81,7 +101,7 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, scopeLimitReceipt(now, ws.Rev, ws.MonthlyLimitUSD, spent))
+	h.write(w, http.StatusOK, scopeLimitReceipt(now, ws.Rev, ws.MonthlyLimitUSD, spent, ws.MonthlyAlertThresholds))
 }
 
 func (h *Handler) projectMonthlySpend(ws factory.OrgWorkstream, now time.Time) (float64, error) {

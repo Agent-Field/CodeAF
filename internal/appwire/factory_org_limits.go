@@ -36,8 +36,9 @@ func (p scopeLimitParams) path() (string, error) {
 
 type scopeLimitSetParams struct {
 	scopeLimitParams
-	Rev      *int            `json:"rev"`
-	LimitUSD json.RawMessage `json:"limit_usd"`
+	Rev             *int            `json:"rev"`
+	LimitUSD        json.RawMessage `json:"limit_usd"`
+	AlertThresholds *[]int          `json:"alert_thresholds,omitempty"`
 }
 
 func init() {
@@ -66,7 +67,7 @@ func init() {
 		if json.Unmarshal(p.LimitUSD, &limit) != nil || limit != nil && (*limit < 0 || *limit > api.OrgMonthlyCapMaxUSD) {
 			return OrgRequest{}, Errorf(CodeBadParams, "limit_usd must be null or between 0 and 1000000")
 		}
-		return OrgRequest{Method: http.MethodPut, Path: path, IfMatch: rev, Body: api.ScopeLimitPut{Month: p.Month, LimitUSD: limit}}, nil
+		return OrgRequest{Method: http.MethodPut, Path: path, IfMatch: rev, Body: api.ScopeLimitPut{Month: p.Month, LimitUSD: limit, AlertThresholds: p.AlertThresholds}}, nil
 	})
 	const settings = "project.settings_get"
 	methods[settings] = filled(orgMethod[OrgWorkstreamParams, OrgWorkstream](settings, func(p OrgWorkstreamParams) (OrgRequest, error) {

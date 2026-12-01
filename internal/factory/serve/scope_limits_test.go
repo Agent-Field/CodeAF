@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -42,11 +43,17 @@ func TestProjectMonthlyCapResetsUsageAndKeepsLifetimeBudget(t *testing.T) {
 	o.do(t, "abir", "PATCH", path, ws.Rev, api.WorkstreamPatch{BudgetUSD: &capUSD}, 200, &ws)
 	var limit api.ScopeLimit
 	o.do(t, "abir", "GET", path+"/limits", -1, nil, 200, &limit)
-	o.do(t, "abir", "PUT", path+"/limits", ws.Rev, api.ScopeLimitPut{Month: limit.Month, LimitUSD: &capUSD}, 200, &limit)
+	patch := map[string]any{"month": limit.Month, "limit_usd": capUSD, "alert_thresholds": []int{90, 50}}
+	o.do(t, "abir", "PUT", path+"/limits", ws.Rev, patch, 422, nil)
+	patch["alert_thresholds"] = []int{50, 90}
+	o.do(t, "abir", "PUT", path+"/limits", ws.Rev, patch, 200, &limit)
+	if !slices.Equal(limit.AlertThresholds, []int{50, 90}) {
+		t.Fatalf("configured thresholds = %v", limit.AlertThresholds)
+	}
 	o.do(t, "abir", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "hello"}, 202, nil)
 	o.settle()
 	o.do(t, "abir", "GET", path+"/limits", -1, nil, 200, &limit)
-	if limit.SpentUSD != 1 || !limit.AtLimit {
+	if limit.SpentUSD != 1 || !limit.AtLimit || !slices.Equal(limit.ActiveAlertThresholds, []int{50, 90}) {
 		t.Fatalf("monthly receipt = %+v", limit)
 	}
 	oldMonth := limit.Month
@@ -57,7 +64,7 @@ func TestProjectMonthlyCapResetsUsageAndKeepsLifetimeBudget(t *testing.T) {
 	o.now = reset
 	o.do(t, "abir", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: oldMonth}, 412, nil)
 	o.do(t, "abir", "GET", path+"/limits", -1, nil, 200, &limit)
-	if limit.SpentUSD != 0 || limit.AtLimit || limit.Month == oldMonth {
+	if limit.SpentUSD != 0 || limit.AtLimit || limit.Month == oldMonth || len(limit.ActiveAlertThresholds) != 0 {
 		t.Fatalf("reset receipt = %+v", limit)
 	}
 	var agent api.WorkstreamAgent

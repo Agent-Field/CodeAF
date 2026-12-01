@@ -31,7 +31,7 @@ func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, gua
 	var saved store.MySpaceSettings
 	var err error
 	if r.Method == http.MethodPut {
-		limit, rev, ok := h.readScopeLimitWrite(w, r, now, guarded)
+		change, rev, ok := h.readScopeLimitWrite(w, r, now, guarded)
 		if !ok {
 			return
 		}
@@ -39,7 +39,10 @@ func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, gua
 			if guarded && s.OrgLimitRev != rev {
 				return errScopeLimitStale
 			}
-			s.OrgLimitUSD = limit
+			s.OrgLimitUSD = change.LimitUSD
+			if change.AlertThresholds != nil {
+				s.OrgAlertThresholds = *change.AlertThresholds
+			}
 			s.OrgLimitRev++
 			return nil
 		})
@@ -64,7 +67,7 @@ func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, gua
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, scopeLimitReceipt(now, saved.OrgLimitRev, saved.OrgLimitUSD, spent))
+	h.write(w, http.StatusOK, scopeLimitReceipt(now, saved.OrgLimitRev, saved.OrgLimitUSD, spent, saved.OrgAlertThresholds))
 }
 
 var errScopeLimitStale = errors.New("the spending limit changed; read it again before saving")
@@ -81,7 +84,15 @@ func roundedScopeLimit(limit *float64) *float64 {
 	return &usd
 }
 
-func scopeLimitReceipt(now time.Time, rev int, limit *float64, spent float64) api.ScopeLimit {
+func scopeLimitReceipt(now time.Time, rev int, limit *float64, spent float64, thresholds []int) api.ScopeLimit {
+	active := []int{}
+	if limit != nil && *limit > 0 {
+		for _, level := range thresholds {
+			if spent >= *limit*(float64(level)/100) {
+				active = append(active, level)
+			}
+		}
+	}
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	return api.ScopeLimit{
 		OrgMonthlyCap: api.OrgMonthlyCap{
@@ -89,7 +100,7 @@ func scopeLimitReceipt(now time.Time, rev int, limit *float64, spent float64) ap
 			AtLimit: limit != nil && spent >= *limit,
 		},
 		Rev: rev, Currency: "USD", ResetAt: start.AddDate(0, 1, 0).Format(time.RFC3339),
-		AlertThresholds: []int{}, AtCapBehavior: "pause",
+		AlertThresholds: append([]int{}, thresholds...), ActiveAlertThresholds: active, AtCapBehavior: "pause",
 	}
 }
 

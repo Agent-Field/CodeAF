@@ -48,6 +48,6 @@ A named chat in My space still reads its own space. The wider view belongs to Af
 
 ## Organization and project monthly spending caps
 
-The organization operator can set a USD cap for the whole organization. Project editors can set a separate USD cap for a project. The meters reset at midnight UTC on the first day of the next month. Zero pauses new work immediately. No limit clears that scope's cap. Each saved cap applies alongside the other limits on the work.
+The organization operator can set a USD cap for the whole organization. Project editors can set a separate USD cap for a project. The meters reset at midnight UTC on the first day of the next month. Zero pauses new work immediately. No limit clears that scope's cap. Each saved cap applies alongside the other limits on the work. The meter can mark the percentages of the monthly cap that you choose as warning thresholds.
 
 At a project's cap, the server pauses hosted Afi work and stops admitting new paid Factory work for that project. A turn or Factory lease that has already started can still post its final charges.

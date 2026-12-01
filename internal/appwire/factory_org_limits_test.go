@@ -12,7 +12,7 @@ func TestScopeLimitsAndProjectSettingsForwardRevisionedRequests(t *testing.T) {
 		method, params, verb, path, match, body, feature string
 	}{
 		{"limits.scope_get", `{"connection":"c","scope":"org"}`, http.MethodGet, "/v1/org/limits", "", "null", FeatureSpendingScopeLimits},
-		{"limits.scope_set", `{"connection":"c","scope":"project","id":"ws_1","month":"2026-11","rev":3,"limit_usd":null}`, http.MethodPut, "/v1/workstreams/ws_1/limits", "3", `{"month":"2026-11","limit_usd":null}`, FeatureSpendingScopeLimits},
+		{"limits.scope_set", `{"connection":"c","scope":"project","id":"ws_1","month":"2026-11","rev":3,"limit_usd":null,"alert_thresholds":[75,90]}`, http.MethodPut, "/v1/workstreams/ws_1/limits", "3", `{"month":"2026-11","limit_usd":null,"alert_thresholds":[75,90]}`, FeatureSpendingScopeLimits},
 		{"project.settings_get", `{"connection":"c","id":"ws_1"}`, http.MethodGet, "/v1/workstreams/ws_1", "", "null", FeatureProjectSettings},
 		{"project.factory_policy", `{"connection":"c","id":"ws_1","rev":1,"merge_policy":"manual_only"}`, http.MethodPut, "/v1/workstreams/ws_1/factory-policy", "1", `{"merge_policy":"manual_only"}`, FeatureProjectFactoryPolicy},
 	}
