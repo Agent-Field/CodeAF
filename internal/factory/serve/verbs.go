@@ -48,6 +48,7 @@ func (h *Handler) verbs() {
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
+	h.route(api.ChatHandoffQuotePath, map[string]http.HandlerFunc{http.MethodPost: h.newJob})
 	h.read("/v1/jobs/create-status", h.jobCreateStatus)
 	h.route("/v1/github/connect", map[string]http.HandlerFunc{http.MethodPost: h.connectGitHub})
 }
@@ -954,6 +955,16 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, 422, "pipeline not found")
 			return
 		}
+	}
+	preview := r.URL.Path == api.ChatHandoffQuotePath
+	if preview || body.HandoffQuote != "" || body.Source == "hand-off" && body.Autostart {
+		if body.Start != "now" || body.Source != "hand-off" || body.Issue || body.Assignee == nil || *body.Assignee == "" ||
+			body.Group != "" || body.Milestone != "" || body.SplitFrom != nil || body.Budget != nil {
+			h.fail(w, http.StatusUnprocessableEntity, "a Start now handoff requires a named assignee and the chat handoff fields")
+			return
+		}
+		h.queuedChatHandoff(w, r, body, selected, copied, decided, preview)
+		return
 	}
 	var issue api.Issue
 	if body.Issue {

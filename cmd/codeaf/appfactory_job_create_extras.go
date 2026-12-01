@@ -33,7 +33,7 @@ func factoryCreateBody(p appwire.FactoryJobCreateParams) api.NewJob {
 		SplitFrom: p.SplitFrom, Workstream: p.Workstream, Folder: p.Folder,
 	}
 	if p.Handoff != nil {
-		body.Source, body.FromRef = "hand-off", p.Handoff
+		body.Source, body.FromRef, body.HandoffQuote = "hand-off", p.Handoff, p.HandoffQuote
 	}
 	if p.Start == "now" {
 		body.Start = "now"

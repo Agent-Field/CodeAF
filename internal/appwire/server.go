@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"io"
 	"strings"
@@ -250,6 +251,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withChatsFeatures(hello, engine)
 	if _, ok := engine.(CheckoutFileReader); ok {
 		hello = withFeature(hello, "checkout.read")
+	}
+	if _, ok := engine.(factoryChatHandoffQuoter); ok {
+		hello = withFeature(hello, api.FeatureChatHandoffStart)
 	}
 	if _, ok := engine.(FactoryChatHandoffWriter); ok {
 		hello = withFeature(hello, "factory.chat_handoff")

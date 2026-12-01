@@ -732,6 +732,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_create_status` | `{factory, client_id}` | `JobCreateStatus` |
 | `factory.job_create` | `in.FactoryJobCreateParams` | `FactoryJobActed` |
 | `factory.chat_handoff` | `in.FactoryChatHandoffParams` | `FactoryJobActed` |
+| `factory.chat_handoff_quote` | `in.FactoryChatHandoffParams` | `{quote_id, cap_usd, expires_at}` |
 | `factory.job_dismiss` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_drop` | `in.FactoryJobDropParams` | `FactoryJobActed` |
 | `factory.job_follow` | `in.FactoryJobFollowParams` | `FactoryJobActed` |
@@ -1998,6 +1999,17 @@ locally held chat and an assignee. The job carries the source chat reference
 and its saved person and agent messages under the existing job text limit.
 The Factory applies the ordinary create permissions. The handoff queues the
 job in the backlog and spends nothing. The normal job-start flow applies.
+
+When both hello and the Factory's feature list contain
+`factory.chat_handoff.start_now`, ask `factory.chat_handoff_quote` with the
+handoff fields, `start:"now"` and a fresh UUID `client_id`. It returns
+`{quote_id, cap_usd, expires_at}`. On confirmation send the same fields and
+`quote_id` to `factory.chat_handoff`. Changes to the saved chat, chosen
+pipeline, assignee or budget require a new quote. The first job document
+contains the chat copy and queued run. The Factory's keyed create receipt
+returns the same job for a matching retry. Use `factory.job_create_status`
+to resolve an uncertain acknowledgement. Workstream membership is available
+through the backlog handoff.
 
 `factory.job_create` also accepts these optional fields. Engine capabilities are
 `create_issue`, `create_group` (group and milestone), `create_budget`,
