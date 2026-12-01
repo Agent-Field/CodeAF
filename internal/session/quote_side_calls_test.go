@@ -40,7 +40,7 @@ func TestQuotedSideCallsRefuseUnpricedMediaAndKeepFreeReads(t *testing.T) {
 			agent, workspace := newTestAgent(t, client, func(config *Config) {
 				config.Media = media
 				config.MediaModel = mediaModels(map[string]string{
-					modalitySpeech: "talk/model", modalityMusic: "compose/model", modalityVideo: "film/model",
+					modalityImage: "paint/model", modalitySpeech: "talk/model", modalityMusic: "compose/model", modalityVideo: "film/model",
 					roleSenseVision: "see/model", roleSenseTranscribe: "hear/model", roleSenseWatch: "watch/model",
 				})
 				if tc.job {
@@ -56,6 +56,7 @@ func TestQuotedSideCallsRefuseUnpricedMediaAndKeepFreeReads(t *testing.T) {
 				ctx = provider.WithQuoteBudget(ctx, &provider.QuoteBudget{ID: "approved-turn", USD: 1})
 			}
 			for _, call := range []struct{ tool, args string }{
+				{"generate_image", `{"prompt":"A heron"}`},
 				{"speak", `{"text":"Hello"}`},
 				{"generate_music", `{"prompt":"A cello"}`},
 				{"generate_video", `{"prompt":"A sunset"}`},

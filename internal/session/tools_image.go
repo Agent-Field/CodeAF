@@ -158,9 +158,8 @@ func (a *Agent) generateImageTool(client MediaGenerator, defaultModel string) ba
 				resolvedDefault = admission.Model
 				parsed.Model = "" // The invocation's exact choice was already resolved.
 			}
-			ctx, quoteErr := a.withJobModelQuote(ctx)
-			if quoteErr != nil {
-				return quoteErr.Error(), true, nil
+			if err := a.checkUnquotedSideCall(ctx); err != nil {
+				return err.Error(), true, nil
 			}
 			text, failed := GenerateImage(ctx, ImageGen{
 				Client:       client,
