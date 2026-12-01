@@ -143,8 +143,8 @@ func (h *Handler) retryOnFiles(w http.ResponseWriter, r *http.Request) {
 
 // triggerFiles resolves each name to exactly one live file. Ambiguous names
 // keep the trigger waiting.
-func (h *Handler) triggerFiles(ws string, names []string) ([]string, error) {
-	files, err := h.config.Store.WorkstreamFiles(ws)
+func (h *Handler) triggerFiles(ws factory.OrgWorkstream, names []string) ([]string, error) {
+	files, err := h.config.Store.WorkstreamFiles(ws.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,18 @@ func (h *Handler) triggerFiles(ws string, names []string) ([]string, error) {
 	for _, name := range names {
 		id := ""
 		for _, f := range files {
-			if f.DeletedAt == nil && f.Kind != factory.FileFolder && f.Name == name {
+			if f.DeletedAt != nil || f.Kind == factory.FileFolder {
+				continue
+			}
+			fileName := f.Name
+			if f.Kind == factory.FileDocument {
+				page, ok := pageOf(ws, f.PageID)
+				if !ok {
+					continue
+				}
+				fileName = firstNonEmpty(page.Title, f.Name)
+			}
+			if fileName == name {
 				if id != "" {
 					return nil, nil
 				}
@@ -168,13 +179,13 @@ func (h *Handler) triggerFiles(ws string, names []string) ([]string, error) {
 	return ids, nil
 }
 
-func (h *Handler) checkRetryTrigger(t factory.WorkstreamTask, q taskRetryQuote) error {
+func (h *Handler) checkRetryTrigger(ws factory.OrgWorkstream, t factory.WorkstreamTask, q taskRetryQuote) error {
 	trigger := t.RetryTrigger
 	if trigger == nil || trigger.ID != q.triggerID || trigger.State != "armed" || trigger.ArmedRev != t.Rev ||
 		trigger.Person != q.person || trigger.CapUSD != q.input.CapUSD || trigger.Model != q.input.Model {
 		return errRetryQuote
 	}
-	ids, err := h.triggerFiles(q.ws, trigger.Names)
+	ids, err := h.triggerFiles(ws, trigger.Names)
 	if err != nil {
 		return err
 	}
@@ -194,20 +205,27 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	if !joined || !v.canWrite(ws) || !factory.MayStop(t, taskActor(v, ws)) {
 		return
 	}
-	ids, err := h.triggerFiles(ws.ID, trigger.Names)
+	// A page can arrive through Pages without a Files read to materialize it.
+	// Folding may write, so do it before trying to claim the trigger.
+	if _, err := h.foldFiles(ws); err != nil {
+		return
+	}
+	ids, err := h.triggerFiles(ws, trigger.Names)
 	if err != nil || len(ids) == 0 || h.retryBudget(ws, trigger.CapUSD) != nil {
 		return
 	}
 	q := taskRetryQuote{ws: ws.ID, wsRev: ws.Rev, task: t.ID, rev: t.Rev, person: v.Handle, triggerID: trigger.ID,
 		input: api.TaskRetry{Model: trigger.Model, CapUSD: trigger.CapUSD, Scope: "project", FileIDs: ids}}
-	if h.retryFiles(&q) != nil {
+	if _, err := h.retryFiles(&q); err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	door := &agentDoor{h: h, id: ws.ID, asker: v.Handle}
-	packet, _ := h.taskPacket(ctx, door, t.ID, taskWords(t), retryInputs(ids)...)
-	price, err := h.config.TaskCommentEstimate(ctx, h.orgModelKey(), trigger.Model, packet)
+	q.packet, err = h.retryPacket(ctx, ws, t, q)
+	if err != nil {
+		return
+	}
+	price, err := h.config.TaskCommentEstimate(ctx, h.orgModelKey(), trigger.Model, q.packet)
 	if err != nil || price < 0 || math.IsNaN(price) || math.IsInf(price, 0) || price > trigger.CapUSD {
 		return
 	}
