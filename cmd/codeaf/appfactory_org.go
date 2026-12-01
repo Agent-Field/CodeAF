@@ -147,6 +147,9 @@ func orgFailure(r appFactoryReply, write bool) error {
 	case r.status == http.StatusForbidden:
 		return appwire.Errorf(appwire.CodeForbidden, "%s", or("the organization does not let you do that"))
 	case r.status == http.StatusConflict:
+		if quote := appQuoteOverrunRefusal(r); quote != nil {
+			return quote
+		}
 		e := appwire.Errorf(appwire.CodeConflict, "%s", or("the organization refused that as things stand"))
 		// A live document's refusals say what to do next by their reason
 		// (seeded, reset, snapshot_needed), so the desk is told it. A canvas

@@ -134,6 +134,10 @@ func (w *WorkerClient) PullQuotedRetry(ctx context.Context) (api.WorkerPull, boo
 
 func (w *WorkerClient) pull(ctx context.Context, extra http.Header) (api.WorkerPull, bool, error) {
 	var out api.WorkerPull
+	if extra == nil {
+		extra = make(http.Header)
+	}
+	extra.Set(api.WorkerModelQuoteHeader, "1")
 	status, err := w.sendWith(ctx, http.MethodGet, "/v1/workers/pull", w.credential, extra, nil, &out)
 	return out, err == nil && status == http.StatusOK, err
 }

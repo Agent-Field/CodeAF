@@ -51,6 +51,10 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			h.fail(w, http.StatusPreconditionFailed, "the job changed; read it again")
 			return
 		}
+		if !quoteCapableJob(it) {
+			h.fail(w, http.StatusConflict, "this job uses a model path without an enforceable quote ceiling")
+			return
+		}
 		if it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(it) || factory.RecoveryPaused(it) {
 			h.fail(w, http.StatusConflict, "retry needs a settled failed step")
 			return
@@ -91,7 +95,7 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 		quotes := &h.taskRetryQuotes
 		quotes.Lock()
 		approved, found := quotes.items[body.QuoteID]
-		err = lease.NewDoors(h.workers.desk).RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, func(now time.Time) error {
+		err = lease.NewDoors(h.workers.desk).RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, body.QuoteID, func(now time.Time) error {
 			if !found || !now.Before(approved.expires) || !q.matches(approved) {
 				return errRetryQuote
 			}
@@ -111,4 +115,17 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			h.finish(w, err)
 		}
 	}
+}
+
+// A provider dispatcher cannot meter work sent to an external reasoner.
+func quoteCapableJob(it factory.Item) bool {
+	if it.RunOn != "" {
+		return false
+	}
+	for _, stage := range it.Stages {
+		if stage.Kind == factory.StageAgentField {
+			return false
+		}
+	}
+	return true
 }

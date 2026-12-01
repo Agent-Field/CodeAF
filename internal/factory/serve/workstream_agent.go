@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -76,6 +79,7 @@ type AgentTurn struct {
 	Model       string
 	SpendCapUSD float64
 	Preferences api.AfiPreferencesSet
+	Quote       *provider.QuoteBudget
 	// LeashWords are words in this turn a person wrote: a chat's message and
 	// the person's earlier messages in it, or a task's title and request when
 	// a person last wrote them and what a person typed for the run. Text is
@@ -597,10 +601,10 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 // and runs it in the background. It is errAgentBusy while their previous
 // message is answered; other people's conversations never make it busy.
 func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool) error {
-	return h.startAgentTurnWith(ws, v, asker, chat, text, tz, cards, "", nil)
+	return h.startAgentTurnWith(ws, v, asker, chat, text, tz, cards, nil, nil)
 }
 
-func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, model string, before func(*AgentPersona) error) error {
+func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error) error {
 	now := h.clock().UTC()
 	tid, err := cell.NewID(now)
 	if err != nil {
@@ -674,7 +678,12 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 	if persona != nil {
 		door.agent = persona.ID
 	}
-	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
+	var model string
+	if quote != nil {
+		model = quote.Model
+		quote.RecordOverrun = h.recordWorkstreamQuoteOverrun(asker, ws.ID)
+	}
+	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Quote: quote, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {
@@ -714,6 +723,20 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		h.runAgentTurn(ctx, run)
 	})
 	return nil
+}
+
+func (h *Handler) recordWorkstreamQuoteOverrun(person, workstream string) func(context.Context, provider.QuoteOverrun) error {
+	return func(ctx context.Context, event provider.QuoteOverrun) error {
+		if h.config.Record == nil {
+			return nil
+		}
+		detail := fmt.Sprintf("quote %s: approved %.8f USD, ceiling %.8f USD, actual %.8f USD", event.QuoteID, event.ApprovedUSD, event.CeilingUSD, event.ActualUSD)
+		_, err := h.config.Record.Append(ctx, record.Event{
+			Kind: record.WorkstreamChanged, Verb: "model quote overrun", Object: orgObjectWorkstream + workstream,
+			Handle: person, Detail: detail, Actor: record.Actor{Kind: "person", Name: "@" + person},
+		})
+		return err
+	}
 }
 
 // runAgentTurn answers one message, posts what it spent, and leaves the
@@ -770,9 +793,12 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 // postAgentSpend posts what one turn cost to its workstream, under the person
 // whose message it answered, once per turn.
 func (h *Handler) postAgentSpend(run AgentTurn, usd float64) {
-	usd = min(usd, spendOneMostUSD)
+	if run.Quote == nil {
+		usd = min(usd, spendOneMostUSD)
+	}
 	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: "agent", Key: "agent:" + run.Turn}
 	if _, err := h.config.Store.AddSpend(run.Workstream, s); err != nil {
+		slog.Error("could not post workstream agent spend", "turn", run.Turn, "actual_usd", usd, "error", err)
 		return
 	}
 	if ws, ok, err := h.config.Store.Workstream(run.Workstream); err == nil && ok {

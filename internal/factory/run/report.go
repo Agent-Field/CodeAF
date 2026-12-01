@@ -14,6 +14,34 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/publish"
 )
 
+// ApplyThreadModelQuote settles a paid reply without giving its lease
+// authority over job steps. A repeated quote receipt cannot book twice.
+func ApplyThreadModelQuote(it *factory.Item, settled *factory.JobModelQuote) error {
+	spent, err := acceptModelQuote(it, settled)
+	if err == nil {
+		factory.AddChatSpend(it, spent)
+	}
+	return err
+}
+
+func acceptModelQuote(it *factory.Item, settled *factory.JobModelQuote) (float64, error) {
+	q := it.ModelQuote
+	if q == nil || settled == nil || q.ID != settled.ID {
+		return 0, nil
+	}
+	if settled.ChargedUSD < 0 || math.IsNaN(settled.ChargedUSD) || math.IsInf(settled.ChargedUSD, 0) ||
+		(settled.Hold != "" && settled.Hold != factory.QuoteHoldOverrun && settled.Hold != factory.QuoteHoldUnconfirmed) {
+		return 0, fmt.Errorf("invalid model quote settlement")
+	}
+	updated := *q
+	updated.ChargedUSD = max(q.ChargedUSD, settled.ChargedUSD)
+	if q.Hold == "" || settled.Hold == factory.QuoteHoldOverrun {
+		updated.Hold = settled.Hold
+	}
+	it.ModelQuote = &updated
+	return updated.ChargedUSD - q.ChargedUSD, nil
+}
+
 // ApplyReport runs inside the store's existing Update path. The same fold,
 // claim merge and bounded log writes serve both local rounds and HTTP reports.
 func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) error {
@@ -44,6 +72,7 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 			if it.Stream != nil && candidate.Stream != nil {
 				it.Stream.Spent = candidate.Stream.Spent
 			}
+			it.ModelQuote = candidate.ModelQuote
 			return nil
 		}
 		if report.Publishing == nil || report.Publishing.State != "opened" {
@@ -60,6 +89,9 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 
 	if it.State != factory.StateRunning && it.State != factory.StateNeedsYou && it.State != factory.StateQueued {
 		return fmt.Errorf("job is no longer running")
+	}
+	if _, err := acceptModelQuote(it, report.ModelQuote); err != nil {
+		return err
 	}
 	if report.PR != nil && report.CommentURL != "" {
 		return fmt.Errorf("publish reports either a pr or a comment")

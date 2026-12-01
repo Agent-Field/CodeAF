@@ -2,11 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/Agent-Field/codeaf/internal/catalog"
-	"github.com/Agent-Field/codeaf/internal/config"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,9 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -72,6 +76,7 @@ func TestSavedRoleStartsTheFirstTurnWithItsSetup(t *testing.T) {
 func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 	profile := appDayProfile(t)
 	var paid atomic.Int32
+	var overcharge atomic.Bool
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -81,7 +86,32 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000002","overrides":[{"completion":"0.000003"}]}}]}}`)
 		case "/chat/completions":
 			paid.Add(1)
-			_, _ = io.WriteString(w, `{"id":"fixture","model":"fixture/role-writer","choices":[{"message":{"role":"assistant","content":"{\"name\":\"Proofreader\",\"instructions\":\"Check the spelling.\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":0.00011}}`)
+			var request struct {
+				MaxTokens int `json:"max_tokens"`
+				Provider  struct {
+					RequireParameters bool  `json:"require_parameters"`
+					AllowFallbacks    *bool `json:"allow_fallbacks"`
+					MaxPrice          struct {
+						Prompt     float64  `json:"prompt"`
+						Completion float64  `json:"completion"`
+						Request    *float64 `json:"request"`
+					} `json:"max_price"`
+				} `json:"provider"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode paid request: %v", err)
+			}
+			prices := request.Provider.MaxPrice
+			if request.MaxTokens <= 0 || request.MaxTokens > 1024 || !request.Provider.RequireParameters ||
+				request.Provider.AllowFallbacks == nil || *request.Provider.AllowFallbacks ||
+				prices.Prompt != 1 || prices.Completion != 3 || prices.Request == nil || *prices.Request != 0 {
+				t.Errorf("paid role request lacks quote limits: %+v", request)
+			}
+			cost := 0.00011
+			if overcharge.Load() {
+				cost = 0.04
+			}
+			_, _ = fmt.Fprintf(w, `{"id":"fixture","model":"fixture/role-writer","choices":[{"message":{"role":"assistant","content":"{\"name\":\"Proofreader\",\"instructions\":\"Check the spelling.\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":%g}}`, cost)
 		default:
 			http.NotFound(w, r)
 		}
@@ -92,8 +122,18 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 	b := newFakeBackend(newAppRecorder(), nil)
 	b.profileDir = profile
 	defer b.Close()
+	address, err := url.Parse(endpoint.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.roleBuild.transport = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		clone := r.Clone(r.Context())
+		clone.URL.Scheme, clone.URL.Host = address.Scheme, address.Host
+		clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/api/v1")
+		return http.DefaultTransport.RoundTrip(clone)
+	})}
 	b.roleBuild.load = func() (config.Config, error) {
-		return config.Config{ProfileDir: profile, APIKey: "fixture", BaseURL: endpoint.URL, Model: "fixture/role-writer", Models: models}, nil
+		return config.Config{ProfileDir: profile, APIKey: "fixture", BaseURL: config.DefaultBaseURL, Model: "fixture/role-writer", Models: models}, nil
 	}
 	estimate, err := appwire.Call(b, "roles.build.estimate", json.RawMessage(`{"brief":"Make a proofreader","model":"fixture/role-writer"}`))
 	if err != nil {
@@ -122,5 +162,39 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 	}
 	if _, err = appwire.Call(b, "roles.build", run); err == nil || paid.Load() != 1 {
 		t.Fatalf("replayed approval called model: %v", err)
+	}
+
+	estimate, err = appwire.Call(b, "roles.build.estimate", json.RawMessage(`{"brief":"Make a proofreader","model":"fixture/role-writer"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	price = estimate.(*appwire.RoleBuildEstimate)
+	overcharge.Store(true)
+	run, _ = json.Marshal(map[string]any{"estimate": price.ID, "approve": true})
+	_, err = appwire.Call(b, "roles.build", run)
+	var refusal *appwire.Error
+	if !errors.As(err, &refusal) || refusal.Code != appwire.CodeQuoteOverrun {
+		t.Fatalf("overrun returned %v", err)
+	}
+	charge, ok := refusal.Detail.(*provider.QuoteOverrun)
+	if !ok || price.EstimatedUSD == nil || charge.QuoteID != price.ID || charge.Model != "fixture/role-writer" ||
+		charge.ApprovedUSD != *price.EstimatedUSD || charge.CeilingUSD != *price.EstimatedUSD*1.25 || charge.ActualUSD != 0.04 {
+		t.Fatalf("overrun detail: %+v", refusal.Detail)
+	}
+	if _, err = appwire.Call(b, "roles.build", run); appwireCode(err) != appwire.CodeConflict || paid.Load() != 2 {
+		t.Fatalf("overrun approval replayed: calls=%d err=%v", paid.Load(), err)
+	}
+	if !session.FlushUsage() {
+		t.Fatal("flush role usage")
+	}
+	today := time.Now().Format(time.DateOnly)
+	ledger, err := b.SpendLedger(appwire.SpendLedgerAsk{Filter: appwire.SpendLedgerFilter{
+		From: today, To: today, Model: "fixture/role-writer",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ledger.Totals.Calls != 2 || ledger.Totals.CostUSD == nil || *ledger.Totals.CostUSD != 0.04011 {
+		t.Fatalf("role charges were not retained once each: %+v", ledger.Totals)
 	}
 }

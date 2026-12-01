@@ -46,6 +46,7 @@ func TestJobRetryQuotesExactRevisionAndRetainsEarlierRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.State != factory.StateQueued || got.Stages[1].Model != "test/retry" ||
+		got.ModelQuote == nil || got.ModelQuote.ID != q.QuoteID || got.ModelQuote.Model != "test/retry" || got.ModelQuote.USD != .2 ||
 		got.Cap > factory.JobLifetimeSpent(got)+.2 || got.Stream.Phases[0].State != stream.Phases[0].State ||
 		len(got.Stream.Phases[1].Rounds) == 0 {
 		t.Fatalf("retry lost earlier rounds or cap: %+v", got)

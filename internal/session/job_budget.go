@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // JobBudgetUnreadable refuses new paid calls without cancelling existing work.
@@ -20,6 +21,35 @@ func (a *Agent) jobBudgetOf() JobChat {
 		return a.config.JobBudget
 	}
 	return a.jobChatOf()
+}
+
+func (a *Agent) withJobModelQuote(ctx context.Context) (context.Context, error) {
+	if provider.QuoteBudgetFrom(ctx) != nil {
+		return ctx, nil
+	}
+	owner, ok := a.jobBudgetOf().(interface {
+		ModelQuote() (*provider.QuoteBudget, error)
+	})
+	if !ok {
+		return ctx, nil
+	}
+	quote, err := owner.ModelQuote()
+	if err != nil || quote == nil {
+		return ctx, err
+	}
+	return provider.WithQuoteBudget(ctx, quote), nil
+}
+
+// checkUnquotedSideCall guards provider paths that cannot enforce a quote.
+func (a *Agent) checkUnquotedSideCall(ctx context.Context) error {
+	ctx, err := a.withJobModelQuote(ctx)
+	if err != nil {
+		return err
+	}
+	if provider.QuoteBudgetFrom(ctx) != nil {
+		return provider.ErrQuoteUnsupported
+	}
+	return nil
 }
 
 func (a *Agent) jobBudgetBlock() error {

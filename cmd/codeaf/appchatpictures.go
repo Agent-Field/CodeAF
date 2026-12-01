@@ -209,10 +209,23 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), appPictureRenderTime)
 		defer cancel()
+		var overrun *provider.QuoteOverrun
+		budget := &provider.QuoteBudget{ID: p.QuoteID, Model: model, USD: *usd,
+			RecordOverrun: func(_ context.Context, event provider.QuoteOverrun) error {
+				overrun = &event
+				return nil
+			}}
+		ctx = provider.WithImageQuote(ctx, &provider.ImageQuote{
+			Budget: budget, Endpoint: maker, Size: strings.TrimSpace(args.Size), Aspect: strings.TrimSpace(args.AspectRatio),
+			OutputCount: args.N, InputCount: len(refs),
+		})
 		result := live.conn.chatPictures.RenderChatPicture(ctx, session.ChatPictureRender{
 			ID: receipt.RequestID, Model: model, Endpoint: maker, Args: args, References: refs,
 		})
 		actual = result.ActualUSD
+		if overrun != nil {
+			receipt.OverrunCeilingUSD = &overrun.CeilingUSD
+		}
 		terminalID = b.finishChatPicture(transcript, entry, receipt, result)
 	})
 	return appwire.ChatPictureAskResult{RequestID: receipt.RequestID, EntryID: entryID}, nil
@@ -490,6 +503,10 @@ func (b *appBackend) finishChatPicture(transcript string, accepted appwire.Entry
 	if result.Failed {
 		receipt.State = appwire.ChatPictureFailed
 		entry.Text = "Picture request failed"
+	}
+	if receipt.OverrunCeilingUSD != nil {
+		receipt.State = appwire.ChatPictureFailed
+		entry.Text = provider.ErrQuoteOverrun.Error()
 	}
 	for _, f := range result.Files {
 		entry.Attachments = append(entry.Attachments, appwire.Attachment{

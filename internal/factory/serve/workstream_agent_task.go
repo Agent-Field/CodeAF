@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // A TASK AFI WORKS ON THE SERVER RUNS IN A SEAT OF ITS OWN, NEVER IN A
@@ -244,6 +245,8 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		CheckSpend: checkSpend}
 	if r.retry != nil {
 		run.Model, run.SpendCapUSD = r.retry.Model, r.retry.CapUSD
+		run.Quote = &provider.QuoteBudget{ID: r.retry.ID, Model: r.retry.Model, USD: r.retry.CapUSD, StrictLimit: true,
+			RecordOverrun: h.recordWorkstreamQuoteOverrun(starter, ws.ID)}
 		run.Dir = filepath.Join(h.taskRunDir(ws.ID, task.ID), "attempts", r.retry.ID, "agent")
 		run.Progress = watch.progress(r.retry.CapUSD, pause)
 	}

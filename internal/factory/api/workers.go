@@ -81,17 +81,21 @@ type WorkerAttached struct {
 	Slots int `json:"slots,omitempty"`
 }
 
+// WorkerModelQuoteHeader advertises a worker's ability to enforce an approved job quote.
+const WorkerModelQuoteHeader = "X-CodeAF-Worker-Model-Quote"
+
 // WorkerReport carries incremental results. For table-bearing steps, Cost is
 // newly incurred spending outside their tables. Legacy reports carry all newly
 // incurred dollars in Cost; their result costs remain descriptive.
 type WorkerReport struct {
-	FollowUp   *factory.PRFollowUp `json:"follow_up,omitempty"`
-	Change     *factory.Change     `json:"change,omitempty"`
-	ChangeBase string              `json:"change_base,omitempty"`
-	HeadCommit string              `json:"head_commit,omitempty"`
-	Publishing *factory.Publishing `json:"publishing,omitempty"`
-	Thread     []Message           `json:"thread,omitempty"`
-	Delivered  []string            `json:"delivered,omitempty"`
+	ModelQuote *factory.JobModelQuote `json:"model_quote,omitempty"`
+	FollowUp   *factory.PRFollowUp    `json:"follow_up,omitempty"`
+	Change     *factory.Change        `json:"change,omitempty"`
+	ChangeBase string                 `json:"change_base,omitempty"`
+	HeadCommit string                 `json:"head_commit,omitempty"`
+	Publishing *factory.Publishing    `json:"publishing,omitempty"`
+	Thread     []Message              `json:"thread,omitempty"`
+	Delivered  []string               `json:"delivered,omitempty"`
 	// Pipeline is the job's steps after the worker's runner reshaped them;
 	// absent is no change. Only an approve step's presence is checked.
 	Pipeline   []Step       `json:"pipeline,omitempty"`
@@ -240,7 +244,7 @@ type WorkerDone struct {
 
 // ToWorkerReport is the single vocabulary boundary for worker writes.
 func ToWorkerReport(r WorkerReport) factory.RunReport {
-	out := factory.RunReport{FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps}
+	out := factory.RunReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps}
 	if r.Pipeline != nil {
 		stages, stream := unsteps(Job{Steps: r.Pipeline, Desk: &JobDesk{Run: &Run{}}})
 		out.Pipeline = &factory.PipelineChange{Stages: stages, Phases: stream.Phases}
@@ -301,7 +305,7 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		admit = admits[0]
 	}
 	acceptsTables := admit.RoundCostTables
-	out := WorkerReport{FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, fromClaim), Talk: r.Talk, Notes: r.Notes,
+	out := WorkerReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, fromClaim), Talk: r.Talk, Notes: r.Notes,
 		Log: mapList(r.Log, fromLog), Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps}
 	// Keep the existing log vocabulary on the worker wire.
 	for i := range out.Log {

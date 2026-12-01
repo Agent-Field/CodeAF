@@ -462,6 +462,9 @@ func (a *Agent) imageSense(ctx context.Context, memo *senseMemo, shown, absolute
 	if cached, ok := memo.get(key); ok {
 		return cached.note + piReadLaw(a.resultCaps(), cached.text, offset, limit), false, nil
 	}
+	if err := a.checkUnquotedSideCall(ctx); err != nil {
+		return err.Error(), true, nil
+	}
 
 	answer, err := a.senseOneShot(ctx, seer, senseDoing(senseImage, shown), senseImagePrompt,
 		ai.ContentPart{Type: "image_url", ImageURL: &ai.ImageURLData{URL: dataURL(entry.mediaType, data)}})
@@ -523,6 +526,9 @@ func (a *Agent) audioSense(ctx context.Context, memo *senseMemo, shown, absolute
 	key := senseKey(data, "audio", scribe, listener)
 	if cached, ok := memo.get(key); ok {
 		return cached.note + piReadLaw(a.resultCaps(), cached.text, offset, limit), false, nil
+	}
+	if err := a.checkUnquotedSideCall(ctx); err != nil {
+		return err.Error(), true, nil
 	}
 
 	var failures []string
@@ -667,6 +673,9 @@ func (a *Agent) videoSense(ctx context.Context, memo *senseMemo, shown, absolute
 	key := senseKey(data, "video", watcher)
 	if cached, ok := memo.get(key); ok {
 		return cached.note + piReadLaw(a.resultCaps(), cached.text, offset, limit), false, nil
+	}
+	if err := a.checkUnquotedSideCall(ctx); err != nil {
+		return err.Error(), true, nil
 	}
 
 	answer, err := a.senseOneShot(ctx, watcher, senseDoing(senseVideo, shown), senseWatchPrompt,

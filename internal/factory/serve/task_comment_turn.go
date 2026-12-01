@@ -32,15 +32,15 @@ type commentQuotes struct {
 
 var errCommentApproval = errors.New("approve a current estimate for this exact comment")
 
-func (q *commentQuotes) take(token string, turn commentTurn, now time.Time, usd float64) error {
+func (q *commentQuotes) take(token string, turn commentTurn, now time.Time, usd float64) (float64, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	got, ok := q.items[token]
 	if !ok || got.turn != turn || !now.Before(got.expires) || usd > got.usd {
-		return errCommentApproval
+		return 0, errCommentApproval
 	}
 	delete(q.items, token)
-	return nil
+	return got.usd, nil
 }
 
 func (h *Handler) checkCommentTurn(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer, body api.TaskComment) (commentTurn, bool) {

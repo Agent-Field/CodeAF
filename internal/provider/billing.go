@@ -299,7 +299,8 @@ func (c *Client) bankBilledUsage(ctx context.Context, model string, response *ai
 // settled like a cut one when the work asked for that ([WithUnmeteredReceipts]),
 // and billed the ordinary way — which banks nothing for it — otherwise.
 func (c *Client) billAnswered(ctx context.Context, model string, response *ai.Response, answerBytes int, traces ...*callTrace) {
-	if response != nil && response.Usage == nil && unmeteredReceiptsFrom(ctx) {
+	noPrice := response != nil && (response.Usage == nil || QuoteBudgetFrom(ctx) != nil && !confirmedQuotedUsage(response.Usage))
+	if noPrice && unmeteredReceiptsFrom(ctx) {
 		// A direct client's receipt bearer belongs to its original service.
 		// Preserve the whole-answer boundary until recovery can carry the
 		// overflow attempt's own credential to its different host.

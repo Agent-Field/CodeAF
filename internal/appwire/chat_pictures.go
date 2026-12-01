@@ -46,12 +46,13 @@ type ChatPictureAskResult struct {
 }
 
 type ChatPictureReceipt struct {
-	RequestID    string   `json:"request_id"`
-	Model        string   `json:"model"`
-	Provider     string   `json:"provider"`
-	State        string   `json:"state"`
-	EstimatedUSD float64  `json:"estimated_usd"`
-	ActualUSD    *float64 `json:"actual_usd,omitempty"`
+	RequestID         string   `json:"request_id"`
+	Model             string   `json:"model"`
+	Provider          string   `json:"provider"`
+	State             string   `json:"state"`
+	EstimatedUSD      float64  `json:"estimated_usd"`
+	ActualUSD         *float64 `json:"actual_usd,omitempty"`
+	OverrunCeilingUSD *float64 `json:"overrun_ceiling_usd,omitempty"`
 }
 
 type chatPictures interface {

@@ -16,6 +16,8 @@ const StateAsleep = "asleep"
 // since the quick task wrote it; the error names the files in Changed.
 const CodeConflict = "conflict"
 
+const CodeQuoteOverrun = "quote_overrun"
+
 // The events of this wave.
 const (
 	EventQuickChanged   = "quick.changed"
