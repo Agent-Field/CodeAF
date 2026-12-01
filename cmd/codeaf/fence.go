@@ -56,7 +56,15 @@ func unattendedFence(workspace, profileDir string, receipts ...string) (*executo
 		Allow:            executor.ParseFenceAllow(person, words...),
 		Receipts:         receipts,
 		Canvases:         []string{deskCanvasRoot(os.Getenv, person, runtime.GOOS)},
+		Closed:           factoryStoreClosed(),
 	})
+}
+
+// factoryStoreClosed closes the factory's store to a fenced run: a job's
+// worktree and clone live inside it ([factoryJobAreas]), beside the store's
+// own records and the service's token, which are not a step's to read.
+func factoryStoreClosed() []executor.ClosedFolder {
+	return []executor.ClosedFolder{{Dir: v3FactoryRoot(), Open: factoryJobAreas}}
 }
 
 // otherCodeafHomes is the person's own default codeaf folder when this process

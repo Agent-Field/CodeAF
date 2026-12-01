@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,6 +78,19 @@ type FenceOptions struct {
 	// `canvas` command a run types writes its canvases there, and the app
 	// shows only what is there. A machine without the app has none.
 	Canvases []string
+	// Closed are folders whose entries are hidden but the ones each leaves
+	// open: a factory's store, which holds its jobs' worktrees beside its own
+	// records (job files, ledgers, the service's token). An entry that holds
+	// the Root, a receipt folder or a path the person allowed stays as it is.
+	Closed []ClosedFolder
+}
+
+// ClosedFolder is one folder of [FenceOptions.Closed]: Dir, and the names of
+// its entries that stay open. The entries are read when the fence is built;
+// one made after it is not hidden.
+type ClosedFolder struct {
+	Dir  string
+	Open []string
 }
 
 // FenceAllow is how far a person widened the fence. Paths are absolute and
@@ -401,9 +415,23 @@ func NewFence(opts FenceOptions) (*Fence, error) {
 			}
 		}
 	}
+	for _, closed := range opts.Closed {
+		if strings.TrimSpace(closed.Dir) == "" {
+			continue
+		}
+		entries, err := os.ReadDir(closed.Dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !slices.Contains(closed.Open, e.Name()) {
+				hidden = append(hidden, filepath.Join(closed.Dir, e.Name()))
+			}
+		}
+	}
 	for _, p := range hidden {
 		c, err := canonicalPath(p)
-		if err != nil || allowedBy(c, opts.Allow.Paths) || within(root, c) {
+		if err != nil || allowedBy(c, opts.Allow.Paths) || within(root, c) || holdsAny(c, opts.Receipts) {
 			continue
 		}
 		f.Hidden = append(f.Hidden, c)
@@ -477,6 +505,16 @@ func canonicalPath(p string) (string, error) {
 }
 
 // within reports p is dir or beneath it.
+// holdsAny reports whether dir is, or holds, one of paths.
+func holdsAny(dir string, paths []string) bool {
+	for _, p := range paths {
+		if c, err := canonicalPath(p); err == nil && within(c, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 func within(p, dir string) bool {
 	rel, err := filepath.Rel(dir, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))

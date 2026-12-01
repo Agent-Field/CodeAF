@@ -303,3 +303,72 @@ func TestAFencedStepRunsNpmTestInsideItsCheckout(t *testing.T) {
 		t.Fatalf("npm test did not run its script: %v", err)
 	}
 }
+
+// A STEP CANNOT READ THE STORE ITS CHECKOUT SITS IN (live round 6). A factory
+// keeps its jobs' worktrees inside its own store, so a step fenced to its
+// worktree could read every job's record and the service's token beside it.
+// A closed folder hides each of its entries but the ones it leaves open (the
+// job areas), the one holding the step's own checkout, and the one holding
+// its receipts.
+func TestAFencedStepCannotReadTheStoreItsCheckoutIsIn(t *testing.T) {
+	requireFence(t)
+	base, err := os.MkdirTemp(".", ".fence-store-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, err = filepath.Abs(base); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	store := filepath.Join(base, "home", ".codeaf", "v3", "factory")
+	root := filepath.Join(store, "work", "7")
+	receipts := filepath.Join(store, "runs", "7.jsonl.checks")
+	for path, body := range map[string]string{
+		filepath.Join(store, "7.json"):          `{"title":"another person's job"}`,
+		filepath.Join(store, "serve.json"):      `{"token":"service-secret"}`,
+		filepath.Join(store, "ledger", "a.log"): "spend",
+		filepath.Join(store, "repos", "r.txt"):  "a clone",
+		filepath.Join(root, "main.go"):          "package main\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := NewFence(FenceOptions{Root: root, Home: filepath.Join(base, "home"), StateDir: filepath.Join(base, "state"),
+		Receipts: []string{receipts}, Closed: []ClosedFolder{{Dir: store, Open: []string{"work", "repos", "chats"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string) ExecResult {
+		t.Helper()
+		res, err := FencedSeat(f).In(root).Exec(context.Background(), ExecRequest{Argv: []string{"/bin/sh", "-c", script}, Env: os.Environ()}, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", script, err)
+		}
+		return res
+	}
+	for _, script := range []string{
+		`cat "` + filepath.Join(store, "7.json") + `"`,
+		`cat "` + filepath.Join(store, "serve.json") + `"`,
+		`cat "` + filepath.Join(store, "ledger", "a.log") + `"`,
+	} {
+		if res := run(script); res.Exit == 0 {
+			t.Errorf("%s read the store: %q", script, res.Stdout)
+		}
+	}
+	for _, script := range []string{
+		`cat main.go`,
+		`cat "` + filepath.Join(store, "repos", "r.txt") + `"`,
+		`echo ok > "` + filepath.Join(receipts, "r1") + `"`,
+	} {
+		if res := run(script); res.Exit != 0 {
+			t.Errorf("%s was refused: %q", script, res.Stderr)
+		}
+	}
+	if f.Allows(filepath.Join(store, "7.json"), false) || !f.Allows(filepath.Join(root, "main.go"), true) {
+		t.Fatal("the fence's own check disagrees with what it hides")
+	}
+}

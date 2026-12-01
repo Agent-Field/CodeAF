@@ -128,6 +128,7 @@ func hostedFence(workspace, profileDir string) (*executor.Fence, error) {
 		StateDir:         state,
 		Allow:            executor.ParseFenceAllow(person, words...),
 		Canvases:         []string{deskCanvasRoot(os.Getenv, person, runtime.GOOS)},
+		Closed:           factoryStoreClosed(),
 	})
 	if err != nil {
 		return nil, err
