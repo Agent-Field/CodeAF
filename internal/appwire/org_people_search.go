@@ -30,11 +30,12 @@ type personRelatedHit struct {
 }
 
 type peopleSearchHit struct {
-	Handle   string             `json:"handle"`
-	Name     string             `json:"name"`
-	Presence string             `json:"presence"`
-	TimeZone *string            `json:"time_zone"`
-	Related  []personRelatedHit `json:"related"`
+	Handle    string             `json:"handle"`
+	Name      string             `json:"name"`
+	Presence  string             `json:"presence"`
+	TimeZone  *string            `json:"time_zone"`
+	LocalTime *string            `json:"local_time"`
+	Related   []personRelatedHit `json:"related"`
 }
 
 type peopleSearchReply struct {
@@ -76,7 +77,7 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (*peopleSearchReply, error)
 			continue
 		}
 		out.People = append(out.People, peopleSearchHit{
-			Handle: person.Handle, Name: person.Name, Presence: person.Status, TimeZone: person.TimeZone,
+			Handle: person.Handle, Name: person.Name, Presence: person.Status, TimeZone: person.TimeZone, LocalTime: person.LocalTime,
 			Related: []personRelatedHit{},
 		})
 	}
