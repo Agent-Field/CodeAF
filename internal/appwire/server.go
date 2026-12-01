@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/Agent-Field/codeaf/internal/session"
 	"io"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/effort"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // writerQueue is how many frames may wait for stdout before a sender waits.
@@ -228,6 +229,12 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)
+	if _, ok := engine.(modelAvailabilityReader); ok {
+		hello = withFeature(hello, FeatureModelAvailability)
+	}
+	if _, ok := engine.(chatPictures); ok {
+		hello = withFeature(hello, FeatureChatPictures)
+	}
 	if _, ok := engine.(approvalBatchAnswerer); ok {
 		hello = withFeature(hello, FeatureAnswerApprovalBatch)
 	}
@@ -245,6 +252,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withChatsFeatures(hello, engine)
 	if _, ok := engine.(CheckoutFileReader); ok {
 		hello = withFeature(hello, "checkout.read")
+	}
+	if _, ok := engine.(factoryChatHandoffQuoter); ok {
+		hello = withFeature(hello, api.FeatureChatHandoffStart)
 	}
 	if _, ok := engine.(FactoryChatHandoffWriter); ok {
 		hello = withFeature(hello, "factory.chat_handoff")

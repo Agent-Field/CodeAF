@@ -320,3 +320,44 @@ func TestClientJobCreateStatusMatchesCallerAndPayload(t *testing.T) {
 		t.Fatalf("jobs = %d, %v", len(items), err)
 	}
 }
+
+func TestClientJobCreateRecoversCommittedJobAfterLostResponse(t *testing.T) {
+	f := newCreateExtrasJobs(t)
+	tracked := factory.LocalSeam(f.st, now).NewJobTracked
+	f.seam.NewJobTracked = func(repo, title, text, marker string) (int, error) {
+		id, err := tracked(repo, title, text, marker)
+		if err != nil {
+			return id, err
+		}
+		return id, fmt.Errorf("fixture stopped after committing the job")
+	}
+	reopenJobs(t, f)
+	const id = "fe7b77b6-7904-4fc8-996b-deaeb8a2fda8"
+	create := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"repo":"acme/api","title":"Create once","source":"app"}`))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set(api.JobCreateClientIDHeader, id)
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, r)
+		return w
+	}
+	checkJSON(t, create(), http.StatusInternalServerError)
+	reopenJobs(t, f)
+	var status api.JobCreateStatus
+	got := verbRequest(f.h, http.MethodGet, "/v1/jobs/create-status?client_id="+id, "")
+	checkJSON(t, got, http.StatusOK)
+	if err := json.Unmarshal(got.Body.Bytes(), &status); err != nil || status.State != "created" ||
+		status.ClientID != id || status.Job < 1 {
+		t.Fatalf("create status = %s, %v", got.Body, err)
+	}
+	var receipt api.JobCreated
+	retry := create()
+	checkJSON(t, retry, http.StatusCreated)
+	if err := json.Unmarshal(retry.Body.Bytes(), &receipt); err != nil || receipt.ClientID != id || receipt.ID != status.Job {
+		t.Fatalf("receipt = %s, %v", retry.Body, err)
+	}
+	items, err := f.st.List()
+	if err != nil || len(items) != 1 {
+		t.Fatalf("jobs = %d, %v", len(items), err)
+	}
+}

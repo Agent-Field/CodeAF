@@ -34,6 +34,7 @@ type appKeptFooter struct {
 	// It is empty for every other entry and for a failure that keeps no words.
 	Retry        string `json:"retry,omitempty"`
 	BatchRequest string `json:"batch_request,omitempty"`
+	PictureQuote string `json:"picture_quote,omitempty"`
 }
 
 func (b *appBackend) readAppFooters(transcript string) ([]appKeptFooter, error) {
@@ -113,10 +114,10 @@ func (b *appBackend) keepAppEntriesWith(a *appAgent, entries []appwire.Entry, af
 	}
 	var transcript, id string
 	b.locked(func() { transcript, id = a.transcript, a.view.ID })
-	return b.keepEntriesInTranscript(transcript, id, entries, afterCall, retry, "")
+	return b.keepEntriesInTranscript(transcript, id, entries, afterCall, appKeptFooter{Retry: retry})
 }
 
-func (b *appBackend) keepEntriesInTranscript(transcript, id string, entries []appwire.Entry, afterCall, retry, batchRequest string) error {
+func (b *appBackend) keepEntriesInTranscript(transcript, id string, entries []appwire.Entry, afterCall string, metadata appKeptFooter) error {
 	b.footerMu.Lock()
 	defer b.footerMu.Unlock()
 	kept, err := appReadFooters(transcript)
@@ -153,7 +154,9 @@ func (b *appBackend) keepEntriesInTranscript(transcript, id string, entries []ap
 		return err
 	}
 	for _, entry := range pending {
-		kept = append(kept, appKeptFooter{AfterID: &afterID, AfterHash: afterHash, Entry: entry, Retry: retry, BatchRequest: batchRequest})
+		row := metadata
+		row.AfterID, row.AfterHash, row.Entry = &afterID, afterHash, entry
+		kept = append(kept, row)
 	}
 	raw, err := json.Marshal(kept)
 	if err != nil {

@@ -267,13 +267,14 @@ func withFactoryJobStepRerunModelFeature(hello Hello, e Engine) Hello {
 // left out leaves the factory's rule in charge; "" leaves the job unassigned.
 type FactoryJobCreateParams struct {
 	// Handoff comes from the engine's conversation read.
-	Handoff  *factory.SourceRef `json:"-"`
-	Factory  string             `json:"factory"`
-	Repo     string             `json:"repo"`
-	Title    string             `json:"title"`
-	Text     string             `json:"text,omitempty"`
-	Assignee *string            `json:"assignee,omitempty"`
-	Start    string             `json:"start,omitempty" enum:"backlog,now"`
+	Handoff      *factory.SourceRef `json:"-"`
+	HandoffQuote string             `json:"-"`
+	Factory      string             `json:"factory"`
+	Repo         string             `json:"repo"`
+	Title        string             `json:"title"`
+	Text         string             `json:"text,omitempty"`
+	Assignee     *string            `json:"assignee,omitempty"`
+	Start        string             `json:"start,omitempty" enum:"backlog,now"`
 	// Pipeline (feature factory.start_pipeline) is the kind whose pipeline the
 	// new job runs, as [FactoryJobStartParams] says; "" for the issue steps.
 	Pipeline string `json:"pipeline,omitempty"`

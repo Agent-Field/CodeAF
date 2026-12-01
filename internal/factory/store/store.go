@@ -138,13 +138,7 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 	if err := os.MkdirAll(st.root, 0o700); err != nil {
 		return factory.Item{}, err
 	}
-	now := st.now()
-	if it.Created.IsZero() {
-		it.Created = now
-	}
-	if it.Changed.IsZero() {
-		it.Changed = it.Created
-	}
+	stampNewItem(&it, st.now())
 	// THE MINT AND THE FIRST WRITE ARE ONE CRITICAL SECTION. Reading the highest
 	// id and writing the next one under separate locks would let two creators
 	// read the same highest id and both write the next, one over the other.
@@ -154,9 +148,7 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 			return err
 		}
 		it.ID = highest + 1
-		st.retainOutput(&it)
-		factory.SettleWait(factory.Item{}, &it, st.now())
-		data, err := marshalDoc(doc{Revision: 1, BudgetRevision: 1, ActionRevision: 1, Item: it})
+		data, err := st.firstJobDocument(&it, st.now())
 		if err != nil {
 			return err
 		}
@@ -170,6 +162,21 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 		return factory.Item{}, err
 	}
 	return it, nil
+}
+
+func stampNewItem(it *factory.Item, now time.Time) {
+	if it.Created.IsZero() {
+		it.Created = now
+	}
+	if it.Changed.IsZero() {
+		it.Changed = it.Created
+	}
+}
+
+func (st *Store) firstJobDocument(it *factory.Item, now time.Time) ([]byte, error) {
+	st.retainOutput(it)
+	factory.SettleWait(factory.Item{}, it, now)
+	return marshalDoc(doc{Revision: 1, BudgetRevision: 1, ActionRevision: 1, Item: *it})
 }
 
 // Add is the one door the chat's tool calls after a yes: it fills what a
@@ -244,6 +251,11 @@ func (st *Store) get(id int, hydrate bool) (factory.Item, error) {
 		return factory.Item{}, ErrNotFound
 	}
 	d, err := st.read(st.ItemPath(id))
+	if errors.Is(err, ErrNotFound) {
+		if st.recoverQueuedWorkstreamJob(id) == nil {
+			d, err = st.read(st.ItemPath(id))
+		}
+	}
 	if err != nil {
 		return factory.Item{}, err
 	}
@@ -272,6 +284,7 @@ func (st *Store) List() ([]factory.Item, error) { return st.list(true) }
 func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false) }
 
 func (st *Store) list(hydrate bool) ([]factory.Item, error) {
+	st.RecoverQueuedWorkstreamJobs()
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -834,13 +847,21 @@ func (st *Store) underItemLock(id int, write func() error) error {
 // .json, so List never meets it.
 func (st *Store) mintLockPath() string { return filepath.Join(st.root, "mint.lock") }
 
+func (st *Store) tryItemLock(id int, write func() error) error {
+	return storeLock(filepath.Join(st.root, strconv.Itoa(id)+".lock"), true, write)
+}
+
 func (st *Store) underLock(path string, write func() error) error {
+	return storeLock(path, false, write)
+}
+
+func storeLock(path string, nonblocking bool, write func() error) error {
 	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := filelock.Lock(lock, true, false); err != nil {
+	if err := filelock.Lock(lock, true, nonblocking); err != nil {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(lock) }()

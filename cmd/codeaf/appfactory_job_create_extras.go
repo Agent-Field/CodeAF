@@ -33,7 +33,7 @@ func factoryCreateBody(p appwire.FactoryJobCreateParams) api.NewJob {
 		SplitFrom: p.SplitFrom, Workstream: p.Workstream, Folder: p.Folder,
 	}
 	if p.Handoff != nil {
-		body.Source, body.FromRef = "hand-off", p.Handoff
+		body.Source, body.FromRef, body.HandoffQuote = "hand-off", p.Handoff, p.HandoffQuote
 	}
 	if p.Start == "now" {
 		body.Start = "now"
@@ -138,8 +138,17 @@ func (h *appFactoryHub) requireCreateStatus(ctx context.Context, id string) erro
 }
 
 func (b *appBackend) FactoryJobCreateStatus(ctx context.Context, p appwire.FactoryJobCreateStatusParams) (api.JobCreateStatus, error) {
-	h := b.factoryHub()
-	var out api.JobCreateStatus
+	out, err := b.factoryHub().jobCreateStatus(ctx, p)
+	return out.JobCreateStatus, err
+}
+
+type appFactoryCreateStatus struct {
+	Factory api.Factory `json:"factory"`
+	api.JobCreateStatus
+}
+
+func (h *appFactoryHub) jobCreateStatus(ctx context.Context, p appwire.FactoryJobCreateStatusParams) (appFactoryCreateStatus, error) {
+	var out appFactoryCreateStatus
 	if err := h.requireCreateStatus(ctx, p.Factory); err != nil {
 		return out, err
 	}
@@ -150,7 +159,7 @@ func (b *appBackend) FactoryJobCreateStatus(ctx context.Context, p appwire.Facto
 	valid := (out.State == "created" && out.Job > 0) ||
 		((out.State == "pending" || out.State == "absent") && out.Job == 0)
 	if out.ClientID != p.ClientID || !valid {
-		return api.JobCreateStatus{}, appwire.Errorf(appwire.CodeUncertain, "the factory did not confirm this client_id's status")
+		return appFactoryCreateStatus{}, appwire.Errorf(appwire.CodeUncertain, "the factory did not confirm this client_id's status")
 	}
 	return out, nil
 }

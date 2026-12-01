@@ -508,6 +508,7 @@ type EntryLink struct {
 }
 
 type Entry struct {
+	Picture         *ChatPictureReceipt     `json:"picture,omitempty"`
 	PermissionBatch *PermissionBatchReceipt `json:"permission_batch,omitempty"`
 	// Caveat links an unsuccessful turn receipt to the answer it retained.
 	Caveat *TurnCaveat `json:"caveat,omitempty"`

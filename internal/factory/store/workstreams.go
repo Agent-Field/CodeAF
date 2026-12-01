@@ -167,7 +167,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -309,8 +309,12 @@ func (st *Store) Workstream(id string) (factory.OrgWorkstream, bool, error) {
 	if err != nil || db == nil {
 		return factory.OrgWorkstream{}, false, err
 	}
+	return readWorkstream(db, id)
+}
+
+func readWorkstream(q interface{ QueryRow(string, ...any) *sql.Row }, id string) (factory.OrgWorkstream, bool, error) {
 	var doc string
-	err = db.QueryRow(`SELECT doc FROM workstreams WHERE id = ?`, id).Scan(&doc)
+	err := q.QueryRow(`SELECT doc FROM workstreams WHERE id = ?`, id).Scan(&doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return factory.OrgWorkstream{}, false, nil
 	}
