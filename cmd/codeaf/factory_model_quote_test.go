@@ -25,7 +25,11 @@ func TestQuotedFactoryJobRestoresOverrunHoldOnAnotherStage(t *testing.T) {
 	client, err := provider.NewClient(provider.Config{
 		BaseURL: "https://openrouter.ai/api/v1", APIKey: "fixture", Model: "test/quoted",
 		ModelPrice: func(string) (float64, float64, bool) { return 0.00001, 0.0001, true },
-		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				body := `{"data":{"endpoints":[{"pricing":{"prompt":"0.00001","completion":"0.0001"}}]}}`
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}
 			attempts++
 			body := `{"model":"test/quoted","choices":[{"message":{"role":"assistant","content":"do not use"},"finish_reason":"stop"}],"usage":{"cost":0.20}}`
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil

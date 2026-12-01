@@ -29,7 +29,11 @@ func factoryAfiPrice(profile string) func(context.Context, string, string) (fact
 			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
 			return factory.AfiPrice{}, errors.New("the configured Afi model is unavailable, disallowed or unpriced")
 		}
-		return factory.AfiPrice{Prompt: row.PromptPrice * 1e6, Completion: row.CompletionPrice * 1e6}, nil
+		rates, err := catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: config.DefaultBaseURL, APIKey: key}, model)
+		if err != nil {
+			return factory.AfiPrice{}, err
+		}
+		return factory.AfiPrice{Prompt: row.PromptPrice * 1e6, Input: rates.Input * 1e6, Completion: row.CompletionPrice * 1e6}, nil
 	}
 }
 
@@ -56,6 +60,9 @@ func factoryAfiComplete(ctx context.Context, key, model, input string, price fac
 	if err != nil {
 		if reply != nil && reply.Usage != nil && reply.Usage.Cost != nil {
 			return "", *reply.Usage.Cost, err
+		}
+		if errors.Is(err, provider.ErrQuotePrompt) || errors.Is(err, provider.ErrQuoteUnsupported) {
+			return "", 0, err
 		}
 		return "", -1, err
 	}

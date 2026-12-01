@@ -51,8 +51,13 @@ func factoryFollowSummary(ctx context.Context, profile, key, model, text string,
 	}
 	budget.PromptPerMillion, budget.CompletionPerMillion = row.PromptPrice*1e6, row.CompletionPrice*1e6
 	cc := settings.ClientConfig(model)
-	sent := false
-	cc.RouteGate = func(context.Context, string, string) error {
+	sent, previousGate := false, cc.RouteGate
+	cc.RouteGate = func(ctx context.Context, model, tag string) error {
+		if previousGate != nil {
+			if err := previousGate(ctx, model, tag); err != nil {
+				return err
+			}
+		}
 		sent = true
 		return nil
 	}

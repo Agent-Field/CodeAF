@@ -10,6 +10,7 @@ const (
 // AfiPrice contains dollars per million tokens, as accepted by the model route.
 type AfiPrice struct {
 	Prompt     float64
+	Input      float64
 	Completion float64
 	QuoteID    string
 	RunUSD     float64

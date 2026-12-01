@@ -222,7 +222,7 @@ func (h *Handler) runAfiBrief(ctx context.Context, now time.Time, person string,
 	approvedPrice := state.Brief.Price
 	approvedPrice.QuoteID, approvedPrice.RunUSD = q.ID, q.RunUSD
 	text, usd, err := h.config.AfiBriefRun(call, key, q.Model, input, approvedPrice)
-	known := usd >= 0 && !math.IsInf(usd, 0) && (err == nil || usd > 0)
+	known := usd >= 0 && !math.IsInf(usd, 0) && (err == nil || usd > 0 || errors.Is(err, provider.ErrQuotePrompt) || errors.Is(err, provider.ErrQuoteUnsupported))
 	if !known {
 		return // An uncertain charge keeps its full reservation.
 	}

@@ -138,6 +138,11 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 	var paid atomic.Int32
 	var relay api.OrgLibraryPage
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/fixture/org-recall/endpoints" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"endpoints":[{"pricing":{"prompt":"0.00001","completion":"0.00002"}}]}}`))
+			return
+		}
 		if r.URL.Path != "/chat/completions" {
 			http.NotFound(w, r)
 			return

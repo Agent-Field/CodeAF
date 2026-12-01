@@ -121,7 +121,7 @@ func (h *Handler) afiBriefQuote(w http.ResponseWriter, r *http.Request) {
 }
 
 func afiRunPrice(price factory.AfiPrice) float64 {
-	return (price.Prompt*(factory.AfiBriefInputBytes+1024) + price.Completion*factory.AfiBriefMaxTokens) / 1e6
+	return (max(price.Prompt, price.Input)*(factory.AfiBriefInputBytes+1024) + price.Completion*factory.AfiBriefMaxTokens) / 1e6
 }
 
 func (h *Handler) afiBriefConfigure(w http.ResponseWriter, r *http.Request) {

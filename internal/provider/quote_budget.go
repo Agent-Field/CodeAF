@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/guard"
 )
 
@@ -103,22 +105,18 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 		return nil, ErrQuoteUnsupported
 	}
 	promptRate, completionRate := q.PromptPerMillion, q.CompletionPerMillion
-	if q.UseClientRates {
-		if c.config.ModelPrice == nil {
-			return nil, ErrQuoteUnsupported
-		}
-		prompt, completion, known := c.config.ModelPrice(model)
-		if !known {
-			return nil, ErrQuoteUnsupported
-		}
-		promptRate, completionRate = prompt*1e6, completion*1e6
-	}
 	if !finiteNonnegative(promptRate) || !finiteNonnegative(completionRate) {
 		return nil, ErrQuoteUnsupported
 	}
 	count, err := QuotedPromptTokenBound(request.Messages)
 	if err != nil {
 		return nil, err
+	}
+	for _, reasoning := range MessageReasoningFrom(ctx) {
+		count += len(reasoning.Text) + len(reasoning.Details)
+		if len(reasoning.Text)+len(reasoning.Details) > 0 {
+			count += 32
+		}
 	}
 	if len(request.Tools) > 0 {
 		tools, err := json.Marshal(request.Tools)
@@ -157,7 +155,18 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 	if q.held != nil {
 		return nil, q.held
 	}
-	input := float64(count) * promptRate / 1e6
+	if float64(count)*promptRate/1e6 > q.USD-q.spent {
+		return nil, ErrQuotePrompt
+	}
+	prices, err := c.quotedEndpointRates(ctx, request, model)
+	if err != nil {
+		return nil, errors.Join(ErrQuoteUnsupported, err)
+	}
+	if q.UseClientRates {
+		promptRate, completionRate = prices.Prompt*1e6, prices.Output*1e6
+	}
+	inputRate := max(promptRate/1e6, prices.Input)
+	input := float64(count) * inputRate
 	if input > q.USD-q.spent {
 		return nil, ErrQuotePrompt
 	}
@@ -176,6 +185,9 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 		return nil, ErrQuotePrompt
 	}
 	request.MaxTokens = &maxOutput
+	// Quoted calls do not request affinity or a cache key. The published
+	// input bound covers providers that cache automatically.
+	ctx = context.WithValue(WithQuoteBudget(ctx, q), cacheKeyContextKey{}, "")
 	if existing := reconcileFrom(ctx); existing != nil {
 		ctx = WithReconcile(ctx, func(receipt Reconciled) {
 			existing(receipt)
@@ -198,6 +210,20 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 		usage = reply.Usage
 	}
 	return reply, q.settle(ctx, model, usage, err)
+}
+
+func (c *Client) quotedEndpointRates(ctx context.Context, request *ai.Request, model string) (catalog.TextRates, error) {
+	key := request.APIKeyOverride
+	if key == "" {
+		var err error
+		key, err = c.apiKeyNow()
+		if err != nil {
+			return catalog.TextRates{}, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: c.http}, model)
 }
 
 func confirmedQuotedUsage(usage *ai.Usage) bool {

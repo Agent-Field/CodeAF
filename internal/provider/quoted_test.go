@@ -82,15 +82,34 @@ func TestQuoteBudgetRecordsOverrunAndBlocksNextCall(t *testing.T) {
 	}
 }
 
+func TestQuoteBudgetCountsPublishedCacheRatesAndReplayedReasoning(t *testing.T) {
+	prices := `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000001","input_cache_write_1h":"0.0001"}}]}}`
+	client, attempts, _ := quoteBudgetFixtureWithPrices(t, 0.001, prices)
+	quote := &QuoteBudget{ID: "cached", Model: "vendor/quoted", USD: 0.01, PromptPerMillion: 10, CompletionPerMillion: 10}
+	ctx := WithMessageReasoning(t.Context(), []MessageReasoning{{Text: strings.Repeat("a", 48)}})
+	if _, err := client.CompleteWithinQuote(ctx, quote, quoteMessages("fixture"), 512); !errors.Is(err, ErrQuotePrompt) || *attempts != 0 {
+		t.Fatalf("counted provider cache and replay: attempts=%d err=%v", *attempts, err)
+	}
+}
+
 func quoteMessages(text string) []ai.Message {
 	return []ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: text}}}}
 }
 
 func quoteBudgetFixture(t *testing.T, cost float64) (*Client, *int, *int) {
 	t.Helper()
+	prices := `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000001"}}]}}`
+	return quoteBudgetFixtureWithPrices(t, cost, prices)
+}
+
+func quoteBudgetFixtureWithPrices(t *testing.T, cost float64, prices string) (*Client, *int, *int) {
+	t.Helper()
 	attempts, tokens := 0, 0
 	c, err := NewClient(Config{APIKey: "fixture", BaseURL: "https://openrouter.ai/api/v1", Model: "vendor/quoted",
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(prices))}, nil
+			}
 			attempts++
 			var body struct {
 				MaxTokens int `json:"max_tokens"`
