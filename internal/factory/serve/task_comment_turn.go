@@ -110,7 +110,7 @@ func (h *Handler) estimateTaskComment(w http.ResponseWriter, r *http.Request) {
 	}
 	turn.title = task.Title
 	usd, ok := h.commentTurnPrice(w, r, turn, turn.prompt())
-	if !ok {
+	if !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) {
 		return
 	}
 	now := h.clock()
