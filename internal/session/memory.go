@@ -946,9 +946,7 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	}
 	found, err := a.noticeWithRecovery(client, words, answer, texts, askMemory)
 	if err != nil {
-		if !provider.IsQuoteRefusal(err) {
-			a.reportNoticeFailure(err)
-		}
+		a.reportNoticeFailure(err)
 		return
 	}
 	if found.State != nil {
@@ -975,9 +973,9 @@ func (a *Agent) noticeTurn(words, answer string, askMemory bool, kept []store.Me
 	a.keepNoticedDurable(found.Keep, found.Scope, replaced, found.Durability)
 }
 
-// reportNoticeFailure excludes deliberate chat shutdown from provider failures.
+// reportNoticeFailure records provider failures while memory work is admitted.
 func (a *Agent) reportNoticeFailure(err error) {
-	if a.memoryCtx.Err() == nil {
+	if a.memoryCtx.Err() == nil && !provider.IsQuoteRefusal(err) {
 		a.journalMemoryFailure("notice", err)
 	}
 }

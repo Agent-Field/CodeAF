@@ -477,21 +477,7 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	if response == nil {
 		return automation.Judgment{}, errors.New("the model answered nothing")
 	}
-	usd := 0.0
-	in, out := 0, 0
-	if response.Usage != nil {
-		if response.Usage.Cost != nil {
-			usd = *response.Usage.Cost
-		}
-		in, out = response.Usage.PromptTokens, response.Usage.CompletionTokens
-	}
-	// THE JUDGMENT IS BILLED WHERE EVERY OTHER CALL IS, against its automation —
-	// the standing sentinel it replaces never reached the usage ledger at all.
-	RecordUsage(UsageLedgerPath(), UsageLine{
-		Model: model, Role: string(roles.RoleSentinel), Calls: 1, Input: in, Output: out, USD: usd,
-		Price:      usagePrice(usd, usagePriceProvider),
-		Automation: item.ID, Workspace: item.Workspace,
-	})
+	usd := recordAutomationJudgment(item, model, response.Usage)
 	if err != nil {
 		return automation.Judgment{USD: usd}, err
 	}
@@ -506,6 +492,25 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 		line = "there was no clear answer"
 	}
 	return automation.Judgment{Sure: false, Line: line, USD: usd}, nil
+}
+
+func recordAutomationJudgment(item automation.Automation, model string, usage *ai.Usage) float64 {
+	usd := 0.0
+	in, out := 0, 0
+	if usage != nil {
+		if usage.Cost != nil {
+			usd = *usage.Cost
+		}
+		in, out = usage.PromptTokens, usage.CompletionTokens
+	}
+	// THE JUDGMENT IS BILLED WHERE EVERY OTHER CALL IS, against its automation —
+	// the standing sentinel it replaces never reached the usage ledger at all.
+	RecordUsage(UsageLedgerPath(), UsageLine{
+		Model: model, Role: string(roles.RoleSentinel), Calls: 1, Input: in, Output: out, USD: usd,
+		Price:      usagePrice(usd, usagePriceProvider),
+		Automation: item.ID, Workspace: item.Workspace,
+	})
+	return usd
 }
 
 // judgeClient is the one client per seat a runner keeps.
