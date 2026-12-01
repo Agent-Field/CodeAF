@@ -129,12 +129,13 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := h.now()
-	var recipient string
+	var recipient, handle string
 	if passive {
+		handle = factory.NormalizeHandle(r.URL.Query().Get("handle"))
 		recipient = factory.NormalizeHandle(r.URL.Query().Get("recipient"))
 	}
 	for _, member := range members {
-		if recipient != "" && factory.NormalizeHandle(member.Handle) != recipient {
+		if recipient != "" && factory.NormalizeHandle(member.Handle) != recipient || handle != "" && factory.NormalizeHandle(member.Handle) != handle {
 			continue
 		}
 		if !matches(member.Handle, member.Name) {
@@ -185,7 +186,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	// Invited links without a bound profile name people before their first sign-in.
 	for _, tok := range h.tokenRows() {
-		if recipient != "" || tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
+		if recipient != "" || handle != "" && factory.NormalizeHandle(tok.InvitedLogin) != handle || tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
 			continue
 		}
 		if !matches(tok.InvitedLogin, tok.InvitedName) {
@@ -199,6 +200,9 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	if passive {
 		if query != "" {
 			rank := func(p api.Person) int {
+				if strings.EqualFold(p.Handle, query) {
+					return -1
+				}
 				return min(searchtext.Relevance(p.Handle, query), searchtext.Relevance(p.Name, query))
 			}
 			slices.SortStableFunc(out.People, func(a, b api.Person) int { return rank(a) - rank(b) })

@@ -121,6 +121,18 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "work search is limited to 257 bytes")
 		return
 	}
+	people := make(map[string]bool)
+	if handles := r.URL.Query()["person"]; len(handles) > 100 {
+		h.fail(w, http.StatusUnprocessableEntity, "related work is limited to 100 people")
+		return
+	} else {
+		for _, handle := range handles {
+			if handle = factory.NormalizeHandle(handle); handle != "" {
+				people[handle] = true
+			}
+		}
+	}
+	askedBy := factory.NormalizeHandle(r.URL.Query().Get("asked_by"))
 	v, err := h.wsViewer(r)
 	if h.failed(w, err) {
 		return
@@ -150,17 +162,23 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
-		if rank := searchRefRank(ws.Name, query); rank < len(projectHits) {
-			if len(projectHits[rank]) == projectsMost {
-				out.Truncated = true
-			} else {
-				row := api.WorkHomeRow{WorkstreamSummary: api.WorkstreamSummary{ID: ws.ID, Name: ws.Name, Stage: ws.Stage}}
-				if query == "" {
-					row.People = h.workstreamPeople(ws, nameOf)
+		if rank := searchRefRank(ws.Name, query); askedBy == "" && rank < len(projectHits) {
+			row := api.WorkHomeRow{WorkstreamSummary: api.WorkstreamSummary{ID: ws.ID, Name: ws.Name, Stage: ws.Stage}}
+			if query == "" {
+				row.People = h.workstreamPeople(ws, nameOf)
+			}
+			if len(people) == 0 || slices.ContainsFunc(row.People, func(member api.WorkstreamMember) bool {
+				return member.Kind == api.MemberPerson && people[factory.NormalizeHandle(member.ID)] ||
+					slices.ContainsFunc(member.Members, func(id string) bool { return people[id] })
+			}) {
+				if len(projectHits[rank]) == projectsMost {
+					out.Truncated = true
+				} else {
+					projectHits[rank] = append(projectHits[rank], row)
 				}
-				projectHits[rank] = append(projectHits[rank], row)
 			}
 		}
+
 		tasks, err := h.searchRefTasks(ws, jobs[ws.ID])
 		if h.failed(w, err) {
 			return
@@ -170,15 +188,21 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 			if rank >= len(taskHits) {
 				continue
 			}
-			if len(taskHits[rank]) == tasksMost {
-				out.Truncated = true
-				continue
-			}
 			slim := factory.WorkstreamTask{ID: task.ID, WS: task.WS, Title: task.Title, State: task.State}
 			if query == "" {
 				slim.Owner, slim.DoneBy = task.Owner, task.DoneBy
 				if task.State == factory.TaskNeeds {
 					for _, ask := range factory.OpenAsks(task) {
+						if askedBy != "" || len(people) != 0 {
+							if ask.ID == "" || ask.By == nil || ask.By.Kind != factory.TaskByPerson ||
+								factory.NormalizeHandle(factory.AskDecider(task, ask).ID) != factory.NormalizeHandle(v.Handle) {
+								continue
+							}
+							author := factory.NormalizeHandle(ask.By.ID)
+							if askedBy != "" && askedBy != author || askedBy == "" && !people[author] {
+								continue
+							}
+						}
 						if len(slim.Asks) == 32 {
 							out.Truncated = true
 							break
@@ -187,6 +211,15 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 						slim.Asks = append(slim.Asks, a)
 					}
 				}
+				if len(slim.Asks) == 0 && (askedBy != "" || len(people) != 0 &&
+					!(task.Owner.Kind == factory.TaskOwnerPerson && people[factory.NormalizeHandle(task.Owner.ID)]) &&
+					!(task.DoneBy.Kind == factory.TaskByPerson && people[factory.NormalizeHandle(task.DoneBy.ID)])) {
+					continue
+				}
+			}
+			if len(taskHits[rank]) == tasksMost {
+				out.Truncated = true
+				continue
 			}
 			taskHits[rank] = append(taskHits[rank], slim)
 		}

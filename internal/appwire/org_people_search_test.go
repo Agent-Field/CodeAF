@@ -131,3 +131,25 @@ func TestOrganizationPeopleSearchReportsTruncatedRelatedRows(t *testing.T) {
 		t.Fatalf("unbounded people result (%d bytes): %v", len(raw), err)
 	}
 }
+
+type legacyPeopleEngine struct{ peopleSearchEngine }
+
+func (e *legacyPeopleEngine) FactoryOrgCall(ctx context.Context, conn string, req OrgRequest, out any) error {
+	if strings.HasPrefix(req.Path, "/v1/searchref/") {
+		return Errorf(CodeNotFound, "%s", api.EndpointNotFound)
+	}
+	req.Path = strings.Replace(req.Path, "/v1/", "/v1/searchref/", 1)
+	return e.peopleSearchEngine.FactoryOrgCall(ctx, conn, req, out)
+}
+
+func TestExistingOrganizationPeopleMethodsWorkWithOldFactoryRoutes(t *testing.T) {
+	e := &legacyPeopleEngine{}
+	got, err := Call(e, "org.people.search", json.RawMessage(`{"connection":"c1","query":"pri","workstream":"launch"}`))
+	if err != nil || len(got.(*peopleSearchReply).People) != 1 {
+		t.Fatalf("legacy people search = %v, %v", got, err)
+	}
+	got, err = Call(e, "org.people.ask_summary", json.RawMessage(`{"connection":"c1","person":"priya","workstream":"launch"}`))
+	if err != nil || len(got.(*personAskSummaries).Asks) != 2 {
+		t.Fatalf("legacy Ask summary = %v, %v", got, err)
+	}
+}

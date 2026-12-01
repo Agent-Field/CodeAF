@@ -615,3 +615,39 @@ func TestOrgSearchReadLeavesConnectionAndSubscriptionUntouched(t *testing.T) {
 		t.Fatal("passive picker touched the connection or opened an event subscription")
 	}
 }
+
+func TestOrganizationPeopleRPCsUseOldFactoryHTTPRoutes(t *testing.T) {
+	server, wire, id := attachOrg(t)
+	var probes int
+	server.answer = func(_ string, uri string) (int, any) {
+		switch uri {
+		case "/v1/searchref/people?query=mia", "/v1/searchref/me":
+			probes++
+			return http.StatusNotFound, map[string]string{"error": api.EndpointNotFound}
+		case "/v1/people?query=mia":
+			return http.StatusOK, json.RawMessage(`{"people":[{"handle":"mia","name":"Mia"}]}`)
+		case "/v1/me":
+			return http.StatusOK, json.RawMessage(`{"handle":"santosh"}`)
+		case "/v1/work":
+			return http.StatusOK, json.RawMessage(`{"tasks":[{"id":"t1","ws":"launch","state":"needs","owner":{"kind":"person","id":"santosh"},"ask":{"id":"a1","title":"Confirm?","by":{"kind":"person","id":"mia"}}}]}`)
+		default:
+			t.Errorf("unexpected legacy Factory read %s", uri)
+			return http.StatusNotFound, map[string]string{"error": api.EndpointNotFound}
+		}
+	}
+	var search struct {
+		People []struct {
+			Handle  string
+			Related []json.RawMessage
+		}
+	}
+	wire.must("org.people.search", map[string]any{"connection": id, "query": "mia"}, &search)
+	if len(search.People) != 1 || search.People[0].Handle != "mia" || len(search.People[0].Related) != 1 {
+		t.Fatalf("legacy search result: %+v", search)
+	}
+	var summary struct{ Asks []json.RawMessage }
+	wire.must("org.people.ask_summary", map[string]any{"connection": id, "person": "mia"}, &summary)
+	if len(summary.Asks) != 1 || probes != 2 {
+		t.Fatalf("legacy Ask reply: %+v, probes=%d", summary, probes)
+	}
+}

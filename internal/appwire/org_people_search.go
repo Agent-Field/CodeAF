@@ -65,10 +65,10 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, er
 		return nil, err
 	}
 	defer checkOrgSearchReply(&out, &err, check)
-	return searchOrgPeopleScoped(ctx, o, conn, p)
+	return searchOrgPeopleScoped(ctx, o, conn, p, "", true)
 }
 
-func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams) (*peopleSearchReply, error) {
+func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams, exact string, allowLegacy bool) (*peopleSearchReply, error) {
 	query := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Query), "@"))
 	if query == "" || len(query) > 256 || !noControl(query) {
 		return nil, Errorf(CodeBadParams, "enter a person name or handle")
@@ -79,14 +79,19 @@ func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peo
 			return nil, err
 		}
 	}
+	read := peopleReader(ctx, o, conn, allowLegacy)
 	var directory api.People
-	path := "/v1/people?query=" + url.QueryEscape(query)
-	if err := searchRefRead(ctx, o, conn, path, false, &directory); err != nil {
+	legacyPath := "/v1/people?query=" + url.QueryEscape(query)
+	path := legacyPath
+	if exact != "" {
+		path = "/v1/people?handle=" + url.QueryEscape(exact)
+	}
+	if err := read(path, legacyPath, false, &directory); err != nil {
 		return nil, err
 	}
 	out := &peopleSearchReply{People: []peopleSearchHit{}, Truncated: directory.Truncated}
 	for _, person := range directory.People {
-		if !strings.Contains(strings.ToLower(person.Handle), query) && !strings.Contains(strings.ToLower(person.Name), query) {
+		if exact == "" && !strings.Contains(strings.ToLower(person.Handle), query) && !strings.Contains(strings.ToLower(person.Name), query) {
 			continue
 		}
 		out.People = append(out.People, peopleSearchHit{
@@ -98,18 +103,38 @@ func searchOrgPeopleScoped(ctx context.Context, o FactoryOrg, conn string, p peo
 		return out, nil
 	}
 	var me api.Me
-	if err := searchRefRead(ctx, o, conn, "/v1/me", false, &me); err != nil {
+	if err := read("/v1/me", "/v1/me", false, &me); err != nil {
 		return nil, err
 	}
 	viewer := factory.NormalizeHandle(me.Handle)
 	if viewer == "" {
 		return nil, Errorf(CodeForbidden, "sign in as a person to search related work")
 	}
+	slices.SortStableFunc(out.People, func(a, b peopleSearchHit) int {
+		switch {
+		case strings.EqualFold(a.Handle, b.Handle):
+			return 0
+		case strings.EqualFold(a.Handle, query):
+			return -1
+		case strings.EqualFold(b.Handle, query):
+			return 1
+		default:
+			return 0
+		}
+	})
+	if len(out.People) > 50 {
+		out.Truncated = true
+		out.People = out.People[:50]
+	}
+	handles := make([]string, 0, len(out.People))
+	for _, person := range out.People {
+		handles = append(handles, factory.NormalizeHandle(person.Handle))
+	}
 	var work api.WorkHome
-	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, ""), p.TaskCrewDoer, &work); err != nil {
+	if err := read(searchRefRelatedPath(p.Workstream, handles, ""), "/v1/work", p.TaskCrewDoer, &work); err != nil {
 		return nil, err
 	}
-	out.Truncated = work.Truncated || directory.Truncated
+	out.Truncated = out.Truncated || work.Truncated
 	remaining := (1 << 20) - 4096
 	people := out.People
 	out.People = out.People[:0]

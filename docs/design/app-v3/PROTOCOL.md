@@ -3773,6 +3773,13 @@ and named mention recipients are filtered before their server limits are applied
 Exact title matches precede prefixes and substrings. A person hit omits
 `open_asks` if the visible work projection is partial.
 
+An exact person handle precedes display-name matches. Person cards look up
+the handle directly. The saved Work projection selects matching owners, doers
+and visible open Asks before applying its cap. The existing
+`org.people.search` and `org.people.ask_summary` methods probe the passive
+route and use the legacy Factory reads on an explicit missing-route receipt.
+The request keeps the same captured credential across either path.
+
 
 With the `search.org` feature, supplying a `connection` searches only that
 organization's visible work. Results include `task`, `workstream` and `person`

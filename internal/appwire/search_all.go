@@ -151,7 +151,7 @@ func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult
 	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, query), p.TaskCrewDoer, &work); err != nil {
 		return nil, err
 	}
-	people, err := searchOrgPeopleScoped(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream})
+	people, err := searchOrgPeopleScoped(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, "", false)
 	if err != nil {
 		return nil, err
 	}

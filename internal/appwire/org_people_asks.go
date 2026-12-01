@@ -57,19 +57,20 @@ func init() {
 			return nil, err
 		}
 		defer checkOrgSearchReply(&result, &err, check)
+		read := peopleReader(ctx, o, conn, true)
 		var me api.Me
-		if err := searchRefRead(ctx, o, conn, "/v1/me", false, &me); err != nil {
+		if err := read("/v1/me", "/v1/me", false, &me); err != nil {
 			return nil, err
 		}
 		viewer := factory.NormalizeHandle(me.Handle)
 		if viewer == "" {
 			return nil, Errorf(CodeForbidden, "sign in as a person to read Asks to you")
 		}
+		person = factory.NormalizeHandle(person)
 		var work api.WorkHome
-		if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, ""), p.TaskCrewDoer, &work); err != nil {
+		if err := read(searchRefRelatedPath(p.Workstream, nil, person), "/v1/work", p.TaskCrewDoer, &work); err != nil {
 			return nil, err
 		}
-		person = factory.NormalizeHandle(person)
 		out := &personAskSummaries{Asks: []personAskSummary{}, Truncated: work.Truncated}
 		for _, task := range work.Tasks {
 			if task.State != factory.TaskNeeds || (p.Workstream != "" && task.WS != p.Workstream) {

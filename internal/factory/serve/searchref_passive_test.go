@@ -68,3 +68,58 @@ func TestSearchReferenceDirectoryFiltersExactRecipientBeforeTheWindow(t *testing
 		t.Fatalf("recipient filtered after the window: %d people, truncated %v", len(people.People), people.Truncated)
 	}
 }
+
+func TestSearchReferenceExactHandleWinsDisplayNameTies(t *testing.T) {
+	o := newWSOrg(t)
+	for i := range 110 {
+		o.h.viewer.see(api.Profile{Handle: fmt.Sprintf("a%03d", i), Name: "mia"}, o.now, o.now, "")
+	}
+	var people api.People
+	o.do(t, "santosh", "GET", "/v1/searchref/people?query=mia", -1, nil, 200, &people)
+	if len(people.People) == 0 || people.People[0].Handle != "mia" {
+		t.Fatal("exact handle was lost among display-name ties")
+	}
+	o.do(t, "santosh", "GET", "/v1/searchref/people?handle=mia", -1, nil, 200, &people)
+	if len(people.People) != 1 || people.People[0].Handle != "mia" || people.Truncated {
+		t.Fatal("exact reference lookup included fuzzy candidates")
+	}
+}
+
+func TestSearchReferenceWorkFiltersRelatedTasksAndAsksBeforeTheWindow(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	if err := o.st.EditWorkstreamTasks(func(w store.TaskWrite) error {
+		for i := range 502 {
+			task := factory.WorkstreamTask{WS: ws.ID, ID: fmt.Sprintf("t%03d", i), Title: "Task",
+				Owner: factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "santosh"}}
+			if i < 500 {
+				task.State = factory.TaskNeeds
+				task.Ask = &factory.TaskAsk{ID: "other", By: &factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "mia"}, Decider: &factory.PersonRef{ID: "abir"}}
+			} else if i == 500 {
+				task.Owner.ID = "mia"
+			} else {
+				task.State = factory.TaskNeeds
+				task.Ask = &factory.TaskAsk{ID: "mine", By: &factory.TaskEventBy{Kind: factory.TaskByPerson, ID: "mia"}}
+			}
+			if err := w.Put(task, 0); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		Query string
+		Count int
+		Last  string
+	}{
+		{"person=mia", 2, "t501"}, {"asked_by=mia", 1, "t501"},
+	} {
+		var work api.WorkHome
+		o.do(t, "santosh", "GET", "/v1/searchref/work?"+tc.Query, -1, nil, 200, &work)
+		if len(work.Tasks) != tc.Count || work.Tasks[len(work.Tasks)-1].ID != tc.Last || work.Truncated {
+			t.Fatalf("%s: %d tasks, truncated=%v", tc.Query, len(work.Tasks), work.Truncated)
+		}
+	}
+}
