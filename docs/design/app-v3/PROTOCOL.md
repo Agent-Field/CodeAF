@@ -572,13 +572,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
 | `org.messages.mentions` | `{connection, cursor?}` | `{notifications: [{cursor, message_id, sender}], next_cursor?}` |
-| `links.policy` | `{connection}` | `{external_link_previews}` |
-| `links.policy.set` | `{connection, external_link_previews}` | `{external_link_previews}` (operator only) |
+| `links.policy` | `{connection}` | `{external_link_previews, external_link_previews_rev}` |
+| `links.policy.set` | `{connection, external_link_previews, external_link_previews_rev}` | `{external_link_previews, external_link_previews_rev}` (operator only) |
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
 | `org.people.mention_candidates` | `{connection, query?, recipient?}` | `{people: [{handle, name?}]}` |
-| `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}]}` |
+| `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}], truncated?}` |
 | `org.people.time_zone_get` | `{connection}` | `{time_zone, rev}` |
 | `org.people.time_zone_set` | `{connection, time_zone, rev}` | `{time_zone, rev}` for the signed-in member |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
@@ -701,7 +701,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_add` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
-| `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}]}` |
+| `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?}` |
 | `org.library.questions.publish` | `{connection, question}` | The published question |
 | `org.library.questions.close` | `{connection, id}` | `Empty` (author or operator) |
 | `factory.org_library_page` | `in.OrgLibraryPageParams` | the page |
@@ -957,7 +957,7 @@ A committed direct message produces one mention notification for its
 recipient, including when the handle occurs multiple times.
 
 An organization starts with external link previews disabled. An operator can
-enable them for the organization in `links.policy.set`. Every `links.unfurl`
+enable them for the organization in `links.policy.set`. Send the revision returned by the last read. A stale revision returns a conflict, and each accepted policy write advances it. Every `links.unfurl`
 still requires the requesting member's matching `consent_site`. The host
 fetches public HTTPS HTML with a size limit and a six-second timeout, without
 forwarding session credentials or leaving the consented host.
@@ -3750,7 +3750,7 @@ UTC timestamp was recorded. Older rules without that fact omit it.
 
 | method | params | result |
 |---|---|---|
-| `search.all` | `{limit_per_group, query, connection?, workstream?, include_library?}` | `GroupsResult2` |
+| `search.all` | `{limit_per_group, query, connection?, workstream?, include_library?, task_crew_doer?}` | `GroupsResult2` |
 
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
@@ -3762,6 +3762,13 @@ Conversation excerpts use exact FTS matches when their source supplies them.
 The half-open offsets count UTF-16 code units in that field. In Markdown,
 `section_start` points to the enclosing heading line within the same field.
 Each field returns up to 50 ranges. Use the hit id to open the result.
+
+Organization search, people lookups and reference cards query bounded
+saved projections under one revalidated connection. In these projections
+an unavailable saved repository grant or unavailable live-only detail is
+omitted. An answer with `truncated: true` has reached a count or encoded-byte
+limit. A person hit omits `open_asks` if the visible work projection is partial.
+
 
 With the `search.org` feature, supplying a `connection` searches only that
 organization's visible work. Results include `task`, `workstream` and `person`

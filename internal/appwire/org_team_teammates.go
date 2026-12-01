@@ -1,12 +1,12 @@
 package appwire
 
-import "net/http"
+import "net/url"
 
 // FeatureOrgTeamTeammates advertises directory suggestions for an empty team.
 const FeatureOrgTeamTeammates = "org.teams.teammates"
 
 func init() {
-	methods[FeatureOrgTeamTeammates] = typed(func(e Engine, p OrgTeamParams) (*directoryCandidates, error) {
+	methods[FeatureOrgTeamTeammates] = typed(func(e Engine, p OrgTeamParams) (result *directoryCandidates, err error) {
 		o, err := factoryOrgOf(e, FeatureOrgTeamTeammates)
 		if err != nil {
 			return nil, err
@@ -21,8 +21,13 @@ func init() {
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()
+		ctx, check, err := orgSearchScope(ctx, o, conn)
+		if err != nil {
+			return nil, err
+		}
+		defer checkOrgSearchReply(&result, &err, check)
 		var teams OrgTeams
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/teams"}, &teams); err != nil {
+		if err := searchRefRead(ctx, o, conn, "/v1/teams?ref="+url.QueryEscape(team), false, &teams); err != nil {
 			return nil, err
 		}
 		for _, row := range teams.Teams {

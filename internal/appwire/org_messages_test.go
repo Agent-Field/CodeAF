@@ -15,7 +15,7 @@ func TestOrgMessageAndLinkCallsUseScopedRoutes(t *testing.T) {
 		{"org.messages.read", `{"connection":"c","recipient":"mia","cursor":3}`, "GET", "/v1/messages/direct/mia?cursor=3", "", "null", FeatureOrgMessages},
 		{"org.messages.mentions", `{"connection":"c","cursor":5}`, "GET", "/v1/messages/mentions?cursor=5", "", "null", FeatureOrgMessages},
 		{"links.policy", `{"connection":"c"}`, "GET", "/v1/settings", "", "null", FeatureOrgLinkPolicy},
-		{"links.policy.set", `{"connection":"c","external_link_previews":false}`, "PATCH", "/v1/settings", "", `{"external_link_previews":false}`, FeatureOrgLinkPolicy},
+		{"links.policy.set", `{"connection":"c","external_link_previews":false,"external_link_previews_rev":0}`, "PATCH", "/v1/settings", "", `{"external_link_previews":false,"external_link_previews_rev":0}`, FeatureOrgLinkPolicy},
 		{"links.unfurl", `{"connection":"c","url":"https://example.com/a","consent_site":"example.com"}`, "POST", "/v1/links/unfurl", "", `{"url":"https://example.com/a","consent_site":"example.com"}`, FeatureOrgLinkUnfurl},
 		{"links.unfurl.dismiss", `{"connection":"c","recipient":"mia","message":"msg_a","revision":2}`, "DELETE", "/v1/messages/direct/mia/msg_a/unfurl", "2", "null", FeatureOrgLinkUnfurl},
 		{"links.unfurl.dismiss_agent", `{"connection":"c","workstream":"ws_a","turn":"turn_a","revision":0}`, "DELETE", "/v1/workstreams/ws_a/agent/messages/turn_a/unfurl", "0", "null", FeatureOrgLinkUnfurl},

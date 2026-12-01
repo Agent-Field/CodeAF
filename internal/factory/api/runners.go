@@ -150,9 +150,10 @@ type RunnerSelf struct {
 
 // People is absent as a section in solo mode and populated only in a team.
 type People struct {
-	Factory Factory  `json:"factory"`
-	Mode    string   `json:"mode"`
-	People  []Person `json:"people"`
+	Truncated bool     `json:"truncated,omitempty"`
+	Factory   Factory  `json:"factory"`
+	Mode      string   `json:"mode"`
+	People    []Person `json:"people"`
 }
 
 // Runner execution shares the lease protocol while older callers retain their Go names.

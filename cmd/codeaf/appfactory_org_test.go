@@ -578,3 +578,19 @@ func TestOrgPersonalSessionsUseTheCurrentConnection(t *testing.T) {
 		t.Fatalf("ended = %+v", ended)
 	}
 }
+
+func TestOrgSearchScopeNeverSendsAReplacementCredential(t *testing.T) {
+	server, wire, id := attachOrg(t)
+	server.answer = func(method, uri string) (int, any) {
+		switch uri {
+		case "/v1/searchref/work":
+			wire.backend.factoryHub().hold(id, "replacement-fixture-token", 0)
+			return 200, api.WorkHome{}
+		case "/v1/searchref/people?query=launch":
+			t.Error("directory request left after the sign-in changed")
+			return 200, api.People{}
+		}
+		return 0, nil
+	}
+	wire.mustFail("search.all", map[string]any{"connection": id, "query": "launch"}, appwire.CodeConflict)
+}

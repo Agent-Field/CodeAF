@@ -92,6 +92,7 @@ func personStatus(last time.Time, now time.Time) string {
 }
 
 func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
+	passive := passiveReadOf(r) != nil
 	out := api.People{Factory: h.factory, Mode: h.mode(), People: []api.Person{}}
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
 	if len(query) > 256 {
@@ -143,6 +144,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		if !last.IsZero() {
 			p.LastSeen = &last
 		}
+		if passive {
+			out.People = append(out.People, p)
+			continue
+		}
 		var err error
 		p.Runners, err = h.runnerList(r, member.Handle)
 		if h.failed(w, err) {
@@ -181,6 +186,9 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		p := api.Person{Factory: h.factory, Handle: tok.InvitedLogin, Login: tok.InvitedLogin, Status: api.PersonInvited, Runners: []api.Runner{}, Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name = tok.InvitedName
 		out.People = append(out.People, p)
+	}
+	if passive {
+		out.People, out.Truncated = searchRefRows(out.People, 100, searchRefBudget)
 	}
 	h.write(w, http.StatusOK, out)
 }

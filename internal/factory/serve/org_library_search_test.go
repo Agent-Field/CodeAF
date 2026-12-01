@@ -1,6 +1,9 @@
 package serve
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -31,5 +34,19 @@ func TestOrgLibrarySearchFindsBodyMatchesAtTheirPageHeadings(t *testing.T) {
 		matches[0].SectionStart == nil || *matches[0].SectionStart != 3 ||
 		matches[1].SectionStart == nil || *matches[1].SectionStart != 3 {
 		t.Fatalf("page match offsets = %+v", matches)
+	}
+}
+
+func TestOrgLibrarySearchHonorsCanceledRequest(t *testing.T) {
+	o := newWSOrg(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequestWithContext(ctx, "GET", "/v1/library/search?query=launch", nil)
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["mia"])
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != http.StatusRequestTimeout {
+		t.Fatalf("canceled search = %d, want 408", w.Code)
 	}
 }

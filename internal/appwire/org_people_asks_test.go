@@ -19,9 +19,9 @@ func (*askSummaryEngine) FactoryOrgCall(_ context.Context, _ string, req OrgRequ
 		return Errorf(CodeBadParams, "expected a read")
 	}
 	switch req.Path {
-	case "/v1/me":
+	case "/v1/searchref/me":
 		return json.Unmarshal([]byte(`{"handle":"viewer"}`), out.(*api.Me))
-	case "/v1/work":
+	case "/v1/searchref/work", "/v1/searchref/work?workstream=launch":
 		return json.Unmarshal([]byte(`{"tasks":[
 			{"id":"t1","ws":"launch","state":"needs","owner":{"kind":"person","id":"viewer"},
 			 "ask":{"id":"a1","title":"Retry cap?","by":{"kind":"person","id":"priya"},"asked_at":"2026-11-29T12:00:00Z"},

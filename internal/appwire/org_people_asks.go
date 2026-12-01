@@ -1,8 +1,6 @@
 package appwire
 
 import (
-	"net/http"
-
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
@@ -29,11 +27,12 @@ type personAskSummary struct {
 }
 
 type personAskSummaries struct {
-	Asks []personAskSummary `json:"asks"`
+	Asks      []personAskSummary `json:"asks"`
+	Truncated bool               `json:"truncated,omitempty"`
 }
 
 func init() {
-	methods[FeatureOrgPersonAskSummary] = typed(func(e Engine, p personAskSummaryParams) (*personAskSummaries, error) {
+	methods[FeatureOrgPersonAskSummary] = typed(func(e Engine, p personAskSummaryParams) (result *personAskSummaries, err error) {
 		o, err := factoryOrgOf(e, FeatureOrgPersonAskSummary)
 		if err != nil {
 			return nil, err
@@ -53,8 +52,13 @@ func init() {
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()
+		ctx, check, err := orgSearchScope(ctx, o, conn)
+		if err != nil {
+			return nil, err
+		}
+		defer checkOrgSearchReply(&result, &err, check)
 		var me api.Me
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/me"}, &me); err != nil {
+		if err := searchRefRead(ctx, o, conn, "/v1/me", false, &me); err != nil {
 			return nil, err
 		}
 		viewer := factory.NormalizeHandle(me.Handle)
@@ -62,11 +66,11 @@ func init() {
 			return nil, Errorf(CodeForbidden, "sign in as a person to read Asks to you")
 		}
 		var work api.WorkHome
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/work", TaskCrewDoer: p.TaskCrewDoer}, &work); err != nil {
+		if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream), p.TaskCrewDoer, &work); err != nil {
 			return nil, err
 		}
 		person = factory.NormalizeHandle(person)
-		out := &personAskSummaries{Asks: []personAskSummary{}}
+		out := &personAskSummaries{Asks: []personAskSummary{}, Truncated: work.Truncated}
 		for _, task := range work.Tasks {
 			if task.State != factory.TaskNeeds || (p.Workstream != "" && task.WS != p.Workstream) {
 				continue
@@ -76,6 +80,10 @@ func init() {
 					continue
 				}
 				if factory.NormalizeHandle(factory.AskDecider(task, ask).ID) == viewer {
+					if len(out.Asks) == 50 {
+						out.Truncated = true
+						return out, nil
+					}
 					target := personAskTarget{Workstream: task.WS, Task: task.ID}
 					out.Asks = append(out.Asks, personAskSummary{ID: ask.ID, Title: ask.Title, Target: target, AskedAt: ask.AskedAt})
 				}

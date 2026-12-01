@@ -46,9 +46,12 @@ func Ranges(field, value string, found [][]int, markdown bool) []Match {
 	}
 	var section *int
 	byteOffset, chars := 0, 0
+	headingOffset, headingChars := 0, 0
 	for _, match := range found {
 		for len(headings) > 0 && headings[0] <= match[0] {
-			start := utf16Length(value[:headings[0]])
+			headingChars += utf16Length(value[headingOffset:headings[0]])
+			headingOffset = headings[0]
+			start := headingChars
 			section = &start
 			headings = headings[1:]
 		}

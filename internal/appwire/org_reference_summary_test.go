@@ -20,13 +20,13 @@ func (e *referenceFixture) FactoryOrgCall(_ context.Context, _ string, req OrgRe
 		return Errorf(CodeForbidden, "reference summaries only read")
 	}
 	switch req.Path {
-	case "/v1/workstreams/launch/tasks/t1":
+	case "/v1/searchref/workstreams/launch/tasks/t1", "/v1/searchref/workstreams/launch/tasks/t1?ask=a1":
 		return json.Unmarshal([]byte(`{"id":"t1","ws":"launch","title":"Ship docs","state":"needs","owner":{"kind":"person","id":"priya"},"done_by":{"kind":"person","id":"priya"},"due":"2026-12-20","step":"Review","ask":{"id":"a1","title":"Which date?","options":[{"id":"now","label":"Now"},{"id":"later","label":"Supply a date","words":true}]}}`), dst.(*factory.WorkstreamTask))
-	case "/v1/workstreams/launch":
+	case "/v1/searchref/workstreams/launch":
 		return json.Unmarshal([]byte(`{"id":"launch","my_role":"edit"}`), dst.(*OrgWorkstream))
-	case "/v1/workstreams/launch/chats":
+	case "/v1/searchref/workstreams/launch/chats?ref=visible", "/v1/searchref/workstreams/launch/chats?ref=private":
 		return json.Unmarshal([]byte(`{"others":[{"id":"visible","title":"Launch chat","state":"working"}]}`), dst.(*api.AgentChatList))
-	case "/v1/me":
+	case "/v1/searchref/me":
 		return json.Unmarshal([]byte(`{"handle":"`+e.viewer+`"}`), dst.(*api.Me))
 	default:
 		return Errorf(CodeNotFound, "not visible")

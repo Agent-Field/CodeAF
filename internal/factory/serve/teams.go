@@ -115,6 +115,17 @@ func (h *Handler) listTeams(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	if passiveReadOf(r) != nil {
+		out := api.Teams{Teams: []api.Team{}}
+		for _, team := range teams {
+			if team.ID == r.URL.Query().Get("ref") {
+				out.Teams = append(out.Teams, team)
+				break
+			}
+		}
+		h.searchRefWrite(w, out)
+		return
+	}
 	sortTeams(teams)
 	h.write(w, http.StatusOK, api.Teams{Teams: teams})
 }

@@ -2,7 +2,6 @@ package appwire
 
 import (
 	"cmp"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -36,6 +35,7 @@ func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
 		p.PerGroup = 8
 	}
 	var groups []HitGroup
+	var truncated bool
 	if p.Connection == "" {
 		if p.IncludeLibrary {
 			return nil, Errorf(CodeBadParams, "include_library needs an organization connection")
@@ -45,19 +45,22 @@ func searchAll(e Engine, p searchAllParams) (*GroupsResult2, error) {
 			return nil, err
 		}
 	} else {
-		groups, err = searchOrgWork(e, p, query)
+		result, err := searchOrgWork(e, p, query)
 		if err != nil {
 			return nil, err
 		}
+		groups, truncated = result.Groups, result.Truncated
 	}
-	annotateSearchMatches(groups, query)
+	if p.Connection == "" {
+		annotateSearchMatches(groups, query)
+	}
 	for i := range groups {
 		groups[i].Hits = nonNil(groups[i].Hits)
 	}
-	return &GroupsResult2{nonNil(groups)}, nil
+	return &GroupsResult2{Groups: nonNil(groups), Truncated: truncated}, nil
 }
 
-func searchOrgWork(e Engine, p searchAllParams, query string) ([]HitGroup, error) {
+func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult2, err error) {
 	o, err := factoryOrgOf(e, "search.all")
 	if err != nil {
 		return nil, err
@@ -75,27 +78,26 @@ func searchOrgWork(e Engine, p searchAllParams, query string) ([]HitGroup, error
 	}
 	ctx, cancel := factoryCall()
 	defer cancel()
-	var work api.WorkHome
-	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/work", TaskCrewDoer: p.TaskCrewDoer}, &work); err != nil {
+	ctx, check, err := orgSearchScope(ctx, o, conn)
+	if err != nil {
 		return nil, err
 	}
-	people, err := searchOrgPeopleUsingWork(e, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, &work)
+	defer checkOrgSearchReply(&out, &err, check)
+	var work api.WorkHome
+	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream), p.TaskCrewDoer, &work); err != nil {
+		return nil, err
+	}
+	people, err := searchOrgPeopleUsingWork(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, &work)
 	if err != nil {
 		return nil, err
 	}
 	personHits := HitGroup{Kind: HitPerson}
 	for _, person := range people.People {
-		open := 0
-		for _, related := range person.Related {
-			if related.Kind == "ask" {
-				open++
-			}
-		}
 		title := person.Name
 		if title == "" {
 			title = person.Handle
 		}
-		personHits.Hits = append(personHits.Hits, Hit{Kind: HitPerson, ID: person.Handle, Title: title, OpenAsks: &open})
+		personHits.Hits = append(personHits.Hits, Hit{Kind: HitPerson, ID: person.Handle, Title: title, OpenAsks: person.openAsks})
 	}
 	needle := strings.ToLower(strings.TrimPrefix(query, "@"))
 	sortPersonHits := func(a, b Hit) int {
@@ -128,7 +130,7 @@ func searchOrgWork(e Engine, p searchAllParams, query string) ([]HitGroup, error
 			params.Set("workstream", p.Workstream)
 		}
 		var pages api.OrgLibrarySearch
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/library/search?" + params.Encode()}, &pages); err != nil {
+		if err := searchRefRead(ctx, o, conn, "/v1/library/search?"+params.Encode(), false, &pages); err != nil {
 			return nil, err
 		}
 		pageHits := HitGroup{Kind: HitLibraryPage}
@@ -149,7 +151,8 @@ func searchOrgWork(e Engine, p searchAllParams, query string) ([]HitGroup, error
 		group.Hits = group.Hits[:min(p.PerGroup, len(group.Hits))]
 	}
 	rankSearchHits(groups, needle)
-	return groups, nil
+	annotateSearchMatches(groups, query)
+	return &GroupsResult2{Groups: groups, Truncated: people.Truncated || work.Truncated}, nil
 }
 
 func rankSearchHits(groups []HitGroup, needle string) {

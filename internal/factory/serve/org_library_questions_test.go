@@ -2,7 +2,11 @@ package serve
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 func TestLibraryQuestionIsSharedExplicitlyAndOnlyAuthorOrOperatorCanClose(t *testing.T) {
@@ -39,5 +43,22 @@ func TestLibraryQuestionIsSharedExplicitlyAndOnlyAuthorOrOperatorCanClose(t *tes
 	o.do(t, "mia", "GET", path, -1, nil, 200, &list)
 	if len(list.Questions) != 0 {
 		t.Fatalf("closed question still listed: %+v", list)
+	}
+}
+
+func TestLibraryQuestionListFitsTheWireWithEscapedText(t *testing.T) {
+	o := newWSOrg(t)
+	const path = "/v1/library/questions"
+	for i := range 51 {
+		o.do(t, "mia", "POST", path, -1, factory.OrgLibraryQuestionNew{Question: strconv.Itoa(i) + strings.Repeat("<", 3990)}, 201, nil)
+	}
+	var got struct {
+		Questions []json.RawMessage
+		Truncated bool
+	}
+	o.do(t, "mia", "GET", path, -1, nil, 200, &got)
+	raw, err := json.Marshal(got)
+	if err != nil || !got.Truncated || len(got.Questions) == 0 || len(raw) >= 1<<20 {
+		t.Fatalf("questions=%d truncated=%v wire=%d (%v)", len(got.Questions), got.Truncated, len(raw), err)
 	}
 }

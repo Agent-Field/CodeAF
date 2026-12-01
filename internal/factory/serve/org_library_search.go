@@ -17,6 +17,16 @@ func (h *Handler) searchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	checkDeadline := func() bool {
+		if r.Context().Err() != nil {
+			h.fail(w, http.StatusRequestTimeout, "Library search was canceled")
+			return false
+		}
+		return true
+	}
+	if !checkDeadline() {
+		return
+	}
 	values := r.URL.Query()
 	query := strings.TrimSpace(values.Get("query"))
 	if query == "" || len(query) > 256 {
@@ -41,6 +51,9 @@ func (h *Handler) searchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	seeWS := h.workstreamsSeenBy(v)
 	scope := values.Get("workstream")
 	for _, page := range pages {
+		if !checkDeadline() {
+			return
+		}
 		var project string
 		if page.From != nil {
 			if _, visible := seeWS(page.From.Workstream); visible {
@@ -62,5 +75,7 @@ func (h *Handler) searchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	h.write(w, http.StatusOK, out)
+	if checkDeadline() {
+		h.write(w, http.StatusOK, out)
+	}
 }

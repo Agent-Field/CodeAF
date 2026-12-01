@@ -13,6 +13,11 @@ import (
 
 // factoryEngine is an engine that serves the factory wire and records what
 // the routes asked of it.
+// The in-memory factory fixtures have a fixed caller.
+func (*factoryEngine) FactoryOrgReadScope(ctx context.Context, _ string) (context.Context, func() error, error) {
+	return ctx, ctx.Err, nil
+}
+
 type factoryEngine struct {
 	fakeEngine
 	calls []string

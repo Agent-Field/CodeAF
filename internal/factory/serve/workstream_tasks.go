@@ -162,27 +162,7 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 	if err != nil {
 		return nil, err
 	}
-	overlays := map[int]*factory.WorkstreamTask{}
-	out := make([]factory.WorkstreamTask, 0, len(kept)+len(jobs))
-	for i := range kept {
-		if n, ok := factory.IsJobTask(kept[i].ID); ok {
-			overlays[n] = &kept[i]
-			continue
-		}
-		out = append(out, kept[i])
-	}
-	numbers := make([]int, 0, len(jobs))
-	for n := range jobs {
-		numbers = append(numbers, n)
-	}
-	slices.Sort(numbers)
-	owner := taskDefaultOwner(ws)
-	for _, n := range numbers {
-		if _, gone := hidden[factory.TaskJobPrefix+fmt.Sprint(n)]; gone {
-			continue
-		}
-		out = append(out, factory.JobTask(jobs[n], ws.ID, overlays[n], owner))
-	}
+	out := overlayTaskRows(ws, kept, jobs, hidden)
 	for i := range out {
 		t := &out[i]
 		var usd float64
@@ -204,6 +184,31 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 	h.fillRuns(ws.ID, out)
 	h.fillStarts(out)
 	return out, nil
+}
+
+func overlayTaskRows(ws factory.OrgWorkstream, kept []factory.WorkstreamTask, jobs map[int]factory.Item, hidden map[string]bool) []factory.WorkstreamTask {
+	overlays := map[int]*factory.WorkstreamTask{}
+	out := make([]factory.WorkstreamTask, 0, len(kept)+len(jobs))
+	for i := range kept {
+		if n, ok := factory.IsJobTask(kept[i].ID); ok {
+			overlays[n] = &kept[i]
+			continue
+		}
+		out = append(out, kept[i])
+	}
+	numbers := make([]int, 0, len(jobs))
+	for n := range jobs {
+		numbers = append(numbers, n)
+	}
+	slices.Sort(numbers)
+	owner := taskDefaultOwner(ws)
+	for _, n := range numbers {
+		if _, gone := hidden[factory.TaskJobPrefix+fmt.Sprint(n)]; gone {
+			continue
+		}
+		out = append(out, factory.JobTask(jobs[n], ws.ID, overlays[n], owner))
+	}
+	return out
 }
 
 func findTask(all []factory.WorkstreamTask, id string) (factory.WorkstreamTask, bool) {

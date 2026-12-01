@@ -1,7 +1,6 @@
 package appwire
 
 import (
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -39,6 +38,7 @@ type orgReferenceSummary struct {
 	UpdatedBy  string                  `json:"updated_by,omitempty"`
 	LocalTime  *string                 `json:"local_time,omitempty"`
 	OpenAsks   []personRelatedHit      `json:"open_asks,omitempty"`
+	Truncated  bool                    `json:"truncated,omitempty"`
 	Options    []factory.TaskAskOption `json:"options,omitempty"`
 	Progress   *referenceProgress      `json:"progress,omitempty"`
 	Repo       string                  `json:"repo,omitempty"`
@@ -55,7 +55,7 @@ func init() {
 	methods[FeatureOrgReferenceSummary] = typed(readOrgReference)
 }
 
-func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, error) {
+func readOrgReference(e Engine, p orgReferenceParams) (out *orgReferenceSummary, err error) {
 	o, err := factoryOrgOf(e, FeatureOrgReferenceSummary)
 	if err != nil {
 		return nil, err
@@ -70,10 +70,15 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 	}
 	ctx, cancel := factoryCall()
 	defer cancel()
-	read := func(path string, out any) error {
-		return o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path, TaskCrewDoer: p.TaskCrewDoer}, out)
+	ctx, check, err := orgSearchScope(ctx, o, conn)
+	if err != nil {
+		return nil, err
 	}
-	out := &orgReferenceSummary{Kind: p.Kind, ID: id, Workstream: p.Workstream}
+	defer checkOrgSearchReply(&out, &err, check)
+	read := func(path string, out any) error {
+		return searchRefRead(ctx, o, conn, path, p.TaskCrewDoer, out)
+	}
+	out = &orgReferenceSummary{Kind: p.Kind, ID: id, Workstream: p.Workstream}
 	missing := Errorf(CodeNotFound, "reference not found")
 	switch p.Kind {
 	case "person":
@@ -82,7 +87,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			return nil, err
 		}
 		handle = factory.NormalizeHandle(handle)
-		people, err := searchOrgPeople(e, peopleSearchParams{OrgConn: p.OrgConn, Workstream: p.Workstream, Query: handle})
+		people, err := searchOrgPeopleUsingWork(ctx, o, conn, peopleSearchParams{OrgConn: p.OrgConn, Workstream: p.Workstream, Query: handle}, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +96,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			return nil, missing
 		}
 		person := people.People[at]
+		out.Truncated = people.Truncated
 		out.ID, out.Title, out.State, out.LocalTime = person.Handle, person.Name, person.Presence, person.LocalTime
 		if out.Title == "" {
 			out.Title = person.Handle
@@ -109,7 +115,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 	case "agent":
 		if p.Workstream == "" {
 			var list api.OrgAgentList
-			if err := read("/v1/agents", &list); err != nil {
+			if err := read("/v1/agents?ref="+url.QueryEscape(id), &list); err != nil {
 				return nil, err
 			}
 			at := slices.IndexFunc(list.Agents, func(row api.OrgAgent) bool { return row.ID == id })
@@ -125,7 +131,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			return nil, err
 		}
 		var list api.WorkstreamAgentList
-		if err := read(path+"/agents", &list); err != nil {
+		if err := read(path+"/agents?ref="+url.QueryEscape(id), &list); err != nil {
 			return nil, err
 		}
 		at := slices.IndexFunc(list.Agents, func(row api.WorkstreamAgentRow) bool { return row.ID == id })
@@ -139,7 +145,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			return nil, err
 		}
 		var list api.AgentChatList
-		if err := read(path+"/chats", &list); err != nil {
+		if err := read(path+"/chats?ref="+url.QueryEscape(id), &list); err != nil {
 			return nil, err
 		}
 		for _, row := range list.Chats {
@@ -160,12 +166,8 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 		if err != nil || jobID < 1 {
 			return nil, Errorf(CodeBadParams, "job reference needs a document id")
 		}
-		f, err := factoryOf(e, FeatureOrgReferenceSummary)
-		if err != nil {
-			return nil, err
-		}
-		job, err := f.FactoryJob(ctx, conn, jobID)
-		if err != nil {
+		var job api.Job
+		if err := read("/v1/jobs/"+strconv.Itoa(jobID), &job); err != nil {
 			return nil, err
 		}
 		out.Title, out.State, out.Repo = job.Title, job.State, job.Repo
@@ -185,7 +187,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 		if err != nil || seq < 1 {
 			return nil, Errorf(CodeBadParams, "message reference needs a positive sequence")
 		}
-		params := url.Values{"since": {strconv.Itoa(seq - 1)}}
+		params := url.Values{"seq": {strconv.Itoa(seq)}}
 		if chat != "" {
 			params.Set("chat", chat)
 		}
@@ -206,7 +208,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 		return nil, missing
 	case "team":
 		var teams OrgTeams
-		if err := read("/v1/teams", &teams); err != nil {
+		if err := read("/v1/teams?ref="+url.QueryEscape(id), &teams); err != nil {
 			return nil, err
 		}
 		at := slices.IndexFunc(teams.Teams, func(row OrgTeam) bool { return row.ID == id })
@@ -234,6 +236,9 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 				return nil, err
 			}
 			var task factory.WorkstreamTask
+			if p.Kind == "decision" {
+				taskPath += "?ask=" + url.QueryEscape(id)
+			}
 			if err := read(taskPath, &task); err != nil {
 				return nil, err
 			}
@@ -279,7 +284,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 		}
 		if p.Kind == "file" {
 			var files OrgWorkstreamFiles
-			if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path + "/files", MaxAnswer: orgFileAnswerMost}, &files); err != nil {
+			if err := read(path+"/files?ref="+url.QueryEscape(id), &files); err != nil {
 				return nil, err
 			}
 			at := slices.IndexFunc(files.Files, func(row OrgWorkstreamFile) bool { return row.ID == id })
@@ -294,7 +299,7 @@ func readOrgReference(e Engine, p orgReferenceParams) (*orgReferenceSummary, err
 			return out, nil
 		}
 		var ws OrgWorkstream
-		if err := read(path, &ws); err != nil {
+		if err := read(path+"?ref="+url.QueryEscape(id), &ws); err != nil {
 			return nil, err
 		}
 		switch p.Kind {

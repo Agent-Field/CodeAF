@@ -3,6 +3,7 @@ package serve
 import (
 	"cmp"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -43,8 +44,19 @@ func (h *Handler) libraryQuestions(w http.ResponseWriter, r *http.Request) {
 	})
 	out := factory.OrgLibraryQuestions{Questions: []factory.OrgLibraryQuestionView{}}
 	names := h.personNames()
-	for _, row := range matches[:min(50, len(matches))] {
-		out.Questions = append(out.Questions, libraryQuestionView(row, names))
+	remaining := (1 << 20) - 4096
+	for _, row := range matches {
+		view := libraryQuestionView(row, names)
+		raw, err := json.Marshal(view)
+		if h.failed(w, err) {
+			return
+		}
+		if len(out.Questions) == 50 || len(raw)+1 > remaining {
+			out.Truncated = true
+			break
+		}
+		out.Questions = append(out.Questions, view)
+		remaining -= len(raw) + 1
 	}
 	h.write(w, http.StatusOK, out)
 }

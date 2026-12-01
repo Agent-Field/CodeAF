@@ -511,7 +511,6 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgTeams)
 		hello = withFeature(hello, FeatureOrgTeamSuggest)
-		hello = withFeature(hello, FeatureOrgTeamTeammates)
 		hello = withFeature(hello, FeatureOrgTeamSpend)
 		hello = withFeature(hello, FeatureOrgTeamFollow)
 		hello = withFeature(hello, FeatureOrgTeamResourcesGet)
@@ -519,8 +518,6 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgTeamCollections)
 		hello = withFeature(hello, FeatureCrewsOrganizeProjectLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeApply)
-		hello = withFeature(hello, FeatureOrgPersonAskSummary)
-		hello = withFeature(hello, FeatureOrgReferenceSummary)
 		hello = withFeature(hello, FeatureAfiBrief)
 		hello = withFeature(hello, FeatureAfiToday)
 		hello = withFeature(hello, FeatureAfiTodayCapture)
@@ -529,11 +526,15 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgMessages)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
 		hello = withFeature(hello, FeatureOrgLinkPolicy)
-		hello = withFeature(hello, FeatureOrgPeopleSearch)
-		if _, ok := e.(Tidier); ok {
-			hello = withFeature(hello, FeatureOrgSearch)
+		if _, ok := e.(FactoryOrgReadScoper); ok {
+			for _, feature := range []string{FeatureOrgTeamTeammates, FeatureOrgReferenceSummary,
+				FeatureOrgPeopleSearch, FeatureOrgMentionCandidates, FeatureOrgPersonAskSummary} {
+				hello = withFeature(hello, feature)
+			}
+			if _, ok := e.(Tidier); ok {
+				hello = withFeature(hello, FeatureOrgSearch)
+			}
 		}
-		hello = withFeature(hello, FeatureOrgMentionCandidates)
 		hello = withFeature(hello, FeatureOrgPersonTimeZone)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgKnowledgeRecall)

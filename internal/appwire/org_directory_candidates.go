@@ -3,7 +3,6 @@ package appwire
 import (
 	"cmp"
 	"context"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -27,11 +26,12 @@ type directoryCandidate struct {
 }
 
 type directoryCandidates struct {
-	People []directoryCandidate `json:"people"`
+	People    []directoryCandidate `json:"people"`
+	Truncated bool                 `json:"truncated,omitempty"`
 }
 
 func init() {
-	methods[FeatureOrgMentionCandidates] = typed(func(e Engine, p orgMentionCandidatesParams) (*directoryCandidates, error) {
+	methods[FeatureOrgMentionCandidates] = typed(func(e Engine, p orgMentionCandidatesParams) (result *directoryCandidates, err error) {
 		o, err := factoryOrgOf(e, FeatureOrgMentionCandidates)
 		if err != nil {
 			return nil, err
@@ -54,6 +54,11 @@ func init() {
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()
+		ctx, check, err := orgSearchScope(ctx, o, conn)
+		if err != nil {
+			return nil, err
+		}
+		defer checkOrgSearchReply(&result, &err, check)
 		return readDirectoryCandidates(ctx, o, conn, query, recipient)
 	})
 }
@@ -64,7 +69,7 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 		path += "?query=" + url.QueryEscape(query)
 	}
 	var directory api.People
-	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path}, &directory); err != nil {
+	if err := searchRefRead(ctx, o, conn, path, false, &directory); err != nil {
 		return nil, err
 	}
 	out := &directoryCandidates{People: []directoryCandidate{}}
@@ -86,6 +91,7 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 		}
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.Handle, b.Handle))
 	})
+	out.Truncated = directory.Truncated || len(out.People) > 50
 	out.People = out.People[:min(50, len(out.People))]
 	return out, nil
 }

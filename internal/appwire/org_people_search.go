@@ -1,7 +1,8 @@
 package appwire
 
 import (
-	"net/http"
+	"context"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
@@ -30,27 +31,25 @@ type personRelatedHit struct {
 }
 
 type peopleSearchHit struct {
-	Handle    string             `json:"handle"`
-	Name      string             `json:"name"`
-	Presence  string             `json:"presence"`
-	TimeZone  *string            `json:"time_zone"`
-	LocalTime *string            `json:"local_time"`
+	Handle    string  `json:"handle"`
+	Name      string  `json:"name"`
+	Presence  string  `json:"presence"`
+	TimeZone  *string `json:"time_zone"`
+	LocalTime *string `json:"local_time"`
+	openAsks  *int
 	Related   []personRelatedHit `json:"related"`
 }
 
 type peopleSearchReply struct {
-	People []peopleSearchHit `json:"people"`
+	People    []peopleSearchHit `json:"people"`
+	Truncated bool              `json:"truncated,omitempty"`
 }
 
 func init() {
 	methods[FeatureOrgPeopleSearch] = typed(searchOrgPeople)
 }
 
-func searchOrgPeople(e Engine, p peopleSearchParams) (*peopleSearchReply, error) {
-	return searchOrgPeopleUsingWork(e, p, nil)
-}
-
-func searchOrgPeopleUsingWork(e Engine, p peopleSearchParams, work *api.WorkHome) (*peopleSearchReply, error) {
+func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, err error) {
 	o, err := factoryOrgOf(e, FeatureOrgPeopleSearch)
 	if err != nil {
 		return nil, err
@@ -59,23 +58,33 @@ func searchOrgPeopleUsingWork(e Engine, p peopleSearchParams, work *api.WorkHome
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := factoryCall()
+	defer cancel()
+	ctx, check, err := orgSearchScope(ctx, o, conn)
+	if err != nil {
+		return nil, err
+	}
+	defer checkOrgSearchReply(&out, &err, check)
+	return searchOrgPeopleUsingWork(ctx, o, conn, p, nil)
+}
+
+func searchOrgPeopleUsingWork(ctx context.Context, o FactoryOrg, conn string, p peopleSearchParams, work *api.WorkHome) (*peopleSearchReply, error) {
 	query := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Query), "@"))
 	if query == "" || len(query) > 256 || !noControl(query) {
 		return nil, Errorf(CodeBadParams, "enter a person name or handle")
 	}
 	if p.Workstream != "" {
+		var err error
 		if p.Workstream, err = orgSegment("workstream", p.Workstream); err != nil {
 			return nil, err
 		}
 	}
-	ctx, cancel := factoryCall()
-	defer cancel()
 	var directory api.People
 	path := "/v1/people?query=" + url.QueryEscape(query)
-	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path}, &directory); err != nil {
+	if err := searchRefRead(ctx, o, conn, path, false, &directory); err != nil {
 		return nil, err
 	}
-	out := &peopleSearchReply{People: []peopleSearchHit{}}
+	out := &peopleSearchReply{People: []peopleSearchHit{}, Truncated: directory.Truncated}
 	for _, person := range directory.People {
 		if !strings.Contains(strings.ToLower(person.Handle), query) && !strings.Contains(strings.ToLower(person.Name), query) {
 			continue
@@ -89,7 +98,7 @@ func searchOrgPeopleUsingWork(e Engine, p peopleSearchParams, work *api.WorkHome
 		return out, nil
 	}
 	var me api.Me
-	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/me"}, &me); err != nil {
+	if err := searchRefRead(ctx, o, conn, "/v1/me", false, &me); err != nil {
 		return nil, err
 	}
 	viewer := factory.NormalizeHandle(me.Handle)
@@ -98,14 +107,41 @@ func searchOrgPeopleUsingWork(e Engine, p peopleSearchParams, work *api.WorkHome
 	}
 	if work == nil {
 		work = &api.WorkHome{}
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: "/v1/work", TaskCrewDoer: p.TaskCrewDoer}, work); err != nil {
+		if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream), p.TaskCrewDoer, work); err != nil {
 			return nil, err
 		}
 	}
-	for i := range out.People {
-		person := &out.People[i]
+	out.Truncated = work.Truncated || directory.Truncated
+	remaining := (1 << 20) - 4096
+	people := out.People
+	out.People = out.People[:0]
+	for _, person := range people {
 		person.Related = peopleRelatedWork(*work, p.Workstream, factory.NormalizeHandle(person.Handle), viewer)
+		if !work.Truncated {
+			count := 0
+			for _, hit := range person.Related {
+				if hit.Kind == "ask" {
+					count++
+				}
+			}
+			person.openAsks = &count
+		}
+		if len(person.Related) > 32 {
+			person.Related = person.Related[:32]
+			out.Truncated = true
+		}
+		raw, err := json.Marshal(person)
+		if err != nil {
+			return nil, err
+		}
+		if len(out.People) == 50 || len(raw)+1 > remaining {
+			out.Truncated = true
+			break
+		}
+		out.People = append(out.People, person)
+		remaining -= len(raw) + 1
 	}
+
 	return out, nil
 }
 

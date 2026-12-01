@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -12,7 +16,7 @@ import (
 type peopleSearchEngine struct{ askSummaryEngine }
 
 func (e *peopleSearchEngine) FactoryOrgCall(ctx context.Context, connection string, req OrgRequest, out any) error {
-	if req.Path == "/v1/people?query=pri" {
+	if req.Path == "/v1/searchref/people?query=pri" {
 		return json.Unmarshal([]byte(`{"people":[{"handle":"priya","name":"Priya","status":"active"},{"handle":"abir","name":"Abir","status":"away"}]}`), out.(*api.People))
 	}
 	return e.askSummaryEngine.FactoryOrgCall(ctx, connection, req, out)
@@ -74,5 +78,56 @@ func TestSearchAllAddsPeopleOnlyWithAnExplicitOrganization(t *testing.T) {
 	hit := groups[1].Hits[0]
 	if hit.ID != "priya" || hit.Title != "Priya" || hit.OpenAsks == nil || *hit.OpenAsks != 2 || hit.Rank != 1 {
 		t.Fatalf("person hit = %+v", hit)
+	}
+}
+
+type searchCallerKey struct{}
+type switchingSearchEngine struct {
+	universalPeopleSearchEngine
+	reads int
+}
+
+func (e *switchingSearchEngine) FactoryOrgReadScope(ctx context.Context, _ string) (context.Context, func() error, error) {
+	return context.WithValue(ctx, searchCallerKey{}, true), func() error {
+		if e.reads > 1 {
+			return Errorf(CodeConflict, "sign-in switched")
+		}
+		return nil
+	}, nil
+}
+
+func (e *switchingSearchEngine) FactoryOrgCall(ctx context.Context, conn string, req OrgRequest, out any) error {
+	e.reads++
+	return e.universalPeopleSearchEngine.FactoryOrgCall(ctx, conn, req, out)
+}
+
+func TestOrganizationSearchRejectsCallerChangeAcrossSubreads(t *testing.T) {
+	e := &switchingSearchEngine{}
+	got, err := Call(e, "search.all", json.RawMessage(`{"query":"pri","connection":"c1","workstream":"launch"}`))
+	if err == nil || got != nil {
+		t.Fatalf("mixed caller results escaped: %v, %v", got, err)
+	}
+}
+
+type crowdedPeopleSearchEngine struct{ peopleSearchEngine }
+
+func (e *crowdedPeopleSearchEngine) FactoryOrgCall(ctx context.Context, conn string, req OrgRequest, out any) error {
+	if work, ok := out.(*api.WorkHome); ok {
+		for i := range 350 {
+			work.Tasks = append(work.Tasks, factory.WorkstreamTask{ID: strconv.Itoa(i), WS: "launch", Title: strings.Repeat("<", 300), Owner: factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "priya"}})
+		}
+		return nil
+	}
+	return e.peopleSearchEngine.FactoryOrgCall(ctx, conn, req, out)
+}
+
+func TestOrganizationPeopleSearchReportsTruncatedRelatedRows(t *testing.T) {
+	got, err := Call(&crowdedPeopleSearchEngine{}, "org.people.search", json.RawMessage(`{"connection":"c1","query":"pri"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil || !strings.Contains(string(raw), `"truncated":true`) || len(raw) >= 1<<20 {
+		t.Fatalf("unbounded people result (%d bytes): %v", len(raw), err)
 	}
 }

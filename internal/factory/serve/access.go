@@ -136,7 +136,9 @@ func (h *Handler) resolveCredential(r *http.Request) (accessSession, bool) {
 				if found {
 					session.githubToken = linked.githubToken
 				}
-				h.viewer.see(*session.profile, time.Time{}, h.now(), "")
+				if passiveReadOf(r) == nil {
+					h.viewer.see(*session.profile, time.Time{}, h.now(), "")
+				}
 			}
 			return session, true
 		}
@@ -172,8 +174,9 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 			return accessSession{}, false
 		}
 	}
+	passive := passiveReadOf(r) != nil
 	if !ok || !h.sessionUsable(session) {
-		if ok {
+		if ok && !passive {
 			delete(h.sessions.ids, key)
 			h.releaseToken(profileHandle(session))
 			h.setAuthError(r, h.saveSessions())
@@ -183,7 +186,12 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 		}
 		return accessSession{}, false
 	}
-	if err := h.refreshSession(r, key, &session); err != nil {
+	if passive {
+		if !session.githubExpires.IsZero() && !h.now().Before(session.githubExpires) {
+			h.setAuthError(r, errGitHubExpired)
+			return accessSession{}, false
+		}
+	} else if err := h.refreshSession(r, key, &session); err != nil {
 		h.setAuthError(r, err)
 		return accessSession{}, false
 	}
@@ -196,6 +204,12 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 				break
 			}
 		}
+	}
+	if passive {
+		if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok {
+			state.hadSession = true
+		}
+		return session, true
 	}
 	// Every use of the session is the person being here.
 	previousSeen := session.lastSeen

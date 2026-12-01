@@ -22,14 +22,63 @@ import (
 
 var _ appwire.FactoryOrg = (*appBackend)(nil)
 
+type appOrgReadScopeKey struct{}
+
+type appOrgReadScope struct {
+	id    string
+	row   appFactoryRow
+	token string
+	check func() error
+}
+
+func (b *appBackend) FactoryOrgReadScope(ctx context.Context, id string) (context.Context, func() error, error) {
+	h := b.factoryHub()
+	row, token, err := h.lookup(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if token == "" {
+		return nil, nil, appwire.Errorf(appwire.CodeSignedOut, "sign in to this organization")
+	}
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, credential, err := h.lookup(id)
+		if err != nil {
+			return err
+		}
+		if credential != token || current.URL != row.URL {
+			return appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")
+		}
+		return nil
+	}
+	scope := &appOrgReadScope{id: id, row: row, token: token, check: check}
+	return context.WithValue(ctx, appOrgReadScopeKey{}, scope), check, nil
+}
+
 // FactoryOrgCall sends req once. A read that cannot reach the server is
 // unreachable; a write that may have left is uncertain, never retried. A 2xx
 // answer is decoded into out (a 204 leaves it as it is).
 func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.OrgRequest, out any) error {
 	h := b.factoryHub()
-	row, token, err := h.credentialed(ctx, id)
-	if err != nil {
-		return err
+	var row appFactoryRow
+	var token string
+	scope, _ := ctx.Value(appOrgReadScopeKey{}).(*appOrgReadScope)
+	if scope != nil {
+		if scope.id != id || req.Method != http.MethodGet {
+			return appwire.Errorf(appwire.CodeBadParams, "read scope does not match the request")
+		}
+		if err := scope.check(); err != nil {
+			return err
+		}
+		row, token = scope.row, scope.token
+	} else {
+		var err error
+		row, token, err = h.credentialed(ctx, id)
+		if err != nil {
+			return err
+		}
 	}
 	write := req.Method != http.MethodGet
 	var body io.Reader
@@ -80,7 +129,9 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	// A workstream carries its pages whole, so the answer may be larger than
 	// a job write's; it is still bounded, and refused rather than cut.
 	most := int64(appFactoryBody)
-	if req.MaxAnswer > most {
+	if scope != nil && req.MaxAnswer > 0 {
+		most = req.MaxAnswer
+	} else if req.MaxAnswer > most {
 		// A canvas's snapshot, op log or asset is allowed more.
 		most = req.MaxAnswer
 	}
@@ -94,7 +145,11 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 		}
 		return appwire.Errorf(appwire.CodeTooLarge, "the factory's answer is too large to read")
 	}
-	if err := h.staleCredential(id, token); err != nil && !write {
+	if scope != nil {
+		if err := scope.check(); err != nil {
+			return err
+		}
+	} else if err := h.staleCredential(id, token); err != nil && !write {
 		return err
 	}
 	reply := appFactoryReply{status: resp.StatusCode, header: resp.Header, body: data}

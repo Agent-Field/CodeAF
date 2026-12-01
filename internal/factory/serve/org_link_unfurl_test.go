@@ -127,7 +127,7 @@ func TestOrgLinkUnfurlRequiresOperatorOptIn(t *testing.T) {
 	const link = "/v1/links/unfurl"
 	const settings = "/v1/settings"
 	request := json.RawMessage(`{"url":"https://example.com/story","consent_site":"example.com"}`)
-	enable := json.RawMessage(`{"external_link_previews":true}`)
+	enable := json.RawMessage(`{"external_link_previews":true,"external_link_previews_rev":0}`)
 	var view struct {
 		Enabled bool `json:"external_link_previews"`
 	}
@@ -146,9 +146,19 @@ func TestOrgLinkUnfurlRequiresOperatorOptIn(t *testing.T) {
 	}
 	o.do(t, "mia", "POST", link, -1, json.RawMessage(`{"url":"https://example.com/story"}`), 403, nil)
 	view.Enabled = false
-	o.do(t, "owner", "PATCH", settings, -1, json.RawMessage(`{"external_link_previews":false}`), 200, &view)
+	o.do(t, "owner", "PATCH", settings, -1, json.RawMessage(`{"external_link_previews":false,"external_link_previews_rev":1}`), 200, &view)
 	if view.Enabled {
 		t.Fatal("operator opt-out missing from the settings response")
 	}
 	o.do(t, "mia", "POST", link, -1, request, 403, nil)
+}
+
+func TestLinkPolicyRejectsStaleEnableAfterOptOut(t *testing.T) {
+	o := newWSOrg(t)
+	const path = "/v1/settings"
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":true}`), 422, nil)
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":true,"external_link_previews_rev":0}`), 200, nil)
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":false,"external_link_previews_rev":1}`), 200, nil)
+	o.do(t, "owner", "PATCH", path, -1, json.RawMessage(`{"external_link_previews":true,"external_link_previews_rev":0}`), 409, nil)
+	o.do(t, "mia", "POST", "/v1/links/unfurl", -1, json.RawMessage(`{"url":"https://example.com","consent_site":"example.com"}`), 403, nil)
 }

@@ -201,6 +201,7 @@ var tidyMethods = map[string]method{
 // The answers of this file's methods.
 type (
 	GroupsResult2 struct {
-		Groups []HitGroup `json:"groups"`
+		Truncated bool       `json:"truncated,omitempty"`
+		Groups    []HitGroup `json:"groups"`
 	}
 )

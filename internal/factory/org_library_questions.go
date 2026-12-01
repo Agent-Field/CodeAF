@@ -21,6 +21,7 @@ type OrgLibraryQuestionView struct {
 
 type OrgLibraryQuestions struct {
 	Questions []OrgLibraryQuestionView `json:"questions"`
+	Truncated bool                     `json:"truncated,omitempty"`
 }
 
 const OrgLibraryQuestionMost = 4000
