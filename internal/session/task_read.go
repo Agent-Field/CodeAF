@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // ReadSessionTasks is every task one conversation's checkpoint holds — running,
@@ -155,13 +156,22 @@ func ReadTaskMediaPages(ctx context.Context, transcript string) func(uint64) App
 		if ctx.Err() != nil {
 			return AppTaskView{}
 		}
-		for _, node := range document.Nodes {
-			if node.ID == id && node.Kind != TaskKindJob && node.Kind != TaskKindQuick {
-				return taskMediaPage(ctx, DirOf(transcript), node)
-			}
-		}
-		return AppTaskView{}
+		return taskMediaPageOf(ctx, DirOf(transcript), document, id)
 	}
+}
+
+func taskMediaPageOf(ctx context.Context, folder string, document taskDocument, id uint64) AppTaskView {
+	for _, node := range document.Nodes {
+		if node.ID == id && node.Kind != TaskKindJob && node.Kind != TaskKindQuick {
+			return taskMediaPage(ctx, folder, node)
+		}
+	}
+	for _, row := range document.Runs {
+		if row.ID == id && row.Kind == "" {
+			return runTaskMediaPage(ctx, folder, row)
+		}
+	}
+	return AppTaskView{}
 }
 
 func taskMediaPage(ctx context.Context, folder string, node taskRecord) AppTaskView {
@@ -173,6 +183,29 @@ func taskMediaPage(ctx context.Context, folder string, node taskRecord) AppTaskV
 			view.Step = len(view.Steps)
 			view.StepsKnown = !record.skipped && record.Unreadable == ""
 		}
+	}
+	return view
+}
+
+func runTaskMediaPage(ctx context.Context, folder string, row runRecord) AppTaskView {
+	view := AppTaskView{Title: row.Title}
+	key := planTaskID(row.PlanTask)
+	if key == "" || key == "." || key == ".." || filepath.Base(key) != key {
+		return view
+	}
+	root := taskHistoryDir(Place{Dir: folder, Owned: true}, filepath.Base(folder))
+	file, err := openTaskHistoryPath(root, filepath.Join(key, planTrajectoryFile), false)
+	if os.IsNotExist(err) && key != strconv.FormatUint(row.ID, 10) {
+		file, err = openTaskHistoryPath(root, filepath.Join(strconv.FormatUint(row.ID, 10), planTrajectoryFile), false)
+	}
+	if err != nil {
+		return view
+	}
+	defer file.Close()
+	reader := &io.LimitedReader{R: taskMediaContextReader{ctx, file}, N: taskMediaFileLimit + 1}
+	steps, _, complete := readAppTrajectorySteps(reader, 0)
+	if reader.N > 0 && ctx.Err() == nil {
+		view.Steps, view.StepsKnown, view.Step = steps, complete, len(steps)
 	}
 	return view
 }

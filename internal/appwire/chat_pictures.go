@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	FeatureChatPictures  = "pictures.chat_quote"
-	MethodChatPictureAsk = "pictures.chat_ask"
+	FeatureChatPictureTaskAttribution = "pictures.task_attribution"
+	FeatureChatPictures               = "pictures.chat_quote"
+	MethodChatPictureAsk              = "pictures.chat_ask"
 
 	ChatPictureAccepted = "accepted"
 	ChatPictureFinished = "finished"
@@ -16,6 +17,8 @@ const (
 )
 
 type ChatPictureQuoteParams struct {
+	TaskID     string   `json:"task_id,omitempty"`
+	StepID     string   `json:"step_id,omitempty"`
 	Agent      string   `json:"agent"`
 	Prompt     string   `json:"prompt"`
 	Model      *string  `json:"model"`
@@ -46,6 +49,8 @@ type ChatPictureAskResult struct {
 }
 
 type ChatPictureReceipt struct {
+	TaskID            string   `json:"task_id,omitempty"`
+	StepID            string   `json:"step_id,omitempty"`
 	RequestID         string   `json:"request_id"`
 	Model             string   `json:"model"`
 	Provider          string   `json:"provider"`
@@ -70,6 +75,9 @@ func init() {
 			p.Variants < 1 || p.Variants > 4 || len(p.Aspect) > 64 || len(p.Size) > 64 || len(p.References) > 4 ||
 			(p.Style != nil && !chatPictureToken(*p.Style)) || (p.Model != nil && !chatPictureToken(*p.Model)) {
 			return nil, Errorf(CodeBadParams, "choose a chat, a prompt and one to four picture variants")
+		}
+		if (p.TaskID != "" || p.StepID != "") && (!chatPictureToken(p.TaskID) || !chatPictureToken(p.StepID)) {
+			return nil, Errorf(CodeBadParams, "task_id and step_id must be supplied together")
 		}
 		seen := make(map[string]bool, len(p.References))
 		for _, id := range p.References {

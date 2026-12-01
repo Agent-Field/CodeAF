@@ -3451,7 +3451,7 @@ and cancels and joins the initial catalog waiter and wire sender.
 | method | params | result |
 |---|---|---|
 | `models.availability` | `{model, agent?}` | `ModelAvailability` |
-| `pictures.chat_quote` | `{agent, prompt, model, style, aspect, size, variants, reference_attachment_ids}` | `{quote_id, model, provider?, estimated_usd, expires_at}` |
+| `pictures.chat_quote` | `{agent, prompt, model, style, aspect, size, variants, reference_attachment_ids, task_id?, step_id?}` | `{quote_id, model, provider?, estimated_usd, expires_at}` |
 | `pictures.chat_ask` | `{agent, quote_id, client_id}` | `{request_id, entry_id}` |
 | `models.list` | `{}` | `ModelsResult` |
 | `models.pin` | `{ids}` | `SettingsResult` |
@@ -5373,6 +5373,14 @@ and declines token-priced estimates above $0.25. The bounded Gemini route
 accepts one square 1K image without image references. If a response exceeds
 the quote or omits the charge, the engine withholds the image and records
 any charge it received.
+
+
+With hello feature `pictures.task_attribution`, supply `task_id` and
+`step_id` together to attribute a picture to an existing
+step in the owning chat. The quote binds both, and Send rechecks the step
+before admitting spend. The picture receipt and generated media source carry
+the same pair. A recorded Bash-belt step uses the raw `trajectory:<number>`
+ID. A journal call can use its recorded call ID.
 
 `pictures.chat_ask` accepts a current quote once. A retry with the same chat,
 quote and client ID replays the saved receipt. A new client ID requires a new

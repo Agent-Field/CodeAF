@@ -501,6 +501,12 @@ func appTrajectorySteps(path string, limit int) ([]AppTaskStep, map[string]int) 
 }
 
 func parseAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[string]int) {
+	steps, reads, _ := readAppTrajectorySteps(reader, limit)
+	return steps, reads
+}
+
+func readAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[string]int, bool) {
+	complete := true
 	reads := map[string]int{}
 	var steps []AppTaskStep
 	scanner := bufio.NewScanner(reader)
@@ -518,10 +524,12 @@ func parseAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[st
 			Notes       []string `json:"notes"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &line) != nil {
+			complete = false
 			continue
 		}
 		switch line.Kind {
 		case "step":
+			complete = complete && line.Step == len(steps)+1
 			steps = append(steps, appTrajectoryStep(line.Step, len(steps), line.Tool, line.Command,
 				line.Observation, line.ExitCode, line.NotRun, line.Refused))
 		case "notes":
@@ -532,7 +540,7 @@ func parseAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[st
 			}
 		}
 	}
-	return appStepsFrom(steps, limit), reads
+	return appStepsFrom(steps, limit), reads, complete && scanner.Err() == nil
 }
 
 // appTrajectoryStep is one recorded trajectory line as a step.

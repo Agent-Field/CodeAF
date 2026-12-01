@@ -115,9 +115,10 @@ const (
 type MediaSource struct {
 	// TaskID is the recorded task reference used by tasks reads. StepID is the corresponding
 	// tools page's step ID. Both are absent when either is unknown.
-	TaskID      string `json:"task_id,omitempty"`
-	StepID      string `json:"step_id,omitempty"`
-	TaskTitle   string `json:"task_title,omitempty"`
+	TaskID    string `json:"task_id,omitempty"`
+	StepID    string `json:"step_id,omitempty"`
+	TaskTitle string `json:"task_title,omitempty"`
+	// StepTitle is a compact human action label. StepID carries the join.
 	StepTitle   string `json:"step_title,omitempty"`
 	StepOrdinal int    `json:"step_ordinal,omitempty"`
 	StepCount   int    `json:"step_count,omitempty"`

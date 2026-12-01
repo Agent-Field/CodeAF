@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/plandb"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -32,6 +33,10 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 		}, Usage: &ai.Usage{Cost: &cost}},
 	}
 	b, w, rec := newScopeWire(t)
+	index := filepath.Join(t.TempDir(), "artifacts.jsonl")
+	previous := appMediaIndex
+	appMediaIndex = func() string { return index }
+	t.Cleanup(func() { appMediaIndex = previous })
 	var clockShift atomic.Int64
 	b.now = func() time.Time { return time.Now().Add(time.Duration(clockShift.Load())) }
 	b.open = func(ask appOpenAsk) (*appConn, error) {
@@ -39,6 +44,7 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 			cfg := v3TestConfig(ask.Workspace, session.Place{Dir: filepath.Dir(ask.Transcript)})
 			cfg.SessionFile = ask.Transcript
 			cfg.Media = stub
+			cfg.ArtifactsIndex = index
 			cfg.MediaAdmission = func(kind, model string) session.MediaAdmission {
 				if kind != "image" || model != "" && model != "stub/drawing" {
 					return session.MediaAdmission{Message: "choose a compatible image model"}
@@ -177,6 +183,26 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 	default:
 	}
 
+	place := session.Place{Dir: session.DirOf(chat.transcript), Owned: true}
+	if err := os.MkdirAll(filepath.Dir(place.Tasks()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(place.Tasks(), []byte(`{"type":"tasks","version":1,"seq":31,"runs":[{"id":31,"title":"Review launch","report":"Copy the full prompt, this is not the title.","state":"done","planTask":"t-31"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trajectory := filepath.Join(plandb.TaskDir(place.Dir, "31"), "trajectory.jsonl")
+	if err := os.MkdirAll(filepath.Dir(trajectory), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(trajectory, []byte(`{"kind":"step","step":1,"tool":"share_deliverable","command":"{\"operation_id\":\"share-lantern-default-1\",\"paths\":[\"lantern-default.jpg\"]}"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	params.TaskID, params.StepID = other.ID+":31", "trajectory:1"
+	if _, refusal := w.call(appwire.FeatureChatPictures, params); refusal == nil || refusal.Code != appwire.CodeBadParams {
+		t.Fatalf("foreign task quote = %v", refusal)
+	}
+	params.TaskID = a.ID + ":31"
+
 	q = quote()
 	result := ask(a.ID, q.ID, "client", "")
 	select {
@@ -227,10 +253,23 @@ func TestChatPicturesQuoteBindsAuthorizedInputsAndDelivery(t *testing.T) {
 			unknown = true
 		}
 		if row.Ref == result.EntryID && row.Picture != nil && row.Picture.ActualUSD != nil &&
-			*row.Picture.ActualUSD == cost && len(row.Attachments) == 1 && row.Attachments[0].Media.SHA256 != "" {
+			*row.Picture.ActualUSD == cost && row.Picture.TaskID == params.TaskID && row.Picture.StepID == params.StepID && len(row.Attachments) == 1 && row.Attachments[0].Media.SHA256 != "" {
 			finished = true
 		}
 	}
+	media, err := b.ListMedia(a.ID, "", 10)
+	if err != nil || len(media.Sources) != 1 {
+		t.Fatalf("generated media = %+v, %v", media, err)
+	}
+	image := media.Sources[0]
+	if image.TaskID != params.TaskID || image.StepID != params.StepID || image.StepOrdinal != 1 || image.StepCount != 1 {
+		t.Fatalf("generated media attribution = %+v", image)
+	}
+	got, err := b.GetMedia(a.ID, image.ID)
+	if err != nil || got.TaskTitle != "Review launch" || got.StepTitle != "Share deliverable" || got.StepOrdinal != 1 || got.StepCount != 1 {
+		t.Fatalf("compact media labels = title %q, step %q, %d of %d, %v", got.TaskTitle, got.StepTitle, got.StepOrdinal, got.StepCount, err)
+	}
+
 	if !finished || !unknown {
 		t.Fatalf("originating chat receipts miss a charged attachment or interruption: %s", raw)
 	}

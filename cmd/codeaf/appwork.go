@@ -815,18 +815,53 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 	}
 	entry.ToolFacts = appStepFacts(step)
 	entry.ToolFacts.Task = task
+	if step.Tool == appShareTool {
+		// The share outcome is already carried by OK. Its raw receipt
+		// includes internal operation IDs and should not become display copy.
+		entry.Detail = ""
+		entry.ToolFacts.Input = nil
+		entry.ToolFacts.Tail = nil
+	}
 	return entry
 }
 
 // appStepTitle is the one line the row shows for a step: what it was asked to
 // do where the record kept that, and the call's own gloss otherwise.
 func appStepTitle(step session.AppTaskStep) string {
+	if step.Tool == appShareTool || step.Source == session.AppStepTrajectory && step.Tool != "" && step.Tool != "bash" {
+		return appStepActionTitle(step)
+	}
 	for _, said := range []string{step.Command, step.Target, step.Text} {
 		if said = strings.TrimSpace(said); said != "" {
 			return said
 		}
 	}
 	return step.Tool
+}
+
+const (
+	appShareTool  = "share_deliverable"
+	appShareTitle = "Share deliverable"
+)
+
+// Compact labels come from the registered action, without its arguments,
+// command, result, or tool identifier.
+func appStepActionTitle(step session.AppTaskStep) string {
+	if step.Tool == appShareTool {
+		return appShareTitle
+	}
+	if title := appActionTitles[session.ActionCategoryForTool(step.Tool)]; title != "" {
+		return title
+	}
+	return "Task step"
+}
+
+var appActionTitles = map[session.ActionCategory]string{
+	session.ActionSearch: "Search", session.ActionRead: "Read", session.ActionEdit: "Edit",
+	session.ActionCreate: "Create", session.ActionRun: "Run command", session.ActionTest: "Test",
+	session.ActionBrowse: "Browse", session.ActionTransfer: "Transfer",
+	session.ActionCommunicate: "Communicate", session.ActionCoordinate: "Coordinate",
+	session.ActionPlan: "Plan", session.ActionWait: "Wait",
 }
 
 // appStepFacts is a step's facts in the work log's own shape. The KIND comes

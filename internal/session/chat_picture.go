@@ -98,6 +98,7 @@ func (a *Agent) AdmitChatPicture(model string, estimate float64) (func(*float64)
 // RenderChatPicture uses the existing render ledger and artifact index.
 type ChatPictureRender struct {
 	ID, Model, Endpoint string
+	TaskID, StepID      string
 	Args                GenerateImageArgs
 	References          []provider.ImageReference
 	ChatLimit           provider.ChatImageLimit
@@ -122,6 +123,7 @@ func (a *Agent) RenderChatPicture(ctx context.Context, p ChatPictureRender) Chat
 		},
 		RecordMedia: func(path, prompt string, fact MediaFact) {
 			fact = fact.WithMade(madeBy(ctx, nil))
+			fact.TaskID, fact.StepID = p.TaskID, p.StepID
 			a.recordImageMedia(path, prompt, fact)
 			out.Files = append(out.Files, fact)
 		},
