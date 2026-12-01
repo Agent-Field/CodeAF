@@ -367,9 +367,10 @@ func (c *Client) ExecuteToolCallLoop(
 const maxResponseBytes = 64 << 20
 
 type callKnobs struct {
-	quotedPrice *maxPrice
-	cacheKey    string
-	effort      effortRequest
+	quotedPrice   *maxPrice
+	quotedAttempt *bool
+	cacheKey      string
+	effort        effortRequest
 	// affordable caps the one resend after a payment refusal. Zero is no cap.
 	affordable int
 	// role is WHO this call is being made for ([lane.Role]), resolved from the
@@ -1062,11 +1063,7 @@ func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message
 		if err != nil {
 			return nil, err
 		}
-		reply, err := c.completeBudgetedRequest(ctx, quote, request)
-		if err != nil && reply != nil {
-			noteDiscardedUsage(ctx, reply)
-		}
-		return reply, err
+		return c.completeBudgetedRequest(ctx, quote, request)
 	}
 	// Every failed completion can teach the next encode, including the retry
 	// after an empty thinking-only answer.
@@ -1189,10 +1186,11 @@ func (c *Client) completionInOnePiece(
 			began: logBegan, status: status, served: served, err: err,
 			response: &response, reasoningTokens: reasoningTokens, responseBody: payload,
 		})
-		c.settle(ctx, c.modelFor(request), &response, receiptRefusalReason, len(responseText(&response)), knobs.trace)
-		if knobs.quotedPrice != nil {
+		if knobs.quotedPrice != nil && confirmedQuotedUsage(response.Usage) {
+			c.bill(ctx, c.modelFor(request), &response, knobs.trace)
 			return &response, false, err
 		}
+		c.settle(ctx, c.modelFor(request), &response, receiptRefusalReason, len(responseText(&response)), knobs.trace)
 		return nil, false, err
 	}
 	// AND THE SAME SPLIT THE STREAM TAKES, taken over the whole body (answer.go).

@@ -632,6 +632,21 @@ func (it *Item) SetPublishCheck(found string) {
 	it.RuleChecks.Publish, it.RuleChecks.PublishHead = found, it.HeadCommit
 }
 
+const (
+	QuoteHoldOverrun     = "quote_overrun"
+	QuoteHoldUnconfirmed = "quote_unconfirmed"
+)
+
+// JobModelQuote keeps the approved retry or handoff allowance with its job.
+type JobModelQuote struct {
+	ID         string  `json:"id"`
+	Model      string  `json:"model,omitempty"`
+	USD        float64 `json:"approved_usd"`
+	BeforeUSD  float64 `json:"before_usd"`
+	ChargedUSD float64 `json:"charged_usd,omitempty"`
+	Hold       string  `json:"hold,omitempty"`
+}
+
 type Item struct {
 	// CreateMarker binds a recoverable HTTP create to the first job write.
 	CreateMarker string `json:",omitempty"`
@@ -808,7 +823,8 @@ type Item struct {
 	// CapChosen says Cap is a budget a person chose when the job was made,
 	// never a default its start took, so it can equal the default and still
 	// be kept when the job's rules are read after the clone (run.settledCap).
-	CapChosen bool `json:",omitempty"`
+	CapChosen  bool           `json:",omitempty"`
+	ModelQuote *JobModelQuote `json:",omitempty"`
 
 	// Assignee is the forge's person; Taker and Starter keep the person who
 	// took or started otherwise unassigned work. Author is never ownership:

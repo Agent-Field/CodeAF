@@ -544,7 +544,8 @@ type Job struct {
 	// FactoryModel is the factory's default model the job was last queued
 	// under (factory.Spending), which a step that names no model, on a job
 	// that names none, runs on; absent when the factory sets none.
-	FactoryModel string `json:"factory_model,omitempty"`
+	FactoryModel string                 `json:"factory_model,omitempty"`
+	ModelQuote   *factory.JobModelQuote `json:"model_quote,omitempty"`
 	// RunsOn is THE model the job's current or next conversation step runs on,
 	// and the rung that named it ([factory.StepModel], the same resolution the
 	// runner opens the step on). Absent when this factory cannot know it: no

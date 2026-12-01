@@ -556,7 +556,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		floor, idle := h.idleFloor()
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned)}
+		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
+		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), quoted: worker.ModelQuote}
 		if idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
@@ -628,6 +629,7 @@ var pullLooks atomic.Int64
 type idleLook struct {
 	floor, takes string
 	slots        int
+	quoted       bool
 }
 
 // idleFloor is the floor a look reads, as one directory read and one stat of
@@ -796,12 +798,17 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if only {
 		rest := report
-		rest.Thread, rest.Delivered = nil, nil
+		rest.Thread, rest.Delivered, rest.ModelQuote = nil, nil, nil
 		if !reflect.DeepEqual(rest, factory.RunReport{}) {
 			h.fail(w, http.StatusBadRequest, "manager reply cannot change job steps")
 			return
 		}
-		h.applyWorker(w, r, false, false, func(it *factory.Item) error { return factory.MergeThread(it, report.Thread, report.Delivered) })
+		h.applyWorker(w, r, false, false, func(it *factory.Item) error {
+			if err := run.ApplyThreadModelQuote(it, report.ModelQuote); err != nil {
+				return err
+			}
+			return factory.MergeThread(it, report.Thread, report.Delivered)
+		})
 		return
 	}
 	headers := http.Header{}

@@ -54,6 +54,7 @@ import (
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -249,6 +250,9 @@ func (r *afRemote) Run(ctx context.Context, job int) error {
 	}
 	run := it.AgentField
 	if run == nil || run.ExecutionID == "" {
+		if it.ModelQuote != nil {
+			return provider.ErrQuoteUnsupported
+		}
 		input := map[string]any{"job": it.ID, "title": it.Title, "body": it.Body, "event": afJobEvent(it)}
 		fresh, err := r.dispatch(ctx, client, node, strings.TrimSpace(it.RunOn), input)
 		if err != nil {
@@ -296,6 +300,9 @@ func (r *afRemote) Step(ctx context.Context, job factoryrun.Job) (factory.StageR
 	if run == nil || run.ExecutionID == "" || (!run.Ended.IsZero() && !afRoundsRun(job, *run)) {
 		if err := factory.AgentFieldInputReady(it, st); err != nil {
 			return factory.StageResult{}, err
+		}
+		if it.ModelQuote != nil {
+			return factory.StageResult{}, provider.ErrQuoteUnsupported
 		}
 		fresh, err := r.dispatch(ctx, client, node, target, afTypedInput(ctx, client, target, factory.AgentFieldInput(it, st)))
 		if err != nil {

@@ -96,6 +96,7 @@ const EveryRepo = "*"
 // Worker carries authenticated identity and repository-specific consent.
 // TakesUnassigned never grants access to a job that already has a person.
 type Worker struct {
+	ModelQuote      bool `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
@@ -541,6 +542,9 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
+	if it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+		return false
+	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
 		return false
 	}

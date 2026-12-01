@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,10 +20,10 @@ func (c *Client) CompleteQuoted(ctx context.Context, messages []ai.Message, toke
 	if err != nil {
 		return nil, err
 	}
-	return c.completeQuotedRequest(ctx, request, prompt, completion)
+	return c.completeQuotedRequest(ctx, request, prompt, completion, nil)
 }
 
-func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request, prompt, completion float64) (*ai.Response, error) {
+func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request, prompt, completion float64, attempted *bool) (*ai.Response, error) {
 	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
 		request.MaxTokens == nil || *request.MaxTokens <= 0 ||
 		!(prompt >= 0 && completion >= 0) || math.IsInf(prompt, 0) || math.IsInf(completion, 0) {
@@ -32,6 +33,7 @@ func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request,
 	request.Stream = false
 	knobs := knobsFrom(ctx)
 	knobs.quotedPrice = &maxPrice{Prompt: prompt, Completion: completion, Request: &zero}
+	knobs.quotedAttempt = attempted
 	began, logBegan := c.clock(), logNow()
 	defer func() {
 		c.closeOpenAttempt(ctx, knobs.trace, endedBy(ctx))
@@ -45,10 +47,20 @@ func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request,
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorPeek))
 		refusal := apiError(response.StatusCode, body)
+		var decoded servedResponse
+		var paid *ai.Response
+		if json.Unmarshal(body, &decoded) == nil {
+			reply := decoded.Response
+			reply.Usage, _ = decoded.Usage.mergeInto(reply.Usage, 0)
+			if confirmedQuotedUsage(reply.Usage) {
+				paid = &reply
+				c.bill(ctx, c.modelFor(request), paid, knobs.trace)
+			}
+		}
 		c.record(recordFacts{ctx: ctx, request: request, knobs: knobs, began: logBegan,
-			status: response.StatusCode, err: refusal, responseBody: body})
+			status: response.StatusCode, err: refusal, responseBody: body, response: paid})
 		c.refuseUpstream(request, knobs, refusal, "", retryAfter(response))
-		return nil, refusal
+		return paid, refusal
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
 	if err != nil {

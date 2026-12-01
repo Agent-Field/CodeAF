@@ -125,7 +125,7 @@ func (w *WorkerClient) Presence(ctx context.Context, asleep bool) error {
 // none was offered.
 func (w *WorkerClient) Pull(ctx context.Context) (api.WorkerPull, bool, error) {
 	var out api.WorkerPull
-	status, err := w.send(ctx, http.MethodGet, "/v1/workers/pull", w.credential, nil, &out)
+	status, err := w.sendWith(ctx, http.MethodGet, "/v1/workers/pull", w.credential, http.Header{api.WorkerModelQuoteHeader: {"1"}}, nil, &out)
 	return out, err == nil && status == http.StatusOK, err
 }
 

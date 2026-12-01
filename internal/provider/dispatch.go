@@ -690,6 +690,9 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			ctx: ctx, request: request, knobs: knobs, stream: stream,
 			attempt: attempts, began: attemptBegan, phase: calllog.PhaseStart,
 		})
+		if knobs.quotedAttempt != nil {
+			*knobs.quotedAttempt = true
+		}
 		response, err := providerhttp.Do(&httpClient, httpRequest)
 		if handle != nil {
 			handle.afterDo(ctx, err, response != nil && err == nil)

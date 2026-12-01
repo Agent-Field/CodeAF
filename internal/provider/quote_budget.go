@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/guard"
 )
 
 const QuoteOverrunMargin = 0.25
@@ -46,6 +47,11 @@ type QuoteBudget struct {
 	CompletionPerMillion float64
 	StrictLimit          bool
 	RecordOverrun        func(context.Context, QuoteOverrun) error
+	// Shared jobs serialize all stages and restore their settled spend before the next send.
+	ScopeLock      *sync.Mutex
+	LoadSpend      func() (float64, error)
+	SaveSpend      func(spent float64, hold error) error
+	UseClientRates bool
 
 	mu    sync.Mutex
 	spent float64
@@ -90,9 +96,24 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 }
 
 func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, request *ai.Request) (*ai.Response, error) {
-	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" || q == nil || q.ID == "" || q.Model == "" || q.Model != c.modelFor(request) ||
-		!finiteNonnegative(q.USD) || !finiteNonnegative(q.USD*(1+QuoteOverrunMargin)) ||
-		!finiteNonnegative(q.PromptPerMillion) || !finiteNonnegative(q.CompletionPerMillion) {
+	model := c.modelFor(request)
+	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" || q == nil || q.ID == "" || model == "" ||
+		(q.Model != model && (!q.UseClientRates || q.Model != "")) ||
+		!finiteNonnegative(q.USD) || !finiteNonnegative(q.USD*(1+QuoteOverrunMargin)) {
+		return nil, ErrQuoteUnsupported
+	}
+	promptRate, completionRate := q.PromptPerMillion, q.CompletionPerMillion
+	if q.UseClientRates {
+		if c.config.ModelPrice == nil {
+			return nil, ErrQuoteUnsupported
+		}
+		prompt, completion, known := c.config.ModelPrice(model)
+		if !known {
+			return nil, ErrQuoteUnsupported
+		}
+		promptRate, completionRate = prompt*1e6, completion*1e6
+	}
+	if !finiteNonnegative(promptRate) || !finiteNonnegative(completionRate) {
 		return nil, ErrQuoteUnsupported
 	}
 	count, err := QuotedPromptTokenBound(request.Messages)
@@ -117,12 +138,26 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 	if request.MaxTokens != nil {
 		maxOutput = *request.MaxTokens
 	}
+	if q.ScopeLock != nil {
+		q.ScopeLock.Lock()
+		defer q.ScopeLock.Unlock()
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.LoadSpend != nil {
+		spent, err := q.LoadSpend()
+		if err != nil {
+			return nil, err
+		}
+		if !finiteNonnegative(spent) {
+			return nil, ErrQuoteUnconfirmed
+		}
+		q.spent = max(q.spent, spent)
+	}
 	if q.held != nil {
 		return nil, q.held
 	}
-	input := float64(count) * q.PromptPerMillion / 1e6
+	input := float64(count) * promptRate / 1e6
 	if input > q.USD-q.spent {
 		return nil, ErrQuotePrompt
 	}
@@ -131,8 +166,8 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 	if q.StrictLimit {
 		dispatchCeiling = q.USD
 	}
-	if q.CompletionPerMillion > 0 {
-		affordable := (dispatchCeiling - q.spent - input) * 1e6 / q.CompletionPerMillion
+	if completionRate > 0 {
+		affordable := (dispatchCeiling - q.spent - input) * 1e6 / completionRate
 		if affordable < float64(maxOutput) {
 			maxOutput = int(math.Floor(affordable))
 		}
@@ -141,18 +176,49 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 		return nil, ErrQuotePrompt
 	}
 	request.MaxTokens = &maxOutput
-	reply, err := c.completeQuotedRequest(ctx, request, q.PromptPerMillion, q.CompletionPerMillion)
+	if existing := reconcileFrom(ctx); existing != nil {
+		ctx = WithReconcile(ctx, func(receipt Reconciled) {
+			existing(receipt)
+			if receipt.Found && !receipt.PriceMissing && finiteNonnegative(receipt.Cost) {
+				// A receipt can be delivered synchronously by the transport.
+				// The quote lock is still owned by the original request then.
+				guard.Go("quoted model receipt", func() {
+					q.reconcileCharge(context.WithoutCancel(ctx), model, receipt.Cost)
+				})
+			}
+		})
+	}
+	attempted := false
+	reply, err := c.completeQuotedRequest(ctx, request, promptRate, completionRate, &attempted)
+	if !attempted {
+		return reply, err
+	}
 	var usage *ai.Usage
 	if reply != nil {
 		usage = reply.Usage
 	}
-	return reply, q.settle(ctx, usage, err)
+	return reply, q.settle(ctx, model, usage, err)
+}
+
+func confirmedQuotedUsage(usage *ai.Usage) bool {
+	return usage != nil && usage.Cost != nil && finiteNonnegative(*usage.Cost)
 }
 
 // settle runs under the quote lock so a concurrent dispatch sees the actual
 // receipt and any hold before it can spend again.
-func (q *QuoteBudget) settle(ctx context.Context, usage *ai.Usage, err error) error {
-	if usage == nil || usage.Cost == nil || !finiteNonnegative(*usage.Cost) {
+func (q *QuoteBudget) settle(ctx context.Context, model string, usage *ai.Usage, err error) (result error) {
+	defer func() {
+		if q.SaveSpend != nil {
+			if saveErr := q.SaveSpend(q.spent, q.held); saveErr != nil {
+				if q.held == nil {
+					q.held = ErrQuoteUnconfirmed
+				}
+				result = errors.Join(result, q.held, saveErr)
+			}
+		}
+	}()
+
+	if !confirmedQuotedUsage(usage) {
 		q.held = ErrQuoteUnconfirmed
 		return errors.Join(err, q.held)
 	}
@@ -161,7 +227,7 @@ func (q *QuoteBudget) settle(ctx context.Context, usage *ai.Usage, err error) er
 	if q.spent <= ceiling {
 		return err
 	}
-	event := &QuoteOverrun{QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent}
+	event := &QuoteOverrun{QuoteID: q.ID, Model: model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent}
 	q.held = event
 	slog.ErrorContext(ctx, "provider quote overrun", "quote_id", event.QuoteID, "model", event.Model,
 		"approved_usd", event.ApprovedUSD, "ceiling_usd", event.CeilingUSD, "actual_usd", event.ActualUSD)
@@ -169,6 +235,22 @@ func (q *QuoteBudget) settle(ctx context.Context, usage *ai.Usage, err error) er
 		err = errors.Join(err, q.RecordOverrun(context.WithoutCancel(ctx), *event))
 	}
 	return errors.Join(err, q.held)
+}
+
+func (q *QuoteBudget) reconcileCharge(ctx context.Context, model string, usd float64) {
+	if q.ScopeLock != nil {
+		q.ScopeLock.Lock()
+		defer q.ScopeLock.Unlock()
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !errors.Is(q.held, ErrQuoteUnconfirmed) {
+		return
+	}
+	err := q.settle(ctx, model, &ai.Usage{Cost: &usd}, nil)
+	if err != nil && !errors.Is(err, ErrQuoteOverrun) {
+		slog.ErrorContext(ctx, "could not settle quoted provider receipt", "quote_id", q.ID, "actual_usd", usd, "error", err)
+	}
 }
 
 type quoteBudgetContextKey struct{}

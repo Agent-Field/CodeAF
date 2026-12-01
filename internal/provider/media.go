@@ -284,7 +284,7 @@ func (c *MediaClient) GenerateImage(ctx context.Context, request ImageRequest) (
 		if reply != nil {
 			usage = reply.Usage
 		}
-		return reply, budget.settle(ctx, usage, err)
+		return reply, budget.settle(ctx, request.Model, usage, err)
 	}
 	return c.generateImage(ctx, request)
 }

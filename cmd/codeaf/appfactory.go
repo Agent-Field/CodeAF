@@ -47,6 +47,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -577,9 +578,26 @@ func (h *appFactoryHub) send(ctx context.Context, origin, token, method, path st
 	return appFactoryReply{status: resp.StatusCode, header: resp.Header, body: raw}, nil
 }
 
+func appQuoteOverrunRefusal(r appFactoryReply) *appwire.Error {
+	if r.status != http.StatusConflict {
+		return nil
+	}
+	var body struct {
+		Reason  string                 `json:"reason"`
+		Overrun *provider.QuoteOverrun `json:"quote_overrun"`
+	}
+	if json.Unmarshal(r.body, &body) != nil || body.Reason != appwire.CodeQuoteOverrun || body.Overrun == nil {
+		return nil
+	}
+	return &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: provider.ErrQuoteOverrun.Error(), Detail: body.Overrun}
+}
+
 // failure is the wire error for a factory's refusal. The factory's own
 // sentence is passed on, trimmed; its status code is not.
 func appFactoryFailure(r appFactoryReply) error {
+	if quote := appQuoteOverrunRefusal(r); quote != nil {
+		return quote
+	}
 	var body struct {
 		Error  string            `json:"error"`
 		Reason string            `json:"reason"`

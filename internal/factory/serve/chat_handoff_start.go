@@ -67,6 +67,10 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 	if h.failed(w, err) {
 		return
 	}
+	if !quoteCapableJob(draft) {
+		h.fail(w, http.StatusConflict, "this job uses a model path without an enforceable quote ceiling")
+		return
+	}
 	payload, err := json.Marshal(struct {
 		Body     api.NewJob
 		Steps    []factory.Stage
@@ -93,6 +97,7 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 		h.fail(w, http.StatusConflict, "get a new quote for this chat handoff")
 		return
 	}
+	draft.ModelQuote = &factory.JobModelQuote{ID: token, USD: draft.Cap, BeforeUSD: factory.JobLifetimeSpent(draft)}
 	clearPhase(w)
 	made, err := h.config.Store.Create(draft)
 	if h.failed(w, err) {
