@@ -52,11 +52,25 @@ func (h *Handler) getAfiTurnEffects(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
+		var files map[string]factory.WorkstreamFile
+		if slices.ContainsFunc(effects, func(e api.TurnEffect) bool { return turnFileCanUndo(e.Kind) }) {
+			files, err = h.config.Store.WorkstreamFiles(ws.ID)
+			if h.failed(w, err) {
+				return
+			}
+		}
 		for i := range effects {
 			e := &effects[i]
-			task, found := findTask(tasks, e.ID)
-			if e.Kind == "task" && found && task.Rev == e.Rev && undoableTurnTask(task, tasks) &&
-				factory.MayStop(task, taskActor(v, ws)) && h.clock().Before(e.UndoUntil) {
+			if !h.clock().Before(e.UndoUntil) {
+				continue
+			}
+			task, isTask := findTask(tasks, e.ID)
+			file, isFile := files[e.ID]
+			if e.Kind == "task" && isTask && task.Rev == e.Rev && undoableTurnTask(task, tasks) &&
+				factory.MayStop(task, taskActor(v, ws)) {
+				e.Actions = append(e.Actions, "undo")
+			}
+			if turnFileCanUndo(e.Kind) && isFile && file.Rev == e.Rev && undoableTurnFile(file, files, tasks) {
 				e.Actions = append(e.Actions, "undo")
 			}
 		}
@@ -96,14 +110,19 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 			outcome.Status, outcome.Message = http.StatusPreconditionFailed, "Expected the creation revision"
 		case !h.clock().Before(effect.UndoUntil):
 			outcome.Status, outcome.Message = http.StatusConflict, "The undo deadline has passed"
-		case effect.Kind != "task":
+		case effect.Kind != "task" && !turnFileCanUndo(effect.Kind):
 			outcome.Status, outcome.Message = http.StatusConflict, errTurnUndoUnavailable.Error()
 		default:
 			req := r.Clone(r.Context())
 			req.SetPathValue("tid", obj.ID)
 			req.Header.Set("If-Match", strconv.Itoa(effect.Rev))
 			response := httptest.NewRecorder()
-			h.deleteWorkstreamTaskBefore(response, req, effect.UndoUntil)
+			if effect.Kind == "task" {
+				h.deleteWorkstreamTaskBefore(response, req, effect.UndoUntil)
+			} else {
+				req.SetPathValue("fid", obj.ID)
+				h.deleteWorkstreamFileBefore(response, req, effect.Rev, effect.UndoUntil)
+			}
 			outcome.Status = response.Code
 			if response.Code != http.StatusOK {
 				var problem struct{ Error string }
@@ -121,4 +140,25 @@ func undoableTurnTask(t factory.WorkstreamTask, all []factory.WorkstreamTask) bo
 	return t.State == factory.TaskUpNext && !slices.ContainsFunc(all, func(other factory.WorkstreamTask) bool {
 		return slices.Contains(other.WaitingOn, t.ID)
 	})
+}
+
+func turnFileCanUndo(kind string) bool {
+	return kind == factory.FileLink || kind == factory.FileFolder
+}
+
+func undoableTurnFile(f factory.WorkstreamFile, files map[string]factory.WorkstreamFile, tasks []factory.WorkstreamTask) bool {
+	if !turnFileCanUndo(f.Kind) || f.DeletedAt != nil || len(f.UsedBy) != 0 || f.FromTask != "" {
+		return false
+	}
+	for _, file := range files {
+		if file.DeletedAt == nil && file.Folder == f.ID {
+			return false
+		}
+	}
+	for _, task := range tasks {
+		if slices.ContainsFunc(task.Results, func(result factory.TaskResult) bool { return result.FileID == f.ID }) {
+			return false
+		}
+	}
+	return true
 }

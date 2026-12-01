@@ -934,6 +934,10 @@ func madeBy(f factory.WorkstreamFile, handle string) bool {
 }
 
 func (h *Handler) deleteWorkstreamFile(w http.ResponseWriter, r *http.Request) {
+	h.deleteWorkstreamFileBefore(w, r, 0, time.Time{})
+}
+
+func (h *Handler) deleteWorkstreamFileBefore(w http.ResponseWriter, r *http.Request, rev int, deadline time.Time) {
 	ws, v, ok := h.writablePart(w, r)
 	if !ok {
 		return
@@ -944,6 +948,18 @@ func (h *Handler) deleteWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		f, ok := files[fid]
 		if !ok || f.DeletedAt != nil {
 			return nil, false, store.ErrFileGone
+		}
+		if !deadline.IsZero() {
+			if f.Rev != rev {
+				return nil, false, store.ErrFileStale
+			}
+			tasks, err := h.config.Store.WorkstreamTasks(ws.ID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !h.clock().Before(deadline) || !undoableTurnFile(f, files, tasks) {
+				return nil, false, errTurnUndoUnavailable
+			}
 		}
 		f.DeletedAt, f.DeletedWith, f.ChangedAt, f.ChangedBy = &now, "", now, v.Handle
 		files[fid] = f
@@ -959,6 +975,10 @@ func (h *Handler) deleteWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return changed, false, nil
 	})
+	if errors.Is(err, errTurnUndoUnavailable) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
 	if h.fileRefused(w, err) {
 		return
 	}
