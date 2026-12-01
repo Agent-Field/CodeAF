@@ -41,15 +41,15 @@ func TestPushEncryptionPoliciesAndRestart(t *testing.T) {
 		}
 	}
 	reconcile(decision, chat)
-	if len(messages) != 0 {
-		t.Fatalf("quiet emitted %d messages", len(messages))
+	if len(messages) != 1 || messages[0].Type != "liveactivity" || messages[0].Token != reg.Activities["job:1"] {
+		t.Fatalf("expected only an activity update in Quiet, got %d messages", len(messages))
 	}
 	now = now.Add(time.Hour)
 	reconcile(decision, chat)
 	store = &Store{Root: root, Sender: &messages}
 	reconcile(decision, chat)
-	if len(messages) != 2 || messages[1].Type != "liveactivity" || messages[1].Token != reg.Activities["job:1"] {
-		t.Fatalf("expected one alert and one activity update, got %d", len(messages))
+	if len(messages) != 2 || messages[1].Type != "alert" {
+		t.Fatalf("expected one alert after Quiet, got %d total messages", len(messages))
 	}
 	open := func(m Message) Event {
 		t.Helper()
@@ -67,7 +67,7 @@ func TestPushEncryptionPoliciesAndRestart(t *testing.T) {
 		}
 		return event
 	}
-	if got := open(messages[0]); got.Kind != "blocking" || got.Row.Choices[0].ID != "yes" {
+	if got := open(messages[1]); got.Kind != "blocking" || got.Row.Choices[0].ID != "yes" {
 		t.Fatalf("bad decision: %+v", got)
 	}
 	chat.Revision, chat.State = "r3", "merged"
@@ -87,5 +87,73 @@ func TestPushEncryptionPoliciesAndRestart(t *testing.T) {
 	reconcile(decision)
 	if len(messages) != 5 || store.Registered("phone") {
 		t.Fatal("revocation did not remove registration")
+	}
+}
+
+func TestLiveActivityEndsAfterIdleWithAlertsSuppressed(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	var messages sink
+	root := t.TempDir()
+	store := &Store{Root: root, Sender: &messages}
+	limit := 1
+	token := strings.Repeat("bb", 32)
+	reg := Registration{V: Version, Token: strings.Repeat("aa", 32), Key: []byte(strings.Repeat("k", 32)),
+		DailyLimit: &limit, Follow: []string{"chat:1"}}
+	register := func() {
+		t.Helper()
+		if err := store.Register("phone", reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register()
+	decision := phonefeed.Row{ID: "decision/1", Revision: "d1", Kind: "decision", State: "waiting",
+		BlockingCount: 1, Actions: []string{"answer"}}
+	reconcile := func(rows ...phonefeed.Row) {
+		t.Helper()
+		if err := store.Reconcile(ctx, "phone", append(rows, decision), now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+	}
+	reconcile()
+	if len(messages) != 1 || messages[0].Type != "alert" {
+		t.Fatal("expected a blocking alert to exhaust the daily limit")
+	}
+	messages = nil
+	reg.QuietUntil = now.Add(time.Hour)
+	reg.Activities = map[string]string{"chat:1": token}
+	register()
+
+	chat := phonefeed.Row{ID: "chat:1", Revision: "r1", Kind: "chat", State: "idle"}
+	reconcile(chat)
+	chat.Revision, chat.State = "r2", "running"
+	reconcile(chat)
+	reconcile(chat)
+	store = &Store{Root: root, Sender: &messages}
+	chat.Revision, chat.State = "r3", "idle"
+	reconcile(chat)
+	reconcile(chat)
+
+	wantEvents := []string{"update", "update", "end"}
+	wantLines := []string{"idle", "running", "Ended"}
+	if len(messages) != len(wantEvents) {
+		t.Fatalf("got %d messages, want two activity updates and one end", len(messages))
+	}
+	for i, m := range messages {
+		var payload struct {
+			APS struct {
+				Event        string `json:"event"`
+				ContentState struct {
+					Line string `json:"line"`
+				} `json:"content-state"`
+			} `json:"aps"`
+		}
+		if err := json.Unmarshal(m.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if m.Type != "liveactivity" || m.Token != token || payload.APS.Event != wantEvents[i] || payload.APS.ContentState.Line != wantLines[i] {
+			t.Fatalf("message %d = %s %s, want activity %s with line %q", i, m.Type, m.Payload, wantEvents[i], wantLines[i])
+		}
 	}
 }

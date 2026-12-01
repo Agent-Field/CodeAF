@@ -143,10 +143,11 @@ with its existing request key returns the original receipt.
 When your computer or organization has phone push configured, enable
 notifications in the phone app to receive blocking questions and updates
 from followed work. A question that is no longer waiting is withdrawn.
-Quiet and the daily limit control new alerts. Open Needs you for the
-current question and actions. To stop delivery, turn off notifications for
-that connection in the app, remove the paired phone, or end its
-organization session.
+Quiet and the daily limit control new alerts. A Live Activity keeps
+updating and ends when the followed work finishes, even during Quiet or
+after the daily alert limit. Open Needs you for the current question and
+actions. To stop delivery, turn off notifications for that connection in
+the app, remove the paired phone, or end its organization session.
 
 ## Find history and steer a chat from your phone
 

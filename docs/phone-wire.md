@@ -182,9 +182,12 @@ A large decision may omit choices and evidence. Refresh Needs you and
 send actions through the existing revision-checked decision write.
 
 Quiet and the daily limit suppress alerts. A withdrawal for a previously
-notified decision is silent and still delivered, as is ending its
-ActivityKit counterpart when followed work ends or becomes inaccessible.
-ActivityKit content state exposes a plain work-state line only.
+notified decision is silent and still delivered. ActivityKit updates and
+ends continue under either alert limit and use no daily alert budget. The
+engine tracks ActivityKit updates even when alerts are suppressed, so an
+activity ends when followed work returns to idle after being active,
+reaches a terminal state, or becomes inaccessible. ActivityKit content
+state exposes a plain work-state line only.
 
 Set `CODEAF_PHONE_PUSH_DEV=1` on the executor or Org server to log APNs
 payloads without sending them. For APNs configure `CODEAF_APNS_KEY_FILE`

@@ -251,7 +251,7 @@ func (s *Store) Reconcile(ctx context.Context, scope string, rows []phonefeed.Ro
 		next := delivered{Revision: row.Revision, State: row.State}
 		previous := state.Progress[id]
 		// An idle chat is a completion only after we have observed it active.
-		finished := completed(row.State) || row.State == "idle" && previous.State != "" && previous.State != "idle"
+		finished := completed(row.State) || returnedToIdle(row.State, previous.State)
 		if previous != next {
 			if previous.State == "" && (row.State == "idle" || finished && row.Kind == "chat") {
 				state.Progress[id] = next
@@ -273,12 +273,14 @@ func (s *Store) Reconcile(ctx context.Context, scope string, rows []phonefeed.Ro
 				}
 			}
 		}
-		if token := state.Activities[id]; token != "" && state.Activity[id] != next {
-			if finished {
+		if token := state.Activities[id]; token != "" {
+			activity := state.Activity[id]
+			// Activity updates track work even while alert delivery is paused.
+			if finished || returnedToIdle(row.State, activity.State) {
 				if err := s.endActivity(ctx, scope, &state, id, token, now); err != nil {
 					return err
 				}
-			} else if !now.Before(state.QuietUntil) {
+			} else if activity != next {
 				if err := sendActivity(ctx, s.Sender, scope, id, token, "update", row.State, now); errors.Is(err, ErrUnregistered) {
 					delete(state.Activities, id)
 				} else if err != nil {
@@ -301,6 +303,10 @@ func filterFollow(progress map[string]delivered, follow []string) map[string]del
 		}
 	}
 	return progress
+}
+
+func returnedToIdle(state, previous string) bool {
+	return state == "idle" && previous != "" && previous != "idle"
 }
 
 func completed(state string) bool {
