@@ -106,6 +106,10 @@ func (a *Agent) SideAskStream(ctx context.Context, question string, onText func(
 }
 
 func (a *Agent) sideAsk(ctx context.Context, question string, onText func(string)) (string, error) {
+	if !a.beginJournalWork() {
+		return "", errAgentClosed
+	}
+	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
 		return "", err
 	}

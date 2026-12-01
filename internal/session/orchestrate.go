@@ -133,7 +133,7 @@ func (a *Agent) RunOrchestrate(ctx context.Context, goal, model string, capDolla
 		return "", err
 	}
 	a.mu.Lock()
-	if a.closed || a.workStopped {
+	if a.closed || a.journalClosing || a.workStopped {
 		a.mu.Unlock()
 		return "", errAgentClosed
 	}
@@ -282,7 +282,7 @@ func (a *Agent) RunOrchestrate(ctx context.Context, goal, model string, capDolla
 
 	live := &orchestration{run: run, cancel: cancel, family: family, born: time.Now()}
 	a.mu.Lock()
-	if a.closed || a.workStopped {
+	if a.closed || a.journalClosing || a.workStopped {
 		a.mu.Unlock()
 		cancel()
 		return "", errAgentClosed

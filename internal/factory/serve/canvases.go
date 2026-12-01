@@ -1161,9 +1161,10 @@ func (h *Handler) publishCanvasFiles(c factory.OrgCanvas, by string, gone bool) 
 	if err != nil {
 		return
 	}
+	audience := h.audienceOf(canvasItemIn(c, ws))
 	for _, f := range files {
 		if f.CanvasID == c.ID {
-			h.publishWorkstreamPart(ws, api.PartFiles, f.ID, by, f.Rev, gone)
+			h.publishWorkstreamPartTo(ws, api.PartFiles, f.ID, by, f.Rev, gone, &audience)
 		}
 	}
 }

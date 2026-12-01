@@ -157,7 +157,7 @@ func (a *Agent) CompactObserved(ctx context.Context, observe func(Event)) error 
 	cut := &manualPassCut{cancel: cancel, done: make(chan struct{})}
 	defer close(cut.done)
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return errAgentClosed
 	}

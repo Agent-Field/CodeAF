@@ -1576,6 +1576,10 @@ func (a *Agent) actOnParked(ctx context.Context, n uint64, act TaskRoutingAction
 // RetryParkedTask starts a waiting task from where it stood. Still no model
 // keeps it waiting, with the new reason.
 func (a *Agent) RetryParkedTask(n uint64) error {
+	if !a.beginJournalWork() {
+		return errAgentClosed
+	}
+	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
 		return err
 	}

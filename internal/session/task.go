@@ -1581,7 +1581,7 @@ func (a *Agent) openTask(ctx context.Context, id uint64, spec taskSpec, elsewher
 		return owner.openTask(ctx, id, spec, elsewhere)
 	}
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errAgentClosed
 	}

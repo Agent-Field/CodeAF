@@ -1409,6 +1409,9 @@ type TaskLanding struct {
 }
 
 type Config struct {
+	// JournalHandoff admits the assembly that reserved the transcript.
+	JournalHandoff *JournalHandoff
+
 	// ConversationModels is the desktop conversation's explicit main/fallback pair.
 	// Nil retains the terminal's existing routing policy.
 	ConversationModels *ConversationModels
@@ -3805,9 +3808,11 @@ type Agent struct {
 	// (issue #381). It is made under the same lock that sets `closed`, so a
 	// caller that loses the race is guaranteed to find a channel to wait on
 	// rather than a nil one.
-	closeDone    chan struct{}
-	closedSignal chan struct{}
-	localDurable bool
+	closeDone      chan struct{}
+	journalClosing bool
+	journalWork    int
+	closedSignal   chan struct{}
+	localDurable   bool
 	// takenOver says another window has asked for this conversation and this
 	// process has not let go of it yet (takeover.go). Set once, never cleared:
 	// the only way out is the close the ask is for.

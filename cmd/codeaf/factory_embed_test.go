@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -128,7 +129,7 @@ func TestFactoryEmbedOpensAFinishedStepFromItsJournal(t *testing.T) {
 // it, and nothing held is nothing done.
 func TestFactoryEmbedResumeTakesTheJournalBack(t *testing.T) {
 	view, chat, open := embedStepAgent(t)
-	if err := stageTakeJournal(chat); err != nil {
+	if err := session.ReleaseIdleJournal(context.Background(), chat); err != nil {
 		t.Fatalf("an idle view refused the step its journal: %v", err)
 	}
 	if !view.Closed() {
@@ -139,7 +140,7 @@ func TestFactoryEmbedResumeTakesTheJournalBack(t *testing.T) {
 		t.Fatalf("the step could not reopen its journal after the view let go: %v", err)
 	}
 	t.Cleanup(func() { _ = step.Close() })
-	if err := stageTakeJournal(filepath.Join(t.TempDir(), "nobody.jsonl")); err != nil {
+	if err := session.ReleaseIdleJournal(context.Background(), filepath.Join(t.TempDir(), "nobody.jsonl")); err != nil {
 		t.Fatalf("a journal nobody holds was refused: %v", err)
 	}
 }

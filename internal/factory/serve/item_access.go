@@ -135,11 +135,19 @@ type Access struct {
 
 // access reads the policy and opens a grant reader for one request.
 func (h *Handler) access() *Access {
-	return h.accessAt(h.clock())
+	return h.accessAt(h.clock(), nil)
+}
+
+type accessSnapshot struct {
+	policy acl.Policy
+	grants func(kind, id string) []acl.Grant
 }
 
 // accessAt fixes the check time so the same rules can read an expiry audience.
-func (h *Handler) accessAt(now time.Time) *Access {
+func (h *Handler) accessAt(now time.Time, snapshot *accessSnapshot) *Access {
+	if snapshot != nil {
+		return &Access{policy: snapshot.policy, grants: snapshot.grants, now: func() time.Time { return now }}
+	}
 	policy := acl.DefaultPolicy()
 	if h.config.Store != nil {
 		var err error

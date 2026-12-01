@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -84,16 +83,7 @@ func (st *Store) AddGrant(g acl.Grant) (acl.Grant, error) {
 
 // AddGrantAtPolicy rejects a grant authorized against a policy that has since changed.
 func (st *Store) AddGrantAtPolicy(g acl.Grant, rev int, now func() time.Time, parent *acl.Resource) (acl.Grant, error) {
-	if g.Resource.Kind != "canvas" {
-		return st.addGrant(g, &rev, now, parent)
-	}
-	var added acl.Grant
-	err := st.underLock(filepath.Join(st.root, canvasesLock), func() error {
-		var err error
-		added, err = st.addGrant(g, &rev, now, parent)
-		return err
-	})
-	return added, err
+	return st.addGrant(g, &rev, now, parent)
 }
 
 // addGrant inserts the grant inside one transaction, first re-checking the
@@ -140,11 +130,12 @@ func (st *Store) checkGrantTarget(tx *sql.Tx, ref acl.Resource, parent *acl.Reso
 	workstream := ref.ID
 	switch ref.Kind {
 	case "canvas":
-		canvas, kept, err := st.Canvas(ref.ID)
+		canvases, err := st.readCanvases(tx)
+		canvas, kept := canvases[ref.ID]
 		if err != nil {
 			return err
 		}
-		if !kept || canvas.Private && (canvas.Workstream == "" || canvas.PolicyPrivate) {
+		if !kept || canvas.Private && (canvas.Workstream == "" || canvas.PolicyPrivate) || parent != nil && parent.ID != canvas.Workstream {
 			return ErrGrantTargetChanged
 		}
 		workstream = canvas.Workstream
@@ -388,26 +379,33 @@ func (st *Store) RegisterResource(r Resource, grant *acl.Grant, rev int, save fu
 // something else with it.
 func (st *Store) putResource(r Resource, replace bool, grant *acl.Grant, rev *int, save func() error) error {
 	return st.wsTx(func(tx *sql.Tx) error {
-		if rev != nil {
-			if err := checkPolicyRev(tx, *rev); err != nil {
-				return err
-			}
-		}
-		if err := writeResource(tx, r, replace, rev == nil); err != nil {
+		if err := st.writeRegisteredResource(tx, r, replace, grant, rev); err != nil {
 			return err
-		}
-		if grant != nil {
-			g := *grant
-			g.Resource = r.Resource
-			if err := st.insertGrant(tx, &g); err != nil {
-				return err
-			}
 		}
 		if save != nil {
 			return save()
 		}
 		return nil
 	})
+}
+
+func (st *Store) writeRegisteredResource(tx *sql.Tx, r Resource, replace bool, grant *acl.Grant, rev *int) error {
+	if rev != nil {
+		if err := checkPolicyRev(tx, *rev); err != nil {
+			return err
+		}
+	}
+	if err := writeResource(tx, r, replace, rev == nil); err != nil {
+		return err
+	}
+	if grant != nil {
+		g := *grant
+		g.Resource = r.Resource
+		if err := st.insertGrant(tx, &g); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeResource keeps backfill and creation on the same registry schema.

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -682,12 +681,21 @@ func TestWorkerRechecksTeamPolicyBeforeNextRoundButKeepsSpend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli := client.Open(f.server.URL, "").Worker(attached.Credential)
 	for range 2 {
-		err := cli.ReportPrepared(t.Context(), pulled.Lease.ID, mixed)
-		var refusal client.Refusal
-		if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden {
-			t.Fatalf("mixed report: %v, want 403", err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.server.URL+endpoint, bytes.NewReader(mixed.Body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = mixed.Headers.Clone()
+		req.Header.Set("Authorization", "Bearer "+attached.Credential)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := f.server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("mixed report: HTTP %d, want 403", res.StatusCode)
 		}
 	}
 	saved, err := f.st.Get(job.ID)

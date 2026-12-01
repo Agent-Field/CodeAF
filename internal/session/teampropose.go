@@ -149,6 +149,10 @@ const (
 // it with ctx. An answer that is not the JSON asked for is an error, never an
 // empty proposal; an empty proposal is an answer.
 func (a *Agent) ProposeTeams(ctx context.Context, in TeamProposalInput) (TeamProposal, error) {
+	if !a.beginJournalWork() {
+		return TeamProposal{}, errAgentClosed
+	}
+	defer a.endJournalWork()
 	ask, refs := teamProposePrompt(in)
 	if !in.RequireNaming {
 		ask = strings.Replace(ask, "A conversation may appear in at most one suggestion.", "A conversation may be in several teams.", 1)

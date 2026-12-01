@@ -70,7 +70,9 @@ Organize can preview a selection of files and their destination for free.
 Confirm to move the batch. If a file or workstream changed after review, open
 a fresh preview. Files made by a chat stay at their source. Organize places a
 **Chat output** shortcut in the destination. Opening it requires permission
-to read both workstreams.
+to read both workstreams. A canvas moves with its file if you can manage it.
+Imported sources move with their files. An imported chat reference gets a
+shortcut.
 
 ## add a file to the Library — keep a workstream file for every workstream
 

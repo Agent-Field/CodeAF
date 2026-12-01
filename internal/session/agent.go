@@ -343,6 +343,11 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 		// the header repeats that name rather than minting a second one. A
 		// legacy flat session hands "" and the file names itself, exactly as it
 		// always did.
+		leaveAssembly, err := beginJournalAssembly(config.SessionFile, config.JournalHandoff)
+		if err != nil {
+			return nil, err
+		}
+		defer leaveAssembly()
 		file, replayed, err := openSessionFile(config.SessionFile, config.Workspace, config.Model, config.Place.ID())
 		if err != nil {
 			return nil, err
@@ -1251,7 +1256,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	}
 	a.owedResumeNews(user)
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}
@@ -1352,7 +1357,7 @@ func (a *Agent) Attach() (events <-chan Event, running bool, stop func()) {
 	// it closes the hub, so a hub read here with running set cannot already be
 	// closed. Closed or nil is handled anyway, because Close does not run
 	// through the turn seam.
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		a.mu.Unlock()
 		return nil, false, func() {}
 	}
@@ -1404,7 +1409,7 @@ func (a *Agent) AttachReplay() (entries []DisplayEntry, events <-chan Event, sto
 }
 
 func (a *Agent) attachReplayLocked() (entries []DisplayEntry, events <-chan Event, stop func()) {
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		return shapeEntries(a.messages, a.file, a.presentation), nil, func() {}
 	}
 	// The hub cannot already be closed here: the turn's goroutine clears
@@ -2509,7 +2514,7 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 	var retired []Question
 	defer func() { a.sayTheQuestionsCameDown(retired) }()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return nil, errors.New("session: agent is closed")
 	}
 	if a.workStopped {
@@ -2558,7 +2563,7 @@ func (a *Agent) nextFollowUpLocked(completed bool) (followUp, bool) {
 	if len(a.followups) == 0 {
 		return followUp{}, false
 	}
-	if !completed || a.closed {
+	if !completed || a.closed || a.journalClosing {
 		a.dropFollowUpsLocked()
 		return followUp{}, false
 	}
@@ -2723,16 +2728,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 // (internal/tui3), and a person who types the old form gets the pass they asked
 // for rather than an error about a machine that used to exist.
 func (a *Agent) CompactWithFocus(ctx context.Context, _ string) error {
-	a.settingsWrites.Add(1)
-	defer a.settingsWrites.Add(-1)
-	if err := a.CheckSettingsWork(); err != nil {
-		return err
-	}
-	_, skipped, err := a.compactWithPolicyResult(ctx, nil, a.requestedCompactPolicy())
-	if err == nil && skipped != "" {
-		return &SummarySkipped{Why: skipped}
-	}
-	return err
+	return a.CompactObserved(ctx, nil)
 }
 
 // sessionCompleter is the Completer every request goes through, and it does two
@@ -2889,11 +2885,12 @@ func (f sessionCompleter) FallbackModels(model string) []string {
 func (a *Agent) Close() (saveErr error) {
 	defer a.releaseSealsAfterClose()
 	defer func() { saveErr = SavingError(a.config.SessionFile, saveErr) }()
-	forgetLiveJournal(a)
 	// A pass a surface asked for outside any turn ends with the conversation.
 	a.mu.Lock()
+	a.journalClosing = true
 	cutPass := a.cutManualPassLocked()
 	a.mu.Unlock()
+	turnRunDoors.Delete(a)
 	cutPass()
 	// WHAT THE RECORD ALREADY HOLDS IS SETTLED BEFORE THE DOOR SHUTS, so an idle
 	// session that read a landing in its last turn does not re-tell it tomorrow.
@@ -4389,7 +4386,7 @@ func (a *Agent) enqueueNextTurnNote(text string) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	if a.running {
@@ -4423,7 +4420,7 @@ func (a *Agent) enqueueAmbient(note userMessage) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	a.ambient = append(a.ambient, note)
@@ -4488,7 +4485,7 @@ func (a *Agent) enqueueNote(note userMessage) bool {
 func (a *Agent) enqueueNoteLocked(note userMessage, text string) (taken bool, receipt func(string), why string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || (note.closeKey != "" && a.running) {
+	if a.closed || a.journalClosing || (note.closeKey != "" && a.running) {
 		return false, nil, ""
 	}
 	if held := a.standingHoldLocked(note.cause); held.verdict == wakeHolds {
@@ -4706,7 +4703,7 @@ func (a *Agent) handOverTaskNews(settled func()) {
 func (a *Agent) resumeTurn(ctx context.Context) <-chan Event {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.running || !a.opened {
+	if a.closed || a.journalClosing || a.running || !a.opened {
 		return nil
 	}
 	return a.startTurnLocked(ctx, userMessage{}, nil)
@@ -4994,7 +4991,7 @@ func (a *Agent) wakeRefusalLocked(answersPerson, answer bool) (wakeGate, string)
 		}
 	}
 	switch {
-	case a.closed:
+	case a.closed || a.journalClosing:
 		return wakeGateClosed, "its conversation has closed"
 	case a.running:
 		return wakeGateRunning, ""

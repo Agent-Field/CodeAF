@@ -471,7 +471,10 @@ can suggest one whose full name appears in every selected file name. Apply
 requires the reviewed destination explicitly and repeats those checks in the
 same transaction that moves the files. Chat-origin files stay at their source
 and receive an opaque shortcut at the destination. The shortcut resolves only
-for a reader of both workstreams.
+for a reader of both workstreams. Canvas placement and imported source records
+move in the same transaction as their selected file rows. Canvas moves require
+permission to manage the canvas. An imported chat reference receives the same
+protected shortcut as a chat output.
 
 ## deliverables methods
 
