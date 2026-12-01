@@ -39,9 +39,7 @@ func TestAChildThisSuiteOwnsDiesWithItsParent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := parent.Start(); err != nil {
-				t.Fatal(err)
-			}
+			startOwnedChild(t, parent)
 			defer func() { _ = parent.Process.Kill(); _ = parent.Wait() }()
 			pid := 0
 			lines := bufio.NewScanner(out)

@@ -1832,15 +1832,15 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 			notice.RanElsewhere = kept.RanElsewhere
 		}
 	}
+	notice.Program = keptRunProgram(g, notice)
+	// Check the carried program and plan identity before deciding whether
+	// Retry is available.
+	notice.Retryable = a.runRowOffersRetry(notice)
 	if crew := a.crews.get(notice.ID); crew != nil {
 		crew.persistMu.Lock()
 		defer crew.persistMu.Unlock()
 		notice.CrewState = crew.record()
 	}
-	notice.Program = keptRunProgram(g, notice)
-	// Decided last, on the row as it is carried: a program's row named only by
-	// an earlier publish is still a program's, and never offers Retry.
-	notice.Retryable = runRowOffersRetry(notice)
 	if notice.Elapsed == 0 {
 		notice.Elapsed = runSpan(notice.StartedAt, notice.EndedAt)
 	}

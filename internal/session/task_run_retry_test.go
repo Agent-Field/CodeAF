@@ -362,6 +362,11 @@ func TestAStoppedRowFromAnOlderCheckpointStillOffersRetry(t *testing.T) {
 	if !view.Retryable {
 		t.Fatal("a stopped row whose instructions live only in its store offers no Retry")
 	}
+	row := publishedRunRow(t, second, id)
+	second.publishRunRow(second.graph(), row)
+	if !publishedRunRow(t, second, id).Retryable {
+		t.Fatal("republishing the older row removed Retry from the live update")
+	}
 	if err := second.RetryTask(id); err != nil {
 		t.Fatalf("Retry on the older row: %v", err)
 	}

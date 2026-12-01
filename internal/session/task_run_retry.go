@@ -34,8 +34,8 @@ func runRowRetryable(row TaskNotice) bool {
 // started again ([runRowRetryable]) and it kept the instructions to start it
 // with. task.changed and the saved read both ask this one question, so they
 // never disagree.
-func runRowOffersRetry(row TaskNotice) bool {
-	return runRowOffersRetryWith(row, row.Brief)
+func (a *Agent) runRowOffersRetry(row TaskNotice) bool {
+	return runRowRetryable(row) && runRowOffersRetryWith(row, a.runRowBrief(row))
 }
 
 // runRowOffersRetryWith is [runRowOffersRetry] with the instructions a reader
