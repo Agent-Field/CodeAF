@@ -20,6 +20,10 @@ import (
 
 type OrgRecallModel func(context.Context, string) (provider.Config, catalog.TextRates, error)
 
+var errOrgRecallMember = errors.New("the organization Library sign-in is no longer current")
+var errOrgRecallSpaceLimit = errors.New("the estimate exceeds your remaining My space spending limit")
+var errOrgRecallSpendCheck = errors.New("Library recall could not check spending limits")
+
 type orgRecallState struct {
 	quotes  knowledge.RecallQuotes
 	running sync.Mutex
@@ -69,11 +73,19 @@ func (h *Handler) recallViewer(w http.ResponseWriter, r *http.Request) (string, 
 	if !ok {
 		return "", false
 	}
-	if _, agent := agentCallOf(r); agent || isBotCall(r) || v.Agent != nil {
+	if !h.recallMember(r, v.Handle) || v.Agent != nil {
 		h.fail(w, http.StatusForbidden, "a signed-in person approves Library recall")
 		return "", false
 	}
 	return v.Handle, true
+}
+
+func (h *Handler) recallMember(r *http.Request, viewer string) bool {
+	if _, agent := agentCallOf(r); agent || isBotCall(r) {
+		return false
+	}
+	s, ok := h.credential(r)
+	return ok && s.profile != nil && s.profile.Handle == viewer
 }
 
 func (h *Handler) orgRecallRoute(w http.ResponseWriter, r *http.Request) (provider.Config, catalog.TextRates, bool) {
@@ -167,27 +179,6 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
-	if err := h.checkOrgMonthlyCap(q.Estimate.USD); err != nil {
-		status, response := orgMonthlyCapRefused(err)
-		h.fail(w, status, response)
-		return
-	}
-	settings, err := h.config.Store.MySpaceSettings()
-	if h.failed(w, err) {
-		return
-	}
-	limit := api.MySpaceLimitDefaultUSD
-	if settings.LimitUSD != nil {
-		limit = *settings.LimitUSD
-	}
-	spent, err := h.config.Store.WorkstreamSpendSince(monthStart(h.clock()))
-	if h.failed(w, err) {
-		return
-	}
-	if spent[space.ID] >= limit || spent[space.ID]+q.Estimate.USD > limit {
-		h.fail(w, http.StatusPaymentRequired, "the estimate exceeds your remaining My space spending limit")
-		return
-	}
 	cfg.OverflowOnPlanPause = false
 	previousGate := cfg.RouteGate
 	var sent atomic.Bool
@@ -196,9 +187,14 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 			return errors.New("approval covers one request on the quoted model before expiry")
 		}
 		if previousGate != nil {
-			return previousGate(ctx, model, tag)
+			if err := previousGate(ctx, model, tag); err != nil {
+				return err
+			}
 		}
-		return nil
+		if !h.recallMember(r, viewer) {
+			return errOrgRecallMember
+		}
+		return h.checkOrgRecallSpend(space.ID, q.Estimate.USD)
 	}
 	client, err := provider.NewClient(cfg)
 	if err != nil {
@@ -241,6 +237,20 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	switch {
+	case errors.Is(callErr, errOrgRecallMember):
+		h.fail(w, http.StatusForbidden, errOrgRecallMember.Error())
+		return
+	case errors.Is(callErr, errOrgMonthlyCap):
+		h.fail(w, http.StatusPaymentRequired, orgMonthlyCapWords)
+		return
+	case errors.Is(callErr, errOrgRecallSpaceLimit):
+		h.fail(w, http.StatusPaymentRequired, errOrgRecallSpaceLimit.Error())
+		return
+	case errors.Is(callErr, errOrgRecallSpendCheck):
+		h.fail(w, http.StatusServiceUnavailable, errOrgRecallSpendCheck.Error())
+		return
+	}
 	if callErr != nil || reply == nil || reply.Model != q.Estimate.Model {
 		h.fail(w, http.StatusBadGateway, "the quoted Library model could not complete the answer")
 		return
@@ -251,4 +261,29 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.write(w, http.StatusOK, out)
+}
+
+func (h *Handler) checkOrgRecallSpend(space string, price float64) error {
+	if err := h.checkOrgMonthlyCap(price); err != nil {
+		if errors.Is(err, errOrgMonthlyCap) {
+			return err
+		}
+		return errOrgRecallSpendCheck
+	}
+	settings, err := h.config.Store.MySpaceSettings()
+	if err != nil {
+		return errOrgRecallSpendCheck
+	}
+	limit := api.MySpaceLimitDefaultUSD
+	if settings.LimitUSD != nil {
+		limit = *settings.LimitUSD
+	}
+	spent, err := h.config.Store.WorkstreamSpendSince(monthStart(h.clock()))
+	if err != nil {
+		return errOrgRecallSpendCheck
+	}
+	if spent[space] >= limit || spent[space]+price > limit {
+		return errOrgRecallSpaceLimit
+	}
+	return nil
 }
