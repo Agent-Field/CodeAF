@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -29,18 +30,43 @@ var ErrSummaryPending = errors.New("a summary was already started for this revis
 
 type FollowSummary struct {
 	ID, WS, Object, Person, Model, Prose string
+	Kind                                 string
+	Version                              int
 	Rev                                  int
 	USD                                  float64
+}
+
+// Versioned documents have two clocks: their object revision and the
+// immutable version whose words were approved. Keep separate cache entries
+// even when saving a version did not advance the metadata revision.
+func (q FollowSummary) cacheKey() string {
+	if q.Version != 0 {
+		return q.Object + "@" + strconv.Itoa(q.Version)
+	}
+	return q.Object
 }
 
 func summaryRevision(tx *sql.Tx, q FollowSummary) error {
 	var actual int
 	var err error
-	if q.Object == q.WS {
+	var page string
+	switch q.Kind {
+	case "project":
 		err = tx.QueryRow(`SELECT w.rev FROM workstreams w
 			JOIN object_follows f ON f.ws=w.id AND f.object=w.id AND f.kind='project' AND f.person=?
-			WHERE w.id=?`, q.Person, q.WS).Scan(&actual)
-	} else {
+			WHERE w.id=? AND f.object=?`, q.Person, q.WS, q.Object).Scan(&actual)
+	case "page":
+		err = tx.QueryRow(`SELECT json_extract(p.value,'$.rev'), f.object
+			FROM workstreams w, json_each(w.doc,'$.pages') p
+			JOIN object_follows f ON f.ws=w.id AND f.kind='page' AND f.person=?
+			WHERE w.id=? AND f.object=? AND json_extract(p.value,'$.id')=f.object`,
+			q.Person, q.WS, q.Object).Scan(&actual, &page)
+	case "document":
+		err = tx.QueryRow(`SELECT d.rev,json_extract(d.doc,'$.page_id')
+			FROM workstream_files d JOIN object_follows f ON f.ws=d.ws AND f.object=d.id AND f.person=? AND f.kind='document'
+			WHERE d.ws=? AND d.id=? AND json_extract(d.doc,'$.kind')='document' AND json_extract(d.doc,'$.deleted_at') IS NULL`,
+			q.Person, q.WS, q.Object).Scan(&actual, &page)
+	default:
 		err = tx.QueryRow(`SELECT tasks.rev FROM tasks
 			JOIN task_follows f ON f.ws=tasks.ws AND f.task=tasks.id AND f.person=?
 			WHERE tasks.ws=? AND tasks.id=? AND NOT EXISTS
@@ -54,6 +80,16 @@ func summaryRevision(tx *sql.Tx, q FollowSummary) error {
 	case actual != q.Rev:
 		return ErrTaskStale
 	}
+	if page != "" {
+		var latest int
+		if err := tx.QueryRow(`SELECT coalesce(max(version),0) FROM page_versions WHERE ws=? AND page=?`, q.WS, page).Scan(&latest); err != nil {
+			return err
+		}
+		if latest != q.Version || latest == 0 {
+			return ErrTaskStale
+		}
+	}
+
 	return nil
 }
 
@@ -66,11 +102,11 @@ func (st *Store) QuoteFollowSummary(q FollowSummary, now, expires time.Time) err
 			return err
 		}
 		// Keep one outstanding quote per viewer and item.
-		if _, err := tx.Exec(`DELETE FROM follow_summaries WHERE ws=? AND task=? AND person=? AND state='quoted'`, q.WS, q.Object, q.Person); err != nil {
+		if _, err := tx.Exec(`DELETE FROM follow_summaries WHERE ws=? AND task=? AND person=? AND state='quoted'`, q.WS, q.cacheKey(), q.Person); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO follow_summaries (id,ws,task,person,rev,model,expires,usd)
-			VALUES (?,?,?,?,?,?,?,?)`, q.ID, q.WS, q.Object, q.Person, q.Rev, q.Model, summaryTime(expires), q.USD)
+			VALUES (?,?,?,?,?,?,?,?)`, q.ID, q.WS, q.cacheKey(), q.Person, q.Rev, q.Model, summaryTime(expires), q.USD)
 		return err
 	})
 }
@@ -87,7 +123,7 @@ func (st *Store) ReserveFollowSummary(q FollowSummary, now time.Time, cap float6
 		}
 		var state, expires string
 		err := tx.QueryRow(`SELECT state,expires,model,usd,prose FROM follow_summaries
-			WHERE id=? AND ws=? AND task=? AND person=? AND rev=?`, q.ID, q.WS, q.Object, q.Person, q.Rev).
+			WHERE id=? AND ws=? AND task=? AND person=? AND rev=?`, q.ID, q.WS, q.cacheKey(), q.Person, q.Rev).
 			Scan(&state, &expires, &q.Model, &q.USD, &q.Prose)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -104,7 +140,7 @@ func (st *Store) ReserveFollowSummary(q FollowSummary, now time.Time, cap float6
 		// An approved quote for already summarized work returns the retained
 		// receipt without spending again, even after a client lost its ID.
 		err = tx.QueryRow(`SELECT model, usd, prose FROM follow_summaries
-			WHERE ws=? AND task=? AND person=? AND rev=? AND state='done'`, q.WS, q.Object, q.Person, q.Rev).
+			WHERE ws=? AND task=? AND person=? AND rev=? AND state='done'`, q.WS, q.cacheKey(), q.Person, q.Rev).
 			Scan(&q.Model, &q.USD, &q.Prose)
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err

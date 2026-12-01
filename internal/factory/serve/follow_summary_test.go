@@ -75,3 +75,45 @@ func TestProjectSummaryIsBoundToFollowAndProjectRevision(t *testing.T) {
 	o.do(t, "santosh", "PATCH", path, ws.Rev, map[string]string{"name": "New name"}, 200, nil)
 	o.do(t, "abir", "POST", url+"/summary", ws.Rev, body, 412, nil)
 }
+
+func TestPageAndDocumentSummaryRefuseSupersededSavedVersion(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.do(t, "owner", "PUT", "/v1/org/keys/openrouter", -1, api.OrgKeyPut{Key: testOrgKey}, 200, nil)
+	o.h.config.FollowSummaryEstimate = func(context.Context, string, string, string) (float64, error) { return .02, nil }
+	calls := 0
+	o.h.config.FollowSummary = func(_ context.Context, _, model, text string, _ float64) (string, string, float64, error) {
+		calls++
+		return text, model, .01, nil
+	}
+	var file factory.WorkstreamFile
+	o.do(t, "santosh", "POST", path+"/files", -1, api.FileNew{Kind: "document", Name: "Release", BodyMD: "Review the old checklist."}, 201, &file)
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	var pageRev int
+	for _, p := range ws.Pages {
+		if p.ID == file.PageID {
+			pageRev = p.Rev
+		}
+	}
+	byPage := path + "/follows/page/" + file.PageID
+	byFile := path + "/follows/document/" + file.ID
+	on := map[string]bool{"on": true}
+	o.do(t, "abir", "PUT", byPage, pageRev, on, 200, nil)
+	o.do(t, "abir", "PUT", byFile, file.Rev, on, 200, nil)
+	quoteBody := api.FollowSummaryQuoteRequest{Model: "fixture/model"}
+	var q api.FollowSummaryQuote
+	o.do(t, "abir", "POST", byPage+"/summary/quote?version=1", pageRev, quoteBody, 200, &q)
+	var saved api.PageVersion
+	o.do(t, "santosh", "POST", path+"/pages/"+file.PageID+"/versions", -1,
+		api.PageVersionNew{BodyMD: "Review the new migration checklist.", Reason: "manual"}, 201, &saved)
+	if saved.Version != 2 {
+		t.Fatalf("new saved version = %d", saved.Version)
+	}
+	o.do(t, "abir", "POST", byPage+"/summary?version=1", pageRev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true}, 412, nil)
+	o.do(t, "abir", "POST", byFile+"/summary/quote?version=2", file.Rev, quoteBody, 200, &q)
+	var out api.FollowSummaryResult
+	o.do(t, "abir", "POST", byFile+"/summary?version=2", file.Rev, api.FollowSummaryGet{QuoteID: q.QuoteID, Approved: true}, 200, &out)
+	if calls != 1 || out.Version != 2 || !strings.Contains(out.Prose, "new migration checklist") {
+		t.Fatalf("summary calls = %d, result %+v", calls, out)
+	}
+}

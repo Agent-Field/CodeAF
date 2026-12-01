@@ -30,6 +30,7 @@ type FollowSummaryQuoteRequest struct {
 }
 
 type FollowSummaryQuote struct {
+	Version   int       `json:"version,omitempty"`
 	QuoteID   string    `json:"quote_id"`
 	Rev       int       `json:"rev"`
 	Model     string    `json:"model"`
@@ -43,10 +44,11 @@ type FollowSummaryGet struct {
 }
 
 type FollowSummaryResult struct {
-	Rev   int     `json:"rev"`
-	Model string  `json:"model"`
-	Prose string  `json:"prose"`
-	USD   float64 `json:"usd"`
+	Version int     `json:"version,omitempty"`
+	Rev     int     `json:"rev"`
+	Model   string  `json:"model"`
+	Prose   string  `json:"prose"`
+	USD     float64 `json:"usd"`
 }
 
 type ObjectFollowSet struct {

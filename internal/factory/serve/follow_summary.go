@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 const dailyFollowSummaryUSD = 0.25
 
 func (h *Handler) summaryInput(w http.ResponseWriter, r *http.Request) (store.FollowSummary, string, string, bool) {
-	ws, v, id, actual, text, followed, ok := h.summarySource(w, r)
+	source, ok := h.summarySource(w, r)
 	if !ok {
 		return store.FollowSummary{}, "", "", false
 	}
@@ -24,39 +25,81 @@ func (h *Handler) summaryInput(w http.ResponseWriter, r *http.Request) (store.Fo
 	if !ok {
 		return store.FollowSummary{}, "", "", false
 	}
-	if rev != actual {
+	if rev != source.rev {
 		h.taskRefused(w, store.ErrTaskStale)
 		return store.FollowSummary{}, "", "", false
 	}
 	key := h.orgModelKey()
-	if !v.canWrite(ws) || ws.ArchivedAt != nil || h.config.FollowSummary == nil || h.config.FollowSummaryEstimate == nil || key == "" {
+	if !source.viewer.canWrite(source.ws) || source.ws.ArchivedAt != nil ||
+		h.config.FollowSummary == nil || h.config.FollowSummaryEstimate == nil || key == "" {
 		h.fail(w, http.StatusForbidden, "Summaries need edit access and an enabled model route")
 		return store.FollowSummary{}, "", "", false
 	}
-	if !followed {
+	if !source.followed {
 		h.fail(w, http.StatusNotFound, "Follow this item before generating its summary")
 		return store.FollowSummary{}, "", "", false
 	}
-	return store.FollowSummary{WS: ws.ID, Object: id, Person: v.Handle, Rev: rev}, key, cutRunes(text, 1000), true
+	q := store.FollowSummary{
+		WS: source.ws.ID, Object: source.id, Kind: source.kind, Person: source.viewer.Handle,
+		Rev: rev, Version: source.version,
+	}
+	return q, key, cutRunes(source.text, 1000), true
 }
 
-func (h *Handler) summarySource(w http.ResponseWriter, r *http.Request) (factory.OrgWorkstream, Viewer, string, int, string, bool, bool) {
-	if r.PathValue("kind") == "project" {
+type summaryContent struct {
+	ws             factory.OrgWorkstream
+	viewer         Viewer
+	id, kind, text string
+	rev, version   int
+	followed       bool
+}
+
+func (h *Handler) summarySource(w http.ResponseWriter, r *http.Request) (summaryContent, bool) {
+	if r.PathValue("kind") != "" {
 		ws, v, obj, ok := h.objectFollowParts(w, r)
 		if !ok || h.failed(w, h.loadObjectFollow(ws.ID, v.Handle, &obj)) {
-			return ws, v, "", 0, "", false, false
+			return summaryContent{}, false
 		}
-		return ws, v, ws.ID, ws.Rev, ws.Name + "\n\n" + ws.Purpose, obj.Following, true
+		source := summaryContent{ws: ws, viewer: v, id: obj.ID, kind: obj.Kind, rev: obj.Rev, followed: obj.Following}
+		if !source.followed {
+			return source, true
+		}
+		if obj.Kind == "project" {
+			source.text = ws.Name + "\n\n" + ws.Purpose
+			return source, true
+		}
+		version, err := strconv.Atoi(r.URL.Query().Get("version"))
+		if err != nil || version <= 0 {
+			h.fail(w, http.StatusPreconditionRequired, "Supply the saved version whose words should be summarized")
+			return summaryContent{}, false
+		}
+		saved, found, err := h.config.Store.PageVersionAt(ws.ID, obj.page, version)
+		if h.failed(w, err) {
+			return summaryContent{}, false
+		}
+		if !found {
+			h.taskRefused(w, store.ErrTaskStale)
+			return summaryContent{}, false
+		}
+		if strings.TrimSpace(saved.BodyMD) == "" {
+			h.fail(w, http.StatusUnprocessableEntity, "This saved version has no text to summarize")
+			return summaryContent{}, false
+		}
+		source.version, source.text = version, saved.Title+"\n\n"+saved.BodyMD
+		return source, true
 	}
 	ws, v, task, _, ok := h.oneTask(w, r)
 	if !ok || !h.followViewer(w, r, v) {
-		return ws, v, "", 0, "", false, false
+		return summaryContent{}, false
 	}
 	follows, err := h.config.Store.FollowedTasks(ws.ID, v.Handle)
 	if h.failed(w, err) {
-		return ws, v, "", 0, "", false, false
+		return summaryContent{}, false
 	}
-	return ws, v, task.ID, task.Rev, task.Title + "\n\n" + task.Request, follows[task.ID], true
+	return summaryContent{
+		ws: ws, viewer: v, id: task.ID, kind: "task", rev: task.Rev, text: task.Title + "\n\n" + task.Request,
+		followed: follows[task.ID],
+	}, true
 }
 
 func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +129,7 @@ func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {
 	if h.summaryRefused(w, h.config.Store.QuoteFollowSummary(q, now, expires)) {
 		return
 	}
-	h.write(w, http.StatusOK, api.FollowSummaryQuote{QuoteID: q.ID, Rev: q.Rev, Model: q.Model, USD: q.USD, ExpiresAt: expires})
+	h.write(w, http.StatusOK, api.FollowSummaryQuote{QuoteID: q.ID, Version: q.Version, Rev: q.Rev, Model: q.Model, USD: q.USD, ExpiresAt: expires})
 }
 
 var errSummaryWorkstreamCap = errors.New("the workstream's spending cap has been reached")
@@ -182,5 +225,5 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "The current viewer cannot retrieve this summary")
 		return
 	}
-	h.write(w, http.StatusOK, api.FollowSummaryResult{Rev: q.Rev, Model: q.Model, Prose: q.Prose, USD: q.USD})
+	h.write(w, http.StatusOK, api.FollowSummaryResult{Version: q.Version, Rev: q.Rev, Model: q.Model, Prose: q.Prose, USD: q.USD})
 }

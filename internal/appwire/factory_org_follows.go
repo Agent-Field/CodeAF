@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
@@ -73,12 +74,10 @@ func init() {
 	})
 	type summaryParams struct {
 		followObjectParams
-		Rev *int `json:"rev"`
+		Rev     *int `json:"rev"`
+		Version int  `json:"version"`
 	}
 	request := func(p summaryParams, suffix string, body any) (OrgRequest, error) {
-		if p.Kind != "task" && p.Kind != "project" {
-			return OrgRequest{}, Errorf(CodeBadParams, "summary kind must be task or project")
-		}
 		path, err := p.path()
 		if err != nil {
 			return OrgRequest{}, err
@@ -86,8 +85,15 @@ func init() {
 		if p.Rev == nil {
 			return OrgRequest{}, Errorf(CodeBadParams, "rev is required")
 		}
+		path += suffix
+		if p.Kind == "page" || p.Kind == "document" {
+			if p.Version <= 0 {
+				return OrgRequest{}, Errorf(CodeBadParams, "version is required for a page or document summary")
+			}
+			path += "?" + url.Values{"version": {strconv.Itoa(p.Version)}}.Encode()
+		}
 		rev, err := orgRev(*p.Rev, true)
-		return OrgRequest{Method: http.MethodPost, Path: path + suffix, Body: body, IfMatch: rev}, err
+		return OrgRequest{Method: http.MethodPost, Path: path, Body: body, IfMatch: rev}, err
 	}
 	type quoteParams struct {
 		summaryParams
