@@ -122,8 +122,9 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, obj.Follow)
 }
 
-func applyObjectFollow(obj *followObject, followed store.ObjectFollow) {
+func applyObjectFollow(obj *followObject, followed store.ObjectFollow, who string) {
 	obj.Following, obj.FollowedRev, obj.ReadPosition = true, &followed.Rev, int64(followed.Position)
+	obj.FollowedAt, obj.FollowedBy = followed.FollowedAt, who
 	obj.seenRev = followed.SeenRev
 }
 
@@ -134,7 +135,7 @@ func (h *Handler) loadObjectFollow(ws, who string, obj *followObject) error {
 	}
 	for _, row := range rows {
 		if row.Kind == obj.Kind && row.ID == obj.ID {
-			applyObjectFollow(obj, row)
+			applyObjectFollow(obj, row, who)
 			break
 		}
 	}
@@ -184,7 +185,7 @@ func (h *Handler) visibleObjectFollows(ws factory.OrgWorkstream, who string) ([]
 		if err != nil {
 			return nil, err
 		}
-		applyObjectFollow(&obj, row)
+		applyObjectFollow(&obj, row, who)
 		out = append(out, obj.Follow)
 	}
 	return out, nil
