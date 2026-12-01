@@ -427,3 +427,65 @@ func TestTheServerAgentAnswersOnTheHostsConfiguredModel(t *testing.T) {
 		t.Fatalf("with no pin the chat asked %q; want the saved choice %q", got, saved)
 	}
 }
+
+// A TEAM HOST WHOSE ONLY KEY IS THE ORGANIZATION'S STILL ANSWERS ON ITS
+// CODEAF_MODEL (review of live round 5): the server's profile holds no key,
+// so its settings never load, and with no pin, no factory default and no
+// saved choice every unpinned surface — the project chat, Afi's brief and
+// Library recall — fell to the built-in default past the model the host was
+// started with.
+func TestUnpinnedOrganizationSurfacesAnswerOnTheHostsCodeafModel(t *testing.T) {
+	const named = "deepseek/deepseek-v4.1-flash"
+	var mu sync.Mutex
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/endpoints") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.0000001","completion":"0.0000004"}}]}}`)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"data":[{"id":%q,"name":"Flash","context_length":131072,"pricing":{"prompt":"0.0000001","completion":"0.0000004"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}`, named)
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) == nil && req.Model != "" {
+			mu.Lock()
+			asked = append(asked, req.Model)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.001}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = server.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+	t.Setenv(home.EnvVar, t.TempDir())
+	t.Setenv(config.ModelEnv, named)
+	resetFactoryParent(t, session.Config{})
+	noKey := func() (config.Config, error) { return config.Config{}, config.ErrNoAPIKey }
+
+	run := factoryWorkstreamAgent(nil, noKey)
+	if _, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Organization Model", Turn: "turn_1", Asker: "mia",
+		Text: "Say hello.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{}, Step: func(string, string, string, bool) {}}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	chat := append([]string(nil), asked...)
+	mu.Unlock()
+	if len(chat) == 0 || slices.ContainsFunc(chat, func(m string) bool { return m != named }) {
+		t.Fatalf("the project chat asked %q; want only the host's %q", chat, named)
+	}
+	if got := factoryWorkstreamAgentModel(nil, noKey, home.Dir()); got != named {
+		t.Fatalf("Afi's brief would answer on %q; want %q", got, named)
+	}
+	recall, _, err := factoryOrgRecallModel(nil, home.Dir())(t.Context(), "sk-or-v1-organization")
+	if err != nil || recall.Model != named {
+		t.Fatalf("Library recall = %q, %v; want %q", recall.Model, err, named)
+	}
+}

@@ -1052,6 +1052,7 @@ func (a *Agent) applyLivePlan(crew *taskCrew, plan routingPlan, act TaskRoutingA
 		next.EstUSD = plan.estimate
 	}
 	crew.decision = next
+	crew.spendStop = crew.spendStop && next.Stopped != ""
 	if raise > 0 {
 		crew.noteChangeLocked(TaskCrewChange{At: at, By: TaskCrewByPerson, Kind: TaskCrewChangeCap, CapUSD: raise})
 	}

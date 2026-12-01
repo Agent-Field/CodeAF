@@ -53,10 +53,18 @@ func TestAStepThatSaysWhyItIsNotDoneIsAskedAboutInItsWords(t *testing.T) {
 	if note != "write is not done after 2 rounds" || why != "No change is needed and none was made" {
 		t.Fatalf("question = %q: %q", note, why)
 	}
-	for _, named := range []string{"/Users/ron/work/stochastic-qc-3 is clean, so nothing was written", "internal/x.go already says it", `C:\work\x is clean`} {
+	for _, named := range []string{
+		"/Users/ron/work/stochastic-qc-3 is clean, so nothing was written", "internal/x.go already says it", `C:\work\x is clean`,
+		// Review of live round 5: a bare command and a bare file name.
+		"make test passes, so nothing was changed", "Ran make test and nothing failed", "README.md already has the heading",
+		"Nothing changed after --dry-run", "The heading is in README already: run_check reports it",
+	} {
 		if _, why := stepShort("write", write, 2, factory.StageResult{Output: named}); why != "no result" {
 			t.Fatalf("a reason naming a path reached the question: %q", why)
 		}
+	}
+	if _, why := stepShort("write", write, 2, factory.StageResult{Output: "Write stage, final — no change is needed and none was written. The issue is empty."}); why != "Write stage, final — no change is needed and none was written" {
+		t.Fatalf("a plain sentence with a dash reads %q", why)
 	}
 	if _, why := stepShort("write", write, 2, factory.StageResult{}); why != "no result" {
 		t.Fatalf("a round that said nothing reads %q", why)

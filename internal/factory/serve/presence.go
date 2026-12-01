@@ -168,11 +168,21 @@ func (h *Handler) viewerMachines(owners []string) ([]api.Machine, error) {
 		return nil, err
 	}
 	out := []api.Machine{}
+	at := map[string]int{}
 	roster := h.roster(h.clock(), leases)
 	for _, row := range roster {
 		if !slices.Contains(owners, factory.NormalizeHandle(row.Handle)) {
 			continue
 		}
+		// One computer registered under two of the caller's names is one
+		// machine, as busy as either registration says.
+		if i, seen := at[row.Machine.Name]; seen {
+			if row.Machine.Status == api.MachineBusy && out[i].Status != api.MachineBusy {
+				out[i] = row.Machine
+			}
+			continue
+		}
+		at[row.Machine.Name] = len(out)
 		out = append(out, row.Machine)
 	}
 	return out, nil
@@ -329,30 +339,36 @@ func (h *Handler) machineViewer(r *http.Request) string {
 	// attached under factory.LocalRunnerHandle (workers.go), so the person on
 	// this machine, who has no forge login either, sees the machines as that
 	// name. Without it the Computers list was empty while jobs ran.
-	if handle == "" && h.localSoloViewer(r) {
+	if handle == "" && h.mode() == api.FactorySolo && (h.loopbackOwner(r) || h.isOperator(r)) {
 		handle = factory.LocalRunnerHandle
 	}
 	return factory.NormalizeHandle(handle)
 }
 
-// localSoloViewer says the caller is the person at a Personal factory's own
-// computer, or its operator.
-func (h *Handler) localSoloViewer(r *http.Request) bool {
-	return h.mode() == api.FactorySolo && (h.loopbackOwner(r) || h.isOperator(r))
-}
-
-// machineOwners is every handle whose machines are this caller's own: handle,
-// and for the person at a Personal factory's computer the local runner name
-// too. A RUNNER ATTACHED BEFORE GITHUB WAS CONNECTED KEEPS THAT NAME, while the
-// person becomes their login, so without it the Runners page was empty while
-// the runner ran their jobs.
+// machineOwners is every handle whose machines are this caller's own, handle
+// first: handle, and for the person at a Personal factory's computer
+// ([Handler.onThisComputer], never a session or a token from elsewhere) the
+// local runner name too. A RUNNER ATTACHED BEFORE GITHUB WAS CONNECTED KEEPS
+// THAT NAME, while the person becomes their login, so without it the Runners
+// page was empty while the runner ran their jobs.
 func (h *Handler) machineOwners(r *http.Request, handle string) []string {
 	owners := []string{}
 	if handle = factory.NormalizeHandle(handle); handle != "" {
 		owners = append(owners, handle)
 	}
-	if handle != factory.LocalRunnerHandle && h.localSoloViewer(r) {
+	if handle != factory.LocalRunnerHandle && h.mode() == api.FactorySolo && h.onThisComputer(r) {
 		owners = append(owners, factory.LocalRunnerHandle)
 	}
 	return owners
+}
+
+// ownerShown is whose a machine registered under handle reads as: the first
+// of owners when it is any of them, so one computer registered before and
+// after GitHub is one runner under one owner.
+func ownerShown(owners []string, handle string) string {
+	handle = factory.NormalizeHandle(handle)
+	if len(owners) > 0 && slices.Contains(owners, handle) {
+		return owners[0]
+	}
+	return handle
 }
