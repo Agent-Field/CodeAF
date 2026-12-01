@@ -10,14 +10,25 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
-const modelObservationLife = 30 * time.Second
+const (
+	modelObservationLife = 30 * time.Second
+	ModelUnknown         = "unknown"
+	ModelAvailable       = "available"
+	ModelUnavailable     = "unavailable"
+)
+
+type ModelRoute struct {
+	Model    string `json:"model"`
+	Provider string `json:"provider"`
+}
 
 type ModelAvailability struct {
-	Model       string    `json:"model"`
-	Provider    string    `json:"provider"`
-	State       string    `json:"state"`
-	CheckedAt   time.Time `json:"checked_at"`
-	RetryAfterS int       `json:"retry_after_s,omitempty"`
+	Model       string      `json:"model"`
+	Provider    string      `json:"provider"`
+	State       string      `json:"state"`
+	CheckedAt   time.Time   `json:"checked_at"`
+	RetryAfterS int         `json:"retry_after_s,omitempty"`
+	Fallback    *ModelRoute `json:"fallback,omitempty"`
 }
 
 type modelObservation struct {
@@ -40,9 +51,20 @@ func (a *Agent) ModelAvailability(model string) ModelAvailability {
 			model = a.conversationModels.Main
 		}
 	}
-	service := a.config.serviceFor(model)
 	now := time.Now().UTC()
-	out := ModelAvailability{Model: model, Provider: service.Source.ID, State: "unknown", CheckedAt: now}
+	out := a.modelAvailabilityLocked(model, now)
+	if out.State == ModelUnavailable && a.conversationModels != nil && a.conversationModels.Fallback != "" && a.conversationModels.Fallback != model {
+		fallback := a.modelAvailabilityLocked(a.conversationModels.Fallback, now)
+		if fallback.State == ModelAvailable {
+			out.Fallback = &ModelRoute{Model: fallback.Model, Provider: fallback.Provider}
+		}
+	}
+	return out
+}
+
+func (a *Agent) modelAvailabilityLocked(model string, now time.Time) ModelAvailability {
+	service := a.config.serviceFor(model)
+	out := ModelAvailability{Model: model, Provider: service.Source.ID, State: ModelUnknown, CheckedAt: now}
 	row, ok := a.modelObservations[model]
 	if !ok || row.Model != model || row.route != modelRoutePrint(service) {
 		return out
@@ -52,7 +74,7 @@ func (a *Agent) ModelAvailability(model string) ModelAvailability {
 		return out
 	}
 	out = row.ModelAvailability
-	if row.State == "unavailable" {
+	if row.State == ModelUnavailable {
 		out.RetryAfterS = int((left + time.Second - 1) / time.Second)
 	}
 	return out
@@ -65,7 +87,7 @@ func (a *Agent) observeModelAvailability(model string, service modelsource.Conne
 	if model == "" || service.Source.ID == "" {
 		return
 	}
-	state := "available"
+	state := ModelAvailable
 	if err != nil {
 		kind, _ := provider.RouteFailureOf(err)
 		var refusal *provider.APIError
@@ -77,7 +99,7 @@ func (a *Agent) observeModelAvailability(model string, service modelsource.Conne
 			!strings.Contains(words, "model not found") && !strings.Contains(words, "is not a valid model id") {
 			return
 		}
-		state = "unavailable"
+		state = ModelUnavailable
 	}
 	out := ModelAvailability{Model: model, Provider: service.Source.ID, State: state, CheckedAt: time.Now().UTC()}
 	route := modelRoutePrint(service)
@@ -97,8 +119,8 @@ func (a *Agent) observeModelAvailability(model string, service modelsource.Conne
 	if previous.State == state && previous.route == route {
 		return
 	}
-	if state == "unavailable" {
-		out.RetryAfterS = int(modelObservationLife / time.Second)
+	observed := a.ModelAvailability(model)
+	if observed.State == state && observed.CheckedAt == out.CheckedAt && observed.Provider == out.Provider {
+		hub.send(Event{Kind: EventModelAvailability, Availability: &observed})
 	}
-	hub.send(Event{Kind: EventModelAvailability, Availability: &out})
 }

@@ -10,7 +10,7 @@ type appModelAvailabilityReader interface {
 }
 
 func (b *appBackend) ModelAvailability(p appwire.ModelAvailabilityParams) (session.ModelAvailability, error) {
-	out := session.ModelAvailability{Model: p.Model, State: "unknown", CheckedAt: b.now().UTC()}
+	out := session.ModelAvailability{Model: p.Model, State: session.ModelUnknown, CheckedAt: b.now().UTC()}
 	if p.Agent == "" {
 		return out, nil
 	}
@@ -31,15 +31,16 @@ func appModelRefusal(live *appLive) error {
 		return nil
 	}
 	seen := live.conn.modelAvailability.ModelAvailability("")
-	if seen.State != "unavailable" {
+	if seen.State != session.ModelUnavailable {
 		return nil
 	}
 	return &appwire.Error{
 		Code: appwire.CodeModelUnavailable, Message: "This model is temporarily unavailable on the selected provider.",
 		Detail: struct {
-			Model       string `json:"model"`
-			Provider    string `json:"provider"`
-			RetryAfterS int    `json:"retry_after_s,omitempty"`
-		}{seen.Model, seen.Provider, seen.RetryAfterS},
+			Model       string              `json:"model"`
+			Provider    string              `json:"provider"`
+			RetryAfterS int                 `json:"retry_after_s,omitempty"`
+			Fallback    *session.ModelRoute `json:"fallback,omitempty"`
+		}{seen.Model, seen.Provider, seen.RetryAfterS, seen.Fallback},
 	}
 }
