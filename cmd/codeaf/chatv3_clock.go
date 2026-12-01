@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,6 +37,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
@@ -288,6 +291,7 @@ func runClock(args []string) error {
 		// headless default. The runner then takes the person away — nobody is
 		// there to ask — and nothing it does may arm another automation.
 		cfg, _, _, err := v3ConfigFor(proc, v3Options{Interactive: true}, workspace, session.Place{}, "", nil)
+		cfg.BriefTimeZone = clockProfileTimeZone
 		return cfg, err
 	}, store.Root())
 	clock := &automation.Clock{Store: store, Presence: automation.NewPresence(root), Runner: runner, Log: logf, Env: clockEnvironment(root), Orphaned: parentGone()}
@@ -303,6 +307,24 @@ func runClock(args []string) error {
 		return nil
 	}
 	return err
+}
+
+// The standalone clock uses the Factory attachment available to its own
+// profile. The desktop process's in-memory sessions are unavailable here.
+func clockProfileTimeZone(ctx context.Context) (string, error) {
+	attached, ok := readFactoryAttachment()
+	if !ok || attached.Token == "" {
+		return "", nil
+	}
+	origin, err := appFactoryOrigin(attached.URL)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var profile factory.PersonTimeZone
+	err = client.Open(origin, attached.Token).Call(ctx, http.MethodGet, "/v1/me/time-zone", nil, &profile)
+	return profile.TimeZone, err
 }
 
 // parentGone says the process that started this one has ended: on unix an

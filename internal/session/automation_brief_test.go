@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/automation"
@@ -45,11 +46,33 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		t.Fatal("editing the action removed the ratified project binding")
 	}
 	item.Status = status
+	zone := time.Local
+	var savedZone string
+	var lookupErr error
+	switch status {
+	case automation.StatusActive:
+		savedZone, lookupErr = "Asia/Kolkata", fmt.Errorf("factory unavailable")
+	case automation.StatusPaused:
+		savedZone = "Asia/Kolkata"
+		zone, err = time.LoadLocation(savedZone)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lookups := 0
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
-		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask"}, nil
+		return Config{Workspace: workspace, Model: "test/model", System: "SYSTEM", ApprovalPosture: "ask",
+			BriefTimeZone: func(context.Context) (string, error) {
+				lookups++
+				return savedZone, lookupErr
+			}}, nil
 	}, store.Root()).(*automationRunner)
+	// Construct the two dates in the viewer's zone before storing the task in UTC.
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, zone)
+	stamp := time.Date(2026, 12, 1, 15, 30, 0, 0, zone)
+	const wantTime = "yesterday 3:30 PM"
 	path := briefDeskFixture(t)
-	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release complete")
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release complete", stamp)
 	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "outside scope secret")
 	seedMorningBriefTask(t, path, "the-project", "deleted", "discarded task title")
 	seedMorningBriefTask(t, path, "the-project", "job:42", "stale Factory overlay")
@@ -69,6 +92,9 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 				strings.Contains(prompt, "discarded task title") || strings.Contains(prompt, "stale Factory overlay") {
 				return nil, fmt.Errorf("brief did not contain exactly the scoped project fixture")
 			}
+			if !strings.Contains(prompt, wantTime) || strings.Contains(prompt, "2026-12-01") {
+				t.Errorf("brief should receive %q without a raw timestamp", wantTime)
+			}
 			return finalText("The cobalt release is complete.")(ctx, messages)
 		}}})
 		if err == nil {
@@ -76,9 +102,12 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		}
 		return agent, err
 	}
-	result, err := runner.Work(t.Context(), item, automation.Run{ID: 1, AutomationID: item.ID}, "")
+	result, err := runner.Work(t.Context(), item, automation.Run{ID: 1, AutomationID: item.ID, Started: now, Due: now.AddDate(0, 0, -1)}, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if lookups != 1 {
+		t.Fatalf("expected one fresh profile lookup, got %d", lookups)
 	}
 	if result.Outcome != automation.OutcomeDone || !strings.Contains(result.Detail, "cobalt release is complete") || len(tools) != 0 {
 		t.Fatalf("read-only brief did not finish with an empty tool belt: result=%+v tools=%v", result, tools)
@@ -110,7 +139,7 @@ func briefDeskFixture(t *testing.T) string {
 	return filepath.Join(dir, "workstreams.db")
 }
 
-func seedMorningBriefTask(t *testing.T, path, project, id, title string) {
+func seedMorningBriefTask(t *testing.T, path, project, id, title string, updatedAt ...time.Time) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -125,7 +154,11 @@ func seedMorningBriefTask(t *testing.T, path, project, id, title string) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := json.Marshal(map[string]string{"id": id, "ws": project, "title": title, "state": "done", "updated_at": "2026-12-01T10:00:00Z"})
+	stamp := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if len(updatedAt) > 0 {
+		stamp = updatedAt[0]
+	}
+	doc, err := json.Marshal(map[string]string{"id": id, "ws": project, "title": title, "state": "done", "updated_at": stamp.UTC().Format(time.RFC3339)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +167,17 @@ func seedMorningBriefTask(t *testing.T, path, project, id, title string) {
 	}
 	if _, err := db.Exec("INSERT INTO workstream_tasks VALUES(?, ?, 1, ?, 1)", project, id, string(doc)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMorningBriefYesterdayAcrossSkippedMidnight(t *testing.T) {
+	zone, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 3, 15, 0, 30, 0, 0, zone)
+	stamp := time.Date(2027, 3, 14, 12, 0, 0, 0, zone)
+	if got := morningBriefTime(stamp, now); got != "yesterday 12:00 PM" {
+		t.Fatalf("got %q", got)
 	}
 }

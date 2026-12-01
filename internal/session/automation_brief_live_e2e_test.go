@@ -53,8 +53,10 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 		t.Fatal("no configured OpenRouter credential")
 	}
 	path := briefDeskFixture(t)
-	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release")
-	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
+	zone, err := time.LoadLocation("America/Toronto")
+	if err != nil {
+		t.Fatal(err)
+	}
 	store := automationStoreFor(t)
 	item, err := store.Create(automation.Automation{
 		Title: "Morning brief", Workstream: "the-project", Workspace: t.TempDir(),
@@ -73,7 +75,7 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	runner := NewAutomationRunner(func(workspace string) (Config, error) {
 		return Config{Workspace: workspace, ProfileDir: t.TempDir(), ApprovalPosture: "ask",
 			Model: liveMorningBriefModel, APIKey: liveMorningBriefKey, BaseURL: config.DefaultBaseURL,
-			ContextWindow: 1_048_576}, nil
+			ContextWindow: 1_048_576, BriefTimeZone: func(context.Context) (string, error) { return zone.String(), nil }}, nil
 	}, store.Root())
 	attempts := &morningBriefLiveAttempts{}
 	ctx, err := provider.WithActualAttemptObserver(t.Context(), attempts)
@@ -93,7 +95,12 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer release()
-	clock := &automation.Clock{Store: store, Runner: runner, Presence: presence}
+	clockTime := time.Now()
+	day := clockTime.In(zone).AddDate(0, 0, -1)
+	doneAt := time.Date(day.Year(), day.Month(), day.Day(), 6, 22, 0, 0, zone)
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release", doneAt)
+	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
+	clock := &automation.Clock{Store: store, Runner: runner, Presence: presence, Now: func() time.Time { return clockTime }}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	done := make(chan error, 1)
 	go func() { done <- clock.Run(ctx) }()
@@ -123,9 +130,10 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	}
 	brief := strings.ToLower(result.Detail)
 	if result.Outcome != automation.OutcomeDone || !strings.Contains(brief, "cobalt") || strings.Contains(brief, "indigo") ||
+		!strings.Contains(brief, "6:22") || !strings.Contains(brief, "yesterday") || strings.Contains(brief, "utc") ||
 		attempts.count.Load() != 1 || result.USD <= 0 || result.USD > item.Limits.USD {
 		t.Fatalf("Morning brief outcome=%s, scoped facts=%t, sends=%d, USD=%g", result.Outcome,
 			strings.Contains(brief, "cobalt") && !strings.Contains(brief, "indigo"), attempts.count.Load(), result.USD)
 	}
-	t.Logf("one call with %s, recorded %.8f USD", liveMorningBriefModel, result.USD)
+	t.Logf("one call with %s, recorded %.8f USD and yesterday at 6:22 AM in the brief", liveMorningBriefModel, result.USD)
 }

@@ -29,14 +29,14 @@ func morningBriefConfig(cfg Config, runDir string) Config {
 	return cfg
 }
 
-func readOnlyAutomationBrief(ctx context.Context, item automation.Automation) (string, error) {
-	facts, err := morningBriefFacts(ctx, item.Workstream)
+func readOnlyAutomationBrief(ctx context.Context, item automation.Automation, now time.Time) (string, error) {
+	facts, err := morningBriefFacts(ctx, item.Workstream, now)
 	if err != nil {
 		return "", errors.New("the approved Personal project's task list is unavailable")
 	}
 	var brief strings.Builder
 	brief.WriteString(strings.TrimSpace(item.Action.Do))
-	brief.WriteString("\n\nThese are current recorded task states with known timestamps. There is no prior brief baseline in this snapshot. Summarize the latest recorded states and distinguish them from new changes.\n\nRecorded task facts for this project:\n")
+	brief.WriteString("\n\nThese are current recorded task states with known timestamps. There is no prior brief baseline in this snapshot. Summarize the latest recorded states and distinguish them from new changes. Times are already in the viewer’s time zone. Keep the supplied local time wording.\n\nRecorded task facts for this project:\n")
 	if facts == "" {
 		brief.WriteString("The Personal project's task list is empty. Do not claim that no other work happened.")
 	} else {
@@ -48,7 +48,7 @@ func readOnlyAutomationBrief(ctx context.Context, item automation.Automation) (s
 // The clock runs in a separate process from Desk. Open the same profile-bound
 // store, read-only, and use its task-list membership and tombstone predicates.
 // Factory job overlays are not Personal task facts.
-func morningBriefFacts(ctx context.Context, project string) (string, error) {
+func morningBriefFacts(ctx context.Context, project string, now time.Time) (string, error) {
 	path, err := personalWorkstreamsPath()
 	if err != nil {
 		return "", err
@@ -86,7 +86,7 @@ func morningBriefFacts(ctx context.Context, project string) (string, error) {
 		}
 		fmt.Fprintf(&out, "- %q (%q)", title, state)
 		if stamp, err := time.Parse(time.RFC3339Nano, at); err == nil {
-			fmt.Fprintf(&out, " at %s", stamp.UTC().Format("2006-01-02 15:04 UTC"))
+			fmt.Fprintf(&out, " %s", morningBriefTime(stamp.In(now.Location()), now))
 		}
 		out.WriteByte('\n')
 	}
@@ -97,6 +97,33 @@ func morningBriefFacts(ctx context.Context, project string) (string, error) {
 		return "", errors.New("Personal project not found")
 	}
 	return out.String(), nil
+}
+
+// Resolve the profile preference once for this run. The device zone is
+// available even when the viewer has no reachable authenticated profile.
+func briefViewerTimeZone(ctx context.Context, lookup func(context.Context) (string, error)) *time.Location {
+	if lookup != nil {
+		name, err := lookup(ctx)
+		if err == nil && name != "" {
+			if loc, err := time.LoadLocation(name); err == nil {
+				return loc
+			}
+		}
+	}
+	return time.Local
+}
+
+// Compare calendar dates in the viewer's zone, including across DST changes.
+func morningBriefTime(stamp, now time.Time) string {
+	if stamp.Year() == now.Year() && stamp.YearDay() == now.YearDay() {
+		return stamp.Format("3:04 PM")
+	}
+	year, month, day := now.Date()
+	yesterday := time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC)
+	if stamp.Year() == yesterday.Year() && stamp.YearDay() == yesterday.YearDay() {
+		return "yesterday " + stamp.Format("3:04 PM")
+	}
+	return stamp.Format("Jan 2, 2006 at 3:04 PM")
 }
 
 func personalWorkstreamsPath() (string, error) {
