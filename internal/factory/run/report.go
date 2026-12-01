@@ -852,6 +852,13 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 	if it.State == factory.StateNew && it.Stream != nil && !it.Stream.Ended.IsZero() {
 		return nil
 	}
+	// A folder job already finished on its local branch ([LandInFolder]) stays
+	// finished: the worker that still held it when the person approved reports
+	// after the approval, and that report neither puts it back at the gate nor
+	// is refused, which would strand the worker's lease.
+	if factory.FolderOf(*it) != "" && it.State == factory.StateShipped && it.PullRequest == nil && it.Stream != nil && !it.Stream.Ended.IsZero() {
+		return nil
+	}
 	// A paused drive releases its lease without ending the saved run. A
 	// resume already queued by the person must survive that release too.
 	if state == factory.StateNew && (storedPaused(*it) || it.State == factory.StateQueued) {
@@ -908,8 +915,9 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 			return nil
 		}
 		// A folder job's worker ships it locally ([finishInFolder]); there
-		// is no proof approval for the factory to hold it to.
-		if factory.FolderOf(*it) == "" && (factory.NeedsPublishApproval(*it) || len(it.Proof) == 0 || !clean(*it)) {
+		// is no proof approval for the factory to hold it to, except in
+		// Manual, which holds every job there ([factory.FolderWaitsForApproval]).
+		if (factory.FolderOf(*it) == "" || factory.FolderWaitsForApproval(*it)) && (factory.NeedsPublishApproval(*it) || len(it.Proof) == 0 || !clean(*it)) {
 			return fmt.Errorf("job requires proof approval")
 		}
 		landItem(it, now)
@@ -949,6 +957,22 @@ func finishInFolder(it *factory.Item, dir string, now time.Time) bool {
 	return true
 }
 
+// LandInFolder is the person's approval of a folder job held at its proof
+// gate ([factory.FolderWaitsForApproval]): the proof gate's own check and
+// mark ([approveStored]), then the job finished on its local branch. Nothing
+// is published.
+func LandInFolder(it *factory.Item, edited bool, now time.Time) error {
+	dir := factory.FolderOf(*it)
+	if dir == "" || it.PullRequest != nil {
+		return fmt.Errorf("%s is not a job on a folder of this computer", it.Ref())
+	}
+	if err := approveStored(it, edited, now); err != nil {
+		return err
+	}
+	finishInFolder(it, dir, now)
+	return nil
+}
+
 // JobBranch is the branch a job's work is on: the one its worktree recorded,
 // else the name it would be given.
 func JobBranch(it factory.Item) string {
@@ -967,7 +991,10 @@ func landItem(it *factory.Item, now time.Time) bool {
 	// to wait on. The work stays on the job's own branch in that folder with
 	// its proof beside it, and the job is done; a pull request is a separate,
 	// later choice ("Open a pull request", factory.FolderGitHub).
-	if dir := factory.FolderOf(*it); dir != "" && it.PullRequest == nil {
+	// Manual holds it at its proof approval as it holds every job
+	// ([factory.FolderWaitsForApproval]); the approval lands it on that
+	// branch ([LandInFolder]).
+	if dir := factory.FolderOf(*it); dir != "" && it.PullRequest == nil && !factory.FolderWaitsForApproval(*it) {
 		return finishInFolder(it, dir, now)
 	}
 	it.State = factory.StateLanded

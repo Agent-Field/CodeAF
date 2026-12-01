@@ -594,9 +594,16 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		if err := run.CheckWriteAccess(*it, "publish"); err != nil {
 			return false, err
 		}
-		trailer, err := d.trailer(id, it.HeadCommit)
+		trailer, err := d.consent(id, it.HeadCommit)
 		if err != nil {
 			return false, err
+		}
+		folder := factory.FolderWaitsForApproval(*it)
+		if run.LocalApproval(trailer) && !folder {
+			return false, run.ErrLocalApproval
+		}
+		if !run.ValidTrailer(trailer) && !run.LocalApproval(trailer) {
+			return false, run.ErrNoApproval
 		}
 		if it.Cap > 0 && factory.JobLifetimeSpent(*it) >= it.Cap {
 			return false, fmt.Errorf("job budget reached; raise Budget before publishing")
@@ -604,8 +611,13 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		if err := factory.CheckAutomaticApproval(*it); err != nil {
 			return false, err
 		}
-		if run.TrailerCommit(trailer) != it.HeadCommit {
+		if trailerCommit(trailer) != it.HeadCommit {
 			return false, publish.ErrCommitChanged
+		}
+		// A FOLDER JOB MANUAL HELD IS APPROVED WHERE IT IS: it lands on its
+		// local branch and nothing is published, so no worker is signalled.
+		if folder {
+			return true, run.LandInFolder(it, edited, now)
 		}
 		if it.PublishStatus != nil && it.PublishStatus.State == "failed" {
 			it.State = factory.StateQueued
@@ -629,7 +641,8 @@ func (d *Doors) SignOff(id int, edited bool) (bool, error) {
 		signal(doc, id, Signal{Verb: SignalPublish, Words: trailer})
 		return true, nil
 	})
-	if err != nil || edited {
+	// A folder job landed where it is published nothing, and offers no habit.
+	if err != nil || edited || repo == "" {
 		return false, err
 	}
 	return run.HabitDue(d.desk.store, repo), nil
@@ -667,21 +680,24 @@ func (d *Doors) Merge(id int, m factory.MergeRun) error {
 	})
 }
 
-// trailer is the job's recorded approval as its trailer line, read from the
-// record beside the desk's store: the one consent a publish may cite.
-func (d *Doors) trailer(id int, commit string) (string, error) {
+// consent is the job's recorded approval as its trailer line, read from the
+// record beside the desk's store: the one consent a publish may cite, or
+// this computer's approval of a folder job ([run.LocalApproval]), which only
+// lands it. The sign-off door decides which it may use.
+func (d *Doors) consent(id int, commit string) (string, error) {
 	history, err := record.Open(d.desk.store, record.Options{})
 	if err != nil {
 		return "", err
 	}
-	trailer, err := history.TrailerFor(context.Background(), id, commit)
-	if err != nil {
-		return "", err
+	return history.TrailerFor(context.Background(), id, commit)
+}
+
+// trailerCommit is the approved head a consent names, either kind.
+func trailerCommit(trailer string) string {
+	if parts := strings.Fields(trailer); len(parts) == 4 && (run.ValidTrailer(trailer) || run.LocalApproval(trailer)) {
+		return parts[3]
 	}
-	if !run.ValidTrailer(trailer) {
-		return "", run.ErrNoApproval
-	}
-	return trailer, nil
+	return ""
 }
 
 // SendBack queues a landed job again with one more step, prove.

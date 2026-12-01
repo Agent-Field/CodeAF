@@ -24,13 +24,19 @@ type AppTaskView struct {
 	ID, Parent, Title, Brief, State, Model, Origin, Result string
 	Group                                                  string
 	Waits                                                  []string
-	Deadline                                               time.Time
-	Held                                                   bool
-	Cap, Spent                                             float64
-	Step                                                   int
-	Files                                                  []string
-	Notes                                                  []AppTaskNote
-	WorkLog                                                []string
+	// Waiting is why a task that has not started yet waits, in a person's
+	// words ([taskWaitingWords]); "" for a task nothing holds.
+	Waiting string
+	// RetriedAs is the task that took a retried run row's work on
+	// ([Agent.retryRunRow]); "" for a row nobody retried.
+	RetriedAs  string
+	Deadline   time.Time
+	Held       bool
+	Cap, Spent float64
+	Step       int
+	Files      []string
+	Notes      []AppTaskNote
+	WorkLog    []string
 	// Steps is the task's work AS FACTS, oldest first and bounded
 	// (task_app_steps.go). WorkLog stays beside it as the worded tail a model
 	// reads; a surface that groups, folds and times steps reads this, because
@@ -335,6 +341,13 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		}
 		for _, id := range node.dependsOn {
 			view.Waits = append(view.Waits, strconv.FormatUint(id, 10))
+		}
+		if node.state == TaskQueued && node.held != "" {
+			why := ""
+			if node.held == waitingMachineBusy {
+				why = graph.governor.heldWhy()
+			}
+			view.Waiting = taskWaitingWords(node.held, why)
 		}
 		if len(view.Files) == 0 {
 			view.Files = append([]string{}, node.wrote...)

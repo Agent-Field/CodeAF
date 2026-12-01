@@ -875,10 +875,10 @@ func (a *Agent) startDeferredBeltRun(ctx context.Context, engine RunEngine, g *T
 	// saying stop, and until this cancel was kept nothing could say it (stoprun.go).
 	runCtx, cut := context.WithCancel(ctx)
 	born := a.taskClockNow()
-	waiting := ""
+	waiting, why := "", ""
 	var machineHeld map[string]bool
 	if held {
-		waiting = waitingMachineBusy
+		waiting, why = waitingMachineBusy, admissionHeldWhy(admission)
 		machineHeld = map[string]bool{planStoreID(storeID): true}
 	}
 	run := &beltRun{
@@ -897,7 +897,7 @@ func (a *Agent) startDeferredBeltRun(ctx context.Context, engine RunEngine, g *T
 	a.publishRunRow(g, TaskNotice{
 		ID: id, Title: title, State: TaskQueued, Program: programName(via), Remote: cloneTaskRemote(run.remote), Computer: run.taskComputerName(),
 		PlanTask: planStoreID(storeID), Crew: run.crewDecision(), CrewState: a.initialCrewRecord(run),
-		Model: run.crewWorker(), Waiting: waiting,
+		Model: run.crewWorker(), Waiting: waiting, WaitingWhy: why,
 		PendingRun: &PendingRunRecord{WorkspaceSet: stand.workspaceSet, Brief: given, Ground: stand.dir, Mode: stand.mode, Asked: asked},
 	})
 	go a.driveBeltRun(runCtx, engine, run, RunSpec{})
@@ -1626,9 +1626,9 @@ func (a *Agent) setBeltRunMachineHold(run *beltRun, ids []string) {
 	run.machineHeld = held
 	a.beltMu.Unlock()
 	if g := a.graph(); g != nil {
-		waiting := ""
+		waiting, why := "", ""
 		if len(held) != 0 {
-			waiting = waitingMachineBusy
+			waiting, why = waitingMachineBusy, admissionHeldWhy(run.admission)
 		}
 		a.beltMu.Lock()
 		pending := run.pending
@@ -1639,7 +1639,7 @@ func (a *Agent) setBeltRunMachineHold(run *beltRun, ids []string) {
 			state, started = TaskQueued, time.Time{}
 		}
 		a.publishRunRow(g, TaskNotice{ID: run.row, Title: run.title, State: state,
-			StartedAt: started, PlanTask: planStoreID(run.root), Waiting: waiting})
+			StartedAt: started, PlanTask: planStoreID(run.root), Waiting: waiting, WaitingWhy: why})
 	}
 }
 
@@ -1809,7 +1809,9 @@ func (a *Agent) installBeltRun(g *TaskGraph, run *beltRun) {
 // halfway through would send the place back to guessing by title exactly when
 // the work ended, which is the moment a person goes looking for its page.
 func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
-	notice.Retryable = false // This row uses appRunAction, which has no retry road.
+	// Retry on a run row is appRunAction's own road, offered exactly as the
+	// app's saved read offers it ([runRowOffersRetry]); the flag a run family
+	// sets for its empty opening is not a run row's.
 	notice = carryRunRow(g, notice)
 	notice = a.sourcedRunRow(g, notice)
 	notice.Dismissed = notice.State == TaskFailed && !notice.Stopped && notice.Ending != TaskEndingStopped && g.isDismissed(strconv.FormatUint(notice.ID, 10))
@@ -1830,12 +1832,15 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 			notice.RanElsewhere = kept.RanElsewhere
 		}
 	}
+	notice.Program = keptRunProgram(g, notice)
+	// Check the carried program and plan identity before deciding whether
+	// Retry is available.
+	notice.Retryable = a.runRowOffersRetry(notice)
 	if crew := a.crews.get(notice.ID); crew != nil {
 		crew.persistMu.Lock()
 		defer crew.persistMu.Unlock()
 		notice.CrewState = crew.record()
 	}
-	notice.Program = keptRunProgram(g, notice)
 	if notice.Elapsed == 0 {
 		notice.Elapsed = runSpan(notice.StartedAt, notice.EndedAt)
 	}
@@ -1859,7 +1864,7 @@ func (a *Agent) publishRunRow(g *TaskGraph, notice TaskNotice) {
 // carryRunRow preserves the durable identity fields across partial updates.
 // Pending admission survives queued updates only; a started run sheds it.
 func carryRunRow(g *TaskGraph, notice TaskNotice) TaskNotice {
-	if notice.Copy == nil || notice.PlanTask == "" || notice.Crew == nil || notice.CrewState == nil {
+	if notice.Copy == nil || notice.PlanTask == "" || notice.Crew == nil || notice.CrewState == nil || notice.Brief == "" || notice.State.settled() && notice.RetriedAs == 0 {
 		for _, kept := range g.runRows(notice.ID) {
 			if kept.ID != notice.ID {
 				continue
@@ -2685,11 +2690,11 @@ func (a *Agent) publishJoinedRunRows(g *TaskGraph, run *beltRun) {
 		if task == nil {
 			continue
 		}
-		notice.State, notice.Waiting = TaskRunning, ""
+		notice.State, notice.Waiting, notice.WaitingWhy = TaskRunning, "", ""
 		if terminalStoreStatus(task.Status) {
 			notice = settledJoinedNotice(notice, task)
 		} else if pending {
-			notice.State, notice.Waiting = TaskQueued, waitingMachineBusy
+			notice.State, notice.Waiting, notice.WaitingWhy = TaskQueued, waitingMachineBusy, admissionHeldWhy(run.admission)
 		}
 		a.publishRunRow(g, notice)
 	}
@@ -3057,6 +3062,18 @@ func carryRunIdentity(notice, kept TaskNotice) TaskNotice {
 	}
 	if notice.Crew == nil && kept.Crew != nil {
 		notice.Crew = kept.Crew
+	}
+	// THE INSTRUCTIONS AND THE RETRY ARE THE RUN'S FOR LIFE too: a stop that
+	// publishes a bare notice must not leave a row that cannot say it can be
+	// retried, nor one that forgets which run took its work on.
+	if notice.Brief == "" {
+		notice.Brief = kept.Brief
+		if notice.Brief == "" && kept.PendingRun != nil {
+			notice.Brief = kept.PendingRun.Brief
+		}
+	}
+	if notice.RetriedAs == 0 {
+		notice.RetriedAs = kept.RetriedAs
 	}
 	return notice
 }

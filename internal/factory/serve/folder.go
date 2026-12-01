@@ -23,6 +23,39 @@ func (h *Handler) folderDoor() bool {
 	return h.mode() == api.FactorySolo && h.config.Store != nil && h.seam.Launch != nil
 }
 
+// localFolderApprover says the caller approves as the person at this
+// computer: a Personal factory with no forge login for them, a Manual folder
+// job waiting for its PROOF's approval (a start, plan or step approval still
+// needs a forge handle), and a caller that IS on this computer
+// ([Handler.onThisComputer]). No agent and no runner is ever this person. An
+// approval made this way is recorded as this computer's ([record.ActorComputer])
+// and lands the job on its local branch; no publish door accepts it.
+func (h *Handler) localFolderApprover(r *http.Request, it factory.Item) bool {
+	if h.mode() != api.FactorySolo || it.State != factory.StateLanded || !factory.FolderWaitsForApproval(it) {
+		return false
+	}
+	if _, agent := agentCallOf(r); agent || r.Context().Value(workerKey{}) != nil {
+		return false
+	}
+	return h.onThisComputer(r)
+}
+
+// onThisComputer says the request comes from this computer's person, by where
+// it comes from and not only by what it holds: a loopback peer that is the
+// app's private listener presenting its host token, or a trusted loopback peer
+// presenting no credential at all. The factory's token held on another
+// machine is not this computer.
+func (h *Handler) onThisComputer(r *http.Request) bool {
+	if !loopbackRequest(r) {
+		return false
+	}
+	if h.config.ServedBy == "app" {
+		return h.floorToken(bearer(r))
+	}
+	_, cookieErr := r.Cookie(accessCookieName)
+	return bearer(r) == "" && cookieErr != nil && h.loopbackOwner(r)
+}
+
 // folderJob turns a new job's folder into its place: the top of the git
 // repository the folder is in, written as the job's repository. It refuses,
 // in one sentence, a folder on an organization's factory, a folder beside a

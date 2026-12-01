@@ -91,6 +91,7 @@ A machine with no factory set up has none of this: the chat's factory tools are 
 On the factory that runs on this computer (Personal), Factory › New job can point a job at a folder instead of a repository: open the Repo field, pick **A folder on this computer…** and choose a folder that holds a git repository (a folder inside one works on the whole repository). The job runs the same steps in its own worktree on its own branch, so your checkout and its uncommitted changes are never touched.
 
 - **It finishes on a local branch.** After its proof the job is done and says "Finished on branch <branch> in <folder>. Nothing was pushed." There is no publish approval: nothing leaves the computer.
+- **In Manual it waits for your proof approval first**, as every job does in Manual. Approving it finishes it on its local branch with the same words; nothing is pushed or published, and the approval is recorded like any other.
 - **Open a pull request** is offered on the finished job only when the folder's `origin` is on GitHub and GitHub is connected. It pushes the job's branch (never forced, your checkout untouched) and opens a draft pull request. Otherwise the button is absent; asked anyway: "A pull request needs the folder to have a GitHub remote and GitHub to be connected."
 - **Refusals**: "<folder> isn't a git repository · pick the folder that holds one." A folder that later moved or lost its repository: "the folder is gone or no longer holds a git repository."
 - **No GitHub needed.** A folder job runs with GitHub not connected: the runner on this computer attaches under the local name `this-computer`, used only while GitHub is not connected, and takes the job. GitHub is needed only for jobs on GitHub repositories and for Open a pull request. Factory setup's first step has **Skip GitHub for now**, which opens the Factory on this computer without connecting.
@@ -1790,6 +1791,10 @@ A range covering only the second run therefore includes money from the first
 run too. These are job totals placed in a range, not exact call totals for that
 range. Earlier spending without a kept model split appears as unknown. The
 daily spending rail keeps its existing reading.
+
+A Personal job on a folder on this computer counts like any other, under the
+folder's own name (its last part), never its path. Two folders with the same
+name share one line.
 
 App job and queue reads show only saved spending. Ledger tags and workspace
 paths can be shared by jobs from different factories, so ledger recovery is

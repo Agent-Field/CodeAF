@@ -273,6 +273,10 @@ const (
 type Task struct {
 	// Retryable is supported by this task road. The actual request still validates admission.
 	Retryable bool `json:"retryable"`
+	// RetriedAs is the task that took this one's work on when the person
+	// retried it (a run row that failed or stopped starts its work again as a
+	// new task); absent until then. Announced by hello feature tasks.retried_as.
+	RetriedAs string `json:"retried_as,omitempty"`
 
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
@@ -304,6 +308,12 @@ type Task struct {
 	// a running task: the phase it is in, the gap it is closing, or what it
 	// is waiting on. It is empty when there is nothing to say.
 	Line string `json:"line,omitempty"`
+	// Waiting is why a task that has not finished is held before it starts, as
+	// a person reads it, with the setting that moves the hold when there is
+	// one ("Waiting for free memory · 900 MiB is free and a task starts with
+	// 1536 MiB (task.min_free_mb)"). Absent when nothing holds it and once the
+	// task has ended. Announced by hello feature tasks.waiting.
+	Waiting string `json:"waiting,omitempty"`
 	// The task as its own conversation (V65, V66): whether the person paused
 	// it, what it waits on and what waits on it, its model, its steps, cost and
 	// clock, who started it, its instructions, and its own tasks.
@@ -1099,6 +1109,12 @@ type (
 		ToolFacts
 	}
 	TurnDone struct {
+		// ClientID is the client_id of the message that started the turn,
+		// absent when it carried none ([FeatureTurnClientID]). A client that
+		// sends a conversation one piece of work under its own id settles that
+		// work by this id when the turn ends, with no turn bookkeeping of its own
+		// and no race with the send's answer.
+		ClientID     string                 `json:"client_id,omitempty"`
 		QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
 		Caveat       *TurnCaveat            `json:"caveat,omitempty"`
 		Usage        *TurnUsage             `json:"usage,omitempty"`

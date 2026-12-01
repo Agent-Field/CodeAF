@@ -40,7 +40,7 @@ func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 	out := api.SpendByRepo{From: q.Get("from"), To: q.Get("to"), TimeZone: zoneName(zone, os.LookupEnv, os.Readlink), Repos: []api.RepoSpend{}}
 	index := map[string]int{}
 	for _, it := range snap.Items {
-		repo := factory.RepoOf(it)
+		repo := spendRepo(it)
 		usd, in := factory.SpentIn(it, start, end)
 		if repo == "" || !in {
 			continue
@@ -57,6 +57,18 @@ func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(out.Repos, func(i, j int) bool { return out.Repos[i].Repo < out.Repos[j].Repo })
 	h.write(w, http.StatusOK, out)
+}
+
+// spendRepo is the name a job's spend is counted under: its owner/name
+// repository, or for a Personal job on a folder on this computer the folder's
+// own name ([factory.FolderName]), so its receipt is counted without its
+// absolute path leaving the machine in a spending answer. "" is a job with no
+// place, which no spending line counts.
+func spendRepo(it factory.Item) string {
+	if dir := factory.FolderOf(it); dir != "" {
+		return factory.FolderName(dir)
+	}
+	return factory.RepoOf(it)
 }
 
 // zoneName is loc's IANA name. "Local" names no zone, so it is resolved the

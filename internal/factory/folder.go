@@ -67,6 +67,14 @@ func FolderOf(it Item) string {
 	return filepath.Clean(strings.TrimSpace(it.Repo))
 }
 
+// FolderWaitsForApproval says a folder job holds at its proof approval like
+// any other job: Manual holds every job there, whatever its kind. Approving it
+// lands it on its local branch and publishes nothing. In every other mode a
+// folder job finishes where it lands, since nothing leaves the machine.
+func FolderWaitsForApproval(it Item) bool {
+	return FolderOf(it) != "" && it.PullRequest == nil && it.Autonomy == AutonomyManual
+}
+
 // FolderName is what a person calls the folder: its last part.
 func FolderName(dir string) string { return filepath.Base(filepath.Clean(dir)) }
 
