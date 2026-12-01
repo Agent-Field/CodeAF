@@ -563,6 +563,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.glance` | `{connection, timezone}` | `AfiGlance` |
 | `afi.sources.connect` | `{connection, space, source, rev}` | `{url, expires_at}` |
 | `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
 | `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
@@ -5637,6 +5638,18 @@ A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
 records `at`, `kind`, `paragraphs`, `references`, `input_revision`, `model` and
 `spend_usd`. Historical days use saved observations. A viewer who loses
 access to a referenced workstream stops receiving the affected day.
+
+Today's aside is read live, without a model and without recording anything:
+an engine whose hello carries `afi_glance` answers `afi.glance {connection,
+timezone}` (`GET /v1/afi/glance`) with `{date, timezone, counts: {needs_you,
+running, finished_today, didnt_finish_today, up_next}, order_runs: [{workstream,
+order, order_title?, run, task, title, state, at}], running: [{workstream, id,
+title, step?, spend_usd?, updated_at}]}`. Counts and `running` are the viewer's
+own tasks (theirs or everyone's) in the live workstreams they are in, read with
+each task list's own repository and hidden-task rules; `didnt_finish_today` is
+failed, interrupted or never reported back, last changed today. `order_runs`
+are the standing-order runs made today in those workstreams, whoever holds them,
+each with the state of the task it made.
 
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number

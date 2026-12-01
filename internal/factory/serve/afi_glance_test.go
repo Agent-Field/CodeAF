@@ -1,0 +1,65 @@
+package serve
+
+import (
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// AFI'S TODAY ASIDE, READ WITHOUT A MODEL: the signed-in person's tasks in
+// the workstreams they are in, counted by where they stand today, with
+// today's standing-order runs and what is running now.
+func TestAfiGlanceCountsTheViewersDay(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	mine := o.task(t, "abir", path, api.TaskCreate{Title: "Write notes", Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}})
+	o.task(t, "abir", path, api.TaskCreate{Title: "Plan", Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}})
+	o.task(t, "santosh", path, api.TaskCreate{Title: "Santosh's", Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "santosh"}, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	o.do(t, "abir", "PATCH", path+"/tasks/"+mine.ID, mine.Rev, map[string]any{"state": "done"}, 200, nil)
+
+	var g api.AfiGlance
+	o.do(t, "abir", "GET", "/v1/afi/glance?timezone=UTC", -1, nil, 200, &g)
+	if g.Date == "" || g.Timezone != "UTC" || g.Counts.FinishedToday != 1 || g.Counts.UpNext != 1 || g.Counts.NeedsYou != 0 || g.Counts.Running != 0 {
+		t.Fatalf("abir's glance = %+v", g)
+	}
+	o.do(t, "mia", "GET", "/v1/afi/glance?timezone=UTC", -1, nil, 200, &g)
+	if g.Counts != (api.AfiGlanceCounts{}) || len(g.Running) != 0 || len(g.OrderRuns) != 0 {
+		t.Fatalf("someone outside the workstream reads its tasks: %+v", g)
+	}
+	o.do(t, "abir", "GET", "/v1/afi/glance", -1, nil, 422, nil)
+	o.do(t, "abir", "GET", "/v1/afi/glance?timezone=Nowhere/City", -1, nil, 422, nil)
+}
+
+func TestAfiGlanceSortsEachTaskIntoItsPlace(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, loc)
+	today, yesterday := "2026-12-01T09:00:00Z", "2026-11-30T09:00:00Z"
+	me := factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}
+	spend := 0.42
+	tasks := []factory.WorkstreamTask{
+		{ID: "t1", WS: "ws", Title: "Asks me", State: factory.TaskNeeds, Owner: me, UpdatedAt: today},
+		{ID: "t2", WS: "ws", Title: "Shared ask", State: factory.TaskNeeds, Owner: factory.TaskOwner{Kind: factory.TaskOwnerEveryone}, UpdatedAt: today},
+		{ID: "t3", WS: "ws", Title: "Building", State: factory.TaskRunning, Owner: me, Step: "test", SpendUSD: &spend, UpdatedAt: today},
+		{ID: "t4", WS: "ws", Title: "Broke today", State: factory.TaskFailed, Owner: me, UpdatedAt: today},
+		{ID: "t5", WS: "ws", Title: "Broke yesterday", State: factory.TaskInterrupted, Owner: me, UpdatedAt: yesterday},
+		{ID: "t6", WS: "ws", Title: "Done yesterday", State: factory.TaskDone, Owner: me, DoneAt: yesterday},
+		{ID: "t7", WS: "ws", Title: "Someone else's", State: factory.TaskRunning, Owner: factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "mia"}, UpdatedAt: today},
+		{ID: "t8", WS: "ws", Title: "Morning brief", State: factory.TaskDone, Owner: factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "mia"}, DoneAt: today, CreatedAt: today,
+			CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_1", Run: 3}},
+		{ID: "t9", WS: "ws", Title: "Old brief", State: factory.TaskDone, CreatedAt: yesterday, CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_1", Run: 2}},
+	}
+	orders := map[string]string{"ws\x00or_1": "Morning brief"}
+	g := afiGlanceOf("abir", now, loc, tasks, orders)
+	want := api.AfiGlanceCounts{NeedsYou: 2, Running: 1, DidntFinishToday: 1}
+	if g.Date != "2026-12-01" || g.Counts != want {
+		t.Fatalf("counts = %+v, want %+v", g.Counts, want)
+	}
+	if len(g.Running) != 1 || g.Running[0].ID != "t3" || g.Running[0].Step != "test" || g.Running[0].SpendUSD == nil || *g.Running[0].SpendUSD != spend {
+		t.Fatalf("running = %+v", g.Running)
+	}
+	if len(g.OrderRuns) != 1 || g.OrderRuns[0].Task != "t8" || g.OrderRuns[0].Order != "or_1" || g.OrderRuns[0].OrderTitle != "Morning brief" ||
+		g.OrderRuns[0].Run != 3 || g.OrderRuns[0].State != factory.TaskDone {
+		t.Fatalf("order runs = %+v", g.OrderRuns)
+	}
+}

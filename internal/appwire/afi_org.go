@@ -4,9 +4,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 const (
@@ -15,7 +17,14 @@ const (
 	FeatureAfiTodayCapture      = "afi_today_capture"
 	FeatureAfiSources           = "afi_sources"
 	FeatureAfiSourceConnections = "afi_source_connections"
+	// FeatureAfiGlance is afi.glance: Today's aside read without a model.
+	FeatureAfiGlance = "afi_glance"
 )
+
+type afiGlanceParams struct {
+	OrgConn
+	Timezone string `json:"timezone"`
+}
 
 type afiSpaceParams struct {
 	OrgConn
@@ -143,6 +152,13 @@ func init() {
 		}
 		req := afiReadRequest("today/"+p.Date, p.Space, url.Values{"timezone": {p.Timezone}})
 		return afiOrgCall[factory.AfiToday](e, "afi.today.get", p.OrgConn, req)
+	})
+	methods["afi.glance"] = typed(func(e Engine, p afiGlanceParams) (*api.AfiGlance, error) {
+		if strings.TrimSpace(p.Timezone) == "" {
+			return nil, Errorf(CodeBadParams, "send an IANA timezone")
+		}
+		req := OrgRequest{Method: http.MethodGet, Path: "/v1/afi/glance?" + url.Values{"timezone": {p.Timezone}}.Encode()}
+		return afiOrgCall[api.AfiGlance](e, "afi.glance", p.OrgConn, req)
 	})
 	methods["afi.sources.connect"] = typed(func(e Engine, p afiSourceConnectionParams) (*factory.AfiConnectStart, error) {
 		req, err := afiWriteRequest(http.MethodPost, "sources/connect", p.Rev, p.AfiConnectionRequest)
