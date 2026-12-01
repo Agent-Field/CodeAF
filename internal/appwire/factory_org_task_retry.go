@@ -51,3 +51,17 @@ func init() {
 		return p.request("retry")
 	})
 }
+
+const FeatureWorkstreamTaskRetryOnFiles = "workstream_task_retry_on_files"
+
+type orgTaskRetryOnFilesParams struct {
+	orgTaskActionParams
+	api.TaskRetryOnFiles
+}
+
+func init() {
+	const method = "workstream.tasks.retry_on_files"
+	methods[method] = orgMethod[orgTaskRetryOnFilesParams, api.TaskRetryTriggerState](method, func(p orgTaskRetryOnFilesParams) (OrgRequest, error) {
+		return p.request("retry_on_files", p.TaskRetryOnFiles)
+	})
+}

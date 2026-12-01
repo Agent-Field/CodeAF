@@ -13,6 +13,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
@@ -106,6 +107,7 @@ func (p *appPricedOrganize) ProposeTeams(ctx context.Context, in session.TeamPro
 		p.app.locked(func() {
 			if quote := p.app.organizeQuote; quote != nil && quote.estimate.Approval == p.approval &&
 				p.app.now().Before(quote.estimate.ExpiresAt) && quote.input == digest {
+				in.QuoteID = quote.estimate.Approval
 				in.ApprovedPrice = &session.TeamProposalPrice{Model: quote.estimate.Model, USD: quote.estimate.USD}
 				p.app.organizeQuote = nil
 			}
@@ -134,6 +136,14 @@ func (p *appPricedOrganize) ProposeTeams(ctx context.Context, in session.TeamPro
 // appOrganizeError preserves the missing-role refusal across a hosted call,
 // whose existing error envelope carries a sentence rather than a Go sentinel.
 func appOrganizeError(err error) error {
+	var overrun *provider.QuoteOverrun
+	if errors.As(err, &overrun) {
+		return &appwire.Error{Code: appwire.CodeQuoteOverrun, Message: provider.ErrQuoteOverrun.Error(), Detail: overrun}
+	}
+	if provider.IsQuoteRefusal(err) {
+		return appwire.Errorf(appwire.CodeConflict, "%s", err)
+	}
+
 	if errors.Is(err, session.ErrNoNamingModel) || strings.Contains(err.Error(), session.ErrNoNamingModel.Error()) {
 		return appwire.Errorf(appwire.CodeNoNamingModel, "no naming model is set")
 	}

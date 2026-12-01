@@ -16,7 +16,7 @@ import (
 )
 
 type commentTurn struct {
-	ws, task, asker, chat, agent, model, text, title string
+	ws, task, asker, chat, agent, crew, model, text, title string
 }
 
 type commentQuote struct {
@@ -32,15 +32,15 @@ type commentQuotes struct {
 
 var errCommentApproval = errors.New("approve a current estimate for this exact comment")
 
-func (q *commentQuotes) take(token string, turn commentTurn, now time.Time, usd float64) error {
+func (q *commentQuotes) take(token string, turn commentTurn, now time.Time, usd float64) (float64, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	got, ok := q.items[token]
 	if !ok || got.turn != turn || !now.Before(got.expires) || usd > got.usd {
-		return errCommentApproval
+		return 0, errCommentApproval
 	}
 	delete(q.items, token)
-	return nil
+	return got.usd, nil
 }
 
 func (h *Handler) checkCommentTurn(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer, body api.TaskComment) (commentTurn, bool) {
@@ -70,7 +70,7 @@ func (h *Handler) checkCommentTurn(w http.ResponseWriter, r *http.Request, ws fa
 		h.fail(w, http.StatusConflict, line)
 		return commentTurn{}, false
 	}
-	return commentTurn{ws: ws.ID, task: r.PathValue("tid"), asker: person, chat: chat, agent: p.ID, model: body.Model, text: text}, true
+	return commentTurn{ws: ws.ID, task: r.PathValue("tid"), asker: person, chat: chat, agent: p.ID, crew: crewForPersona(p), model: body.Model, text: text}, true
 }
 
 func (h *Handler) commentTurnPrice(w http.ResponseWriter, r *http.Request, turn commentTurn, text string) (float64, bool) {
@@ -110,7 +110,8 @@ func (h *Handler) estimateTaskComment(w http.ResponseWriter, r *http.Request) {
 	}
 	turn.title = task.Title
 	usd, ok := h.commentTurnPrice(w, r, turn, turn.prompt())
-	if !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) {
+	if !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) ||
+		h.crewSpendRefused(w, h.checkCrewMonthlyCap(turn.crew, usd)) {
 		return
 	}
 	now := h.clock()

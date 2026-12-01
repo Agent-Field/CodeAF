@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -19,7 +20,8 @@ type ChatStartPayload appwire.ChatStartParams
 
 type appChatStartTransfer struct {
 	ChatStartPayload
-	Files []remote.WireFile `json:"uploaded_files,omitempty"`
+	Files        []remote.WireFile `json:"uploaded_files,omitempty"`
+	QuoteCeiling bool              `json:"quote_ceiling,omitempty"`
 }
 
 const chatStartFileBytes = 32 << 10
@@ -40,7 +42,7 @@ func decodeChatStartTransfer(raw []byte, into *appChatStartTransfer) error {
 // the originating machine's path.
 func (b *appBackend) chatStartTransfer(p appwire.ChatStartParams) (appChatStartTransfer, error) {
 	p.Attachments = slices.Clone(p.Attachments)
-	out := appChatStartTransfer{ChatStartPayload: ChatStartPayload(p)}
+	out := appChatStartTransfer{ChatStartPayload: ChatStartPayload(p), QuoteCeiling: true}
 	left := chatStartFileBytes
 	for i, source := range p.Attachments {
 		if source.Kind != appwire.AttachFile {
@@ -108,15 +110,18 @@ func checkChatStartAttachments(sources []appwire.AttachSource, files []remote.Wi
 	return bytes, nil
 }
 
-func (b *appBackend) createRemoteChat(ask appwire.CreateAsk, files []remote.WireFile) (appwire.Agent, error) {
-	if len(files) == 0 {
-		return b.CreateAgent(ask)
-	}
+func (b *appBackend) createRemoteChat(ask appwire.CreateAsk, files []remote.WireFile, quote *provider.QuoteBudget) (appwire.Agent, error) {
 	sources := ask.Attachments
-	ask.Attachments = nil
+	if len(files) > 0 {
+		ask.Attachments = nil
+	}
 	prep, err := b.prepareCreate(ask)
 	if err != nil {
 		return appwire.Agent{}, err
+	}
+	prep.firstQuote = quote
+	if len(files) == 0 {
+		return b.commitCreate(prep, "")
 	}
 	// Validate the non-file attachments before allocating a conversation.
 	kept := make([]appAttach, len(sources))

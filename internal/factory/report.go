@@ -5,6 +5,7 @@ import "time"
 // RunReport is a worker's incremental write, not a replacement item. Keeping the
 // identity and pipeline out of it preserves changes a person made meanwhile.
 type RunReport struct {
+	ModelQuote *JobModelQuote
 	FollowUp   *PRFollowUp
 	Change     *Change
 	ChangeBase string

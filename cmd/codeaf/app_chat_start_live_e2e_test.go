@@ -67,10 +67,15 @@ func chatStartLiveModel(t *testing.T) (string, *atomic.Int32) {
 }
 
 func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
-	base, calls := chatStartLiveModel(t)
+	if os.Getenv("CODEAF_LIVE_CHAT_START") != "1" {
+		t.Skip("set CODEAF_LIVE_CHAT_START=1 to verify with OpenRouter")
+	}
+	if liveFactoryKey == "" {
+		t.Fatal("the configured OpenRouter key is unavailable")
+	}
 	celltest.RequireEngine(t)
 	wakeEnvironment(t, e2TempDir(t))
-	t.Setenv("CODEAF_BASE_URL", base)
+	t.Setenv("CODEAF_BASE_URL", config.DefaultBaseURL)
 	t.Setenv("OPENROUTER_API_KEY", liveFactoryKey)
 	t.Setenv("CODEAF_REMOTE_CONTROL", "on")
 	t.Setenv("CODEAF_REMOTE_ROAD", "relay")
@@ -142,8 +147,8 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 	ask.Folder = workspace
 	ask.Attachments = []appwire.AttachSource{{Kind: "file", Path: picked}, {Kind: "paste", Text: "PAPAYA"}}
 	quote := machineCall[appwire.ChatStartResult](t, src.w, "chats.start", ask)
-	if plain.Estimate == nil || quote.Estimate == nil || quote.Estimate.USD <= plain.Estimate.USD || calls.Load() != 0 {
-		t.Fatalf("estimate = %+v after %d paid calls", quote, calls.Load())
+	if plain.Estimate == nil || quote.Estimate == nil || quote.Estimate.USD <= plain.Estimate.USD {
+		t.Fatalf("holder estimate = %+v, origin estimate = %+v", quote, plain)
 	}
 	ask.Approval = quote.Estimate.Approval
 	permit.Drive = &off
@@ -161,8 +166,8 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 	if err := os.WriteFile(picked, []byte("edited after the quote"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, failed := src.w.call("chats.start", ask); failed == nil || failed.Code != appwire.CodeConflict || calls.Load() != 0 {
-		t.Fatalf("changed upload start: %v after %d paid calls", failed, calls.Load())
+	if _, failed := src.w.call("chats.start", ask); failed == nil || failed.Code != appwire.CodeConflict {
+		t.Fatalf("changed upload start: %v", failed)
 	}
 	if err := os.WriteFile(picked, []byte(fileText), 0600); err != nil {
 		t.Fatal(err)
@@ -181,7 +186,7 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 		if frame.Event != appwire.EventTurnDone || json.Unmarshal(frame.Data, &done) != nil || done.Agent != got.Cell {
 			return false
 		}
-		if !done.OK {
+		if !done.OK || done.Usage == nil || done.Usage.CostUSD <= 0 || done.Usage.CostUSD > quote.Estimate.USD*1.25 {
 			t.Fatalf("remote first turn failed: %s", frame.Data)
 		}
 		return true
@@ -203,7 +208,7 @@ func TestLiveRemoteChatStartsOnItsOnlyHolder(t *testing.T) {
 	}
 	agents := machineCall[struct{ Agents []appwire.Agent }](t, dest.w, "agents.list", struct{}{})
 	for _, agent := range agents.Agents {
-		if agent.ID == got.Cell && agent.Workspace == appCanonical(workspace) && answered && attached && calls.Load() > 0 {
+		if agent.ID == got.Cell && agent.Workspace == appCanonical(workspace) && answered && attached {
 			return
 		}
 	}

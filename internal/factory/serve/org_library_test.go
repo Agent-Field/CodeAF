@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"time"
 
@@ -137,6 +138,11 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 	var paid atomic.Int32
 	var relay api.OrgLibraryPage
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/fixture/org-recall/endpoints" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"endpoints":[{"pricing":{"prompt":"0.00001","completion":"0.00002"}}]}}`))
+			return
+		}
 		if r.URL.Path != "/chat/completions" {
 			http.NotFound(w, r)
 			return
@@ -159,8 +165,18 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 	if _, err := o.st.SetOrgKey("openrouter", testOrgKey, "owner", o.h.clock().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
+	fixtureURL, err := url.Parse(model.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		clone := r.Clone(r.Context())
+		clone.URL.Scheme, clone.URL.Host = fixtureURL.Scheme, fixtureURL.Host
+		clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/api/v1")
+		return http.DefaultTransport.RoundTrip(clone)
+	})}
 	o.h.config.OrgRecallModel = func(context.Context, string) (provider.Config, catalog.TextRates, error) {
-		return provider.Config{Model: "fixture/org-recall", BaseURL: model.URL, APIKey: "fixture", HTTPClient: model.Client()}, catalog.TextRates{Input: 0.00001, Output: 0.00002}, nil
+		return provider.Config{Model: "fixture/org-recall", BaseURL: "https://openrouter.ai/api/v1", APIKey: "fixture", HTTPClient: transport}, catalog.TextRates{Input: 0.00001, Output: 0.00002}, nil
 	}
 	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Relay", Body: "## Port\nThe relay uses 8443."}, 201, &relay)
 	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Second relay", Body: "It uses 9443."}, 201, nil)

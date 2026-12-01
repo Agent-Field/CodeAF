@@ -96,6 +96,7 @@ const EveryRepo = "*"
 // Worker carries authenticated identity and repository-specific consent.
 // TakesUnassigned never grants access to a job that already has a person.
 type Worker struct {
+	ModelQuote      bool `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
@@ -104,6 +105,8 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// QuotedRetry is what this pull can enforce. Old workers leave it false.
+	QuotedRetry bool
 }
 
 // Options makes time deterministic in tests; a zero TTL uses DefaultTTL.
@@ -543,11 +546,21 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
+	if it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+		return false
+	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
 		return false
 	}
 	if factory.JobState(it) == "done" {
 		return false
+	}
+	if !worker.QuotedRetry && it.Stream != nil {
+		for _, ph := range it.Stream.Phases {
+			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
+				return false
+			}
+		}
 	}
 	if it.Recovery != nil && it.Recovery.State == "waiting" {
 		return false

@@ -1,10 +1,12 @@
 package serve
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,13 +21,17 @@ type taskRetryQuote struct {
 	wsRev            int
 	input            api.TaskRetry
 	fileRevs         []int
+	packet           string
+	sourceScopeKey   string
 	expires          time.Time
+	triggerID        string
 }
 
 func (q taskRetryQuote) matches(other taskRetryQuote) bool {
 	return q.ws == other.ws && q.task == other.task && q.person == other.person &&
-		q.rev == other.rev && q.wsRev == other.wsRev && q.input.Model == other.input.Model &&
+		q.rev == other.rev && q.wsRev == other.wsRev && q.sourceScopeKey == other.sourceScopeKey && q.input.Model == other.input.Model &&
 		q.input.CapUSD == other.input.CapUSD && q.input.Scope == other.input.Scope &&
+		slices.Equal(q.input.FileRequirements, other.input.FileRequirements) &&
 		slices.Equal(q.input.FileIDs, other.input.FileIDs) && slices.Equal(q.fileRevs, other.fileRevs)
 }
 
@@ -66,6 +72,10 @@ func (h *Handler) workstreamTaskRetry(w http.ResponseWriter, r *http.Request, es
 		h.fail(w, http.StatusUnprocessableEntity, "name a model, positive cap and project scope with at most 32 file IDs")
 		return
 	}
+	if len(input.FileRequirements) > 0 && (!estimate || len(input.FileIDs) > 0 || !cleanRetryRequirements(input.FileRequirements)) {
+		h.fail(w, http.StatusUnprocessableEntity, "estimate named retry files separately from explicit file IDs")
+		return
+	}
 	slices.Sort(input.FileIDs)
 	input.FileIDs = slices.Compact(input.FileIDs)
 	q := taskRetryQuote{ws: ws.ID, task: r.PathValue("tid"), person: v.Handle, rev: rev, wsRev: ws.Rev, input: input}
@@ -73,23 +83,31 @@ func (h *Handler) workstreamTaskRetry(w http.ResponseWriter, r *http.Request, es
 	if h.failed(w, err) {
 		return
 	}
+	tasks, err := h.readTasks(r, ws)
+	if h.failed(w, err) {
+		return
+	}
+	t, err := checkTaskRetry(tasks, q, taskActor(v, ws))
+	if h.taskRefused(w, err) {
+		return
+	}
+	if _, err := h.retryFiles(&q); h.taskRefused(w, err) {
+		return
+	}
+	q.packet, err = h.retryPacket(r.Context(), ws, t, &q)
+	if errors.Is(err, errRetryQuote) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	if h.taskRefused(w, err) {
+		return
+	}
 	if estimate {
-		tasks, err := h.readTasks(r, ws)
-		if h.failed(w, err) {
-			return
-		}
-		t, err := checkTaskRetry(tasks, q, taskActor(v, ws))
-		if h.taskRefused(w, err) {
-			return
-		}
-		if err := h.retryFiles(&q); h.taskRefused(w, err) {
-			return
-		}
-		h.quoteTaskRetry(w, r, ws, q, t)
+		h.quoteTaskRetry(w, r, ws, q)
 		return
 	}
 
-	result, err := h.applyTaskRetry(r, ws, v, jobs, q)
+	result, err := h.applyTaskRetry(ws, v, h.taskBy(r, v), jobs, q)
 	if errors.Is(err, errRetryQuote) {
 		h.fail(w, http.StatusConflict, err.Error())
 		return
@@ -121,31 +139,74 @@ func checkTaskRetry(tasks []factory.WorkstreamTask, q taskRetryQuote, actor fact
 	return t, nil
 }
 
-func (h *Handler) retryFiles(q *taskRetryQuote) error {
+func (h *Handler) retryFiles(q *taskRetryQuote) ([]factory.WorkstreamFile, error) {
 	if len(q.input.FileIDs) == 0 {
-		return nil
+		return nil, nil
+	}
+	scopes, err := h.projectReadScopes(q.ws)
+	if err != nil {
+		return nil, err
 	}
 	files, err := h.config.Store.WorkstreamFiles(q.ws)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	q.fileRevs = make([]int, 0, len(q.input.FileIDs))
+	selected := make([]factory.WorkstreamFile, 0, len(q.input.FileIDs))
 	for _, id := range q.input.FileIDs {
 		f, ok := files[id]
-		if !ok || f.DeletedAt != nil || f.Kind == factory.FileFolder {
-			return factory.TaskInvalid("each retry input must name a readable file in the project")
+		if !ok || f.DeletedAt != nil || f.Kind == factory.FileFolder || !scopes.allowsFile(f) {
+			return nil, factory.TaskInvalid("each retry input must name a readable file in the project")
 		}
 		q.fileRevs = append(q.fileRevs, f.Rev)
+		selected = append(selected, f)
 	}
-	return nil
+	return selected, nil
 }
 
-func retryInputs(ids []string) []factory.TaskBriefInput {
-	inputs := make([]factory.TaskBriefInput, 0, len(ids))
-	for _, id := range ids {
-		inputs = append(inputs, factory.TaskBriefInput{Kind: factory.TaskInputFile, ID: id, Why: "approved retry input"})
+// retryPacket captures the text before admission. An explicit input must read
+// successfully at the revision seen by the quote, and is rendered only once.
+func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, q *taskRetryQuote) (string, error) {
+	door := &agentDoor{h: h, id: ws.ID, asker: q.person}
+	sourceKey, err := door.ProjectSourceSessionKey(ctx)
+	if err != nil {
+		return "", err
 	}
-	return inputs
+	q.sourceScopeKey = sourceKey
+	inputs := make([]retryPacketInput, 0, len(q.input.FileIDs))
+	for i, id := range q.input.FileIDs {
+		part, name, rev, err := door.readFilePart(ctx, id, "File: ", " (approved retry input)")
+		if err != nil {
+			return "", factory.TaskInvalid("each retry input must name a readable file in the project")
+		}
+		if rev != q.fileRevs[i] {
+			return "", errRetryQuote
+		}
+		inputs = append(inputs, retryPacketInput{id: id, name: name, part: part})
+	}
+	events, err := h.config.Store.WorkstreamTaskEvents(ws.ID, t.ID)
+	if err != nil {
+		return "", err
+	}
+	var answers []string
+	seen := map[string]bool{}
+	for i := len(events) - 1; i >= 0 && len(answers) < 12; i-- {
+		e := events[i]
+		if e.Kind == factory.TaskEventAnswered && e.By.Kind == factory.TaskByPerson && e.Answer != "" {
+			if e.AskID != "" && seen[e.AskID] {
+				continue
+			}
+			answers = append(answers, cutRunes(e.Question, 400)+": "+cutRunes(e.Answer, 1000))
+			seen[e.AskID] = true
+		}
+	}
+	words := taskWords(t)
+	if len(answers) != 0 {
+		slices.Reverse(answers)
+		words += "\n\nAnswers already given by the task's people:\n- " + strings.Join(answers, "\n- ")
+	}
+	packet, _ := h.assembleTaskPacket(ctx, door, ws, t, words, inputs)
+	return packet, nil
 }
 
 func (h *Handler) retryBudget(ws factory.OrgWorkstream, cap float64) error {
@@ -158,15 +219,11 @@ func (h *Handler) retryBudget(ws factory.OrgWorkstream, cap float64) error {
 	return nil
 }
 
-func (h *Handler) quoteTaskRetry(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, q taskRetryQuote, t factory.WorkstreamTask) {
+func (h *Handler) quoteTaskRetry(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, q taskRetryQuote) {
 	if h.taskRefused(w, h.retryBudget(ws, q.input.CapUSD)) {
 		return
 	}
-	// The estimate uses the same packet as the run. The estimating door has
-	// no run task, so reading it does not change file usage or the task.
-	door := &agentDoor{h: h, id: ws.ID, asker: q.person}
-	packet, _ := h.taskPacket(r.Context(), door, t.ID, taskWords(t), retryInputs(q.input.FileIDs)...)
-	price, ok := h.commentTurnPrice(w, r, commentTurn{model: q.input.Model}, packet)
+	price, ok := h.commentTurnPrice(w, r, commentTurn{model: q.input.Model}, q.packet)
 	if !ok {
 		return
 	}
@@ -204,14 +261,13 @@ func (h *Handler) issueTaskRetryQuote(w http.ResponseWriter, q taskRetryQuote, p
 	}{h.factory, api.TaskRetryEstimate{QuoteID: id, USD: price, CapUSD: q.input.CapUSD, ExpiresAt: q.expires}})
 }
 
-func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v wsViewer, jobs map[int]factory.Item, q taskRetryQuote) (out api.TaskRetryResult, err error) {
+func (h *Handler) applyTaskRetry(ws factory.OrgWorkstream, v wsViewer, by factory.TaskEventBy, jobs map[int]factory.Item, q taskRetryQuote) (out api.TaskRetryResult, err error) {
 	if err := h.retryBudget(ws, q.input.CapUSD); err != nil {
 		return out, err
 	}
 	quotes := &h.taskRetryQuotes
 	quotes.Lock()
 	defer quotes.Unlock()
-	by := h.taskBy(r, v)
 	now := h.clock().UTC()
 	key := taskRunKey{ws.ID, q.task}
 	committed := make(chan bool, 1)
@@ -226,7 +282,15 @@ func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v ws
 		if err != nil {
 			return err
 		}
-		v.acc = h.access()
+		if q.triggerID != "" {
+			var joined bool
+			v, joined = h.triggerPerson(q.person)
+			if !joined {
+				return factory.ErrTaskNotStopper
+			}
+		} else {
+			v.acc = h.access()
+		}
 		if !exists || !v.canSee(fresh) {
 			return store.ErrTaskGone
 		}
@@ -244,12 +308,23 @@ func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v ws
 		if err != nil {
 			return err
 		}
-		if err := h.retryFiles(&q); err != nil {
+		expectedFiles := q.fileRevs
+		if _, err := h.retryFiles(&q); err != nil {
 			return err
 		}
-		approved, ok := quotes.items[q.input.QuoteID]
-		if !ok || !h.clock().Before(approved.expires) || !q.matches(approved) {
+		if !slices.Equal(expectedFiles, q.fileRevs) {
 			return errRetryQuote
+		}
+		if q.triggerID == "" {
+			if t.RetryTrigger != nil && t.RetryTrigger.State == "armed" {
+				return factory.TaskInvalid("cancel the armed retry before starting a different attempt")
+			}
+			approved, ok := quotes.items[q.input.QuoteID]
+			if !ok || !h.clock().Before(approved.expires) || !q.matches(approved) || approved.packet != q.packet {
+				return errRetryQuote
+			}
+		} else if err := h.checkRetryTrigger(fresh, t, q); err != nil {
+			return err
 		}
 		state, reason := factory.TaskRunning, ""
 		change, err := factory.ApplyPatch(t, factory.TaskPatch{State: &state, StateReason: &reason}, taskActor(v, fresh), by, all, h.newTaskID("te_"), now)
@@ -266,6 +341,11 @@ func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v ws
 		change.Task.Results = []factory.TaskResult{}
 		change.Task.Check, change.Task.Handoff = "", ""
 		change.Task.RetryActive = true
+		if q.triggerID != "" {
+			trigger := *t.RetryTrigger
+			trigger.State = "fired"
+			change.Task.RetryTrigger = &trigger
+		}
 		if err := keepTask(tw, change.Task, q.rev); err != nil {
 			return err
 		}
@@ -276,7 +356,7 @@ func (h *Handler) applyTaskRetry(r *http.Request, ws factory.OrgWorkstream, v ws
 		}
 		out = api.TaskRetryResult{Task: change.Task, Attempt: attempt}
 		run := pendingRun{key: key, ws: fresh, task: change.Task, starter: v.Handle, words: taskWords(t),
-			retry: &attempt, retryFileIDs: q.input.FileIDs, retryFileRevs: q.fileRevs, retryCommit: committed}
+			retry: &attempt, retryPacket: q.packet, retryScopeKey: q.sourceScopeKey, retryFileIDs: q.input.FileIDs, retryFileRevs: q.fileRevs, retryCommit: committed}
 		if err := h.launchTaskRetry(run); err != nil {
 			return err
 		}

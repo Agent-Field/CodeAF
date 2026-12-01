@@ -12,7 +12,7 @@ import (
 // TextRates are published US dollar rates per input token, output token, and
 // request. Input includes any higher published rate for cache tokens.
 type TextRates struct {
-	Input, Output, Request float64
+	Prompt, Input, Output, Request float64
 }
 
 // TextEndpointRates reads the highest rates on an OpenRouter-style endpoint
@@ -72,7 +72,10 @@ func TextEndpointRates(ctx context.Context, opts Options, id string) (TextRates,
 }
 
 func (r *TextRates) add(fields map[string]json.RawMessage) {
-	for _, key := range []string{"prompt", "input_cache_read", "input_cache_write"} {
+	if rate, ok := textRate(fields["prompt"]); ok {
+		r.Prompt = max(r.Prompt, rate)
+	}
+	for _, key := range []string{"prompt", "input_cache_read", "input_cache_write", "input_cache_write_1h"} {
 		if rate, ok := textRate(fields[key]); ok {
 			r.Input = max(r.Input, rate)
 		}

@@ -75,9 +75,11 @@ func (h *Handler) afiConnectedSource(r *http.Request, owner string, grant store.
 	default:
 		row.ReadScopes = conn.ReadScopes
 		if snapshot && row.Watch && row.ConnectionID == conn.ID {
-			token, err := h.afiSourceAccess(r.Context(), owner, row.Source, grant)
+			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+			defer cancel()
+			token, err := h.afiSourceAccess(ctx, owner, row.Source, grant)
 			if err == nil {
-				err = h.afiReadSource(r.Context(), token, row)
+				err = h.afiReadSource(ctx, token, row)
 			}
 			if err != nil {
 				row.Error = errAfiSourceRead.Error()
@@ -93,8 +95,15 @@ func (h *Handler) afiConnectedSource(r *http.Request, owner string, grant store.
 // Refresh is serialized so rotating credentials cannot be redeemed twice.
 // The save checks the grant again so revoke and replacement win over refresh.
 func (h *Handler) afiSourceAccess(ctx context.Context, owner, source string, want store.AfiSourceGrant) (string, error) {
-	h.afiRefresh.Lock()
-	defer h.afiRefresh.Unlock()
+	select {
+	case h.afiRefresh <- struct{}{}:
+		defer func() { <-h.afiRefresh }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	all, err := h.config.Store.AfiViewers()
 	if err != nil {
 		return "", err
@@ -235,7 +244,7 @@ func (h *Handler) afiCalendarEvents(ctx context.Context, token, zone string) ([]
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	end := start.AddDate(0, 0, 1)
 	query := url.Values{
-		"timeMin": {start.Format(time.RFC3339)}, "timeMax": {end.Format(time.RFC3339)}, "timeZone": {zone},
+		"timeMin": {start.Format(time.RFC3339)}, "timeMax": {end.Format(time.RFC3339)},
 		"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {"250"},
 		"fields": {"timeZone,nextPageToken,items(id,start(dateTime,date),end(dateTime,date))"},
 	}

@@ -121,6 +121,7 @@ func (a *Agent) holdProgramCeilings(run *beltRun, spec RunSpec) {
 // the working copy its workers share, the run's own words, the conversation's
 // two limits, and the provider its workers are seated on.
 type RunSpec struct {
+	SinglePart bool
 	// AgentDID is the conversation's agent DID, which each run worker hangs its
 	// task's fragment from (internal/run's workerDID). Empty names nobody.
 	AgentDID string
@@ -734,7 +735,13 @@ func (a *Agent) startOrJoinTaskRunVia(ctx context.Context, id uint64, title, bri
 // the crew, ready the folder, seed the store, prepare the copy, then publish
 // the running row and hand the run to its engine.
 func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *TaskGraph, path, storeID string, id uint64, title, brief string, stand taskStand, question string, via *delegate.Delegate, asked []string, admission RunAdmission) (bool, error) {
-	crew, folder, err := a.prepareBeltRunStart(ctx, id, title, brief, filepath.Dir(path), stand, via)
+	part, _ := ctx.Value(taskPartRetryContext{}).(*plandb.PartRetry)
+	var crew *taskCrew
+	var folder *ProgramFolder
+	var err error
+	if part == nil {
+		crew, folder, err = a.prepareBeltRunStart(ctx, id, title, brief, filepath.Dir(path), stand, via)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -750,6 +757,12 @@ func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *T
 	if err != nil {
 		folder.abandon()
 		return false, err
+	}
+	if part != nil {
+		if err := store.SetPartRetry(*part); err != nil {
+			discardUnstartedRunStore(store)
+			return false, err
+		}
 	}
 	if question = strings.TrimSpace(question); question != "" {
 		if _, err := store.Revise(store.RootID(), plandb.TaskPatch{Question: &question}); err != nil {
@@ -814,6 +827,17 @@ func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *T
 		Model: run.crewWorker(),
 	})
 	spec := a.beltRunSpec(run, given)
+	if part != nil {
+		spec.SinglePart, spec.OneModel, spec.Slots = true, part.Model, 1
+		spec.CostUSD, spec.CostCeiling = part.USD, nil
+		if prior := a.taskRunCost(run, runCostLeft(a.railCap(0), a.Usage().CostUSD)); prior > 0 {
+			spec.CostUSD = min(spec.CostUSD, prior)
+		}
+		prompt, completion, _ := a.partRetryPrice(part.Model)
+		guard := &SpendGuard{TaskCap: spec.CostUSD, TaskAction: "the approved part retry allowance is exhausted",
+			Price: func(string) (float64, float64, float64, bool) { return prompt, completion, 0, true }}
+		spec.CompleterFor = func(string) Completer { return guard.Wrap(part.Model, partRetryCompleter{agent: a, model: part.Model}) }
+	}
 	a.holdProgramCeilings(run, spec)
 	go a.driveBeltRun(runCtx, engine, run, spec)
 	return false, nil
@@ -1669,7 +1693,7 @@ func (a *Agent) openBeltRunStore(g *TaskGraph, path, rootID, title, brief string
 			return nil, nil, err
 		}
 		root := adopted.Task(adopted.RootID())
-		if adopted.RootID() != rootID || root == nil || terminalStoreStatus(root.Status) {
+		if adopted.RootID() != rootID || root == nil || root.PartRetry != nil || terminalStoreStatus(root.Status) {
 			_ = adopted.Close()
 			return nil, nil, errRunStoreGone
 		}
@@ -2178,7 +2202,9 @@ func (a *Agent) completeBeltRun(ctx context.Context, engine RunEngine, run *belt
 	// owns the short beltRunSummaryDeadline: refusal, malformed output, or a
 	// slow provider leaves the stored reading alone and cannot hold the run
 	// beyond that bound. RefreshRunSummary itself declines without a store.
-	if !a.beltRunQuiet(run) {
+	root := run.store.Task(run.root)
+	partOnly := root != nil && root.PartRetry != nil
+	if !partOnly && !a.beltRunQuiet(run) {
 		refreshCtx, cancelRefresh := context.WithTimeout(withCrewTask(ctx, run.crew), beltRunSummaryDeadline)
 		if run.remoteEngine == nil {
 			a.RefreshRunSummary(refreshCtx, run.root, time.Time{})
@@ -2194,7 +2220,9 @@ func (a *Agent) completeBeltRun(ctx context.Context, engine RunEngine, run *belt
 			g.planNote("the run's outcome note failed: " + err.Error())
 		}
 	}
-	a.deliverBeltRunLanding(run, summary, landing)
+	if !partOnly {
+		a.deliverBeltRunLanding(run, summary, landing)
+	}
 	a.settleBeltRun(run, summary, landing)
 	// AND WHAT ITS CHECKS PROVED is written while the store is still open
 	// (competence.go).
@@ -2365,6 +2393,9 @@ func (a *Agent) landBeltRun(ctx context.Context, engine RunEngine, run *beltRun)
 			g.planNote("the run's landing failed: " + err.Error())
 		}
 		return RunLanding{}
+	}
+	if root := run.store.Task(run.root); root != nil && root.PartRetry != nil {
+		return landing
 	}
 	return a.bringBeltRunHome(run, landing)
 }

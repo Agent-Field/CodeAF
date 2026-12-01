@@ -562,7 +562,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
 | `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
-| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
+| `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?, connection_id?, slack_filters?, timezone?}` | `AfiSource` |
 | `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
@@ -581,8 +581,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `project.templates.list` | `in.projectTemplatesListParams` | `api.ProjectTemplates` |
+| `project.templates.save` | `in.projectTemplateSaveParams` | `factory.ProjectTemplate` |
+| `project.templates.apply` | `in.projectTemplateApplyParams` | `api.ProjectTemplateResult` |
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
+| `project.factory_proofs` | `in.OrgWorkstreamParams` | `ProjectFactoryProofs` |
 | `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
 | `limits.scope_set` | `in.scopeLimitSetParams` | `ScopeLimit` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
@@ -699,6 +704,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
 | `factory.job_retry_estimate` | `in.orgJobRetryParams` | `api.TaskRetryEstimate` |
 | `factory.job_retry` | `in.orgJobRetryParams` | `json.RawMessage` |
+| `workstream.tasks.retry_on_files` | `in.orgTaskRetryOnFilesParams` | `api.TaskRetryTriggerState` |
 | `workstream.tasks.retry_estimate` | `in.orgTaskRetryParams` | `api.TaskRetryEstimate` |
 | `workstream.tasks.retry` | `in.orgTaskRetryParams` | `api.TaskRetryResult` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
@@ -1351,14 +1357,32 @@ The response adds `rev`, `currency`, `reset_at`, `alert_thresholds` and
 `at_cap_behavior` to the monthly cap fields above, plus an
 `active_alert_thresholds` list of percentages already reached. A stale revision or month
 refuses the write. Operators manage the organization cap. Project viewers
-can read their project's cap and editors can change it.
+can read their project's cap and editors can change it. Hello
+`crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
+The crew's owner can read and set the cap.
+Receipts attribute new hosted task and chat turns to the crew they ran under.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
-the access-checked project document and effective rules. With
+the access-checked project document and effective rules. Hello
+`project_agent_read_scope` adds `project.agent_read_scope {connection,id}`.
+Send `rev` and `scope` to save the allowlist, using null to clear the local
+scope. A scope contains `file_ids`, `repository_ids` and `collection_ids`.
+The server applies every ancestor's scope as well. The response includes
+`rev`, `scope` and `inherited`. The shared Library's collection ID is
+`organization-library`. Restricted projects use the server agent. The
+scope blocks web, recall and connector reads. Scoped turns open fresh model
+context, and each dispatch checks that the source policy and project access
+still admit the turn. With
 `project_factory_policy`, `project.factory_policy {connection,id}` reads the
 project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
 `manual_only`) to save. Manual only disables automatic merge dispatch for
-project jobs. The existing merge checks apply to manual merges.
+project jobs. The existing merge checks apply to manual merges. Hello
+`project_proof_routing` adds `proof_recipients` to the policy. The revisioned
+write accepts an optional replacement list of distinct handles who can see
+the project. An empty list turns off delivery. Selected recipients read
+`project.factory_proofs {connection,id}`, which returns
+`{proofs: [{job,title,claims}]}` after checking their current project and
+repository access. The server reads claims from the original job.
 
 `factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
@@ -3875,6 +3899,8 @@ The field is optional and does not indicate that provider keys can sync.
 | `tasks.resume` | `in.IDParams` | `Empty` |
 | `tasks.retry` | `in.IDParams` | `Empty` |
 | `tasks.routing.act` | `in.TaskRoutingActWire` | `TaskRoutingActResult` |
+| `tasks.rerun_part_estimate` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
+| `tasks.rerun_part` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
 | `tasks.routing.get` | `{changes, id}` | `TaskRoutingResult` |
 | `tasks.routing.options` | `in.IDParams` | `TaskRoutingOptionsResult` |
 | `tasks.since` | `{after, id}` | `Since` |

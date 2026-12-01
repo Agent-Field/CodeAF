@@ -138,3 +138,47 @@ func TestProjectMonthlySpendIncludesJobAttributedProjectReceipts(t *testing.T) {
 		t.Fatalf("project receipts = %v, want 0.12", limit.SpentUSD)
 	}
 }
+
+func TestCrewMonthlyCapAttributesNamedChatAndStopsNextTurn(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var turns []AgentTurn
+	o.serverMode(t, spaceRunner(0.50, &turns))
+	crew := o.agent(t, "santosh", "Review crew", "Review the draft.")
+	if _, err := o.st.EditOrgAgents(func(all factory.OrgAgents) error {
+		a := all[crew.ID]
+		a.Helper = "Check the evidence."
+		all[crew.ID] = a
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "santosh", "PUT", path+"/agents/"+crew.ID, -1, nil, 200, nil)
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Agent: crew.ID}, 201, &chat)
+	limits := "/v1/agents/" + crew.ID + "/limits"
+	o.do(t, "mia", "GET", limits, -1, nil, 404, nil)
+	var cap api.ScopeLimit
+	o.do(t, "santosh", "GET", limits, -1, nil, 200, &cap)
+	usd := 0.50
+	change := api.ScopeLimitPut{Month: cap.Month, LimitUSD: &usd}
+	o.do(t, "santosh", "PUT", limits, cap.Rev, change, 200, &cap)
+	o.do(t, "santosh", "PUT", limits, cap.Rev-1, change, 412, nil)
+	message := api.AgentMessageNew{Chat: chat.ID, Text: "Review the draft."}
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, message, 202, nil)
+	o.settle()
+	o.do(t, "santosh", "GET", limits, -1, nil, 200, &cap)
+	if cap.SpentUSD != usd || !cap.AtLimit {
+		t.Fatalf("crew cap receipt = %+v", cap)
+	}
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, message, 402, nil)
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Review one more draft", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByCrew, CrewID: crew.ID}})
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, map[string]any{"state": "running"}, 200, nil)
+	o.settle()
+	got := o.one(t, path, task.ID)
+	if got.Ask == nil || got.Ask.Title != "Crew monthly spending limit · keep going?" {
+		t.Fatalf("crew task did not ask at the cap: %+v", got.Ask)
+	}
+	if len(turns) != 1 {
+		t.Fatalf("crew ran %d turns, want 1", len(turns))
+	}
+}

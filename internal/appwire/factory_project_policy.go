@@ -9,6 +9,9 @@ import (
 // FeatureProjectFactoryPolicy advertises project merge restrictions.
 const FeatureProjectFactoryPolicy = "project_factory_policy"
 
+// FeatureProjectProofRouting advertises policy recipients and the proof delivery read.
+const FeatureProjectProofRouting = "project_proof_routing"
+
 type projectFactoryPolicyParams struct {
 	OrgWorkstreamParams
 	Rev *int `json:"rev"`
@@ -23,16 +26,21 @@ func init() {
 			return OrgRequest{}, err
 		}
 		path += "/factory-policy"
-		if p.Rev == nil && p.MergePolicy == "" {
+		if p.Rev == nil && p.MergePolicy == "" && p.ProofRecipients == nil {
 			return OrgRequest{Method: http.MethodGet, Path: path}, nil
 		}
 		if p.Rev == nil {
 			return OrgRequest{}, Errorf(CodeBadParams, "rev is required")
 		}
-		if p.MergePolicy != api.ProjectMergeInherit && p.MergePolicy != api.ProjectMergeManualOnly {
-			return OrgRequest{}, Errorf(CodeBadParams, "merge_policy must be inherit or manual_only")
+		if err := p.ProjectFactoryPolicyPut.Validate(); err != nil {
+			return OrgRequest{}, Errorf(CodeBadParams, "%s", err.Error())
 		}
 		rev, err := orgRev(*p.Rev, false)
 		return OrgRequest{Method: http.MethodPut, Path: path, IfMatch: rev, Body: p.ProjectFactoryPolicyPut}, err
+	})
+	const proofs = "project.factory_proofs"
+	methods[proofs] = orgMethod[OrgWorkstreamParams, api.ProjectFactoryProofs](proofs, func(p OrgWorkstreamParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.ID)
+		return OrgRequest{Method: http.MethodGet, Path: path + "/factory-proofs"}, err
 	})
 }

@@ -544,7 +544,8 @@ type Job struct {
 	// FactoryModel is the factory's default model the job was last queued
 	// under (factory.Spending), which a step that names no model, on a job
 	// that names none, runs on; absent when the factory sets none.
-	FactoryModel string `json:"factory_model,omitempty"`
+	FactoryModel string                 `json:"factory_model,omitempty"`
+	ModelQuote   *factory.JobModelQuote `json:"model_quote,omitempty"`
 	// RunsOn is THE model the job's current or next conversation step runs on,
 	// and the rung that named it ([factory.StepModel], the same resolution the
 	// runner opens the step on). Absent when this factory cannot know it: no
@@ -1017,8 +1018,10 @@ type Step struct {
 	// Files is the plan answer. An explicit empty list stays (it means unknown,
 	// and prose can't fill it in). With no list the field is left out, as an
 	// older factory refuses unknown fields.
-	Files        []string                  `json:"files,omitzero"`
-	RoundLimit   int                       `json:"round_limit,omitempty"`
+	Files      []string `json:"files,omitzero"`
+	RoundLimit int      `json:"round_limit,omitempty"`
+	// RetryModel crosses on worker admission only.
+	RetryModel   string                    `json:"retry_model,omitempty"`
 	Verification *factory.StepVerification `json:"verification,omitempty"`
 	Tests        *factory.TestCounts       `json:"tests,omitempty"`
 	StepDef

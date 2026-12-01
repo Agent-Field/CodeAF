@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -796,6 +797,10 @@ func summaryPatience(address, source string) float64 {
 // missing default-service key moved the call onto the live seat; asking the pool
 // a second time afterwards could observe a different model or source set.
 func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose, messages []ai.Message, model string, options ...ai.Option) (*ai.Response, string, error) {
+	ctx, quoteErr := a.withJobModelQuote(ctx)
+	if quoteErr != nil {
+		return nil, model, quoteErr
+	}
 	a.refreshResponsePatience()
 	// Job ownership also covers personal manager turns and reopened stages.
 	// Keep recovery on the call so shared clients retain ordinary refusals.
@@ -809,6 +814,13 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	// (taskcrew.go's [Agent.healthyModel]).
 	if _, paired := requestConversationModels(ctx); !paired && (!a.foregroundModelCall(purpose) || a.automaticModelsAllowed()) {
 		model = a.healthyModel(ctx, purpose, model)
+	}
+	var required string
+	if job, ok := a.jobBudgetOf().(interface{ QuotedRetryModel() string }); ok {
+		required = job.QuotedRetryModel()
+		if required != "" && model != required {
+			return nil, model, errors.New("the approved Factory retry model is unavailable")
+		}
 	}
 	if purpose != purposeTurn && !a.config.dailyModelExempt(model) {
 		if err := DailyLimitReached(a.config); err != nil {
@@ -850,6 +862,15 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	client, wire, called, service, err := a.completerWithService(model)
 	if err != nil {
 		return nil, called, err
+	}
+	if required != "" {
+		if called != required {
+			if helper != nil {
+				helper.after(ctx, model, nil, held, &reservation)
+			}
+			return nil, called, errors.New("the approved Factory retry model is unavailable")
+		}
+		ctx = provider.WithRequiredModel(ctx, wire)
 	}
 	if _, paired := requestConversationModels(ctx); a.foregroundModelCall(purpose) && (paired || !a.automaticModelsAllowed()) && called != model {
 		return nil, called, fmt.Errorf("fixed model %s is unavailable; refusing automatic substitution with %s", model, called)
@@ -929,6 +950,12 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if helper != nil {
 		helper.after(ctx, model, response, held, &reservation)
 		crewTaskOf(ctx).addHelperSpend(response)
+	}
+	if err != nil && response != nil && provider.QuoteBudgetFrom(ctx) != nil {
+		if provider.BillingSinkFrom(ctx) == nil && response.Usage != nil {
+			a.addUsageAs(response, actual, 1, string(purpose), true, false, detachedUsageFrom(ctx))
+		}
+		return nil, called, err
 	}
 	return response, called, err
 }

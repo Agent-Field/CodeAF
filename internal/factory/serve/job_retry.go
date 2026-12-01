@@ -9,6 +9,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -31,12 +32,27 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			h.fail(w, http.StatusForbidden, "retry needs a signed-in person")
 			return
 		}
-		rev, err := h.config.Store.Revision(it.ID)
+		it, rev, err := h.config.Store.GetWithRevision(it.ID)
 		if h.failed(w, err) {
+			return
+		}
+		visible := h.repoVisible(r, itemRepo(it)) && h.jobVisible(r, it)
+		if h.authFailed(w, r) {
+			return
+		}
+		if !visible {
+			h.fail(w, http.StatusNotFound, "job not found")
+			return
+		}
+		if !h.mayChangeJob(w, r, it, "retry") || !h.owns(w, r, it) || h.refuseOff(w, factory.RepoOf(it), factory.JobState(it)) {
 			return
 		}
 		if rev != *body.Rev {
 			h.fail(w, http.StatusPreconditionFailed, "the job changed; read it again")
+			return
+		}
+		if !quoteCapableJob(it) {
+			h.fail(w, http.StatusConflict, "this job uses a model path without an enforceable quote ceiling")
 			return
 		}
 		if it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(it) || factory.RecoveryPaused(it) {
@@ -59,6 +75,9 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			if at := factory.StageIndex(it.Stages, it.Failure.Step); at >= 0 {
 				text += "\n" + it.Stages[at].Ask
 			}
+			if err := run.RetryFailedStep(&it, body.Model, body.CapUSD, h.clock()); h.failed(w, err) {
+				return
+			}
 			price, ok := h.commentTurnPrice(w, r, commentTurn{model: body.Model}, text)
 			if !ok {
 				return
@@ -76,7 +95,7 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 		quotes := &h.taskRetryQuotes
 		quotes.Lock()
 		approved, found := quotes.items[body.QuoteID]
-		err = lease.NewDoors(h.workers.desk).RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, func(now time.Time) error {
+		err = lease.NewDoors(h.workers.desk).RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, body.QuoteID, func(now time.Time) error {
 			if !found || !now.Before(approved.expires) || !q.matches(approved) {
 				return errRetryQuote
 			}
@@ -96,4 +115,17 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 			h.finish(w, err)
 		}
 	}
+}
+
+// A provider dispatcher cannot meter work sent to an external reasoner.
+func quoteCapableJob(it factory.Item) bool {
+	if it.RunOn != "" {
+		return false
+	}
+	for _, stage := range it.Stages {
+		if stage.Kind == factory.StageAgentField {
+			return false
+		}
+	}
+	return true
 }

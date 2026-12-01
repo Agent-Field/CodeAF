@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS spend (
 	job  INTEGER NOT NULL DEFAULT 0,
 	chat TEXT NOT NULL DEFAULT '',
 	key  TEXT NOT NULL DEFAULT '',
-	asker TEXT NOT NULL DEFAULT ''
+	asker TEXT NOT NULL DEFAULT '',
+	crew TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS spend_ws ON spend (ws);
 CREATE UNIQUE INDEX IF NOT EXISTS spend_key ON spend (ws, key) WHERE key <> '';
@@ -166,7 +167,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -182,7 +183,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
-	if err := addSpendAsker(db); err != nil {
+	if err := addSpendAttribution(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -418,7 +419,7 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 					return err
 				}
 				for _, q := range []string{
-					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM page_versions WHERE ws = ?`,
+					`DELETE FROM workstreams WHERE id = ?`, `DELETE FROM project_templates WHERE space = ?`, `DELETE FROM page_versions WHERE ws = ?`,
 					`DELETE FROM parts WHERE ws = ?`, `DELETE FROM spend WHERE ws = ?`,
 					`DELETE FROM object_follows WHERE ws = ?`, `DELETE FROM follow_summaries WHERE ws = ?`, `DELETE FROM afi_settings WHERE ws = ?`, `DELETE FROM afi_permission_audit WHERE ws = ?`, `DELETE FROM afi_turn_documents WHERE ws = ?`, `DELETE FROM afi_turn_files WHERE ws = ?`, `DELETE FROM afi_turn_tasks WHERE ws = ?`, `DELETE FROM task_deletions WHERE ws = ?`, `DELETE FROM tasks WHERE ws = ?`, `DELETE FROM task_events WHERE ws = ?`, `DELETE FROM task_reads WHERE ws = ?`, `DELETE FROM task_follows WHERE ws = ?`,
 					`DELETE FROM page_comments WHERE ws = ?`, `DELETE FROM page_comment_reads WHERE ws = ?`, `DELETE FROM workstream_order_trust_events WHERE ws = ?`, `DELETE FROM workstream_orders WHERE ws = ?`,
@@ -742,21 +743,26 @@ func (st *Store) PutPart(ws, part, id string, rev int, who string, now time.Time
 
 // ── spend ──
 
-// addSpendAsker migrates a P1 ledger in one write transaction so concurrent opens agree on the schema.
-func addSpendAsker(db *sql.DB) error {
+// addSpendAttribution migrates a P1 ledger in one write transaction so concurrent opens agree on the schema.
+func addSpendAttribution(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('spend') WHERE name = 'asker')`).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		if _, err := tx.Exec(`ALTER TABLE spend ADD COLUMN asker TEXT NOT NULL DEFAULT ''`); err != nil {
+	for _, column := range []string{"asker", "crew"} {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('spend') WHERE name = ?)`, column).Scan(&exists); err != nil {
 			return err
 		}
+		if !exists {
+			if _, err := tx.Exec(`ALTER TABLE spend ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS spend_crew_at ON spend (crew, at)`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -770,6 +776,7 @@ type Spend struct {
 	Chat string
 	// Asker records a guest who prompted a hosted charge billed to By.
 	Asker string
+	Crew  string
 	// Key is the poster's idempotency key: the same key posted twice is kept
 	// once.
 	Key string
@@ -782,10 +789,10 @@ func (st *Store) AddSpend(ws string, s Spend) (float64, error) {
 	err := st.wsTx(func(tx *sql.Tx) error {
 		// Capture the paying project owner at the first successful post.
 		// Shares do not assign cost, and a later owner change does not move receipts.
-		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker, team)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, coalesce((SELECT json_extract(doc,'$.owner.id')
+		if _, err := tx.Exec(`INSERT INTO spend (ws, at, by, usd, job, chat, key, asker, crew, team)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce((SELECT json_extract(doc,'$.owner.id')
 			FROM workstreams WHERE id=? AND json_extract(doc,'$.owner.kind')='team'), ''))
-			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker, ws); err != nil {
+			ON CONFLICT DO NOTHING`, ws, s.At, s.By, s.USD, s.Job, s.Chat, s.Key, s.Asker, s.Crew, ws); err != nil {
 			return err
 		}
 		return tx.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ?`, ws).Scan(&total)
@@ -880,6 +887,20 @@ func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var usd float64
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND at >= ? AND at < ?`,
+		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// CrewMonthSpend uses the crew fixed on the receipt when the turn ran.
+func (st *Store) CrewMonthSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE crew = ? AND at >= ? AND at < ?`,
 		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }

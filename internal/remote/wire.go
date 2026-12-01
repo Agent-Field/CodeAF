@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -1526,8 +1527,9 @@ type Welcome struct {
 	// false, and false is refused at this end before anything is written, which
 	// the wall reads as it reads any failed ask: the word it already holds, and
 	// Organize's folder pass alone.
-	TeamAsk         bool `json:"teamAsk,omitempty"`
-	ReplySuggestion bool `json:"replySuggestion,omitempty"`
+	TeamAsk          bool `json:"teamAsk,omitempty"`
+	TeamQuoteCeiling bool `json:"teamQuoteCeiling,omitempty"`
+	ReplySuggestion  bool `json:"replySuggestion,omitempty"`
 	// Errand says this engine runs [methodErrand] for the agent it has open.
 	Errand bool `json:"errand,omitempty"`
 
@@ -2254,7 +2256,8 @@ type PlanSpendArgs struct {
 // wire; [EventWire.Event] restores the one field that needs restoring.
 type EventWire struct {
 	session.Event
-	Err string `json:"Err,omitempty"`
+	Err          string                 `json:"Err,omitempty"`
+	QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
 }
 
 // WireEvent wraps an event for sending.
@@ -2262,6 +2265,9 @@ func WireEvent(ev session.Event) EventWire {
 	w := EventWire{Event: ev}
 	if ev.Err != nil {
 		w.Err = ev.Err.Error()
+		if ev.Kind == session.EventError {
+			_ = errors.As(ev.Err, &w.QuoteOverrun)
+		}
 		// The typed cause does not survive JSON, so its sorting rides beside
 		// the sentence for a surface that has to tell a refusal from a stop.
 		if ev.Kind == session.EventError && w.Event.ErrKind == "" {
@@ -2275,7 +2281,9 @@ func WireEvent(ev session.Event) EventWire {
 // Unwire unwraps a received event.
 func (w EventWire) Unwire() session.Event {
 	ev := w.Event
-	if w.Err != "" {
+	if w.QuoteOverrun != nil {
+		ev.Err = w.QuoteOverrun
+	} else if w.Err != "" {
 		ev.Err = errors.New(w.Err)
 	}
 	return ev

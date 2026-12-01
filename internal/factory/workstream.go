@@ -20,6 +20,9 @@ import (
 // counts every save, so a writer that read an older one is refused rather
 // than silently overwriting what someone else wrote.
 type OrgWorkstream struct {
+	FactoryProofRecipients []string        `json:"factory_proof_recipients,omitempty"`
+	AgentReadScope         *AgentReadScope `json:"agent_read_scope,omitempty"`
+	TaskHeadings           []string        `json:"task_headings,omitempty"`
 	// Glyph and Color are the project's saved mark choices, when set.
 	Glyph string          `json:"glyph,omitempty"`
 	Color string          `json:"color,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -25,8 +26,20 @@ func setUpQuotedRecall(t *testing.T, address, key, model string) *appBackend {
 	b := newFakeBackend(newAppRecorder(), nil)
 	t.Cleanup(func() { _ = b.Close() })
 	b.profileDir = profile
+	if address != config.DefaultBaseURL {
+		fixture, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.knowledgeRecall.transport = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			clone := r.Clone(r.Context())
+			clone.URL.Scheme, clone.URL.Host = fixture.Scheme, fixture.Host
+			clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/api/v1")
+			return http.DefaultTransport.RoundTrip(clone)
+		})}
+	}
 	b.roleBuild.load = func() (config.Config, error) {
-		return config.Config{ProfileDir: profile, APIKey: key, BaseURL: address, Model: model, Models: models}, nil
+		return config.Config{ProfileDir: profile, APIKey: key, BaseURL: config.DefaultBaseURL, Model: model, Models: models}, nil
 	}
 	fixture := `{"relations":[],"sources":{},"claims":[],"notes":[
 		{"id":"relay","title":"Relay port","kind":"subject","scope":"codeaf","sections":[{"heading":"Port","paragraphs":[{"text":"The relay listens on port 8443."}]}]},

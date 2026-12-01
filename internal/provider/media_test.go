@@ -359,7 +359,7 @@ func TestBoundedChatImageSendsTheQuotedLimitAndKeepsTheCharge(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,aW1hZ2U="}}]}}],"usage":{"cost":0.034}}`)
 	}))
-	media, err := NewMediaClient(Config{APIKey: "test-key", BaseURL: "https://openrouter.example/api/v1", HTTPClient: client})
+	media, err := NewMediaClient(Config{APIKey: "test-key", BaseURL: "https://openrouter.ai/api/v1", HTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,17 +367,26 @@ func TestBoundedChatImageSendsTheQuotedLimitAndKeepsTheCharge(t *testing.T) {
 		Model: "fixture/image", Prompt: "A circle", N: 1, Resolution: "1K", AspectRatio: "1:1",
 		ChatLimit: ChatImageLimit{Provider: "quoted-route", MaxTokens: 2048, USD: 0.04},
 	}
-	out, err := media.GenerateImage(context.Background(), r)
+	quoted := func() context.Context {
+		return WithImageQuote(context.Background(), &ImageQuote{
+			Budget:   &QuoteBudget{ID: "quote", Model: r.Model, USD: r.ChatLimit.USD},
+			Endpoint: r.ChatLimit.Provider, Size: r.Resolution, Aspect: r.AspectRatio, OutputCount: 1,
+		})
+	}
+	if _, err := media.GenerateImage(context.Background(), r); !errors.Is(err, ErrQuoteUnsupported) || calls != 0 {
+		t.Fatalf("unquoted generation reached the provider: calls=%d, error=%v", calls, err)
+	}
+	out, err := media.GenerateImage(quoted(), r)
 	if err != nil || len(out.Data) != 1 || out.Usage == nil || out.Usage.Cost == nil || *out.Usage.Cost != 0.034 {
 		t.Fatalf("generation = %+v, %v", out, err)
 	}
 	r.ChatLimit.USD = 0.03
-	out, err = media.GenerateImage(context.Background(), r)
+	out, err = media.GenerateImage(quoted(), r)
 	if err == nil || len(out.Data) != 0 || out.Usage == nil || out.Usage.Cost == nil || *out.Usage.Cost != 0.034 {
 		t.Fatalf("over-quote result = %+v, %v", out, err)
 	}
 	r.N = 2
-	if _, err := media.GenerateImage(context.Background(), r); err == nil || calls != 2 {
+	if _, err := media.GenerateImage(quoted(), r); err == nil || calls != 2 {
 		t.Fatalf("more than one image reached the provider: calls=%d, error=%v", calls, err)
 	}
 }

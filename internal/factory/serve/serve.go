@@ -254,17 +254,18 @@ type Handler struct {
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk       agentDesk
-	commentQuotes   commentQuotes
-	taskRetryQuotes taskRetryQuotes
-	afiMu           sync.Mutex
-	afiClosed       bool
-	stopAfi         func()
-	organizePlans   orgOrganizePlans
-	orgRecall       orgRecallState
-	afiOAuth        afiOAuthState
-	afiRefresh      sync.Mutex
-	grantSweeper    grantSweeper
+	agentDesk               agentDesk
+	commentQuotes           commentQuotes
+	taskRetryQuotes         taskRetryQuotes
+	afiMu                   sync.Mutex
+	afiClosed               bool
+	stopAfi                 func()
+	organizePlans           orgOrganizePlans
+	orgRecall               orgRecallState
+	afiOAuth                afiOAuthState
+	afiRefresh              chan struct{}
+	projectTemplatePreviews projectTemplatePreviews
+	grantSweeper            grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
 	ordersMu     sync.Mutex
@@ -382,7 +383,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	if config.Version == "" {
 		config.Version = buildinfo.String()
 	}
-	h := &Handler{config: config,
+	h := &Handler{config: config, afiRefresh: make(chan struct{}, 1),
 		factory: api.Factory{Address: config.Address, Version: config.Version}, mux: http.NewServeMux()}
 	h.seam = h.areas.remembering(seam)
 	h.factory.Name = factory.DisplayName(config.Name, h.nameRepos())

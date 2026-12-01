@@ -301,11 +301,16 @@ func (a *Agent) readDocument(ctx context.Context, path, question string, offset,
 		Question:  question,
 		Engine:    a.config.DocumentEngine,
 		Workspace: a.config.Workspace,
-		Parser:    a.documentParser,
-		ModelOf:   a.documentModelFor,
-		Account:   a.accountDocumentRung,
-		Recall:    a.recallDocumentMemo,
-		Keep:      a.keepDocumentMemo,
+		Parser: func() (DocumentParser, error) {
+			if err := a.checkUnquotedSideCall(ctx); err != nil {
+				return nil, err
+			}
+			return a.documentParser()
+		},
+		ModelOf: a.documentModelFor,
+		Account: a.accountDocumentRung,
+		Recall:  a.recallDocumentMemo,
+		Keep:    a.keepDocumentMemo,
 	})
 	if err != nil {
 		// The two refusals a caller answers differently from a failure arrive
@@ -541,11 +546,17 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 		}
 	}
 
+	if provider.QuoteBudgetFrom(ctx) != nil {
+		return DocumentAnswer{}, provider.ErrQuoteUnsupported
+	}
 	if read.Parser == nil {
 		return DocumentAnswer{}, errors.New("no document client")
 	}
 	client, err := read.Parser()
 	if err != nil {
+		if provider.IsQuoteRefusal(err) {
+			return DocumentAnswer{}, err
+		}
 		return DocumentAnswer{}, fmt.Errorf("the document rungs are out of reach: %v — read_document rides this session's own API key and base URL", err)
 	}
 

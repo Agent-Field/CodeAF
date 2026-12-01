@@ -367,9 +367,10 @@ func (c *Client) ExecuteToolCallLoop(
 const maxResponseBytes = 64 << 20
 
 type callKnobs struct {
-	quotedPrice *maxPrice
-	cacheKey    string
-	effort      effortRequest
+	quotedPrice   *maxPrice
+	quotedAttempt *bool
+	cacheKey      string
+	effort        effortRequest
 	// affordable caps the one resend after a payment refusal. Zero is no cap.
 	affordable int
 	// role is WHO this call is being made for ([lane.Role]), resolved from the
@@ -1057,6 +1058,13 @@ func (c *Client) newRequest(messages []ai.Message, options []ai.Option) (*ai.Req
 // and answers one whole JSON completion — and [Client.unstreamable] remembers it
 // from what actually happened, so the fallback is a memo rather than a guess.
 func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (response *ai.Response, err error) {
+	if quote, ok := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget); ok {
+		request, err := c.newRequest(messages, options)
+		if err != nil {
+			return nil, err
+		}
+		return c.completeBudgetedRequest(ctx, quote, request)
+	}
 	// Every failed completion can teach the next encode, including the retry
 	// after an empty thinking-only answer.
 	defer func() {
@@ -1178,6 +1186,10 @@ func (c *Client) completionInOnePiece(
 			began: logBegan, status: status, served: served, err: err,
 			response: &response, reasoningTokens: reasoningTokens, responseBody: payload,
 		})
+		if knobs.quotedPrice != nil && confirmedQuotedUsage(response.Usage) {
+			c.bill(ctx, c.modelFor(request), &response, knobs.trace)
+			return &response, false, err
+		}
 		c.settle(ctx, c.modelFor(request), &response, receiptRefusalReason, len(responseText(&response)), knobs.trace)
 		return nil, false, err
 	}
@@ -1233,6 +1245,9 @@ func (c *Client) completionInOnePiece(
 		// ([Client.billAnswered]). The bare door banks nothing without usage, so
 		// that charge reached no book at all.
 		c.billAnswered(ctx, c.modelFor(request), &response, len(responseText(&response)), knobs.trace)
+		if knobs.quotedPrice != nil {
+			return &response, false, cut
+		}
 		return nil, false, cut
 	}
 	reasonWord, servedWell := answerOutcome(&response)
@@ -2529,6 +2544,10 @@ func (c *Client) StreamComplete(ctx context.Context, prompt string, options ...a
 			}
 		}()
 
+		if ctx.Value(quoteBudgetContextKey{}) != nil {
+			errs <- ErrQuoteUnsupported
+			return
+		}
 		messages := []ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: prompt}}}}
 		request, err := c.newRequest(messages, append(append([]ai.Option(nil), options...), ai.WithStream()))
 		if err != nil {
