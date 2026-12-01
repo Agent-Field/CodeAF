@@ -149,3 +149,59 @@ func TestAfiTurnUndoRemovesUnusedLinkAtItsCreationRevision(t *testing.T) {
 		}
 	}
 }
+
+func TestAfiTurnCreatesAndUndoesChildProjectAndPausedOrder(t *testing.T) {
+	o := newWSOrg(t)
+	_, ws, _, _ := o.orgScene(t)
+	turnID := make(chan string, 1)
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		turnID <- turn.Turn
+		door := turn.Door.(workDoor)
+		for _, action := range []struct {
+			tool   string
+			fields map[string]any
+		}{
+			{"ws_project_create", map[string]any{"rev": ws.Rev, "name": "Afi child"}},
+			{"ws_order_create", map[string]any{"rev": ws.Rev, "name": "Review notes", "when": "every 1h", "does": "Review the notes"}},
+		} {
+			body, _ := json.Marshal(action.fields)
+			if _, err := door.Work(ctx, action.tool, body); err != nil {
+				t.Error(err)
+				return AgentTurnEnd{}, err
+			}
+		}
+		return AgentTurnEnd{}, nil
+	})
+	base := "/v1/workstreams/" + ws.ID
+	o.do(t, "santosh", "POST", base+"/agent/messages", -1, api.AgentMessageNew{Text: "Create a child project and draft an order."}, 202, nil)
+	o.settle()
+	path := base + "/agent/turns/" + <-turnID
+	var effects api.TurnEffects
+	o.do(t, "santosh", "GET", path+"/effects", -1, nil, 200, &effects)
+	if len(effects.Effects) != 2 {
+		t.Fatalf("effects = %+v", effects)
+	}
+	var input api.TurnUndo
+	var childID string
+	for _, e := range effects.Effects {
+		if !slices.Contains(e.Actions, "undo") {
+			t.Fatalf("effect = %+v", e)
+		}
+		if e.Kind == "project" {
+			childID = e.ID
+		}
+		input.Objects = append(input.Objects, api.TurnUndoObject{ID: e.ID, Rev: &e.Rev})
+	}
+	var undo api.TurnUndoResult
+	o.do(t, "santosh", "POST", path+"/undo", -1, input, 200, &undo)
+	for _, outcome := range undo.Outcomes {
+		if outcome.Status != 200 {
+			t.Fatalf("undo = %+v", undo)
+		}
+	}
+	var child api.Workstream
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+childID, -1, nil, 200, &child)
+	if child.ArchivedAt == "" {
+		t.Fatal("child was not archived")
+	}
+}

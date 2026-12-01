@@ -95,3 +95,28 @@ func (r FileCreationReceipt) record(tx *sql.Tx, f factory.WorkstreamFile) error 
 	}
 	return err
 }
+
+type TurnCreation struct {
+	WS, Person, Chat, Turn, ID, Kind string
+	Rev                              int
+	Deadline                         time.Time
+}
+
+func (r TurnCreation) record(tx *sql.Tx) error {
+	_, err := tx.Exec(`INSERT INTO afi_turn_files (ws,person,chat,turn,file,kind,rev,deadline) VALUES (?,?,?,?,?,?,?,?)`,
+		r.WS, r.Person, r.Chat, r.Turn, r.ID, r.Kind, r.Rev, r.Deadline.Format(time.RFC3339Nano))
+	return err
+}
+
+func (o OrderWrite) RecordTurnCreation(r TurnCreation) error { return r.record(o.tx) }
+
+func (o OrderWrite) RequireProjectRevision(id string, rev int) error {
+	var current int
+	if err := o.tx.QueryRow(`SELECT rev FROM workstreams WHERE id=?`, id).Scan(&current); err != nil {
+		return err
+	}
+	if rev != current {
+		return ErrTaskStale
+	}
+	return nil
+}

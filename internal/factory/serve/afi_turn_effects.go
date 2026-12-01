@@ -76,6 +76,9 @@ func (h *Handler) getAfiTurnEffects(w http.ResponseWriter, r *http.Request) {
 			if e.Kind == factory.FileDocument && h.undoAfiDocument(r, ws, v, *e, false) == nil {
 				e.Actions = append(e.Actions, "undo")
 			}
+			if (e.Kind == "project" || e.Kind == "order") && h.undoAfiProjectOrOrder(r, ws, v, *e, false) == nil {
+				e.Actions = append(e.Actions, "undo")
+			}
 			if turnFileCanUndo(e.Kind) && isFile && file.Rev == e.Rev && undoableTurnFile(file, files, tasks) {
 				e.Actions = append(e.Actions, "undo")
 			}
@@ -116,6 +119,20 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 			outcome.Status, outcome.Message = http.StatusPreconditionFailed, "Expected the creation revision"
 		case !h.clock().Before(effect.UndoUntil):
 			outcome.Status, outcome.Message = http.StatusConflict, "The undo deadline has passed"
+		case effect.Kind == "project" || effect.Kind == "order":
+			err := h.undoAfiProjectOrOrder(r, ws, v, effect, true)
+			switch {
+			case err == nil:
+				outcome.Status = http.StatusOK
+			case errors.Is(err, store.ErrFileGone), errors.Is(err, store.ErrWorkstreamOrderGone):
+				outcome.Status, outcome.Message = http.StatusNotFound, err.Error()
+			case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrWorkstreamOrderChanged), errors.Is(err, docs.ErrAhead):
+				outcome.Status, outcome.Message = http.StatusPreconditionFailed, "The creation has changed"
+			case errors.Is(err, store.ErrTurnDocumentInUse), errors.Is(err, store.ErrTurnDocumentExpired):
+				outcome.Status, outcome.Message = http.StatusConflict, errTurnUndoUnavailable.Error()
+			default:
+				outcome.Status, outcome.Message = http.StatusInternalServerError, "Could not undo the creation"
+			}
 		case effect.Kind == factory.FileDocument:
 			err := h.undoAfiDocument(r, ws, v, effect, true)
 			switch {
