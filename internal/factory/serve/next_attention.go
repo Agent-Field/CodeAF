@@ -157,13 +157,19 @@ func setGateRange(out *api.Attention, active factory.Phase, history map[int]fact
 			continue
 		}
 		for i, phase := range other.Stream.Phases {
-			if i == 0 || phase.Name != out.Gate || phase.Kind != factory.StageGate || phase.Started.IsZero() {
+			if i == 0 || phase.Name != out.Gate || phase.Kind != factory.StageGate ||
+				(phase.State != factory.PhaseWaiting && phase.State != factory.PhaseDone) {
 				continue
 			}
 			previous := other.Stream.Phases[i-1]
+			end := phase.Started
+			if end.IsZero() {
+				// Approval steps can go straight to waiting without a start stamp.
+				end = previous.At
+			}
 			if previous.Name == active.Name && previous.Kind == active.Kind && previous.State == factory.PhaseDone &&
-				!previous.Started.IsZero() && phase.Started.After(previous.Started) {
-				samples = append(samples, phase.Started.Sub(previous.Started))
+				!previous.Started.IsZero() && end.After(previous.Started) {
+				samples = append(samples, end.Sub(previous.Started))
 				break
 			}
 		}

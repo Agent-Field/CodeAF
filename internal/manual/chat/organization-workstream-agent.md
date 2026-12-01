@@ -99,14 +99,14 @@ own limits.
 
 ## Server Afi task receipts and reply settings
 
-In your private conversation with a workstream's server Afi, new tasks
-have creation receipts. You can undo a creation for 30 seconds if the task
+Apps connected to a workstream's server Afi can show creation receipts
+for tasks made in your private conversation. You can undo a creation for 30 seconds if the task
 is still Up next at its original revision and no other task is waiting on
 it. You need the same authority as for deleting the task. Undo reports the
 outcome for each task you selected.
 
-You can set server Afi's task editing policy for yourself in each
-workstream. **Do it** uses your existing workstream rights. **Ask** leaves
+You can set the task editing policy for your private server Afi
+conversation in each workstream. **Do it** uses your existing workstream rights. **Ask** leaves
 the edit for you to apply. **Never** blocks Afi's task editing tools. Reply
 preferences let you choose a direct or warm tone and a short, standard or
 detailed brief. Named agents have their own instructions.

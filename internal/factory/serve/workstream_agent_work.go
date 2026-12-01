@@ -134,7 +134,7 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 
 // Work answers one of session's ws_* tools.
 func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage) (string, error) {
-	if d.agent == "" {
+	if d.turn != "" && d.agent == "" {
 		switch tool {
 		case "ws_task_create", "ws_task_update", "ws_task_comment":
 			policy, err := d.h.afiTaskPermission(d.id, d.asker)

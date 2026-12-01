@@ -41,7 +41,6 @@ func TestJobNextGateUsesVisibleComparableHistory(t *testing.T) {
 			steps[0].Started = now.Add(-time.Hour)
 			steps[0].At = steps[0].Started.Add(prior)
 			steps[0].State = factory.PhaseDone
-			steps[1].Started = steps[0].At
 			steps[1].State = factory.PhaseDone
 			state = factory.StateShipped
 		}
