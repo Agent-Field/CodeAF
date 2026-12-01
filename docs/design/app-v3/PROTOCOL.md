@@ -543,6 +543,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.messages.mentions` | `{connection, cursor?}` | `{notifications: [{cursor, message_id, sender}], next_cursor?}` |
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
+| `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |

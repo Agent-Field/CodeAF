@@ -18,3 +18,9 @@ type OrgLinkPreview struct {
 type OrgLinkMetadata struct {
 	Site string `json:"site"`
 }
+
+type OrgAgentUnfurlDismissed struct {
+	Turn            string `json:"turn"`
+	Revision        int    `json:"revision"`
+	UnfurlDismissed bool   `json:"unfurl_dismissed"`
+}

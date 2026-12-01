@@ -4,17 +4,21 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"golang.org/x/net/html"
 )
@@ -258,5 +262,62 @@ func (h *Handler) orgDismissUnfurl(w http.ResponseWriter, r *http.Request) {
 		if !h.orgMessageWriteFailed(w, err) {
 			h.write(w, http.StatusOK, msg)
 		}
+	}
+}
+
+func (h *Handler) orgDismissAgentUnfurl(w http.ResponseWriter, r *http.Request) {
+	person, ok := h.orgMessageCaller(w, r)
+	if !ok {
+		return
+	}
+	ws, _, ok := h.findWorkstream(w, r)
+	if !ok {
+		return
+	}
+	chat, ok := h.chatOf(w, ws, person, r.URL.Query().Get("chat"))
+	if !ok {
+		return
+	}
+	revision, ok := h.ifMatch(w, r)
+	if !ok {
+		return
+	}
+	turn := r.PathValue("turn")
+	seat := agentSeat{ws.ID, person, chat}
+	// Reload committed rows so a line that could not be stored or has left
+	// this conversation cannot acquire dismissal state here.
+	h.agentDesk.mu.Lock()
+	entries, _ := readAgentEntries(filepath.Join(h.agentDir(seat), agentEntriesFile))
+	owned := slices.ContainsFunc(entries, func(e api.AgentEntry) bool {
+		return e.Kind == api.AgentEntryPerson && e.By == person && e.Turn == turn
+	})
+	h.agentDesk.mu.Unlock()
+	if !owned {
+		h.fail(w, http.StatusNotFound, "message not found")
+		return
+	}
+	if !h.orgMessageWriteFailed(w, h.config.Store.DismissOrgAgentUnfurl(person, turn, revision)) {
+		h.write(w, http.StatusOK, factory.OrgAgentUnfurlDismissed{Turn: turn, Revision: 1, UnfurlDismissed: true})
+	}
+}
+
+func (h *Handler) fillAgentLinkDismissals(person string, entries []api.AgentEntry) {
+	var turns []string
+	for _, entry := range entries {
+		if entry.Kind == api.AgentEntryPerson && entry.Turn != "" {
+			turns = append(turns, entry.Turn)
+		}
+	}
+	if len(turns) == 0 {
+		return
+	}
+	dismissed, err := h.config.Store.OrgAgentUnfurlDismissals(person, turns)
+	if err != nil {
+		slog.Error("could not read link preview dismissals", "error", err)
+		return
+	}
+	for i := range entries {
+		entry := &entries[i]
+		entry.UnfurlDismissed = entry.Kind == api.AgentEntryPerson && dismissed[entry.Turn]
 	}
 }

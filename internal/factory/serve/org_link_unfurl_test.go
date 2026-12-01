@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"io"
 	"net/http"
 	"net/netip"
@@ -93,5 +94,28 @@ func TestOrgLinkDialTargetsArePublic(t *testing.T) {
 		if !publicOrgLinkIP(netip.MustParseAddr(raw)) {
 			t.Errorf("public address %s was refused", raw)
 		}
+	}
+}
+
+func TestOrgAgentLinkDismissalStaysWithThePrivateMessage(t *testing.T) {
+	o := newWSOrg(t)
+	ws, _, _, _ := o.orgScene(t)
+	line := o.h.addAgentEntry(agentSeat{ws: ws.ID, person: "mia"}, api.AgentEntry{
+		Kind: api.AgentEntryPerson, By: "mia", Turn: "turn_fixture", Text: "https://example.com/story",
+	})
+	agent := "/v1/workstreams/" + ws.ID + "/agent"
+	path := agent + "/messages/" + line.Turn + "/unfurl"
+	o.do(t, "santosh", "DELETE", path, 0, nil, 404, nil)
+	o.do(t, "mia", "DELETE", path, 0, nil, 200, nil)
+	o.do(t, "mia", "DELETE", path, 0, nil, 409, nil)
+	var read struct {
+		Entries []struct {
+			Turn            string
+			UnfurlDismissed bool `json:"unfurl_dismissed"`
+		}
+	}
+	o.do(t, "mia", "GET", agent, -1, nil, 200, &read)
+	if len(read.Entries) != 1 || read.Entries[0].Turn != line.Turn || !read.Entries[0].UnfurlDismissed {
+		t.Fatalf("private message preview state = %+v", read)
 	}
 }
