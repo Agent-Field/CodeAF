@@ -9,6 +9,7 @@ type OrgTeamCollection struct {
 	Name         string   `json:"name"`
 	Revision     int      `json:"revision"`
 	Projects     []string `json:"projects"`
+	Deleted      bool     `json:"deleted,omitempty"`
 }
 
 type OrgTeamCollections struct {

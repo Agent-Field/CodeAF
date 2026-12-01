@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -46,7 +47,7 @@ func (st *Store) OrgTeamCollections(team string, permittedOnly bool) ([]factory.
 	}
 	out := []factory.OrgTeamCollection{}
 	for _, row := range rows {
-		if row.Team == team && policy.Allows("collections", row.ID) {
+		if !row.Deleted && row.Team == team && policy.Allows("collections", row.ID) {
 			out = append(out, row)
 		}
 	}
@@ -70,11 +71,19 @@ func (st *Store) SaveOrgTeamCollection(next factory.OrgTeamCollection, rev int, 
 		}
 		current, found := rows[next.ID]
 		if create {
-			if found || rev != 0 {
+			if rev != 0 {
 				return ErrTeamCollectionRevision
 			}
+			if found {
+				if current.Deleted || current.Team != next.Team || current.Owner != next.Owner ||
+					current.Revision != 1 || current.Name != next.Name || !slices.Equal(current.Projects, next.Projects) {
+					return ErrTeamCollectionRevision
+				}
+				next = current
+				return nil
+			}
 		} else {
-			if !found || current.Team != next.Team {
+			if !found || current.Deleted || current.Team != next.Team {
 				return ErrTeamCollectionMissing
 			}
 			if current.Owner != next.Owner {
@@ -86,10 +95,9 @@ func (st *Store) SaveOrgTeamCollection(next factory.OrgTeamCollection, rev int, 
 		}
 		next.Revision = rev + 1
 		if remove {
-			delete(rows, next.ID)
-		} else {
-			rows[next.ID] = next
+			next.Deleted = true
 		}
+		rows[next.ID] = next
 		raw, err := json.Marshal(rows)
 		if err != nil {
 			return err

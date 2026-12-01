@@ -2,10 +2,13 @@ package serve
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -115,11 +118,21 @@ func (h *Handler) writeTeamCollection(w http.ResponseWriter, r *http.Request) {
 		next.Projects = slices.Compact(next.Projects)
 	}
 	if create {
-		id, err := cell.NewID(h.clock())
-		if h.failed(w, err) {
+		key := r.Header.Get("Idempotency-Key")
+		if len(key) > 128 || strings.ContainsFunc(key, unicode.IsControl) {
+			h.fail(w, http.StatusUnprocessableEntity, "invalid collection idempotency key")
 			return
 		}
-		next.ID = "tc_" + id
+		if key != "" {
+			digest := sha256.Sum256([]byte(team.ID + "\x00" + v.Handle + "\x00" + key))
+			next.ID = "tc_" + hex.EncodeToString(digest[:16])
+		} else {
+			id, err := cell.NewID(h.clock())
+			if h.failed(w, err) {
+				return
+			}
+			next.ID = "tc_" + id
+		}
 	}
 	clearPhase(w)
 	saved, err := h.config.Store.SaveOrgTeamCollection(next, rev, create, remove)

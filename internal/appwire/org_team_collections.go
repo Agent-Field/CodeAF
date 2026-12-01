@@ -12,10 +12,11 @@ const FeatureOrgTeamCollections = "org.teams.collections"
 
 type OrgTeamCollectionRef struct {
 	OrgTeamParams
-	Collection string `json:"collection"`
+	Collection string `json:"collection,omitempty"`
 }
 
 type OrgTeamCollectionWrite struct {
+	ClientID string `json:"client_id,omitempty"`
 	OrgTeamCollectionRef
 	Revision *int     `json:"revision"`
 	Name     string   `json:"name,omitempty"`
@@ -46,7 +47,10 @@ func orgTeamCollectionWrite(method string, p OrgTeamCollectionWrite) (OrgRequest
 	if err != nil {
 		return OrgRequest{}, err
 	}
-	request := OrgRequest{Method: method, Path: path, IfMatch: strconv.Itoa(*p.Revision)}
+	if p.ClientID != "" && (method != http.MethodPost || len(p.ClientID) > 128 || !noControl(p.ClientID)) {
+		return OrgRequest{}, Errorf(CodeBadParams, "client_id is only for creating a collection")
+	}
+	request := OrgRequest{Method: method, Path: path, IfMatch: strconv.Itoa(*p.Revision), IdempotencyKey: p.ClientID}
 	if method != http.MethodDelete {
 		request.Body = map[string]any{"name": p.Name, "projects": p.Projects}
 	}
