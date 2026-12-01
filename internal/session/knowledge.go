@@ -99,7 +99,7 @@ func (a *Agent) initKnowledge() {
 	if strings.TrimSpace(a.config.transcriptPath()) == "" || a.config.InTask || a.config.taskID != 0 {
 		return
 	}
-	a.knowledgeVault = knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext).WithChosenModel(a.Model)
+	a.knowledgeVault = a.libraryModel(knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext))
 }
 
 // wakeKnowledge is called by the journal writer's hook. It never blocks or
@@ -206,7 +206,7 @@ func (a *Agent) rebindKnowledgeLocked(project string) {
 		old.cancel()
 		a.knowledgeRetired = append(a.knowledgeRetired, old)
 	}
-	a.knowledgeVault = knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext).WithChosenModel(a.Model)
+	a.knowledgeVault = a.libraryModel(knowledge.Open(config.ProfilePath(a.config.ProfileDir, "")).WithCalls(a.knowledgeCallContext))
 	a.knowledgeJournal = nil
 	a.knowledgeMu.Unlock()
 	a.startKnowledge()
@@ -358,4 +358,13 @@ func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, se
 		}
 	}
 	return nil
+}
+
+// libraryModel tells vault the model it compiles on: the session's own, and
+// under [Config.OneModel] that model as a pin no knowledge row overrides.
+func (a *Agent) libraryModel(vault *knowledge.Vault) *knowledge.Vault {
+	if a.config.OneModel {
+		return vault.WithPinnedModel(a.Model)
+	}
+	return vault.WithChosenModel(a.Model)
 }

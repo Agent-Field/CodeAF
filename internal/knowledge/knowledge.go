@@ -13,6 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/roles"
 
 	"path/filepath"
 )
@@ -119,6 +120,8 @@ type Vault struct {
 	// chosen is the model the person (or organization) is on, read for each
 	// compilation; nil reads the profile's own choice.
 	chosen func() string
+	// pinned says chosen is a one-model pin: it wins over the knowledge row.
+	pinned bool
 	// passSeen is what the last build pass found, written and read only by
 	// the one goroutine running [Vault.Run], which backs off while it is the
 	// same from pass to pass.
@@ -142,12 +145,23 @@ func (v *Vault) WithChosenModel(chosen func() string) *Vault {
 	return v
 }
 
-// model is the one model this vault's compilations run on
-// ([config.KnowledgeModelAt]).
+// WithPinnedModel tells the vault the one model its session is pinned to.
+// ONE MODEL MEANS ONE MODEL: the pin wins over the knowledge row a person
+// saved, so a pinned session's Library calls no second model.
+func (v *Vault) WithPinnedModel(pin func() string) *Vault {
+	v.chosen, v.pinned = pin, true
+	return v
+}
+
+// model is the one model this vault's compilations run on: the pin when it
+// has one, else [config.KnowledgeModelAt].
 func (v *Vault) model() string {
 	chosen := ""
 	if v.chosen != nil {
 		chosen = v.chosen()
+	}
+	if pin, _ := roles.SplitEffort(chosen); v.pinned && pin != "" {
+		return pin
 	}
 	return config.KnowledgeModelAt(v.profile, chosen)
 }

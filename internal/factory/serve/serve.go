@@ -148,8 +148,12 @@ type Config struct {
 	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
 	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
-	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
-	AfiSources            AfiSourceConfig
+	// TextModel is the model a text call that names model runs on: the
+	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO
+	// IT, so a quote, its send and its receipt name one model. Nil is model.
+	TextModel     func(model string) string
+	FollowSummary func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
+	AfiSources    AfiSourceConfig
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an

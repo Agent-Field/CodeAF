@@ -140,14 +140,14 @@ func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {
 	if err := h.checkAfiSpend(q.WS, q.Person, true); h.afiSpendPolicyRefused(w, err) || h.failed(w, err) {
 		return
 	}
-	price, err := h.config.FollowSummaryEstimate(r.Context(), key, body.Model, text)
+	price, err := h.config.FollowSummaryEstimate(r.Context(), key, h.textModel(body.Model), text)
 	if err != nil || !validSummaryCost(price) || price > dailyFollowSummaryUSD {
 		h.fail(w, http.StatusUnprocessableEntity, "The selected summary model is unavailable or too expensive")
 		return
 	}
 	now := h.clock()
 	expires := now.Add(2 * time.Minute)
-	q.ID, q.Model, q.USD = h.newTaskID("summary_")(), body.Model, price
+	q.ID, q.Model, q.USD = h.newTaskID("summary_")(), h.textModel(body.Model), price
 	if h.summaryRefused(w, h.withSummaryHead(q, doc, func() error {
 		return h.config.Store.QuoteFollowSummary(q, now, expires)
 	})) {

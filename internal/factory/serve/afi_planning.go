@@ -81,7 +81,8 @@ func (h *Handler) quoteAfiPlanning(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusConflict, "Choose a planning model first")
 		return
 	}
-	price, err := h.config.AfiPlanningEstimate(r.Context(), h.orgModelKey(), prefs.PlanningModel, text)
+	planningModel := h.textModel(prefs.PlanningModel)
+	price, err := h.config.AfiPlanningEstimate(r.Context(), h.orgModelKey(), planningModel, text)
 	if err != nil || !validSummaryCost(price) || price > maxAfiPlanningQuoteUSD {
 		h.fail(w, http.StatusUnprocessableEntity, "This planning model is unavailable or too expensive")
 		return
@@ -93,7 +94,7 @@ func (h *Handler) quoteAfiPlanning(w http.ResponseWriter, r *http.Request) {
 	}
 	quote := store.AfiPlanningQuote{
 		ID: "afi_plan_" + id, WS: ws.ID, Person: asker, Chat: chat, Seq: *body.Seq, PrefsRev: rev,
-		Model: prefs.PlanningModel, Digest: afiPlanningDigest(text), USD: price, Expires: now.Add(2 * time.Minute),
+		Model: planningModel, Digest: afiPlanningDigest(text), USD: price, Expires: now.Add(2 * time.Minute),
 	}
 	seq, err := h.afiPlanningSequence(seat)
 	if err != nil || seq != *body.Seq {
@@ -133,7 +134,7 @@ func (h *Handler) startQuotedAfiPlanning(ws factory.OrgWorkstream, v wsViewer, a
 	}
 	q, err := h.reserveAfiPlanning(v, store.AfiPlanningQuote{
 		ID: quoteID, WS: ws.ID, Person: asker, Chat: chat, Seq: seq,
-		PrefsRev: prefs.Rev, Model: prefs.PlanningModel, Digest: afiPlanningDigest(text),
+		PrefsRev: prefs.Rev, Model: h.textModel(prefs.PlanningModel), Digest: afiPlanningDigest(text),
 	}, h.clock())
 	if err != nil {
 		return err
@@ -178,4 +179,15 @@ func (h *Handler) reserveAfiPlanning(v wsViewer, q store.AfiPlanningQuote, now t
 		}
 		return h.checkOrgMonthlyCap(price)
 	})
+}
+
+// textModel is the model a text call that names model runs on
+// ([Config.TextModel]).
+func (h *Handler) textModel(model string) string {
+	if h.config.TextModel != nil {
+		if pinned := h.config.TextModel(model); pinned != "" {
+			return pinned
+		}
+	}
+	return model
 }
