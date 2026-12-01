@@ -249,6 +249,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	passiveReads  map[passiveRoute]struct{}
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 
@@ -601,7 +602,7 @@ func (h *Handler) Close() {
 // ServeHTTP checks the peer before routing, so even errors cannot reveal the
 // floor to a remote caller without the host's access token or a live session.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r = authRequest(h.withClient(r))
+	r = h.bindPassiveRead(authRequest(h.withClient(r)))
 	worker := workerPath(r.URL.Path)
 	w.Header().Set("Cache-Control", "no-store")
 	// A page from another site cannot open a WebSocket here, whatever it
@@ -693,13 +694,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if worker || r.URL.Path == "/v1/workers/attach" || r.URL.Path == "/v1/runners/attach" {
 		defer h.machineEvents()
 	}
-	// Settle missing or expired holds before reading job state.
-	held, err := h.leases()
-	if h.failed(w, err) {
-		return
-	}
-	if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
-		h.settleJobs(r.Method == http.MethodPost, held)
+	// Settle missing or expired holds before reading job state, except on
+	// doors explicitly registered to project the persisted state.
+	if passiveReadOf(r) == nil {
+		held, err := h.leases()
+		if h.failed(w, err) {
+			return
+		}
+		if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
+			h.settleJobs(r.Method == http.MethodPost, held)
+		}
 	}
 	if clientID := r.Header.Get(api.JobCreateClientIDHeader); clientID != "" &&
 		r.Method == http.MethodPost && (r.URL.Path == "/v1/jobs" || r.URL.Path == "/v1/issues") {
@@ -996,14 +1000,21 @@ func (h *Handler) findJob(w http.ResponseWriter, r *http.Request) (factory.Item,
 		h.fail(w, http.StatusUnprocessableEntity, "job id must be a positive integer")
 		return factory.Item{}, false
 	}
-	if !h.require(w, h.seam.Load != nil) {
-		return factory.Item{}, false
+	var items []factory.Item
+	if read := passiveReadOf(r); read != nil {
+		items, err = read.jobs()
+	} else {
+		if !h.require(w, h.seam.Load != nil) {
+			return factory.Item{}, false
+		}
+		var s factory.Snapshot
+		s, err = h.seam.Load()
+		items = s.Items
 	}
-	s, err := h.seam.Load()
 	if h.failed(w, err) {
 		return factory.Item{}, false
 	}
-	for _, it := range s.Items {
+	for _, it := range items {
 		if factory.IsIssueJob(it) && (it.ID == id || factory.JobKey(it) == r.PathValue("id")) {
 			// A hidden job is the same answer as a missing one, so the
 			// caller cannot tell which repositories exist.

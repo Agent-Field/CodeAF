@@ -172,6 +172,23 @@ func (d *Desk) Live() ([]Lease, error) {
 	return live, err
 }
 
+// LiveReadOnly projects current holds from the atomic claims file. Expired
+// holds are omitted without reaping or changing the saved jobs.
+func (d *Desk) LiveReadOnly() ([]Lease, error) {
+	doc, err := d.read()
+	if err != nil {
+		return nil, err
+	}
+	now := d.now()
+	live := doc.Leases[:0]
+	for _, held := range doc.Leases {
+		if held.live(now) {
+			live = append(live, held)
+		}
+	}
+	return live, nil
+}
+
 // Unheld says no lease is held at all, read without reaping anything. With no
 // hold there is nothing a clock can expire, so what a pull would find changes
 // only when a file under the floor does.
