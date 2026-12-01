@@ -140,6 +140,7 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAccess)
+		hello = withFeature(hello, api.FeatureConversationShareList)
 	}
 	return hello
 }
