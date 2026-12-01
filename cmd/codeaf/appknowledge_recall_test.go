@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
@@ -68,6 +69,9 @@ func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
 	}))
 	defer endpoint.Close()
 	b := setUpQuotedRecall(t, endpoint.URL, "fixture", "fixture/recall")
+	var current atomic.Int64
+	current.Store(time.Now().UnixNano())
+	b.now = func() time.Time { return time.Unix(0, current.Load()) }
 	p := appwire.RecallRequest{Question: "Which port does the relay use?", Scope: appwire.RecallScope{Space: "personal", Pages: []string{"relay"}}}
 	estimate := func() *appwire.RecallEstimate {
 		t.Helper()
@@ -98,5 +102,11 @@ func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
 	}
 	if _, err := callQuotedRecall(t, b, "knowledge.recall", approval); appwireCode(err) != appwire.CodeConflict || paid.Load() != 1 {
 		t.Fatalf("replay returned %v, with %d calls", err, paid.Load())
+	}
+	quote = estimate()
+	current.Store(quote.ExpiresAt.Add(time.Second).UnixNano())
+	approval.Quote = quote.Quote
+	if _, err := callQuotedRecall(t, b, "knowledge.recall", approval); appwireCode(err) != appwire.CodeConflict || paid.Load() != 1 {
+		t.Fatalf("expired approval returned %v, with %d calls", err, paid.Load())
 	}
 }

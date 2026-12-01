@@ -160,7 +160,7 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.h.config.OrgRecallModel = func(context.Context, string) (provider.Config, catalog.TextRates, error) {
-		return provider.Config{Model: "fixture/org-recall", BaseURL: model.URL, APIKey: "fixture", HTTPClient: model.Client()}, catalog.TextRates{Input: 0.000001, Output: 0.000002}, nil
+		return provider.Config{Model: "fixture/org-recall", BaseURL: model.URL, APIKey: "fixture", HTTPClient: model.Client()}, catalog.TextRates{Input: 0.00001, Output: 0.00002}, nil
 	}
 	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Relay", Body: "## Port\nThe relay uses 8443."}, 201, &relay)
 	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Second relay", Body: "It uses 9443."}, 201, nil)
@@ -179,7 +179,7 @@ func TestOrganizationRecallApprovalBindsViewerAndSpend(t *testing.T) {
 		t.Fatalf("unexpected citations: %+v", answer)
 	}
 	o.do(t, "santosh", "POST", base, -1, approval, 409, nil)
-	var cap float64
+	cap := 0.01
 	o.do(t, "owner", "PUT", "/v1/org/monthly-cap", -1, api.OrgMonthlyCapPut{LimitUSD: &cap}, 200, nil)
 	o.do(t, "santosh", "POST", base+"/estimate", -1, p, 200, &q)
 	approval.Quote = q.Quote
