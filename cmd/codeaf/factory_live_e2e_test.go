@@ -247,10 +247,10 @@ func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
 
 func liveFactoryLaunch(t *testing.T) (runRig, *liveRecorder, session.Config) {
 	t.Helper()
-	return liveFactoryLaunchModel(t, liveFactoryModel)
+	return liveFactoryLaunchModel(t, liveFactoryModel, true)
 }
 
-func liveFactoryLaunchModel(t *testing.T, model string) (runRig, *liveRecorder, session.Config) {
+func liveFactoryLaunchModel(t *testing.T, model string, record bool) (runRig, *liveRecorder, session.Config) {
 	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skipf("opt-in live lane: set %s=1 (spends a few cents on OpenRouter)", liveFactoryOptIn)
@@ -270,8 +270,14 @@ func liveFactoryLaunchModel(t *testing.T, model string) (runRig, *liveRecorder, 
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv(factoryPostureEnv, "")
 
-	recorder := newLiveRecorderForModel(t, config.DefaultBaseURL, model)
-	t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
+	var recorder *liveRecorder
+	if record {
+		recorder = newLiveRecorderForModel(t, config.DefaultBaseURL, model)
+		t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
+	} else {
+		// The quote meter requires the production OpenRouter endpoint.
+		t.Setenv("CODEAF_BASE_URL", config.DefaultBaseURL)
+	}
 
 	g := newRunRig(t)
 	proc, err := openV3Process("chat")

@@ -117,7 +117,7 @@ func TestLiveFactoryJobRetryUsesApprovedModel(t *testing.T) {
 
 func TestLiveFactoryProofSendBackUsesApprovedModel(t *testing.T) {
 	const model = "deepseek/deepseek-v4.1-flash-1017"
-	g, recorder, launch := liveFactoryLaunchModel(t, model)
+	g, _, launch := liveFactoryLaunchModel(t, model, false)
 	w := newFactoryWire(t, testFactoryHub(t))
 	local := &w.backend.local
 	local.githubHTTP = (&refusingGitHub{}).client()
@@ -167,7 +167,12 @@ func TestLiveFactoryProofSendBackUsesApprovedModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		if item.State == factory.StateLanded {
-			assertLiveRecorder(t, recorder)
+			uses := factory.ModelUses(item)
+			if len(uses) != 1 || uses[0].Model != model || uses[0].Calls < 1 ||
+				item.ModelQuote == nil || item.ModelQuote.ChargedUSD <= 0 || item.ModelQuote.ChargedUSD > .2 {
+				t.Fatalf("unexpected model uses or quote settlement: %+v, %+v", uses, item.ModelQuote)
+			}
+			t.Logf("Proof landed after %d calls to %s, charging $%.6f", uses[0].Calls, model, item.ModelQuote.ChargedUSD)
 			return
 		}
 		if item.Failure != nil || item.Question != "" {
