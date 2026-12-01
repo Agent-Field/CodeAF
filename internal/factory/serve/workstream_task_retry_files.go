@@ -46,6 +46,9 @@ func (h *Handler) retryOnFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := taskRetryQuote{ws: ws.ID, task: r.PathValue("tid"), person: v.Handle, rev: rev, wsRev: ws.Rev, input: body.TaskRetry}
+	// The arm binds the model its estimate priced ([Handler.textModel]); a
+	// pin that moved since then no longer matches and asks for a new estimate.
+	q.input.Model = h.textModel(q.input.Model)
 	switch body.Action {
 	case "arm":
 		if !cleanRetryRequirements(q.input.FileRequirements) || len(q.input.FileIDs) != 0 {
@@ -219,6 +222,10 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	if err != nil || len(ids) == 0 || h.retryBudget(ws, trigger.CapUSD) != nil {
 		return
 	}
+	if h.textModel(trigger.Model) != trigger.Model {
+		h.stopTriggerForQuote(ws, t)
+		return
+	}
 	q := taskRetryQuote{ws: ws.ID, wsRev: ws.Rev, task: t.ID, rev: t.Rev, person: v.Handle, triggerID: trigger.ID,
 		input: api.TaskRetry{Model: trigger.Model, CapUSD: trigger.CapUSD, Scope: "project", FileIDs: ids}}
 	if _, err := h.retryFiles(&q); err != nil {
@@ -237,6 +244,43 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	result, err := h.applyTaskRetry(ws, v, factory.TaskEventBy{Kind: factory.TaskByPerson, ID: v.Handle, Name: h.personNames()(v.Handle)}, nil, q)
 	if err == nil {
 		h.publishTasks(ws, v.Handle, result.Task)
+	}
+}
+
+// stopTriggerForQuote keeps an armed trigger from running on a model its
+// person did not approve. The quote is not rewritten: the trigger stops,
+// keeps the model it was quoted on, and its person estimates again.
+func (h *Handler) stopTriggerForQuote(ws factory.OrgWorkstream, t factory.WorkstreamTask) {
+	var saved factory.WorkstreamTask
+	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
+		fresh, found, err := h.config.Store.Workstream(ws.ID)
+		if err != nil || !found {
+			return store.ErrTaskGone
+		}
+		all, err := readTasksIn(tw, fresh, nil)
+		if err != nil {
+			return err
+		}
+		cur, found := findTask(all, t.ID)
+		if !found || cur.Rev != t.Rev || cur.RetryTrigger == nil || cur.RetryTrigger.ID != t.RetryTrigger.ID ||
+			cur.RetryTrigger.State != "armed" {
+			return store.ErrTaskStale
+		}
+		trigger := *cur.RetryTrigger
+		trigger.State = factory.RetryTriggerNeedsQuote
+		cur.RetryTrigger = &trigger
+		cur.Rev++
+		cur.UpdatedAt = h.clock().UTC().Format(time.RFC3339Nano)
+		if err := keepTask(tw, cur, t.Rev); err != nil {
+			return err
+		}
+		saved = cur
+		return tw.Append(ws.ID, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: cur.ID, At: cur.UpdatedAt,
+			By:   factory.TaskEventBy{Kind: factory.TaskByPerson, ID: trigger.Person, Name: h.personNames()(trigger.Person)},
+			Kind: factory.TaskEventState, Text: "The server's model changed after this retry was approved; estimate it again"})
+	})
+	if err == nil {
+		h.publishTasks(ws, saved.RetryTrigger.Person, saved)
 	}
 }
 

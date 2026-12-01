@@ -407,7 +407,11 @@ The server waits until each name matches one live project file. It checks
 today's access, task revision and pricing, then starts one attempt within the
 approved cap. A restart preserves the armed trigger. Cancel it from the task
 using the current revision. If the task changes before the files arrive,
-cancel the earlier trigger and estimate it again.
+cancel the earlier trigger and estimate it again. The trigger runs on the model
+its estimate priced. If the server's model changes before the files arrive, the
+trigger does not run: it stops as **needs a new estimate** (state
+`needs_quote`), keeps the model it was quoted on, and the task's history says
+the server's model changed. Estimate it again and arm the new quote.
 
 ## Save and apply a project template
 

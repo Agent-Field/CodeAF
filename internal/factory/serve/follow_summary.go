@@ -140,14 +140,15 @@ func (h *Handler) quoteFollowSummary(w http.ResponseWriter, r *http.Request) {
 	if err := h.checkAfiSpend(q.WS, q.Person, true); h.afiSpendPolicyRefused(w, err) || h.failed(w, err) {
 		return
 	}
-	price, err := h.config.FollowSummaryEstimate(r.Context(), key, h.textModel(body.Model), text)
+	model := h.textModel(body.Model)
+	price, err := h.config.FollowSummaryEstimate(r.Context(), key, model, text)
 	if err != nil || !validSummaryCost(price) || price > dailyFollowSummaryUSD {
 		h.fail(w, http.StatusUnprocessableEntity, "The selected summary model is unavailable or too expensive")
 		return
 	}
 	now := h.clock()
 	expires := now.Add(2 * time.Minute)
-	q.ID, q.Model, q.USD = h.newTaskID("summary_")(), h.textModel(body.Model), price
+	q.ID, q.Model, q.USD = h.newTaskID("summary_")(), model, price
 	if h.summaryRefused(w, h.withSummaryHead(q, doc, func() error {
 		return h.config.Store.QuoteFollowSummary(q, now, expires)
 	})) {
@@ -217,6 +218,11 @@ func (h *Handler) getFollowSummary(w http.ResponseWriter, r *http.Request) {
 	err := h.withSummaryHead(q, doc, func() error {
 		var err error
 		q, err = h.config.Store.ReserveFollowSummary(q, h.clock(), dailyFollowSummaryUSD, func(quoted store.FollowSummary) error {
+			// The approved quote keeps its model. A pin that moved since
+			// then needs a new quote, never a rewritten one.
+			if h.textModel(quoted.Model) != quoted.Model {
+				return store.ErrSummaryQuote
+			}
 			ws, found, err := h.config.Store.Workstream(quoted.WS)
 			if err != nil {
 				return err

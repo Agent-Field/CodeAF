@@ -175,7 +175,9 @@ type TaskRetry struct {
 }
 
 type TaskRetryEstimate struct {
-	QuoteID   string    `json:"quote_id"`
+	QuoteID string `json:"quote_id"`
+	// Model is the model the estimate priced and the retry is bound to.
+	Model     string    `json:"model"`
 	USD       float64   `json:"usd"`
 	CapUSD    float64   `json:"cap_usd"`
 	ExpiresAt time.Time `json:"expires_at"`

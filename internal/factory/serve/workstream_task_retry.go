@@ -259,7 +259,7 @@ func (h *Handler) issueTaskRetryQuote(w http.ResponseWriter, q taskRetryQuote, p
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`
 		api.TaskRetryEstimate
-	}{h.factory, api.TaskRetryEstimate{QuoteID: id, USD: price, CapUSD: q.input.CapUSD, ExpiresAt: q.expires}})
+	}{h.factory, api.TaskRetryEstimate{QuoteID: id, Model: q.input.Model, USD: price, CapUSD: q.input.CapUSD, ExpiresAt: q.expires}})
 }
 
 func (h *Handler) applyTaskRetry(ws factory.OrgWorkstream, v wsViewer, by factory.TaskEventBy, jobs map[int]factory.Item, q taskRetryQuote) (out api.TaskRetryResult, err error) {

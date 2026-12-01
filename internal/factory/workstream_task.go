@@ -511,6 +511,10 @@ type TaskRetryAttempt struct {
 }
 
 // TaskRetryTrigger is the durable approval to retry when all named files exist.
+// RetryTriggerNeedsQuote stops an armed trigger whose quoted model is no
+// longer the one the server would run; its person estimates and arms again.
+const RetryTriggerNeedsQuote = "needs_quote"
+
 type TaskRetryTrigger struct {
 	ID       string   `json:"id"`
 	State    string   `json:"state"`

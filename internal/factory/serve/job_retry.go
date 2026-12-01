@@ -82,6 +82,8 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		if proof && h.factoryPeriodRefused(w, factory.RepoOf(it)) {
 			return
 		}
+		// One binding: the estimate prices, names and queues the model the
+		// server runs ([Handler.textModel]); a moved pin needs a new quote.
 		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
 			input: api.TaskRetry{Model: h.textModel(body.Model), CapUSD: body.CapUSD}}
 		if proof {
@@ -99,17 +101,17 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			text := it.Title + "\n" + it.Body
 			if proof {
 				text += "\n" + words
-				err = run.QuotedProofSendBack(&it, body.Model, words, body.CapUSD, h.clock())
+				err = run.QuotedProofSendBack(&it, q.input.Model, words, body.CapUSD, h.clock())
 			} else {
 				if at := factory.StageIndex(it.Stages, it.Failure.Step); at >= 0 {
 					text += "\n" + it.Stages[at].Ask
 				}
-				err = run.RetryFailedStep(&it, body.Model, body.CapUSD, h.clock())
+				err = run.RetryFailedStep(&it, q.input.Model, body.CapUSD, h.clock())
 			}
 			if h.failed(w, err) {
 				return
 			}
-			price, ok := h.commentTurnPrice(w, r, commentTurn{model: body.Model}, text)
+			price, ok := h.commentTurnPrice(w, r, commentTurn{model: q.input.Model}, text)
 			if !ok {
 				return
 			}
@@ -134,9 +136,9 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		doors := lease.NewDoors(h.workers.desk)
 		if proof {
-			err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, body.CapUSD, body.QuoteID, check)
+			err = doors.SendBackProof(it.ID, *body.Rev, q.input.Model, words, body.CapUSD, body.QuoteID, check)
 		} else {
-			err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, body.QuoteID, check)
+			err = doors.RetryFailedStep(it.ID, *body.Rev, q.input.Model, body.CapUSD, body.QuoteID, check)
 		}
 		committed := err == nil
 		if proof && !committed && found && q.matches(approved) {
