@@ -312,14 +312,7 @@ func TestAFencedStepRunsNpmTestInsideItsCheckout(t *testing.T) {
 // its receipts.
 func TestAFencedStepCannotReadTheStoreItsCheckoutIsIn(t *testing.T) {
 	requireFence(t)
-	base, err := os.MkdirTemp(".", ".fence-store-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if base, err = filepath.Abs(base); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := outsideCheckout(t, "fence-store-")
 	store := filepath.Join(base, "home", ".codeaf", "v3", "factory")
 	root := filepath.Join(store, "work", "7")
 	receipts := filepath.Join(store, "runs", "7.jsonl.checks")
@@ -371,4 +364,26 @@ func TestAFencedStepCannotReadTheStoreItsCheckoutIsIn(t *testing.T) {
 	if f.Allows(filepath.Join(store, "7.json"), false) || !f.Allows(filepath.Join(root, "main.go"), true) {
 		t.Fatal("the fence's own check disagrees with what it hides")
 	}
+}
+
+// outsideCheckout is a fresh folder outside both the checkout and the shared
+// /tmp: the user's cache folder. A folder in the checkout changes the tree
+// other packages' tests guard while they run; one under /tmp keeps /tmp
+// shared and makes Landlock list every folder there.
+func outsideCheckout(t *testing.T, prefix string) string {
+	t.Helper()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Skipf("no cache folder for a fixture outside the checkout: %v", err)
+	}
+	parent := filepath.Join(cache, "codeaf-tests")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	return base
 }
