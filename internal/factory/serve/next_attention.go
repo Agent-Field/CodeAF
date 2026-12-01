@@ -10,6 +10,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
+const insufficientAttentionHistory = "Not enough history yet"
+
 func (h *Handler) attentionRoutes() {
 	h.route("/v1/workstreams/{id}/next-attention", map[string]http.HandlerFunc{http.MethodGet: h.nextAttention})
 	h.route("/v1/workstreams/{id}/jobs/{job}/next-gate", map[string]http.HandlerFunc{http.MethodGet: h.nextJobGate})
@@ -57,6 +59,18 @@ func (h *Handler) nextAttention(w http.ResponseWriter, r *http.Request) {
 			next = candidate
 		}
 	}
+	for _, task := range tasks {
+		if next != nil && next.Waiting {
+			break
+		}
+		ask, err := h.nextTaskAsk(ws, v, task, now)
+		if h.failed(w, err) {
+			return
+		}
+		if ask != nil && earlierAttention(ask, next) {
+			next = ask
+		}
+	}
 	h.write(w, http.StatusOK, api.AttentionResult{Next: next})
 }
 
@@ -78,6 +92,34 @@ func (h *Handler) nextJobGate(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, api.AttentionResult{Next: nextGate(job, jobs, v, h.clock())})
 }
 
+func (h *Handler) nextTaskAsk(ws factory.OrgWorkstream, v Viewer, task factory.WorkstreamTask, now time.Time) (*api.Attention, error) {
+	if task.State != factory.TaskRunning || task.DoneBy.Kind != factory.TaskByAfi {
+		return nil, nil
+	}
+	// The task's owner (or its editors when owned by Everyone) would answer
+	// its first own Ask. Stand-ins cannot answer an Ask that has not arrived.
+	candidate := task
+	candidate.State, candidate.Ask = factory.TaskNeeds, &factory.TaskAsk{}
+	if !factory.MayAnswer(candidate, taskActor(v, ws), factory.Standin{}, now) {
+		return nil, nil
+	}
+	run, found, err := h.config.Store.TaskRunOf(ws.ID, task.ID)
+	if err != nil || !found || run.Queued || run.Answered || run.Resumes != 0 {
+		return nil, err
+	}
+	started, err := time.Parse(time.RFC3339Nano, run.Started)
+	if err != nil || started.After(now) {
+		return nil, nil
+	}
+	samples, err := h.config.Store.TaskAskTimings(task)
+	if err != nil {
+		return nil, err
+	}
+	out := &api.Attention{WorkID: task.ID, Kind: "ask"}
+	setAttentionRange(out, started, now, samples)
+	return out, nil
+}
+
 func earlierAttention(a, b *api.Attention) bool {
 	switch {
 	case b == nil:
@@ -91,7 +133,10 @@ func earlierAttention(a, b *api.Attention) bool {
 	case a.Earliest != nil && !a.Earliest.Equal(*b.Earliest):
 		return a.Earliest.Before(*b.Earliest)
 	default:
-		return a.JobID < b.JobID
+		if a.JobID != b.JobID {
+			return a.JobID < b.JobID
+		}
+		return a.WorkID < b.WorkID
 	}
 }
 
@@ -128,6 +173,7 @@ func nextGate(job factory.Item, history map[int]factory.Item, v Viewer, now time
 			return nil
 		}
 		out.Gate = gate.Name
+		out.EstimateReason = insufficientAttentionHistory
 		if i == stream.Cur+1 {
 			setGateRange(out, stream.Phases[stream.Cur], history, now)
 		}
@@ -174,12 +220,19 @@ func setGateRange(out *api.Attention, active factory.Phase, history map[int]fact
 			}
 		}
 	}
+	setAttentionRange(out, active.Started, now, samples)
+}
+
+func setAttentionRange(out *api.Attention, started, now time.Time, samples []time.Duration) {
 	out.Observations = len(samples)
-	if len(samples) >= 3 {
-		earliest := maxTime(now, active.Started.Add(slices.Min(samples)))
-		latest := maxTime(now, active.Started.Add(slices.Max(samples)))
-		out.Earliest, out.Latest = &earliest, &latest
+	if len(samples) < 3 {
+		out.EstimateReason = insufficientAttentionHistory
+		return
 	}
+	out.EstimateReason = ""
+	earliest := maxTime(now, started.Add(slices.Min(samples)))
+	latest := maxTime(now, started.Add(slices.Max(samples)))
+	out.Earliest, out.Latest = &earliest, &latest
 }
 
 func maxTime(a, b time.Time) time.Time {

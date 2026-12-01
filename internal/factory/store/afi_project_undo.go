@@ -11,6 +11,10 @@ import (
 // archive the child. Its overview journal is held by the caller.
 func (st *Store) ArchiveTurnProject(parent, id, page string, rev int, deadline time.Time, now func() time.Time,
 	mayManage func(factory.OrgWorkstream) bool, apply bool) (factory.OrgWorkstream, factory.OrgWorkstream, error) {
+	db, err := st.filesDB(true)
+	if err != nil {
+		return factory.OrgWorkstream{}, factory.OrgWorkstream{}, err
+	}
 	var before factory.OrgWorkstream
 	saved, err := st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
 		project, found := all[id]
@@ -47,6 +51,29 @@ func (st *Store) ArchiveTurnProject(parent, id, page string, rev int, deadline t
 		}
 		if len(tasks) != 0 || len(orders) != 0 || len(versions) != 0 {
 			return nil, ErrTurnDocumentInUse
+		}
+		files, err := readFiles(db, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			// Opening Files may fold in the untouched overview.
+			if file.Kind != factory.FileDocument || file.PageID != page || file.Rev != 1 || file.DeletedAt != nil {
+				return nil, ErrTurnDocumentInUse
+			}
+		}
+		canvases, err := st.Canvases()
+		if err != nil {
+			return nil, err
+		}
+		for _, canvas := range canvases {
+			if canvas.Workstream == id {
+				return nil, ErrTurnDocumentInUse
+			}
+		}
+		stamp = now()
+		if !stamp.Before(deadline) {
+			return nil, ErrTurnDocumentExpired
 		}
 		if !apply {
 			return nil, nil

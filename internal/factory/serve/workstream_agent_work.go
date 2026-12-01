@@ -54,13 +54,14 @@ type agentCallKey struct{}
 // agentCall is who an agent's request is made as: the person's handle and
 // operator standing (their rights), and who it is stamped as on a thread.
 type agentCall struct {
-	handle     string
-	agent      string
-	chat, turn string
-	bot        string
-	only       []string
-	operator   bool
-	by         factory.TaskEventBy
+	handle       string
+	agent        string
+	chat, turn   string
+	firstRunTask string
+	bot          string
+	only         []string
+	operator     bool
+	by           factory.TaskEventBy
 }
 
 func agentCallOf(r *http.Request) (agentCall, bool) {
@@ -97,7 +98,11 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 			return nil, err
 		}
 	}
-	ctx = context.WithValue(ctx, agentCallKey{}, agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy})
+	call := agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy}
+	if !d.goesOn {
+		call.firstRunTask = d.runTask
+	}
+	ctx = context.WithValue(ctx, agentCallKey{}, call)
 	r := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
 	if ifMatch >= 0 {
@@ -152,6 +157,13 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 	var out any
 	var err error
 	switch tool {
+	case "ws_ask_answer":
+		return d.answerQuotedAsk(ctx, args)
+	case "ws_mail":
+		if !d.PrivateAfiCreation() {
+			return "", errors.New("Mail requires a private Afi conversation")
+		}
+		return "", errors.New("Mail is not connected for this viewer")
 	case "ws_creation_context", "ws_project_create", "ws_order_create":
 		out, err = d.createFromAfi(ctx, tool, args)
 	case "ws_tasks":

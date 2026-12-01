@@ -173,6 +173,13 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 		if len(all) >= factory.WorkstreamOrdersMost {
 			return errOrdersFull
 		}
+		if fromAfi {
+			prefs, err := h.readAfiPreferences(ws.ID, v.Handle)
+			if err != nil {
+				return err
+			}
+			made.TrustOverride = factory.WorkstreamOrderTrust(firstNonEmpty(prefs.TrustDefault, "asks_first"))
+		}
 		if err := ow.Put(made, 0); err != nil {
 			return err
 		}
@@ -235,6 +242,27 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		if cur.TrustOverride == *body.Trust {
 			return nil
 		}
+		if *body.Trust == factory.OrderTrustTrusted && cur.WordsBy == factory.TaskByAfi {
+			prefs, err := h.readAfiPreferences(ws.ID, cur.CreatedBy.ID)
+			if err != nil {
+				return err
+			}
+			if prefs.PromotionRuns > 0 {
+				tasks, err := h.config.Store.WorkstreamTasks(ws.ID)
+				if err != nil {
+					return err
+				}
+				var runs int
+				for _, task := range tasks {
+					if task.CameFrom.OrderID == cur.ID && task.State == factory.TaskDone {
+						runs++
+					}
+				}
+				if runs < prefs.PromotionRuns {
+					return errAfiOrderPromotion
+				}
+			}
+		}
 		out = cur.WithTrust(*body.Trust, now)
 		if err := ow.Put(out, cur.Rev); err != nil {
 			return err
@@ -285,6 +313,8 @@ func (h *Handler) deleteWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 }
 
 // orderRefused writes err as a person reads it; false when err is nil.
+var errAfiOrderPromotion = errors.New("This Afi order has not met its completed-run promotion threshold")
+
 func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 	switch {
 	case err == nil:
@@ -293,6 +323,8 @@ func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusNotFound, "that standing order is not in this workstream")
 	case errors.Is(err, store.ErrWorkstreamOrderChanged), errors.Is(err, store.ErrTaskStale):
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
+	case errors.Is(err, errAfiOrderPromotion):
+		h.fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errOrdersFull):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 	default:

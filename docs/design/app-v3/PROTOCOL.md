@@ -1660,25 +1660,46 @@ stop or move it".
 |---|---|---|
 | `afi.turn.effects` | `turn, chat?` | Private creation receipts in `{effects}` |
 | `afi.turn.undo` | `turn, chat?, objects:[{id,rev}]` | Per-object results in `{outcomes}` |
-| `afi.permissions.get` | `action:"task_edits" or "spend"` | Viewer mode, effective permission, revision and optional audit ID |
+| `afi.permissions.get` | `action` | Viewer mode, effective permission, revision and optional audit ID |
 | `afi.permissions.set` | `action, mode, rev` | Updated policy and audit ID |
-| `afi.preferences.get` | none | Viewer tone, brief length and revision |
-| `afi.preferences.set` | `tone, brief_length, rev` | Updated reply preferences |
+| `afi.preferences.get` | none | Viewer reply and runtime preferences with revision |
+| `afi.preferences.set` | `tone, brief_length, planning_model?, trust_default?, promotion_runs?, pause_seconds?, retention_days?, rev` | Updated preferences |
+| `afi.ask_answer.quote` | `id, ask, option?, text?, approved, rev` | One-use quote ID and expiry for the viewer's exact answer |
+| `afi.planning.quote` | `id` (replaces `ws`), `chat?, text, seq, rev` | Quote ID, selected model, USD ceiling, sequence, revision and expiry |
 | `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
 | `follows.set` | `kind, id, on, rev, seen?` | Subscription, current revision and read position |
 | `follows.changes` | `kind, id` | Subscription and unread thread changes |
-| `follows.summary.quote` | `kind, id, model, rev, version?` | Estimate with quote ID, revision and expiry |
-| `follows.summary.get` | `kind, id, quote_id, approved, rev, version?` | Cached or newly generated prose, revision and charged spend |
+| `follows.summary.quote` | `kind, id, model, rev, version?, draft_revision?, draft_text?` | Estimate with quote ID, revision and expiry |
+| `follows.summary.get` | `kind, id, quote_id, approved, rev, version?, draft_revision?, draft_text?` | Cached or newly generated prose, revision and charged spend |
 | `work.next_attention` | none | The viewer's next item in `{next?}` |
 | `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
 
-These methods require the corresponding hello capability:
-`afi_turn_effects`, `afi_task_policy`, `afi_spend_policy`, `afi_reply_preferences`,
-`task_follows`, `follow_summary` or `work_next_attention`. A task creation may be undone for
-30 seconds at its original revision, while Up next and without dependents.
+The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
+`afi_spend_policy`, `afi_reply_preferences`, `afi_ask_answer_quote`,
+`afi_planning_quote`, `task_follows`, `follow_summary`, `follow_summary_draft`
+and `work_next_attention`. Turn undo has a 30-second window and requires the
+creation revision. External receipts use a local receipt ID and can expose an
+original `object_id`, a `provider` and an `undo_unavailable_reason`.
+
 Policy and preference writes send `If-Match` and use revision zero before
-the first save. Follow writes carry the task revision. Attention estimates
-are omitted until the engine has three comparable observations.
+the first save. The actions are `task_edits`, `spend`, `ask_answers`,
+`mail_draft`, `mail_file` and `mail_send`. Mail requires a write-capable
+connection for the viewer. Pass an approved Ask answer's quote ID to the
+private `ws_ask_answer` tool. The quote covers the answer, and a delegated
+answer that would resume Afi leaves the task Up next for a separate start.
+
+To run a quoted plan, send the quoted text and chat with
+`factory.org_workstream_agent_send`, `planning_quote_id` and
+`planning_approved:true`. A quote binds the viewer, conversation sequence,
+preferences revision and text for two minutes. Planning returns a read-only
+reply to the conversation.
+
+Follow writes carry the followed object's revision. Summary calls for a
+document or page take a saved `version` or the pair of `draft_revision`
+and `draft_text`. With a draft, send the editor's current text again at
+approval. A moved journal or different text invalidates the approval.
+Attention estimates include a reason and omit their range until three
+comparable observations exist.
 
 - Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
   which sends `PUT .../follow` and returns `{following}`. A person who can read
