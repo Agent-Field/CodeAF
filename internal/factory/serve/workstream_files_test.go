@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -415,6 +418,12 @@ func TestOrganizeMovesCanvasAndImportedSourceBackingRecords(t *testing.T) {
 	if len(from.Sources) != 0 || len(to.Sources) != 1 || to.Sources[0].ID != "source1" {
 		t.Fatalf("source backing did not move: %+v -> %+v", from.Sources, to.Sources)
 	}
+	for _, f := range receipt.Files {
+		if f.Source == "source1" {
+			o.do(t, "santosh", "POST", "/v1/workstreams/"+dst.ID+"/files/move", -1, api.FilesMove{To: src.ID, Files: []string{f.ID}}, 422, nil)
+		}
+	}
+
 	var resource api.OrgResource
 	o.do(t, "santosh", "GET", "/v1/resources/canvas/"+canvas, -1, nil, 200, &resource)
 	if resource.Parent == nil || resource.Parent.ID != dst.ID {
@@ -512,5 +521,63 @@ func TestOrganizePrivateCanvasKeepsViewerPolicy(t *testing.T) {
 				t.Error("canvas owner missed the destination file event")
 			}
 		})
+	}
+}
+
+type advanceFileMoveClock struct {
+	*strings.Reader
+	advance func()
+}
+
+func (r advanceFileMoveClock) Read(p []byte) (int, error) {
+	r.advance()
+	return r.Reader.Read(p)
+}
+
+func TestOrganizeCanvasRechecksDestinationGrantAtCommit(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Source"})
+	dst := o.create(t, "mia", api.WorkstreamNew{Name: "Destination"})
+	const canvas = "cv_commit01234567"
+	_, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all[canvas] = factory.OrgCanvas{ID: canvas, Workstream: src.ID, Owner: src.Owner}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var files api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &files)
+	file := fileNamed(t, files.Files, "Canvas")
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
+	expires := o.now.Add(time.Minute)
+	_, err = o.st.AddGrant(acl.Grant{
+		Resource: acl.Resource{Kind: "workstream", ID: dst.ID}, Subject: acl.Subject{Kind: "person", ID: "santosh"},
+		Role: "edit", GrantedBy: acl.Principal{Kind: "person", ID: "mia"}, ExpiresAt: &expires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{To: dst.ID, Files: []string{file.ID}}, SourceRev: src.Rev,
+		DestinationRev: dst.Rev, Revisions: map[string]int{file.ID: file.Rev}}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, nil)
+	p.Confirmed = true
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := advanceFileMoveClock{strings.NewReader(string(raw)), func() { o.now = expires.Add(time.Second) }}
+	r := httptest.NewRequest("POST", path+"/organize", body)
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Errorf("expired grant committed move: %d %s", w.Code, w.Body)
+	}
+	got, _, err := o.st.Canvas(canvas)
+	if err != nil || got.Workstream != src.ID {
+		t.Fatalf("canvas moved despite expiry: %+v, %v", got, err)
 	}
 }

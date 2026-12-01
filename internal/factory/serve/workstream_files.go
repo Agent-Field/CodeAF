@@ -946,6 +946,7 @@ func (h *Handler) suggestFileDestination(source factory.OrgWorkstream, v wsViewe
 // looks after the workstream the files leave nor made them.
 var errMoveBackLate = errors.New("moving a file back to your space once its Undo has gone needs whoever looks after this workstream")
 
+var errFileMovePermissions = errors.New("moving files needs current access to both workstreams")
 var errCanvasFileNotMover = errors.New("you need permission to manage this canvas to move it")
 var errPrivateCanvasMove = errors.New("moving this private canvas would change its owner or privacy")
 
@@ -1019,26 +1020,62 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	if guard == nil {
 		moved, err = h.config.Store.MoveWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle)
 	} else {
+		var current Viewer
+		var grantsErr error
+		var from, to factory.OrgWorkstream
+		guard.CheckMove = func(access store.FileMoveAccess, source, destination factory.OrgWorkstream, files map[string]factory.WorkstreamFile) error {
+			from, to = source, destination
+			current = v
+			current.Teams = map[string]bool{}
+			for _, team := range access.Teams {
+				if slices.Contains(team.Members, current.Handle) {
+					current.Teams[team.ID] = true
+				}
+			}
+			at := h.clock()
+			current.acc = &Access{policy: access.Policy, now: func() time.Time { return at }, grants: func(kind, id string) []acl.Grant {
+				ref := canonicalGrantRef(Ref{Kind: kind, ID: id})
+				rows, err := access.Grants(ref.Kind, ref.ID)
+				if err != nil {
+					grantsErr = err
+				}
+				return rows
+			}}
+			if from.ArchivedAt != nil || to.ArchivedAt != nil ||
+				!current.canSee(from) || !current.canWrite(from) || !current.canSee(to) || !current.canWrite(to) {
+				return errFileMovePermissions
+			}
+			governs := current.canGovern(from)
+			if to.Space && !from.Space && !governs && factory.UndoableMove(from.Decisions, current.Handle, ids, at) < 0 {
+				return errMoveBackLate
+			}
+			for _, id := range ids {
+				if f, ok := files[id]; ok && !governs && !madeBy(f, current.Handle) {
+					return errFileNotMover
+				}
+			}
+			return grantsErr
+		}
 		guard.CheckCanvas = func(c factory.OrgCanvas) error {
-			item := canvasItemIn(c, ws)
-			if !v.canSee(ws) || !can(v, item, acl.VerbView) || !can(v, item, acl.VerbManage) {
+			item := canvasItemIn(c, from)
+			if !can(current, item, acl.VerbView) || !can(current, item, acl.VerbManage) {
 				return errCanvasFileNotMover
 			}
-			target := canvasItemIn(c, other)
+			target := canvasItemIn(c, to)
 			if item.Private && (!target.Private || item.Owner != target.Owner) {
 				return errPrivateCanvasMove
 			}
 			privateCanvases[c.ID] = item.Private || target.Private
-			canvasAudiences[c.ID] = v.acc.audienceOf(item)
-			return nil
+			canvasAudiences[c.ID] = current.acc.audienceOf(item)
+			return grantsErr
 		}
 		moved, err = h.config.Store.OrganizeWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle, *guard)
 	}
 	switch {
-	case errors.Is(err, errCanvasFileNotMover), errors.Is(err, errPrivateCanvasMove):
+	case errors.Is(err, errCanvasFileNotMover), errors.Is(err, errPrivateCanvasMove), errors.Is(err, errFileMovePermissions), errors.Is(err, errFileNotMover), errors.Is(err, errMoveBackLate):
 		h.fail(w, http.StatusForbidden, err.Error())
 		return
-	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrCanvasNeedsOrganize), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
+	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrCanvasNeedsOrganize), errors.Is(err, store.ErrImportedFileNeedsOrganize), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case h.fileRefused(w, err):

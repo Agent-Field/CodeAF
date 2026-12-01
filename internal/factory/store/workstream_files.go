@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 )
 
 // ── A WORKSTREAM'S FILES, KEPT ─────────────────────────────────────────────
@@ -381,15 +382,34 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 // ErrCanvasNeedsOrganize requires the checked move path for canvas files.
 var ErrCanvasNeedsOrganize = errors.New("moving a canvas across workstreams requires revisioned organize")
 
+// ErrImportedFileNeedsOrganize keeps imported files with their source records.
+var ErrImportedFileNeedsOrganize = errors.New("moving an imported file across workstreams requires revisioned organize")
+
+// FileMoveAccess reads access facts from the transaction that moves the files.
+type FileMoveAccess struct {
+	Policy acl.Policy
+	Teams  []Team
+	Grants func(kind, id string) ([]acl.Grant, error)
+}
+
 type FileMoveGuard struct {
 	SourceRev, DestinationRev int
 	Revisions                 map[string]int
 	Preview                   bool
+	CheckMove                 func(FileMoveAccess, factory.OrgWorkstream, factory.OrgWorkstream, map[string]factory.WorkstreamFile) error
 	CheckCanvas               func(factory.OrgCanvas) error
 }
 
 func (st *Store) OrganizeWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard FileMoveGuard) ([]factory.WorkstreamFile, error) {
-	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, &guard)
+	var moved []factory.WorkstreamFile
+	// Team membership lives beside SQLite. Keep its writer out while the
+	// move checks membership and commits with the policy and grants.
+	err := st.underLock(filepath.Join(st.root, "factory-teams.lock"), func() error {
+		var err error
+		moved, err = st.moveWorkstreamFiles(from, to, ids, folder, now, by, &guard)
+		return err
+	})
+	return moved, err
 }
 
 func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard *FileMoveGuard) ([]factory.WorkstreamFile, error) {
@@ -425,6 +445,29 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 		var canvases factory.OrgCanvases
 		var backingChanged, canvasesChanged bool
 		fromWS, toWS := workstreams[from], workstreams[to]
+		if guard != nil {
+			if guard.CheckMove == nil {
+				return errors.New("a revisioned file move requires a permission check")
+			}
+			policy, err := readPolicy(tx)
+			if err != nil {
+				return err
+			}
+			teams, err := st.Teams()
+			if err != nil {
+				return err
+			}
+			access := FileMoveAccess{Policy: policy, Teams: teams, Grants: func(kind, id string) ([]acl.Grant, error) {
+				rows, err := tx.Query(`SELECT `+grantColumns+` FROM grants WHERE resource_kind = ? AND resource_id = ? ORDER BY id`, kind, id)
+				if err != nil {
+					return nil, err
+				}
+				return scanGrants(rows)
+			}}
+			if err := guard.CheckMove(access, fromWS, toWS, src); err != nil {
+				return err
+			}
+		}
 		for _, id := range ids {
 			f, ok := src[id]
 			if !ok || f.DeletedAt != nil {
@@ -436,8 +479,13 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			if _, taken := dst[id]; taken {
 				return ErrFileIDTaken
 			}
-			if guard == nil && f.CanvasID != "" {
-				return ErrCanvasNeedsOrganize
+			if guard == nil {
+				if f.CanvasID != "" {
+					return ErrCanvasNeedsOrganize
+				}
+				if f.Source != "" {
+					return ErrImportedFileNeedsOrganize
+				}
 			}
 			if guard != nil {
 				if guard.Revisions[id] != f.Rev {
