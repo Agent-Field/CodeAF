@@ -71,6 +71,14 @@ func TestChatMoveOutputsAndUndoKeepTheExactOwnedRows(t *testing.T) {
 	assertFile(to, true)
 	assertFile(from, false)
 	undo := map[string]string{"token": moved.Token}
+	third := o.create(t, "santosh", api.WorkstreamNew{Name: "Third project"}).ID
+	o.do(t, "santosh", "GET", path+"/preview?to="+third, -1, nil, http.StatusOK, &preview)
+	var second api.ChatMoveResult
+	o.do(t, "santosh", "POST", path, -1, api.ResourceMove{
+		To: third, Include: api.MoveChatOnly, ExpectedFrom: to, Rev: preview.Rev,
+	}, http.StatusOK, &second)
+	o.do(t, "santosh", "POST", "/v1/conversation-moves/undo", -1, undo, http.StatusPreconditionFailed, nil)
+	o.do(t, "santosh", "POST", "/v1/conversation-moves/undo", -1, api.ChatMoveUndo{Token: second.UndoToken}, http.StatusOK, nil)
 	o.do(t, "abir", "POST", "/v1/conversation-moves/undo", -1, undo, http.StatusNotFound, nil)
 	o.do(t, "santosh", "POST", "/v1/conversation-moves/undo", -1, undo, http.StatusOK, nil)
 	o.do(t, "santosh", "GET", taskPath+"/"+task.ID, -1, nil, http.StatusOK, nil)
