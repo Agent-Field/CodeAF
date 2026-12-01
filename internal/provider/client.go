@@ -363,8 +363,9 @@ func (c *Client) ExecuteToolCallLoop(
 const maxResponseBytes = 64 << 20
 
 type callKnobs struct {
-	cacheKey string
-	effort   effortRequest
+	quotedPrice *maxPrice
+	cacheKey    string
+	effort      effortRequest
 	// affordable caps the one resend after a payment refusal. Zero is no cap.
 	affordable int
 	// role is WHO this call is being made for ([lane.Role]), resolved from the
@@ -598,6 +599,13 @@ func (c *Client) sendShaped(ctx context.Context, request *ai.Request, knobs call
 // sendRecovered is sendShaped's two recovery passes — the repairable 400s and
 // the endpoint-refusal ladder — with nothing said about pins.
 func (c *Client) sendRecovered(ctx context.Context, request *ai.Request, knobs callKnobs, stream bool) (*http.Response, error) {
+	if knobs.quotedPrice != nil {
+		body, err := c.encodeRequest(request, knobs)
+		if err != nil {
+			return nil, encodeFailure(err)
+		}
+		return c.send(ctx, request, knobs, body, stream)
+	}
 	// The moment the call really left, kept because the ONE recovery below that
 	// answers a refusal by sending a different request has to write the refused
 	// one down first (calllog.go's logNow, and [Client.widenPastTheRetiredPin]).
