@@ -87,9 +87,12 @@ func (w *WorkerClient) Credential() string { return w.credential }
 // to the body, but ignores a header. It is one POST either way, never retried.
 func (w *WorkerClient) Attach(ctx context.Context, body api.WorkerAttach) (api.WorkerAttached, error) {
 	var out api.WorkerAttached
-	var extra http.Header
+	extra := http.Header{}
+	if body.BindSession {
+		extra.Set(api.WorkerBindSessionHeader, "1")
+	}
 	if body.LiveCapacity {
-		extra = http.Header{api.LiveCapacityHeader: {api.LiveCapacityHeaderValue}}
+		extra.Set(api.LiveCapacityHeader, api.LiveCapacityHeaderValue)
 		body.LiveCapacity = false
 	}
 	_, err := w.sendWith(ctx, http.MethodPost, "/v1/workers/attach", w.token, extra, body, &out)

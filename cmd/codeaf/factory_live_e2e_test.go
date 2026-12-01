@@ -247,6 +247,11 @@ func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
 
 func liveFactoryLaunch(t *testing.T) (runRig, *liveRecorder, session.Config) {
 	t.Helper()
+	return liveFactoryLaunchModel(t, liveFactoryModel, true)
+}
+
+func liveFactoryLaunchModel(t *testing.T, model string, record bool) (runRig, *liveRecorder, session.Config) {
+	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skipf("opt-in live lane: set %s=1 (spends a few cents on OpenRouter)", liveFactoryOptIn)
 	}
@@ -265,8 +270,14 @@ func liveFactoryLaunch(t *testing.T) (runRig, *liveRecorder, session.Config) {
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv(factoryPostureEnv, "")
 
-	recorder := newLiveRecorder(t, config.DefaultBaseURL)
-	t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
+	var recorder *liveRecorder
+	if record {
+		recorder = newLiveRecorderForModel(t, config.DefaultBaseURL, model)
+		t.Setenv("CODEAF_BASE_URL", recorder.server.URL)
+	} else {
+		// The quote meter requires the production OpenRouter endpoint.
+		t.Setenv("CODEAF_BASE_URL", config.DefaultBaseURL)
+	}
 
 	g := newRunRig(t)
 	proc, err := openV3Process("chat")
@@ -274,11 +285,11 @@ func liveFactoryLaunch(t *testing.T) (runRig, *liveRecorder, session.Config) {
 		t.Fatal(err)
 	}
 	t.Cleanup(proc.closeAll)
-	launch, err := openV3Launch(proc, v3Options{Model: liveFactoryModel, OneModel: true, Workspace: g.workspace})
+	launch, err := openV3Launch(proc, v3Options{Model: model, OneModel: true, Workspace: g.workspace})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertFactoryPin(t, launch.Config, liveFactoryModel)
+	assertFactoryPin(t, launch.Config, model)
 
 	stageSettle = 300 * time.Millisecond
 	t.Cleanup(func() { stageSettle = unattendedRunSettleTick })
@@ -376,11 +387,11 @@ func assertLiveRecorder(t *testing.T, recorder *liveRecorder) {
 	if len(recorder.problems) > 0 {
 		t.Fatalf("model policy violations: %v", recorder.problems)
 	}
-	if recorder.requests[liveFactoryModel] != recorder.calls {
-		t.Fatalf("requested models %v do not all equal %s", recorder.requests, liveFactoryModel)
+	if recorder.requests[recorder.model] != recorder.calls {
+		t.Fatalf("requested models %v do not all equal %s", recorder.requests, recorder.model)
 	}
-	if len(recorder.replies) != 1 || recorder.replies[liveFactoryModel] == 0 {
-		t.Fatalf("recorded response models %v are not exactly {%s}", recorder.replies, liveFactoryModel)
+	if len(recorder.replies) != 1 || recorder.replies[recorder.model] == 0 {
+		t.Fatalf("recorded response models %v are not exactly {%s}", recorder.replies, recorder.model)
 	}
 	if recorder.cost > liveFactoryBudget {
 		t.Fatalf("cost $%.4f exceeds the $%.2f budget", recorder.cost, liveFactoryBudget)

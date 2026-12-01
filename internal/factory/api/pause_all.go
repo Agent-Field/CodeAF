@@ -11,3 +11,9 @@ type JobPauseRefusal struct {
 	Job    int    `json:"job"`
 	Reason string `json:"reason"`
 }
+
+// JobsResumed is POST /v1/jobs/resume-all's per-job result.
+type JobsResumed struct {
+	Resumed []int             `json:"resumed"`
+	Refused []JobPauseRefusal `json:"refused"`
+}

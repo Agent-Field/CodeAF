@@ -1399,3 +1399,20 @@ func TestPersonStopWithoutControllerEndsProofAndPRMaintenance(t *testing.T) {
 		})
 	}
 }
+
+func TestProofSendBackReopensLandingApproval(t *testing.T) {
+	item := factory.Item{
+		State: factory.StateLanded,
+		Stream: &factory.Stream{Phases: []factory.Phase{
+			{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone},
+			{Name: "approve", Kind: factory.StageGate, State: factory.PhaseWaiting},
+		}, Cur: 1},
+	}
+	if err := SendBackItem(&item, "show the restart test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if item.State != factory.StateQueued || item.Stream.Cur != 1 || len(item.Stream.Phases) != 3 ||
+		item.Stream.Phases[1].Note != "show the restart test" || item.Stream.Phases[2].State != factory.PhasePending {
+		t.Fatalf("queued proof and gate: %+v", item.Stream)
+	}
+}

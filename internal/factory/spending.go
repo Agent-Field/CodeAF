@@ -2,7 +2,9 @@ package factory
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"strings"
 )
 
 // ── THE FACTORY'S OWN SPENDING DEFAULTS ────────────────────────────────────
@@ -27,6 +29,10 @@ import (
 //
 // Nil figures and an empty model are not set: the built-in behaviour holds.
 type Spending struct {
+	// RepoDailyCapsUSD limits each named repository's job spending per UTC day.
+	RepoDailyCapsUSD map[string]float64 `json:"repo_daily_caps_usd,omitempty"`
+	// WeeklyLimitUSD limits job spending in the UTC week starting Monday.
+	WeeklyLimitUSD   *float64 `json:"weekly_limit_usd,omitempty"`
 	DefaultBudgetUSD *float64 `json:"default_budget_usd,omitempty"`
 	AutoStartMaxUSD  *float64 `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     string   `json:"default_model,omitempty"`
@@ -46,14 +52,37 @@ func (s Spending) Check() error {
 	if v := s.AutoStartMaxUSD; v != nil && (!finite(*v) || *v < 0 || *v > BudgetMostUSD) {
 		return fmt.Errorf("the most a job may cost to start on its own is a number of dollars, zero or more and at most %g", BudgetMostUSD)
 	}
+	if v := s.WeeklyLimitUSD; v != nil && !validPeriodCap(*v) {
+		return fmt.Errorf("weekly_limit_usd must be between 0 and %g dollars", BudgetMostUSD)
+	}
+	if len(s.RepoDailyCapsUSD) > 100 {
+		return fmt.Errorf("repo_daily_caps_usd allows up to 100 repositories")
+	}
+	for repo, cap := range s.RepoDailyCapsUSD {
+		if len(repo) > 140 || repo != strings.ToLower(strings.TrimSpace(repo)) || !RepoName(repo) || !validPeriodCap(cap) {
+			return fmt.Errorf("repo_daily_caps_usd needs lowercase owner/repo keys and caps between 0 and %g dollars", BudgetMostUSD)
+		}
+	}
 	if !ModelID(s.DefaultModel) {
 		return ErrModelID
 	}
 	return nil
 }
 
+func validPeriodCap(v float64) bool { return finite(v) && v >= 0 && v <= BudgetMostUSD }
+
+// SamePeriodCaps compares the optional aggregate spending limits.
+func (s Spending) SamePeriodCaps(o Spending) bool {
+	return sameFigure(s.WeeklyLimitUSD, o.WeeklyLimitUSD) && maps.Equal(s.RepoDailyCapsUSD, o.RepoDailyCapsUSD)
+}
+
 // Same says two readings keep the same values.
 func (s Spending) Same(o Spending) bool {
+	return s.SameDefaults(o) && s.SamePeriodCaps(o)
+}
+
+// SameDefaults compares the original Factory spending settings.
+func (s Spending) SameDefaults(o Spending) bool {
 	return sameFigure(s.DefaultBudgetUSD, o.DefaultBudgetUSD) && sameFigure(s.AutoStartMaxUSD, o.AutoStartMaxUSD) && s.DefaultModel == o.DefaultModel
 }
 

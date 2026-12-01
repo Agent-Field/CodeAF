@@ -249,7 +249,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
-	passiveReads  map[passiveRoute]struct{}
+	passiveReads  map[passiveRoute]passiveCredential
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 
@@ -425,6 +425,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)
 	h.route("/v1/phone/decide", map[string]http.HandlerFunc{http.MethodPost: h.phoneOrgDecision})
 	h.read("/v1/job-events", h.jobEvents)
+	h.markPassiveRead(http.MethodGet, "/v1/setup/readiness")
+	h.read("/v1/setup/readiness", h.setupReadiness)
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
@@ -974,6 +976,8 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	}
 	if sw.OffJob(it) {
 		offJob(&jobs[0])
+	} else {
+		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`
@@ -1196,6 +1200,9 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := h.meBody(profile, session.id)
+	if token := bearer(r); token != "" && h.workers != nil && h.workers.desk != nil {
+		body.RunnerSessionBinding = h.workerSessionLive(registeredWorker{ParentSession: sessionHash(token), Worker: lease.Worker{Handle: profileHandle(session)}})
+	}
 	// Only a credential that carries a GitHub-verified profile is a sign-in; a
 	// script token, access-link secret or legacy dashboard session is not.
 	// SignInKind says which way a person signed in; GitHubSignedIn is true only

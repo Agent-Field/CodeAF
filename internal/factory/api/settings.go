@@ -44,6 +44,8 @@ type Spending = factory.Spending
 // clear it. Expect is the values as the writer last read them: sent, a factory
 // that keeps anything else writes nothing and answers 409.
 type SpendingPatch struct {
+	RepoDailyCapsUSD json.RawMessage `json:"repo_daily_caps_usd,omitempty"`
+	WeeklyLimitUSD   json.RawMessage `json:"weekly_limit_usd,omitempty"`
 	DefaultBudgetUSD json.RawMessage `json:"default_budget_usd,omitempty"`
 	AutoStartMaxUSD  json.RawMessage `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     *string         `json:"default_model,omitempty"`
@@ -52,12 +54,33 @@ type SpendingPatch struct {
 
 // Empty says the patch changes nothing.
 func (p SpendingPatch) Empty() bool {
-	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil
+	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && !p.ChangesPeriodCaps()
+}
+
+// ChangesPeriodCaps reports whether a patch replaces either period limit.
+func (p SpendingPatch) ChangesPeriodCaps() bool {
+	return len(p.RepoDailyCapsUSD) > 0 || len(p.WeeklyLimitUSD) > 0
 }
 
 // Apply is cur with the patch's fields in place, or why a figure cannot be read.
 func (p SpendingPatch) Apply(cur factory.Spending) (factory.Spending, error) {
 	var err error
+	if cur.WeeklyLimitUSD, err = patchFigure(p.WeeklyLimitUSD, cur.WeeklyLimitUSD); err != nil {
+		return cur, fmt.Errorf("weekly_limit_usd: %w", err)
+	}
+	if len(p.RepoDailyCapsUSD) > 0 {
+		var entries map[string]*float64
+		if err := json.Unmarshal(p.RepoDailyCapsUSD, &entries); err != nil {
+			return cur, errors.New("repo_daily_caps_usd must be an object or null")
+		}
+		cur.RepoDailyCapsUSD = make(map[string]float64, len(entries))
+		for repo, cap := range entries {
+			if cap == nil {
+				return cur, errors.New("each repo_daily_caps_usd value must be a number")
+			}
+			cur.RepoDailyCapsUSD[repo] = *cap
+		}
+	}
 	if cur.DefaultBudgetUSD, err = patchFigure(p.DefaultBudgetUSD, cur.DefaultBudgetUSD); err != nil {
 		return cur, fmt.Errorf("default_budget_usd: %w", err)
 	}

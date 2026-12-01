@@ -395,6 +395,8 @@ In the desktop app, a sign-in to a team factory (GitHub sign-in, an access link,
 
 A runner runs only its owner's jobs, with its owner's keys; keys are shown by name and never by value. One process per codeaf home holds the runner role; a second `runner join` shares the first one's session and waits to take over when it stops, so joining twice registers one machine. An access link that was used or expired is refused with a plain sentence and no session is kept. The service has no separate expiring runner token: a link made to expire in an hour is the one-time command.
 
+The desk's **Register this computer** action uses your current Factory sign-in. It requires a Factory that can bind runners to that sign-in. Revoking the session blocks new jobs. If a previous sign-in's runner is still stopping, retry after it stops.
+
 ### a runner's model provider — needs a model provider, provider base URL is required
 
 A joined runner runs every step with the model provider of its own codeaf home: the same service, base URL and key `codeaf chat` on that home would use, from the shell (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `CODEAF_BASE_URL`) or from the home's saved key and connected services. Nothing is entered again at `runner join`; `--model` and `--one-model` only choose the model. A home with no provider configured joins and shows on the factory's runner list as **needs a model provider** (state `needs_provider`), and the factory leases it no step, so queued jobs wait for a runner that can run them instead of failing with "provider base URL is required".
@@ -1856,3 +1858,25 @@ A project's Factory policy can require a person to press Merge. Manual only stop
 Use the project's Factory policy to choose which people receive its proof sheets.
 Each recipient must be able to view the project and the proof's repository when
 they read it. Removing a recipient stops delivery. The proof stays on its source job.
+
+## Factory setup and spending limits — attach a Factory, check readiness, pause and resume all
+
+A Factory operator can attach a shared Factory address to the organization.
+Members can read that address and sign in to the Factory with their own account.
+Setup readiness uses the repository list the Factory last read successfully and
+the runner roster, including runners that say they need a model provider.
+
+Pause all applies Pause to each visible running or queued job that can be
+paused. Resume all applies Resume to paused jobs. Both return the result for
+each job and keep the usual permission checks. Request changes and Ask for more
+on a landed proof price the next prove round. Confirm the estimate and cap
+to send your note back for a new decision.
+
+An operator can set a daily job spending cap per repository and a weekly
+job spending limit for the entire Factory. The days use UTC and the week
+starts Monday. Reaching either limit blocks new work in scope. Work a runner
+already took can still report its spending.
+
+Add this computer starts the usual runner under your Factory sign-in.
+Check the runner list to confirm that it joined. Another runner already using
+this computer's worker lock must release it before this runner can start.

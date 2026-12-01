@@ -95,6 +95,8 @@ type registeredWorker struct {
 	Version string
 	Last    time.Time
 	Worker  lease.Worker
+	// ParentSession is a hash. Legacy and CLI registrations can omit it.
+	ParentSession string `json:"parent_session,omitempty"`
 	// persistedLast is the heartbeat last saved to disk.
 	persistedLast time.Time
 }
@@ -122,6 +124,8 @@ func (h *Handler) workerRoutes() {
 		svc.err = svc.loadRegistry()
 	}
 	h.workers = svc
+	h.markPassiveReadWithCredential(http.MethodGet, api.RunnerSessionPath, h.runnerSessionCredential)
+	h.read(api.RunnerSessionPath, h.runnerSession)
 	h.route("/v1/workers/attach", map[string]http.HandlerFunc{http.MethodPost: h.attachWorker})
 	h.read("/v1/workers/pull", h.pullWorker)
 	h.route("/v1/workers/leases/{lease}/stop-after-step", map[string]http.HandlerFunc{http.MethodGet: h.workerStopAfterStep})
@@ -169,6 +173,9 @@ func (h *Handler) authorizeWorker(w http.ResponseWriter, r *http.Request) (*http
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="factory worker"`)
 		h.fail(w, http.StatusUnauthorized, "a bearer worker credential is required")
+		return r, false
+	}
+	if h.workerSessionRefused(w, h.withWorkerSession(worker, nil)) {
 		return r, false
 	}
 	// Heard after the lock is released: heard takes the write lock, and
@@ -278,14 +285,24 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Name, body.Handle = strings.TrimSpace(body.Name), factory.NormalizeHandle(body.Handle)
 	local := h.attachLocal(r)
-	if h.mode() == api.FactoryTeam && !local && !h.floorToken(bearer(r)) {
-		session, ok := h.credential(r)
-		if !ok || session.profile == nil {
-			h.fail(w, http.StatusForbidden, "Sign in with GitHub through an access link")
+	session, signedIn := h.credential(r)
+	parent := ""
+	if r.Header.Get(api.WorkerBindSessionHeader) == "1" {
+		parent = sessionHash(bearer(r))
+		identity := registeredWorker{ParentSession: parent, Worker: lease.Worker{Handle: profileHandle(session)}}
+		if bearer(r) == "" || !signedIn {
+			h.fail(w, http.StatusUnauthorized, "a live person session is required to attach this runner")
+			return
+		}
+		if h.workerSessionRefused(w, h.withWorkerSession(identity, nil)) {
 			return
 		}
 	}
-	if session, ok := h.credential(r); ok && session.profile != nil {
+	if h.mode() == api.FactoryTeam && !local && !h.floorToken(bearer(r)) && (!signedIn || session.profile == nil) {
+		h.fail(w, http.StatusForbidden, "Sign in with GitHub through an access link")
+		return
+	}
+	if signedIn && session.profile != nil {
 		if body.Handle != "" && body.Handle != session.profile.Handle {
 			h.fail(w, http.StatusForbidden, "worker handle must match the signed-in caller")
 			return
@@ -361,7 +378,7 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	h.workers.credentials[sha256.Sum256([]byte(credential))] = registeredWorker{
 		Name: body.Name, OS: strings.TrimSpace(body.OS), Version: strings.TrimSpace(body.CodeafVersion),
-		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs),
+		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs),
 	}
 	h.workers.forgetQuietLocked(worker, held, h.runnerOfflineAfter())
 	err = h.workers.saveRegistry()
@@ -547,6 +564,11 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnauthorized, "a bearer worker credential is required")
 			return
 		}
+		if err := h.withWorkerSession(current, nil); err != nil {
+			h.workers.mu.RUnlock()
+			h.workerSessionRefused(w, err)
+			return
+		}
 		worker.Slots = current.Worker.Slots
 		worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
 		// A worker that cannot run a step yet is answered as an asleep one is:
@@ -576,25 +598,38 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		if err := h.checkOrgMonthlyCap(0); err != nil {
-			h.workers.mu.RUnlock()
-			if !errors.Is(err, errOrgMonthlyCap) {
-				status, words := orgMonthlyCapRefused(err)
-				h.fail(w, status, words)
-			} else {
-				w.WriteHeader(http.StatusNoContent)
-			}
-			return
-		}
+		orgCapErr := h.checkOrgMonthlyCap(0)
 		pullLooks.Add(1)
-		projectBlocked := false
-		held, err := h.workers.desk.PullAllowed(worker, func(it factory.Item) bool {
-			allowed := h.checkJobProjectMonthlyCap(it.ID) == nil
-			projectBlocked = projectBlocked || !allowed
-			return allowed
+		spendBlocked := false
+		var held lease.Lease
+		err = h.withWorkerSession(current, func() error {
+			return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
+				// Pull asks only for a billable candidate, with the same lease
+				// lock held that settles runner reports. Read the ledger here
+				// so a charge recorded after the poll began still counts.
+				periodGate := sync.OnceValues(func() (func(string) error, error) {
+					return h.factoryPeriodGate(current)
+				})
+				var err error
+				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+					allowed := false
+					if policyErr == nil {
+						gate, err := periodGate()
+						allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
+					}
+					spendBlocked = spendBlocked || !allowed
+					return allowed
+				})
+				return err
+			})
 		})
 		h.workers.mu.RUnlock()
-		if idle && !projectBlocked && errors.Is(err, lease.ErrNoJob) {
+		if h.workerSessionRefused(w, err) {
+			return
+		}
+		// A spend denial can clear while the files stay unchanged, including
+		// when UTC rolls into the next month.
+		if idle && orgCapErr == nil && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {
@@ -607,6 +642,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		if !errors.Is(err, lease.ErrNoJob) {
 			h.workerError(w, err)
+			return
+		}
+		if orgCapErr != nil {
+			if errors.Is(orgCapErr, errOrgMonthlyCap) {
+				w.WriteHeader(http.StatusNoContent)
+			} else {
+				status, words := orgMonthlyCapRefused(orgCapErr)
+				h.fail(w, status, words)
+			}
 			return
 		}
 		wait.Reset(time.Until(deadline))
@@ -707,7 +751,7 @@ func (h *Handler) blindLooks() (<-chan time.Time, func()) {
 }
 
 func workerLease(held lease.Lease) api.WorkerLease {
-	return api.WorkerLease{Runner: held.Machine, Owner: held.Handle, ThreadOnly: held.ThreadOnly, ID: held.ID, Job: held.Job, Worker: held.Worker, Machine: held.Machine, Handle: held.Handle, ExpiresAt: held.ExpiresAt}
+	return api.WorkerLease{Runner: held.Machine, Owner: held.Handle, ThreadOnly: held.ThreadOnly, StopOnly: held.StopOnly, ID: held.ID, Job: held.Job, Worker: held.Worker, Machine: held.Machine, Handle: held.Handle, ExpiresAt: held.ExpiresAt}
 }
 
 func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Lease) {
@@ -715,9 +759,15 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 	if h.failed(w, err) {
 		return
 	}
-	signals, err := h.workers.desk.Drain(held.ID, held.Worker)
-	if h.workerError(w, err) {
-		return
+	var signals []lease.Signal
+	if held.StopOnly {
+		// Even an older worker must only carry the external cancellation.
+		it.Thread, it.Talk = nil, ""
+	} else {
+		signals, err = h.workers.desk.Drain(held.ID, held.Worker)
+		if h.workerError(w, err) {
+			return
+		}
 	}
 	job := h.withVersion(api.WorkerJob(it))
 	job.Can = api.CanFor(it, requestWorker(r).Handle)
@@ -793,11 +843,15 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := api.ToWorkerReport(body)
-	only, err := h.workers.desk.ThreadOnly(r.PathValue("lease"), requestWorker(r).ID)
+	held, err := h.workers.desk.ReportLease(r.PathValue("lease"), requestWorker(r).ID)
 	if h.workerError(w, err) {
 		return
 	}
-	if only {
+	if held.StopOnly {
+		h.fail(w, http.StatusBadRequest, "a stop-only lease accepts only a stop acknowledgment")
+		return
+	}
+	if held.ThreadOnly {
 		rest := report
 		rest.Thread, rest.Delivered, rest.ModelQuote = nil, nil, nil
 		if !reflect.DeepEqual(rest, factory.RunReport{}) {
@@ -928,11 +982,15 @@ func (h *Handler) doneWorker(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, true) {
 		return
 	}
-	only, err := h.workers.desk.ThreadOnly(r.PathValue("lease"), requestWorker(r).ID)
+	held, err := h.workers.desk.ReportLease(r.PathValue("lease"), requestWorker(r).ID)
 	if h.workerError(w, err) {
 		return
 	}
-	if only {
+	if held.StopOnly && body != (api.WorkerDone{}) {
+		h.fail(w, http.StatusBadRequest, "a stop acknowledgment must be empty")
+		return
+	}
+	if held.ThreadOnly {
 		h.applyWorker(w, r, true, false, func(*factory.Item) error { return nil })
 		return
 	}

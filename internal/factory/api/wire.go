@@ -918,10 +918,11 @@ type Can struct {
 	// for this caller right now: the step reported, fell short of its rule,
 	// and may be taken as it stands ([factory.OffersAccept]).
 	AcceptStep bool `json:"accept_step,omitempty"`
-	// RequestChanges is "Ask for changes" on an AgentField run's approval
-	// (needs_you.question.kind agentfield_approval): request_changes with the
-	// person's words. Absent on every other wait.
+	// RequestChanges permits request_changes with the person's words for a
+	// waiting AgentField run's approval.
 	RequestChanges bool `json:"request_changes,omitempty"`
+	// ProofSendBack offers the separate estimate and confirm flow for native proof.
+	ProofSendBack bool `json:"proof_send_back,omitempty"`
 	// Reject is POST /v1/jobs/{id}/reject for this caller right now: the job
 	// waits on an approval the caller may answer, and a no ends the job with
 	// the caller's words ([factory.WaitsOnApproval]).

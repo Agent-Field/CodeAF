@@ -213,3 +213,25 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 		return true, nil
 	})
 }
+
+// SendBackProof commits the quoted prove round under the same lease and
+// document locks used for a quoted retry.
+func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if held != nil {
+			return false, run.StepControlRefusal("wait for the proof worker to release the job")
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
+		if err := approve(now); err != nil {
+			return false, err
+		}
+		if err := run.QuotedProofSendBack(it, model, words, capUSD, now); err != nil {
+			return false, err
+		}
+		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: factory.JobLifetimeSpent(*it)}
+		delete(doc.Signals, id)
+		return true, nil
+	})
+}

@@ -67,7 +67,8 @@ type appFactoryHost struct {
 	// resume and setup, so those spend nothing; only an explicit
 	// factory.local_run ends the quiet, through [appFactoryHost.readLoops]
 	// (appfactory_setup.go).
-	quiet bool
+	quiet                      bool
+	transientWorkerCredentials bool
 	// answered names the requests whose first answer the startup trace has
 	// recorded (startup.log on the floor): the first of all, the queue, a job.
 	// allAnswered is set once all three are, so every later answer skips the
@@ -800,7 +801,7 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		}
 		return word
 	}
-	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{Machine: machine, Name: machine, Handle: me.Handle, OS: runtime.GOOS, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
+	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{BindSession: h.transientWorkerCredentials, Machine: machine, Name: machine, Handle: me.Handle, OS: runtime.GOOS, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
 		_, err := turns.through(ctx, it, words, nil)
 		return err
 	}})
@@ -925,6 +926,9 @@ func (h *appFactoryHost) runnerModelsOrNone() factory.RunnerModels {
 func (h *appFactoryHost) runnerDial(target factoryTarget) *factoryWorkerDial {
 	dial := newFactoryWorkerDial(h.floor, func() (factoryTarget, error) { return target, nil })
 	dial.awake = func() bool { return !h.asleep.Load() }
+	if h.transientWorkerCredentials {
+		dial.transient = make(map[string][]string)
+	}
 	return dial
 }
 

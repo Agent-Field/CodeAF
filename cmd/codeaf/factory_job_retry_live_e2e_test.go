@@ -114,3 +114,70 @@ func TestLiveFactoryJobRetryUsesApprovedModel(t *testing.T) {
 	}
 	t.Fatal("the Factory job retry did not reach approval")
 }
+
+func TestLiveFactoryProofSendBackUsesApprovedModel(t *testing.T) {
+	const model = "deepseek/deepseek-v4.1-flash-1017"
+	g, _, launch := liveFactoryLaunchModel(t, model, false)
+	w := newFactoryWire(t, testFactoryHub(t))
+	local := &w.backend.local
+	local.githubHTTP = (&refusingGitHub{}).client()
+	local.rules = func(context.Context, string, string) (pipeline.File, error) { return pipeline.File{}, os.ErrNotExist }
+	local.parent = func() session.Config { return launch }
+	local.seamHook = func(seam factory.Seam) factory.Seam {
+		seam.GitHub = func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: "owner"}, nil }
+		return seam
+	}
+	var status appwire.FactoryLocalStatus
+	w.must("factory.local_start", map[string]any{"caller": "live"}, &status)
+	if !status.Runner {
+		t.Fatal("the Factory worker did not start")
+	}
+	floor := local.host.floor
+	if err := floor.SetCheckout("acme/api", g.workspace); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	landed, err := floor.Create(factory.Item{
+		Title: "Revise the proof", Repo: "acme/api", Tier: factory.TierOwner, Cap: liveFactoryBudget,
+		Assignee: "owner", State: factory.StateLanded, Autonomy: factory.AutonomyManual,
+		Stages: []factory.Stage{{Name: "proof", Kind: factory.StageChat, On: true}},
+		Stream: &factory.Stream{Started: now, Ended: now, Phases: []factory.Phase{
+			{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone, Round: 1},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := landed.ID
+	rev, err := floor.Revision(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{
+		"connection": status.Factory, "job": id, "rev": rev, "model": model, "cap_usd": .2,
+		"words": "Read the repository and report one concrete file you found. Then call stage_result with done true, findings 0 and a one-line output. Do not change files.",
+	}
+	var quote api.TaskRetryEstimate
+	w.must("factory.proof_send_back_estimate", params, &quote)
+	params["quote_id"] = quote.QuoteID
+	w.must("factory.proof_send_back", params, nil)
+	for deadline := time.Now().Add(liveFactoryWall); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		item, err := floor.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.State == factory.StateLanded {
+			uses := factory.ModelUses(item)
+			if len(uses) != 1 || uses[0].Model != model || uses[0].Calls < 1 ||
+				item.ModelQuote == nil || item.ModelQuote.ChargedUSD <= 0 || item.ModelQuote.ChargedUSD > .2 {
+				t.Fatalf("unexpected model uses or quote settlement: %+v, %+v", uses, item.ModelQuote)
+			}
+			t.Logf("Proof landed after %d calls to %s, charging $%.6f", uses[0].Calls, model, item.ModelQuote.ChargedUSD)
+			return
+		}
+		if item.Failure != nil || item.Question != "" {
+			t.Fatalf("proof send-back stopped at %s: failure=%+v question=%q", item.State, item.Failure, item.Question)
+		}
+	}
+	t.Fatal("the revised proof did not return to the approval gate")
+}

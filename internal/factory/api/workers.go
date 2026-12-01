@@ -43,13 +43,26 @@ const SignalAcksHeader = "X-Codeaf-Signal-Acks"
 // QuotedRetryHeader attests that the pulling worker can enforce a retry model.
 const QuotedRetryHeader = "X-Codeaf-Quoted-Retry"
 
+// WorkerBindSessionHeader limits a registration to the life of its parent sign-in.
+const WorkerBindSessionHeader = "X-Codeaf-Worker-Bind-Session"
+
+// RunnerSessionPath is the passive liveness read for an app runner's parent.
+const RunnerSessionPath = "/v1/runner/session"
+
+// RunnerSession confirms the device session without recording activity.
+type RunnerSession struct {
+	Factory   Factory `json:"factory"`
+	SessionID string  `json:"session_id"`
+}
+
 // WorkerAttach names the machine and its person; consent to unassigned work
 // is explicit and applies only to each named repository.
 type WorkerAttach struct {
-	Runner string `json:"runner,omitempty"`
-	Owner  string `json:"owner,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	Slots  int    `json:"slots,omitempty"`
+	BindSession bool   `json:"-"`
+	Runner      string `json:"runner,omitempty"`
+	Owner       string `json:"owner,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Slots       int    `json:"slots,omitempty"`
 	// LiveCapacity attests that this worker re-reads its saved capacity and
 	// changes its running slots to match. WorkerClient.Attach never writes it
 	// into the body (see LiveCapacityHeader); the server still reads it from
@@ -412,6 +425,7 @@ type WorkerLease struct {
 	Runner     string    `json:"runner,omitempty"`
 	Owner      string    `json:"owner,omitempty"`
 	ThreadOnly bool      `json:"thread_only,omitempty"`
+	StopOnly   bool      `json:"stop_only,omitempty"`
 	ID         string    `json:"id"`
 	Job        int       `json:"job"`
 	Worker     string    `json:"worker"`

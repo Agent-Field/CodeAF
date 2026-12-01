@@ -27,6 +27,10 @@ const (
 // made (or skipped with "Set up by hand"); nil is an organization nobody has
 // set up yet, whose operator lands on Afi's set-up conversation.
 type OrgProfile struct {
+	// FactoryURL names the separate Factory attached to this organization.
+	FactoryURL      string `json:"factory_url,omitempty"`
+	FactoryRevision int    `json:"factory_revision,omitempty"`
+
 	Name        string     `json:"name,omitempty"`
 	Description string     `json:"description,omitempty"`
 	SetUpAt     *time.Time `json:"set_up_at,omitempty"`

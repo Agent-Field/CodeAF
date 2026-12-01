@@ -738,3 +738,32 @@ func TestReattachingTheSameComputerLeavesOneRegistrationPerLiveSlot(t *testing.T
 	f.add(t, "sam")
 	f.pull(t, third)
 }
+
+func TestWorkerPullSkipsRepositoryAtDailyCap(t *testing.T) {
+	f := workerSetupAs(t, "owner")
+	exhausted := f.add(t, "owner")
+	if err := f.st.Update(exhausted.ID, func(it *factory.Item) error {
+		it.SpentBefore = .25
+		it.Created = now
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	allowed := f.add(t, "owner")
+	if err := f.st.Update(allowed.ID, func(it *factory.Item) error {
+		it.Repo = "owner/other"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker := f.attach(t, "owner")
+	if _, err := f.st.ChangeSpending(func(policy *factory.Spending) error {
+		policy.RepoDailyCapsUSD = map[string]float64{"owner/repo": .25}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.pull(t, worker).Lease.Job; got != allowed.ID {
+		t.Fatalf("worker pulled job %d, want %d from the repository with budget", got, allowed.ID)
+	}
+}

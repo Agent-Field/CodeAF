@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -77,4 +79,82 @@ func TestJobRetryEstimateRefusesAStepThatCannotUseTheApprovedModel(t *testing.T)
 		}},
 	})
 	f.post(t, it, "retry/estimate", fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":0.2}`, f.read(t, it).Version), 409)
+}
+
+func TestProofSendBackRequiresQuoteForExactReviewNote(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.h = serve.New(f.seam, f.cfg)
+	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
+	}})
+	rev := f.read(t, it).Version
+	params := func(words, quote string) string {
+		return fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":0.2,"words":%q,"quote_id":%q}`, rev, words, quote)
+	}
+	f.post(t, it, "proof/send-back", params("show the test", ""), 409)
+	f.person = "mei"
+	f.post(t, it, "proof/send-back/estimate", params("show the test", ""), 403)
+	f.person = "sam"
+	w := f.post(t, it, "proof/send-back/estimate", params("show the test", ""), 200)
+	var q api.TaskRetryEstimate
+	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil || q.QuoteID == "" {
+		t.Fatalf("estimate: %s (%v)", w.Body, err)
+	}
+	f.post(t, it, "proof/send-back", params("change the implementation", q.QuoteID), 409)
+	f.post(t, it, "proof/send-back", params("show the test", q.QuoteID), 200)
+	got, err := f.st.Get(it.ID)
+	if err != nil || got.State != factory.StateQueued || got.ModelQuote == nil || got.ModelQuote.USD != .2 ||
+		got.Stream.Phases[got.Stream.Cur].Note != "show the test" || got.Stream.Phases[got.Stream.Cur].RetryModel != "test/retry" {
+		t.Fatalf("proof send-back: %+v (%v)", got, err)
+	}
+}
+
+func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.h = serve.New(f.seam, f.cfg)
+	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
+	}})
+	rev := f.read(t, it).Version
+	input := func(id string) string {
+		return fmt.Sprintf(`{"rev":%d,"model":"test/retry","cap_usd":0.2,"words":"show the test","quote_id":%q}`, rev, id)
+	}
+	w := f.post(t, it, "proof/send-back/estimate", input(""), 200)
+	var q api.TaskRetryEstimate
+	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.st.Root(), "events.jsonl"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.post(t, it, "proof/send-back", input(q.QuoteID), 200)
+	got, err := f.st.Get(it.ID)
+	if err != nil || got.State != factory.StateQueued || got.ModelQuote == nil || got.ModelQuote.ID != q.QuoteID {
+		t.Fatalf("committed job: %+v %v", got, err)
+	}
+}
+
+func TestNativeProofCapabilityRequiresPricingAndAnEnforceableRoute(t *testing.T) {
+	f := newV2Jobs(t)
+	job := factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
+	}}
+	it := f.create(t, job)
+	if got := f.read(t, it); got.Can.RequestChanges || got.Can.ProofSendBack {
+		t.Fatal("unpriced native proof offered changes")
+	}
+	f.h.Close()
+	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.h = serve.New(f.seam, f.cfg)
+	if got := f.read(t, f.create(t, job)); !got.Can.ProofSendBack || got.Can.RequestChanges {
+		t.Fatal("priced native proof did not offer its own quoted action")
+	}
+	job.RunOn = "elsewhere"
+	if got := f.read(t, f.create(t, job)); got.Can.RequestChanges || got.Can.ProofSendBack {
+		t.Fatal("unmetered proof offered changes")
+	}
 }

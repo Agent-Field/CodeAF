@@ -31,6 +31,8 @@ type Me struct {
 	Operator  bool     `json:"operator"`
 	Runners   []Runner `json:"runners"`
 	SessionID string   `json:"session_id"`
+	// RunnerSessionBinding means a runner may attach with this session as its authority.
+	RunnerSessionBinding bool `json:"runner_session_binding,omitempty"`
 	// GitHubSignedIn is asserted only by the serving factory, and only when the
 	// authenticated credential carries a GitHub-verified profile; a password
 	// or passkey person is false, and SignInKind says they signed in. A session_ or

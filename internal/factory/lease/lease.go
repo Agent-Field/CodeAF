@@ -75,6 +75,7 @@ type Lease struct {
 	Machine string `json:"machine,omitempty"`
 	// ThreadOnly lends the manager to a reply without restarting job steps.
 	ThreadOnly bool `json:"thread_only,omitempty"`
+	StopOnly   bool `json:"stop_only,omitempty"`
 	Asleep     bool `json:"asleep,omitempty"`
 	// Publish keeps a collected approval recoverable if the publisher vanishes.
 	Publish string `json:"publish,omitempty"`
@@ -302,6 +303,12 @@ func (d *Desk) Pull(worker Worker) (Lease, error) {
 
 // PullAllowed checks the caller's additional admission rule before reserving work.
 func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease, error) {
+	return d.PullWithSpendAdmission(worker, true, allow)
+}
+
+// PullWithSpendAdmission keeps an organization-wide denial for all work
+// except a separately confined external stop.
+func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(factory.Item) bool) (Lease, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
 	if strings.TrimSpace(worker.ID) == "" || worker.Handle == "" {
@@ -330,7 +337,9 @@ func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease,
 			if !eligible(it, worker) || find(doc, it.ID) != nil || full && !overLimit(it) {
 				continue
 			}
-			if allow != nil && !approvedWriteOnly(it) && !allow(it) {
+			stopOnly := owesStop(it)
+			writeOnly := approvedWriteOnly(it)
+			if !stopOnly && (!allowOrg || allow != nil && !writeOnly && !allow(it)) {
 				continue
 			}
 			var token [16]byte
@@ -338,7 +347,7 @@ func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease,
 				return false, err
 			}
 			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
-			if err := d.reserve(doc, worker, &taken); errors.Is(err, ErrNoJob) {
+			if err := d.reserve(doc, worker, &taken, factory.RepoOf(it), stopOnly, writeOnly); errors.Is(err, ErrNoJob) {
 				continue
 			} else {
 				return false, err
@@ -359,7 +368,7 @@ func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease,
 // may have changed it after List. THE LEASE IS DURABLE BEFORE RUNNING: a crash
 // between files leaves a reserved queued job that expiry can recover, never
 // running work without a lease that another worker could immediately take.
-func (d *Desk) reserve(doc *document, worker Worker, taken *Lease) error {
+func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo string, stopOnly, writeOnly bool) error {
 	blocked := false
 	err := d.store.Update(taken.Job, func(it *factory.Item) error {
 		if !eligible(*it, worker) {
@@ -371,8 +380,16 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease) error {
 			}
 			return err
 		}
+		taken.StopOnly = owesStop(*it)
+		// The pre-reservation policy checks were for this repository and
+		// purpose. Never let a concurrent edit convert exempt work into
+		// execution or a manager reply.
+		if !taken.StopOnly && (stopOnly || writeOnly && !approvedWriteOnly(*it) ||
+			candidateRepo != factory.RepoOf(*it)) {
+			return ErrNoJob
+		}
 		was := budgetHoldOf(*it)
-		if holdAtJobBudget(it, d.now()) {
+		if !taken.StopOnly && holdAtJobBudget(it, d.now()) {
 			// A JOB ALREADY HELD AT ITS BUDGET IS LEFT AS IT IS ON DISK. A
 			// job waiting on its budget with a reply pending stays eligible,
 			// and saving it unchanged made a fresh file every look; a fresh
@@ -595,7 +612,7 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
-	if it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+	if !owesStop(it) && it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
 		return false
 	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
@@ -604,7 +621,7 @@ func eligible(it factory.Item, worker Worker) bool {
 	if factory.JobState(it) == "done" {
 		return false
 	}
-	if !worker.QuotedRetry && it.Stream != nil {
+	if !owesStop(it) && !worker.QuotedRetry && it.Stream != nil {
 		for _, ph := range it.Stream.Phases {
 			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
 				return false

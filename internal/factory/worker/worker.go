@@ -387,11 +387,14 @@ func (o Options) work(ctx context.Context, w *client.WorkerClient, pulled api.Wo
 		// carry that failed keeps the hold until it runs out, and the
 		// factory offers the job again; one that worked lets go at once
 		// unless a reply is waiting.
-		if o.CarryStop != nil && factory.StoppedByPerson(it) && factory.AgentFieldAnyRunLive(it) {
+		if pulled.Lease.StopOnly && o.CarryStop == nil {
+			return
+		}
+		if o.CarryStop != nil && (pulled.Lease.StopOnly || factory.StoppedByPerson(it) && factory.AgentFieldAnyRunLive(it)) {
 			if err := o.CarryStop(ctx, it); err != nil {
 				return
 			}
-			if !pendingReply(it) {
+			if pulled.Lease.StopOnly || !pendingReply(it) {
 				_ = w.Done(ctx, j.lease, api.WorkerDone{})
 				return
 			}

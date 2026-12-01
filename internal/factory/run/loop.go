@@ -3258,6 +3258,10 @@ func sendBackStored(it *factory.Item, words string, now time.Time) (string, erro
 	for k := 2; phaseNamed(s.Phases, name) || factory.StageIndex(it.Stages, name) >= 0; k++ {
 		name = "prove" + strconv.Itoa(k) // one word, as every stage name is
 	}
+	// A landing gate has to wait again on the new evidence.
+	if g := factory.LandingGate(*it); g >= 0 && s.Phases[g].State == factory.PhaseWaiting {
+		s.Phases[g].State = factory.PhasePending
+	}
 	// An extra task on a landed job takes the same road (task.go).
 	requeueLanded(it, factory.Phase{Name: name, Kind: factory.StageChat, State: factory.PhasePending, Note: words})
 	loopSay(it, now, "said", "changes requested: "+words)
