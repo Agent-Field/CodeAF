@@ -548,6 +548,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `project.templates.list` | `in.projectTemplatesListParams` | `api.ProjectTemplates` |
+| `project.templates.save` | `in.projectTemplateSaveParams` | `factory.ProjectTemplate` |
+| `project.templates.apply` | `in.projectTemplateApplyParams` | `api.ProjectTemplateResult` |
 | `workstream.appearance.set` | `in.WorkstreamAppearanceSetParams` | `OrgWorkstream` |
 | `factory.org_workstream_delete` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_owner` | `in.OrgWorkstreamOwnerParams` | `OrgWorkstream` |

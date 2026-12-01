@@ -101,6 +101,7 @@ type WorkstreamSummary struct {
 // Workstream is one workstream whole. GoAheads are the allowances of the
 // go-ahead policy kept for its id ([Policy]), [] when it has none.
 type Workstream struct {
+	TaskHeadings []string `json:"task_headings,omitempty"`
 	WorkstreamSummary
 	Purpose   string               `json:"purpose"`
 	Pages     []WorkstreamPage     `json:"pages"`

@@ -323,6 +323,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureWorkstreamTaskRetryOnFiles)
 		hello = withFeature(hello, FeatureFactoryJobRetry)
 		hello = withFeature(hello, FeatureProjectMove)
+		hello = withFeature(hello, FeatureProjectTemplates)
 	}
 	return withFactoryOrgTaskWorkFeature(hello, e)
 }

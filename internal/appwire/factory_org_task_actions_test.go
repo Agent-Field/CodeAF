@@ -29,6 +29,9 @@ func TestProjectAndTaskActionsForwardOnlyTheirDeclaredRequests(t *testing.T) {
 		{"factory.job_retry_estimate", `{"connection":"c","job":7,"rev":3,"model":"test/model","cap_usd":0.1}`, http.MethodPost, "/v1/jobs/7/retry/estimate", "", `{"rev":3,"model":"test/model","cap_usd":0.1}`, "factory_job_retry"},
 		{"factory.job_retry", `{"connection":"c","job":7,"rev":3,"model":"test/model","cap_usd":0.1,"quote_id":"quote_1"}`, http.MethodPost, "/v1/jobs/7/retry", "", `{"rev":3,"model":"test/model","cap_usd":0.1,"quote_id":"quote_1"}`, "factory_job_retry"},
 		{"workstream.tasks.retry_on_files", `{"connection":"c","ws":"ws_1","id":"task_1","rev":3,"action":"arm","model":"test/model","cap_usd":0.1,"scope":"project","file_requirements":["Notes"],"quote_id":"quote_1"}`, http.MethodPost, "/v1/workstreams/ws_1/tasks/task_1/retry_on_files", "3", `{"action":"arm","file_requirements":["Notes"],"model":"test/model","cap_usd":0.1,"scope":"project","quote_id":"quote_1"}`, "workstream_task_retry_on_files"},
+		{"project.templates.list", `{"connection":"c","space":"ws_1"}`, http.MethodGet, "/v1/workstreams/ws_1/templates", "", "null", "project_templates"},
+		{"project.templates.save", `{"connection":"c","space":"ws_1","id":"weekly","rev":0,"name":"Weekly","headings":["Ready"],"orders":[]}`, http.MethodPut, "/v1/workstreams/ws_1/templates/weekly", "0", `{"name":"Weekly","headings":["Ready"],"orders":[]}`, "project_templates"},
+		{"project.templates.apply", `{"connection":"c","space":"ws_1","id":"weekly","rev":1,"name":"New project","owner":{"kind":"person","id":"abir"},"preview":true}`, http.MethodPost, "/v1/workstreams/ws_1/templates/weekly/apply", "1", `{"name":"New project","owner":{"kind":"person","id":"abir"},"preview":true}`, "project_templates"},
 		{"project.move", `{"connection":"c","id":"ws_1","rev":1,"parent":"ws_2"}`, http.MethodPatch, "/v1/workstreams/ws_1", "1", `{"parent":"ws_2"}`, "project_move"},
 	}
 	for _, tc := range tests {

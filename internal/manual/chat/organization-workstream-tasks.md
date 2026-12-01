@@ -408,3 +408,16 @@ today's access, task revision and pricing, then starts one attempt within the
 approved cap. A restart preserves the armed trigger. Cancel it from the task
 using the current revision. If the task changes before the files arrive,
 cancel the earlier trigger and estimate it again.
+
+## Save and apply a project template
+
+A space's steward can save task headings, project rules and standing-order
+definitions as a template. Someone who can read the space can preview the
+template for a new project they may create. Approve the current preview
+within five minutes. A change to the template or destination needs a new
+preview.
+
+Orders are off by default. Preview activation and explicitly approve it to
+switch on the chosen orders. Each templated order asks before its first
+run. The new project takes the template's written rules and approval
+scope. Its normal settings govern permission to spend, publish or send.

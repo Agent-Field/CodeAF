@@ -243,10 +243,11 @@ type Handler struct {
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk       agentDesk
-	commentQuotes   commentQuotes
-	taskRetryQuotes taskRetryQuotes
-	grantSweeper    grantSweeper
+	agentDesk               agentDesk
+	commentQuotes           commentQuotes
+	taskRetryQuotes         taskRetryQuotes
+	projectTemplatePreviews projectTemplatePreviews
+	grantSweeper            grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
 	ordersMu     sync.Mutex
