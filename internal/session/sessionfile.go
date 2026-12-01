@@ -1157,11 +1157,13 @@ func (p journalPart) placeholderBecause(reason string) ai.ContentPart {
 type sessionFile struct {
 	remoteSeen map[string]bool
 	// onWrite hears each line that reached the file, once the lock is released.
-	onWrite func()
-	mu      sync.Mutex
-	file    *os.File
-	locked  bool
-	closed  bool
+	onWrite   func()
+	mu        sync.Mutex
+	file      *os.File
+	locked    bool
+	closed    bool
+	onRelease func()
+	released  chan struct{}
 	// title is the name replayed from the file at open, so a resumed session
 	// keeps the one it was given instead of paying to be named again.
 	title      string
@@ -3525,7 +3527,27 @@ func (s *sessionFile) Close() error {
 		s.locked = false
 		_ = filelock.Unlock(s.file)
 	}
-	return s.file.Close()
+	err := s.file.Close()
+	if s.onRelease != nil {
+		s.onRelease()
+		s.onRelease = nil
+	}
+	if s.released != nil {
+		close(s.released)
+	}
+	return err
+}
+
+func (s *sessionFile) releaseSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.released == nil {
+		s.released = make(chan struct{})
+		if s.closed {
+			close(s.released)
+		}
+	}
+	return s.released
 }
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }

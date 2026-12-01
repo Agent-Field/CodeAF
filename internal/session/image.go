@@ -143,7 +143,7 @@ func (a *Agent) admitImageMessage(ctx context.Context, user userMessage) (events
 		return nil, false, err
 	}
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, false, errors.New("session: agent is closed")
 	}
@@ -377,7 +377,7 @@ func (a *Agent) visionTurnMarked(ctx context.Context, text, said string, live us
 // message is assembled.
 func (a *Agent) startVision(ctx context.Context, kept userMessage, live ai.Message, model, seer string) (<-chan Event, error) {
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}
