@@ -148,7 +148,7 @@ func (h *appFactoryHub) runnerSessionEnded(ctx context.Context, origin, token, s
 		return true
 	case http.StatusOK:
 		var live api.RunnerSession
-		return json.Unmarshal(reply.body, &live) != nil || live.SessionID != sessionID
+		return json.Unmarshal(reply.body, &live) == nil && live.SessionID != "" && live.SessionID != sessionID
 	}
 	return false
 }

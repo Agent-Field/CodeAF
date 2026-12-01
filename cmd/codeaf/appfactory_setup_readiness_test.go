@@ -111,10 +111,15 @@ func TestAttachedRunnerStopsOnlyWhenLivenessEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status int
+		body   string
 		ended  bool
 	}{
-		{"terminal GitHub expiry", http.StatusUnauthorized, true},
-		{"unreadable account store", http.StatusBadGateway, false},
+		{"terminal GitHub expiry", http.StatusUnauthorized, "", true},
+		{"unreadable account store", http.StatusBadGateway, "", false},
+		{"malformed receipt", http.StatusOK, `{"session_id":`, false},
+		{"missing session ID", http.StatusOK, `{}`, false},
+		{"matching session ID", http.StatusOK, `{"session_id":"session_fixture"}`, false},
+		{"replacement session ID", http.StatusOK, `{"session_id":"session_replacement"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +127,7 @@ func TestAttachedRunnerStopsOnlyWhenLivenessEnds(t *testing.T) {
 					t.Errorf("liveness request: %s %s", r.Method, r.URL.Path)
 				}
 				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
 			if got := hub.runnerSessionEnded(t.Context(), srv.URL, "held-token", "session_fixture"); got != tc.ended {
