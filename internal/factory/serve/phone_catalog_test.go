@@ -1,0 +1,66 @@
+package serve
+
+import (
+	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/phonehistory"
+)
+
+func TestOrgPhoneLibraryAndPageReadsKeepExistingVisibility(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Private work", Private: true})
+	var first, second api.OrgLibraryPage
+	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Release notes", Body: "Cobalt checklist", FromWorkstream: ws.ID}, 201, &first)
+	o.do(t, "santosh", "POST", "/v1/library", -1, api.OrgLibraryNew{Title: "Cobalt handbook", Body: "Handbook words"}, 201, &second)
+	var list api.OrgLibraryList
+	o.do(t, "mia", "GET", "/v1/phone/library", -1, nil, 200, &list)
+	if len(list.Pages) != 2 || list.Pages[0].Body != "" || list.Pages[1].Body != "" {
+		t.Fatalf("library list: %+v", list)
+	}
+	var page api.OrgLibraryPage
+	o.do(t, "mia", "GET", "/v1/phone/library/"+first.ID, -1, nil, 200, &page)
+	if page.Body != "Cobalt checklist" || page.FromWorkstream != "" {
+		t.Fatalf("library words or origin visibility: %+v", page)
+	}
+	const query = "/v1/phone/library/search?query=cobalt&limit=1"
+	var hits phonehistory.Search
+	o.do(t, "mia", "GET", query, -1, nil, 200, &hits)
+	if len(hits.Hits) != 1 || hits.Hits[0].Kind != "library_page" || hits.Next == "" {
+		t.Fatalf("first Library search page: %+v", hits)
+	}
+	previous := hits.Hits[0].ID
+	o.do(t, "mia", "GET", query+"&cursor="+hits.Next, -1, nil, 200, &hits)
+	if len(hits.Hits) != 1 || hits.Hits[0].ID == previous {
+		t.Fatalf("second Library search page: %+v", hits)
+	}
+	path := "/v1/workstreams/" + ws.ID + "/phone/pages/" + ws.Pages[0].ID
+	var workPage factory.WorkstreamPage
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &workPage)
+	if workPage.ID != ws.Pages[0].ID || workPage.Title == "" {
+		t.Fatalf("workstream page: %+v", workPage)
+	}
+	o.do(t, "mia", "GET", path, -1, nil, 404, nil)
+	o.do(t, "santosh", "PATCH", "/v1/phone/library/"+first.ID, -1, api.OrgLibraryPatch{}, 405, nil)
+}
+
+func TestOrgPhoneWorkAliasesKeepMembershipAndTaskScope(t *testing.T) {
+	o := newWSOrg(t)
+	mine := o.create(t, "owner", api.WorkstreamNew{Name: "My work"})
+	other := o.create(t, "mia", api.WorkstreamNew{Name: "Private work", Private: true})
+	root := "/v1/workstreams/" + mine.ID
+	task := o.task(t, "owner", root, api.TaskCreate{Title: "Release", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var home api.WorkHome
+	o.do(t, "owner", "GET", "/v1/phone/work", -1, nil, 200, &home)
+	if len(home.Workstreams) != 1 || home.Workstreams[0].ID != mine.ID || len(home.Tasks) != 1 {
+		t.Fatalf("phone Work: %+v", home)
+	}
+	var got factory.WorkstreamTask
+	o.do(t, "owner", "GET", root+"/phone/tasks/"+task.ID, -1, nil, 200, &got)
+	if got.ID != task.ID {
+		t.Fatalf("phone task: %+v", got)
+	}
+	o.do(t, "mia", "GET", root+"/phone/tasks/"+task.ID, -1, nil, 404, nil)
+	o.do(t, "owner", "GET", "/v1/workstreams/"+other.ID+"/phone/tasks/"+task.ID, -1, nil, 404, nil)
+}

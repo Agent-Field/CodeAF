@@ -36,8 +36,16 @@ type startQuoteReply struct {
 }
 
 func (r *Runner) phoneStartRules(c Client, version int) any {
-	kinds := []map[string]any{{"kind": "agent", "contexts": []string{"default", "chat"}, "requires_quote": true}}
-	if version == phoneStartRulesVersion && slices.Contains(c.Methods, clientproto.MethodWork) {
+	_, drive := r.permits(c.ID)
+	kinds := []map[string]any{}
+	contexts := []string{"default"}
+	if version == 1 || slices.Contains(c.Reads, "agents.list") {
+		contexts = append(contexts, "chat")
+	}
+	if version == 1 || drive {
+		kinds = append(kinds, map[string]any{"kind": "agent", "contexts": contexts, "requires_quote": true})
+	}
+	if version == phoneStartRulesVersion && drive && slices.Contains(c.Methods, clientproto.MethodWork) {
 		if _, ok := r.cfg.Engine.(appwire.Crewer); ok && slices.Contains(c.Reads, "agents.list") {
 			kinds = append(kinds, map[string]any{"kind": "crew", "contexts": []string{"chat"}, "requires_quote": true, "requires_title": true})
 		}

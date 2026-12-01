@@ -195,7 +195,7 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 		reads, writes := []string{}, []string{}
 		if reply.Watch {
 			for _, method := range liveMethods {
-				if allowsLiveRead(c, method) {
+				if allowsLiveRead(c, method) && hasPhoneCatalog(r.cfg.Engine, method) {
 					reads = append(reads, method)
 				}
 			}
@@ -244,7 +244,7 @@ func (r *Runner) liveRead(c Client, listing directory.Listing, req clientproto.L
 	return
 }
 
-var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.evidence", "phone.aside.quote"}
+var liveMethods = []string{"agents.list", "agents.entries", "asks.list", "inbox.list", "tasks.list", "spend.today", "phone.events", "phone.needs", "phone.changes", "phone.receipt", "phone.start.rules", "phone.start.quote", "phone.models", "phone.history", "phone.history.index", "phone.search", "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory", "phone.runners", clientproto.ReadLibrary, "phone.evidence", "phone.aside.quote"}
 
 func allowsLiveRead(c Client, method string) bool {
 	switch method {
@@ -260,7 +260,7 @@ func allowsLiveRead(c Client, method string) bool {
 		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "agents.list")
 	case "phone.tasks":
 		return slices.Contains(c.Methods, clientproto.MethodWork) && slices.Contains(c.Reads, "tasks.list")
-	case "phone.factory":
+	case "phone.factory", "phone.runners":
 		return slices.Contains(c.Methods, clientproto.MethodWork)
 	case "phone.needs":
 		return slices.Contains(c.Reads, "inbox.list") || slices.Contains(c.Methods, clientproto.MethodWork)
@@ -277,6 +277,10 @@ func (r *Runner) readPhoneResource(c Client, listing directory.Listing, req clie
 		return nil, "unavailable"
 	}
 	switch req.Method {
+	case clientproto.ReadLibrary:
+		return r.phoneLibrary(req.Params)
+	case "phone.runners":
+		return r.phoneRunners(req.Params)
 	case "phone.evidence", "phone.aside.quote":
 		return r.phoneAsideRead(c, listing, req)
 	case "phone.projects", "phone.tasks", "phone.crews", "phone.crew.log", "phone.factory":

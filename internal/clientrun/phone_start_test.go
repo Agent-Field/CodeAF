@@ -155,3 +155,40 @@ func TestPhoneBacklogStartRefusesWhenPersonalFactoryIsNotServing(t *testing.T) {
 		t.Fatalf("backlog receipt: %+v (%s)", reply, reply.Result)
 	}
 }
+
+func TestPhoneV2StartManifestRespectsDriveAndContextGrants(t *testing.T) {
+	g := newRig(t)
+	g.r.cfg.Engine = phoneStartEngine{newScriptedEngine(g.e)}
+	grant := g.enroll(t, []string{"spend.today"}, clientproto.MethodStart)
+	c := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := false
+	g.r.cfg.Permit = func(string) (bool, bool) { return true, drive }
+	read := func() []struct {
+		Kind     string
+		Contexts []string
+	} {
+		t.Helper()
+		reply := g.r.liveRead(c, listing, clientproto.LiveRequest{Method: "phone.start.rules", Params: json.RawMessage(`{"v":2}`)})
+		var manifest struct {
+			Kinds []struct {
+				Kind     string
+				Contexts []string
+			}
+		}
+		if err := json.Unmarshal(reply.Result, &manifest); reply.Error != "" || err != nil {
+			t.Fatalf("manifest: %s (%s), %v", reply.Result, reply.Error, err)
+		}
+		return manifest.Kinds
+	}
+	if got := read(); len(got) != 0 {
+		t.Errorf("Watch-only start kinds: %+v", got)
+	}
+	drive = true
+	if got := read(); len(got) != 1 || got[0].Kind != "agent" || strings.Join(got[0].Contexts, ",") != "default" {
+		t.Errorf("ungranted chat context advertised: %+v", got)
+	}
+}

@@ -23,21 +23,42 @@ func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	zone := h.clock().Location()
-	start, end, err := factory.SpendRange(q.Get("from"), q.Get("to"), zone)
+	out, ok := h.spendByRepo(w, r, q.Get("from"), q.Get("to"), h.clock().Location())
+	if ok {
+		h.write(w, http.StatusOK, out)
+	}
+}
+
+func (h *Handler) phoneSpendToday(w http.ResponseWriter, r *http.Request) {
+	if !h.require(w, h.seam.Load != nil) {
+		return
+	}
+	now := h.clock()
+	day := now.Format(time.DateOnly)
+	out, ok := h.spendByRepo(w, r, day, day, now.Location())
+	if ok {
+		h.write(w, http.StatusOK, map[string]any{
+			"v": 1, "currency": "USD", "day": day, "time_zone": out.TimeZone,
+			"today_usd": out.TotalUSD, "limit": "none", "cap_usd": nil, "remaining_usd": nil, "over": nil,
+		})
+	}
+}
+
+func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to string, zone *time.Location) (api.SpendByRepo, bool) {
+	start, end, err := factory.SpendRange(from, to, zone)
 	if err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
-		return
+		return api.SpendByRepo{}, false
 	}
 	snap, err := h.seam.Load()
 	if h.failed(w, err) {
-		return
+		return api.SpendByRepo{}, false
 	}
 	snap, _, _ = h.forViewer(r, snap)
 	if h.authFailed(w, r) {
-		return
+		return api.SpendByRepo{}, false
 	}
-	out := api.SpendByRepo{From: q.Get("from"), To: q.Get("to"), TimeZone: zoneName(zone, os.LookupEnv, os.Readlink), Repos: []api.RepoSpend{}}
+	out := api.SpendByRepo{From: from, To: to, TimeZone: zoneName(zone, os.LookupEnv, os.Readlink), Repos: []api.RepoSpend{}}
 	index := map[string]int{}
 	for _, it := range snap.Items {
 		repo := factory.RepoOf(it)
@@ -56,7 +77,7 @@ func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 		out.TotalUSD += usd
 	}
 	sort.Slice(out.Repos, func(i, j int) bool { return out.Repos[i].Repo < out.Repos[j].Repo })
-	h.write(w, http.StatusOK, out)
+	return out, true
 }
 
 // zoneName is loc's IANA name. "Local" names no zone, so it is resolved the

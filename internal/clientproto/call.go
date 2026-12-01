@@ -54,6 +54,14 @@ func PhoneReads() []string {
 	return []string{"agents.entries", "asks.list", "agents.list", "inbox.list", "tasks.list", "spend.today"}
 }
 
+// ReadLibrary grants live reads of the Personal Library. It has no relay slot.
+const ReadLibrary = "phone.library"
+
+// PhoneReadGrants includes the signed live-only grants alongside snapshot reads.
+func PhoneReadGrants() []string {
+	return append(PhoneReads(), ReadLibrary)
+}
+
 // PhoneMethods is every method a phone may be enrolled for, in one place so the
 // enrollment, the runner's routing and the phone's own list cannot drift apart.
 func PhoneMethods() []string {

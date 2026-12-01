@@ -246,7 +246,7 @@ func (a Approver) ApproveClient(ctx context.Context, as Asking) error {
 		SignPub: append([]byte(nil), as.pubkey...),
 		BoxPub:  append([]byte(nil), as.box[:]...),
 		Methods: clientproto.PhoneMethods(),
-		Reads:   clientproto.PhoneReads(),
+		Reads:   clientproto.PhoneReadGrants(),
 		Ver:     ver,
 	}
 	enroll.Sig = a.Identity.Sign(enroll.SignText())
@@ -357,7 +357,7 @@ func (a Approver) nextEnrollmentVer(ctx context.Context, device string, signPub,
 		SignPub: append([]byte(nil), signPub...),
 		BoxPub:  append([]byte(nil), boxPub...),
 		Methods: clientproto.PhoneMethods(),
-		Reads:   clientproto.PhoneReads(),
+		Reads:   clientproto.PhoneReadGrants(),
 		Ver:     highest,
 	}
 	candidate.Sig = a.Identity.Sign(candidate.SignText())

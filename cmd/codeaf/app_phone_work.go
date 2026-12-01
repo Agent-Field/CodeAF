@@ -71,6 +71,14 @@ func (b *appBackend) PhoneFactoryQueue(ctx context.Context) (api.Queue, error) {
 	return b.FactoryQueue(ctx, id)
 }
 
+func (b *appBackend) PhoneFactoryRunners(ctx context.Context) (api.Runners, error) {
+	id, err := b.phoneFactoryID(ctx)
+	if err != nil {
+		return api.Runners{}, err
+	}
+	return b.FactoryRunners(ctx, id)
+}
+
 func (b *appBackend) PhoneFactoryJob(ctx context.Context, job int) (api.Job, error) {
 	id, err := b.phoneFactoryID(ctx)
 	if err != nil {

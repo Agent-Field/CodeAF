@@ -120,11 +120,19 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query()
 	query := strings.ToLower(strings.TrimSpace(p.Get("query")))
 	sp, kind := p.Get("space"), p.Get("kind")
+	library := r.URL.Path == "/v1/phone/library/search"
+	if library && (kind != "" || sp != "") {
+		h.fail(w, http.StatusUnprocessableEntity, "bad_call")
+		return
+	}
 	limit, ok := orgPhoneLimit(r)
 	if !ok || query == "" || len(query) > 256 || len(sp) > 120 ||
 		!slices.Contains([]string{"", "message", "chat", "page", "job", "person"}, kind) {
 		h.fail(w, http.StatusUnprocessableEntity, "bad_call")
 		return
+	}
+	if library {
+		kind = "library_page"
 	}
 	fingerprint := phonefeed.Revision([]string{query, sp, kind})
 	after := ""
@@ -161,6 +169,31 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 			hits = slices.Insert(hits, i, hit{key: key, row: row})
 			hits = hits[:min(len(hits), limit+1)]
 		}
+	}
+	writeHits := func() {
+		out := phonehistory.Search{V: phonehistory.Version, Hits: []phonehistory.Hit{}}
+		if len(hits) > limit {
+			out.Next = fingerprint + "." + base64.RawURLEncoding.EncodeToString([]byte(hits[limit-1].key))
+			hits = hits[:limit]
+		}
+		for _, hit := range hits {
+			out.Hits = append(out.Hits, hit.row)
+		}
+		h.write(w, http.StatusOK, out)
+	}
+	if library {
+		if _, ok := h.libraryCaller(w, r); !ok || h.authFailed(w, r) {
+			return
+		}
+		pages, err := h.config.Store.OrgLibrary()
+		if h.failed(w, err) {
+			return
+		}
+		for _, page := range pages {
+			add(phonehistory.Hit{Kind: kind, ID: page.ID, Title: page.Title, Author: page.By, At: page.UpdatedAt}, page.Body)
+		}
+		writeHits()
+		return
 	}
 	viewer, err := h.wsViewer(r)
 	if h.authFailed(w, r) || h.failed(w, err) {
@@ -235,13 +268,5 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 	if h.authFailed(w, r) {
 		return
 	}
-	out := phonehistory.Search{V: phonehistory.Version, Hits: []phonehistory.Hit{}}
-	if len(hits) > limit {
-		out.Next = fingerprint + "." + base64.RawURLEncoding.EncodeToString([]byte(hits[limit-1].key))
-		hits = hits[:limit]
-	}
-	for _, hit := range hits {
-		out.Hits = append(out.Hits, hit.row)
-	}
-	h.write(w, http.StatusOK, out)
+	writeHits()
 }

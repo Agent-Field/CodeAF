@@ -191,3 +191,9 @@ before you confirm. Arranging a crew or filing a backlog job starts
 without a model charge. If the phone says “Start Personal Factory on
 this computer to file a backlog job,” open Factory on the computer and
 start your Personal Factory. Then submit a fresh start from the phone.
+
+## Read Library pages and see Personal Factory runners from a phone
+
+On a newly approved phone, turn on Watch to browse published Personal Library pages on the connected computer. The computer serves these pages directly when it is online. If the phone was approved before Library reading was available, pair it again to grant that access.
+
+When Personal Factory is serving on that computer, Watch also lets you see the runners it shows you, their capacity, and their active visible jobs. A remote organization uses its own signed-in Work, Library, and Factory views.

@@ -307,6 +307,9 @@ Classification is local. Try the ordered rules after normalization.
 Job inference requires an issue or pull request link and an available
 Factory. Treat the class as a suggestion. Use the actual `kinds` list
 for supported submission and let the person override a suggestion.
+Version 2 returns an empty `kinds` array when Type is off and advertises
+`chat` only with the required read grant. Afi, deck, task and Library
+classification suggestions have no priced start in this manifest.
 
 With the `phone.work` grant, `crew` takes `chat:<id>` for an existing
 held manager, `title` for the crew name, and `prompt` for its recorded
@@ -322,3 +325,59 @@ displayable `message`: “Start Personal Factory on this computer to file a
 backlog job.” No job was filed. Once Personal Factory is serving, quote
 a new start with a new key. The `phone.work` backlog create also returns
 `refused/factory_not_serving` in this case.
+
+## Personal Library and runner reads
+
+Use methods listed in `phone.capabilities.reads` with Watch on.
+`phone.library` requires the separately signed `phone.library` read grant.
+Newly approved pairings receive this grant. Older pairings keep their
+signed grants and need a fresh approval to add it. Library reads are
+served live.
+
+- `phone.library` with optional `after` and `limit` lists collections.
+  Each row has `id` and `title`. Add `collection:"<id>"` for pages in one
+  collection or `collection:"*"` for all published pages. Page rows have
+  `id`, `title`, and optional `collection` and `updated_at`.
+- `phone.library` with `{"id":"<page-id>"}` returns `v:1`, `page`,
+  `markdown`, `revision` and optional `next`. Append Markdown parts by
+  sending the same `id`, the last `next` as `after`, and the returned
+  `revision`. A changed body returns `cursor_reset`. A draft or missing
+  page returns `not_found`.
+- `phone.runners` uses the `phone.work` grant and reads the executor's
+  Personal Factory. List with optional `after` and `limit`. Supply
+  `{"id":"<runner-id>"}` for `{v:1, runner:{...}}` or `not_found`.
+  Runner fields are `id`, `name`, `kind`, `state`, optional `reason`,
+  `slots`, `jobs` (visible active job numbers), and `last_seen`.
+  A Factory attached by address uses its own authenticated Org route.
+
+Both lists return the Personal Work page shape `{v:1, rows, total, next?}`
+and use the last `next` as `after`. Runner lists include state `counts`
+when populated. Limit defaults to 12 and tops out at 20.
+
+## Org catalog reads
+
+Send the active Org session bearer on every request. These GET routes share
+the existing Org checks for membership, visibility, job access, and runner
+ownership. A list can be empty for an authorized caller. Use the response
+status to distinguish a refusal or unsupported server.
+
+| Route | Result |
+| --- | --- |
+| `/v1/phone/library` | `{pages:[{id,title,by,by_name?,...}]}` |
+| `/v1/phone/library/{page}` | A Library page, including `body`. Origin workstream fields are returned only when visible. |
+| `/v1/phone/library/search?query=…&cursor=…&limit=…` | `{v:1,hits,next?}`. Hits have `kind:"library_page"`, `id`, `title`, `excerpt`, and author/time when known. Open the Library detail route with the hit ID. |
+| `/v1/phone/library/roles`, `/v1/phone/members` | Existing Org Library role and member directories. |
+| `/v1/phone/work` | `{workstreams,tasks,people,person_status}` for the caller's workstream memberships. |
+| `/v1/workstreams/{id}/phone/overview` | Workstream overview including `tasks`, `people`, `files`, and `children`. |
+| `/v1/workstreams/{id}/phone/tasks`, `/v1/workstreams/{id}/phone/tasks/{tid}` | `{tasks:[…]}` or one task, with the existing filters, state, revision and due-date fields. |
+| `/v1/workstreams/{id}/phone/pages/{pid}` | `{id,title,body_md,kind,rev,...}`. Open here for a `kind:"page"` hit from `/v1/phone/search`, using the hit's `space` and `id`. |
+| `/v1/workstreams/{id}/phone/agents` | Existing workstream agent directory. |
+| `/v1/phone/queue`, `/v1/phone/jobs/{id}` | Existing Factory queue (`jobs`, `capacity`, `needs_you` when applicable) and job detail (`steps`, `can` when applicable). |
+| `/v1/phone/runners` | `{factory,runners,people?,slots_policy?}`. Use the returned runner IDs for detail on the phone. |
+| `/v1/phone/spending` | Existing Org spending view under its normal policy. |
+| `/v1/phone/spend/repos?from=YYYY-MM-DD&to=YYYY-MM-DD` | Existing report with `total_usd`, `time_zone`, and authorized repository rows in the Factory's calendar. |
+| `/v1/phone/spend/today` | `{v:1,day,time_zone,currency:"USD",today_usd,limit:"none",cap_usd:null,remaining_usd:null,over:null}`. Uses the same repository visibility and accounting day. |
+
+Org Factory defaults such as `default_budget_usd` and `auto_start_max_usd`
+apply per job. The Org daily summary has no shared daily cap. Use
+Personal `spend.today` for the selected executor's daily cap.

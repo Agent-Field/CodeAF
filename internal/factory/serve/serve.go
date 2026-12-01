@@ -403,6 +403,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/events", h.events)
 	h.initPhonePush()
 	h.phoneHistoryRoutes()
+	h.phoneCatalogRoutes()
 	h.phoneAsideRoutes()
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
