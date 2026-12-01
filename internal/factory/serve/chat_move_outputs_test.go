@@ -86,4 +86,21 @@ func TestChatMoveOutputsAndUndoKeepTheExactOwnedRows(t *testing.T) {
 	assertFile(to, false)
 	assertFile(from, true)
 	o.do(t, "santosh", "POST", "/v1/conversation-moves/undo", -1, undo, http.StatusNotFound, nil)
+
+	o.do(t, "santosh", "GET", path+"/preview?to="+to, -1, nil, http.StatusOK, &preview)
+	req["rev"] = preview.Rev
+	o.do(t, "santosh", "POST", path, -1, req, http.StatusOK, &moved)
+	_, err = o.h.config.Store.EditWorkstreamFiles(to, time.Now().UTC().Format(time.RFC3339Nano), func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
+		file := files[fileID]
+		file.UsedBy = []string{task.ID}
+		files[fileID] = file
+		return []string{fileID}, false, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "santosh", "POST", "/v1/conversation-moves/undo", -1, api.ChatMoveUndo{Token: moved.Token}, http.StatusPreconditionFailed, nil)
+	o.do(t, "santosh", "GET", target+task.ID, -1, nil, http.StatusOK, nil)
+	assertFile(to, true)
+	assertFile(from, false)
 }

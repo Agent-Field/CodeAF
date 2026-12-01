@@ -329,9 +329,13 @@ func (h *Handler) undoChatOutputs(w http.ResponseWriter, r *http.Request) {
 				return errChatOutputMoveStale
 			}
 			moving := make(map[string]bool, len(plan.Tasks))
-			for _, t := range plan.Tasks {
-				moving[t.ID] = true
-				movable, err := h.chatTaskMovable(m.from.ID, t, v.Handle)
+			for _, original := range plan.Tasks {
+				moving[original.ID] = true
+				current, found := findTask(tasks, original.ID)
+				if !found {
+					return errChatOutputMoveStale
+				}
+				movable, err := h.chatTaskMovable(m.from.ID, current, v.Handle)
 				if err != nil {
 					return err
 				}
