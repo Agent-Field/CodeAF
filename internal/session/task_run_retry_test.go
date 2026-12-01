@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // RETRY WORKS ON A RUN ROW THE PERSON CAN SEE. A run that was stopped before
@@ -156,5 +157,68 @@ func TestConcurrentRetriesOnARunRowStartOneRun(t *testing.T) {
 	}
 	if successors != 1 {
 		t.Fatalf("%d new runs carry the stopped row's work; want one: %+v", successors, rows)
+	}
+}
+
+// RETRY KEEPS THE RUN'S WORKSPACE SET. A run declared over several roots is
+// retried over the same roots with the same access: its secondary roots are
+// not dropped, and a primary declared read-only is not reopened writable.
+// The set is admitted again, as any new run's is, before the retry starts.
+func TestRetryOnAWorkspaceSetRunKeepsItsRootsAndTheirAccess(t *testing.T) {
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	t.Setenv("CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP", "1")
+	t.Setenv("CODEAF_TASK_BELT", "bash")
+	app, library := t.TempDir(), newTestRepo(t)
+	writeFile(t, filepath.Join(app, "app.txt"), "read me\n")
+	place := Place{Dir: t.TempDir(), Workspace: app}
+	first := newBeltRunDouble("stopped")
+	first.honoursStop = true
+	registerBeltRunEngine(t, first)
+	agent, _ := newTestAgent(t, beltRunCompleter{text: "done"}, func(c *Config) {
+		c.Workspace, c.Place = app, place
+		c.SessionFile = filepath.Join(place.Dir, placeTranscript)
+	})
+	id, _, _, err := agent.StartTaskInWorkspaceSet(context.Background(), "read the app, change the library", WorkspaceSetRequest{Primary: "app", Roots: []WorkspaceRootRequest{
+		{Source: app, Slot: "app", Access: WorkspaceRead},
+		{Source: library, Slot: "library", Access: WorkspaceWrite},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-first.entered
+	if _, err := agent.Cancel(CancelTask + ":" + strconv.FormatUint(id, 10)); err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the stopped run", func() bool {
+		agent.beltMu.Lock()
+		defer agent.beltMu.Unlock()
+		return agent.beltRun == nil
+	})
+	again := newBeltRunDouble("done")
+	registerBeltRunEngine(t, again)
+	if err := agent.RetryTask(id); err != nil {
+		t.Fatalf("Retry on a workspace-set run: %v", err)
+	}
+	select {
+	case <-again.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the retried run never started")
+	}
+	t.Cleanup(func() { endBeltRun(t, agent, again) })
+	again.mu.Lock()
+	spec := again.spec
+	again.mu.Unlock()
+	if spec.WorkspaceSet == nil || spec.WorkspaceSet.Primary != "app" {
+		t.Fatalf("retried run's workspace set = %+v, want the app-primary set", spec.WorkspaceSet)
+	}
+	access := map[string]WorkspaceAccess{}
+	for _, root := range spec.WorkspaceSet.Roots {
+		access[root.Slot] = root.Access
+	}
+	if len(access) != 2 || access["app"] != WorkspaceRead || access["library"] != WorkspaceWrite {
+		t.Fatalf("retried run's roots = %v, want app read and library write", access)
+	}
+	if filepath.Base(spec.Workspace) != "app" || !withinDir(place.Trees(), spec.Workspace) {
+		t.Fatalf("retried run works in %q, want a private copy of the app root", spec.Workspace)
 	}
 }

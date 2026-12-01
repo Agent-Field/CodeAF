@@ -73,7 +73,11 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 	if title == "" {
 		title = taskPersonTitle(brief)
 	}
-	if err := a.startKnownTaskRun(context.Background(), id, title, brief, nil, a.runRowStand(row, title, brief), ""); err != nil {
+	stand, err := a.runRowStand(context.Background(), row, title, brief)
+	if err != nil {
+		return err
+	}
+	if err := a.startKnownTaskRun(context.Background(), id, title, brief, nil, stand, ""); err != nil {
 		a.runSources.Delete(id)
 		if refusal := (standsElsewhereError{}); errors.As(err, &refusal) {
 			return refusal
@@ -109,14 +113,67 @@ func (a *Agent) runRowBrief(row TaskNotice) string {
 	return ""
 }
 
-// runRowStand is where a retried run works: the ground its copy was cut from
-// when it had one, else where the conversation's own task door would put it.
-func (a *Agent) runRowStand(row TaskNotice, title, brief string) taskStand {
+// runRowStand is where a retried run works: the workspace set the run was
+// declared over when it had one, else the ground its copy was cut from, else
+// where the conversation's own task door would put it.
+//
+// A WORKSPACE SET IS KEPT WHOLE AND ADMITTED AGAIN. Every root comes back
+// with its slot and its access, so no secondary root is dropped and a
+// read-only primary is not reopened writable, and the set passes the same
+// admission a new run's does ([admitWorkspaceSetRequest]): a source that
+// moved, overlaps another or lost its identity refuses the retry.
+func (a *Agent) runRowStand(ctx context.Context, row TaskNotice, title, brief string) (taskStand, error) {
+	request := retryWorkspaceSetRequest(row.WorkspaceSet)
+	if request == nil && row.PendingRun != nil {
+		request = cloneWorkspaceSetRequest(row.PendingRun.WorkspaceSet)
+	}
+	if request != nil {
+		return a.workspaceSetStand(ctx, request)
+	}
 	if row.Copy != nil && strings.TrimSpace(row.Copy.Ground) != "" {
-		return taskStand{dir: row.Copy.Ground, mode: row.Copy.Mode}
+		return taskStand{dir: row.Copy.Ground, mode: row.Copy.Mode}, nil
 	}
 	if row.PendingRun != nil && strings.TrimSpace(row.PendingRun.Ground) != "" {
-		return taskStand{dir: row.PendingRun.Ground, mode: row.PendingRun.Mode, workspaceSet: row.PendingRun.WorkspaceSet}
+		return taskStand{dir: row.PendingRun.Ground, mode: row.PendingRun.Mode}, nil
 	}
-	return a.taskGroundOrStandingIn(taskSpec{title: title, request: brief, brief: brief, acceptance: taskPersonAcceptance})
+	return a.taskGroundOrStandingIn(taskSpec{title: title, request: brief, brief: brief, acceptance: taskPersonAcceptance}), nil
+}
+
+// workspaceSetStand admits request as [Agent.StartTaskInWorkspaceSet] admits
+// a new one and stands the run in its primary root.
+func (a *Agent) workspaceSetStand(ctx context.Context, request *WorkspaceSetRequest) (taskStand, error) {
+	if !WorkspaceOwnershipEnabled(a.config.Place) || !bashBeltAsked() {
+		return taskStand{}, errors.New("this task worked over several folders, and workspace sets need private task placement and the Bash task engine")
+	}
+	if err := admitWorkspaceSetRequest(ctx, a.config.Place, request); err != nil {
+		return taskStand{}, err
+	}
+	primary := request.Roots[0]
+	for _, root := range request.Roots {
+		if root.Slot == request.Primary {
+			primary = root
+		}
+	}
+	return taskStand{dir: primary.Source, mode: TaskModeMirror, workspaceSet: request}, nil
+}
+
+// retryWorkspaceSetRequest declares a run's saved workspace set again for a
+// new run: each root by its admitted source identity, slot and access, and a
+// landing only where the saved root had one. nil for no set.
+func retryWorkspaceSetRequest(set *WorkspaceSet) *WorkspaceSetRequest {
+	if set == nil {
+		return nil
+	}
+	request := &WorkspaceSetRequest{Primary: set.Primary}
+	for _, use := range set.Roots {
+		root := WorkspaceRootRequest{SourceURI: use.SourceURI, Slot: use.Slot, Access: use.Access, LandingURI: use.Landing}
+		if use.Copy != nil {
+			root.Source = use.Copy.Ground
+			if root.SourceURI == "" {
+				root.SourceURI = use.Copy.GroundURI
+			}
+		}
+		request.Roots = append(request.Roots, root)
+	}
+	return request
 }
