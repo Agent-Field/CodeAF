@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
@@ -122,6 +124,10 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 			return appwire.Errorf(appwire.CodeUncertain, "the organization did not confirm the change; read it again before trying again")
 		}
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
+	}
+	if profile, ok := out.(*factory.PersonTimeZone); ok && token != "" && req.Path == "/v1/me/time-zone" {
+		// The clock runs outside the app and cannot use its in-memory bearer.
+		_ = automation.SaveBriefTimeZone(automationsRoot(), profile.TimeZone)
 	}
 	return nil
 }

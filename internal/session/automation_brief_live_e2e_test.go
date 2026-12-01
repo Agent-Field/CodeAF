@@ -53,9 +53,18 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 		t.Fatal("no configured OpenRouter credential")
 	}
 	path := briefDeskFixture(t)
-	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release")
+	zone, err := time.LoadLocation("America/Toronto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().In(zone).AddDate(0, 0, -1)
+	doneAt := time.Date(day.Year(), day.Month(), day.Day(), 6, 22, 0, 0, zone)
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release", doneAt)
 	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
 	store := automationStoreFor(t)
+	if err := automation.SaveBriefTimeZone(store.Root(), zone.String()); err != nil {
+		t.Fatal(err)
+	}
 	item, err := store.Create(automation.Automation{
 		Title: "Morning brief", Workstream: "the-project", Workspace: t.TempDir(),
 		CreatedBy: automation.PersonCreator(), AnswersIn: automation.ScopeNotHere,
@@ -123,9 +132,10 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	}
 	brief := strings.ToLower(result.Detail)
 	if result.Outcome != automation.OutcomeDone || !strings.Contains(brief, "cobalt") || strings.Contains(brief, "indigo") ||
+		!strings.Contains(brief, "6:22") || !strings.Contains(brief, "yesterday") || strings.Contains(brief, "utc") ||
 		attempts.count.Load() != 1 || result.USD <= 0 || result.USD > item.Limits.USD {
 		t.Fatalf("Morning brief outcome=%s, scoped facts=%t, sends=%d, USD=%g", result.Outcome,
 			strings.Contains(brief, "cobalt") && !strings.Contains(brief, "indigo"), attempts.count.Load(), result.USD)
 	}
-	t.Logf("one call with %s, recorded %.8f USD", liveMorningBriefModel, result.USD)
+	t.Logf("one call with %s, recorded %.8f USD and yesterday at 6:22 AM in the brief", liveMorningBriefModel, result.USD)
 }

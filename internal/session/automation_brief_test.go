@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/automation"
@@ -61,6 +62,18 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		t.Fatal(err)
 	}
 	db.Close()
+	// Use the viewer's calendar boundary, including a run that missed its due slot.
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.Local)
+	stamp := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	wantTime := "yesterday " + stamp.In(time.Local).Format("3:04 PM")
+	if status == automation.StatusPaused {
+		if err := automation.SaveBriefTimeZone(store.Root(), "Asia/Kolkata"); err != nil {
+			t.Fatal(err)
+		}
+		// It is still Dec 1 on the device at this instant in western zones.
+		now = time.Date(2026, 12, 1, 18, 40, 0, 0, time.UTC)
+		wantTime = "yesterday 3:30 PM"
+	}
 	var tools []string
 	runner.child = func(cfg Config) (*Agent, error) {
 		agent, err := newAgent(cfg, &scriptedCompleter{steps: []step{func(ctx context.Context, messages []ai.Message) (*ai.Response, error) {
@@ -69,6 +82,9 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 				strings.Contains(prompt, "discarded task title") || strings.Contains(prompt, "stale Factory overlay") {
 				return nil, fmt.Errorf("brief did not contain exactly the scoped project fixture")
 			}
+			if !strings.Contains(prompt, wantTime) || strings.Contains(prompt, "2026-12-01") {
+				t.Errorf("brief should receive %q without a raw timestamp", wantTime)
+			}
 			return finalText("The cobalt release is complete.")(ctx, messages)
 		}}})
 		if err == nil {
@@ -76,7 +92,7 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		}
 		return agent, err
 	}
-	result, err := runner.Work(t.Context(), item, automation.Run{ID: 1, AutomationID: item.ID}, "")
+	result, err := runner.Work(t.Context(), item, automation.Run{ID: 1, AutomationID: item.ID, Started: now, Due: now.AddDate(0, 0, -1)}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +126,7 @@ func briefDeskFixture(t *testing.T) string {
 	return filepath.Join(dir, "workstreams.db")
 }
 
-func seedMorningBriefTask(t *testing.T, path, project, id, title string) {
+func seedMorningBriefTask(t *testing.T, path, project, id, title string, updatedAt ...time.Time) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -125,7 +141,11 @@ func seedMorningBriefTask(t *testing.T, path, project, id, title string) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := json.Marshal(map[string]string{"id": id, "ws": project, "title": title, "state": "done", "updated_at": "2026-12-01T10:00:00Z"})
+	stamp := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if len(updatedAt) > 0 {
+		stamp = updatedAt[0]
+	}
+	doc, err := json.Marshal(map[string]string{"id": id, "ws": project, "title": title, "state": "done", "updated_at": stamp.UTC().Format(time.RFC3339)})
 	if err != nil {
 		t.Fatal(err)
 	}
