@@ -184,14 +184,6 @@ func (c *Client) contextPreferences(model string, prefs *providerPrefs, claimed,
 			small = append(small, row.ID.Lane)
 		}
 	}
-	for _, limit := range storedContextLimits(c.config.BaseURL, model) {
-		if !fits(limit.Tokens) {
-			if limit.Provider == "" {
-				return prefs
-			}
-			small = append(small, limit.Provider)
-		}
-	}
 	if len(small) == 0 {
 		return prefs
 	}
@@ -245,7 +237,7 @@ func (c *Client) budgetWire(request *ai.Request, knobs callKnobs, messages, tool
 	if hasCeiling {
 		answer = min(answer, ceiling)
 	}
-	if !knobs.noProvider && !knobs.relaxed.has(relaxEndpointFilter) &&
+	if !stated && !knobs.noProvider && !knobs.relaxed.has(relaxEndpointFilter) &&
 		window-ContextSafetyTokens(window)-prompt < min(answer, max(1, window/8)) {
 		*prefs = c.contextPreferences(model, *prefs, knobs.contextBudget.Window, prompt, answer, len(tools) > 0)
 		window, stated = c.servingWindowStated(model, *prefs, knobs.contextBudget.Window, len(tools) > 0)
