@@ -3,6 +3,7 @@ package appwire
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -135,7 +136,7 @@ func peopleRelatedWork(work api.WorkHome, scope, person, viewer string) []person
 			continue
 		}
 		for _, member := range ws.People {
-			if member.Kind == api.MemberPerson && factory.NormalizeHandle(member.ID) == person {
+			if (member.Kind == api.MemberPerson && factory.NormalizeHandle(member.ID) == person) || slices.Contains(member.Members, person) {
 				hits = append(hits, personRelatedHit{Kind: "workstream", ID: ws.ID, Title: ws.Name, Workstream: ws.ID, Relationship: "member"})
 				break
 			}

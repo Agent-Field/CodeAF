@@ -838,11 +838,13 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	}
 	// Both sides folded first, so a fold that runs later never makes a second
 	// copy of a page that moved.
-	if _, err := h.foldFiles(ws); h.failed(w, err) {
-		return
-	}
-	if _, err := h.foldFiles(other); h.failed(w, err) {
-		return
+	if guard == nil || !guard.Preview {
+		if _, err := h.foldFiles(ws); h.failed(w, err) {
+			return
+		}
+		if _, err := h.foldFiles(other); h.failed(w, err) {
+			return
+		}
 	}
 	ids := slices.Compact(slices.Sorted(slices.Values(body.Files)))
 	if !v.canGovern(ws) {
@@ -883,7 +885,7 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		moved, err = h.config.Store.OrganizeWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle, *guard)
 	}
 	switch {
-	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
+	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken), errors.Is(err, store.ErrFileBackingMove):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case h.fileRefused(w, err):

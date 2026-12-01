@@ -133,7 +133,6 @@ type KnowledgeLibrary interface {
 	KnowledgeSnapshot() (KnowledgeSnapshot, error)
 	KnowledgeRead(string) (knowledge.PageDetail, error)
 	KnowledgeSearch(string, int) ([]KnowledgeSearchHit, error)
-	KnowledgeRecall(string, string) (knowledge.Answer, error)
 	KnowledgeEdit(KnowledgeMutation) (KnowledgeRevision, error)
 	KnowledgeRename(KnowledgeRename) (KnowledgeRevision, error)
 	KnowledgeDelete(KnowledgeMutation) error

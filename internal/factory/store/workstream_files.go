@@ -369,6 +369,9 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
 }
 
+// ErrFileBackingMove refuses a cross-project move whose backing data is stored separately.
+var ErrFileBackingMove = errors.New("organize can move documents, uploads, links and shortcuts; a canvas or an imported source needs its own move")
+
 type FileMoveGuard struct {
 	SourceRev, DestinationRev int
 	Revisions                 map[string]int
@@ -423,12 +426,16 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				if guard.Revisions[id] != f.Rev {
 					return ErrFileStale
 				}
+				chatOutput := f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat
+				if !chatOutput && (f.CanvasID != "" || f.Source != "") {
+					return ErrFileBackingMove
+				}
 				if guard.Preview {
-					f.OutputLink = f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat || f.OutputLink
+					f.OutputLink = chatOutput || f.OutputLink
 					out = append(out, f)
 					continue
 				}
-				if f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat {
+				if chatOutput {
 					short, err := linkChatOutput(tx, dst, f, to, folder, now, by)
 					if err != nil {
 						return err

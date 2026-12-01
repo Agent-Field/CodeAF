@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"errors"
-	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,17 +17,8 @@ import (
 )
 
 type appKnowledgeRecall struct {
-	mu     sync.Mutex
-	quotes map[string]libraryRecallQuote
+	quotes knowledge.RecallQuotes
 	run    sync.Mutex
-}
-
-type libraryRecallQuote struct {
-	estimate          appwire.RecallEstimate
-	input             [32]byte
-	rates             catalog.TextRates
-	provider, address string
-	keyDigest         [32]byte
 }
 
 func (b *appBackend) recallInput(p appwire.RecallRequest) ([]knowledge.RecallSection, []byte, error) {
@@ -75,27 +63,13 @@ func (b *appBackend) KnowledgeRecallEstimate(p appwire.RecallRequest) (appwire.R
 	if err != nil {
 		return appwire.RecallEstimate{}, err
 	}
-	usd := knowledge.RecallPrice(raw, rates)
-	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		return appwire.RecallEstimate{}, appwire.Errorf(appwire.CodeModelNotAllowed, "the Library model has no valid price")
+	estimate, err := b.knowledgeRecall.quotes.Issue("", b.now(), cc, rates, raw)
+	if errors.Is(err, knowledge.ErrRecallQuoteLimit) {
+		return estimate, appwire.Errorf(appwire.CodeConflict, "%s", err)
 	}
-	now := b.now()
-	estimate := appwire.RecallEstimate{Quote: rand.Text(), Model: cc.Model, USD: usd, ExpiresAt: now.Add(2 * time.Minute)}
-	state := &b.knowledgeRecall
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.quotes == nil {
-		state.quotes = map[string]libraryRecallQuote{}
+	if err != nil {
+		return estimate, appwire.Errorf(appwire.CodeModelNotAllowed, "%s", err)
 	}
-	for id, q := range state.quotes {
-		if !now.Before(q.estimate.ExpiresAt) {
-			delete(state.quotes, id)
-		}
-	}
-	if len(state.quotes) >= 32 {
-		return appwire.RecallEstimate{}, appwire.Errorf(appwire.CodeConflict, "too many pending Library quotes")
-	}
-	state.quotes[estimate.Quote] = libraryRecallQuote{estimate: estimate, input: sha256.Sum256(raw), rates: rates, provider: cc.SourceID, address: cc.BaseURL, keyDigest: sha256.Sum256([]byte(cc.APIKey))}
 	return estimate, nil
 }
 
@@ -108,27 +82,23 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 		return out, err
 	}
 	state := &b.knowledgeRecall
-	state.mu.Lock()
-	q, ok := state.quotes[p.Quote]
-	delete(state.quotes, p.Quote)
-	state.mu.Unlock()
+	q, ok := state.quotes.Take(p.Quote, "", b.now())
 	stale := appwire.Errorf(appwire.CodeConflict, "get a fresh Library estimate for this question and these pages")
-	if !ok || !b.now().Before(q.estimate.ExpiresAt) {
+	if !ok {
 		return out, stale
 	}
 	sections, raw, err := b.recallInput(p.RecallRequest)
 	if err != nil {
 		return out, err
 	}
-	if sha256.Sum256(raw) != q.input {
+	if !q.ForInput(raw) {
 		return out, stale
 	}
 	settings, cc, rates, err := b.recallRoute()
 	if err != nil {
 		return out, err
 	}
-	if cc.Model != q.estimate.Model || cc.SourceID != q.provider || cc.BaseURL != q.address || sha256.Sum256([]byte(cc.APIKey)) != q.keyDigest ||
-		rates.Input > q.rates.Input || rates.Output > q.rates.Output || rates.Request > q.rates.Request {
+	if !q.ForRoute(cc, rates) {
 		return out, stale
 	}
 	cc.OverflowOnPlanPause = false
@@ -136,7 +106,7 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	var sent atomic.Bool
 	cc.RouteGate = func(ctx context.Context, model, tag string) error {
 		now := b.now()
-		if model != cc.Model || !now.Before(q.estimate.ExpiresAt) || !sent.CompareAndSwap(false, true) {
+		if model != cc.Model || !now.Before(q.Estimate.ExpiresAt) || !sent.CompareAndSwap(false, true) {
 			return errors.New("approval covers one request on the quoted model before expiry")
 		}
 		if previousGate != nil {
@@ -152,7 +122,7 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 		if err != nil {
 			return err
 		}
-		if spent+q.estimate.USD > cap {
+		if spent+q.Estimate.USD > cap {
 			return errors.New("recall exceeds your remaining daily spending limit")
 		}
 		return nil

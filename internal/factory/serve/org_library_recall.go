@@ -2,8 +2,6 @@ package serve
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"math"
 	"net/http"
@@ -23,16 +21,8 @@ import (
 type OrgRecallModel func(context.Context, string) (provider.Config, catalog.TextRates, error)
 
 type orgRecallState struct {
-	mu      sync.Mutex
-	quotes  map[string]orgRecallQuote
+	quotes  knowledge.RecallQuotes
 	running sync.Mutex
-}
-
-type orgRecallQuote struct {
-	estimate      knowledge.RecallEstimate
-	viewer        string
-	digest, route [32]byte
-	rates         catalog.TextRates
 }
 
 func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallRequest) ([]knowledge.RecallSection, []byte, bool) {
@@ -98,10 +88,6 @@ func (h *Handler) orgRecallRoute(w http.ResponseWriter, r *http.Request) (provid
 	return provider.Config{}, catalog.TextRates{}, false
 }
 
-func recallRouteDigest(cfg provider.Config) [32]byte {
-	return sha256.Sum256([]byte(cfg.SourceID + "\x00" + cfg.BaseURL + "\x00" + cfg.Model + "\x00" + cfg.APIKey))
-}
-
 func (h *Handler) organizationRecallEstimate(w http.ResponseWriter, r *http.Request) {
 	viewer, ok := h.recallViewer(w, r)
 	if !ok {
@@ -119,30 +105,15 @@ func (h *Handler) organizationRecallEstimate(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	usd := knowledge.RecallPrice(raw, rates)
-	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		h.fail(w, http.StatusServiceUnavailable, "the organization Library model has no valid price")
+	estimate, err := h.orgRecall.quotes.Issue(viewer, h.clock(), cfg, rates, raw)
+	if errors.Is(err, knowledge.ErrRecallQuoteLimit) {
+		h.fail(w, http.StatusTooManyRequests, err.Error())
 		return
 	}
-	now := h.clock()
-	estimate := knowledge.RecallEstimate{Quote: rand.Text(), Model: cfg.Model, USD: usd, ExpiresAt: now.Add(2 * time.Minute)}
-	state := &h.orgRecall
-	state.mu.Lock()
-	if state.quotes == nil {
-		state.quotes = map[string]orgRecallQuote{}
-	}
-	for id, q := range state.quotes {
-		if !now.Before(q.estimate.ExpiresAt) {
-			delete(state.quotes, id)
-		}
-	}
-	if len(state.quotes) >= 128 {
-		state.mu.Unlock()
-		h.fail(w, http.StatusTooManyRequests, "too many pending Library estimates")
+	if err != nil {
+		h.fail(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	state.quotes[estimate.Quote] = orgRecallQuote{estimate, viewer, sha256.Sum256(raw), recallRouteDigest(cfg), rates}
-	state.mu.Unlock()
 	h.write(w, http.StatusOK, estimate)
 }
 
@@ -160,16 +131,11 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 		return
 	}
 	state := &h.orgRecall
-	state.mu.Lock()
-	q, found := state.quotes[p.Quote]
-	if found && q.viewer == viewer {
-		delete(state.quotes, p.Quote)
-	}
-	state.mu.Unlock()
+	q, found := state.quotes.Take(p.Quote, viewer, h.clock())
 	stale := func() {
 		h.fail(w, http.StatusConflict, "get a fresh Library estimate for this question and these pages")
 	}
-	if !found || q.viewer != viewer || !h.clock().Before(q.estimate.ExpiresAt) {
+	if !found {
 		stale()
 		return
 	}
@@ -177,7 +143,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if sha256.Sum256(raw) != q.digest {
+	if !q.ForInput(raw) {
 		stale()
 		return
 	}
@@ -185,7 +151,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if recallRouteDigest(cfg) != q.route || rates.Input > q.rates.Input || rates.Output > q.rates.Output || rates.Request > q.rates.Request {
+	if !q.ForRoute(cfg, rates) {
 		stale()
 		return
 	}
@@ -201,7 +167,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
-	if err := h.checkOrgMonthlyCap(q.estimate.USD); err != nil {
+	if err := h.checkOrgMonthlyCap(q.Estimate.USD); err != nil {
 		status, response := orgMonthlyCapRefused(err)
 		h.fail(w, status, response)
 		return
@@ -218,7 +184,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
-	if spent[space.ID] >= limit || spent[space.ID]+q.estimate.USD > limit {
+	if spent[space.ID] >= limit || spent[space.ID]+q.Estimate.USD > limit {
 		h.fail(w, http.StatusPaymentRequired, "the estimate exceeds your remaining My space spending limit")
 		return
 	}
@@ -226,7 +192,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	previousGate := cfg.RouteGate
 	var sent atomic.Bool
 	cfg.RouteGate = func(ctx context.Context, model, tag string) error {
-		if model != q.estimate.Model || !h.clock().Before(q.estimate.ExpiresAt) || !sent.CompareAndSwap(false, true) {
+		if model != q.Estimate.Model || !h.clock().Before(q.Estimate.ExpiresAt) || !sent.CompareAndSwap(false, true) {
 			return errors.New("approval covers one request on the quoted model before expiry")
 		}
 		if previousGate != nil {
@@ -275,7 +241,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if callErr != nil || reply == nil || reply.Model != q.estimate.Model {
+	if callErr != nil || reply == nil || reply.Model != q.Estimate.Model {
 		h.fail(w, http.StatusBadGateway, "the quoted Library model could not complete the answer")
 		return
 	}
