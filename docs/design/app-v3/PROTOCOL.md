@@ -576,7 +576,6 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
 | `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}]}` |
-
 | `org.people.time_zone_get` | `{connection}` | `{time_zone, rev}` |
 | `org.people.time_zone_set` | `{connection, time_zone, rev}` | `{time_zone, rev}` for the signed-in member |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
@@ -3714,7 +3713,7 @@ UTC timestamp was recorded. Older rules without that fact omit it.
 
 | method | params | result |
 |---|---|---|
-| `search.all` | `{limit_per_group, query}` | `GroupsResult2` |
+| `search.all` | `{limit_per_group, query, connection?, workstream?}` | `GroupsResult2` |
 
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
@@ -3725,6 +3724,15 @@ case-insensitive query occurrences in their returned `title` or `excerpt`.
 The half-open offsets count UTF-16 code units in that field. For a message
 excerpt, `section_start` points to the enclosing Markdown heading's line
 within that same excerpt, when present. Use the hit id to open the result.
+
+Supplying an organization `connection` adds a capped `person` group, via
+`org.people.search` with the same authority and optional `workstream`
+scope for related work. A person hit has their directory handle as `id` and
+`open_asks`, the number of their open Asks addressed to the caller in scope.
+When a connection is supplied, each returned hit also has a one-based
+`rank` across groups. Exact titles or person handles rank first, then
+prefix matches, then substrings, then remaining hits. People lead at equal
+relevance, and remaining ties preserve the existing engine result order.
 
 With hello feature `search.jobs`, `search.all` includes a `job` group alongside
 `agent`, `crew`, `task` and `message`, including empty groups (`hits: []`).

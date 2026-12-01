@@ -28,6 +28,7 @@ const (
 	HitTask    = "task"
 	HitMessage = "message"
 	HitJob     = "job"
+	HitPerson  = "person"
 )
 
 // Hit is one search result: what it is, the agent it belongs to, its title,
@@ -37,7 +38,7 @@ type Hit struct {
 	// name, when known. Other result groups omit both.
 	Role       string        `json:"role,omitempty"`
 	ToolName   string        `json:"tool_name,omitempty"`
-	Kind       string        `json:"kind" enum:"agent,crew,task,message,job"`
+	Kind       string        `json:"kind" enum:"agent,crew,task,message,job,person"`
 	ID         string        `json:"id"`
 	Agent      string        `json:"agent,omitempty"`
 	Title      string        `json:"title"`
@@ -49,11 +50,15 @@ type Hit struct {
 	Number     int           `json:"number,omitempty"`
 	State      string        `json:"state,omitempty"`
 	Matches    []SearchMatch `json:"matches,omitempty"`
+	// OpenAsks is the number of open Asks raised by this person and addressed to the viewer.
+	OpenAsks *int `json:"open_asks,omitempty"`
+	// Rank is the one-based position across groups in an organization search.
+	Rank int `json:"rank,omitempty"`
 }
 
 // HitGroup is the hits of one kind.
 type HitGroup struct {
-	Kind string `json:"kind" enum:"agent,crew,task,message,job"`
+	Kind string `json:"kind" enum:"agent,crew,task,message,job,person"`
 	Hits []Hit  `json:"hits"`
 }
 
@@ -185,26 +190,7 @@ var tidyMethods = map[string]method{
 		}
 		return &IDsResult{nonNil(ids)}, nil
 	}),
-	"search.all": tidyCall("search.all", func(t Tidier, p struct {
-		Query    string `json:"query"`
-		PerGroup int    `json:"limit_per_group"`
-	}) (*GroupsResult2, error) {
-		if strings.TrimSpace(p.Query) == "" {
-			return nil, Errorf(CodeBadParams, "search.all needs a query")
-		}
-		if p.PerGroup <= 0 || p.PerGroup > 50 {
-			p.PerGroup = 8
-		}
-		groups, err := t.SearchAll(strings.TrimSpace(p.Query), p.PerGroup)
-		if err != nil {
-			return nil, err
-		}
-		annotateSearchMatches(groups, strings.TrimSpace(p.Query))
-		for i := range groups {
-			groups[i].Hits = nonNil(groups[i].Hits)
-		}
-		return &GroupsResult2{nonNil(groups)}, nil
-	}),
+	"search.all": typed(searchAll),
 }
 
 // The answers of this file's methods.

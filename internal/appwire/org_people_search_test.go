@@ -34,3 +34,35 @@ func TestPeopleSearchUsesVisibleWorkAndAuthenticatedDecider(t *testing.T) {
 		t.Fatalf("people search = %s, %v", raw, err)
 	}
 }
+
+type universalPeopleSearchEngine struct {
+	peopleSearchEngine
+	Tidier
+}
+
+func (*universalPeopleSearchEngine) SearchAll(string, int) ([]HitGroup, error) {
+	return []HitGroup{{Kind: "task", Hits: []Hit{{Kind: "task", ID: "t1", Title: "Prioritize launch"}}}}, nil
+}
+
+func TestSearchAllAddsPeopleOnlyWithAnExplicitOrganization(t *testing.T) {
+	e := &universalPeopleSearchEngine{}
+	plain, err := Call(e, "search.all", json.RawMessage(`{"query":"pri"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups := plain.(*GroupsResult2).Groups; len(groups) != 1 || groups[0].Hits[0].Rank != 0 {
+		t.Fatalf("unscoped groups = %+v", groups)
+	}
+	scoped, err := Call(e, "search.all", json.RawMessage(`{"query":"pri","connection":"c1","workstream":"launch"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := scoped.(*GroupsResult2).Groups
+	if len(groups) != 2 || groups[0].Hits[0].Rank != 2 || groups[1].Kind != HitPerson || len(groups[1].Hits) != 1 {
+		t.Fatalf("organization groups = %+v", groups)
+	}
+	hit := groups[1].Hits[0]
+	if hit.ID != "priya" || hit.Title != "Priya" || hit.OpenAsks == nil || *hit.OpenAsks != 2 || hit.Rank != 1 {
+		t.Fatalf("person hit = %+v", hit)
+	}
+}
