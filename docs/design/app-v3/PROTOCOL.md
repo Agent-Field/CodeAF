@@ -735,6 +735,11 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
 | `factory.org_invite_resend` | `in.OrgInviteParams` | `json.RawMessage` |
+| `org.teams.collections.list` | `in.OrgTeamParams` | `factory.OrgTeamCollections` |
+| `org.teams.collections.read` | `in.OrgTeamCollectionRef` | `factory.OrgTeamCollection` |
+| `org.teams.collections.create` | `in.OrgTeamCollectionWrite` | `factory.OrgTeamCollection` |
+| `org.teams.collections.update` | `in.OrgTeamCollectionWrite` | `factory.OrgTeamCollection` |
+| `org.teams.collections.delete` | `in.OrgTeamCollectionWrite` | `Empty` |
 | `org.teams.resources_get` | `in.OrgTeamParams` | `factory.OrgTeamResources` |
 | `org.teams.resources_set` | `in.OrgTeamResourcesSetParams` | `factory.OrgTeamResources` |
 | `org.teams.spend` | `in.OrgTeamSpendParams` | `factory.OrgTeamSpend` |

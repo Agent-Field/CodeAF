@@ -195,22 +195,23 @@ func Add(ctx context.Context, st *store.Store, e Entry, now time.Time, opts ...O
 // newItem is the job a first delivery of e makes.
 func newItem(e Entry, now time.Time, o options) factory.Item {
 	it := factory.Item{
-		Kind:      factory.KindIssue,
-		Origin:    factory.Origin(e.Source),
-		SourceRef: Ref(e.Source, e.ExternalID),
-		Title:     e.Title,
-		Body:      e.Body,
-		Author:    e.Author,
-		URL:       e.URL,
-		Labels:    slices.Clone(e.Labels),
-		Tier:      e.tier(),
-		Autonomy:  factory.AutonomyAuto,
-		Priority:  priorityOf(e),
-		Created:   now,
-		Changed:   now,
-		Ask:       &factory.JobAsk{Text: askText(e), At: now, Source: e.Source},
-		Triage:    factory.Triage{Type: factory.GuessType(e.Title)},
-		Stages:    o.stagesFor(e.Repo),
+		Kind:             factory.KindIssue,
+		Origin:           factory.Origin(e.Source),
+		SourceRef:        Ref(e.Source, e.ExternalID),
+		Title:            e.Title,
+		Body:             e.Body,
+		Author:           e.Author,
+		URL:              e.URL,
+		Labels:           slices.Clone(e.Labels),
+		Tier:             e.tier(),
+		Autonomy:         factory.AutonomyAuto,
+		Priority:         priorityOf(e),
+		Created:          now,
+		Changed:          now,
+		Ask:              &factory.JobAsk{Text: askText(e), At: now, Source: e.Source},
+		Triage:           factory.Triage{Type: factory.GuessType(e.Title)},
+		Stages:           o.stagesFor(e.Repo),
+		SelectedPipeline: "default",
 	}
 	if e.Repo != "" {
 		it.Repo, it.Places = e.Repo, []string{e.Repo}
@@ -304,6 +305,7 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 			// that ran keeps the steps it ran.
 			if it.Stream == nil && len(it.Adapted) == 0 && !it.PipelineIsDecided() {
 				it.Stages = o.stagesFor(e.Repo)
+				it.SelectedPipeline = "default"
 			}
 		}
 		it.DismissedBy = nil

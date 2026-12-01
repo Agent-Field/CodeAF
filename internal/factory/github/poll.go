@@ -363,6 +363,7 @@ func Merge(st *store.Store, origin string, items []factory.Item) error {
 		in.State = factory.StateNew
 		if len(in.Stages) == 0 {
 			in.Stages = factory.CopyStages(factory.DefaultRecipe().For(in.Kind))
+			in.SelectedPipeline = "default"
 		}
 		if len(in.Places) == 0 && in.Repo != "" {
 			in.Places = []string{in.Repo}

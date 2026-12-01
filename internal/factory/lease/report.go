@@ -219,6 +219,9 @@ func (d *Desk) CheckPublish(id, worker string) error {
 			if err := factory.CheckPersonStop(*it); err != nil {
 				return err
 			}
+			if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
+				return err
+			}
 			refusal = run.RefuseWrite(it, "write", now)
 			return nil
 		})

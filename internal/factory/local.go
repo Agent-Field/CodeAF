@@ -649,20 +649,21 @@ func localJob(repo, title, text string, now time.Time, recipe Recipe) (Item, err
 		return Item{}, errors.New("say what the work is, not only how")
 	}
 	it := Item{
-		Autonomy: AutonomyAuto,
-		Repo:     repo,
-		Places:   []string{repo},
-		Kind:     KindIssue,
-		Title:    title,
-		Tier:     TierOwner,
-		Origin:   OriginTerminal,
-		State:    StateNew,
-		Created:  now,
-		Changed:  now,
-		Body:     text,
-		Ask:      &JobAsk{Text: text, At: now, Source: AskTUI},
-		Triage:   Triage{Type: GuessType(title)},
-		Stages:   CopyStages(recipe.For(KindIssue)),
+		Autonomy:         AutonomyAuto,
+		Repo:             repo,
+		Places:           []string{repo},
+		Kind:             KindIssue,
+		Title:            title,
+		Tier:             TierOwner,
+		Origin:           OriginTerminal,
+		State:            StateNew,
+		Created:          now,
+		Changed:          now,
+		Body:             text,
+		Ask:              &JobAsk{Text: text, At: now, Source: AskTUI},
+		Triage:           Triage{Type: GuessType(title)},
+		Stages:           CopyStages(recipe.For(KindIssue)),
+		SelectedPipeline: "default",
 	}
 	return it, nil
 }

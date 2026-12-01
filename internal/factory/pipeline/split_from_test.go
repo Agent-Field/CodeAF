@@ -23,8 +23,12 @@ func TestSplitFromDoesNotPreventPipelineStamping(t *testing.T) {
 	for _, stage := range split.Stages {
 		names = append(names, stage.Name)
 	}
-	if !reflect.DeepEqual(names, []string{"write", "test", "proof"}) || split.SplitFrom != 80 || split.FromJob != 0 {
+	if !reflect.DeepEqual(names, []string{"write", "test", "proof"}) || split.SplitFrom != 80 || split.FromJob != 0 || split.SelectedPipeline != "default" {
 		t.Fatalf("split steps=%v split_from=%d from_job=%d", names, split.SplitFrom, split.FromJob)
+	}
+	named := factory.Item{Kind: factory.KindIssue, State: factory.StateNew, Stages: arrival, SelectedPipeline: "quick"}
+	if pipeline.StampSteps(&named, f) || !reflect.DeepEqual(named.Stages, arrival) || named.SelectedPipeline != "quick" {
+		t.Fatal("default stamping replaced the explicitly selected pipeline")
 	}
 	copy := factory.Item{Kind: factory.KindIssue, State: factory.StateNew, Stages: arrival, FromJob: 80}
 	if pipeline.StampSteps(&copy, f) || !reflect.DeepEqual(copy.Stages, arrival) {

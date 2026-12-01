@@ -114,6 +114,9 @@ func (h *Handler) handTurn(it factory.Item, hd factory.Handoff, now time.Time) b
 		if !sameHandoff(cur, hd) || cur.Handoff.Turns != hd.Turns {
 			return errWatchMoved
 		}
+		if err := h.config.Store.CheckJobTeamExecution(*cur, ""); err != nil {
+			return err
+		}
 		next := cur.Handoff.Turned(now)
 		cur.Handoff = &next
 		return nil

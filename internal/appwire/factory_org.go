@@ -515,6 +515,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgTeamFollow)
 		hello = withFeature(hello, FeatureOrgTeamResourcesGet)
 		hello = withFeature(hello, FeatureOrgTeamResourcesSet)
+		hello = withFeature(hello, FeatureOrgTeamCollections)
 		hello = withFeature(hello, FeatureCrewsOrganizeProjectLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeApply)
 		hello = withFeature(hello, FeatureOrgPersonAskSummary)

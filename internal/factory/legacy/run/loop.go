@@ -175,6 +175,9 @@ func (r *Runner) Launch(id int) error {
 	if err != nil {
 		return err
 	}
+	if err := st.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	// A PAUSED ITEM'S LAUNCH IS ITS RUN: the one top-bar button resumes it.
 	if done, err := r.resumePaused(it); done || err != nil {
 		return err
@@ -473,20 +476,41 @@ func (lp *floorLoop) say(c *loopCtl, tone, text string) {
 	})
 }
 
+// admitBench checks the live policy when a queued job actually takes a bench.
+// An already accepted recheck uses this same admission, without taking a bench.
+func (lp *floorLoop) admitBench(c *loopCtl) bool {
+	var refused error
+	err := lp.write(c, func(it *factory.Item) error {
+		refused = lp.r.opts.Store.CheckJobTeamExecution(*it, "")
+		if refused != nil {
+			if c.reverify {
+				it.State = factory.StateLanded
+				loopSay(it, lp.r.now(), "fail", refused.Error())
+			}
+			return nil
+		}
+		if !c.reverify {
+			it.State = factory.StateRunning
+			it.Stream.Bench = c.benchNo
+		}
+		return nil
+	})
+	if err == nil && refused != nil && !c.reverify {
+		lp.failStop(c, "", refused)
+	}
+	return err == nil && refused == nil
+}
+
 // drive is the item's goroutine: it takes the bench, runs each phase in
 // order, and lands the item.
 func (lp *floorLoop) drive(c *loopCtl) {
 	defer lp.release(c)
 	defer c.settleSpend()
-	if c.reverify {
-		lp.reverifyRun(c)
+	if !lp.admitBench(c) {
 		return
 	}
-	if err := lp.write(c, func(it *factory.Item) error {
-		it.State = factory.StateRunning
-		it.Stream.Bench = c.benchNo
-		return nil
-	}); err != nil {
+	if c.reverify {
+		lp.reverifyRun(c)
 		return
 	}
 	// THE FIRST STAGE RUNS FIRST, with the item's stages as they stand. No
@@ -1383,6 +1407,9 @@ func (lp *floorLoop) held(c *loopCtl) bool {
 // round a pause cut short: the same round goes on when the item is run
 // again, in the same chat when it had one (c.carry).
 func (lp *floorLoop) round(c *loopCtl, exec Executor, job Job) (res factory.StageResult, again bool, err error) {
+	if err := lp.r.opts.Store.CheckJobTeamExecution(job.Item, ""); err != nil {
+		return res, false, err
+	}
 	rctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	lp.mu.Lock()
@@ -2170,12 +2197,21 @@ func (r *Runner) Hold(id int, on bool) error {
 func (r *Runner) setPaused(c *loopCtl, want func(was bool) bool) error {
 	lp := r.loop()
 	id := c.id
-	paused, changed := func() (bool, bool) {
+	paused, changed, err := func() (bool, bool, error) {
 		lp.mu.Lock()
 		defer lp.mu.Unlock()
 		next := want(c.paused)
 		if next == c.paused {
-			return next, false
+			return next, false, nil
+		}
+		if !next {
+			it, err := r.opts.Store.Get(id)
+			if err == nil {
+				err = r.opts.Store.CheckJobTeamExecution(it, "")
+			}
+			if err != nil {
+				return c.paused, false, err
+			}
 		}
 		c.paused = next
 		if next {
@@ -2183,10 +2219,10 @@ func (r *Runner) setPaused(c *loopCtl, want func(was bool) bool) error {
 				c.roundCancel()
 			}
 		}
-		return next, true
+		return next, true, nil
 	}()
-	if !changed {
-		return nil
+	if err != nil || !changed {
+		return err
 	}
 	kind, word := EventResumed, sayResumed
 	if paused {
@@ -2237,6 +2273,9 @@ func (r *Runner) resumePaused(it factory.Item) (done bool, err error) {
 // it paused) a control again and puts it back on a bench. It goes on at the
 // phase and round it stopped in, and the phase's chat is carried on.
 func (r *Runner) revive(it factory.Item) error {
+	if err := r.opts.Store.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	lp := r.loop()
 	id := it.ID
 	if r.opts.Rail != nil && r.opts.SpentToday != nil {
@@ -2703,6 +2742,9 @@ func (r *Runner) Reverify(id int) error {
 		if it.State != factory.StateLanded || len(it.Stream.Phases) == 0 {
 			return fmt.Errorf("%s has not landed", it.Ref())
 		}
+		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
+		}
 		it.State = factory.StateRunning
 		loopSay(it, now, "test", "checking again")
 		return nil
@@ -2739,6 +2781,10 @@ func (lp *floorLoop) reverifyRun(c *loopCtl) {
 			return
 		}
 		job := lp.job(c, st, index, i, ph.Round+1)
+		if err := lp.r.opts.Store.CheckJobTeamExecution(job.Item, ""); err != nil {
+			lp.say(c, "fail", err.Error())
+			break
+		}
 		res, err := runIn(c.ctx, exec, job)
 		if c.ctx.Err() == nil && job.dirErr == nil {
 			lp.recordChange(c, job, res)

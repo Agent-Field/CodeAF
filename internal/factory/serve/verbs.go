@@ -912,6 +912,10 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	pipelineName := firstNonEmpty(body.Pipeline, "default")
+	if home.ID != "" && h.teamResourceRefused(w, h.config.Store.CheckProjectTeamExecution(home, body.Repo, pipelineName, "")) {
+		return
+	}
 	if body.Autostart && (!h.requireVerb(w, h.seam.Launch != nil) || h.orgSpendRefused(w) ||
 		home.ID != "" && h.projectSpendRefused(w, h.checkProjectMonthlyCap(home.ID, 0))) {
 		return
@@ -1017,14 +1021,19 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, h.stampNewJobExtras(r, id, body)) {
 		return
 	}
-	if selected != nil && h.failed(w, h.config.Store.Update(id, func(it *factory.Item) error {
-		it.Stages = factory.CopyStages(selected)
-		if decided {
-			it.DecidePipeline(copied, h.clock())
+	if home.ID != "" || selected != nil {
+		if h.failed(w, h.config.Store.Update(id, func(it *factory.Item) error {
+			it.SelectedPipeline = pipelineName
+			if selected != nil {
+				it.Stages = factory.CopyStages(selected)
+			}
+			if decided {
+				it.DecidePipeline(copied, h.clock())
+			}
+			return nil
+		})) {
+			return
 		}
-		return nil
-	})) {
-		return
 	}
 	if body.Issue && h.failed(w, h.keepIssue(id, issue)) {
 		return

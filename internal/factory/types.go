@@ -875,7 +875,8 @@ type Item struct {
 	// life ([Item.DecidePipeline]): PipelineCopy, or MAIN'S FILE ALONE when
 	// that is nil, never whatever copy the factory keeps later. False before
 	// its first launch (or intake's stamp), and again after Bring back.
-	PipelineDecided bool `json:",omitempty"`
+	PipelineDecided  bool   `json:",omitempty"`
+	SelectedPipeline string `json:",omitempty"`
 	// StartRules are the ask-first and never lines (never kept as an alias of
 	// a protected path) the job was started under
 	// (the repository's and the factory's), so the approval after its plan can

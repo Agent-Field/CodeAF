@@ -322,6 +322,12 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease) error {
 		if !eligible(*it, worker) {
 			return ErrNoJob
 		}
+		if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
+			if errors.Is(err, store.ErrOrgTeamResourceDenied) {
+				return ErrNoJob
+			}
+			return err
+		}
 		was := budgetHoldOf(*it)
 		if holdAtJobBudget(it, d.now()) {
 			// A JOB ALREADY HELD AT ITS BUDGET IS LEFT AS IT IS ON DISK. A

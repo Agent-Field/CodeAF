@@ -222,6 +222,7 @@ func (st *Store) Add(ctx context.Context, it factory.Item) (int, error) {
 	}
 	if len(it.Stages) == 0 {
 		it.Stages = factory.CopyStages(factory.DefaultRecipe().For(it.Kind))
+		it.SelectedPipeline = "default"
 	}
 	if it.Repo != "" && len(it.Places) == 0 {
 		it.Places = []string{it.Repo}

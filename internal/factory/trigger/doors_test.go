@@ -47,3 +47,35 @@ func TestTheMessageAndStatusDoorsAnswerWithoutHTTP(t *testing.T) {
 	}
 	inbox.WaitSent()
 }
+
+func TestTriggerMessageRespectsTeamSourcePolicy(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := inbox.Add(t.Context(), st, inbox.Entry{Source: "inbox:ops", ExternalID: "A1", Title: "Review", Trust: factory.TierStranger}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+		all["ws_platform"] = factory.OrgWorkstream{ID: "ws_platform", Owner: factory.WorkstreamOwner{Kind: "team", ID: "tm_platform"}, Jobs: []int{res.ID}}
+		return []string{"ws_platform"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PatchOrgTeamResourcePolicy("tm_platform", 0, map[string][]string{"triggers": {"inbox:other"}}); err != nil {
+		t.Fatal(err)
+	}
+	in := Said{Source: "inbox:ops", ID: "A1", Text: "Review the notes"}
+	if got, err := Message(t.Context(), st, in, t0); err == nil || got.Accepted {
+		t.Fatalf("disallowed source accepted: %+v, %v", got, err)
+	}
+	if _, err := st.PatchOrgTeamResourcePolicy("tm_platform", 1, map[string][]string{"triggers": {"inbox:ops"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Message(t.Context(), st, in, t0); err != nil || !got.Accepted {
+		t.Fatalf("allowed source refused: %+v, %v", got, err)
+	}
+	inbox.WaitSent()
+}

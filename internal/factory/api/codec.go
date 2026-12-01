@@ -209,6 +209,7 @@ func FromItem(it factory.Item) Job {
 		HouseRules:       cloneHouse(it.House),
 		PipelineCopy:     copyWithoutText(it.PipelineCopy),
 		PipelineDecided:  it.PipelineDecided,
+		SelectedPipeline: it.SelectedPipeline,
 		StartRules:       cloneStartRules(it.StartRules),
 		RuleHold:         it.RuleHold,
 		RuleChecks:       fromRuleChecks(it.RuleChecks),
@@ -688,6 +689,7 @@ func ToItem(j Job) factory.Item {
 		it.Briefs = []factory.BriefVersion{*j.FirstRead}
 	}
 	it.PipelineDecided = j.PipelineDecided
+	it.SelectedPipeline = j.SelectedPipeline
 	it.StartRules = cloneStartRules(j.StartRules)
 	it.RuleHold = j.RuleHold
 	it.RuleChecks = toRuleChecks(j.RuleChecks)

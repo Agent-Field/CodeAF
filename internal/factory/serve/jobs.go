@@ -191,6 +191,9 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 		if h.failed(w, err) {
 			return false
 		}
+		if h.teamResourceRefused(w, st.CheckJobTeamExecution(cur, pick)) {
+			return false
+		}
 		who, err := h.callerHandle(r)
 		if h.failed(w, err) {
 			return false
@@ -271,6 +274,7 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 						return fmt.Errorf("%s has already run, so it keeps its steps", cur.Ref())
 					}
 					cur.Stages = factory.CopyStages(picked)
+					cur.SelectedPipeline = pick
 					// A queued job's run was laid out on its old steps.
 					run.RelayTail(cur)
 				}
@@ -643,6 +647,7 @@ func forgetRun(it *factory.Item, recipe factory.Recipe) {
 	it.MergePolicy, it.Merging, it.MergeOfferedAt = nil, nil, time.Time{}
 	it.Notes = nil
 	it.Stages, it.Adapted = factory.CopyStages(recipe.For(it.Kind)), nil
+	it.SelectedPipeline = "default"
 	it.StartRules, it.RuleHold, it.RuleChecks = nil, "", nil
 	// The pipeline file it was decided on goes too: its next start decides
 	// afresh ([factory.Item.DecidePipeline]).

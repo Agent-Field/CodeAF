@@ -66,6 +66,9 @@ func (h *Handler) jobRetry(estimate bool) jobAction {
 		}
 		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
 			input: api.TaskRetry{Model: body.Model, CapUSD: body.CapUSD}}
+		if h.teamResourceRefused(w, h.config.Store.CheckJobTeamExecution(it, "")) {
+			return
+		}
 		if estimate {
 			if it.Cap > 0 && factory.JobLifetimeSpent(it)+body.CapUSD > it.Cap {
 				h.fail(w, http.StatusUnprocessableEntity, "the retry cap exceeds the remaining job budget")

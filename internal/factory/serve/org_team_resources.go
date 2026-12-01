@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -12,7 +13,7 @@ import (
 func orgTeamResourceCaps() map[string]bool {
 	return map[string]bool{
 		"roles": true, "skills": true, "orders": true,
-		"collections": false, "repos": false, "pipelines": false, "triggers": false,
+		"collections": true, "repos": true, "pipelines": true, "triggers": true,
 	}
 }
 
@@ -59,7 +60,7 @@ func (h *Handler) orgTeamResourcesWrite(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if len(ids) > 0 {
-			known, err := h.teamResourceIDs(v, team.ID, kind)
+			known, err := h.teamResourceIDs(r, v, team.ID, kind, ids)
 			if h.failed(w, err) {
 				return
 			}
@@ -86,9 +87,17 @@ func (h *Handler) orgTeamResourcesWrite(w http.ResponseWriter, r *http.Request) 
 
 // Only objects the operator may see are eligible. Roles must also be on
 // the organization roster. Orders must belong to a project the team owns.
-func (h *Handler) teamResourceIDs(v Viewer, team, kind string) (map[string]bool, error) {
+func (h *Handler) teamResourceIDs(r *http.Request, v Viewer, team, kind string, wanted []string) (map[string]bool, error) {
 	out := make(map[string]bool)
 	switch kind {
+	case "collections":
+		rows, err := h.config.Store.OrgTeamCollections(team, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.ID] = true
+		}
 	case "roles":
 		agents, err := h.config.Store.OrgAgents()
 		if err != nil {
@@ -106,6 +115,62 @@ func (h *Handler) teamResourceIDs(v Viewer, team, kind string) (map[string]bool,
 		}
 		for _, skill := range skills {
 			out[skill.ID] = true
+		}
+	case "repos", "pipelines":
+		repos, err := h.config.Store.Repos()
+		if err != nil {
+			return nil, err
+		}
+		for _, repo := range repos {
+			if !h.repoVisible(r, repo) {
+				continue
+			}
+			key := factory.OrgRepositoryResourceID(repo)
+			if kind == "repos" {
+				out[key] = true
+				continue
+			}
+			for _, id := range wanted {
+				prefix, name, ok := strings.Cut(id, ":")
+				if !ok || prefix != key || name == "" || name == "default" || name == "pr" || name == "ci" {
+					continue
+				}
+				if h.seam.RecipeAt == nil {
+					continue
+				}
+				recipe, _, dir, err := h.seam.RecipeAt(repo)
+				if err != nil {
+					return nil, err
+				}
+				stages := recipe.Named(name)
+				if h.config.Pipeline != nil {
+					file, err := h.config.Pipeline(r.Context(), repo, dir)
+					if err != nil {
+						return nil, err
+					}
+					stages = file.Named(name)
+				}
+				out[id] = len(stages) > 0
+			}
+		}
+	case "triggers":
+		projects, err := h.config.Store.Workstreams()
+		if err != nil {
+			return nil, err
+		}
+		for _, ws := range projects {
+			if ws.Owner.Kind != factory.ShareToTeam || ws.Owner.ID != team || !v.canSee(ws) {
+				continue
+			}
+			for _, id := range ws.Jobs {
+				job, err := h.config.Store.GetSaved(id)
+				if err != nil {
+					return nil, err
+				}
+				if source, _, ok := factory.SourceKey(job); ok {
+					out[source] = true
+				}
+			}
 		}
 	case "orders":
 		projects, err := h.config.Store.Workstreams()
@@ -133,4 +198,12 @@ func (h *Handler) projectTeamResourcePolicy(ws factory.OrgWorkstream) (factory.O
 		return factory.OrgTeamResourcePolicy{}, nil
 	}
 	return h.config.Store.OrgTeamResourcePolicy(ws.Owner.ID)
+}
+
+func (h *Handler) teamResourceRefused(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, store.ErrOrgTeamResourceDenied) {
+		h.fail(w, http.StatusForbidden, err.Error())
+		return true
+	}
+	return h.failed(w, err)
 }

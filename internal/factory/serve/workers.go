@@ -825,10 +825,23 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 			capWait = false
 		}
 	}
-	h.applyWorker(w, r, false, capWait, func(it *factory.Item) error {
+	var refused error
+	committed := h.commitWorker(w, r, false, capWait, func(it *factory.Item) error {
 		before := failureKey(it.Failure)
 		spentBefore := factory.JobSpent(*it)
-		if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
+		if advancesWorkerRound(*it, report) {
+			if err := h.config.Store.CheckJobTeamExecution(*it, ""); err != nil {
+				if !errors.Is(err, store.ErrOrgTeamResourceDenied) {
+					return err
+				}
+				refused = err
+			}
+		}
+		if refused != nil {
+			if err := run.ApplyReportAccounting(it, report); err != nil {
+				return err
+			}
+		} else if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
 			return err
 		}
 		if digest != "" {
@@ -861,6 +874,43 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		})
 		return nil
 	})
+	if committed && !h.teamResourceRefused(w, refused) {
+		h.finish(w, nil)
+	}
+}
+
+func advancesWorkerRound(it factory.Item, report factory.RunReport) bool {
+	for _, step := range report.Stages {
+		if step.Round > 0 || step.State == factory.PhaseRunning {
+			if advancesWorkerStep(it.Stream, step) {
+				return true
+			}
+		}
+	}
+	return isRoundAdmission(report)
+}
+
+func advancesWorkerStep(stream *factory.Stream, step factory.StageReport) bool {
+	if stream != nil {
+		for _, phase := range stream.Phases {
+			if phase.Name == step.Name {
+				return step.Round > phase.Round || step.State == factory.PhaseRunning && phase.State != factory.PhaseRunning
+			}
+		}
+	}
+	return true
+}
+
+// A worker admits a fresh round with a proofless running-stage report before
+// its executor starts. Settlement can include running stages too, but carries
+// the results, costs, or other deltas separately.
+func isRoundAdmission(report factory.RunReport) bool {
+	if len(report.Stages) != 1 {
+		return false
+	}
+	step := report.Stages[0]
+	return step.State == factory.PhaseRunning && step.Result == nil && step.RoundCosts == nil &&
+		reflect.DeepEqual(report, factory.RunReport{Stages: report.Stages})
 }
 
 func failureKey(f *factory.Failure) string {
@@ -1002,6 +1052,12 @@ func (h *Handler) approval(ctx context.Context, id int) string {
 }
 
 func (h *Handler) applyWorker(w http.ResponseWriter, r *http.Request, complete, capWait bool, apply func(*factory.Item) error) {
+	if h.commitWorker(w, r, complete, capWait, apply) {
+		h.finish(w, nil)
+	}
+}
+
+func (h *Handler) commitWorker(w http.ResponseWriter, r *http.Request, complete, capWait bool, apply func(*factory.Item) error) bool {
 	// Validation failures are distinct from storage failures, so a caller can
 	// correct its report without mistaking disk failure for bad input.
 	var invalid error
@@ -1009,13 +1065,15 @@ func (h *Handler) applyWorker(w http.ResponseWriter, r *http.Request, complete, 
 		invalid = apply(it)
 		return invalid
 	})
+	if errors.Is(invalid, store.ErrOrgTeamResourceDenied) {
+		h.teamResourceRefused(w, invalid)
+		return false
+	}
 	if invalid != nil {
 		h.fail(w, http.StatusUnprocessableEntity, invalid.Error())
-		return
+		return false
 	}
-	if !h.workerError(w, err) {
-		h.finish(w, nil)
-	}
+	return !h.workerError(w, err)
 }
 
 func (h *Handler) workerError(w http.ResponseWriter, err error) bool {
