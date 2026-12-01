@@ -47,6 +47,18 @@ func TestChatMoveOutputsAndUndoKeepTheExactOwnedRows(t *testing.T) {
 	o.do(t, "santosh", "POST", path, -1, req, http.StatusPreconditionFailed, nil)
 	req["rev"] = preview.Rev
 	o.do(t, "abir", "POST", path, -1, req, http.StatusNotFound, nil)
+	chatFolder := o.h.chatDir(from, "santosh", chat.ID)
+	meta, found := readChatMeta(chatFolder)
+	if !found {
+		t.Fatal("chat metadata missing")
+	}
+	meta.DefaultSkills = []string{"release"}
+	if err := writeChatMeta(chatFolder, meta); err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "santosh", "POST", path, -1, req, http.StatusPreconditionFailed, nil)
+	o.do(t, "santosh", "GET", path+"/preview?to="+to, -1, nil, http.StatusOK, &preview)
+	req["rev"] = preview.Rev
 	var moved struct {
 		MovedTasks int    `json:"moved_tasks"`
 		MovedFiles int    `json:"moved_files"`
