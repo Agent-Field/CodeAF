@@ -53,6 +53,7 @@ type taskPartQuote struct {
 }
 type taskPartPlan struct {
 	source plandb.Task
+	brief  string
 	ground string
 	at     string
 	model  string
@@ -96,13 +97,29 @@ func (a *Agent) taskPartPlan(ctx context.Context, runID, partID string) (taskPar
 		(t.Role != plandb.RoleWork && t.Role != plandb.RoleCheck) {
 		return result, refuse(TaskRoutingNotFound, "choose a finished worker or checker part")
 	}
+	deps := make(map[string]bool, len(t.Dependencies))
+	for _, dep := range t.Dependencies {
+		deps[dep.TaskID] = true
+	}
+	var brief strings.Builder
+	brief.WriteString(t.Description)
+	if t.Acceptance != "" {
+		fmt.Fprintf(&brief, "\n\nAcceptance: %s", t.Acceptance)
+	}
 	for _, task := range tasks {
+		if deps[task.ID] && terminalStoreStatus(task.Status) {
+			fmt.Fprintf(&brief, "\n\nRetained dependency %q (%s): %s", task.Title, task.Status, appStepText(task.Result))
+			if task.Error != "" {
+				fmt.Fprintf(&brief, "\n%s", appStepText(task.Error))
+			}
+		}
 		if task.ID != t.ID && task.ParentID == t.ParentID && terminalStoreStatus(task.Status) {
 			result.others = append(result.others, TaskPartOutcome{
 				ID: planStoreID(task.ID), State: string(task.Status), Result: task.Result, Error: task.Error,
 			})
 		}
 	}
+	result.brief = brief.String()
 	result.model = t.Model
 	if result.model == "" && row.Crew != nil {
 		if t.Role == plandb.RoleCheck {
@@ -121,9 +138,13 @@ func (a *Agent) taskPartPlan(ctx context.Context, runID, partID string) (taskPar
 	if result.ground == "" {
 		result.ground = row.Copy.Root
 	}
+	// Workers and checkers both need the retained checkout, including work
+	// already committed by their siblings. The quote binds the resolved commit.
 	ref := row.Copy.CheckBase
-	if t.Role == plandb.RoleCheck {
+	if row.Copy.Branch != "" {
 		ref = "refs/heads/" + row.Copy.Branch
+	} else if t.Role == plandb.RoleCheck || len(t.Dependencies) != 0 {
+		ref = ""
 	}
 	if ref == "" || result.ground == "" {
 		return result, refuse(TaskRoutingUnavailable, "the retained run has no source commit")
@@ -171,7 +192,7 @@ func (a *Agent) rerunTaskPart(ctx context.Context, id string, p TaskPartRetry) (
 	if err := a.admitPartModel(part); err != nil {
 		return TaskRoutingResult{}, err
 	}
-	usd := in*(8000+float64(len(part.source.Description))/4) + out*2000
+	usd := in*(8000+float64(len(part.brief))/4) + out*2000
 	limit, _ := config.CrewTaskSpendCap(a.config.ProfileDir)
 	if p.CapUSD < usd || (limit > 0 && p.CapUSD > limit) {
 		return TaskRoutingResult{}, refuse(TaskRoutingBadAction, "the retry cap does not fit the estimate or task limit")
@@ -231,12 +252,11 @@ func (a *Agent) rerunTaskPart(ctx context.Context, id string, p TaskPartRetry) (
 	if why := standHeldRefusal(stand, a.config.Workspace); why != "" {
 		return TaskRoutingResult{}, refuse(TaskRoutingBusy, "%s", why)
 	}
-	given := fmt.Sprintf("%s\n\nAcceptance: %s", part.source.Description, part.source.Acceptance)
 	retry := &plandb.PartRetry{Run: id, Part: part.source.ID, Role: part.source.Role, Model: part.model, USD: p.CapUSD,
 		Checks: part.source.Checks}
 	ctx = context.WithValue(context.WithoutCancel(ctx), taskPartRetryContext{}, retry)
 	if _, err := a.startAdmittedBeltRun(ctx, engine, g, g.planPath(), strconv.FormatUint(idNew, 10), idNew,
-		"Retry "+part.source.Title, given, stand, "", nil, nil, admission); err != nil {
+		"Retry "+part.source.Title, part.brief, stand, "", nil, nil, admission); err != nil {
 		return TaskRoutingResult{}, err
 	}
 	delete(book.partQuotes, p.QuoteID)
