@@ -198,3 +198,34 @@ func TestOrganizationPeopleSearchReturnsAnEmptyConfirmedSoloDirectory(t *testing
 		t.Fatalf("solo directory = %+v", people)
 	}
 }
+
+type unreachablePeopleFactory struct {
+	tokenlessSoloPeopleEngine
+	transportCalls int
+}
+
+func (e *unreachablePeopleFactory) FactoryOrgSoloDirectory(context.Context, string) (bool, error) {
+	e.transportCalls++
+	return false, Errorf(CodeUnreachable, "factory is unreachable")
+}
+
+func (e *unreachablePeopleFactory) FactoryOrgCall(context.Context, string, OrgRequest, any) error {
+	e.transportCalls++
+	return Errorf(CodeUnreachable, "factory is unreachable")
+}
+
+func TestOrganizationPeopleSearchValidatesBeforeTransport(t *testing.T) {
+	for _, tc := range []struct{ name, params string }{
+		{"query", `{"connection":"solo","query":"@"}`},
+		{"workstream", `{"connection":"solo","query":"mia","workstream":"bad/path"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &unreachablePeopleFactory{}
+			_, err := Call(e, "org.people.search", json.RawMessage(tc.params))
+			wireErr, ok := err.(*Error)
+			if !ok || wireErr.Code != CodeBadParams || e.transportCalls != 0 {
+				t.Fatalf("error = %v, transport calls = %d, want bad_params and zero calls", err, e.transportCalls)
+			}
+		})
+	}
+}

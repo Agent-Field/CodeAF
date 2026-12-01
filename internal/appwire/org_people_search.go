@@ -58,6 +58,9 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, er
 	if err != nil {
 		return nil, err
 	}
+	if _, err := peopleSearchQuery(&p); err != nil {
+		return nil, err
+	}
 	ctx, cancel := factoryCall()
 	defer cancel()
 	if probe, ok := o.(interface {
@@ -68,9 +71,6 @@ func searchOrgPeople(e Engine, p peopleSearchParams) (out *peopleSearchReply, er
 			return nil, err
 		}
 		if solo {
-			if _, err := peopleSearchQuery(&p); err != nil {
-				return nil, err
-			}
 			return &peopleSearchReply{People: []peopleSearchHit{}}, nil
 		}
 	}
