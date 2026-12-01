@@ -957,7 +957,10 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	preview := r.URL.Path == api.ChatHandoffQuotePath
-	if preview || body.HandoffQuote != "" || body.Source == "hand-off" && body.Autostart {
+	// The desktop's quoted handoff always has a recoverable client id.
+	// Earlier HTTP callers use the existing Idempotency-Key start flow.
+	quotedStart := body.Source == "hand-off" && body.Autostart && r.Header.Get(api.JobCreateClientIDHeader) != ""
+	if preview || body.HandoffQuote != "" || quotedStart {
 		if body.Start != "now" || body.Source != "hand-off" || body.Issue || body.Assignee == nil || *body.Assignee == "" ||
 			body.Group != "" || body.Milestone != "" || body.SplitFrom != nil || body.Budget != nil {
 			h.fail(w, http.StatusUnprocessableEntity, "a Start now handoff requires a named assignee and the chat handoff fields")
