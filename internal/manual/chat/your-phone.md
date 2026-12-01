@@ -91,6 +91,8 @@ Remove it from any one of your paired computers:
 - **On the screen:** open `/devices`, move to the phone, press `r`, then `y`. It asks `remove <name>? it must pair again to come back  ·  y removes  ·  any other key keeps it`, and then says `<name> was removed — it can no longer reach your chats.`
 - **From a terminal:** `codeaf devices revoke <name>`. Two phones often share one name, because each arrives under the name its app gave it. `codeaf devices revoke "<name>" --all` removes every phone of that name, or `codeaf devices revoke "<name> #<suffix>"` removes one, the suffix being the one `codeaf devices` prints.
 
+If you reach the limit of 16 phone enrollments, remove an old phone with the same command. The next pairing can reuse that slot.
+
 Every one of your computers stops serving it, whatever was waiting for it is cleared, and your computers remember the removal, so an old copy of the device list cannot let it back in.
 
 The phone never held your identity, your sync keys or your provider keys, so removing it is all there is to do. You do not need to rotate anything.
@@ -116,6 +118,13 @@ queued actions such as sending, starting and answering on that computer. A
 queued action refused because Type is off reports `type_denied`. Use
 `codeaf devices permit <phone> --watch off` or
 `codeaf devices permit <phone> --drive off` on the executor to change a switch.
+
+## Pause, resume or stop work from a phone
+
+With Watch and Type allowed for this computer, you can stop a task in a
+Personal chat it holds or stop a job in its Personal Factory. Stop uses
+the same control as on the computer. For a Factory job that has changed
+since you opened it, refresh the job before trying again.
 
 ## Needs you and changes on a phone
 

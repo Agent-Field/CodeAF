@@ -214,7 +214,7 @@ test('R2, P11: a lower ver is 409 version, the same ver with another statement i
 });
 
 test('R2: the 17th enrollment of an identity is 429 full, and a change to one of the sixteen is still accepted', async () => {
-  const { put, list } = open();
+  const { put, list, dir, fabric } = open();
   const phones = Array.from({ length: 16 }, (_, i) => phone(i + 1));
   for (const p of phones) assert.equal(await codeOf(() => put(enrollment(p))), 'ok');
   const err = await put(enrollment(phone(99))).catch((e) => e);
@@ -223,6 +223,14 @@ test('R2: the 17th enrollment of an identity is 429 full, and a change to one of
   assert.equal(list().length, 16);
   assert.equal(await codeOf(() => put(enrollment(phones[3], { ver: 2 }))), 'ok', 'a renewal is not a new phone');
   assert.equal(await codeOf(() => put(enrollment(phones[3], { ver: 2 }))), 'ok', 'and an identical re-send of it is 204 too');
+  const revoked = phones[3];
+  dir.rows[revoked.device] = { V: 1, kind: 'client', revoked: true };
+  fabric.revokeClient(revoked.device);
+  assert.equal(await codeOf(() => put(enrollment(phone(99)))), 'ok', 'revoking frees space for a replacement');
+  assert.equal(list().length, 16);
+  assert.equal(list().some((row) => row.device === revoked.device), false);
+  assert.equal(await codeOf(() => put(enrollment(revoked, { ver: 3 }))), 'exists');
+  assert.equal(await codeOf(() => put(enrollment(phone(100)))), 'full');
 });
 
 test('R2, V4: a revoke deletes the slots, queue and sequence of a phone but keeps its enrollment, so its ver cannot roll back', async () => {

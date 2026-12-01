@@ -145,6 +145,8 @@ func (b *appBackend) PhoneFactoryControl(ctx context.Context, job, version int, 
 		_, err = b.FactoryJobHold(ctx, p)
 	case "resume":
 		_, err = b.FactoryJobResume(ctx, p)
+	case "stop":
+		_, err = b.FactoryJobStop(ctx, p)
 	case "follow":
 		_, err = b.FactoryJobFollow(ctx, appwire.FactoryJobFollowParams{Factory: id, Job: job, On: &on})
 	default:

@@ -324,7 +324,18 @@ func putEnrollment(c fabricCall) (any, error) {
 			return nil, badFabric(409, "version")
 		}
 	} else if len(all) >= clientproto.MaxEnrollments {
-		return nil, badFabric(429, "full")
+		// The directory tombstone still refuses this device after its slot is reused.
+		revoked := ""
+		for dev := range all {
+			d := c.listing.Devices[dev]
+			if d.Kind == "client" && d.Revoked && (revoked == "" || dev < revoked) {
+				revoked = dev
+			}
+		}
+		if revoked == "" {
+			return nil, badFabric(429, "full")
+		}
+		delete(all, revoked)
 	}
 	all[in.Device] = in
 	return nil, c.f.saveEnrollments(c.id, all)

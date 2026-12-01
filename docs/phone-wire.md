@@ -254,12 +254,17 @@ Use `limit` (12 by default, 20 max) and the last `next` as `after`.
   job controls. A Factory attached by address stays on its Org path.
 
 Queue `phone.work` with `kind`, `action` and a new receipt `key`.
-A `task` takes its `chat` and `id` for `note` (with `text`), `pause`
-or `resume`. A `crew` targets a specific `member` by agent ID and takes
+A `task` takes its `chat` and `id` for `note` (with `text`), `pause`,
+`resume`, or `stop`. A `crew` targets a specific `member` by agent ID and takes
 the crew `id` for `message` (with `text`), `pause` or `resume`.
 A `factory_job` takes `repo`, `title` and optional `text` for `create`
 in backlog. For an existing job use its `id` and read `version` for
-`pause` or `resume`, or `id` and boolean `on` for `follow`.
+`pause`, `resume`, or `stop`, or `id` and boolean `on` for `follow`.
+Read the job’s `can.stop` before offering Stop. A job version that has
+changed settles as `refused/action_refused`. Read the settled result
+through `phone.receipt`. A retry with the same key and parameters
+returns the earlier receipt, including after the job version changes.
+Task controls use the held chat and task ID.
 Personal Factory gate decisions appear in Needs you with a `job:` ID.
 Queue them through `phone.decide` with their revision and the envelope's
 `face_id` assertion. The Factory applies its existing action gates.

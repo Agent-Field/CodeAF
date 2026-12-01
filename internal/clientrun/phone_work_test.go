@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientproto"
+	"github.com/Agent-Field/codeaf/internal/phoneops"
 )
 
 type phoneWorkEngine struct {
@@ -41,5 +43,84 @@ func TestPhoneWorkRequiresSignedScopeAndMatchingTaskOwner(t *testing.T) {
 	var out struct{ Task appwire.Task }
 	if got.Error != "" || json.Unmarshal(got.Result, &out) != nil || out.Task.ID != "task" {
 		t.Fatalf("scoped task: %+v", got)
+	}
+}
+
+type phoneStopEngine struct {
+	phoneWorkEngine
+	PhoneFactory
+	applied int
+}
+
+func (e *phoneStopEngine) ActOnTask(id, action, _, _ string) error {
+	if id != e.task.Task.ID || action != "stop" {
+		return appwire.Errorf(appwire.CodeBadParams, "unexpected task control")
+	}
+	e.applied++
+	e.task.Task.Ending = "stopped"
+	return nil
+}
+
+func (e *phoneStopEngine) PhoneFactoryControl(_ context.Context, id, version int, action string, _ bool) error {
+	if id != 42 || action != "stop" || version != 7 || e.applied > 0 {
+		return appwire.Errorf(appwire.CodeConflict, "job has changed")
+	}
+	e.applied++
+	return nil
+}
+
+func TestPhoneWorkStopSettlesAndReplays(t *testing.T) {
+	for _, kind := range []string{"task", "factory_job"} {
+		t.Run(kind, func(t *testing.T) {
+			g := newRig(t)
+			g.r.cfg.LocalChats = func() ([]string, bool) { return []string{chat}, true }
+			e := &phoneStopEngine{phoneWorkEngine: phoneWorkEngine{
+				Engine: g.e, task: appwire.TaskPage{Task: appwire.Task{ID: "task", Agent: chat}},
+			}}
+			g.r.cfg.Engine = e
+			grant := g.enroll(t, []string{"tasks.list"}, clientproto.MethodWork)
+			c := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+			listing, err := g.dir.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := map[string]any{"kind": kind, "action": "stop", "key": "stop-once"}
+			id := "task"
+			if kind == "task" {
+				p["chat"] = chat
+			} else {
+				id, p["version"] = "42", 7
+			}
+			p["id"] = id
+			send := func(number int64, state, reason, receiptID string, applied int) {
+				t.Helper()
+				g.queueCall(t, number, clientproto.MethodWork, g.s.dev.ID(), p, false, time.Minute)
+				if err := g.r.Step(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				reply := g.r.liveRead(c, listing, clientproto.LiveRequest{
+					Method: "phone.receipt", Params: mustJSON(map[string]any{"key": p["key"]}),
+				})
+				var got phoneops.Result
+				if reply.Error != "" || json.Unmarshal(reply.Result, &got) != nil ||
+					got.State != state || got.Reason != reason || got.Kind != kind || got.ID != receiptID || e.applied != applied {
+					t.Fatalf("stop receipt = %s (error %q), applied %d", reply.Result, reply.Error, e.applied)
+				}
+			}
+			send(1, "accepted", "", id, 1)
+			send(2, "accepted", "", id, 1)
+			p["key"] = "stop-from-stale-view"
+			if kind == "factory_job" {
+				send(3, "refused", "action_refused", "", 1)
+			} else {
+				reply := g.r.liveRead(c, listing, clientproto.LiveRequest{
+					Method: "phone.tasks", Params: mustJSON(map[string]string{"id": id, "chat": chat}),
+				})
+				var got struct{ Task appwire.Task }
+				if reply.Error != "" || json.Unmarshal(reply.Result, &got) != nil || got.Task.Ending != "stopped" {
+					t.Fatalf("task after stop = %s (error %q)", reply.Result, reply.Error)
+				}
+			}
+		})
 	}
 }

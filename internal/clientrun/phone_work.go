@@ -139,7 +139,7 @@ func (r *Runner) readPhoneWork(c Client, listing directory.Listing, req clientpr
 			}
 			out["entries"] = page
 			if drive {
-				out["actions"] = []string{"note", "pause", "resume"}
+				out["actions"] = []string{"note", "pause", "resume", "stop"}
 			}
 		}
 		return out, ""
@@ -403,7 +403,7 @@ func (r *Runner) applyPhoneWork(ctx context.Context, listing directory.Listing, 
 				return "", "bad_call"
 			}
 			_, err = talker.NoteTask(p.ID, p.Text, p.Key)
-		case "pause", "resume":
+		case "pause", "resume", "stop":
 			_, err = appwire.Call(engine, "tasks."+p.Action, mustJSON(appwire.IDParams{ID: p.ID}))
 		default:
 			return "", "method_denied"
@@ -460,7 +460,7 @@ func (r *Runner) applyPhoneWork(ctx context.Context, listing directory.Listing, 
 				return "", "delivery_unknown"
 			}
 			return strconv.Itoa(job), ""
-		case "pause", "resume", "follow":
+		case "pause", "resume", "stop", "follow":
 			id, err := strconv.Atoi(p.ID)
 			if err != nil || id < 1 || p.Version < 1 && p.Action != "follow" {
 				return "", "bad_call"
