@@ -5113,6 +5113,10 @@ workstream toolbelt exposes neither verb.
 
 ## Chat approval batches, Factory create recovery, and organization chat controls
 
+Methods include `asks.answer_batch`, `factory.job_create_status`,
+`factory.org_conversation_share_list`, and
+`factory.org_workstream_chat_always_off`.
+
 The app engine can describe pending approval rows and keep one receipt for a
 combined answer. The batch answer takes the `batch_rev` from its parent Ask
 and the ordered pending row IDs.
