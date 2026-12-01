@@ -66,16 +66,18 @@ func (a *Agent) retryRunRow(row TaskNotice) error {
 	if chatRunEngine == nil || g == nil || g.planPath() == "" {
 		return errRunRoadUnavailable
 	}
-	id := g.reserve()
-	a.expectRunSource(id, row.Source)
 	title := strings.TrimSpace(row.Title)
 	if title == "" {
 		title = taskPersonTitle(brief)
 	}
+	// PLACED BEFORE IT IS NUMBERED: a place refused here reserves no number
+	// and sets aside no source for a run that will never start.
 	stand, err := a.runRowStand(context.Background(), row, title, brief)
 	if err != nil {
 		return err
 	}
+	id := g.reserve()
+	a.expectRunSource(id, row.Source)
 	if err := a.startKnownTaskRun(context.Background(), id, title, brief, nil, stand, ""); err != nil {
 		a.runSources.Delete(id)
 		if refusal := (standsElsewhereError{}); errors.As(err, &refusal) {

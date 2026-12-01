@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -262,5 +263,51 @@ func TestAStoppedProgramRowOffersNoRetryOnItsPublishedRow(t *testing.T) {
 		if !ok || row.Program != tc.program || row.Retryable != tc.retryable {
 			t.Fatalf("row %d = program %q retryable %v (found %v), want program %q retryable %v", tc.id, row.Program, row.Retryable, ok, tc.program, tc.retryable)
 		}
+	}
+}
+
+// A RETRY WHOSE PLACE IS REFUSED KEEPS NOTHING BACK. A run's source is set
+// aside under its number only for a run that is about to start: a workspace
+// set whose folder is gone refuses the retry, and no source is left waiting
+// for a run that will never claim it.
+func TestARetryWhosePlacementIsRefusedLeavesNoRunSourceBehind(t *testing.T) {
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	t.Setenv("CODEAF_PROTOTYPE_WORKSPACE_OWNERSHIP", "1")
+	t.Setenv("CODEAF_TASK_BELT", "bash")
+	app, library := t.TempDir(), newTestRepo(t)
+	place := Place{Dir: t.TempDir(), Workspace: app}
+	first := newBeltRunDouble("stopped")
+	first.honoursStop = true
+	registerBeltRunEngine(t, first)
+	agent, _ := newTestAgent(t, beltRunCompleter{text: "done"}, func(c *Config) {
+		c.Workspace, c.Place = app, place
+		c.SessionFile = filepath.Join(place.Dir, placeTranscript)
+	})
+	id, _, _, err := agent.StartTaskInWorkspaceSet(context.Background(), "change both", WorkspaceSetRequest{Primary: "app", Roots: []WorkspaceRootRequest{
+		{Source: app, Slot: "app", Access: WorkspaceWrite},
+		{Source: library, Slot: "library", Access: WorkspaceWrite},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-first.entered
+	if _, err := agent.Cancel(CancelTask + ":" + strconv.FormatUint(id, 10)); err != nil {
+		t.Fatal(err)
+	}
+	beltRunWaitFor(t, "the stopped run", func() bool {
+		agent.beltMu.Lock()
+		defer agent.beltMu.Unlock()
+		return agent.beltRun == nil
+	})
+	if err := os.RemoveAll(library); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RetryTask(id); err == nil {
+		t.Fatal("a retry over a workspace set whose folder is gone started")
+	}
+	held := 0
+	agent.runSources.Range(func(any, any) bool { held++; return true })
+	if held != 0 {
+		t.Fatalf("%d run sources are held for runs that never started", held)
 	}
 }
