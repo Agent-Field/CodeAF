@@ -2,9 +2,11 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -13,6 +15,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/route"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
+
+const routesPath = "/v1/routes"
 
 // routesBody is the whole PUT /v1/routes body. RULES IS REQUIRED, so a client
 // that sent nothing cannot wipe the table; an empty table is said with `[]`.
@@ -40,7 +44,10 @@ func (h *Handler) routes(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
-		h.write(w, 200, kept)
+		out := h.recordedRouteCounts(r, kept)
+		if !h.authFailed(w, r) {
+			h.write(w, http.StatusOK, out)
+		}
 		return
 	}
 	if !h.requireOperator(w, r) {
@@ -85,6 +92,88 @@ func (h *Handler) routes(w http.ResponseWriter, r *http.Request) {
 	h.write(w, 200, store.KeptRoutes{Rules: saved, RulesChange: by})
 }
 
+type routesRead struct {
+	store.KeptRoutes
+	route.MatchCounts
+}
+
+func (h *Handler) recordedRouteCounts(r *http.Request, kept store.KeptRoutes) routesRead {
+	out := routesRead{KeptRoutes: kept}
+	if len(kept.Rules) == 0 {
+		return out
+	}
+	items, err := passiveReadOf(r).jobs()
+	if err != nil {
+		return out
+	}
+	totals := make(map[string]int, len(kept.Rules))
+	for _, rule := range kept.Rules {
+		totals[rule.Name] = 0
+	}
+	candidates := items[:0]
+	for _, it := range items {
+		if _, known := totals[it.Route]; known && factory.IsIssueJob(it) {
+			candidates = append(candidates, it)
+		}
+	}
+	items = h.visibleRoutingJobs(r, candidates)
+	repos := map[string]struct{}{}
+	for _, it := range items {
+		totals[it.Route]++
+		if repo := itemRepo(it); repo != "" {
+			repos[repo] = struct{}{}
+		}
+	}
+	keys := make([]string, 0, len(repos))
+	for repo := range repos {
+		keys = append(keys, repo)
+	}
+	slices.Sort(keys)
+	const maxRepos = 128
+	out.RecordedMatches = totals
+	out.RecordedMatchesByRepoTruncated = len(keys) > maxRepos
+	byRepo := make(map[string]map[string]int, min(len(keys), maxRepos))
+	for _, repo := range keys[:min(len(keys), maxRepos)] {
+		byRepo[repo] = map[string]int{}
+	}
+	for _, it := range items {
+		if counts := byRepo[itemRepo(it)]; counts != nil {
+			counts[it.Route]++
+		}
+	}
+	out.RecordedMatchesByRepo = byRepo
+	// Catalog rules and derived facts share the Desk's HTTP read limit.
+	// Leave the original table usable even if its rules use the available space.
+	if raw, _ := json.Marshal(out); len(raw) >= route.ReadResponseMaxBytes {
+		out.RecordedMatchesByRepo = nil
+		out.RecordedMatchesByRepoTruncated = len(byRepo) != 0
+		if raw, _ := json.Marshal(out); len(raw) >= route.ReadResponseMaxBytes {
+			out.RecordedMatches = nil
+			out.RecordedMatchesTruncated = true
+			if raw, _ := json.Marshal(out); len(raw) >= route.ReadResponseMaxBytes {
+				return routesRead{KeptRoutes: kept}
+			}
+		}
+	}
+	return out
+}
+
+func (h *Handler) visibleRoutingJobs(r *http.Request, items []factory.Item) []factory.Item {
+	repos := make([]string, 0, len(items))
+	for _, it := range items {
+		repos = append(repos, itemRepo(it))
+	}
+	allow, filter := h.repoAccess(r, repos)
+	sight := h.jobSight(r)
+	visible := items[:0]
+	for _, it := range items {
+		if factory.IsIssueJob(it) && (!filter || allow[itemRepo(it)]) && sight(it) {
+			visible = append(visible, it)
+		}
+	}
+	return visible
+}
+
 // routesTestBody is the POST /v1/routes/test body: a table to try, which
 // need not be the one kept, and how many of the newest jobs to try it on.
 type routesTestBody struct {
@@ -94,7 +183,8 @@ type routesTestBody struct {
 
 // routesTried is the POST /v1/routes/test answer, newest job first.
 type routesTried struct {
-	Jobs []route.Tried `json:"jobs"`
+	Jobs           []route.Tried `json:"jobs"`
+	TraceTruncated bool          `json:"trace_truncated,omitempty"`
 }
 
 // routesTest answers what a table would do with the newest jobs the caller
@@ -123,14 +213,22 @@ func (h *Handler) routesTest(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	seen := items[:0]
-	sight := h.jobSight(r)
-	for _, it := range items {
-		if factory.IsIssueJob(it) && h.repoVisible(r, itemRepo(it)) && sight(it) {
-			seen = append(seen, it)
+	seen := h.visibleRoutingJobs(r, items)
+	out := routesTried{Jobs: route.PreviewListed(rules, seen, body.Limit, h.pipelineListed(r.Context()))}
+	raw, _ := json.Marshal(out)
+	if len(raw) >= route.ReadResponseMaxBytes {
+		for i := range out.Jobs {
+			out.TraceTruncated = out.TraceTruncated || len(out.Jobs[i].Trace) > 0
+			out.Jobs[i].Trace = nil
+		}
+		raw, _ = json.Marshal(out)
+		// The base rows take precedence if only they fit in the frame.
+		if len(raw) >= route.ReadResponseMaxBytes && out.TraceTruncated {
+			out.TraceTruncated = false
+			raw, _ = json.Marshal(out)
 		}
 	}
-	h.write(w, 200, routesTried{Jobs: route.PreviewListed(rules, seen, body.Limit, h.pipelineListed(r.Context()))})
+	writeJSONFrame(w, raw)
 }
 
 // unlisted is the refusal of the first rule in rules that sends work to a

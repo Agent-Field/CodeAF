@@ -249,6 +249,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	passiveReads  map[passiveRoute]struct{}
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 
@@ -428,7 +429,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
 	h.read("/v1/repos/{owner}/{repo}/read", h.repoRead)
-	h.read("/v1/repos/{owner}/{repo}/issues", h.repoIssues)
+	h.markPassiveRead(http.MethodGet, repoIssuesPath)
+	h.read(repoIssuesPath, h.repoIssues)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/prs", h.pipelinePRs)
 	h.read("/v1/repos/{owner}/{repo}/dryrun", h.dryrun)
 	h.read("/v1/repos/{owner}/{repo}/estimate", h.estimateNew)
@@ -601,7 +603,7 @@ func (h *Handler) Close() {
 // ServeHTTP checks the peer before routing, so even errors cannot reveal the
 // floor to a remote caller without the host's access token or a live session.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r = authRequest(h.withClient(r))
+	r = h.bindPassiveRead(authRequest(h.withClient(r)))
 	worker := workerPath(r.URL.Path)
 	w.Header().Set("Cache-Control", "no-store")
 	// A page from another site cannot open a WebSocket here, whatever it
@@ -693,13 +695,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if worker || r.URL.Path == "/v1/workers/attach" || r.URL.Path == "/v1/runners/attach" {
 		defer h.machineEvents()
 	}
-	// Settle missing or expired holds before reading job state.
-	held, err := h.leases()
-	if h.failed(w, err) {
-		return
-	}
-	if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
-		h.settleJobs(r.Method == http.MethodPost, held)
+	// Settle missing or expired holds before reading job state, except on
+	// doors explicitly registered to project the persisted state.
+	if passiveReadOf(r) == nil {
+		held, err := h.leases()
+		if h.failed(w, err) {
+			return
+		}
+		if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
+			h.settleJobs(r.Method == http.MethodPost, held)
+		}
 	}
 	if clientID := r.Header.Get(api.JobCreateClientIDHeader); clientID != "" &&
 		r.Method == http.MethodPost && (r.URL.Path == "/v1/jobs" || r.URL.Path == "/v1/issues") {
@@ -800,11 +805,21 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	var positions map[int]int
+	var weekJobSpend *api.WeekJobSpend
+	if whole {
+		// Spend already incurred still counts when the repository is off.
+		weekJobSpend = recordedWeekJobSpend(s.Items, h.clock())
+	}
 	s = onlyOn(s, sw)
 	s, _ = h.withPeople(r, s)
 	if h.authFailed(w, r) {
 		return
 	}
+	if whole {
+		positions = lease.QueuePositions(s.Items)
+	}
+	performance, hasRecordedRuns, performanceTruncated := recordedPipelineRuns(s.Items)
 	query := r.URL.Query().Get("q")
 	match := factory.MatchAt(query, h.clock(), handle)
 	items := make([]factory.Item, 0, len(s.Items))
@@ -819,11 +834,30 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Items = items
 	q := api.FromSnapshot(s, handle, h.clock())
+	q.WeekJobSpend = weekJobSpend
+	q.PipelinePerformance = performance
+	q.PipelinePerformanceTruncated = performanceTruncated
+	q.HasRecordedRuns = hasRecordedRuns
+	if !whole && q.Desk != nil {
+		for i := range q.Desk.Sources {
+			q.Desk.Sources[i].Tried = time.Time{}
+		}
+	}
+	if whole && h.mode() == api.FactoryTeam {
+		if claim, err := tokens.LoadOperator(h.config.TokensPath); err == nil && claim.Login != "" {
+			q.SetupClaim = &api.FactorySetupClaim{Login: claim.Login, ClaimedAt: claim.ClaimedAt}
+		}
+	}
 	retention := h.retention()
 	operator := h.mode() != api.FactorySolo && h.isOperator(r)
 	issues := factory.IssueJobs(s.Items)
 	for i := range q.Jobs {
-		q.Jobs[i] = h.withVersionKept(q.Jobs[i], retention, byID)
+		job := &q.Jobs[i]
+		*job = h.withVersionKept(*job, retention, byID)
+		job.QueuePosition = positions[job.ID]
+		it := byID[job.ID]
+		job.RouteRefusal = it.RouteRefused
+		job.UnassignedIntake = unassignedIntake(it)
 		if operator && i < len(issues) {
 			api.AsOperator(&q.Jobs[i].Can, issues[i], handle)
 		}
@@ -892,7 +926,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 			summarize(q.People, job.HeldBy.Handle)
 		}
 	}
-	h.write(w, http.StatusOK, q)
+	writeJSONFrame(w, queueFrame(q))
 }
 
 func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
@@ -968,14 +1002,21 @@ func (h *Handler) findJob(w http.ResponseWriter, r *http.Request) (factory.Item,
 		h.fail(w, http.StatusUnprocessableEntity, "job id must be a positive integer")
 		return factory.Item{}, false
 	}
-	if !h.require(w, h.seam.Load != nil) {
-		return factory.Item{}, false
+	var items []factory.Item
+	if read := passiveReadOf(r); read != nil {
+		items, err = read.jobs()
+	} else {
+		if !h.require(w, h.seam.Load != nil) {
+			return factory.Item{}, false
+		}
+		var s factory.Snapshot
+		s, err = h.seam.Load()
+		items = s.Items
 	}
-	s, err := h.seam.Load()
 	if h.failed(w, err) {
 		return factory.Item{}, false
 	}
-	for _, it := range s.Items {
+	for _, it := range items {
 		if factory.IsIssueJob(it) && (it.ID == id || factory.JobKey(it) == r.PathValue("id")) {
 			// A hidden job is the same answer as a missing one, so the
 			// caller cannot tell which repositories exist.
@@ -1318,6 +1359,16 @@ func requestID() string {
 		return "00000000"
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// writeJSONFrame writes the exact preflighted bytes and the newline used by
+// the ordinary JSON responder.
+func writeJSONFrame(w http.ResponseWriter, raw []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if raw != nil {
+		_, _ = w.Write(append(raw, '\n'))
+	}
 }
 
 func (h *Handler) write(w http.ResponseWriter, status int, body any) {

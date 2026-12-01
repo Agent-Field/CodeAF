@@ -481,7 +481,7 @@ func (s *Source) commentsWithin(ctx context.Context, run *readRun, owner, name s
 }
 
 func (s *Source) issueItem(ctx context.Context, owner, name string, is forge.Issue) factory.Item {
-	body := clip(is.Body, bodyLimit)
+	body := ImportedIssueBody(is.Body)
 	return factory.Item{
 		Repo: name, Product: owner, Places: []string{name},
 		Num: is.Number, Kind: factory.KindIssue, GitHubIssueID: is.ID,
@@ -769,6 +769,9 @@ func pullTriage(p forge.Pull) factory.Triage {
 	}
 	return t
 }
+
+// ImportedIssueBody is the issue text retained by intake and used for routing.
+func ImportedIssueBody(body string) string { return clip(body, bodyLimit) }
 
 // clip keeps the first n characters, never splitting one.
 func clip(s string, n int) string {

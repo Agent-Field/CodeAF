@@ -53,6 +53,10 @@ type Checkout struct {
 
 // Runner is one computer and its owner's capacity, folded across execution slots.
 type Runner struct {
+	// ActiveSlots pairs each visible held job with its recorded execution
+	// slot on the caller's own machine. Idle slot identities are omitted.
+	ActiveSlots []RunnerActiveSlot `json:"active_slots,omitempty"`
+
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Owner     string     `json:"owner"`
@@ -72,6 +76,12 @@ type Runner struct {
 	// Reason is the sentence a state that blocks work is shown with
 	// ([RunnerNeedReason]); empty for every other state.
 	Reason string `json:"reason,omitempty"`
+}
+
+// RunnerActiveSlot identifies a worker without exposing its credential.
+type RunnerActiveSlot struct {
+	ID  string `json:"id"`
+	Job int    `json:"job"`
 }
 
 // RunnerNeedReason is the sentence the runner list shows beside a state a

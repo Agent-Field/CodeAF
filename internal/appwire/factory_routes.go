@@ -42,6 +42,10 @@ type FactoryRoutes struct {
 	Factory string       `json:"factory"`
 	Rules   []route.Rule `json:"rules"`
 	factory.RulesChange
+	// RecordedMatches counts readable stored jobs carrying each current
+	// rule's name, across rule revisions. It is a snapshot of saved
+	// assignments, not a lifetime count of trigger evaluations.
+	route.MatchCounts
 }
 
 // FactoryRoutesSetParams is the whole request. Rules is a pointer so that an
@@ -78,6 +82,8 @@ type FactoryRoutesTestParams struct {
 type FactoryRoutesTried struct {
 	Factory string        `json:"factory"`
 	Jobs    []route.Tried `json:"jobs"`
+	// TraceTruncated marks traces omitted to keep all the base rows readable.
+	TraceTruncated bool `json:"trace_truncated,omitempty"`
 }
 
 // FactoryRoutesTester is the engine's half of factory.routes_test.

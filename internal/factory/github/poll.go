@@ -499,6 +499,6 @@ func SourceFacts(st *store.Store, now time.Time) (factory.SourceInfo, bool) {
 	}
 	// Writes stays false: Write exists, but only a post stage would call it,
 	// and none runs yet, so the floor offers nothing that would post.
-	return factory.SourceInfo{Name: Name, Repos: repos, Polled: meta.Polled, Trouble: meta.Trouble, Polling: meta.Polling,
+	return factory.SourceInfo{Name: Name, Repos: repos, Polled: meta.Polled, Tried: meta.Tried, Trouble: meta.Trouble, Polling: meta.Polling,
 		Reading: meta.Reading, Read: meta.Read, Of: meta.Of, Items: meta.Items}, true
 }

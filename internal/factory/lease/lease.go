@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -171,6 +172,23 @@ func (d *Desk) Live() ([]Lease, error) {
 	return live, err
 }
 
+// LiveReadOnly projects current holds from the atomic claims file. Expired
+// holds are omitted without reaping or changing the saved jobs.
+func (d *Desk) LiveReadOnly() ([]Lease, error) {
+	doc, err := d.read()
+	if err != nil {
+		return nil, err
+	}
+	now := d.now()
+	live := doc.Leases[:0]
+	for _, held := range doc.Leases {
+		if held.live(now) {
+			live = append(live, held)
+		}
+	}
+	return live, nil
+}
+
 // Unheld says no lease is held at all, read without reaping anything. With no
 // hold there is nothing a clock can expire, so what a pull would find changes
 // only when a file under the floor does.
@@ -247,6 +265,31 @@ func runsBeforeRanked(a, b factory.Item, pa, pb int) bool {
 		return a.ID < b.ID
 	}
 	return a.Created.Before(b.Created)
+}
+
+// QueuePositions returns the one-based scheduler order of saved queued jobs.
+// This is the shared order before worker-specific eligibility is applied.
+func QueuePositions(items []factory.Item) map[int]int {
+	type ranked struct {
+		item *factory.Item
+		rank int
+	}
+	queued := make([]ranked, 0)
+	for i := range items {
+		it := &items[i]
+		if factory.IsIssueJob(*it) && factory.JobState(*it) == "queued" && !paused(*it) {
+			queued = append(queued, ranked{it, factory.PriorityRank(*it)})
+		}
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		a, b := queued[i], queued[j]
+		return runsBeforeRanked(*a.item, *b.item, a.rank, b.rank)
+	})
+	out := make(map[int]int, len(queued))
+	for i, row := range queued {
+		out[row.item.ID] = i + 1
+	}
+	return out
 }
 
 // Pull takes the first eligible queued item in [runsBefore]'s order. One worker holds one job; an
