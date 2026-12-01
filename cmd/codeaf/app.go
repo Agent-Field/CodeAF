@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
@@ -260,7 +261,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments"}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -329,6 +330,7 @@ type appConversation interface {
 // new one in a workspace. Minted is a folder this process minted a moment ago
 // for agents.create: nobody else can be holding it, so it is never joined.
 type appOpenAsk struct {
+	firstQuote         *provider.QuoteBudget
 	Hosted             *appHostedOpen
 	IntentSiblingNames func() []string
 	Models             *session.ConversationModels
@@ -349,10 +351,18 @@ type appOpenAsk struct {
 }
 
 // appConn is an opened conversation and the one way to give it back.
+type appConsentBatchResolver interface {
+	ResolveConsentBatch(string, []session.Answer, func() error) error
+}
+
 type appConn struct {
-	hosted      *appHostedLink
-	Note        string
-	Interrupted []string
+	firstQuote        *provider.QuoteBudget
+	consentBatch      appConsentBatchResolver
+	modelAvailability appModelAvailabilityReader
+	chatPictures      appChatPictureRenderer
+	hosted            *appHostedLink
+	Note              string
+	Interrupted       []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -440,7 +450,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		// carry on by itself (appinterrupted.go).
 		HoldInterruptedWork: ask.HoldInterruptedWork,
 	}
-	return appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
+	conn, err := appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
 		// THE APP'S OWN OPENER FIRST, so a process half that failed for the
 		// want of a key before the window handed one over is opened again
 		// now; [assembleEngine] then finds it open. Without it a first
@@ -450,6 +460,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
 		if err == nil {
+			eng.LocalSubmitContext = chatStartSubmitContext(ask.firstQuote)
 			// In-process chats are the desktop's hot path. Remote surfaces keep
 			// one frame per event until someone measures them.
 			eng.DeltaWindow = remote.DefaultDeltaWindow
@@ -464,6 +475,10 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		return eng, err
 	})
+	if err == nil {
+		conn.firstQuote = ask.firstQuote
+	}
+	return conn, err
 }
 
 // appOpenAssembled opens the conversation boot builds as the app's own, over
@@ -478,9 +493,21 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	// The agent this boot built, kept so the app can tell when somebody else
 	// closes it (below). Boot runs once, before the attach returns.
 	var booted atomic.Pointer[closedAgent]
+	var batchResolver atomic.Pointer[appConsentBatchResolver]
+	var modelAvailability atomic.Pointer[appModelAvailabilityReader]
+	var chatPictures atomic.Pointer[appChatPictureRenderer]
 	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
 		eng, err := boot(h)
 		if err == nil && eng != nil {
+			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
+				batchResolver.Store(&batch)
+			}
+			if renderer, ok := eng.Agent.(appChatPictureRenderer); ok {
+				chatPictures.Store(&renderer)
+			}
+			if reader, ok := eng.Agent.(appModelAvailabilityReader); ok {
+				modelAvailability.Store(&reader)
+			}
 			if c, ok := eng.Agent.(closedAgent); ok {
 				booted.Store(&c)
 			}
@@ -513,6 +540,15 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 		watchAgentClosed(*c, stop, release)
 	}
 	conn := appConnOf(loop.Client, release, true)
+	if batch := batchResolver.Load(); batch != nil {
+		conn.consentBatch = *batch
+	}
+	if renderer := chatPictures.Load(); renderer != nil {
+		conn.chatPictures = *renderer
+	}
+	if reader := modelAvailability.Load(); reader != nil {
+		conn.modelAvailability = *reader
+	}
 	if held != nil {
 		// WHAT WATCHES THE KEYBOARD STOPS WITH THE CHAT ([appBackend.watchHeldDriver]).
 		conn.Held, conn.Gone = true, stop
@@ -655,6 +691,10 @@ type appBackend struct {
 	chatStartMu     sync.Mutex
 	chatStartQuotes map[string]appChatQuote
 
+	pictureMu     sync.Mutex
+	pictureQuotes map[string]appChatPictureQuote
+	picturePrices func(context.Context, string) ([]catalog.MediaPrice, error)
+
 	// clientRunner is open while sync is on and this computer has a shared identity.
 	clientRunner     atomic.Pointer[clientrun.Runner]
 	clientInit       sync.Mutex
@@ -665,16 +705,17 @@ type appBackend struct {
 	clientNames      map[string]string
 
 	// Hosted views go straight to the wire and stay out of local inventory.
-	hostedAgents   map[string]*appAgent
-	hostedEmit     appwire.Emitter
-	clientTools    appClientTools
-	libraryWatch   sync.Once
-	roleBuild      appRoleBuild
-	libraryInboxMu sync.Mutex
-	pluginPauses   map[string]appPluginPause
-	pluginOllama   appPluginOllama
-	pluginAuth     map[string]*appPluginAttempt
-	chats          appChats
+	hostedAgents    map[string]*appAgent
+	hostedEmit      appwire.Emitter
+	clientTools     appClientTools
+	libraryWatch    sync.Once
+	roleBuild       appRoleBuild
+	knowledgeRecall appKnowledgeRecall
+	libraryInboxMu  sync.Mutex
+	pluginPauses    map[string]appPluginPause
+	pluginOllama    appPluginOllama
+	pluginAuth      map[string]*appPluginAttempt
+	chats           appChats
 	// credentials is what a door gave this launch to keep, waiting for the
 	// app to take it (appkept_credentials.go).
 	credentials appKeptCredentials
@@ -931,7 +972,8 @@ type appBackend struct {
 // appAgent is every agent this process has heard of: listed off the disk,
 // created or opened. live is nil while no conversation is held for it.
 type appAgent struct {
-	hosted *appHostedRef
+	pictureRequest string // guarded by the backend mutex
+	hosted         *appHostedRef
 	// syncGate keeps startup facts ahead of later live drive notices.
 	syncGate      sync.Mutex
 	syncOutage    bool   // guarded by syncGate
@@ -1071,10 +1113,11 @@ type appTurnMark struct {
 
 // appBoot is agents.create's ask, kept for the background open.
 type appBoot struct {
-	models    *session.ConversationModels
-	automatic *bool
-	model     string
-	budget    *float64
+	firstQuote *provider.QuoteBudget
+	models     *session.ConversationModels
+	automatic  *bool
+	model      string
+	budget     *float64
 }
 
 // appDials are the conversation's own dials agents.create named ("" leaves
@@ -1100,6 +1143,7 @@ type appFirst struct {
 
 // appLive is one conversation the process holds.
 type appLive struct {
+	pictureEpoch string // guarded by the owning agent gate
 	// replayJobs holds history facts recovered once, before the standing lane opens.
 	replayJobs map[int]session.JobNotice
 
@@ -1176,11 +1220,13 @@ type appLive struct {
 	// steers are about to become turns; batchDone are the answered calls of
 	// each batch of asks; notes are the notes sent to each task not yet
 	// read, and noteN counts them; closed says the conversation was let go.
-	steers    int
-	adopting  int
-	batchDone map[string][]appwire.BatchItem
-	notes     map[string][]appNotePending
-	noteN     int
+	steers         int
+	adopting       int
+	batchDone      map[string][]appwire.BatchItem
+	batchReceipted sync.Map
+	batchEpoch     string
+	notes          map[string][]appNotePending
+	noteN          int
 	// msgBase and noteBase are where the next turn's answer and notice counts
 	// start, and lastN, lastMsgs and lastNotices are where the last turn left
 	// them under the person's message it answered.
@@ -1635,6 +1681,7 @@ func (b *appBackend) commitCreate(prep appCreatePrep, minted string) (appwire.Ag
 // attachments a second time, so a file that goes away in between cannot turn
 // into a refusal after the thing it was refused for already exists.
 type appCreatePrep struct {
+	firstQuote       *provider.QuoteBudget
 	roleInstructions string
 	ask              appwire.CreateAsk
 	resolved         string
@@ -1756,6 +1803,12 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			}
 			first.shown.creation = prep.creation
 		}
+		if prep.firstQuote != nil {
+			if first.shown == nil {
+				first.shown = &appSending{text: said, bare: true}
+			}
+			first.shown.firstQuote = prep.firstQuote
+		}
 		a.transcript = transcript
 		// THE NAME THE TAB DRAWS UNTIL THE ENGINE'S ARRIVES is the one the engine
 		// itself writes at acceptance: the person's words, or the names of the
@@ -1780,7 +1833,7 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			a.starting, a.stopAsked, a.early = true, false, nil
 		}
 		a.view.UpdatedAt = b.now()
-		a.boot = &appBoot{model: model, budget: ask.BudgetUSD, automatic: ask.AutomaticModels, models: ask.Models}
+		a.boot = &appBoot{model: model, budget: ask.BudgetUSD, automatic: ask.AutomaticModels, models: ask.Models, firstQuote: prep.firstQuote}
 		a.dials = nil
 		if ask.Effort != "" || ask.ApprovalPosture != "" {
 			a.dials = &appDials{effort: ask.Effort, posture: ask.ApprovalPosture}
@@ -1899,8 +1952,10 @@ const appStoppedBeforeStart = "stopped before it started; the message was not se
 func (b *appBackend) bootStopped(a *appAgent, first appFirst) {
 	var view appwire.Agent
 	b.locked(func() {
-		a.failed, a.failedKind, a.failedShown, a.failedClient = first.words, appwire.ErrorStopped, first.shown, first.clientID
-		a.view.Retryable = true
+		if first.shown == nil || first.shown.firstQuote == nil {
+			a.failed, a.failedKind, a.failedShown, a.failedClient = first.words, appwire.ErrorStopped, first.shown, first.clientID
+			a.view.Retryable = true
+		}
 		a.boot = nil
 		a.view.State = appwire.StateStopped
 		a.view.UpdatedAt = b.now()
@@ -1934,7 +1989,7 @@ func (b *appBackend) bootFailed(a *appAgent, first appFirst, err error) {
 	}
 	var view appwire.Agent
 	b.locked(func() {
-		if text != "" && !unsure {
+		if text != "" && !unsure && (first.shown == nil || first.shown.firstQuote == nil) {
 			a.failed, a.failedKind, a.failedShown, a.failedClient = text, appwire.ErrorOther, first.shown, first.clientID
 			a.view.Retryable = true
 		}
@@ -2141,6 +2196,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	ask.HoldInterruptedWork = b.holdOpen(view.ID, transcript)
 	if boot != nil {
 		ask.Model, ask.Minted = boot.model, true
+		ask.firstQuote = boot.firstQuote
 		ask.AutomaticModels = boot.automatic
 		ask.Models = boot.models
 	}
@@ -2521,6 +2577,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 				restated = true
 				live.questions[askID] = q
 				ask.Batch, _ = b.batchLocked(live, q)
+				if len(ask.Batch) > 0 {
+					ask.BatchRev = live.approvalBatchRevision(q.Batch)
+				}
 				for i := range live.asks {
 					if live.asks[i].ID == askID {
 						ask.Later = live.asks[i].Later
@@ -2561,6 +2620,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 					answer = &session.Answer{}
 				}
 				option = appOptionOfKey(live.questions[askID], answer.Key)
+				if _, batched := live.batchReceipted.Load(askID); batched {
+					by = appwire.ClosedByApp
+				}
 			}
 			if given := live.answered[askID]; given != "" {
 				by, option = appwire.ClosedByApp, strings.TrimPrefix(given, appAnsweredMark)
@@ -2609,8 +2671,10 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 			receipt.Text = "Always allowed · " + scope + " · you · " + at.Local().Format("15:04")
 			receipt.Link = &appwire.EntryLink{Label: "Settings › Permissions", Target: "settings:permissions"}
 		}
-		_ = b.keepAppEntry(a, receipt, q.Subject.CallID)
-		live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
+		if _, batched := live.batchReceipted.LoadAndDelete(askID); !batched {
+			_ = b.keepAppEntry(a, receipt, q.Subject.CallID)
+			live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
+		}
 		if moved {
 			live.box.Event(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 		}
@@ -2850,6 +2914,8 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		switch {
 		case live == nil:
 			refused = appwire.Errorf(appwire.CodeEngine, "the conversation was let go before the turn could start")
+		case a.pictureRequest != "":
+			refused = appwire.Errorf(appwire.CodeBusy, "wait for the chat picture request to finish")
 		case live.running:
 			refused = appwire.Errorf(appwire.CodeBusy, "this agent is already working on a turn")
 		}
@@ -2857,6 +2923,19 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	if refused != nil {
 		return 0, refused
 	}
+	var firstQuote *provider.QuoteBudget
+	if shown != nil {
+		firstQuote = shown.firstQuote
+	}
+	if firstQuote != nil && (start != nil || live.conn.firstQuote != firstQuote || appKeptClientID(live.conn.Conv, clientID) != firstQuote.ID) {
+		return 0, provider.ErrQuoteUnsupported
+	}
+	if start == nil {
+		if err := appModelRefusal(live); err != nil {
+			return 0, err
+		}
+	}
+
 	// A HOST THAT CANNOT KEEP MARKS IS SENT THE WORDS of a message whose only
 	// extra is its creation context, exactly as it always was: it would drop the
 	// context anyway, and the team is unknown there, which is true.
@@ -2927,6 +3006,9 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 			if spent >= limit {
 				if err := b.knownWorkRefusal(a); err != nil {
 					return 0, err
+				}
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its daily spending limit")
 				}
 				turn := b.dayRefused(a, live, text, clientID, spent, limit)
 				b.locked(func() { a.failedShown = shown })
@@ -3078,6 +3160,8 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	retryable := true
 	kind, status := "", 0
 	var metered appwire.TurnUsage
+	var quoteOverrun *provider.QuoteOverrun
+	firstQuoted := shown != nil && shown.firstQuote != nil
 	var latestAnswer string
 	var discarded bool
 	entry := func(e appwire.Entry) {
@@ -3166,6 +3250,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	titles := map[string]string{}
 	for event := range events {
 		switch event.Kind {
+		case session.EventModelAvailability:
+			if event.Availability != nil && live.conn.modelAvailability != nil {
+				live.box.Event(appwire.EventModelAvailability, *event.Availability)
+			}
 		case session.EventModelIdentity:
 			if event.ModelIdentity != nil {
 				var view appwire.Agent
@@ -3346,6 +3434,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			discarded = event.Discard
 			ok = false
 			kind, status, failure = appTurnFailure(event)
+			if errors.As(event.Err, &quoteOverrun) {
+				kind, status, failure = appwire.CodeQuoteOverrun, 0, quoteOverrun.Error()
+			}
+			if firstQuoted || quoteOverrun != nil {
+				metered.Input += event.Usage.Input
+				metered.Output += event.Usage.Output
+				metered.CostUSD += event.Usage.CostUSD
+			}
 			if a.hosted == nil {
 				keyFailure, _ := provider.RouteFailureOf(&provider.APIError{Status: status})
 				if keyFailure == provider.RouteAuth {
@@ -3393,7 +3489,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		}
 		a.failed, a.failedKind, a.failedShown, a.failedClient = "", "", nil, ""
 		a.view.Retryable = false
-		if !ok && retryable && a.hosted == nil {
+		if !ok && retryable && a.hosted == nil && !firstQuoted && quoteOverrun == nil {
 			a.failed, a.failedKind, a.failedShown = text, kind, shown
 			a.view.Retryable = text != ""
 		}
@@ -3424,14 +3520,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		_ = b.keepAppFailure(a, footer, keptWords)
 		entry(footer)
 	case !ok:
-		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status, Caveat: caveat}
+		errEntry := appwire.Entry{ID: appErrorEntryID(n), Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryError, Text: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
 		_ = b.keepAppFailure(a, errEntry, keptWords)
 		entry(errEntry)
 	}
 	if ok && a.hosted == nil {
 		b.resetCloseAfterReply(id)
 	}
-	done := appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat}
+	done := appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
 	if metered != (appwire.TurnUsage{}) {
 		done.Usage = &metered
 	}
@@ -4144,10 +4240,13 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		}
 	}
 	err = appRecords.WithRecord(transcript, func(record session.Record) error {
+		var activePicture string
+		b.locked(func() { activePicture = a.pictureRequest })
 		footers, err := b.readAppFooters(transcript)
 		if err != nil {
 			return err
 		}
+		appMarkInterruptedPictures(footers, activePicture)
 		notes := func() (*appNoticeReader, error) { return b.noticeLog().Reader(id) }
 		rows, _ := session.ReadProcessNotices(transcript)
 		jobs := make(map[int]session.JobNotice, len(rows))

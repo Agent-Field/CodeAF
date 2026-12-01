@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
@@ -40,6 +41,8 @@ const FeatureOrgAgentServer = "org_agent_server"
 // EventFactoryOrgWorkstreamAgent is one line of a workstream agent's
 // conversation, or a change to what it is doing; its data is
 // [FactoryOrgWorkstreamAgent].
+const FeatureAfiPlanningQuote = "afi_planning_quote"
+
 const EventFactoryOrgWorkstreamAgent = "factory.org_workstream_agent"
 
 // OrgKey is one of the organization's model keys as a screen may show it.
@@ -82,6 +85,7 @@ type OrgKeySetParams struct {
 // ("person", By is them), the agent's answer ("agent"), one thing it did on
 // the way ("step", Tool, Failed), or the server saying what happened ("note").
 type OrgAgentEntry struct {
+	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
 	Seq        int                   `json:"seq"`
@@ -163,7 +167,9 @@ type OrgWorkstreamAgentSendParams struct {
 	Chat string `json:"chat,omitempty"`
 	// Cards is true from a desk that draws Afi's task cards and adds them
 	// (factory.org_workstream_agent_cards_add); only then does Afi propose.
-	Cards bool `json:"cards,omitempty"`
+	Cards            bool   `json:"cards,omitempty"`
+	PlanningQuoteID  string `json:"planning_quote_id,omitempty"`
+	PlanningApproved bool   `json:"planning_approved,omitempty"`
 }
 
 // FactoryOrgWorkstreamAgent is one agent event on the connection it came
@@ -233,6 +239,24 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodGet, Path: path}, nil
 	}), agent)
+	type afiPlanningParams struct {
+		OrgConn
+		ID  string `json:"id"`
+		Rev *int   `json:"rev"`
+		api.AfiPlanningQuoteRequest
+	}
+	const afiPlanningQuote = "afi.planning.quote"
+	methods[afiPlanningQuote] = orgMethod[afiPlanningParams, api.AfiPlanningQuote](afiPlanningQuote, func(p afiPlanningParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Rev == nil || p.Seq == nil || *p.Seq < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "rev and seq are required")
+		}
+		rev, err := orgRev(*p.Rev, true)
+		return OrgRequest{Method: http.MethodPost, Path: path + "/agent/planning-quote", IfMatch: rev, Body: p.AfiPlanningQuoteRequest}, err
+	})
 	methods["factory.org_workstream_agent_send"] = filled(orgMethod[OrgWorkstreamAgentSendParams, OrgWorkstreamAgent]("factory.org_workstream_agent_send", func(p OrgWorkstreamAgentSendParams) (OrgRequest, error) {
 		path, err := orgWorkstreamPath(p.ID)
 		if err != nil {
@@ -249,6 +273,12 @@ func init() {
 		body := orgAgentMessageBody(text, p.TZ, p.Cards)
 		if chat != "" {
 			body["chat"] = chat
+		}
+		if p.PlanningApproved || p.PlanningQuoteID != "" {
+			if !p.PlanningApproved || strings.TrimSpace(p.PlanningQuoteID) == "" || p.Cards {
+				return OrgRequest{}, Errorf(CodeBadParams, "planning messages require approval and a quote ID")
+			}
+			body["planning_approved"], body["planning_quote_id"] = true, p.PlanningQuoteID
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/agent/messages", Body: body}, nil
 	}), agent)

@@ -37,6 +37,7 @@ var (
 )
 
 func (h *Handler) orgAgentRoutes() {
+	h.route("/v1/agents/{agent}/limits", map[string]http.HandlerFunc{http.MethodGet: h.crewScopeLimit, http.MethodPut: h.crewScopeLimit})
 	h.route("/v1/agents", map[string]http.HandlerFunc{http.MethodGet: h.listOrgAgents, http.MethodPost: h.createOrgAgent})
 	h.route("/v1/agents/{agent}", map[string]http.HandlerFunc{http.MethodPatch: h.patchOrgAgent, http.MethodDelete: h.deleteOrgAgent})
 	h.route("/v1/agents/{agent}/roster", map[string]http.HandlerFunc{http.MethodPut: h.putOrgAgentRoster})

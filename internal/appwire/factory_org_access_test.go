@@ -33,6 +33,10 @@ func TestOrgAccessMethodsBuildOneFixedRequestEach(t *testing.T) {
 		want           OrgRequest
 	}{
 		{"factory.org_policy", `{` + conn + `}`, OrgRequest{Method: http.MethodGet, Path: "/v1/org/policy"}},
+		{"factory.org_conversation_share_list", `{` + conn + `,"limit":10,"cursor":"a&limit=99"}`,
+			OrgRequest{Method: http.MethodGet, Path: "/v1/conversation-shares?cursor=a%26limit%3D99&limit=10"}},
+		{"factory.org_workstream_chat_always_off", `{` + conn + `,"id":"ws_1","chat":"ch_01M4NDBP10N35T1E290XX087HF","rev":3}`,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/workstreams/ws_1/chats/ch_01M4NDBP10N35T1E290XX087HF/always-off", IfMatch: "3"}},
 		{"factory.org_policy_set", `{` + conn + `,"policy":{"rev":3,"roles":[]}}`,
 			OrgRequest{Method: http.MethodPut, Path: "/v1/org/policy", Body: json.RawMessage(`{"rev":3,"roles":[]}`)}},
 		{"factory.org_grants", `{` + conn + `,"kind":"chat","id":"ch_x"}`, OrgRequest{Method: http.MethodGet, Path: "/v1/resources/chat/ch_x/grants"}},
@@ -74,6 +78,8 @@ func TestOrgAccessMethodsRefuseWhatCouldChooseAPath(t *testing.T) {
 		{"factory.org_policy_set", `{` + conn + `,"policy":"x"}`},
 		{"factory.org_policy_set", `{` + conn + `}`},
 		{"factory.org_policy", `{}`},
+		{"factory.org_workstream_chat_always_off", `{` + conn + `,"id":"ws_1","chat":"ch_01M4NDBP10N35T1E290XX087HF"}`},
+		{"factory.org_conversation_share_list", `{` + conn + `,"limit":101}`},
 	} {
 		e := &orgAccessEngine{}
 		_, err := methods[c.method].call(e, json.RawMessage(c.params))

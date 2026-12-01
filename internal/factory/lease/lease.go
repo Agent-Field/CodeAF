@@ -96,6 +96,7 @@ const EveryRepo = "*"
 // Worker carries authenticated identity and repository-specific consent.
 // TakesUnassigned never grants access to a job that already has a person.
 type Worker struct {
+	ModelQuote      bool `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
@@ -104,6 +105,8 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// QuotedRetry is what this pull can enforce. Old workers leave it false.
+	QuotedRetry bool
 }
 
 // Options makes time deterministic in tests; a zero TTL uses DefaultTTL.
@@ -251,11 +254,17 @@ func runsBeforeRanked(a, b factory.Item, pa, pb int) bool {
 // already running its Jobs at once takes only a job a person said to start now
 // ([factory.Item.OverLimit]), and never any other.
 func (d *Desk) Pull(worker Worker) (Lease, error) {
+	return d.PullAllowed(worker, nil)
+}
+
+// PullAllowed checks the caller's additional admission rule before reserving work.
+func (d *Desk) PullAllowed(worker Worker, allow func(factory.Item) bool) (Lease, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
 	if strings.TrimSpace(worker.ID) == "" || worker.Handle == "" {
 		return Lease{}, errors.New("factory lease: a worker needs an id and handle")
 	}
+	d.store.RecoverQueuedWorkstreamJobs()
 	var taken Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		occupied := 0
@@ -276,6 +285,9 @@ func (d *Desk) Pull(worker Worker) (Lease, error) {
 		}
 		for _, it := range items {
 			if !eligible(it, worker) || find(doc, it.ID) != nil || full && !overLimit(it) {
+				continue
+			}
+			if allow != nil && !approvedWriteOnly(it) && !allow(it) {
 				continue
 			}
 			var token [16]byte
@@ -422,6 +434,7 @@ func overLimit(it factory.Item) bool {
 func (d *Desk) OverLimit(worker Worker) (int, error) {
 	worker.Handle = factory.NormalizeHandle(worker.Handle)
 	worker.Machine = strings.TrimSpace(worker.Machine)
+	d.store.RecoverQueuedWorkstreamJobs()
 	n := 0
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		// The shared queue (queue.go), read and never written.
@@ -539,11 +552,21 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
+	if it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+		return false
+	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
 		return false
 	}
 	if factory.JobState(it) == "done" {
 		return false
+	}
+	if !worker.QuotedRetry && it.Stream != nil {
+		for _, ph := range it.Stream.Phases {
+			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
+				return false
+			}
+		}
 	}
 	if it.Recovery != nil && it.Recovery.State == "waiting" {
 		return false

@@ -429,3 +429,25 @@ func TestWorkerModelsLeaveTheLegacyReportBodyUnchanged(t *testing.T) {
 		t.Fatalf("calls=%d, mutated report=%+v", calls, report)
 	}
 }
+
+func TestOnlyQuoteEnforcingWorkerPullAdvertisesQuoteSupport(t *testing.T) {
+	headers := make(chan http.Header, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	worker := client.Open(srv.URL, "").Worker("credential")
+	if _, _, err := worker.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-headers; got.Get(api.WorkerModelQuoteHeader) != "" || got.Get(api.QuotedRetryHeader) != "" {
+		t.Fatal("legacy pull advertised quote support")
+	}
+	if _, _, err := worker.PullQuotedRetry(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-headers; got.Get(api.WorkerModelQuoteHeader) != "1" || got.Get(api.QuotedRetryHeader) != "1" {
+		t.Fatal("modern pull did not advertise both capabilities")
+	}
+}

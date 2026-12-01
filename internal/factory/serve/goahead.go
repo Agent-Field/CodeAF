@@ -28,7 +28,10 @@ func (h *Handler) goAheadRoutes() {
 func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	out := api.Features{Features: []string{api.FeatureKeyedCreate}}
 	if h.config.Store != nil {
-		out.Features = append(out.Features, api.FeatureGroupPolicy, api.FeatureWaitsOn)
+		out.Features = append(out.Features, api.FeatureGroupPolicy, api.FeatureWaitsOn, api.FeatureJobCreateStatus)
+	}
+	if h.config.Store != nil && h.seam.NewJobQueued != nil {
+		out.Features = append(out.Features, api.FeatureChatHandoffStart)
 	}
 	// A FOLDER ON THIS COMPUTER IS PERSONAL'S DOOR ALONE (folder.go): an
 	// organization's factory never lists it, so no app offers it there.

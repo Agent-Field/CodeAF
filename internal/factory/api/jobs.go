@@ -1,6 +1,10 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/factory"
+import (
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
 
 // ForViewer adds facts that depend on the authenticated caller, never on UI state.
 func ForViewer(job *Job, it factory.Item, viewer string) {
@@ -14,16 +18,17 @@ func ForViewer(job *Job, it factory.Item, viewer string) {
 
 // NewJob keeps hand-off metadata in the binary; the app sends no store shape.
 type NewJob struct {
-	Repo      string             `json:"repo"`
-	Title     string             `json:"title"`
-	Text      string             `json:"text"`
-	Source    string             `json:"source,omitempty"`
-	FromRef   *factory.SourceRef `json:"from_ref,omitempty"`
-	Assignee  *string            `json:"assignee,omitempty"`
-	Start     string             `json:"start,omitempty"`
-	Pipeline  string             `json:"pipeline,omitempty"`
-	Issue     bool               `json:"issue,omitempty"`
-	Autostart bool               `json:"autostart,omitempty"`
+	Repo         string             `json:"repo"`
+	Title        string             `json:"title"`
+	Text         string             `json:"text"`
+	Source       string             `json:"source,omitempty"`
+	FromRef      *factory.SourceRef `json:"from_ref,omitempty"`
+	Assignee     *string            `json:"assignee,omitempty"`
+	Start        string             `json:"start,omitempty"`
+	Pipeline     string             `json:"pipeline,omitempty"`
+	Issue        bool               `json:"issue,omitempty"`
+	Autostart    bool               `json:"autostart,omitempty"`
+	HandoffQuote string             `json:"handoff_quote,omitempty"`
 
 	Group     string   `json:"group,omitempty"`
 	Milestone string   `json:"milestone,omitempty"`
@@ -39,6 +44,17 @@ type NewJob struct {
 	// and finishes on a local branch ([factory.FolderOf]). Only a Personal
 	// factory, one that lists [factory.FeatureLocalFolder], takes it.
 	Folder string `json:"folder,omitempty"`
+}
+
+const (
+	FeatureChatHandoffStart = "factory.chat_handoff.start_now"
+	ChatHandoffQuotePath    = "/v1/jobs/handoff-quote"
+)
+
+type ChatHandoffQuote struct {
+	ID        string    `json:"quote_id"`
+	CapUSD    float64   `json:"cap_usd"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // JobAction carries the read a person acted on so mutations can reject stale pages.
@@ -205,8 +221,9 @@ type JobRead struct {
 }
 
 type JobCreated struct {
-	Factory Factory `json:"factory"`
-	ID      int     `json:"id"`
+	ClientID string  `json:"client_id,omitempty"`
+	Factory  Factory `json:"factory"`
+	ID       int     `json:"id"`
 }
 
 type ActionResult struct {

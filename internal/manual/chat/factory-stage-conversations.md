@@ -1218,3 +1218,14 @@ A question the manager sends on comes to you the same way, with the manager's re
 
 No. A message sent while a step runs is kept on the job's notes as well as handed to the step. If the step ends before it reads it, every later step's brief carries it, so it reaches the run either way. A message sent once the job is no longer running is refused in words: `#12 is not running`.
 
+
+## Estimate and retry a failed Factory step
+
+On a compatible organization server, the job's owner can request a quote
+for the failed step with a model and a USD cap. The quote uses the job's
+current revision and expires after two minutes. A fresh quote is needed if
+the job changes before approval.
+
+Retry keeps the job, earlier finished steps, and earlier rounds. It queues
+a fresh round on the chosen model, with the approved cap limiting the job's
+remaining spend. Later steps and approvals follow the pipeline from there.

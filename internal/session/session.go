@@ -729,7 +729,8 @@ const (
 	// EventModelIdentity updates execution facts without adding a transcript note.
 	EventModelIdentity = EventConsentAllowed + 1
 	// EventChatStart asks the attached terminal to open an independent chat.
-	EventChatStart EventKind = iota
+	EventChatStart         EventKind = iota
+	EventModelAvailability EventKind = EventChatStart + 1
 )
 
 // TaskReplyTag is the task identity a surface places beside the answer its
@@ -771,6 +772,7 @@ type TaskReplyTag struct {
 // today — sees all of it in order and needs no second rule; a caller that stops
 // at the terminal event stops at the terminal event of the FIRST turn.
 type Event struct {
+	Availability *ModelAvailability `json:",omitempty"`
 	// References on a completed work tool are candidates from its structured result.
 	References     []replyrefs.Reference `json:"references,omitempty"`
 	ChatStart      *ChatStart            `json:",omitempty"`
@@ -2611,6 +2613,8 @@ type Config struct {
 	// DOOR. When it is set the belt is `workstream_pages` and nothing else:
 	// the server's agent touches no shell, file or machine.
 	Workstream WorkstreamDoor
+	// ProjectSourceGuard rechecks the hosted source policy before model dispatch.
+	ProjectSourceGuard func(context.Context) error
 	// WebLeashWords, on a server workstream agent, are the words of this run
 	// a person wrote; web_fetch reads only an address in them or in this
 	// run's web_search results (tools_web_leash.go). The text submitted is
@@ -2758,6 +2762,9 @@ type Config struct {
 	// journaled usage, so the rail is exact rather than an estimate, and a turn
 	// already in flight is never cut in half by it.
 	SpendRailUSD float64
+	// ModelSpendGuard reserves the cost of a priced model call against a
+	// caller's approved budget. Children of this session share the same guard.
+	ModelSpendGuard *SpendGuard
 
 	// Unattended retains the legacy opt-in to automatic goal continuation.
 	// Together with Budget it selects a Steward only when Interactive is false.
@@ -2866,9 +2873,10 @@ type Agent struct {
 	// the receiver already explained this exact change on continuation.
 	continuedModelNoticed string
 
-	modelIdentity   ModelIdentity
-	automaticModels atomic.Int32
-	errands         errandState
+	modelIdentity     ModelIdentity
+	modelObservations map[string]modelObservation
+	automaticModels   atomic.Int32
+	errands           errandState
 	// rewindUndo keeps one reversible cut; a new cut replaces it.
 	rewindUndo *rewindUndo
 	debugRun   string

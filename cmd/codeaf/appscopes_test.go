@@ -498,3 +498,68 @@ func (c *inboxScopeConversation) ResolveConsentRemember(id uint64, allow bool, s
 	c.fakeConversation.ResolveConsentRemember(id, allow, scope)
 	close(c.done)
 }
+
+func TestApprovalBatchDetailsOnTheWire(t *testing.T) {
+	t.Setenv(config.ProfileDirEnv, t.TempDir())
+	backend, _, agent := workBackend(t, &fakeConversation{})
+	a, err := backend.find(agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := backend.liveOf(a)
+	for i, tool := range []string{"bash", "unrecognized", "write"} {
+		q := session.Question{
+			ID: uint64(i + 1), Kind: session.QuestionConsent, Batch: "batch",
+			Subject: session.SubjectRef{Kind: session.SubjectCall, Name: tool},
+			Options: session.AnswerOptions(session.QuestionConsent),
+		}
+		if tool == "write" {
+			q.Stakes = session.StakesIrreversible
+		}
+		backend.locked(func() {
+			live.consents[q.ID] = appConsentCall{Tool: tool, Args: `{"command":"echo secret-argument"}`}
+		})
+		backend.questionEvent(a, agent.ID, live, session.Event{Kind: session.EventQuestion, Question: &q})
+	}
+	raw, wireErr := newActionWire(t, backend).call("asks.list", map[string]any{"agent": agent.ID})
+	if wireErr != nil {
+		t.Fatal(wireErr)
+	}
+	var result struct {
+		Asks []struct {
+			Batch []struct {
+				Presentation *struct {
+					Words           string `json:"words"`
+					Effect          string `json:"effect"`
+					SafeToPreselect bool   `json:"safe_to_preselect"`
+					Irreversible    bool   `json:"irreversible"`
+					Details         struct {
+						Kind      string `json:"kind"`
+						Operation string `json:"operation"`
+					} `json:"details"`
+				} `json:"presentation"`
+			} `json:"batch"`
+		} `json:"asks"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	effects := []string{"runs_command", "unknown", "irreversible"}
+	if len(result.Asks) != len(effects) {
+		t.Fatalf("asks = %s", raw)
+	}
+	for _, ask := range result.Asks {
+		if len(ask.Batch) != len(effects) {
+			t.Fatalf("batch = %s", raw)
+		}
+		for i, row := range ask.Batch {
+			p := row.Presentation
+			if p == nil || p.Effect != effects[i] || p.Words == "" ||
+				p.SafeToPreselect || p.Irreversible != (i == 2) ||
+				strings.Contains(p.Details.Operation, "secret-argument") ||
+				strings.Contains(p.Words, "secret-argument") {
+				t.Fatalf("row %d presentation = %+v", i, p)
+			}
+		}
+	}
+}

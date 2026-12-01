@@ -37,6 +37,8 @@ var (
 )
 
 func (h *Handler) orgLibraryRoutes() {
+	h.route("/v1/library/recall/estimate", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallEstimate})
+	h.route("/v1/library/recall", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallApply})
 	h.route("/v1/library", map[string]http.HandlerFunc{http.MethodGet: h.listOrgLibrary, http.MethodPost: h.addOrgLibrary})
 	h.route("/v1/library/{page}", map[string]http.HandlerFunc{http.MethodGet: h.getOrgLibrary,
 		http.MethodPatch: h.patchOrgLibrary, http.MethodDelete: h.deleteOrgLibrary})
@@ -345,7 +347,10 @@ type libraryHit struct {
 }
 
 // Library answers org_library: a search, or one page from offset from.
-func (d libraryDoor) Library(_ context.Context, query, page string, from int) (string, error) {
+func (d libraryDoor) Library(ctx context.Context, query, page string, from int) (string, error) {
+	if !d.CanReadProjectSource(ctx, "collection", factory.OrgLibraryCollection) {
+		return "", errProjectSourceRead
+	}
 	lib, err := d.h.config.Store.OrgLibrary()
 	if err != nil {
 		return "", err

@@ -260,6 +260,8 @@ func roleOf(tag string) lane.Role {
 var callSiteRoles = map[string]lane.Role{
 	// internal/session/loop.go's laneRole: a conversation's own turn is talk.
 	"turn": lane.RoleTalk,
+	// An approved private planning reply belongs to the conversation.
+	"afi_planning": lane.RoleTalk,
 	// internal/session/checkpoint.go's draft rung: the model that has just spent
 	// the turn, asked on the turn's own transcript for the document a worker will
 	// finish from. It is made with lane.RoleAuxiliary and billed to the turn, and
@@ -275,6 +277,8 @@ var callSiteRoles = map[string]lane.Role{
 	"factory scout": lane.RoleAuxiliary,
 	// A project chat or task waits for the crew helper before the manager works.
 	"crew_helper": lane.RoleAuxiliary,
+	// The caller waits for one summary paragraph.
+	"follow_summary": lane.RoleAuxiliary,
 	// cmd/codeaf/factory_judge.go: an AI filter's one yes/no question about
 	// one arriving item, on the read's model unless the factory names one.
 	"factory filter": lane.RoleAuxiliary,
@@ -394,6 +398,7 @@ var callSiteRoles = map[string]lane.Role{
 	// cmd/codeaf/appfactory_brief_writer.go writes a factory job's brief as an
 	// errand nobody waits on: the page keeps the previous version meanwhile.
 	"brief":      lane.RoleAuxiliary,
+	"afi_brief":  lane.RoleAuxiliary,
 	"role_draft": lane.RoleAuxiliary,
 	"shaper":     lane.RoleAuxiliary,
 	"intake":     lane.RoleAuxiliary,

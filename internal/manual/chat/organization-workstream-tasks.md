@@ -324,7 +324,7 @@ These limits are fixed for now; nobody can change them in Settings yet. On a Per
 
 ## Afi paused a task to ask whether to continue — spending cap, budget, 60 steps, 15 minutes
 
-On an organization's server, a task Afi runs is **paused with a question to the task's owner, never failed**, when it reaches a limit:
+On an organization’s server, a standard Afi task run is **paused with a question to the task's owner, never failed**, when it reaches a limit:
 
 - **Spending:** past the task's cap, the question reads "Afi has spent $0.61 on this · keep going?". The cap is the workstream's **Start without asking** amount when one is set, and **$0.50** otherwise.
 - **The workstream's budget**, once it is spent. This is checked before the run spends anything and every few seconds while it runs; raise the budget first, or Afi pauses again.
@@ -387,3 +387,59 @@ Asks. Tasks that depend on it still wait for completed work.
 
 Task detail and list reads include recorded USD when a task has settled agent
 spend or its Factory job has recorded lifetime spend.
+
+## Estimate and retry a failed Afi task
+
+On a compatible organization server, the task owner or someone who can stop
+the task can estimate a retry on a failed Afi task. Choose a model, a USD cap
+and any additional files from the project. Approve the estimate within two
+minutes. Changes to the task, project or those files require a fresh estimate.
+
+Retry keeps the owner, starts a separate attempt and retains the earlier
+failure, results, check and handoff. It needs a free run slot. A quoted retry
+stops at its limits and requires another estimate to continue after a failure.
+It does not restart itself on a provider error or server restart.
+
+## Retry when named project files arrive
+
+Estimate a retry with exact file names, then approve the quote to arm it.
+The server waits until each name matches one live project file. It checks
+today's access, task revision and pricing, then starts one attempt within the
+approved cap. A restart preserves the armed trigger. Cancel it from the task
+using the current revision. If the task changes before the files arrive,
+cancel the earlier trigger and estimate it again.
+
+## Save and apply a project template
+
+A space's steward can save task headings, project rules and standing-order
+definitions as a template. Someone who can read the space can preview the
+template for a new project they may create. Approve the current preview
+within five minutes. A change to the template or destination needs a new
+preview.
+
+Orders are off by default. Preview activation and explicitly approve it to
+switch on the chosen orders. Each templated order asks before its first
+run. The new project takes the template's written rules and approval
+scope. Its normal settings govern permission to spend, publish or send.
+
+## Follow task changes and see what needs attention
+
+Your task follows and thread read positions are private to you. Followed
+tasks show new thread activity. Opening a task's thread marks it read.
+
+Work can point to an open Ask you can answer or the next approval in a
+Factory job. The engine estimates when an approval may be ready only
+when it has at least three matching observations from jobs you can see
+in the same workstream.
+
+## Approve a summary of a followed item
+
+A connected app can request a price for summarizing a followed task,
+project, page or document in a workstream you can edit. Approve the quote
+within two minutes before Afi uses the selected model. The quote covers
+the item's current revision. For a page or document it also names the
+latest saved version, which supplies the text.
+
+An updated revision or saved version needs a new quote. A saved summary
+for the current revision can be retrieved without another charge.
+The server limits summary spending to $0.25 per viewer per UTC day.

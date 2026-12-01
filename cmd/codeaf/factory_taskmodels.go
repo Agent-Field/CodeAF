@@ -185,6 +185,11 @@ func factoryApplyTaskPolicy(cfg session.Config, profileDir string) (session.Conf
 		return factoryRefusedParent(cfg), err
 	}
 	cfg.Sources = sources
+	return factoryPinTaskModel(cfg, send), nil
+}
+
+// factoryPinTaskModel configures every text role for one model.
+func factoryPinTaskModel(cfg session.Config, send string) session.Config {
 	cfg.Model, cfg.OneModel, cfg.TaskModel = send, true, ""
 	cfg.RolesSource, cfg.RouteCrew, cfg.ModelFallbacks, cfg.NearestModels = nil, nil, nil, nil
 	cfg.ModelFallbacksNow = nil
@@ -192,7 +197,7 @@ func factoryApplyTaskPolicy(cfg session.Config, profileDir string) (session.Conf
 	// and the launch model's window is not the one model's.
 	cfg.TaskLanded = nil
 	cfg.ContextWindow = 0
-	return cfg, nil
+	return cfg
 }
 
 // factoryGovernedParent is the parent config a factory worker builds for

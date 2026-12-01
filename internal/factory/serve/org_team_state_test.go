@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -48,10 +49,21 @@ func TestOrganizationTeamSpendUsesOwnerAtPostingAndWeek(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	planningAt := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	plan := store.AfiPlanningQuote{ID: "plan", WS: ws.ID, Person: "santosh", USD: .5, Expires: planningAt.Add(time.Minute)}
+	if err := o.st.QuoteAfiPlanning(plan, planningAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.st.ReserveAfiPlanning(plan, planningAt, func(float64) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.st.SettleAfiPlanning(plan, .25); err != nil {
+		t.Fatal(err)
+	}
 	var result struct{ USD float64 }
 	query := "/spend?week=2026-11-30&tz=America%2FToronto"
 	o.do(t, "mia", "GET", "/v1/teams/tm_growth"+query, -1, nil, 200, &result)
-	if result.USD != 2 {
+	if result.USD != 2.25 {
 		t.Fatalf("attributed spend: %+v", result)
 	}
 	o.do(t, "abir", "GET", "/v1/teams/tm_growth"+query, -1, nil, 403, nil)

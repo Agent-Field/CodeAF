@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // ── A WORKSTREAM'S TASKS ───────────────────────────────────────────────────
@@ -38,6 +39,9 @@ import (
 // Every change publishes workstream.changed with part "tasks".
 
 func (h *Handler) workstreamTaskRoutes() {
+	h.route("/v1/workstreams/{id}/tasks/{tid}/retry_on_files", map[string]http.HandlerFunc{http.MethodPost: h.retryOnFiles})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/retry/estimate", map[string]http.HandlerFunc{http.MethodPost: h.retryEstimate})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/retry", map[string]http.HandlerFunc{http.MethodPost: h.retryTask})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restoreWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamTasks, http.MethodPost: h.createWorkstreamTask})
 	h.route("/v1/workstreams/{id}/tasks/start_all", map[string]http.HandlerFunc{http.MethodPost: h.startAllWorkstreamTasks})
@@ -383,7 +387,13 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// (by its own word, which only lowers trust) a desk's Afi.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
 		if made.State != factory.TaskRunning {
-			return tw.Put(made, 0)
+			if err := tw.Put(made, 0); err != nil {
+				return err
+			}
+			if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
+				return tw.RecordTurnTask(made, v.Handle, call.chat, call.turn, now.Add(taskDeleteUndo))
+			}
+			return nil
 		}
 		// A TASK MADE RUNNING IS STARTED, BY THE SAME DOOR AS START. It is
 		// kept up next and then started in the same write, so its doer is
@@ -587,7 +597,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	var out factory.TaskChange
 	wake := false
 	_, byAgent := agentCallOf(r)
-	_, byAfi := afiCallOf(r)
+	afi, byAfi := afiCallOf(r)
 	var rewaited, autoStarted []factory.WorkstreamTask
 	jobs, err := h.workstreamJobs(r, ws)
 	if h.failed(w, err) {
@@ -604,6 +614,9 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if t.Rev != rev {
 			return store.ErrTaskStale
+		}
+		if t.RetryActive && p.State != nil && *p.State == factory.TaskRunning && !byAfi {
+			return errTaskBusy
 		}
 		if target.ID != "" && !factory.MayStop(t, actor) {
 			return factory.ErrTaskNotStopper
@@ -643,6 +656,12 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := keepTask(tw, out.Task, rev); err != nil {
 			return err
+		}
+		if byAfi && afi.firstRunTask == tid && t.DoneBy.Kind == factory.TaskByAfi &&
+			t.State == factory.TaskRunning && t.Ask == nil && out.Task.Ask != nil && p.Ask != nil {
+			if err := tw.ObserveTaskAsk(out.Task, now); err != nil {
+				return err
+			}
 		}
 		// What waited on a reopened task waits again (factory.WaitAgain), and
 		// its thread says why.
@@ -789,15 +808,40 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) || !h.phoneTaskFresh(w, r, t, body.Ask) {
 		return
 	}
+	approval, delegated := r.Context().Value(afiAskApprovalKey{}).(afiAskQuote)
+	if delegated {
+		p, err := h.readAfiPermission(ws.ID, v.Handle, afiAskAnswers)
+		if h.failed(w, err) {
+			return
+		}
+		if p.Mode == "never" || p.Rev != approval.policyRev || !afiCanAnswerTask(t, body.Ask) ||
+			approval.ws != ws.ID || approval.viewer != v.Handle || approval.task != t.ID || approval.answer != body {
+			h.fail(w, http.StatusConflict, errAfiAskApproval.Error())
+			return
+		}
+		if t.Rev != approval.rev {
+			h.taskRefused(w, store.ErrTaskStale)
+			return
+		}
+	}
 	now := h.clock().UTC()
 	actor, by := taskActor(v, ws), h.taskBy(r, v)
 	// The rules first, on the task as read: who answers, and what.
-	if !isBotCall(r) {
+	if !isBotCall(r) && !delegated {
 		by.Name = h.personNames()(v.Handle)
 	}
 	change, err := factory.AnswerTask(t, body.Ask, body.Option, body.Text, actor, by, taskFallback(ws), h.newTaskID("te_"), now)
 	if h.taskRefused(w, err) {
 		return
+	}
+	if t.RetryActive && change.Task.State == factory.TaskRunning {
+		change.Task.RetryActive = false
+		change.Task.State = factory.TaskFailed
+		change.Task.StateReason = "Answer kept. Approve a new retry estimate to continue."
+		change.Events = append(change.Events, factory.WorkstreamTaskEvent{
+			ID: h.newTaskID("te_")(), Task: t.ID, At: change.Task.UpdatedAt, By: by,
+			Kind: factory.TaskEventState, Text: change.Task.StateReason,
+		})
 	}
 	if len(change.Events) > 0 && change.Events[0].Kind == factory.TaskEventAnswered {
 		change.Events[0].Typed = strings.TrimSpace(personTyped(r, body.Text))
@@ -822,6 +866,13 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if limit {
 		change.Decisions = nil
+	}
+	// A delegated approval covers the answer only. An Afi task can keep
+	// that answer and wait for the person to start any paid continuation.
+	if delegated && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
+		change.Task.State = factory.TaskUpNext
+		change.Events = append(change.Events, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: t.ID, At: change.Task.UpdatedAt,
+			By: by, Kind: factory.TaskEventState, Text: "Answer saved. Start the task when you are ready for Afi to continue."})
 	}
 	// AN ANSWER NEVER MARKS RUNNING WHAT NOTHING CAN RUN (test findings
 	// 2026-11-23 P0 #2). A server with no model key keeps the answer and
@@ -884,6 +935,14 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 				ask, _, open := factory.FindAsk(cur, asked.ID)
 				if !found || !open || orgTaskRevision(cur, ask) != request.Item.Revision {
 					return store.ErrTaskStale
+				}
+			}
+			if delegated {
+				if cur.Rev != approval.rev {
+					return store.ErrTaskStale
+				}
+				if err := tw.CheckAfiSettingRevision(ws.ID, v.Handle, afiAskAnswers, approval.policyRev); err != nil {
+					return err
 				}
 			}
 			if _, _, open := factory.FindAsk(cur, asked.ID); !found || !open {
@@ -1060,7 +1119,8 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 		}
 		turn.title = task.Title
 		words = turn.prompt()
-		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok {
+		if usd, ok = h.commentTurnPrice(w, r, turn, words); !ok || h.projectSpendRefused(w, h.checkProjectMonthlyCap(ws.ID, usd)) ||
+			h.crewSpendRefused(w, h.checkCrewMonthlyCap(turn.crew, usd)) {
 			return
 		}
 	}
@@ -1118,13 +1178,16 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 	if turn.agent == "" {
 		err = h.config.Store.EditWorkstreamTasks(write)
 	} else {
-		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, turn.model, func(p *AgentPersona) error {
+		quote := &provider.QuoteBudget{ID: body.Approval, Model: turn.model}
+		err = h.startAgentTurnWith(ws, v, turn.asker, turn.chat, words, "", false, quote, func(p *AgentPersona) error {
 			if p == nil || p.ID != turn.agent {
 				return errCommentApproval
 			}
-			if err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd); err != nil {
+			approved, err := h.commentQuotes.take(body.Approval, turn, h.clock(), usd)
+			if err != nil {
 				return err
 			}
+			quote.USD = approved
 			return h.config.Store.EditWorkstreamTasks(write)
 		})
 		switch {

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -58,9 +59,11 @@ var (
 
 func (h *Handler) workstreamFileRoutes() {
 	h.route("/v1/workstreams/{id}/files", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamFiles, http.MethodPost: h.createWorkstreamFile})
+	h.route("/v1/workstreams/{id}/files/organize", map[string]http.HandlerFunc{http.MethodPost: h.organizeWorkstreamFiles})
 	h.route("/v1/workstreams/{id}/files/move", map[string]http.HandlerFunc{http.MethodPost: h.moveWorkstreamFiles})
 	h.route("/v1/workstreams/{id}/files/{fid}", map[string]http.HandlerFunc{http.MethodPatch: h.patchWorkstreamFile, http.MethodDelete: h.deleteWorkstreamFile})
 	h.route("/v1/workstreams/{id}/files/{fid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restoreWorkstreamFile})
+	h.read("/v1/workstreams/{id}/files/{fid}/output", h.resolveOrganizedOutput)
 	h.route("/v1/workstreams/{id}/files/{fid}/content", map[string]http.HandlerFunc{http.MethodGet: h.workstreamFileContent})
 }
 
@@ -577,6 +580,7 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	var documentVersion *int
 	if f.Kind == factory.FileDocument {
 		// A document is a page: its words live in the page's live document,
 		// its versions are the page's versions.
@@ -596,12 +600,22 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		// document Afi wrote opened History to nothing, and "Show versions"
 		// showed nothing either (L3 F-21); the first save is the one every
 		// later version is compared with.
+		initial := 0
 		if strings.TrimSpace(page.BodyMD) != "" {
-			_, _, _ = h.config.Store.AddPageVersion(ws.ID, page.ID, store.PageVersion{At: page.UpdatedAt, By: v.Handle, Title: page.Title, BodyMD: page.BodyMD, Reason: "manual"})
+			version, _, err := h.config.Store.AddPageVersion(ws.ID, page.ID, store.PageVersion{At: page.UpdatedAt, By: v.Handle, Title: page.Title, BodyMD: page.BodyMD, Reason: "manual"})
+			if err == nil && version.Version == 1 {
+				documentVersion = &version.Version
+			}
+		} else {
+			documentVersion = &initial
 		}
 	}
 	status := http.StatusCreated
-	files, err := h.config.Store.EditWorkstreamFiles(ws.ID, now.Format(time.RFC3339Nano), func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
+	var receipt *store.FileCreationReceipt
+	if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
+		receipt = &store.FileCreationReceipt{Person: v.Handle, Chat: call.chat, Turn: call.turn, UndoUntil: now.Add(taskDeleteUndo), DocumentVersion: documentVersion}
+	}
+	files, err := h.config.Store.EditWorkstreamFilesWithReceipt(ws.ID, now.Format(time.RFC3339Nano), receipt, func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
 		if !liveFolder(files, f.Folder) {
 			return nil, false, errFileFolder
 		}
@@ -745,7 +759,7 @@ func (h *Handler) moveWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.To != "" && body.To != ws.ID {
-		h.moveFilesAcross(w, r, ws, v, body)
+		h.moveFilesAcross(w, r, ws, v, body, nil)
 		return
 	}
 	now := h.clock().UTC()
@@ -784,6 +798,92 @@ func (h *Handler) moveWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, out)
 }
 
+func (h *Handler) organizeWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
+	ws, v, ok := h.writablePart(w, r)
+	if !ok {
+		return
+	}
+	var body api.OrganizeFiles
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.To == ws.ID || body.SourceRev <= 0 || len(body.Files) == 0 || len(body.Files) > 100 ||
+		len(body.Files) != len(body.Revisions) || body.Confirmed && body.To == "" || body.To != "" && body.DestinationRev <= 0 {
+		h.fail(w, http.StatusUnprocessableEntity, "name a different destination and current revisions for both workstreams and every file")
+		return
+	}
+	for _, id := range body.Files {
+		if body.Revisions[id] <= 0 {
+			h.fail(w, http.StatusUnprocessableEntity, "each file needs its current revision")
+			return
+		}
+	}
+	if body.To == "" {
+		if body.Folder != "" {
+			h.fail(w, http.StatusUnprocessableEntity, "choose the destination before naming a folder")
+			return
+		}
+		suggested, ok, err := h.suggestFileDestination(ws, v, body.Files)
+		if h.fileRefused(w, err) {
+			return
+		}
+		if !ok {
+			h.fail(w, http.StatusUnprocessableEntity, "choose the destination for these files")
+			return
+		}
+		body.To, body.DestinationRev = suggested.ID, suggested.Rev
+	}
+	guard := &store.FileMoveGuard{SourceRev: body.SourceRev, DestinationRev: body.DestinationRev,
+		Revisions: body.Revisions, Preview: !body.Confirmed}
+	h.moveFilesAcross(w, r, ws, v, body.FilesMove, guard)
+}
+
+// A free suggestion uses names alone. It only proposes a visible, writable
+// project whose entire name occurs in each reviewed file name.
+func (h *Handler) suggestFileDestination(source factory.OrgWorkstream, v wsViewer, ids []string) (factory.OrgWorkstream, bool, error) {
+	files, err := h.config.Store.WorkstreamFiles(source.ID)
+	if err != nil {
+		return factory.OrgWorkstream{}, false, err
+	}
+	words := func(s string) string {
+		return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+		}), " ")
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		f, ok := files[id]
+		if !ok || f.DeletedAt != nil {
+			return factory.OrgWorkstream{}, false, store.ErrFileGone
+		}
+		names = append(names, " "+words(f.Name)+" ")
+	}
+	all, err := h.config.Store.Workstreams()
+	if err != nil {
+		return factory.OrgWorkstream{}, false, err
+	}
+	var chosen factory.OrgWorkstream
+	best := 0
+	tied := false
+	for _, project := range all {
+		if project.ID == source.ID || project.Space || project.ArchivedAt != nil || !v.canSee(project) || !v.canWrite(project) {
+			continue
+		}
+		name := words(project.Name)
+		if len(name) < best || name == "" || slices.ContainsFunc(names, func(file string) bool {
+			return !strings.Contains(file, " "+name+" ")
+		}) {
+			continue
+		}
+		if len(name) == best {
+			tied = true
+			continue
+		}
+		chosen, best, tied = project, len(name), false
+	}
+	return chosen, best > 0 && !tied, nil
+}
+
 // errFileNotMover refuses a move between workstreams by someone who neither
 // looks after the workstream the files leave nor made them.
 var errMoveBackLate = errors.New("moving a file back to your space once its Undo has gone needs whoever looks after this workstream")
@@ -796,7 +896,7 @@ var errFileNotMover = errors.New("only whoever looks after this workstream, or t
 // either looks after this one or made the file, a chat or Afi's file
 // counting as made for the person it was made for. A document's live text
 // follows its page.
-func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer, body api.FilesMove) {
+func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer, body api.FilesMove, guard *store.FileMoveGuard) {
 	other, found, err := h.config.Store.Workstream(body.To)
 	if h.failed(w, err) {
 		return
@@ -811,11 +911,13 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	}
 	// Both sides folded first, so a fold that runs later never makes a second
 	// copy of a page that moved.
-	if _, err := h.foldFiles(ws); h.failed(w, err) {
-		return
-	}
-	if _, err := h.foldFiles(other); h.failed(w, err) {
-		return
+	if guard == nil || !guard.Preview {
+		if _, err := h.foldFiles(ws); h.failed(w, err) {
+			return
+		}
+		if _, err := h.foldFiles(other); h.failed(w, err) {
+			return
+		}
 	}
 	ids := slices.Compact(slices.Sorted(slices.Values(body.Files)))
 	if !v.canGovern(ws) {
@@ -848,12 +950,23 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 			return
 		}
 	}
-	moved, err := h.config.Store.MoveWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, now.Format(time.RFC3339Nano), v.Handle)
+	var moved []factory.WorkstreamFile
+	stamp := now.Format(time.RFC3339Nano)
+	if guard == nil {
+		moved, err = h.config.Store.MoveWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle)
+	} else {
+		moved, err = h.config.Store.OrganizeWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle, *guard)
+	}
 	switch {
-	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
+	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken), errors.Is(err, store.ErrFileBackingMove):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case h.fileRefused(w, err):
+		return
+	}
+	if guard != nil && guard.Preview {
+		h.write(w, http.StatusOK, api.OrganizeFilesPreview{Source: ws.ID, To: other.ID, SourceRev: guard.SourceRev,
+			DestinationRev: guard.DestinationRev, Folder: body.Folder, Files: moved})
 		return
 	}
 	for _, f := range moved {
@@ -868,15 +981,84 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	}
 	out := api.WorkstreamFiles{Files: []factory.WorkstreamFile{}}
 	actor := h.orgActor(r)
+	var movedFiles []factory.WorkstreamFile
+	var received []string
 	for _, f := range moved {
 		out.Files = append(out.Files, f)
-		h.publishWorkstreamPart(ws, api.PartFiles, f.ID, actor, f.Rev, true) // gone from here
+		received = append(received, f.ID)
+		if !f.OutputLink || slices.Contains(ids, f.ID) {
+			movedFiles = append(movedFiles, f)
+			h.publishWorkstreamPart(ws, api.PartFiles, f.ID, actor, f.Rev, true)
+		}
 		h.publishWorkstreamPart(other, api.PartFiles, f.ID, actor, f.Rev, false)
 	}
-	h.recordWorkstream(r, ws.ID, "moved files to "+other.ID, strings.Join(ids, " "))
-	h.recordWorkstream(r, other.ID, "received files from "+ws.ID, strings.Join(ids, " "))
-	h.recordSpaceMove(r, ws, other, v, moved, undo, now)
+	if len(movedFiles) > 0 {
+		movedIDs := make([]string, 0, len(movedFiles))
+		for _, f := range movedFiles {
+			movedIDs = append(movedIDs, f.ID)
+		}
+		h.recordWorkstream(r, ws.ID, "moved files to "+other.ID, strings.Join(movedIDs, " "))
+	}
+	action := "received files"
+	if len(movedFiles) == len(moved) {
+		action += " from " + ws.ID
+	}
+	h.recordWorkstream(r, other.ID, action, strings.Join(received, " "))
+	if len(movedFiles) > 0 {
+		h.recordSpaceMove(r, ws, other, v, movedFiles, undo, now)
+	}
+	if guard != nil {
+		result := api.OrganizeFilesResult{WorkstreamFiles: out, Receipts: make([]api.OrganizedFileReceipt, 0, len(ids))}
+		for i, f := range out.Files {
+			action := "moved"
+			if f.ID != ids[i] {
+				action = "linked"
+			}
+			result.Receipts = append(result.Receipts, api.OrganizedFileReceipt{SourceFile: ids[i], File: f.ID, Rev: f.Rev, Action: action})
+		}
+		h.write(w, http.StatusOK, result)
+		return
+	}
 	h.write(w, http.StatusOK, out)
+}
+
+// resolveOrganizedOutput reveals a source address only to a current reader
+// of both workstreams. Opening a source file still uses its usual read route.
+func (h *Handler) resolveOrganizedOutput(w http.ResponseWriter, r *http.Request) {
+	ws, v, ok := h.findWorkstream(w, r)
+	if !ok {
+		return
+	}
+	files, err := h.config.Store.WorkstreamFiles(ws.ID)
+	if h.failed(w, err) {
+		return
+	}
+	file, ok := files[r.PathValue("fid")]
+	if !ok || !file.OutputLink || file.DeletedAt != nil {
+		h.fileRefused(w, store.ErrFileGone)
+		return
+	}
+	target, err := h.config.Store.WorkstreamOutputTarget(file.ID)
+	if h.fileRefused(w, err) {
+		return
+	}
+	source, ok, err := h.config.Store.Workstream(target.WS)
+	if h.failed(w, err) {
+		return
+	}
+	if !ok || !v.canSee(source) {
+		h.fileRefused(w, store.ErrFileGone)
+		return
+	}
+	files, err = h.config.Store.WorkstreamFiles(source.ID)
+	if h.failed(w, err) {
+		return
+	}
+	if original, ok := files[target.File]; !ok || original.DeletedAt != nil {
+		h.fileRefused(w, store.ErrFileGone)
+		return
+	}
+	h.write(w, http.StatusOK, target)
 }
 
 // recordSpaceMove keeps the one Decisions line a move in from My space leaves
@@ -930,6 +1112,10 @@ func madeBy(f factory.WorkstreamFile, handle string) bool {
 }
 
 func (h *Handler) deleteWorkstreamFile(w http.ResponseWriter, r *http.Request) {
+	h.deleteWorkstreamFileBefore(w, r, 0, time.Time{})
+}
+
+func (h *Handler) deleteWorkstreamFileBefore(w http.ResponseWriter, r *http.Request, rev int, deadline time.Time) {
 	ws, v, ok := h.writablePart(w, r)
 	if !ok {
 		return
@@ -940,6 +1126,18 @@ func (h *Handler) deleteWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		f, ok := files[fid]
 		if !ok || f.DeletedAt != nil {
 			return nil, false, store.ErrFileGone
+		}
+		if !deadline.IsZero() {
+			if f.Rev != rev {
+				return nil, false, store.ErrFileStale
+			}
+			tasks, err := h.config.Store.WorkstreamTasks(ws.ID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !h.clock().Before(deadline) || !undoableTurnFile(f, files, tasks) {
+				return nil, false, errTurnUndoUnavailable
+			}
 		}
 		f.DeletedAt, f.DeletedWith, f.ChangedAt, f.ChangedBy = &now, "", now, v.Handle
 		files[fid] = f
@@ -955,6 +1153,10 @@ func (h *Handler) deleteWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return changed, false, nil
 	})
+	if errors.Is(err, errTurnUndoUnavailable) {
+		h.fail(w, http.StatusConflict, err.Error())
+		return
+	}
 	if h.fileRefused(w, err) {
 		return
 	}
@@ -977,6 +1179,15 @@ func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) 
 		}
 		if f.DeletedAt == nil {
 			return nil, false, errFileNotGone
+		}
+		if f.PageID != "" {
+			current, found, err := h.config.Store.Workstream(ws.ID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !found || !slices.ContainsFunc(current.Pages, func(page factory.WorkstreamPage) bool { return page.ID == f.PageID }) {
+				return nil, false, store.ErrFileGone
+			}
 		}
 		// Back where it was, unless that folder is itself gone: then at the
 		// top, so a restore never lands somewhere nobody can see.

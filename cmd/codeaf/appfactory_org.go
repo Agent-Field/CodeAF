@@ -65,7 +65,11 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := h.client.Do(r)
+	client := h.client
+	if req.Timeout > client.Timeout {
+		client = &http.Client{Transport: client.Transport, Timeout: req.Timeout, CheckRedirect: client.CheckRedirect, Jar: client.Jar}
+	}
+	resp, err := client.Do(r)
 	if err != nil {
 		if write {
 			return orgUncertain(appFactoryWriteError(err))
@@ -143,6 +147,9 @@ func orgFailure(r appFactoryReply, write bool) error {
 	case r.status == http.StatusForbidden:
 		return appwire.Errorf(appwire.CodeForbidden, "%s", or("the organization does not let you do that"))
 	case r.status == http.StatusConflict:
+		if quote := appQuoteOverrunRefusal(r); quote != nil {
+			return quote
+		}
 		e := appwire.Errorf(appwire.CodeConflict, "%s", or("the organization refused that as things stand"))
 		// A live document's refusals say what to do next by their reason
 		// (seeded, reset, snapshot_needed), so the desk is told it. A canvas

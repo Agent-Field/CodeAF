@@ -1380,7 +1380,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 			// the turn's (memory.go). Nobody is waiting for it and nothing it
 			// finds reaches this turn; a line it keeps is said on the standing
 			// lane, and a failure once per window.
-			a.learnFromTurn(user, answer)
+			a.learnFromTurnWithContext(ctx, user, answer)
 			return true
 		}
 

@@ -140,6 +140,15 @@ What it changes: a stranger's job never runs a step that can change files ("This
 
 A later delivery can LOWER the trust, never raise it: a ticket handed to a stranger stops writing at once, while trusting someone more is done on the job, not by the outside system. Any other word is refused with "trust must be owner, collaborator or stranger".
 
+## Can I start a job when I hand a chat to the Factory?
+
+In the desktop app, a named chat can hand its saved messages to a Factory job
+with a named assignee. Choose **Start now** to see the job budget before you
+confirm. When you choose an organization workstream, you need edit access to
+it. Confirming saves the copy, files it in the chosen workstream and queues the
+job together. Get a fresh quote if the chat, budget or workstream changes.
+Choose **Backlog** to file the handoff for later.
+
 ## send work to the factory from Jira, a script or a webhook — built-in connectors in the app, custom triggers through AgentField
 
 Work from outside GitHub becomes a factory job through one inbox, and nobody writes code to send it:
@@ -1829,3 +1838,21 @@ The All jobs side panel reads the selected job's live details through the same s
 Pause all applies the normal Pause action to each visible queued or running
 job and to decisions that can be paused. Each job keeps its own permissions
 and state checks. The result shows which jobs paused and why any job refused.
+
+## Recover a new Factory job after a lost reply
+
+A Factory that supports create recovery can find a job by the request ID the
+desk used when it created the job. Use the job number from a confirmed result.
+A pending result means the Factory may still be creating the job. Look for
+it in the queue before trying another create. A confirmed receipt stays available while you can
+read the job.
+
+## Project Factory merge policy · inherit or manual only
+
+A project's Factory policy can require a person to press Merge. Manual only stops the automatic merge pass for jobs in the project. Pressing Merge still requires the usual proof, permissions and repository checks. Inherit uses the existing pipeline merge rules.
+
+## Project Factory proof recipients
+
+Use the project's Factory policy to choose which people receive its proof sheets.
+Each recipient must be able to view the project and the proof's repository when
+they read it. Removing a recipient stops delivery. The proof stays on its source job.

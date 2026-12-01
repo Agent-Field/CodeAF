@@ -38,6 +38,11 @@ func testConfig(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	cfg.Data = t.TempDir()
+	// Set a safe data-volume mode explicitly. TempDir's numbered child
+	// inherits the runner's umask, which can leave it group-writable.
+	if err := os.Chmod(cfg.Data, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return cfg
 }
 

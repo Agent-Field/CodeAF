@@ -54,12 +54,14 @@ type agentCallKey struct{}
 // agentCall is who an agent's request is made as: the person's handle and
 // operator standing (their rights), and who it is stamped as on a thread.
 type agentCall struct {
-	handle   string
-	agent    string
-	bot      string
-	only     []string
-	operator bool
-	by       factory.TaskEventBy
+	handle       string
+	agent        string
+	chat, turn   string
+	firstRunTask string
+	bot          string
+	only         []string
+	operator     bool
+	by           factory.TaskEventBy
 }
 
 func agentCallOf(r *http.Request) (agentCall, bool) {
@@ -96,7 +98,11 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 			return nil, err
 		}
 	}
-	ctx = context.WithValue(ctx, agentCallKey{}, agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), by: afiBy})
+	call := agentCall{handle: factory.NormalizeHandle(d.asker), operator: d.isCurrentOperator(), agent: d.agentID(), chat: d.chat, turn: d.turn, by: afiBy}
+	if !d.goesOn {
+		call.firstRunTask = d.runTask
+	}
+	ctx = context.WithValue(ctx, agentCallKey{}, call)
 	r := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
 	if ifMatch >= 0 {
@@ -133,9 +139,33 @@ func (d *agentDoor) call(ctx context.Context, handler http.HandlerFunc, method, 
 
 // Work answers one of session's ws_* tools.
 func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage) (string, error) {
+	if d.turn != "" && d.agent == "" {
+		switch tool {
+		case "ws_task_create", "ws_task_update", "ws_task_comment":
+			policy, err := d.h.readAfiPermission(d.id, d.asker, afiTaskEdits)
+			if err != nil {
+				return "", err
+			}
+			switch policy.Mode {
+			case "never":
+				return "", errors.New("Afi's task editing permission is Never")
+			case "ask":
+				return "", errors.New("Afi's task editing permission is Ask. Propose the change for the person to apply")
+			}
+		}
+	}
 	var out any
 	var err error
 	switch tool {
+	case "ws_ask_answer":
+		return d.answerQuotedAsk(ctx, args)
+	case "ws_mail":
+		if !d.PrivateAfiCreation() {
+			return "", errors.New("Mail requires a private Afi conversation")
+		}
+		return "", errors.New("Mail is not connected for this viewer")
+	case "ws_creation_context", "ws_project_create", "ws_order_create":
+		out, err = d.createFromAfi(ctx, tool, args)
 	case "ws_tasks":
 		out, err = d.wsTasks(ctx, args)
 	case "ws_task_create":
@@ -244,7 +274,14 @@ func (d *agentDoor) tasks(ctx context.Context) ([]factory.WorkstreamTask, error)
 		return nil, err
 	}
 	var list api.WorkstreamTasks
-	return list.Tasks, json.Unmarshal(raw, &list)
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	scopes, err := d.h.projectReadScopes(d.id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(list.Tasks, func(t factory.WorkstreamTask) bool { return !d.scopeAllowsTask(scopes, t) }), nil
 }
 
 func (d *agentDoor) task(ctx context.Context, id string) (factory.WorkstreamTask, error) {
@@ -253,7 +290,17 @@ func (d *agentDoor) task(ctx context.Context, id string) (factory.WorkstreamTask
 		return factory.WorkstreamTask{}, err
 	}
 	var t factory.WorkstreamTask
-	return t, json.Unmarshal(raw, &t)
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return t, err
+	}
+	scopes, err := d.h.projectReadScopes(d.id)
+	if err != nil {
+		return t, err
+	}
+	if !d.scopeAllowsTask(scopes, t) {
+		return t, errProjectSourceRead
+	}
+	return t, nil
 }
 
 func (d *agentDoor) wsTasks(ctx context.Context, args json.RawMessage) (any, error) {
@@ -754,7 +801,19 @@ func (d *agentDoor) files(ctx context.Context, q string) (api.WorkstreamFiles, e
 		return api.WorkstreamFiles{}, err
 	}
 	var out api.WorkstreamFiles
-	return out, json.Unmarshal(raw, &out)
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, err
+	}
+	scopes, err := d.h.projectReadScopes(d.id)
+	if err != nil || len(scopes) == 0 {
+		return out, err
+	}
+	hide := func(f factory.WorkstreamFile) bool { return !scopes.allowsFile(f) }
+	out.Files = slices.DeleteFunc(out.Files, hide)
+	if out.From != nil {
+		out.From.Files = slices.DeleteFunc(out.From.Files, hide)
+	}
+	return out, nil
 }
 
 func fileBrief(f factory.WorkstreamFile) map[string]any {

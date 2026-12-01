@@ -52,11 +52,13 @@ var (
 
 // The kinds of pause, and the answers a pause's Ask offers.
 const (
-	pauseSpend     = "spend"
-	pauseBudget    = "budget"
-	pauseOrgBudget = "org_budget"
-	pauseSteps     = "steps"
-	pauseWall      = "time"
+	pauseSpend                = "spend"
+	pauseBudget               = "budget"
+	pauseCrewMonthlyBudget    = "crew_monthly_budget"
+	pauseProjectMonthlyBudget = "project_monthly_budget"
+	pauseOrgBudget            = "org_budget"
+	pauseSteps                = "steps"
+	pauseWall                 = "time"
 
 	limitAskPrefix = "ask_limit_"
 	limitKeepGoing = "keep_going"
@@ -163,6 +165,12 @@ func limitAsk(p runPause, cap float64, stamp string) factory.TaskAsk {
 	case pauseBudget:
 		ask.Title = "This workstream has spent its budget · keep going?"
 		ask.Detail = "Afi paused here. Raise the workstream's budget first, or Keep going pauses again."
+	case pauseCrewMonthlyBudget:
+		ask.Title = "Crew monthly spending limit · keep going?"
+		ask.Detail = "Review the crew spending cap before resuming."
+	case pauseProjectMonthlyBudget:
+		ask.Title = "Project monthly spending limit · keep going?"
+		ask.Detail = "Review the project spending cap before resuming."
 	case pauseOrgBudget:
 		ask.Title = "Afi paused at the organization's spending limit · keep going?"
 		ask.Detail = "The operator can review the limit in Settings. Keep going checks it again."

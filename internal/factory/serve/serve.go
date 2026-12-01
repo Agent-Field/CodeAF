@@ -51,6 +51,8 @@ type JobFolders interface {
 // Config is supplied by the host so the handler never reads a person's home
 // or guesses the published address from a client-controlled Host header.
 type Config struct {
+	// OrgRecallModel resolves the configured organization model and text rates.
+	OrgRecallModel OrgRecallModel
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -135,9 +137,19 @@ type Config struct {
 	// key. Nil is a server that runs no agents: it never offers "server" as
 	// where they run.
 	WorkstreamAgent AgentRunner
+	// AfiExternalUndoers compensates creations on the viewer's original
+	// provider connection. An absent adapter leaves its receipts visible.
+	AfiExternalUndoers map[string]AfiExternalUndoer
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
-	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
+	AfiPlanningEstimate   func(ctx context.Context, key, model, text string) (float64, error)
+	AfiBriefModel         func() string
+	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
+	AfiSources            AfiSourceConfig
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an
@@ -237,16 +249,28 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	handoffMu     sync.Mutex
+	handoffQuotes map[string]handoffStartQuote
+
 	phoneFeed phonefeed.Feed
 	// drivers holds each organization workstream's driver hand
 	// (workstream_driver.go).
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk     agentDesk
-	commentQuotes commentQuotes
-	organizePlans orgOrganizePlans
-	grantSweeper  grantSweeper
+	agentDesk               agentDesk
+	commentQuotes           commentQuotes
+	taskRetryQuotes         taskRetryQuotes
+	afiMu                   sync.Mutex
+	afiClosed               bool
+	stopAfi                 func()
+	organizePlans           orgOrganizePlans
+	orgRecall               orgRecallState
+	afiOAuth                afiOAuthState
+	afiRefresh              chan struct{}
+	projectTemplatePreviews projectTemplatePreviews
+	afiAskQuotes            afiAskQuotes
+	grantSweeper            grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
 	ordersMu     sync.Mutex
@@ -364,7 +388,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	if config.Version == "" {
 		config.Version = buildinfo.String()
 	}
-	h := &Handler{config: config,
+	h := &Handler{config: config, afiRefresh: make(chan struct{}, 1),
 		factory: api.Factory{Address: config.Address, Version: config.Version}, mux: http.NewServeMux()}
 	h.seam = h.areas.remembering(seam)
 	h.factory.Name = factory.DisplayName(config.Name, h.nameRepos())
@@ -417,6 +441,10 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.route("/v1/me/takes_unassigned", map[string]http.HandlerFunc{http.MethodPut: h.setTakes})
 	h.read("/v1/members", h.members)
 	h.read("/v1/people/{handle}", h.person)
+	h.route("/v1/messages/direct/{peer}", map[string]http.HandlerFunc{http.MethodGet: h.orgDirectThread, http.MethodPost: h.orgDirectSend})
+	h.read("/v1/messages/mentions", h.orgMentionInbox)
+	h.route("/v1/links/unfurl", map[string]http.HandlerFunc{http.MethodPost: h.orgLinkUnfurl})
+	h.route("/v1/messages/direct/{peer}/{message}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissUnfurl})
 	h.read("/v1/me/sessions", h.mySessions)
 	h.route("/v1/me/sessions/signout-others", map[string]http.HandlerFunc{http.MethodPost: h.signOutOthers})
 	h.route("/v1/me/sessions/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.deleteSession})
@@ -455,6 +483,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.backfillSessions()
 	h.startGrantSweep()
 	h.mySpaceRoutes()
+	h.afiRoutes()
 	h.orgAgentRoutes()
 	h.orgLibraryRoutes()
 	h.orgLibraryRoleRoutes()
@@ -470,6 +499,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.jobScreens()
 	h.scheduleJobTimer()
 	h.scheduleOrderTimer()
+	h.startConfiguredAfi()
 	h.scheduleInviteChase()
 	if config.Store != nil {
 		h.setupMu.Lock()
@@ -505,6 +535,7 @@ func (h *Handler) Close() {
 		h.closeHostedRemovals()
 		h.closeGrantSweep()
 		h.closeOrders()
+		h.closeAfi()
 		h.closeAgents()
 		h.closeDocs()
 		h.reposRead.mu.Lock()
@@ -586,6 +617,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.modelProxy(w, r)
 		return
 	}
+	if r.URL.Path == afiOAuthCallbackPath {
+		h.afiOAuthCallback(w, r)
+		return
+	}
 	if h.gitPath(r) {
 		h.hostedGit(w, r)
 		return
@@ -665,6 +700,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
 		h.settleJobs(r.Method == http.MethodPost, held)
+	}
+	if clientID := r.Header.Get(api.JobCreateClientIDHeader); clientID != "" &&
+		r.Method == http.MethodPost && (r.URL.Path == "/v1/jobs" || r.URL.Path == "/v1/issues") {
+		h.createJobWithClientID(w, r, clientID)
+		return
 	}
 	h.idempotent(w, r)
 }

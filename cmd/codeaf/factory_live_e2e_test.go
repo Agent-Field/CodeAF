@@ -22,6 +22,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // THE LIVE FACTORY STAGE LANE. One bounded run of the real factory runner: a
@@ -88,6 +89,23 @@ func newLiveRecorderForModel(t *testing.T, upstream, model string) *liveRecorder
 	t.Helper()
 	r := &liveRecorder{model: model, budget: liveFactoryBudget, maxCalls: liveFactoryMaxHit, client: &http.Client{}, requests: map[string]int{}, replies: map[string]int{}, statuses: map[int]int{}}
 	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
+			out, err := http.NewRequestWithContext(req.Context(), http.MethodGet, upstream+"/models", nil)
+			if err != nil {
+				http.Error(w, "bad upstream", http.StatusInternalServerError)
+				return
+			}
+			resp, err := r.client.Do(out)
+			if err != nil {
+				http.Error(w, "catalog unavailable", http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+			w.WriteHeader(resp.StatusCode)
+			_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+			return
+		}
 		if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/chat/completions") {
 			http.Error(w, "the live lane forwards chat completions only", http.StatusServiceUnavailable)
 			return
@@ -220,6 +238,15 @@ func (r *liveRecorder) read(chunk []byte) {
 // seam over the real runner and stage maker pinned to [liveFactoryModel].
 func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
 	t.Helper()
+	g, recorder, launch := liveFactoryLaunch(t)
+	maker := factoryStageMaker(g.st, g.workspace, "", launch)
+	r := buildFactoryRunner(g.st, g.st, g.workspace, "", maker, nil)
+	stopAll(t, g.st, r)
+	return g, recorder, factory.LocalSeam(g.st, time.Now(), factory.WithRunner(r))
+}
+
+func liveFactoryLaunch(t *testing.T) (runRig, *liveRecorder, session.Config) {
+	t.Helper()
 	if os.Getenv(liveFactoryOptIn) != "1" {
 		t.Skipf("opt-in live lane: set %s=1 (spends a few cents on OpenRouter)", liveFactoryOptIn)
 	}
@@ -255,10 +282,7 @@ func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
 
 	stageSettle = 300 * time.Millisecond
 	t.Cleanup(func() { stageSettle = unattendedRunSettleTick })
-	maker := factoryStageMaker(g.st, g.workspace, "", launch.Config)
-	r := buildFactoryRunner(g.st, g.st, g.workspace, "", maker, nil)
-	stopAll(t, g.st, r)
-	return g, recorder, factory.LocalSeam(g.st, time.Now(), factory.WithRunner(r))
+	return g, recorder, launch.Config
 }
 
 func TestLiveFactoryStageDrivesARealModelToTheApproveGate(t *testing.T) {

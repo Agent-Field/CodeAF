@@ -93,6 +93,14 @@ func personStatus(last time.Time, now time.Time) string {
 
 func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	out := api.People{Factory: h.factory, Mode: h.mode(), People: []api.Person{}}
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+	if len(query) > 256 {
+		h.fail(w, http.StatusUnprocessableEntity, "person search is limited to 256 bytes")
+		return
+	}
+	matches := func(handle, name string) bool {
+		return strings.Contains(strings.ToLower(handle), query) || strings.Contains(strings.ToLower(name), query)
+	}
 	if out.Mode == api.FactorySolo {
 		h.write(w, http.StatusOK, out)
 		return
@@ -100,17 +108,28 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	caller, _ := h.callerHandle(r)
 	operator := h.operatorLogin(r)
 	members := h.memberList()
-	found := false
+	known := map[string]bool{}
 	for _, member := range members {
-		if member.Handle == operator {
-			found = true
-		}
+		known[member.Handle] = true
 	}
-	if !found && operator != "" {
+	if !known[operator] && operator != "" {
+		known[operator] = true
 		members = append(members, api.Member{Handle: operator, LastSeen: h.now()})
 	}
 	accounts, _ := h.loadAccounts()
+	var zones map[string]factory.PersonTimeZone
+	if h.config.Store != nil {
+		var err error
+		zones, err = h.config.Store.PersonTimeZones()
+		if h.failed(w, err) {
+			return
+		}
+	}
+	now := h.now()
 	for _, member := range members {
+		if !matches(member.Handle, member.Name) {
+			continue
+		}
 		if _, ok := accounts.Find(member.Handle); ok {
 			member.Kind = signInPassword
 		} else if member.Kind == "" {
@@ -119,6 +138,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: "member", You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
+		h.addPersonLocalTime(&p, zones[member.Handle].TimeZone, now)
 		last := member.LastSeen
 		if !last.IsZero() {
 			p.LastSeen = &last
@@ -150,12 +170,11 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		out.People = append(out.People, p)
 	}
 	// Invited links without a bound profile name people before their first sign-in.
-	known := map[string]bool{}
-	for _, p := range out.People {
-		known[p.Login] = true
-	}
 	for _, tok := range h.tokenRows() {
 		if tok.Revoked || tok.Profile != nil || tok.InvitedLogin == "" || (!tok.Expires.IsZero() && !h.now().Before(tok.Expires)) || known[tok.InvitedLogin] {
+			continue
+		}
+		if !matches(tok.InvitedLogin, tok.InvitedName) {
 			continue
 		}
 		known[tok.InvitedLogin] = true

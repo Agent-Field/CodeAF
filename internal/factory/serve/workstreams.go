@@ -63,6 +63,7 @@ var (
 )
 
 func (h *Handler) workstreamRoutes() {
+	h.projectTemplateRoutes()
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -72,6 +73,10 @@ func (h *Handler) workstreamRoutes() {
 	h.route("/v1/workstreams/{id}/shares", map[string]http.HandlerFunc{http.MethodPut: h.setWorkstreamShares})
 	h.route("/v1/workstreams/{id}/shares/preview", map[string]http.HandlerFunc{http.MethodGet: h.previewWorkstreamShares})
 	h.route("/v1/workstreams/{id}/activity", map[string]http.HandlerFunc{http.MethodGet: h.workstreamActivity})
+	h.route("/v1/workstreams/{id}/limits", map[string]http.HandlerFunc{http.MethodGet: h.projectScopeLimit, http.MethodPut: h.projectScopeLimit})
+	h.route("/v1/workstreams/{id}/factory-policy", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryPolicy, http.MethodPut: h.projectFactoryPolicy})
+	h.route("/v1/workstreams/{id}/agent-read-scope", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentReadScope, http.MethodPut: h.projectAgentReadScope})
+	h.route("/v1/workstreams/{id}/factory-proofs", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryProofs})
 	h.workstreamPartRoutes()
 	h.workstreamFileRoutes()
 	h.workstreamTaskRoutes()
@@ -327,6 +332,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 	}
 	return api.Workstream{
 		WorkstreamSummary: summary,
+		TaskHeadings:      ws.TaskHeadings,
 		Jobs:              nonNil(ws.Jobs),
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],
@@ -491,7 +497,31 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 	if visibility == acl.Org {
 		grant = orgDefaultGrant(v.acc.rules(), Ref{Kind: ItemWorkstream, ID: ws.ID}, ws.CreatedAt)
 	}
+	var receipts []store.TurnCreation
+	var sourceRev int
+	if call, agent := agentCallOf(r); agent {
+		if imported || call.agent != "afi" || call.turn == "" || ws.Parent == "" || ws.Parent != r.PathValue("id") {
+			h.fail(w, http.StatusForbidden, "Afi can only create a child of the current project")
+			return
+		}
+		var ok bool
+		sourceRev, ok = h.ifMatch(w, r)
+		if !ok {
+			return
+		}
+		receipts = append(receipts, store.TurnCreation{WS: ws.Parent, Person: v.Handle, Chat: call.chat, Turn: call.turn,
+			ID: ws.ID, Kind: "project", Rev: 1, Deadline: ws.CreatedAt.Add(taskDeleteUndo)})
+	}
 	saved, err := h.config.Store.EditWorkstreamsWithGrant(func(all factory.OrgWorkstreams) ([]string, error) {
+		if len(receipts) != 0 {
+			parent, found := all[ws.Parent]
+			if !found || !v.canWrite(parent) || parent.ArchivedAt != nil {
+				return nil, errWorkstreamGone
+			}
+			if parent.Rev != sourceRev {
+				return nil, errWorkstreamStale
+			}
+		}
 		changed := []string{ws.ID}
 		if imported {
 			for _, cur := range all {
@@ -519,7 +549,7 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 		}
 		all[ws.ID] = ws
 		return changed, nil
-	}, grant, v.acc.rules().Rev)
+	}, grant, v.acc.rules().Rev, receipts...)
 	var stale *store.ErrPolicyStale
 	if errors.As(err, &stale) {
 		h.accessFailed(w, err)

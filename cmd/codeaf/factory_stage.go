@@ -153,7 +153,27 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		return nil, err
 	}
 	cfg.AutomaticModels = spec.AutomaticModels
-	cfg.Model = factoryOpenModel(m.profileDir, cfg, spec)
+	var retryModel string
+	if spec.Item.Stream != nil {
+		for _, phase := range spec.Item.Stream.Phases {
+			if phase.Name == spec.VerificationStage {
+				retryModel = phase.RetryModel
+				break
+			}
+		}
+	}
+	if retryModel == "" {
+		cfg.Model = factoryOpenModel(m.profileDir, cfg, spec)
+	} else {
+		if cfg.OneModel && cfg.Model != retryModel {
+			return nil, errors.New("the approved retry model conflicts with the runner's one-model policy")
+		}
+		cfg = factoryPinTaskModel(cfg, retryModel)
+		// The retry quote covers one text model. Media generation and remote
+		// document parsing each dispatch and price a separate model.
+		cfg.Media, cfg.MediaModel, cfg.MediaAdmission, cfg.MediaPick = nil, nil, nil, nil
+		cfg.DocumentEngine = "local"
+	}
 	fallback := appDefaultFallback(m.profileDir)
 	if cfg.OneModel || fallback == cfg.Model {
 		fallback = ""
@@ -182,7 +202,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if jobs == nil {
 		jobs = m.floor
 	}
-	budget := &stageBudget{floor: jobs, memoryOwner: m.memoryOwner, item: spec.Item, stage: spec.VerificationStage}
+	budget := &stageBudget{floor: jobs, memoryOwner: m.memoryOwner, item: spec.Item, stage: spec.VerificationStage, retryModel: retryModel}
 	if spec.Item.Stream != nil {
 		for _, ph := range spec.Item.Stream.Phases {
 			if ph.Name == budget.stage {
@@ -717,7 +737,11 @@ func (c *stageConversation) LastModel() string { return c.agent.LastModel() }
 
 // SetModel switches the conversation for its next turn, as a person's pick
 // does in any chat.
-func (c *stageConversation) SetModel(model string) { c.agent.SetModel(model) }
+func (c *stageConversation) SetModel(model string) {
+	if c.budget == nil || c.budget.QuotedRetryModel() == "" {
+		c.agent.SetModel(model)
+	}
+}
 
 // Close interrupts a turn still in flight and lets go of the conversation;
 // its folder stays where it was made, to be opened.

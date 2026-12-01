@@ -81,3 +81,10 @@ A grant can end on a date. From that moment it grants nothing, whether or not an
 ## Afi's pane and a task's working conversation as sessions — which can be shared
 
 Afi's pane (your one conversation with a workstream's agent) and a task's working conversation are listed beside chats as **sessions**. They behave exactly as before: your pane is private to you, a task's conversation is read by everyone who can see its workstream, and who may talk to either is unchanged. Being listed lets a grant name them. A pane is shared like a chat (read only, by the rules above). A task's conversation is already read by everyone who can see its workstream; a grant on it adds a reader from elsewhere in the organization. Neither moves between workstreams.
+
+## Copies you shared and revoked
+
+The share list shows the copies you made on this organization connection,
+including copies uploaded from your computer. A revoked copy keeps its
+recipient, title and dates in your list. The messages in the copy are removed
+and its link closes. Copies revoked before the list was added may be missing.

@@ -89,14 +89,14 @@ func (h *Handler) leaseSince() time.Time {
 // answers the drop the run calls when it ends here. It runs inside the run's
 // goroutine, after the write that started the run has ended: that store has
 // one connection.
-func (h *Handler) holdTaskLease(ctx context.Context, key taskRunKey, owner, starter, words, typed string, started time.Time, resumes int, beat func() float64) func() {
+func (h *Handler) holdTaskLease(ctx context.Context, key taskRunKey, owner, starter, words, typed string, started time.Time, resumes int, answered bool, beat func() float64) func() {
 	st := h.config.Store
 	if st == nil {
 		return func() {}
 	}
 	stamp := func() string { return h.clock().UTC().Format(time.RFC3339Nano) }
 	_ = st.PutTaskRun(store.TaskRun{WS: key.ws, Task: key.task, Owner: owner, Starter: starter,
-		Started: started.UTC().Format(time.RFC3339Nano), Beat: stamp(), Resumes: resumes, Words: words, Typed: typed})
+		Started: started.UTC().Format(time.RFC3339Nano), Beat: stamp(), Resumes: resumes, Answered: answered, Words: words, Typed: typed})
 	done := make(chan struct{})
 	guard.Go("factory workstream task lease", func() {
 		tick := time.NewTicker(taskLeaseBeat)
@@ -187,6 +187,7 @@ func (h *Handler) sweepTaskRuns() {
 			continue
 		}
 		for _, t := range tasks {
+			h.fireRetryOnFiles(ws, t)
 			key := taskRunKey{ws.ID, t.ID}
 			if t.State != factory.TaskRunning || t.DoneBy.Kind != factory.TaskByAfi || h.taskTurnRunning(ws.ID, t.ID) {
 				continue
@@ -251,7 +252,7 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 		events := []factory.WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: afiBy, Kind: factory.TaskEventState, Text: taskInterruptedLine}}
 		t.Rev++
 		t.UpdatedAt = stamp
-		if resumes < taskResumesMost && h.serverAgentServed() {
+		if !t.RetryActive && resumes < taskResumesMost && h.serverAgentServed() {
 			events = append(events, factory.WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: afiBy, Kind: factory.TaskEventState, Text: taskResumedLine})
 			if err := keepTask(tw, t, seen.Rev); err != nil {
 				return err
@@ -263,6 +264,7 @@ func (h *Handler) settleCutRun(ws factory.OrgWorkstream, seen factory.Workstream
 			return h.startTaskRunTyped(ws, t, starter, resumeWords(t, l.Words), l.Typed, resumes+1, false)
 		}
 		t.State, t.StateReason = factory.TaskInterrupted, taskInterruptedWhy
+		t.RetryActive = false
 		if err := keepTask(tw, t, seen.Rev); err != nil {
 			return err
 		}

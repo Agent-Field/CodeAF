@@ -496,12 +496,40 @@ func cutWords(s string, most int) string {
 }
 
 // WorkstreamTask is one task.
+// TaskRetryAttempt keeps the approval and the outcome it superseded.
+type TaskRetryAttempt struct {
+	ID           string       `json:"id"`
+	Model        string       `json:"model"`
+	CapUSD       float64      `json:"cap_usd"`
+	StartedAt    string       `json:"started_at"`
+	Scope        string       `json:"scope"`
+	FileIDs      []string     `json:"file_ids,omitempty"`
+	PriorReason  string       `json:"prior_reason,omitempty"`
+	PriorResults []TaskResult `json:"prior_results,omitempty"`
+	PriorCheck   string       `json:"prior_check,omitempty"`
+	PriorHandoff string       `json:"prior_handoff,omitempty"`
+}
+
+// TaskRetryTrigger is the durable approval to retry when all named files exist.
+type TaskRetryTrigger struct {
+	ID       string   `json:"id"`
+	State    string   `json:"state"`
+	Person   string   `json:"person"`
+	Model    string   `json:"model"`
+	CapUSD   float64  `json:"cap_usd"`
+	Names    []string `json:"file_requirements"`
+	ArmedRev int      `json:"armed_rev"`
+}
+
 type WorkstreamTask struct {
-	ID      string `json:"id"`
-	WS      string `json:"ws"`
-	Rev     int    `json:"rev"`
-	Title   string `json:"title"`
-	Request string `json:"request"`
+	RetryTrigger  *TaskRetryTrigger  `json:"retry_trigger,omitempty"`
+	RetryAttempts []TaskRetryAttempt `json:"retry_attempts,omitempty"`
+	RetryActive   bool               `json:"retry_active,omitempty"`
+	ID            string             `json:"id"`
+	WS            string             `json:"ws"`
+	Rev           int                `json:"rev"`
+	Title         string             `json:"title"`
+	Request       string             `json:"request"`
 	// Brief is what an agent needs to do the task cold; absent on a task
 	// made before briefs, which reads by its Request.
 	Brief         *TaskBrief         `json:"brief,omitempty"`
@@ -1658,6 +1686,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		} else {
 			event(TaskEventState, StateWords(t.State))
 		}
+	}
+	if t.State != TaskRunning && t.State != TaskNeeds {
+		t.RetryActive = false
 	}
 	if t.State != TaskStopped {
 		t.StoppedBy = nil

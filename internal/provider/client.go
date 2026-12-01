@@ -146,6 +146,10 @@ type Config struct {
 	// when an actual-attempt observer is installed (attemptobserver.go), because
 	// one counted Do could then be several paid sends.
 	SingleSendTransport bool
+
+	// These limits are set only by CompleteQuotedText.
+	quotedTariff *maxPrice
+	quotedTokens int
 }
 
 // Client is codeaf's model adapter. It satisfies the harness's LoopClient and
@@ -363,8 +367,10 @@ func (c *Client) ExecuteToolCallLoop(
 const maxResponseBytes = 64 << 20
 
 type callKnobs struct {
-	cacheKey string
-	effort   effortRequest
+	quotedPrice   *maxPrice
+	quotedAttempt *bool
+	cacheKey      string
+	effort        effortRequest
 	// affordable caps the one resend after a payment refusal. Zero is no cap.
 	affordable int
 	// role is WHO this call is being made for ([lane.Role]), resolved from the
@@ -606,10 +612,13 @@ func (c *Client) sendRecovered(ctx context.Context, request *ai.Request, knobs c
 	// [hedgeRace.exhausted]). The request as it stands has already been refused
 	// by the arm that deferred it, so sending it again would pay the same 404 to
 	// learn nothing; what is owed is the climb.
-	if first, owed := ladderOwedFrom(ctx); owed {
+	if first, owed := ladderOwedFrom(ctx); owed && knobs.quotedPrice == nil {
 		return c.recoverFromRefusal(ctx, request, knobs, stream, first)
 	}
 	response, err := c.sendRepaired(ctx, request, knobs, stream)
+	if knobs.quotedPrice != nil {
+		return response, err
+	}
 	if err != nil {
 		// AND IT TRAVELS BACK WHOLE. A 429 the attempt loop ran out of patience
 		// on used to be answered here by walking the fallback models, silently,
@@ -807,6 +816,9 @@ func (c *Client) sendRepaired(ctx context.Context, request *ai.Request, knobs ca
 	}
 	began := logNow()
 	response, err := c.send(ctx, request, knobs, body, stream)
+	if knobs.quotedPrice != nil {
+		return response, err
+	}
 	// Each repair returns here so the next refusal can name a different field.
 	for {
 		if err == nil && response.StatusCode == http.StatusPaymentRequired && knobs.affordable == 0 && !repaired["affordable"] {
@@ -1046,6 +1058,13 @@ func (c *Client) newRequest(messages []ai.Message, options []ai.Option) (*ai.Req
 // and answers one whole JSON completion — and [Client.unstreamable] remembers it
 // from what actually happened, so the fallback is a memo rather than a guess.
 func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (response *ai.Response, err error) {
+	if quote, ok := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget); ok {
+		request, err := c.newRequest(messages, options)
+		if err != nil {
+			return nil, err
+		}
+		return c.completeBudgetedRequest(ctx, quote, request)
+	}
 	// Every failed completion can teach the next encode, including the retry
 	// after an empty thinking-only answer.
 	defer func() {
@@ -1073,7 +1092,9 @@ func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message
 	//
 	// The reading is done inside the call so that the row it writes can SAY what
 	// the answer taught; the decision to do it twice is made here.
-	if relearned {
+	// A quoted call already spent its only admitted request. Preserve the
+	// response and its usage so the caller can settle that paid receipt.
+	if relearned && c.config.quotedTokens == 0 {
 		// Bank the superseded answer before another request can fail or be cut.
 		// Its usage must not be folded into the final answer's context size.
 		noteDiscardedUsage(ctx, response)
@@ -1167,6 +1188,10 @@ func (c *Client) completionInOnePiece(
 			began: logBegan, status: status, served: served, err: err,
 			response: &response, reasoningTokens: reasoningTokens, responseBody: payload,
 		})
+		if knobs.quotedPrice != nil && confirmedQuotedUsage(response.Usage) {
+			c.bill(ctx, c.modelFor(request), &response, knobs.trace)
+			return &response, false, err
+		}
 		c.settle(ctx, c.modelFor(request), &response, receiptRefusalReason, len(responseText(&response)), knobs.trace)
 		return nil, false, err
 	}
@@ -1222,6 +1247,9 @@ func (c *Client) completionInOnePiece(
 		// ([Client.billAnswered]). The bare door banks nothing without usage, so
 		// that charge reached no book at all.
 		c.billAnswered(ctx, c.modelFor(request), &response, len(responseText(&response)), knobs.trace)
+		if knobs.quotedPrice != nil {
+			return &response, false, cut
+		}
 		return nil, false, cut
 	}
 	reasonWord, servedWell := answerOutcome(&response)
@@ -2518,6 +2546,10 @@ func (c *Client) StreamComplete(ctx context.Context, prompt string, options ...a
 			}
 		}()
 
+		if ctx.Value(quoteBudgetContextKey{}) != nil {
+			errs <- ErrQuoteUnsupported
+			return
+		}
 		messages := []ai.Message{{Role: "user", Content: []ai.ContentPart{{Type: "text", Text: prompt}}}}
 		request, err := c.newRequest(messages, append(append([]ai.Option(nil), options...), ai.WithStream()))
 		if err != nil {

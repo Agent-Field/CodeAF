@@ -34,10 +34,20 @@ func TestNamedAgentTaskCommentRequiresEstimateAndUsesSelectedModel(t *testing.T)
 	var quote api.TaskCommentEstimate
 	o.do(t, "santosh", "POST", comment+"/estimate", -1, body, 200, &quote)
 	body["approval"] = quote.Approval
+	var limit api.ScopeLimit
+	o.do(t, "santosh", "GET", path+"/limits", -1, nil, 200, &limit)
+	small := 0.01
+	o.do(t, "santosh", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: limit.Month, LimitUSD: &small}, 200, &limit)
+	o.do(t, "santosh", "POST", comment, -1, body, 402, nil)
+	o.do(t, "santosh", "POST", comment+"/estimate", -1, body, 402, nil)
+	if len(turns) != 0 {
+		t.Fatal("over-budget comment started a model turn")
+	}
+	o.do(t, "santosh", "PUT", path+"/limits", limit.Rev, api.ScopeLimitPut{Month: limit.Month}, 200, nil)
 	var event api.WorkstreamTaskEvent
 	o.do(t, "santosh", "POST", comment, -1, body, 201, &event)
 	o.settle()
-	if len(turns) != 1 || turns[0].Model != "vendor/picked" || turns[0].Agent.ID != agent.ID || event.Agent != agent.ID || event.Model != "vendor/picked" {
+	if len(turns) != 1 || turns[0].Model != "vendor/picked" || turns[0].Quote == nil || turns[0].Quote.ID != quote.Approval || turns[0].Quote.USD != quote.USD || turns[0].Agent.ID != agent.ID || event.Agent != agent.ID || event.Model != "vendor/picked" {
 		t.Fatalf("turns = %+v, comment = %+v", turns, event)
 	}
 	o.do(t, "santosh", "POST", comment, -1, body, 409, nil)
