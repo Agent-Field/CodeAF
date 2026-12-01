@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -67,4 +68,79 @@ func (st *Store) PatchOrgTeamResourcePolicy(team string, revision int, changes m
 		return writeAtomic(filepath.Join(st.root, teamResourceFile), append(raw, '\n'))
 	})
 	return out, err
+}
+
+var ErrOrgTeamResourceDenied = errors.New("the team policy does not permit this resource")
+
+// CheckProjectTeamResource intersects a project-owned policy with a caller's
+// ordinary permission checks. A personal project carries no team policy.
+func (st *Store) CheckProjectTeamResource(ws factory.OrgWorkstream, kind, id string) error {
+	if ws.Owner.Kind != factory.ShareToTeam {
+		return nil
+	}
+	policy, err := st.OrgTeamResourcePolicy(ws.Owner.ID)
+	if err != nil {
+		return err
+	}
+	if !policy.Allows(kind, id) {
+		return ErrOrgTeamResourceDenied
+	}
+	return nil
+}
+
+func (st *Store) JobTeamProject(job int) (factory.OrgWorkstream, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return factory.OrgWorkstream{}, err
+	}
+	var doc []byte
+	err = db.QueryRow(`SELECT w.doc FROM workstreams w, json_each(w.doc,'$.jobs') j
+		WHERE j.value=? LIMIT 1`, job).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return factory.OrgWorkstream{}, nil
+	}
+	if err != nil {
+		return factory.OrgWorkstream{}, err
+	}
+	var ws factory.OrgWorkstream
+	err = json.Unmarshal(doc, &ws)
+	return ws, err
+}
+
+func (st *Store) CheckJobTeamExecution(it factory.Item, pick string) error {
+	ws, err := st.JobTeamProject(it.ID)
+	if err != nil {
+		return err
+	}
+	if ws.ID == "" && factory.IsIssueJob(it) && it.Num > 0 {
+		all, err := st.Workstreams()
+		if err != nil {
+			return err
+		}
+		if id, found := factory.FactoryWorkstreamFor(all, it); found {
+			ws = all[id]
+		}
+	}
+	if pick == "" {
+		pick = it.SelectedPipeline
+	}
+	source, _, _ := factory.SourceKey(it)
+	return st.CheckProjectTeamExecution(ws, factory.RepoOf(it), pick, source)
+}
+
+// CheckProjectTeamExecution uses one policy snapshot for all job resources.
+func (st *Store) CheckProjectTeamExecution(ws factory.OrgWorkstream, repo, pipeline, source string) error {
+	if ws.Owner.Kind != factory.ShareToTeam {
+		return nil
+	}
+	policy, err := st.OrgTeamResourcePolicy(ws.Owner.ID)
+	if err != nil {
+		return err
+	}
+	if !policy.Allows("repos", factory.OrgRepositoryResourceID(repo)) ||
+		!policy.Allows("pipelines", factory.OrgPipelineResourceID(repo, pipeline)) ||
+		source != "" && !policy.Allows("triggers", source) {
+		return ErrOrgTeamResourceDenied
+	}
+	return nil
 }

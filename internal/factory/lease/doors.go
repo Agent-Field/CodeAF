@@ -115,6 +115,9 @@ func (d *Doors) Launch(id int) error {
 	if err != nil {
 		return err
 	}
+	if err := d.desk.store.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	if err := factory.CheckPersonStop(it); err != nil {
 		return err
 	}

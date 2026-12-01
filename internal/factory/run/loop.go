@@ -193,6 +193,9 @@ func (r *Runner) Launch(id int) error {
 	if err != nil {
 		return err
 	}
+	if err := st.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	if err := factory.CheckPersonStop(it); err != nil {
 		return err
 	}

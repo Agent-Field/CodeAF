@@ -186,6 +186,9 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 		if h.failed(w, err) {
 			return false
 		}
+		if h.teamResourceRefused(w, st.CheckJobTeamExecution(cur, pick)) {
+			return false
+		}
 		who, err := h.callerHandle(r)
 		if h.failed(w, err) {
 			return false
@@ -266,6 +269,7 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 						return fmt.Errorf("%s has already run, so it keeps its steps", cur.Ref())
 					}
 					cur.Stages = factory.CopyStages(picked)
+					cur.SelectedPipeline = pick
 					// A queued job's run was laid out on its old steps.
 					run.RelayTail(cur)
 				}

@@ -175,6 +175,9 @@ func (r *Runner) Launch(id int) error {
 	if err != nil {
 		return err
 	}
+	if err := st.CheckJobTeamExecution(it, ""); err != nil {
+		return err
+	}
 	// A PAUSED ITEM'S LAUNCH IS ITS RUN: the one top-bar button resumes it.
 	if done, err := r.resumePaused(it); done || err != nil {
 		return err

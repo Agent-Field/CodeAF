@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -279,4 +281,45 @@ func TestTheQueueMarksARepositoryReadOnlyThroughTheOrganization(t *testing.T) {
 			t.Fatalf("the operator's queue marks %s as needing a workstream", name)
 		}
 	}
+}
+
+func TestTeamPolicyConstrainsRepositoryAndPipelineAtJobCreation(t *testing.T) {
+	sc := newOrgRepoScene(t)
+	sc.turnOn(t, "acme/api")
+	var team api.Team
+	if w := sc.do("POST", "/v1/teams", sc.santosh, map[string]string{"name": "Platform"}, ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &team) != nil {
+		t.Fatalf("team: %d %s", w.Code, w.Body)
+	}
+	if w := sc.do("PUT", "/v1/teams/"+team.ID+"/members/abir", sc.santosh, nil, ""); w.Code != 200 {
+		t.Fatalf("member: %d %s", w.Code, w.Body)
+	}
+	var ws api.Workstream
+	if w := sc.do("POST", "/v1/workstreams", sc.abir, api.WorkstreamNew{Name: "Platform project", Owner: &api.WorkstreamOwner{Kind: "team", ID: team.ID}}, ""); w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &ws) != nil {
+		t.Fatalf("project: %d %s", w.Code, w.Body)
+	}
+	run := func(status int) {
+		t.Helper()
+		w := sc.do("POST", "/v1/jobs", sc.abir, api.NewJob{Repo: "acme/api", Title: "Build", Source: factory.AskApp, Workstream: ws.ID}, "")
+		if w.Code != status {
+			t.Fatalf("job: got %d, want %d: %s", w.Code, status, w.Body)
+		}
+	}
+	set := func(revision int, body string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPut, "/v1/teams/"+team.ID+"/resources", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+sc.santosh)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("If-Match", strconv.Itoa(revision))
+		w := httptest.NewRecorder()
+		sc.h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("policy: %d %s", w.Code, w.Body)
+		}
+	}
+	set(0, `{"repos":[]}`)
+	run(403)
+	set(1, `{"repos":["acme/api"],"pipelines":[]}`)
+	run(403)
+	set(2, `{"pipelines":["acme/api:default"]}`)
+	run(201)
 }

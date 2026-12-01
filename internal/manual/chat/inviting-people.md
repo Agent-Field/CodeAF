@@ -96,3 +96,8 @@ Organize can preview links from a chat in My space to a private project you
 own. The preview shows the output revisions and costs $0. Confirm the current
 preview to create shortcuts. Your chat and files stay in My space, and the
 destination needs the same audience. A preview expires after two minutes.
+
+For a team-owned project, the team policy can also restrict Factory jobs to
+specific repositories and named pipelines. Incoming trigger messages use the
+job's recorded source to check the policy before adding a comment. The team
+policy never grants repository or project access.
