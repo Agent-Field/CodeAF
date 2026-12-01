@@ -1055,6 +1055,7 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 		if r.Claims[i].Medium == factory.MediumAccepted {
 			r.Claims[i].Medium = ""
 		}
+		r.Claims[i].Carried = factory.CarriedAcceptance{}
 	}
 	// THE FACTORY'S LINES ARE THE FACTORY'S: an accepted shortfall, a guard's
 	// unresolved check and a check receipt are written after the round from

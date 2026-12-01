@@ -242,6 +242,10 @@ func WorkerJob(it factory.Item) Job {
 			if r := it.Stream.Phases[k].Result; r != nil && it.Stream.Phases[k].State != factory.PhaseSkipped {
 				j.Steps[i].Report = stepResultWire(*r)
 			}
+			if a := it.Stream.Phases[k].Accepted; a != nil {
+				rec := *a
+				j.Steps[i].Accepted = &rec
+			}
 		}
 		k++
 	}

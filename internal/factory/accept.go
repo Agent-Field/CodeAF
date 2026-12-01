@@ -14,6 +14,29 @@ import (
 // the step counts as finished as it stands, and the run goes on.
 const ChoiceAccept = "accept"
 
+// ChoiceAcceptManager is the same answer given by the job's main agent
+// (serve's manager decision). It finishes the step as accept does, and its
+// record says the manager took it ([AcceptedByManager]).
+const ChoiceAcceptManager = "accept as manager"
+
+// Who took a step as it stands ([StepAcceptance.By]). ONLY THE OWNER'S
+// ACCEPTANCE COUNTS for what comes after: a later guard skipping the accepted
+// check, a claim carried as accepted, a finding taken as it stands. The main
+// agent's lets the run go on and is kept as its own; a record that names
+// nobody (one written before this field) counts as no one's.
+const (
+	AcceptedByOwner   = "owner"
+	AcceptedByManager = "manager"
+)
+
+// AcceptedByOf is who an accept answer's words say took the step.
+func AcceptedByOf(words string) string {
+	if strings.EqualFold(strings.TrimSpace(words), ChoiceAcceptManager) {
+		return AcceptedByManager
+	}
+	return AcceptedByOwner
+}
+
 // AcceptedPrefix marks, in a step's saved notes, a shortfall the person
 // accepted. THE NOTE IS THE WHOLE RECORD: a step's notes cross between the
 // factory and a worker both ways and reach every later step's brief, so an
@@ -102,6 +125,8 @@ func OutOfAttemptChoices(it Item) []string {
 // [AcceptStep] writes one, and it holds only while the step stays done on
 // that round ([acceptanceOf]).
 type StepAcceptance struct {
+	// By is who accepted: [AcceptedByOwner] or [AcceptedByManager].
+	By     string          `json:",omitempty"`
 	Round  int             `json:",omitempty"`
 	At     time.Time       `json:",omitzero"`
 	Checks []AcceptedCheck `json:",omitempty"`
@@ -112,10 +137,15 @@ type StepAcceptance struct {
 }
 
 // AcceptedCheck is one failing check the owner accepted: its exact command
-// and the guard's own line for it.
+// and the guard's own line for it, and, from the factory's receipt of it, its
+// ID ([CheckCommand] of the exact command the receipt measured) and the tree
+// it was measured on (Revision: head and fingerprint). A check with no receipt
+// has neither, and carries nothing ([CarryAccepted]).
 type AcceptedCheck struct {
-	Args  []string
-	Words string
+	Args     []string
+	Words    string
+	ID       string `json:",omitempty"`
+	Revision string `json:",omitempty"`
 }
 
 // AcceptStep records the person's acceptance on the step, at now, and
@@ -126,18 +156,19 @@ type AcceptedCheck struct {
 // as why. The record ([Phase.Accepted]) is the acceptance; the notes it
 // rewrites are what a reader sees. The result's own done, exit and findings
 // stay as reported.
-func AcceptStep(ph *Phase, why string, now time.Time) []string {
+func AcceptStep(ph *Phase, why, by string, now time.Time) []string {
 	if ph.Result == nil {
 		ph.Result = &StageResult{}
 	}
-	rec := &StepAcceptance{Round: ph.Round, At: now, Why: strings.TrimSpace(why)}
+	rec := &StepAcceptance{By: by, Round: ph.Round, At: now, Why: strings.TrimSpace(why)}
+	receipts := checkReceipts(ph.Result.Notes)
 	var accepted []string
 	notes := make([]string, 0, len(ph.Result.Notes)+1)
 	for _, n := range ph.Result.Notes {
 		if rest, ok := strings.CutPrefix(n, unresolvedCheckPrefix); ok {
 			rest = strings.TrimSpace(rest)
 			accepted = append(accepted, rest)
-			rec.Checks = append(rec.Checks, AcceptedCheck{Args: checkArgs(rest), Words: rest})
+			rec.Checks = append(rec.Checks, acceptedCheck(rest, receipts))
 			n = AcceptedPrefix + " " + rest
 		}
 		notes = append(notes, n)
@@ -153,6 +184,52 @@ func AcceptStep(ph *Phase, why string, now time.Time) []string {
 	rec.Result = acceptedResult(ph.Result)
 	ph.Accepted = rec
 	return accepted
+}
+
+// acceptedCheck is the guard's line words bound to the receipt of the check
+// it names: the line names a program by its file name, the receipt by the
+// exact command it ran, and that exact command is what is kept.
+func acceptedCheck(words string, receipts []checkReceipt) AcceptedCheck {
+	args := checkArgs(words)
+	out := AcceptedCheck{Args: args, Words: words}
+	for _, r := range receipts {
+		if len(args) > 0 && (slices.Equal(args, r.Check) || slices.Equal(args, portableArgs(r.Check))) && r.Outcome != "passed" {
+			out.Args, out.ID, out.Revision = slices.Clone(r.Check), CheckCommand(r.Check), r.After.text()
+		}
+	}
+	return out
+}
+
+// ownersAcceptanceOf is the step's acceptance while it holds and only when
+// the owner took it ([AcceptedByOwner]).
+func ownersAcceptanceOf(ph Phase) *StepAcceptance {
+	if a := acceptanceOf(ph); a != nil && a.By == AcceptedByOwner {
+		return a
+	}
+	return nil
+}
+
+// KeepAcceptance keeps rec, the acceptance written where the answer arrived,
+// on a phase a worker's report has just moved: still running on the round it
+// was accepted on, or done on it with the result that was accepted, ended
+// when the report finished it. Any other phase has none. A report never
+// writes an acceptance of its own.
+func KeepAcceptance(ph *Phase, rec *StepAcceptance) {
+	ph.Accepted = nil
+	if rec == nil || rec.Round != ph.Round {
+		return
+	}
+	switch ph.State {
+	case PhaseRunning, PhaseWaiting:
+		ph.Accepted = rec
+	case PhaseDone:
+		if rec.Result != acceptedResult(ph.Result) {
+			return
+		}
+		kept := *rec
+		kept.At = ph.At
+		ph.Accepted = &kept
+	}
 }
 
 // acceptanceOf is the step's acceptance while it holds: the step is done on
@@ -230,8 +307,8 @@ type AcceptedStep struct {
 	What []string
 }
 
-// AcceptedSteps lists every acceptance that holds on the job's finished
-// steps ([acceptanceOf]), in step order: each check accepted, word for word,
+// AcceptedSteps lists every owner's acceptance that holds on the job's
+// finished steps ([ownersAcceptanceOf]), in step order: each check accepted, word for word,
 // or why when none was. A note saying a step was accepted is not one.
 func AcceptedSteps(it Item) []AcceptedStep {
 	if it.Stream == nil {
@@ -239,7 +316,7 @@ func AcceptedSteps(it Item) []AcceptedStep {
 	}
 	var out []AcceptedStep
 	for _, ph := range it.Stream.Phases {
-		a := acceptanceOf(ph)
+		a := ownersAcceptanceOf(ph)
 		if a == nil {
 			continue
 		}
@@ -300,12 +377,13 @@ func unresolvedChecks(notes []string) []string {
 // policy row is never accepted this way: the repository's own rules stay
 // hard.
 func FindingAccepted(it Item, kind string, cl Claim) bool {
-	if !cl.OK && kind == OverrideProof && cl.Medium == MediumAccepted {
-		// Carried as accepted from an earlier step ([CarryAccepted]).
-		return true
-	}
 	if cl.OK || kind != OverrideProof || it.Stream == nil {
 		return false
+	}
+	if cl.Medium == MediumAccepted {
+		// Carried as accepted from an earlier step ([CarryAccepted]), which
+		// holds only while the job's own record does ([CarriedHolds]).
+		return CarriedHolds(it, cl)
 	}
 	key := ClaimKey(cl.Text)
 	accepted := false
@@ -326,8 +404,9 @@ func FindingAccepted(it Item, kind string, cl Claim) bool {
 	return accepted
 }
 
-// stepAccepted says the step holds an acceptance ([acceptanceOf]).
-func stepAccepted(ph Phase) bool { return acceptanceOf(ph) != nil }
+// stepAccepted says the step holds the owner's acceptance
+// ([ownersAcceptanceOf]).
+func stepAccepted(ph Phase) bool { return ownersAcceptanceOf(ph) != nil }
 
 // ── A FAILURE THE OWNER ACCEPTED IS CARRIED INTO LATER STEPS AS ACCEPTED ────
 //
@@ -342,46 +421,75 @@ func stepAccepted(ph Phase) bool { return acceptanceOf(ph) != nil }
 // is read as an ordinary claim.
 const MediumAccepted = "accepted"
 
-// CarryAccepted is the step's claims with each failing one tied to a check
-// the owner accepted carried as accepted: medium [MediumAccepted], with
-// evidence saying where it was accepted. A claim is tied by its [Claim.Check]
-// alone, never its text: it names, word for word, a check this step's own
-// factory receipt measured failing as an accepted one, and that check is one
-// an acceptance on an earlier finished step recorded ([AcceptedSteps]). A
-// policy row is never carried: the repository's rules stay hard. Every other
-// claim is as it was.
-func CarryAccepted(it Item, res StageResult) []Claim {
+// CarriedAcceptance is where a claim carried as accepted was accepted: the
+// earlier step and round the owner accepted, the exact check, and the tree it
+// was measured on. Only [CarryAccepted] writes one; [CarriedHolds] checks it
+// against the job's own record wherever the claim is read.
+type CarriedAcceptance struct {
+	Step     string `json:",omitempty"`
+	Round    int    `json:",omitempty"`
+	Check    string `json:",omitempty"`
+	Revision string `json:",omitempty"`
+}
+
+// CarryAccepted is step i's claims with each failing one tied to a check the
+// owner accepted carried as accepted: medium [MediumAccepted], with evidence
+// saying where it was accepted and [Claim.Carried] saying exactly what. A
+// claim is tied by its [Claim.Check] alone, never its text, and only when:
+//
+//   - this step's own factory receipt measured that exact command failing as
+//     an accepted one, on a tree;
+//   - an EARLIER step holds the owner's acceptance ([ownersAcceptanceOf]) of
+//     that same exact command, measured on that same tree.
+//
+// A program named by another path is another command, and a check measured
+// on another tree is another failure. A policy row is never carried: the
+// repository's rules stay hard. Every other claim is as it was.
+func CarryAccepted(it Item, i int, res StageResult) []Claim {
 	type held struct {
-		step string
+		step  string
+		round int
 		AcceptedCheck
 	}
 	var checks []held
 	if it.Stream != nil {
-		for _, ph := range it.Stream.Phases {
-			if a := acceptanceOf(ph); a != nil {
+		for j, ph := range it.Stream.Phases {
+			if j >= i {
+				break
+			}
+			if a := ownersAcceptanceOf(ph); a != nil {
 				for _, c := range a.Checks {
-					checks = append(checks, held{ph.Name, c})
+					if c.ID != "" && c.Revision != "" {
+						checks = append(checks, held{ph.Name, a.Round, c})
+					}
 				}
 			}
 		}
 	}
 	out := append([]Claim(nil), res.Claims...)
+	for k := range out {
+		out[k].Carried = CarriedAcceptance{}
+		if out[k].Medium == MediumAccepted {
+			out[k].Medium = ""
+		}
+	}
 	if len(checks) == 0 {
 		return out
 	}
-	measured := acceptedReceipts(res.Notes)
-	for i, cl := range out {
-		if cl.OK || cl.Medium == "policy" || cl.Medium == MediumAccepted || cl.Check == "" {
+	measured := checkReceipts(res.Notes)
+	for k, cl := range out {
+		if cl.OK || cl.Medium == "policy" || cl.Check == "" {
 			continue
 		}
 		for _, r := range measured {
-			if cl.Check != CheckCommand(r) && cl.Check != CheckCommand(portableArgs(r)) {
+			if !r.Accepted || r.Outcome == "passed" || CheckCommand(r.Check) != cl.Check || r.Before.text() == "" {
 				continue
 			}
 			for _, c := range checks {
-				if slices.Equal(c.Args, portableArgs(r)) || slices.Equal(c.Args, r) {
-					out[i].Medium = MediumAccepted
-					out[i].Evidence = "Accepted as it stands on " + c.step + ": " + c.Words
+				if c.ID == cl.Check && c.Revision == r.Before.text() {
+					out[k].Medium = MediumAccepted
+					out[k].Evidence = "Accepted as it stands on " + c.step + ": " + c.Words
+					out[k].Carried = CarriedAcceptance{Step: c.step, Round: c.round, Check: c.ID, Revision: c.Revision}
 					break
 				}
 			}
@@ -391,26 +499,88 @@ func CarryAccepted(it Item, res StageResult) []Claim {
 	return out
 }
 
-// acceptedReceipts are the exact commands of the checks the factory measured
-// failing in this step and marked as accepted ones, read from its own check
-// receipts. A step's model cannot write a receipt: its notes are cleared of
-// the factory's lines when it reports (run's stage door).
-func acceptedReceipts(notes []string) [][]string {
-	var out [][]string
+// CarriedHolds says a claim carried as accepted is held by the job's own
+// record: an earlier step of that name holds the owner's acceptance on that
+// round, of that exact check measured on that tree, and a later step reported
+// the claim. A claim marked accepted that is not so held is a failing claim
+// like any other.
+func CarriedHolds(it Item, cl Claim) bool {
+	c := cl.Carried
+	if cl.OK || cl.Medium != MediumAccepted || it.Stream == nil || c.Step == "" || c.Check == "" || c.Revision == "" || c.Check != cl.Check {
+		return false
+	}
+	for j, ph := range it.Stream.Phases {
+		if ph.Name != c.Step {
+			continue
+		}
+		a := ownersAcceptanceOf(ph)
+		if a == nil || a.Round != c.Round || !slices.ContainsFunc(a.Checks, func(k AcceptedCheck) bool { return k.ID == c.Check && k.Revision == c.Revision }) {
+			continue
+		}
+		for _, later := range it.Stream.Phases[j+1:] {
+			if later.Result != nil && slices.Contains(later.Result.Claims, cl) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// WithoutUnheldCarries is claims with every carried mark the job's record
+// does not hold taken off ([CarriedHolds]): what every report path keeps of a
+// step's or a worker's claims, so a mark is never taken on its own word.
+func WithoutUnheldCarries(it Item, claims []Claim) []Claim {
+	out := append([]Claim(nil), claims...)
+	for k := range out {
+		if out[k].Medium == MediumAccepted && CarriedHolds(it, out[k]) {
+			continue
+		}
+		if out[k].Medium == MediumAccepted {
+			out[k].Medium = ""
+		}
+		out[k].Carried = CarriedAcceptance{}
+	}
+	return out
+}
+
+// checkReceipt is the factory's own receipt of one check in a step's notes.
+type checkReceipt struct {
+	Check    []string  `json:"check"`
+	Outcome  string    `json:"outcome"`
+	Accepted bool      `json:"accepted"`
+	Before   treeState `json:"before"`
+	After    treeState `json:"after"`
+}
+
+// treeState is the checkout a check ran on (verification.Snapshot).
+type treeState struct {
+	Head        string `json:"head"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// text is the tree as one word pair, "" when either half is unknown.
+func (t treeState) text() string {
+	if t.Head == "" || t.Fingerprint == "" {
+		return ""
+	}
+	return t.Head + " " + t.Fingerprint
+}
+
+// checkReceipts are the factory's receipts in notes. A step's model cannot
+// write one: its notes are cleared of the factory's lines when it reports
+// (run's stage door).
+func checkReceipts(notes []string) []checkReceipt {
+	var out []checkReceipt
 	for _, n := range notes {
 		raw, ok := strings.CutPrefix(n, CheckReceiptPrefix)
 		if !ok {
 			continue
 		}
-		var r struct {
-			Check    []string `json:"check"`
-			Outcome  string   `json:"outcome"`
-			Accepted bool     `json:"accepted"`
-		}
-		if json.Unmarshal([]byte(raw), &r) != nil || !r.Accepted || r.Outcome == "passed" || len(r.Check) == 0 {
+		var r checkReceipt
+		if json.Unmarshal([]byte(raw), &r) != nil || len(r.Check) == 0 {
 			continue
 		}
-		out = append(out, r.Check)
+		out = append(out, r)
 	}
 	return out
 }

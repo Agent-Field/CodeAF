@@ -19,7 +19,7 @@ import (
 func TestACheckBriefGivesOneRuleForAnAcceptedFailure(t *testing.T) {
 	accepted := "'python3' '-m' 'pytest' '-q' (in /work/16) · failed"
 	test := factory.Phase{Name: "test", State: factory.PhaseWaiting, Round: 1, Result: &factory.StageResult{Notes: []string{verification.FailurePrefix + " " + accepted}}}
-	factory.AcceptStep(&test, "", time.Time{})
+	factory.AcceptStep(&test, "", factory.AcceptedByOwner, time.Time{})
 	test.State = factory.PhaseDone
 	job := Job{Stage: factory.Stage{Name: "proof", Kind: factory.StageChat, Until: factory.UntilProven, On: true},
 		Item: factory.Item{ID: 16, Stream: &factory.Stream{Phases: []factory.Phase{test, {Name: "proof", State: factory.PhaseRunning}}}}}

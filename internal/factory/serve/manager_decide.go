@@ -154,7 +154,7 @@ func (h *Handler) carryOut(w http.ResponseWriter, r *http.Request, it factory.It
 		case decision == factory.DecideSendBack:
 			yes, answer = false, factory.ChoiceSendBack+": "+words
 		case decision == factory.DecideAccept:
-			answer = factory.ChoiceAccept
+			answer = factory.ChoiceAcceptManager
 		case words != "":
 			answer += ": " + words
 		}

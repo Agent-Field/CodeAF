@@ -284,7 +284,7 @@ func ApplyReport(it *factory.Item, report factory.RunReport, now time.Time) erro
 	for _, line := range report.Log {
 		loopSay(it, now, line.Tone, line.Text)
 	}
-	mergeClaims(it, report.Claims)
+	mergeClaims(it, factory.WithoutUnheldCarries(*it, report.Claims))
 	if err := reportQuestion(it, report.Question, report.QuestionKind, now); err != nil {
 		return err
 	}
@@ -545,6 +545,24 @@ func phaseIndex(it *factory.Item, name string) int {
 	return -1
 }
 
+// withReported is it with step i's claims as reported, so a carried claim is
+// read against the step that reports it ([factory.CarriedHolds]).
+func withReported(it factory.Item, i int, claims []factory.Claim) factory.Item {
+	if it.Stream == nil || i < 0 || i >= len(it.Stream.Phases) {
+		return it
+	}
+	s := *it.Stream
+	s.Phases = slices.Clone(s.Phases)
+	r := factory.StageResult{}
+	if s.Phases[i].Result != nil {
+		r = *s.Phases[i].Result
+	}
+	r.Claims = claims
+	s.Phases[i].Result = &r
+	it.Stream = &s
+	return it
+}
+
 func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error {
 	i := phaseIndex(it, step.Name)
 	if i < 0 {
@@ -589,6 +607,7 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.RoundCosts[round] = max(ph.RoundCosts[round], step.Result.Spent)
 	}
 	newLoop := step.State == factory.PhasePending && step.Round > ph.Round
+	accepted := ph.Accepted
 	ph.Verification = nil
 	if step.Chat != "" {
 		ph.Chat = step.Chat
@@ -628,8 +647,15 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		if step.Result.Edit != nil {
 			return fmt.Errorf("worker reports cannot change the pipeline")
 		}
-		foldResult(it, st, i, *step.Result, now)
+		// A CLAIM CARRIED AS ACCEPTED IS KEPT ONLY WHERE THE JOB'S OWN RECORD
+		// HOLDS IT ([factory.CarriedHolds]): the worker's word is not one.
+		res := *step.Result
+		res.Claims = factory.WithoutUnheldCarries(withReported(*it, i, res.Claims), res.Claims)
+		foldResult(it, st, i, res, now)
 	}
+	// The acceptance is the one written where the answer arrived; a report
+	// keeps it on the step it finished, and writes none of its own.
+	factory.KeepAcceptance(ph, accepted)
 	// This snapshot describes the current report, not the result folded above.
 	ph.Verification = step.Verification
 	if ph.State == factory.PhaseSkipped || ph.State == factory.PhaseDone || ph.State == factory.PhaseFailed || ph.State == factory.PhasePending {

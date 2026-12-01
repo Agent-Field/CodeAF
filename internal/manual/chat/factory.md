@@ -509,7 +509,7 @@ While the manager holds a stop, the job reads as running, with **The main agent 
 
 A stop that is already yours answers a hand-over with **This stop is already with the person**. A third task from the manager on one stop is refused, as a third round is.
 
-An acceptance is the factory's own record of that step on that round: a step run again, or a note in a step's report that says it was accepted, accepts nothing. A failing check you accepted on an earlier step does not count against a later one, and a Proof claim about it is taken as accepted only when it names that check's exact command and the factory measured that check failing again in Proof; a claim filed as a repository policy row is never accepted this way. A step the manager or you accepted as it stands no longer blocks the publish approval: what it left unshown is listed on the pull request under **Accepted as it stands:**. Checked work with a claim that still stands is not an approval to give: the job asks you to decide, and takes sending it back with what to change, Resume pipeline on an open pull request, or, in Auto, telling Auto to carry on.
+An acceptance is the factory's own record of that step on that round, with who accepted it: you, or the job's main agent. It is written where your answer arrives, so a runner holding the job, a step's report, or a claim marked accepted in one accepts nothing. A step run again, or a note in a step's report that says it was accepted, accepts nothing either. Only your acceptance reaches later steps. A failing check you accepted on an earlier step does not count against a later one, and a Proof claim about it is taken as accepted only when all of these hold: it names that check's exact command, the same program by the same path; the factory measured that check failing again in Proof; and it did so on the same files the check failed on when you accepted it. A claim filed as a repository policy row is never accepted this way. What the main agent accepts lets the run go on, and its later steps still count that failure. A step the manager or you accepted as it stands no longer blocks the publish approval: what it left unshown is listed on the pull request under **Accepted as it stands:**. Checked work with a claim that still stands is not an approval to give: the job asks you to decide, and takes sending it back with what to change, Resume pipeline on an open pull request, or, in Auto, telling Auto to carry on.
 
 ## the Factory manager — the factory's own manager, what's running, start the oldest p1, what did we ship today, the foreman
 
@@ -1128,9 +1128,10 @@ job carries on. It is offered when the step reported what it found and fell
 short of its rule: a check still failing, a finding still open, a claim not
 shown. Typing `accept` in the manager chat does the same. The job's manager
 can also accept when the stop is handed to it, with a reason that is recorded
-where you see it. Each check that was still failing is kept on the
-step as accepted, a later step is not stopped by that same failure, and the
-pull request lists what was accepted. A new or different failure still stops
+where you see it. When you accept, each check that was still failing is kept
+on the step as accepted, a later step is not stopped by that same failure,
+and the pull request lists what was accepted. When the manager accepts, the
+run goes on, but a later step still counts that failure. A new or different failure still stops
 the job. Plan and Write cannot be accepted, nor can a step that never reported.
 
 A Test step that ends with failing Go tests has them compared with the job's

@@ -14,8 +14,8 @@ var acceptedArgs = []string{"python3", "-m", "pytest", "-q"}
 // acceptedTestStep is a Test step the owner accepted through the accept door
 // ([AcceptStep]) with pytest failing, ended at now.
 func acceptedTestStep(now time.Time) Phase {
-	ph := Phase{Name: "test", State: PhaseWaiting, Round: 2, Result: &StageResult{Notes: []string{unresolvedCheckPrefix + " " + acceptedWords}}}
-	AcceptStep(&ph, "test is not green after 2 rounds", now)
+	ph := Phase{Name: "test", State: PhaseWaiting, Round: 2, Result: &StageResult{Notes: []string{unresolvedCheckPrefix + " " + acceptedWords, measuredAt(acceptedArgs, false, treeA, treeA)}}}
+	AcceptStep(&ph, "test is not green after 2 rounds", AcceptedByOwner, now)
 	ph.State, ph.At = PhaseDone, now
 	return ph
 }
@@ -46,9 +46,9 @@ func TestAnOwnerAcceptedFailureIsCarriedOnlyByTheOwnersRecord(t *testing.T) {
 	proof := Stage{Name: "proof", Kind: StageChat, Until: UntilProven, On: true}
 	shown := Claim{Text: "Only README.md changed.", OK: true, Evidence: "git diff --stat", Medium: "transcript"}
 	linked := Claim{Text: "The base suite still fails.", OK: false, Evidence: "exit 2", Medium: "test", Check: CheckCommand(acceptedArgs)}
-	receipts := []string{measured(acceptedArgs, true)}
+	receipts := []string{measuredAt(acceptedArgs, true, treeA, treeA)}
 
-	carried := CarryAccepted(it, StageResult{Done: true, Claims: []Claim{shown, linked}, Notes: receipts})
+	carried := CarryAccepted(it, 1, StageResult{Done: true, Claims: []Claim{shown, linked}, Notes: receipts})
 	got := carried[1]
 	if got.Medium != MediumAccepted || got.OK || !strings.Contains(got.Evidence, "test") || !strings.Contains(got.Evidence, acceptedWords) {
 		t.Fatalf("the linked failure = %+v; want it carried as accepted on test", got)
@@ -56,6 +56,7 @@ func TestAnOwnerAcceptedFailureIsCarriedOnlyByTheOwnersRecord(t *testing.T) {
 	if !Met(proof, StageResult{Done: true, Claims: carried}) {
 		t.Fatal("Proof is not met with only an accepted failure short")
 	}
+	it.Stream.Phases[1].Result = &StageResult{Done: true, Claims: carried}
 	if !FindingAccepted(it, OverrideProof, got) || FindingStands(it, OverrideProof, got) {
 		t.Fatal("the carried claim still stands as a finding on the sheet")
 	}
@@ -72,7 +73,7 @@ func TestAnOwnerAcceptedFailureIsCarriedOnlyByTheOwnersRecord(t *testing.T) {
 		"a receipt the step wrote":      {linked, []string{"Check receipt: not json"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if again := CarryAccepted(it, StageResult{Done: true, Claims: []Claim{c.claim}, Notes: c.notes}); again[0].Medium == MediumAccepted || again[0].Check != c.claim.Check || again[0].Medium != c.claim.Medium {
+			if again := CarryAccepted(it, 1, StageResult{Done: true, Claims: []Claim{c.claim}, Notes: c.notes}); again[0].Medium == MediumAccepted || again[0].Check != c.claim.Check || again[0].Medium != c.claim.Medium {
 				t.Fatalf("carried %+v; want it as reported", again[0])
 			}
 		})
@@ -91,7 +92,7 @@ func TestOnlyTheAcceptDoorsRecordIsAnAcceptance(t *testing.T) {
 		t.Fatalf("a note accepted %v", got)
 	}
 	linked := Claim{Text: "The base suite still fails.", OK: false, Medium: "test", Check: CheckCommand(acceptedArgs)}
-	if got := CarryAccepted(it, StageResult{Claims: []Claim{linked}, Notes: []string{measured(acceptedArgs, true)}}); got[0].Medium == MediumAccepted {
+	if got := CarryAccepted(it, 1, StageResult{Claims: []Claim{linked}, Notes: []string{measured(acceptedArgs, true)}}); got[0].Medium == MediumAccepted {
 		t.Fatal("a note carried a claim as accepted")
 	}
 

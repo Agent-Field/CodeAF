@@ -135,7 +135,7 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 	if it.State != factory.StateNeedsYou || strings.TrimSpace(it.Question) == "" {
 		return fmt.Errorf("%s is not waiting on you", it.Ref())
 	}
-	qkind := it.QKind
+	qkind, question := it.QKind, it.Question
 	asking := ""
 	if it.Asking != nil {
 		asking = it.Asking.Stage
@@ -186,6 +186,12 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 		loopSay(it, now, "ok", passedLine(ph.Name, ph.Passed))
 	default:
 		setPhaseState(ph, factory.PhasePending, now)
+	}
+	// AN ACCEPT IS RECORDED WHERE IT IS ANSWERED, with who gave it: the
+	// worker that holds the job finishes the step, and its report keeps this
+	// record ([factory.KeepAcceptance]) but never writes one.
+	if qkind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, answer) == factory.ChoiceAccept && ph.Kind != factory.StageGate {
+		factory.AcceptStep(ph, factory.StuckReason(question), factory.AcceptedByOf(answer), now)
 	}
 	// Who was passing it is spent by any answer to the approval.
 	it.Passing = nil
@@ -265,7 +271,7 @@ func AnswerUnheld(it *factory.Item, yes bool, words string, now time.Time) error
 			if !factory.OffersAccept(*it) {
 				return errors.New(sayNotAcceptable)
 			}
-			acceptStored(it, i, factory.StuckReason(it.Question), now)
+			acceptStored(it, i, factory.StuckReason(it.Question), factory.AcceptedByOf(words), now)
 			words = ""
 		default:
 			incomplete := ph.Verification != nil && ph.Verification.State == "incomplete"
@@ -526,9 +532,9 @@ func AcceptRefusal() error { return errors.New(sayNotAcceptable) }
 // as it stands, with what was accepted kept on its result
 // ([factory.AcceptStep]). It answers the line said about it. The held runner
 // makes the same write on its own copy (loop.go's accept).
-func acceptStored(it *factory.Item, i int, why string, now time.Time) string {
+func acceptStored(it *factory.Item, i int, why, by string, now time.Time) string {
 	ph := &it.Stream.Phases[i]
-	what := factory.AcceptStep(ph, why, now)
+	what := factory.AcceptStep(ph, why, by, now)
 	setPhaseState(ph, factory.PhaseDone, now)
 	ph.Left = 0
 	ph.Note = acceptedNote(what)

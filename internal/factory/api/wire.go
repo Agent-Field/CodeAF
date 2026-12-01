@@ -1124,6 +1124,11 @@ type Step struct {
 	// result, cost, tests and model already. A step without it (a pull from a
 	// factory older than the field) is read from result as before.
 	Report *StepResult `json:"report,omitempty"`
+	// Accepted is the step's accept record, on a worker's pull only
+	// ([WorkerJob]): the runner that holds the job rebuilds every earlier
+	// step from the pull, and its Proof carries an accepted failure only from
+	// that record.
+	Accepted *factory.StepAcceptance `json:"accepted,omitempty"`
 }
 
 // StepPassed is who passed an approve step ([Step.Passed]).
@@ -1138,6 +1143,13 @@ type Claim struct {
 	Text     string    `json:"text"`
 	Evidence *Evidence `json:"evidence,omitempty"`
 	Proven   bool      `json:"proven"`
+	// Check is the exact command of the check the claim's evidence ran
+	// ([factory.Claim.Check]); it is the check's ID.
+	Check string `json:"check,omitempty"`
+	// Carried is where the factory carried the claim as accepted from
+	// ([factory.CarryAccepted]). A reader checks it against the job's own
+	// record ([factory.CarriedHolds]); it is never taken on its own word.
+	Carried *factory.CarriedAcceptance `json:"carried,omitempty"`
 }
 
 // Evidence is what shows a claim, in its own medium.

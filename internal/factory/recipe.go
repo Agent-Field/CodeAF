@@ -541,7 +541,7 @@ func judge(s Stage, r StageResult) (met bool, fault string) {
 			}
 			// A failure carried as the owner accepted it on an earlier step
 			// does not count against this one ([CarryAccepted]).
-			if !c.OK && c.Medium != MediumAccepted {
+			if !c.OK && (c.Medium != MediumAccepted || c.Carried.Check == "") {
 				met = false
 			}
 		}

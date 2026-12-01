@@ -436,6 +436,9 @@ type Claim struct {
 	// ran one, as [CheckCommand] writes it. It is what ties a failing claim to
 	// a check the owner accepted ([CarryAccepted]); its text never does.
 	Check string `json:",omitempty"`
+	// Carried is where the factory carried this claim as accepted from
+	// ([CarryAccepted]); zero for every other claim.
+	Carried CarriedAcceptance `json:",omitzero"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN

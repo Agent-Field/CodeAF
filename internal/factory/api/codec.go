@@ -964,7 +964,11 @@ var stockNames = func() map[string]bool {
 func custom(s factory.Stage) bool { return !factory.IsApprove(s) && !stockNames[s.Name] }
 
 func fromClaim(c factory.Claim) Claim {
-	out := Claim{Text: c.Text, Proven: c.OK}
+	out := Claim{Text: c.Text, Proven: c.OK, Check: c.Check}
+	if c.Carried != (factory.CarriedAcceptance{}) {
+		carried := c.Carried
+		out.Carried = &carried
+	}
 	if c.Evidence != "" || c.Medium != "" {
 		out.Evidence = &Evidence{Kind: c.Medium, Ref: c.Evidence}
 	}
@@ -972,7 +976,10 @@ func fromClaim(c factory.Claim) Claim {
 }
 
 func toClaim(c Claim) factory.Claim {
-	out := factory.Claim{Text: c.Text, OK: c.Proven}
+	out := factory.Claim{Text: c.Text, OK: c.Proven, Check: c.Check}
+	if c.Carried != nil {
+		out.Carried = *c.Carried
+	}
 	if c.Evidence != nil {
 		out.Medium, out.Evidence = c.Evidence.Kind, c.Evidence.Ref
 	}
@@ -1452,6 +1459,10 @@ func toPhase(s Step) factory.Phase {
 	}
 	if s.At != nil {
 		p.At = *s.At
+	}
+	if s.Accepted != nil {
+		rec := *s.Accepted
+		p.Accepted = &rec
 	}
 	if s.StartedAt != nil {
 		p.Started = *s.StartedAt

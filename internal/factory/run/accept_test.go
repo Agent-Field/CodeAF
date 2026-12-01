@@ -146,7 +146,7 @@ func TestAcceptOnAJobNoWorkerHolds(t *testing.T) {
 
 func TestAcceptReadsTheGuardsOwnPrefix(t *testing.T) {
 	ph := factory.Phase{Name: "test", Result: &factory.StageResult{Notes: []string{verification.FailurePrefix + " x · failed"}}}
-	if what := factory.AcceptStep(&ph, "", time.Time{}); len(what) != 1 || what[0] != "x · failed" {
+	if what := factory.AcceptStep(&ph, "", factory.AcceptedByOwner, time.Time{}); len(what) != 1 || what[0] != "x · failed" {
 		t.Fatalf("factory and verification disagree on the unresolved-check prefix: %q", what)
 	}
 }

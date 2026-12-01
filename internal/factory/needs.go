@@ -259,7 +259,7 @@ func IsContinue(yes bool, words string) bool {
 func OutOfAttemptsChoice(yes bool, words string) string {
 	w := strings.ToLower(strings.TrimSpace(words))
 	switch {
-	case w == ChoiceAccept:
+	case w == ChoiceAccept || w == ChoiceAcceptManager:
 		return ChoiceAccept
 	case w == ChoiceTryOnceMore || strings.HasPrefix(w, ChoiceTryOnceMore+":") || w == "yes" || (yes && (w == "" || w == "yes")):
 		return ChoiceTryOnceMore

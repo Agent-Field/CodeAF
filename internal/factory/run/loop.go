@@ -1037,7 +1037,7 @@ func (lp *floorLoop) finish(c *loopCtl, i int, name, note string) bool {
 // accept finishes phase i as it stands, on the person's word: what fell
 // short is kept on the step's result as accepted ([factory.AcceptStep]), where
 // later steps' guards, their briefs and the pull request read it.
-func (lp *floorLoop) accept(c *loopCtl, i int, name, why string) bool {
+func (lp *floorLoop) accept(c *loopCtl, i int, name, why, by string) bool {
 	now := lp.r.now()
 	line := ""
 	var kept *factory.StageResult
@@ -1045,7 +1045,7 @@ func (lp *floorLoop) accept(c *loopCtl, i int, name, why string) bool {
 		if it.Stream == nil || i >= len(it.Stream.Phases) {
 			return errors.New("the accepted step is gone")
 		}
-		line = acceptStored(it, i, why, now)
+		line = acceptStored(it, i, why, by, now)
 		if r := it.Stream.Phases[i].Result; r != nil {
 			copied := *r
 			copied.Notes = append([]string(nil), r.Notes...)
@@ -1358,7 +1358,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 		}
 		res = unchangedWrite(st, job, res)
-		res.Claims = factory.CarryAccepted(job.Item, res)
+		res.Claims = factory.CarryAccepted(job.Item, i, res)
 		lp.fold(c, it, st, i, res)
 		// Completed work is recorded before the next step asks for admission.
 		// Optional memory charges cannot turn this phase back into waiting.
@@ -1547,7 +1547,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			switch factory.OutOfAttemptsChoice(a.yes, a.words) {
 			case factory.ChoiceAccept:
-				return lp.accept(c, i, name, factory.StuckReason(q))
+				return lp.accept(c, i, name, factory.StuckReason(q), factory.AcceptedByOf(a.words))
 			case factory.ChoiceSendBack:
 				cur, getErr := lp.r.opts.Store.Get(c.id)
 				if getErr != nil || cur.Stream == nil {
@@ -3469,7 +3469,7 @@ func (lp *floorLoop) reverifyRun(c *loopCtl) {
 			lp.say(c, "fail", ph.Name+" did not finish: "+loopFirstLine(err.Error()))
 			continue
 		}
-		res.Claims = factory.CarryAccepted(job.Item, res)
+		res.Claims = factory.CarryAccepted(job.Item, i, res)
 		lp.fold(c, it, st, i, res)
 		if factory.Met(st, res) {
 			lp.finish(c, i, ph.Name, "")
