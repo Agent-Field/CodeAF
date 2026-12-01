@@ -249,7 +249,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
-	passiveReads  map[passiveRoute]struct{}
+	passiveReads  map[passiveRoute]passiveCredential
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 

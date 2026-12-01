@@ -5533,7 +5533,10 @@ calendar event IDs and times for the current day in the configured timezone.
   runner under the held Factory sign-in and returns `{state: "starting"}`.
   Confirm registration with `factory.runners`. Registration requires a
   Factory that can bind runner credentials to the current device session.
-  Session revocation blocks new leases immediately. If a prior sign-in's
+  Session revocation blocks new leases immediately. The runner checks its
+  bound bearer at `GET /v1/runner/session`, which returns the current
+  `session_id` without updating sign-in activity or settling the floor.
+  If a prior sign-in's
   runner is still stopping, the replacement sign-in returns `busy`.
   An existing worker on this computer may hold the runner lock.
   `factory.runner_join_command {factory}` separately returns

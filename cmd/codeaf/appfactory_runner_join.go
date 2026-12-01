@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
+	"encoding/json"
+	"net/http"
 	"os"
 	"time"
 
@@ -119,10 +120,7 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 				case <-runCtx.Done():
 					return
 				case <-revalidate.C:
-					var live api.Me
-					err := h.readWithCredential(runCtx, row, token, "/v1/me", appFactorySmall, &live)
-					var wire *appwire.Error
-					if (err == nil && (live.SessionID != me.SessionID || !live.RunnerSessionBinding)) || (errors.As(err, &wire) && (wire.Code == appwire.CodeSignedOut || wire.Code == appwire.CodeGitHubExpired)) {
+					if h.runnerSessionEnded(runCtx, row.URL, token, me.SessionID) {
 						cancel()
 						return
 					}
@@ -138,6 +136,21 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 		host.runWorker(runCtx, factoryTarget{row.URL, token}, nil)
 	})
 	return started, nil
+}
+
+func (h *appFactoryHub) runnerSessionEnded(ctx context.Context, origin, token, sessionID string) bool {
+	reply, err := h.send(ctx, origin, token, http.MethodGet, api.RunnerSessionPath, nil, appFactorySmall, nil)
+	if err != nil {
+		return false
+	}
+	switch reply.status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return true
+	case http.StatusOK:
+		var live api.RunnerSession
+		return json.Unmarshal(reply.body, &live) != nil || live.SessionID != sessionID
+	}
+	return false
 }
 
 func (h *appFactoryHub) registeredRunnerSnapshot() *appRegisteredRunner {

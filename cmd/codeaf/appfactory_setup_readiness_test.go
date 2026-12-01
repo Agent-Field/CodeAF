@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -79,12 +80,14 @@ func TestFactoryRunnerRegisterAppearsInRoster(t *testing.T) {
 				if slices.Contains(reads, "used previous worker") {
 					t.Fatal("runner used a previous person's worker credential")
 				}
-				return
+				if slices.Contains(reads, api.RunnerSessionPath) {
+					return
+				}
 			}
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatal("registration did not appear in the Factory roster")
+	t.Fatal("registration and a passive session check did not both reach the Factory")
 }
 
 func TestFactoryRunnerRegisterDoesNotReusePriorSignIn(t *testing.T) {

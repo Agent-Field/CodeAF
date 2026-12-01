@@ -124,6 +124,8 @@ func (h *Handler) workerRoutes() {
 		svc.err = svc.loadRegistry()
 	}
 	h.workers = svc
+	h.markPassiveReadWithCredential(http.MethodGet, api.RunnerSessionPath, h.runnerSessionCredential)
+	h.read(api.RunnerSessionPath, h.runnerSession)
 	h.route("/v1/workers/attach", map[string]http.HandlerFunc{http.MethodPost: h.attachWorker})
 	h.read("/v1/workers/pull", h.pullWorker)
 	h.route("/v1/workers/leases/{lease}/stop-after-step", map[string]http.HandlerFunc{http.MethodGet: h.workerStopAfterStep})
@@ -615,7 +617,9 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnauthorized, "the runner’s parent session has ended")
 			return
 		}
-		if idle && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
+		// A spend denial can clear while the files stay unchanged, including
+		// when UTC rolls into the next month.
+		if idle && orgCapErr == nil && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {

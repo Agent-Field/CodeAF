@@ -46,6 +46,15 @@ const QuotedRetryHeader = "X-Codeaf-Quoted-Retry"
 // WorkerBindSessionHeader limits a registration to the life of its parent sign-in.
 const WorkerBindSessionHeader = "X-Codeaf-Worker-Bind-Session"
 
+// RunnerSessionPath is the passive liveness read for an app runner's parent.
+const RunnerSessionPath = "/v1/runner/session"
+
+// RunnerSession confirms the device session without recording activity.
+type RunnerSession struct {
+	Factory   Factory `json:"factory"`
+	SessionID string  `json:"session_id"`
+}
+
 // WorkerAttach names the machine and its person; consent to unassigned work
 // is explicit and applies only to each named repository.
 type WorkerAttach struct {

@@ -108,7 +108,7 @@ func (h *Handler) loopbackTrusted() bool {
 // credential gives explicit credentials precedence over an open loopback peer.
 func (h *Handler) credential(r *http.Request) (accessSession, bool) {
 	if read := passiveReadOf(r); read != nil {
-		read.credentialOnce.Do(func() { read.session, read.authenticated = h.resolveCredential(r) })
+		read.credentialOnce.Do(func() { read.session, read.authenticated = read.resolve(r) })
 		return read.session, read.authenticated
 	}
 	return h.resolveCredential(r)
