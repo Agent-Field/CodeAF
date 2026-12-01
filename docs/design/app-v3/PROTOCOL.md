@@ -5281,9 +5281,10 @@ A brief quote includes `quote_id`, `price_per_run_usd`, `model`,
 `daily_cap_usd`, `timezone`, `next_run` when scheduled, `expires_at`,
 `rev` and `ledger`. The same settings and revision must be approved on
 configure before the quote expires. A paid call reserves the quoted ceiling
-before connecting. An uncertain charge keeps the reservation. Identical
-input is skipped. Settings with all schedules off require only the current
-revision.
+before connecting. An unconfirmed provider charge keeps the reservation
+and stops scheduled runs until a fresh approval. An overrun records the
+actual debit and also stops scheduled runs. Identical input is skipped.
+Settings with all schedules off require only the current revision.
 
 A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
 `references`, `completed_work_ids`, `order_runs` and `counts`. A brief entry

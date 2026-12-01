@@ -12,6 +12,10 @@ Afi skips unchanged inputs, checks the cap over the last 24 hours and
 limits notes through the day to the number you approved. Turn off all
 schedules to stop future calls.
 
+If the provider cannot confirm the charge, Afi keeps the reserved amount
+and pauses the schedule. Approve a fresh quote to resume. A recorded
+overrun also pauses the schedule and shows the actual charge.
+
 ## Reopen a recorded Today
 
 Today history keeps brief paragraphs, task references, completed work,

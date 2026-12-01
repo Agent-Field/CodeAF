@@ -235,7 +235,19 @@ func (h *Handler) runAfiBrief(ctx context.Context, now time.Time, person string,
 	text, usd, err := h.config.AfiBriefRun(call, key, q.Model, input, approvedPrice)
 	known := usd >= 0 && !math.IsInf(usd, 0) && (err == nil || usd > 0)
 	if !known {
-		return // An uncertain charge keeps its full reservation.
+		// Keep the debit reserved and require a fresh approval after an
+		// unconfirmed provider receipt, even after a scheduler restart.
+		if errors.Is(err, provider.ErrQuoteUnconfirmed) {
+			if saveErr := h.config.Store.EditAfi(person, func(cur *store.AfiViewer) error {
+				if cur.Brief.Quote.ID == q.ID && cur.Brief.Quote.Rev == q.Rev {
+					cur.Brief.Quote.NextRun = time.Time{}
+				}
+				return nil
+			}); saveErr != nil {
+				slog.Error("could not hold unconfirmed Afi brief quote", "quote", q.ID, "error", saveErr)
+			}
+		}
+		return
 	}
 	ceiling := q.RunUSD * (1 + provider.QuoteOverrunMargin)
 	var overrun *factory.AfiQuoteOverrun

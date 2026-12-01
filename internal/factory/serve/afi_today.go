@@ -39,7 +39,7 @@ func (h *Handler) afiBriefGet(w http.ResponseWriter, r *http.Request) {
 			entries = day.Entries
 		}
 	}
-	if q.ID == "" || !h.clock().Before(q.ExpiresAt) || !q.NextRun.Before(q.ExpiresAt) {
+	if q.ID == "" || q.Overrun != nil || !h.clock().Before(q.ExpiresAt) || !q.NextRun.Before(q.ExpiresAt) {
 		q.NextRun = time.Time{}
 	}
 	if q.Space == "" {
