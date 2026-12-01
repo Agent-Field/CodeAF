@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -266,7 +267,7 @@ func (h *Handler) commitChatOutputs(move store.ResourceMove, m chatOutputMove, p
 	if !found {
 		return chatMoveRefusal{http.StatusNotFound, "chat not found"}
 	}
-	if !undo && meta != m.meta {
+	if !undo && !reflect.DeepEqual(meta, m.meta) {
 		return errChatOutputMoveStale
 	}
 	next := m.row
