@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/competence"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -66,7 +67,15 @@ func (b *appBackend) TaskModels() (appwire.TaskModels, error) {
 	if err != nil {
 		return appwire.TaskModels{}, err
 	}
-	return b.taskModelsWire(profile, state), nil
+	out := b.taskModelsWire(profile, state)
+	ctx, cancel := context.WithTimeout(context.Background(), competenceReadWindow)
+	defer cancel()
+	if checked, err := (competence.Reader{}).CheckedWorkerResults(ctx); err == nil {
+		out.Roles.Worker.CheckedResults = &appwire.TaskModelCheckedResults{
+			Passed: checked.Passed, Sample: checked.Passed + checked.Failed,
+		}
+	}
+	return out, nil
 }
 
 // taskModelsWire is the configuration as the wire carries it.
@@ -87,6 +96,11 @@ func (b *appBackend) taskModelsWire(profile string, state config.TaskModelsState
 	}
 	view := func(r config.TaskModelRole) appwire.TaskModelRole {
 		view := appwire.TaskModelRole{Warning: wireWord(r.Warning), EligibleCount: r.Eligible}
+		if rates := r.EligiblePriceRange; rates != nil {
+			view.EligiblePriceRange = &appwire.TaskModelPriceRange{
+				Min: appwire.TaskModelPrice(rates.Min), Max: appwire.TaskModelPrice(rates.Max),
+			}
+		}
 		if r.Pin != nil {
 			view.Pin = &appwire.ModelRef{ID: r.Pin.Model, Provider: r.Pin.Provider}
 		}

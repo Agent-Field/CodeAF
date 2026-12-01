@@ -3746,6 +3746,13 @@ applies at once: the door stops handing chats out and every view another
 computer has of a chat this desktop holds is ended (that computer reads it as the
 chat closing); the desktop's own chats go on and keep what was said.
 
+In `settings.models.get`, a task role can carry `eligible_price_range` with
+`min` and `max`, each `{in_per_m, out_per_m}` in USD per million tokens.
+The extrema are independent for input and output, across eligible, priced
+provider routes for that role. `checked_results` is `{passed, sample}` for a
+role with a readable checked-result history. The ledger currently attributes
+checked work to the worker. Undone and unchecked work stay out of the sample.
+
 An engine whose hello carries the feature `settings.models.auxiliary` adds a
 fourth role to the task models: `roles.auxiliary` in `settings.models.get` (and
 in `settings.changed`'s `task_models`) is `{pin, warning, eligible_count}` like

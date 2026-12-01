@@ -210,9 +210,11 @@ func withTaskModelsAuxiliaryFeature(h Hello, e Engine) Hello {
 // TaskModelRole is one role: its saved pin (null is Auto), what is wrong with
 // it, and how many allowed models Auto could pick for it right now.
 type TaskModelRole struct {
-	Pin           *ModelRef `json:"pin"`
-	Warning       *string   `json:"warning" enum:"pin_not_allowed,provider_unavailable,pin_unknown,no_eligible"`
-	EligibleCount int       `json:"eligible_count"`
+	Pin                *ModelRef                `json:"pin"`
+	Warning            *string                  `json:"warning" enum:"pin_not_allowed,provider_unavailable,pin_unknown,no_eligible"`
+	EligibleCount      int                      `json:"eligible_count"`
+	CheckedResults     *TaskModelCheckedResults `json:"checked_results,omitempty"`
+	EligiblePriceRange *TaskModelPriceRange     `json:"eligible_price_range,omitempty"`
 	// Default is the model an unpinned role runs on because the engine chose
 	// it, not the person: insight's default while its provider is connected
 	// and the allowed models admit it. Absent, an unpinned role follows its
@@ -293,6 +295,20 @@ type TaskModelRow struct {
 type TaskModelPrice struct {
 	InPerM  float64 `json:"in_per_m"`
 	OutPerM float64 `json:"out_per_m"`
+}
+
+// TaskModelPriceRange gives independent input and output rate extrema across
+// the currently eligible routes with a published token rate.
+type TaskModelPriceRange struct {
+	Min TaskModelPrice `json:"min"`
+	Max TaskModelPrice `json:"max"`
+}
+
+// TaskModelCheckedResults counts conclusive results attributed to this role.
+// A sample of zero means a readable ledger with no such evidence.
+type TaskModelCheckedResults struct {
+	Passed int `json:"passed"`
+	Sample int `json:"sample"`
 }
 
 // TaskModelsPatch is settings.models.set's params as the engine reads them:

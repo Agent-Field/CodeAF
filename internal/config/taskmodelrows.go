@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/claudemodel"
+	"math"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/claudemodel"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -40,6 +41,11 @@ import (
 type ModelPrice struct {
 	InPerM  float64
 	OutPerM float64
+}
+
+type TaskModelPriceRange struct {
+	Min ModelPrice
+	Max ModelPrice
 }
 
 // TaskModelRow is one model on one connected provider's route.
@@ -92,9 +98,10 @@ type TaskModelProvider struct {
 
 // TaskModelRole is one role as configured.
 type TaskModelRole struct {
-	Pin      *CrewPin
-	Warning  string
-	Eligible int
+	Pin                *CrewPin
+	Warning            string
+	Eligible           int
+	EligiblePriceRange *TaskModelPriceRange
 	// Default is the model an unpinned role runs on because the engine chose
 	// it. ALWAYS NIL SINCE 2026-11-16: no background seat has an engine-chosen
 	// model any more (internal/roles' background.go); the field stays so the
@@ -469,10 +476,15 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 		role := TaskModelRole{}
 		seen := map[string]bool{}
 		for _, row := range rows {
-			if row.AutoEligible && row.Seats[seat] && !seen[crewroute.Lineage(row.Model.ID)] {
-				seen[crewroute.Lineage(row.Model.ID)] = true
+			if !row.AutoEligible || !row.Seats[seat] {
+				continue
+			}
+			lineage := crewroute.Lineage(row.Model.ID)
+			if !seen[lineage] {
+				seen[lineage] = true
 				role.Eligible++
 			}
+			role.addEligiblePrice(row.Price)
 		}
 		if pin, ok := saved[seat]; ok {
 			role.Pin = &pin
@@ -487,6 +499,21 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	state.Insight = taskInsightRoles(profileDir, providers, rows, &rule, health)
 	state.Providers = taskModelProviders(profileDir, rows, health)
 	return state, rows, nil
+}
+
+func (role *TaskModelRole) addEligiblePrice(price *ModelPrice) {
+	if price == nil || !(price.InPerM >= 0 && price.InPerM < math.Inf(1) && price.OutPerM >= 0 && price.OutPerM < math.Inf(1)) {
+		return
+	}
+	if role.EligiblePriceRange == nil {
+		role.EligiblePriceRange = &TaskModelPriceRange{Min: *price, Max: *price}
+		return
+	}
+	rangeOf := role.EligiblePriceRange
+	rangeOf.Min.InPerM = min(rangeOf.Min.InPerM, price.InPerM)
+	rangeOf.Min.OutPerM = min(rangeOf.Min.OutPerM, price.OutPerM)
+	rangeOf.Max.InPerM = max(rangeOf.Max.InPerM, price.InPerM)
+	rangeOf.Max.OutPerM = max(rangeOf.Max.OutPerM, price.OutPerM)
 }
 
 // TaskAuxiliaryPinAt is the small-jobs model a person chose, read off the
