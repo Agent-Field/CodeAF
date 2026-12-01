@@ -288,3 +288,45 @@ const ModelIDMost = 200
 func ModelID(id string) bool {
 	return utf8.RuneCountInString(id) <= ModelIDMost && !strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r == 0x7f })
 }
+
+// readOnlyWords are the ways a person says a whole ask is to change nothing:
+// read only, make no changes, change nothing, or do not (or without) change
+// anything or any code. A narrower don't (`don't change the public API`) is
+// a constraint on a change, not this.
+var readOnlyWords = regexp.MustCompile(`\bread[- ]?only\b|\bmak(?:e|ing) no (?:code )?changes?\b|\bchange nothing\b|` +
+	`\b(?:do not|don't|dont|without) (?:chang|modify|modifi|edit|touch|writ)(?:e|es|ing)? (?:anything|any (?:code|files?))\b`)
+
+// ReadOnlyAsk says whether words ask for a change to nothing ([readOnlyWords]).
+func ReadOnlyAsk(words string) bool {
+	return readOnlyWords.MatchString(strings.ToLower(strings.ReplaceAll(words, "’", "'")))
+}
+
+// ReadOnlyHoldReason is why [HoldReadOnlyAsk] held a job.
+const ReadOnlyHoldReason = "the ask says to change nothing, and its write step must change something"
+
+// ReadOnlyHeld says whether it waits on [HoldReadOnlyAsk]'s hold.
+func ReadOnlyHeld(it Item) bool {
+	return it.State == StateNeedsYou && it.QKind == QKindAskFirst && it.AskedFirstReason == ReadOnlyHoldReason
+}
+
+// HoldReadOnlyAsk holds a new job whose ask says to change nothing before
+// its write step, which must change something: NO PIPELINE ENDS A RUN WITH NO
+// CHANGE, so the job waits for its person as a start rule holds one (start it
+// anyway, change its pipeline, or drop it). It reports whether it held it.
+func HoldReadOnlyAsk(it *Item) bool {
+	if it.State != StateNew || it.Stream != nil || it.QKind != "" {
+		return false
+	}
+	words := it.Title + "\n" + it.Body
+	if it.Ask != nil {
+		words += "\n" + it.Ask.Text
+	}
+	at := StageIndex(it.Stages, "write")
+	if !ReadOnlyAsk(words) || at < 0 || !it.Stages[at].On {
+		return false
+	}
+	it.State, it.QKind, it.AskedFirstReason = StateNeedsYou, QKindAskFirst, ReadOnlyHoldReason
+	it.Question = "Approval needed: start · " + ReadOnlyHoldReason
+	it.SetStartCheck(CheckAsked)
+	return true
+}

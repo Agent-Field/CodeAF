@@ -665,6 +665,7 @@ func localJob(repo, title, text string, now time.Time, recipe Recipe) (Item, err
 		Stages:           CopyStages(recipe.For(KindIssue)),
 		SelectedPipeline: "default",
 	}
+	HoldReadOnlyAsk(&it)
 	return it, nil
 }
 

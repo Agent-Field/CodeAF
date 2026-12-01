@@ -144,3 +144,21 @@ func TestAddStageSentenceHoldsTheBounds(t *testing.T) {
 		t.Fatalf("two words = %v", err)
 	}
 }
+
+// An ask that says to change nothing at all reads as read only; one that only
+// fences its change does not.
+func TestReadOnlyAskIsAWholeAskToChangeNothing(t *testing.T) {
+	for words, want := range map[string]bool{
+		"Explain the cache. Read only: make no changes.":    true,
+		"Audit the retry paths without changing any code":   true,
+		"Review the docs; don’t modify any files":           true,
+		"Look at the flaky test and change nothing":         true,
+		"Fix the cache expiry; don't change the public API": false,
+		"Add a read-through cache":                          false,
+		"Why does the build fail?":                          false,
+	} {
+		if got := ReadOnlyAsk(words); got != want {
+			t.Errorf("ReadOnlyAsk(%q) = %v; want %v", words, got, want)
+		}
+	}
+}

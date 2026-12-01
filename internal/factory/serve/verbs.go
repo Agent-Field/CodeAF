@@ -1047,6 +1047,26 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// AN ASK THAT SAYS TO CHANGE NOTHING waits for its person before its
+	// write step ([factory.HoldReadOnlyAsk]), and is not started.
+	if h.config.Store != nil {
+		it, err := h.config.Store.Get(id)
+		if h.failed(w, err) {
+			return
+		}
+		held := factory.ReadOnlyHeld(it)
+		if probe := it; !held && factory.HoldReadOnlyAsk(&probe) {
+			if h.failed(w, h.config.Store.Update(id, func(cur *factory.Item) error {
+				held = factory.HoldReadOnlyAsk(cur)
+				return nil
+			})) {
+				return
+			}
+		}
+		if held {
+			body.Autostart = false
+		}
+	}
 	if body.Autostart && h.config.Store != nil {
 		it, err := h.config.Store.Get(id)
 		if h.failed(w, err) || h.failed(w, h.ensureBudget(r, it)) {
