@@ -89,6 +89,8 @@ type ShareProvenance struct {
 	Run     string `json:"run,omitempty"`
 	Turn    string `json:"turn,omitempty"`
 	Call    string `json:"call,omitempty"`
+	Task    string `json:"task,omitempty"`
+	Step    string `json:"step,omitempty"`
 }
 
 // SharePlannedRow is one immutable planned deliverable id for a normalised

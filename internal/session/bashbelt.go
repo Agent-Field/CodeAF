@@ -92,6 +92,7 @@ func (a *Agent) bashBelt() []bare.Tool {
 	tools = append(tools, a.floorTools()...)
 	tools = append(tools, a.harnessTools()...)
 	tools = append(tools, a.subharnessTools()...)
+	// Only workers with an owning conversation and an addressable task can publish.
 	tools = append(tools, a.shareTools()...)
 	tools = append(tools, a.memoryTools()...)
 	tools = append(tools, a.knowledgeTools()...)

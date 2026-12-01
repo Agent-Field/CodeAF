@@ -176,5 +176,5 @@ func init() { session.RegisterRunEngine(engine{}) }
 // engineWorkerOptions are what a chat's run hands each of its workers: where it
 // works, and whose conversation it acts for.
 func engineWorkerOptions(spec session.RunSpec) []WorkerOption {
-	return []WorkerOption{WithWorkspaceURI(spec.WorkspaceURI), WithWorkspaceSet(spec.WorkspaceSet), WithAgentDID(spec.AgentDID), WithConversation(spec.Conversation)}
+	return []WorkerOption{WithWorkspaceURI(spec.WorkspaceURI), WithWorkspaceSet(spec.WorkspaceSet), WithAgentDID(spec.AgentDID), WithConversation(spec.Conversation), func(w *BashWorker) { w.configureShare = spec.ConfigureWorkerShare }}
 }

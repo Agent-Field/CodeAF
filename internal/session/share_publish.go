@@ -52,7 +52,6 @@ type shareTarget struct {
 	reach  []string
 	copies string
 	prov   ShareProvenance
-	task   string
 	// emit is told of every row once it has been found again on the index.
 	emit func(Artifact)
 }
@@ -159,6 +158,10 @@ func (t shareTarget) settle(ctx context.Context, claim *ShareClaim, result Share
 	receipt, err := claim.frozen()
 	if err != nil {
 		result.Status, result.Reason = shareResultBusy, shareRetryCheck
+		return result
+	}
+	if receipt.Provenance.Task != t.prov.Task && receipt.Provenance.Task != "" {
+		result.Status, result.Reason = shareResultConflict, "this operation_id belongs to another task"
 		return result
 	}
 	fresh := false
@@ -354,7 +357,7 @@ func (t shareTarget) row(receipt ShareReceipt, planned SharePlannedRow, file, so
 	identity := file.File
 	now := time.Now().UTC()
 	fact := DeliverableFact{
-		ID: planned.ID, At: now, Turn: prov.Turn, Run: prov.Run, Call: prov.Call, Task: t.task,
+		ID: planned.ID, At: now, Turn: prov.Turn, Run: prov.Run, Call: prov.Call, Task: prov.Task, Step: prov.Step,
 		Origin: DeliverOriginSharedByAgent, File: &identity, Version: "sha256:" + identity.SHA256,
 	}
 	if source.Path != "" {
@@ -367,6 +370,9 @@ func (t shareTarget) row(receipt ShareReceipt, planned SharePlannedRow, file, so
 		// the plan's row and never mints another.
 		media := file.Media
 		media.ID, media.Run, media.Tool, media.Message = NewMediaID(), prov.Run, prov.Call, prov.Turn
+		if prov.Task != "" && prov.Step != "" {
+			media.TaskID, media.StepID = receipt.Session+":"+prov.Task, prov.Step
+		}
 		row.Media = &media
 	}
 	return row

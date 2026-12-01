@@ -62,6 +62,9 @@ func (b *appBackend) QuoteChatPicture(p appwire.ChatPictureQuoteParams) (appwire
 	if err != nil {
 		return appwire.ChatPictureQuote{}, err
 	}
+	if !appOwnsPictureStep(live, transcript, p.TaskID, p.StepID) {
+		return appwire.ChatPictureQuote{}, appwire.Errorf(appwire.CodeBadParams, "choose a known step on a task in this chat")
+	}
 	rev, err := os.Stat(transcript)
 	if err != nil {
 		return appwire.ChatPictureQuote{}, appEngineError(err)
@@ -169,7 +172,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	if _, _, err := b.pictureConversation(a); err != nil {
 		return out, err
 	}
-	if !quote.matchesRevision() {
+	if !quote.matchesRevision() || !appOwnsPictureStep(live, transcript, quote.input.TaskID, quote.input.StepID) {
 		return out, staleChatPicture()
 	}
 	release, err := live.conn.chatPictures.AdmitChatPicture(model, *usd)
@@ -185,6 +188,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	}()
 	receipt := appwire.ChatPictureReceipt{
 		RequestID: rand.Text(), Model: model, Provider: maker, State: appwire.ChatPictureAccepted, EstimatedUSD: *usd,
+		TaskID: quote.input.TaskID, StepID: quote.input.StepID,
 	}
 	entry := appwire.Entry{
 		ID: entryID, Agent: p.Agent, Kind: appwire.EntryReceipt, At: b.now().UTC(),
@@ -223,6 +227,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 		})
 		result := live.conn.chatPictures.RenderChatPicture(ctx, session.ChatPictureRender{
 			ID: receipt.RequestID, Model: model, Endpoint: maker, Args: args, References: refs, ChatLimit: chatLimit,
+			TaskID: receipt.TaskID, StepID: receipt.StepID,
 		})
 		actual = result.ActualUSD
 		if overrun != nil {

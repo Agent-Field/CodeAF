@@ -121,7 +121,8 @@ func (a *Agent) holdProgramCeilings(run *beltRun, spec RunSpec) {
 // the working copy its workers share, the run's own words, the conversation's
 // two limits, and the provider its workers are seated on.
 type RunSpec struct {
-	SinglePart bool
+	ConfigureWorkerShare func(*Config, string, func() int)
+	SinglePart           bool
 	// AgentDID is the conversation's agent DID, which each run worker hangs its
 	// task's fragment from (internal/run's workerDID). Empty names nobody.
 	AgentDID string
@@ -1207,17 +1208,18 @@ func (a *Agent) beltRunSpec(run *beltRun, brief string) RunSpec {
 		admission = newRunAdmission(a.config.TaskMaxLoad, a.config.TaskMinFreeMB, a.config.ProfileDir, a.graph().lanes)
 	}
 	return RunSpec{
-		Store:        run.store,
-		AgentDID:     a.config.agentDID,
-		Workspace:    run.workspace,
-		WorkspaceURI: run.tree.workerWorkspaceURI(),
-		Title:        run.title,
-		Brief:        brief,
-		WorkspaceSet: cloneWorkspaceSet(run.tree.workspaceSet),
-		Slots:        a.config.TaskParallel,
-		CostUSD:      cost,
-		CostCeiling:  run.liveCostCeiling(),
-		Elapsed:      wallLeft,
+		Store:                run.store,
+		ConfigureWorkerShare: a.beltWorkerShare(run),
+		AgentDID:             a.config.agentDID,
+		Workspace:            run.workspace,
+		WorkspaceURI:         run.tree.workerWorkspaceURI(),
+		Title:                run.title,
+		Brief:                brief,
+		WorkspaceSet:         cloneWorkspaceSet(run.tree.workspaceSet),
+		Slots:                a.config.TaskParallel,
+		CostUSD:              cost,
+		CostCeiling:          run.liveCostCeiling(),
+		Elapsed:              wallLeft,
 		// The step cap a node of this session's own tree carries, so a run
 		// worker and a node worker stop at the same figure.
 		StepsPerTask: taskMaxSteps,

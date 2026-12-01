@@ -2669,6 +2669,7 @@ type Config struct {
 	// whose. It is set only by the conversation that owns the task graph, when it
 	// builds the worker ([Agent.deliverSinkLocked]); a worker never sets its own.
 	deliverSink *deliverableSink
+	workerShare func(ShareProvenance) (shareTarget, bool)
 	// ownSpace marks a worker standing in THE CONVERSATION'S OWN SPACE rather
 	// than in a project: an owned conversation's work/ repository, or a worktree
 	// cut from it (task_run.go's standingInOwnSpace). One line of the prompt

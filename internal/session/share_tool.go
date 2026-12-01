@@ -63,6 +63,9 @@ func (a *Agent) shareTools() []bare.Tool {
 
 // mayShare is the presence predicate: an index and a session to record under.
 func (a *Agent) mayShare() bool {
+	if a.config.workerShare != nil {
+		return true
+	}
 	if a.config.InTask {
 		sink := a.config.deliverSink
 		return sink != nil && sink.node != nil && sink.index != "" && sink.session != ""
@@ -88,6 +91,9 @@ func (a *Agent) shareDeliverable(ctx context.Context, operationID string, paths 
 // shareTarget is where this call records, from the actual dispatch authority.
 func (a *Agent) shareTarget(ctx context.Context) (shareTarget, bool) {
 	prov := ShareProvenance{Run: runIdentity(ctx), Call: callIDFrom(ctx)}
+	if a.config.workerShare != nil {
+		return a.config.workerShare(prov)
+	}
 	if a.config.InTask {
 		return a.taskShareTarget(prov)
 	}
@@ -114,9 +120,10 @@ func (a *Agent) taskShareTarget(prov ShareProvenance) (shareTarget, bool) {
 		prov.Turn = source.ID
 	}
 	owner := sink.owner
+	prov.Task, prov.Step = strconv.FormatUint(sink.node.id, 10), prov.Call
 	target := shareTarget{
 		index: sink.index, session: sink.session, base: sink.dir, roots: owner.deliverableRoots(),
-		prov: prov, task: strconv.FormatUint(sink.node.id, 10), emit: owner.emitShared,
+		prov: prov, emit: owner.emitShared,
 	}
 	if !sink.inPlace() && strings.TrimSpace(owner.config.Place.Dir) != "" {
 		// The worker's tree is not the owner's to keep: a file there is copied

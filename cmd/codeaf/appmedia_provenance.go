@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -68,8 +67,7 @@ func (b *appBackend) mediaTaskProvenance(ctx context.Context, agent, owner strin
 		}
 		title := task.Title
 		hasJournalSteps := len(task.Steps) != 0
-		matches := func(step session.AppTaskStep) bool { return step.Call == out.StepID }
-		if live != nil && !slices.ContainsFunc(task.Steps, matches) {
+		if live != nil && appMediaStepIndex(task.Steps, out.StepID) == -1 {
 			if active, ok := live.LiveTaskMediaPage(number); ok {
 				task = active
 				task.StepsKnown = active.StepsKnown && !hasJournalSteps
@@ -82,21 +80,51 @@ func (b *appBackend) mediaTaskProvenance(ctx context.Context, agent, owner strin
 			return
 		}
 		out.TaskTitle = clipUTF8Bytes(redact.Secrets(strings.TrimSpace(title)), 240)
-		ordinal := 0
-		for i, step := range task.Steps {
-			if step.Call != out.StepID {
-				continue
-			}
-			if ordinal != 0 {
-				return
-			}
-			ordinal = i + 1
-		}
-		if ordinal != 0 {
-			out.StepTitle = clipUTF8Bytes(redact.Secrets(appStepTitle(task.Steps[ordinal-1])), 240)
+		if at := appMediaStepIndex(task.Steps, out.StepID); at >= 0 {
+			out.StepTitle = clipUTF8Bytes(redact.Secrets(appStepTitle(task.Steps[at])), 240)
 			if task.StepsKnown {
-				out.StepOrdinal, out.StepCount = ordinal, len(task.Steps)
+				out.StepOrdinal, out.StepCount = at+1, len(task.Steps)
 			}
 		}
 	}, endRead
+}
+
+// appMediaStepIndex distinguishes a miss (-1) from conflicting matches (-2).
+func appMediaStepIndex(steps []session.AppTaskStep, id string) int {
+	found := -1
+	for i, step := range steps {
+		if id != step.Call && id != step.ID {
+			continue
+		}
+		if found >= 0 {
+			return -2
+		}
+		found = i
+	}
+	return found
+}
+
+func appOwnsPictureStep(live *appLive, transcript, task, step string) bool {
+	if task == "" && step == "" {
+		return true
+	}
+	owner, local, ok := appSplitID(task)
+	number, err := strconv.ParseUint(local, 10, 64)
+	if !ok || err != nil || number == 0 || step == "" || owner != appAgentID(transcript) || task != appTaskID(owner, number) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), appMediaGetTime)
+	defer cancel()
+	pages := session.ReadTaskMediaPages(ctx, transcript)
+	if pages == nil {
+		return false
+	}
+	if at := appMediaStepIndex(pages(number).Steps, step); at != -1 {
+		return at >= 0 && ctx.Err() == nil
+	}
+	if reader := live.conn.mediaTasks; reader != nil && ctx.Err() == nil {
+		page, ok := reader.LiveTaskMediaPage(number)
+		return ok && appMediaStepIndex(page.Steps, step) >= 0 && ctx.Err() == nil
+	}
+	return false
 }

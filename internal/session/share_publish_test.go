@@ -468,7 +468,7 @@ func TestShareAppendRefusesRatherThanDropsAndEndsAPartialTail(t *testing.T) {
 }
 
 // shareWorker is a task worker built the way the owning conversation builds
-// one, standing in its own worktree, with the share verb off its own belt.
+// one, standing in its own worktree.
 func shareWorker(t *testing.T, w *taskWorld) *Agent {
 	t.Helper()
 	worker, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
@@ -518,7 +518,7 @@ func TestShareFromATaskBranchSnapshotsIntoTheOwningConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 		fact := row.Fact
-		if row.Artifact.Session != w.sessionID || fact.Task != strconv.FormatUint(w.node.id, 10) || fact.Turn != "scope#3" || fact.Call != "call-worker" {
+		if row.Artifact.Session != w.sessionID || fact.Task != strconv.FormatUint(w.node.id, 10) || fact.Turn != "scope#3" || fact.Call != "call-worker" || fact.Step != "call-worker" {
 			t.Fatalf("worker row is not the conversation's under the node: %+v", fact)
 		}
 		original := filepath.Join(w.worktree, filepath.Base(file.Path))
@@ -545,7 +545,7 @@ func TestShareFromATaskBranchSnapshotsIntoTheOwningConversation(t *testing.T) {
 		}
 		if file.Media != "" {
 			source, err := FindMedia(w.index, w.sessionID, file.Media, shareSoon())
-			if err != nil || source.Fact.Origin != MediaShared || ResolveMedia(source, w.owner.deliverableRoots()).State != MediaAvailable {
+			if err != nil || source.Fact.Origin != MediaShared || source.Fact.TaskID != (TaskRef{Session: w.sessionID, ID: w.node.id}).String() || source.Fact.StepID != "call-worker" || ResolveMedia(source, w.owner.deliverableRoots()).State != MediaAvailable {
 				t.Fatalf("the shared picture is not an available media source: %+v %v", source.Fact, err)
 			}
 		}
