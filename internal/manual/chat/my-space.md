@@ -64,3 +64,5 @@ can each restrict reads. The agent must pass every scope. The organization
 Library collection is `organization-library`. A restricted agent opens fresh model
 context for each turn and checks its scope at dispatch. Its workstream tools check
 file and repository scope, with web, recall and connector access disabled.
+Additional files named in a quoted retry must remain within both the project
+and inherited file allowlists.
