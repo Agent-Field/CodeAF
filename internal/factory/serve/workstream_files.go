@@ -601,7 +601,11 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	status := http.StatusCreated
-	files, err := h.config.Store.EditWorkstreamFiles(ws.ID, now.Format(time.RFC3339Nano), func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
+	var receipt *store.FileCreationReceipt
+	if call, ok := afiCallOf(r); ok && call.agent == "afi" && call.turn != "" {
+		receipt = &store.FileCreationReceipt{Person: v.Handle, Chat: call.chat, Turn: call.turn, UndoUntil: now.Add(taskDeleteUndo)}
+	}
+	files, err := h.config.Store.EditWorkstreamFilesWithReceipt(ws.ID, now.Format(time.RFC3339Nano), receipt, func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
 		if !liveFolder(files, f.Folder) {
 			return nil, false, errFileFolder
 		}

@@ -23,7 +23,7 @@ func (h *Handler) afiTurnEffects(w http.ResponseWriter, r *http.Request, ws fact
 	if !ok {
 		return nil, false
 	}
-	receipts, err := h.config.Store.TurnTaskEffects(ws.ID, v.Handle, chat, r.PathValue("turn"))
+	receipts, err := h.config.Store.TurnEffects(ws.ID, v.Handle, chat, r.PathValue("turn"))
 	if h.failed(w, err) {
 		return nil, false
 	}
@@ -33,7 +33,7 @@ func (h *Handler) afiTurnEffects(w http.ResponseWriter, r *http.Request, ws fact
 	}
 	effects := make([]api.TurnEffect, 0, len(receipts))
 	for _, receipt := range receipts {
-		effects = append(effects, api.TurnEffect{Kind: "task", ID: receipt.ID, Rev: receipt.Rev, UndoUntil: receipt.UndoUntil, Actions: []string{}})
+		effects = append(effects, api.TurnEffect{Kind: receipt.Kind, ID: receipt.ID, Rev: receipt.Rev, UndoUntil: receipt.UndoUntil, Actions: []string{}})
 	}
 	return effects, true
 }
@@ -55,7 +55,7 @@ func (h *Handler) getAfiTurnEffects(w http.ResponseWriter, r *http.Request) {
 		for i := range effects {
 			e := &effects[i]
 			task, found := findTask(tasks, e.ID)
-			if found && task.Rev == e.Rev && undoableTurnTask(task, tasks) &&
+			if e.Kind == "task" && found && task.Rev == e.Rev && undoableTurnTask(task, tasks) &&
 				factory.MayStop(task, taskActor(v, ws)) && h.clock().Before(e.UndoUntil) {
 				e.Actions = append(e.Actions, "undo")
 			}
@@ -96,6 +96,8 @@ func (h *Handler) undoAfiTurn(w http.ResponseWriter, r *http.Request) {
 			outcome.Status, outcome.Message = http.StatusPreconditionFailed, "Expected the creation revision"
 		case !h.clock().Before(effect.UndoUntil):
 			outcome.Status, outcome.Message = http.StatusConflict, "The undo deadline has passed"
+		case effect.Kind != "task":
+			outcome.Status, outcome.Message = http.StatusConflict, errTurnUndoUnavailable.Error()
 		default:
 			req := r.Clone(r.Context())
 			req.SetPathValue("tid", obj.ID)

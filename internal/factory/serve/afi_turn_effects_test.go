@@ -58,3 +58,32 @@ func TestAfiTurnUndoChecksDeadlineAndCreationRevision(t *testing.T) {
 	}
 	o.do(t, "mia", "GET", base+"/tasks/"+expired.ID, -1, nil, 200, nil)
 }
+
+func TestAfiTurnRecordsCreatedDocument(t *testing.T) {
+	o := newWSOrg(t)
+	ws, _, _, _ := o.orgScene(t)
+	turnID := make(chan string, 1)
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		turnID <- turn.Turn
+		_, err := turn.Door.WritePage(ctx, "", "Runbook", "Check the deployment status.")
+		if err != nil {
+			t.Error(err)
+		}
+		return AgentTurnEnd{}, err
+	})
+	base := "/v1/workstreams/" + ws.ID + "/agent"
+	o.do(t, "mia", "POST", base+"/messages", -1, api.AgentMessageNew{Text: "Make a runbook."}, 202, nil)
+	o.settle()
+	path := base + "/turns/" + <-turnID
+	var effects api.TurnEffects
+	o.do(t, "mia", "GET", path+"/effects", -1, nil, 200, &effects)
+	if len(effects.Effects) != 1 || effects.Effects[0].Kind != "document" || effects.Effects[0].Rev < 1 || len(effects.Effects[0].Actions) != 0 {
+		t.Fatalf("effects = %+v", effects)
+	}
+	e := effects.Effects[0]
+	var undo api.TurnUndoResult
+	o.do(t, "mia", "POST", path+"/undo", -1, api.TurnUndo{Objects: []api.TurnUndoObject{{ID: e.ID, Rev: &e.Rev}}}, 200, &undo)
+	if len(undo.Outcomes) != 1 || undo.Outcomes[0].Status != 409 {
+		t.Fatalf("undo = %+v", undo)
+	}
+}
