@@ -1561,9 +1561,9 @@ stop or move it".
 | `afi.permissions.set` | `action:"task_edits", mode, rev` | Updated policy and audit ID |
 | `afi.preferences.get` | none | Viewer tone, brief length and revision |
 | `afi.preferences.set` | `tone, brief_length, rev` | Updated reply preferences |
-| `follows.list` | none | The viewer's visible task subscriptions in `{follows}` |
-| `follows.set` | `kind:"task", id, on, rev` | Subscription, current revision and read position |
-| `follows.changes` | `kind:"task", id` | Subscription and unread thread changes |
+| `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
+| `follows.set` | `kind, id, on, rev, seen?` | Subscription, current revision and read position |
+| `follows.changes` | `kind, id` | Subscription and unread thread changes |
 | `follows.summary.quote` | `kind:"task", id, model, rev` | Estimate with quote ID, revision and expiry |
 | `follows.summary.get` | `kind:"task", id, quote_id, approved, rev` | Cached or newly generated prose, revision and charged spend |
 | `work.next_attention` | none | The viewer's next item in `{next?}` |

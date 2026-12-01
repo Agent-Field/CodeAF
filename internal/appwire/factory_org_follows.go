@@ -1,6 +1,7 @@
 package appwire
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 
@@ -26,11 +27,13 @@ func (p followObjectParams) path() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if p.Kind != "task" {
-		return "", Errorf(CodeBadParams, "kind must be task")
+	switch p.Kind {
+	case "task", "project", "page", "document":
+	default:
+		return "", Errorf(CodeBadParams, "kind must be task, project, page or document")
 	}
 	id, err := orgSegment("id", p.ID)
-	return base + "/follows/task/" + url.PathEscape(id), err
+	return base + "/follows/" + p.Kind + "/" + url.PathEscape(id), err
 }
 
 func init() {
@@ -42,7 +45,7 @@ func init() {
 	const set = "follows.set"
 	type setParams struct {
 		followObjectParams
-		api.TaskFollow
+		api.ObjectFollowSet
 		Rev *int `json:"rev"`
 	}
 	methods[set] = orgMethod[setParams, api.Follow](set, func(p setParams) (OrgRequest, error) {
@@ -54,10 +57,17 @@ func init() {
 			return OrgRequest{}, Errorf(CodeBadParams, "rev and on are required")
 		}
 		rev, err := orgRev(*p.Rev, true)
-		return OrgRequest{Method: http.MethodPut, Path: path, Body: p.TaskFollow, IfMatch: rev}, err
+		var body any = p.ObjectFollowSet
+		if p.Kind == "task" {
+			if p.Seen {
+				return OrgRequest{}, Errorf(CodeBadParams, "open the task thread to mark its changes seen")
+			}
+			body = p.TaskFollow
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path, Body: body, IfMatch: rev}, err
 	})
 	const changes = "follows.changes"
-	methods[changes] = orgMethod[followObjectParams, api.FollowChanges](changes, func(p followObjectParams) (OrgRequest, error) {
+	methods[changes] = orgMethod[followObjectParams, json.RawMessage](changes, func(p followObjectParams) (OrgRequest, error) {
 		path, err := p.path()
 		return OrgRequest{Method: http.MethodGet, Path: path + "/changes"}, err
 	})
@@ -66,6 +76,9 @@ func init() {
 		Rev *int `json:"rev"`
 	}
 	request := func(p summaryParams, suffix string, body any) (OrgRequest, error) {
+		if p.Kind != "task" {
+			return OrgRequest{}, Errorf(CodeBadParams, "summary kind must be task")
+		}
 		path, err := p.path()
 		if err != nil {
 			return OrgRequest{}, err

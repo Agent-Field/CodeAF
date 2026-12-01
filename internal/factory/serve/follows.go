@@ -14,6 +14,8 @@ func (h *Handler) followRoutes() {
 	h.route("/v1/workstreams/{id}/follows", map[string]http.HandlerFunc{http.MethodGet: h.listFollows})
 	h.route("/v1/workstreams/{id}/follows/task/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.setFollow})
 	h.route("/v1/workstreams/{id}/follows/task/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.followChanges})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}", map[string]http.HandlerFunc{http.MethodPut: h.objectFollow})
+	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/changes", map[string]http.HandlerFunc{http.MethodGet: h.objectFollowChanges})
 }
 
 func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool) api.Follow {
@@ -29,7 +31,11 @@ func (h *Handler) listFollows(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	out := api.Follows{Follows: []api.Follow{}}
+	objects, err := h.visibleObjectFollows(ws, v.Handle)
+	if h.failed(w, err) {
+		return
+	}
+	out := api.Follows{Follows: objects}
 	if len(positions) == 0 {
 		h.write(w, http.StatusOK, out)
 		return

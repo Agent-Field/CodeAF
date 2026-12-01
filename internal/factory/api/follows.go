@@ -1,8 +1,9 @@
 package api
 
 import (
-	"github.com/Agent-Field/codeaf/internal/factory"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 type Follow struct {
@@ -46,4 +47,21 @@ type FollowSummaryResult struct {
 	Model string  `json:"model"`
 	Prose string  `json:"prose"`
 	USD   float64 `json:"usd"`
+}
+
+type ObjectFollowSet struct {
+	TaskFollow
+	Seen bool `json:"seen,omitempty"`
+}
+
+type FollowObjectChange struct {
+	Rev     int    `json:"rev"`
+	Version int    `json:"version,omitempty"`
+	At      string `json:"at"`
+	Kind    string `json:"kind"`
+}
+
+type FollowObjectChanges struct {
+	Follow
+	Changes []FollowObjectChange `json:"changes"`
 }
