@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -129,4 +130,45 @@ func (st *Store) OrgMentionInbox(viewer string, after int) (factory.OrgMentionIn
 		out.NextCursor = n.Cursor
 	}
 	return out, rows.Err()
+}
+
+var (
+	ErrOrgMessageGone   = errors.New("message not found")
+	ErrOrgMessageSender = errors.New("only the sender can dismiss a link preview")
+)
+
+func (st *Store) DismissOrgUnfurl(viewer, peer, id string, expected int) (factory.OrgDirectMessage, error) {
+	var msg factory.OrgDirectMessage
+	a, b := directPair(viewer, peer)
+	err := st.wsTx(func(tx *sql.Tx) error {
+		var doc []byte
+		err := tx.QueryRow(`SELECT doc FROM org_direct_messages WHERE id = ? AND first = ? AND second = ?`, id, a, b).Scan(&doc)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrOrgMessageGone
+		}
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(doc, &msg); err != nil {
+			return err
+		}
+		if msg.Sender != viewer {
+			return ErrOrgMessageSender
+		}
+		if msg.Revision != expected {
+			return ErrPartStale
+		}
+		if msg.UnfurlDismissed {
+			return nil
+		}
+		msg.UnfurlDismissed = true
+		msg.Revision++
+		doc, err = json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE org_direct_messages SET doc = ? WHERE id = ?`, doc, id)
+		return err
+	})
+	return msg, err
 }

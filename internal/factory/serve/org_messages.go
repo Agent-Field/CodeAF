@@ -12,22 +12,22 @@ import (
 )
 
 func (h *Handler) orgMessageMember(r *http.Request, handle string) bool {
-	return handle != "" && (handle == h.operatorLogin(r) || h.isMember(handle))
+	return handle != "" && h.teamAllows(handle) && (handle == h.operatorLogin(r) || h.isMember(handle))
 }
 
 func (h *Handler) orgMessageCaller(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if !h.requireVerb(w, h.spacesServed()) {
 		return "", false
 	}
-	viewer, err := h.wsViewer(r)
-	if h.failed(w, err) {
-		return "", false
+	session, ok := h.credential(r)
+	if ok && session.profile != nil {
+		handle := factory.NormalizeHandle(session.profile.Handle)
+		if h.orgMessageMember(r, handle) {
+			return handle, true
+		}
 	}
-	if viewer.Solo || viewer.Agent != nil || !viewer.Member || !h.orgMessageMember(r, viewer.Handle) {
-		h.fail(w, http.StatusForbidden, "sign in as an organization member")
-		return "", false
-	}
-	return viewer.Handle, true
+	h.fail(w, http.StatusForbidden, "sign in as an organization member")
+	return "", false
 }
 
 func (h *Handler) orgDirectPair(w http.ResponseWriter, r *http.Request) (string, string, bool) {

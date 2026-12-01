@@ -9,13 +9,14 @@ type OrgMessageSend struct {
 }
 
 type OrgDirectMessage struct {
-	ID        string    `json:"id"`
-	Sender    string    `json:"sender"`
-	Recipient string    `json:"recipient"`
-	Text      string    `json:"text"`
-	Mentions  []string  `json:"mentions,omitempty"`
-	SentAt    time.Time `json:"sent_at"`
-	Revision  int       `json:"revision"`
+	ID              string    `json:"id"`
+	Sender          string    `json:"sender"`
+	Recipient       string    `json:"recipient"`
+	Text            string    `json:"text"`
+	Mentions        []string  `json:"mentions,omitempty"`
+	SentAt          time.Time `json:"sent_at"`
+	Revision        int       `json:"revision"`
+	UnfurlDismissed bool      `json:"unfurl_dismissed,omitempty"`
 }
 
 type OrgDirectThread struct {

@@ -9,6 +9,7 @@ func TestOrgDirectMessagesArePrivateAndRevisioned(t *testing.T) {
 	o := newWSOrg(t)
 	path := "/v1/messages/direct/mia"
 	body := json.RawMessage(`{"text":"Can you review this?"}`)
+	o.request(t, "GET", path, "operator-secret", nil, 403, nil)
 	o.do(t, "santosh", "POST", path, -1, body, 428, nil)
 	o.do(t, "santosh", "POST", "/v1/messages/direct/someone", 0, body, 404, nil)
 	o.do(t, "santosh", "POST", path, 0, body, 201, nil)
