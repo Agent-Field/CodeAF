@@ -115,17 +115,20 @@ func (st *Store) OrgMentionInbox(viewer string, after int) (factory.OrgMentionIn
 	if err != nil || db == nil {
 		return out, err
 	}
-	rows, err := db.Query(`SELECT seq, message_id, sender FROM org_message_mentions
-		WHERE recipient = ? AND seq > ? ORDER BY seq LIMIT ?`, viewer, after, orgMessagePage)
+	// The page cursor counts only this recipient's rows. The shared sequence
+	// is useful for ordering, but could reveal activity in other inboxes.
+	rows, err := db.Query(`SELECT message_id, sender FROM org_message_mentions
+		WHERE recipient = ? ORDER BY seq LIMIT ? OFFSET ?`, viewer, orgMessagePage, after)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var n factory.OrgMentionNotification
-		if err := rows.Scan(&n.Cursor, &n.MessageID, &n.Sender); err != nil {
+		if err := rows.Scan(&n.MessageID, &n.Sender); err != nil {
 			return out, err
 		}
+		n.Cursor = after + len(out.Notifications) + 1
 		out.Notifications = append(out.Notifications, n)
 		out.NextCursor = n.Cursor
 	}

@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 )
 
@@ -45,17 +46,28 @@ func TestOrgMentionDeliveryFollowsCommittedVisibleMessage(t *testing.T) {
 	if len(sent.Message.Mentions) != 1 || sent.Message.Mentions[0] != "mia" {
 		t.Fatalf("committed typed mentions: %+v", sent)
 	}
+	o.do(t, "santosh", "POST", "/v1/messages/direct/abir", 0, json.RawMessage(`{"text":"For Abir","mentions":["abir"]}`), 201, nil)
+	o.do(t, "santosh", "POST", path, 1, body, 201, nil)
+	restartAccessOrg(t, o)
 	var got struct {
+		NextCursor    int `json:"next_cursor"`
 		Notifications []struct {
 			MessageID string `json:"message_id"`
 			Sender    string
 		}
 	}
 	o.do(t, "mia", "GET", inbox, -1, nil, 200, &got)
-	if len(got.Notifications) != 1 || got.Notifications[0].MessageID != sent.Message.ID || got.Notifications[0].Sender != "santosh" {
+	if len(got.Notifications) != 2 || got.Notifications[0].MessageID != sent.Message.ID || got.Notifications[0].Sender != "santosh" {
 		t.Fatalf("recipient notifications: %+v", got)
 	}
-	o.do(t, "abir", "GET", inbox, -1, nil, 200, &got)
+	if got.NextCursor != 2 {
+		t.Fatalf("recipient-only cursor = %d, want 2", got.NextCursor)
+	}
+	o.do(t, "mia", "GET", inbox+"?cursor="+strconv.Itoa(got.NextCursor), -1, nil, 200, &got)
+	if len(got.Notifications) != 0 {
+		t.Fatalf("notification repeated after its cursor: %+v", got)
+	}
+	o.do(t, "owner", "GET", inbox, -1, nil, 200, &got)
 	if len(got.Notifications) != 0 {
 		t.Fatalf("other member notifications: %+v", got)
 	}

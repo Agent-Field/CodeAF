@@ -108,6 +108,7 @@ func TestOrgAgentLinkDismissalStaysWithThePrivateMessage(t *testing.T) {
 	o.do(t, "santosh", "DELETE", path, 0, nil, 404, nil)
 	o.do(t, "mia", "DELETE", path, 0, nil, 200, nil)
 	o.do(t, "mia", "DELETE", path, 0, nil, 409, nil)
+	restartAccessOrg(t, o)
 	var read struct {
 		Entries []struct {
 			Turn            string
