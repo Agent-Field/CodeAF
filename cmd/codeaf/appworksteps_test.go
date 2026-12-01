@@ -277,3 +277,13 @@ func TestTaskShareStepUsesDisplayCopyInsteadOfItsReceipt(t *testing.T) {
 		t.Fatalf("task share step = %+v", steps)
 	}
 }
+
+func TestChatShareHistoryUsesDisplayCopy(t *testing.T) {
+	const receipt = `{"operation_id":"share-internal","status":"accepted"}`
+	rows := appEntriesOf("chat", []session.DisplayEntry{{
+		Role: "tool", Tool: "share_deliverable", CallID: "call", Args: receipt, Hint: receipt, Output: receipt,
+	}}, time.Time{}, nil)
+	if len(rows) != 1 || rows[0].Title != "Share deliverable" || rows[0].Detail != "" || rows[0].Summary != "" {
+		t.Fatalf("share history = %+v", rows)
+	}
+}

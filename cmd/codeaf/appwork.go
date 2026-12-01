@@ -815,7 +815,7 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 	}
 	entry.ToolFacts = appStepFacts(step)
 	entry.ToolFacts.Task = task
-	if step.Tool == "share_deliverable" {
+	if step.Tool == appShareTool {
 		// The share outcome is already carried by OK. Its raw receipt
 		// includes internal operation IDs and should not become display copy.
 		entry.Detail = ""
@@ -828,7 +828,7 @@ func appTaskStepEntry(agent, task string, step session.AppTaskStep, at int, now 
 // appStepTitle is the one line the row shows for a step: what it was asked to
 // do where the record kept that, and the call's own gloss otherwise.
 func appStepTitle(step session.AppTaskStep) string {
-	if step.Tool == "share_deliverable" || step.Source == session.AppStepTrajectory && step.Tool != "" && step.Tool != "bash" {
+	if step.Tool == appShareTool || step.Source == session.AppStepTrajectory && step.Tool != "" && step.Tool != "bash" {
 		return appStepActionTitle(step)
 	}
 	for _, said := range []string{step.Command, step.Target, step.Text} {
@@ -839,11 +839,16 @@ func appStepTitle(step session.AppTaskStep) string {
 	return step.Tool
 }
 
+const (
+	appShareTool  = "share_deliverable"
+	appShareTitle = "Share deliverable"
+)
+
 // Compact labels come from the registered action, without its arguments,
 // command, result, or tool identifier.
 func appStepActionTitle(step session.AppTaskStep) string {
-	if step.Tool == "share_deliverable" {
-		return "Share deliverable"
+	if step.Tool == appShareTool {
+		return appShareTitle
 	}
 	if title := appActionTitles[session.ActionCategoryForTool(step.Tool)]; title != "" {
 		return title

@@ -3364,13 +3364,15 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			b.locked(func() { live.steps++ })
 			endThought()
 			sayReply(appwire.EntryUpdate)
-			title := redact.Secrets(tui3.ToolTitle(event.Tool, event.Args, event.Hint))
+			title := appChatToolTitle(event.Tool, event.Args, event.Hint)
 			titles[event.CallID] = title
 			if a.hosted == nil {
 				b.stepMoved(a, live, title)
 			}
 			row := b.callBegan(a, id, turn, event, title)
-			row.Summary = event.Hint
+			if event.Tool != appShareTool {
+				row.Summary = event.Hint
+			}
 			live.sayTool(row)
 		case session.EventToolOutput:
 			b.callOutput(a, id, live, event)
@@ -3391,7 +3393,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			summary = redact.Secrets(summary)
 			title := titles[event.CallID]
 			if title == "" {
-				title = redact.Secrets(tui3.ToolTitle(event.Tool, event.Args, ""))
+				title = appChatToolTitle(event.Tool, event.Args, "")
 			}
 			live.sayTool(b.callEnded(a, id, turn, event, title, summary, appDetail(summary), succeeded))
 			b.noteContext(a, live)
@@ -3402,7 +3404,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			}
 		case session.EventConsentAllowed:
 			receipt := appwire.Entry{ID: "ra" + event.CallID, Agent: id, Turn: turn, At: b.now(), Kind: appwire.EntryReceipt,
-				Text: "Allowed automatically · " + tui3.ToolTitle(event.Tool, event.Args, "") + " · you always allow " + event.Rule,
+				Text: "Allowed automatically · " + appChatToolTitle(event.Tool, event.Args, "") + " · you always allow " + event.Rule,
 				Why:  "Matches your rule " + event.Rule + " in Settings › Permissions"}
 			_ = b.keepAppEntry(a, receipt, event.CallID)
 			live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: receipt})
@@ -4515,6 +4517,13 @@ func appEntriesOf(agent string, items []session.DisplayEntry, at time.Time, mark
 	return entries
 }
 
+func appChatToolTitle(tool, args, hint string) string {
+	if tool == appShareTool {
+		return appShareTitle
+	}
+	return redact.Secrets(tui3.ToolTitle(tool, args, hint))
+}
+
 // appDressTool writes a tool entry's title, summary and detail line, which
 // are the costly part of an entry: each is redacted. Any other entry is left
 // as it is.
@@ -4522,7 +4531,10 @@ func appDressTool(entry *appwire.Entry, item session.DisplayEntry) {
 	if entry.Kind != appwire.EntryTool {
 		return
 	}
-	entry.Title = redact.Secrets(tui3.ToolTitle(item.Tool, item.Args, item.Hint))
+	entry.Title = appChatToolTitle(item.Tool, item.Args, item.Hint)
+	if item.Tool == appShareTool {
+		return
+	}
 	entry.Summary = redact.Secrets(item.Hint)
 	entry.Detail = appDetail(redact.Secrets(item.Output))
 }

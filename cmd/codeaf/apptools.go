@@ -167,6 +167,9 @@ func appToolKind(tool, service string, declared ...session.ActionCategory) strin
 // appToolInput is what a call was asked: its command, query or path, and for
 // a command the folder it runs in and how long it may run.
 func appToolInput(kind, tool, args, hint, workspace string) *appwire.ToolInput {
+	if tool == appShareTool {
+		return nil
+	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(args), &fields)
 	text := ""
@@ -311,6 +314,9 @@ func (live *appLive) sayTool(row appwire.TurnTool) {
 // it runs, twelve once it has ended.
 func (c *appCall) factsLocked() appwire.ToolFacts {
 	facts := c.facts
+	if c.tool == appShareTool {
+		return facts
+	}
 	if c.facts.Files != nil {
 		facts.Files = append([]appwire.FileChange(nil), c.facts.Files...)
 	}
@@ -423,6 +429,9 @@ func (b *appBackend) callEnded(a *appAgent, agent string, turn uint64, event ses
 		}
 		if c.title == "" {
 			c.title = title
+		}
+		if event.Tool == appShareTool {
+			summary, detail = "", ""
 		}
 		c.summary, c.detail, c.ok = summary, detail, &ok
 		c.facts.Handoff = appHandoff(event.Tool, event.Args, event.Output)
@@ -651,6 +660,9 @@ func (b *appBackend) appEntryFacts(a *appAgent, item session.DisplayEntry) appwi
 			code = *exit
 		}
 		facts.ExitCode = &code
+	}
+	if item.Tool == appShareTool {
+		return facts
 	}
 	output := redact.Secrets(item.Output)
 	if file, err := os.Open(filepath.Join(log.dir, appFileName(item.CallID)+".log")); err == nil && item.CallID != "" {
