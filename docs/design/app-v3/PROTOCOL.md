@@ -1312,8 +1312,9 @@ scope. A scope contains `file_ids`, `repository_ids` and `collection_ids`.
 The server applies every ancestor's scope as well. The response includes
 `rev`, `scope` and `inherited`. The shared Library's collection ID is
 `organization-library`. Restricted projects use the server agent. The
-scope blocks web, recall and connector reads, and separates saved agent
-context when the scope changes. With
+scope blocks web, recall and connector reads. Scoped turns open fresh model
+context, and each dispatch checks that the source policy and project access
+still admit the turn. With
 `project_factory_policy`, `project.factory_policy {connection,id}` reads the
 project's merge restriction. Add `rev` and `merge_policy` (`inherit` or
 `manual_only`) to save. Manual only disables automatic merge dispatch for

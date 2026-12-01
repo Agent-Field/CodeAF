@@ -64,7 +64,9 @@ type AgentRunner func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error)
 
 // AgentTurn is one message for a workstream's agent to answer.
 type AgentTurn struct {
-	CrewID string
+	// SourceScopeKey pins the policy that admitted a task packet's inputs.
+	SourceScopeKey *string
+	CrewID         string
 	// Workstream is the workstream's id, Name its name when the turn began.
 	Workstream, Name string
 	// Turn names this message; Asker is the handle of who sent it.

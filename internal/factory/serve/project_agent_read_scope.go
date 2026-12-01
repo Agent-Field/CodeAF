@@ -147,13 +147,13 @@ func (scopes projectReadScopes) allowsFile(file factory.WorkstreamFile) bool {
 
 // CanReadProjectSource checks the current project and ancestor source policy.
 func (d *agentDoor) CanReadProjectSource(_ context.Context, kind, id string) bool {
-	scopes, err := d.h.projectReadScopes(d.id)
+	scopes, err := d.readableProjectScopes()
 	return err == nil && scopes.allows(kind, id)
 }
 
 // ProjectSourceSessionKey separates saved context when an allowlist changes.
 func (d *agentDoor) ProjectSourceSessionKey(context.Context) (string, error) {
-	scopes, err := d.h.projectReadScopes(d.id)
+	scopes, err := d.readableProjectScopes()
 	if err != nil || len(scopes) == 0 {
 		return "", err
 	}
@@ -205,4 +205,15 @@ func (d *agentDoor) scopeAllowsTask(scopes projectReadScopes, task factory.Works
 	}
 	job, err := d.h.config.Store.GetSaved(task.DoneBy.Job)
 	return err == nil && scopes.allows("repo", itemRepo(job))
+}
+
+func (d *agentDoor) readableProjectScopes() (projectReadScopes, error) {
+	ws, found, err := d.h.config.Store.Workstream(d.id)
+	if err != nil {
+		return nil, err
+	}
+	if !found || !d.viewer().canSee(ws) {
+		return nil, errWorkstreamGone
+	}
+	return d.h.projectReadScopes(d.id)
 }

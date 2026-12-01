@@ -69,12 +69,12 @@ func factoryWorkstreamAgentBaseURL() string {
 // factoryWorkstreamAgent answers one message to a workstream's server agent.
 func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error)) serve.AgentRunner {
 	return func(ctx context.Context, turn serve.AgentTurn) (serve.AgentTurnEnd, error) {
-		sourceKey, err := factoryProjectSourceSessionKey(ctx, turn.Door)
+		sourceKey, checkScope, err := factoryProjectSourceGuard(ctx, turn)
 		if err != nil {
 			return serve.AgentTurnEnd{}, err
 		}
 		if sourceKey != "" {
-			turn.Dir = filepath.Join(turn.Dir, "source-scopes", sourceKey)
+			turn.Dir = filepath.Join(turn.Dir, "source-scopes", sourceKey, turn.Turn)
 		}
 		profile := filepath.Join(turn.Dir, "profile")
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
@@ -89,6 +89,11 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		var helperUSD float64
 		var helperSteps int
 		if turn.Agent != nil && turn.Agent.Helper != "" {
+			if checkScope != nil {
+				if err := checkScope(ctx); err != nil {
+					return serve.AgentTurnEnd{}, err
+				}
+			}
 			advice, spent, err := factoryCrewAdvice(ctx, turn, model)
 			helperUSD, helperSteps = spent, 1
 			if turn.Progress != nil {
@@ -114,7 +119,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 			Model:       configuredModel,
 			APIKey:      turn.Key, BaseURL: factoryWorkstreamAgentBaseURL(),
 			DeterministicNames: true, CompactEnabled: true,
-			Workstream: turn.Door,
+			Workstream: turn.Door, ProjectSourceGuard: checkScope,
 			// Only what a person wrote is a leash for web_fetch; turn.Text is
 			// composed and may carry the model's own words.
 			WebLeashWords: turn.LeashWords,
@@ -772,11 +777,29 @@ func factoryAgentCanvasWords(raw string) string {
 	return "drew on a canvas"
 }
 
-func factoryProjectSourceSessionKey(ctx context.Context, door serve.AgentDoor) (string, error) {
-	if scoped, ok := door.(interface {
+func factoryProjectSourceGuard(ctx context.Context, turn serve.AgentTurn) (string, func(context.Context) error, error) {
+	scoped, ok := turn.Door.(interface {
 		ProjectSourceSessionKey(context.Context) (string, error)
-	}); ok {
-		return scoped.ProjectSourceSessionKey(ctx)
+	})
+	if !ok {
+		return "", nil, nil
 	}
-	return "", nil
+	key, err := scoped.ProjectSourceSessionKey(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	changed := errors.New("The project's source scope changed. Start a new turn to read the current sources.")
+	if turn.SourceScopeKey != nil && key != *turn.SourceScopeKey {
+		return "", nil, changed
+	}
+	return key, func(ctx context.Context) error {
+		current, err := scoped.ProjectSourceSessionKey(ctx)
+		if err != nil {
+			return err
+		}
+		if current != key {
+			return changed
+		}
+		return nil
+	}, nil
 }

@@ -299,3 +299,32 @@ func TestTheServerAgentConsultsCrewHelperBeforeManager(t *testing.T) {
 		t.Fatalf("helper called=%t manager used advice=%t spend=%v", helper.Load(), manager.Load(), end.USD)
 	}
 }
+
+type sourceStampedFactoryDoor struct {
+	serve.AgentDoor
+	key string
+}
+
+func (d *sourceStampedFactoryDoor) ProjectSourceSessionKey(context.Context) (string, error) {
+	return d.key, nil
+}
+
+func TestHostedSourcePolicyRefusesStalePacketsAndLaterDispatch(t *testing.T) {
+	ctx := context.Background()
+	door := &sourceStampedFactoryDoor{key: "current"}
+	before := "before"
+	turn := serve.AgentTurn{Door: door, SourceScopeKey: &before}
+	run := factoryWorkstreamAgent(nil, nil)
+	if _, err := run(ctx, turn); err == nil || !strings.Contains(err.Error(), "source scope changed") {
+		t.Fatalf("stale task packet admission = %v", err)
+	}
+
+	key, canDispatch, err := factoryProjectSourceGuard(ctx, serve.AgentTurn{Door: door})
+	if err != nil || key != "current" || canDispatch == nil || canDispatch(ctx) != nil {
+		t.Fatalf("current source policy could not be pinned: %q (%v)", key, err)
+	}
+	door.key = "tightened"
+	if err := canDispatch(ctx); err == nil || !strings.Contains(err.Error(), "source scope changed") {
+		t.Fatalf("later dispatch used stale scope: %v", err)
+	}
+}

@@ -61,6 +61,6 @@ starting more work at its cap. The project and organization caps also apply.
 Project editors can allow selected files, repositories and Library collections
 for agents that run on the organization's server. A project and its ancestors
 can each restrict reads. The agent must pass every scope. The organization
-Library collection is `organization-library`. Restricted agents keep separate
-conversation context when the allowlist changes. Their workstream tools check
+Library collection is `organization-library`. A restricted agent opens fresh model
+context for each turn and checks its scope at dispatch. Its workstream tools check
 file and repository scope, with web, recall and connector access disabled.

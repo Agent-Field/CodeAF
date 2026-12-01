@@ -180,6 +180,11 @@ func (a *Agent) admitJobCall(ctx context.Context) error {
 }
 
 func (a *Agent) admitModelCall(ctx context.Context, model string) error {
+	if guard := a.config.ProjectSourceGuard; guard != nil {
+		if err := guard(ctx); err != nil {
+			return err
+		}
+	}
 	if err := factoryCallRefusal(ctx); err != nil {
 		return err
 	}
