@@ -1191,7 +1191,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	}
 	// Machines are this caller's own. Another handle is not listed; it
 	// appears only as held_by on a job this caller can already see.
-	machines, err := h.viewerMachines(handle)
+	machines, err := h.viewerMachines(h.machineOwners(r, handle))
 	if h.failed(w, err) {
 		return
 	}

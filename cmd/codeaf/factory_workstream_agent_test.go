@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -362,5 +364,66 @@ func TestScopedHostedTurnsDoNotReplayEarlierSourceText(t *testing.T) {
 	}
 	if !second.Load() {
 		t.Fatal("second turn did not reach the configured test provider")
+	}
+}
+
+// THE ORGANIZATION'S PROJECT CHAT ANSWERS ON THE MODEL THE HOST WAS TOLD TO USE
+// (live round 5): a Team host started with --one-model --model and a saved chat
+// model answered an organization project chat on the built-in default instead,
+// because the server agent read neither the launch's pin nor the saved choice,
+// and a profile with no key of its own fell through to the bottom rung. The
+// pin wins, as it does for every factory text call; without one, the saved
+// choice is honoured before the built-in default.
+func TestTheServerAgentAnswersOnTheHostsConfiguredModel(t *testing.T) {
+	const pinned, saved = "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-pro"
+	var mu sync.Mutex
+	var asked []string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) == nil && req.Model != "" {
+			mu.Lock()
+			asked = append(asked, req.Model)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.001}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(model.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = model.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+	t.Setenv(home.EnvVar, t.TempDir())
+	t.Setenv(config.ModelEnv, "")
+	noKey := func() (config.Config, error) { return config.Config{}, config.ErrNoAPIKey }
+	answeredOn := func(t *testing.T) []string {
+		t.Helper()
+		mu.Lock()
+		asked = nil
+		mu.Unlock()
+		run := factoryWorkstreamAgent(nil, noKey)
+		if _, err := run(t.Context(), serve.AgentTurn{Workstream: "ws_1", Name: "Organization Model", Turn: "turn_1", Asker: "mia",
+			Text: "Say hello.", Key: "sk-or-v1-organization", Dir: t.TempDir(), Door: &agentTestDoor{}, Step: func(string, string, string, bool) {}}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), asked...)
+	}
+	if err := config.WriteChatModel(config.ProfileDir(), saved); err != nil {
+		t.Fatal(err)
+	}
+
+	resetFactoryParent(t, session.Config{})
+	setFactoryModelPin(pinned, true)
+	if got := answeredOn(t); len(got) == 0 || slices.ContainsFunc(got, func(m string) bool { return m != pinned }) {
+		t.Fatalf("under the host's one-model pin the chat asked %q; want only %q", got, pinned)
+	}
+
+	resetFactoryParent(t, session.Config{})
+	if got := answeredOn(t); len(got) == 0 || slices.ContainsFunc(got, func(m string) bool { return m != saved }) {
+		t.Fatalf("with no pin the chat asked %q; want the saved choice %q", got, saved)
 	}
 }

@@ -2,9 +2,11 @@ package serve_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -131,5 +133,54 @@ func TestPersonalFolderJobRunsWithoutGitHub(t *testing.T) {
 	var pulled api.WorkerPull
 	if err := json.Unmarshal(pw.Body.Bytes(), &pulled); err != nil || pw.Code != http.StatusOK || pulled.Job.ID != made.ID || pulled.Lease.Handle != factory.LocalRunnerHandle {
 		t.Fatalf("this machine's runner did not take the folder job: HTTP %d %s, %v", pw.Code, pw.Body.String(), err)
+	}
+}
+
+// THE RUNNER STAYS ON ITS PERSON'S ROSTER WHEN GITHUB IS CONNECTED AFTER IT
+// ATTACHED (live round 5): the runner on this Mac attached under
+// factory.LocalRunnerHandle before GitHub was linked and kept that name, while
+// the person viewing became their login, so the Runners page was empty while
+// the runner ran their jobs. In a Personal factory the person on this computer
+// owns the runner attached under the local name, as they did before GitHub.
+func TestASoloRunnerAttachedBeforeGitHubStaysOnTheRoster(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := ""
+	cfg := config
+	cfg.Store, cfg.PullWait, cfg.Mode, cfg.OperatorLogin = st, time.Millisecond, api.FactorySolo, ""
+	h := serve.New(factory.Seam{GitHub: func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: login}, nil }}, cfg)
+	t.Cleanup(h.Close)
+	call := func(method, path, peer, bearer string, body []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, bytes.NewReader(body))
+		r.RemoteAddr, r.Host = peer, "localhost"
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	body, _ := json.Marshal(api.WorkerAttach{Name: "studio", Kind: api.RunnerThisMac, TakesUnassigned: map[string]bool{lease.EveryRepo: true}})
+	w := call("POST", "/v1/workers/attach", "127.0.0.1:1234", cfg.AccessToken, body)
+	var attached api.WorkerAttached
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &attached) != nil {
+		t.Fatalf("attach: HTTP %d %s", w.Code, w.Body)
+	}
+	job, err := st.Create(factory.Item{Title: "tidy", Repo: "owner/repo", State: factory.StateQueued,
+		Stages: []factory.Stage{{Name: "proof", Kind: factory.StageChat, On: true, Until: factory.UntilDone}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call("GET", "/v1/workers/pull", "127.0.0.1:1234", attached.Credential, nil); w.Code != http.StatusOK {
+		t.Fatalf("pull: HTTP %d %s", w.Code, w.Body)
+	}
+	login = "santosh"
+	var list api.Runners
+	w = call("GET", "/v1/runners", "127.0.0.1:1234", cfg.AccessToken, nil)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+		t.Fatalf("runners: HTTP %d %s", w.Code, w.Body)
+	}
+	if len(list.Runners) != 1 || list.Runners[0].State != api.RunnerBusy || !reflect.DeepEqual(list.Runners[0].Jobs, []int{job.ID}) {
+		t.Fatalf("roster while the runner holds job %d = %+v; want this Mac, busy with it", job.ID, list.Runners)
 	}
 }

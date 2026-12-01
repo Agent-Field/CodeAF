@@ -1688,7 +1688,33 @@ func personShortfall(res factory.StageResult) string {
 	case n > 1:
 		return strconv.Itoa(n) + " checks it ran were not confirmed to pass"
 	}
+	if !res.Done && res.Exit == 0 && res.Findings == 0 {
+		// A ROUND THAT SAID WHY IT IS NOT DONE is asked about in its own words,
+		// never as "no result": a write that changed nothing is told to answer
+		// done: false with why none is needed ([sayWriteUnchanged]).
+		if why := statedReason(res.Output); why != "" {
+			return why
+		}
+	}
 	return shortfall(res)
+}
+
+// statedReason is the first sentence of what a round said ([firstLine] bounds
+// it), for a person's question, or "" when it said nothing or that sentence
+// names a path or a command: those stay on the step's own record.
+func statedReason(output string) string {
+	line := strings.TrimSpace(firstLine(output))
+	if end := strings.Index(line, ". "); end >= 0 {
+		line = line[:end]
+	}
+	line = strings.TrimSpace(strings.TrimSuffix(line, "."))
+	if line == "" || strings.Contains(line, "&&") || strings.Contains(line, "`") {
+		return ""
+	}
+	if strings.ContainsAny(line, `/\`) {
+		return ""
+	}
+	return line
 }
 
 // stepShortChoices is the end of that question: what the person may do, with

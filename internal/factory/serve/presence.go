@@ -2,6 +2,7 @@ package serve
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -161,16 +162,15 @@ func (h *Handler) roster(now time.Time, leases []lease.Lease) []machineRow {
 
 // viewerMachines is the caller's own roster. A different handle's machines
 // are left out; those appear only as held_by on a job this caller can see.
-func (h *Handler) viewerMachines(handle string) ([]api.Machine, error) {
+func (h *Handler) viewerMachines(owners []string) ([]api.Machine, error) {
 	leases, err := h.leases()
 	if err != nil {
 		return nil, err
 	}
-	handle = factory.NormalizeHandle(handle)
 	out := []api.Machine{}
 	roster := h.roster(h.clock(), leases)
 	for _, row := range roster {
-		if row.Handle != handle {
+		if !slices.Contains(owners, factory.NormalizeHandle(row.Handle)) {
 			continue
 		}
 		out = append(out, row.Machine)
@@ -329,8 +329,30 @@ func (h *Handler) machineViewer(r *http.Request) string {
 	// attached under factory.LocalRunnerHandle (workers.go), so the person on
 	// this machine, who has no forge login either, sees the machines as that
 	// name. Without it the Computers list was empty while jobs ran.
-	if handle == "" && h.mode() == api.FactorySolo && (h.loopbackOwner(r) || h.isOperator(r)) {
+	if handle == "" && h.localSoloViewer(r) {
 		handle = factory.LocalRunnerHandle
 	}
 	return factory.NormalizeHandle(handle)
+}
+
+// localSoloViewer says the caller is the person at a Personal factory's own
+// computer, or its operator.
+func (h *Handler) localSoloViewer(r *http.Request) bool {
+	return h.mode() == api.FactorySolo && (h.loopbackOwner(r) || h.isOperator(r))
+}
+
+// machineOwners is every handle whose machines are this caller's own: handle,
+// and for the person at a Personal factory's computer the local runner name
+// too. A RUNNER ATTACHED BEFORE GITHUB WAS CONNECTED KEEPS THAT NAME, while the
+// person becomes their login, so without it the Runners page was empty while
+// the runner ran their jobs.
+func (h *Handler) machineOwners(r *http.Request, handle string) []string {
+	owners := []string{}
+	if handle = factory.NormalizeHandle(handle); handle != "" {
+		owners = append(owners, handle)
+	}
+	if handle != factory.LocalRunnerHandle && h.localSoloViewer(r) {
+		owners = append(owners, factory.LocalRunnerHandle)
+	}
+	return owners
 }

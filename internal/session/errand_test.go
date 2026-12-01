@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -325,5 +327,34 @@ func TestAnInsightErrandClimbsItsFamilyLadder(t *testing.T) {
 	}
 	if routes["insight"] != "vendor/family" || routes["insight_ask"] != "vendor/family" || routes["insight_themes"] != "vendor/family" || routes["insight_notes"] != "vendor/own" {
 		t.Fatalf("errand routes for the page AI: %v", routes)
+	}
+}
+
+// AN ERRAND THE DAY'S CREW CAP REFUSES SAYS SO (live round 5): the brief
+// writer's errand was refused by the daily crew cap before any call was made,
+// and it answered model_failed, so the job's brief said "Couldn't update ·
+// Retry" when a retry could only be refused again. The refusal stands; it is
+// named as the spend line it is.
+func TestAnErrandTheDailyCrewCapRefusesAnswersOverBudget(t *testing.T) {
+	dir := t.TempDir()
+	if err := config.SetCrewCap(dir, "0.5"); err != nil {
+		t.Fatal(err)
+	}
+	c := &replyCompleter{answer: func(context.Context, []ai.Message, ai.Request) (*ai.Response, error) {
+		return textResponse(`{"line":"ok"}`), nil
+	}}
+	a, _ := newTestAgent(t, c, func(cfg *Config) {
+		cfg.ProfileDir = dir
+		cfg.RouteCrew = func(config.CrewAsk) (crewroute.Decision, error) { return crewroute.Decision{}, nil }
+	})
+	a.crewDayOnce.Do(func() { a.crewDayHeld = NewSpendDay(0.5) })
+	got, err := a.RunErrand(t.Context(), errandAsk("pp"))
+	if err != nil || got.Reason != ErrandOverBudget || got.Text != "" || c.calls.Load() != 0 {
+		t.Fatalf("errand at the day's crew cap = %+v, %v after %d calls; want over_budget and no call", got, err, c.calls.Load())
+	}
+	// A task that already stopped on a spend line refuses its next helper
+	// with no cause of its own; that is the same money.
+	if why := a.errandFailure(t.Context(), crewStopped{action: "today's crew spend has reached the daily cap"}, nil); why != ErrandOverBudget {
+		t.Fatalf("a task stopped on its spend line answers %q", why)
 	}
 }
