@@ -119,6 +119,7 @@ type GenerateImageArgs struct {
 // with no session passes neither, and the picture still lands.
 type ImageGen struct {
 	maker        string
+	chatLimit    provider.ChatImageLimit
 	references   []provider.ImageReference
 	Client       MediaGenerator
 	DefaultModel string
@@ -281,6 +282,7 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 
 	request := provider.ImageRequest{
 		Model: model, Prompt: prompt, N: requested, OutputFormat: "png",
+		ChatLimit:       gen.chatLimit,
 		AspectRatio:     strings.TrimSpace(parsed.AspectRatio),
 		Size:            strings.TrimSpace(parsed.Size),
 		InputReferences: references,

@@ -82,6 +82,7 @@ func readMediaBody(response *http.Response, limit int64, what string) ([]byte, e
 // with the whole render refused. One reference type for both endpoints, so the
 // shape cannot drift out of step in one of them again.
 type ImageRequest struct {
+	ChatLimit       ChatImageLimit   `json:"-"`
 	Provider        *providerPrefs   `json:"provider,omitempty"`
 	Model           string           `json:"model"`
 	Prompt          string           `json:"prompt"`
@@ -237,6 +238,9 @@ func NewMediaClient(config Config) (*MediaClient, error) {
 }
 
 func (c *MediaClient) GenerateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
+	if request.ChatLimit.MaxTokens != 0 {
+		return c.generateBoundedChatImage(ctx, request)
+	}
 	if request.Provider == nil && strings.TrimSpace(request.OutputFormat) == "" {
 		request.OutputFormat = "png"
 	}

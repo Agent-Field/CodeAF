@@ -684,9 +684,10 @@ type appBackend struct {
 	chatStartMu     sync.Mutex
 	chatStartQuotes map[string]appChatQuote
 
-	pictureMu     sync.Mutex
-	pictureQuotes map[string]appChatPictureQuote
-	picturePrices func(context.Context, string) ([]catalog.MediaPrice, error)
+	pictureMu        sync.Mutex
+	pictureQuotes    map[string]appChatPictureQuote
+	picturePrices    func(context.Context, string) ([]catalog.MediaPrice, error)
+	pictureChatRates func(context.Context, string) ([]catalog.ChatImageRates, error)
 
 	// clientRunner is open while sync is on and this computer has a shared identity.
 	clientRunner     atomic.Pointer[clientrun.Runner]

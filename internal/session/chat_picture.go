@@ -100,6 +100,7 @@ type ChatPictureRender struct {
 	ID, Model, Endpoint string
 	Args                GenerateImageArgs
 	References          []provider.ImageReference
+	ChatLimit           provider.ChatImageLimit
 }
 
 func (a *Agent) RenderChatPicture(ctx context.Context, p ChatPictureRender) ChatPictureResult {
@@ -110,7 +111,7 @@ func (a *Agent) RenderChatPicture(ctx context.Context, p ChatPictureRender) Chat
 	}
 	ctx = withCallID(ctx, p.ID)
 	_, out.Failed = GenerateImage(ctx, ImageGen{
-		Client: a.config.Media, DefaultModel: p.Model, maker: p.Endpoint, references: p.References,
+		Client: a.config.Media, DefaultModel: p.Model, maker: p.Endpoint, references: p.References, chatLimit: p.ChatLimit,
 		Workspace: a.config.Workspace, Directory: ImagesDir(a.config.Place, a.config.Workspace),
 		attempt: a.beginImageAttempt,
 		Account: func(model string, usage *ai.Usage) {

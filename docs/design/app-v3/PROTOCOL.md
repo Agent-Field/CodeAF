@@ -5308,8 +5308,14 @@ prompt. A style ID names a staged text attachment in this chat. Reference
 IDs name staged image files or recorded images in this chat. A named size
 such as `1K` selects that resolution on the image endpoint. The estimate
 binds the input bytes, chat snapshot, and resolved model and provider.
-`estimated_usd:null` requires choosing a route with a published price and
-requesting a new quote before Send.
+`estimated_usd:null` requires choosing a route with a bounded price and
+requesting a new quote before Send. A token-priced route needs a documented
+image-token bound for the requested resolution. The engine includes the
+prompt and completion ceiling, pins the provider with fallbacks disabled,
+and declines token-priced estimates above $0.25. The bounded Gemini route
+accepts one square 1K image without image references. If a response exceeds
+the quote or omits the charge, the engine withholds the image and records
+any charge it received.
 
 `pictures.chat_ask` accepts a current quote once. A retry with the same chat,
 quote and client ID replays the saved receipt. A new client ID requires a new

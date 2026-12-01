@@ -333,3 +333,51 @@ func TestGenerateVideoFailureAndTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestBoundedChatImageSendsTheQuotedLimitAndKeepsTheCharge(t *testing.T) {
+	var calls int
+	client := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var request struct {
+			Model      string            `json:"model"`
+			MaxTokens  int               `json:"max_tokens"`
+			N          int               `json:"n"`
+			Modalities []string          `json:"modalities"`
+			Provider   providerPrefs     `json:"provider"`
+			Config     map[string]string `json:"image_config"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path != "/api/v1/chat/completions" || request.Model != "fixture/image" ||
+			request.MaxTokens != 2048 || request.N != 1 || strings.Join(request.Modalities, ",") != "image" ||
+			strings.Join(request.Provider.Only, ",") != "quoted-route" || request.Provider.AllowFallbacks == nil || *request.Provider.AllowFallbacks ||
+			request.Provider.RequireParameters == nil || !*request.Provider.RequireParameters ||
+			request.Config["image_size"] != "1K" || request.Config["aspect_ratio"] != "1:1" {
+			t.Errorf("bounded generation request = %+v", request)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,aW1hZ2U="}}]}}],"usage":{"cost":0.034}}`)
+	}))
+	media, err := NewMediaClient(Config{APIKey: "test-key", BaseURL: "https://openrouter.example/api/v1", HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ImageRequest{
+		Model: "fixture/image", Prompt: "A circle", N: 1, Resolution: "1K", AspectRatio: "1:1",
+		ChatLimit: ChatImageLimit{Provider: "quoted-route", MaxTokens: 2048, USD: 0.04},
+	}
+	out, err := media.GenerateImage(context.Background(), r)
+	if err != nil || len(out.Data) != 1 || out.Usage == nil || out.Usage.Cost == nil || *out.Usage.Cost != 0.034 {
+		t.Fatalf("generation = %+v, %v", out, err)
+	}
+	r.ChatLimit.USD = 0.03
+	out, err = media.GenerateImage(context.Background(), r)
+	if err == nil || len(out.Data) != 0 || out.Usage == nil || out.Usage.Cost == nil || *out.Usage.Cost != 0.034 {
+		t.Fatalf("over-quote result = %+v, %v", out, err)
+	}
+	r.N = 2
+	if _, err := media.GenerateImage(context.Background(), r); err == nil || calls != 2 {
+		t.Fatalf("more than one image reached the provider: calls=%d, error=%v", calls, err)
+	}
+}

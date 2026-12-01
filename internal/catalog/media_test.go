@@ -1049,3 +1049,22 @@ func TestMediaStateSaysWhetherTheDedicatedListingsApplyAtAll(t *testing.T) {
 		t.Errorf("an unread OpenRouter catalog = %+v, want applicable and unconfirmed", s)
 	}
 }
+
+func TestChatImageEndpointRatesRequireACapAndKnownBillables(t *testing.T) {
+	const path = "/api/v1/models/sample/picture/endpoints"
+	router := newMediaRouter(t, map[string]mediaReply{
+		path: {status: 200, body: `{"data":{"id":"sample/picture","endpoints":[
+			{"tag":"safe","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003","input_cache_read":"0.000004","web_search":"0.01","discount":0}},
+			{"tag":"uncapped","supported_parameters":[],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003"}},
+			{"tag":"unpriced","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002"}},
+			{"tag":"extra-fee","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003","image_setup":"0.2"}},
+			{"tag":"ambiguous","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003"}},
+			{"tag":"ambiguous","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.3"}}
+		]}}`},
+	})
+	got, err := ChatImageEndpointRates(context.Background(), Options{BaseURL: DefaultBaseURL, HTTPClient: router.client()}, "sample/picture")
+	want := []ChatImageRates{{Provider: "safe", Prompt: 0.000004, Completion: 0.000002, Image: 0.00003}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("rates = %+v, err = %v", got, err)
+	}
+}
