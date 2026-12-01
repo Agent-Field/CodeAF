@@ -744,6 +744,11 @@ type TaskNotice struct {
 	// starting and a hold ending are both news that arrives without the state
 	// moving, so an update carrying only this is still one a surface folds in.
 	Waiting string
+	// WaitingWhy is Waiting as a person reads it, when the hold has more to
+	// say than its word: the machine gate's ceiling, its reading and the
+	// setting that moves it ([machineBusyWords]). It travels with Waiting and
+	// clears with it.
+	WaitingWhy string
 	// park is what a hand-off WAITING ON A MODEL needs to start again, on the
 	// row and nowhere else (taskrouting.go's [taskParkRecord]): the row is
 	// what the checkpoint keeps, so a waiting task comes back waiting after a

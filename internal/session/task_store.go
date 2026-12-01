@@ -827,6 +827,12 @@ type runRecord struct {
 	WorkspaceSet *WorkspaceSet     `json:"workspaceSet,omitempty"`
 	Copy         *TaskCopyRecord   `json:"copy,omitempty"`
 	PendingRun   *PendingRunRecord `json:"pendingRun,omitempty"`
+	// Waiting and WaitingWhy are a queued row's hold as it was last said, so
+	// the saved row of a task that sat queued says why. They are written and
+	// not read back: a row that was queued when its process went away comes
+	// back interrupted ([runRowNotice]), and the hold it had is over.
+	Waiting    string `json:"waiting,omitempty"`
+	WaitingWhy string `json:"waitingWhy,omitempty"`
 	// Park is A HAND-OFF WAITING ON A MODEL (taskrouting.go): why no role
 	// could be seated and what starting it again needs. A queued row that
 	// carries it comes back waiting, its Ask standing, rather than interrupted;
@@ -1260,6 +1266,8 @@ func runRowRecord(notice TaskNotice) runRecord {
 		Copy:                notice.Copy,
 		WorkspaceSet:        cloneWorkspaceSet(notice.WorkspaceSet),
 		PendingRun:          notice.PendingRun,
+		Waiting:             notice.Waiting,
+		WaitingWhy:          notice.WaitingWhy,
 		Park:                notice.park.bounded(),
 		Ending:              notice.Ending,
 		Branch:              notice.Branch,

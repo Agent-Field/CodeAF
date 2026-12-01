@@ -875,10 +875,10 @@ func (a *Agent) startDeferredBeltRun(ctx context.Context, engine RunEngine, g *T
 	// saying stop, and until this cancel was kept nothing could say it (stoprun.go).
 	runCtx, cut := context.WithCancel(ctx)
 	born := a.taskClockNow()
-	waiting := ""
+	waiting, why := "", ""
 	var machineHeld map[string]bool
 	if held {
-		waiting = waitingMachineBusy
+		waiting, why = waitingMachineBusy, admissionHeldWhy(admission)
 		machineHeld = map[string]bool{planStoreID(storeID): true}
 	}
 	run := &beltRun{
@@ -897,7 +897,7 @@ func (a *Agent) startDeferredBeltRun(ctx context.Context, engine RunEngine, g *T
 	a.publishRunRow(g, TaskNotice{
 		ID: id, Title: title, State: TaskQueued, Program: programName(via), Remote: cloneTaskRemote(run.remote), Computer: run.taskComputerName(),
 		PlanTask: planStoreID(storeID), Crew: run.crewDecision(), CrewState: a.initialCrewRecord(run),
-		Model: run.crewWorker(), Waiting: waiting,
+		Model: run.crewWorker(), Waiting: waiting, WaitingWhy: why,
 		PendingRun: &PendingRunRecord{WorkspaceSet: stand.workspaceSet, Brief: given, Ground: stand.dir, Mode: stand.mode, Asked: asked},
 	})
 	go a.driveBeltRun(runCtx, engine, run, RunSpec{})
@@ -1626,9 +1626,9 @@ func (a *Agent) setBeltRunMachineHold(run *beltRun, ids []string) {
 	run.machineHeld = held
 	a.beltMu.Unlock()
 	if g := a.graph(); g != nil {
-		waiting := ""
+		waiting, why := "", ""
 		if len(held) != 0 {
-			waiting = waitingMachineBusy
+			waiting, why = waitingMachineBusy, admissionHeldWhy(run.admission)
 		}
 		a.beltMu.Lock()
 		pending := run.pending
@@ -1639,7 +1639,7 @@ func (a *Agent) setBeltRunMachineHold(run *beltRun, ids []string) {
 			state, started = TaskQueued, time.Time{}
 		}
 		a.publishRunRow(g, TaskNotice{ID: run.row, Title: run.title, State: state,
-			StartedAt: started, PlanTask: planStoreID(run.root), Waiting: waiting})
+			StartedAt: started, PlanTask: planStoreID(run.root), Waiting: waiting, WaitingWhy: why})
 	}
 }
 
@@ -2685,11 +2685,11 @@ func (a *Agent) publishJoinedRunRows(g *TaskGraph, run *beltRun) {
 		if task == nil {
 			continue
 		}
-		notice.State, notice.Waiting = TaskRunning, ""
+		notice.State, notice.Waiting, notice.WaitingWhy = TaskRunning, "", ""
 		if terminalStoreStatus(task.Status) {
 			notice = settledJoinedNotice(notice, task)
 		} else if pending {
-			notice.State, notice.Waiting = TaskQueued, waitingMachineBusy
+			notice.State, notice.Waiting, notice.WaitingWhy = TaskQueued, waitingMachineBusy, admissionHeldWhy(run.admission)
 		}
 		a.publishRunRow(g, notice)
 	}
