@@ -1053,6 +1053,17 @@ func (c *Client) newRequest(messages []ai.Message, options []ai.Option) (*ai.Req
 // and answers one whole JSON completion — and [Client.unstreamable] remembers it
 // from what actually happened, so the fallback is a memo rather than a guess.
 func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (response *ai.Response, err error) {
+	if quote, ok := ctx.Value(quoteBudgetContextKey{}).(*QuoteBudget); ok {
+		request, err := c.newRequest(messages, options)
+		if err != nil {
+			return nil, err
+		}
+		reply, err := c.completeBudgetedRequest(ctx, quote, request)
+		if err != nil && reply != nil {
+			noteDiscardedUsage(ctx, reply)
+		}
+		return reply, err
+	}
 	// Every failed completion can teach the next encode, including the retry
 	// after an empty thinking-only answer.
 	defer func() {
@@ -1175,6 +1186,9 @@ func (c *Client) completionInOnePiece(
 			response: &response, reasoningTokens: reasoningTokens, responseBody: payload,
 		})
 		c.settle(ctx, c.modelFor(request), &response, receiptRefusalReason, len(responseText(&response)), knobs.trace)
+		if knobs.quotedPrice != nil {
+			return &response, false, err
+		}
 		return nil, false, err
 	}
 	// AND THE SAME SPLIT THE STREAM TAKES, taken over the whole body (answer.go).
@@ -1229,6 +1243,9 @@ func (c *Client) completionInOnePiece(
 		// ([Client.billAnswered]). The bare door banks nothing without usage, so
 		// that charge reached no book at all.
 		c.billAnswered(ctx, c.modelFor(request), &response, len(responseText(&response)), knobs.trace)
+		if knobs.quotedPrice != nil {
+			return &response, false, cut
+		}
 		return nil, false, cut
 	}
 	reasonWord, servedWell := answerOutcome(&response)

@@ -15,15 +15,21 @@ import (
 // prompt and completion prices (USD per million tokens). The quote funds one
 // request, so dispatch cannot redirect, retry, hedge, or relax its ceilings.
 func (c *Client) CompleteQuoted(ctx context.Context, messages []ai.Message, tokens int, prompt, completion float64) (*ai.Response, error) {
-	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
-		tokens <= 0 || !(prompt >= 0 && completion >= 0) || math.IsInf(prompt, 0) || math.IsInf(completion, 0) {
-		return nil, errors.New("quoted completion needs an OpenRouter model and finite price and token limits")
-	}
-	zero := 0.0
 	request, err := c.newRequest(messages, []ai.Option{ai.WithMaxTokens(tokens)})
 	if err != nil {
 		return nil, err
 	}
+	return c.completeQuotedRequest(ctx, request, prompt, completion)
+}
+
+func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request, prompt, completion float64) (*ai.Response, error) {
+	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
+		request.MaxTokens == nil || *request.MaxTokens <= 0 ||
+		!(prompt >= 0 && completion >= 0) || math.IsInf(prompt, 0) || math.IsInf(completion, 0) {
+		return nil, errors.New("quoted completion needs an OpenRouter model and finite price and token limits")
+	}
+	zero := 0.0
+	request.Stream = false
 	knobs := knobsFrom(ctx)
 	knobs.quotedPrice = &maxPrice{Prompt: prompt, Completion: completion, Request: &zero}
 	began, logBegan := c.clock(), logNow()

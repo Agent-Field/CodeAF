@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"sync"
 
@@ -53,12 +55,18 @@ func finiteNonnegative(n float64) bool {
 func QuotedPromptTokenBound(messages []ai.Message) (int, error) {
 	count := 64
 	for _, m := range messages {
-		if len(m.ToolCalls) != 0 || (m.Role != "system" && m.Role != "user" && m.Role != "assistant") {
-			return 0, errors.New("quoted text calls do not accept tool messages")
+		switch m.Role {
+		case "system", "user", "assistant", "tool":
+		default:
+			return 0, errors.New("unsupported role in quoted request")
+		}
+		count += len(m.ToolCallID)
+		for _, call := range m.ToolCalls {
+			count += 32 + len(call.ID) + len(call.Type) + len(call.Function.Name) + len(call.Function.Arguments)
 		}
 		count += 16
 		for _, p := range m.Content {
-			if p.Type != "text" {
+			if p.Type != "text" || p.ImageURL != nil || p.VideoURL != nil || p.InputAudio != nil || p.InputFile != nil {
 				return 0, errors.New("quoted text calls accept only text")
 			}
 			count += len(p.Text)
@@ -68,14 +76,40 @@ func QuotedPromptTokenBound(messages []ai.Message) (int, error) {
 }
 
 func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messages []ai.Message, maxOutput int) (*ai.Response, error) {
-	if q == nil || q.ID == "" || q.Model == "" || q.Model != c.config.Model || maxOutput <= 0 ||
+	request, err := c.newRequest(messages, []ai.Option{ai.WithMaxTokens(maxOutput)})
+	if err != nil {
+		return nil, err
+	}
+	return c.completeBudgetedRequest(ctx, q, request)
+}
+
+func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, request *ai.Request) (*ai.Response, error) {
+	if q == nil || q.ID == "" || q.Model == "" || q.Model != c.modelFor(request) ||
 		!finiteNonnegative(q.USD) || !finiteNonnegative(q.USD*(1+QuoteOverrunMargin)) ||
 		!finiteNonnegative(q.PromptPerMillion) || !finiteNonnegative(q.CompletionPerMillion) {
 		return nil, errors.New("quoted completion needs an approved budget, matching model and finite prices")
 	}
-	count, err := QuotedPromptTokenBound(messages)
+	count, err := QuotedPromptTokenBound(request.Messages)
 	if err != nil {
 		return nil, err
+	}
+	if len(request.Tools) > 0 {
+		tools, err := json.Marshal(request.Tools)
+		if err != nil {
+			return nil, err
+		}
+		count += len(tools)
+	}
+	if request.ResponseFormat != nil {
+		format, err := json.Marshal(request.ResponseFormat)
+		if err != nil {
+			return nil, err
+		}
+		count += len(format)
+	}
+	maxOutput := 2048
+	if request.MaxTokens != nil {
+		maxOutput = *request.MaxTokens
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -100,7 +134,8 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 	if maxOutput < 1 {
 		return nil, ErrQuotePrompt
 	}
-	reply, err := c.CompleteQuoted(ctx, messages, maxOutput, q.PromptPerMillion, q.CompletionPerMillion)
+	request.MaxTokens = &maxOutput
+	reply, err := c.completeQuotedRequest(ctx, request, q.PromptPerMillion, q.CompletionPerMillion)
 	if reply == nil || reply.Usage == nil || reply.Usage.Cost == nil || !finiteNonnegative(*reply.Usage.Cost) {
 		q.held = ErrQuoteUnconfirmed
 		return reply, errors.Join(err, q.held)
@@ -109,6 +144,8 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 	if q.spent > ceiling {
 		event := &QuoteOverrun{QuoteID: q.ID, Model: q.Model, ApprovedUSD: q.USD, CeilingUSD: ceiling, ActualUSD: q.spent}
 		q.held = event
+		slog.ErrorContext(ctx, "provider quote overrun", "quote_id", event.QuoteID, "model", event.Model,
+			"approved_usd", event.ApprovedUSD, "ceiling_usd", event.CeilingUSD, "actual_usd", event.ActualUSD)
 		if q.RecordOverrun != nil {
 			err = errors.Join(err, q.RecordOverrun(context.WithoutCancel(ctx), *event))
 		}
