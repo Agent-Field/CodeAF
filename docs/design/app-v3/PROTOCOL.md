@@ -575,6 +575,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
+| `org.people.mention_candidates` | `{connection, query?, recipient?}` | `{people: [{handle, name?}]}` |
 | `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}]}` |
 | `org.people.time_zone_get` | `{connection}` | `{time_zone, rev}` |
 | `org.people.time_zone_set` | `{connection, time_zone, rev}` | `{time_zone, rev}` for the signed-in member |
@@ -925,6 +926,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+Mention candidates are visible organization directory members other than the
+caller, ranked by query match and capped at 50. In a direct conversation pass
+`recipient` to return only its peer. Send the chosen handle in `mentions`
+with `org.messages.send` (or `org.messages.start` for the first message).
+A committed direct message produces one mention notification for its
+recipient, including when the handle occurs multiple times.
 
 An organization starts with external link previews disabled. An operator can
 enable them for the organization in `links.policy.set`. Every `links.unfurl`

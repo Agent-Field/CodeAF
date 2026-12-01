@@ -1,0 +1,84 @@
+package appwire
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// FeatureOrgMentionCandidates exposes the visible organization directory to the mention picker.
+const FeatureOrgMentionCandidates = "org.people.mention_candidates"
+
+type orgMentionCandidatesParams struct {
+	OrgConn
+	Query     string `json:"query,omitempty"`
+	Recipient string `json:"recipient,omitempty"`
+}
+
+type directoryCandidate struct {
+	Handle string `json:"handle"`
+	Name   string `json:"name,omitempty"`
+}
+
+type directoryCandidates struct {
+	People []directoryCandidate `json:"people"`
+}
+
+func init() {
+	methods[FeatureOrgMentionCandidates] = typed(func(e Engine, p orgMentionCandidatesParams) (*directoryCandidates, error) {
+		o, err := factoryOrgOf(e, FeatureOrgMentionCandidates)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := p.id()
+		if err != nil {
+			return nil, err
+		}
+		query := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Query), "@"))
+		if len(query) > 256 || !noControl(query) {
+			return nil, Errorf(CodeBadParams, "enter a person name or handle")
+		}
+		recipient := factory.NormalizeHandle(p.Recipient)
+		if p.Recipient != "" && recipient == "" {
+			return nil, Errorf(CodeBadParams, "recipient is required")
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		return readDirectoryCandidates(ctx, o, conn, query, recipient)
+	})
+}
+
+func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, recipient string) (*directoryCandidates, error) {
+	path := "/v1/people"
+	if query != "" {
+		path += "?query=" + url.QueryEscape(query)
+	}
+	var directory api.People
+	if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path}, &directory); err != nil {
+		return nil, err
+	}
+	out := &directoryCandidates{People: []directoryCandidate{}}
+	for _, person := range directory.People {
+		if person.You || person.Role != "member" || person.Handle == "" || recipient != "" && person.Handle != recipient {
+			continue
+		}
+		if query != "" && nameRelevance(person.Handle, query) == 3 && nameRelevance(person.Name, query) == 3 {
+			continue
+		}
+		out.People = append(out.People, directoryCandidate{Handle: person.Handle, Name: person.Name})
+	}
+	slices.SortStableFunc(out.People, func(a, b directoryCandidate) int {
+		rank := func(p directoryCandidate) int {
+			return min(nameRelevance(p.Handle, query), nameRelevance(p.Name, query))
+		}
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.Handle, b.Handle))
+	})
+	out.People = out.People[:min(50, len(out.People))]
+	return out, nil
+}
