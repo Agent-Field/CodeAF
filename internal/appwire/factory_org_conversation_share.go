@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
@@ -90,5 +91,32 @@ func init() {
 		defer cancel()
 		out, err := s.OrgLocalConversationShare(ctx, connection, agent, recipient)
 		return &out, err
+	})
+}
+
+type conversationShareListParams struct {
+	OrgConn
+	Limit  int    `json:"limit,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+func init() {
+	const name = "factory.org_conversation_share_list"
+	methods[name] = orgMethod[conversationShareListParams, api.ConversationShareList](name, func(p conversationShareListParams) (OrgRequest, error) {
+		values := url.Values{}
+		if p.Limit != 0 {
+			if p.Limit < 1 || p.Limit > api.ConversationShareListMax {
+				return OrgRequest{}, Errorf(CodeBadParams, "conversation share list limit must be from 1 to 100")
+			}
+			values.Set("limit", strconv.Itoa(p.Limit))
+		}
+		if p.Cursor != "" {
+			values.Set("cursor", p.Cursor)
+		}
+		path := "/v1/conversation-shares"
+		if len(values) > 0 {
+			path += "?" + values.Encode()
+		}
+		return OrgRequest{Method: http.MethodGet, Path: path}, nil
 	})
 }

@@ -1829,3 +1829,11 @@ The All jobs side panel reads the selected job's live details through the same s
 Pause all applies the normal Pause action to each visible queued or running
 job and to decisions that can be paused. Each job keeps its own permissions
 and state checks. The result shows which jobs paused and why any job refused.
+
+## Recover a new Factory job after a lost reply
+
+A Factory that supports create recovery can find a job by the request ID the
+desk used when it created the job. Use the job number from a confirmed result.
+A pending result means the Factory may still be creating the job. Look for
+it in the queue before trying another create. A confirmed receipt stays available while you can
+read the job.

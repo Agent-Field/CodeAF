@@ -1462,3 +1462,11 @@ The same question stays open past its original deadline. Its countdown goes
 away in the chat and Inbox, and later listings keep showing it without a clock.
 Hold on a task proposal still uses the task's existing hold action. A clock
 that has not been held still takes its declared suggestion when it expires.
+
+## A receipt for several permission requests
+
+A permission batch can label each action so you can decide what to allow
+once and what to deny. When the chat supports a combined answer, the whole
+set of pending requests must still match the card when you answer. A changed
+batch asks you to refresh the card. The conversation keeps one receipt with
+the decision on every row you submitted.

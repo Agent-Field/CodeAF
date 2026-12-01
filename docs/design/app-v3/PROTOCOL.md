@@ -5165,3 +5165,23 @@ unblocked wait for a person's Start. Undo restores unchanged dependants' waits
 and their start choice. Files and Factory jobs are untouched. Hidden task IDs
 remain suppressed across restarts; stale task writes cannot revive them. Afi's
 workstream toolbelt exposes neither verb.
+
+
+## Chat approval batches, Factory create recovery, and organization chat controls
+
+Methods include `asks.answer_batch`, `factory.job_create_status`,
+`factory.org_conversation_share_list`, and
+`factory.org_workstream_chat_always_off`.
+
+The app engine can describe pending approval rows and keep one receipt for a
+combined answer. The batch answer takes the `batch_rev` from its parent Ask
+and the ordered pending row IDs.
+
+A Factory advertising `job_create_status` can recover creates by a
+caller-scoped `client_id`. An unresolved write returns pending. A successful
+receipt carries the same client ID and document ID.
+
+Organization chat reads can offer `actions.always_off` with
+`always_on_rev` for a guarded change. Conversation share lists return copies
+made by the caller, including the metadata of revoked copies. Library guide
+reads expose the current evidence confirmation date when one was recorded.
