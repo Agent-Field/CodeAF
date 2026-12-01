@@ -25,6 +25,7 @@ import (
 // repository is off. A door that only reads, stops, drops or changes who a job
 // is for stays open: a person may still tidy a job that nothing works on.
 var offVerbs = map[string]bool{
+	"retry": true, "retry/estimate": true,
 	"run": true, "start_now": true, "run_again": true, "run-as-new": true, "steps/{sid}/rerun": true, "resume": true, ResumeAutoVerb: true,
 	"publish_anyway": true, "approve": true, "retry_publish": true, "merge": true, "request_changes": true, "recheck": true,
 	"sync": true, "issue_comment": true, "pr-ready": true,

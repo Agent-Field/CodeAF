@@ -49,9 +49,10 @@ var chatIDPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
 type chatMeta struct {
 	Title string `json:"title"`
 	// Agent is the named agent the chat talks to (org_agents.go), "" for Afi.
-	Agent     string `json:"agent,omitempty"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Agent         string   `json:"agent,omitempty"`
+	DefaultSkills []string `json:"default_skills,omitempty"`
+	CreatedAt     string   `json:"created_at"`
+	UpdatedAt     string   `json:"updated_at"`
 }
 
 func (h *Handler) chatRoutes() {
@@ -59,6 +60,7 @@ func (h *Handler) chatRoutes() {
 	h.route("/v1/workstreams/{id}/chats", map[string]http.HandlerFunc{http.MethodGet: h.listAgentChats, http.MethodPost: h.createAgentChat})
 	h.route("/v1/workstreams/{id}/chats/{chat}/project", map[string]http.HandlerFunc{http.MethodPost: h.makeChatProject})
 	h.route("/v1/workstreams/{id}/chats/{chat}/always-on", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOn})
+	h.route("/v1/workstreams/{id}/chats/{chat}/always-off", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOff})
 	h.route("/v1/workstreams/{id}/chats/{chat}/crew", map[string]http.HandlerFunc{http.MethodPost: h.bringChatHelpers})
 }
 
@@ -206,7 +208,7 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
-			row.AlwaysOn = true
+			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
 			row.Crew = a.Helper != ""
 		} else if m.Agent != "" {
 			// A deleted agent still names its chat, so the chat stays readable.
@@ -255,8 +257,12 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 	me := h.orgActor(r)
 	canEdit := me != "" && v.Agent == nil && v.canWrite(ws) && ws.ArchivedAt == nil
 	canConvert := canEdit && h.spacesServed() && h.config.WorkstreamAgent != nil
+	chats := h.myChats(ws.ID, me, v.Agent == nil && !isBotCall(r))
+	for i := range chats {
+		chats[i].Actions = &api.AgentChatRowActions{AlwaysOff: canConvert && !ws.Space && !isBotCall(r) && chats[i].AlwaysOn}
+	}
 	h.write(w, http.StatusOK, api.AgentChatList{
-		Chats: h.myChats(ws.ID, me, v.Agent == nil && !isBotCall(r)), Others: h.othersChats(ws, me, v),
+		Chats: chats, Others: h.othersChats(ws, me, v),
 		Actions: &api.AgentChatActions{Move: me != "" && v.Agent == nil, Project: canEdit, AlwaysOn: canConvert && !ws.Space, Crew: canConvert},
 	})
 }
@@ -395,6 +401,17 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 		return store.Resource{}, err
 	}
 	chat := "ch_" + id
+	scopes, err := h.config.Store.OrgSkillScopes()
+	if err != nil {
+		return store.Resource{}, err
+	}
+	var defaults []string
+	for id, scope := range scopes {
+		if scope.NewChats {
+			defaults = append(defaults, id)
+		}
+	}
+	slices.Sort(defaults)
 	policy := v.acc.rules()
 	row := store.Resource{Resource: Ref{Kind: "chat", ID: chat}, Parent: workstreamResource(ws).ref,
 		Owner: acl.Subject{Kind: "person", ID: person}, CreatedBy: accessPrincipal(v), Label: title,
@@ -409,7 +426,7 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, CreatedAt: at, UpdatedAt: at})
+		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, CreatedAt: at, UpdatedAt: at})
 	})
 	if err != nil && wrote {
 		_ = os.RemoveAll(dir)

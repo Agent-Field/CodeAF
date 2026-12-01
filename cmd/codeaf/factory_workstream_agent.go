@@ -79,11 +79,18 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		profile := filepath.Join(turn.Dir, "profile")
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
+		var priced catalog.Model
 		if turn.Model != "" {
-			if _, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text); err != nil {
+			var err error
+			priced, err = factoryPricedTextModel(ctx, home.Dir(), turn.Key, turn.Model)
+			if err != nil {
 				return serve.AgentTurnEnd{}, err
 			}
 			model = turn.Model
+		}
+		if turn.SpendCapUSD > 0 {
+			// A retry approval names the model for auxiliary calls as well.
+			configuredModel = model
 		}
 		var helperContext string
 		var helperUSD float64
@@ -145,7 +152,33 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		// pair is resolved, from that pair: the agent is told it can look
 		// things up exactly when web_search or web_fetch rides its belt, and
 		// told it cannot when neither does (finding #38).
+		if turn.SpendCapUSD > 0 {
+			if cfg.SpendRailUSD <= 0 || cfg.SpendRailUSD > turn.SpendCapUSD {
+				cfg.SpendRailUSD = turn.SpendCapUSD
+			}
+			cfg.ModelSpendGuard = &session.SpendGuard{
+				TaskCap: cfg.SpendRailUSD, TaskAction: "the approved retry allowance is exhausted",
+				Price: func(id string) (float64, float64, float64, bool) {
+					return priced.PromptPrice, priced.CompletionPrice, priced.CacheReadPrice, id == turn.Model
+				},
+			}
+		}
 		cfg.System = factoryWorkstreamAgentTurnSystem(turn, factoryAgentWeb{Search: cfg.SearchProvider != nil, Fetch: cfg.SearchFetcher != nil}) + helperContext
+		for _, skill := range turn.Skills {
+			cfg.System += "\n\nOrganization skill " + strconv.Quote(skill.Name) + " (text instructions only):\n" + skill.Body
+		}
+		switch turn.Preferences.Tone {
+		case "direct":
+			cfg.System += "\nUse a direct tone when replying."
+		case "warm":
+			cfg.System += "\nUse a warm tone when replying."
+		}
+		switch turn.Preferences.BriefLength {
+		case "short":
+			cfg.System += "\nKeep briefs short."
+		case "detailed":
+			cfg.System += "\nInclude more detail in briefs."
+		}
 		agent, err := session.New(cfg)
 		if err != nil {
 			return serve.AgentTurnEnd{USD: helperUSD}, err
@@ -456,20 +489,28 @@ func factoryAgentWorkWords(e session.Event) (string, bool) {
 // factoryTaskCommentEstimate prices one exchange using the server's model route.
 func factoryTaskCommentEstimate(profile string) func(context.Context, string, string, string) (float64, error) {
 	return func(ctx context.Context, key, model, text string) (float64, error) {
-		models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
-		row, ok := models.Model(model)
-		if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
-			return 0, errors.New("the model has no text exchange price")
-		}
-		const provider = modelsource.DefaultID
-		facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
-		if !config.CrewProvidersOffAt(profile).On(provider) ||
-			!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
-			crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
-			return 0, errors.New("the organization server's model route is disallowed")
+		row, err := factoryPricedTextModel(ctx, profile, key, model)
+		if err != nil {
+			return 0, err
 		}
 		return row.PromptPrice*(8000+float64(len(text))/4) + row.CompletionPrice*2000, nil
 	}
+}
+
+func factoryPricedTextModel(ctx context.Context, profile, key, model string) (catalog.Model, error) {
+	models := catalog.Load(ctx, catalog.Options{BaseURL: factoryWorkstreamAgentBaseURL(), APIKey: key, Dir: profile, NoDedicatedMedia: true})
+	row, ok := models.Model(model)
+	if !ok || row.RequestPrice > 0 || row.PriceUnknown || row.PromptPrice < 0 || row.CompletionPrice < 0 {
+		return catalog.Model{}, errors.New("the model has no text exchange price")
+	}
+	const provider = modelsource.DefaultID
+	facts := crewroute.Model{ID: row.ID, Open: row.OpenWeights, PromptPrice: row.PromptPrice, CompletionPrice: row.CompletionPrice}
+	if !config.CrewProvidersOffAt(profile).On(provider) ||
+		!config.CrewAllowedAt(profile).AdmitsOn(facts, provider) ||
+		crewroute.IsFree(row.ID) && !config.CrewFreeRoutesAt(profile) {
+		return catalog.Model{}, errors.New("the organization server's model route is disallowed")
+	}
+	return row, nil
 }
 
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the

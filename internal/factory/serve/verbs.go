@@ -48,6 +48,7 @@ func (h *Handler) verbs() {
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
+	h.read("/v1/jobs/create-status", h.jobCreateStatus)
 	h.route("/v1/github/connect", map[string]http.HandlerFunc{http.MethodPost: h.connectGitHub})
 }
 

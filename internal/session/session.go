@@ -2760,6 +2760,9 @@ type Config struct {
 	// journaled usage, so the rail is exact rather than an estimate, and a turn
 	// already in flight is never cut in half by it.
 	SpendRailUSD float64
+	// ModelSpendGuard reserves the cost of a priced model call against a
+	// caller's approved budget. Children of this session share the same guard.
+	ModelSpendGuard *SpendGuard
 
 	// Unattended retains the legacy opt-in to automatic goal continuation.
 	// Together with Budget it selects a Steward only when Interactive is false.

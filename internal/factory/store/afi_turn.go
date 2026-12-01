@@ -1,0 +1,85 @@
+package store
+
+import (
+	"database/sql"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
+
+const afiTurnEffectsSchema = `
+CREATE TABLE IF NOT EXISTS afi_turn_tasks (
+	ws TEXT NOT NULL,
+	person TEXT NOT NULL,
+	chat TEXT NOT NULL,
+	turn TEXT NOT NULL,
+	task TEXT NOT NULL,
+	rev INTEGER NOT NULL,
+	deadline TEXT NOT NULL,
+	PRIMARY KEY(ws, person, chat, turn, task)
+);
+CREATE TABLE IF NOT EXISTS afi_turn_files (
+	ws TEXT NOT NULL,
+	person TEXT NOT NULL,
+	chat TEXT NOT NULL,
+	turn TEXT NOT NULL,
+	file TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	rev INTEGER NOT NULL,
+	deadline TEXT NOT NULL,
+	PRIMARY KEY(ws, person, chat, turn, file)
+);
+`
+
+func (w TaskWrite) RecordTurnTask(t factory.WorkstreamTask, person, chat, turn string, deadline time.Time) error {
+	_, err := w.tx.Exec(`INSERT INTO afi_turn_tasks (ws, person, chat, turn, task, rev, deadline) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		t.WS, person, chat, turn, t.ID, t.Rev, deadline.Format(time.RFC3339Nano))
+	return err
+}
+
+type TurnReceipt struct {
+	Kind      string
+	ID        string
+	Rev       int
+	UndoUntil time.Time
+}
+
+func (st *Store) TurnEffects(ws, person, chat, turn string) ([]TurnReceipt, error) {
+	out := []TurnReceipt{}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	rows, err := db.Query(`SELECT task, 'task', rev, deadline, rowid FROM afi_turn_tasks WHERE ws=? AND person=? AND chat=? AND turn=?
+		UNION ALL SELECT file, kind, rev, deadline, rowid FROM afi_turn_files WHERE ws=? AND person=? AND chat=? AND turn=?
+		ORDER BY deadline, 5, 1`, ws, person, chat, turn, ws, person, chat, turn)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		e := TurnReceipt{}
+		var deadline string
+		var order int
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Rev, &deadline, &order); err != nil {
+			return nil, err
+		}
+		e.UndoUntil, err = time.Parse(time.RFC3339Nano, deadline)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+type FileCreationReceipt struct {
+	Person, Chat, Turn string
+	UndoUntil          time.Time
+}
+
+func (r FileCreationReceipt) record(tx *sql.Tx, f factory.WorkstreamFile) error {
+	_, err := tx.Exec(`INSERT INTO afi_turn_files (ws, person, chat, turn, file, kind, rev, deadline) VALUES (?,?,?,?,?,?,?,?)`,
+		f.WS, r.Person, r.Chat, r.Turn, f.ID, f.Kind, f.Rev, r.UndoUntil.Format(time.RFC3339Nano))
+	return err
+}

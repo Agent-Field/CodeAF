@@ -33,7 +33,23 @@ func (p orgChatTransition) path(verb string) (string, error) {
 	return path + "/chats/" + chat + "/" + verb, nil
 }
 
+type orgChatAlwaysOff struct {
+	OrgConn
+	ID   string `json:"id"`
+	Chat string `json:"chat"`
+	Rev  int    `json:"rev"`
+}
+
 func init() {
+	const alwaysOff = "factory.org_workstream_chat_always_off"
+	methods[alwaysOff] = orgMethod[orgChatAlwaysOff, api.AgentChatAlwaysOff](alwaysOff, func(p orgChatAlwaysOff) (OrgRequest, error) {
+		path, err := (orgChatTransition{ID: p.ID, Chat: p.Chat}).path("always-off")
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		rev, err := orgRev(p.Rev, false)
+		return OrgRequest{Method: http.MethodPost, Path: path, IfMatch: rev}, err
+	})
 	const project = "factory.org_workstream_chat_project"
 	methods[project] = orgMethod[orgChatTransition, json.RawMessage](project, func(p orgChatTransition) (OrgRequest, error) {
 		path, err := p.path("project")

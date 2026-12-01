@@ -566,6 +566,10 @@ func (h *Handler) removeWorkstreamAgent(w http.ResponseWriter, r *http.Request) 
 // one ws lists; in a person's space, their own or one on the organization's
 // list.
 func (h *Handler) chatAgent(ws factory.OrgWorkstream, person, id string) (factory.OrgAgent, bool) {
+	policy, err := h.projectTeamResourcePolicy(ws)
+	if err != nil || !policy.Allows("roles", id) {
+		return factory.OrgAgent{}, false
+	}
 	agents, err := h.config.Store.OrgAgents()
 	if err != nil {
 		return factory.OrgAgent{}, false

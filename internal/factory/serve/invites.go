@@ -51,6 +51,7 @@ var errInviteGone = errors.New("that invite is not there any more")
 func (h *Handler) inviteRoutes() {
 	h.route("/v1/invites", map[string]http.HandlerFunc{http.MethodGet: h.listInvites, http.MethodPost: h.postInvite})
 	h.route("/v1/invites/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.withdrawInvite})
+	h.read("/v1/invites/{id}/copy", h.copyInvite)
 	h.route("/v1/invites/{id}/resend", map[string]http.HandlerFunc{http.MethodPost: h.resendInvite})
 	h.route("/v1/me/welcome", map[string]http.HandlerFunc{http.MethodGet: h.myWelcome})
 	h.route("/v1/me/welcome/seen", map[string]http.HandlerFunc{http.MethodPost: h.seenWelcome})
@@ -354,6 +355,30 @@ func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(out.Invites, func(i, j int) bool { return out.Invites[i].CreatedAt.Before(out.Invites[j].CreatedAt) })
 	h.write(w, http.StatusOK, out)
+}
+
+// copyInvite reads the existing link without refreshing or mailing it.
+func (h *Handler) copyInvite(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) || !h.requireVerb(w, h.config.TokensPath != "" && h.config.Store != nil) {
+		return
+	}
+	rows, err := tokens.Load(h.config.TokensPath)
+	if h.failed(w, err) {
+		return
+	}
+	id := r.PathValue("id")
+	for _, row := range rows {
+		if row.ID != id || row.Invite == nil || row.Revoked {
+			continue
+		}
+		if row.Token == "" || row.Expires.IsZero() || row.Reason(h.now()) != "" || row.Used() > 0 || !row.Invite.Settled.IsZero() {
+			h.fail(w, http.StatusUnprocessableEntity, "only a pending, unexpired invitation can be copied")
+			return
+		}
+		h.write(w, http.StatusOK, api.InviteCopy{URL: accessLinkURL(h.factory.Address, row), ExpiresAt: row.Expires})
+		return
+	}
+	h.inviteFailed(w, errInviteGone)
 }
 
 // resendInvite is Send again: the same invite with a new link for seven more

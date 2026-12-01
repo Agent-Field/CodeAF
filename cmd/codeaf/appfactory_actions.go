@@ -71,6 +71,7 @@ const (
 // factory's answers differ by verb (a bare factory, an approval with its Undo
 // window, an event id, a new job's id), and every field is optional.
 type appFactoryAnswer struct {
+	ClientID  string            `json:"client_id"`
 	Factory   api.Factory       `json:"factory"`
 	ID        int               `json:"id"`
 	Event     string            `json:"event"`
@@ -126,7 +127,7 @@ func (h *appFactoryHub) sendWrite(ctx context.Context, client *http.Client, meth
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "codeaf-app")
-	setFactoryCreateKey(req)
+	setFactoryCreateHeaders(req)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -472,6 +473,12 @@ func (b *appBackend) FactoryJobCreate(ctx context.Context, p appwire.FactoryJobC
 		// The factory said yes and named no job: a job may exist that this
 		// layer cannot name, so it is uncertain rather than a success.
 		return appwire.FactoryJobActed{}, appwire.Errorf(appwire.CodeUncertain, "the factory made a job but did not say which; read the queue before trying again")
+	}
+	if p.ClientID != "" {
+		if a.ClientID != p.ClientID {
+			return appwire.FactoryJobActed{}, appwire.Errorf(appwire.CodeUncertain, "the factory did not confirm this client_id")
+		}
+		return appwire.FactoryJobActed{Factory: a.Factory, Action: appwire.JobActCreate, Job: a.ID, ClientID: a.ClientID}, nil
 	}
 	return h.acted(ctx, p.Factory, appwire.JobActCreate, a.ID, a), nil
 }
