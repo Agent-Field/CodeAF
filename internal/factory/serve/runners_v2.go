@@ -14,6 +14,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
@@ -367,6 +368,24 @@ func (s *workerService) newestAttestationLocked(handles []string, machine string
 		}
 	}
 	return found, live
+}
+
+// machinePoolLocked is every handle whose leases on worker's computer count
+// against its cap ([lease.Worker.Owners]). A solo factory is one person's,
+// so every registration of that computer (before GitHub and after it, which a
+// resize gives the same cap) is one pool; in an organization a registration
+// is its person's own. The caller holds w.mu.
+func (w *workerService) machinePoolLocked(mode string, worker lease.Worker) []string {
+	if mode != api.FactorySolo || worker.Machine == "" {
+		return nil
+	}
+	var out []string
+	for _, row := range w.credentials {
+		if row.Worker.Machine == worker.Machine && !slices.Contains(out, row.Worker.Handle) {
+			out = append(out, row.Worker.Handle)
+		}
+	}
+	return out
 }
 
 // The saved runner setting is the one cap. Old rows with no setting use the

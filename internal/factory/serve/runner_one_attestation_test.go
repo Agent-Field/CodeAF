@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,5 +63,40 @@ func TestARunnerWithMixedRegistrationsReadsOneAttestation(t *testing.T) {
 	resized := call("PUT", "/v1/runners/"+url.PathEscape(machine), "", `{"slots":6,"require_live_capacity":true}`).Code == http.StatusOK
 	if list.Runners[0].LiveCapacity != resized || !resized {
 		t.Fatalf("the roster says live capacity %v, a resize that needs it was accepted %v; want both true (the newest attachment follows capacity)", list.Runners[0].LiveCapacity, resized)
+	}
+}
+
+// ONE COMPUTER IS ONE CAP POOL (integrator review): a resize gives both
+// registrations of this computer the same cap, and a pull from either counts
+// the leases of both ([lease.Worker.Owners]).
+func TestBothRegistrationsOfOneComputerPullFromOnePool(t *testing.T) {
+	f := peopleV2Setup(t, api.FactorySolo)
+	f.h.config.OperatorLogin = ""
+	login := ""
+	f.h.seam.GitHub = func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: login}, nil }
+	const machine = "76:b0:31:d6:e0:54"
+	attach := func() {
+		body, _ := json.Marshal(api.WorkerAttach{Name: machine, Machine: machine, Kind: api.RunnerThisMac, LiveCapacity: true})
+		r := httptest.NewRequest("POST", "/v1/workers/attach", strings.NewReader(string(body)))
+		r.RemoteAddr, r.Host = "127.0.0.1:1234", "localhost"
+		r.Header.Set("Authorization", "Bearer "+f.cfg.AccessToken)
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, r)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("attach: HTTP %d %s", w.Code, w.Body)
+		}
+	}
+	attach()
+	login = "santosh"
+	attach()
+	f.h.workers.mu.RLock()
+	pool := f.h.workers.machinePoolLocked(api.FactorySolo, lease.Worker{Machine: machine, Handle: "santosh"})
+	team := f.h.workers.machinePoolLocked(api.FactoryTeam, lease.Worker{Machine: machine, Handle: "santosh"})
+	f.h.workers.mu.RUnlock()
+	if len(pool) != 2 || !slices.Contains(pool, "santosh") || !slices.Contains(pool, factory.LocalRunnerHandle) {
+		t.Fatalf("this computer's pool = %v; want both its registrations", pool)
+	}
+	if team != nil {
+		t.Fatalf("an organization's registration pools with others: %v", team)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,6 +108,11 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// Owners are every handle its person's registrations of this computer go
+	// by (one registered before GitHub and after it): ONE COMPUTER IS ONE CAP
+	// POOL, so the leases of all of them count against Slots. Empty is the
+	// worker's own handle alone.
+	Owners []string
 	// QuotedRetry is what this pull can enforce. Old workers leave it false.
 	QuotedRetry bool
 }
@@ -317,9 +323,13 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 	d.store.RecoverQueuedWorkstreamJobs()
 	var taken Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
+		pool := append([]string{worker.Handle}, worker.Owners...)
+		for i := range pool {
+			pool[i] = factory.NormalizeHandle(pool[i])
+		}
 		occupied := 0
 		for _, held := range doc.Leases {
-			if worker.Machine != "" && held.Machine == worker.Machine && held.Handle == worker.Handle {
+			if worker.Machine != "" && held.Machine == worker.Machine && slices.Contains(pool, factory.NormalizeHandle(held.Handle)) {
 				occupied++
 			}
 			if held.Worker == worker.ID {
