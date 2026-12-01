@@ -1169,6 +1169,9 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := h.meBody(profile, session.id)
+	if token := bearer(r); token != "" && h.workers != nil && h.workers.desk != nil {
+		body.RunnerSessionBinding = h.workerSessionLive(registeredWorker{ParentSession: sessionHash(token), Worker: lease.Worker{Handle: profileHandle(session)}})
+	}
 	// Only a credential that carries a GitHub-verified profile is a sign-in; a
 	// script token, access-link secret or legacy dashboard session is not.
 	// SignInKind says which way a person signed in; GitHubSignedIn is true only

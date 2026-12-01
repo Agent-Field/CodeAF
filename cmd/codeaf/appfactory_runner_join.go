@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"os"
 	"time"
 
@@ -20,10 +22,7 @@ func (b *appBackend) FactoryRunnerJoinCommand(ctx context.Context, id string) (a
 		return appwire.FactoryRunnerJoinCommand{}, err
 	}
 	var me api.Me
-	if err := h.read(ctx, id, "/v1/me", appFactorySmall, &me); err != nil {
-		return appwire.FactoryRunnerJoinCommand{}, err
-	}
-	if err := h.staleCredential(id, token); err != nil {
+	if err := h.readWithCredential(ctx, row, token, "/v1/me", appFactorySmall, &me); err != nil {
 		return appwire.FactoryRunnerJoinCommand{}, err
 	}
 	if me.Mode != api.FactorySolo && me.Handle == "" {
@@ -39,9 +38,12 @@ func (b *appBackend) FactoryRunnerJoinCommand(ctx context.Context, id string) (a
 // appRegisteredRunner owns the same worker election as the CLI and local
 // factory. The sign-in authorizing this runner is held only by the app hub.
 type appRegisteredRunner struct {
-	factory string
-	cancel  context.CancelFunc
-	done    chan struct{}
+	factory    string
+	credential [32]byte
+	sessionID  string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appwire.FactoryRunnerRegistration, error) {
@@ -55,12 +57,15 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	if err != nil {
 		return appwire.FactoryRunnerRegistration{}, err
 	}
-	me, err := b.FactoryMe(ctx, id)
-	if err != nil {
+	var me api.Me
+	if err := h.readWithCredential(ctx, row, token, "/v1/me", appFactorySmall, &me); err != nil {
 		return appwire.FactoryRunnerRegistration{}, err
 	}
-	if token == "" || me.Handle == "" {
+	if token == "" || me.Handle == "" || me.SessionID == "" {
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeForbidden, "sign in as a person before starting a runner")
+	}
+	if !me.RunnerSessionBinding {
+		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeForbidden, "this Factory did not confirm it can bind a runner to your current sign-in")
 	}
 	floor, err := store.Open(v3FactoryRoot())
 	if err != nil {
@@ -74,9 +79,14 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	if h.tokenLocked(id) != token {
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeSignedOut, "the sign-in changed; open the Factory again")
 	}
+	credential := sha256.Sum256([]byte(token))
 	if active := h.registeredRunner; active != nil {
 		if active.factory == id {
-			return started, nil
+			if active.credential == credential && active.sessionID == me.SessionID && active.ctx.Err() == nil {
+				return started, nil
+			}
+			active.cancel()
+			return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeBusy, "the previous registration is stopping; retry when it has stopped")
 		}
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeBusy, "this computer already runs a factory in this engine")
 	}
@@ -86,7 +96,7 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	}
 	dir, _ := os.Getwd()
 	runCtx, cancel := context.WithCancel(context.Background())
-	run := &appRegisteredRunner{factory: id, cancel: cancel, done: make(chan struct{})}
+	run := &appRegisteredRunner{factory: id, credential: credential, sessionID: me.SessionID, ctx: runCtx, cancel: cancel, done: make(chan struct{})}
 	h.registeredRunner = run
 	host := &appFactoryHost{ctx: runCtx, floor: floor, workspace: factoryHostWorkspace(dir), profile: config.ProfileDir(), pin: factoryWorkerParent, transientWorkerCredentials: true}
 	guard.Go("app/attached factory runner", func() {
@@ -102,10 +112,20 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 			defer close(watchDone)
 			tick := time.NewTicker(time.Second)
 			defer tick.Stop()
+			revalidate := time.NewTicker(5 * time.Second)
+			defer revalidate.Stop()
 			for {
 				select {
 				case <-runCtx.Done():
 					return
+				case <-revalidate.C:
+					var live api.Me
+					err := h.readWithCredential(runCtx, row, token, "/v1/me", appFactorySmall, &live)
+					var wire *appwire.Error
+					if (err == nil && (live.SessionID != me.SessionID || !live.RunnerSessionBinding)) || (errors.As(err, &wire) && (wire.Code == appwire.CodeSignedOut || wire.Code == appwire.CodeGitHubExpired)) {
+						cancel()
+						return
+					}
 				case <-tick.C:
 					if h.tokenFor(id) != token {
 						cancel()

@@ -746,6 +746,11 @@ func (h *appFactoryHub) read(ctx context.Context, id, path string, limit int64, 
 	if err != nil {
 		return err
 	}
+	return h.readWithCredential(ctx, row, token, path, limit, out)
+}
+
+func (h *appFactoryHub) readWithCredential(ctx context.Context, row appFactoryRow, token, path string, limit int64, out any) error {
+	id := row.ID
 	r, err := h.send(ctx, row.URL, token, http.MethodGet, path, nil, limit, nil)
 	if err != nil {
 		return err

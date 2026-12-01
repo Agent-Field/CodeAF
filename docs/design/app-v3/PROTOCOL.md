@@ -5457,9 +5457,12 @@ calendar event IDs and times for the current day in the configured timezone.
   the saved forge identity and grant. Runner counts use saved registry facts.
 - `factory.runner_register {factory}` starts this computer's ordinary
   runner under the held Factory sign-in and returns `{state: "starting"}`.
-  Confirm registration with `factory.runners`. The runner ends with
-  sign-out or engine shutdown. An existing worker on this computer may hold
-  the runner lock. `factory.runner_join_command {factory}` separately returns
+  Confirm registration with `factory.runners`. Registration requires a
+  Factory that can bind runner credentials to the current device session.
+  Session revocation blocks new leases immediately. If a prior sign-in's
+  runner is still stopping, the replacement sign-in returns `busy`.
+  An existing worker on this computer may hold the runner lock.
+  `factory.runner_join_command {factory}` separately returns
   `{argv, session_arg, join_link}` for the existing CLI. Supply the person's
   session at the zero-based slot `session_arg`, or run
   `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
@@ -5479,4 +5482,6 @@ calendar event IDs and times for the current day in the configured timezone.
   spending snapshot in `expect` and operator permission. The periods are
   UTC days and Monday-start UTC weeks. These caps apply to recorded Factory
   job spend at start and worker admission, in addition to existing limits.
-  Work already leased may settle costs after reaching a cap.
+  Work already leased may settle costs after reaching a cap. A stop-only
+  lease can still carry an external cancellation and accepts an empty
+  acknowledgment through the worker done endpoint.

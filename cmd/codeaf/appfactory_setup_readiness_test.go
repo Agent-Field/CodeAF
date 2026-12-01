@@ -2,12 +2,13 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 func TestFactoryReadinessAndJoinUseExistingConnection(t *testing.T) {
@@ -84,4 +85,18 @@ func TestFactoryRunnerRegisterAppearsInRoster(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("registration did not appear in the Factory roster")
+}
+
+func TestFactoryRunnerRegisterDoesNotReusePriorSignIn(t *testing.T) {
+	f := startActionFactory(t)
+	alice := signedIn(t, f, 1, "alice")
+	bob := signedIn(t, f, 2, "bob")
+	hub := alice.w.backend.factoryHub()
+	params := map[string]string{"factory": alice.conn.ID}
+	f.mu.Lock()
+	f.runnerAttachAfter = time.Now().Add(10 * time.Second)
+	f.mu.Unlock()
+	alice.w.must("factory.runner_register", params, nil)
+	hub.hold(alice.conn.ID, bob.w.backend.factoryHub().tokenFor(bob.conn.ID), time.Hour)
+	alice.w.mustFail("factory.runner_register", params, "busy")
 }

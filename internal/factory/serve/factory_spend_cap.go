@@ -17,18 +17,14 @@ var (
 // factoryPeriodGate reads the existing job spending ledger once for one
 // admission pass. The configured periods use UTC and the same job spend
 // placement rule as the spending report.
-func (h *Handler) factoryPeriodGate() (factory.Spending, func(string) error, error) {
+func (h *Handler) factoryPeriodGate(policy factory.Spending) (func(string) error, error) {
 	allow := func(string) error { return nil }
-	if h.config.Store == nil {
-		return factory.Spending{}, allow, nil
-	}
-	policy, err := h.config.Store.Spending()
-	if err != nil || len(policy.RepoDailyCapsUSD) == 0 && policy.WeeklyLimitUSD == nil {
-		return policy, allow, err
+	if len(policy.RepoDailyCapsUSD) == 0 && policy.WeeklyLimitUSD == nil {
+		return allow, nil
 	}
 	items, err := h.config.Store.ListReadOnly()
 	if err != nil {
-		return policy, allow, err
+		return nil, err
 	}
 	now := h.clock().UTC()
 	year, month, day := now.Date()
@@ -46,7 +42,7 @@ func (h *Handler) factoryPeriodGate() (factory.Spending, func(string) error, err
 			daily[strings.ToLower(factory.RepoOf(item))] += usd
 		}
 	}
-	return policy, func(repo string) error {
+	return func(repo string) error {
 		if policy.WeeklyLimitUSD != nil && weekly >= *policy.WeeklyLimitUSD {
 			return errFactoryWeeklyLimit
 		}
@@ -59,14 +55,21 @@ func (h *Handler) factoryPeriodGate() (factory.Spending, func(string) error, err
 }
 
 func (h *Handler) factoryPeriodRefused(w http.ResponseWriter, repo string) bool {
-	_, gate, err := h.factoryPeriodGate()
-	if err != nil {
-		h.fail(w, http.StatusServiceUnavailable, "The Factory spending limits could not be checked.")
-		return true
+	if h.config.Store == nil {
+		return false
 	}
-	if err := gate(repo); err != nil {
-		h.fail(w, http.StatusPaymentRequired, err.Error())
-		return true
+	policy, err := h.config.Store.Spending()
+	if err == nil {
+		var gate func(string) error
+		gate, err = h.factoryPeriodGate(policy)
+		if err == nil {
+			if refused := gate(repo); refused != nil {
+				h.fail(w, http.StatusPaymentRequired, refused.Error())
+				return true
+			}
+			return false
+		}
 	}
-	return false
+	h.fail(w, http.StatusServiceUnavailable, "The Factory spending limits could not be checked.")
+	return true
 }

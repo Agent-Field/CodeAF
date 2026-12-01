@@ -171,19 +171,19 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 	return err
 }
 
-// ThreadOnly checks the same lease identity as Apply before selecting the
-// conversation report path. A replaced or expired hold cannot pass Apply.
-func (d *Desk) ThreadOnly(id, worker string) (bool, error) {
-	var only bool
+// ReportLease checks the same lease identity as Apply before selecting a
+// report path. A replaced or expired hold cannot pass Apply.
+func (d *Desk) ReportLease(id, worker string) (Lease, error) {
+	var lease Lease
 	err := d.change(func(doc *document, _ time.Time) (bool, error) {
 		held, err := receiptIdentity(doc, id, worker, d.now())
 		if err != nil {
 			return false, err
 		}
-		only = held.ThreadOnly
+		lease = *held
 		return false, nil
 	})
-	return only, err
+	return lease, err
 }
 
 func identified(doc *document, id, worker string) (*Lease, error) {
