@@ -1736,7 +1736,7 @@ func plainWord(token string) bool {
 		return false
 	}
 	word := strings.Trim(token, ",.;:!?\"'()\u2018\u2019\u201c\u201d")
-	if word == "" || commandWords[word] {
+	if word == "" || commandWords[strings.ToLower(word)] {
 		return false
 	}
 	for i, r := range word {
@@ -1750,13 +1750,23 @@ func plainWord(token string) bool {
 	return true
 }
 
-// commandWords are the programs a round names when it says what it ran; a
-// sentence naming one is about a command, not a reason a person can answer.
-var commandWords = map[string]bool{
-	"go": true, "git": true, "make": true, "npm": true, "npx": true, "yarn": true, "pnpm": true,
-	"cargo": true, "pytest": true, "python": true, "python3": true, "bash": true, "sh": true,
-	"zsh": true, "ls": true, "cat": true, "grep": true, "rg": true, "sed": true, "awk": true,
-	"cd": true, "echo": true, "diff": true, "curl": true,
+// commandWords are the programs and build tools a round names when it says
+// what it ran, matched in any case: a sentence naming one is about a command,
+// not a reason a person can answer. A word that is also English (make, go,
+// test runners named like verbs) is dropped all the same: a reason left out
+// of the question stays on the step's record, a command let in is a leak.
+var commandWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`go gofmt golangci-lint git gh make cmake ninja bazel npm npx yarn pnpm bun node deno
+		tsc eslint prettier jest vitest mocha playwright cypress webpack vite cargo rustc rustup clippy
+		pytest python python3 pip pip3 pipx uv poetry ruff mypy black flake8 pylint tox nox
+		java javac mvn gradle kotlinc dotnet swift swiftc xcodebuild gcc clang ruby rake bundle rspec
+		php composer phpunit perl docker kubectl helm terraform ansible
+		bash sh zsh fish ls cat grep rg sed awk cd echo diff curl wget ssh scp rsync tar zip unzip
+		find xargs chmod chown rm cp mv mkdir touch head tail wc sort jq env sudo apt brew`) {
+		commandWords[w] = true
+	}
 }
 
 // stepShortChoices is the end of that question: what the person may do, with

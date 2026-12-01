@@ -58,6 +58,10 @@ func TestAStepThatSaysWhyItIsNotDoneIsAskedAboutInItsWords(t *testing.T) {
 		// Review of live round 5: a bare command and a bare file name.
 		"make test passes, so nothing was changed", "Ran make test and nothing failed", "README.md already has the heading",
 		"Nothing changed after --dry-run", "The heading is in README already: run_check reports it",
+		// Integrator review of live round 6: a command in any case, and one
+		// outside the first list, is still a command.
+		"Make test passes, so nothing was changed", "Ran PYTEST and nothing failed", "Npm test passes and nothing was changed",
+		"Ran tsc and eslint and both passed", "Ruff check is clean so nothing was written", "Ran Jest and Vitest with no failures",
 	} {
 		if _, why := stepShort("write", write, 2, factory.StageResult{Output: named}); why != "no result" {
 			t.Fatalf("a reason naming a path reached the question: %q", why)
