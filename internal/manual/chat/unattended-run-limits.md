@@ -24,6 +24,7 @@ Refused in an unattended run:
 
 - writes anywhere else: the home folder, a Homebrew prefix (`brew install` fails), `~/Library`, other repositories;
 - reads of keys and sign-ins: `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.gnupg`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.kube`, `~/.config/gcloud`, `~/.azure`, `~/.docker/config.json`, the keychain, and codeaf's own `config.json`, `credentials.json`, `identity.json`, `device.json` and `vault.enc`;
+- the factory's own folder (`~/.codeaf/v3/factory`): other jobs' records, its ledgers and the service's token, including any record made there after the run started. Only its job areas (`work`, `repos`, `chats`), the step's own checkout and its receipts stay open, to commands and to the run's `read`, `write` and `edit` tools alike;
 - the docker and podman sockets, so `docker pull` and `docker run` fail;
 - writes to the repository's git hooks, its git `config`, and its `.codeaf` folder, so a step cannot leave something that runs later outside these limits.
 
@@ -69,8 +70,6 @@ On macOS the limits come from the system sandbox. On Linux they come from Landlo
 
 In that case docker is only pointed at a socket nobody may open (`DOCKER_HOST`), and a command that sets `DOCKER_HOST` itself reaches the daemon. The checkout's own `.git` hooks and `.codeaf` folder are writable, while a worktree's repository keeps its hooks read-only. `/tmp` is the shared one.
 
-With neither Landlock nor user namespaces, or with no system sandbox, the run says once and then runs as before:
+With neither Landlock nor user namespaces, or with no system sandbox, an unattended run's commands are not run at all, because nothing would keep them out of the factory's own folder. Each command reads:
 
-`This system cannot confine commands, so this run's commands have your full permissions.`
-
-`codeaf exec` prints the same line on stderr after `note: `. A run is never failed because the limits cannot apply.
+`This computer cannot keep this run's commands out of the factory's own records, so the command was not run.`

@@ -1454,7 +1454,7 @@ func notesBlock(notes []string) bool {
 // not an assertion failure and still gets bounded report recovery.
 func terminalCheckFailure(notes []string, baselineCommit string) (int, bool) {
 	for _, note := range notes {
-		raw, ok := strings.CutPrefix(note, "Check receipt: ")
+		raw, ok := strings.CutPrefix(note, factory.CheckReceiptPrefix)
 		if !ok {
 			continue
 		}

@@ -421,7 +421,7 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 			receipt["base_commit"] = base
 		}
 		raw, _ := json.Marshal(receipt)
-		notes = append(notes, "Check receipt: "+string(raw))
+		notes = append(notes, factory.CheckReceiptPrefix+string(raw))
 		if check.Problem != "" {
 			pending = append(pending, check.Label()+" · "+check.Problem)
 		} else if reproduced || measuredPass[key] {
@@ -749,7 +749,7 @@ func (d *receiptStageDoor) rejectVerification(notes []string, reason string) err
 	for _, note := range notes {
 		if strings.HasPrefix(note, verification.FailurePrefix) {
 			evidence = append(evidence, note)
-		} else if raw, ok := strings.CutPrefix(note, "Check receipt: "); ok {
+		} else if raw, ok := strings.CutPrefix(note, factory.CheckReceiptPrefix); ok {
 			var c struct {
 				Cwd    string                `json:"cwd"`
 				Args   []string              `json:"check"`

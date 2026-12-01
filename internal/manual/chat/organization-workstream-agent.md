@@ -9,7 +9,7 @@ An organization's workstreams live on its server (`codeaf factory serve`). Where
 
 The server offers `server` only once it can run agents AND the operator has added a key. Until then the choice is not shown, and choosing it anyway is refused with "the server runs agents with the organization's model key; add one first".
 
-On the server the agent answers on the host's model: a server started with `--one-model --model` answers on that model; otherwise the factory's spending default, then the chat model saved on the server (`/model`), then the server's `CODEAF_MODEL`, then the built-in default. A message that names its own model, such as an approved quote, keeps it.
+On the server the agent answers on the host's model: a server started with `--one-model --model` answers on that model; otherwise the factory's spending default, then the chat model saved on the server (`/model`), then the server's `CODEAF_MODEL`, then the built-in default. A message that names its own model, such as an approved quote, keeps it, except on a `--one-model` server: there every quote (a Follow Summary, Afi's planning, a task comment, a task retry) is priced on the server's model, and the quote, the call and its receipt all name that model.
 
 Until the operator picks one, the server picks for them: `server` as soon as it has a model key, `driver` before. Adding the key moves every workstream's agent onto the server (and lets go of every driver's hand) unless the operator had chosen `driver`.
 

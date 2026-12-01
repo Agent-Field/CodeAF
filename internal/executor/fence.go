@@ -842,7 +842,7 @@ func nonBlank(paths []string) []string {
 // ErrStoreUnfenced refuses a command whose fence closes a folder (a factory's
 // store) on a computer that can apply no fence: running it would leave the
 // folder open. It is a stated reason and an [ErrFenceRequired].
-var ErrStoreUnfenced = stated.Wrap("This computer cannot keep a factory step out of the factory's own records, so the step's command was not run.", ErrFenceRequired)
+var ErrStoreUnfenced = stated.Wrap("This computer cannot keep this run's commands out of the factory's own records, so the command was not run.", ErrFenceRequired)
 
 // mustConfine says this fence's command must be refused where no fence can be
 // applied, and why.

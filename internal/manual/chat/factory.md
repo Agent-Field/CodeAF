@@ -509,7 +509,7 @@ While the manager holds a stop, the job reads as running, with **The main agent 
 
 A stop that is already yours answers a hand-over with **This stop is already with the person**. A third task from the manager on one stop is refused, as a third round is.
 
-A step the manager or you accepted as it stands no longer blocks the publish approval: what it left unshown is listed on the pull request under **Accepted as it stands:**. Checked work with a claim that still stands is not an approval to give: the job asks you to decide, and takes sending it back with what to change, Resume pipeline on an open pull request, or, in Auto, telling Auto to carry on.
+An acceptance is the factory's own record of that step on that round: a step run again, or a note in a step's report that says it was accepted, accepts nothing. A failing check you accepted on an earlier step does not count against a later one, and a Proof claim about it is taken as accepted only when it names that check's exact command and the factory measured that check failing again in Proof; a claim filed as a repository policy row is never accepted this way. A step the manager or you accepted as it stands no longer blocks the publish approval: what it left unshown is listed on the pull request under **Accepted as it stands:**. Checked work with a claim that still stands is not an approval to give: the job asks you to decide, and takes sending it back with what to change, Resume pipeline on an open pull request, or, in Auto, telling Auto to carry on.
 
 ## the Factory manager — the factory's own manager, what's running, start the oldest p1, what did we ship today, the foreman
 
@@ -706,6 +706,10 @@ you, including in Auto, rather than continuing without the repository's rules.
 The factory's own rules being unread still prevents a start and leaves the job
 new. A clean read with no positive default budget still refuses a job that has
 no budget of its own.
+
+## an ask to change nothing — read only, make no changes, held before the write step
+
+A new job whose ask says the work is to change nothing ("make no changes", "change nothing", "don't modify any files", "a read-only review", "(read-only)") waits for you before it starts when the pipeline it will run has a Write step that is on: that step must change something. It reads `Approval needed: start · the ask says to change nothing, and its write step must change something`; start it anyway, pick a pipeline without Write, or drop it. The decision is made on the pipeline you picked, so a job on a pipeline with no Write step, including a Start now hand-off, starts as usual. Words that only name something read-only ask for a change to it and are not held: "fix the read-only flag", "make the cache read-only", "add a read-only mode", and anything inside quotes.
 
 ## a rule asks first — protected paths, Auto paused at the plan, a plan that touches auth, why a job waits on a rule
 
@@ -1658,7 +1662,7 @@ model cost still counts toward the job's spend. A normal manual job gets two
 additional writes: at proof approval and after publication. Ordinary step
 updates remain subject to the $0.03 per-version and 5% spend-share guard.
 
-If a refresh fails, the Brief's previous top line stays visible. The engine marks it out
+If a refresh fails, the Brief's previous top line stays visible. The brief read says why in two parts: `failure` is the reason code the app acts on (`over_budget` when the day's crew cap refused the job's manager, so the app offers to raise the limit; `not_open` when the manager could not be opened for another reason), and `failure_detail` is the refusal's own sentence when it gave one for a person, such as the cap's. An upstream error's own text is never shown; it is kept in the log. The engine marks it out
 of date when its saved inputs differ from the job's current inputs, including a
 changed state or newer step. The desk uses `verdict_behind` to show this. Retry
 asks for a fresh Brief. The writer receives the approval, PR and outcome facts;
