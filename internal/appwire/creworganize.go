@@ -79,17 +79,11 @@ func withCrewsOrganizeFeature(h Hello, e Engine) Hello {
 
 // CheckOrganizeAsk refuses a missing or unknown pass before reading anything.
 func CheckOrganizeAsk(p OrganizeAsk) error {
-	if p.Pass == "project_links" {
-		if p.Scope == nil || p.Connection == "" || p.Approval != "" {
-			return Errorf(CodeBadParams, "project_links needs an organization and scope")
-		}
-		return nil
-	}
 	if p.Scope != nil || p.Connection != "" {
 		return Errorf(CodeBadParams, "scope and connection are only for project_links")
 	}
 	if p.Pass != "folders" && p.Pass != "model" {
-		return Errorf(CodeBadParams, "pass is folders, model, or project_links")
+		return Errorf(CodeBadParams, "pass is folders or model")
 	}
 	if p.Approval != "" && (p.Pass != "model" || len(p.Approval) > 128 || !noControl(p.Approval)) {
 		return Errorf(CodeBadParams, "approval must name a model estimate")
@@ -99,11 +93,11 @@ func CheckOrganizeAsk(p OrganizeAsk) error {
 
 func init() {
 	methods[FeatureCrewsOrganize] = typed(func(e Engine, p OrganizeAsk) (*OrganizeReply, error) {
-		if err := CheckOrganizeAsk(p); err != nil {
-			return nil, err
-		}
 		if p.Pass == "project_links" {
 			return organizeProjectLinks(e, p)
+		}
+		if err := CheckOrganizeAsk(p); err != nil {
+			return nil, err
 		}
 		door, ok := e.(CrewsOrganizer)
 		if !ok {
@@ -135,6 +129,9 @@ type OrgOrganizeApplyParams struct {
 }
 
 func organizeProjectLinks(e Engine, p OrganizeAsk) (*OrganizeReply, error) {
+	if p.Scope == nil || p.Connection == "" || p.Approval != "" {
+		return nil, Errorf(CodeBadParams, "project_links needs an organization and scope")
+	}
 	o, err := factoryOrgOf(e, FeatureCrewsOrganizeProjectLinks)
 	if err != nil {
 		return nil, err

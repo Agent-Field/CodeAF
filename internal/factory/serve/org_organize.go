@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,6 +26,7 @@ var (
 )
 
 type orgOrganizePlan struct {
+	mu      sync.Mutex
 	plan    api.OrgOrganizePlan
 	owner   string
 	applied *api.OrgOrganizeApplied
@@ -107,15 +109,7 @@ func (h *Handler) organizeProposal(v Viewer, scope api.OrgOrganizeScope) (api.Or
 	if len(out.Items) > organizeMaxItems || (len(scope.Files) != 0 && len(out.Items) != len(scope.Files)) {
 		return out, errOrganizeScope
 	}
-	slices.SortFunc(out.Items, func(a, b api.OrgOrganizeItem) int {
-		if a.ID < b.ID {
-			return -1
-		}
-		if a.ID > b.ID {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(out.Items, func(a, b api.OrgOrganizeItem) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
 }
 
@@ -136,6 +130,14 @@ func (h *Handler) previewOrgOrganize(w http.ResponseWriter, r *http.Request) {
 		h.write(w, http.StatusOK, plan)
 		return
 	}
+	if !h.keepOrganizePlan(&plan, v.Handle) {
+		h.fail(w, http.StatusTooManyRequests, "too many outstanding Organize plans")
+		return
+	}
+	h.write(w, http.StatusOK, plan)
+}
+
+func (h *Handler) keepOrganizePlan(plan *api.OrgOrganizePlan, owner string) bool {
 	plans := &h.organizePlans
 	plans.mu.Lock()
 	defer plans.mu.Unlock()
@@ -149,13 +151,12 @@ func (h *Handler) previewOrgOrganize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(plans.byApproval) >= 256 {
-		h.fail(w, http.StatusTooManyRequests, "too many outstanding Organize plans")
-		return
+		return false
 	}
 	plan.Approval = rand.Text()
 	plan.ExpiresAt = now.Add(2 * time.Minute)
-	plans.byApproval[plan.Approval] = &orgOrganizePlan{plan: plan, owner: v.Handle}
-	h.write(w, http.StatusOK, plan)
+	plans.byApproval[plan.Approval] = &orgOrganizePlan{plan: *plan, owner: owner}
+	return true
 }
 
 func (h *Handler) applyOrgOrganize(w http.ResponseWriter, r *http.Request) {
@@ -180,12 +181,14 @@ func (h *Handler) applyOrgOrganize(w http.ResponseWriter, r *http.Request) {
 	}
 	plans := &h.organizePlans
 	plans.mu.Lock()
-	defer plans.mu.Unlock()
 	entry := plans.byApproval[body.Approval]
+	plans.mu.Unlock()
 	if entry == nil || entry.owner != v.Handle {
 		h.orgOrganizeFailed(w, errOrganizeMissing)
 		return
 	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
 	plan := entry.plan
 	now := h.clock().UTC()
 	if !now.Before(plan.ExpiresAt) || plan.Revision != revision {
