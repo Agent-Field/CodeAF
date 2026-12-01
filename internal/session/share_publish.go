@@ -149,10 +149,10 @@ func (t shareTarget) ownsReceipt(receipt ShareReceipt, samePayload bool) bool {
 	if !t.legacyTask {
 		return false
 	}
-	// A V1 pending receipt has no row from which to recover its task. Only
-	// the original node-worker path may finish the exact payload under the
-	// current node's normal file checks. Its original call stays intact.
-	return receipt.PlanWritten() || receipt.Status == ShareOpPending && samePayload
+	// Unplanned V1 receipts have no row that identifies their task. Only
+	// the node-worker path may finish a pending receipt or replay a refusal
+	// for an identical payload.
+	return receipt.PlanWritten() || samePayload && (receipt.Status == ShareOpPending || receipt.Status == ShareOpRefused)
 }
 
 // shareRefusedClaim reports an admission that took nothing, and makes sure of

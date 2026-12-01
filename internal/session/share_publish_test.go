@@ -890,3 +890,24 @@ func TestLegacyTaskSharePendingRetryKeepsItsTask(t *testing.T) {
 		t.Fatalf("settled legacy retry changed: %+v", again)
 	}
 }
+
+func TestLegacyTaskShareRefusedRetryKeepsItsOutcome(t *testing.T) {
+	w := newTaskWorld(t, "task/legacy-refused-share")
+	worker := shareWorker(t, w)
+	path := filepath.Join(w.worktree, "missing.md")
+	claim, err := AdmitShareOperation(filepath.Dir(w.index), w.sessionID, "legacy-refused", []string{path},
+		ShareProvenance{Call: "original-call"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claim.Settle(ShareOpRefused, nil); err != nil {
+		claim.Release()
+		t.Fatal(err)
+	}
+	claim.Release()
+
+	got := workerShare(t, worker, "retry-call", "legacy-refused", path)
+	if got.Status != ShareOpRefused || !got.Replayed || len(got.RecordedIDs) != 0 {
+		t.Fatalf("legacy refusal retry = %+v", got)
+	}
+}
