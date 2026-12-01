@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,5 +87,99 @@ func TestDelayedOrgMemberTimeZoneReadCannotUndoClear(t *testing.T) {
 	}
 	if got := automation.BriefTimeZone(automationsRoot()); got != time.Local {
 		t.Fatalf("delayed GET restored %v after the member cleared it", got)
+	}
+}
+
+func TestBriefZoneCrossFactoryReadAndClear(t *testing.T) {
+	for _, scenario := range []string{"switch", "clear", "sign-out", "app-start"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Setenv("CODEAF_HOME", t.TempDir())
+			waiting, release := make(chan struct{}), make(chan struct{})
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			wire := newFactoryWire(t, testFactoryHub(t))
+			var failMe atomic.Bool
+			connect := func(zone string, block bool) string {
+				var reads atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/v1/me/time-zone":
+						if r.Method == http.MethodPut {
+							orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": "", "rev": 2})
+							return
+						}
+						if block && reads.Add(1) == 2 {
+							close(waiting)
+							select {
+							case <-release:
+							case <-r.Context().Done():
+								return
+							}
+						}
+						orgJSON(w, 200, map[string]any{"handle": "member", "time_zone": zone, "rev": 1})
+					case "/v1/me/sessions/session_timezone":
+						w.WriteHeader(http.StatusNoContent)
+					case "/v1/me":
+						if failMe.Load() {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							return
+						}
+						fallthrough
+					default:
+						orgJSON(w, 200, map[string]any{"handle": "member", "mode": "team", "contract": api.Contract, "session_id": "session_timezone"})
+					}
+				}))
+				t.Cleanup(server.Close)
+				var conn appwire.FactoryConnection
+				wire.must("factory.attach", map[string]any{"url": server.URL, "token": testHostToken}, &conn)
+				return conn.ID
+			}
+			a := connect("America/Toronto", true)
+			wire.must("org.people.time_zone_get", map[string]any{"connection": a}, nil)
+			if got := automation.BriefTimeZone(automationsRoot()).String(); got != "America/Toronto" {
+				t.Fatalf("initial zone = %q", got)
+			}
+			if scenario == "clear" {
+				failMe.Store(true)
+				wire.must("org.people.time_zone_set", map[string]any{"connection": a, "time_zone": "", "rev": 1}, nil)
+				if got := automation.BriefTimeZone(automationsRoot()); got != time.Local {
+					t.Fatalf("clear left the old clock zone %v", got)
+				}
+				return
+			}
+			if scenario == "app-start" {
+				reopened := newFactoryWire(t, testFactoryHub(t))
+				reopened.must("factory.list", map[string]any{}, nil)
+				if got := automation.BriefTimeZone(automationsRoot()).String(); got != "America/Toronto" {
+					t.Fatalf("app startup changed the confirmed clock zone to %q", got)
+				}
+				return
+			}
+			done := make(chan error, 1)
+			go func() {
+				defer cancel()
+				done <- wire.backend.FactoryOrgCall(ctx, a, appwire.OrgRequest{Method: http.MethodGet, Path: "/v1/me/time-zone"}, &factory.PersonTimeZone{})
+			}()
+			select {
+			case <-waiting:
+			case <-ctx.Done():
+				t.Fatal("delayed GET did not reach Factory A")
+			}
+			want := "Asia/Kolkata"
+			if scenario == "sign-out" {
+				wire.must("factory.sign_out", map[string]any{"factory": a}, nil)
+				want = time.Local.String()
+			} else {
+				b := connect("Asia/Kolkata", false)
+				wire.must("org.people.time_zone_get", map[string]any{"connection": b}, nil)
+			}
+			close(release)
+			if err := <-done; err != nil && scenario != "sign-out" {
+				t.Fatal(err)
+			}
+			if got := automation.BriefTimeZone(automationsRoot()).String(); got != want {
+				t.Fatalf("delayed Factory A GET activated %q, want %q", got, want)
+			}
+		})
 	}
 }

@@ -190,7 +190,7 @@ func (b *appBackend) FactorySessionRestore(_ context.Context, p appwire.FactoryS
 			redact.Register(s.token)
 			trace.Secret(s.token)
 			if h.tokenLocked(row.ID) == "" {
-				h.sessions[row.ID] = s
+				h.setFactorySessionLocked(row.ID, s)
 			}
 		}
 		return appwire.FactorySessionRestored{Kept: true}, nil
@@ -211,8 +211,21 @@ func (h *appFactoryHub) refused(id, token string) {
 // sign-in made in this run is left as it always was. Callers hold h.mu.
 func (h *appFactoryHub) refusedLocked(id, token string) {
 	if s, ok := h.sessions[id]; ok && s.restored && s.token == token && token != "" {
-		delete(h.sessions, id)
+		h.removeFactorySessionLocked(id)
 		h.dropHeldLocked(id)
 		h.forgetKeptLocked(id)
 	}
+}
+
+// Replace or remove credentials through the same cache invalidation path.
+func (h *appFactoryHub) setFactorySessionLocked(id string, session appFactorySession) {
+	if old := h.sessions[id].token; old != session.token {
+		h.dropBriefZoneLocked(id, old)
+	}
+	h.sessions[id] = session
+}
+
+func (h *appFactoryHub) removeFactorySessionLocked(id string) {
+	h.dropBriefZoneLocked(id, h.sessions[id].token)
+	delete(h.sessions, id)
 }

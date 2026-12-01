@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -71,6 +72,15 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	if req.Timeout > client.Timeout {
 		client = &http.Client{Transport: client.Transport, Timeout: req.Timeout, CheckRedirect: client.CheckRedirect, Jar: client.Jar}
 	}
+	var zoneRequest automation.BriefZoneRequest
+	profile, isZone := out.(*factory.PersonTimeZone)
+	if isZone && token != "" && req.Path == "/v1/me/time-zone" {
+		h.mu.Lock()
+		if h.tokenLocked(row.ID) == token {
+			zoneRequest, _ = automation.BeginBriefTimeZone(automationsRoot(), briefZoneOwner(row.ID, token))
+		}
+		h.mu.Unlock()
+	}
 	resp, err := client.Do(r)
 	if err != nil {
 		if write {
@@ -125,30 +135,34 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 		}
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 	}
-	if profile, ok := out.(*factory.PersonTimeZone); ok && token != "" && req.Path == "/v1/me/time-zone" {
-		h.rememberBriefTimeZone(ctx, row, token, profile, !write)
+	if isZone && token != "" && req.Path == "/v1/me/time-zone" {
+		var member struct {
+			Handle string `json:"handle"`
+		}
+		_ = json.Unmarshal(data, &member)
+		h.mu.Lock()
+		if h.tokenLocked(row.ID) == token {
+			saved, err := zoneRequest.SaveBriefTimeZone(automationsRoot(), row.URL, member.Handle, automation.BriefZonePreference{
+				Zone: profile.TimeZone, Rev: profile.Rev,
+			})
+			if err == nil && !write {
+				profile.TimeZone, profile.Rev = saved.Zone, saved.Rev
+			}
+		}
+		h.mu.Unlock()
 	}
 	return nil
 }
 
-// Reuse the authenticated caller lookup. The SR4 response carries a
-// revision, while /me identifies the member that revision belongs to.
-func (h *appFactoryHub) rememberBriefTimeZone(ctx context.Context, row appFactoryRow, token string, profile *factory.PersonTimeZone, read bool) {
-	reply, err := h.send(ctx, row.URL, token, http.MethodGet, "/v1/me", nil, appFactorySmall, nil)
-	var me api.Me
-	if err != nil || reply.status != http.StatusOK || json.Unmarshal(reply.body, &me) != nil || me.Handle == "" {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.tokenLocked(row.ID) != token {
-		return
-	}
-	saved, err := automation.SaveBriefTimeZone(automationsRoot(), row.URL, me.Handle, automation.BriefZonePreference{
-		Zone: profile.TimeZone, Rev: profile.Rev,
-	})
-	if err == nil && read {
-		profile.TimeZone, profile.Rev = saved.Zone, saved.Rev
+func briefZoneOwner(id, token string) string {
+	return fmt.Sprintf("credential:%x", bearerDigest(id+"\x00"+token))
+}
+
+// dropBriefZoneLocked invalidates outstanding responses from the credential
+// being removed. The caller holds the hub lock while changing the session.
+func (h *appFactoryHub) dropBriefZoneLocked(id, token string) {
+	if token != "" {
+		_ = automation.ForgetBriefTimeZone(automationsRoot(), briefZoneOwner(id, token))
 	}
 }
 

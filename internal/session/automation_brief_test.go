@@ -56,7 +56,7 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := automation.SaveBriefTimeZone(store.Root(), "https://example.test", "member", automation.BriefZonePreference{Zone: zone.String(), Rev: 1}); err != nil {
+		if err := seedBriefZone(store.Root(), zone.String()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -158,4 +158,13 @@ func seedMorningBriefTask(t *testing.T, path, project, id, title string, updated
 	if _, err := db.Exec("INSERT INTO workstream_tasks VALUES(?, ?, 1, ?, 1)", project, id, string(doc)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func seedBriefZone(root, zone string) error {
+	request, err := automation.BeginBriefTimeZone(root, "fixture")
+	if err != nil {
+		return err
+	}
+	_, err = request.SaveBriefTimeZone(root, "https://example.test", "member", automation.BriefZonePreference{Zone: zone, Rev: 1})
+	return err
 }

@@ -516,7 +516,7 @@ func (h *appFactoryHub) holdAt(id, url, token string, lives time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.closed {
-		h.sessions[id] = s
+		h.setFactorySessionLocked(id, s)
 		h.keepSessionLocked(id, url, s)
 		// A different caller does not inherit an invitation held for the last.
 		if h.linkSt != nil {
@@ -1121,7 +1121,7 @@ func (b *appBackend) FactoryDetach(_ context.Context, id string) error {
 		return appwire.Errorf(appwire.CodeNotFound, "no such factory")
 	}
 	h.rows = kept
-	delete(h.sessions, id)
+	h.removeFactorySessionLocked(id)
 	delete(h.devices, id)
 	h.forgetDeviceLocked(id)
 	delete(h.seen, id)
@@ -1489,7 +1489,7 @@ func (h *appFactoryHub) accessWith(ctx context.Context, caller, link string, ask
 		h.holdDeviceLocked(id, out.DeviceToken)
 		// An explicit completed sign-in changes the caller, including when a
 		// local authority was previously reached through its operator bearer.
-		h.sessions[id] = appFactorySession{token: granted}
+		h.setFactorySessionLocked(id, appFactorySession{token: granted})
 		h.keepSessionLocked(id, origin, h.sessions[id])
 	}
 	if joined {

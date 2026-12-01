@@ -58,7 +58,7 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 		t.Fatal(err)
 	}
 	store := automationStoreFor(t)
-	if _, err := automation.SaveBriefTimeZone(store.Root(), "https://example.test", "member", automation.BriefZonePreference{Zone: zone.String(), Rev: 1}); err != nil {
+	if err := seedBriefZone(store.Root(), zone.String()); err != nil {
 		t.Fatal(err)
 	}
 	item, err := store.Create(automation.Automation{
