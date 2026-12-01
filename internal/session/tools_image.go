@@ -117,6 +117,8 @@ type GenerateImageArgs struct {
 // the bill and the artifacts row. Account and Record are optional: a caller
 // with no session passes neither, and the picture still lands.
 type ImageGen struct {
+	maker        string
+	references   []provider.ImageReference
 	Client       MediaGenerator
 	DefaultModel string
 	Pick         func(modality, word string) (string, error)
@@ -239,9 +241,12 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 	// cannot be read costs nothing: a refusal here is a typo the model can
 	// fix, and paying for a generation that was going to be wrong about its
 	// own inputs helps nobody.
-	references, refusal := mediaReferencesFrom(gen.Workspace, parsed.ReferencePaths)
-	if refusal != "" {
-		return rejectToolArguments(ctx, "Invalid arguments: reference "+refusal), true
+	references := gen.references
+	if references == nil {
+		references, refusal = mediaReferencesFrom(gen.Workspace, parsed.ReferencePaths)
+		if refusal != "" {
+			return rejectToolArguments(ctx, "Invalid arguments: reference "+refusal), true
+		}
 	}
 
 	// THE ATTEMPT IS RECORDED BEFORE ANYTHING IS PAID FOR, and one that cannot
@@ -273,12 +278,17 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 	// record, so the stop says that rather than "unknown".
 	stoppedAfterReply := "Image generation was stopped (" + model + ") after the provider answered; nothing was saved, and whatever it reported charging is recorded."
 
-	response, err := gen.Client.GenerateImage(requestCtx, provider.ImageRequest{
+	request := provider.ImageRequest{
 		Model: model, Prompt: prompt, N: requested, OutputFormat: "png",
 		AspectRatio:     strings.TrimSpace(parsed.AspectRatio),
 		Size:            strings.TrimSpace(parsed.Size),
 		InputReferences: references,
-	})
+	}
+	if gen.maker != "" {
+		request.OutputFormat = ""
+		request.PinMaker(gen.maker)
+	}
+	response, err := gen.Client.GenerateImage(requestCtx, request)
 	// A provider may return a usage receipt alongside an error. Account the
 	// actual receipt once, before any failure or unusable-output branch.
 	if response != nil && gen.Account != nil {

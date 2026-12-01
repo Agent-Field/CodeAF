@@ -82,13 +82,20 @@ func readMediaBody(response *http.Response, limit int64, what string) ([]byte, e
 // with the whole render refused. One reference type for both endpoints, so the
 // shape cannot drift out of step in one of them again.
 type ImageRequest struct {
+	Provider        *providerPrefs   `json:"provider,omitempty"`
 	Model           string           `json:"model"`
 	Prompt          string           `json:"prompt"`
 	N               int              `json:"n,omitempty"`
 	Size            string           `json:"size,omitempty"`
 	AspectRatio     string           `json:"aspect_ratio,omitempty"`
-	OutputFormat    string           `json:"output_format"`
+	OutputFormat    string           `json:"output_format,omitempty"`
 	InputReferences []ImageReference `json:"input_references,omitempty"`
+}
+
+// PinMaker sends an image only to the endpoint whose terms were quoted.
+func (r *ImageRequest) PinMaker(endpoint string) {
+	no, yes := false, true
+	r.Provider = &providerPrefs{Only: []string{endpoint}, AllowFallbacks: &no, RequireParameters: &yes}
 }
 
 type GeneratedImage struct {
@@ -229,7 +236,7 @@ func NewMediaClient(config Config) (*MediaClient, error) {
 }
 
 func (c *MediaClient) GenerateImage(ctx context.Context, request ImageRequest) (*ImageResponse, error) {
-	if strings.TrimSpace(request.OutputFormat) == "" {
+	if request.Provider == nil && strings.TrimSpace(request.OutputFormat) == "" {
 		request.OutputFormat = "png"
 	}
 	var response ImageResponse

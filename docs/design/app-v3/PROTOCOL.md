@@ -3253,6 +3253,8 @@ and cancels and joins the initial catalog waiter and wire sender.
 | method | params | result |
 |---|---|---|
 | `models.availability` | `{model, agent?}` | `ModelAvailability` |
+| `pictures.chat_quote` | `{agent, prompt, model, style, aspect, size, variants, reference_attachment_ids}` | `{quote_id, model, provider?, estimated_usd, expires_at}` |
+| `pictures.chat_ask` | `{agent, quote_id, client_id}` | `{request_id, entry_id}` |
 | `models.list` | `{}` | `ModelsResult` |
 | `models.pin` | `{ids}` | `SettingsResult` |
 
@@ -5138,3 +5140,21 @@ made by the caller, including the metadata of revoked copies. Library guide
 reads expose the current evidence confirmation date when one was recorded.
 
 Events include `models.availability_changed` for fresh evidence on a named model and provider.
+
+
+### Pictures in chat
+
+The `pictures.chat_quote` hello feature covers both methods. Null `model`
+resolves the chat's configured image route. Null `style` uses the original
+prompt. A style ID names a staged text attachment in this chat. Reference
+IDs name staged image files or recorded images in this chat. The estimate
+binds the input bytes, chat snapshot, and resolved model and provider.
+`estimated_usd:null` requires choosing a route with a published price and
+requesting a new quote before Send.
+
+`pictures.chat_ask` accepts a current quote once. A retry with the same chat,
+quote and client ID replays the saved receipt. A new client ID requires a new
+quote. `entry.added` and `agents.entries` carry the accepted and terminal
+receipts in the originating chat. The terminal entry references the accepted
+entry and includes saved image attachments and `picture.actual_usd` when the
+provider reported a charge. Existing render events track provider progress.

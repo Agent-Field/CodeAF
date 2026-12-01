@@ -78,7 +78,7 @@ func (b *appBackend) AnswerApprovalBatch(p appwire.ApprovalBatchAnswer) (appwire
 	}
 
 	err = live.conn.consentBatch.ResolveConsentBatch(batch, answers, func() error {
-		if err := b.keepEntriesInTranscript(transcript, p.Agent, []appwire.Entry{entry}, "", "", digest); err != nil {
+		if err := b.keepEntriesInTranscript(transcript, p.Agent, []appwire.Entry{entry}, "", appKeptFooter{BatchRequest: digest}); err != nil {
 			return err
 		}
 		for _, row := range p.Rows {

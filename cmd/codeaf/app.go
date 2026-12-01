@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
@@ -356,6 +357,7 @@ type appConsentBatchResolver interface {
 type appConn struct {
 	consentBatch      appConsentBatchResolver
 	modelAvailability appModelAvailabilityReader
+	chatPictures      appChatPictureRenderer
 	hosted            *appHostedLink
 	Note              string
 	Interrupted       []string
@@ -486,11 +488,15 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	var booted atomic.Pointer[closedAgent]
 	var batchResolver atomic.Pointer[appConsentBatchResolver]
 	var modelAvailability atomic.Pointer[appModelAvailabilityReader]
+	var chatPictures atomic.Pointer[appChatPictureRenderer]
 	loop, held, err := deskHost.open(hello, func(h remote.Hello) (*remote.Engine, error) {
 		eng, err := boot(h)
 		if err == nil && eng != nil {
 			if batch, ok := eng.Agent.(appConsentBatchResolver); ok {
 				batchResolver.Store(&batch)
+			}
+			if renderer, ok := eng.Agent.(appChatPictureRenderer); ok {
+				chatPictures.Store(&renderer)
 			}
 			if reader, ok := eng.Agent.(appModelAvailabilityReader); ok {
 				modelAvailability.Store(&reader)
@@ -529,6 +535,9 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 	conn := appConnOf(loop.Client, release, true)
 	if batch := batchResolver.Load(); batch != nil {
 		conn.consentBatch = *batch
+	}
+	if renderer := chatPictures.Load(); renderer != nil {
+		conn.chatPictures = *renderer
 	}
 	if reader := modelAvailability.Load(); reader != nil {
 		conn.modelAvailability = *reader
@@ -674,6 +683,10 @@ func appConnOf(client *remote.Client, release func(), assembled bool) *appConn {
 type appBackend struct {
 	chatStartMu     sync.Mutex
 	chatStartQuotes map[string]appChatQuote
+
+	pictureMu     sync.Mutex
+	pictureQuotes map[string]appChatPictureQuote
+	picturePrices func(context.Context, string) ([]catalog.MediaPrice, error)
 
 	// clientRunner is open while sync is on and this computer has a shared identity.
 	clientRunner     atomic.Pointer[clientrun.Runner]
@@ -951,7 +964,8 @@ type appBackend struct {
 // appAgent is every agent this process has heard of: listed off the disk,
 // created or opened. live is nil while no conversation is held for it.
 type appAgent struct {
-	hosted *appHostedRef
+	pictureRunning bool // guarded by the backend mutex
+	hosted         *appHostedRef
 	// syncGate keeps startup facts ahead of later live drive notices.
 	syncGate      sync.Mutex
 	syncOutage    bool   // guarded by syncGate
@@ -2880,6 +2894,8 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		switch {
 		case live == nil:
 			refused = appwire.Errorf(appwire.CodeEngine, "the conversation was let go before the turn could start")
+		case a.pictureRunning:
+			refused = appwire.Errorf(appwire.CodeBusy, "wait for the chat picture request to finish")
 		case live.running:
 			refused = appwire.Errorf(appwire.CodeBusy, "this agent is already working on a turn")
 		}

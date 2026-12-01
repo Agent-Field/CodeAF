@@ -665,6 +665,16 @@ func imageParams(raw json.RawMessage) *MediaParams {
 // is never part of startup, and it answers an error rather than an empty list
 // when nothing was published.
 func ImageEndpointPrices(ctx context.Context, options Options, modelID string) ([]MediaPrice, error) {
+	return imageEndpointPrices(ctx, options, modelID, false)
+}
+
+// ImageEndpointQuoteRates includes variable and unrecognized billing components.
+// A quote must account for them or refuse the endpoint.
+func ImageEndpointQuoteRates(ctx context.Context, options Options, modelID string) ([]MediaPrice, error) {
+	return imageEndpointPrices(ctx, options, modelID, true)
+}
+
+func imageEndpointPrices(ctx context.Context, options Options, modelID string, forQuote bool) ([]MediaPrice, error) {
 	source := strings.TrimSpace(options.Source)
 	if !mediaEligible(options, source, normalizeBase(options.BaseURL)) {
 		return nil, &statusError{status: "no dedicated image catalog for this service"}
@@ -688,10 +698,10 @@ func ImageEndpointPrices(ctx context.Context, options Options, modelID string) (
 	if err != nil {
 		return nil, err
 	}
-	return endpointPrices(body)
+	return endpointPrices(body, forQuote)
 }
 
-func endpointPrices(body []byte) ([]MediaPrice, error) {
+func endpointPrices(body []byte, forQuote bool) ([]MediaPrice, error) {
 	var payload struct {
 		Endpoints []json.RawMessage `json:"endpoints"`
 	}
@@ -717,24 +727,34 @@ func endpointPrices(body []byte) ([]MediaPrice, error) {
 		}
 		provider := strings.TrimSpace(endpoint.Slug)
 		if provider == "" {
+			if forQuote {
+				continue // A display name cannot pin a paid route.
+			}
 			provider = strings.TrimSpace(endpoint.Name)
 		}
 		for _, entry := range endpoint.Pricing {
 			unit := strings.ToLower(strings.TrimSpace(entry.Unit))
 			billable := strings.ToLower(strings.TrimSpace(entry.Billable))
 			if entry.Cost == nil || *entry.Cost < 0 || math.IsNaN(*entry.Cost) || math.IsInf(*entry.Cost, 0) {
+				if forQuote {
+					prices = append(prices, MediaPrice{Provider: provider})
+				}
 				continue
 			}
-			if unit != "image" && unit != "megapixel" {
+			switch billable {
+			case "input_image":
+				billable = "image_input"
+			case "output_image":
+				billable = "image_output"
+			default:
+				if !forQuote {
+					continue
+				}
+			}
+			if !forQuote && unit != "image" && unit != "megapixel" {
 				continue
 			}
-			if billable != "output_image" && billable != "input_image" {
-				continue
-			}
-			prices = append(prices, MediaPrice{
-				Billable: map[string]string{"output_image": "image_output", "input_image": "image_input"}[billable],
-				Unit:     unit, Provider: provider, USD: *entry.Cost,
-			})
+			prices = append(prices, MediaPrice{Billable: billable, Unit: unit, Provider: provider, USD: *entry.Cost})
 		}
 	}
 	if len(prices) == 0 {
