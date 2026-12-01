@@ -836,7 +836,7 @@ func (a *Agent) startAdmittedBeltRun(ctx context.Context, engine RunEngine, g *T
 		prompt, completion, _ := a.partRetryPrice(part.Model)
 		guard := &SpendGuard{TaskCap: spec.CostUSD, TaskAction: "the approved part retry allowance is exhausted",
 			Price: func(string) (float64, float64, float64, bool) { return prompt, completion, 0, true }}
-		spec.CompleterFor = func(string) Completer { return guard.Wrap(part.Model, a.beltRunCompleter()) }
+		spec.CompleterFor = func(string) Completer { return guard.Wrap(part.Model, partRetryCompleter{agent: a, model: part.Model}) }
 	}
 	a.holdProgramCeilings(run, spec)
 	go a.driveBeltRun(runCtx, engine, run, spec)

@@ -13,9 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/plandb"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 type TaskPartRetry struct {
@@ -165,6 +168,9 @@ func (a *Agent) rerunTaskPart(ctx context.Context, id string, p TaskPartRetry) (
 	if !known {
 		return TaskRoutingResult{}, refuse(TaskRoutingUnavailable, "the part has no available priced model")
 	}
+	if err := a.admitPartModel(part); err != nil {
+		return TaskRoutingResult{}, err
+	}
 	usd := in*(8000+float64(len(part.source.Description))/4) + out*2000
 	limit, _ := config.CrewTaskSpendCap(a.config.ProfileDir)
 	if p.CapUSD < usd || (limit > 0 && p.CapUSD > limit) {
@@ -247,3 +253,62 @@ func (a *Agent) partRetryPrice(model string) (float64, float64, bool) {
 	in, out, ok := a.config.ModelPrice(model)
 	return in, out, ok && in >= 0 && out >= 0 && !math.IsInf(in, 0) && !math.IsInf(out, 0)
 }
+
+func (a *Agent) admitPartModel(part taskPartPlan) error {
+	if a.config.RouteCrew == nil {
+		if a.config.OneModel && a.Model() != part.model {
+			return refuse(TaskRoutingUnavailable, "the recorded model is outside the conversation's current model policy")
+		}
+		return nil
+	}
+	seat := crewroute.Worker
+	if part.source.Role == plandb.RoleCheck {
+		seat = crewroute.Checker
+	}
+	d, err := a.config.RouteCrew(config.CrewAsk{
+		Task:  crewTaskText(part.source.Title, part.source.Description),
+		Sends: map[crewroute.Seat]string{seat: part.model},
+		Repo:  part.ground, ChatModel: a.Model(),
+	})
+	if err != nil {
+		return routeRefusal(err)
+	}
+	if d.Seat(seat).Send != part.model {
+		return refuse(TaskRoutingUnavailable, "the recorded model is unavailable under the current crew policy")
+	}
+	return nil
+}
+
+// A part approval is for a named model. Neither a healthy-model ladder nor a
+// transport fallback can use that approval for a different model.
+type partRetryCompleter struct {
+	agent *Agent
+	model string
+}
+
+func (c partRetryCompleter) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error) {
+	_, wire := c.agent.liveSources().For(c.model)
+	if wire == "" {
+		wire = c.model
+	}
+	ctx, err := provider.WithActualAttemptObserver(ctx, partRetryModel(wire))
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, conversationModelsKey{}, ConversationModels{Main: c.model})
+	return c.agent.completeWithModel(ctx, purposeInherited, messages, c.model, append(options, ai.WithModel(c.model))...)
+}
+
+type partRetryModel string
+
+func (m partRetryModel) BeforeAttempt(_ context.Context, info provider.ActualAttemptInfo) (provider.ActualAttemptToken, error) {
+	if info.SelectedModel != string(m) {
+		return nil, refuse(TaskRoutingUnavailable, "the approved model is unavailable for this part")
+	}
+	return partRetryModelReceipt{}, nil
+}
+
+type partRetryModelReceipt struct{}
+
+func (partRetryModelReceipt) EndTransport(provider.TransportEnd)             {}
+func (partRetryModelReceipt) ObserveFinancial(provider.FinancialObservation) {}

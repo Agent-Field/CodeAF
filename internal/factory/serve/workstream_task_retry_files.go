@@ -190,13 +190,8 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 		ws.ArchivedAt != nil || !h.serverAgentServed() || h.config.TaskCommentEstimate == nil {
 		return
 	}
-	v := h.viewerOf(trigger.Person)
-	if h.mode() != api.FactorySolo && !slices.ContainsFunc(h.memberList(), func(m api.Member) bool {
-		return factory.NormalizeHandle(m.Handle) == v.Handle
-	}) {
-		return
-	}
-	if !v.canWrite(ws) || !factory.MayStop(t, taskActor(v, ws)) {
+	v, joined := h.triggerPerson(trigger.Person)
+	if !joined || !v.canWrite(ws) || !factory.MayStop(t, taskActor(v, ws)) {
 		return
 	}
 	ids, err := h.triggerFiles(ws.ID, trigger.Names)
@@ -220,4 +215,18 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	if err == nil {
 		h.publishTasks(ws, v.Handle, result.Task)
 	}
+}
+
+// A trigger re-enters the current access policy as the person who armed it.
+func (h *Handler) triggerPerson(handle string) (Viewer, bool) {
+	v := h.viewerOf(handle)
+	if h.mode() == api.FactorySolo {
+		v.Solo, v.Operator = true, true
+		return v, v.Handle != ""
+	}
+	v.Operator = v.Handle != "" && v.Handle == factory.NormalizeHandle(h.operatorLogin(nil))
+	joined := v.Operator || slices.ContainsFunc(h.memberList(), func(m api.Member) bool {
+		return factory.NormalizeHandle(m.Handle) == v.Handle
+	})
+	return v, joined
 }

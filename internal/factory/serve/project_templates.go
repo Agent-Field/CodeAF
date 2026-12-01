@@ -206,7 +206,7 @@ func (h *Handler) applyProjectTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	approved, found := book.items[body.PreviewID]
 	want.expires = approved.expires
-	if !found || !now.Before(approved.expires) || want != approved {
+	if !found || !h.clock().Before(approved.expires) || want != approved {
 		h.fail(w, http.StatusConflict, "approve a current preview for this exact project")
 		return
 	}

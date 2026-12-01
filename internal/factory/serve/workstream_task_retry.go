@@ -231,7 +231,15 @@ func (h *Handler) applyTaskRetry(ws factory.OrgWorkstream, v wsViewer, by factor
 		if err != nil {
 			return err
 		}
-		v.acc = h.access()
+		if q.triggerID != "" {
+			var joined bool
+			v, joined = h.triggerPerson(q.person)
+			if !joined {
+				return factory.ErrTaskNotStopper
+			}
+		} else {
+			v.acc = h.access()
+		}
 		if !exists || !v.canSee(fresh) {
 			return store.ErrTaskGone
 		}
