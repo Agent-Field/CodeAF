@@ -265,6 +265,7 @@ func (h *Handler) agentRoutes() {
 	h.route("/v1/workstreams/{id}/agent/turns/{turn}/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoAfiTurn})
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
+	h.route("/v1/workstreams/{id}/agent/messages/{turn}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissAgentUnfurl})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/cards/{seq}", map[string]http.HandlerFunc{http.MethodPost: h.postAgentCards})
 }
@@ -491,6 +492,7 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 			h.keepAfiSession(ws, person)
 		}
 	}
+	h.fillAgentLinkDismissals(person, out.Entries)
 	out.CanTalk, out.Cannot = h.agentCannot(ws, v, chat)
 	if person == "" {
 		out.CanTalk, out.Cannot = false, ""

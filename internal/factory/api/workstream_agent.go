@@ -85,6 +85,7 @@ const (
 // AgentEntry is one line of a workstream agent's conversation. Seq counts up
 // from 1 per workstream; Turn names the message it belongs to.
 type AgentEntry struct {
+	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
 	Seq        int                   `json:"seq"`
