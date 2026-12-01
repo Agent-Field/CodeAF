@@ -233,33 +233,43 @@ func (st *Store) Add(ctx context.Context, it factory.Item) (int, error) {
 
 // Get reads one item. A missing id is [ErrNotFound]; a document a newer build
 // wrote is [ErrNewer].
-func (st *Store) Get(id int) (factory.Item, error) { return st.get(id, true) }
+func (st *Store) Get(id int) (factory.Item, error) {
+	item, _, err := st.GetWithRevision(id)
+	return item, err
+}
+
+// GetWithRevision reads the item and its exact revision from the same snapshot.
+func (st *Store) GetWithRevision(id int) (factory.Item, int, error) { return st.get(id, true) }
 
 // GetSaved reads the saved snapshot for lease bookkeeping without author lookup.
 // User reads and write admission use Get instead.
-func (st *Store) GetSaved(id int) (factory.Item, error) { return st.get(id, false) }
+func (st *Store) GetSaved(id int) (factory.Item, error) {
+	item, _, err := st.get(id, false)
+	return item, err
+}
 
-func (st *Store) get(id int, hydrate bool) (factory.Item, error) {
+func (st *Store) get(id int, hydrate bool) (factory.Item, int, error) {
 	if err := checkID(id); err != nil {
-		return factory.Item{}, ErrNotFound
+		return factory.Item{}, 0, ErrNotFound
 	}
 	d, err := st.read(st.ItemPath(id))
 	if err != nil {
-		return factory.Item{}, err
+		return factory.Item{}, 0, err
 	}
 	ids, err := st.itemIdentities(d.Item)
 	if err != nil {
-		return factory.Item{}, err
+		return factory.Item{}, 0, err
 	}
 	d, err = st.migrateRepository(d, ids)
 	if err != nil {
-		return factory.Item{}, err
+		return factory.Item{}, 0, err
 	}
 	if hydrate {
-		return st.readHydrated(d.Item)
+		item, err := st.readHydrated(d.Item)
+		return item, d.Revision, err
 	}
 	st.retainOutput(&d.Item)
-	return d.Item, nil
+	return d.Item, d.Revision, nil
 }
 
 // List reads every item, newest first by Created. An unreadable or
