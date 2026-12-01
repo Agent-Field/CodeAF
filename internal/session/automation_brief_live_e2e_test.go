@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/config"
@@ -51,14 +52,14 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	if liveMorningBriefKey == "" {
 		t.Fatal("no configured OpenRouter credential")
 	}
-	t.Setenv("CODEAF_HOME", t.TempDir())
-	seedMorningBriefTask(t, "the-project", "0123456789abcdef", "cobalt release")
-	seedMorningBriefTask(t, "another-project", "1123456789abcdef", "indigo rollout")
+	path := briefDeskFixture(t)
+	seedMorningBriefTask(t, path, "the-project", "0123456789abcdef", "cobalt release")
+	seedMorningBriefTask(t, path, "another-project", "1123456789abcdef", "indigo rollout")
 	store := automationStoreFor(t)
 	item, err := store.Create(automation.Automation{
 		Title: "Morning brief", Workstream: "the-project", Workspace: t.TempDir(),
 		CreatedBy: automation.PersonCreator(), AnswersIn: automation.ScopeNotHere,
-		Status: automation.StatusProposed, Schedule: automation.Schedule{Every: "1d"},
+		Status: automation.StatusProposed, Trust: automation.TrustAsksFirst, Schedule: automation.Schedule{Every: "1d"},
 		Action: automation.Action{Do: automation.MorningBriefStarter},
 		Limits: automation.Limits{USD: .05},
 	})
@@ -79,9 +80,46 @@ func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := runner.Work(ctx, item, automation.Run{ID: 1, AutomationID: item.ID}, "")
+	queued, err := store.QueueAsking(item.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := store.Answer(queued.ID, automation.ReplyGo); err != nil {
+		t.Fatal(err)
+	}
+	presence := automation.NewPresence(store.Root())
+	release, err := presence.Hold("live Morning brief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	clock := &automation.Clock{Store: store, Runner: runner, Presence: presence}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- clock.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	var result automation.Run
+	for result.Phase != automation.PhaseOver {
+		if ctx.Err() != nil {
+			t.Fatal("the approved brief did not settle")
+		}
+		time.Sleep(50 * time.Millisecond)
+		result, err = store.Run(queued.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result.ConversationID != automation.RunConversationID(queued.ID) || result.Transcript == "" {
+		t.Fatal("the finished brief has no saved conversation receipt")
+	}
+	transcript := (Place{Dir: result.Transcript}).Transcript()
+	if row, ok := ReadRows([]string{transcript})[transcript]; !ok || row.ID != result.ConversationID {
+		t.Fatal("the saved conversation is not an openable journal")
 	}
 	brief := strings.ToLower(result.Detail)
 	if result.Outcome != automation.OutcomeDone || !strings.Contains(brief, "cobalt") || strings.Contains(brief, "indigo") ||

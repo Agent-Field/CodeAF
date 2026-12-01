@@ -192,6 +192,9 @@ func TestL4Fix2FirstStartCanJoin(t *testing.T) {
 		{"unknown knowledge state", func(t *testing.T, h string) {
 			startupSQL(t, h, "knowledge/knowledge.sqlite", `INSERT INTO state VALUES('future-work','{}')`)
 		}},
+		{"automation run conversation", func(t *testing.T, h string) {
+			startupSQL(t, h, "v3/automations/automations.db", `INSERT INTO run_conversations VALUES (1,'order-run-1')`)
+		}},
 		{"unknown automation table", func(t *testing.T, h string) {
 			startupSQL(t, h, "v3/automations/automations.db", `CREATE TABLE future_work (data TEXT)`)
 		}},

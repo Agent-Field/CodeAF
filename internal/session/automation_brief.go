@@ -2,14 +2,20 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/plandb"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -23,77 +29,116 @@ func morningBriefConfig(cfg Config, runDir string) Config {
 	return cfg
 }
 
-func readOnlyAutomationBrief(ctx context.Context, item automation.Automation) string {
+func readOnlyAutomationBrief(ctx context.Context, item automation.Automation) (string, error) {
+	facts, err := morningBriefFacts(ctx, item.Workstream)
+	if err != nil {
+		return "", errors.New("the approved Personal project's task list is unavailable")
+	}
 	var brief strings.Builder
 	brief.WriteString(strings.TrimSpace(item.Action.Do))
 	brief.WriteString("\n\nThese are current recorded task states with known timestamps. There is no prior brief baseline in this snapshot. Summarize the latest recorded states and distinguish them from new changes.\n\nRecorded task facts for this project:\n")
-	facts := morningBriefFacts(ctx, PlacesRoot(), item.Workstream)
 	if facts == "" {
-		brief.WriteString("No task states were found in the project's recorded local conversations. Say what records are available without claiming that no work happened.")
+		brief.WriteString("The Personal project's task list is empty. Do not claim that no other work happened.")
 	} else {
 		brief.WriteString(facts)
 	}
-	return brief.String()
+	return brief.String(), nil
 }
 
-// Read only task metadata in conversations whose workstream mark matches.
-// Paths and conversation contents never reach the model.
-func morningBriefFacts(ctx context.Context, root, project string) string {
-	const maxFacts = 32
-	var out strings.Builder
-	buckets, err := os.ReadDir(root)
+// The clock runs in a separate process from Desk. Open the same profile-bound
+// store, read-only, and use its task-list membership and tombstone predicates.
+// Factory job overlays are not Personal task facts.
+func morningBriefFacts(ctx context.Context, project string) (string, error) {
+	path, err := personalWorkstreamsPath()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	left := maxFacts
-	for _, bucket := range buckets {
-		if !bucket.IsDir() {
+	db, err := sql.Open("sqlite", plandb.StoreURI(path, "mode=ro&_pragma=busy_timeout(2000)"))
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(substr(json_extract(t.doc, '$.title'),1,160),''),
+			COALESCE(substr(json_extract(t.doc, '$.state'),1,40),''),
+			COALESCE(json_extract(t.doc, '$.done_at'), json_extract(t.doc, '$.updated_at'),'')
+		FROM workstreams w
+		LEFT JOIN workstream_states s ON s.workstream_id=w.id
+		LEFT JOIN workstream_tasks t ON t.workstream_id=w.id AND t.id NOT LIKE 'job:%'
+			AND NOT EXISTS (SELECT 1 FROM workstream_task_deletions d WHERE d.workstream_id=w.id AND d.id=t.id)
+		WHERE w.id=? AND s.deleted_at IS NULL
+		ORDER BY json_extract(t.doc, '$.updated_at') DESC, t.created_at DESC, t.id
+		LIMIT 32`, project)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var out strings.Builder
+	found := false
+	for rows.Next() {
+		var title, state, at string
+		if err := rows.Scan(&title, &state, &at); err != nil {
+			return "", err
+		}
+		found = true
+		if title == "" || state == "" {
 			continue
 		}
-		for _, dir := range BucketSessionDirs(filepath.Join(root, bucket.Name())) {
-			if ctx.Err() != nil || left == 0 {
-				return out.String()
-			}
-			meta, err := LoadMeta(dir)
-			if err != nil || meta.Workstream != project || meta.Archived {
-				continue
-			}
-			left -= appendMorningBriefTasks(&out, dir, meta, left)
-		}
-	}
-	return out.String()
-}
-
-func appendMorningBriefTasks(out *strings.Builder, dir string, meta Meta, left int) int {
-	place := Place{Dir: dir}
-	info, err := os.Lstat(place.Tasks())
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
-		return 0
-	}
-	tasks := ReadSessionTasks(place.Transcript())
-	if WorkstreamAt(dir) != meta.Workstream {
-		return 0
-	}
-	count := 0
-	for _, task := range tasks {
-		if task.Dismissed || meta.ArchivedTasks[strconv.FormatUint(task.ID, 10)] || task.Parent != 0 {
-			continue
-		}
-		at := task.EndedAt
-		if at.IsZero() {
-			at = task.StartedAt
-		}
-		fmt.Fprintf(out, "- %q (%s)", clipRunes(task.Title, 160), task.State)
-		if !at.IsZero() {
-			fmt.Fprintf(out, " at %s", at.UTC().Format("2006-01-02 15:04 UTC"))
+		fmt.Fprintf(&out, "- %q (%q)", title, state)
+		if stamp, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			fmt.Fprintf(&out, " at %s", stamp.UTC().Format("2006-01-02 15:04 UTC"))
 		}
 		out.WriteByte('\n')
-		count++
-		if count == left {
-			break
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if !found {
+		return "", errors.New("Personal project not found")
+	}
+	return out.String(), nil
+}
+
+func personalWorkstreamsPath() (string, error) {
+	if override := os.Getenv("WORKAF_WORKSTREAMS_DB"); override != "" {
+		return filepath.Abs(override)
+	}
+	root, err := filepath.Abs(home.Dir())
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+		// Rust's canonicalize returns a verbatim path on Windows. The
+		// Desk hashes that spelling as-is.
+		if runtime.GOOS == "windows" && !strings.HasPrefix(root, `\\?\`) {
+			if unc, ok := strings.CutPrefix(root, `\\`); ok {
+				root = `\\?\UNC\` + unc
+			} else {
+				root = `\\?\` + root
+			}
 		}
 	}
-	return count
+	data, err := workafDataDir()
+	if err != nil {
+		return "", err
+	}
+	key := sha256.Sum256([]byte(root))
+	return filepath.Join(data, "ai.agentfield.workaf", "workstreams", fmt.Sprintf("%x", key[:8]), "workstreams.db"), nil
+}
+
+func workafDataDir() (string, error) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return os.UserConfigDir()
+	}
+	if data := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(data) {
+		return data, nil
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, ".local", "share"), nil
 }
 
 // Keep the approved per-run cap on the router's actual request. Other

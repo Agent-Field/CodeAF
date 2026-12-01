@@ -164,6 +164,10 @@ type OrderRun struct {
 	USD     float64 `json:"usd,omitempty"`
 	// Transcript is the folder of the conversation a piece of work ran in.
 	Transcript string `json:"transcript,omitempty"`
+	// A Morning brief carries its complete answer and the saved conversation
+	// that agents.open and agents.entries can read.
+	Detail         string `json:"detail,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty"`
 }
 
 // OrderEdits is what orders.change changes; an absent field stays as it was.
