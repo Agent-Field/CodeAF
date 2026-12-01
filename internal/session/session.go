@@ -2758,7 +2758,8 @@ type Config struct {
 	// task. It rides on the config for [Config.taskID]'s reason: the money a run
 	// spends has to be attributable to the automation the person saved, and the
 	// only thing that knows which one is the runner that built this config.
-	automationID string
+	automationID            string
+	automationReadOnlyBrief bool
 
 	// SpendRailUSD stops a session that has spent this much. 0 is off. The
 	// check happens BEFORE a turn starts (rail.go) and reads the session's own

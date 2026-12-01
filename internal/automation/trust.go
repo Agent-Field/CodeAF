@@ -146,6 +146,9 @@ func (s *Store) Ratify(id string) (Automation, error) {
 			return fmt.Errorf("%s is not waiting to be agreed to", a.Title)
 		}
 		a.Status = StatusActive
+		if a.IsMorningBrief() {
+			a.Action.MorningBriefProject = a.Workstream
+		}
 		if a.Schedule.Repeats() {
 			if a.Schedule.Anchor.IsZero() && a.Schedule.Interval() > 0 {
 				a.Schedule.Anchor = now

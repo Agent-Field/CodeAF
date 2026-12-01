@@ -1,0 +1,93 @@
+//go:build e2e
+
+package session
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/provider"
+)
+
+const liveMorningBriefModel = "deepseek/deepseek-v4.1-flash"
+
+// TestMain isolates profile credentials before running tests.
+var liveMorningBriefKey = func() string {
+	if os.Getenv("CODEAF_LIVE_FACTORY") != "1" {
+		return ""
+	}
+	profile := config.ProfileDir()
+	if strings.TrimSpace(profile) == "" {
+		profile = home.InheritedDir()
+	}
+	return strings.TrimSpace(config.APIKeyAt(profile))
+}()
+
+type morningBriefLiveAttempts struct{ count atomic.Int32 }
+
+func (r *morningBriefLiveAttempts) BeforeAttempt(_ context.Context, info provider.ActualAttemptInfo) (provider.ActualAttemptToken, error) {
+	if info.SelectedModel != liveMorningBriefModel || r.count.Add(1) != 1 {
+		return nil, fmt.Errorf("unexpected model or additional Morning brief send")
+	}
+	return morningBriefLiveToken{}, nil
+}
+
+type morningBriefLiveToken struct{}
+
+func (morningBriefLiveToken) EndTransport(provider.TransportEnd)             {}
+func (morningBriefLiveToken) ObserveFinancial(provider.FinancialObservation) {}
+
+func TestLiveRatifiedMorningBriefUsesRecordedProjectFactsUnderAsk(t *testing.T) {
+	if os.Getenv("CODEAF_LIVE_FACTORY") != "1" {
+		t.Skip("opt in to the bounded OpenRouter check")
+	}
+	if liveMorningBriefKey == "" {
+		t.Fatal("no configured OpenRouter credential")
+	}
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	seedMorningBriefTask(t, "the-project", "0123456789abcdef", "cobalt release")
+	seedMorningBriefTask(t, "another-project", "1123456789abcdef", "indigo rollout")
+	store := automationStoreFor(t)
+	item, err := store.Create(automation.Automation{
+		Title: "Morning brief", Workstream: "the-project", Workspace: t.TempDir(),
+		CreatedBy: automation.PersonCreator(), AnswersIn: automation.ScopeNotHere,
+		Status: automation.StatusProposed, Schedule: automation.Schedule{Every: "1d"},
+		Action: automation.Action{Do: automation.MorningBriefStarter},
+		Limits: automation.Limits{USD: .05},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err = store.Ratify(item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := NewAutomationRunner(func(workspace string) (Config, error) {
+		return Config{Workspace: workspace, ProfileDir: t.TempDir(), ApprovalPosture: "ask",
+			Model: liveMorningBriefModel, APIKey: liveMorningBriefKey, BaseURL: config.DefaultBaseURL,
+			ContextWindow: 1_048_576}, nil
+	}, store.Root())
+	attempts := &morningBriefLiveAttempts{}
+	ctx, err := provider.WithActualAttemptObserver(t.Context(), attempts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runner.Work(ctx, item, automation.Run{ID: 1, AutomationID: item.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := strings.ToLower(result.Detail)
+	if result.Outcome != automation.OutcomeDone || !strings.Contains(brief, "cobalt") || strings.Contains(brief, "indigo") ||
+		attempts.count.Load() != 1 || result.USD <= 0 || result.USD > item.Limits.USD {
+		t.Fatalf("Morning brief outcome=%s, scoped facts=%t, sends=%d, USD=%g", result.Outcome,
+			strings.Contains(brief, "cobalt") && !strings.Contains(brief, "indigo"), attempts.count.Load(), result.USD)
+	}
+	t.Logf("one call with %s, recorded %.8f USD", liveMorningBriefModel, result.USD)
+}

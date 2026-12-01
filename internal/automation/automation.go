@@ -214,6 +214,8 @@ type Action struct {
 	Say string `json:"say,omitempty"`
 	// Do is a brief carried out as unattended work.
 	Do string `json:"do,omitempty"`
+	// MorningBriefProject binds unattended work to recorded tasks in its Personal project.
+	MorningBriefProject string `json:"morningBriefProject,omitempty"`
 }
 
 // Limits bound one run.
@@ -292,6 +294,9 @@ func (a Automation) Validate() error {
 		return errors.New("an automation needs something to say or something to do")
 	case say != "" && do != "":
 		return errors.New("an automation says a line or does work, not both")
+	}
+	if a.Action.MorningBriefProject != "" && (!a.IsMorningBrief() || do == "") {
+		return errors.New("a Morning brief needs a Personal project and reads its recorded tasks only")
 	}
 	if a.Worktree && do == "" {
 		return errors.New("only work can run in a separate worktree")
