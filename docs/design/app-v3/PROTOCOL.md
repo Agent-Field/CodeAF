@@ -557,8 +557,13 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
 | `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.today.quote` | `{connection, space, timezone, date, rev}` | `AfiCaptureQuote` |
+| `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.sources.connect` | `{connection, space, source, rev}` | `{url, expires_at}` |
+| `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
+| `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
 | `afi.sources.list` | `{connection, space}` | `{sources: AfiSource[]}` |
 | `afi.sources.configure` | `{connection, space, source, rev, watch, repositories?, mention_filters?}` | `AfiSource` |
 | `afi.sources.snapshot` | `{connection, space}` | `{sources: AfiSource[]}` |
@@ -5281,9 +5286,10 @@ A brief quote includes `quote_id`, `price_per_run_usd`, `model`,
 `daily_cap_usd`, `timezone`, `next_run` when scheduled, `expires_at`,
 `rev` and `ledger`. The same settings and revision must be approved on
 configure before the quote expires. A paid call reserves the quoted ceiling
-before connecting. An uncertain charge keeps the reservation. Identical
-input is skipped. Settings with all schedules off require only the current
-revision.
+before connecting. An unconfirmed provider charge keeps the reservation
+and stops scheduled runs until a fresh approval. An overrun records the
+actual debit and also stops scheduled runs. Identical input is skipped.
+Settings with all schedules off require only the current revision.
 
 A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
 `references`, `completed_work_ids`, `order_runs` and `counts`. A brief entry
@@ -5293,5 +5299,14 @@ access to a referenced workstream stops receiving the affected day.
 
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number
-for matching mentions and its successful `synced_at` time. Mail, Slack and
-calendar report their unavailable connection state on this server.
+for matching mentions and its successful `synced_at` time.
+
+Hello `afi_source_connections` enables viewer-owned Gmail, Slack and Google
+Calendar connections on organization servers. Open the URL from connect and
+redeem the receipt shown after browser consent on the original signed-in
+connection. Revoke requires the connection ID and revision. Configure sends
+the source settings revision and current connection ID when enabling a watch.
+Connection metadata exposes ID, revision, readiness, connection status and
+read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
+message identifiers filtered by the configured search phrases, or primary
+calendar event IDs and times for the current day in the configured timezone.

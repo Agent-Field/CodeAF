@@ -145,6 +145,7 @@ type Config struct {
 	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	FollowSummary         func(ctx context.Context, key, model, text string, ceiling float64) (prose, servedModel string, usd float64, err error)
+	AfiSources            AfiSourceConfig
 	// WorkstreamAgents lists the named agents and crews a workstream's tasks
 	// may be done by (workstream_task_doers.go). It is THE SEAM for the
 	// organization's agent list (org-space DESIGN §4.6): nil is an
@@ -252,12 +253,14 @@ type Handler struct {
 	// conversation (workstream_agent.go).
 	agentDesk       agentDesk
 	commentQuotes   commentQuotes
-	orgRecall       orgRecallState
 	taskRetryQuotes taskRetryQuotes
 	afiMu           sync.Mutex
 	afiClosed       bool
 	stopAfi         func()
 	organizePlans   orgOrganizePlans
+	orgRecall       orgRecallState
+	afiOAuth        afiOAuthState
+	afiRefresh      sync.Mutex
 	grantSweeper    grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
@@ -603,6 +606,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// unless hosted chats are turned on, which leaves every path as it was.
 	if h.modelPath(r) {
 		h.modelProxy(w, r)
+		return
+	}
+	if r.URL.Path == afiOAuthCallbackPath {
+		h.afiOAuthCallback(w, r)
 		return
 	}
 	if h.gitPath(r) {

@@ -29,7 +29,7 @@ func TestLiveAfiBriefUsesQuotedOpenRouterModel(t *testing.T) {
 	if liveFactoryKey == "" {
 		t.Fatal("configured OpenRouter key unavailable")
 	}
-	const model = "deepseek/deepseek-v4.1-flash"
+	const model = "deepseek/deepseek-v4.1-flash-1017"
 	const token = "afi-live-fixture"
 	dir := t.TempDir()
 	st, err := store.Open(dir)
