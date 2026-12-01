@@ -72,3 +72,28 @@ func TestOrgCrewsReadWithTheOrganizationsRules(t *testing.T) {
 		t.Fatalf("crew read carries its brief: %s", w)
 	}
 }
+
+// A chat switched to Always on first and given helpers later started as a
+// crew when the helpers came, not when its agent was made.
+func TestACrewStartsWhenItsHelpersCome(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Release"}).ID
+	chat := contractChat(t, o, ws, "")
+	base := "/v1/workstreams/" + ws + "/chats/" + chat.ID
+	var planner api.OrgAgent
+	o.do(t, "santosh", "POST", base+"/always-on", -1, map[string]string{"name": "Planner", "instructions": "Plan."}, http.StatusCreated, &planner)
+	if agents, err := o.h.config.Store.OrgAgents(); err != nil || !agents[planner.ID].CrewStartedAt.IsZero() {
+		t.Fatalf("an Always on agent that is no crew has a crew start: %+v %v", agents[planner.ID], err)
+	}
+	o.now = o.now.Add(time.Hour)
+	o.do(t, "santosh", "POST", base+"/crew", -1, map[string]string{"name": "Planner", "instructions": "Plan.", "helper": "Review."}, http.StatusOK, nil)
+	var list api.OrgCrewList
+	o.do(t, "santosh", "GET", "/v1/crews", -1, nil, 200, &list)
+	if len(list.Crews) != 1 {
+		t.Fatalf("crews = %+v", list)
+	}
+	at, err := time.Parse(time.RFC3339Nano, list.Crews[0].StartedAt)
+	if err != nil || !at.Equal(o.now.UTC()) {
+		t.Fatalf("started_at = %q, want %s", list.Crews[0].StartedAt, o.now.UTC().Format(time.RFC3339Nano))
+	}
+}

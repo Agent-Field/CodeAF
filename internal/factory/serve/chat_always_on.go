@@ -133,7 +133,7 @@ func (h *Handler) keepChatAgent(w http.ResponseWriter, r *http.Request, crew boo
 				}
 				a.CrewProject = cur.ID
 			}
-			if a.Helper == "" {
+			if crew && a.Helper == "" {
 				a.CrewStartedAt = now
 			}
 			a.Helper, a.UpdatedAt = body.Helper, now

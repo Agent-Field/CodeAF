@@ -1,5 +1,7 @@
 package api
 
+import "github.com/Agent-Field/codeaf/internal/factory"
+
 // AfiGlance is GET /v1/afi/glance?timezone=…: Afi's Today aside for the
 // signed-in person, read without a model and never recorded. Counts and
 // Running are the person's own tasks (theirs, or everyone's) in the live
@@ -38,13 +40,15 @@ type AfiGlanceOrderRun struct {
 	At         string `json:"at"`
 }
 
-// AfiGlanceTask is one running task with its right-side facts: the step it
-// is on and what it has spent, each when known, and when it last changed.
+// AfiGlanceTask is one running task with its right-side facts, each when
+// known: a job's step and what it has spent, or an Afi run's live facts (what
+// it is doing, its steps and spend, since when), and when it last changed.
 type AfiGlanceTask struct {
-	Workstream string   `json:"workstream"`
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Step       string   `json:"step,omitempty"`
-	SpendUSD   *float64 `json:"spend_usd,omitempty"`
-	UpdatedAt  string   `json:"updated_at"`
+	Workstream string              `json:"workstream"`
+	ID         string              `json:"id"`
+	Title      string              `json:"title"`
+	Step       string              `json:"step,omitempty"`
+	SpendUSD   *float64            `json:"spend_usd,omitempty"`
+	Run        *factory.TaskRunNow `json:"run,omitempty"`
+	UpdatedAt  string              `json:"updated_at"`
 }

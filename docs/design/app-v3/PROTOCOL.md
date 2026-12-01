@@ -5644,7 +5644,8 @@ an engine whose hello carries `afi_glance` answers `afi.glance {connection,
 timezone}` (`GET /v1/afi/glance`) with `{date, timezone, counts: {needs_you,
 running, finished_today, didnt_finish_today, up_next}, order_runs: [{workstream,
 order, order_title?, run, task, title, state, at}], running: [{workstream, id,
-title, step?, spend_usd?, updated_at}]}`. Counts and `running` are the viewer's
+title, step?, spend_usd?, run?, updated_at}]}`, where `run` is an Afi run's live
+`{live, since?, now?, steps?, usd?}`. Counts and `running` are the viewer's
 own tasks (theirs or everyone's) in the live workstreams they are in, read with
 each task list's own repository and hidden-task rules; `didnt_finish_today` is
 failed, interrupted or never reported back, last changed today. `order_runs`

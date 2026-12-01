@@ -41,6 +41,8 @@ func TestAfiGlanceSortsEachTaskIntoItsPlace(t *testing.T) {
 		{ID: "t1", WS: "ws", Title: "Asks me", State: factory.TaskNeeds, Owner: me, UpdatedAt: today},
 		{ID: "t2", WS: "ws", Title: "Shared ask", State: factory.TaskNeeds, Owner: factory.TaskOwner{Kind: factory.TaskOwnerEveryone}, UpdatedAt: today},
 		{ID: "t3", WS: "ws", Title: "Building", State: factory.TaskRunning, Owner: me, Step: "test", SpendUSD: &spend, UpdatedAt: today},
+		{ID: "t3b", WS: "ws", Title: "Afi working", State: factory.TaskRunning, Owner: me, UpdatedAt: yesterday,
+			Run: &factory.TaskRunNow{Live: true, Since: today, Now: "read the workstream", Steps: 3, USD: 0.2}},
 		{ID: "t4", WS: "ws", Title: "Broke today", State: factory.TaskFailed, Owner: me, UpdatedAt: today},
 		{ID: "t5", WS: "ws", Title: "Broke yesterday", State: factory.TaskInterrupted, Owner: me, UpdatedAt: yesterday},
 		{ID: "t6", WS: "ws", Title: "Done yesterday", State: factory.TaskDone, Owner: me, DoneAt: yesterday},
@@ -49,14 +51,17 @@ func TestAfiGlanceSortsEachTaskIntoItsPlace(t *testing.T) {
 			CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_1", Run: 3}},
 		{ID: "t9", WS: "ws", Title: "Old brief", State: factory.TaskDone, CreatedAt: yesterday, CameFrom: factory.TaskCameFrom{Kind: "order", OrderID: "or_1", Run: 2}},
 	}
-	orders := map[string]string{"ws\x00or_1": "Morning brief"}
+	orders := map[orderKey]string{{"ws", "or_1"}: "Morning brief"}
 	g := afiGlanceOf("abir", now, loc, tasks, orders)
-	want := api.AfiGlanceCounts{NeedsYou: 2, Running: 1, DidntFinishToday: 1}
+	want := api.AfiGlanceCounts{NeedsYou: 2, Running: 2, DidntFinishToday: 1}
 	if g.Date != "2026-12-01" || g.Counts != want {
 		t.Fatalf("counts = %+v, want %+v", g.Counts, want)
 	}
-	if len(g.Running) != 1 || g.Running[0].ID != "t3" || g.Running[0].Step != "test" || g.Running[0].SpendUSD == nil || *g.Running[0].SpendUSD != spend {
+	if len(g.Running) != 2 || g.Running[0].ID != "t3" || g.Running[0].Step != "test" || g.Running[0].SpendUSD == nil || *g.Running[0].SpendUSD != spend {
 		t.Fatalf("running = %+v", g.Running)
+	}
+	if r := g.Running[1]; r.ID != "t3b" || r.Run == nil || r.Run.Now != "read the workstream" || r.Run.Steps != 3 || r.Run.USD != 0.2 {
+		t.Fatalf("an Afi run's facts are missing: %+v", r)
 	}
 	if len(g.OrderRuns) != 1 || g.OrderRuns[0].Task != "t8" || g.OrderRuns[0].Order != "or_1" || g.OrderRuns[0].OrderTitle != "Morning brief" ||
 		g.OrderRuns[0].Run != 3 || g.OrderRuns[0].State != factory.TaskDone {
