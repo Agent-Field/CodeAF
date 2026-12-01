@@ -40,7 +40,10 @@ func (h *Handler) afiSources(w http.ResponseWriter, r *http.Request) {
 		row.ReadScopes = []string{}
 		switch {
 		case name != "github":
-			row.Error = "this organization server has no viewer connection for this source"
+			if err := h.afiConnectedSource(r, v.Handle, all[v.Handle].Connections[name], &row, snapshot); err != nil {
+				h.afiReply(w, nil, err)
+				return
+			}
 		case session.githubToken == "" || session.profile == nil:
 			row.Error = "reconnect GitHub to read mentions"
 		default:
@@ -61,7 +64,7 @@ func (h *Handler) afiSources(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if row.Error != "" && (row.Source != "github" || session.githubToken == "" || session.profile == nil) {
+		if name == "github" && row.Error != "" && (session.githubToken == "" || session.profile == nil) {
 			row.Repositories = nil
 			row.MentionFilters = nil
 		}
@@ -116,7 +119,11 @@ func (h *Handler) afiSourcesConfigure(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if body.Space != "org" || body.Source != "github" || len(body.Repositories) > 5 ||
+	if body.Space == "org" && afiOAuthSource(body.Source) {
+		h.afiConfigureConnectedSource(w, v.Handle, rev, body)
+		return
+	}
+	if body.Space != "org" || body.Source != "github" || body.ConnectionID != "" || len(body.SlackFilters) != 0 || body.Timezone != "" || len(body.Repositories) > 5 ||
 		len(body.MentionFilters) > 3 || body.Watch && (len(body.Repositories) == 0 || len(body.MentionFilters) == 0) {
 		h.fail(w, http.StatusUnprocessableEntity, "configure GitHub in org space with up to five repositories and three mention filters")
 		return

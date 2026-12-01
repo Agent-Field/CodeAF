@@ -698,16 +698,17 @@ type appBackend struct {
 	clientNames      map[string]string
 
 	// Hosted views go straight to the wire and stay out of local inventory.
-	hostedAgents   map[string]*appAgent
-	hostedEmit     appwire.Emitter
-	clientTools    appClientTools
-	libraryWatch   sync.Once
-	roleBuild      appRoleBuild
-	libraryInboxMu sync.Mutex
-	pluginPauses   map[string]appPluginPause
-	pluginOllama   appPluginOllama
-	pluginAuth     map[string]*appPluginAttempt
-	chats          appChats
+	hostedAgents    map[string]*appAgent
+	hostedEmit      appwire.Emitter
+	clientTools     appClientTools
+	libraryWatch    sync.Once
+	roleBuild       appRoleBuild
+	knowledgeRecall appKnowledgeRecall
+	libraryInboxMu  sync.Mutex
+	pluginPauses    map[string]appPluginPause
+	pluginOllama    appPluginOllama
+	pluginAuth      map[string]*appPluginAttempt
+	chats           appChats
 	// credentials is what a door gave this launch to keep, waiting for the
 	// app to take it (appkept_credentials.go).
 	credentials appKeptCredentials

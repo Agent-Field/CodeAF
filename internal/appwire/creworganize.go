@@ -54,16 +54,16 @@ type OrganizeEstimate struct {
 // OrganizeReply contains suggestions only. CostUSD is absent when usage did not
 // publish a price; it is never estimated from prompt size or catalogue prices.
 type OrganizeReply struct {
-	Plan             *api.OrgOrganizePlan   `json:"plan,omitempty"`
-	FileMoves        *OrganizeFilesPreview  `json:"file_moves,omitempty"`
-	Estimate         *OrganizeEstimate      `json:"estimate,omitempty"`
-	AgentsUnassigned *int                   `json:"agents_unassigned,omitempty"`
-	CrewsOpen        *int                   `json:"crews_open,omitempty"`
-	New              []OrganizeNew          `json:"new"`
-	Additions        []OrganizeAddition     `json:"additions"`
-	Quiet            *[]teamstore.QuietCrew `json:"quiet,omitempty"`
-	CostUSD          *float64               `json:"cost_usd,omitempty"`
-	Model            string                 `json:"model,omitempty"`
+	Plan             *api.OrgOrganizePlan      `json:"plan,omitempty"`
+	FileMoves        *api.OrganizeFilesPreview `json:"file_moves,omitempty"`
+	Estimate         *OrganizeEstimate         `json:"estimate,omitempty"`
+	AgentsUnassigned *int                      `json:"agents_unassigned,omitempty"`
+	CrewsOpen        *int                      `json:"crews_open,omitempty"`
+	New              []OrganizeNew             `json:"new"`
+	Additions        []OrganizeAddition        `json:"additions"`
+	Quiet            *[]teamstore.QuietCrew    `json:"quiet,omitempty"`
+	CostUSD          *float64                  `json:"cost_usd,omitempty"`
+	Model            string                    `json:"model,omitempty"`
 }
 
 // CrewsOrganizer serves either pass without applying or saving suggestions.
@@ -106,6 +106,9 @@ func init() {
 				return nil, err
 			}
 			return &OrganizeReply{FileMoves: preview, New: []OrganizeNew{}, Additions: []OrganizeAddition{}}, nil
+		}
+		if p.Connection != "" || p.Factory != "" {
+			return nil, Errorf(CodeBadParams, "an organization connection only serves the files pass")
 		}
 		if err := CheckOrganizeAsk(p); err != nil {
 			return nil, err

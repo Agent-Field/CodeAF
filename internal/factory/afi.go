@@ -11,6 +11,8 @@ const (
 type AfiPrice struct {
 	Prompt     float64
 	Completion float64
+	QuoteID    string
+	RunUSD     float64
 }
 
 type AfiBriefSettings struct {
@@ -30,13 +32,22 @@ type AfiBriefConfigure struct {
 
 type AfiBriefQuote struct {
 	AfiBriefSettings
-	ID        string    `json:"quote_id"`
-	Model     string    `json:"model"`
-	RunUSD    float64   `json:"price_per_run_usd"`
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
-	NextRun   time.Time `json:"next_run,omitzero"`
-	Rev       int       `json:"rev"`
-	Ledger    string    `json:"ledger"`
+	ID        string           `json:"quote_id"`
+	Model     string           `json:"model"`
+	RunUSD    float64          `json:"price_per_run_usd"`
+	ExpiresAt time.Time        `json:"expires_at,omitzero"`
+	NextRun   time.Time        `json:"next_run,omitzero"`
+	Rev       int              `json:"rev"`
+	Ledger    string           `json:"ledger"`
+	Overrun   *AfiQuoteOverrun `json:"overrun,omitempty"`
+}
+
+type AfiQuoteOverrun struct {
+	QuoteID     string  `json:"quote_id"`
+	Model       string  `json:"model"`
+	ApprovedUSD float64 `json:"approved_usd"`
+	CeilingUSD  float64 `json:"ceiling_usd"`
+	ActualUSD   float64 `json:"actual_usd"`
 }
 
 type AfiReference struct {
@@ -55,6 +66,8 @@ type AfiBriefEntry struct {
 }
 
 type AfiToday struct {
+	Rev        int             `json:"rev"`
+	Jobs       []AfiJobRef     `json:"jobs,omitempty"`
 	Space      string          `json:"space"`
 	Date       string          `json:"date"`
 	Timezone   string          `json:"timezone"`
@@ -72,6 +85,9 @@ type AfiOrderRun struct {
 }
 
 type AfiSourceSettings struct {
+	ConnectionID   string   `json:"connection_id,omitempty"`
+	SlackFilters   []string `json:"slack_filters,omitempty"`
+	Timezone       string   `json:"timezone,omitempty"`
 	Space          string   `json:"space"`
 	Source         string   `json:"source"`
 	Watch          bool     `json:"watch"`
@@ -80,6 +96,10 @@ type AfiSourceSettings struct {
 }
 
 type AfiSource struct {
+	Connection *AfiConnection     `json:"connection,omitempty"`
+	Mail       *AfiMailCounts     `json:"mail_counts,omitempty"`
+	Slack      []AfiSlackMatch    `json:"slack_matches,omitempty"`
+	Calendar   []AfiCalendarEvent `json:"calendar_events,omitempty"`
 	AfiSourceSettings
 	Rev        int          `json:"rev"`
 	ReadScopes []string     `json:"read_scopes"`
@@ -91,4 +111,70 @@ type AfiSource struct {
 type AfiMention struct {
 	Repository string `json:"repository"`
 	Number     int    `json:"number"`
+}
+
+type AfiCaptureSettings struct {
+	Space    string `json:"space"`
+	Date     string `json:"date"`
+	Timezone string `json:"timezone"`
+}
+
+type AfiCapture struct {
+	AfiCaptureSettings
+	QuoteID string `json:"quote_id,omitempty"`
+}
+
+type AfiCaptureQuote struct {
+	AfiCaptureSettings
+	ID        string    `json:"quote_id"`
+	Rev       int       `json:"rev"`
+	PriceUSD  float64   `json:"price_usd"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AfiJobRef binds history to the Factory job store. State is the observed
+// task state used for the historical count.
+type AfiJobRef struct {
+	Job        int    `json:"job"`
+	Workstream string `json:"workstream"`
+	State      string `json:"state"`
+	Completed  bool   `json:"completed,omitempty"`
+}
+
+type AfiConnectionRequest struct {
+	Space   string `json:"space"`
+	Source  string `json:"source"`
+	ID      string `json:"connection_id,omitempty"`
+	Receipt string `json:"receipt,omitempty"`
+}
+
+type AfiConnection struct {
+	ID         string   `json:"id,omitempty"`
+	Rev        int      `json:"rev"`
+	Ready      bool     `json:"ready"`
+	Connected  bool     `json:"connected"`
+	ReadScopes []string `json:"read_scopes"`
+}
+
+type AfiConnectStart struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type AfiMailCounts struct {
+	Total  int `json:"total"`
+	Unread int `json:"unread"`
+}
+
+type AfiCalendarEvent struct {
+	ID       string    `json:"id"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Timezone string    `json:"timezone"`
+	AllDay   bool      `json:"all_day,omitempty"`
+}
+
+type AfiSlackMatch struct {
+	Channel   string `json:"channel"`
+	Timestamp string `json:"timestamp"`
 }
