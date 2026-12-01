@@ -19,7 +19,8 @@ import (
 func (h *Handler) v2Routes() {
 	h.route("/v1/settings", map[string]http.HandlerFunc{http.MethodGet: h.runnerPolicy, http.MethodPatch: h.runnerPolicy})
 	h.route("/v1/rules", map[string]http.HandlerFunc{http.MethodGet: h.houseRules, http.MethodPut: h.houseRules})
-	h.route("/v1/routes", map[string]http.HandlerFunc{http.MethodGet: h.routes, http.MethodPut: h.routes})
+	h.markPassiveRead(http.MethodGet, routesPath)
+	h.route(routesPath, map[string]http.HandlerFunc{http.MethodGet: h.routes, http.MethodPut: h.routes})
 	h.route("/v1/pipeline-library", map[string]http.HandlerFunc{http.MethodGet: h.pipelineLibrary, http.MethodPut: h.pipelineLibrary})
 	h.route("/v1/routes/test", map[string]http.HandlerFunc{http.MethodPost: h.routesTest})
 	h.route("/v1/spending", map[string]http.HandlerFunc{http.MethodGet: h.spending, http.MethodPatch: h.spending})
@@ -116,6 +117,9 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 			}
 		}
 		got.Jobs = append(got.Jobs, l.Job)
+		if l.Worker != "" {
+			got.ActiveSlots = append(got.ActiveSlots, api.RunnerActiveSlot{ID: l.Worker, Job: l.Job})
+		}
 		if got.State == api.RunnerIdle {
 			got.State = api.RunnerBusy
 		}
@@ -123,6 +127,9 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 	out := []api.Runner{}
 	for _, got := range by {
 		sort.Ints(got.Jobs)
+		sort.Slice(got.ActiveSlots, func(i, j int) bool {
+			return got.ActiveSlots[i].Job < got.ActiveSlots[j].Job
+		})
 		out = append(out, *got)
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -2694,7 +2694,17 @@ priority?}, "then": {repo?, pipeline?, priority?, start, run_on?}}`; every `when
 matches when any entry does and an absent one matches anything; `start` is
 `auto`, `ask` or `backlog`; priorities are `p0`..`p3`; repositories are
 `owner/name`. The reply is `{"factory": "...", "rules": [...], "changed_by"?,
-"changed_at"?}`, `rules` always present (`[]` for none). `rules_set` replaces
+"changed_at"?}`, `rules` always present (`[]` for none). The read may
+also carry `recorded_matches {rule_name: count}` and
+`recorded_matches_by_repo {repo: {rule_name: count}}`. Counts are of readable,
+retained jobs with a saved matching rule name. They include jobs on powered-off
+repositories and combine assignments under the same name across rule revisions.
+The per-repository map lists positive counts for up to 128 readable
+repositories in name order. `recorded_matches_by_repo_truncated` marks a
+partial or omitted map. If counters do not fit beside the original rules
+within the 1 MiB Desk limit, the response omits the per-repository map first,
+then the overall counts if needed (`recorded_matches_truncated`). Previewed, refused and duplicate
+deliveries add no match on their own. `rules_set` replaces
 the whole table; an omitted `rules` is `bad_params`, a bad rule is
 `bad_params` naming it, only the operator may write (`forbidden`), and an
 `expect` that is not what the factory keeps is `stale` with nothing written.
@@ -2703,11 +2713,19 @@ characters for the factory's judge; a rule with a question matches only on a
 yes kept on the job. `factory.routes_test {factory, rules, limit?}` tries a
 table (need not be the kept one) on the newest `limit` jobs the caller may see
 (default 50, at most 200) and answers `{"factory": "...", "jobs": [{job, ref,
-title, outcome, rule?, why?, reason?}]}`, newest first, where `outcome` is
+title, outcome, rule?, why?, reason?, trace?}]}`, newest first, where `outcome` is
 `matched`, `pending` (a question with no answer kept yet), `refused` (the rule
 matched, and the repository it sends the job to lists no pipeline of the name
 it gives; `reason` is `routing rule <name>: <repo> has no pipeline <p>`) or
-`none`. It writes nothing and asks no model. `factory.routes_set` refuses, as
+`none`. When present, `trace` has one status per submitted rule in that
+same order. `no_match` means a deterministic predicate failed, `answer_no`
+means a saved answer declined the rule, `pending` means a fresh answer was
+unavailable, `matched` identifies the first match, and `not_reached` marks
+rules skipped after a decision. The complete preview has a 1 MiB wire
+budget. If traces exceed that budget, the response retains the base rows
+and omits traces, with `trace_truncated: true` when the flag fits.
+A matched rule can be refused when applied
+as described above. It writes nothing and asks no model. `factory.routes_set` refuses, as
 `bad_params` in that same sentence, a rule that names both a repository and a
 pipeline that repository's file (or the factory's copy of it) does not list,
 when the file can be read; one whose file cannot be read now is kept. A rule
@@ -2817,12 +2835,19 @@ the caller's GitHub sign-in, or a solo Factory's own profile.
 
 The result is `{factory, repo, issues, rows, newest?}`. `issues` contains at
 most 50 entries, oldest update first, in every state: `{id, number, title,
-body, url, state, created_at, updated_at, body_cut?}`. `id` is GitHub's int64
+body, url, state, created_at, updated_at, body_cut?, recommended_pipeline?}`. `id` is GitHub's int64
 issue identity, `url` is its HTML URL, and `state` is `open` or `closed`.
 `body` is cut at 8,192 bytes on a rune boundary; `body_cut: true` marks a
 cut. Pull requests are excluded from `issues`, but `rows` counts all rows
 GitHub returned (0–50) and `newest` is their latest `updated_at`, including
 pull requests. An empty result has `issues: []`, `rows: 0` and no `newest`.
+`recommended_pipeline` is the same-repository pipeline explicitly named by
+the first matching saved routing rule for an open issue with no readable
+imported job in this repository. It uses the issue fields already returned
+by GitHub and the stored rule table, with the same 6,000-character body
+cap used by GitHub intake. A rule that needs an AI answer stops
+evaluation and leaves the recommendation absent. A recommendation reflects
+the rule and carries no pipeline availability guarantee.
 
 Invalid params are `bad_params` before any request. A repository the caller
 cannot see, or GitHub's repository 404, is `not_found`. A spent GitHub rate
@@ -2893,6 +2918,55 @@ instructions. Credential-looking paths (`.env*`, `*.pem`, `*.key`, `id_*`,
 binary file is `unreadable` with `binary`; a repository with no checkout on the
 factory's machine is `not_cloned`; one the caller cannot see is `not_found`. A
 factory older than the route is `conflict`.
+
+### Saved Factory queue and runner facts
+
+`factory.queue {factory}` may include these fields on `jobs[]`:
+
+- `queue_position` is the one-based order of queued, unpaused jobs on active
+  repositories, using the scheduler's marked, priority, creation and ID
+  ordering. It is computed before search and omitted when the caller cannot
+  see the whole floor. Worker admission also checks ownership, leases,
+  compatibility, caps and other conditions.
+- `unassigned_intake: true` marks an unworked Backlog forge or external
+  source job with no recorded person or source assignees.
+- `route_refusal` is a routing refusal still saved on that readable job.
+
+The complete queue has an 8 MiB wire budget. The response drops optional
+performance, job-level facts, and then other saved queue facts as needed
+to preserve the established response.
+
+Queue-level optional fields are computed before search:
+
+- `desk.sources[].tried` is when the source's latest poll completed,
+  including a failed poll. `polled` is still its last successful poll.
+  The source row follows its existing freshness rule. The attempt timestamp
+  is omitted for a caller with a narrower floor view.
+- `pipeline_performance[] {repo?, pipeline, runs, duration_ms, spent_usd,
+  median_duration_ms, median_spent_usd, stops_by_step?}` summarizes readable
+  latest finished runs by repository and
+  explicitly saved pipeline name on active repositories, including shipped
+  runs whose PR is still open. `runs` is the sample size. `stops_by_step`
+  counts saved failures by step in that sample. The response includes up to
+  128 pipeline rows and keeps the most frequent step failures within the
+  pipeline step limit. `pipeline_performance_truncated` marks omitted rows
+  or step counts, including when the optional 128 KiB budget is exhausted.
+- `week_job_spend {from, to, total_usd}` covers the current Monday through
+  today in the factory's local calendar, including when a date skips midnight. It includes all retained jobs, including
+  those with no repository or a powered-off repository, using the existing
+  job placement rule. It places each job's lifetime and cleared spend on
+  its latest run start day, or its creation day without a run. Spend outside
+  jobs, including intake reads, is outside this total. Only a whole-floor
+  viewer receives it.
+- `has_recorded_runs: true` means at least one readable job on an active
+  repository has a saved run start. Absence leaves prior run history unknown.
+  `setup_claim {login, claimed_at}` is the saved team operator claim,
+  available in a whole-floor view.
+
+`factory.runners {factory}` may carry `runners[].active_slots[] {id, job}`
+for visible jobs held by the caller's own runner slots. `id` is the recorded
+worker identity. Worker credentials, idle slot identities and availability
+forecasts are absent.
 
 A job read (`factory.job`, and jobs in `factory.queue`) carries
 `start_rules {ask_first, never, unread?, unread_why?, unread_file?, unread_line?}` after it starts.

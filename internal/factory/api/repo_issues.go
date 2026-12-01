@@ -15,6 +15,10 @@ const (
 // RepoIssue is a GitHub issue, excluding pull requests. ID is GitHub's
 // permanent numeric identity; Number is its number within the repository.
 type RepoIssue struct {
+	// RecommendedPipeline is the explicit same-repository pipeline of the
+	// first deterministic saved rule for an open issue without a readable job.
+	RecommendedPipeline string `json:"recommended_pipeline,omitempty"`
+
 	ID        int64     `json:"id"`
 	Number    int       `json:"number"`
 	Title     string    `json:"title"`
