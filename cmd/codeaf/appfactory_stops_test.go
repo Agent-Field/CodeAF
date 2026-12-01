@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -159,5 +160,34 @@ func TestAJobWithNoConversationIsNotAsked(t *testing.T) {
 	it.Talk = ""
 	if _, err := h.stopped(context.Background(), it, under); !errors.Is(err, serve.ErrNotAsked) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A STOP TURN THE DAILY CREW CAP REFUSES SAYS SO (live round 6). Under a
+// saved one model at the person's daily crew cap the factory admits no
+// conversation, so the main agent is never asked: the turn failed in
+// milliseconds as "It could not be asked." with no cause. Its refusal now
+// names the day's spend, the cap and how to raise it, and is still the cap.
+func TestAStopTurnAtTheDailyCrewCapSaysWhy(t *testing.T) {
+	profile := factoryPolicyProfile(t, map[string]any{
+		config.KeyTaskModelsMode: "one",
+		config.KeyTaskModelsOne:  savedOneModel,
+		config.KeyCrewCap:        1.0,
+	})
+	before := config.CrewHistory
+	config.CrewHistory = func(string) config.CrewDay { return config.CrewDay{SpentUSD: 5} }
+	t.Cleanup(func() { config.CrewHistory = before })
+	source := &factoryParentSource{raw: func() session.Config { return session.Config{Model: "profile/default"} }, profile: profile}
+	turns := factoryShapeTurnsFrom(nil, "", profile, source.Config)
+	turns.refusal = source.Refusal
+	it, under := stoppedJob(t)
+	_, err := turns.Stopped(context.Background(), it, under, nil)
+	if !errors.Is(err, config.ErrCrewAtCap) {
+		t.Fatalf("err = %v; want the daily crew cap", err)
+	}
+	for _, want := range []string{"$5.00", "$1.00", "/crew cap"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal %q does not say %q", err, want)
+		}
 	}
 }

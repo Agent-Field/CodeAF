@@ -239,9 +239,7 @@ func (a *Agent) routeTaskCrew(ctx context.Context, row uint64, title, brief stri
 	}
 	decision, err := route(ask)
 	if errors.Is(err, config.ErrCrewAtCap) {
-		spent, capUSD := config.CrewHistory(a.config.ProfileDir).SpentUSD, config.CrewCapAt(a.config.ProfileDir)
-		return nil, fmt.Errorf("today's crew spend (%s) has reached the daily cap of %s · raise it or turn it off with /crew cap, or wait until midnight",
-			crewroute.Money(spent), crewroute.Money(capUSD))
+		return nil, errors.New(config.CrewAtCapError(a.config.ProfileDir).Error())
 	}
 	if err != nil {
 		return nil, err

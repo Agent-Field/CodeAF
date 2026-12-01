@@ -110,8 +110,12 @@ func factoryTaskOneModel(profileDir string, sources modelsource.Set) (send strin
 	}
 	d, err := config.RouteCrew(profileDir, config.CrewAsk{})
 	// THE PERSON'S DAILY CREW CAP IS NOT SILENTLY BYPASSED: the stages are not
-	// crew-routed, so nothing else would enforce it. Every other refusal keeps
-	// its own action text (reconnect, add credit, choose the one model).
+	// crew-routed, so nothing else would enforce it. It says the day's spend,
+	// the cap and how to raise it. Every other refusal keeps its own action
+	// text (reconnect, add credit, choose the one model).
+	if errors.Is(err, config.ErrCrewAtCap) {
+		return "", true, config.CrewAtCapError(profileDir)
+	}
 	if err != nil {
 		return "", true, err
 	}
