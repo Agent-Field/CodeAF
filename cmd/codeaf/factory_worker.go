@@ -212,7 +212,7 @@ func (d *factoryWorkerDial) attach(ctx context.Context, person factory.Seam) (ap
 
 	return api.WorkerAttach{
 		Machine: machine, Name: name + " (pid " + strconv.Itoa(os.Getpid()) + ")", Handle: handle,
-		OS: runtime.GOOS, CodeafVersion: buildinfo.String(), TakesUnassigned: takes, Kind: kind, Slots: factoryBenches(), Checkouts: checkouts,
+		OS: runtime.GOOS, Cores: runtime.NumCPU(), CodeafVersion: buildinfo.String(), TakesUnassigned: takes, Kind: kind, Slots: factoryBenches(), Checkouts: checkouts,
 	}, nil
 }
 

@@ -81,7 +81,7 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 		key := ownerShown(owners, row.Worker.Handle) + "\x00" + row.Worker.Machine
 		got := by[key]
 		if got == nil || row.Last.After(got.LastSeen) {
-			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: ownerShown(owners, row.Worker.Handle), Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[row.Worker.Machine], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last}
+			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: ownerShown(owners, row.Worker.Handle), Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[row.Worker.Machine], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last, OS: row.OS, Cores: row.Cores}
 			if got.Kind == "" {
 				got.Kind = api.RunnerCI
 			}

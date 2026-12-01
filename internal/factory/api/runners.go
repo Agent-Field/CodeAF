@@ -76,6 +76,11 @@ type Runner struct {
 	// Reason is the sentence a state that blocks work is shown with
 	// ([RunnerNeedReason]); empty for every other state.
 	Reason string `json:"reason,omitempty"`
+	// OS and Cores are what the runner's newest-heard worker reported at
+	// attach (Go's GOOS word, and its logical CPU count); absent when it did
+	// not say.
+	OS    string `json:"os,omitempty"`
+	Cores int    `json:"cores,omitempty"`
 }
 
 // RunnerActiveSlot identifies a worker without exposing its credential.

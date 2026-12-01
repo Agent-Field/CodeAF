@@ -89,9 +89,12 @@ type registeredWorker struct {
 	Asleep    bool
 	// Needs is what the worker said at attach it lacks before a step can run
 	// ([api.WorkerAttach.Needs]); a new attach replaces it.
-	Needs   string
-	Name    string
-	OS      string
+	Needs string
+	Name  string
+	OS    string
+	// Cores is the machine's logical CPU count the worker reported; 0 when
+	// it did not say.
+	Cores   int
 	Version string
 	Last    time.Time
 	Worker  lease.Worker
@@ -377,7 +380,7 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.workers.credentials[sha256.Sum256([]byte(credential))] = registeredWorker{
-		Name: body.Name, OS: strings.TrimSpace(body.OS), Version: strings.TrimSpace(body.CodeafVersion),
+		Name: body.Name, OS: strings.TrimSpace(body.OS), Cores: attachedCores(body.Cores), Version: strings.TrimSpace(body.CodeafVersion),
 		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs),
 	}
 	h.workers.forgetQuietLocked(worker, held, h.runnerOfflineAfter())
@@ -1166,4 +1169,15 @@ func (h *Handler) workerPublishCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.write(w, http.StatusOK, struct{}{})
+}
+
+// attachedCoresMost bounds a reported core count; a larger or negative one is
+// not a machine's and reads as unsaid.
+const attachedCoresMost = 4096
+
+func attachedCores(n int) int {
+	if n <= 0 || n > attachedCoresMost {
+		return 0
+	}
+	return n
 }
