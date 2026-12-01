@@ -51,9 +51,9 @@ type FactoryJobBrief struct {
 	Status      string `json:"status" enum:"ready,generating,failed,stub"`
 	Failure     string `json:"failure,omitempty"`
 	FailureKind string `json:"failure_kind,omitempty"`
-	// FailureWords say a failure's reason to a person when it stated one;
+	// FailureDetail say a failure's reason to a person when it stated one;
 	// Failure stays the code the app acts on.
-	FailureWords     string               `json:"failure_words,omitempty"`
+	FailureDetail    string               `json:"failure_detail,omitempty"`
 	FailedAfter      string               `json:"failed_after,omitempty"`
 	Since            int                  `json:"since,omitempty"`
 	Brief            factory.BriefVersion `json:"brief"`

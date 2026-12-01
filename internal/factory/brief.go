@@ -230,10 +230,10 @@ type BriefWriting struct {
 	State     string `json:",omitempty"`
 	AfterStep string `json:",omitempty"`
 	Failure   string `json:",omitempty"`
-	// FailureWords are the failure's stated reason for a person, apart from
+	// FailureDetail are the failure's stated reason for a person, apart from
 	// the code in Failure.
-	FailureWords string    `json:",omitempty"`
-	At           time.Time `json:",omitzero"`
+	FailureDetail string    `json:",omitempty"`
+	At            time.Time `json:",omitzero"`
 	// Hash is the input hash the write was begun on.
 	Hash string `json:",omitempty"`
 }

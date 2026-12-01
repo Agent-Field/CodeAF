@@ -78,7 +78,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 		return appwire.FactoryJobBriefWritten{Skip: begin.Skip, Drops: []factory.BriefDrop{}, Current: current}, err
 	}
 	answer := b.briefErrand(ctx, factoryID, job, begin)
-	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: answer.Reason, FailureWords: answer.Detail}
+	keep := api.BriefKeepRequest{Hash: begin.Hash, Model: answer.Model, CostUSD: answer.Usage.CostUSD, Draft: answer.Text, Failure: answer.Reason, FailureDetail: answer.Detail}
 	raw, err = h.post(ctx, factoryID, jobPath(job, "brief/keep"), keep)
 	if err != nil {
 		return appwire.FactoryJobBriefWritten{}, err
@@ -91,7 +91,7 @@ func (b *appBackend) writeBrief(ctx context.Context, factoryID string, job int, 
 	return appwire.FactoryJobBriefWritten{
 		Kept: kept.Kept, Drops: orDrops(kept.Drops), Model: answer.Model, CostUSD: answer.Usage.CostUSD,
 		Current: appwire.FactoryJobBrief{
-			Factory: factoryID, Job: job, Status: kept.Status, Failure: kept.Failure, FailureKind: kept.FailureKind, FailureWords: kept.FailureWords, FailedAfter: kept.FailedAfter,
+			Factory: factoryID, Job: job, Status: kept.Status, Failure: kept.Failure, FailureKind: kept.FailureKind, FailureDetail: kept.FailureDetail, FailedAfter: kept.FailedAfter,
 			Brief: kept.Brief, VerdictBehind: kept.VerdictBehind, ChangedSinceSeen: orKeys(kept.ChangedSinceSeen),
 		},
 	}, nil

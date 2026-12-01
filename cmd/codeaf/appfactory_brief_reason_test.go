@@ -23,7 +23,7 @@ import (
 //
 // THE CODE AND THE WORDS ARE KEPT APART (integrator review): failure stays
 // the reason code the desk acts on (over_budget offers Raise the limit), and
-// the safe words travel beside it in failure_words. A typed cap refusing the
+// the safe words travel beside it in failure_detail. A typed cap refusing the
 // manager's open is over_budget, not not_open.
 func TestABriefTheManagerCouldNotOpenForSaysWhy(t *testing.T) {
 	home := t.TempDir()
@@ -42,8 +42,8 @@ func TestABriefTheManagerCouldNotOpenForSaysWhy(t *testing.T) {
 			if read.Status != factory.BriefStatusFailed || read.Failure != c.code {
 				t.Fatalf("the failed brief's code is %q (%s); want %q", read.Failure, read.Status, c.code)
 			}
-			if c.wordsNone && read.FailureWords != "" || !strings.Contains(read.FailureWords, c.words) || strings.Contains(read.FailureWords, "/srv") {
-				t.Fatalf("the failed brief's words are %q; want %q", read.FailureWords, c.words)
+			if c.wordsNone && read.FailureDetail != "" || !strings.Contains(read.FailureDetail, c.words) || strings.Contains(read.FailureDetail, "/srv") {
+				t.Fatalf("the failed brief's words are %q; want %q", read.FailureDetail, c.words)
 			}
 		})
 	}
