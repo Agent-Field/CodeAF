@@ -1033,14 +1033,14 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 				}
 			}
 			at := h.clock()
-			current.acc = &Access{policy: access.Policy, now: func() time.Time { return at }, grants: func(kind, id string) []acl.Grant {
+			current.acc = h.accessAt(at, &accessSnapshot{policy: access.Policy, grants: func(kind, id string) []acl.Grant {
 				ref := canonicalGrantRef(Ref{Kind: kind, ID: id})
 				rows, err := access.Grants(ref.Kind, ref.ID)
 				if err != nil {
 					grantsErr = err
 				}
 				return rows
-			}}
+			}})
 			if from.ArchivedAt != nil || to.ArchivedAt != nil ||
 				!current.canSee(from) || !current.canWrite(from) || !current.canSee(to) || !current.canWrite(to) {
 				return errFileMovePermissions
