@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS workstream_orders (
 );
 CREATE INDEX IF NOT EXISTS workstream_orders_ws ON workstream_orders (ws, seq);
 CREATE INDEX IF NOT EXISTS workstream_orders_next ON workstream_orders (next_ms);
+CREATE TABLE IF NOT EXISTS workstream_order_trust_events (
+	ws TEXT NOT NULL,
+	id TEXT NOT NULL,
+	rev INTEGER NOT NULL,
+	doc TEXT NOT NULL,
+	PRIMARY KEY (ws, id, rev)
+);
 `
 
 // ErrWorkstreamOrderGone is an order not kept in the workstream named.
@@ -45,6 +52,48 @@ func (st *Store) WorkstreamOrders(ws string) ([]factory.WorkstreamOrder, error) 
 		return []factory.WorkstreamOrder{}, err
 	}
 	return ordersIn(db, `ws = ? ORDER BY seq`, ws)
+}
+
+// WorkstreamOrderEvents reads the recorded trust changes of an existing order.
+func (st *Store) WorkstreamOrderEvents(ws, id string) ([]factory.WorkstreamOrderTrustEvent, error) {
+	db, err := st.wsDB(false)
+	if err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return nil, ErrWorkstreamOrderGone
+	}
+	// The left join checks existence and reads the history in one snapshot.
+	rows, err := db.Query(`SELECT e.doc FROM workstream_orders o
+		LEFT JOIN workstream_order_trust_events e ON e.ws = o.ws AND e.id = o.id
+		WHERE o.ws = ? AND o.id = ? ORDER BY e.rev`, ws, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := []factory.WorkstreamOrderTrustEvent{}
+	found := false
+	for rows.Next() {
+		found = true
+		var doc sql.NullString
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		if doc.Valid {
+			var event factory.WorkstreamOrderTrustEvent
+			if err := json.Unmarshal([]byte(doc.String), &event); err != nil {
+				return nil, err
+			}
+			events = append(events, event)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, ErrWorkstreamOrderGone
+	}
+	return events, nil
 }
 
 // DueWorkstreamOrders are the orders switched on whose next run is at or
@@ -139,6 +188,17 @@ func (w OrderWrite) Put(o factory.WorkstreamOrder, rev int) error {
 	return err
 }
 
+// AppendTrustEvent records a trust change in the same write as the new order.
+func (w OrderWrite) AppendTrustEvent(ws string, event factory.WorkstreamOrderTrustEvent) error {
+	doc, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	_, err = w.tx.Exec(`INSERT INTO workstream_order_trust_events (ws, id, rev, doc) VALUES (?, ?, ?, ?)`,
+		ws, event.OrderID, event.Rev, string(doc))
+	return err
+}
+
 // Delete takes order id of ws away.
 func (w OrderWrite) Delete(ws, id string) error {
 	res, err := w.tx.Exec(`DELETE FROM workstream_orders WHERE ws = ? AND id = ?`, ws, id)
@@ -148,7 +208,8 @@ func (w OrderWrite) Delete(ws, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrWorkstreamOrderGone
 	}
-	return nil
+	_, err = w.tx.Exec(`DELETE FROM workstream_order_trust_events WHERE ws = ? AND id = ?`, ws, id)
+	return err
 }
 
 // EditWorkstreamOrders runs edit in one transaction under the workstreams'

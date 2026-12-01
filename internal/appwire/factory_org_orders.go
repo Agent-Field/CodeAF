@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── AN ORGANIZATION WORKSTREAM'S STANDING ORDERS (fix wave X1, E4 F0/F6) ──
@@ -16,6 +19,8 @@ import (
 //	factory.org_workstream_orders        OrgOrdersParams      -> OrgOrders  GET    /v1/workstreams/{id}/orders
 //	factory.org_workstream_order_create  OrgOrderCreateParams -> OrgOrder   POST   /v1/workstreams/{id}/orders
 //	factory.org_workstream_order_update  OrgOrderUpdateParams -> OrgOrder   PATCH  /v1/workstreams/{id}/orders/{oid}  If-Match: rev
+//	factory.org_orders.change            OrgOrderTrustParams -> OrgOrder   PATCH  /v1/workstreams/{id}/orders/{oid}  If-Match: rev
+//	orders.events                       OrgOrderParams       -> OrgOrderEvents GET /v1/workstreams/{id}/orders/{oid}/events
 //	factory.org_workstream_order_delete  OrgOrderParams       -> Empty      DELETE /v1/workstreams/{id}/orders/{oid}
 //
 // The list says whether the server runs them (`runs`); a desk offers "Add a
@@ -25,6 +30,10 @@ import (
 
 // FeatureOrgWorkstreamOrders is the hello word for the methods above.
 const FeatureOrgWorkstreamOrders = "org_workstream_orders"
+
+// FeatureOrgOrderTrust advertises the order trust methods. The remote list's
+// trust_overrides field indicates support on the selected organization.
+const FeatureOrgOrderTrust = "org_order_trust"
 
 // OrgOrdersParams names a workstream.
 type OrgOrdersParams struct {
@@ -63,6 +72,15 @@ type OrgOrderUpdateParams struct {
 	On  *bool  `json:"on"`
 }
 
+// OrgOrderTrustParams changes approval policy at the revision last read.
+type OrgOrderTrustParams struct {
+	OrgOrderParams
+	Rev   int                          `json:"rev"`
+	Trust factory.WorkstreamOrderTrust `json:"trust" enum:"asks_first,earning,trusted"`
+}
+
+type OrgOrderEvents = api.WorkstreamOrderEvents
+
 // OrgOrders and OrgOrder are the server's shapes, passed through.
 type (
 	OrgOrders = json.RawMessage
@@ -94,12 +112,30 @@ func withFactoryOrgOrdersFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactoryOrg); ok {
-		hello = withFeature(hello, FeatureOrgWorkstreamOrders)
+		hello = withFeature(withFeature(hello, FeatureOrgWorkstreamOrders), FeatureOrgOrderTrust)
 	}
 	return hello
 }
 
 func init() {
+	methods["factory.org_orders.change"] = orgMethod[OrgOrderTrustParams, OrgOrder]("factory.org_orders.change", func(p OrgOrderTrustParams) (OrgRequest, error) {
+		path, err := orgOrderPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		rev, err := orgRev(p.Rev, false)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if !p.Trust.Valid() {
+			return OrgRequest{}, Errorf(CodeBadParams, "trust must be asks_first, earning or trusted")
+		}
+		return OrgRequest{Method: http.MethodPatch, Path: path, IfMatch: rev, Body: api.WorkstreamOrderPatch{Trust: &p.Trust}}, nil
+	})
+	methods["orders.events"] = orgMethod[OrgOrderParams, OrgOrderEvents]("orders.events", func(p OrgOrderParams) (OrgRequest, error) {
+		path, err := orgOrderPath(p.WS, p.ID)
+		return OrgRequest{Method: http.MethodGet, Path: path + "/events"}, err
+	})
 	methods["factory.org_workstream_orders"] = orgMethod[OrgOrdersParams, OrgOrders]("factory.org_workstream_orders", func(p OrgOrdersParams) (OrgRequest, error) {
 		path, err := orgOrdersPath(p.WS)
 		return OrgRequest{Method: http.MethodGet, Path: path}, err

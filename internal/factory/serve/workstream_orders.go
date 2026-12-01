@@ -22,7 +22,7 @@ import (
 //
 //	GET    /v1/workstreams/{id}/orders          everyone who sees the workstream
 //	POST   /v1/workstreams/{id}/orders          the person who looks after it
-//	PATCH  /v1/workstreams/{id}/orders/{oid}    the same: {"on": bool}, If-Match: rev
+//	PATCH  /v1/workstreams/{id}/orders/{oid}    the same: {"on": bool} or {"trust": rung}, If-Match: rev
 //	DELETE /v1/workstreams/{id}/orders/{oid}    the same
 //
 // THE LIST SAYS WHETHER THIS SERVER RUNS THEM (`runs`). Orders run as the
@@ -65,12 +65,13 @@ const (
 func (h *Handler) workstreamOrderRoutes() {
 	h.route("/v1/workstreams/{id}/orders", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamOrders, http.MethodPost: h.createWorkstreamOrder})
 	h.route("/v1/workstreams/{id}/orders/{oid}", map[string]http.HandlerFunc{http.MethodPatch: h.patchWorkstreamOrder, http.MethodDelete: h.deleteWorkstreamOrder})
+	h.route("/v1/workstreams/{id}/orders/{oid}/events", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamOrderEvents})
 }
 
 // orderView is one order as a client reads it: the order, and its schedule
 // in words.
-func orderView(o factory.WorkstreamOrder, now time.Time) api.WorkstreamOrder {
-	return api.WorkstreamOrder{WorkstreamOrder: o, When: o.When(now)}
+func orderView(o factory.WorkstreamOrder, rules factory.WorkstreamRules, now time.Time) api.WorkstreamOrder {
+	return api.WorkstreamOrder{WorkstreamOrder: o, When: o.When(now), Trust: o.EffectiveTrust(rules)}
 }
 
 func (h *Handler) listWorkstreamOrders(w http.ResponseWriter, r *http.Request) {
@@ -83,14 +84,26 @@ func (h *Handler) listWorkstreamOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.clock()
-	out := api.WorkstreamOrders{Runs: h.serverAgentServed(), Orders: make([]api.WorkstreamOrder, 0, len(all))}
+	out := api.WorkstreamOrders{TrustOverrides: true, Runs: h.serverAgentServed(), Orders: make([]api.WorkstreamOrder, 0, len(all))}
 	for _, o := range all {
-		out.Orders = append(out.Orders, orderView(o, now))
+		out.Orders = append(out.Orders, orderView(o, ws.RulesOrDefault(), now))
 	}
 	h.write(w, http.StatusOK, out)
 }
 
-// stewardOf is ws when v looks after it and may still change it; otherwise
+func (h *Handler) listWorkstreamOrderEvents(w http.ResponseWriter, r *http.Request) {
+	ws, _, ok := h.findWorkstream(w, r)
+	if !ok {
+		return
+	}
+	events, err := h.config.Store.WorkstreamOrderEvents(ws.ID, r.PathValue("oid"))
+	if h.orderRefused(w, err) {
+		return
+	}
+	h.write(w, http.StatusOK, api.WorkstreamOrderEvents{Events: events})
+}
+
+// orderSteward is ws when v looks after it and may still change it; otherwise
 // the refusal is written and ok is false.
 func (h *Handler) orderSteward(w http.ResponseWriter, r *http.Request) (factory.OrgWorkstream, Viewer, bool) {
 	ws, v, ok := h.findWorkstream(w, r)
@@ -144,11 +157,11 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	h.recordWorkstream(r, ws.ID, "added standing order", made.ID)
 	h.publishWorkstreamPart(ws, api.PartOrders, made.ID, h.orgActor(r), made.Rev, false)
 	h.scheduleOrderTimer()
-	h.write(w, http.StatusCreated, orderView(made, now))
+	h.write(w, http.StatusCreated, orderView(made, ws.RulesOrDefault(), now))
 }
 
 func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
-	ws, _, ok := h.orderSteward(w, r)
+	ws, viewer, ok := h.orderSteward(w, r)
 	if !ok {
 		return
 	}
@@ -160,15 +173,20 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if body.On == nil {
-		h.fail(w, http.StatusUnprocessableEntity, `say what changes: {"on": true} or {"on": false}`)
+	if (body.On == nil) == (body.Trust == nil) {
+		h.fail(w, http.StatusUnprocessableEntity, "change either on or trust")
 		return
 	}
-	if *body.On && !h.serverAgentServed() {
+	if body.Trust != nil && !body.Trust.Valid() {
+		h.fail(w, http.StatusUnprocessableEntity, "trust must be asks_first, earning or trusted")
+		return
+	}
+	if body.On != nil && *body.On && !h.serverAgentServed() {
 		h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
 		return
 	}
 	now := h.clock()
+	rules := ws.RulesOrDefault()
 	var out factory.WorkstreamOrder
 	err := h.config.Store.EditWorkstreamOrders(func(ow store.OrderWrite) error {
 		cur, err := ow.Order(ws.ID, r.PathValue("oid"))
@@ -178,20 +196,45 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		if cur.Rev != rev {
 			return store.ErrWorkstreamOrderChanged
 		}
-		out = cur.Switch(*body.On, now)
-		return ow.Put(out, cur.Rev)
+		if body.On != nil {
+			out = cur.Switch(*body.On, now)
+			return ow.Put(out, cur.Rev)
+		}
+		out = cur
+		if cur.TrustOverride == *body.Trust {
+			return nil
+		}
+		out = cur.WithTrust(*body.Trust, now)
+		if err := ow.Put(out, cur.Rev); err != nil {
+			return err
+		}
+		previous := cur.TrustOverride
+		if previous == "" {
+			previous = cur.EffectiveTrust(rules)
+		}
+		return ow.AppendTrustEvent(ws.ID, factory.WorkstreamOrderTrustEvent{
+			Kind: "trust_changed", OrderID: out.ID, Actor: viewer.Handle, At: out.UpdatedAt,
+			PreviousTrust: previous, NewTrust: out.TrustOverride, Rev: out.Rev,
+		})
 	})
 	if h.orderRefused(w, err) {
 		return
 	}
-	verb := "switched off standing order"
-	if out.On {
-		verb = "switched on standing order"
+	if out.Rev != rev {
+		verb := "changed standing order trust"
+		if body.On != nil {
+			verb = "switched off standing order"
+			if out.On {
+				verb = "switched on standing order"
+			}
+		}
+		h.recordWorkstream(r, ws.ID, verb, out.ID)
+		h.publishWorkstreamPart(ws, api.PartOrders, out.ID, h.orgActor(r), out.Rev, false)
+		if body.On != nil {
+			h.scheduleOrderTimer()
+		}
 	}
-	h.recordWorkstream(r, ws.ID, verb, out.ID)
-	h.publishWorkstreamPart(ws, api.PartOrders, out.ID, h.orgActor(r), out.Rev, false)
-	h.scheduleOrderTimer()
-	h.write(w, http.StatusOK, orderView(out, now))
+	h.write(w, http.StatusOK, orderView(out, rules, now))
 }
 
 func (h *Handler) deleteWorkstreamOrder(w http.ResponseWriter, r *http.Request) {

@@ -663,6 +663,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_orders` | `in.OrgOrdersParams` | `json.RawMessage` |
 | `factory.org_workstream_order_create` | `in.OrgOrderCreateParams` | `json.RawMessage` |
 | `factory.org_workstream_order_update` | `in.OrgOrderUpdateParams` | `json.RawMessage` |
+| `factory.org_orders.change` | `in.OrgOrderTrustParams` | `json.RawMessage` |
+| `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
@@ -1625,6 +1627,23 @@ starts at once when `start_without_asking_usd` covers `budget_per_run_usd`, else
 on the Ask `order:<run>` "Run … now?" (go, skip, not_right). Go starts the workstream's
 agent on the server as whoever answered; skip and not_right leave it `stopped` with the
 reason. A change relays part `orders`.
+
+ORGANIZATION ORDER TRUST (hello `org_order_trust` and the selected server's
+`trust_overrides: true` from `factory.org_workstream_orders`).
+`factory.org_orders.change {connection, ws, id, rev, trust}` patches one order
+with `If-Match: rev`. The steward can select `asks_first`, `earning`, or
+`trusted`. The returned order and list rows carry `trust` (effective under
+current workstream rules) and optional `trust_override` (steward selection).
+Asks first and earning require an Ask. Trusted still requires the existing
+start-without-asking spend rule. Pending Asks still belong to their task owners.
+A change relays part `orders`.
+
+`orders.events {connection, ws, id}` reads `GET /v1/workstreams/{ws}/orders/{id}/events`
+with workstream read access. It returns `{events: [{kind: "trust_changed",
+order_id, actor, at, previous_trust, new_trust, rev}]}` in revision order.
+The previous rung is the prior override, or the effective rung before the first
+override. Trust changes and audit entries commit together, and repeat writes
+of the same override at the current revision are idempotent.
 
 A REQUEST INTO ANOTHER WORKSTREAM (hello `org_workstream_requests`; Workstreams final
 spec, flow 7). `factory.org_workstreams_requestable {}` `GET /v1/workstreams/requestable`
