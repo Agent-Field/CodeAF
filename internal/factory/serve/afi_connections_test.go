@@ -34,7 +34,7 @@ func TestAfiSourceGrantRejectsAnotherViewerAndRevokedConnections(t *testing.T) {
 				if r.Method != "POST" || r.ParseForm() != nil || r.Form.Get("code_verifier") == "" {
 					t.Fatal("Google exchange lacked PKCE")
 				}
-				text = `{"access_token":"fixture-private", "refresh_token":"fixture-refresh", "expires_in":3600,"scope":"https://www.googleapis.com/auth/gmail.readonly"}`
+				text = `{"access_token":"fixture-private", "refresh_token":"fixture-refresh", "expires_in":3600,"scope":"https://www.googleapis.com/auth/gmail.metadata"}`
 			case "gmail.googleapis.com":
 				if r.Header.Get("Authorization") != "Bearer fixture-private" {
 					t.Fatal("mail request used the wrong viewer grant")
@@ -109,12 +109,18 @@ func TestAfiSlackAndCalendarSnapshotsProjectOnlyFilteredFacts(t *testing.T) {
 					t.Fatal(err)
 				}
 				day := o.now.In(local).Format(time.DateOnly)
-				if r.URL.Query().Get("timeZone") != "America/Toronto" || !strings.HasPrefix(r.URL.Query().Get("timeMin"), day+"T00:00:00") {
+				if !strings.HasPrefix(r.URL.Query().Get("timeMin"), day+"T00:00:00") {
 					t.Fatal("incorrect calendar window")
 				}
 				start := o.now.UTC().Format(time.RFC3339)
 				end := o.now.Add(time.Hour).UTC().Format(time.RFC3339)
-				text = fmt.Sprintf(`{"items":[{"id":"event-1","start":{"dateTime":%q},"end":{"dateTime":%q},"summary":"private event"}]}`, start, end)
+				tomorrow := o.now.In(local).AddDate(0, 0, 1).Format(time.DateOnly)
+				dayAfter := o.now.In(local).AddDate(0, 0, 2).Format(time.DateOnly)
+				responseZone := "Asia/Tokyo"
+				if override := r.URL.Query().Get("timeZone"); override != "" {
+					responseZone = override
+				}
+				text = fmt.Sprintf(`{"timeZone":%q,"items":[{"id":"event-1","start":{"dateTime":%q},"end":{"dateTime":%q},"summary":"private event"},{"id":"all-day","start":{"date":%q},"end":{"date":%q}}]}`, responseZone, start, end, tomorrow, dayAfter)
 			default:
 				t.Fatal("unexpected source host")
 			}
@@ -140,9 +146,10 @@ func TestAfiSlackAndCalendarSnapshotsProjectOnlyFilteredFacts(t *testing.T) {
 	}
 	o.do(t, "santosh", "GET", "/v1/afi/sources/snapshot?space=org", -1, nil, 200, &snapshot)
 	slack, calendar := snapshot.Sources[2], snapshot.Sources[3]
-	if len(slack.Slack) != 1 || slack.Slack[0].Channel != "C1" || len(calendar.Calendar) != 1 ||
+	if len(slack.Slack) != 1 || slack.Slack[0].Channel != "C1" || len(calendar.Calendar) != 2 ||
 		calendar.Calendar[0].ID != "event-1" || calendar.Calendar[0].Timezone != "America/Toronto" ||
-		calendar.Calendar[0].End.Sub(calendar.Calendar[0].Start) != time.Hour {
+		calendar.Calendar[0].End.Sub(calendar.Calendar[0].Start) != time.Hour ||
+		!calendar.Calendar[1].AllDay || calendar.Calendar[1].Start.Hour() != 11 {
 		t.Fatalf("unexpected snapshot: slack=%+v calendar=%+v", slack.Slack, calendar.Calendar)
 	}
 }

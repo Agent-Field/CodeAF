@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 )
 
@@ -169,4 +170,27 @@ func TestAfiTodayCaptureRequiresAnUnusedViewerQuoteAndCurrentRevision(t *testing
 	o.do(t, "santosh", "POST", base+"/capture", 0, body, 412, nil)
 	o.do(t, "santosh", "POST", base+"/capture", 1, body, 409, nil)
 	o.do(t, "abir", "GET", base+"/"+date+"?space=org&timezone=UTC", -1, nil, 404, nil)
+}
+
+func TestAfiTodayCaptureCannotRevealAnEarlierBriefAfterAccessLoss(t *testing.T) {
+	o, _ := taskOrg(t, "edit")
+	date := o.now.UTC().Format(time.DateOnly)
+	if err := o.st.EditAfi("santosh", func(state *store.AfiViewer) error {
+		state.Today = map[string]factory.AfiToday{
+			"UTC:" + date: {Space: "org", Timezone: "UTC", Date: date, Rev: 1, Entries: []factory.AfiBriefEntry{{
+				Paragraphs: []string{"historical private content"},
+				References: []factory.AfiReference{{Workstream: "no-longer-visible", ID: "task"}},
+			}}},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const base = "/v1/afi/today"
+	body := map[string]string{"space": "org", "timezone": "UTC", "date": date}
+	o.do(t, "santosh", "GET", base+"/"+date+"?space=org&timezone=UTC", -1, nil, 404, nil)
+	var quote factory.AfiCaptureQuote
+	o.do(t, "santosh", "POST", base+"/quote", 1, body, 200, &quote)
+	body["quote_id"] = quote.ID
+	o.do(t, "santosh", "POST", base+"/capture", 1, body, 404, nil)
 }

@@ -73,10 +73,11 @@ func (h *Handler) afiToday(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	jobsVisible := h.afiTodayJobVisibility(r, visible)
 	days := all[v.Handle].Today
 	if date != "" {
 		day, found := days[afiDayKey(zone, date)]
-		if !found || !afiDayVisible(day, visible) || !h.afiTodayJobsVisible(r, day, visible) {
+		if !found || !afiDayVisible(day, visible) || !jobsVisible(day) {
 			h.fail(w, http.StatusNotFound, "there is no recorded Afi day here")
 			return
 		}
@@ -85,7 +86,7 @@ func (h *Handler) afiToday(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []factory.AfiToday{}
 	for _, day := range days {
-		if day.Timezone == zone && (query.Get("date") == "" || day.Date == query.Get("date")) && afiDayVisible(day, visible) && h.afiTodayJobsVisible(r, day, visible) {
+		if day.Timezone == zone && (query.Get("date") == "" || day.Date == query.Get("date")) && afiDayVisible(day, visible) && jobsVisible(day) {
 			out = append(out, day)
 		}
 	}

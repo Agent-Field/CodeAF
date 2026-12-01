@@ -1,12 +1,14 @@
 package serve
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -52,7 +54,9 @@ func (h *Handler) afiSources(w http.ResponseWriter, r *http.Request) {
 				return !afiWatchedRepo(watched, repo)
 			})
 			if snapshot && row.Watch {
-				row.Mentions, err = h.afiMentions(r, session.githubToken, row.Repositories, row.MentionFilters)
+				ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+				row.Mentions, err = h.afiMentions(r.WithContext(ctx), session.githubToken, row.Repositories, row.MentionFilters)
+				cancel()
 				if err != nil {
 					row.Error = err.Error()
 				} else {

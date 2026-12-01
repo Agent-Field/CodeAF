@@ -3,6 +3,7 @@ package serve
 import (
 	"cmp"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
+
+var errAfiRestrictedDay = errors.New("there is no recorded Afi day here")
 
 func (h *Handler) afiTodayCapture(w http.ResponseWriter, r *http.Request) {
 	viewer, ok := h.afiViewer(w, r)
@@ -77,6 +80,10 @@ func (h *Handler) afiTodayCapture(w http.ResponseWriter, r *http.Request) {
 	if err := h.bindTodayJobs(viewer, &day, loc, func(repo string) bool { return h.repoVisible(r, repo) }); h.failed(w, err) {
 		return
 	}
+	visible, err := h.afiVisibleWorkstreams(viewer)
+	if h.failed(w, err) {
+		return
+	}
 	err = h.config.Store.EditAfi(viewer.Handle, func(state *store.AfiViewer) error {
 		now := h.clock()
 		if now.In(loc).Format(time.DateOnly) != day.Date {
@@ -89,11 +96,18 @@ func (h *Handler) afiTodayCapture(w http.ResponseWriter, r *http.Request) {
 			state.Today = map[string]factory.AfiToday{}
 		}
 		day.Entries = nonNil(state.Today[key].Entries)
+		if !afiDayVisible(day, visible) {
+			return errAfiRestrictedDay
+		}
 		day.Rev = rev + 1
 		state.Today[key] = day
 		delete(state.CaptureQuotes, body.QuoteID)
 		return nil
 	})
+	if errors.Is(err, errAfiRestrictedDay) {
+		h.fail(w, http.StatusNotFound, err.Error())
+		return
+	}
 	h.afiReply(w, day, err)
 }
 
@@ -165,27 +179,49 @@ func (h *Handler) bindTodayJobs(viewer Viewer, day *factory.AfiToday, loc *time.
 
 // Reopening a snapshot rechecks the binding against the current Factory store
 // and the requester’s repository permissions.
-func (h *Handler) afiTodayJobsVisible(r *http.Request, day factory.AfiToday, visible map[string]bool) bool {
-	if len(day.Jobs) == 0 {
-		return true
+func (h *Handler) afiTodayJobVisibility(r *http.Request, visible map[string]bool) func(factory.AfiToday) bool {
+	type binding struct {
+		workstream string
+		repo       string
 	}
-	items, err := h.config.Store.List()
-	if err != nil {
-		return false
-	}
-	membership, err := h.config.Store.JobWorkstreams()
-	if err != nil {
-		return false
-	}
-	jobs := make(map[int]factory.Item, len(items))
-	for _, item := range items {
-		jobs[item.ID] = item
-	}
-	for _, ref := range day.Jobs {
-		job, ok := jobs[ref.Job]
-		if !ok || !visible[ref.Workstream] || h.jobWorkstreamOf(job, membership) != ref.Workstream || !h.repoVisible(r, itemRepo(job)) {
+	var bindings map[int]binding
+	var loadErr error
+	allowed := map[string]bool{}
+	return func(day factory.AfiToday) bool {
+		if len(day.Jobs) == 0 {
+			return true
+		}
+		if bindings == nil && loadErr == nil {
+			var items []factory.Item
+			items, loadErr = h.config.Store.List()
+			if loadErr != nil {
+				return false
+			}
+			var membership map[int]string
+			membership, loadErr = h.config.Store.JobWorkstreams()
+			if loadErr != nil {
+				return false
+			}
+			bindings = make(map[int]binding, len(items))
+			for _, item := range items {
+				bindings[item.ID] = binding{workstream: h.jobWorkstreamOf(item, membership), repo: itemRepo(item)}
+			}
+		}
+		if loadErr != nil {
 			return false
 		}
+		for _, ref := range day.Jobs {
+			job, ok := bindings[ref.Job]
+			if !ok || !visible[ref.Workstream] || job.workstream != ref.Workstream {
+				return false
+			}
+			if _, checked := allowed[job.repo]; !checked {
+				allowed[job.repo] = h.repoVisible(r, job.repo)
+			}
+			if !allowed[job.repo] {
+				return false
+			}
+		}
+		return true
 	}
-	return true
 }
