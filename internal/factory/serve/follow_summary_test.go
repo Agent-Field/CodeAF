@@ -49,6 +49,19 @@ func TestFollowSummaryApprovalExpiryRevisionAndCache(t *testing.T) {
 	}
 	o.do(t, "santosh", "PATCH", path+"/tasks/"+task.ID, task.Rev, map[string]string{"title": "New title"}, 200, nil)
 	o.do(t, "abir", "POST", url, task.Rev, body, 412, nil)
+
+	second := o.task(t, "santosh", path, api.TaskCreate{Title: "Review the rollout", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url = path + "/follows/task/" + second.ID
+	o.do(t, "abir", "PUT", url, second.Rev, map[string]bool{"on": true}, 200, nil)
+	o.h.config.FollowSummaryEstimate = func(context.Context, string, string, string) (float64, error) {
+		return dailyFollowSummaryUSD, nil
+	}
+	o.do(t, "abir", "POST", url+"/summary/quote", second.Rev, map[string]string{"model": "fixture/model"}, 200, &q)
+	body["quote_id"] = q.QuoteID
+	o.do(t, "abir", "POST", url+"/summary", second.Rev, body, 402, nil)
+	if calls != 1 {
+		t.Fatalf("the daily cap admitted a second call: %d", calls)
+	}
 }
 
 func TestProjectSummaryIsBoundToFollowAndProjectRevision(t *testing.T) {
