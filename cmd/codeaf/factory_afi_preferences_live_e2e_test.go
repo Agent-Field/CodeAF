@@ -47,8 +47,11 @@ func TestLiveAfiReplyPreferences(t *testing.T) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	t.Logf("requested models %v, served models %v, HTTP statuses %v", recorder.requests, recorder.replies, recorder.statuses)
-	if err != nil || reply == "" || !strings.Contains(strings.ToLower(reply), "review") {
-		t.Fatalf("Afi reply smoke check failed (runner error: %t, usable reply: %t)", err != nil, reply != "")
+	// This live check verifies the model pin and that the turn can reply.
+	// The deterministic server test checks which preferences reached it.
+	hasReply := strings.TrimSpace(reply) != ""
+	if err != nil || !hasReply {
+		t.Fatalf("Afi reply smoke check failed (runner error: %t, usable reply: %t)", err != nil, hasReply)
 	}
 	for _, problem := range recorder.problems {
 		if problem != "response model "+served+" is not "+model {
