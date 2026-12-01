@@ -754,10 +754,13 @@ either Library or the terminal removes its Inbox question.
 
 ## Home, Library questions, cross-links and numbered sources
 
-Home starts with “Ask anything about your Library…”: an explicit question uses
-the saved guides and your Library model, even while learning is paused. Answers
-include sources; Continue with an agent opens a draft with the question, answer
-and cited pages. An answer without enough saved evidence offers the agent handoff.
+Home starts with “Ask anything about your Library…”. A question searches saved
+guides and shows the model, how many pages it will read, and the maximum price.
+Choose **Approve and ask** within two minutes to run it. If the selected pages
+or price ceiling change, get a fresh estimate. Asking from a guide uses that
+guide. You can ask while learning is paused. Answers cite a page and section
+with an excerpt you can verify. Continue in a chat opens a draft with the
+question, answer and cited pages.
 
 Collections remain available for browsing. A collection groups guides by topic and lets you find
 a guide by its title or summary without a model call. The collection's saved

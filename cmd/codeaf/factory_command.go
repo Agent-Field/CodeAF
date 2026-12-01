@@ -336,6 +336,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		FollowSummary: func(ctx context.Context, key, model, text string, ceiling float64) (string, string, float64, error) {
 			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)
 		},
+		OrgRecallModel: factoryOrgRecallModel(st, home.Dir()),
 		// A `manager when …` approval's condition is judged by the floor's AI
 		// filter, as a routing rule's question is.
 		PassJudge:     factoryJudge(st, config.Load),

@@ -133,7 +133,6 @@ type KnowledgeLibrary interface {
 	KnowledgeSnapshot() (KnowledgeSnapshot, error)
 	KnowledgeRead(string) (knowledge.PageDetail, error)
 	KnowledgeSearch(string, int) ([]KnowledgeSearchHit, error)
-	KnowledgeRecall(string, string) (knowledge.Answer, error)
 	KnowledgeEdit(KnowledgeMutation) (KnowledgeRevision, error)
 	KnowledgeRename(KnowledgeRename) (KnowledgeRevision, error)
 	KnowledgeDelete(KnowledgeMutation) error
@@ -156,6 +155,9 @@ type knowledgeFileSearch interface {
 }
 
 func withKnowledgeFeature(h Hello, e Engine) Hello {
+	if _, ok := e.(scopedKnowledgeRecall); ok {
+		h = withFeature(h, FeatureKnowledgeRecallEstimate)
+	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)
 	}
@@ -259,16 +261,6 @@ func init() {
 			return nil, err
 		}
 		r, e := l.KnowledgeSearch(p.Query, p.Limit)
-		return &r, e
-	})
-	methods["knowledge.recall"] = libraryCall(func(l KnowledgeLibrary, p struct {
-		Question string `json:"question"`
-		Scope    string `json:"scope"`
-	}) (*knowledge.Answer, error) {
-		if strings.TrimSpace(p.Question) == "" || len(p.Question) > 16000 {
-			return nil, Errorf(CodeBadParams, "Ask a question under 16000 characters")
-		}
-		r, e := l.KnowledgeRecall(p.Question, p.Scope)
 		return &r, e
 	})
 	methods["knowledge.edit"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeMutation) (*KnowledgeRevision, error) {

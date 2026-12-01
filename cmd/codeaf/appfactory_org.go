@@ -65,7 +65,11 @@ func (b *appBackend) FactoryOrgCall(ctx context.Context, id string, req appwire.
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := h.client.Do(r)
+	client := h.client
+	if req.Timeout > client.Timeout {
+		client = &http.Client{Transport: client.Transport, Timeout: req.Timeout, CheckRedirect: client.CheckRedirect, Jar: client.Jar}
+	}
+	resp, err := client.Do(r)
 	if err != nil {
 		if write {
 			return orgUncertain(appFactoryWriteError(err))

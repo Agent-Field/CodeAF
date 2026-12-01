@@ -51,6 +51,8 @@ type JobFolders interface {
 // Config is supplied by the host so the handler never reads a person's home
 // or guesses the published address from a client-controlled Host header.
 type Config struct {
+	// OrgRecallModel resolves the configured organization model and text rates.
+	OrgRecallModel OrgRecallModel
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -255,6 +257,7 @@ type Handler struct {
 	afiClosed       bool
 	stopAfi         func()
 	organizePlans   orgOrganizePlans
+	orgRecall       orgRecallState
 	grantSweeper    grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
