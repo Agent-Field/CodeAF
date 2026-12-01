@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -336,6 +337,15 @@ func TestReservedJournalRefusesCompetitorUntilResumedAgentOpens(t *testing.T) {
 	if err := ReleaseIdleJournal(t.Context(), path); err != nil {
 		t.Fatal(err)
 	}
+	for name, write := range map[string]func() error{
+		"progress": func() error { return AppendProgress(path, "pending progress", nil) },
+		"retitle":  func() error { return RetitleConversation(path, "new title") },
+		"seed":     func() error { return SeedConversation(path, view.config.Workspace, "seed", "first note") },
+	} {
+		if err := write(); !errors.Is(err, ErrSessionLocked) {
+			t.Errorf("%s writer crossed the reservation: %v", name, err)
+		}
+	}
 	config := Config{SessionFile: path, Workspace: view.config.Workspace, Model: "test/model", System: "SYSTEM"}
 	competitor, err := newAgent(config, &scriptedCompleter{})
 	if competitor != nil {
@@ -380,5 +390,59 @@ func TestJournalHandoffRefusesExistingViewTurnWhileClosing(t *testing.T) {
 	}
 	if _, err := view.Submit(t.Context(), "a turn from the existing window"); err == nil {
 		t.Error("existing window admitted a turn during the handoff")
+	}
+	if err := view.RetryTask(1); !errors.Is(err, errAgentClosed) {
+		t.Errorf("task retry returned %v during handoff", err)
+	}
+	if _, err := view.Rewind(); !errors.Is(err, errAgentClosed) {
+		t.Errorf("rewind returned %v during handoff", err)
+	}
+
+}
+
+func TestJournalHandoffRefusesManualCompactionWhileClosing(t *testing.T) {
+	model := &summarizer{}
+	view, path := summaryAgent(t, model)
+	journaledPersonHeavy(view, 1, 12, 20_000)
+	writing, unblock := make(chan struct{}), make(chan struct{})
+	view.metaStamp().Owe(func() {
+		close(writing)
+		<-unblock
+	})
+	claim, err := ReserveJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	released := make(chan error, 1)
+	go func() { released <- ReleaseIdleJournal(t.Context(), path) }()
+	defer func() {
+		close(unblock)
+		if err := <-released; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handoff did not reach the pending journal write")
+	}
+	for _, test := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"desktop", func(ctx context.Context) error { return view.CompactWithFocus(ctx, "keep decisions") }},
+		{"relay", func(ctx context.Context) error {
+			return view.CompactObserved(ctx, func(Event) { t.Error("compaction published an event during handoff") })
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := test.run(t.Context()); !errors.Is(err, errAgentClosed) {
+				t.Errorf("manual compaction returned %v, want a closed agent", err)
+			}
+		})
+	}
+	if got := model.calls(); got != 0 {
+		t.Errorf("compaction reached the model %d times during handoff", got)
 	}
 }

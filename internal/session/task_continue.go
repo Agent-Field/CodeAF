@@ -45,6 +45,10 @@ const continueAskedLead = "What they asked this time"
 // brief and the acceptance the node was admitted with stay the ones the work
 // is graded against.
 func (a *Agent) ContinueTask(id uint64, words string) error {
+	if !a.beginJournalWork() {
+		return errAgentClosed
+	}
+	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
 		return err
 	}
@@ -58,6 +62,10 @@ func (a *Agent) ContinueTask(id uint64, words string) error {
 // RetryTask restarts incomplete work. Graph nodes keep their identity and
 // assignment; an empty adaptive opening starts a fresh admitted run.
 func (a *Agent) RetryTask(id uint64) error {
+	if !a.beginJournalWork() {
+		return errAgentClosed
+	}
+	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
 		return err
 	}

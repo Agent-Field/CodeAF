@@ -3810,6 +3810,7 @@ type Agent struct {
 	// rather than a nil one.
 	closeDone      chan struct{}
 	journalClosing bool
+	journalWork    int
 	closedSignal   chan struct{}
 	localDurable   bool
 	// takenOver says another window has asked for this conversation and this

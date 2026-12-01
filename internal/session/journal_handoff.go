@@ -95,3 +95,22 @@ func beginJournalAssembly(path string, claim *JournalHandoff) (func(), error) {
 		}
 	}, nil
 }
+
+// beginJournalWork admits surface work whose synchronous setup or execution
+// cannot hold Agent.mu. A handoff can claim the old view only after that work
+// finishes. Turns and compaction use their own running and manual-pass state.
+func (a *Agent) beginJournalWork() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || a.journalClosing {
+		return false
+	}
+	a.journalWork++
+	return true
+}
+
+func (a *Agent) endJournalWork() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.journalWork--
+}

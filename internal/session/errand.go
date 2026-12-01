@@ -313,7 +313,7 @@ func (a *Agent) runErrand(ctx context.Context, ask ErrandAsk, check func(string)
 		return ErrandAnswer{Reason: why}, nil
 	}
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return ErrandAnswer{Reason: ErrandClosed}, nil
 	}
@@ -357,7 +357,7 @@ func (a *Agent) errandRefusal() string {
 		return why
 	}
 	a.mu.Lock()
-	closed, stopped, railed := a.closed, a.workStopped, a.railBlockLocked() != nil
+	closed, stopped, railed := a.closed || a.journalClosing, a.workStopped, a.railBlockLocked() != nil
 	a.mu.Unlock()
 	switch {
 	case closed:
@@ -421,7 +421,7 @@ func (a *Agent) watchErrand(ctx context.Context, cancel context.CancelFunc) {
 			return
 		case <-tick.C:
 			a.mu.Lock()
-			stopped := a.closed || a.workStopped
+			stopped := a.closed || a.journalClosing || a.workStopped
 			a.mu.Unlock()
 			if stopped || a.jobBudgetBlock() != nil {
 				cancel()

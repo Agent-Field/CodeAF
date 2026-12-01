@@ -121,6 +121,10 @@ func ReleaseIdleJournal(ctx context.Context, path string) error {
 		a.mu.Unlock()
 		return errors.New("this step's chat is answering in a window; run it again when that turn ends")
 	}
+	if a.journalWork != 0 {
+		a.mu.Unlock()
+		return errors.New("this step's chat is still working in a window; run it again when that work ends")
+	}
 	// Stop admission under the same lock that proves the view is idle.
 	a.journalClosing = true
 	file := a.file
@@ -222,6 +226,11 @@ func AppendProgress(path, line string, step *factory.StepProgress) error {
 			}
 		}
 	}
+	release, err := beginJournalAssembly(key, nil)
+	if err != nil {
+		return err
+	}
+	defer release()
 	journal, _, err := openSessionFile(key, "", "", sessionIDOfFolder(key))
 	if err != nil {
 		return err

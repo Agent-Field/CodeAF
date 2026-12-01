@@ -1357,7 +1357,7 @@ func (a *Agent) Attach() (events <-chan Event, running bool, stop func()) {
 	// it closes the hub, so a hub read here with running set cannot already be
 	// closed. Closed or nil is handled anyway, because Close does not run
 	// through the turn seam.
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		a.mu.Unlock()
 		return nil, false, func() {}
 	}
@@ -1409,7 +1409,7 @@ func (a *Agent) AttachReplay() (entries []DisplayEntry, events <-chan Event, sto
 }
 
 func (a *Agent) attachReplayLocked() (entries []DisplayEntry, events <-chan Event, stop func()) {
-	if a.closed || !a.running || a.hub == nil {
+	if a.closed || a.journalClosing || !a.running || a.hub == nil {
 		return shapeEntries(a.messages, a.file, a.presentation), nil, func() {}
 	}
 	// The hub cannot already be closed here: the turn's goroutine clears
@@ -2728,16 +2728,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 // (internal/tui3), and a person who types the old form gets the pass they asked
 // for rather than an error about a machine that used to exist.
 func (a *Agent) CompactWithFocus(ctx context.Context, _ string) error {
-	a.settingsWrites.Add(1)
-	defer a.settingsWrites.Add(-1)
-	if err := a.CheckSettingsWork(); err != nil {
-		return err
-	}
-	_, skipped, err := a.compactWithPolicyResult(ctx, nil, a.requestedCompactPolicy())
-	if err == nil && skipped != "" {
-		return &SummarySkipped{Why: skipped}
-	}
-	return err
+	return a.CompactObserved(ctx, nil)
 }
 
 // sessionCompleter is the Completer every request goes through, and it does two
@@ -4395,7 +4386,7 @@ func (a *Agent) enqueueNextTurnNote(text string) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	if a.running {
@@ -4429,7 +4420,7 @@ func (a *Agent) enqueueAmbient(note userMessage) bool {
 	note.authored = true
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return false
 	}
 	a.ambient = append(a.ambient, note)
@@ -4494,7 +4485,7 @@ func (a *Agent) enqueueNote(note userMessage) bool {
 func (a *Agent) enqueueNoteLocked(note userMessage, text string) (taken bool, receipt func(string), why string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || (note.closeKey != "" && a.running) {
+	if a.closed || a.journalClosing || (note.closeKey != "" && a.running) {
 		return false, nil, ""
 	}
 	if held := a.standingHoldLocked(note.cause); held.verdict == wakeHolds {

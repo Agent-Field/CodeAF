@@ -5461,6 +5461,10 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 	belt := a.beltTokens()
 
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return false, "", errAgentClosed
+	}
 	if a.compacting {
 		a.mu.Unlock()
 		return false, "", ErrCompactionInFlight

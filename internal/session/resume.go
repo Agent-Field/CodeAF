@@ -125,9 +125,13 @@ func (a *Agent) ResumeStoppedTurn(ctx context.Context) (<-chan Event, bool) {
 		return refusedStream(err), false
 	}
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return nil, false
+	}
 	door := a.stoppedTurn
 	a.stoppedTurn = ""
-	if !resumesUnanswered(door) || a.closed || a.journalClosing || a.running || a.workStopped {
+	if !resumesUnanswered(door) || a.running || a.workStopped {
 		a.mu.Unlock()
 		return nil, false
 	}

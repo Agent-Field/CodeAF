@@ -210,6 +210,12 @@ func (a *Agent) admitJobCall(ctx context.Context) error {
 }
 
 func (a *Agent) admitModelCall(ctx context.Context, model string) error {
+	a.mu.Lock()
+	closing := a.closed || a.journalClosing
+	a.mu.Unlock()
+	if closing {
+		return errAgentClosed
+	}
 	if guard := a.config.ProjectSourceGuard; guard != nil {
 		if err := guard(ctx); err != nil {
 			return err
