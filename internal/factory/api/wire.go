@@ -1129,6 +1129,10 @@ type Step struct {
 	// step from the pull, and its Proof carries an accepted failure only from
 	// that record.
 	Accepted *factory.StepAcceptance `json:"accepted,omitempty"`
+	// NeedsReapproval says the step was accepted before codeaf recorded who
+	// accepted, so its acceptance counts for nothing until the job's owner
+	// approves it again ([factory.NeedsReapproval], door reapprove).
+	NeedsReapproval bool `json:"needs_reapproval,omitempty"`
 }
 
 // StepPassed is who passed an approve step ([Step.Passed]).

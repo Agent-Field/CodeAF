@@ -42,6 +42,7 @@ func (h *Handler) jobVerbs() {
 	h.postJob("proof/send-back/estimate", stored && h.config.TaskCommentEstimate != nil, h.onlyOwner(h.jobRetry(true, true)))
 	h.postJob("proof/send-back", stored && h.workers != nil, h.onlyOwner(h.jobRetry(false, true)))
 	h.postJob("close", stored && h.workers != nil, h.closeJob)
+	h.postJob(ReapproveVerb, stored, h.onlyOwner(h.reapprove))
 	// factory.job_reject on a job whose AgentField run paused is the run's
 	// Reject: the runner that owns the run carries it, then the job ends
 	// rejected (agentFieldAnswer, lease.Doors.AnswerAgentField).

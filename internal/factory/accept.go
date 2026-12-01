@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -352,6 +353,113 @@ func unresolvedChecks(notes []string) []string {
 		}
 	}
 	return out
+}
+
+// ── AN ACCEPTANCE THAT IS NOT THE OWNER'S WAITS FOR THE OWNER ──────────────
+//
+// Only the owner's acceptance counts ([ownersAcceptanceOf]). Two others
+// reach a landed job: the main agent's, which let the run go on, and one
+// kept before the record named who accepted (in a step's note only, or in a
+// record that names nobody), which nothing can tell from the main agent's.
+// Failing closed alone left such a job reading "a claim not shown" with no
+// door but sending the work back. The job names those steps instead, and the
+// owner may take each as it stands themselves ([ReapproveStep]).
+
+// NeedsReapproval lists, in step order, the finished steps of a landed job
+// that hold an acceptance that is not the owner's: the main agent's, or a
+// legacy one ([LegacyAccepted]).
+func NeedsReapproval(it Item) []string {
+	if it.Stream == nil || it.State != StateLanded {
+		return nil
+	}
+	var out []string
+	for i, ph := range it.Stream.Phases {
+		if legacyAcceptance(it, i) {
+			out = append(out, ph.Name)
+		}
+	}
+	return out
+}
+
+// LegacyAccepted says the step's acceptance was kept before codeaf recorded
+// who accepted: a record without By, or no record and a note saying so.
+func LegacyAccepted(ph Phase) bool {
+	if ph.Accepted != nil {
+		return ph.Accepted.By == ""
+	}
+	return ph.Result != nil && len(acceptedNotes(ph.Result.Notes)) > 0
+}
+
+// legacyAcceptance says step i is finished, could be accepted, and holds an
+// acceptance that is not the owner's: a record that still holds
+// ([acceptanceOf]) naming the main agent or nobody, or, with no record at
+// all, its notes saying it was accepted. A record that no longer holds (the
+// step ran again) is none.
+func legacyAcceptance(it Item, i int) bool {
+	ph := it.Stream.Phases[i]
+	if ph.State != PhaseDone || !AcceptableStep(it, i) {
+		return false
+	}
+	if ph.Accepted != nil {
+		a := acceptanceOf(ph)
+		return a != nil && a.By != AcceptedByOwner
+	}
+	return len(acceptedNotes(ph.Result.Notes)) > 0
+}
+
+// acceptedNotes is what each accepted-shortfall note says after its lead.
+func acceptedNotes(notes []string) []string {
+	var out []string
+	for _, n := range notes {
+		if rest, ok := CutAccepted(n); ok {
+			out = append(out, strings.TrimSpace(rest))
+		}
+	}
+	return out
+}
+
+// ErrNoReapproval refuses a re-approval for a step that does not need one.
+var ErrNoReapproval = errors.New("that step does not wait for its acceptance to be approved again")
+
+// ReapproveStep is the owner taking as it stands, on the record, a step the
+// job landed with an acceptance that is not theirs ([NeedsReapproval]). It
+// writes the owner's record on the step as it stands: the result it
+// reported, its round and end, the checks the earlier acceptance named,
+// bound to their receipts, and its reason. The notes stay as they are. Only the job's owner
+// may press it; serve's door checks that.
+func ReapproveStep(it *Item, step string) error {
+	if it.Stream == nil {
+		return ErrNoReapproval
+	}
+	i := slices.IndexFunc(it.Stream.Phases, func(ph Phase) bool { return ph.Name == step })
+	if i < 0 || !legacyAcceptance(*it, i) {
+		return ErrNoReapproval
+	}
+	ph := &it.Stream.Phases[i]
+	rec := &StepAcceptance{By: AcceptedByOwner, Round: ph.Round, At: ph.At, Result: acceptedResult(ph.Result)}
+	receipts := checkReceipts(ph.Result.Notes)
+	var whys []string
+	if old := ph.Accepted; old != nil {
+		whys = append(whys, old.Why)
+		for _, c := range old.Checks {
+			rec.Checks = append(rec.Checks, acceptedCheck(c.Words, receipts))
+		}
+	} else {
+		for _, rest := range acceptedNotes(ph.Result.Notes) {
+			if strings.HasSuffix(rest, " · failed") {
+				rec.Checks = append(rec.Checks, acceptedCheck(rest, receipts))
+			} else {
+				whys = append(whys, rest)
+			}
+		}
+	}
+	whys = slices.DeleteFunc(whys, func(w string) bool { return strings.TrimSpace(w) == "" })
+	rec.Why = strings.Join(whys, "; ")
+	if rec.Why == "" && len(rec.Checks) == 0 {
+		rec.Why = ph.Name + " as it stands"
+	}
+	ph.Accepted = rec
+	return nil
 }
 
 // ── A CLAIM AN ACCEPTED STEP DID NOT SHOW NO LONGER BLOCKS ──────────────────

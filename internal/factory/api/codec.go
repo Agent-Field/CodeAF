@@ -1279,6 +1279,13 @@ func steps(it factory.Item) []Step {
 		out = append(out, runStep(Step{StepDef: phaseDef(phases[j])}, phases[j]))
 	}
 	out = withAgentFieldSteps(it, out)
+	for _, name := range factory.NeedsReapproval(it) {
+		for i := range out {
+			if out[i].Name == name {
+				out[i].NeedsReapproval = true
+			}
+		}
+	}
 	// A persisted decision owns the current step even if an older worker
 	// left its phase marked running. Do not draw an idle working timer.
 	if it.State == factory.StateNeedsYou && it.Question != "" && it.Stream != nil && it.Stream.Cur >= 0 && it.Stream.Cur < len(phases) {
