@@ -39,7 +39,7 @@ func (b *appBackend) FactoryRoutes(ctx context.Context, id string) (appwire.Fact
 		store.KeptRoutes
 		route.MatchCounts
 	}
-	if err := b.factoryHub().read(ctx, id, appFactoryRoutesRoute, appFactorySmall, &kept); err != nil {
+	if err := b.factoryHub().read(ctx, id, appFactoryRoutesRoute, route.ReadResponseMaxBytes, &kept); err != nil {
 		return appwire.FactoryRoutes{}, err
 	}
 	rules, err := route.Clean(kept.Rules)

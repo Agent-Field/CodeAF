@@ -14,11 +14,16 @@ const (
 	DefaultPreview = 50
 )
 
+// ReadResponseMaxBytes is the Desk transport limit for routing table reads.
+const ReadResponseMaxBytes = 1 << 20
+
 // MatchCounts counts readable saved jobs by their recorded rule name.
 // A name may have been reused across revisions of the routing table.
 type MatchCounts struct {
-	RecordedMatches       map[string]int            `json:"recorded_matches,omitempty"`
-	RecordedMatchesByRepo map[string]map[string]int `json:"recorded_matches_by_repo,omitempty"`
+	RecordedMatches                map[string]int            `json:"recorded_matches,omitempty"`
+	RecordedMatchesByRepo          map[string]map[string]int `json:"recorded_matches_by_repo,omitempty"`
+	RecordedMatchesByRepoTruncated bool                      `json:"recorded_matches_by_repo_truncated,omitempty"`
+	RecordedMatchesTruncated       bool                      `json:"recorded_matches_truncated,omitempty"`
 }
 
 // Tried is what a table would do with one job, read with only the answers

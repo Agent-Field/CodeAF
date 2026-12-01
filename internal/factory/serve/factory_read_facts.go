@@ -2,6 +2,8 @@ package serve
 
 import (
 	"cmp"
+	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -20,7 +22,7 @@ func unassignedIntake(it factory.Item) bool {
 	return it.Num > 0 && (it.Origin == factory.OriginForge || it.Origin == "")
 }
 
-func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance, hasRun bool) {
+func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance, hasRun, truncated bool) {
 	type pipelineKey struct{ repo, name string }
 	type pipelineSample struct {
 		row                  api.PipelinePerformance
@@ -36,8 +38,8 @@ func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance,
 		if it.SelectedPipeline == "" || run.Ended.IsZero() || run.Ended.Before(run.Started) {
 			continue
 		}
-		switch factory.JobState(it) {
-		case "running", "queued":
+		switch it.State {
+		case factory.StateRunning, factory.StateQueued:
 			continue
 		}
 		key := pipelineKey{factory.RepoOf(it), it.SelectedPipeline}
@@ -64,7 +66,31 @@ func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance,
 	slices.SortFunc(rows, func(a, b api.PipelinePerformance) int {
 		return cmp.Or(cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Pipeline, b.Pipeline))
 	})
-	return rows, hasRun
+	const maxPipelines = 128
+	const maxPerformanceBytes = 128 << 10
+	if len(rows) > maxPipelines {
+		rows, truncated = rows[:maxPipelines], true
+	}
+	bytes := 2 // array brackets
+	for i := range rows {
+		row := &rows[i]
+		if len(row.StopsByStep) > factory.StageMost {
+			keys := slices.Collect(maps.Keys(row.StopsByStep))
+			slices.SortFunc(keys, func(a, b string) int {
+				return cmp.Or(cmp.Compare(row.StopsByStep[b], row.StopsByStep[a]), cmp.Compare(a, b))
+			})
+			for _, step := range keys[factory.StageMost:] {
+				delete(row.StopsByStep, step)
+			}
+			truncated = true
+		}
+		raw, err := json.Marshal(row)
+		if err != nil || bytes+len(raw)+1 > maxPerformanceBytes {
+			return rows[:i], hasRun, true
+		}
+		bytes += len(raw) + 1
+	}
+	return rows, hasRun, truncated
 }
 
 // median is called only for non-empty run samples.
@@ -76,13 +102,23 @@ func median(values []float64) float64 {
 
 func recordedWeekJobSpend(items []factory.Item, now time.Time) *api.WeekJobSpend {
 	year, month, day := now.Date()
-	today := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
+	// Use UTC as a calendar for local date labels, as the Morning brief
+	// does for yesterday. Local midnight may belong to the prior date.
+	today := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 	monday := today.AddDate(0, 0, -((int(today.Weekday()) + 6) % 7))
-	end := today.AddDate(0, 0, 1)
 	out := &api.WeekJobSpend{From: monday.Format(time.DateOnly), To: today.Format(time.DateOnly)}
 	for _, it := range items {
-		if usd, ok := factory.SpentIn(it, monday, end); ok {
-			out.TotalUSD += usd
+		at := factory.SpentAt(it)
+		if at.IsZero() {
+			continue
+		}
+		year, month, day := at.In(now.Location()).Date()
+		placed := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+		if !placed.Before(monday) && !placed.After(today) {
+			usd := factory.JobLifetimeSpent(it) + it.SpentCleared
+			if usd > 0 {
+				out.TotalUSD += usd
+			}
 		}
 	}
 	return out

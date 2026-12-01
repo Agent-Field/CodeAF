@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,67 @@ func TestFactoryQueueReadWithholdsWholeFloorFactsFromNarrowView(t *testing.T) {
 		if strings.Contains(w.Body.String(), field) {
 			t.Fatalf("narrow queue exposed %s", field)
 		}
+	}
+}
+
+func TestFactoryQueuePerformanceIncludesFinishedRunWithOpenPR(t *testing.T) {
+	f := peopleV2Setup(t, "solo")
+	f.h.seam.Load = func() (factory.Snapshot, error) {
+		return factory.Snapshot{Items: []factory.Item{{
+			ID: 1, Kind: factory.KindIssue, Repo: "acme/api", SelectedPipeline: "quick", State: factory.StateShipped,
+			PullRequest: &factory.PullRequest{State: factory.PROpen},
+			Stream:      &factory.Stream{Started: f.now.Add(-time.Minute), Ended: f.now},
+		}}}, nil
+	}
+	var q api.Queue
+	f.request(t, "GET", "/v1/queue", "operator-secret", nil, 200, &q)
+	if len(q.Jobs) != 1 || q.Jobs[0].State != "running" || len(q.PipelinePerformance) != 1 || q.PipelinePerformance[0].Runs != 1 {
+		t.Fatalf("open PR pipeline samples: %+v", q.PipelinePerformance)
+	}
+}
+
+func TestFactoryWeekJobSpendUsesLocalCivilDates(t *testing.T) {
+	for _, zone := range []string{"America/Havana", "Pacific/Kiritimati", "Pacific/Pago_Pago", "UTC"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := peopleV2Setup(t, "solo")
+			at := func(day, hour, minute int) time.Time { return time.Date(2027, 3, day, hour, minute, 0, 0, loc) }
+			f.now = at(14, 12, 0)
+			f.h.seam.Load = func() (factory.Snapshot, error) {
+				return factory.Snapshot{Items: []factory.Item{
+					{ID: 1, Created: at(7, 23, 59), ChatSpent: 10},
+					{ID: 2, Created: at(8, 0, 0), ChatSpent: 1},
+					{ID: 3, Created: at(14, 23, 59), ChatSpent: 2},
+					{ID: 4, Created: at(15, 0, 0), ChatSpent: 20},
+				}}, nil
+			}
+			var q api.Queue
+			f.request(t, "GET", "/v1/queue", "operator-secret", nil, 200, &q)
+			w := q.WeekJobSpend
+			if w == nil || w.From != "2027-03-08" || w.To != "2027-03-14" || w.TotalUSD != 3 {
+				t.Fatalf("civil week: %+v", w)
+			}
+		})
+	}
+}
+
+func TestFactoryQueueBoundsOptionalPerformanceFacts(t *testing.T) {
+	f := peopleV2Setup(t, "solo")
+	var items []factory.Item
+	for i := 0; i < 130; i++ {
+		items = append(items, factory.Item{ID: i + 1, SelectedPipeline: fmt.Sprintf("pipeline-%03d", i),
+			Stream: &factory.Stream{Started: f.now.Add(-time.Minute), Ended: f.now}})
+	}
+	f.h.seam.Load = func() (factory.Snapshot, error) { return factory.Snapshot{Items: items}, nil }
+	var q struct {
+		Truncated   bool                      `json:"pipeline_performance_truncated"`
+		Performance []api.PipelinePerformance `json:"pipeline_performance"`
+	}
+	f.request(t, "GET", "/v1/queue?q=absent", "operator-secret", nil, 200, &q)
+	if !q.Truncated || len(q.Performance) != 128 || q.Performance[0].Pipeline != "pipeline-000" {
+		t.Fatalf("pipeline response: %d rows, truncated=%v", len(q.Performance), q.Truncated)
 	}
 }

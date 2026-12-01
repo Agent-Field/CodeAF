@@ -13,8 +13,11 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/route"
 )
+
+const repoIssuesPath = "/v1/repos/{owner}/{repo}/issues"
 
 // GitHub can return fifty full issue bodies before the public body cut.
 const repoIssuesGitHubMax = 32 << 20
@@ -216,7 +219,7 @@ func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows [
 	if err != nil || len(rules) == 0 {
 		return nil
 	}
-	items, err := h.config.Store.ListSaved()
+	items, err := passiveReadOf(r).jobs()
 	if err != nil {
 		return nil
 	}
@@ -235,7 +238,7 @@ func (h *Handler) issueRouteRecommendations(r *http.Request, repo string, rows [
 			(len(row.PullRequest) != 0 && string(row.PullRequest) != "null") {
 			continue
 		}
-		item := factory.Item{Origin: factory.OriginForge, Repo: repo, Title: row.Title, Body: row.Body, Author: row.User.Login}
+		item := factory.Item{Origin: factory.OriginForge, Repo: repo, Title: row.Title, Body: factorygithub.ImportedIssueBody(row.Body), Author: row.User.Login}
 		for _, label := range row.Labels {
 			item.Labels = append(item.Labels, label.Name)
 		}

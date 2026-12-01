@@ -86,6 +86,8 @@ type Queue struct {
 	// PipelinePerformance summarizes readable latest runs with a saved
 	// pipeline name and complete start/end timestamps, before queue search.
 	PipelinePerformance []PipelinePerformance `json:"pipeline_performance,omitempty"`
+	// PipelinePerformanceTruncated marks omitted pipeline rows or step counts.
+	PipelinePerformanceTruncated bool `json:"pipeline_performance_truncated,omitempty"`
 	// HasRecordedRuns is positive evidence of one or more readable saved runs.
 	// Missing evidence gives no lifetime answer, since job runs can be cleared.
 	HasRecordedRuns bool `json:"has_recorded_runs,omitempty"`

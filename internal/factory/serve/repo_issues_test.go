@@ -418,3 +418,57 @@ func TestRepoIssuesRecommendOnlyDecidableNamedRoutesForUnimportedIssues(t *testi
 		t.Fatalf("recommendations: %+v", got)
 	}
 }
+
+func TestRepoIssuesReadDoesNotRewriteLegacyJob(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	writeLegacyRoutingJob(t, st)
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		return 200, http.Header{}, `[{"id":81,"number":81,"state":"open"}]`
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	if strings.Contains(w.Body.String(), "recommended_pipeline") {
+		t.Fatalf("an existing issue was recommended: %s", w.Body)
+	}
+	assertLegacyRoutingJobUnchanged(t, st)
+}
+
+func TestRepoIssuesRecommendationsUseTheImportedBody(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	rules := []route.Rule{
+		{Name: "needle", When: route.Match{Text: []string{"needle"}}, Then: route.Action{Start: route.StartBacklog, Pipeline: "special"}},
+		{Name: "fallback", Then: route.Action{Start: route.StartBacklog, Pipeline: "regular"}},
+	}
+	if _, err := st.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) {
+		// The importer counts Unicode characters, so include both boundary cases.
+		raw, _ := json.Marshal([]map[string]any{
+			{"id": 1, "number": 1, "state": "open", "body": strings.Repeat("x", 6000) + "needle"},
+			{"id": 2, "number": 2, "state": "open", "body": strings.Repeat("é", 5994) + "needle"},
+		})
+		return 200, http.Header{}, string(raw)
+	})
+	_, w := readRepoIssuesAnswer(t, h, token, "")
+	var got struct {
+		Issues []struct {
+			Pipeline string `json:"recommended_pipeline"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 2 || got.Issues[0].Pipeline != "regular" || got.Issues[1].Pipeline != "special" {
+		t.Fatalf("route recommendations: %+v", got)
+	}
+}

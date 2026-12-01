@@ -2689,7 +2689,11 @@ also carry `recorded_matches {rule_name: count}` and
 `recorded_matches_by_repo {repo: {rule_name: count}}`. Counts are of readable,
 retained jobs with a saved matching rule name. They include jobs on powered-off
 repositories and combine assignments under the same name across rule revisions.
-The per-repository map lists positive counts. Previewed, refused and duplicate
+The per-repository map lists positive counts for up to 128 readable
+repositories in name order. `recorded_matches_by_repo_truncated` marks a
+partial or omitted map. If counters do not fit beside the original rules
+within the 1 MiB Desk limit, the response omits the per-repository map first,
+then the overall counts if needed (`recorded_matches_truncated`). Previewed, refused and duplicate
 deliveries add no match on their own. `rules_set` replaces
 the whole table; an omitted `rules` is `bad_params`, a bad rule is
 `bad_params` naming it, only the operator may write (`forbidden`), and an
@@ -2827,7 +2831,8 @@ pull requests. An empty result has `issues: []`, `rows: 0` and no `newest`.
 `recommended_pipeline` is the same-repository pipeline explicitly named by
 the first matching saved routing rule for an open issue with no readable
 imported job in this repository. It uses the issue fields already returned
-by GitHub and the stored rule table. A rule that needs an AI answer stops
+by GitHub and the stored rule table, with the same 6,000-character body
+cap used by GitHub intake. A rule that needs an AI answer stops
 evaluation and leaves the recommendation absent. A recommendation reflects
 the rule and carries no pipeline availability guarantee.
 
@@ -2923,10 +2928,14 @@ Queue-level optional fields are computed before search:
 - `pipeline_performance[] {repo?, pipeline, runs, duration_ms, spent_usd,
   median_duration_ms, median_spent_usd, stops_by_step?}` summarizes readable
   latest finished runs by repository and
-  explicitly saved pipeline name on active repositories. `runs` is the
-  sample size. `stops_by_step` counts saved failures by step in that sample.
+  explicitly saved pipeline name on active repositories, including shipped
+  runs whose PR is still open. `runs` is the sample size. `stops_by_step`
+  counts saved failures by step in that sample. The response includes up to
+  128 pipeline rows and keeps the most frequent step failures within the
+  pipeline step limit. `pipeline_performance_truncated` marks omitted rows
+  or step counts, including when the optional 128 KiB budget is exhausted.
 - `week_job_spend {from, to, total_usd}` covers the current Monday through
-  today in the factory's calendar. It includes all retained jobs, including
+  today in the factory's local calendar, including when a date skips midnight. It includes all retained jobs, including
   those with no repository or a powered-off repository, using the existing
   job placement rule. It places each job's lifetime and cleared spend on
   its latest run start day, or its creation day without a run. Spend outside

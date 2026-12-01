@@ -429,7 +429,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
 	h.read("/v1/repos/{owner}/{repo}/read", h.repoRead)
-	h.read("/v1/repos/{owner}/{repo}/issues", h.repoIssues)
+	h.markPassiveRead(http.MethodGet, repoIssuesPath)
+	h.read(repoIssuesPath, h.repoIssues)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/prs", h.pipelinePRs)
 	h.read("/v1/repos/{owner}/{repo}/dryrun", h.dryrun)
 	h.read("/v1/repos/{owner}/{repo}/estimate", h.estimateNew)
@@ -818,7 +819,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	if whole {
 		positions = lease.QueuePositions(s.Items)
 	}
-	performance, hasRecordedRuns := recordedPipelineRuns(s.Items)
+	performance, hasRecordedRuns, performanceTruncated := recordedPipelineRuns(s.Items)
 	query := r.URL.Query().Get("q")
 	match := factory.MatchAt(query, h.clock(), handle)
 	items := make([]factory.Item, 0, len(s.Items))
@@ -835,6 +836,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	q := api.FromSnapshot(s, handle, h.clock())
 	q.WeekJobSpend = weekJobSpend
 	q.PipelinePerformance = performance
+	q.PipelinePerformanceTruncated = performanceTruncated
 	q.HasRecordedRuns = hasRecordedRuns
 	if !whole && q.Desk != nil {
 		for i := range q.Desk.Sources {

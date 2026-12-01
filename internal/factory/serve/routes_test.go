@@ -3,6 +3,9 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -153,5 +156,82 @@ func TestFactoryRoutesReadCountsAndTrace(t *testing.T) {
 	f.request(t, "POST", "/v1/routes/test", "operator-secret", map[string]any{"rules": table}, 200, &preview)
 	if len(preview.Jobs) != 1 || !reflect.DeepEqual(preview.Jobs[0].Trace, []string{"no_match", "matched", "not_reached"}) {
 		t.Fatalf("preview: %+v", preview)
+	}
+}
+
+func TestFactoryRoutesReadDoesNotRewriteLegacyJob(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	st := f.st
+	writeLegacyRoutingJob(t, st)
+	var got route.MatchCounts
+	f.request(t, "GET", "/v1/routes", "operator-secret", nil, 200, &got)
+	if got.RecordedMatchesByRepo["acme/api"]["docs"] != 1 {
+		t.Fatalf("legacy routing assignment missing: %+v", got)
+	}
+	assertLegacyRoutingJobUnchanged(t, st)
+}
+
+const legacyRoutingJob = `{"schema":1,"revision":7,"item":{"Repo":"api","Product":"acme","Num":81,"Origin":"github","Route":"docs"}}`
+
+func writeLegacyRoutingJob(t *testing.T, st *store.Store) {
+	t.Helper()
+	rules := []route.Rule{{Name: "docs", Then: route.Action{Start: route.StartBacklog, Pipeline: "documentation"}}}
+	if _, err := st.SetRoutes(rules, factory.RulesChange{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.ItemPath(81), []byte(legacyRoutingJob), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertLegacyRoutingJobUnchanged(t *testing.T, st *store.Store) {
+	t.Helper()
+	raw, err := os.ReadFile(st.ItemPath(81))
+	if err != nil || string(raw) != legacyRoutingJob {
+		t.Fatalf("GET changed the saved job revision or data: %s, %v", raw, err)
+	}
+}
+
+func TestFactoryRoutesReadBoundsRepoMatchCounts(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	writeLegacyRoutingJob(t, f.st)
+	for i := 0; i < 130; i++ {
+		if _, err := f.st.Create(factory.Item{Repo: fmt.Sprintf("acme/repo-%03d", i), Kind: factory.KindIssue, Route: "docs"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got struct {
+		route.MatchCounts
+		Truncated bool `json:"recorded_matches_by_repo_truncated"`
+	}
+	raw := f.request(t, "GET", "/v1/routes", "operator-secret", nil, 200, &got)
+	if !got.Truncated || len(got.RecordedMatchesByRepo) != 128 || got.RecordedMatches["docs"] != 131 || len(raw) >= 1<<20 {
+		t.Fatalf("by repo: %d rows, %d total matches, truncated=%v, %d bytes", len(got.RecordedMatchesByRepo), got.RecordedMatches["docs"], got.Truncated, len(raw))
+	}
+}
+
+func TestFactoryRoutesReadChecksEachRepositoryOnce(t *testing.T) {
+	h, token := repoIssuesFloor(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	writeLegacyRoutingJob(t, st)
+	for i := 1; i <= 2; i++ {
+		if _, err := st.Create(factory.Item{Repo: "acme/unknown", Kind: factory.KindIssue, Num: i, Route: "docs"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checks := 0
+	repoIssuesGitHub(h, func(r *http.Request) (int, http.Header, string) {
+		if r.URL.Path == "/repos/acme/unknown" {
+			checks++
+		}
+		return 503, nil, "{}"
+	})
+	w := identityRequest(h, "GET", "/v1/routes", "", token, nil)
+	if w.Code != 200 || checks != 1 || strings.Contains(w.Body.String(), "acme/unknown") {
+		t.Fatalf("routes: HTTP %d, %d checks, %s", w.Code, checks, w.Body)
 	}
 }
