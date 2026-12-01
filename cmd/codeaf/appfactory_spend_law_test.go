@@ -115,7 +115,7 @@ func modelSpendViolations(calls, entries map[string]string) []string {
 
 func modelSpendCallers(root string) (map[string]string, error) {
 	calls := map[string]string{}
-	verbs := map[string]bool{"CompleteWithMessages": true, "StreamComplete": true, "ExecuteToolCallLoop": true, "ParseDocument": true, "GenerateImage": true, "GenerateMusic": true, "GenerateVideo": true, "Speak": true, "Transcribe": true}
+	verbs := map[string]bool{"CompleteWithMessages": true, "CompleteQuotedText": true, "StreamComplete": true, "ExecuteToolCallLoop": true, "ParseDocument": true, "GenerateImage": true, "GenerateMusic": true, "GenerateVideo": true, "Speak": true, "Transcribe": true}
 	// The provider funnel's request functions are counted as well, including
 	// media requests and lane probes that do not call a completion method.
 	requests := map[string]bool{"send": true, "sendShaped": true, "sendRecovered": true, "sendRepaired": true, "resend": true, "do": true, "doEndpoint": true, "postJSON": true, "newHTTPRequest": true, "newHTTPRequestAt": true}

@@ -41,11 +41,12 @@ func CompleteQuotedText(ctx context.Context, cfg Config, messages []ai.Message, 
 		}
 		return nil
 	}
-	client := http.Client{}
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if cfg.HTTPClient != nil {
+		redirect := client.CheckRedirect
 		client = *cfg.HTTPClient
+		client.CheckRedirect = redirect
 	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	cfg.HTTPClient = &client
 	cfg.OverflowOnPlanPause = false
 	requestUSD := 0.0
