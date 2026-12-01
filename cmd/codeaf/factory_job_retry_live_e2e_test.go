@@ -137,9 +137,10 @@ func TestLiveFactoryProofSendBackUsesApprovedModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	id, err := floor.Add(t.Context(), factory.Item{
+	landed, err := floor.Create(factory.Item{
 		Title: "Revise the proof", Repo: "acme/api", Tier: factory.TierOwner, Cap: liveFactoryBudget,
-		Assignee: "owner", State: factory.StateLanded,
+		Assignee: "owner", State: factory.StateLanded, Autonomy: factory.AutonomyManual,
+		Stages: []factory.Stage{{Name: "proof", Kind: factory.StageChat, On: true}},
 		Stream: &factory.Stream{Started: now, Ended: now, Phases: []factory.Phase{
 			{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone, Round: 1},
 		}},
@@ -147,6 +148,7 @@ func TestLiveFactoryProofSendBackUsesApprovedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := landed.ID
 	rev, err := floor.Revision(id)
 	if err != nil {
 		t.Fatal(err)
