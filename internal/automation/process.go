@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/env"
@@ -71,6 +72,9 @@ func Startable(binary string) bool {
 	if strings.TrimSpace(env.Get("CODEAF_NO_AUTOMATIONS")) != "" {
 		return false
 	}
+	if runningTestBinary(binary) {
+		return false
+	}
 	base := filepath.Base(binary)
 	return base != "" && !strings.HasSuffix(base, ".test") && !strings.HasSuffix(base, ".test.exe")
 }
@@ -114,4 +118,26 @@ func KeepAs(root string, w Window, start func() error) (release func(), err erro
 			letGo()
 		})
 	}, nil
+}
+
+// runningTestBinary says binary is this process and this process is a Go test
+// binary, under whatever name it was compiled: `go test -c -o suite` names it
+// nothing ending in .test. A test binary handed the clock's arguments ignores
+// them and runs its whole suite, detached and with no deadline, which opens
+// windows that start more clocks. Another binary a test built is judged by its
+// name as before.
+func runningTestBinary(binary string) bool {
+	if !testing.Testing() {
+		return false
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	asked, err := os.Stat(binary)
+	if err != nil {
+		return false
+	}
+	running, err := os.Stat(self)
+	return err == nil && os.SameFile(asked, running)
 }
