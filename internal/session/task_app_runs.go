@@ -118,9 +118,7 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 		Elapsed: int64(row.Elapsed.Seconds()), Deadline: row.Deadline, Held: row.Paused, Version: 1, Origin: "asked",
 	}
 	view.Group = row.Run
-	if !row.State.settled() {
-		view.Waiting = taskWaitingWords(row.Waiting, row.WaitingWhy)
-	}
+	view.Waiting = row.WaitingWords()
 	view.Source, view.FinishedAt = cloneSource(row.Source), row.EndedAt
 	view.RunProgram, view.Ending, view.Branch = appRunFacts(row)
 	view.Dismissed = view.State == "failed" && row.Ending != TaskEndingStopped && a.tasker().isDismissed(view.ID)

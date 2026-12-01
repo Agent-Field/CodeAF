@@ -321,6 +321,15 @@ func machineBusyWords(heldBy string, reading machineReading, maxLoad float64, mi
 
 // taskWaitingWords is a waiting word as a person reads it: why, given the
 // gate's own sentence when it has one, and the word itself otherwise.
+// WaitingWords is why this task waits as a person reads it ([taskWaitingWords]),
+// "" once it has ended or when nothing holds it.
+func (n TaskNotice) WaitingWords() string {
+	if n.State.settled() {
+		return ""
+	}
+	return taskWaitingWords(n.Waiting, n.WaitingWhy)
+}
+
 func taskWaitingWords(word, why string) string {
 	switch {
 	case word == "":

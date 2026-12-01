@@ -193,6 +193,10 @@ type MessageSender interface {
 // client_id of the message that started the turn ([TurnDone.ClientID]).
 const FeatureTurnClientID = "turns.client_id"
 
+// FeatureTaskWaiting is hello's word for an engine whose tasks say why a held
+// task waits ([Task.Waiting]) on tasks.list, tasks.get and task.changed.
+const FeatureTaskWaiting = "tasks.waiting"
+
 // FeatureMessageReads is hello's word for an engine that is a [MessageSender]:
 // agents.send and crews.message keep said and reads on the person's message.
 const FeatureMessageReads = "messages.reads"

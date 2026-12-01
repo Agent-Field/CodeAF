@@ -4063,6 +4063,11 @@ the `client_id` of the message that started the turn, on every ending (done,
 failed, stopped, refused by the day cap or stopped before it started), absent
 when that message carried none. A client that hands one conversation one piece
 of work under its own id settles that work by this id when the turn ends.
+Hello feature `tasks.waiting` advertises optional `waiting` on a task in
+`tasks.list`, `tasks.get` and `task.changed`: why a task that has not ended is
+held before it starts, as a person reads it, naming the setting that moves the
+hold when there is one (`task.max_load`, `task.min_free_mb`). It is absent when
+nothing holds the task and once the task has ended.
 
 ## Slash catalogue commands and forms
 
