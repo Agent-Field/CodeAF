@@ -241,6 +241,14 @@ func TestNewJobInvalidExtrasHaveNoEffects(t *testing.T) {
 
 func TestClientJobCreateStatusMatchesCallerAndPayload(t *testing.T) {
 	f := newCreateExtrasJobs(t)
+	newJob := f.seam.NewJob
+	started, release := make(chan struct{}), make(chan struct{})
+	f.seam.NewJob = func(repo, title, text string) (int, error) {
+		close(started)
+		<-release
+		return newJob(repo, title, text)
+	}
+	reopenJobs(t, f)
 	const id = "fe7b77b6-7904-4fc8-996b-deaeb8a2fda8"
 	const status = "/v1/jobs/create-status?client_id=" + id
 	checkStatus := func(want string, job int) {
@@ -265,7 +273,28 @@ func TestClientJobCreateStatusMatchesCallerAndPayload(t *testing.T) {
 		return w
 	}
 	checkStatus("absent", 0)
-	made := create("Fix")
+	var made *httptest.ResponseRecorder
+	func() {
+		defer func() {
+			if release != nil {
+				close(release)
+			}
+		}()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- create("Fix") }()
+		select {
+		case <-started:
+		case early := <-done:
+			t.Fatalf("create did not reach the write: %s", early.Body)
+		case <-time.After(10 * time.Second):
+			t.Fatal("create did not reach the write")
+		}
+		checkStatus("pending", 0)
+		close(release)
+		made = <-done
+		release = nil
+	}()
+	f.seam.NewJob = newJob
 	checkJSON(t, made, http.StatusCreated)
 	var receipt struct {
 		ID       int    `json:"id"`

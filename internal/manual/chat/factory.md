@@ -1835,5 +1835,5 @@ and state checks. The result shows which jobs paused and why any job refused.
 A Factory that supports create recovery can find a job by the request ID the
 desk used when it created the job. Use the job number from a confirmed result.
 A pending result means the Factory may still be creating the job. Look for
-it in the queue before trying another create. A confirmed receipt can be
-recovered for 24 hours.
+it in the queue before trying another create. A confirmed receipt stays available while you can
+read the job.

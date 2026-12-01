@@ -62,11 +62,8 @@ func (h *Handler) readJobCreateAttempt(path string) (jobCreateAttempt, error) {
 	if err := json.Unmarshal(data, &attempt); err != nil {
 		return jobCreateAttempt{}, err
 	}
-	// An interrupted write stays pending. Its lack of a receipt cannot prove
-	// that the job or its GitHub issue was never created.
-	if attempt.State != "pending" && h.clock().Sub(attempt.At) >= 24*time.Hour {
-		return jobCreateAttempt{State: "absent"}, nil
-	}
+	// Keep the digest and outcome so age alone cannot authorize a duplicate
+	// create. Missing receipts on interrupted writes stay pending.
 	return attempt, nil
 }
 
