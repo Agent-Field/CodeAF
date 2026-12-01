@@ -3,6 +3,8 @@ package serve
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -162,10 +164,23 @@ func (h *Handler) runStopTurn(ctx context.Context, it factory.Item, hd factory.H
 	case err != nil && (ran || errors.Is(err, context.DeadlineExceeded)):
 		why = factory.HandoffLate
 	case err != nil:
-		why = factory.HandoffFailed
+		// THE CAUSE GOES WITH IT, on the handoff and the job's log, and to the
+		// service's log: a turn that could not be asked says why.
+		slog.Warn("factory: the main agent's turn on a stop failed", "job", it.ID, "err", err)
+		why = handoffFailedWith(err)
 	}
 	h.endHandoff(it.ID, hd, why, line, h.clock())
 	h.scheduleJobTimer()
+}
+
+// handoffFailedWith is [factory.HandoffFailed] with the cause the turn gave,
+// on one line, as a sentence.
+func handoffFailedWith(err error) string {
+	cause := strings.TrimSuffix(oneLine(err.Error()), ".")
+	if cause == "" {
+		return factory.HandoffFailed
+	}
+	return strings.TrimSuffix(factory.HandoffFailed, ".") + ": " + cause + "."
 }
 
 // Wake has the service look at its jobs now. A host calls it when a write it

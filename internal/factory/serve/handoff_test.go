@@ -245,7 +245,9 @@ func TestAStopNobodyCanBeAskedAboutGoesToThePerson(t *testing.T) {
 		line  string
 		why   string
 	}{
-		"the turn fails":             {true, errors.New("the conversation could not be opened"), "The main agent could not settle this. It could not be asked.", factory.HandoffFailed},
+		// A TURN THAT FAILS SAYS WHY on the handoff and the job's log: the
+		// person is handed the cause, not only that it failed (live round 6).
+		"the turn fails":             {true, errors.New("the conversation could not be opened"), "The main agent could not settle this. It could not be asked: the conversation could not be opened.", "It could not be asked: the conversation could not be opened."},
 		"the runner is off":          {true, ErrNotAsked, "", factory.HandoffNotAsked},
 		"the factory has no manager": {false, nil, "", factory.HandoffNotAsked},
 	} {
