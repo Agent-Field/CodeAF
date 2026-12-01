@@ -30,9 +30,9 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tasks []factory.WorkstreamTask
-	orders := map[string]string{}
+	orders := map[orderKey]string{}
 	for _, ws := range workstreams {
-		if ws.ArchivedAt != nil || !inWorkstream(v, ws) {
+		if ws.ArchivedAt != nil || !inWorkstream(v, ws) || !v.canSee(ws) {
 			continue
 		}
 		got, err := h.readTasks(r, ws)
@@ -45,7 +45,7 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, o := range kept {
-			orders[ws.ID+"\x00"+o.ID] = o.Title
+			orders[orderKey{ws.ID, o.ID}] = o.Title
 		}
 	}
 	out := afiGlanceOf(v.Handle, h.clock(), loc, tasks, orders)
@@ -53,14 +53,17 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, out)
 }
 
-// afiGlanceOf sorts tasks into person's day. orders names each standing
-// order by workstream and id ("ws\x00id").
-func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []factory.WorkstreamTask, orders map[string]string) api.AfiGlance {
+// orderKey is a standing order by its workstream and id.
+type orderKey struct{ ws, order string }
+
+// afiGlanceOf sorts tasks into person's day; orders titles each standing
+// order.
+func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []factory.WorkstreamTask, orders map[orderKey]string) api.AfiGlance {
 	date := now.In(loc).Format(time.DateOnly)
 	out := api.AfiGlance{Date: date, Timezone: loc.String(), OrderRuns: []api.AfiGlanceOrderRun{}, Running: []api.AfiGlanceTask{}}
 	for _, t := range tasks {
 		if t.CameFrom.OrderID != "" && afiOnDate(t.CreatedAt, date, loc) {
-			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: orders[t.WS+"\x00"+t.CameFrom.OrderID],
+			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: orders[orderKey{t.WS, t.CameFrom.OrderID}],
 				Run: t.CameFrom.Run, Task: t.ID, Title: t.Title, State: t.State, At: t.CreatedAt})
 		}
 		if t.Owner.Kind != factory.TaskOwnerEveryone && !(t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == person) {
@@ -71,7 +74,7 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 			out.Counts.NeedsYou++
 		case factory.TaskRunning:
 			out.Counts.Running++
-			out.Running = append(out.Running, api.AfiGlanceTask{Workstream: t.WS, ID: t.ID, Title: t.Title, Step: t.Step, SpendUSD: t.SpendUSD, UpdatedAt: t.UpdatedAt})
+			out.Running = append(out.Running, api.AfiGlanceTask{Workstream: t.WS, ID: t.ID, Title: t.Title, Step: t.Step, SpendUSD: t.SpendUSD, Run: t.Run, UpdatedAt: t.UpdatedAt})
 		case factory.TaskDone:
 			if afiOnDate(t.DoneAt, date, loc) {
 				out.Counts.FinishedToday++
@@ -84,7 +87,11 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 			out.Counts.UpNext++
 		}
 	}
-	slices.SortFunc(out.OrderRuns, func(a, b api.AfiGlanceOrderRun) int { return cmp.Or(strings.Compare(a.At, b.At), strings.Compare(a.Task, b.Task)) })
-	slices.SortFunc(out.Running, func(a, b api.AfiGlanceTask) int { return cmp.Or(strings.Compare(b.UpdatedAt, a.UpdatedAt), strings.Compare(a.ID, b.ID)) })
+	slices.SortFunc(out.OrderRuns, func(a, b api.AfiGlanceOrderRun) int {
+		return cmp.Or(strings.Compare(a.At, b.At), strings.Compare(a.Task, b.Task))
+	})
+	slices.SortFunc(out.Running, func(a, b api.AfiGlanceTask) int {
+		return cmp.Or(strings.Compare(b.UpdatedAt, a.UpdatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return out
 }
