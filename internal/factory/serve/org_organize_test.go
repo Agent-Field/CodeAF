@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -12,11 +14,27 @@ func TestOrganizeLinksOnlyAfterConfirmationWithoutMovingTheChat(t *testing.T) {
 	source := contractSpace(t, o, "santosh")
 	project := o.create(t, "santosh", api.WorkstreamNew{Name: "Private review", Private: true})
 	shared := o.create(t, "santosh", api.WorkstreamNew{Name: "Shared review", Owner: &api.WorkstreamOwner{Kind: "team", ID: "tm_growth"}})
+	var made struct {
+		File factory.WorkstreamFile `json:"file"`
+	}
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		door := turn.Door.(interface {
+			Work(context.Context, string, json.RawMessage) (string, error)
+		})
+		line, err := door.Work(ctx, "ws_file_create", json.RawMessage(`{"kind":"link","name":"Output","url":"https://example.com"}`))
+		if err != nil {
+			return AgentTurnEnd{}, err
+		}
+		return AgentTurnEnd{}, json.Unmarshal([]byte(line), &made)
+	})
 	chat := contractChat(t, o, source, "")
-	var output factory.WorkstreamFile
-	o.do(t, "santosh", "POST", "/v1/workstreams/"+source+"/files", -1, api.FileNew{
-		Kind: factory.FileLink, Name: "Output", URL: "https://example.com", FromChat: chat.ID,
-	}, 201, &output)
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+source+"/agent/messages", -1,
+		api.AgentMessageNew{Chat: chat.ID, Text: "Save our output."}, 202, nil)
+	o.settle()
+	output := made.File
+	if output.ID == "" {
+		t.Fatal("the chat did not save an output")
+	}
 	scope := map[string]any{"source": source, "project": shared.ID, "chat": chat.ID, "files": []string{output.ID}}
 	o.do(t, "santosh", "POST", "/v1/organize/preview", -1, scope, 403, nil)
 	scope["project"] = project.ID

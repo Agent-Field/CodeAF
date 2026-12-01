@@ -638,7 +638,7 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 		h.chatTouched(seat, text)
 	}
 	h.publishAgent(seat, api.AgentEvent{AgentState: &state})
-	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
+	door := &agentDoor{h: h, id: ws.ID, asker: asker, chat: chat, operator: v.Operator, cards: cards && chat == "" && !ws.Space, space: ws.Space, allWork: ws.Space && chat == ""}
 	if persona != nil {
 		door.agent = persona.ID
 	}
@@ -807,6 +807,7 @@ type agentDoor struct {
 	id       string
 	asker    string
 	agent    string
+	chat     string
 	operator bool
 	// wrote is set for a task's run alone: the files the run made or rewrote,
 	// so a run that ends having written its work is not called a failure
