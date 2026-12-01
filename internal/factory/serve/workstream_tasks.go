@@ -807,7 +807,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
-		if p.Mode == "never" || p.Rev != approval.policyRev || !afiCanAnswerTask(t) ||
+		if p.Mode == "never" || p.Rev != approval.policyRev || !afiCanAnswerTask(t, body.Ask) ||
 			approval.ws != ws.ID || approval.viewer != v.Handle || approval.task != t.ID || approval.answer != body {
 			h.fail(w, http.StatusConflict, errAfiAskApproval.Error())
 			return
@@ -850,6 +850,13 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if limit {
 		change.Decisions = nil
+	}
+	// A delegated approval covers the answer only. An Afi task can keep
+	// that answer and wait for the person to start any paid continuation.
+	if delegated && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
+		change.Task.State = factory.TaskUpNext
+		change.Events = append(change.Events, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: t.ID, At: change.Task.UpdatedAt,
+			By: by, Kind: factory.TaskEventState, Text: "Answer saved. Start the task when you are ready for Afi to continue."})
 	}
 	// AN ANSWER NEVER MARKS RUNNING WHAT NOTHING CAN RUN (test findings
 	// 2026-11-23 P0 #2). A server with no model key keeps the answer and

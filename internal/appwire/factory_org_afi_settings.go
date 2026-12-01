@@ -10,6 +10,7 @@ import (
 const FeatureAfiTaskPolicy = "afi_task_policy"
 const FeatureAfiSpendPolicy = "afi_spend_policy"
 const FeatureAfiReplyPreferences = "afi_reply_preferences"
+const FeatureAfiAskAnswerQuote = "afi_ask_answer_quote"
 
 type afiSettingsParams struct {
 	OrgConn

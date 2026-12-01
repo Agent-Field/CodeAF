@@ -208,3 +208,40 @@ func TestAfiAskAnswerRequiresExactCurrentViewerApproval(t *testing.T) {
 		t.Fatalf("approved answer did not land: %+v", answered)
 	}
 }
+
+func TestAfiAskAnswerKeepsAfiTaskAnswerWithoutLaunchingUnquotedWork(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Review the rollout", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	taskPath := path + "/tasks/" + made.ID
+	var asked api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", taskPath, made.Rev, map[string]any{"ask": factory.TaskAsk{
+		Title: "Start with the test project?", Options: []factory.TaskAskOption{{ID: "yes", Label: "Start there"}},
+	}}, 200, &asked)
+	req := api.AfiAskAnswerQuoteRequest{
+		TaskAnswer: api.TaskAnswer{Ask: asked.Ask.ID, Option: "yes"},
+		Approved:   true,
+	}
+	var quote api.AfiAskAnswerQuote
+	o.do(t, "santosh", "POST", taskPath+"/afi-answer-quote", asked.Rev, req, 200, &quote)
+	result := make(chan error, 1)
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		if turn.Task != nil {
+			t.Error("the delegated answer launched an unquoted task run")
+			return AgentTurnEnd{}, nil
+		}
+		args, _ := json.Marshal(map[string]string{"quote_id": quote.QuoteID})
+		_, err := turn.Door.(workDoor).Work(ctx, "ws_ask_answer", args)
+		result <- err
+		return AgentTurnEnd{}, err
+	})
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "Apply the approved answer."}, 202, nil)
+	o.settle()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	var answered api.WorkstreamTask
+	o.do(t, "santosh", "GET", taskPath, -1, nil, 200, &answered)
+	if answered.Ask != nil || answered.AnsweredBy == nil || answered.State != factory.TaskUpNext {
+		t.Fatalf("approved answer left the task %+v", answered)
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 const FeatureTaskFollows = "task_follows"
 const FeatureFollowSummary = "follow_summary"
+const FeatureFollowSummaryDraft = "follow_summary_draft"
 
 type followsListParams struct {
 	OrgConn

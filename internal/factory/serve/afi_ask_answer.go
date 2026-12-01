@@ -49,8 +49,8 @@ func (h *Handler) quoteAfiAskAnswer(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req, false) {
 		return
 	}
-	if !req.Approved || req.Ask == "" || !afiCanAnswerTask(task) {
-		h.fail(w, http.StatusConflict, "Approve an exact Ask answer on a task whose answer cannot start an Afi or Factory run")
+	if !req.Approved || req.Ask == "" || !afiCanAnswerTask(task, req.Ask) {
+		h.fail(w, http.StatusConflict, "Approve an exact Ask answer that can be kept without starting a run")
 		return
 	}
 	now := h.clock()
@@ -90,9 +90,11 @@ func (h *Handler) quoteAfiAskAnswer(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, api.AfiAskAnswerQuote{QuoteID: id, ExpiresAt: expires})
 }
 
-func afiCanAnswerTask(t factory.WorkstreamTask) bool {
+func afiCanAnswerTask(t factory.WorkstreamTask, askID string) bool {
 	_, job := factory.IsJobTask(t.ID)
-	return !job && t.DoneBy.Kind == factory.TaskByPerson && t.CameFrom.OrderID == ""
+	ask, _, open := factory.FindAsk(t, askID)
+	return !job && open && !isLimitAsk(ask) && t.CameFrom.OrderID == "" &&
+		(t.DoneBy.Kind == factory.TaskByPerson || t.DoneBy.Kind == factory.TaskByAfi)
 }
 
 func (d *agentDoor) answerQuotedAsk(ctx context.Context, raw json.RawMessage) (string, error) {
