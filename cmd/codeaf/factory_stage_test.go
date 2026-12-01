@@ -18,6 +18,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -43,6 +44,93 @@ type stageModel struct {
 type stageCall struct{ name, args string }
 
 const stageModelReport = `{"done":true,"findings":0,"output":"looked it over"}`
+
+func TestQuotedFactoryRetryDoesNotSendToAnotherModel(t *testing.T) {
+	const approved = "openai/gpt-4.1"
+	root := resolvedTempDir(t)
+	work := filepath.Join(root, "work")
+	profile := filepath.Join(root, "profile")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv(home.EnvVar, filepath.Join(root, "state"))
+	t.Setenv(config.ProfileDirEnv, profile)
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv(factoryPostureEnv, "")
+	model := newScriptedStageModel(t)
+	t.Setenv("CODEAF_BASE_URL", model.server.URL)
+	t.Chdir(work)
+	freshEngineProcess(t)
+	proc, err := openEngineProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, err := openV3Launch(proc, engineLaunchOptions(remote.Hello{Version: remote.Version, Workspace: work}, work, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launch.Config.OneModel || appDefaultFallback(profile) == "" || appDefaultFallback(profile) == approved {
+		t.Fatal("fixture needs a different fallback and automatic models")
+	}
+	floor, err := store.Open(filepath.Join(root, "floor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := factory.Stage{Name: "write", Kind: factory.StageChat, On: true}
+	failure := &factory.Failure{Step: stage.Name, Code: factory.CodeToolError, Detail: "earlier failure"}
+	id, err := floor.Add(t.Context(), factory.Item{
+		Title: "Write a greeting", Repo: "work", Tier: factory.TierOwner, Cap: 1,
+		Stages: []factory.Stage{stage}, Failure: failure,
+		Stream: &factory.Stream{Phases: []factory.Phase{
+			{Name: stage.Name, Kind: stage.Kind, Round: 1, State: factory.PhaseFailed, Failure: failure},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := floor.Update(id, func(it *factory.Item) error {
+		return factoryrun.RetryFailedStep(it, approved, .2, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item, err := floor.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A worker must keep the pin after receiving the saved job.
+	item = api.ToItem(api.WorkerJob(item))
+	maker := factoryStageMaker(floor, work, profile, launch.Config)
+	round, err := maker.Open(t.Context(), factoryrun.ConversationSpec{
+		Item: item, Name: "write", Dir: work, Brief: "Write a greeting.", Model: approved, VerificationStage: stage.Name,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer round.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if err := round.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := round.(interface{ SetAutomaticModels(bool) error }).SetAutomaticModels(true); err == nil {
+		t.Error("the retry allowed automatic model changes")
+	}
+	round.(interface{ SetModel(string) }).SetModel("profile/other")
+	if got := round.(interface{ Model() string }).Model(); got != approved {
+		t.Errorf("the retry changed its approved model to %q", got)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if len(model.models) == 0 {
+		t.Fatal("there was no provider request")
+	}
+	for _, got := range model.models {
+		if got != approved {
+			t.Errorf("provider request used unapproved model %q", got)
+		}
+	}
+}
 
 func TestFactoryStageCallsPRBaseSyncThroughTheRealToolBelt(t *testing.T) {
 	root := resolvedTempDir(t)

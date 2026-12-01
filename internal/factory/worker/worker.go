@@ -252,7 +252,7 @@ func (o Options) slot(ctx context.Context, slot int) {
 		o.recoverRetained(ctx, w)
 		o.releaseHandBacks(ctx, w)
 		began := time.Now()
-		pulled, ok, err := w.Pull(ctx)
+		pulled, ok, err := w.PullQuotedRetry(ctx)
 		switch {
 		case errors.Is(err, client.ErrNotAttached):
 			o.forget(slot, w)

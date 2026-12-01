@@ -86,6 +86,8 @@ func stepControl(it *factory.Item, name string, rerun bool, words, model string,
 		// round marks the stream begun, even when retrying the first step, so
 		// worker admission revives it without erasing spend or earlier results.
 		target := &s.Phases[index]
+		// An automatic recovery of this step still rides the quoted model.
+		target.RetryModel = previous.RetryModel
 		if previous.Result != nil && refusedCheckout(*previous.Result) != nil {
 			target.Result = previous.Result
 		}
@@ -230,5 +232,33 @@ func StepRerun(it *factory.Item, name, words, model string, now time.Time) error
 		st := &it.Stages[i]
 		st.Model, st.By, st.Why = model, factory.ByYou, oneLine(words)
 	}
+	return nil
+}
+
+// RetryFailedStep prepares an approved retry on a local conversation step.
+// The estimate exercises these same rules on a disposable job snapshot.
+func RetryFailedStep(it *factory.Item, model string, capUSD float64, now time.Time) error {
+	if it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(*it) || factory.RecoveryPaused(*it) {
+		return StepControlRefusal("retry needs a settled failed step")
+	}
+	step := it.Failure.Step
+	at := factory.StageIndex(it.Stages, step)
+	if at < 0 || kindOf(it.Stages[at]) != factory.StageChat {
+		return StepControlRefusal("a quoted model retry needs a failed conversation step")
+	}
+	left := factory.JobLifetimeSpent(*it) + capUSD
+	if it.Cap > 0 && left > it.Cap {
+		return StepControlRefusal("the retry cap exceeds the remaining job budget")
+	}
+	factory.ClearPersonStop(it)
+	it.Cap, it.CapChosen = left, true
+	if err := StepRerun(it, step, "", model, now); err != nil {
+		return err
+	}
+	p := &it.Stream.Phases[it.Stream.Cur]
+	p.RetryModel = model
+	// A new approval starts its own conversation even if the chosen model
+	// matches the one that previously failed to save a plan's report.
+	p.Chat, p.Carry, p.State = "", nil, factory.PhasePending
 	return nil
 }

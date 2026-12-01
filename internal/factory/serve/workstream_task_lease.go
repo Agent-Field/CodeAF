@@ -187,6 +187,7 @@ func (h *Handler) sweepTaskRuns() {
 			continue
 		}
 		for _, t := range tasks {
+			h.fireRetryOnFiles(ws, t)
 			key := taskRunKey{ws.ID, t.ID}
 			if t.State != factory.TaskRunning || t.DoneBy.Kind != factory.TaskByAfi || h.taskTurnRunning(ws.ID, t.ID) {
 				continue

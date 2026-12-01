@@ -581,6 +581,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
 | `factory.org_workstream_update` | `in.OrgWorkstreamUpdateParams` | `OrgWorkstream` |
 | `project.move` | `in.orgProjectMoveParams` | `OrgWorkstream` |
+| `project.templates.list` | `in.projectTemplatesListParams` | `api.ProjectTemplates` |
+| `project.templates.save` | `in.projectTemplateSaveParams` | `factory.ProjectTemplate` |
+| `project.templates.apply` | `in.projectTemplateApplyParams` | `api.ProjectTemplateResult` |
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
@@ -701,6 +704,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `workstream.tasks.transition` | `in.orgTaskTransitionParams` | `json.RawMessage` |
 | `factory.job_retry_estimate` | `in.orgJobRetryParams` | `api.TaskRetryEstimate` |
 | `factory.job_retry` | `in.orgJobRetryParams` | `json.RawMessage` |
+| `workstream.tasks.retry_on_files` | `in.orgTaskRetryOnFilesParams` | `api.TaskRetryTriggerState` |
 | `workstream.tasks.retry_estimate` | `in.orgTaskRetryParams` | `api.TaskRetryEstimate` |
 | `workstream.tasks.retry` | `in.orgTaskRetryParams` | `api.TaskRetryResult` |
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
@@ -3884,6 +3888,8 @@ The field is optional and does not indicate that provider keys can sync.
 | `tasks.resume` | `in.IDParams` | `Empty` |
 | `tasks.retry` | `in.IDParams` | `Empty` |
 | `tasks.routing.act` | `in.TaskRoutingActWire` | `TaskRoutingActResult` |
+| `tasks.rerun_part_estimate` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
+| `tasks.rerun_part` | `in.TaskPartRetryParams` | `TaskPartRetryResult` |
 | `tasks.routing.get` | `{changes, id}` | `TaskRoutingResult` |
 | `tasks.routing.options` | `in.IDParams` | `TaskRoutingOptionsResult` |
 | `tasks.since` | `{after, id}` | `Since` |

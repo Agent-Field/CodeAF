@@ -303,17 +303,17 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
 		var inputErr error
-		var extra []factory.TaskBriefInput
 		if r.retry != nil {
-			q := taskRetryQuote{ws: ws.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
-			inputErr = h.retryFiles(&q)
-			if inputErr == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
-				inputErr = errRetryQuote
+			var files []factory.WorkstreamFile
+			files, inputErr = h.retryRunFiles(ctx, door, r)
+			if inputErr == nil {
+				run.Text = r.retryPacket
+				for _, f := range files {
+					door.usedByTask(ctx, f, ws)
+				}
 			}
-			extra = retryInputs(r.retryFileIDs)
-		}
-		if inputErr == nil {
-			run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text, extra...)
+		} else {
+			run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
 		}
 		err := inputErr
 		if err == nil && crewID != "" {
@@ -389,6 +389,22 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		h.finishTaskRun(door, task.ID, err)
 	})
 	return nil
+}
+
+func (h *Handler) retryRunFiles(ctx context.Context, door *agentDoor, r pendingRun) ([]factory.WorkstreamFile, error) {
+	fresh, err := door.Workstream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fresh.Rev != r.ws.Rev || fresh.ArchivedAt != nil || !door.viewer().canWrite(fresh) {
+		return nil, errRetryQuote
+	}
+	q := taskRetryQuote{ws: fresh.ID, input: api.TaskRetry{FileIDs: r.retryFileIDs}}
+	files, err := h.retryFiles(&q)
+	if err == nil && !slices.Equal(q.fileRevs, r.retryFileRevs) {
+		return nil, errRetryQuote
+	}
+	return files, err
 }
 
 // taskResume is a run to start on a task once its current one has ended.

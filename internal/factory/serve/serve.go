@@ -254,17 +254,18 @@ type Handler struct {
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk       agentDesk
-	commentQuotes   commentQuotes
-	taskRetryQuotes taskRetryQuotes
-	afiMu           sync.Mutex
-	afiClosed       bool
-	stopAfi         func()
-	organizePlans   orgOrganizePlans
-	orgRecall       orgRecallState
-	afiOAuth        afiOAuthState
-	afiRefresh      chan struct{}
-	grantSweeper    grantSweeper
+	agentDesk               agentDesk
+	commentQuotes           commentQuotes
+	taskRetryQuotes         taskRetryQuotes
+	afiMu                   sync.Mutex
+	afiClosed               bool
+	stopAfi                 func()
+	organizePlans           orgOrganizePlans
+	orgRecall               orgRecallState
+	afiOAuth                afiOAuthState
+	afiRefresh              chan struct{}
+	projectTemplatePreviews projectTemplatePreviews
+	grantSweeper            grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).
 	ordersMu     sync.Mutex

@@ -342,7 +342,9 @@ type Phase struct {
 	Round      int
 	// RoundLimit is the effective limit, including explicit user extensions.
 	// Persist it before a round starts so reopening cannot revoke that grant.
-	RoundLimit   int               `json:",omitempty"`
+	RoundLimit int `json:",omitempty"`
+	// RetryModel is the approved model for this step's quoted retry.
+	RetryModel   string            `json:",omitempty"`
 	Verification *StepVerification `json:",omitempty"`
 	Tasks        int
 	Left         time.Duration

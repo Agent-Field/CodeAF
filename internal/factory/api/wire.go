@@ -1017,8 +1017,10 @@ type Step struct {
 	// Files is the plan answer. An explicit empty list stays (it means unknown,
 	// and prose can't fill it in). With no list the field is left out, as an
 	// older factory refuses unknown fields.
-	Files        []string                  `json:"files,omitzero"`
-	RoundLimit   int                       `json:"round_limit,omitempty"`
+	Files      []string `json:"files,omitzero"`
+	RoundLimit int      `json:"round_limit,omitempty"`
+	// RetryModel crosses on worker admission only.
+	RetryModel   string                    `json:"retry_model,omitempty"`
 	Verification *factory.StepVerification `json:"verification,omitempty"`
 	Tests        *factory.TestCounts       `json:"tests,omitempty"`
 	StepDef

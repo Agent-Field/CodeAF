@@ -17,6 +17,7 @@ type stageBudget struct {
 	memoryOwner *store.Store
 	item        factory.Item
 	stage       string
+	retryModel  string
 	round       int
 	mu          sync.Mutex
 	spent       float64
@@ -39,6 +40,9 @@ func (b *stageBudget) FactoryAuto() bool {
 
 // FactoryJob names the job on the ledger rows of every call this step makes.
 func (b *stageBudget) FactoryJob() string { return factory.LedgerName(b.item) }
+
+// QuotedRetryModel is fixed when the stage opens and shared by its children.
+func (b *stageBudget) QuotedRetryModel() string { return b.retryModel }
 
 func (b *stageBudget) Spend(usd float64) { b.book(usd, false, "", 0, 0, 0) }
 

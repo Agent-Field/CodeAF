@@ -124,7 +124,15 @@ type TaskPatch struct {
 	Checks               *[]string
 }
 
+// PartRetry is the authority for one quoted execution in a separate plan.
+type PartRetry struct {
+	Run, Part, Role, Model string
+	USD                    float64
+	Checks                 []string
+}
+
 type Task struct {
+	PartRetry *PartRetry `json:"part_retry,omitempty"`
 	TaskSpec
 	Status    Status `json:"status"`
 	Composite bool   `json:"composite"`

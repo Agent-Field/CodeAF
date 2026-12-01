@@ -2,13 +2,98 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
+
+func TestTaskRetryRefusesAnInputThatBecameUnreadable(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	runs := make(chan AgentTurn, 1)
+	o.serverMode(t, func(_ context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		runs <- turn
+		return AgentTurnEnd{}, errors.New("fixture failure")
+	})
+	o.h.config.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	var file api.WorkstreamFile
+	data := []byte("Approved upload contents")
+	o.do(t, "santosh", "POST", path+"/files", -1, api.FileNew{Kind: "upload", Name: "notes.txt", Mime: "text/plain", Data: data}, 201, &file)
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Use the notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	var failed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "failed"}, 200, &failed)
+	input := api.TaskRetry{Model: "test/retry", CapUSD: .1, Scope: "project", FileIDs: []string{file.ID}}
+	var quote api.TaskRetryEstimate
+	o.do(t, "santosh", "POST", url+"/retry/estimate", failed.Rev, input, 200, &quote)
+	sha, err := o.h.config.Store.PutBlob(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := o.h.config.Store.BlobPath(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blob); err != nil {
+		t.Fatal(err)
+	}
+	input.QuoteID = quote.QuoteID
+	o.do(t, "santosh", "POST", url+"/retry", failed.Rev, input, 422, nil)
+	o.settle()
+	if len(runs) != 0 || o.one(t, path, task.ID).Rev != failed.Rev {
+		t.Fatal("an unreadable input started or mutated the task")
+	}
+}
+
+func TestTaskRetryUsesTheRetainedAnswerInTheQuotedPacket(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	runs := make(chan AgentTurn, 2)
+	var count atomic.Int32
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		runs <- turn
+		if count.Add(1) == 1 {
+			_, err := turn.Door.(workDoor).Work(ctx, "ws_task_update", json.RawMessage(`{"task":"`+turn.Task.ID+`","ask":{"title":"Which office?","options":[{"label":"Austin"},{"label":"Denver"}]}}`))
+			return AgentTurnEnd{}, err
+		}
+		return AgentTurnEnd{}, errors.New("fixture failure")
+	})
+	var priced string
+	o.h.config.TaskCommentEstimate = func(_ context.Context, _, _, words string) (float64, error) {
+		priced = words
+		return .05, nil
+	}
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the office report", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	var failed api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]string{"state": "failed"}, 200, &failed)
+	retry := func(rev int) {
+		t.Helper()
+		input := api.TaskRetry{Model: "test/retry", CapUSD: .1, Scope: "project"}
+		var quote api.TaskRetryEstimate
+		o.do(t, "santosh", "POST", url+"/retry/estimate", rev, input, 200, &quote)
+		input.QuoteID = quote.QuoteID
+		o.do(t, "santosh", "POST", url+"/retry", rev, input, 200, nil)
+		o.settle()
+	}
+	retry(failed.Rev)
+	<-runs
+	asked := o.one(t, path, task.ID)
+	if asked.Ask == nil {
+		t.Fatalf("first retry left no Ask: %+v", asked)
+	}
+	var answered api.WorkstreamTask
+	o.do(t, "santosh", "POST", url+"/answer", -1, api.TaskAnswer{Text: "Portland sales office"}, 200, &answered)
+	retry(answered.Rev)
+	if turn := <-runs; !strings.Contains(priced, "Portland sales office") || turn.Text != priced {
+		t.Fatalf("retained answer was omitted from the estimate or the approved packet changed: estimate=%q turn=%q", priced, turn.Text)
+	}
+}
 
 func TestTaskRetryRequiresExactApprovalAndKeepsFailedAttempt(t *testing.T) {
 	o, path := taskOrg(t, "view")

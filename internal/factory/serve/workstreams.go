@@ -63,6 +63,7 @@ var (
 )
 
 func (h *Handler) workstreamRoutes() {
+	h.projectTemplateRoutes()
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -331,6 +332,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 	}
 	return api.Workstream{
 		WorkstreamSummary: summary,
+		TaskHeadings:      ws.TaskHeadings,
 		Jobs:              nonNil(ws.Jobs),
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],

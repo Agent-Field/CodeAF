@@ -40,6 +40,9 @@ const LeaseStoppedHeader = "X-Codeaf-Lease-Stopped"
 // signals; an older factory ignores the header and still receives an empty body.
 const SignalAcksHeader = "X-Codeaf-Signal-Acks"
 
+// QuotedRetryHeader attests that the pulling worker can enforce a retry model.
+const QuotedRetryHeader = "X-Codeaf-Quoted-Retry"
+
 // WorkerAttach names the machine and its person; consent to unassigned work
 // is explicit and applies only to each named repository.
 type WorkerAttach struct {
@@ -218,6 +221,7 @@ func WorkerJob(it factory.Item) Job {
 		}
 		if k < len(it.Stream.Phases) {
 			j.Steps[i].RoundCosts = maps.Clone(it.Stream.Phases[k].RoundCosts)
+			j.Steps[i].RetryModel = it.Stream.Phases[k].RetryModel
 			if r := it.Stream.Phases[k].Result; r != nil && it.Stream.Phases[k].State != factory.PhaseSkipped {
 				j.Steps[i].Report = stepResultWire(*r)
 			}
