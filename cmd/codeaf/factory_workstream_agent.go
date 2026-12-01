@@ -73,8 +73,14 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		configuredModel := factoryWorkstreamAgentModel(st, load, profile)
 		model := configuredModel
 		if turn.Model != "" {
-			if _, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text); err != nil {
+			price, err := factoryTaskCommentEstimate(home.Dir())(ctx, turn.Key, turn.Model, turn.Text)
+			if err != nil {
 				return serve.AgentTurnEnd{}, err
+			}
+			if turn.Preferences.PlanningModel != "" && turn.CheckSpend != nil {
+				if err := turn.CheckSpend(price); err != nil {
+					return serve.AgentTurnEnd{}, err
+				}
 			}
 			model = turn.Model
 		}

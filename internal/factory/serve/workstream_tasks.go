@@ -795,10 +795,26 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) || !h.phoneTaskFresh(w, r, t, body.Ask) {
 		return
 	}
+	approval, delegated := r.Context().Value(afiAskApprovalKey{}).(afiAskQuote)
+	if delegated {
+		p, err := h.readAfiPermission(ws.ID, v.Handle, afiAskAnswers)
+		if h.failed(w, err) {
+			return
+		}
+		if p.Mode == "never" || p.Rev != approval.policyRev || !afiCanAnswerTask(t) ||
+			approval.ws != ws.ID || approval.viewer != v.Handle || approval.task != t.ID || approval.answer != body {
+			h.fail(w, http.StatusConflict, errAfiAskApproval.Error())
+			return
+		}
+		if t.Rev != approval.rev {
+			h.taskRefused(w, store.ErrTaskStale)
+			return
+		}
+	}
 	now := h.clock().UTC()
 	actor, by := taskActor(v, ws), h.taskBy(r, v)
 	// The rules first, on the task as read: who answers, and what.
-	if !isBotCall(r) {
+	if !isBotCall(r) && !delegated {
 		by.Name = h.personNames()(v.Handle)
 	}
 	change, err := factory.AnswerTask(t, body.Ask, body.Option, body.Text, actor, by, taskFallback(ws), h.newTaskID("te_"), now)
@@ -890,6 +906,14 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 				ask, _, open := factory.FindAsk(cur, asked.ID)
 				if !found || !open || orgTaskRevision(cur, ask) != request.Item.Revision {
 					return store.ErrTaskStale
+				}
+			}
+			if delegated {
+				if cur.Rev != approval.rev {
+					return store.ErrTaskStale
+				}
+				if err := tw.CheckAfiSettingRevision(ws.ID, v.Handle, afiAskAnswers, approval.policyRev); err != nil {
+					return err
 				}
 			}
 			if _, _, open := factory.FindAsk(cur, asked.ID); !found || !open {

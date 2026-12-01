@@ -48,6 +48,20 @@ func (p afiPermissionParams) request(body any) (OrgRequest, error) {
 }
 
 func init() {
+	type answerQuoteParams struct {
+		OrgTaskParams
+		Rev int `json:"rev"`
+		api.AfiAskAnswerQuoteRequest
+	}
+	const answerQuote = "afi.ask_answer.quote"
+	methods[answerQuote] = orgMethod[answerQuoteParams, api.AfiAskAnswerQuote](answerQuote, func(p answerQuoteParams) (OrgRequest, error) {
+		path, err := orgTaskPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		rev, err := orgRev(p.Rev, false)
+		return OrgRequest{Method: http.MethodPost, Path: path + "/afi-answer-quote", Body: p.AfiAskAnswerQuoteRequest, IfMatch: rev}, err
+	})
 	const permissionGet = "afi.permissions.get"
 	methods[permissionGet] = orgMethod[afiPermissionParams, api.AfiPermission](permissionGet, func(p afiPermissionParams) (OrgRequest, error) {
 		return p.request(nil)

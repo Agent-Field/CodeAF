@@ -247,6 +247,7 @@ type Handler struct {
 	// conversation (workstream_agent.go).
 	agentDesk     agentDesk
 	commentQuotes commentQuotes
+	afiAskQuotes  afiAskQuotes
 	grantSweeper  grantSweeper
 	// ordersTimer wakes for the soonest standing order due in any
 	// organization workstream (workstream_orders.go).

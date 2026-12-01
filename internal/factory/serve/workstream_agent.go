@@ -257,6 +257,7 @@ func (h *Handler) agentRoutes() {
 	h.attentionRoutes()
 	h.followRoutes()
 	h.route("/v1/workstreams/{id}/agent/permissions/{action}", map[string]http.HandlerFunc{http.MethodGet: h.afiPermission, http.MethodPut: h.afiPermission})
+	h.route("/v1/workstreams/{id}/tasks/{tid}/afi-answer-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiAskAnswer})
 	h.route("/v1/workstreams/{id}/agent/preferences", map[string]http.HandlerFunc{http.MethodGet: h.afiPreference, http.MethodPut: h.afiPreference})
 	h.route("/v1/workstreams/{id}/agent/turns/{turn}/effects", map[string]http.HandlerFunc{http.MethodGet: h.getAfiTurnEffects})
 	h.route("/v1/workstreams/{id}/agent/turns/{turn}/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoAfiTurn})
@@ -481,7 +482,13 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 		if h.chatExists(seat) {
 			a := h.agentOfLocked(seat)
 			out.AgentState, out.Seq = a.state, a.seq
-			out.Entries = append(out.Entries, agentEntriesSince(a.entries, since)...)
+			entries := a.entries
+			if persona, err := h.chatPersona(ws, seat); err == nil && persona == nil {
+				if prefs, err := h.readAfiPreferences(ws.ID, person); err == nil {
+					entries = recentAfiEntries(entries, h.clock(), prefs.RetentionDays)
+				}
+			}
+			out.Entries = append(out.Entries, agentEntriesSince(entries, since)...)
 		}
 		h.agentDesk.mu.Unlock()
 		if chat == "" {
@@ -625,10 +632,19 @@ func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker
 			return err
 		}
 	}
+	entries := a.entries
+	if persona == nil {
+		prefs, err := h.readAfiPreferences(ws.ID, asker)
+		if err != nil {
+			d.mu.Unlock()
+			return err
+		}
+		entries = recentAfiEntries(entries, now, prefs.RetentionDays)
+	}
 	// What the person wrote in this conversation, this message last: the
 	// only words its web_fetch may follow an address in.
 	leash := []string{}
-	for _, e := range a.entries {
+	for _, e := range entries {
 		if e.Kind == api.AgentEntryPerson {
 			leash = append(leash, e.Text)
 		}
@@ -704,10 +720,32 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		if err == nil {
 			p, err = h.readAfiPreferences(run.Workstream, run.Asker)
 			run.Preferences = p.AfiPreferencesSet
+			if p.PlanningModel != "" {
+				run.Model = p.PlanningModel
+			}
+		}
+	}
+	if err == nil && run.Preferences.RetentionDays != 0 {
+		// A fresh model session prevents expired text in the older session
+		// file from coming back through the model's conversation history.
+		var dir string
+		dir, err = os.MkdirTemp(run.Dir, "private-turn-")
+		if err == nil {
+			run.Dir = dir
+			defer os.RemoveAll(dir)
 		}
 	}
 	if err == nil {
-		end, err = h.config.WorkstreamAgent(ctx, run)
+		runCtx := ctx
+		if run.Preferences.PauseSeconds != 0 {
+			var cancel context.CancelFunc
+			runCtx, cancel = context.WithTimeout(ctx, time.Duration(run.Preferences.PauseSeconds)*time.Second)
+			defer cancel()
+		}
+		end, err = h.config.WorkstreamAgent(runCtx, run)
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			err = errors.New("paused at your private turn time limit")
+		}
 	}
 	stopped := ""
 	h.agentDesk.mu.Lock()
@@ -1126,4 +1164,19 @@ func (h *Handler) pageDocLive(id, page string) (bool, error) {
 	}
 	head, err := ds.Head("ws/" + id + "/page/" + page)
 	return head > 0, err
+}
+
+func recentAfiEntries(entries []api.AgentEntry, now time.Time, days int) []api.AgentEntry {
+	if days == 0 {
+		return entries
+	}
+	cutoff := now.AddDate(0, 0, -days)
+	out := make([]api.AgentEntry, 0, len(entries))
+	for _, entry := range entries {
+		at, err := time.Parse(time.RFC3339Nano, entry.At)
+		if err == nil && !at.Before(cutoff) {
+			out = append(out, entry)
+		}
+	}
+	return out
 }

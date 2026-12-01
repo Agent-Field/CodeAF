@@ -4,12 +4,17 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 const afiTaskEdits = "task_edits"
 const afiSpend = "spend"
+const afiAskAnswers = "ask_answers"
+const afiMailDraft = "mail_draft"
+const afiMailFile = "mail_file"
+const afiMailSend = "mail_send"
 
 var errAfiSpendNever = errors.New("Afi's spending permission is Never")
 var errAfiSpendAsk = errors.New("Afi needs an approved estimate before spending")
@@ -49,7 +54,9 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
-	if action != afiTaskEdits && action != afiSpend {
+	switch action {
+	case afiTaskEdits, afiSpend, afiAskAnswers, afiMailDraft, afiMailFile, afiMailSend:
+	default:
 		h.fail(w, http.StatusNotFound, "This Afi action has no policy on this server")
 		return
 	}
@@ -82,9 +89,12 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Effective = p.Mode == "do_it" && found && v.canWrite(space) && space.ArchivedAt == nil
-	if action == afiTaskEdits {
+	switch action {
+	case afiMailDraft, afiMailFile, afiMailSend:
+		p.Effective = false
+	case afiTaskEdits, afiAskAnswers:
 		p.Effective = p.Effective && !space.Space
-	} else {
+	case afiSpend:
 		cap := dailyFollowSummaryUSD
 		if space.BudgetUSD != nil {
 			cap = min(cap, *space.BudgetUSD)
@@ -143,6 +153,21 @@ func (h *Handler) afiPreference(w http.ResponseWriter, r *http.Request) {
 	case "", "short", "standard", "detailed":
 	default:
 		h.fail(w, http.StatusUnprocessableEntity, "brief_length must be short, standard or detailed")
+		return
+	}
+	if !factory.ModelID(body.PlanningModel) {
+		h.fail(w, http.StatusUnprocessableEntity, "Invalid planning model")
+		return
+	}
+	switch body.TrustDefault {
+	case "", "asks_first", "earning":
+	default:
+		h.fail(w, http.StatusUnprocessableEntity, "The initial trust must be asks_first or earning")
+		return
+	}
+	if body.PromotionRuns < 0 || body.PromotionRuns > 100 || body.PauseSeconds < 0 ||
+		body.PauseSeconds > 3600 || body.RetentionDays < 0 || body.RetentionDays > 3650 {
+		h.fail(w, http.StatusUnprocessableEntity, "Invalid promotion, pause or retention limit")
 		return
 	}
 	if h.afiSettingSaved(w, h.config.Store.SetAfiSetting(ws, v.Handle, afiPreferences, rev, body, "")) {

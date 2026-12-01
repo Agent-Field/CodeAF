@@ -152,6 +152,13 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 	var out any
 	var err error
 	switch tool {
+	case "ws_ask_answer":
+		return d.answerQuotedAsk(ctx, args)
+	case "ws_mail":
+		if !d.PrivateAfiCreation() {
+			return "", errors.New("Mail requires a private Afi conversation")
+		}
+		return "", errors.New("Mail is not connected for this viewer")
 	case "ws_creation_context", "ws_project_create", "ws_order_create":
 		out, err = d.createFromAfi(ctx, tool, args)
 	case "ws_tasks":
