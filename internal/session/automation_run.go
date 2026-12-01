@@ -471,7 +471,7 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 		}
 		break
 	}
-	if err != nil {
+	if err != nil && (response == nil || provider.QuoteBudgetFrom(callCtx) == nil) {
 		return automation.Judgment{}, err
 	}
 	if response == nil {
@@ -492,6 +492,9 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 		Price:      usagePrice(usd, usagePriceProvider),
 		Automation: item.ID, Workspace: item.Workspace,
 	})
+	if err != nil {
+		return automation.Judgment{USD: usd}, err
+	}
 	word, line := automationVerdictWords(response.Text())
 	switch word {
 	case "yes":

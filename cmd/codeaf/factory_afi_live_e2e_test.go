@@ -121,7 +121,7 @@ func TestLiveAfiBriefUsesQuotedOpenRouterModel(t *testing.T) {
 			entry.SpendUSD <= 0 || entry.SpendUSD > quote.RunUSD || len(entry.Paragraphs) == 0 {
 			t.Fatalf("unexpected brief receipt: model=%s spend=%g calls=%d", entry.Model, entry.SpendUSD, calls.Load())
 		}
-		t.Logf("scheduled calls=%d request_model=%s response_model=%s spend_usd=%.8f", calls.Load(), model, entry.Model, entry.SpendUSD)
+		t.Logf("scheduled calls=%d request_model=%s response_model=%s spend_usd=%.8f approved_usd=%.8f", calls.Load(), model, entry.Model, entry.SpendUSD, quote.RunUSD)
 		return
 	}
 	t.Fatalf("approved brief did not appear, calls=%d", calls.Load())
