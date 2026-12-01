@@ -113,14 +113,18 @@ func ReleaseIdleJournal(ctx context.Context, path string) error {
 		return nil
 	}
 	a.mu.Lock()
-	closing, running, deleting, file := a.journalClosing, a.running, a.deleting, a.file
-	a.mu.Unlock()
-	if deleting {
+	if a.deleting {
+		a.mu.Unlock()
 		return errors.New("this step's chat is being deleted")
 	}
-	if running && !closing {
+	if a.running && !a.journalClosing {
+		a.mu.Unlock()
 		return errors.New("this step's chat is answering in a window; run it again when that turn ends")
 	}
+	// Stop admission under the same lock that proves the view is idle.
+	a.journalClosing = true
+	file := a.file
+	a.mu.Unlock()
 	if err := a.Close(); err != nil {
 		return err
 	}

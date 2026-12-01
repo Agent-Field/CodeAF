@@ -10,6 +10,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/live"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -425,5 +426,91 @@ func TestOrganizeMovesCanvasAndImportedSourceBackingRecords(t *testing.T) {
 		if f.CanvasID == canvas || f.Source == "source1" {
 			t.Fatalf("a fold resurrected a moved file: %+v", f)
 		}
+	}
+}
+
+func TestOrganizePrivateCanvasKeepsViewerPolicy(t *testing.T) {
+	for _, differentOwner := range []bool{false, true} {
+		name, owner := "same_owner", "santosh"
+		if differentOwner {
+			name, owner = "different_owner", "mia"
+		}
+		t.Run(name, func(t *testing.T) {
+			o := newWSOrg(t)
+			src := o.create(t, "santosh", api.WorkstreamNew{Name: "Source"})
+			dst := o.create(t, owner, api.WorkstreamNew{Name: "Destination"})
+			dstPath := "/v1/workstreams/" + dst.ID
+			viewer := "abir"
+			if differentOwner {
+				viewer = "santosh"
+			}
+			shares := []factory.Share{{Kind: "person", ID: viewer, Role: "edit"}}
+			o.do(t, owner, "PUT", dstPath+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares, Rev: &dst.Rev}, 200, &dst)
+			const canvas = "cv_demo01234567"
+			const file = "fl_" + canvas
+			_, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+				all[canvas] = factory.OrgCanvas{ID: canvas, Workstream: src.ID, Owner: src.Owner, Private: true, PolicyPrivate: true}
+				return true, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "/v1/workstreams/" + src.ID + "/files"
+			var before api.WorkstreamFiles
+			o.do(t, "santosh", "GET", path, -1, nil, 200, &before)
+			at := slices.IndexFunc(before.Files, func(f factory.WorkstreamFile) bool { return f.ID == file })
+			if at < 0 {
+				t.Fatalf("owner cannot see own canvas file: %+v", before)
+			}
+			o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
+			o.do(t, owner, "GET", dstPath, -1, nil, 200, &dst)
+			p := api.OrganizeFiles{FilesMove: api.FilesMove{To: dst.ID, Files: []string{file}},
+				SourceRev: src.Rev, DestinationRev: dst.Rev, Revisions: map[string]int{file: before.Files[at].Rev}}
+			if differentOwner {
+				o.do(t, "santosh", "POST", path+"/organize", -1, p, 403, nil)
+				p.Confirmed = true
+				o.do(t, "santosh", "POST", path+"/organize", -1, p, 403, nil)
+				o.do(t, owner, "GET", "/v1/resources/canvas/"+canvas, -1, nil, 404, nil)
+				return
+			}
+			p.Confirmed = true
+			o.do(t, owner, "POST", path+"/organize", -1, p, 200, nil)
+			var hidden, visible api.WorkstreamFiles
+			o.do(t, viewer, "GET", dstPath+"/files", -1, nil, 200, &hidden)
+			o.do(t, owner, "GET", dstPath+"/files", -1, nil, 200, &visible)
+			hasFile := func(files api.WorkstreamFiles) bool {
+				return slices.ContainsFunc(files.Files, func(f factory.WorkstreamFile) bool { return f.ID == file })
+			}
+			if hasFile(hidden) || !hasFile(visible) {
+				t.Error("file listing did not follow the canvas viewer policy")
+			}
+			title := "Probed"
+			o.do(t, viewer, "PATCH", dstPath+"/files/"+file, before.Files[at].Rev+1, api.FilePatch{Name: &title}, 404, nil)
+			events, _, err := live.Read(o.st.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sawOwnerEvent := false
+			for _, event := range events {
+				var e api.WorkstreamEvent
+				if event.Kind != api.EventWorkstreamChanged || json.Unmarshal(event.Data, &e) != nil || e.ID != dst.ID || e.PartID != file {
+					continue
+				}
+				sees := func(who string) bool {
+					r := httptest.NewRequest("GET", "/v1/events", nil)
+					r.RemoteAddr = "192.0.2.1:1234"
+					r.Header.Set("Authorization", "Bearer "+o.tokens[who])
+					_, ok := o.h.liveForViewer(r, event)
+					return ok
+				}
+				sawOwnerEvent = sawOwnerEvent || sees(owner)
+				if sees(viewer) {
+					t.Error("destination subscriber received the private canvas file event")
+				}
+			}
+			if !sawOwnerEvent {
+				t.Error("canvas owner missed the destination file event")
+			}
+		})
 	}
 }

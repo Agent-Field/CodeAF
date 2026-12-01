@@ -84,7 +84,7 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	} else if found {
 		ws = fresh
 	}
-	liveFiles, _, err := h.filesAsRead(ws, files, "")
+	liveFiles, _, err := h.filesAsRead(ws, v, files, "")
 	if h.failed(w, err) {
 		return
 	}

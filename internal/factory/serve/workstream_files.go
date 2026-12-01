@@ -290,10 +290,25 @@ func firstNonEmpty(s ...string) string {
 
 // ── reads ──
 
+// checkCanvasFileView protects direct file addresses and shortcuts as well as listings.
+func (h *Handler) checkCanvasFileView(v Viewer, f factory.WorkstreamFile) error {
+	if f.CanvasID == "" {
+		return nil
+	}
+	c, ok, err := h.config.Store.Canvas(f.CanvasID)
+	if err != nil {
+		return err
+	}
+	if !ok || !can(v, h.canvasItem(c), acl.VerbView) {
+		return store.ErrFileGone
+	}
+	return nil
+}
+
 // filesAsRead are ws's files the way a reader sees them: a document named by
 // its page's title and counting its versions and open comment threads, a
 // shortcut named after what it shows when it has no name of its own.
-func (h *Handler) filesAsRead(ws factory.OrgWorkstream, files map[string]factory.WorkstreamFile, q string) (live, deleted []factory.WorkstreamFile, err error) {
+func (h *Handler) filesAsRead(ws factory.OrgWorkstream, viewer Viewer, files map[string]factory.WorkstreamFile, q string) (live, deleted []factory.WorkstreamFile, err error) {
 	pages := map[string]factory.WorkstreamPage{}
 	for _, p := range ws.Pages {
 		pages[p.ID] = p
@@ -306,12 +321,12 @@ func (h *Handler) filesAsRead(ws factory.OrgWorkstream, files map[string]factory
 	q = strings.ToLower(strings.TrimSpace(q))
 	for _, f := range files {
 		// A canvas file follows the canvas's lifetime, keeping its links for Undo.
-		if f.Kind == factory.FileCanvas && f.CanvasID != "" {
-			_, exists, e := h.config.Store.Canvas(f.CanvasID)
+		if f.CanvasID != "" {
+			canvas, exists, e := h.config.Store.Canvas(f.CanvasID)
 			if e != nil {
 				return nil, nil, e
 			}
-			if !exists {
+			if !exists || !can(viewer, h.canvasItem(canvas), acl.VerbView) {
 				continue
 			}
 			if h.config.Canvas != nil {
@@ -377,7 +392,7 @@ func (h *Handler) listWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	out := api.WorkstreamFiles{}
 	var deleted []factory.WorkstreamFile
-	out.Files, deleted, err = h.filesAsRead(ws, files, q)
+	out.Files, deleted, err = h.filesAsRead(ws, v, files, q)
 	if h.failed(w, err) {
 		return
 	}
@@ -399,7 +414,7 @@ func (h *Handler) listWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 			if fresh, ok, err := h.config.Store.Workstream(parent.ID); err == nil && ok {
 				parent = fresh
 			}
-			from, _, err := h.filesAsRead(parent, pf, q)
+			from, _, err := h.filesAsRead(parent, v, pf, q)
 			if h.failed(w, err) {
 				return
 			}
@@ -575,6 +590,9 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnprocessableEntity, errFileTarget.Error())
 			return
 		}
+		if h.fileRefused(w, h.checkCanvasFileView(v, t)) {
+			return
+		}
 		f.Target = &factory.FileTarget{WS: target.ID, File: t.ID}
 		f.Name = firstNonEmpty(f.Name, t.Name)
 	case factory.FileCanvas:
@@ -582,7 +600,7 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
-		if !ok || c.Workstream != ws.ID {
+		if !ok || c.Workstream != ws.ID || !can(v, canvasItemIn(c, ws), acl.VerbView) {
 			h.fail(w, http.StatusUnprocessableEntity, errFileCanvas.Error())
 			return
 		}
@@ -650,8 +668,10 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved := files[f.ID]
-	h.recordWorkstream(r, ws.ID, "added file", saved.ID)
-	h.publishWorkstreamPart(ws, api.PartFiles, saved.ID, h.orgActor(r), saved.Rev, false)
+	if saved.CanvasID == "" {
+		h.recordWorkstream(r, ws.ID, "added file", saved.ID)
+	}
+	h.publishFileChange(ws, saved, h.orgActor(r), false, false)
 	h.write(w, status, saved)
 }
 
@@ -696,6 +716,9 @@ func (h *Handler) patchWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		if !ok || f.DeletedAt != nil {
 			return nil, false, store.ErrFileGone
 		}
+		if err := h.checkCanvasFileView(v, f); err != nil {
+			return nil, false, err
+		}
 		if f.Rev != rev {
 			return nil, false, store.ErrFileStale
 		}
@@ -736,8 +759,10 @@ func (h *Handler) patchWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 	if body.Name != nil {
 		verb = "renamed file"
 	}
-	h.recordWorkstream(r, ws.ID, verb, fid)
-	h.publishFileChange(ws, saved, h.orgActor(r), body.Edited != "")
+	if saved.CanvasID == "" {
+		h.recordWorkstream(r, ws.ID, verb, fid)
+	}
+	h.publishFileChange(ws, saved, h.orgActor(r), body.Edited != "", false)
 	if body.Edited != "" {
 		h.flagTasksOfFile(r, ws, saved, h.orgActor(r))
 	}
@@ -747,10 +772,18 @@ func (h *Handler) patchWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 // publishFileChange records one change to one file. A change to its
 // CONTENTS flags the tasks that use it: the event names them, so a task
 // still running learns that what its agent read has moved under it.
-func (h *Handler) publishFileChange(ws factory.OrgWorkstream, f factory.WorkstreamFile, by string, contents bool) {
+func (h *Handler) publishFileChange(ws factory.OrgWorkstream, f factory.WorkstreamFile, by string, contents, deleted bool) {
 	e := workstreamLive{WorkstreamEvent: api.WorkstreamEvent{
-		Kind: api.EventWorkstreamChanged, ID: ws.ID, Part: api.PartFiles, PartID: f.ID, By: by, Rev: f.Rev,
+		Kind: api.EventWorkstreamChanged, ID: ws.ID, Part: api.PartFiles, PartID: f.ID, By: by, Rev: f.Rev, Deleted: deleted,
 	}, itemAudience: h.audienceOf(workstreamItem(ws))}
+	if f.CanvasID != "" {
+		canvas, ok, err := h.config.Store.Canvas(f.CanvasID)
+		if err != nil || !ok {
+			return
+		}
+		audience := h.audienceOf(h.canvasItem(canvas))
+		e.CanvasAudience = &audience
+	}
 	if contents {
 		e.Flagged = f.UsedBy
 	}
@@ -786,6 +819,9 @@ func (h *Handler) moveWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 			if !ok || f.DeletedAt != nil {
 				return nil, false, store.ErrFileGone
 			}
+			if err := h.checkCanvasFileView(v, f); err != nil {
+				return nil, false, err
+			}
 			if f.Kind == factory.FileFolder && under(files, body.Folder, id) {
 				return nil, false, errFileUnder
 			}
@@ -802,11 +838,18 @@ func (h *Handler) moveWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := api.WorkstreamFiles{Files: []factory.WorkstreamFile{}}
+	var recorded []string
 	for _, id := range ids {
-		out.Files = append(out.Files, files[id])
-		h.publishWorkstreamPart(ws, api.PartFiles, id, h.orgActor(r), files[id].Rev, false)
+		f := files[id]
+		out.Files = append(out.Files, f)
+		if f.CanvasID == "" {
+			recorded = append(recorded, id)
+		}
+		h.publishFileChange(ws, f, h.orgActor(r), false, false)
 	}
-	h.recordWorkstream(r, ws.ID, "moved files", strings.Join(ids, " "))
+	if len(recorded) > 0 {
+		h.recordWorkstream(r, ws.ID, "moved files", strings.Join(recorded, " "))
+	}
 	h.write(w, http.StatusOK, out)
 }
 
@@ -868,6 +911,9 @@ func (h *Handler) suggestFileDestination(source factory.OrgWorkstream, v wsViewe
 		if !ok || f.DeletedAt != nil {
 			return factory.OrgWorkstream{}, false, store.ErrFileGone
 		}
+		if err := h.checkCanvasFileView(v, f); err != nil {
+			return factory.OrgWorkstream{}, false, err
+		}
 		names = append(names, " "+words(f.Name)+" ")
 	}
 	all, err := h.config.Store.Workstreams()
@@ -901,6 +947,7 @@ func (h *Handler) suggestFileDestination(source factory.OrgWorkstream, v wsViewe
 var errMoveBackLate = errors.New("moving a file back to your space once its Undo has gone needs whoever looks after this workstream")
 
 var errCanvasFileNotMover = errors.New("you need permission to manage this canvas to move it")
+var errPrivateCanvasMove = errors.New("moving this private canvas would change its owner or privacy")
 
 var errFileNotMover = errors.New("only whoever looks after this workstream, or the person who made a file, can move it to another workstream")
 
@@ -934,21 +981,22 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		}
 	}
 	ids := slices.Compact(slices.Sorted(slices.Values(body.Files)))
-	if !v.canGovern(ws) {
-		have, err := h.config.Store.WorkstreamFiles(ws.ID)
-		if h.failed(w, err) {
+	have, err := h.config.Store.WorkstreamFiles(ws.ID)
+	if h.failed(w, err) {
+		return
+	}
+	for _, id := range ids {
+		f, ok := have[id]
+		if !ok || f.DeletedAt != nil {
+			h.fileRefused(w, store.ErrFileGone)
 			return
 		}
-		for _, id := range ids {
-			f, ok := have[id]
-			if !ok || f.DeletedAt != nil {
-				h.fail(w, http.StatusNotFound, store.ErrFileGone.Error())
-				return
-			}
-			if !madeBy(f, v.Handle) {
-				h.fail(w, http.StatusForbidden, errFileNotMover.Error())
-				return
-			}
+		if h.fileRefused(w, h.checkCanvasFileView(v, f)) {
+			return
+		}
+		if !v.canGovern(ws) && !madeBy(f, v.Handle) {
+			h.fail(w, http.StatusForbidden, errFileNotMover.Error())
+			return
 		}
 	}
 	now := h.clock().UTC()
@@ -966,25 +1014,31 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 	}
 	var moved []factory.WorkstreamFile
 	canvasAudiences := map[string]itemAudience{}
+	privateCanvases := map[string]bool{}
 	stamp := now.Format(time.RFC3339Nano)
 	if guard == nil {
 		moved, err = h.config.Store.MoveWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle)
 	} else {
 		guard.CheckCanvas = func(c factory.OrgCanvas) error {
 			item := canvasItemIn(c, ws)
-			if !v.canSee(ws) || !can(v, item, acl.VerbManage) {
+			if !v.canSee(ws) || !can(v, item, acl.VerbView) || !can(v, item, acl.VerbManage) {
 				return errCanvasFileNotMover
 			}
+			target := canvasItemIn(c, other)
+			if item.Private && (!target.Private || item.Owner != target.Owner) {
+				return errPrivateCanvasMove
+			}
+			privateCanvases[c.ID] = item.Private || target.Private
 			canvasAudiences[c.ID] = v.acc.audienceOf(item)
 			return nil
 		}
 		moved, err = h.config.Store.OrganizeWorkstreamFiles(ws.ID, other.ID, ids, body.Folder, stamp, v.Handle, *guard)
 	}
 	switch {
-	case errors.Is(err, errCanvasFileNotMover):
+	case errors.Is(err, errCanvasFileNotMover), errors.Is(err, errPrivateCanvasMove):
 		h.fail(w, http.StatusForbidden, err.Error())
 		return
-	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
+	case errors.Is(err, store.ErrFileFolderMove), errors.Is(err, store.ErrCanvasNeedsOrganize), errors.Is(err, store.ErrFileNoFolder), errors.Is(err, store.ErrFileIDTaken):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case h.fileRefused(w, err):
@@ -1005,39 +1059,52 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 			}
 		}
 	}
+	destinationCanvasAudiences := map[string]itemAudience{}
 	for id, before := range canvasAudiences {
 		if movedCanvas, ok, err := h.config.Store.Canvas(id); err == nil && ok {
-			after := h.audienceOf(canvasItemIn(movedCanvas, other))
+			after := h.audienceOf(h.canvasItem(movedCanvas))
+			destinationCanvasAudiences[id] = after
 			h.publishCanvasAudience(r.Context(), api.EventCanvasChanged, id, v.Handle, acl.Union(before, after))
 		}
 	}
 	out := api.WorkstreamFiles{Files: []factory.WorkstreamFile{}}
 	actor := h.orgActor(r)
-	var movedFiles []factory.WorkstreamFile
-	var received []string
+	var spaceMoves []factory.WorkstreamFile
+	var movedIDs, received []string
 	for _, f := range moved {
 		out.Files = append(out.Files, f)
-		received = append(received, f.ID)
+		if f.CanvasID == "" {
+			received = append(received, f.ID)
+		}
 		if !f.OutputLink || slices.Contains(ids, f.ID) {
-			movedFiles = append(movedFiles, f)
-			h.publishWorkstreamPart(ws, api.PartFiles, f.ID, actor, f.Rev, true)
+			if !privateCanvases[f.CanvasID] {
+				spaceMoves = append(spaceMoves, f)
+			}
+			if f.CanvasID == "" {
+				movedIDs = append(movedIDs, f.ID)
+				h.publishWorkstreamPart(ws, api.PartFiles, f.ID, actor, f.Rev, true)
+			} else if before, ok := canvasAudiences[f.CanvasID]; ok {
+				h.publishWorkstreamPartTo(ws, api.PartFiles, f.ID, actor, f.Rev, true, &before)
+			}
 		}
-		h.publishWorkstreamPart(other, api.PartFiles, f.ID, actor, f.Rev, false)
+		if f.CanvasID == "" {
+			h.publishWorkstreamPart(other, api.PartFiles, f.ID, actor, f.Rev, false)
+		} else if after, ok := destinationCanvasAudiences[f.CanvasID]; ok {
+			h.publishWorkstreamPartTo(other, api.PartFiles, f.ID, actor, f.Rev, false, &after)
+		}
 	}
-	if len(movedFiles) > 0 {
-		movedIDs := make([]string, 0, len(movedFiles))
-		for _, f := range movedFiles {
-			movedIDs = append(movedIDs, f.ID)
-		}
+	if len(movedIDs) > 0 {
 		h.recordWorkstream(r, ws.ID, "moved files to "+other.ID, strings.Join(movedIDs, " "))
 	}
-	action := "received files"
-	if len(movedFiles) == len(moved) {
-		action += " from " + ws.ID
+	if len(received) > 0 {
+		action := "received files"
+		if len(movedIDs) == len(received) {
+			action += " from " + ws.ID
+		}
+		h.recordWorkstream(r, other.ID, action, strings.Join(received, " "))
 	}
-	h.recordWorkstream(r, other.ID, action, strings.Join(received, " "))
-	if len(movedFiles) > 0 {
-		h.recordSpaceMove(r, ws, other, v, movedFiles, undo, now)
+	if len(spaceMoves) > 0 {
+		h.recordSpaceMove(r, ws, other, v, spaceMoves, undo, now)
 	}
 	if guard != nil {
 		result := api.OrganizeFilesResult{WorkstreamFiles: out, Receipts: make([]api.OrganizedFileReceipt, 0, len(ids))}
@@ -1086,8 +1153,12 @@ func (h *Handler) resolveOrganizedOutput(w http.ResponseWriter, r *http.Request)
 	if h.failed(w, err) {
 		return
 	}
-	if original, ok := files[target.File]; !ok || original.DeletedAt != nil {
+	original, ok := files[target.File]
+	if !ok || original.DeletedAt != nil {
 		h.fileRefused(w, store.ErrFileGone)
+		return
+	}
+	if h.fileRefused(w, h.checkCanvasFileView(v, original)) {
 		return
 	}
 	h.write(w, http.StatusOK, target)
@@ -1159,6 +1230,9 @@ func (h *Handler) deleteWorkstreamFileBefore(w http.ResponseWriter, r *http.Requ
 		if !ok || f.DeletedAt != nil {
 			return nil, false, store.ErrFileGone
 		}
+		if err := h.checkCanvasFileView(v, f); err != nil {
+			return nil, false, err
+		}
 		if !deadline.IsZero() {
 			if f.Rev != rev {
 				return nil, false, store.ErrFileStale
@@ -1192,8 +1266,10 @@ func (h *Handler) deleteWorkstreamFileBefore(w http.ResponseWriter, r *http.Requ
 	if h.fileRefused(w, err) {
 		return
 	}
-	h.recordWorkstream(r, ws.ID, "deleted file", fid)
-	h.publishWorkstreamPart(ws, api.PartFiles, fid, h.orgActor(r), files[fid].Rev, true)
+	if files[fid].CanvasID == "" {
+		h.recordWorkstream(r, ws.ID, "deleted file", fid)
+	}
+	h.publishFileChange(ws, files[fid], h.orgActor(r), false, true)
 	h.write(w, http.StatusOK, files[fid])
 }
 
@@ -1208,6 +1284,9 @@ func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) 
 		f, ok := files[fid]
 		if !ok {
 			return nil, false, store.ErrFileGone
+		}
+		if err := h.checkCanvasFileView(v, f); err != nil {
+			return nil, false, err
 		}
 		if f.DeletedAt == nil {
 			return nil, false, errFileNotGone
@@ -1241,7 +1320,9 @@ func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) 
 	if h.fileRefused(w, err) {
 		return
 	}
-	h.recordWorkstream(r, ws.ID, "restored file", fid)
-	h.publishWorkstreamPart(ws, api.PartFiles, fid, h.orgActor(r), files[fid].Rev, false)
+	if files[fid].CanvasID == "" {
+		h.recordWorkstream(r, ws.ID, "restored file", fid)
+	}
+	h.publishFileChange(ws, files[fid], h.orgActor(r), false, false)
 	h.write(w, http.StatusOK, files[fid])
 }

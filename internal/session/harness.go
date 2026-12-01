@@ -390,7 +390,7 @@ func (a *Agent) RunHarnessRequestWithClientID(ctx context.Context, name, text, m
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return nil, errors.New("session: agent is closed")
 	}
 	// A PICKED HARNESS NEVER STEERS. A plain message typed into a running turn

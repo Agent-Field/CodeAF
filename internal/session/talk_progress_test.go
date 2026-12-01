@@ -351,3 +351,34 @@ func TestReservedJournalRefusesCompetitorUntilResumedAgentOpens(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = stage.Close() })
 }
+
+func TestJournalHandoffRefusesExistingViewTurnWhileClosing(t *testing.T) {
+	path := seededTalk(t)
+	view, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
+	writing, unblock := make(chan struct{}), make(chan struct{})
+	view.metaStamp().Owe(func() {
+		close(writing)
+		<-unblock
+	})
+	claim, err := ReserveJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	released := make(chan error, 1)
+	go func() { released <- ReleaseIdleJournal(t.Context(), path) }()
+	defer func() {
+		close(unblock)
+		if err := <-released; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handoff did not reach the pending journal write")
+	}
+	if _, err := view.Submit(t.Context(), "a turn from the existing window"); err == nil {
+		t.Error("existing window admitted a turn during the handoff")
+	}
+}

@@ -1243,7 +1243,7 @@ func (h *Handler) agentEditedFile(ws factory.OrgWorkstream, page, by string) {
 	}
 	for _, f := range files {
 		if f.PageID == page && f.Kind == factory.FileDocument {
-			h.publishFileChange(ws, f, by, true)
+			h.publishFileChange(ws, f, by, true, false)
 			return
 		}
 	}

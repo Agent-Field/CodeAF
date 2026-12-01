@@ -380,7 +380,7 @@ func (h *Handler) publishChatOutputs(r *http.Request, m chatOutputMove, plan sto
 			h.publishTasks(ws, m.viewer.Handle, plan.Tasks...)
 		}
 		for _, file := range plan.Files {
-			h.publishFileChange(ws, file, m.viewer.Handle, false)
+			h.publishFileChange(ws, file, m.viewer.Handle, false, false)
 		}
 	}
 }

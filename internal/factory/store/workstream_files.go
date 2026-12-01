@@ -378,6 +378,9 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
 }
 
+// ErrCanvasNeedsOrganize requires the checked move path for canvas files.
+var ErrCanvasNeedsOrganize = errors.New("moving a canvas across workstreams requires revisioned organize")
+
 type FileMoveGuard struct {
 	SourceRev, DestinationRev int
 	Revisions                 map[string]int
@@ -432,6 +435,9 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 			if _, taken := dst[id]; taken {
 				return ErrFileIDTaken
+			}
+			if guard == nil && f.CanvasID != "" {
+				return ErrCanvasNeedsOrganize
 			}
 			if guard != nil {
 				if guard.Revisions[id] != f.Rev {

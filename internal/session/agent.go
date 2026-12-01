@@ -1256,7 +1256,7 @@ func (a *Agent) submitUser(ctx context.Context, user userMessage) (<-chan Event,
 	}
 	a.owedResumeNews(user)
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}
@@ -2514,7 +2514,7 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 	var retired []Question
 	defer func() { a.sayTheQuestionsCameDown(retired) }()
 	defer a.mu.Unlock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		return nil, errors.New("session: agent is closed")
 	}
 	if a.workStopped {
@@ -2563,7 +2563,7 @@ func (a *Agent) nextFollowUpLocked(completed bool) (followUp, bool) {
 	if len(a.followups) == 0 {
 		return followUp{}, false
 	}
-	if !completed || a.closed {
+	if !completed || a.closed || a.journalClosing {
 		a.dropFollowUpsLocked()
 		return followUp{}, false
 	}
@@ -4712,7 +4712,7 @@ func (a *Agent) handOverTaskNews(settled func()) {
 func (a *Agent) resumeTurn(ctx context.Context) <-chan Event {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.running || !a.opened {
+	if a.closed || a.journalClosing || a.running || !a.opened {
 		return nil
 	}
 	return a.startTurnLocked(ctx, userMessage{}, nil)
@@ -5000,7 +5000,7 @@ func (a *Agent) wakeRefusalLocked(answersPerson, answer bool) (wakeGate, string)
 		}
 	}
 	switch {
-	case a.closed:
+	case a.closed || a.journalClosing:
 		return wakeGateClosed, "its conversation has closed"
 	case a.running:
 		return wakeGateRunning, ""
