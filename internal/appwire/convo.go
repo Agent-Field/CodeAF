@@ -189,6 +189,10 @@ type MessageSender interface {
 	SendMessage(agent string, message AgentMessage) (uint64, error)
 }
 
+// FeatureTurnClientID is hello's word for an engine whose turn.done names the
+// client_id of the message that started the turn ([TurnDone.ClientID]).
+const FeatureTurnClientID = "turns.client_id"
+
 // FeatureMessageReads is hello's word for an engine that is a [MessageSender]:
 // agents.send and crews.message keep said and reads on the person's message.
 const FeatureMessageReads = "messages.reads"

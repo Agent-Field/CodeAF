@@ -262,7 +262,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -1972,7 +1972,7 @@ func (b *appBackend) bootStopped(a *appAgent, first appFirst) {
 		view = a.view
 	})
 	turn := b.turns.Add(1)
-	b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, OK: false, Error: appStoppedBeforeStart, ErrorKind: appwire.ErrorStopped})
+	b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, ClientID: first.clientID, OK: false, Error: appStoppedBeforeStart, ErrorKind: appwire.ErrorStopped})
 	b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 }
 
@@ -2013,7 +2013,7 @@ func (b *appBackend) bootFailed(a *appAgent, first appFirst, err error) {
 	})
 	if text != "" {
 		turn := b.turns.Add(1)
-		b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, OK: false, Error: words, ErrorKind: kind})
+		b.emit.Emit(appwire.EventTurnDone, appwire.TurnDone{Agent: view.ID, Turn: turn, ClientID: first.clientID, OK: false, Error: words, ErrorKind: kind})
 	}
 	b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 }
@@ -3546,7 +3546,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	if ok && a.hosted == nil {
 		b.resetCloseAfterReply(id)
 	}
-	done := appwire.TurnDone{Agent: id, Turn: turn, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
+	// THE TURN'S END NAMES THE MESSAGE THAT STARTED IT ([appwire.TurnDone.ClientID]).
+	var startedBy string
+	b.locked(func() {
+		if mark, ok := a.marks[n]; ok && mark.turn == turn {
+			startedBy = mark.clientID
+		}
+	})
+	done := appwire.TurnDone{Agent: id, Turn: turn, ClientID: startedBy, OK: ok, Error: failure, ErrorKind: kind, Status: status, Caveat: caveat, QuoteOverrun: quoteOverrun}
 	if metered != (appwire.TurnUsage{}) {
 		done.Usage = &metered
 	}

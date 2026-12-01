@@ -1099,6 +1099,12 @@ type (
 		ToolFacts
 	}
 	TurnDone struct {
+		// ClientID is the client_id of the message that started the turn,
+		// absent when it carried none ([FeatureTurnClientID]). A client that
+		// sends a conversation one piece of work under its own id settles that
+		// work by this id when the turn ends, with no turn bookkeeping of its own
+		// and no race with the send's answer.
+		ClientID     string                 `json:"client_id,omitempty"`
 		QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
 		Caveat       *TurnCaveat            `json:"caveat,omitempty"`
 		Usage        *TurnUsage             `json:"usage,omitempty"`
