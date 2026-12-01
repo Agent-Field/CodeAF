@@ -96,6 +96,7 @@ func withFactoryOrgAgentsFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAgents)
+		hello = withFeature(hello, FeatureOrgCrews)
 	}
 	return hello
 }
