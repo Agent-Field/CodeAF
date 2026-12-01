@@ -124,6 +124,10 @@ func (a *Agent) HeldInterruptedWork() bool {
 // conversation that held nothing, reports false and does nothing. The reply the
 // quit stopped is not part of it: that is [Agent.ResumeAfterQuit]'s turn.
 func (a *Agent) ContinueInterruptedWork() bool {
+	if !a.beginJournalWork() {
+		return false
+	}
+	defer a.endJournalWork()
 	h := &a.heldWork
 	h.mu.Lock()
 	if h.released {

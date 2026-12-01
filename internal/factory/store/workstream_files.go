@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 )
 
 // ── A WORKSTREAM'S FILES, KEPT ─────────────────────────────────────────────
@@ -378,17 +379,37 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
 }
 
-// ErrFileBackingMove refuses a cross-project move whose backing data is stored separately.
-var ErrFileBackingMove = errors.New("organize can move documents, uploads, links and shortcuts; a canvas or an imported source needs its own move")
+// ErrCanvasNeedsOrganize requires the checked move path for canvas files.
+var ErrCanvasNeedsOrganize = errors.New("moving a canvas across workstreams requires revisioned organize")
+
+// ErrImportedFileNeedsOrganize keeps imported files with their source records.
+var ErrImportedFileNeedsOrganize = errors.New("moving an imported file across workstreams requires revisioned organize")
+
+// FileMoveAccess reads access facts from the transaction that moves the files.
+type FileMoveAccess struct {
+	Policy acl.Policy
+	Teams  []Team
+	Grants func(kind, id string) ([]acl.Grant, error)
+}
 
 type FileMoveGuard struct {
 	SourceRev, DestinationRev int
 	Revisions                 map[string]int
 	Preview                   bool
+	CheckMove                 func(FileMoveAccess, factory.OrgWorkstream, factory.OrgWorkstream, map[string]factory.WorkstreamFile) error
+	CheckCanvas               func(factory.OrgCanvas) error
 }
 
 func (st *Store) OrganizeWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard FileMoveGuard) ([]factory.WorkstreamFile, error) {
-	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, &guard)
+	var moved []factory.WorkstreamFile
+	// Team membership lives beside SQLite. Keep its writer out while the
+	// move checks membership and commits with the policy and grants.
+	err := st.underLock(filepath.Join(st.root, "factory-teams.lock"), func() error {
+		var err error
+		moved, err = st.moveWorkstreamFiles(from, to, ids, folder, now, by, &guard)
+		return err
+	})
+	return moved, err
 }
 
 func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard *FileMoveGuard) ([]factory.WorkstreamFile, error) {
@@ -421,6 +442,32 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 		}
 		var pages []string
+		var canvases factory.OrgCanvases
+		var backingChanged, canvasesChanged bool
+		fromWS, toWS := workstreams[from], workstreams[to]
+		if guard != nil {
+			if guard.CheckMove == nil {
+				return errors.New("a revisioned file move requires a permission check")
+			}
+			policy, err := readPolicy(tx)
+			if err != nil {
+				return err
+			}
+			teams, err := st.Teams()
+			if err != nil {
+				return err
+			}
+			access := FileMoveAccess{Policy: policy, Teams: teams, Grants: func(kind, id string) ([]acl.Grant, error) {
+				rows, err := tx.Query(`SELECT `+grantColumns+` FROM grants WHERE resource_kind = ? AND resource_id = ? ORDER BY id`, kind, id)
+				if err != nil {
+					return nil, err
+				}
+				return scanGrants(rows)
+			}}
+			if err := guard.CheckMove(access, fromWS, toWS, src); err != nil {
+				return err
+			}
+		}
 		for _, id := range ids {
 			f, ok := src[id]
 			if !ok || f.DeletedAt != nil {
@@ -432,13 +479,76 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			if _, taken := dst[id]; taken {
 				return ErrFileIDTaken
 			}
+			if guard == nil {
+				if f.CanvasID != "" {
+					return ErrCanvasNeedsOrganize
+				}
+				if f.Source != "" {
+					return ErrImportedFileNeedsOrganize
+				}
+			}
 			if guard != nil {
 				if guard.Revisions[id] != f.Rev {
 					return ErrFileStale
 				}
 				chatOutput := f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat
-				if !chatOutput && (f.CanvasID != "" || f.Source != "") {
-					return ErrFileBackingMove
+				if f.Source != "" {
+					at := slices.IndexFunc(fromWS.Sources, func(source factory.WorkstreamSource) bool { return source.ID == f.Source })
+					if at < 0 {
+						return ErrFileGone
+					}
+					source := fromWS.Sources[at]
+					chatOutput = chatOutput || source.Kind == "chat"
+					if !chatOutput {
+						if slices.ContainsFunc(toWS.Sources, func(s factory.WorkstreamSource) bool { return s.ID == source.ID }) {
+							return ErrFileIDTaken
+						}
+						if !guard.Preview {
+							fromWS.Sources = slices.Delete(slices.Clone(fromWS.Sources), at, at+1)
+							toWS.Sources = append(slices.Clone(toWS.Sources), source)
+							backingChanged = true
+						}
+					}
+				}
+				if !chatOutput && f.CanvasID != "" {
+					if canvases == nil {
+						canvases, err = st.readCanvases(tx)
+						if err != nil {
+							return err
+						}
+					}
+					canvas, ok := canvases[f.CanvasID]
+					if !ok || canvas.Workstream != from {
+						return ErrFileGone
+					}
+					if guard.CheckCanvas == nil {
+						return ErrFileGone
+					}
+					if err := guard.CheckCanvas(canvas); err != nil {
+						return err
+					}
+					if !guard.Preview {
+						canvas.Workstream, canvas.UpdatedBy = to, by
+						if !canvas.AgentCreated && !(canvas.PolicyPrivate && canvas.Private) {
+							canvas.Owner = toWS.Owner
+						}
+						if toWS.Private || toWS.Space || canvas.PolicyPrivate && canvas.Private {
+							canvas.Shares = nil
+							if _, err := dropGrantsOn(tx, "canvas", canvas.ID); err != nil {
+								return err
+							}
+						}
+						parent := "workstream"
+						if toWS.Space {
+							parent = "space"
+						}
+						if _, err := tx.Exec(`UPDATE resources SET parent_kind=?, parent_id=?, owner_kind=?, owner_id=? WHERE kind='canvas' AND id=?`,
+							parent, to, canvas.Owner.Kind, canvas.Owner.ID, canvas.ID); err != nil {
+							return err
+						}
+						canvases[canvas.ID] = canvas
+						canvasesChanged, backingChanged = true, true
+					}
 				}
 				if !chatOutput && f.Kind == factory.FileDocument {
 					samePage := func(p factory.WorkstreamPage) bool { return p.ID == f.PageID }
@@ -483,7 +593,7 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 				pages = append(pages, f.PageID)
 			}
 		}
-		if len(pages) == 0 {
+		if len(pages) == 0 && !backingChanged {
 			return nil
 		}
 		if workstreams == nil {
@@ -511,8 +621,14 @@ func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 		}
 		if guard != nil {
+			a.Sources, b.Sources = fromWS.Sources, toWS.Sources
 			a.Rev++
 			b.Rev++
+		}
+		if canvasesChanged {
+			if err := putCanvases(tx, canvases); err != nil {
+				return err
+			}
 		}
 		if err := putWorkstream(tx, normalizeWorkstream(a)); err != nil {
 			return err

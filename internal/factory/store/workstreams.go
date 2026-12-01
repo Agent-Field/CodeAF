@@ -167,7 +167,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + afiPlanningSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + afiPlanningSchema + canvasesSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}

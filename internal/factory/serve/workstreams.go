@@ -1418,6 +1418,7 @@ func plainWords(field, s string, least, most int) error {
 type workstreamLive struct {
 	api.WorkstreamEvent
 	itemAudience
+	CanvasAudience *itemAudience `json:"canvas_audience,omitempty"`
 }
 
 // publishWorkstreams records one workstream event. A record that cannot be
@@ -1443,7 +1444,7 @@ func (h *Handler) workstreamEventForViewer(r *http.Request, e live.Event) (live.
 		return e, false
 	}
 	v, err := h.wsViewer(r)
-	if err != nil || !v.hears(stored.itemAudience) {
+	if err != nil || !v.hears(stored.itemAudience) || stored.CanvasAudience != nil && !v.hears(*stored.CanvasAudience) {
 		return e, false
 	}
 	data, err := json.Marshal(stored.WorkstreamEvent)

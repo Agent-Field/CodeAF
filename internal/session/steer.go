@@ -651,7 +651,7 @@ func (a *Agent) steerMarked(words string, person *messagePresentation, fromPerso
 	}
 
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || a.journalClosing {
 		a.mu.Unlock()
 		return nil, errors.New("session: agent is closed")
 	}

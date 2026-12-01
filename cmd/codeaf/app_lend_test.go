@@ -532,7 +532,7 @@ func TestTheOwnersClosingALentStageEndsTheAppViewAndAResumedStageIsLentAgain(t *
 	// resumes minutes later, so a tick lands between the close and the resume. The
 	// stage is no longer registered, so the tick boots the paused transcript as
 	// the APP'S OWN conversation, and the resume then closes that agent
-	// underneath the app (stageTakeJournal).
+	// underneath the app (session.ReleaseIdleJournal).
 	r.hold(t)
 	if conn := r.backend.liveOf(mustFind(t, r.backend, r.agent)).conn; conn.Lent || !conn.Assembled {
 		t.Fatal("the paused transcript was not held as the app's own conversation; the test proves nothing")

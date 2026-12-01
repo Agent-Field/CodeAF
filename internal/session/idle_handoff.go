@@ -31,7 +31,7 @@ func (a *Agent) idleForHandoff() bool {
 	}
 	// Ambient watch progress is only next-turn context. The job's log keeps
 	// it, and an active watch still blocks handoff through its job entry.
-	idle := a.opened && !a.closed && !a.running && len(a.steering) == 0 && len(a.followups) == 0 && len(a.settling) == 0 && !a.jobWakePending
+	idle := a.opened && !a.closed && !a.journalClosing && a.journalWork == 0 && !a.running && len(a.steering) == 0 && len(a.followups) == 0 && len(a.settling) == 0 && !a.jobWakePending
 	// Read jobs while their replies cannot enter the agent's queues. An exit
 	// that closed done but still owes a callback stays in delivering.
 	if idle && a.jobs != nil {
