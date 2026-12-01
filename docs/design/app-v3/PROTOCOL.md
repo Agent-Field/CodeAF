@@ -443,6 +443,7 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.message` | `in.CrewMessage` | `EntryResult` |
 | `crews.move` | `{ids, parent}` | `Empty` |
 | `crews.organize` | `in.OrganizeAsk` | `OrganizeReply` |
+| `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |

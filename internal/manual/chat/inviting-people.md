@@ -89,3 +89,10 @@ The operator can restrict named roles, skills, and standing orders for
 team-owned projects. These restrictions apply when a project uses the resource.
 Ordinary project and resource permissions still apply. Team members can read
 the policy alongside capability flags for the resource kinds the server supports.
+
+## Organize private chat outputs into a private project
+
+Organize can preview links from a chat in My space to a private project you
+own. The preview shows the output revisions and costs $0. Confirm the current
+preview to create shortcuts. Your chat and files stay in My space, and the
+destination needs the same audience. A preview expires after two minutes.
