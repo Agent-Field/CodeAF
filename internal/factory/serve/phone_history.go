@@ -128,7 +128,7 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, ok := orgPhoneLimit(r)
 	if !ok || query == "" || len(query) > 256 || len(sp) > 120 ||
-		!slices.Contains([]string{"", "message", "chat", "page", "job", "person", "library_page"}, kind) ||
+		!slices.Contains([]string{"", "message", "chat", "page", "job", "person", "library_page", "workstream"}, kind) ||
 		inChat && (len(chatID) > 120 || sp == "" || kind != "" && kind != "chat" && kind != "message") ||
 		kind == "library_page" && sp != "" {
 		h.fail(w, http.StatusUnprocessableEntity, "bad_call")
@@ -214,6 +214,9 @@ func (h *Handler) orgPhoneSearch(w http.ResponseWriter, r *http.Request) {
 	for id, ws := range spaces {
 		if (sp != "" && id != sp) || !viewer.canSee(ws) {
 			continue
+		}
+		if !inChat && !ws.Space && (kind == "" || kind == "workstream") {
+			add(phonehistory.Hit{Kind: "workstream", Space: id, ID: id, Title: ws.Name, At: ws.UpdatedAt}, "")
 		}
 		if !inChat && (kind == "" || kind == "page") {
 			for _, page := range ws.Pages {

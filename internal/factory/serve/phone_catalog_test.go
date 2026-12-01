@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"net/url"
 	"testing"
 	"time"
 
@@ -87,4 +88,56 @@ func TestOrgPhoneReceiptHistoryKeepsTheCallerScope(t *testing.T) {
 	if len(page.Rows) != 0 {
 		t.Fatalf("another caller's receipts: %+v", page)
 	}
+}
+
+func TestOrgPhoneSearchFindsVisibleWorkstreamsAndOwnChat(t *testing.T) {
+	o := newWSOrg(t)
+	ws, _ := chatsSharedWorkstream(t, o)
+	chat := contractChat(t, o, ws, "")
+	o.h.addAgentEntry(agentSeat{ws, "santosh", chat.ID},
+		api.AgentEntry{Kind: api.AgentEntryPerson, By: "santosh", Text: "The draft notes"})
+	search := func(t *testing.T, who string, params url.Values) []phonehistory.Hit {
+		t.Helper()
+		var out phonehistory.Search
+		o.do(t, who, "GET", "/v1/phone/search?"+params.Encode(), -1, nil, 200, &out)
+		return out.Hits
+	}
+	t.Run("name", func(t *testing.T) {
+		private := o.create(t, "santosh", api.WorkstreamNew{Name: "Private Pantry", Private: true})
+		for _, kind := range []string{"", "workstream"} {
+			hits := search(t, "mia", url.Values{"query": {"pantry"}, "kind": {kind}})
+			var found bool
+			for _, hit := range hits {
+				if hit.Space == private.ID {
+					t.Fatalf("private workstream leaked: %+v", hit)
+				}
+				found = found || hit.Kind == "workstream" && hit.ID == ws && hit.Space == ws && hit.Title == "Pantry"
+			}
+			if !found {
+				t.Errorf("kind %q: missing workstream name in %+v", kind, hits)
+			}
+		}
+	})
+	t.Run("named chat", func(t *testing.T) {
+		p := url.Values{"query": {"draft"}, "space": {ws}, "chat": {chat.ID}}
+		hits := search(t, "santosh", p)
+		if len(hits) != 2 || hits[0].Kind != "chat" || hits[0].ID != chat.ID ||
+			hits[1].Kind != "message" || hits[1].Container != chat.ID || hits[1].Anchor != "1" {
+			t.Fatalf("named chat hits: %+v", hits)
+		}
+		if hits := search(t, "mia", p); len(hits) != 0 {
+			t.Fatalf("another person's chat leaked: %+v", hits)
+		}
+	})
+	t.Run("Afi history", func(t *testing.T) {
+		o.h.addAgentEntry(agentSeat{ws, "santosh", ""},
+			api.AgentEntry{Kind: api.AgentEntryPerson, By: "santosh", Text: "Cobalt notes"})
+		o.h.addAgentEntry(agentSeat{ws, "mia", ""},
+			api.AgentEntry{Kind: api.AgentEntryPerson, By: "mia", Text: "Cobalt plans"})
+		p := url.Values{"query": {"cobalt"}, "space": {ws}, "chat": {""}, "kind": {"message"}}
+		hits := search(t, "santosh", p)
+		if len(hits) != 1 || hits[0].Space != ws || hits[0].Excerpt != "Cobalt notes" || hits[0].Anchor != "1" {
+			t.Fatalf("Afi history hits: %+v", hits)
+		}
+	})
 }

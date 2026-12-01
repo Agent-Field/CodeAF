@@ -3,6 +3,7 @@ package clientrun
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -120,6 +121,53 @@ func TestPhoneWorkStopSettlesAndReplays(t *testing.T) {
 				if reply.Error != "" || json.Unmarshal(reply.Result, &got) != nil || got.Task.Ending != "stopped" {
 					t.Fatalf("task after stop = %s (error %q)", reply.Result, reply.Error)
 				}
+			}
+		})
+	}
+}
+
+type phoneTaskDetailEngine struct {
+	phoneWorkEngine
+	appwire.Talker
+}
+
+func (e phoneTaskDetailEngine) TaskEntries(string, string, int) ([]appwire.Entry, bool, error) {
+	return nil, false, nil
+}
+
+func TestPhoneTaskDetailAdvertisesActionsForItsState(t *testing.T) {
+	g := newRig(t)
+	g.r.cfg.LocalChats = func() ([]string, bool) { return []string{chat}, true }
+	grant := g.enroll(t, []string{"tasks.list"}, clientproto.MethodWork)
+	client := Client{ID: grant.Device, Ver: grant.Ver, Reads: grant.Reads, Methods: grant.Methods}
+	listing, err := g.dir.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := clientproto.LiveRequest{Method: "phone.tasks", Params: mustJSON(phoneWorkParams{Chat: chat, ID: "task"})}
+	for _, tc := range []struct {
+		name   string
+		state  string
+		paused bool
+		want   []string
+	}{
+		{"running", "running", false, []string{"note", "pause", "stop"}},
+		{"held_running_row", "running", true, []string{"note", "resume", "stop"}},
+		{"paused", "paused", true, []string{"note", "resume", "stop"}},
+		{"interrupted", "paused", false, nil},
+		{"waiting", "waiting", false, []string{"note", "pause", "stop"}},
+		{"done", "done", false, nil},
+		{"failed", "failed", true, nil},
+		{"stopped", "stopped", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g.r.cfg.Engine = phoneTaskDetailEngine{phoneWorkEngine: phoneWorkEngine{Engine: g.e, task: appwire.TaskPage{Task: appwire.Task{
+				ID: "task", Agent: chat, State: tc.state, Paused: tc.paused,
+			}}}}
+			reply := g.r.liveRead(client, listing, req)
+			var got struct{ Actions []string }
+			if reply.Error != "" || json.Unmarshal(reply.Result, &got) != nil || !slices.Equal(got.Actions, tc.want) {
+				t.Fatalf("task detail = %s (error %q), want actions %v", reply.Result, reply.Error, tc.want)
 			}
 		})
 	}

@@ -139,7 +139,7 @@ func (r *Runner) readPhoneWork(c Client, listing directory.Listing, req clientpr
 			}
 			out["entries"] = page
 			if drive {
-				out["actions"] = []string{"note", "pause", "resume", "stop"}
+				out["actions"] = phoneTaskActions(task.Task)
 			}
 		}
 		return out, ""
@@ -149,6 +149,22 @@ func (r *Runner) readPhoneWork(c Client, listing directory.Listing, req clientpr
 		return r.phoneFactoryRead(p, drive)
 	}
 	return nil, "method_denied"
+}
+
+func phoneTaskActions(task appwire.Task) []string {
+	if !task.Proposed {
+		switch task.State {
+		case "running", "queued", "waiting", "paused":
+			if task.Paused {
+				return []string{"note", "resume", "stop"}
+			}
+			// An interrupted task can read as paused without a person holding it.
+			if task.State != "paused" {
+				return []string{"note", "pause", "stop"}
+			}
+		}
+	}
+	return []string{}
 }
 
 func trimPhoneTask(t *appwire.Task) {

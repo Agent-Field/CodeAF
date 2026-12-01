@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
@@ -105,4 +107,38 @@ func TestOrgPhoneEvidenceReturnsTypedFactoryProof(t *testing.T) {
 		len(proof.PR.Checks) != 1 || proof.PR.Checks[0].Name != "build" {
 		t.Fatalf("typed proof: %s", w.Body)
 	}
+}
+
+func TestPhonePersonalPlanOffersDesktopActions(t *testing.T) {
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.Mode = api.FactorySolo
+	f.h = serve.New(f.seam, f.cfg)
+	plan := manualAsk(factory.AutonomyManual)
+	plan.Assignee = ""
+	plan.Question = factory.ApproveQuestion("write")
+	plan.Stages[1] = factory.Stage{Name: factory.ApproveName, Kind: factory.StageGate, On: true}
+	plan.Stream.Phases[1] = factory.Phase{Name: factory.ApproveName, Kind: factory.StageGate, State: factory.PhaseWaiting}
+	it := f.create(t, plan)
+	job := f.read(t, it)
+	if job.NeedsYou == nil || job.NeedsYou.Kind != factory.NeedsApprovePlan || !job.Can.Approve || !job.Can.RejectPlan || !job.Can.Answer {
+		t.Fatalf("desktop plan decision = %+v, actions = %+v", job.NeedsYou, job.Can)
+	}
+	w := verbRequest(f.h, http.MethodGet, "/v1/phone/needs", "")
+	var page phonefeed.Page
+	if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != 200 || err != nil {
+		t.Fatalf("phone needs: %d %s (%v)", w.Code, w.Body, err)
+	}
+	for _, row := range page.Rows {
+		if row.ID != fmt.Sprintf("job:%d:decision", it.ID) {
+			continue
+		}
+		for _, action := range []string{"approve", "reject_plan", "answer"} {
+			if !slices.Contains(row.Actions, action) {
+				t.Errorf("plan actions = %v, missing %q", row.Actions, action)
+			}
+		}
+		return
+	}
+	t.Fatal("phone feed omitted the plan decision")
 }

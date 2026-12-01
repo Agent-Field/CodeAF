@@ -82,11 +82,15 @@ func (h *Handler) phoneOrgRows(r *http.Request, now time.Time) ([]phonefeed.Row,
 			if job.NeedsYou == nil {
 				continue
 			}
-			can := api.CanFor(it, caller, now)
-			if operator {
-				api.AsOperator(&can, it, caller)
+			if h.mode() == api.FactorySolo {
+				h.soloJob(&job, it, caller)
+			} else {
+				job.Can = api.CanFor(it, caller, now)
+				if operator {
+					api.AsOperator(&job.Can, it, caller)
+				}
 			}
-			rows = append(rows, factoryDecisionRow(it, job, can))
+			rows = append(rows, factoryDecisionRow(it, job))
 		}
 	}
 	// Factory-wide spend is restricted to the same full view as /v1/queue.
@@ -103,8 +107,8 @@ func (h *Handler) phoneOrgRows(r *http.Request, now time.Time) ([]phonefeed.Row,
 	return rows, caller, nil
 }
 
-func factoryDecisionRow(it factory.Item, job api.Job, can api.Can) phonefeed.Row {
-	need := job.NeedsYou
+func factoryDecisionRow(it factory.Item, job api.Job) phonefeed.Row {
+	need, can := job.NeedsYou, job.Can
 	number := strconv.Itoa(it.ID)
 	obj := phonefeed.Ref{Kind: "factory_job", ID: number}
 	row := phonefeed.Row{ID: "job:" + number + ":decision", Object: obj, Source: phonefeed.Ref{Kind: need.Kind, ID: number},

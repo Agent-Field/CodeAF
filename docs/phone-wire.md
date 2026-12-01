@@ -97,7 +97,10 @@ changes the Personal phone feed on that executor and leaves the desktop
 Inbox's Later setting alone. Scope applies to a standing permission answer
 where the ask offers it. A Personal crew decision uses the full
 `<agent>/crew:<packet>` ID and revision from Needs you. Send the queue's
-existing `face_id` assertion when the decision requires it. Org dispatches workstream task answers and Factory
+existing `face_id` assertion when the decision requires it. A Personal
+Factory plan gate advertises `approve`, `answer` and any available
+decline or send-back action using the desktop job's permissions.
+Org dispatches workstream task answers and Factory
 `answer`, `approve`, `reject`, `reject_plan`, `request_changes`, `merge` and
 `spend_answer` through their ordinary authorization and decision gates.
 
@@ -219,7 +222,8 @@ Org `GET /v1/workstreams/{id}/phone/history` and
 parameters as query fields plus optional `chat`. Omitting it selects
 the caller's Afi thread. Each caller reads their own threads. Org
 `GET /v1/phone/search` takes `query`, optional `space`, `kind`
-(`chat`, `message`, `job`, `page` or `person`), `limit` and
+(`chat`, `message`, `job`, `page`, `person`, `workstream` or
+`library_page`), `limit` and
 `cursor`. Every page checks current visibility. The result uses
 `v:1`, `hits` and optional `next`.
 
@@ -245,7 +249,11 @@ Use `limit` (12 by default, 20 max) and the last `next` as `after`.
 - `phone.projects` lists the projects represented by this executor's
   held chats. Supply `id` for that project's paged chat IDs.
 - `phone.tasks` requires a held `chat`. Supply `id` for a task's brief,
-  result and entry page, using an older entry ID in `after`.
+  result and entry page, using an older entry ID in `after`. With Drive,
+  detail includes the task's current `actions`. Active tasks offer
+  `note`, `pause` and `stop`. A task held by the person offers `resume`
+  in place of `pause`. Settled, proposed and interrupted tasks have no
+  actions on this detail route.
 - `phone.crews` lists crews whose manager and members are held here.
   Supply a crew `id` for its member page and spend. Use
   `phone.crew.log` with that crew ID for its traffic cursor.
@@ -392,8 +400,10 @@ pages. Open hits with `phone.library` on the same executor.
 
 Org `/v1/phone/search` adds `kind:"library_page"` hits for signed-in
 members on an Org-wide query. Use `kind=library_page` or the dedicated
-Library search route for Library-only results. Workstream page hits still
-use `kind:"page"`. Set `space=<workstream-id>&chat=<chat-id>` for a
+Library search route for Library-only results. Visible workstream names
+use `kind:"workstream"`, with the workstream ID in both `id` and `space`.
+Use the phone overview route to open the hit. Workstream page hits use
+`kind:"page"`. Set `space=<workstream-id>&chat=<chat-id>` for a
 single workstream chat, optionally with `kind=message` or `kind=chat`.
 An explicitly empty `chat=` scopes the search to that caller's Afi thread.
 
