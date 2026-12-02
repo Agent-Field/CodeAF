@@ -168,6 +168,31 @@ type WorkstreamOrderNew struct {
 type WorkstreamOrderPatch struct {
 	On    *bool                 `json:"on,omitempty"`
 	Trust *WorkstreamOrderTrust `json:"trust,omitempty"`
+	// Edit replaces the order's title, schedule, brief and budget, checked
+	// as a new order is; its On is ignored.
+	Edit *WorkstreamOrderNew `json:"edit,omitempty"`
+}
+
+// Edited is o with in's title, schedule, brief and budget, checked as a new
+// order is. Its switch, runs and history stay. NEW WORDS EARN NOTHING: when
+// the brief changes, an order that had earned or been given trust asks first
+// again.
+func (o WorkstreamOrder) Edited(in WorkstreamOrderNew, now time.Time) (WorkstreamOrder, error) {
+	in.On = &o.On
+	made, err := NewWorkstreamOrder(o.WS, o.ID, in, o.CreatedBy, now)
+	if err != nil {
+		return o, err
+	}
+	if made.Does != o.Does && (o.TrustOverride == OrderTrustEarning || o.TrustOverride == OrderTrustTrusted) {
+		o.TrustOverride = OrderTrustAsksFirst
+	}
+	o.Title, o.Does, o.Every, o.Zone, o.BudgetPerRunUSD = made.Title, made.Does, made.Every, made.Zone, made.BudgetPerRunUSD
+	o.Next = ""
+	if o.On {
+		o.Next = stampOrZero(o.NextAfter(now))
+	}
+	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return o, nil
 }
 
 // NewWorkstreamOrder checks in and makes the order it describes, switched on

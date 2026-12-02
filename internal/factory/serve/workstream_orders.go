@@ -211,8 +211,18 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if (body.On == nil) == (body.Trust == nil) {
-		h.fail(w, http.StatusUnprocessableEntity, "change either on or trust")
+	changes := 0
+	for _, set := range []bool{body.On != nil, body.Trust != nil, body.Edit != nil} {
+		if set {
+			changes++
+		}
+	}
+	if changes != 1 {
+		h.fail(w, http.StatusUnprocessableEntity, "change one of on, trust or edit")
+		return
+	}
+	if _, fromAgent := agentCallOf(r); fromAgent && body.Edit != nil {
+		h.fail(w, http.StatusForbidden, "only a person edits a standing order")
 		return
 	}
 	if body.Trust != nil && !body.Trust.Valid() {
@@ -236,6 +246,14 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.On != nil {
 			out = cur.Switch(*body.On, now)
+			return ow.Put(out, cur.Rev)
+		}
+		if body.Edit != nil {
+			if out, err = cur.Edited(*body.Edit, now); err != nil {
+				return err
+			}
+			// Who wrote what each run will ask (factory.WorkstreamOrder.WordsBy).
+			out.WordsBy = factory.WordsAuthor(wordsKind(r), body.Edit.WordsBy)
 			return ow.Put(out, cur.Rev)
 		}
 		out = cur
@@ -281,6 +299,9 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if out.Rev != rev {
 		verb := "changed standing order trust"
+		if body.Edit != nil {
+			verb = "edited standing order"
+		}
 		if body.On != nil {
 			verb = "switched off standing order"
 			if out.On {
@@ -289,7 +310,7 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		h.recordWorkstream(r, ws.ID, verb, out.ID)
 		h.publishWorkstreamPart(ws, api.PartOrders, out.ID, h.orgActor(r), out.Rev, false)
-		if body.On != nil {
+		if body.On != nil || body.Edit != nil {
 			h.scheduleOrderTimer()
 		}
 	}
@@ -325,7 +346,7 @@ func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, errAfiOrderPromotion):
 		h.fail(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errOrdersFull):
+	case errors.Is(err, errOrdersFull), errors.As(err, new(factory.TaskInvalid)):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		h.failed(w, err)
