@@ -72,11 +72,16 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		Labels   *[]string           `json:"start_labels,omitempty"`
 		Approve  *map[string]string  `json:"approvers,omitempty"`
 		Expect   *factory.HouseRules `json:"expect,omitempty"`
-	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, p.Expect}
+		AtBudget *string             `json:"at_budget,omitempty"`
+	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, p.Expect, nil}
 	if p.Approvers != nil {
 		approvers := map[string]string{}
 		maps.Copy(approvers, clean.Approvers)
 		body.Approve = &approvers
+	}
+	if p.AtBudget != nil {
+		word := clean.AtBudget
+		body.AtBudget = &word
 	}
 	if p.StartLabels != nil {
 		labels := append([]string{}, clean.StartLabels...)

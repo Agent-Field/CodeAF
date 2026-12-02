@@ -2823,6 +2823,12 @@ keeps the factory's approvers; `{}` clears them. IT ONLY TIGHTENS: a step that
 names its own `who` keeps it, no person step is added or removed, and a named
 approver is one neither Auto nor the manager passes for. Only the operator may
 change them, as with the rest of the rules.
+Under hello `factory.rules_at_budget`, `factory.rules` carries `rules.at_budget`
+and `factory.rules_set` takes optional `at_budget` (`ask` or `stop`): what a job
+does when its spend reaches its budget, on every repository. `stop` is kept as
+`"stop"`; `ask` (the default) and `""` are kept as absent. Omitted on a write keeps
+the factory's word. Only the operator may change it, as with every rule. Jobs do
+not act on `stop` yet: a job at its budget still asks until that lands.
 
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.

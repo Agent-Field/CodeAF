@@ -58,11 +58,21 @@ type HouseRules struct {
 	// removed, and a named approver is one neither Auto nor the manager
 	// passes for.
 	Approvers map[string]string `json:"approvers,omitempty"`
+	// AtBudget is what a job does when its spend reaches its budget, on every
+	// repository: "" asks (raise the cap, or stop), [AtBudgetStop] stops it
+	// without asking. It only tightens: stop never spends more than ask.
+	AtBudget string `json:"at_budget,omitempty"`
 }
 
 // HouseApproversAll is the Approvers key for every person step that names
 // nobody and has no key of its own.
 const HouseApproversAll = "*"
+
+// The words AtBudget takes. "ask" is the default and is kept as "".
+const (
+	AtBudgetAsk  = "ask"
+	AtBudgetStop = "stop"
+)
 
 // RulesChange is the last write of the factory's rules: the GitHub login of
 // the person who made it and when. Rules that were never written carry
@@ -89,7 +99,7 @@ const (
 
 // Empty says the factory has no rules of its own.
 func (h HouseRules) Empty() bool {
-	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0 && len(h.Approvers) == 0
+	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0 && len(h.Approvers) == 0 && h.AtBudget == ""
 }
 
 // Clean is h with every line trimmed, blank and repeated lines (ignoring case)
@@ -123,6 +133,13 @@ func (h HouseRules) Clean() (HouseRules, error) {
 	case "", AdaptFree, AdaptAsk, AdaptFixed:
 	default:
 		return HouseRules{}, fmt.Errorf("adapt is adapt, ask or fixed")
+	}
+	switch h.AtBudget = strings.ToLower(strings.TrimSpace(h.AtBudget)); h.AtBudget {
+	case "", AtBudgetAsk:
+		h.AtBudget = ""
+	case AtBudgetStop:
+	default:
+		return HouseRules{}, fmt.Errorf("at_budget is ask or stop")
 	}
 	return h, nil
 }
