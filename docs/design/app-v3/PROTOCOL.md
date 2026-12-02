@@ -5926,6 +5926,12 @@ contain Gmail Inbox totals, Slack channel and
 message identifiers filtered by the configured search phrases, or primary
 calendar event IDs and times for the current day in the configured timezone.
 
+With hello `afi_mail_today`, `afi.sources.configure` takes an optional IANA
+`timezone` on the mail source. A mail snapshot with one adds
+`mail_counts.today`, the Inbox mail received since local midnight, read
+newest first from at most 100 messages without searching; `today_capped`
+says all 100 were today's.
+
 Hello `afi_calendar_event_words` adds the calendar's own words to each
 `calendar_events` row: `summary`, `location`, `attendees` (each `{name,
 self?, response?}`, the guest's display name or else address, at most 50) and

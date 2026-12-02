@@ -22,6 +22,9 @@ const (
 	// FeatureAfiGlanceDay says afi.glance also carries didnt_finish rows,
 	// needs_you_by, the rule-based day verdict and you {handle, name}.
 	FeatureAfiGlanceDay = "afi_glance_day"
+	// FeatureAfiMailToday says a mail source configured with a timezone
+	// snapshots mail_counts.today (and today_capped).
+	FeatureAfiMailToday = "afi_mail_today"
 	// FeatureAfiCalendarEventWords says calendar snapshot events carry the
 	// calendar's own summary, location, attendees and rooms when it has them.
 	FeatureAfiCalendarEventWords = "afi_calendar_event_words"
