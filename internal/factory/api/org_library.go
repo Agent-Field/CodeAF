@@ -38,6 +38,10 @@ type OrgLibraryPage struct {
 	Changeable bool   `json:"changeable,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
+	// Links counts the page's distinct [[wiki]] and Markdown links (hello
+	// org.library.links); an organization page is kept as its author wrote it,
+	// so it has no learning state.
+	Links int `json:"links"`
 }
 
 // OrgLibraryList is GET /v1/library.

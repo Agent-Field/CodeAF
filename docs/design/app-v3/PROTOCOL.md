@@ -5966,3 +5966,9 @@ commands were re-run (outcome is their exits: all zero passed) or `reading`
 when the checker judged from what it saw (outcome is its verdict). `seconds`
 is from the check's creation to its end. Test counts ("14 passed, 3 new") are
 not read from command output and are absent.
+
+Organization Library links (hello `org.library.links`, L02). Each
+`factory.org_library` page carries `links`: its distinct `[[wiki]]` and
+Markdown links. An organization page is kept as its author wrote it and has no
+learning state; the Pages table's state column stays Personal-only. Personal
+heads carry `links` under `knowledge.heads_links`.

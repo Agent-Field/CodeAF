@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"regexp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,7 +73,8 @@ func libraryChangeable(v Viewer, p factory.OrgLibraryPage) bool {
 func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
 	by := factory.NormalizeHandle(p.By)
 	out := api.OrgLibraryPage{ID: p.ID, Title: p.Title, By: by, Mine: by == v.Handle, Changeable: libraryChangeable(v, p),
-		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Links: libraryLinks(p.Body)}
 	if words {
 		out.Body = p.Body
 	}
@@ -448,4 +450,21 @@ func librarySnippet(body string, at int) string {
 		end--
 	}
 	return strings.Join(strings.Fields(body[start:end]), " ")
+}
+
+var (
+	libraryWikiLink     = regexp.MustCompile(`\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]`)
+	libraryMarkdownLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+)
+
+// libraryLinks counts the distinct pages and addresses a page's words link to.
+func libraryLinks(body string) int {
+	seen := map[string]bool{}
+	for _, m := range libraryWikiLink.FindAllStringSubmatch(body, -1) {
+		seen["w:"+strings.ToLower(strings.TrimSpace(m[1]))] = true
+	}
+	for _, m := range libraryMarkdownLink.FindAllStringSubmatch(body, -1) {
+		seen["m:"+m[1]] = true
+	}
+	return len(seen)
 }

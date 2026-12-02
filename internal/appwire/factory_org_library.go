@@ -29,6 +29,9 @@ import (
 // FeatureOrgLibrary is the hello word, exactly as the desk reads it.
 const FeatureOrgLibrary = "org_library"
 
+// FeatureOrgLibraryLinks advertises links on organization Library pages.
+const FeatureOrgLibraryLinks = "org.library.links"
+
 // OrgLibraryPageParams names one page.
 type OrgLibraryPageParams struct {
 	OrgConn
@@ -67,6 +70,7 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgLibrary)
+		hello = withFeature(hello, FeatureOrgLibraryLinks)
 		hello = withFeature(hello, FeatureOrgLibraryQuestions)
 		hello = withFeature(hello, FeatureOrgSkillsCatalog)
 		hello = withFeature(hello, FeatureOrgSkillsRead)
