@@ -27,6 +27,10 @@ type AfiPreferencesSet struct {
 	PromotionRuns int    `json:"promotion_runs,omitempty"`
 	PauseSeconds  int    `json:"pause_seconds,omitempty"`
 	RetentionDays int    `json:"retention_days,omitempty"`
+	// PauseAfterRuns switches an order Afi wrote off, before its next run,
+	// once that many of its newest finished runs failed or were turned down
+	// in a row; 0 never pauses.
+	PauseAfterRuns int `json:"pause_after_runs,omitempty"`
 }
 
 type AfiAskAnswerQuoteRequest struct {

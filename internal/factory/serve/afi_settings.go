@@ -167,7 +167,8 @@ func (h *Handler) afiPreference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.PromotionRuns < 0 || body.PromotionRuns > 100 || body.PauseSeconds < 0 ||
-		body.PauseSeconds > 3600 || body.RetentionDays < 0 || body.RetentionDays > 3650 {
+		body.PauseSeconds > 3600 || body.RetentionDays < 0 || body.RetentionDays > 3650 ||
+		body.PauseAfterRuns < 0 || body.PauseAfterRuns > afiOrderPauseRunsMost {
 		h.fail(w, http.StatusUnprocessableEntity, "Invalid promotion, pause or retention limit")
 		return
 	}

@@ -51,3 +51,13 @@ details are read live for you and are not stored by the organization.
 Your organization operator configures the provider app once. If the app is
 unavailable, the source shows its setup status. Revoking the connection clears
 the credential stored by the organization and turns off its watch.
+
+## Pause a standing order after failed or rejected runs
+
+Afi's preferences in a project can set **Pause after N runs** (1 to 100; off
+by default). A standing order Afi wrote for you switches itself off, before it
+would run again, once its newest N finished runs in a row failed, never
+reported back, or were answered **Not right**. A run that finished, was
+skipped with **Skip this one**, or is still waiting or working ends or leaves
+the streak. The order keeps its settings; switch it back on to run it again.
+Orders a person wrote are never paused this way.

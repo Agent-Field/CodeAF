@@ -320,6 +320,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureAfiTaskPolicy)
 		hello = withFeature(hello, FeatureAfiSpendPolicy)
 		hello = withFeature(hello, FeatureAfiReplyPreferences)
+		hello = withFeature(hello, FeatureAfiOrderPauseRuns)
 		hello = withFeature(hello, FeatureAfiPlanningQuote)
 		hello = withFeature(hello, FeatureAfiAskAnswerQuote)
 		hello = withFeature(hello, FeatureTaskFollows)

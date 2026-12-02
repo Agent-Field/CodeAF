@@ -1752,7 +1752,7 @@ stop or move it".
 | `afi.permissions.get` | `action` | Viewer mode, effective permission, revision and optional audit ID |
 | `afi.permissions.set` | `action, mode, rev` | Updated policy and audit ID |
 | `afi.preferences.get` | none | Viewer reply and runtime preferences with revision |
-| `afi.preferences.set` | `tone, brief_length, planning_model?, trust_default?, promotion_runs?, pause_seconds?, retention_days?, rev` | Updated preferences |
+| `afi.preferences.set` | `tone, brief_length, planning_model?, trust_default?, promotion_runs?, pause_seconds?, retention_days?, pause_after_runs?, rev` | Updated preferences |
 | `afi.ask_answer.quote` | `id, ask, option?, text?, approved, rev` | One-use quote ID and expiry for the viewer's exact answer |
 | `afi.planning.quote` | `id` (replaces `ws`), `chat?, text, seq, rev` | Quote ID, selected model, USD ceiling, sequence, revision and expiry |
 | `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
@@ -1769,6 +1769,15 @@ The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
 and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
+
+Hello `afi_order_pause_runs` adds `pause_after_runs` (0 to 100, 0 or absent
+is off) to the preferences. A standing order Afi wrote (`words_by: "afi"`)
+follows its author's value in its workstream: before a run would be made, if
+its newest that many finished runs in a row failed (`failed`, `no_report`) or
+were answered Not right, the order is switched off instead, with no run counted
+and no task made, and the project's activity records the pause. A finished,
+skipped, otherwise stopped or interrupted run ends the streak; a run still
+waiting or working is passed over. Orders a person wrote never pause this way.
 
 Policy and preference writes send `If-Match` and use revision zero before
 the first save. The actions are `task_edits`, `spend`, `ask_answers`,
