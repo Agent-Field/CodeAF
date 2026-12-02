@@ -891,6 +891,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
 | `factory.me` | `in.FactoryRef` | `FactoryMe` |
+| `factory.org_team_suggested_projects` | `in.OrgTeamParams` | `factory.OrgTeamSuggestedProjects` |
 | `factory.pipeline_starters` | `in.FactoryRef` | `FactoryPipelineStarters` |
 | `factory.people` | `in.FactoryRef` | `People` |
 | `factory.policy_get` | `in.FactoryPolicyGetParams` | `Policy` |
@@ -2892,6 +2893,15 @@ repository the work is on". `factory.job_start {pipeline}` is taken by a job
 queued and not yet taken: its steps are replaced and its run laid out again
 on them; only a job that ran is `conflict` "This job has already run, so it
 keeps its steps."
+
+Suggested projects for a team (hello `org.teams.suggested_projects`, FL6).
+`factory.org_team_suggested_projects {connection, team}` (GET
+`/v1/teams/{id}/suggested-projects`) answers `{team, projects: [{id, name,
+purpose?, members, evidence: [{handle, as, role?}]}]}`: projects the team's own
+people already work in (as `owner`, `steward`, `creator` or `shared` with a
+role) that the team neither owns nor is shared, most team members first, at
+most 10. It reads what is kept, never a model, and lists only projects the
+caller may see; Space and archived projects are left out.
 
 Pipeline starters (hello `factory.pipeline_starters`, EF3). An engine that
 keeps a factory pipeline library also answers `factory.pipeline_starters`
