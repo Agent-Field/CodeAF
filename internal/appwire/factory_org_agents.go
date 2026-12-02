@@ -160,6 +160,7 @@ func init() {
 // orgBigRoundFeatures are the hello words of the organization reads and writes
 // this engine forwards (each documented in PROTOCOL.md).
 var orgBigRoundFeatures = []string{
+	"org.teams.limit",               // org.teams.limit {team, set?, week_usd?, revision?}: team weekly limit, enforced
 	"org.chat_mentions",             // org.chat_mention {chat, message, mentions}; mentions inbox chat
 	"org.chat_people",               // org.chat_people {chat}: people addressable in an org chat
 	"factory.org_guest_invite",      // factory.org_invite_create guest:true; invites[].guest
