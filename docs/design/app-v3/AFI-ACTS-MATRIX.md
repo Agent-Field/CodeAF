@@ -64,6 +64,8 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 
 ## Factory
 
+Afi's live context reads a connected local Factory through the same queue interface as the Factory page. If another process serves the local Factory and Desk still needs to connect, Afi reports that state and points to Factory setup. Discovery itself adds no connection or grant.
+
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | NONE (factory_floor is floor access, not job write parity) | A |
