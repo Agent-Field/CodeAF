@@ -45,10 +45,21 @@ type KnowledgeBuild struct {
 	Sources    int                  `json:"sources"`
 	Problems   int                  `json:"problems"`
 }
+// KnowledgeInput is one source's eligible input count.
+type KnowledgeInput struct {
+	Source string `json:"source" enum:"chat,job,imported"`
+	Count  int    `json:"count"`
+}
+
 type KnowledgeSnapshot struct {
 	Collections []knowledge.Collection `json:"collections,omitempty"`
 	CanRename   bool                   `json:"can_rename"`
 	SavedChats  *int                   `json:"saved_chats,omitempty"`
+	// Inputs is what learning would read if it were turned on, by source:
+	// "chat" (saved chats), "job" (Factory job and task journals) and
+	// "imported" (files and passages kept on purpose). Sent with saved_chats,
+	// while learning is off. Hello feature knowledge.inputs_by_source.
+	Inputs []KnowledgeInput `json:"inputs,omitempty"`
 	Revision    string                 `json:"revision"`
 	Enabled     bool                   `json:"enabled"`
 	Build       KnowledgeBuild         `json:"build"`
@@ -177,6 +188,10 @@ const FeatureKnowledgeBuildFinishedAt = "knowledge.build_finished_at"
 // accept.
 const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
 
+// FeatureKnowledgeInputsBySource names an engine whose snapshot carries
+// inputs while learning is off.
+const FeatureKnowledgeInputsBySource = "knowledge.inputs_by_source"
+
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(h, FeatureKnowledgeRecallEstimate)
@@ -196,6 +211,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
 		h = withFeature(h, FeatureKnowledgeBuildFinishedAt)
+		h = withFeature(h, FeatureKnowledgeInputsBySource)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h

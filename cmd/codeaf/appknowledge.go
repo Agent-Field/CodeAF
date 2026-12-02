@@ -50,13 +50,16 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
 		cancel()
 		if e == nil {
-			n := 0
+			n, jobs := 0, 0
 			for _, j := range journals {
 				if !j.Job {
 					n++
+				} else {
+					jobs++
 				}
 			}
 			r.SavedChats = &n
+			r.Inputs = appKnowledgeInputs(n, jobs, s.Build.Imported)
 		}
 	}
 	for _, p := range s.Pages {
@@ -404,4 +407,9 @@ func workstreamFileSource(source string) (appwire.KnowledgeFile, bool) {
 		return appwire.KnowledgeFile{}, false
 	}
 	return appwire.KnowledgeFile{Workstream: rest[:slash], ID: rest[slash+1:]}, true
+}
+
+// appKnowledgeInputs is the eligible input count by source, in a fixed order.
+func appKnowledgeInputs(chats, jobs, imported int) []appwire.KnowledgeInput {
+	return []appwire.KnowledgeInput{{Source: "chat", Count: chats}, {Source: "job", Count: jobs}, {Source: "imported", Count: imported}}
 }
