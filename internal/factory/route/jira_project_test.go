@@ -25,7 +25,7 @@ func TestAJiraProjectConditionHoldsForThatProjectsTicketsOnly(t *testing.T) {
 		{jira("BILLING-3"), false},
 		{jira("OPS-12"), false},
 		{factory.Item{Origin: "inbox:ops", SourceRef: "inbox:ops:BILL-12"}, false},
-		{factory.Item{Repo: "acme/bill", Number: 12}, false},
+		{factory.Item{Repo: "acme/bill", GitHubIssueID: 12}, false},
 	} {
 		if got := Matches(m, c.it); got != c.want {
 			t.Errorf("Matches(%q) = %v, want %v", c.it.SourceRef, got, c.want)
