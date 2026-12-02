@@ -37,6 +37,10 @@ const FeaturePeopleEmail = "org.people_email"
 // FeatureCrewsMessages names an engine whose local crews carry messages.
 const FeatureCrewsMessages = "crews.messages"
 
+// FeatureSpendLedgerWorkstream names an engine whose spend.ledger rows carry
+// the conversation's project mark as workstream.
+const FeatureSpendLedgerWorkstream = "spend.ledger_workstream"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
@@ -47,6 +51,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(Plugins); ok {
 		hello = withFeature(hello, FeaturePluginsListCapabilities)
+	}
+	if _, ok := e.(SpendLedgerer); ok {
+		hello = withFeature(hello, FeatureSpendLedgerWorkstream)
 	}
 	if _, ok := e.(Crewer); ok {
 		hello = withFeature(hello, FeatureCrewsMessages)
