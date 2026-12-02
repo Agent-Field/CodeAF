@@ -3182,6 +3182,15 @@ for visible jobs held by the caller's own runner slots. `id` is the recorded
 worker identity. Worker credentials, idle slot identities and availability
 forecasts are absent.
 
+Under hello `factory.job_runner_slot` (the factory says `job_runner_slot`), a job
+read (`factory.job`, and jobs in `factory.queue`) carries `runner_slot` beside
+`runner`: which slot of that computer holds the job, one-based ("Runs on build-02 ·
+slot 3"). A worker says its slot in `POST /v1/workers/attach` as `slot` (1 to
+100; 0 or absent says nothing, more is 422), and the hold it takes records it.
+`runner_slot` is shown and withheld exactly with `runner`; it is absent for a job
+held by a worker that never said, and for an AgentField job, which has no runner
+slot here.
+
 A job read (`factory.job`, and jobs in `factory.queue`) carries
 `start_rules {ask_first, never, unread?, unread_why?, unread_file?, unread_line?}` after it starts.
 `unread: true` means the repository's `.codeaf/factory.yaml` could not be read.

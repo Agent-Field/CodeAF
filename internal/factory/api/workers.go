@@ -63,6 +63,10 @@ type WorkerAttach struct {
 	Owner       string `json:"owner,omitempty"`
 	Kind        string `json:"kind,omitempty"`
 	Slots       int    `json:"slots,omitempty"`
+	// Slot is which of its runner's slots this worker is, one-based, so a
+	// job it holds can say "slot 3". Zero is a worker that does not say
+	// (an older one); above [MaxRunnerSlots] is refused.
+	Slot int `json:"slot,omitempty"`
 	// LiveCapacity attests that this worker re-reads its saved capacity and
 	// changes its running slots to match. WorkerClient.Attach never writes it
 	// into the body (see LiveCapacityHeader); the server still reads it from

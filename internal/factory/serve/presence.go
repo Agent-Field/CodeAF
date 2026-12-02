@@ -256,7 +256,7 @@ func (h *Handler) applyPresence(jobs []api.Job) (online, busy int, err error) {
 		// lease here: that runner only watches the run. Its runner words
 		// (the node and its machine) stay.
 		if strings.TrimSpace(jobs[i].RunOn) == "" {
-			jobs[i].Runner = machine
+			jobs[i].Runner, jobs[i].RunnerSlot = machine, held.Slot
 		}
 		jobs[i].HeldBy = &api.HeldBy{Machine: machine, Handle: held.Handle, HeartbeatAt: at, Since: since}
 	}

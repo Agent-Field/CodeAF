@@ -607,6 +607,10 @@ type Job struct {
 	Controls          JobControls       `json:"controls"`
 	Assignee          string            `json:"assignee,omitempty"`
 	Runner            string            `json:"runner,omitempty"`
+	// RunnerSlot is which slot of Runner holds the job, one-based, as the
+	// worker said at attach ([FeatureJobRunnerSlot]). It is shown and
+	// withheld with Runner, and absent when the worker never said.
+	RunnerSlot int `json:"runner_slot,omitempty"`
 
 	// JobID is the opaque compatible key; Ref is display text, not an identity.
 	JobID    string               `json:"id"`

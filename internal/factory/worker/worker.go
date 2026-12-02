@@ -230,6 +230,7 @@ func (o Options) slot(ctx context.Context, slot int) {
 			continue
 		}
 		attach := o.Attach
+		attach.Slot = slot + 1
 		if o.Needs != nil {
 			attach.Needs = o.Needs()
 		}

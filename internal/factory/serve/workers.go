@@ -347,7 +347,11 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		// Older workers introduced their machine by name before a separate id existed.
 		body.Machine = body.Name
 	}
-	worker := lease.Worker{Machine: body.Machine, ID: "worker_" + id, Handle: body.Handle, TakesUnassigned: body.TakesUnassigned, Slots: body.Slots}
+	if body.Slot < 0 || body.Slot > api.MaxRunnerSlots {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("slot is one of the runner's slots, 1 to %d", api.MaxRunnerSlots))
+		return
+	}
+	worker := lease.Worker{Machine: body.Machine, ID: "worker_" + id, Handle: body.Handle, TakesUnassigned: body.TakesUnassigned, Slots: body.Slots, Slot: body.Slot}
 	// Live reaps expired leases as a side effect (an asleep one past
 	// AsleepCeiling included), sending their jobs back to the queue before
 	// this attach reads what is held.

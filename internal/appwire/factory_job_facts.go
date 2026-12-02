@@ -38,6 +38,11 @@ const FeatureFactoryJobMergeOffered = "factory.job_merge_offered"
 // matching paths itself. Absent when the step's own who applies.
 const FeatureFactoryJobApproverPath = "factory.job_approver_path"
 
+// FeatureFactoryJobRunnerSlot is announced when a job's read carries
+// runner_slot beside runner: which slot of that computer holds the job
+// ("Runs on build-02 · slot 3"). Absent when the worker never said.
+const FeatureFactoryJobRunnerSlot = "factory.job_runner_slot"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
@@ -45,6 +50,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobRunsOn)
 		hello = withFeature(hello, FeatureFactoryJobMergeOffered)
 		hello = withFeature(hello, FeatureFactoryJobApproverPath)
+		hello = withFeature(hello, FeatureFactoryJobRunnerSlot)
 	}
 	return hello
 }

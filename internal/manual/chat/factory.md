@@ -282,6 +282,10 @@ same person's same computer attaches again, the factory forgets its older
 registrations that have been silent past the runner timeout and hold no job,
 so the list of registrations does not grow without end.
 
+Each slot says which one it is when it attaches, and a job names the slot that
+holds it beside its computer ("Runs on build-02 · slot 3"). A job held by an
+older codeaf that does not say its slot names the computer alone.
+
 Idle Follow PR monitoring uses the factory's background GitHub poll, with no
 execution slot or model turn. New actionable review feedback, failing CI or a
 conflict queues a bounded maintenance pass. Only the worker executing that pass

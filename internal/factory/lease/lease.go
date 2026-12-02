@@ -83,6 +83,9 @@ type Lease struct {
 	// Merge is the commit of a collected merge, kept the same way.
 	Merge  string `json:"merge,omitempty"`
 	Handle string `json:"handle"`
+	// Slot is the slot of its runner the holding worker is, one-based,
+	// recorded when the job is taken; zero when the worker never said.
+	Slot int `json:"slot,omitempty"`
 	// Since is when this hold began. HeartbeatAt is the last renewal. Both
 	// stay on the lease so a restart can still say who is working and when
 	// they were last heard, without a second presence file.
@@ -108,6 +111,9 @@ type Worker struct {
 	Team  bool
 	Solo  bool
 	Slots int
+	// Slot is which of its runner's slots this worker is, one-based; zero
+	// when the worker never said. A lease it takes records it.
+	Slot int
 	// Owners are every handle its person's registrations of this computer go
 	// by (one registered before GitHub and after it): ONE COMPUTER IS ONE CAP
 	// POOL, so the leases of all of them count against Slots. Empty is the
@@ -356,7 +362,7 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 			if _, err := rand.Read(token[:]); err != nil {
 				return false, err
 			}
-			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
+			taken = Lease{ID: "lease_" + hex.EncodeToString(token[:]), Job: it.ID, Worker: worker.ID, Machine: worker.Machine, Handle: worker.Handle, Slot: worker.Slot, Since: now, HeartbeatAt: now, ExpiresAt: now.Add(d.TTL()), ThreadOnly: factory.StoppedByPerson(it) || it.State != factory.StateQueued || paused(it)}
 			if err := d.reserve(doc, worker, &taken, factory.RepoOf(it), stopOnly, writeOnly); errors.Is(err, ErrNoJob) {
 				continue
 			} else {
