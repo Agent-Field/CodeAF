@@ -6093,3 +6093,13 @@ Entries for hello words added by lane w4. Append below this line only.
   a planning quote and a task comment turn in it answer `conflict` with that
   sentence, and making it always on or bringing helpers answers 409. No turn
   runs on the server, so nothing is spent on the organization's key for it.
+- Hello `org_chat_parts`: each row of `factory.org_workstream_chats` may carry
+  `parts: [{part, model}]`, the model each part of the chat uses as the server
+  would run it now. `answer` is what its turns run on: the chat's own model
+  (`org_chat_model`), else the server's one model while it runs agents (the
+  same model `factory.org_agents` rows name). `planning` is what a planning
+  quote prices and runs on: the chat's own model, else the caller's planning
+  model; it is absent when neither is set. A chat with `run_on` names only its
+  own model. A part with no model is left out, and `parts` is absent when no
+  part has one. A server chat keeps no git branch (it works in the
+  workstream's files), so rows carry no branch.

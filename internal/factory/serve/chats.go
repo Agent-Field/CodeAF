@@ -209,6 +209,7 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		return out
 	}
 	agents, _ := h.config.Store.OrgAgents()
+	parts := h.chatPartsFor(ws, person)
 	for _, e := range entries {
 		if !e.IsDir() || !chatIDPattern.MatchString(e.Name()) {
 			continue
@@ -226,7 +227,7 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 			liveTool = liveChatTool(agent)
 		}
 		h.agentDesk.mu.Unlock()
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, Model: m.Model, RunOn: m.RunOn}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, Model: m.Model, RunOn: m.RunOn, Parts: parts(m)}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)

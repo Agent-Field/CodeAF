@@ -27,3 +27,10 @@ func TestOrgChatNewCarriesWhereItRuns(t *testing.T) {
 		t.Fatalf("hello lacks %s", FeatureOrgChatRunOn)
 	}
 }
+
+// An organization engine says its chat rows name each part's model.
+func TestHelloSaysChatRowsNameTheirParts(t *testing.T) {
+	if got := withBigWork3Features(Hello{}, &orgSpaceEngine{}); !slices.Contains(got.Features, FeatureOrgChatParts) {
+		t.Fatalf("hello lacks %s", FeatureOrgChatParts)
+	}
+}

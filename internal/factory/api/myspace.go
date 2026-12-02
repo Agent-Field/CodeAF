@@ -87,7 +87,24 @@ type AgentChat struct {
 	// of their own computers, absent when it runs on the server. Hello
 	// org_chat_run_on.
 	RunOn string `json:"run_on,omitempty"`
+	// Parts are the models the chat's parts use, as the server would run
+	// them now: ChatPartAnswer for its turns, ChatPartPlanning for a planning
+	// quote and its turn. A part with no model is left out. Hello
+	// org_chat_parts.
+	Parts []AgentChatPart `json:"parts,omitempty"`
 }
+
+// AgentChatPart is one part of a chat and the model it uses.
+type AgentChatPart struct {
+	Part  string `json:"part"`
+	Model string `json:"model"`
+}
+
+// The parts a chat names.
+const (
+	ChatPartAnswer   = "answer"
+	ChatPartPlanning = "planning"
+)
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
 // chats there, newest change first.

@@ -15,3 +15,16 @@ func init() {
 		return hello
 	})
 }
+
+// FeatureOrgChatParts says factory.org_workstream_chats rows carry parts:
+// [{part, model}], the model each part of the chat uses.
+const FeatureOrgChatParts = "org_chat_parts"
+
+func init() {
+	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
+		if _, ok := e.(FactoryOrg); ok {
+			hello = withFeature(hello, FeatureOrgChatParts)
+		}
+		return hello
+	})
+}
