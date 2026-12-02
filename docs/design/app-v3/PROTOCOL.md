@@ -4633,6 +4633,10 @@ for the next chat. The engine rechecks the destination each time. Omit the
 remote route and use `agents.create` for a chat on this computer.
 `devices.list` can include `grants_type` for an online peer whose door answered.
 It is that peer's current Type grant to this computer. Unknown grants are absent.
+Hello `devices.self_versions` adds `os_version` ("macOS 15.2", "Ubuntu 24.04.1
+LTS") and `engine` (the build identity) to this computer's own `devices.list`
+row. Other computers' rows do not carry them. An unreadable OS version is
+absent.
 
 Afi answers in `agents.entries`, `entry.added` and the organization agent
 read and event payloads may carry `references: [{kind, id, title}]`. Kinds

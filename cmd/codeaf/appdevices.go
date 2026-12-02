@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/config"
@@ -187,6 +188,7 @@ func (d *appDevices) snapshotState() (appwire.Devices, bool, error) {
 		selfAt = len(view.Devices) - 1
 	}
 	view.Devices[selfAt].Name, view.Devices[selfAt].Platform = devname.Name(d.home), runtime.GOOS
+	view.Devices[selfAt].OSVersion, view.Devices[selfAt].Engine = hostOSVersion(), buildinfo.String()
 	slices.SortFunc(view.Devices, func(a, b appwire.Device) int {
 		return cmp.Or(-cmp.Compare(rank(a.Self), rank(b.Self)), cmp.Compare(rank(a.Removed), rank(b.Removed)), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
