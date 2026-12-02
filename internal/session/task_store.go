@@ -82,6 +82,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/effort"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -271,6 +272,10 @@ type taskRecord struct {
 	// siblings ever saw. Additive: a checkpoint written before it existed decodes
 	// without it and seals exactly as it always did.
 	Frozen string `json:"groundFrozen,omitempty"`
+	// Tests is the node's last worker's test receipts ([TaskNode.tests]), so a
+	// resumed copy still says what its tests said. Absent on a checkpoint
+	// written before they were recorded.
+	Tests []factory.TestCounts `json:"tests,omitempty"`
 	// Family is the checks this node owns for the family it handed out
 	// ([TaskNode.Family]). It is here because the parent's own check is made
 	// after every part is home, which can be a different process from the one
@@ -1442,6 +1447,7 @@ func (n *TaskNode) recordLocked() taskRecord {
 		CheckBase:      n.CheckBase,
 		Universe:       n.Universe,
 		Frozen:         n.Frozen,
+		Tests:          append([]factory.TestCounts(nil), n.tests...),
 		Family:         n.Family,
 		Checks:         n.Checks,
 		FamilyDeclared: n.FamilyDeclared,
@@ -2409,6 +2415,7 @@ func restoreNode(graph *TaskGraph, record taskRecord) *TaskNode {
 		CheckBase:      record.CheckBase,
 		Universe:       record.Universe,
 		Frozen:         record.Frozen,
+		tests:          record.Tests,
 		Family:         record.Family,
 		Checks:         record.Checks,
 		FamilyDeclared: record.FamilyDeclared,
