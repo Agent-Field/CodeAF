@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // ── AN ORGANIZATION'S TEAMS AND WORKSTREAMS ─────────────────────────────────
@@ -178,6 +180,7 @@ type OrgWorkstream struct {
 	TaskHeadings []string `json:"task_headings,omitempty"`
 	OrgWorkstreamSummary
 	Purpose   string            `json:"purpose"`
+	ReviewOn  string            `json:"review_on,omitempty"`
 	Pages     []OrgPage         `json:"pages"`
 	Decisions []OrgDecision     `json:"decisions"`
 	Sources   []OrgSource       `json:"sources"`
@@ -311,11 +314,14 @@ type OrgWorkstreamCreateParams struct {
 // OrgWorkstreamPatch is any subset of a workstream's fields. A list sent
 // replaces the list kept, and [] empties it; a field left out is unchanged.
 type OrgWorkstreamPatch struct {
-	FoldInto  string         `json:"fold_into,omitempty"`
-	Unfold    string         `json:"unfold,omitempty"`
-	Name      *string        `json:"name,omitempty"`
-	Purpose   *string        `json:"purpose,omitempty"`
-	Stage     *string        `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the next review day (YYYY-MM-DD); "" clears it. Hello
+	// org_workstream_review_on.
+	ReviewOn  *string        `json:"review_on,omitempty"`
 	Pages     *[]OrgPage     `json:"pages,omitempty"`
 	Decisions *[]OrgDecision `json:"decisions,omitempty"`
 	Sources   *[]OrgSource   `json:"sources,omitempty"`
@@ -705,6 +711,13 @@ func init() {
 		}
 		if p.Rev < 1 {
 			return OrgRequest{}, Errorf(CodeBadParams, "rev is required: the rev the workstream was read at")
+		}
+		if p.ReviewOn != nil {
+			day, err := factory.ReviewDay(*p.ReviewOn)
+			if err != nil {
+				return OrgRequest{}, Errorf(CodeBadParams, "%s", err.Error())
+			}
+			p.ReviewOn = &day
 		}
 		if p.Name != nil {
 			name, err := orgName(*p.Name)

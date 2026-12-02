@@ -1,7 +1,9 @@
 package factory
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -25,8 +27,8 @@ type OrgWorkstream struct {
 	// AgentPause, when set, holds the project agent's future work: no task
 	// run, agent turn or order run starts until it is resumed. Work already
 	// running goes on (Stop ends it).
-	AgentPause *AgentPause `json:"agent_pause,omitempty"`
-	TaskHeadings           []string        `json:"task_headings,omitempty"`
+	AgentPause   *AgentPause `json:"agent_pause,omitempty"`
+	TaskHeadings []string    `json:"task_headings,omitempty"`
 	// Glyph and Color are the project's saved mark choices, when set.
 	Glyph string          `json:"glyph,omitempty"`
 	Color string          `json:"color,omitempty"`
@@ -51,12 +53,15 @@ type OrgWorkstream struct {
 	Space bool `json:"space,omitempty"`
 	// Agents are the agents this workstream lists under People and rules ›
 	// Agents (org_agent.go): links, never copies. Only these may be its doers.
-	Agents    []WorkstreamAgentLink `json:"agents,omitempty"`
-	Purpose   string                `json:"purpose"`
-	Pages     []WorkstreamPage      `json:"pages"`
-	Decisions []WorkstreamDecision  `json:"decisions"`
-	Sources   []WorkstreamSource    `json:"sources"`
-	Links     []string              `json:"links"`
+	Agents  []WorkstreamAgentLink `json:"agents,omitempty"`
+	Purpose string                `json:"purpose"`
+	// ReviewOn is the day its people next review where it stands, as
+	// YYYY-MM-DD; "" is none set ([ReviewDay]).
+	ReviewOn  string               `json:"review_on,omitempty"`
+	Pages     []WorkstreamPage     `json:"pages"`
+	Decisions []WorkstreamDecision `json:"decisions"`
+	Sources   []WorkstreamSource   `json:"sources"`
+	Links     []string             `json:"links"`
 	// Jobs are the factory jobs on this server that belong to the workstream,
 	// by id, in the order they were added. A job belongs to at most one
 	// workstream: adding it to another takes it out of the first.
@@ -176,4 +181,17 @@ func (w *OrgWorkstream) FoldShares() {
 type AgentPause struct {
 	By PersonRef `json:"by"`
 	At string    `json:"at"`
+}
+
+// ReviewDay is a review date as kept: a calendar day written YYYY-MM-DD, or
+// "" to clear it.
+func ReviewDay(day string) (string, error) {
+	day = strings.TrimSpace(day)
+	if day == "" {
+		return "", nil
+	}
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return "", errors.New("review_on is a day written YYYY-MM-DD, or empty to clear it")
+	}
+	return day, nil
 }

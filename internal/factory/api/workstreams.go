@@ -103,7 +103,10 @@ type WorkstreamSummary struct {
 type Workstream struct {
 	TaskHeadings []string `json:"task_headings,omitempty"`
 	WorkstreamSummary
-	Purpose   string               `json:"purpose"`
+	Purpose string `json:"purpose"`
+	// ReviewOn is the next review day, YYYY-MM-DD. Hello
+	// org_workstream_review_on.
+	ReviewOn  string               `json:"review_on,omitempty"`
 	Pages     []WorkstreamPage     `json:"pages"`
 	Decisions []WorkstreamDecision `json:"decisions"`
 	Sources   []WorkstreamSource   `json:"sources"`
@@ -245,11 +248,13 @@ type WorkstreamAppearance struct {
 // WorkstreamPatch is PATCH /v1/workstreams/{id}'s body: any subset, and an
 // array that is sent replaces the one kept.
 type WorkstreamPatch struct {
-	FoldInto  string                `json:"fold_into,omitempty"`
-	Unfold    string                `json:"unfold,omitempty"`
-	Name      *string               `json:"name,omitempty"`
-	Purpose   *string               `json:"purpose,omitempty"`
-	Stage     *string               `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the next review day (YYYY-MM-DD); "" clears it.
+	ReviewOn  *string               `json:"review_on,omitempty"`
 	Pages     *[]WorkstreamPage     `json:"pages,omitempty"`
 	Decisions *[]WorkstreamDecision `json:"decisions,omitempty"`
 	Sources   *[]WorkstreamSource   `json:"sources,omitempty"`

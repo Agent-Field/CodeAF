@@ -338,6 +338,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],
 		Purpose:           ws.Purpose,
+		ReviewOn:          ws.ReviewOn,
 		Pages:             nonNil(ws.Pages),
 		Decisions:         nameDecisions(nonNil(ws.Decisions), nameOf),
 		Sources:           nonNil(ws.Sources),
@@ -652,6 +653,13 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		if body.Stage != nil {
 			cur.Stage = *body.Stage
 		}
+		if body.ReviewOn != nil {
+			day, err := factory.ReviewDay(*body.ReviewOn)
+			if err != nil {
+				return nil, err
+			}
+			cur.ReviewOn = day
+		}
 		if body.Pages != nil {
 			cur.Pages = stampPages(*body.Pages, before.Pages, v.Handle, now)
 		}
@@ -730,7 +738,7 @@ func patchedFields(body api.WorkstreamPatch) string {
 	for _, f := range []struct {
 		name string
 		sent bool
-	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil},
+	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil}, {"review_on", body.ReviewOn != nil},
 		{"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
 		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}} {
 		if f.sent {

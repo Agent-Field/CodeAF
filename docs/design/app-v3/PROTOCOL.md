@@ -5649,6 +5649,12 @@ person with no password yet, which sets their first one.
 
 ### Workstream Fold and imported files
 
+Hello `org_workstream_review_on` adds `review_on` to a workstream read. It is
+the next day on which the workstream's people review where it stands, written
+`YYYY-MM-DD`. `factory.org_workstream_update` sets it with `review_on`, and
+`""` clears it. Any other spelling is `bad_params`. It is a date the people
+choose. Nothing runs on that day.
+
 `factory.org_workstream_update` accepts `fold_into` (destination workstream id),
 or `unfold` (the source id, on the destination). Fold requires governance on both
 workstreams. The response is the destination after Fold, or the restored source
