@@ -140,6 +140,8 @@ type RepoInfo struct {
 	// OpenIssues is how many issues are open, WITHOUT pull requests, and nil
 	// when GitHub did not say: never 0 in place of an answer.
 	OpenIssues *int
+	// Language is GitHub's primary language for it, "" when GitHub names none.
+	Language string
 }
 
 // CheckState is what the checks on one commit add up to.
@@ -648,6 +650,7 @@ func (c *client) Repos(ctx context.Context) ([]RepoInfo, error) {
 			Private  bool      `json:"private"`
 			PushedAt time.Time `json:"pushed_at"`
 			Open     *int      `json:"open_issues_count"`
+			Language *string   `json:"language"`
 		}
 		if err := json.Unmarshal(body, &rows); err != nil {
 			return nil, err
@@ -657,7 +660,11 @@ func (c *client) Repos(ctx context.Context) ([]RepoInfo, error) {
 			if r.Open != nil {
 				open = *r.Open
 			}
-			out = append(out, RepoInfo{Full: r.FullName, Name: r.Name, Owner: r.Owner.Login, Private: r.Private, Pushed: r.PushedAt, Open: open})
+			lang := ""
+			if r.Language != nil {
+				lang = *r.Language
+			}
+			out = append(out, RepoInfo{Full: r.FullName, Name: r.Name, Owner: r.Owner.Login, Private: r.Private, Pushed: r.PushedAt, Open: open, Language: lang})
 		}
 		if len(rows) < 100 {
 			break

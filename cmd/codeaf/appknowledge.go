@@ -60,7 +60,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		}
 	}
 	for _, p := range s.Pages {
-		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}, Links: len(p.Links)}
 		for _, e := range p.Evidence {
 			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil {
 				previous, _ := time.Parse(time.RFC3339Nano, h.UpdatedAt)
@@ -151,7 +151,30 @@ func (b *appBackend) KnowledgeEdit(p appwire.KnowledgeMutation) (appwire.Knowled
 		return appwire.KnowledgeRevision{}, libraryError(err)
 	}
 	b.libraryChanged()
-	return appwire.KnowledgeRevision{Revision: page.Revision}, nil
+	out := appwire.KnowledgeRevision{Revision: page.Revision}
+	if p.Accept {
+		out = b.acceptAfterEdit(p.ID, page.Revision)
+	}
+	return out, nil
+}
+
+// acceptAfterEdit accepts the page just saved, in Review. The edit stands
+// whatever happens: a page the edit left outside Review (no longer learned,
+// or in conflict) answers accepted false and the saved revision.
+func (b *appBackend) acceptAfterEdit(id, revision string) appwire.KnowledgeRevision {
+	out := appwire.KnowledgeRevision{Revision: revision}
+	r, err := b.library().ReviewPages(knowledge.ReviewRequest{Decision: knowledge.ReviewAccepted, Pages: []knowledge.ReviewTarget{{ID: id, Revision: revision}}})
+	if err != nil {
+		return out
+	}
+	b.libraryChanged()
+	out.Accepted = true
+	for _, p := range r.Pages {
+		if p.ID == id && p.Revision != "" {
+			out.Revision = p.Revision
+		}
+	}
+	return out
 }
 func (b *appBackend) KnowledgeRename(p appwire.KnowledgeRename) (appwire.KnowledgeRevision, error) {
 	v := b.library()

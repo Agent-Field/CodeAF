@@ -29,6 +29,15 @@ import (
 // FeatureOrgLibrary is the hello word, exactly as the desk reads it.
 const FeatureOrgLibrary = "org_library"
 
+// FeatureOrgLibraryLinks: each org Library page, listed or read, carries
+// links, how many links its words make.
+const FeatureOrgLibraryLinks = "org_library_links"
+
+// FeatureOrgLibraryFolders: org Library pages carry folder (collection, then
+// topic), add and set take folder, and the list carries collections and
+// pending.
+const FeatureOrgLibraryFolders = "org_library_folders"
+
 // OrgLibraryPageParams names one page.
 type OrgLibraryPageParams struct {
 	OrgConn
@@ -43,6 +52,9 @@ type OrgLibraryAddParams struct {
 	Body           string `json:"body"`
 	FromWorkstream string `json:"from_workstream,omitempty"`
 	FromFile       string `json:"from_file,omitempty"`
+	// Folder files the page: a collection, then a topic. Hello
+	// org_library_folders.
+	Folder []string `json:"folder,omitempty"`
 }
 
 // OrgLibrarySetParams changes what is sent.
@@ -51,6 +63,8 @@ type OrgLibrarySetParams struct {
 	Page  string  `json:"page"`
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// Folder refiles the page; [] unfiles it. Hello org_library_folders.
+	Folder *[]string `json:"folder,omitempty"`
 }
 
 func orgLibraryPath(page string) (string, error) {
@@ -67,6 +81,8 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgLibrary)
+		hello = withFeature(hello, FeatureOrgLibraryLinks)
+		hello = withFeature(hello, FeatureOrgLibraryFolders)
 		hello = withFeature(hello, FeatureOrgLibraryQuestions)
 		hello = withFeature(hello, FeatureOrgSkillsCatalog)
 		hello = withFeature(hello, FeatureOrgSkillsRead)
@@ -85,7 +101,10 @@ func init() {
 		return OrgRequest{Method: http.MethodGet, Path: path}, err
 	})
 	methods["factory.org_library_add"] = orgMethod[OrgLibraryAddParams, json.RawMessage]("factory.org_library_add", func(p OrgLibraryAddParams) (OrgRequest, error) {
-		body := map[string]string{"title": p.Title, "body": p.Body}
+		body := map[string]any{"title": p.Title, "body": p.Body}
+		if len(p.Folder) != 0 {
+			body["folder"] = p.Folder
+		}
 		if p.FromWorkstream != "" {
 			body["from_workstream"] = p.FromWorkstream
 		}
@@ -99,7 +118,14 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		body := map[string]*string{}
+		body := map[string]any{}
+		if p.Folder != nil {
+			folder := *p.Folder
+			if folder == nil {
+				folder = []string{}
+			}
+			body["folder"] = folder
+		}
 		if p.Title != nil {
 			body["title"] = p.Title
 		}
@@ -107,7 +133,7 @@ func init() {
 			body["body"] = p.Body
 		}
 		if len(body) == 0 {
-			return OrgRequest{}, Errorf(CodeBadParams, "send title or body")
+			return OrgRequest{}, Errorf(CodeBadParams, "send title, body or folder")
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: body}, nil
 	})

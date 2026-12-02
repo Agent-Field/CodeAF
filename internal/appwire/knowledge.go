@@ -30,6 +30,8 @@ type KnowledgeHead struct {
 	// chats", and a person can remove it.
 	FromChats bool     `json:"from_chats,omitempty"`
 	Sections  []string `json:"sections"`
+	// Links is how many pages this page links to. Hello knowledge.link_counts.
+	Links int `json:"links"`
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
@@ -53,6 +55,9 @@ type KnowledgeSnapshot struct {
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`
+	// Accepted is set when knowledge.edit's accept also accepted the saved
+	// page in Review. Hello knowledge.edit_accept.
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 // KnowledgeCapture keeps words in the Library. Its first form is a passage
@@ -112,6 +117,9 @@ type KnowledgeMutation struct {
 	ID       string `json:"id"`
 	Revision string `json:"revision"`
 	Markdown string `json:"markdown"`
+	// Accept, on knowledge.edit, accepts the page in Review right after the
+	// edit is saved (Edit, then accept). Hello knowledge.edit_accept.
+	Accept bool `json:"accept,omitempty"`
 }
 type KnowledgeRename struct {
 	ID       string `json:"id"`
@@ -157,6 +165,10 @@ type knowledgeFileSearch interface {
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(withFeature(h, FeatureKnowledgeRecallEstimate), FeatureKnowledgeRecallSpans)
+		h = withFeature(h, FeatureKnowledgeLinkCounts)
+		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
+		h = withFeature(h, FeatureKnowledgeEditAccept)
+		h = withFeature(h, FeatureKnowledgeRecallShortOf)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)

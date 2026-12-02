@@ -632,11 +632,15 @@ type Job struct {
 	// job. Labels is the source's labels as a reader filters on them, with
 	// `node:<node>` for an AgentField job ([factory.JobLabels]); absent when
 	// there are none. Both are read facts: a worker's report never sends them.
-	Origin        *factory.JobOrigin `json:"origin,omitempty"`
-	Labels        []string           `json:"labels,omitempty"`
-	RepoURL       string             `json:"repo_url,omitempty"`
-	Route         *JobRoute          `json:"route,omitempty"`
-	RouteDeclined []RouteDeclined    `json:"route_declined,omitempty"`
+	Origin *factory.JobOrigin `json:"origin,omitempty"`
+	// StartedBy is who or what started the job ([factory.JobStartedBy]): a
+	// person's handle, or the trigger, rule or source for a job no person
+	// started. A read fact. Hello word `factory.job_started_by`.
+	StartedBy     *factory.JobStarter `json:"started_by,omitempty"`
+	Labels        []string            `json:"labels,omitempty"`
+	RepoURL       string              `json:"repo_url,omitempty"`
+	Route         *JobRoute           `json:"route,omitempty"`
+	RouteDeclined []RouteDeclined     `json:"route_declined,omitempty"`
 	// StepsDone of StepsTotal is how far the job is ([factory.StepCount]): THE
 	// ONE STEP COUNT, which the Brief's own steps_done and steps_total read
 	// too. A skipped step counts for neither. Hello word `factory.job_steps`.

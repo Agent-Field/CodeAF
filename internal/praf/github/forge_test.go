@@ -140,7 +140,7 @@ func TestReposPagesAndSorts(t *testing.T) {
 			_, _ = w.Write([]byte(b.String()))
 			return
 		}
-		_, _ = w.Write([]byte(`[{"full_name":"o/new","name":"new","owner":{"login":"o"},"private":true,"pushed_at":"2026-10-01T00:00:00Z","open_issues_count":12}]`))
+		_, _ = w.Write([]byte(`[{"full_name":"o/new","name":"new","owner":{"login":"o"},"private":true,"pushed_at":"2026-10-01T00:00:00Z","open_issues_count":12,"language":"TypeScript"}]`))
 	}))
 	defer srv.Close()
 	repos, err := testClient(srv.URL, "tok").Repos(context.Background())
@@ -150,6 +150,10 @@ func TestReposPagesAndSorts(t *testing.T) {
 	// open_issues_count is carried, and a row that leaves it out says -1.
 	if repos[0].Open != 12 || repos[1].Open != -1 {
 		t.Fatalf("open counts %d and %d, want 12 and -1", repos[0].Open, repos[1].Open)
+	}
+	// GitHub's primary language is carried; a row without one says "".
+	if repos[0].Language != "TypeScript" || repos[1].Language != "" {
+		t.Fatalf("languages %q and %q", repos[0].Language, repos[1].Language)
 	}
 }
 

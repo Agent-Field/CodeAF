@@ -187,3 +187,31 @@ func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
 		t.Fatalf("removing the lead must clear it: %+v", team)
 	}
 }
+
+func TestATeamTakesRequestsIntoAWorkstreamItOwns(t *testing.T) {
+	f, priya, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+	var ws api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 200, &ws)
+
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 409, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", priya, api.TeamIntake{Workstream: ws.ID}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: "ws_nope"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID, Receiver: "raj"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID, Receiver: "priya"}, 200, &team)
+	if team.Intake == nil || team.Intake.Receiver != "priya" {
+		t.Fatalf("intake: %+v", team.Intake)
+	}
+	var sent api.RequestSent
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 201, &sent)
+	if sent.WS != ws.ID || sent.Owner.ID != "priya" {
+		t.Fatalf("sent: %+v", sent)
+	}
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &team)
+	if team.Intake == nil || team.Intake.Receiver != "" {
+		t.Fatalf("receiver must leave with the member: %+v", team.Intake)
+	}
+}
