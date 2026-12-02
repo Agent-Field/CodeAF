@@ -3476,6 +3476,17 @@ ran the tests itself keeps the cases of the measured `go test` whose counts
 it reports (a failure's `where` comes from that command's own output); a
 fanned-out step's copies carry no cases yet.
 
+Under hello `factory.round_model_costs`, a line in `steps[].rounds[]` also
+carries `model_costs: [{model, usd}]`: what each model that answered a priced
+call in that try cost, dearest first (then by name). The factory keeps it per
+step and round as the worker books each call, so it is real spend, never an
+estimate. The models can sum to less than the try's share of the step's
+`cost`: spend whose answering model is not known (a check command's, or a
+receipt with no model) is in `cost` only. It is absent on a try with no priced
+call and on tries recorded before the factory kept it. A worker sends the table
+as `steps[].round_model_costs` only to a factory that admits it on the pulled
+job (`round_model_costs`); report lines never carry it.
+
 Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
 {done, total}` while it fans out (a step whose `fanout` is `per-file`,
 `per-finding` or `per-claim`): of the copies the step's conversation handed

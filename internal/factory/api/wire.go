@@ -998,6 +998,18 @@ type RoundLine struct {
 	// failure's file:line. At most factory.TestCasesMost, failures first;
 	// tests gives the whole totals. Absent when the output named none.
 	Cases []factory.TestCase `json:"cases,omitempty"`
+	// ModelCosts is what each answering model cost in this try (hello
+	// factory.round_model_costs), dearest first. The models can sum to less
+	// than the try's cost: spend whose answering model is not known is in the
+	// step's cost only. Absent on tries recorded before it was kept. A
+	// worker's report never carries it.
+	ModelCosts []RoundModelCost `json:"model_costs,omitempty"`
+}
+
+// RoundModelCost is one answering model's dollars in one try.
+type RoundModelCost struct {
+	Model string  `json:"model"`
+	USD   float64 `json:"usd"`
 }
 
 // Can is which verbs this caller may use on this job. It follows the

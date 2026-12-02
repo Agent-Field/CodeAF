@@ -135,7 +135,7 @@ var Lost = map[string]string{
 	"Stage.OldGate":                "read into approve steps on load and never in memory",
 	"Stage.OldGateWhen":            "read into approve steps on load and never in memory",
 	"Phase.RoundCosts":             "worker admission carries the complete round table; readers get only its sum as step.cost",
-	"Phase.RoundModelCosts":        "worker admission carries the complete table so a revived step keeps adding to it; readers do not get it yet",
+	"Phase.RoundModelCosts":        "readers get each finished try's share as rounds[].model_costs; worker admission carries the complete table so a revived step keeps adding to it",
 	"Phase.RetryModel":             "worker admission carries the approved model for a quoted execution",
 	"Phase.Carry":                  "the runner's own inbox for a resumed step; no surface reads it",
 	"Phase.Result":                 "a reader's job carries Files, Output (step result), Spent (step cost), Tests and Model; the rest is the runner's revival state, which only the worker's pull carries (WorkerJob)",
@@ -1410,6 +1410,7 @@ func runStep(s Step, p factory.Phase) Step {
 	s.At, s.StartedAt = timeOrNil(p.At), timeOrNil(p.Started)
 	s.Failure = failureWireOrNil(p.Failure)
 	s.Rounds = roundsWire(p.Rounds)
+	withRoundModelCosts(s.Rounds, p.RoundModelCosts)
 	if p.Passed != nil && p.State == factory.PhaseDone {
 		s.Passed = &StepPassed{By: p.Passed.By, Handle: p.Passed.Handle, Why: p.Passed.Why, Rule: p.Passed.Rule}
 	} else if a := p.Accepted; a != nil && p.State == factory.PhaseDone {
@@ -1464,6 +1465,33 @@ func clearTryResults(lines []RoundLine) {
 		// A try's test counts are the factory's to keep from the result it
 		// folds, as its word is.
 		lines[i].Result, lines[i].Reason, lines[i].Tests, lines[i].Cases = "", "", nil, nil
+		// The table crosses on its own, admitted (StepReport.RoundModelCosts).
+		lines[i].ModelCosts = nil
+	}
+}
+
+// withRoundModelCosts puts each finished try's model costs on its line
+// ([factory.Phase.RoundModelCosts]), dearest first and by name between equals.
+func withRoundModelCosts(lines []RoundLine, costs map[int]map[string]float64) {
+	for i := range lines {
+		models := costs[lines[i].Round]
+		if len(models) == 0 {
+			continue
+		}
+		out := make([]RoundModelCost, 0, len(models))
+		for model, usd := range models {
+			out = append(out, RoundModelCost{Model: model, USD: usd})
+		}
+		slices.SortFunc(out, func(a, b RoundModelCost) int {
+			if a.USD != b.USD {
+				if a.USD > b.USD {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Model, b.Model)
+		})
+		lines[i].ModelCosts = out
 	}
 }
 

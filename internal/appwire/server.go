@@ -328,6 +328,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryRunnerModelFeature(hello, engine)
 	hello = withFactoryRoundTestsFeature(hello, engine)
 	hello = withFactoryRoundTestCasesFeature(hello, engine)
+	hello = withFactoryRoundModelCostsFeature(hello, engine)
 	hello = withFactoryReadFeature(hello, engine)
 	hello = withFactoryEstimateNewFeature(hello, engine)
 	hello = withFactoryJobBriefFeature(hello, engine)
