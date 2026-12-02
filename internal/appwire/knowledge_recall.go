@@ -11,6 +11,10 @@ import (
 const FeatureKnowledgeRecallEstimate = "knowledge.recall_estimate"
 const FeatureOrgKnowledgeRecall = "org.library.recall"
 
+// FeatureKnowledgeRecallRead names an engine whose recall answers (Personal
+// and organization) carry read: the pages and sections actually sent.
+const FeatureKnowledgeRecallRead = "knowledge.recall_read"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

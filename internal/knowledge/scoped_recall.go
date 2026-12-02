@@ -61,6 +61,33 @@ type RecallResult struct {
 	Abstain   bool             `json:"abstain"`
 	Citations []RecallCitation `json:"citations"`
 	Model     string           `json:"model"`
+	// Read is the population the answer was drawn from: every page and
+	// section actually sent to the model, in the order sent. It is what an
+	// abstention looked at, and it is the engine's record, never the
+	// model's. Hello feature knowledge.recall_read.
+	Read []RecallRead `json:"read,omitempty"`
+}
+
+// RecallRead is one page's sections that a recall sent.
+type RecallRead struct {
+	Page       string   `json:"page"`
+	SectionIDs []string `json:"section_ids"`
+}
+
+// recallRead groups the sections sent by page, keeping the order sent.
+func recallRead(sections []RecallSection) []RecallRead {
+	var out []RecallRead
+	at := map[string]int{}
+	for _, s := range sections {
+		i, ok := at[s.Page]
+		if !ok {
+			i = len(out)
+			at[s.Page] = i
+			out = append(out, RecallRead{Page: s.Page, SectionIDs: []string{}})
+		}
+		out[i].SectionIDs = append(out[i].SectionIDs, s.SectionID)
+	}
+	return out
 }
 
 type RecallSection struct {
@@ -103,6 +130,7 @@ func DecodeRecallResult(raw, model string, sections []RecallSection) (RecallResu
 		out.Answer = ""
 	}
 	out.Model = model
+	out.Read = recallRead(sections)
 	if out.Citations == nil {
 		out.Citations = []RecallCitation{}
 	}

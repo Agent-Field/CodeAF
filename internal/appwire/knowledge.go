@@ -195,6 +195,7 @@ const FeatureKnowledgeInputsBySource = "knowledge.inputs_by_source"
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(h, FeatureKnowledgeRecallEstimate)
+		h = withFeature(h, FeatureKnowledgeRecallRead)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)
