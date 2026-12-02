@@ -344,6 +344,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryRoutesFeature(hello, engine)
 	hello = withFactoryAISearchFeature(hello, engine)
 	hello = withFactoryLibraryFeature(hello, engine)
+	hello = withFactoryPipelineStartersFeature(hello, engine)
 	hello = withFactorySpendingFeature(hello, engine)
 	hello = withFactoryOutboxFeature(hello, engine)
 	hello = withFactoryGoAheadFeature(hello, engine)

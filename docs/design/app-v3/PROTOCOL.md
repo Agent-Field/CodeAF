@@ -891,6 +891,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
 | `factory.me` | `in.FactoryRef` | `FactoryMe` |
+| `factory.pipeline_starters` | `in.FactoryRef` | `FactoryPipelineStarters` |
 | `factory.people` | `in.FactoryRef` | `People` |
 | `factory.policy_get` | `in.FactoryPolicyGetParams` | `Policy` |
 | `factory.policy_set` | `in.FactoryPolicySetParams` | `Policy` |
@@ -2891,6 +2892,15 @@ repository the work is on". `factory.job_start {pipeline}` is taken by a job
 queued and not yet taken: its steps are replaced and its run laid out again
 on them; only a job that ran is `conflict` "This job has already run, so it
 keeps its steps."
+
+Pipeline starters (hello `factory.pipeline_starters`, EF3). An engine that
+keeps a factory pipeline library also answers `factory.pipeline_starters`
+`{factory}` with `{starters: [{name, title, about, steps[], edit}]}`: the
+pipelines codeaf suggests (`bugfix`, `feature`, `docs-update`), each made of
+shipped steps only. `edit` is the `add_pipeline` edit to send in
+`factory.library_preview`'s `edits`; adding it stays `factory.library_set`,
+the operator's. The built-in `issue` pipeline is always there and is not a
+starter. The method reads nothing and asks no one.
 
 An engine whose hello carries the feature `factory.library` serves the
 factory's PIPELINE LIBRARY: named pipelines and the step definitions they use,
