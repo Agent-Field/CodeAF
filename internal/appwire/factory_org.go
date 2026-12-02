@@ -293,6 +293,9 @@ type OrgTeamMemberParams struct {
 type OrgTeamIntake struct {
 	Workstream string `json:"workstream"`
 	Receiver   string `json:"receiver,omitempty"`
+	// Review holds each request for the team's lead (else its receiver) to
+	// take or turn down. Hello org_team_intake_review.
+	Review bool `json:"review,omitempty"`
 }
 
 // OrgTeamIntakeParams sets a team's intake; an empty workstream ends it.
@@ -301,6 +304,7 @@ type OrgTeamIntakeParams struct {
 	Team       string `json:"team"`
 	Workstream string `json:"workstream"`
 	Receiver   string `json:"receiver,omitempty"`
+	Review     bool   `json:"review,omitempty"`
 }
 
 // OrgTeamRequestParams sends a request to a team, as
@@ -722,16 +726,23 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		body := map[string]string{"workstream": strings.TrimSpace(p.Workstream)}
-		if body["workstream"] != "" {
-			if body["workstream"], err = orgSegment("workstream", body["workstream"]); err != nil {
+		body := map[string]any{}
+		ws := strings.TrimSpace(p.Workstream)
+		if ws != "" {
+			if ws, err = orgSegment("workstream", ws); err != nil {
 				return OrgRequest{}, err
 			}
 		}
+		body["workstream"] = ws
 		if strings.TrimSpace(p.Receiver) != "" {
-			if body["receiver"], err = orgHandle(p.Receiver); err != nil {
+			receiver, err := orgHandle(p.Receiver)
+			if err != nil {
 				return OrgRequest{}, err
 			}
+			body["receiver"] = receiver
+		}
+		if p.Review {
+			body["review"] = true
 		}
 		return OrgRequest{Method: http.MethodPut, Path: path + "/intake", Body: body}, nil
 	}), team)

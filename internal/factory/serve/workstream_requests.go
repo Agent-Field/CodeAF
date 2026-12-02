@@ -79,12 +79,13 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
 		return
 	}
-	h.sendRequest(w, r, v, ws, nil)
+	h.sendRequest(w, r, v, ws, nil, nil)
 }
 
 // sendRequest makes the request task in ws, owned by receiver when one is
-// given (a team's intake receiver), else by ws's owner of incoming work.
-func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, ws factory.OrgWorkstream, receiver *factory.TaskOwner) {
+// given (a team's intake receiver), else by ws's owner of incoming work. A
+// team's review holds it on an Ask to its reviewer.
+func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, ws factory.OrgWorkstream, receiver *factory.TaskOwner, hold *teamHold) {
 	var body factory.TaskRequest
 	if !h.decode(w, r, &body, false) {
 		return
@@ -109,6 +110,7 @@ func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, 
 	}
 	now := h.clock().UTC()
 	var made factory.WorkstreamTask
+	var held factory.WorkstreamTaskEvent
 	jobs, err := h.workstreamJobs(r, ws)
 	if h.failed(w, err) {
 		return
@@ -129,6 +131,9 @@ func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, 
 		// A person's request carries their words; an agent's or a bot's does
 		// not, nor one whose client says Afi wrote it.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
+		if hold != nil {
+			made, held = factory.HoldTeamRequest(made, hold.team, hold.reviewer, h.newTaskID("te_"), now)
+		}
 		if err := tw.Put(made, 0); err != nil {
 			return err
 		}
@@ -139,6 +144,11 @@ func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, 
 		stamp := now.Format("2006-01-02T15:04:05.999999999Z07:00")
 		if err := tw.Append(ws.ID, factory.WorkstreamTaskEvent{ID: h.newTaskID("te_")(), Task: made.ID, At: stamp, By: by, Kind: factory.TaskEventRequestNote, Text: said}); err != nil {
 			return err
+		}
+		if hold != nil {
+			if err := tw.Append(ws.ID, held); err != nil {
+				return err
+			}
 		}
 		// The task it came from says where the request went: one line, never
 		// the receiving workstream's work.

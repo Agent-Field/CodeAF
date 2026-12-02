@@ -1911,6 +1911,9 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	if IsInviteChaseAsk(ask) {
 		t = answerInviteChase(t, option, who)
 	}
+	if IsTeamReviewAsk(ask) {
+		t = answerTeamReview(t, option)
+	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
 	ch := TaskChange{Task: t, Events: []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventAnswered, Text: text, Option: option, Question: ask.Title, Answer: strings.TrimSpace(strings.Join(nonEmpty(chose, words), " · "))}}}
 	d, kept := answerDecision(t, ask, opt, words, who, "dc_"+newID(), now)

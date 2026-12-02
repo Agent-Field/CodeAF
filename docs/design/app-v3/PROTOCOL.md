@@ -1071,6 +1071,12 @@ the team clears it; each team carries `intake: {workstream, receiver?}` when set
 rules (404 when the sender may not request into it), owned by the receiver; 409 when
 the team takes no requests (no intake, or its workstream was archived or moved to
 another owner);
+`factory.team_intake_set` also takes `review` (hello word `org_team_intake_review`; the
+intake carries `review: true` when set): every request sent to the team is then held
+in `needs` on one Ask (`ask_team_review_…`, "Take this request?") decided by the
+team's lead, else its receiver, else the workstream's person owner of incoming work;
+`take` puts it back where it was and `decline` makes it `wont_do`. A team that reviews
+with nobody to review answers `factory.team_request` 409, never letting one through;
 `factory.team_lead_set {team, lead}` `PUT /v1/teams/{id}/lead` (hello word `org_team_lead`; the lead is one of the team's members, `""` is none, operator only, a non-member is 422; removing the lead from the team clears it, and each team carries `lead` when set);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
