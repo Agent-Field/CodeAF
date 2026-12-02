@@ -45,3 +45,33 @@ func TestOrgChatSearchReadsOnlyTheCallersChats(t *testing.T) {
 		t.Fatalf("hits = %+v", out.Hits)
 	}
 }
+
+// Another person's chat is searched only once it is shared with the caller,
+// and its hits name its owner.
+func TestOrgChatSearchReadsChatsSharedWithTheCaller(t *testing.T) {
+	o := newWSOrg(t)
+	ws, _ := chatsSharedWorkstream(t, o)
+	chat := contractChat(t, o, ws, "")
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	line, _ := json.Marshal(api.AgentEntry{Seq: 1, At: now, Kind: "person", By: "santosh", Text: "the pantry Rollout"})
+	if err := os.WriteFile(filepath.Join(o.h.chatDir(ws, "santosh", chat.ID), agentEntriesFile), append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/searchref/workstreams/" + ws + "/messages?q=rollout"
+	var before api.OrgChatSearch
+	o.do(t, "abir", "GET", path, -1, nil, 200, &before)
+	if len(before.Hits) != 0 {
+		t.Fatalf("a private chat was searched: %+v", before.Hits)
+	}
+	o.do(t, "santosh", "POST", "/v1/resources/chat/"+chat.ID+"/grants", -1, personGrant("abir", "view"), 201, nil)
+	var after api.OrgChatSearch
+	o.do(t, "abir", "GET", path, -1, nil, 200, &after)
+	if len(after.Hits) != 1 || after.Hits[0].Owner != "santosh" {
+		t.Fatalf("shared hits = %+v", after.Hits)
+	}
+	var mia api.OrgChatSearch
+	o.do(t, "mia", "GET", path, -1, nil, 200, &mia)
+	if len(mia.Hits) != 0 {
+		t.Fatalf("a chat shared with abir reached mia: %+v", mia.Hits)
+	}
+}

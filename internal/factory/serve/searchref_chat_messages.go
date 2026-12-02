@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -26,7 +28,7 @@ const (
 // one project. It reads only the caller's seats, honours the same memory
 // expiry searchRefMessage honours, and answers excerpts, never whole turns.
 func (h *Handler) searchRefChatMessages(w http.ResponseWriter, r *http.Request) {
-	ws, _, ok := h.findWorkstream(w, r)
+	ws, v, ok := h.findWorkstream(w, r)
 	if !ok {
 		return
 	}
@@ -41,22 +43,44 @@ func (h *Handler) searchRefChatMessages(w http.ResponseWriter, r *http.Request) 
 		h.searchRefWrite(w, out)
 		return
 	}
-	dirs, _ := os.ReadDir(h.chatsDir(ws.ID, person))
 	type chatRow struct {
+		owner string
 		id    string
 		title string
 		at    string
 	}
 	var chats []chatRow
-	for _, d := range dirs {
-		if !d.IsDir() || !chatIDPattern.MatchString(d.Name()) {
-			continue
+	add := func(owner string, shared bool) {
+		dirs, _ := os.ReadDir(h.chatsDir(ws.ID, owner))
+		for _, d := range dirs {
+			if !d.IsDir() || !chatIDPattern.MatchString(d.Name()) {
+				continue
+			}
+			// Another person's chat is read only when it is registered to
+			// them in this project and shared with the caller: the same test
+			// searchRefChat makes before it names one.
+			if shared {
+				resource, exists, err := h.config.Store.Resource("chat", d.Name())
+				if err != nil || !exists || resource.Owner.Kind != factory.ShareToPerson || resource.Owner.ID != owner ||
+					resource.Parent != workstreamResource(ws).ref || !can(v, h.registeredResource(resource, ws).item, acl.VerbView) {
+					continue
+				}
+			}
+			meta, ok := readChatMeta(h.chatDir(ws.ID, owner, d.Name()))
+			if !ok {
+				continue
+			}
+			chats = append(chats, chatRow{owner, d.Name(), meta.Title, meta.UpdatedAt})
 		}
-		meta, ok := readChatMeta(h.chatDir(ws.ID, person, d.Name()))
-		if !ok {
-			continue
+	}
+	add(person, false)
+	if !ws.Space {
+		people, _ := os.ReadDir(filepath.Join(h.config.Store.Root(), agentDirName, ws.ID, "people"))
+		for _, p := range people {
+			if p.IsDir() && p.Name() != person {
+				add(p.Name(), true)
+			}
 		}
-		chats = append(chats, chatRow{d.Name(), meta.Title, meta.UpdatedAt})
 	}
 	slices.SortFunc(chats, func(a, b chatRow) int { return strings.Compare(b.at, a.at) })
 	if len(chats) > chatSearchChatsMost {
@@ -65,14 +89,14 @@ func (h *Handler) searchRefChatMessages(w http.ResponseWriter, r *http.Request) 
 	// A case-folding pattern keeps byte offsets in the original text.
 	pattern := regexp.MustCompile("(?i)" + regexp.QuoteMeta(query))
 	for _, c := range chats {
-		seat := agentSeat{ws.ID, person, c.id}
+		seat := agentSeat{ws.ID, c.owner, c.id}
 		persona, err := h.chatPersona(ws, seat)
 		if h.failed(w, err) {
 			return
 		}
 		var cutoff time.Time
 		if persona == nil {
-			prefs, err := h.readAfiPreferenceState(ws.ID, person)
+			prefs, err := h.readAfiPreferenceState(ws.ID, c.owner)
 			if h.failed(w, err) {
 				return
 			}
@@ -106,7 +130,11 @@ func (h *Handler) searchRefChatMessages(w http.ResponseWriter, r *http.Request) 
 				h.searchRefWrite(w, out)
 				return
 			}
-			out.Hits = append(out.Hits, api.OrgChatHit{Chat: c.id, Title: c.title, Seq: row.Seq, Kind: row.Kind, By: row.By, At: row.At, Excerpt: chatExcerpt(row.Text, match[0], match[1]-match[0])})
+			owner := ""
+			if c.owner != person {
+				owner = c.owner
+			}
+			out.Hits = append(out.Hits, api.OrgChatHit{Chat: c.id, Owner: owner, Title: c.title, Seq: row.Seq, Kind: row.Kind, By: row.By, At: row.At, Excerpt: chatExcerpt(row.Text, match[0], match[1]-match[0])})
 		}
 	}
 	h.searchRefWrite(w, out)
