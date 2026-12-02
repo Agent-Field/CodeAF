@@ -88,6 +88,7 @@ func settingsExtra(settings *appwire.Settings, file appStateFile, profile string
 	}
 	settings.OpenAtLogin = file.OpenAtLogin != nil && *file.OpenAtLogin
 	settings.DockBadge = file.DockBadge == nil || *file.DockBadge
+	settings.FollowFocus = file.FollowFocus == nil || *file.FollowFocus
 	settings.PinnedModels = append([]string{}, file.PinnedModels...)
 	settings.ChecksModel = tierShown(settingsRow(profile, config.KeyTierHighModel))
 	settings.PlannerModel = tierShown(settingsRow(profile, config.KeyTierMastermindModel))
@@ -149,7 +150,7 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 			return err
 		}
 	}
-	if patch.Appearance == nil && patch.TextSize == nil && patch.OpenAtLogin == nil && patch.DockBadge == nil {
+	if patch.Appearance == nil && patch.TextSize == nil && patch.OpenAtLogin == nil && patch.DockBadge == nil && patch.FollowFocus == nil {
 		return nil
 	}
 	err := b.state.write(func(f *appStateFile) error {
@@ -166,6 +167,10 @@ func (b *appBackend) applyExtra(patch appwire.SettingsPatch, profile string) err
 		if patch.DockBadge != nil {
 			v := *patch.DockBadge
 			f.DockBadge = &v
+		}
+		if patch.FollowFocus != nil {
+			v := *patch.FollowFocus
+			f.FollowFocus = &v
 		}
 		return nil
 	})

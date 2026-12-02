@@ -244,6 +244,7 @@ type SettingsPatchWire struct {
 	TextSize           *string           `json:"text_size,omitempty" enum:"small,medium,large"`
 	OpenAtLogin        *bool             `json:"open_at_login,omitempty"`
 	DockBadge          *bool             `json:"dock_badge,omitempty"`
+	FollowFocus        *bool             `json:"follow_focus,omitempty"`
 	ChecksModel        *string           `json:"checks_model,omitempty"`
 	PlannerModel       *string           `json:"planner_model,omitempty"`
 	FallbackModel      *string           `json:"fallback_model,omitempty"`
@@ -390,6 +391,8 @@ func decodeSettingsPatch(raw json.RawMessage) (SettingsPatch, error) {
 			}
 		case "dock_badge":
 			err = flag(name, &patch.DockBadge)
+		case "follow_focus":
+			err = flag(name, &patch.FollowFocus)
 		case "checks_model":
 			err = text(name, &patch.ChecksModel)
 		case "planner_model":

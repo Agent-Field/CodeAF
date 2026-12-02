@@ -45,6 +45,9 @@ const FeatureSpendLedgerWorkstream = "spend.ledger_workstream"
 // workstream, so a Project breakdown groups cells by it.
 const FeatureSpendReportWorkstream = "spend.report_workstream"
 
+// FeatureSettingsFollowFocus names an engine whose settings keep follow_focus.
+const FeatureSettingsFollowFocus = "settings.follow_focus"
+
 // FeatureSkillsPersonalFileSizes names an engine whose skills.personal_read
 // answers file_sizes beside files.
 const FeatureSkillsPersonalFileSizes = "skills.personal_file_sizes"
@@ -75,6 +78,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(PersonalSkillReader); ok {
 		hello = withFeature(hello, FeatureSkillsPersonalFileSizes)
+	}
+	if _, ok := e.(Worker); ok {
+		hello = withFeature(hello, FeatureSettingsFollowFocus)
 	}
 	if _, ok := e.(Crewer); ok {
 		hello = withFeature(hello, FeatureCrewsMessages)

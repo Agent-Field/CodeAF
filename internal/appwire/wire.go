@@ -845,6 +845,10 @@ type Settings struct {
 	TextSize    string `json:"text_size" enum:"small,medium,large"`
 	OpenAtLogin bool   `json:"open_at_login"`
 	DockBadge   bool   `json:"dock_badge"`
+	// FollowFocus says banners follow the computer's Focus (true by default,
+	// as the system does). The desk's notify policy reads it before posting.
+	// Hello settings.follow_focus.
+	FollowFocus bool `json:"follow_focus"`
 	// The Models rows: the pinned models (⌥⌘1–5), the model checks run on and
 	// the one plans are made on (empty follows the default), and the model a
 	// call falls to when its own cannot answer (empty for none).
@@ -886,6 +890,7 @@ type SettingsPatch struct {
 	TextSize           *string
 	OpenAtLogin        *bool
 	DockBadge          *bool
+	FollowFocus        *bool
 	ChecksModel        *string
 	PlannerModel       *string
 	FallbackModel      *string

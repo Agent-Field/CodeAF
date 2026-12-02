@@ -122,6 +122,7 @@ type appStateFile struct {
 	TextSize     string   `json:"text_size,omitempty"`
 	OpenAtLogin  *bool    `json:"open_at_login,omitempty"`
 	DockBadge    *bool    `json:"dock_badge,omitempty"`
+	FollowFocus  *bool    `json:"follow_focus,omitempty"`
 	PinnedModels []string `json:"pinned_models,omitempty"`
 }
 
