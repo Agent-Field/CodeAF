@@ -210,8 +210,13 @@ func (h *Handler) runnerSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if found {
 		clearPhase(w)
+		// EVERY NAME OF THE COMPUTER TAKES THE NUMBER, the caller's and any
+		// other it shares one cap with: that cap is the smallest any of them
+		// saved ([workerService.machineSlotsLocked]), so a name left out would
+		// hold a raise back.
+		pool := h.workers.machinePoolLocked(h.mode(), lease.Worker{Machine: r.PathValue("runner")})
 		for key, row := range h.workers.credentials {
-			if row.Worker.Machine == r.PathValue("runner") && slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
+			if row.Worker.Machine == r.PathValue("runner") && (slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) || slices.Contains(pool, row.Worker.Handle)) {
 				row.Slots = body.Slots
 				row.Worker.Slots = body.Slots
 				// ABSENT CHECKOUTS ARE UNCHANGED: a capacity change must never
@@ -386,6 +391,27 @@ func (w *workerService) machinePoolLocked(mode string, worker lease.Worker) []st
 		}
 	}
 	return out
+}
+
+// machineSlotsLocked is the one cap of worker's computer, read through the
+// ceiling. ONE COMPUTER HAS ONE LIMIT: attach, pull and a resize read or
+// write it for every registration that shares the computer's leases (its own
+// handle's and its pool's, [workerService.machinePoolLocked]), so no name the
+// computer goes by runs past it. Names that disagree (saved by an older
+// factory) hold the smallest until the owner sets a number. Zero when the
+// computer has no registration yet. The caller holds w.mu.
+func (w *workerService) machineSlotsLocked(mode string, worker lease.Worker) int {
+	pool := w.machinePoolLocked(mode, worker)
+	slots := 0
+	for _, row := range w.credentials {
+		if row.Worker.Machine != worker.Machine || (row.Worker.Handle != worker.Handle && !slices.Contains(pool, row.Worker.Handle)) {
+			continue
+		}
+		if n := grantedRunnerSlots(row.Slots); slots == 0 || n < slots {
+			slots = n
+		}
+	}
+	return slots
 }
 
 // The saved runner setting is the one cap. Old rows with no setting use the

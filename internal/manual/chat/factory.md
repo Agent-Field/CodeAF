@@ -233,6 +233,14 @@ Lowering the limit lets admitted jobs finish and withholds new jobs until there
 is room. Raising it admits queued work up to the new limit. There are no CPU or
 memory limits per job: the computer's own system shares them.
 
+On your own factory one computer can be registered under more than one name:
+the name it used before GitHub was linked, and your GitHub login after (or your
+old login after a rename). It is still one computer with one Jobs at once. Jobs
+running under every name count against it, a name that attaches later takes the
+saved number whatever it asks for, and a change in Your computers applies to
+every name. If an older factory saved different numbers under different names,
+the smallest holds until you set one.
+
 Jobs over the limit wait in the queue in priority order, then oldest first (see "priority orders the queue"). When the owner's eligible
 computers are full, queued jobs say **Waiting for capacity** and show the
 number of occupied execution slots and the configured limit. The notice points

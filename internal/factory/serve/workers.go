@@ -362,14 +362,16 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	// job after a restart with nothing running.
 	asleep := h.workers.machineAsleepLocked(worker)
 	h.workers.wakeMachineLocked(worker)
+	// The saved number wins, read through the ceiling, under whichever name
+	// of this computer it was saved: a later name asking for more would
+	// otherwise run past it, since a pull counts the leases of every name.
+	if saved := h.workers.machineSlotsLocked(h.mode(), worker); saved > 0 {
+		body.Slots, worker.Slots = saved, saved
+	}
 	newRunner := true
 	for _, row := range h.workers.credentials {
 		if row.Worker.Handle == worker.Handle && row.Worker.Machine == worker.Machine {
 			newRunner = false
-			// The saved number wins, read through the ceiling: a legacy row
-			// above it is granted the ceiling, never more.
-			body.Slots = grantedRunnerSlots(row.Slots)
-			worker.Slots = body.Slots
 			if body.Checkouts == nil {
 				body.Checkouts = row.Checkouts
 			}
@@ -569,7 +571,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			h.workerSessionRefused(w, err)
 			return
 		}
-		worker.Slots = current.Worker.Slots
+		worker.Slots = h.workers.machineSlotsLocked(h.mode(), worker)
 		worker.Owners = h.workers.machinePoolLocked(h.mode(), worker)
 		worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
 		// A worker that cannot run a step yet is answered as an asleep one is:
