@@ -12,7 +12,7 @@ import (
 // AUTO-MERGE IS OFF unless a file turns it on: the defaults, an empty file and
 // a file that never names merge all merge only when a person presses Merge.
 func TestAutoMergeIsOffUnlessTheFileTurnsItOn(t *testing.T) {
-	if got := pipeline.Defaults().Merge; got != (factory.MergePolicy{}) {
+	if got := pipeline.Defaults().Merge; !reflect.DeepEqual(got, factory.MergePolicy{}) {
 		t.Fatalf("defaults merge = %+v", got)
 	}
 	for _, text := range []string{"", "default_budget: 4\n", "merge:\n  method: squash\n"} {
