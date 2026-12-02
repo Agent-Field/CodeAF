@@ -99,12 +99,50 @@ func (h *Handler) teamRoutes() {
 	h.route("/v1/teams", map[string]http.HandlerFunc{http.MethodGet: h.listTeams, http.MethodPost: h.createTeam})
 	h.route("/v1/teams/{id}", map[string]http.HandlerFunc{http.MethodPatch: h.renameTeam, http.MethodDelete: h.deleteTeam})
 	h.route("/v1/teams/{id}/members/{handle}", map[string]http.HandlerFunc{http.MethodPut: h.addTeamMember, http.MethodDelete: h.removeTeamMember})
+	h.route("/v1/teams/{id}/about", map[string]http.HandlerFunc{http.MethodPut: h.setTeamAbout})
+}
+
+// setTeamAbout is an operator setting a team's description and lead. THE
+// LEAD IS ONE OF THE TEAM'S MEMBERS: a handle outside it is refused.
+func (h *Handler) setTeamAbout(w http.ResponseWriter, r *http.Request) {
+	if !h.requireVerb(w, h.config.Store != nil) || !h.requireOperator(w, r) {
+		return
+	}
+	var body api.TeamAbout
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	description := strings.Join(strings.Fields(body.Description), " ")
+	if len([]rune(description)) > api.TeamDescriptionMost {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("a team description is at most %d characters", api.TeamDescriptionMost))
+		return
+	}
+	lead := factory.NormalizeHandle(body.Lead)
+	id := r.PathValue("id")
+	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
+		if lead != "" && !slices.Contains(t.Members, lead) {
+			return errTeamLeadNotMember
+		}
+		t.Description, t.Lead = description, lead
+		return nil
+	})
+	if errors.Is(err, errTeamLeadNotMember) {
+		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if h.teamFailed(w, err) {
+		return
+	}
+	h.recordTeam(r, id, "changed team details", "")
+	h.teamChanged(r, id)
+	h.write(w, http.StatusOK, saved)
 }
 
 var (
-	errTeamNotFound  = errors.New("team not found")
-	errTeamNameTaken = errors.New("a team with that name already exists")
-	errTeamOwnsWork  = errors.New("this team owns a workstream; give the workstream another owner before deleting the team")
+	errTeamNotFound      = errors.New("team not found")
+	errTeamNameTaken     = errors.New("a team with that name already exists")
+	errTeamLeadNotMember = errors.New("the team's lead must be one of its members")
+	errTeamOwnsWork      = errors.New("this team owns a workstream; give the workstream another owner before deleting the team")
 )
 
 func (h *Handler) listTeams(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +177,8 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.clock().UTC()
-	made := store.Team{ID: newTeamID(now), Name: name, Members: []string{}, CreatedAt: now, UpdatedAt: now}
+	by, _ := h.callerHandle(r)
+	made := store.Team{ID: newTeamID(now), Name: name, Members: []string{}, CreatedAt: now, UpdatedAt: now, CreatedBy: factory.NormalizeHandle(by)}
 	err := h.config.Store.ChangeTeams(func(all *[]store.Team) error {
 		if nameTaken(*all, name, "") {
 			return errTeamNameTaken
@@ -254,6 +293,9 @@ func (h *Handler) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
 		t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+		if t.Lead == handle {
+			t.Lead = ""
+		}
 		return nil
 	})
 	if h.teamFailed(w, err) {

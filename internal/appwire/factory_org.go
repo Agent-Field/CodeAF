@@ -84,6 +84,19 @@ type OrgTeam struct {
 	Members   []string `json:"members"`
 	CreatedAt string   `json:"created_at,omitempty"`
 	UpdatedAt string   `json:"updated_at,omitempty"`
+	// CreatedBy, Description and Lead (hello "org_team_about"): who made the
+	// team, its one line, and the member who leads it.
+	CreatedBy   string `json:"created_by,omitempty"`
+	Description string `json:"description,omitempty"`
+	Lead        string `json:"lead,omitempty"`
+}
+
+// OrgTeamAboutParams sets one team's description and lead (factory.team_about_set).
+type OrgTeamAboutParams struct {
+	OrgConn
+	Team        string `json:"team"`
+	Description string `json:"description"`
+	Lead        string `json:"lead"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.
@@ -652,6 +665,13 @@ func init() {
 			return OrgRequest{}, err
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]string{"name": name}}, nil
+	}), team)
+	methods["factory.team_about_set"] = filled(orgMethod[OrgTeamAboutParams, OrgTeam]("factory.team_about_set", func(p OrgTeamAboutParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/about", Body: map[string]string{"description": p.Description, "lead": p.Lead}}, nil
 	}), team)
 	methods["factory.team_delete"] = orgMethod[OrgTeamParams, Empty]("factory.team_delete", func(p OrgTeamParams) (OrgRequest, error) {
 		path, err := orgTeamPath(p.Team)

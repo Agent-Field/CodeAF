@@ -17,6 +17,16 @@ type TeamName struct {
 	Name string `json:"name"`
 }
 
+// TeamAbout is PUT /v1/teams/{id}/about: the team's one-line description and
+// its lead (a member's handle; "" for none). Both are replaced.
+type TeamAbout struct {
+	Description string `json:"description"`
+	Lead        string `json:"lead"`
+}
+
+// TeamDescriptionMost is the longest team description, in characters.
+const TeamDescriptionMost = 200
+
 // TeamChangedKind is the live event kind sent after any change to a team,
 // with [OrgChanged] as its data, so a desk refreshes without polling.
 const TeamChangedKind = "team.changed"

@@ -97,6 +97,9 @@ func withFactoryOrgAgentsFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAgents)
 		hello = withFeature(hello, FeatureOrgCrews)
+		for _, f := range orgBigRoundFeatures {
+			hello = withFeature(hello, f)
+		}
 	}
 	return hello
 }
@@ -152,4 +155,10 @@ func init() {
 		path, err := orgWorkstreamAgentPath(p.ID, p.Agent)
 		return OrgRequest{Method: http.MethodDelete, Path: path}, err
 	})
+}
+
+// orgBigRoundFeatures are the hello words of the organization reads and writes
+// this engine forwards (each documented in PROTOCOL.md).
+var orgBigRoundFeatures = []string{
+	"org_team_about", // OrgTeam created_by, description, lead; factory.team_about_set
 }
