@@ -84,6 +84,10 @@ type OrgTeam struct {
 	Members   []string `json:"members"`
 	CreatedAt string   `json:"created_at,omitempty"`
 	UpdatedAt string   `json:"updated_at,omitempty"`
+	// Lead is the member who leads the team and CreatedBy the handle that
+	// made it, each absent when none or not known (hello factory.team_lead).
+	Lead      string `json:"lead,omitempty"`
+	CreatedBy string `json:"created_by,omitempty"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.
@@ -517,6 +521,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgTeamResourcesGet)
 		hello = withFeature(hello, FeatureOrgTeamResourcesSet)
 		hello = withFeature(hello, FeatureOrgTeamCollections)
+		hello = withFeature(hello, FeatureFactoryTeamLead)
 		hello = withFeature(hello, FeatureCrewsOrganizeProjectLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeApply)
 		hello = withFeature(hello, FeatureAfiBrief)

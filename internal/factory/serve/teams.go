@@ -99,6 +99,7 @@ func (h *Handler) teamRoutes() {
 	h.route("/v1/teams", map[string]http.HandlerFunc{http.MethodGet: h.listTeams, http.MethodPost: h.createTeam})
 	h.route("/v1/teams/{id}", map[string]http.HandlerFunc{http.MethodPatch: h.renameTeam, http.MethodDelete: h.deleteTeam})
 	h.route("/v1/teams/{id}/members/{handle}", map[string]http.HandlerFunc{http.MethodPut: h.addTeamMember, http.MethodDelete: h.removeTeamMember})
+	h.route("/v1/teams/{id}/lead", map[string]http.HandlerFunc{http.MethodPut: h.setTeamLead})
 }
 
 var (
@@ -140,6 +141,7 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	now := h.clock().UTC()
 	made := store.Team{ID: newTeamID(now), Name: name, Members: []string{}, CreatedAt: now, UpdatedAt: now}
+	made.CreatedBy = factory.NormalizeHandle(h.operatorLogin(r))
 	err := h.config.Store.ChangeTeams(func(all *[]store.Team) error {
 		if nameTaken(*all, name, "") {
 			return errTeamNameTaken
@@ -254,6 +256,7 @@ func (h *Handler) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
 		t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+		leavesLead(t, handle)
 		return nil
 	})
 	if h.teamFailed(w, err) {
@@ -280,6 +283,7 @@ func (h *Handler) leaveEveryTeam(r *http.Request, handle string) error {
 			t := &(*all)[i]
 			if slices.Contains(t.Members, handle) {
 				t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+				leavesLead(t, handle)
 				t.UpdatedAt = now
 				left = append(left, t.ID)
 			}
@@ -313,7 +317,7 @@ func (h *Handler) changeTeam(id string, change func(all []store.Team, t *store.T
 		if err := change(*all, t); err != nil {
 			return err
 		}
-		if t.Name != before.Name || !slices.Equal(t.Members, before.Members) {
+		if t.Name != before.Name || !slices.Equal(t.Members, before.Members) || t.Lead != before.Lead {
 			t.UpdatedAt = now
 		}
 		saved = *t

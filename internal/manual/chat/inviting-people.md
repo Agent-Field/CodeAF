@@ -57,6 +57,8 @@ It works the same whichever way the person joined, a named invitation or an anon
 
 **Teams in <organization>** lists the organization's teams with **New team**. A team is a group of people you can add to a workstream in one step. Inviting someone with a team puts them in it when they join.
 
+A team can name its lead: the admin picks one of the team's members, and everyone sees who leads it in the team's header, beside who made the team. A lead who leaves the team stops leading it, and the team then has no lead until the admin names another.
+
 ## Copy an existing invitation link or sign out a single organization session
 
 The organization server lets an operator retrieve the link for an unused invitation before it expires. Copying keeps its original expiry and sends no email. **Send again** makes a fresh link.

@@ -594,6 +594,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
 | `factory.team_member_add` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_member_remove` | `in.OrgTeamMemberParams` | `OrgTeam` |
+| `factory.team_set_lead` | `in.OrgTeamLeadParams` | `OrgTeam` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -1112,7 +1113,12 @@ connection id; `factory` is read when it is absent) and is one request with the
 caller's session: `factory.teams` `GET /v1/teams`, `factory.team_create {name}`
 `POST /v1/teams`, `factory.team_rename {team, name}` `PATCH /v1/teams/{id}`,
 `factory.team_delete {team}` `DELETE /v1/teams/{id}`, `factory.team_member_add` and
-`factory.team_member_remove {team, handle}` `PUT`/`DELETE /v1/teams/{id}/members/{handle}`;
+`factory.team_member_remove {team, handle}` `PUT`/`DELETE /v1/teams/{id}/members/{handle}`,
+`factory.team_set_lead {team, lead}` `PUT /v1/teams/{id}/lead {lead}` (hello
+`factory.team_lead`, server feature `team_lead`: a team then carries `lead`, the
+member the operator named, and `created_by`, the handle that made it, each
+absent when none or not known; only the operator names a lead, only one of the
+team's members, `""` names none, and a lead who leaves the team stops leading it);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update

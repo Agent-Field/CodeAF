@@ -46,6 +46,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.mode() == api.FactoryTeam {
 		out.Features = append(out.Features, api.FeatureOrgRunners)
+		out.Features = append(out.Features, api.FeatureTeamLead)
 	}
 	if h.config.WorkstreamAgent != nil && h.config.WorkstreamAgentModel != nil {
 		out.Features = append(out.Features, api.FeatureWorkstreamAgentModel)

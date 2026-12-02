@@ -24,6 +24,11 @@ type Team struct {
 	Members   []string  `json:"members"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Lead is the member the operator named as the team's lead, "" for
+	// none; CreatedBy is the handle that made the team, "" when not known
+	// (a team made before it was kept, or by the operator's raw key).
+	Lead      string `json:"lead,omitempty"`
+	CreatedBy string `json:"created_by,omitempty"`
 }
 
 // Teams are every team this organization keeps, in the order they were saved.
