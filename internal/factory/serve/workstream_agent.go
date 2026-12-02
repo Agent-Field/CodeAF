@@ -498,7 +498,7 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 
 // agentWire is person's own conversation with ws's agent, as v reads it.
 func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat string, since int) api.WorkstreamAgent {
-	out := api.WorkstreamAgent{ID: ws.ID, Chat: chat, AgentState: api.AgentState{State: api.AgentIdle}, Entries: []api.AgentEntry{}, Private: true}
+	out := api.WorkstreamAgent{ID: ws.ID, Chat: chat, AgentState: api.AgentState{State: api.AgentIdle}, Entries: []api.AgentEntry{}, Private: true, Sees: api.SeesOf(ws)}
 	if person != "" {
 		h.agentDesk.mu.Lock()
 		seat := agentSeat{ws.ID, person, chat}

@@ -38,6 +38,9 @@ const (
 	// FeatureWorkstreamReviewOn says a workstream carries review_on and
 	// factory.org_workstream_update sets it.
 	FeatureWorkstreamReviewOn = "workstream_review_on"
+	// FeatureWorkstreamAgentSees says a workstream agent read carries sees:
+	// what the agent reads and what is out of its reach.
+	FeatureWorkstreamAgentSees = "workstream_agent_sees"
 )
 
 type orgTaskActionParams struct {

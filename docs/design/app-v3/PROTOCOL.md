@@ -2128,6 +2128,16 @@ With hello `workstream_review_on`, a workstream (summary and whole) carries
 other value that is not a date is 422. Anyone who can change the workstream
 can set it; a space refuses it as it refuses other project fields.
 
+With hello `workstream_agent_sees`, a workstream agent read carries
+`sees: {workstream, reads[], not[], limited?}`, the engine's statement of
+what this conversation's agent reads (`tasks`, `files`, `decisions`,
+`your_chats_here`, `repositories`, `collections`, `web_pages_you_named`) and
+what is out of its reach (`other_projects`, `your_mail`, `your_calendar`,
+`your_slack`, `other_peoples_chats`, `your_other_chats`). `limited` says the
+project's agent read scope narrows files, repositories and collections to the
+chosen ones. A project-bound dock uses this conversation; the words are fixed
+and a screen phrases them.
+
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
 `ws_decisions` (`{decisions: [{id, text, by, by_name}]}`, a tool the model also holds)

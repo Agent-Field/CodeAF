@@ -129,6 +129,9 @@ type OrgWorkstreamAgent struct {
 	// Private is true when the server keeps each person's conversation with
 	// the agent to that person alone: the pane says "Private to you".
 	Private bool `json:"private,omitempty"`
+	// Sees is what this agent reads and cannot reach (hello
+	// workstream_agent_sees); absent from an older server.
+	Sees *api.AgentSees `json:"sees,omitempty"`
 }
 
 func (a *OrgWorkstreamAgent) fill() {
