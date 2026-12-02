@@ -102,6 +102,11 @@ type AccessFactory struct {
 	// "password", "github". A server older than password accounts omits it,
 	// which a client reads as GitHub only.
 	SignIn []string `json:"sign_in,omitempty"`
+	// ModelProviders names the providers this organization holds a model key
+	// for (never a key or its last characters), so the invitee knows agents in
+	// its projects run on the organization's model access. Only a link that
+	// matched carries it; absent when the organization holds none.
+	ModelProviders []string `json:"model_providers,omitempty"`
 }
 type FactoryAccessRequest struct {
 	Link string `json:"link"`

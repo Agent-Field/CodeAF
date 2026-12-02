@@ -162,6 +162,7 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	if known, ok := h.signedInPeople([]string{out.Factory.Operator})[factory.NormalizeHandle(out.Factory.Operator)]; ok {
 		out.Factory.OperatorName, out.Factory.OperatorAvatarURL = known.Name, known.AvatarURL
 	}
+	out.Factory.ModelProviders = h.orgModelProviders()
 	now := h.now()
 	if tok.Human() {
 		out.MaxUses, out.Used, out.Remaining = tok.Limit(), tok.Used(), tok.Remaining()
