@@ -12,7 +12,7 @@ func TestTaskChecksReadEachCheckUnderTheRun(t *testing.T) {
 	root := &plandb.Task{TaskSpec: plandb.TaskSpec{ID: "r", Title: "Ship"}, Status: plandb.StatusRunning}
 	tests := &plandb.Task{TaskSpec: plandb.TaskSpec{ID: "c1", ParentID: "r", Title: "Tests", Role: plandb.RoleCheck}, Status: plandb.StatusDone,
 		VerdictBasis: plandb.VerdictBasis{Kind: "run", Runs: []plandb.VerdictRun{{Command: "go test ./...", ExitCode: 1}}},
-		CreatedAt: start, CompletedAt: start.Add(41 * time.Second)}
+		CreatedAt:    start, CompletedAt: start.Add(41 * time.Second)}
 	review := &plandb.Task{TaskSpec: plandb.TaskSpec{ID: "c2", ParentID: "r", Title: "Checker agrees", Role: plandb.RoleCheck}, Status: plandb.StatusDone,
 		Result: "1 note", CreatedAt: start, CompletedAt: start.Add(12 * time.Second)}
 	other := &plandb.Task{TaskSpec: plandb.TaskSpec{ID: "x", ParentID: "elsewhere", Title: "Not this run", Role: plandb.RoleCheck}, Status: plandb.StatusDone}
