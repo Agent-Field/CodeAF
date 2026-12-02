@@ -406,6 +406,9 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	snapshot.CostUSD = number(status["cost_usd"])
 	snapshot.Model = v.model()
 	snapshot.Build = BuildStatus{Phase: BuildPhase(textValue(job["phase"])), Chats: int(number(job["chats"])), Imported: int(number(job["imported"])), Sources: totalSources, Problems: int(number(job["problems"])), Error: textValue(job["error"])}
+	if at, err := time.Parse(time.RFC3339Nano, textValue(job["finished_at"])); err == nil {
+		snapshot.Build.FinishedAt = &at
+	}
 	if snapshot.Enabled {
 		snapshot.Build.NextRunAt = nextBuildRun(v.root)
 	}

@@ -82,3 +82,26 @@ func TestStatusShowsLiveLearningTimer(t *testing.T) {
 	}
 	t.Fatal("running worker did not publish its next learning run time")
 }
+
+// L05/EL3 "learning ran 12m ago": Status reads when learning last finished a
+// run from the job state, and says nothing before the first.
+func TestStatusSaysWhenLearningLastFinished(t *testing.T) {
+	v := Open(t.TempDir())
+	status, err := v.Status()
+	if err != nil || status.Build.FinishedAt != nil {
+		t.Fatalf("before any run: %+v, %v", status.Build, err)
+	}
+	db, err := v.database()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	if err := saveState(db, "job", document{"phase": string(BuildReady), "finished_at": at.Format(time.RFC3339Nano)}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	status, err = v.Status()
+	if err != nil || status.Build.FinishedAt == nil || !status.Build.FinishedAt.Equal(at) {
+		t.Fatalf("after a run: %+v, %v", status.Build, err)
+	}
+}

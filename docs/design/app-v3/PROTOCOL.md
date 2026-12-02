@@ -5723,3 +5723,9 @@ thread and results and stamps `archived_at`; restoring clears it. Each adds a
 `state` thread line ("Archived", "Restored from the archive"). Bulk archive is
 one update per selected task; offer it when every selected task is finished and
 the caller owns each.
+
+Library heads: links and last run (hello `knowledge.heads_links`; L02, L05, EL3).
+`knowledge.snapshot` page heads carry `links`, the page's outgoing link count
+(the Pages table's "🔗 2 · Conflict"). `build.finished_at` is when learning last
+finished a run, absent before the first; `build.next_run_at` and `build.chats`
+already give EL3's next run and chats.

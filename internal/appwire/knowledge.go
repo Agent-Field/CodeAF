@@ -30,15 +30,21 @@ type KnowledgeHead struct {
 	// chats", and a person can remove it.
 	FromChats bool     `json:"from_chats,omitempty"`
 	Sections  []string `json:"sections"`
+	// Links counts the page's outgoing links to other pages (hello
+	// knowledge.heads_links): the Pages table's "🔗 2 · Conflict".
+	Links int `json:"links"`
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
-	NextRunAt *time.Time           `json:"next_run_at,omitempty"`
-	Phase     knowledge.BuildPhase `json:"phase"`
-	Chats     int                  `json:"chats"`
-	Imported  int                  `json:"imported"`
-	Sources   int                  `json:"sources"`
-	Problems  int                  `json:"problems"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	// FinishedAt is when learning last finished a run (hello
+	// knowledge.heads_links), absent before the first.
+	FinishedAt *time.Time           `json:"finished_at,omitempty"`
+	Phase      knowledge.BuildPhase `json:"phase"`
+	Chats      int                  `json:"chats"`
+	Imported   int                  `json:"imported"`
+	Sources    int                  `json:"sources"`
+	Problems   int                  `json:"problems"`
 }
 type KnowledgeSnapshot struct {
 	Collections []knowledge.Collection `json:"collections,omitempty"`
@@ -150,6 +156,10 @@ const FeatureKnowledgeNextRun = "knowledge.next_run"
 
 const FeatureKnowledgeLastConfirmed = "knowledge.last_confirmed_at"
 
+// FeatureKnowledgeHeadsLinks advertises links on snapshot heads and
+// build.finished_at.
+const FeatureKnowledgeHeadsLinks = "knowledge.heads_links"
+
 type knowledgeFileSearch interface {
 	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
 }
@@ -169,6 +179,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
+		h = withFeature(h, FeatureKnowledgeHeadsLinks)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
