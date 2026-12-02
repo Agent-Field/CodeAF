@@ -91,7 +91,11 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 		}
 		if id := pageCollection(p); id != "" && len(p.Folder) > 0 {
 			if _, ok := byID[id]; !ok {
-				collection := Collection{ID: id, Title: p.Folder[0], ProjectID: textValue(projects[id])}
+				project, dedicated := strings.CutPrefix(id, projectCollectionPrefix)
+				if !dedicated {
+					project = textValue(projects[id])
+				}
+				collection := Collection{ID: id, Title: p.Folder[0], ProjectID: project}
 				if collection.ProjectID != "" {
 					collection.ProjectSpace = "personal"
 				}

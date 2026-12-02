@@ -33,6 +33,8 @@ type pageOverride struct {
 	Markdown             string       `json:"markdown,omitempty"`
 	UpdatedAt            string       `json:"updated_at"`
 	EvidenceBaselineHash string       `json:"evidence_baseline_hash,omitempty"`
+
+	KeptPassage *projectPassage `json:"kept_passage,omitempty"`
 }
 
 func evidenceFingerprint(evidence []Evidence) string {
@@ -114,6 +116,7 @@ func (v *Vault) changePage(id, revision string, override pageOverride) (Page, er
 		override = mergeTitleChange(page, prior, override)
 		override.ManualCollection, override.ManualFolder, override.Draft = prior.ManualCollection, prior.ManualFolder, prior.Draft
 		override.Topic = prior.Topic
+		override.KeptPassage = prior.KeptPassage
 		override.Review, override.ReviewFingerprint = prior.Review, prior.ReviewFingerprint
 		if override.Deleted {
 			override.Markdown = PageMarkdown(page)

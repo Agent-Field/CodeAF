@@ -348,6 +348,22 @@ func (b *appBackend) KnowledgeCapture(p appwire.KnowledgeCapture) error {
 				}
 				sum := sha256.Sum256([]byte(p.Chat + "\x00" + p.Message + "\x00" + p.Text))
 				source := knowledge.Source{ID: fmt.Sprintf("%s%x", knowledge.KeptPassagePrefix, sum), Session: p.Chat, Text: p.Text, TS: entry.At.UTC().Format(time.RFC3339Nano), Role: "assistant", Kind: "agent_synthesis"}
+				var transcript, title string
+				b.locked(func() {
+					if agent := b.agents[p.Chat]; agent != nil && agent.hosted == nil && agent.liveRemote == nil {
+						transcript, title = agent.transcript, agent.view.Title
+					}
+				})
+				if transcript != "" {
+					project := session.WorkstreamAt(session.DirOf(transcript))
+					if project != "" && !strings.ContainsAny(project, ":/") {
+						if err := b.library().KeepProjectPassage(source, project, title); err != nil {
+							return libraryError(err)
+						}
+						b.libraryChanged()
+						return nil
+					}
+				}
 				return b.keepInLibrary(source)
 			}
 		}

@@ -23,7 +23,15 @@ func applyNativeOverrides(vault document, overrides map[string]pageOverride) doc
 	existing := index(items(vault["notes"]))
 	for _, change := range overrides {
 		if change.ManualCollection != "" && !change.Draft && !change.Deleted && existing[change.ID] == nil {
-			manual = append(manual, document{"id": change.ID, "title": change.Title, "scope": change.ManualFolder, "folder": []string{change.ManualFolder}, "kind": "subject"})
+			note := document{"id": change.ID, "title": change.Title, "scope": change.ManualFolder, "folder": []string{change.ManualFolder}, "kind": "subject"}
+			if passage := change.KeptPassage; passage != nil {
+				if vault["sources"] == nil {
+					vault["sources"] = document{}
+				}
+				object(vault["sources"])[passage.ID] = passage.publicationSource()
+				note["original_evidence"] = []document{{"source": passage.ID, "quote": passage.Text}}
+			}
+			manual = append(manual, note)
 		}
 	}
 	sort.Slice(manual, func(i, j int) bool { return textValue(manual[i]["id"]) < textValue(manual[j]["id"]) })
