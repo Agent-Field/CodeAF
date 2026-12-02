@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -234,11 +235,29 @@ func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult
 	}
 	defer checkOrgSearchReply(&out, &err, check)
 	var work api.WorkHome
-	if err := searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, query), p.TaskCrewDoer, &work); err != nil {
-		return nil, err
+	var people *peopleSearchReply
+	var pages api.OrgLibrarySearch
+	var workErr, peopleErr, libraryErr error
+	var reads sync.WaitGroup
+	reads.Go(func() {
+		workErr = searchRefRead(ctx, o, conn, searchRefWorkPath(p.Workstream, query), p.TaskCrewDoer, &work)
+	})
+	reads.Go(func() {
+		people, peopleErr = searchOrgPeopleScoped(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, "", false)
+	})
+	if p.IncludeLibrary {
+		reads.Go(func() {
+			params := url.Values{"query": {query}, "limit": {strconv.Itoa(p.PerGroup)}}
+			if p.Workstream != "" {
+				params.Set("workstream", p.Workstream)
+			}
+			libraryErr = searchRefRead(ctx, o, conn, "/v1/library/search?"+params.Encode(), false, &pages)
+		})
 	}
-	people, err := searchOrgPeopleScoped(ctx, o, conn, peopleSearchParams{OrgConn: connection, Query: query, Workstream: p.Workstream}, "", false)
-	if err != nil {
+	// Wait for every read before checking the scope or choosing the first
+	// refusal in the original order, regardless of which read finished first.
+	reads.Wait()
+	if err := cmp.Or(workErr, peopleErr, libraryErr); err != nil {
 		return nil, err
 	}
 	personHits := HitGroup{Kind: HitPerson}
@@ -275,14 +294,6 @@ func searchOrgWork(e Engine, p searchAllParams, query string) (out *GroupsResult
 	}
 	groups := []HitGroup{taskHits, personHits, workstreamHits}
 	if p.IncludeLibrary {
-		params := url.Values{"query": {query}, "limit": {strconv.Itoa(p.PerGroup)}}
-		if p.Workstream != "" {
-			params.Set("workstream", p.Workstream)
-		}
-		var pages api.OrgLibrarySearch
-		if err := searchRefRead(ctx, o, conn, "/v1/library/search?"+params.Encode(), false, &pages); err != nil {
-			return nil, err
-		}
 		pageHits := HitGroup{Kind: HitLibraryPage}
 		for _, page := range pages.Pages {
 			hit := Hit{Kind: HitLibraryPage, ID: page.ID, Title: page.Title, Workstream: page.FromWorkstream, Matches: page.Matches}
