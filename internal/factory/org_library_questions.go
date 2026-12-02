@@ -17,6 +17,10 @@ type OrgLibraryQuestionNew struct {
 type OrgLibraryQuestionView struct {
 	OrgLibraryQuestion
 	ByName string `json:"by_name,omitempty"`
+	// Shared is how many words this question shares with a similar_to
+	// search; absent on every other read. Hello feature
+	// org.library.questions_similar.
+	Shared int `json:"shared,omitempty"`
 }
 
 type OrgLibraryQuestions struct {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -59,6 +60,11 @@ func (h *Handler) libraryQuestions(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "before is the next of an earlier page")
 		return
 	}
+	similar := strings.TrimSpace(q.Get("similar_to"))
+	if len(similar) > factory.OrgLibraryQuestionMost || similar != "" && (cursored || query != "") {
+		h.fail(w, http.StatusUnprocessableEntity, "similar_to is one question of at most 4000 bytes, without query or before")
+		return
+	}
 	rows, err := h.config.Store.OrgLibraryQuestions()
 	if h.failed(w, err) {
 		return
@@ -71,6 +77,19 @@ func (h *Handler) libraryQuestions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(matches, libraryQuestionOrder)
+	shared := map[string]int{}
+	if similar != "" {
+		words := questionWords(similar)
+		close := matches[:0]
+		for _, row := range matches {
+			if n := sharedWords(words, questionWords(row.Question)); n > 0 {
+				shared[row.ID] = n
+				close = append(close, row)
+			}
+		}
+		matches = close
+		slices.SortStableFunc(matches, func(a, b factory.OrgLibraryQuestion) int { return cmp.Compare(shared[b.ID], shared[a.ID]) })
+	}
 	y, m, d := h.clock().In(loc).Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
 	out := factory.OrgLibraryQuestions{Questions: []factory.OrgLibraryQuestionView{}, Total: len(matches)}
@@ -94,6 +113,7 @@ func (h *Handler) libraryQuestions(w http.ResponseWriter, r *http.Request) {
 	end := start
 	for _, row := range matches[start:] {
 		view := libraryQuestionView(row, names)
+		view.Shared = shared[row.ID]
 		raw, err := json.Marshal(view)
 		if h.failed(w, err) {
 			return
@@ -110,7 +130,7 @@ func (h *Handler) libraryQuestions(w http.ResponseWriter, r *http.Request) {
 		end++
 	}
 	out.Earlier = len(matches) - end
-	if out.Earlier > 0 && end > start {
+	if out.Earlier > 0 && end > start && similar == "" {
 		out.Next = libraryQuestionCursor(matches[end-1])
 	}
 	if out.Earlier > 0 && !out.Truncated {
@@ -230,4 +250,32 @@ func (h *Handler) closeLibraryQuestion(w http.ResponseWriter, r *http.Request) {
 	case !h.failed(w, err):
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// questionStopWords are words too common to make two questions alike.
+var questionStopWords = map[string]bool{"the": true, "and": true, "for": true, "are": true, "can": true, "how": true, "what": true,
+	"why": true, "who": true, "when": true, "where": true, "does": true, "our": true, "you": true, "with": true, "this": true,
+	"that": true, "from": true, "have": true, "has": true, "was": true, "were": true, "should": true, "would": true, "could": true, "into": true}
+
+// questionWords are a question's distinct lowercase words of three or more
+// letters or digits, less the stop words.
+func questionWords(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len([]rune(w)) >= 3 && !questionStopWords[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+// sharedWords is how many words two questions have in common.
+func sharedWords(a, b map[string]bool) int {
+	n := 0
+	for w := range a {
+		if b[w] {
+			n++
+		}
+	}
+	return n
 }

@@ -19,6 +19,10 @@ type orgLibraryQuestionSearch struct {
 	Timezone string `json:"timezone,omitempty"`
 	Before   string `json:"before,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
+	// SimilarTo lists the questions that share words with this one, most
+	// shared first; it takes neither query nor before. Hello feature
+	// org.library.questions_similar.
+	SimilarTo string `json:"similar_to,omitempty"`
 }
 
 type orgLibraryQuestionPublish struct {
@@ -47,6 +51,9 @@ func init() {
 		}
 		if p.Limit != 0 {
 			v.Set("limit", strconv.Itoa(p.Limit))
+		}
+		if similar := strings.TrimSpace(p.SimilarTo); similar != "" {
+			v.Set("similar_to", similar)
 		}
 		path := orgLibraryQuestionsPath
 		if len(v) > 0 {
