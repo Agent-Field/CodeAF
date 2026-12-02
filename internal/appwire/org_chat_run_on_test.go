@@ -64,3 +64,26 @@ func TestOrgWorkstreamSpendRequestNamesItsChatAndKey(t *testing.T) {
 		t.Fatalf("an engine that cannot run turns said %s", FeatureOrgChatLocalTurns)
 	}
 }
+
+// factory.org_chat_state_set carries a runner chat's working state to the
+// server, and refuses any other state before calling it.
+func TestOrgChatStateSetCarriesTheState(t *testing.T) {
+	e := &orgChatModelEngine{}
+	if _, err := methods["factory.org_chat_state_set"].call(e, json.RawMessage(`{"connection":"c1","id":"ws_a","chat":"ch_abcdefghijklmnopqrstuvwxyz","state":"working"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if e.req.Method != "POST" || e.req.Path != "/v1/workstreams/ws_a/chats/ch_abcdefghijklmnopqrstuvwxyz/state" {
+		t.Fatalf("req = %+v", e.req)
+	}
+	if raw, _ := json.Marshal(e.req.Body); string(raw) != `{"state":"working"}` {
+		t.Fatalf("body = %s", raw)
+	}
+	for _, bad := range []string{`"state":"stopping"`, `"state":"idle","chat":""`} {
+		if _, err := methods["factory.org_chat_state_set"].call(&orgChatModelEngine{}, json.RawMessage(`{"connection":"c1","id":"ws_a","chat":"ch_abcdefghijklmnopqrstuvwxyz",`+bad+`}`)); err == nil {
+			t.Fatalf("%s was sent", bad)
+		}
+	}
+	if got := withBigWork3Features(Hello{}, &orgSpaceEngine{}); !slices.Contains(got.Features, FeatureOrgChatRunOnState) {
+		t.Fatalf("hello lacks %s", FeatureOrgChatRunOnState)
+	}
+}

@@ -6177,3 +6177,14 @@ Entries for hello words added by lane w4. Append below this line only.
   caller's name with `chat` and `Idempotency-Key: <approval>-<n>`, retried
   under the same key, so the workstream's budget, the space's limit and the
   monthly caps count it.
+- Hello `org_chat_run_on_state`: `factory.org_chat_state_set {connection, id,
+  chat, state}` (`POST /v1/workstreams/{id}/chats/{chat}/state {state}`) is a
+  `run_on` chat's computer saying it is `working` or `idle`. The answer is
+  `{state, ttl_s}`: a `working` lasts `ttl_s` seconds (90) unless said again,
+  then lapses to `idle`, so a computer that sleeps mid-turn stops reading as
+  working. While it lasts, the chat's row in `factory.org_workstream_chats`
+  (and others' rows of it, where they may see it) reads `state: "working"`.
+  Only the chat's own person may say it (anyone else's call answers 404, as
+  the chat is private), a caller who cannot edit the workstream answers 403,
+  a chat on the server answers 409, and any other state answers 422. It is
+  kept in memory only.

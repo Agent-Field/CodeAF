@@ -2,6 +2,7 @@ package serve
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
@@ -144,4 +145,51 @@ func TestARunnerChatsComputerReadsItsLocalCaps(t *testing.T) {
 	if agent.Cannot != chatRunsElsewhereWords || agent.LocalCannot == nil || *agent.LocalCannot != "This workstream has spent its budget." {
 		t.Fatalf("agent = %+v", agent)
 	}
+}
+
+// A RUNNER CHAT SAYS WHEN IT IS WORKING: its own person's computer posts
+// working or idle, the chat's rows (and others' rows of it) read that, and a
+// computer that stops saying so (a laptop asleep) lapses to idle. Only its
+// person may say it, and only of a chat run on a computer.
+func TestARunnerChatReportsItsWorkingState(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Local"})
+	p := "/v1/workstreams/" + ws.ID
+	var chat, plain api.AgentChat
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: api.ChatRunOnRunnerPrefix + runners.Runners[0].ID}, 201, &chat)
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{Title: "Here"}, 201, &plain)
+
+	stateOf := func() string {
+		var list api.AgentChatList
+		o.do(t, "santosh", "GET", p+"/chats", -1, nil, 200, &list)
+		for _, c := range list.Chats {
+			if c.ID == chat.ID {
+				return c.State
+			}
+		}
+		return ""
+	}
+	var got api.ChatRunOnState
+	o.do(t, "santosh", "POST", p+"/chats/"+chat.ID+"/state", -1, api.ChatRunOnState{State: api.AgentWorking}, 200, &got)
+	if got.State != api.AgentWorking || got.TTL <= 0 || stateOf() != api.AgentWorking {
+		t.Fatalf("working: %+v, row %s", got, stateOf())
+	}
+	o.now = o.now.Add(chatRunOnStateTTL + time.Second)
+	if s := stateOf(); s != api.AgentIdle {
+		t.Fatalf("a lapsed working read %s", s)
+	}
+	o.do(t, "santosh", "POST", p+"/chats/"+chat.ID+"/state", -1, api.ChatRunOnState{State: api.AgentWorking}, 200, nil)
+	o.do(t, "santosh", "POST", p+"/chats/"+chat.ID+"/state", -1, api.ChatRunOnState{State: api.AgentIdle}, 200, nil)
+	if s := stateOf(); s != api.AgentIdle {
+		t.Fatalf("idle read %s", s)
+	}
+
+	o.do(t, "santosh", "POST", p+"/chats/"+chat.ID+"/state", -1, api.ChatRunOnState{State: "stopping"}, 422, nil)
+	o.do(t, "santosh", "POST", p+"/chats/"+plain.ID+"/state", -1, api.ChatRunOnState{State: api.AgentWorking}, 409, nil)
+	o.do(t, "abir", "POST", p+"/chats/"+chat.ID+"/state", -1, api.ChatRunOnState{State: api.AgentWorking}, 404, nil)
 }

@@ -227,3 +227,12 @@ type OrgMonthlyCap struct {
 	SpentUSD float64  `json:"spent_usd"`
 	AtLimit  bool     `json:"at_limit"`
 }
+
+// ChatRunOnState is what a runner chat's computer says of it: POST
+// /v1/workstreams/{id}/chats/{chat}/state takes State (AgentWorking or
+// AgentIdle) and answers it with TTL, the seconds a working lasts unless said
+// again. Hello org_chat_run_on_state.
+type ChatRunOnState struct {
+	State string `json:"state"`
+	TTL   int    `json:"ttl_s,omitempty"`
+}
