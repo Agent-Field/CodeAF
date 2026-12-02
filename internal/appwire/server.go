@@ -379,7 +379,6 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryRepoIssuesFeature(hello, engine)
 	hello = withFactorySpendByRepoFeature(hello, engine)
 	hello = withFactoryPipelinePerformanceFeature(hello, engine)
-	hello = withFactoryPipelinePerformanceFeature(hello, engine)
 	hello = withFactorySpendByModelFeature(hello, engine)
 	hello = withFactoryJobEventsFeature(hello, engine)
 	hello = withFactoryRepoFactsFeature(hello, engine)
