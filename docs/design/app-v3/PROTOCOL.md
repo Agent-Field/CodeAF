@@ -5883,3 +5883,22 @@ and an absent field means unknown.
   people shared with the caller are not searched.
 - `skills.personal_file_sizes`: `skills.personal_read` carries
   `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
+- `settings.follow_focus`: `settings.get` carries `follow_focus` (default
+  true), and `settings.set` takes it. The desk's notify policy reads it before
+  posting a banner.
+- `plugins.scope_used_by`: each `plugins.list` row carries
+  `scope: "personal"` and `used_by: {chats, folders, last_used_at}`. These
+  are recorded from each connector call that passes the standing check, from
+  this build on. The field is absent when nothing has used the connector.
+- `factory.org_guest_invite`: `factory.org_invite_create` takes
+  `guest: true`, which needs at least one project and no team. Invites carry
+  `guest`. A guest is not a member and sees only what is shared with them by
+  name. The server refuses a guest every route except `/v1/about`, `/v1/me*`,
+  `GET /v1/workstreams` and project routes, with "A guest reaches only the
+  projects they were invited to."
+- `invites.inbox`: `invites.inbox_add {link}` keeps an invite link that
+  reached this computer. `invites.inbox` answers `{invites: [{link, added_at,
+  access}], open}`, checking each link afresh. `invites.inbox_remove {link}`
+  forgets a link here only. `factory.access_decline {caller, link}` ends a
+  one-person, unused invite on the server, which then reads `declined`.
+  `/v1/about` says `access_decline: true`.
