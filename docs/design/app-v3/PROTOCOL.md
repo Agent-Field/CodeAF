@@ -447,6 +447,8 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
 | `crews.organize` (files pass) | `{pass:"files", connection, source, source_rev, files, revisions, to?, destination_rev?, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
 | `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files:[destination rows], receipts:[{source_file, file, rev, action}]}` |
+| `crews.organize_suggest_quote` | `in.organizeSuggestParams` | `api.OrganizeSuggestQuote` |
+| `crews.organize_suggest` | `in.organizeSuggestParams` | `api.OrganizeSuggestions` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
@@ -1916,6 +1918,19 @@ task a scheduled run makes, waits on `order:<run>` "Run … now?" unless
 start-without-asking covers the budget, counts in `runs`, and leaves `next` where it
 was. It works on an order switched off. Steward only; 409 where the server cannot
 run Afi; 403 when the project's team resource policy keeps the order out.
+
+AFI'S PROPOSED MOVES (hello `organize_suggest`). `crews.organize_suggest_quote
+{connection, source}` (source = the person's own space) prices one pass of the
+organization's Afi model over its unfiled chats and files (up to 30) against the
+projects the person can write (up to 40): `{quote_id, model, usd, expires_at, items,
+projects}`, held 2 minutes and bound to exactly what the pass reads.
+`crews.organize_suggest {connection, source, quote_id, approved: true}` reserves that
+price in the spend ledger (Afi spend policy, My space month and org month caps), asks
+once, settles at the actual cost and answers `{model, usd, suggestions: [{kind:
+chat|file, id, name, to, to_name, why}]}`: only items and projects it was given, one
+per item. Nothing moves; the desk shows Review moves and applies each with the chat
+move and file link actions. 409 when the server has no Afi model route or the quote is
+not current (anything unfiled changed); persons only.
 
 PROJECT AGENT PAUSE (hello `project_agent_pause`). `project.agent_pause {connection,
 id}` reads `GET /v1/workstreams/{id}/agent-pause` -> `{rev, paused, pause?: {by:
