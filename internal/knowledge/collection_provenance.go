@@ -40,7 +40,7 @@ func writeCollectionProjects(tx *sql.Tx, pages []Page, publication document) err
 	ambiguous := map[string]bool{}
 	for _, page := range pages {
 		id := pageCollection(page)
-		if id == "" || page.Kind == "map" || strings.HasPrefix(page.ID, "manual:") {
+		if id == "" || page.Kind != "subject" || strings.HasPrefix(page.ID, "manual:") {
 			continue
 		}
 		if len(page.Evidence) == 0 {

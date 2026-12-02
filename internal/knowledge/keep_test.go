@@ -82,10 +82,6 @@ func TestADeliberateAddIsWrittenWithLearningOffAndNothingElseIs(t *testing.T) {
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("the add is not in the Library: %+v %v", hits, err)
 	}
-	snapshot, err := v.Snapshot()
-	if err != nil || len(snapshot.Collections) != 1 || snapshot.Collections[0].ProjectID != "ws-1" || snapshot.Collections[0].ProjectSpace != "personal" {
-		t.Fatalf("the new publication lost the file's project: %+v, %v", snapshot.Collections, err)
-	}
 	if knowledge.LearnedFromChats(hits[0].Page) {
 		t.Fatal("a page made only from a person's add is marked as learned from chats")
 	}

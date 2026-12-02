@@ -19,9 +19,10 @@ func collectionFixture(t *testing.T, publication string) *knowledge.Vault {
 
 func TestCollectionListRequiresGuidesOrAnExplicitCollection(t *testing.T) {
 	v := collectionFixture(t, `{"notes":[
-		{"id":"library","kind":"map","folder":["Library"]},
+		{"id":"library","folder":["Library","Pages"]},
 		{"id":"settings","kind":"map","folder":["Settings"]},
-		{"id":"work","kind":"map","folder":["Work"]},
+		{"id":"work","folder":["Work","Projects"]},
+		{"id":"orphan-map","kind":"map","folder":["Map only"]},
 		{"id":"guide","kind":"subject","folder":["Release"]}
 	]}`)
 	manual, err := v.CreateCollection("Settings")
