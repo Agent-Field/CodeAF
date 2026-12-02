@@ -82,3 +82,14 @@ func TestOrgChatLocalSendRunsOnlyInsideTheFence(t *testing.T) {
 		t.Fatalf("budget refusal = %v", err)
 	}
 }
+
+// An organization engine that runs runner chats' turns says so.
+func TestHelloSaysLocalTurnsRun(t *testing.T) {
+	got := withBigWork3Features(Hello{}, fenced(""))
+	for _, f := range got.Features {
+		if f == FeatureOrgChatLocalTurns {
+			return
+		}
+	}
+	t.Fatalf("hello lacks %s", FeatureOrgChatLocalTurns)
+}

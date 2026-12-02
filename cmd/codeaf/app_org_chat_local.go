@@ -21,11 +21,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -91,6 +95,9 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 		ID: t.Approval, Model: model, USD: quote.usd,
 		PromptPerMillion: rates.Prompt * 1e6, CompletionPerMillion: rates.Output * 1e6,
 	}
+	// What the turn spends is posted to the workstream as each model call
+	// settles, in the person's name, with the chat's id.
+	budget.SaveSpend = (&orgSpendPoster{key: t.Approval, post: b.postOrgChatSpend(t)}).save
 
 	key := orgLocalKey(t)
 	var agent string
@@ -195,5 +202,65 @@ func appTurnQuoteContext(first func(context.Context, string) (context.Context, e
 			return first(ctx, clientID)
 		}
 		return ctx, nil
+	}
+}
+
+// orgSpendPoster posts what one quoted turn has spent, as each model call
+// settles ([provider.QuoteBudget.SaveSpend]): the new amount since the last
+// post, under key-<n>, so the server counts each once however often a post is
+// sent again.
+type orgSpendPoster struct {
+	key    string
+	post   func(usd float64, key string)
+	mu     sync.Mutex
+	posted float64
+	n      int
+}
+
+// save never holds the quote: a post that fails is retried apart from it.
+func (p *orgSpendPoster) save(spent float64, _ error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	usd := spent - p.posted
+	if !(usd > 1e-9) {
+		return nil
+	}
+	p.posted = spent
+	p.n++
+	p.post(usd, p.key+"-"+strconv.Itoa(p.n))
+	return nil
+}
+
+// orgSpendTries is how often one spend post is sent before it is logged
+// as lost.
+const orgSpendTries = 5
+
+// postOrgChatSpend sends one runner chat turn's spend to its workstream in
+// the background, again on failure under the same key.
+func (b *appBackend) postOrgChatSpend(t appwire.OrgChatLocalTurn) func(float64, string) {
+	return func(usd float64, key string) {
+		req, err := appwire.OrgWorkstreamSpendRequest(appwire.OrgWorkstreamSpendParams{ID: t.ID, USD: usd, Chat: t.Chat, Key: key})
+		if err != nil {
+			slog.Error("runner chat spend not posted", "chat", t.Chat, "usd", usd, "error", err)
+			return
+		}
+		guard.Go("runner chat spend", func() {
+			wait := time.Second
+			for try := 1; ; try++ {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				var out appwire.OrgWorkstreamSpend
+				err := b.FactoryOrgCall(ctx, t.Connection, req, &out)
+				cancel()
+				if err == nil {
+					return
+				}
+				if try == orgSpendTries {
+					slog.Error("runner chat spend not posted", "chat", t.Chat, "usd", usd, "error", err)
+					return
+				}
+				time.Sleep(wait)
+				wait *= 2
+			}
+		})
 	}
 }

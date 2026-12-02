@@ -26,3 +26,21 @@ func TestARunnerChatTurnIsHeldToItsQuoteOnce(t *testing.T) {
 		t.Fatal("a used quote's client id was let through again")
 	}
 }
+
+// What a quoted runner chat turn spends is posted as it settles: each new
+// amount once, under its own key, and nothing when nothing more was spent.
+func TestARunnerChatTurnPostsWhatItSpends(t *testing.T) {
+	type post struct {
+		usd float64
+		key string
+	}
+	var posts []post
+	p := &orgSpendPoster{key: "tok", post: func(usd float64, key string) { posts = append(posts, post{usd, key}) }}
+	_ = p.save(0.01, nil)
+	_ = p.save(0.01, nil)
+	_ = p.save(0.03, nil)
+	if len(posts) != 2 || posts[0].key != "tok-1" || posts[1].key != "tok-2" ||
+		posts[0].usd < 0.0099 || posts[0].usd > 0.0101 || posts[1].usd < 0.0199 || posts[1].usd > 0.0201 {
+		t.Fatalf("posts = %+v", posts)
+	}
+}

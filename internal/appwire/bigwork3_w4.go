@@ -42,3 +42,19 @@ func init() {
 		return hello
 	})
 }
+
+// FeatureOrgChatLocalTurns says this engine runs a run_on chat's turns end to
+// end: factory.org_chat_local_send quotes and runs them inside the fence, and
+// what each turn spends is posted to the workstream with the chat's id. The
+// desk offers "This computer" only while it is said.
+const FeatureOrgChatLocalTurns = "org_chat_local_turns"
+
+func init() {
+	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
+		_, org := e.(FactoryOrg)
+		if _, runs := e.(OrgChatLocalRunner); org && runs {
+			hello = withFeature(hello, FeatureOrgChatLocalTurns)
+		}
+		return hello
+	})
+}

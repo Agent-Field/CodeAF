@@ -46,3 +46,21 @@ func TestOrgAgentCarriesARunnerChatsLocalCaps(t *testing.T) {
 		t.Fatalf("hello lacks %s", FeatureOrgChatRunOnCaps)
 	}
 }
+
+// OrgWorkstreamSpendRequest is the one spend post an engine sends: the
+// chat named, the key sent as Idempotency-Key, and nothing that is not a spend.
+func TestOrgWorkstreamSpendRequestNamesItsChatAndKey(t *testing.T) {
+	req, err := OrgWorkstreamSpendRequest(OrgWorkstreamSpendParams{ID: "ws_a", USD: 0.02, Chat: "ch_a", Key: "tok-1"})
+	if err != nil || req.Path != "/v1/workstreams/ws_a/spend" || req.IdempotencyKey != "tok-1" {
+		t.Fatalf("req = %+v, %v", req, err)
+	}
+	if raw, _ := json.Marshal(req.Body); string(raw) != `{"usd":0.02,"chat":"ch_a"}` {
+		t.Fatalf("body = %s", raw)
+	}
+	if _, err := OrgWorkstreamSpendRequest(OrgWorkstreamSpendParams{ID: "ws_a", USD: 0.02}); err == nil {
+		t.Fatal("a spend with no key was built")
+	}
+	if got := withBigWork3Features(Hello{}, &orgSpaceEngine{}); slices.Contains(got.Features, FeatureOrgChatLocalTurns) {
+		t.Fatalf("an engine that cannot run turns said %s", FeatureOrgChatLocalTurns)
+	}
+}

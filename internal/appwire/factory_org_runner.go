@@ -104,27 +104,31 @@ func init() {
 		path, err := orgWorkstreamPath(p.ID)
 		return OrgRequest{Method: http.MethodDelete, Path: path + "/driver"}, err
 	})
-	methods["factory.org_workstream_spend"] = orgMethod[OrgWorkstreamSpendParams, OrgWorkstreamSpend]("factory.org_workstream_spend", func(p OrgWorkstreamSpendParams) (OrgRequest, error) {
-		path, err := orgWorkstreamPath(p.ID)
-		if err != nil {
-			return OrgRequest{}, err
-		}
-		if !(p.USD > 0) || p.USD > 10000 {
-			return OrgRequest{}, Errorf(CodeBadParams, "usd is what was spent: more than 0 and at most 10000 dollars")
-		}
-		key := strings.TrimSpace(p.Key)
-		if !plainText(key, 128) || key == "" {
-			return OrgRequest{}, Errorf(CodeBadParams, "key is required: one id per spend, so a retry is counted once")
-		}
-		chat := strings.TrimSpace(p.Chat)
-		if chat != "" && !plainText(chat, 128) {
-			return OrgRequest{}, Errorf(CodeBadParams, "chat is not a conversation id")
-		}
-		body := struct {
-			USD  float64 `json:"usd"`
-			Job  *int    `json:"job,omitempty"`
-			Chat string  `json:"chat,omitempty"`
-		}{p.USD, p.Job, chat}
-		return OrgRequest{Method: http.MethodPost, Path: path + "/spend", Body: body, IdempotencyKey: key}, nil
-	})
+	methods["factory.org_workstream_spend"] = orgMethod[OrgWorkstreamSpendParams, OrgWorkstreamSpend]("factory.org_workstream_spend", OrgWorkstreamSpendRequest)
+}
+
+// OrgWorkstreamSpendRequest is one spend post, checked: an engine that ran
+// work for a workstream sends it to post what that work cost.
+func OrgWorkstreamSpendRequest(p OrgWorkstreamSpendParams) (OrgRequest, error) {
+	path, err := orgWorkstreamPath(p.ID)
+	if err != nil {
+		return OrgRequest{}, err
+	}
+	if !(p.USD > 0) || p.USD > 10000 {
+		return OrgRequest{}, Errorf(CodeBadParams, "usd is what was spent: more than 0 and at most 10000 dollars")
+	}
+	key := strings.TrimSpace(p.Key)
+	if !plainText(key, 128) || key == "" {
+		return OrgRequest{}, Errorf(CodeBadParams, "key is required: one id per spend, so a retry is counted once")
+	}
+	chat := strings.TrimSpace(p.Chat)
+	if chat != "" && !plainText(chat, 128) {
+		return OrgRequest{}, Errorf(CodeBadParams, "chat is not a conversation id")
+	}
+	body := struct {
+		USD  float64 `json:"usd"`
+		Job  *int    `json:"job,omitempty"`
+		Chat string  `json:"chat,omitempty"`
+	}{p.USD, p.Job, chat}
+	return OrgRequest{Method: http.MethodPost, Path: path + "/spend", Body: body, IdempotencyKey: key}, nil
 }

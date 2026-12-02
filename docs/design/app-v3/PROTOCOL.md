@@ -6171,4 +6171,9 @@ Entries for hello words added by lane w4. Append below this line only.
   the chat's turns run in, kept per chat, so the conversation's lines stay
   on this computer. A higher price at run time answers `conflict` (get a new
   estimate), and the turn is held to the estimate by the provider's quote
-  ceiling; an approval is never let through twice.
+  ceiling; an approval is never let through twice. What the turn spends is
+  posted as each model call settles, through `POST
+  /v1/workstreams/{id}/spend` (`factory.org_workstream_spend`) in the
+  caller's name with `chat` and `Idempotency-Key: <approval>-<n>`, retried
+  under the same key, so the workstream's budget, the space's limit and the
+  monthly caps count it.
