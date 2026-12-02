@@ -3207,6 +3207,12 @@ zero.
   when any round's start or finish was not kept or a round fell out of the
   kept `rounds[]`. A client never adds `rounds[]` up itself. A worker's report
   never sends it.
+- `factory.job_held_by_person`: a queued job a person holds (`held: true`)
+  carries `held_by_person: {handle, since}`, who held it where it is
+  (`factory.job_hold`) and when ("held by Lena"). It is a person's hold, apart
+  from `held_by`, a computer's lease. Absent unless the job is held in the
+  queue now and the factory kept who held it (a hold made before the word, or
+  a pause no person made, names nobody); Resume and Start now take it down.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:

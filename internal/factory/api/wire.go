@@ -568,6 +568,12 @@ type Job struct {
 	// now, which may take one slot above its computer's Jobs at once.
 	Held      bool `json:"held,omitempty"`
 	OverLimit bool `json:"over_limit,omitempty"`
+	// HeldByPerson is the person whose hold keeps this queued job from
+	// starting, and since when ([factory.QueueHoldOf]): a person's hold,
+	// apart from held_by, a computer's lease. Absent unless the job is held
+	// in the queue now and the factory kept who held it. Hello word
+	// `factory.job_held_by_person`.
+	HeldByPerson *PersonHold `json:"held_by_person,omitempty"`
 	// RepoOff says the job's repository is switched off: the factory does not
 	// work on it, so the job is not on the queue, and its run, start, rerun,
 	// publish and merge are absent from can and controls. Only the job's own
@@ -1549,6 +1555,12 @@ type HeldBy struct {
 	Handle      string    `json:"handle"`
 	HeartbeatAt time.Time `json:"heartbeat_at"`
 	Since       time.Time `json:"since"`
+}
+
+// PersonHold is a person's hold on a queued job ([Job.HeldByPerson]).
+type PersonHold struct {
+	Handle string    `json:"handle"`
+	Since  time.Time `json:"since"`
 }
 
 // Worker is a codeaf that pulls jobs from the factory. GET /v1/me lists

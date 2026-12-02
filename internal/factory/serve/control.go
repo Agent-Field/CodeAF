@@ -163,6 +163,7 @@ func (h *Handler) controlJob(w http.ResponseWriter, r *http.Request, it factory.
 				return nil
 			}
 			cur.Stream.Paused = false
+			factory.ClearQueueHold(cur)
 			cur.Stream.Ended = time.Time{}
 			cur.State = factory.StateQueued
 			i := cur.Stream.Cur

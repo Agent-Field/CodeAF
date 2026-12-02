@@ -238,6 +238,9 @@ func FromItem(it factory.Item) Job {
 		j.Folder = &JobFolder{Path: dir, Branch: factory.WorkBranch(it), PR: it.FolderPR}
 	}
 	j.Merge = jobMerge(it)
+	if by, since, ok := factory.QueueHoldOf(it); ok {
+		j.HeldByPerson = &PersonHold{Handle: by, Since: since}
+	}
 	withWhole(it, j.Steps)
 	if !it.MergeOfferedAt.IsZero() {
 		at := it.MergeOfferedAt.UTC()

@@ -413,9 +413,15 @@ type Stream struct {
 	Activity []int // 0..7, oldest first
 	Log      []LogLine
 	Paused   bool
-	Findings int
-	Bench    int
-	Room     string // the item team's id, when known; its Traffic is this log
+	// HeldBy and HeldSince are the person who held this queued job where it
+	// is, and when ([MarkQueueHold]): a person's hold, apart from a
+	// computer's lease. Kept only while that hold stands; a resume, a Start
+	// now or any other hold clears them ([ClearQueueHold]).
+	HeldBy    string    `json:",omitempty"`
+	HeldSince time.Time `json:",omitzero"`
+	Findings  int
+	Bench     int
+	Room      string // the item team's id, when known; its Traffic is this log
 	// Models is this run's priced calls by the model that answered. A run
 	// recorded before the field has none; that spend cannot be tied to a model.
 	Models []ModelUse `json:",omitempty"`
