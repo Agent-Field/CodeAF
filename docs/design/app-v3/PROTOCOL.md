@@ -3991,6 +3991,11 @@ The local folder and crew assignments stay private. Repeating an
 identical share returns the existing shared role. Pass `connection`
 to start a Personal chat using a shared role.
 
+Under hello `roles.posture_block`, a role's saved `posture` may also be `deny`
+(Block): `roles.create` and `roles.update` take it, and `roles.start` sets the new
+chat to it before the first turn, so every call the rules do not name is refused.
+`agents.set_approval_posture` and `agents.create` still refuse `deny`.
+
 Hello word `roles.build` announces the drafting flow. Estimating does
 not send a model request. The router estimate uses its highest published
 endpoint rates, including scheduled rates. When pricing is unavailable there is no
