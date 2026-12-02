@@ -303,6 +303,10 @@ type Source struct {
 	// entries were listed, how many were new jobs, and the trouble words of
 	// a read that failed. Hello factory.source_reads.
 	Reads []factory.SourceRead `json:"reads,omitempty"`
+	// Week is this UTC week from Monday: reads completed, entries listed, jobs
+	// filed and how many of those wait on a person now. Hello
+	// factory.source_week.
+	Week *factory.SourceWeek `json:"week,omitempty"`
 }
 
 // Repo is a repository the queue's jobs are on and the pipeline it runs. The

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
@@ -37,6 +38,16 @@ type SourceMeta struct {
 	// Reads are the source's newest completed reads, newest first, at most
 	// [SourceReadsKept] ([SourceMeta.Logged]).
 	Reads []SourceRead `json:"reads,omitempty"`
+	// Week counts this UTC week's reads, from Monday ([SourceMeta.Logged]).
+	Week SourceWeekCount `json:"week,omitzero"`
+}
+
+// SourceWeekCount is one UTC week's completed reads and the entries they
+// listed; a read in a later week starts the count again.
+type SourceWeekCount struct {
+	Start  time.Time `json:"start,omitzero"`
+	Reads  int       `json:"reads,omitempty"`
+	Listed int       `json:"listed,omitempty"`
 }
 
 // SourceRead is one completed read of a source: when, how many entries it
@@ -49,11 +60,31 @@ type SourceRead struct {
 	Trouble string    `json:"trouble,omitempty"`
 }
 
+// WeekOf is the source's [factory.SourceWeek] at now from its read count and
+// the floor's items; a count from an earlier week reads as none.
+func (m SourceMeta) WeekOf(name string, items []factory.Item, now time.Time) *factory.SourceWeek {
+	start := factory.WeekStart(now)
+	week := factory.SourceWeek{Start: start}
+	if m.Week.Start.Equal(start) {
+		week.Reads, week.Listed = m.Week.Reads, m.Week.Listed
+	}
+	week.Jobs, week.Waiting = factory.WeekJobs(items, name, start)
+	if week.Reads == 0 && week.Jobs == 0 {
+		return nil
+	}
+	return &week
+}
+
 // SourceReadsKept is how many reads a source's log keeps.
 const SourceReadsKept = 20
 
 // Logged is m with read first in its log, cut to [SourceReadsKept].
 func (m SourceMeta) Logged(read SourceRead) SourceMeta {
+	if start := factory.WeekStart(read.At); !m.Week.Start.Equal(start) {
+		m.Week = SourceWeekCount{Start: start}
+	}
+	m.Week.Reads++
+	m.Week.Listed += read.Count
 	m.Reads = append([]SourceRead{read}, m.Reads...)
 	if len(m.Reads) > SourceReadsKept {
 		m.Reads = m.Reads[:SourceReadsKept]

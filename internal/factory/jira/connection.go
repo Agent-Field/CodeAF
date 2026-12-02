@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/inbox"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -60,6 +61,7 @@ type Health struct {
 	LastRead  time.Time
 	LastError string
 	Reads     []store.SourceRead
+	Week      *factory.SourceWeek
 }
 
 // Status is a connection as a person reads it. It never carries the token.
@@ -152,6 +154,9 @@ func (c *Connection) Status() Status {
 	}
 	meta, _ := c.Store.SourceMeta(Source)
 	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads}
+	if items, err := c.Store.ListReadOnly(); err == nil {
+		health.Week = meta.WeekOf(Source, items, time.Now())
+	}
 	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health}
 }
 

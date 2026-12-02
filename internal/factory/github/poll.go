@@ -480,6 +480,9 @@ func Facts(seam factory.Seam, st *store.Store, now func() time.Time) factory.Sea
 			return snap, err
 		}
 		if info, ok := SourceFacts(st, now()); ok {
+			if meta, err := st.SourceMeta(Name); err == nil {
+				info.Week = meta.WeekOf(Name, snap.Items, now())
+			}
 			snap.Sources = append(snap.Sources, info)
 		}
 		return snap, nil

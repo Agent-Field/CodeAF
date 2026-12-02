@@ -3145,6 +3145,13 @@ them were jobs the factory did not hold before. `trouble` holds the failure's
 few words for a read that failed. A source with no recorded read has no
 `reads`.
 
+An engine whose hello carries `factory.source_week` sends `week` on the same
+rows: `{start, reads, listed, jobs, waiting}` for the UTC week that starts on
+Monday. `reads` and `listed` count the completed reads and the entries they
+listed. `jobs` counts the jobs this source filed this week. `waiting` counts
+those jobs that wait on a person now. The factory has no duplicate count.
+`week` is absent when the week has no read and no job.
+
 An engine whose hello carries `factory.claim_round` sends `round` on each row
 of a job's `claims`: the round of the step that reported the claim, from 1.
 The sheet keeps one row per claim; a later round that reports the same claim

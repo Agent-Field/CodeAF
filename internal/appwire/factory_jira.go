@@ -66,6 +66,8 @@ type FactoryJiraStatus struct {
 	// Reads are the newest completed reads, newest first. Hello
 	// factory.source_reads.
 	Reads []factory.SourceRead `json:"reads,omitempty"`
+	// Week is this UTC week's counts. Hello factory.source_week.
+	Week *factory.SourceWeek `json:"week,omitempty"`
 }
 
 // FactoryJira is the engine's half of the three methods.
