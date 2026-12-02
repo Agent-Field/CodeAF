@@ -179,6 +179,9 @@ type OrgTaskCreateParams struct {
 	// WordsBy is OrgTaskRequestParams' WordsBy: "afi" when the desk's Afi
 	// wrote the title and request; it only ever lowers trust.
 	WordsBy string `json:"words_by,omitempty"`
+	// Parent makes it a subtask of a task in the same workstream (hello
+	// workstream_task_subtasks).
+	Parent string `json:"parent,omitempty"`
 }
 
 // OrgTaskUpdateParams is a change to one task at the rev it was read at.
@@ -332,6 +335,10 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureWorkstreamTaskTransfer)
 		hello = withFeature(hello, FeatureWorkstreamTaskWontDo)
 		hello = withFeature(hello, FeatureWorkstreamTaskAskFiles)
+		hello = withFeature(hello, FeatureWorkstreamTaskSubtasks)
+		hello = withFeature(hello, FeatureWorkstreamTaskAskQuote)
+		hello = withFeature(hello, FeatureWorkstreamReviewOn)
+		hello = withFeature(hello, FeatureWorkstreamAgentSees)
 		hello = withFeature(hello, FeatureWorkstreamTaskSpend)
 		hello = withFeature(hello, FeatureWorkstreamTaskRetry)
 		hello = withFeature(hello, FeatureWorkstreamTaskRetryOnFiles)
@@ -412,7 +419,8 @@ func init() {
 			Group     json.RawMessage `json:"group,omitempty"`
 			State     string          `json:"state,omitempty"`
 			WordsBy   string          `json:"words_by,omitempty"`
-		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy)}}, nil
+			Parent    string          `json:"parent,omitempty"`
+		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy), strings.TrimSpace(body.Parent)}}, nil
 	})
 	methods["factory.org_workstream_task_delete"] = orgMethod[OrgTaskUpdateParams, json.RawMessage]("factory.org_workstream_task_delete", func(p OrgTaskUpdateParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

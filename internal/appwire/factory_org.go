@@ -119,6 +119,7 @@ type OrgWorkstreamSummary struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Stage      string     `json:"stage"`
+	ReviewOn   string     `json:"review_on,omitempty"`
 	Owner      OrgOwner   `json:"owner"`
 	SharedWith []string   `json:"shared_with"`
 	Shares     []OrgShare `json:"shares"`
@@ -332,6 +333,9 @@ type OrgWorkstreamPatch struct {
 	Rules   *OrgWorkstreamRules `json:"rules,omitempty"`
 	Steward *string             `json:"steward,omitempty"`
 	Parent  *string             `json:"parent,omitempty"`
+	// ReviewOn sets the next review date (YYYY-MM-DD); "" clears it (hello
+	// workstream_review_on).
+	ReviewOn *string `json:"review_on,omitempty"`
 }
 
 // OrgWorkstreamUpdateParams is a patch guarded by the rev it was read at.
@@ -526,6 +530,11 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureCrewsOrganizeApply)
 		hello = withFeature(hello, FeatureAfiBrief)
 		hello = withFeature(hello, FeatureAfiToday)
+		hello = withFeature(hello, FeatureAfiGlance)
+		hello = withFeature(hello, FeatureAfiGlanceDay)
+		hello = withFeature(hello, FeatureAfiGlanceForecast)
+		hello = withFeature(hello, FeatureAfiBriefPreview)
+		hello = withFeature(hello, FeatureAfiMailToday)
 		hello = withFeature(hello, FeatureAfiTodayCapture)
 		hello = withFeature(hello, FeatureAfiSources)
 		hello = withFeature(hello, FeatureAfiSourceConnections)

@@ -169,7 +169,15 @@ type AfiConnectStart struct {
 type AfiMailCounts struct {
 	Total  int `json:"total"`
 	Unread int `json:"unread"`
+	// Today counts Inbox mail received today in the source's timezone, read
+	// newest first from at most AfiMailTodayLimit messages; TodayCapped says
+	// every one of them arrived today. Absent when the source has no timezone.
+	Today       *int `json:"today,omitempty"`
+	TodayCapped bool `json:"today_capped,omitempty"`
 }
+
+// AfiMailTodayLimit bounds the messages read to count today's mail.
+const AfiMailTodayLimit = 100
 
 type AfiCalendarEvent struct {
 	ID       string    `json:"id"`

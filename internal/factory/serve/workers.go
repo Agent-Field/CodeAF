@@ -400,7 +400,7 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.workers.credentials[sha256.Sum256([]byte(credential))] = registeredWorker{
-		Name: body.Name, OS: strings.TrimSpace(body.OS), Cores: body.Cores, Model: body.Model, Version: strings.TrimSpace(body.CodeafVersion),
+		Name: body.Name, OS: strings.TrimSpace(body.OS), Cores: attachedCores(body.Cores), Model: body.Model, Version: strings.TrimSpace(body.CodeafVersion),
 		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs), Org: org,
 	}
 	h.workers.forgetQuietLocked(worker, held, h.runnerOfflineAfter())
@@ -1204,4 +1204,15 @@ func (h *Handler) workerPublishCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.write(w, http.StatusOK, struct{}{})
+}
+
+// attachedCoresMost bounds a reported core count; a larger or negative one is
+// not a machine's and reads as unsaid.
+const attachedCoresMost = 4096
+
+func attachedCores(n int) int {
+	if n <= 0 || n > attachedCoresMost {
+		return 0
+	}
+	return n
 }

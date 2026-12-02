@@ -85,3 +85,38 @@ const (
 	OrgAgentsPerPersonMost   = 100
 	WorkstreamAgentsMost     = 50
 )
+
+// OrgCrew is one crew as GET /v1/crews reads it: an agent whose person brought
+// helpers into its chat. It is read by whoever could already know it (its
+// person, everyone once it is on the organization's list, the operator while
+// it waits on them) and by a person who sees a project it works in. It never
+// carries the crew's instructions or helper brief.
+type OrgCrew struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Owner     string `json:"owner"`
+	OwnerName string `json:"owner_name,omitempty"`
+	// StartedBy is the person who started the crew: only a chat's own person
+	// brings helpers into it, so it is always the crew's person.
+	StartedBy string `json:"started_by"`
+	// StartedAt is when the crew started (RFC 3339); absent for a crew made
+	// before the server recorded it.
+	StartedAt string `json:"started_at,omitempty"`
+	// Projects are the live projects it works in that the caller sees.
+	Projects []OrgCrewProject `json:"projects"`
+	// Chat is the crew's conversation (read through its resource), for its
+	// person only.
+	Chat string `json:"chat,omitempty"`
+	Mine bool   `json:"mine,omitempty"`
+}
+
+// OrgCrewProject names a project a crew works in.
+type OrgCrewProject struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// OrgCrewList is GET /v1/crews.
+type OrgCrewList struct {
+	Crews []OrgCrew `json:"crews"`
+}

@@ -18,6 +18,14 @@ The document is a copy: changing or deleting the file later does not change the 
 
 On the Library's home, **Add files** takes text and Markdown files (`.md`, `.markdown`, `.txt`) from your computer, the way to give the organization's chats a brief, pricing or your brand voice. Each file becomes one document, titled with its name, and everyone in the organization reads it. A file of another kind, or longer than a document holds, is refused by name ("deck.pdf is not a text or Markdown file") and nothing of it is sent. There is no Undo here: remove a document you did not mean to add.
 
+## Collections and topics in the organization's Library
+
+A document can be filed under a **collection** and, inside it, a **topic**, no deeper. The person who adds a document chooses where it goes, and the person who added it or the operator can move it or file it nowhere. A collection is only the name documents are filed under: it lasts while a document is in it. A name already in use keeps its first spelling, so filing under "billing" puts a document in "Billing". A collection or topic name is at most 80 characters.
+
+The Library lists each collection with how many documents it holds. Each document says how many other documents it links to, counting each once: a link is `[[title]]` or `[[id|words]]` in its text, outside code.
+
+The organization's Library learns nothing, so no document in it has a conflict, waits in Review or asks for an editorial update, and its Review count is always 0.
+
 ## Renaming or removing a document in the organization's Library
 
 **Rename** and **Remove** on a document are for the person who added it and for the operator. Anyone else reads it only. Removing a document takes it out for everyone; the file it came from stays where it was.

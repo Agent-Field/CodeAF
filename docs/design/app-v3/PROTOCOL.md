@@ -567,10 +567,14 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
 | `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.brief.preview_quote` | `{connection, space, timezone, tone, brief_length}` | `AfiBriefPreviewQuote` (no spend) |
+| `afi.brief.preview` | `{connection, space, timezone, tone, brief_length, quote_id}` | `AfiBriefPreview` |
+| `afi.brief.preview_last` | `{connection, space}` | `AfiBriefPreview` (404 before the first) |
 | `afi.today.quote` | `{connection, space, timezone, date, rev}` | `AfiCaptureQuote` |
 | `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.glance` | `{connection, timezone}` | `AfiGlance` |
 | `afi.sources.connect` | `{connection, space, source, rev}` | `{url, expires_at}` |
 | `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
 | `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
@@ -716,6 +720,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_list` | `in.OrgWorkstreamParams` | `{agents}` |
 | `factory.org_workstream_agent_add` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
+| `factory.org_crews` | `in.OrgConn` | `{crews}` |
+| `factory.org_crew` | `in.OrgCrewParams` | the crew |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
 | `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?}` |
 | `org.library.questions.publish` | `{connection, question}` | The published question |
@@ -751,6 +757,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_order_update` | `in.OrgOrderUpdateParams` | `json.RawMessage` |
 | `factory.org_orders.change` | `in.OrgOrderTrustParams` | `json.RawMessage` |
 | `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
+| `orders.run_draft` | `in.OrgOrderRunDraftParams` | `api.OrderRunDraft` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
@@ -1756,6 +1763,18 @@ one it lists. Its chats carry `agent: {id, name}`, and a message to one whose ag
 no longer usable there is refused (`conflict`). When the operator removes a person,
 their agents go to the heir.
 
+An engine whose hello carries `org_crews` serves an organization's crews to an
+organization window. `factory.org_crews` `GET /v1/crews` answers `{crews: [{id, name,
+owner, owner_name?, started_by, started_at?, projects: [{id, name}], chat?, mine?}]}` and
+`factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them. A crew is an agent whose
+person brought helpers into its chat (`factory.org_workstream_chat_crew`); `started_by`
+is that person and `started_at` when the chat became a crew (absent for a crew made
+before the server recorded it). Each answer holds only the crews the caller could already
+know: their own, the organization's list, the operator's waiting ones, and crews listed by
+a live project they see; `projects` names those projects. No instructions or helper brief
+cross, and `chat` (the crew's conversation, read through its chat resource with that
+resource's own rules) is its person's only. Another crew is `not_found`.
+
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
 `factory.org_profile_set {name?, description?}` `PUT /v1/org` is the operator's "Start your
@@ -2099,6 +2118,19 @@ The previous rung is the prior override, or the effective rung before the first
 override. Trust changes and audit entries commit together, and repeat writes
 of the same override at the current revision are idempotent.
 
+Hello `org_order_run_draft` adds `orders.run_draft {connection, ws, id, run}`
+(`GET /v1/workstreams/{ws}/orders/{id}/runs/{run}/draft`): the exact pending
+run of one standing order, read-only. The viewer needs workstream read access
+and must see the task that run made under the task list's repository and
+hidden-task rules; otherwise it is 404, never another run. It answers
+`{workstream, order, order_title, run, task, task_rev, ask?, state, reviewable,
+may_go, words, asked_at?}`. `words` are exactly what the run will be asked.
+`reviewable` is true only while the task Needs and its open Ask is that run's
+own `order:<run>`; `may_go` is whether this viewer may answer that Ask. Once
+the run has started, been skipped or finished, `reviewable` is false, `ask` is
+absent and the desk opens `task` as history instead of a draft. Go stays the
+task's Ask answer (`factory.org_workstream_task_answer`).
+
 A REQUEST INTO ANOTHER WORKSTREAM (hello `org_workstream_requests`; Workstreams final
 spec, flow 7). `factory.org_workstreams_requestable {}` `GET /v1/workstreams/requestable`
 answers `{workstreams: [{id, name, parent?, in, receiver?}]}`: every open workstream
@@ -2198,6 +2230,39 @@ ask|request|rule, task?, task_title?, ask?, asked_by?, views?, replaces?}`,
 made a decision can withdraw or replace it"); the old one stays, `withdrawn` or
 `superseded` with `replaced_by`, and both answer the workstream. A whole-workstream
 save that changes or leaves out someone else's kept decision is refused the same way.
+
+With hello `workstream_task_subtasks`, `factory.org_workstream_task_create`
+takes `parent`, a task id in the same workstream (another is 422). Every task
+carries `parent` when it has one, set at creation and never changed. A
+one-task read carries `subtasks: [{id, title, state}]`, oldest first: the
+parent's live children the reader can see under the task list's own
+repository and hidden-task rules. Deleted children are absent.
+
+With hello `workstream_task_ask_quote`, an Ask (the task's `ask` or one of
+`asks`) may carry `quote: {text, kind, by?, id?, name?, at?}`: the words the
+question came from (at most 600 characters), who said them, and where
+(`kind` one of `thread`, `chat`, `page`, `document`, `task`, `mail`,
+`slack`; `id` and `name` of that place; `at` RFC 3339). It is the raiser's
+quotation, like `detail`, and not a verified record. Passing an Ask to
+another person is the existing hand (`ask_hand {to}`); a note to the Ask's
+author is a task comment, which reaches people through "Comments for you"
+and runs no model unless it names an agent with an approved estimate.
+
+With hello `workstream_review_on`, a workstream (summary and whole) carries
+`review_on` (YYYY-MM-DD), the project's next review date, when set.
+`factory.org_workstream_update` takes `review_on`; `""` clears it and any
+other value that is not a date is 422. Anyone who can change the workstream
+can set it; a space refuses it as it refuses other project fields.
+
+With hello `workstream_agent_sees`, a workstream agent read carries
+`sees: {workstream, reads[], not[], limited?}`, the engine's statement of
+what this conversation's agent reads (`tasks`, `files`, `decisions`,
+`your_chats_here`, `repositories`, `collections`, `web_pages_you_named`) and
+what is out of its reach (`other_projects`, `your_mail`, `your_calendar`,
+`your_slack`, `other_peoples_chats`, `your_other_chats`). `limited` says the
+project's agent read scope narrows files, repositories and collections to the
+chosen ones. A project-bound dock uses this conversation; the words are fixed
+and a screen phrases them.
 
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
@@ -4494,6 +4559,14 @@ organization group leave it out, because their counts are not known exactly.
 A desk can name what an empty search covered ("Searched 42 chats and 13
 tasks"); the count survives the reply's byte budget.
 
+With hello feature `search.all.alternatives`, a local `search.all` that found
+nothing answers `alternatives: [{query, count, capped?}]`, at most two near
+queries that a real search found something for: the query with one word left
+out (shortest word first), then a word of five or more letters without its
+last two. At most four extra searches run. `count` is the hits that search
+found, at most `per_group` in each group; `capped` says a group was full.
+Organization searches carry none.
+
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
 result kinds omit both fields.
@@ -4635,6 +4708,12 @@ applies at once: the door stops handing chats out and every view another
 computer has of a chat this desktop holds is ended (that computer reads it as the
 chat closing); the desktop's own chats go on and keep what was said.
 
+With hello `settings.you`, `settings.get` carries `you: {name, source}`, the
+person this engine runs for: the computer account's full name
+(`source: "account_name"`), else its login (`source: "login"`). It is absent
+when the account names nobody. It is read only; a personal-mode window uses
+it for "Hi <name>" without a sign-in.
+
 In `settings.models.get`, a task role can carry `eligible_price_range` with
 `min` and `max`, each `{in_per_m, out_per_m}` in USD per million tokens.
 The extrema are independent for input and output, across eligible, priced
@@ -4730,6 +4809,15 @@ Non-Library calls omit it. These cells are parts of the existing totals, never
 additional charges. The report retains the same date, model and owner filters,
 recorded model names, and unknown-price semantics. Older clients can ignore
 this optional field; older engines provide no Library breakdown.
+
+With hello `spend.report.provider`, each ledger line written by this engine
+records `provider`, the account road that answered the call (its source id,
+else its address's host, e.g. `openrouter.ai`), stamped by the transport per
+attempt whether or not a billing kind was stated. `spend.report` cells are
+then split by `provider` and carry it; lines written before, and mirrored or
+remote rows that did not carry it, have none and their cells omit it.
+`not_recorded` no longer lists `provider`. A provider card's month-to-date is
+the sum of its cells' `cost_usd` over `from` = the 1st of this month to today.
 
 
 ## sync methods
@@ -5786,6 +5874,23 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
 
+### Key reads
+
+Hello's `plugins.key_reads` adds `reads` to a `plugins.list` row: the named
+reads a connected key proved when it was connected, as a sorted string list,
+absent when none passed or the service has none. A key is not one permission —
+a restricted Stripe key can be good for customers and refused on invoices — so
+a service with a read worth offering on its own carries one cheap GET probe,
+run with the key at `plugins.connect_key` time. Only a 2xx answer counts;
+anything else is refused and the connection still stands. Reconnecting the key
+probes again. Today: Stripe `invoices` (`GET /v1/invoices?limit=1`).
+
+A proved read arms one read-only agent tool, judged as the service's `read`
+capability (never `act`, so it never reaches the approval floor):
+`stripe_list_invoices` (`limit` 1–100, default 10; optional `status`
+draft/open/paid/uncollectible/void; optional `customer`). Without the proved
+read the tool is not on the belt.
+
 ### Custom MCP connections
 
 Hello's `plugins.mcp_connections` adds four methods to saved MCP settings.
@@ -6368,6 +6473,64 @@ records `at`, `kind`, `paragraphs`, `references`, `input_revision`, `model` and
 `spend_usd`. Historical days use saved observations. A viewer who loses
 access to a referenced workstream stops receiving the affected day.
 
+Today's aside is read live, without a model and without recording anything:
+an engine whose hello carries `afi_glance` answers `afi.glance {connection,
+timezone}` (`GET /v1/afi/glance`) with `{date, timezone, counts: {needs_you,
+running, finished_today, didnt_finish_today, up_next}, order_runs: [{workstream,
+order, order_title?, run, task, title, state, at}], running: [{workstream, id,
+title, step?, spend_usd?, run?, updated_at}]}`, where `run` is an Afi run's live
+`{live, since?, now?, steps?, usd?}`. Counts and `running` are the viewer's
+own tasks (theirs or everyone's) in the live workstreams they are in, read with
+each task list's own repository and hidden-task rules; `didnt_finish_today` is
+failed, interrupted or never reported back, last changed today. `order_runs`
+are the standing-order runs made today in those workstreams, whoever holds them,
+each with the state of the task it made.
+
+With hello `afi_glance_day`, the glance also carries `didnt_finish` (the rows
+`didnt_finish_today` counts, newest first, each with its last `step`),
+`needs_you_by: [{workstream, count}]` (most first), `you: {handle, name?}`
+(the member's name as the organization holds it) and `day: {load, track}`, a
+rule-based verdict from the counts with no model: `load` is `light` under 5
+open (needs you + running + up next), `steady` under 12, else `heavy`;
+`track` is `on_track` when nothing failed today and nothing needs the person,
+`behind` when more than 3 failed today or failures are at least a third of
+today's finished, else `mostly_on_track`. The desk words the headline.
+
+Hello `afi_brief_preview` adds a sample brief that is priced before it is
+written. `afi.brief.preview_quote` (`POST /v1/afi/brief/preview/quote`) spends
+nothing: it answers `{quote_id, space, timezone, tone, brief_length, model,
+price_usd, expires_at, ledger}`, where `price_usd` is the most the one call may
+cost and the quote lives 15 minutes (at most 4 open per person). `tone` is
+`""`, `direct` or `warm`; `brief_length` is `""`, `short`, `standard` or
+`detailed` (the `afi.preferences` values). `afi.brief.preview` (`POST
+/v1/afi/brief/preview`) names that exact quote with the same style, space and
+timezone; a different style, an expired quote, a moved model or a risen
+per-token price is 409 and nothing is spent. The quote is used once: its full
+price is reserved on the person's Afi ledger before the model is called, counts
+against the brief's `daily_cap_usd` when one is set (409 when it would pass),
+and settles to the actual cost after. The model reads the same recorded task
+facts the brief does. It answers `{sample: true, at, tone, brief_length,
+paragraphs, references, model, quote_id, spend_usd}`; the sample is kept as the
+person's latest (`afi.brief.preview_last`, `GET /v1/afi/brief/preview`) and is
+never one of the day's `entries`. No tasks recorded yet is 409 before any
+spend.
+
+With hello `afi_glance_forecast`, a `running` row may carry `done_by` (when the
+task likely finishes) and `asks_by` (when Afi likely first asks), each
+`{estimate: true, earliest?, latest?, reason?, basis: {kind, cohort, n}}`. They
+are read off recorded history, never a model: `kind` `run_timings` is fresh
+runs from start to Done, `ask_timings` is fresh runs from start to their first
+own Ask; `cohort` `owner_order` is the same owner and standing order (or ad hoc
+work) in the same workstream, latest 32. The range is the 10th to the 90th
+percentile added to this run's start and clamped to now (an overdue run reads
+now..now). Below 5 observations `earliest`/`latest` are absent, `reason` is
+"Not enough history yet" and `n` counts what exists. A resumed, answered or
+queued run has no comparable start and carries neither; `asks_by` is only on an
+Afi task that has not asked yet. The engine records a finished fresh run's
+duration from this build on. `likely_next` lists the running rows whose
+`asks_by` has a range, soonest `earliest` first; it is absent when none do. The
+desk labels every forecast as an estimate and shows its basis.
+
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number
 for matching mentions and its successful `synced_at` time.
@@ -6387,6 +6550,12 @@ search, so there is no count of mail that arrived today. Source snapshots
 contain Gmail Inbox totals, Slack channel and
 message identifiers filtered by the configured search phrases, or primary
 calendar event IDs and times for the current day in the configured timezone.
+
+With hello `afi_mail_today`, `afi.sources.configure` takes an optional IANA
+`timezone` on the mail source. A mail snapshot with one adds
+`mail_counts.today`, the Inbox mail received since local midnight, read
+newest first from at most 100 messages without searching; `today_capped`
+says all 100 were today's.
 
 Hello `afi_calendar_event_words` adds the calendar's own words to each
 `calendar_events` row: `summary`, `location`, `attendees` (each `{name,

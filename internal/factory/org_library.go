@@ -26,9 +26,11 @@ type OrgLibraryPage struct {
 	By string `json:"by"`
 	// From is the file it was added from, when it was; it names a place, and
 	// the page stays whatever happens to the file.
-	From      *OrgLibraryFrom `json:"from,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	From *OrgLibraryFrom `json:"from,omitempty"`
+	// Folder is where its person filed it: a collection, then a topic.
+	Folder    []string  `json:"folder,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // OrgLibraryFrom is where a Library page was added from.

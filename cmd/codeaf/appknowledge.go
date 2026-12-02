@@ -61,6 +61,13 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	}
 	for _, p := range s.Pages {
 		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		linked := map[string]bool{}
+		for _, l := range p.Links {
+			if l.ID != p.ID {
+				linked[l.ID] = true
+			}
+		}
+		h.Links = len(linked)
 		for _, e := range p.Evidence {
 			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil {
 				previous, _ := time.Parse(time.RFC3339Nano, h.UpdatedAt)

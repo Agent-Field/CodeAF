@@ -29,6 +29,18 @@ const (
 	// FeatureWorkstreamTaskAskFiles says an Ask may carry files (what it is
 	// about) and each option a picture, both workstream file ids.
 	FeatureWorkstreamTaskAskFiles = "workstream_task_ask_files"
+	// FeatureWorkstreamTaskSubtasks says a task create takes parent, every
+	// task carries parent, and a one-task read carries subtasks.
+	FeatureWorkstreamTaskSubtasks = "workstream_task_subtasks"
+	// FeatureWorkstreamTaskAskQuote says an Ask may carry quote: the words it
+	// came from, who said them and where.
+	FeatureWorkstreamTaskAskQuote = "workstream_task_ask_quote"
+	// FeatureWorkstreamReviewOn says a workstream carries review_on and
+	// factory.org_workstream_update sets it.
+	FeatureWorkstreamReviewOn = "workstream_review_on"
+	// FeatureWorkstreamAgentSees says a workstream agent read carries sees:
+	// what the agent reads and what is out of its reach.
+	FeatureWorkstreamAgentSees = "workstream_agent_sees"
 )
 
 type orgTaskActionParams struct {

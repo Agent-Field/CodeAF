@@ -143,6 +143,9 @@ type Status struct {
 	Connected bool
 	// Checked reports that this key connection's probe ran and passed.
 	Checked bool
+	// Allowances are the key's named reads, each "read" or "refused", as its
+	// connect-time probes found them (key_allowance.go). Empty is unprobed.
+	Allowances map[string]string
 	// Account is the address the keys belong to. THE EMPTINESS LAW: an
 	// account we do not know is empty, never a placeholder — a screen that
 	// renders nothing is honest, one that renders "unknown" is not.
@@ -322,6 +325,7 @@ func (m *Manager) Services() []Status {
 			status.Connected = true
 			status.Account = record.Account
 			status.KeyEnv = record.KeyEnv
+			status.Allowances = record.Allowances
 			if address, err := located(p, record); err == nil {
 				status.Address = address
 			}

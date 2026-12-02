@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
@@ -143,6 +144,31 @@ type WorkstreamAgent struct {
 	// none. Announced as [FeatureWorkstreamAgentModel].
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Sees is the engine's own statement of what this conversation's agent
+	// reads and what it cannot, so a screen never guesses (hello
+	// workstream_agent_sees).
+	Sees AgentSees `json:"sees"`
+}
+
+// AgentSees names what a workstream's agent reads (Reads) and what is out of
+// its reach (Not), as fixed words a screen phrases. Limited says the
+// project's agent read scope narrows its files, repositories and collections
+// to the ones chosen.
+type AgentSees struct {
+	Workstream string   `json:"workstream"`
+	Reads      []string `json:"reads" enum:"tasks,files,decisions,your_chats_here,repositories,collections,web_pages_you_named"`
+	Not        []string `json:"not" enum:"other_projects,your_mail,your_calendar,your_slack,other_peoples_chats,your_other_chats"`
+	Limited    bool     `json:"limited,omitempty"`
+}
+
+// SeesOf is what a workstream's agent reads, from the workstream as kept.
+func SeesOf(ws factory.OrgWorkstream) AgentSees {
+	return AgentSees{
+		Workstream: ws.ID,
+		Reads:      []string{"tasks", "files", "decisions", "your_chats_here", "repositories", "collections", "web_pages_you_named"},
+		Not:        []string{"other_projects", "your_mail", "your_calendar", "your_slack", "other_peoples_chats", "your_other_chats"},
+		Limited:    ws.AgentReadScope != nil,
+	}
 }
 
 // FeatureWorkstreamAgentModel advertises WorkstreamAgent's Model and Effort.

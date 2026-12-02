@@ -6,7 +6,9 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -18,7 +20,7 @@ var afiSlackFilter = regexp.MustCompile(`^[A-Za-z0-9_#@. -]{1,80}$`)
 func (h *Handler) afiConfigureConnectedSource(w http.ResponseWriter, viewer string, rev int, body factory.AfiSourceSettings) {
 	if len(body.Repositories) != 0 || len(body.MentionFilters) != 0 ||
 		(body.Source != "slack" && len(body.SlackFilters) != 0) ||
-		(body.Source != "calendar" && body.Timezone != "") ||
+		(body.Source != "calendar" && body.Source != "mail" && body.Timezone != "") ||
 		len(body.SlackFilters) > 5 || (body.Source == "slack" && body.Watch && len(body.SlackFilters) == 0) {
 		h.fail(w, 422, "use filters supported by this source")
 		return
@@ -29,7 +31,7 @@ func (h *Handler) afiConfigureConnectedSource(w http.ResponseWriter, viewer stri
 			return
 		}
 	}
-	if body.Source == "calendar" && body.Watch {
+	if (body.Source == "calendar" && body.Watch) || (body.Source == "mail" && body.Timezone != "") {
 		if _, err := time.LoadLocation(body.Timezone); err != nil || body.Timezone == "" || body.Timezone == "Local" {
 			h.fail(w, 422, "choose an IANA timezone for calendar events")
 			return
@@ -184,6 +186,13 @@ func (h *Handler) afiReadSource(ctx context.Context, token string, row *factory.
 				row.Connection.Account = email
 			}
 		}
+		if row.Timezone != "" {
+			today, capped, err := h.afiMailToday(ctx, token, row.Timezone)
+			if err != nil {
+				return err
+			}
+			row.Mail.Today, row.Mail.TodayCapped = &today, capped
+		}
 		return nil
 	case "slack":
 		matches, err := h.afiSlackMatches(ctx, token, row.SlackFilters)
@@ -231,6 +240,65 @@ func (h *Handler) afiSlackMatches(ctx context.Context, token string, filters []s
 		return strings.Compare(a.Channel, b.Channel)
 	})
 	return out, nil
+}
+
+// afiMailToday counts Inbox messages received today in zone. gmail.metadata
+// cannot search, so it lists the newest Inbox ids and reads each one's
+// internalDate, newest first, stopping at the first batch holding an older
+// message; capped says all AfiMailTodayLimit were today's.
+func (h *Handler) afiMailToday(ctx context.Context, token, zone string) (int, bool, error) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return 0, false, errAfiSourceRead
+	}
+	now := h.clock().In(loc)
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	var list struct {
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
+	}
+	query := url.Values{"labelIds": {"INBOX"}, "maxResults": {strconv.Itoa(factory.AfiMailTodayLimit)}, "fields": {"messages/id"}}
+	if err := h.afiSourceGET(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages?"+query.Encode(), token, &list); err != nil {
+		return 0, false, errAfiSourceRead
+	}
+	const batch = 8
+	count := 0
+	for i := 0; i < len(list.Messages); i += batch {
+		chunk := list.Messages[i:min(i+batch, len(list.Messages))]
+		dates := make([]time.Time, len(chunk))
+		errs := make([]error, len(chunk))
+		var wg sync.WaitGroup
+		for j, m := range chunk {
+			wg.Go(func() {
+				var got struct {
+					Date string `json:"internalDate"`
+				}
+				errs[j] = h.afiSourceGET(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/"+url.PathEscape(m.ID)+"?format=minimal&fields=internalDate", token, &got)
+				ms, err := strconv.ParseInt(got.Date, 10, 64)
+				if errs[j] == nil && err != nil {
+					errs[j] = errAfiSourceRead
+				}
+				dates[j] = time.UnixMilli(ms)
+			})
+		}
+		wg.Wait()
+		older := false
+		for j := range chunk {
+			if errs[j] != nil {
+				return 0, false, errAfiSourceRead
+			}
+			if dates[j].Before(start) {
+				older = true
+			} else {
+				count++
+			}
+		}
+		if older {
+			return count, false, nil
+		}
+	}
+	return count, len(list.Messages) == factory.AfiMailTodayLimit, nil
 }
 
 type afiCalendarTime struct {

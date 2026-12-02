@@ -17,6 +17,7 @@ func TestOrganizationOrderTrustWire(t *testing.T) {
 	}{
 		{"factory.org_orders.change", `{"connection":"c1","ws":"ws_1","id":"or_1","rev":3,"trust":"asks_first"}`, http.MethodPatch, "/v1/workstreams/ws_1/orders/or_1", "3", `{"trust":"asks_first"}`},
 		{"orders.events", `{"connection":"c1","ws":"ws_1","id":"or_1"}`, http.MethodGet, "/v1/workstreams/ws_1/orders/or_1/events", "", "null"},
+		{"orders.run_draft", `{"connection":"c1","ws":"ws_1","id":"or_1","run":4}`, http.MethodGet, "/v1/workstreams/ws_1/orders/or_1/runs/4/draft", "", "null"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, ok := methods[tc.name]

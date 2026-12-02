@@ -151,6 +151,9 @@ type Config struct {
 	AfiBriefModel         func() string
 	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
 	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	// AfiBriefPreviewRun writes a sample brief in a style under an approved
+	// preview quote; nil serves no brief preview.
+	AfiBriefPreviewRun func(context.Context, string, string, string, factory.AfiPrice, factory.AfiBriefStyle) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// TextModel is the model a text call that names model runs on: the
 	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO

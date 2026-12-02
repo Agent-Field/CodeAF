@@ -71,11 +71,13 @@ type (
 // updated_at and nothing else (its counts are zero and its content is 404).
 type WorkstreamSummary struct {
 	// Glyph and Color are the project's saved mark choices, when set.
-	Glyph      string          `json:"glyph,omitempty"`
-	Color      string          `json:"color,omitempty"`
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Stage      string          `json:"stage" jsonschema:"enum=shaping,enum=building,enum=ongoing,enum=place,enum=done"`
+	Glyph string `json:"glyph,omitempty"`
+	Color string `json:"color,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Stage string `json:"stage" jsonschema:"enum=shaping,enum=building,enum=ongoing,enum=place,enum=done"`
+	// ReviewOn is the project's next review date (YYYY-MM-DD), when set.
+	ReviewOn   string          `json:"review_on,omitempty"`
 	Owner      WorkstreamOwner `json:"owner"`
 	SharedWith []string        `json:"shared_with"`
 	Shares     []Share         `json:"shares"`
@@ -264,6 +266,8 @@ type WorkstreamPatch struct {
 	Rules   *WorkstreamRules `json:"rules,omitempty"`
 	Steward *string          `json:"steward,omitempty"`
 	Parent  *string          `json:"parent,omitempty"`
+	// ReviewOn sets the next review date (YYYY-MM-DD); "" clears it.
+	ReviewOn *string `json:"review_on,omitempty"`
 }
 
 // WorkstreamSharesPut is PUT /v1/workstreams/{id}/shares's body, and it lands

@@ -135,6 +135,9 @@ type OrgWorkstreamAgent struct {
 	// only when the configured model names one.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Sees is what this agent reads and cannot reach (hello
+	// workstream_agent_sees); absent from an older server.
+	Sees *api.AgentSees `json:"sees,omitempty"`
 }
 
 // withFactoryOrgAgentModelFeature announces that factory.org_workstream_agent

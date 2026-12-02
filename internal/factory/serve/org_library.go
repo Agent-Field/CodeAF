@@ -69,10 +69,11 @@ func libraryChangeable(v Viewer, p factory.OrgLibraryPage) bool {
 	return v.Operator || factory.NormalizeHandle(p.By) == v.Handle
 }
 
-func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
+func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, links libraryLinks, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
 	by := factory.NormalizeHandle(p.By)
 	out := api.OrgLibraryPage{ID: p.ID, Title: p.Title, By: by, Mine: by == v.Handle, Changeable: libraryChangeable(v, p),
-		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Folder: append([]string{}, p.Folder...), Links: links.from(p)}
 	if words {
 		out.Body = p.Body
 	}
@@ -129,10 +130,10 @@ func (h *Handler) listOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		pages = append(pages, p)
 	}
 	slices.SortFunc(pages, libraryOrder)
-	nameOf, seeWS := h.personNames(), h.workstreamsSeenBy(v)
-	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages))}
+	nameOf, seeWS, links := h.personNames(), h.workstreamsSeenBy(v), newLibraryLinks(lib)
+	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages)), Collections: libraryCollections(lib)}
 	for _, p := range pages {
-		out.Pages = append(out.Pages, h.libraryWire(v, p, false, nameOf, seeWS))
+		out.Pages = append(out.Pages, h.libraryWire(v, p, false, links, nameOf, seeWS))
 	}
 	h.write(w, http.StatusOK, out)
 }
@@ -151,7 +152,7 @@ func (h *Handler) getOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, errLibraryGone.Error())
 		return
 	}
-	h.write(w, http.StatusOK, h.libraryWire(v, p, true, h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusOK, h.libraryWire(v, p, true, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 // libraryFields checks a title and words as a person sent them.
@@ -218,18 +219,23 @@ func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := factory.OrgLibraryPage{ID: "lb_" + id, Title: title, Body: words, By: v.Handle, From: from, CreatedAt: now, UpdatedAt: now}
-	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
+	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		if len(all) >= api.OrgLibraryPagesMost {
 			return errLibraryFull
 		}
+		var err error
+		if p.Folder, err = libraryFolder(body.Folder, all, p.ID); err != nil {
+			return libraryInvalid{err}
+		}
 		all[p.ID] = p
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		h.libraryFailed(w, err)
 		return
 	}
 	h.recordOrg(r, record.LibraryChanged, "added library page", orgObjectLibrary+p.ID, "")
-	h.write(w, http.StatusCreated, h.libraryWire(v, p, true, h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusCreated, h.libraryWire(v, p, true, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 // libraryFailed writes a store refusal in the person's words.
@@ -263,7 +269,7 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("page")
 	var out factory.OrgLibraryPage
-	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
+	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		p, ok := all[id]
 		if !ok {
 			return errLibraryGone
@@ -282,16 +288,22 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		if p.Title, p.Body, err = libraryFields(title, words); err != nil {
 			return libraryInvalid{err}
 		}
+		if body.Folder != nil {
+			if p.Folder, err = libraryFolder(*body.Folder, all, id); err != nil {
+				return libraryInvalid{err}
+			}
+		}
 		p.UpdatedAt = h.clock().UTC()
 		all[id] = p
 		out = p
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		h.libraryFailed(w, err)
 		return
 	}
 	h.recordOrg(r, record.LibraryChanged, "changed library page", orgObjectLibrary+id, "")
-	h.write(w, http.StatusOK, h.libraryWire(v, out, true, h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusOK, h.libraryWire(v, out, true, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 func (h *Handler) deleteOrgLibrary(w http.ResponseWriter, r *http.Request) {

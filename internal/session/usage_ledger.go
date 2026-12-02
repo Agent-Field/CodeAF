@@ -172,6 +172,10 @@ type UsageLine struct {
 	// reads as money it may have to stop and a page reads as unknown. It is
 	// never inferred from a zero price, a direct key, a label or a sign-in.
 	Billing string `json:"billing,omitempty"`
+	// Provider is which account road answered — its source id, else its
+	// address's host — stamped by the transport per attempt. Absent is
+	// nobody said, which is every row before this field.
+	Provider string `json:"provider,omitempty"`
 	// BillingBasis is the statement Billing came from — `door:<source>/<door>`
 	// or `overflow:<door>` — and is present exactly when Billing is.
 	BillingBasis string `json:"billing_basis,omitempty"`

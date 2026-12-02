@@ -14,6 +14,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -79,6 +80,9 @@ func settingsExtra(settings *appwire.Settings, file appStateFile, profile string
 		}
 	}
 	settings.Memory = appwire.MemorySettings{Enabled: enabled, Source: source, CostNote: config.MemoryCostNote}
+	if account, err := user.Current(); err == nil {
+		settings.You = settingsYou(account)
+	}
 	settings.Appearance, settings.TextSize = appwire.AppearanceSystem, appwire.TextMedium
 	if file.Appearance != "" {
 		settings.Appearance = file.Appearance
@@ -438,6 +442,27 @@ func (b *appBackend) MemorySettings() {}
 // desktop engine always serves the row, off or on, so the window can show the
 // switch before anything is turned on.
 func (b *appBackend) RemoteControlSettings() {}
+
+// YouSettings marks settings.get's `you` (appwire.FeatureSettingsYou).
+func (b *appBackend) YouSettings() {}
+
+// settingsYou is the computer account's full name, else its login.
+func settingsYou(account *user.User) *appwire.SettingsYou {
+	if account == nil {
+		return nil
+	}
+	name, _, _ := strings.Cut(account.Name, ",") // GECOS keeps extra fields after a comma
+	if name = strings.TrimSpace(name); name != "" {
+		return &appwire.SettingsYou{Name: name, Source: "account_name"}
+	}
+	if login := strings.TrimSpace(account.Username); login != "" {
+		if _, after, ok := strings.Cut(login, `\`); ok {
+			login = after
+		}
+		return &appwire.SettingsYou{Name: login, Source: "login"}
+	}
+	return nil
+}
 
 // remoteControlFree is nil when a write to the Remote control row would take
 // effect, and the engine's own refusal when the environment pins it. It is

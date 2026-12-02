@@ -158,6 +158,7 @@ func init() {
 func withPluginsFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(Plugins); ok {
 		h = withFeature(h, FeaturePlugins)
+		h = withFeature(h, FeaturePluginsKeyReads)
 		if _, ok := e.(mcpConnections); ok {
 			h = withFeature(h, FeatureMCPConnections)
 		}

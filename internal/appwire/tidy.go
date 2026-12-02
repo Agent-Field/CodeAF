@@ -208,5 +208,9 @@ type (
 	GroupsResult2 struct {
 		Truncated bool       `json:"truncated,omitempty"`
 		Groups    []HitGroup `json:"groups"`
+		// Alternatives are near queries offered when a local search found
+		// nothing, each with the hits a real search of it found (hello
+		// search.all.alternatives).
+		Alternatives []SearchAlternative `json:"alternatives,omitempty"`
 	}
 )
