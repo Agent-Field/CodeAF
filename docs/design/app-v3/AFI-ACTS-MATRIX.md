@@ -80,18 +80,21 @@ Afi's live context reads a connected local Factory through the same queue interf
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Invite or change roles | orgInviteCopy / org administration | factory.org_invite_create / org member-role RPC | work_first_day_propose (initial invites); org_propose_setup (hosted setup only) | A |
-| Create or update team settings | orgTeamCreate / orgTeamRename / orgTeamAboutSet / orgTeamIntakeSet | factory.team_* | org_propose_setup (setup proposal only) | W/A if routing or spend changes |
-| Add/remove member, set lead or delete team | orgTeamMemberAdd / orgTeamMemberRemove / orgTeamSetLead / orgTeamDelete | factory.team_* | org_propose_setup (setup proposal only) | A |
+| Invite a member | orgInviteCopy | factory.org_invite_create | work_org invite (Desk approval); work_first_day_propose (initial invites); org_propose_setup (hosted setup only) | A |
+| Change an organization member’s role | No Desk control | No organization member-role RPC | NONE; no viewer write path | A |
+| Create or update team settings | orgTeamCreate / orgTeamRename / orgTeamAboutSet / orgTeamIntakeSet | factory.team_* | work_org team_create / team_rename / team_about / team_intake (Desk approval); org_propose_setup (hosted setup) | A |
+| Add/remove member, set lead or delete team | orgTeamMemberAdd / orgTeamMemberRemove / orgTeamSetLead / orgTeamDelete | factory.team_* | work_org team_member_add / team_member_remove / team_lead / team_delete (Desk approval) | A |
 
 ## Settings
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Models by role | settingsModelsSet / agentsSetModels | settings.models.set / agent model RPCs | NONE | A |
-| Spending caps | factorySpendingSet / agentsBudgetSet | factory.spending_set / agent budget RPC | NONE | A for raises, W for reductions |
-| Appearance | appearanceSet | appearance_set (Tauri; persistence path pending verification) | NONE | W |
-| Autonomy, notifications and AI defaults | autonomySet / notifyPrefsSet / repoAiSet | settings and Tauri preference paths | NONE | A when it changes spending/permission, otherwise W |
+| Models by role | settingsModelsSet / agentsSetModels | settings.models.set / agent model RPCs | work_settings models (Desk approval for Planner / Worker / Checker); NONE for per-agent overrides | A |
+| Spending caps | settingsSet / factorySpendingSet / agentsBudgetSet | settings.set / factory.spending_set / agent budget RPC | work_settings spending (Desk approval for personal settings limits); NONE for Factory and per-agent caps | A |
+| Settings appearance and text size | settingsSet | settings.set | work_settings appearance (Desk, receipt opens Appearance) | W |
+| Afi autonomy | Local Afi settings | Personal home store | work_settings autonomy (Personal Desk approval); NONE for hosted organization permissions | A |
+| Notifications | notifyPrefsSet | notify_prefs_set | work_settings notifications (Desk receipt opens General) | W |
+| Repository AI defaults | repoAiSet | Per-Factory repo_ai.json | work_settings repo_ai (Desk, mode direct and monthly limit by approval) | W/A |
 
 ## Native smoke prompts
 
