@@ -327,6 +327,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withOrdersMadeFeature(hello, engine)
 	hello = withOrdersAlwaysFeature(hello, engine)
 	hello = withWorkstreamOrdersFeature(hello, engine)
+	hello = withOrderEstimateFeature(hello, engine)
 	hello = withOrderFeatures(hello, engine)
 	hello = withFactoryAdminFeature(hello, engine)
 	hello = withFactorySessionsFeature(hello, engine)

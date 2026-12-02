@@ -23,7 +23,29 @@ var (
 	errIntakeNotTeams   = errors.New("a team's intake is an open workstream the team owns")
 	errIntakeNotMember  = errors.New("a team's requests go to one of its members")
 	errTeamTakesNothing = errors.New("this team takes no requests")
+	errTeamNoReviewer   = errors.New("this team reviews its requests and has no lead or receiver to review them")
 )
+
+// teamHold is a team review's hold on a request: the team's name and who
+// reviews it.
+type teamHold struct {
+	team     string
+	reviewer factory.PersonRef
+}
+
+// teamReviewer is who reviews a team's requests: its lead, else its
+// receiver, else the intake workstream's own person owner of incoming work.
+func teamReviewer(team store.Team, ws factory.OrgWorkstream) string {
+	for _, who := range []string{team.Lead, team.Intake.Receiver} {
+		if who != "" && slices.Contains(team.Members, who) {
+			return who
+		}
+	}
+	if o := taskDefaultOwner(ws); o.Kind == factory.TaskOwnerPerson {
+		return o.ID
+	}
+	return ""
+}
 
 // teamIntakeWorkstream is ws when it can be team id's intake.
 func teamIntakeWorkstream(ws factory.OrgWorkstream, id string) bool {
@@ -61,7 +83,7 @@ func (h *Handler) setTeamIntake(w http.ResponseWriter, r *http.Request) {
 		if receiver != "" && !slices.Contains(t.Members, receiver) {
 			return errIntakeNotMember
 		}
-		t.Intake = &store.TeamIntake{Workstream: wsID, Receiver: receiver}
+		t.Intake = &store.TeamIntake{Workstream: wsID, Receiver: receiver, Review: body.Review}
 		return nil
 	})
 	if errors.Is(err, errIntakeNotMember) {
@@ -119,5 +141,16 @@ func (h *Handler) requestIntoTeam(w http.ResponseWriter, r *http.Request) {
 	if team.Intake.Receiver != "" && slices.Contains(team.Members, team.Intake.Receiver) {
 		receiver = &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: team.Intake.Receiver}
 	}
-	h.sendRequest(w, r, v, ws, receiver)
+	var hold *teamHold
+	if team.Intake.Review {
+		// A REVIEW WITH NOBODY TO REVIEW FAILS CLOSED: the request is not
+		// let through unreviewed.
+		reviewer := teamReviewer(team, ws)
+		if reviewer == "" {
+			h.fail(w, http.StatusConflict, errTeamNoReviewer.Error())
+			return
+		}
+		hold = &teamHold{team: team.Name, reviewer: factory.PersonRef{ID: reviewer, Name: h.personNames()(reviewer)}}
+	}
+	h.sendRequest(w, r, v, ws, receiver, hold)
 }

@@ -1071,6 +1071,12 @@ the team clears it; each team carries `intake: {workstream, receiver?}` when set
 rules (404 when the sender may not request into it), owned by the receiver; 409 when
 the team takes no requests (no intake, or its workstream was archived or moved to
 another owner);
+`factory.team_intake_set` also takes `review` (hello word `org_team_intake_review`; the
+intake carries `review: true` when set): every request sent to the team is then held
+in `needs` on one Ask (`ask_team_review_…`, "Take this request?") decided by the
+team's lead, else its receiver, else the workstream's person owner of incoming work;
+`take` puts it back where it was and `decline` makes it `wont_do`. A team that reviews
+with nobody to review answers `factory.team_request` 409, never letting one through;
 `factory.team_lead_set {team, lead}` `PUT /v1/teams/{id}/lead` (hello word `org_team_lead`; the lead is one of the team's members, `""` is none, operator only, a non-member is 422; removing the lead from the team clears it, and each team carries `lead` when set);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
@@ -1313,6 +1319,16 @@ carries `outcome`, its own word (`done`, `your-call`, `incomplete`, `stopped`,
 (`came_from {kind: order, order_id, name, run}`, `group {kind: order}`): an order's
 workstream is the desk's own address for it, a Personal id or `org:<connection>/<id>`,
 opaque to the engine.
+
+An engine whose hello carries `order_estimate` quotes an order before its switch.
+`orders.estimate {does, workstream, when?, budget_per_run_usd?}` answers `{model, estimate:
+true, basis, usd_per_run, exchanges, cap_usd?, runs_per_week, usd_per_week?, past_runs,
+past_avg_usd?}`. `model` is the one a run is assembled with (the default talk model).
+`basis` is `catalog` (that model's catalog price for `exchanges` exchanges of the brief)
+until the workstream's orders have three finished, priced runs, then `past_runs` (their
+average). `when`, given, makes `runs_per_week` and `usd_per_week`, where no run counts above
+`budget_per_run_usd`. It spends and keeps nothing; an organization workstream is
+`bad_scope`, and a model with no price and too few past runs is `conflict`.
 
 The hello word `order_creator` announces the optional `Order.created_by {id, name}`
 field. A local order you started carries the profile's `you` identity. An order
@@ -3824,6 +3840,7 @@ its organisation's server, raises none.
 | `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
+| `orders.estimate` | `OrderEstimateParams` | `OrderEstimate` |
 | `orders.list` | `{agent}` | `OrdersResult` |
 | `orders.made_in` | `in.OrdersMadeAsk` | `OrdersMadeResult` |
 | `orders.not_now` | `in.orderAt` | `Empty` |
