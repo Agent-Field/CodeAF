@@ -1246,9 +1246,21 @@ func (b *appBackend) FactoryPeople(ctx context.Context, id string) (api.People, 
 }
 
 func (b *appBackend) FactoryActivity(ctx context.Context, id string, since time.Time, limit int) (appwire.FactoryActivity, error) {
-	path := "/v1/activity"
+	return b.FactoryActivityOfKind(ctx, id, since, limit, "")
+}
+
+// FactoryActivityOfKind is the activity read with the server's kind filter.
+func (b *appBackend) FactoryActivityOfKind(ctx context.Context, id string, since time.Time, limit int, kind string) (appwire.FactoryActivity, error) {
+	query := url.Values{}
 	if !since.IsZero() {
-		path += "?since=" + url.QueryEscape(since.UTC().Format(time.RFC3339Nano))
+		query.Set("since", since.UTC().Format(time.RFC3339Nano))
+	}
+	if kind != "" {
+		query.Set("kind", kind)
+	}
+	path := "/v1/activity"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	var body struct {
 		Factory api.Factory                      `json:"factory"`

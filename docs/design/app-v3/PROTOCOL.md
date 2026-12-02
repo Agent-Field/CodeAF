@@ -5915,3 +5915,10 @@ is its "Read N" list beside "Made here".
   `default_model` for that repository's jobs when they start. A set replaces the
   map, and null clears it. Every value must be a model id. The operator-only
   rule and `expect` apply as they do for `default_model`.
+
+Factory activity by kind (hello `factory.activity_kind`, F07).
+`factory.activity {factory, since?, limit?, kind?}` keeps only events whose
+kind or verb is `kind`. The routing page's "Changes to the rules" is
+`kind: "routes_changed"` (who, when, "N rules"). "Tested on last 40" is
+`factory.routes_test {rules, limit: 40}`, run on demand and not stored; "The
+AI's questions" are the rules' own `match.ask` in `factory.routes`.
