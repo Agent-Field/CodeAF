@@ -14,6 +14,8 @@ const (
 	InviteInvited = "invited"
 	InviteJoined  = "joined"
 	InviteExpired = "expired"
+	// InviteDeclined is an invite its person declined from the link.
+	InviteDeclined = "declined"
 )
 
 // InviteNew is POST /v1/invites's body. Email or Name is needed; an invite

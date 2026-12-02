@@ -338,6 +338,8 @@ func (h *Handler) inviteWire(row tokens.Token, now time.Time) api.Invite {
 	if members := row.Members(); len(members) > 0 {
 		at := members[0].Joined
 		out.State, out.JoinedAt, out.Handle = api.InviteJoined, &at, members[0].Profile.Handle
+	} else if !row.DeclinedAt.IsZero() {
+		out.State = api.InviteDeclined
 	} else if row.Reason(now) == "expired" {
 		out.State = api.InviteExpired
 	}
@@ -356,7 +358,7 @@ func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	out := api.Invites{Invites: []api.Invite{}, Mailer: h.config.SendMail != nil}
 	for _, row := range rows {
-		if row.Invite == nil || row.Revoked {
+		if row.Invite == nil || row.Revoked && row.DeclinedAt.IsZero() {
 			continue
 		}
 		out.Invites = append(out.Invites, h.inviteWire(row, now))

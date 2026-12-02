@@ -113,7 +113,9 @@ type FactoryAccessRequest struct {
 	// check only reads or polls; it never starts a sign-in. A factory advertises
 	// support with access_check_post:true in GET /v1/about; older ones take only
 	// sign_in and cancel and answer a check as GET with the link in the query.
-	Verb string `json:"verb" jsonschema:"enum=sign_in,enum=cancel,enum=check,enum=sign_up,enum=reset"`
+	// decline ends a link made for one person, unused, for good; a factory
+	// advertises it with access_decline:true in GET /v1/about.
+	Verb string `json:"verb" jsonschema:"enum=sign_in,enum=cancel,enum=check,enum=sign_up,enum=reset,enum=decline"`
 	// Username, Password and Name are sign_up's; Password alone is reset's.
 	// The password is never logged, kept or answered.
 	Username string `json:"username,omitempty"`

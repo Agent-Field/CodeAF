@@ -333,7 +333,7 @@ type FactoryActivity struct {
 // sign-in earns (the engine keeps it) and the link itself (the caller has it).
 // Factory.ID is the id factory.list uses once the factory is joined.
 type FactoryAccess struct {
-	State     string            `json:"state" enum:"ready,waiting,joined,expired,revoked,used_up,no_access,unreachable,already_joined"`
+	State     string            `json:"state" enum:"ready,waiting,joined,expired,revoked,used_up,no_access,unreachable,already_joined,declined"`
 	Factory   api.AccessFactory `json:"factory"`
 	Detail    string            `json:"detail"`
 	Message   string            `json:"message,omitempty"`

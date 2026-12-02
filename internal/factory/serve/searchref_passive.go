@@ -27,7 +27,7 @@ func (h *Handler) searchRefRoutes() {
 		"/workstreams/{id}/files": h.searchRefFile, "/workstreams/{id}/chats": h.searchRefChat,
 		"/workstreams/{id}/agent": h.searchRefMessage, "/jobs/{id}": h.searchRefJob,
 		"/workstreams/{id}/messages": h.searchRefChatMessages,
-		"/workstreams/{id}/agents": h.listWorkstreamAgents, "/agents": h.listOrgAgents,
+		"/workstreams/{id}/agents":   h.listWorkstreamAgents, "/agents": h.listOrgAgents,
 		"/teams": h.listTeams, "/library/{page}": h.searchRefLibraryPage,
 	} {
 		pattern := "/v1/searchref" + path

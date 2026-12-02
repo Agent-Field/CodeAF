@@ -70,6 +70,9 @@ type Token struct {
 	// RevokedAt is when the operator ended the link. Rows revoked before the
 	// field existed leave it empty.
 	RevokedAt time.Time `json:"revoked_at,omitempty"`
+	// DeclinedAt is when the person the link was made for declined it. A
+	// declined link is also Revoked, so nothing can use it after.
+	DeclinedAt time.Time `json:"declined_at,omitempty"`
 	// Invite is set on a link made for one named person through People ›
 	// Invite someone (POST /v1/invites): who they are before they join, the
 	// team and workstreams they join, and what happened when they did. A plain

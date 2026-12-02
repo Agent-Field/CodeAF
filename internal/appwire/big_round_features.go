@@ -87,6 +87,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureSettingsFollowFocus)
 	}
+	if _, ok := e.(InviteInbox); ok {
+		hello = withFeature(hello, FeatureInvitesInbox)
+	}
 	if _, ok := e.(Crewer); ok {
 		hello = withFeature(hello, FeatureCrewsMessages)
 	}

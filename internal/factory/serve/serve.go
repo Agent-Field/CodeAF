@@ -1258,6 +1258,8 @@ func (h *Handler) about(w http.ResponseWriter, r *http.Request) {
 		// AccessCheckPost is optional and public: POST /v1/factory-access takes
 		// verb "check", so a client need not put a link's secret in a URL.
 		AccessCheckPost bool `json:"access_check_post"`
+		// AccessDecline: POST /v1/factory-access takes verb "decline".
+		AccessDecline bool `json:"access_decline"`
 		// GitHubLimited is the sentence an app shows while GitHub's rate
 		// limit is spent, and GitHubResumesAt is when it resets.
 		GitHubLimited   string     `json:"github_limited,omitempty"`
@@ -1266,7 +1268,7 @@ func (h *Handler) about(w http.ResponseWriter, r *http.Request) {
 		// "github". Absent from an older server, which means GitHub only.
 		SignIn []string `json:"sign_in"`
 	}{h.factoryNow(), scheme(r), h.aboutName(), h.factoryNow().Version, api.Contract, h.needsWord(),
-		h.accessMode(), h.pollingEvery(), h.servedBy(), true, limited, resumes, h.signInMethods()})
+		h.accessMode(), h.pollingEvery(), h.servedBy(), true, true, limited, resumes, h.signInMethods()})
 }
 
 // githubLimited is the reason and reset time about carries while GitHub's
