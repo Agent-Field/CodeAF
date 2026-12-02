@@ -15,6 +15,9 @@ const (
 	FeatureAfiTodayCapture      = "afi_today_capture"
 	FeatureAfiSources           = "afi_sources"
 	FeatureAfiSourceConnections = "afi_source_connections"
+	// FeatureAfiCalendarEventWords says calendar snapshot events carry the
+	// calendar's own summary, location, attendees and rooms when it has them.
+	FeatureAfiCalendarEventWords = "afi_calendar_event_words"
 )
 
 type afiSpaceParams struct {

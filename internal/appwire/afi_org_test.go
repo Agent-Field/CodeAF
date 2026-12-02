@@ -20,7 +20,7 @@ func (e *afiWireEngine) FactoryOrgCall(_ context.Context, connection string, req
 
 func TestAfiWireRoutesAndRevisions(t *testing.T) {
 	e := &afiWireEngine{}
-	for _, feature := range []string{FeatureAfiBrief, FeatureAfiToday, FeatureAfiSources} {
+	for _, feature := range []string{FeatureAfiBrief, FeatureAfiToday, FeatureAfiSources, FeatureAfiCalendarEventWords} {
 		if !slices.Contains(helloFeatures(t, e), feature) {
 			t.Errorf("hello omitted %s", feature)
 		}

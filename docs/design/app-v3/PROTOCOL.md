@@ -5757,6 +5757,14 @@ read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
 message identifiers filtered by the configured search phrases, or primary
 calendar event IDs and times for the current day in the configured timezone.
 
+Hello `afi_calendar_event_words` adds the calendar's own words to each
+`calendar_events` row: `summary`, `location`, `attendees` (each `{name,
+self?, response?}`, the guest's display name or else address, at most 50) and
+`rooms` (resource guests by name). They are read live under the same
+read-only grant, sent only to the viewer who owns the connection and never
+stored. Each is absent when the calendar gives none. An event has no link to
+a codeaf project, page or result; the engine does not bind meetings to work.
+
 
 ## Factory setup, proof send-back and period spending
 

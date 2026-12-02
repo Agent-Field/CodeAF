@@ -44,7 +44,9 @@ Reopening the capture checks whether you can still see its Factory jobs.
 Select a source and open its connection URL. Approve read access in your
 browser, then enter the receipt in Afi. Enable the watch for that connection.
 Gmail shows Inbox totals, Slack uses your search phrases, and calendar shows
-primary calendar event times for the current day in your timezone.
+primary calendar events for the current day in your timezone: each event's
+time, title, location, guests and rooms as your calendar gives them. Event
+details are read live for you and are not stored by the organization.
 
 Your organization operator configures the provider app once. If the app is
 unavailable, the source shows its setup status. Revoking the connection clears

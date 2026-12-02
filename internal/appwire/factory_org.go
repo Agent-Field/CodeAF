@@ -510,6 +510,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgTeams)
+		hello = withFeature(hello, FeatureAfiSourceAccount)
 		hello = withFeature(hello, FeatureOrgTeamSuggest)
 		hello = withFeature(hello, FeatureOrgTeamSpend)
 		hello = withFeature(hello, FeatureOrgTeamFollow)
@@ -523,6 +524,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureAfiTodayCapture)
 		hello = withFeature(hello, FeatureAfiSources)
 		hello = withFeature(hello, FeatureAfiSourceConnections)
+		hello = withFeature(hello, FeatureAfiCalendarEventWords)
 		hello = withFeature(hello, FeatureOrgMessages)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
 		hello = withFeature(hello, FeatureOrgLinkPolicy)
