@@ -94,6 +94,10 @@ type TaskModelProvider struct {
 	Reason    string
 	Models    int
 	Allowed   int
+	// Catalog is how many models of the shared catalogue this provider
+	// routes, including ones no task role can use (image, speech,
+	// embedding): the provider's offer, not what is listed for tasks.
+	Catalog int
 }
 
 // TaskModelRole is one role as configured.
@@ -348,10 +352,20 @@ func TaskModelProvidersAt(profileDir string, rows []TaskModelRow) []TaskModelPro
 // taskModelProviders is [TaskModelProvidersAt] under one health reading.
 func taskModelProviders(profileDir string, rows []TaskModelRow, health crewHealth) []TaskModelProvider {
 	connected := CrewProvidersAt(profileDir)
+	catalog := taskCatalogModels()
 	var out []TaskModelProvider
 	seen := map[string]bool{}
 	for _, p := range connected {
 		view := TaskModelProvider{ID: p.ID, Name: p.Name, Connected: true, Kind: p.Kind, State: ProviderStateConnected}
+		if p.ID == claudemodel.ID {
+			view.Catalog = len(claudemodel.Models())
+		} else {
+			for _, entry := range catalog {
+				if _, ok := p.route(entry.model.ID, entry.model, true); ok {
+					view.Catalog++
+				}
+			}
+		}
 		switch {
 		case health.disconnected[p.ID] && p.Kind == crewroute.Plan:
 			view.State, view.Reason = ProviderStateExpired, ProviderReasonSignedOut
