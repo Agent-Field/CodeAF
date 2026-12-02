@@ -21,6 +21,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 var _ appwire.FactorySpendingKeeper = (*appBackend)(nil)
@@ -28,14 +29,19 @@ var _ appwire.FactorySpendingKeeper = (*appBackend)(nil)
 const appFactorySpendingRoute = "/v1/spending"
 
 func (b *appBackend) FactorySpending(ctx context.Context, id string) (appwire.FactorySpending, error) {
-	var saved factory.Spending
-	if err := b.factoryHub().read(ctx, id, appFactorySpendingRoute, appFactorySmall, &saved); err != nil {
+	var read api.SpendingRead
+	if err := b.factoryHub().read(ctx, id, appFactorySpendingRoute, appFactorySmall, &read); err != nil {
 		return appwire.FactorySpending{}, err
 	}
+	saved := read.Spending
 	if saved.Check() != nil {
 		return appwire.FactorySpending{}, appwire.Errorf(appwire.CodeEngine, "the factory sent spending settings this app cannot read")
 	}
-	return appwire.FactorySpendingOf(id, saved), nil
+	out := appwire.FactorySpendingOf(id, saved)
+	if v := read.WeekSpentUSD; v != nil && *v >= 0 {
+		out.WeekSpentUSD = v
+	}
+	return out, nil
 }
 
 func (b *appBackend) FactorySpendingSet(ctx context.Context, p appwire.FactorySpendingSet) (appwire.FactorySpending, error) {

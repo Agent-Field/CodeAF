@@ -50,6 +50,7 @@ const (
 	FeatureFactoryDefaultBudget   = "factory.default_budget"
 	FeatureFactoryAutoStartCap    = "factory.auto_start_cap"
 	FeatureFactoryDefaultModel    = "factory.default_model"
+	FeatureFactoryWeekSpent       = "factory.week_spent"
 )
 
 // FactorySpendingValues is the optimistic spending snapshot.
@@ -70,6 +71,9 @@ type FactorySpending struct {
 	DefaultBudgetUSD *float64           `json:"default_budget_usd" nullable:"true"`
 	AutoStartMaxUSD  *float64           `json:"auto_start_max_usd" nullable:"true"`
 	DefaultModel     string             `json:"default_model"`
+	// WeekSpentUSD is job spending this UTC week as the weekly limit counts
+	// it; the operator's read only. Hello factory.week_spent.
+	WeekSpentUSD *float64 `json:"week_spent_usd,omitempty"`
 }
 
 // FactorySpendingSetParams is factory.spending_set's params as they travel.
@@ -108,7 +112,7 @@ func withFactorySpendingFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactorySpendingKeeper); ok {
-		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps} {
+		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryWeekSpent} {
 			hello = withFeature(hello, word)
 		}
 	}

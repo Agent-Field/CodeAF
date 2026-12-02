@@ -39,6 +39,14 @@ type FactorySettingsView struct {
 // each absent when not set (factory.Spending).
 type Spending = factory.Spending
 
+// SpendingRead is GET /v1/spending's answer: the policy, and for the operator
+// WeekSpentUSD, job spending this UTC week (from Monday) as the weekly limit
+// counts it.
+type SpendingRead struct {
+	factory.Spending
+	WeekSpentUSD *float64 `json:"week_spent_usd,omitempty"`
+}
+
 // SpendingPatch is the whole PATCH /v1/spending body. A field that is absent
 // keeps the factory's value; a figure sent as null, and a model sent as "",
 // clear it. Expect is the values as the writer last read them: sent, a factory
