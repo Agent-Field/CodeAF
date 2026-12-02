@@ -104,6 +104,10 @@ const FeatureKnowledgeCaptureUpload = "knowledge.capture_upload"
 // conflict arose_at.
 const FeatureKnowledgeConflictAroseAt = "knowledge.conflict_arose_at"
 
+// FeatureKnowledgeMapEditedAt names an engine whose snapshot collections
+// carry map_edited_at.
+const FeatureKnowledgeMapEditedAt = "knowledge.map_edited_at"
+
 // KnowledgeFile names a workstream file: the desk's workstream address (a
 // Personal id, or org:<connection>/<id>), the file's id and its name.
 type KnowledgeFile struct {
@@ -232,6 +236,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeInputsBySource)
 		h = withFeature(h, FeatureKnowledgeCaptureUpload)
 		h = withFeature(h, FeatureKnowledgeConflictAroseAt)
+		h = withFeature(h, FeatureKnowledgeMapEditedAt)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h

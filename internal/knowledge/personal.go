@@ -19,6 +19,10 @@ var ErrInvalidLibraryChange = errors.New("invalid Library change")
 type Collection struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+	// MapEditedAt is when a person last renamed a topic or moved a page
+	// between topics in this collection (knowledge.topics.update); absent
+	// until the first such edit. Hello feature knowledge.map_edited_at.
+	MapEditedAt string `json:"map_edited_at,omitempty"`
 }
 
 type PageCreate struct {
@@ -80,8 +84,13 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 		}
 		byID[c.ID] = c
 	}
+	edits, err := stateDocument(db, topicEditsKey)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Collection, 0, len(byID))
 	for _, c := range byID {
+		c.MapEditedAt = textValue(edits[c.ID])
 		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
