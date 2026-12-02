@@ -26,6 +26,10 @@ const (
 	FeatureWorkstreamTaskWontDo   = "workstream_task_wont_do"
 	FeatureWorkstreamTaskSpend    = "workstream_task_spend"
 	FeatureProjectMove            = "project_move"
+	// FeatureWorkstreamTaskArchive: factory.org_workstream_task_update takes
+	// archived true|false on a finished task, by its owner; reads carry
+	// archived_at.
+	FeatureWorkstreamTaskArchive = "workstream_task_archive"
 )
 
 type orgTaskActionParams struct {

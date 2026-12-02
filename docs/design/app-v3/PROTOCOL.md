@@ -5713,3 +5713,13 @@ Hidden-chat count (hello `chat_hidden_count`, P07). A workstream's chat list
 (`GET /v1/workstreams/{id}/chats`) carries `hidden`: how many other people's
 chats in it the caller may not view. It is a number only, never a title, owner
 or time; 0 in a space and for an agent or bot caller.
+
+Task archive (hello `workstream_task_archive`, W02).
+`factory.org_workstream_task_update {ws, id, rev, archived: true|false}` archives
+or restores one task. Only the task's owner (anyone with edit when it is
+Everyone's) may, and only a finished task is archived: `done`, `wont_do`,
+`stopped`, `failed`, `interrupted` or `no_report`. Archiving keeps the task, its
+thread and results and stamps `archived_at`; restoring clears it. Each adds a
+`state` thread line ("Archived", "Restored from the archive"). Bulk archive is
+one update per selected task; offer it when every selected task is finished and
+the caller owns each.
