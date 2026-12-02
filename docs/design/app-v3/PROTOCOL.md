@@ -981,6 +981,17 @@ setting, disconnecting forgets it. A moment turned off writes nothing on the
 ticket and never changes the job. The factory does not move a ticket's
 status or comment on a refusal.
 
+`factory.connection_trouble` (hello word): a connection in `factory.list`
+that this engine could not reach carries `trouble: {since, attempts, last_at,
+last_error}`. `since` is the first failed attempt since the factory last
+answered, `attempts` how many have failed since then (reads, writes and the
+list's own check alike), and `last_at` and `last_error` the newest one, in
+the engine's words ("the factory is not answering"). Any answer, a refusal
+included, ends it, so it is absent for a reachable factory. It is the engine's
+own record of its own requests, kept in memory: a relaunch starts clean. The
+engine retries nothing by itself, so there is no next-attempt time: the
+client's next read is the next attempt.
+
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
 `job`, `message` and `team`. Job ids are decimal Factory document ids.

@@ -219,6 +219,31 @@ type FactoryConnection struct {
 	// ("password", "github"), as its /v1/about says. Absent when it has not
 	// said, which a client reads as GitHub only.
 	SignIn []string `json:"sign_in,omitempty"`
+	// Trouble is this engine's own record of a factory that does not answer
+	// ([FeatureFactoryConnectionTrouble]); absent once it answers.
+	Trouble *FactoryConnectionTrouble `json:"trouble,omitempty"`
+}
+
+// FeatureFactoryConnectionTrouble is announced in hello when factory.list
+// carries a connection's trouble.
+const FeatureFactoryConnectionTrouble = "factory.connection_trouble"
+
+// FactoryConnectionTrouble is a factory that has not answered this engine:
+// Since is the first failed attempt since it last answered, Attempts how many
+// have failed since then, LastAt and LastError the newest one. Any answer,
+// a refusal included, ends it. It is kept in memory, so a relaunch starts
+// clean. The engine retries nothing by itself and claims no next attempt.
+type FactoryConnectionTrouble struct {
+	Since     time.Time `json:"since"`
+	Attempts  int       `json:"attempts"`
+	LastAt    time.Time `json:"last_at"`
+	LastError string    `json:"last_error"`
+}
+
+// FactoryConnectionTroubleKeeper is an engine whose factory.list says a
+// connection's trouble.
+type FactoryConnectionTroubleKeeper interface {
+	FactoryConnectionTroubleKept()
 }
 
 // FactoryCapabilitiesParams is factory.capabilities' request. Factory is
@@ -485,6 +510,9 @@ func withFactoryFeature(hello Hello, e Engine) Hello {
 		}
 		if _, ok := e.(FactoryRunnerRegistrar); ok {
 			hello = withFeature(hello, FeatureFactoryRunnerRegister)
+		}
+		if _, ok := e.(FactoryConnectionTroubleKeeper); ok {
+			hello = withFeature(hello, FeatureFactoryConnectionTrouble)
 		}
 	}
 	return hello
