@@ -3382,7 +3382,28 @@ them, which reads as unknown.
   preview takes it only for a file its factory attested: an older reader drops
   it and would auto-merge without the narrowing.
 
-### Factory job page details
+### Factory queue forecast (`factory.queue_forecast`)
+
+`factory.queue` carries `forecast {next_approval?, next_release?}`, what the
+floor will likely ask next, for the all-clear notice. NEITHER PART IS A FACT:
+each carries `estimate: true` and its `basis`, and each is absent when it
+cannot be reckoned; the whole object is absent when neither can.
+
+- `next_approval: {job, step, approver?, steps_away, estimate, basis}` is the
+  approve step a running or queued job of this view will reach first, fewest
+  steps away (`steps_away` 1 is the step right after the current one; a
+  queued job counts from its first step). `approver` is who it will wait on
+  (`@handle`, `operator`, or the job's person; absent when the job has none).
+  `basis` is `pipeline_order`: a step that turns out not to apply is skipped.
+- `next_release: {job, machine?, from, to, n, estimate, basis}` is the running
+  job likely to free its runner slot first: between `from` and `to` (RFC 3339;
+  `from` is never before now), reckoned from `n` similar finished jobs' wall
+  time from when its run began (`basis` `similar_jobs_wall_time`, the same
+  figure as the job's `estimate.min_lo`/`min_hi`). `machine` is the runner
+  machine it runs on, when known. A job already past what similar jobs took
+  forecasts nothing, and a floor with too few finished jobs forecasts no
+  release.
+
 
 Each word below adds read facts to the jobs of `factory.queue` and to
 `factory.job`. All are additive and read-only; an engine without the word

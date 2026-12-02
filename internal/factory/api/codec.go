@@ -61,6 +61,7 @@ func FromSnapshot(s factory.Snapshot, me string, clocks ...time.Time) Queue {
 		Capacity: Capacity{Benches: s.Benches, Daily: s.Daily, Rail: s.Rail, Queued: s.Count(factory.StateQueued)},
 		Me:       me,
 		NeedsYou: groupNeedsYou(jobs),
+		Forecast: forecastOf(s.Items, book, now),
 		Desk: &QueueDesk{
 			Now: s.Now, Sources: mapList(s.Sources, fromSource), Busy: s.Busy, BusyAll: s.BusyAll,
 			LastReadCost: s.LastReadCost, ScoutPrice: s.ScoutPrice, Estimates: calibrationOf(book), Marked: s.Marked, Checkouts: s.Checkouts,

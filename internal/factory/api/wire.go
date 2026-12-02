@@ -108,6 +108,9 @@ type Queue struct {
 	Me       string                           `json:"me"`
 	Desk     *QueueDesk                       `json:"desk,omitempty"`
 	NeedsYou []NeedsYouGroup                  `json:"needs_you,omitempty"`
+	// Forecast is what the floor will likely ask next, labelled as an
+	// estimate ([QueueForecast]); absent when nothing can be reckoned.
+	Forecast *QueueForecast `json:"forecast,omitempty"`
 	// Reason is set only for a signed-in viewer who can see no repository.
 	Reason string `json:"reason,omitempty"`
 	// Model is the model a job's steps run on when it names none: the
