@@ -24,6 +24,9 @@ type InviteNew struct {
 	Name        string   `json:"name,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
+	// Guest admits the person to Workstreams only, without organization
+	// membership. It needs at least one workstream and no team.
+	Guest bool `json:"guest,omitempty"`
 }
 
 // Invite is one row of People's invites.
@@ -36,6 +39,7 @@ type Invite struct {
 	TeamName        string     `json:"team_name,omitempty"`
 	Workstreams     []string   `json:"workstreams"`
 	WorkstreamNames []string   `json:"workstream_names"`
+	Guest           bool       `json:"guest,omitempty"`
 	InvitedBy       string     `json:"invited_by,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	ExpiresAt       time.Time  `json:"expires_at"`

@@ -160,6 +160,7 @@ func init() {
 // orgBigRoundFeatures are the hello words of the organization reads and writes
 // this engine forwards (each documented in PROTOCOL.md).
 var orgBigRoundFeatures = []string{
+	"factory.org_guest_invite",      // factory.org_invite_create guest:true; invites[].guest
 	"org.chats_search",              // org.chats.search {workstream, query}: the caller's own chats
 	"access_model_providers",        // factory.access_check factory.model_providers (matched link only)
 	"org_team_about",                // OrgTeam created_by, description, lead; factory.team_about_set

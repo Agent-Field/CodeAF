@@ -84,6 +84,10 @@ type Invite struct {
 	Name        string   `json:"name,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
+	// Guest admits the joiner to Workstreams only, never to the organization:
+	// they are not a member, are given no team, see only what is shared with
+	// them by name, and reach only their projects' routes.
+	Guest bool `json:"guest,omitempty"`
 	// Emailed is when the link was last mailed; zero when it never was,
 	// because the server has no mailer or the invite has no address.
 	Emailed time.Time `json:"emailed,omitempty"`

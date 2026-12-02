@@ -693,6 +693,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, teamHandleRefusal)
 		return
 	}
+	if session, ok := h.credential(r); ok && session.profile != nil && !worker && !guestPathAllowed(r.Method, path.Clean(r.URL.Path)) && h.isGuest(session.profile.Handle) {
+		h.fail(w, http.StatusForbidden, guestRefusal)
+		return
+	}
 	// Noncanonical paths are refused here so ServeMux cannot replace the JSON
 	// contract with an HTML redirect that carries no factory identity.
 	if r.URL.Path != path.Clean(r.URL.Path) {
