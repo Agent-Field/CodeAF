@@ -2084,7 +2084,11 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		Checks:       lp.checksProgress(c, i, round),
 		Spend:        lp.spender(c, st.Name, round),
 		Ask: func(ctx context.Context, q factory.Asked) (string, error) {
-			return lp.inbox(ctx, c, i, stageLabel(st), q)
+			said, err := lp.inbox(ctx, c, i, stageLabel(st), q)
+			if err != nil {
+				return said, err
+			}
+			return lp.answerActs(c, it, dir, said), nil
 		},
 	}
 }

@@ -218,10 +218,14 @@ func readChange(dir, base string) (*factory.Change, error) {
 func (lp *floorLoop) recordChange(c *loopCtl, job Job, res factory.StageResult) {
 	git := ExecGit{}
 	base := job.Item.ChangeBase
-	if factory.IsCIRepairStage(job.Stage) {
-		if current, err := lp.r.opts.Store.Get(c.id); err == nil {
-			base = followChangeBase(git, job.Dir, current)
-		}
+	current, curErr := lp.r.opts.Store.Get(c.id)
+	if curErr == nil && current.ChangeBase != "" {
+		// A rebase the factory carried out during the round moved the base
+		// (rebase.go); the stored one is the pin from then on.
+		base = current.ChangeBase
+	}
+	if factory.IsCIRepairStage(job.Stage) && curErr == nil {
+		base = followChangeBase(git, job.Dir, current)
 	}
 	head, headErr := git.Run(job.Dir, "rev-parse", "HEAD")
 	change, err := readChange(job.Dir, base)
