@@ -60,6 +60,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Accept/reject learned | knowledgeReview | knowledge.review | work_library review (Personal; accepted/not_right or Accept all) | W |
 | Create collection | knowledgeCollectionCreate | knowledge.collections.create | work_library create_collection (Personal) | W |
 | Edit collection topics or move pages | knowledgeTopicsUpdate | knowledge.topics.update | work_library edit_collection (Personal; topic rename and page moves within the collection) | W |
+| Move a page to another collection | knowledgePageMove | knowledge.pages.move | work_library move (Personal; the same page keeps its id, words, history and published state) | W |
 | Ask Library | knowledgeRecall / knowledgeRecallApproved | knowledge.recall_estimate / knowledge.recall_approved | work_library ask (Personal; priced approval shows the answer and source links on the card) | A |
 | Delete or settle page | knowledgeDelete / knowledgeSettle | knowledge.delete / knowledge.settle | work_library delete / settle (Personal; approval cards) | A |
 

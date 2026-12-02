@@ -23,6 +23,11 @@ func (b *appBackend) KnowledgePagePublish(p appwire.KnowledgePageRevision) (appw
 	return b.libraryPageWrite(page, err)
 }
 
+func (b *appBackend) KnowledgePageMove(p knowledge.PageMove) (appwire.KnowledgePageWrite, error) {
+	page, err := b.library().MovePage(p.ID, p.Revision, p.Collection)
+	return b.libraryPageWrite(page, err)
+}
+
 func (b *appBackend) libraryPageWrite(page knowledge.Page, err error) (appwire.KnowledgePageWrite, error) {
 	if err == nil {
 		b.libraryChanged()
