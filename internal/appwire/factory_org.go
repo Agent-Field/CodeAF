@@ -86,9 +86,12 @@ type OrgTeam struct {
 	Members []string `json:"members"`
 	// Lead is the member who leads the team; absent is none. Hello
 	// org_team_lead.
-	Lead      string `json:"lead,omitempty"`
-	CreatedAt string `json:"created_at,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	Lead string `json:"lead,omitempty"`
+	// Intake is where requests to the team land; absent is none. Hello
+	// org_team_intake.
+	Intake    *OrgTeamIntake `json:"intake,omitempty"`
+	CreatedAt string         `json:"created_at,omitempty"`
+	UpdatedAt string         `json:"updated_at,omitempty"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.
@@ -283,6 +286,33 @@ type OrgTeamMemberParams struct {
 	OrgConn
 	Team   string `json:"team"`
 	Handle string `json:"handle"`
+}
+
+// OrgTeamIntake is a team's intake: an open workstream the team owns, and
+// the member who receives requests ("" is that workstream's own receiver).
+type OrgTeamIntake struct {
+	Workstream string `json:"workstream"`
+	Receiver   string `json:"receiver,omitempty"`
+}
+
+// OrgTeamIntakeParams sets a team's intake; an empty workstream ends it.
+type OrgTeamIntakeParams struct {
+	OrgConn
+	Team       string `json:"team"`
+	Workstream string `json:"workstream"`
+	Receiver   string `json:"receiver,omitempty"`
+}
+
+// OrgTeamRequestParams sends a request to a team, as
+// factory.org_workstream_request does into a workstream.
+type OrgTeamRequestParams struct {
+	OrgConn
+	Team     string `json:"team"`
+	Title    string `json:"title"`
+	Request  string `json:"request,omitempty"`
+	FromWS   string `json:"from_ws,omitempty"`
+	FromTask string `json:"from_task,omitempty"`
+	WordsBy  string `json:"words_by,omitempty"`
 }
 
 // OrgTeamLeadParams names a team's lead, one of its members, or "" for none.
@@ -687,6 +717,42 @@ func init() {
 	}
 	methods["factory.team_member_add"] = filled(orgMethod[OrgTeamMemberParams, OrgTeam]("factory.team_member_add", member(http.MethodPut)), team)
 	methods["factory.team_member_remove"] = filled(orgMethod[OrgTeamMemberParams, OrgTeam]("factory.team_member_remove", member(http.MethodDelete)), team)
+	methods["factory.team_intake_set"] = filled(orgMethod[OrgTeamIntakeParams, OrgTeam]("factory.team_intake_set", func(p OrgTeamIntakeParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		body := map[string]string{"workstream": strings.TrimSpace(p.Workstream)}
+		if body["workstream"] != "" {
+			if body["workstream"], err = orgSegment("workstream", body["workstream"]); err != nil {
+				return OrgRequest{}, err
+			}
+		}
+		if strings.TrimSpace(p.Receiver) != "" {
+			if body["receiver"], err = orgHandle(p.Receiver); err != nil {
+				return OrgRequest{}, err
+			}
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/intake", Body: body}, nil
+	}), team)
+	methods["factory.team_request"] = orgMethod[OrgTeamRequestParams, OrgRequestSent]("factory.team_request", func(p OrgTeamRequestParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		title := strings.TrimSpace(p.Title)
+		if title == "" || !plainText(title, 300) {
+			return OrgRequest{}, Errorf(CodeBadParams, "title is one line of at most 300 characters")
+		}
+		if len(p.Request) > orgTaskMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "request is at most 16384 bytes")
+		}
+		body := map[string]string{"title": title, "request": p.Request, "from_ws": p.FromWS, "from_task": p.FromTask}
+		if w := strings.TrimSpace(p.WordsBy); w != "" {
+			body["words_by"] = w
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/requests", Body: body}, nil
+	})
 	methods["factory.team_lead_set"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_lead_set", func(p OrgTeamLeadParams) (OrgRequest, error) {
 		path, err := orgTeamPath(p.Team)
 		if err != nil {

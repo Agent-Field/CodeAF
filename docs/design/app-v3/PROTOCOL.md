@@ -463,6 +463,8 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.organize_suggest` | `in.organizeSuggestParams` | `api.OrganizeSuggestions` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
+| `crews.people` | `in.crewID` | `CrewPeople` |
+| `crews.share` | `in.CrewShareParams` | `CrewShared` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |
 | `crews.root.start` | `in.RootStartAsk` | `RootStartResult` |
@@ -470,6 +472,16 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.unlink` | `{id, item}` | `Empty` |
 | `crews.update` | `in.CrewUpdate` | `crewResult` |
 | `crews.wrap_up` | `{id, text}` | `Empty` |
+
+Hello feature `crews.people`: `crews.people {id}` answers `{people: [{you?, handle?,
+agent?, connection?, share?, at?}]}`, the owner (`you: true`) first, then each copy
+shared from one of the crew's conversations (present or former), newest first,
+from the engine's own record of `factory.org_local_conversation_share` calls. A
+crew lives on this computer, so nobody else sees it live; a revoked copy stays
+listed until `factory.org_conversation_share_list` says `revoked_at`.
+`crews.share {connection, id, recipient}` shares a copy of each present
+conversation with one person, answering `{shares: [ConversationShare]}`; it stops
+at the first refusal, and the shares made before it stand.
 
 `crews.organize {pass: "folders"}` stays free. A model request
 `{pass: "model"}` returns `estimate?: {model, usd, approval, expires_at}`
@@ -601,6 +613,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_member_add` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_member_remove` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_lead_set` | `in.OrgTeamLeadParams` | `OrgTeam` |
+| `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
+| `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -1046,6 +1060,17 @@ caller's session: `factory.teams` `GET /v1/teams`, `factory.team_create {name}`
 `POST /v1/teams`, `factory.team_rename {team, name}` `PATCH /v1/teams/{id}`,
 `factory.team_delete {team}` `DELETE /v1/teams/{id}`, `factory.team_member_add` and
 `factory.team_member_remove {team, handle}` `PUT`/`DELETE /v1/teams/{id}/members/{handle}`;
+`factory.team_intake_set {team, workstream, receiver?}` `PUT /v1/teams/{id}/intake`
+(hello word `org_team_intake`; operator only; `workstream` is an open workstream the
+team owns, else 422, and `""` ends the intake; `receiver` is a member, else 422, and
+absent means the workstream's own owner of incoming work; removing the receiver from
+the team clears it; each team carries `intake: {workstream, receiver?}` when set);
+`factory.team_request {team, title, request?, from_ws?, from_task?, words_by?}` `POST
+/v1/teams/{id}/requests` sends a request to the team: it is a
+`factory.org_workstream_request` into the intake workstream with the same answer and
+rules (404 when the sender may not request into it), owned by the receiver; 409 when
+the team takes no requests (no intake, or its workstream was archived or moved to
+another owner);
 `factory.team_lead_set {team, lead}` `PUT /v1/teams/{id}/lead` (hello word `org_team_lead`; the lead is one of the team's members, `""` is none, operator only, a non-member is 422; removing the lead from the team clears it, and each team carries `lead` when set);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
@@ -2875,6 +2900,19 @@ lists`), and a factory not connected to AgentField is `conflict`. A source in
 `when.sources` written `agentfield:*` matches every AgentField source, as
 `agentfield` does.
 
+With the feature `factory.route_team`, a rule's `then` may name `team`, a
+team id: a verified ticket the rule matches (owner or collaborator trust, as
+its source says) becomes one `factory.team_request` into that team's intake
+workstream, owned by the team's receiver, with `came_from {kind: "factory",
+name: <source>, issue: <source ref or URL>}`, and the job starts nothing. The
+job then carries `TeamRequest {team, ws, task, at}` and is sent once. Such a
+rule names no `repo`, `pipeline` or `run_on` (`bad_params`); on a team server
+`factory.routes_set` refuses a team the organization does not keep
+(`routing rule <name>: there is no team <id>`). A stranger's ticket is refused
+on the job (`routing rule <name>: only a verified ticket is sent to a team`),
+as is one whose team takes no requests or whose intake is full; the activity
+row says `routing rule <name> · sent to <workstream>'s requests`.
+
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
 ran its repository (`owner/name`), the way out of Backlog for outside work
@@ -3167,6 +3205,10 @@ runner's newest attach reported them. A worker sends its cores in the
 `X-Codeaf-Worker-Cores` header, so an older factory ignores them. Absent means
 unknown.
 
+An engine whose hello carries `factory.repo_language` sends `language` on each
+`factory.repos` `available` row: GitHub's primary language for that repository
+(`TypeScript`). Absent when GitHub names none or an older factory did not say.
+
 An engine whose hello carries `factory.source_week` sends `week` on the same
 rows: `{start, reads, listed, jobs, waiting}` for the UTC week that starts on
 Monday. `reads` and `listed` count the completed reads and the entries they
@@ -3204,6 +3246,11 @@ them, which reads as unknown.
   - `route_declined: [{rule, why, model?}]`: every other rule whose AI question
     was answered no about this job, in rule-name order. A job no rule started
     says why with it. Absent when there is none.
+- `factory.job_started_by`: `started_by: {kind, handle?, name?}`, who or what
+  started the job. `person` with `handle` (the person who started it), else
+  `trigger` with the AgentField trigger's `name`, else `rule` with the routing
+  rule's `name`, else `source` with the source's `name` (`github`, `jira`).
+  Never the issue's author. Absent when none is known.
 - `factory.job_steps`: `steps_done` and `steps_total`, always present, THE ONE
   STEP COUNT. The run's steps, then switched-on steps it has not reached; a
   skipped step counts for neither side. The Brief's `steps_done`/`steps_total`
@@ -3915,9 +3962,18 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
 | `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
 | `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
+| `roles.spend` | `{id}` | `RoleSpend` |
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
 | `roles.like_count` | `{chat}` | `{chat, count, model?, workspace?}` |
+
+Under hello `roles.spend`, `roles.spend {id}` answers `{role, from, to, chats,
+calls, tokens_in, tokens_out, cost_usd?, unpriced_records?, budget_usd?}`: this
+calendar month (local days) of the chats `roles.start` made from the role on this
+computer, from the spend ledger. The engine records each start, so chats started
+before this existed are not counted. `cost_usd` is absent when no line carried a
+price. `budget_usd` is the role's per-chat cap. Whether a chat hit its cap is not
+recorded.
 
 Under hello `tasks.thinking_tokens`, a `tasks.get` page carries
 `thinking_tokens`. It is the total that the task's finished model calls
@@ -5402,6 +5458,37 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.pages.publish` | `{id, revision}` | `{id, revision}`; publishes a saved draft with a nonempty body |
 | `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
 | `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
+
+Hello feature `knowledge.link_counts` adds `links` to each `knowledge.snapshot`
+page head: how many pages that page links to (its outgoing links). Hello word
+`org_library_links` adds `links` to each `factory.org_library` and
+`factory.org_library_page` page: how many Markdown links (`[words](target)` and
+`[[page]]`) its words make, counted where they are written, in a list too.
+Hello word `org_library_folders` files org Library pages: each page carries
+`folder` (`[]` unfiled, else a collection then at most one topic, each name 1–80
+characters), `factory.org_library_add` and `factory.org_library_set` take
+`folder` (`[]` unfiles), and `factory.org_library` adds `collections: [{title,
+pages}]` (titles matched without case) and `pending` (always 0: nothing is
+learned into an organization's Library, so it has no review, conflicts or
+changed pages, and every page has a person as `by`).
+
+Hello feature `knowledge.also_from_chats` adds `also_from_chats: [{id, title,
+review_pending?}]` to `knowledge.read`: every other page that cites a source from
+one of the same chats as this page (its sources' `session`), pages waiting in
+Review first, then by title, at most 20. Absent when there are none.
+
+Hello feature `knowledge.edit_accept`: `knowledge.edit` takes `accept: true`
+(Edit, then accept). The edit is saved first; then the saved page is accepted in
+Review, and the answer says `accepted: true` with the page's revision after
+both. If the edit left the page outside Review (in conflict, or no longer
+learned), the edit still stands, and the answer has no `accepted` and the saved
+revision.
+
+Hello feature `knowledge.recall_short_of`: an abstained `knowledge.recall` or
+`org.library.recall` answer may carry `short_of: {page, why}`, the chosen page
+that came closest and one sentence (at most 240 characters) on what it lacks for
+the question. The same quoted model call writes it, with no extra charge. It is
+kept only when `page` is one of the chosen pages; otherwise it is absent.
 
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the

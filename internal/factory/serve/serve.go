@@ -142,16 +142,16 @@ type Config struct {
 	AfiExternalUndoers map[string]AfiExternalUndoer
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
-	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
-	AfiPlanningEstimate   func(ctx context.Context, key, model, text string) (float64, error)
-	AfiBriefModel         func() string
-	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
-	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	AfiPlanningEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	AfiBriefModel       func() string
+	AfiBriefPrice       func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiBriefRun         func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	// OrganizeSuggestRun asks the organization's model, within the approved
 	// price, where a person's unfiled chats and files belong
 	// (org_organize_suggest.go): key, model, input, price -> a JSON list of
 	// {id, to, why}, what it cost. Nil offers no proposed moves.
-	OrganizeSuggestRun func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	OrganizeSuggestRun    func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// TextModel is the model a text call that names model runs on: the
 	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO
@@ -1064,6 +1064,8 @@ type Repository struct {
 	// OpenIssues is open issues without pull requests, absent when unknown.
 	OpenIssues *int   `json:"open_issues,omitempty"`
 	Checkout   string `json:"checkout,omitempty"`
+	// Language is GitHub's primary language for it, absent when none.
+	Language string `json:"language,omitempty"`
 }
 
 func (h *Handler) repos(w http.ResponseWriter, r *http.Request) {
@@ -1098,7 +1100,7 @@ func (h *Handler) repos(w http.ResponseWriter, r *http.Request) {
 	repos := make([]Repository, len(available))
 	for i, repo := range available {
 		repos[i] = Repository{Full: repo.Full, Name: repo.Name, Owner: repo.Owner, Private: repo.Private, Pushed: repo.Pushed,
-			Open: repo.Open, OpenIssues: repo.OpenIssues, Checkout: repo.Dir}
+			Open: repo.Open, OpenIssues: repo.OpenIssues, Checkout: repo.Dir, Language: repo.Language}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory   api.Factory  `json:"factory"`

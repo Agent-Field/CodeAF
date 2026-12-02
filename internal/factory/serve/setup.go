@@ -266,6 +266,7 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 			Private  bool      `json:"private"`
 			Pushed   time.Time `json:"pushed_at"`
 			Open     int       `json:"open_issues_count"`
+			Language string    `json:"language"`
 			Archived bool      `json:"archived"`
 			SizeKB   int       `json:"size"`
 		}
@@ -301,7 +302,7 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 			repo.Pipeline = known[row.FullName]
 			out.View.Repos = append(out.View.Repos, repo)
 			owner, name, _ := strings.Cut(row.FullName, "/")
-			available = append(available, factory.RepoInfo{Full: row.FullName, Name: name, Owner: owner, Private: row.Private, Pushed: row.Pushed, Open: row.Open})
+			available = append(available, factory.RepoInfo{Full: row.FullName, Name: name, Owner: owner, Private: row.Private, Pushed: row.Pushed, Open: row.Open, Language: row.Language})
 		}
 		if len(rows) < 100 {
 			break

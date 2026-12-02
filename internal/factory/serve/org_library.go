@@ -72,7 +72,8 @@ func libraryChangeable(v Viewer, p factory.OrgLibraryPage) bool {
 func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
 	by := factory.NormalizeHandle(p.By)
 	out := api.OrgLibraryPage{ID: p.ID, Title: p.Title, By: by, Mine: by == v.Handle, Changeable: libraryChangeable(v, p),
-		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Links: factory.LibraryLinkCount(p.Body), Folder: append([]string{}, p.Folder...)}
 	if words {
 		out.Body = p.Body
 	}
@@ -130,7 +131,7 @@ func (h *Handler) listOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(pages, libraryOrder)
 	nameOf, seeWS := h.personNames(), h.workstreamsSeenBy(v)
-	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages))}
+	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages)), Collections: factory.LibraryCollections(pages)}
 	for _, p := range pages {
 		out.Pages = append(out.Pages, h.libraryWire(v, p, false, nameOf, seeWS))
 	}
@@ -187,6 +188,11 @@ func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	folder, err := factory.LibraryFolder(body.Folder)
+	if err != nil {
+		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	var from *factory.OrgLibraryFrom
 	if ws := strings.TrimSpace(body.FromWorkstream); ws != "" {
 		// A page said to come from a file comes from one the person can read:
@@ -217,7 +223,7 @@ func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	p := factory.OrgLibraryPage{ID: "lb_" + id, Title: title, Body: words, By: v.Handle, From: from, CreatedAt: now, UpdatedAt: now}
+	p := factory.OrgLibraryPage{ID: "lb_" + id, Title: title, Body: words, By: v.Handle, From: from, Folder: folder, CreatedAt: now, UpdatedAt: now}
 	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		if len(all) >= api.OrgLibraryPagesMost {
 			return errLibraryFull
@@ -281,6 +287,11 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if p.Title, p.Body, err = libraryFields(title, words); err != nil {
 			return libraryInvalid{err}
+		}
+		if body.Folder != nil {
+			if p.Folder, err = factory.LibraryFolder(*body.Folder); err != nil {
+				return libraryInvalid{err}
+			}
 		}
 		p.UpdatedAt = h.clock().UTC()
 		all[id] = p

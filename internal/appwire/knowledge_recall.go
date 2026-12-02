@@ -14,6 +14,22 @@ const FeatureOrgKnowledgeRecall = "org.library.recall"
 // FeatureKnowledgeRecallSpans: each recall citation may carry span {start, end, text} in the answer.
 const FeatureKnowledgeRecallSpans = "knowledge.recall_spans"
 
+// FeatureKnowledgeLinkCounts: each knowledge.snapshot page head carries links,
+// how many pages it links to.
+const FeatureKnowledgeLinkCounts = "knowledge.link_counts"
+
+// FeatureKnowledgeAlsoFromChats: knowledge.read carries also_from_chats, the
+// other pages learned from one of the same chats.
+const FeatureKnowledgeAlsoFromChats = "knowledge.also_from_chats"
+
+// FeatureKnowledgeEditAccept: knowledge.edit takes accept, accepting the
+// saved page in Review, and answers accepted.
+const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
+
+// FeatureKnowledgeRecallShortOf: an abstained knowledge.recall or
+// org.library.recall answer may carry short_of {page, why}.
+const FeatureKnowledgeRecallShortOf = "knowledge.recall_short_of"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

@@ -1,5 +1,7 @@
 package api
 
+import "github.com/Agent-Field/codeaf/internal/factory"
+
 // ── An organization's Library (org-space DESIGN §2.1) ──
 //
 //	GET    /v1/library            every page's title, newest first (no words)
@@ -38,11 +40,20 @@ type OrgLibraryPage struct {
 	Changeable bool   `json:"changeable,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
+	// Links is how many links the page's words make, in a list too.
+	Links int `json:"links"`
+	// Folder is where it is filed: a collection, then a topic; [] is unfiled.
+	Folder []string `json:"folder"`
 }
 
 // OrgLibraryList is GET /v1/library.
 type OrgLibraryList struct {
 	Pages []OrgLibraryPage `json:"pages"`
+	// Collections are the collections pages are filed in, by title, with how
+	// many pages each holds. The organization's Library has no review queue:
+	// nothing is learned into it, so Pending is always 0.
+	Collections []factory.LibraryCollection `json:"collections"`
+	Pending     int                         `json:"pending"`
 }
 
 // OrgLibraryNew is POST /v1/library. With FromWorkstream and FromFile, the
@@ -52,10 +63,14 @@ type OrgLibraryNew struct {
 	Body           string `json:"body"`
 	FromWorkstream string `json:"from_workstream,omitempty"`
 	FromFile       string `json:"from_file,omitempty"`
+	// Folder files it: a collection, then a topic. Absent is unfiled.
+	Folder []string `json:"folder,omitempty"`
 }
 
 // OrgLibraryPatch is PATCH /v1/library/{id}; an absent field is unchanged.
 type OrgLibraryPatch struct {
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// Folder refiles it; [] unfiles it.
+	Folder *[]string `json:"folder,omitempty"`
 }

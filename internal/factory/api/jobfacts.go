@@ -57,6 +57,9 @@ func jobFacts(j *Job, it factory.Item) {
 	if o, ok := factory.JobOriginOf(it); ok {
 		j.Origin = &o
 	}
+	if s, ok := factory.JobStartedBy(it); ok {
+		j.StartedBy = &s
+	}
 	j.Labels = factory.JobLabels(it)
 	j.RepoURL = factory.RepoURL(it)
 	if rule := it.Route; rule != "" {

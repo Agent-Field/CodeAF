@@ -1199,7 +1199,8 @@ func (b *appBackend) factoryRepos(ctx context.Context, id, path string) (appwire
 			Pushed  time.Time `json:"pushed"`
 			Open    int       `json:"open"`
 			// OpenIssues is believed only as a whole number from 0.
-			OpenIssues *int `json:"open_issues"`
+			OpenIssues *int   `json:"open_issues"`
+			Language   string `json:"language"`
 		} `json:"available"`
 	}
 	if err := b.factoryHub().read(ctx, id, path, appFactoryBody, &body); err != nil {
@@ -1210,7 +1211,7 @@ func (b *appBackend) factoryRepos(ctx context.Context, id, path string) (appwire
 		out.Watched = []string{}
 	}
 	for i, r := range body.Available {
-		out.Available[i] = appwire.FactoryRepo{Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private, Pushed: r.Pushed, Open: r.Open}
+		out.Available[i] = appwire.FactoryRepo{Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private, Pushed: r.Pushed, Open: r.Open, Language: r.Language}
 		if r.OpenIssues != nil && *r.OpenIssues >= 0 {
 			out.Available[i].OpenIssues = r.OpenIssues
 		}

@@ -32,12 +32,17 @@ const FeatureFactoryJobRunsOn = "factory.job_runs_on"
 // so the job page brings its Merge card up anew. Absent when never re-offered.
 const FeatureFactoryJobMergeOffered = "factory.job_merge_offered"
 
+// FeatureFactoryJobStartedBy is announced when jobs carry started_by {kind:
+// person|trigger|rule|source, handle?, name?}: who or what started the job.
+const FeatureFactoryJobStartedBy = "factory.job_started_by"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
 		hello = withFeature(hello, FeatureFactoryJobSteps)
 		hello = withFeature(hello, FeatureFactoryJobRunsOn)
 		hello = withFeature(hello, FeatureFactoryJobMergeOffered)
+		hello = withFeature(hello, FeatureFactoryJobStartedBy)
 	}
 	return hello
 }

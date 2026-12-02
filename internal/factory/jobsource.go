@@ -98,3 +98,32 @@ func repoBase(raw, repo string) string {
 	}
 	return u.Scheme + "://" + u.Host + "/" + parts[0] + "/" + parts[1]
 }
+
+// JobStarter is who or what started a job: a person (handle), or, for a job
+// no person started, the AgentField trigger, routing rule or source that did
+// (name).
+type JobStarter struct {
+	Kind   string `json:"kind" enum:"person,trigger,rule,source"`
+	Handle string `json:"handle,omitempty"`
+	Name   string `json:"name,omitempty"`
+}
+
+// JobStartedBy is the job's [JobStarter]: the person who started it, else the
+// AgentField trigger that filed it, else the routing rule that decided it,
+// else the source it came from ([JobSource]). ok is false when none is known.
+// It is never the issue's author: opening an issue starts nothing.
+func JobStartedBy(it Item) (JobStarter, bool) {
+	if h := NormalizeHandle(it.Starter); h != "" {
+		return JobStarter{Kind: "person", Handle: h}, true
+	}
+	if t, ok := strings.CutPrefix(string(it.Origin), agentFieldTriggerPrefix); ok && t != "" && t != "execute" {
+		return JobStarter{Kind: "trigger", Name: t}, true
+	}
+	if it.Route != "" {
+		return JobStarter{Kind: "rule", Name: it.Route}, true
+	}
+	if src, ok := JobSource(it); ok {
+		return JobStarter{Kind: "source", Name: src.Name}, true
+	}
+	return JobStarter{}, false
+}
