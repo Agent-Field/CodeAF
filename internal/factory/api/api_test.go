@@ -180,6 +180,8 @@ func TestEveryFieldRoundTrips(t *testing.T) {
 			break
 		}
 	}
+	want.Items[0].State = factory.StateQueued
+	want.Items[0].Stream.Paused = true
 	// Tool identity travels in the existing tone through worker reports and
 	// derives the optional desk kind without adding a persisted field.
 	want.Items[0].Stream.Log[0].Tone = "tool"

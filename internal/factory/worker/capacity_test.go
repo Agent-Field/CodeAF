@@ -58,6 +58,7 @@ type legacyAttach struct {
 	Owner           string          `json:"owner,omitempty"`
 	Kind            string          `json:"kind,omitempty"`
 	Slots           int             `json:"slots,omitempty"`
+	Slot            int             `json:"slot,omitempty"`
 	Checkouts       []api.Checkout  `json:"checkouts,omitempty"`
 	Machine         string          `json:"machine,omitempty"`
 	Name            string          `json:"name"`

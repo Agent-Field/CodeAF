@@ -112,7 +112,11 @@ func ToSnapshot(q Queue, jobs []Job) factory.Snapshot {
 // Lost names the Go fields the wire does not carry, and why. The round-trip
 // test reads it, so a field is either carried or named here.
 var Lost = map[string]string{
-	"Claim.Check":                 "runner-local: only the run that ran the step reads it (factory.CarryAccepted, before it reports), and a report naming it would be refused whole by a factory older than the field",
+	"Item.AuthorAccount":  "server-side verified account used to resolve the reader's projected author_handle",
+	"Item.SourceThread":   "server-side source identity used to count collaboration",
+	"Item.JiraJQLMatched": "server-side evidence used by routing rules",
+	"Item.StepMessages":   "server-side delivery queue; workers receive pending messages through their lease",
+
 	"JobContext.Markdown":         "attachment text is private to worker admission; ordinary job and queue reads carry only title and source",
 	"Item.Stall":                  "service-owned: the watchdog's record of a stalled wait and its manager turns; readers see the wait it becomes (wait.who you, action decide)",
 	"Item.Handoff":                "service-owned: the main agent's hold on the stop the job is on and its count of rounds given; readers see the wait it makes (wait.who main_agent, then you) and the offers by main_agent",
@@ -699,6 +703,10 @@ func ToItem(j Job) factory.Item {
 		it.Draft = *j.Draft
 	}
 	it.AskedFirstReason = j.AskedFirstReason
+	if j.TeamRequest != nil {
+		tr := j.TeamRequest.TeamRequested
+		it.TeamRequest = &tr
+	}
 	it.House = cloneHouse(j.HouseRules)
 	it.RunnerTime = slices.Clone(j.RunnerTime)
 	it.PipelineCopy = j.PipelineCopy.Clone()
@@ -1562,6 +1570,9 @@ func unsteps(j Job) ([]factory.Stage, *factory.Stream) {
 	r := j.Desk.Run
 	st := &factory.Stream{Phases: phases, Spent: j.Cost, Started: r.Started, Ended: r.Ended, Activity: r.Activity,
 		Log: mapList(r.Log, toLog), Paused: r.Paused, Findings: r.Findings, Bench: r.Bench, Room: r.Room}
+	if held := j.HeldByPerson; held != nil {
+		st.HeldBy, st.HeldSince = held.Handle, held.Since
+	}
 	if j.Step != nil {
 		st.Cur = j.Step.Index
 	}
@@ -1649,7 +1660,7 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 	if h == nil {
 		return nil
 	}
-	return &factory.HouseRules{
+	out := &factory.HouseRules{
 		Rules:    append([]string{}, h.Rules...),
 		AskFirst: append([]string{}, h.AskFirst...),
 		Never:    append([]string{}, h.Never...),
@@ -1659,8 +1670,15 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 		StartLabels:   append([]string(nil), h.StartLabels...),
 		Approver:      h.Approver,
 		Pass:          h.Pass,
+		StepPass:      maps.Clone(h.StepPass),
 		Approvers:     maps.Clone(h.Approvers),
+		AtBudget:      h.AtBudget,
 	}
+	if h.Merge != nil {
+		m := *h.Merge
+		out.Merge = &m
+	}
+	return out
 }
 
 // cloneStartRules copies a job's start rules; nil stays nil.

@@ -18,9 +18,9 @@ func TestLaunchStampsTheRepositorysBranchPrefixOnANewJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := []factory.Stage{{Name: "test", Kind: factory.StageCheck, Ask: "true", On: true}}
-	fresh := f.add(t, factory.Item{Repo: "acme/web", Num: 4, State: factory.StateNew, Stages: steps})
-	made := f.add(t, factory.Item{Repo: "acme/web", Num: 5, State: factory.StateNew, Stages: steps, Change: &factory.Change{Branch: "sam/5-old"}})
-	other := f.add(t, factory.Item{Repo: "acme/api", Num: 6, State: factory.StateNew, Stages: steps})
+	fresh := f.add(t, factory.Item{Repo: "acme/web", Num: 4, State: factory.StateNew, Tier: factory.TierOwner, Stages: steps})
+	made := f.add(t, factory.Item{Repo: "acme/web", Num: 5, State: factory.StateNew, Tier: factory.TierOwner, Stages: steps, Change: &factory.Change{Branch: "sam/5-old"}})
+	other := f.add(t, factory.Item{Repo: "acme/api", Num: 6, State: factory.StateNew, Tier: factory.TierOwner, Stages: steps})
 	doors := lease.NewDoors(f.desk)
 	for _, it := range []factory.Item{fresh, made, other} {
 		if err := doors.Launch(it.ID); err != nil {
