@@ -87,7 +87,13 @@ type Runner struct {
 	// cores); absent when it said nothing.
 	OS    string `json:"os,omitempty"`
 	Cores int    `json:"cores,omitempty"`
+	// Model is the one model the runner's worker said its steps run on at
+	// its newest attach; absent when it routes each role itself.
+	Model string `json:"model,omitempty"`
 }
+
+// MaxRunnerModel is the longest model id a worker may say, in bytes.
+const MaxRunnerModel = 200
 
 // MaxRunnerCores is the most CPU cores a worker may say its machine has.
 const MaxRunnerCores = 4096

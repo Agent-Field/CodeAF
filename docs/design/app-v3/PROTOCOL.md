@@ -3360,8 +3360,14 @@ and `cores`: the operating system (Go's word, such as `linux` or `darwin`) and
 the CPU core count its worker said at its newest attach (`POST
 /v1/runners/attach {os, cores}`), each absent when it said nothing; a worker
 saying more than 4096 cores is refused at attach (422). The engine's own
-workers say both. A runner's models are not on the row: the factory does not
-know which models a runner's machine routes its steps to.
+workers say both.
+
+Under hello `factory.runner_model`, a `factory.runners` row also carries
+`model`: the one model its worker said at its newest attach that every factory
+step runs on (`POST /v1/runners/attach {model}`), which the engine's own
+worker says when its person's Task models policy pins one model. It is absent
+when the worker routes each role itself; the factory never infers it. A model
+that is not one line of at most 200 bytes is refused at attach (422).
 
 Under hello `factory.job_runner_slot` (the factory says `job_runner_slot`), a job
 read (`factory.job`, and jobs in `factory.queue`) carries `runner_slot` beside

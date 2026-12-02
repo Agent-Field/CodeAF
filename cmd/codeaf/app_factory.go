@@ -801,7 +801,13 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		}
 		return word
 	}
-	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{BindSession: h.transientWorkerCredentials, Machine: machine, Name: machine, Handle: me.Handle, OS: runtime.GOOS, Cores: runtime.NumCPU(), CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
+	// THE ONE MODEL ITS STEPS RUN ON, when the person's Task models policy pins
+	// one; a worker that routes each role itself says none.
+	oneModel := ""
+	if settled := source.Config(); settled.OneModel {
+		oneModel = strings.TrimSpace(settled.Model)
+	}
+	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{BindSession: h.transientWorkerCredentials, Machine: machine, Name: machine, Handle: me.Handle, OS: runtime.GOOS, Cores: runtime.NumCPU(), Model: oneModel, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
 		_, err := turns.through(ctx, it, words, nil)
 		return err
 	}})

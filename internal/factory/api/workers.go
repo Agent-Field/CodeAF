@@ -80,7 +80,12 @@ type WorkerAttach struct {
 	// Cores is how many CPU cores the worker's machine has (hello
 	// factory.runner_machine); zero is a worker that does not say. More than
 	// [MaxRunnerCores] is refused.
-	Cores           int             `json:"cores,omitempty"`
+	Cores int `json:"cores,omitempty"`
+	// Model is the one model this worker runs every factory step on when its
+	// person's Task models policy pins one (hello factory.runner_model);
+	// empty when it routes each role itself. One line, at most
+	// [MaxRunnerModel] bytes.
+	Model           string          `json:"model,omitempty"`
 	CodeafVersion   string          `json:"codeaf_version,omitempty"`
 	TakesUnassigned map[string]bool `json:"takes_unassigned,omitempty"`
 	// Needs is a runner state word naming what this worker lacks before it

@@ -94,7 +94,10 @@ type registeredWorker struct {
 	OS    string
 	// Cores is the machine's CPU cores as the worker said at attach; zero
 	// when it did not say.
-	Cores   int
+	Cores int
+	// Model is the one model the worker said its steps run on; "" when it
+	// routes each role itself.
+	Model   string
 	Version string
 	Last    time.Time
 	Worker  lease.Worker
@@ -357,6 +360,10 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("cores is the machine's CPU cores, at most %d", api.MaxRunnerCores))
 		return
 	}
+	if body.Model = strings.TrimSpace(body.Model); len(body.Model) > api.MaxRunnerModel || strings.ContainsAny(body.Model, "\r\n") {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("model is one line of at most %d bytes", api.MaxRunnerModel))
+		return
+	}
 	if body.Slot < 0 || body.Slot > api.MaxRunnerSlots {
 		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("slot is one of the runner's slots, 1 to %d", api.MaxRunnerSlots))
 		return
@@ -393,7 +400,7 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.workers.credentials[sha256.Sum256([]byte(credential))] = registeredWorker{
-		Name: body.Name, OS: strings.TrimSpace(body.OS), Cores: body.Cores, Version: strings.TrimSpace(body.CodeafVersion),
+		Name: body.Name, OS: strings.TrimSpace(body.OS), Cores: body.Cores, Model: body.Model, Version: strings.TrimSpace(body.CodeafVersion),
 		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs), Org: org,
 	}
 	h.workers.forgetQuietLocked(worker, held, h.runnerOfflineAfter())
