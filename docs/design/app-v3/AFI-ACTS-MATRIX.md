@@ -35,7 +35,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 |---|---|---|---|---|
 | Create draft | ordersCreate | orders.create | ws_order_create (paused draft) | W |
 | Edit | ordersAct(change) | orders.change | NONE | W/A (when it changes spend or permissions) |
-| Pause | ordersAct(pause) | orders.pause | work_order pause (desk) | W |
+| Pause | ordersAct(pause) | orders.pause / workstream order PATCH | work_order pause (desk); ws_order_pause (private Afi) | W |
 | Resume or turn on | ordersAct(resume/ratify) | orders.resume / orders.ratify | NONE | A |
 | Stop/remove | ordersAct(stop) | orders.stop | NONE | A |
 | Run now | ordersRun | orders.run | NONE | A |

@@ -423,10 +423,12 @@ var privateAfiCreationTools = []WorkstreamWorkTool{
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"quote_id":{"type":"string"}},"required":["quote_id"]}`)},
 	{Name: "ws_mail", Category: "read", Description: "Check the availability of this viewer's Mail connection. This tool cannot send mail until the viewer has a connection.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)},
-	{Name: "ws_creation_context", Category: "read", Description: "Read the project identity and revision before creating a child project or standing order.",
+	{Name: "ws_creation_context", Category: "read", Description: "Read the project identity and revision before creating a child project or standing order, and the standing orders with their revisions before pausing one.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)},
 	{Name: "ws_project_create", Category: "create", Description: "Create a child project only when the person explicitly asks. Use the revision from ws_creation_context.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"rev":{"type":"integer"},"name":{"type":"string"},"purpose":{"type":"string"}},"required":["rev","name"],"additionalProperties":false}`)},
 	{Name: "ws_order_create", Category: "create", Description: "Draft a paused standing order when the person explicitly asks. It runs only after a person switches it on. Use the revision from ws_creation_context.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"rev":{"type":"integer"},"name":{"type":"string"},"does":{"type":"string"},"when":{"type":"string","description":"A repeating schedule such as every 1h"},"zone":{"type":"string"}},"required":["rev","name","does","when"],"additionalProperties":false}`)},
+	{Name: "ws_order_pause", Category: "write", Description: "Switch a standing order off when the person asks to pause it. The order and its history are kept; it runs again only after a person switches it on. Use the order id and revision from ws_creation_context.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"order":{"type":"string"},"rev":{"type":"integer"}},"required":["order","rev"],"additionalProperties":false}`)},
 }

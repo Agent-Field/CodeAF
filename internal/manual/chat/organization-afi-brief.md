@@ -63,3 +63,14 @@ reported back, or were answered **Not right**. A run that finished, was
 skipped with **Skip this one**, or is still waiting or working ends or leaves
 the streak. The order keeps its settings; switch it back on to run it again.
 Orders a person wrote are never paused this way.
+
+## Ask Afi to pause a standing order — switch one off for now, keep it, turn it back on
+
+In a project's private chat with Afi, name the standing order and ask it to
+pause that order. Afi switches it off as you would, so the orders list shows it
+off straight away; its schedule, budget, trust and history are kept.
+
+Pausing is not deleting. The order stops running, and it does not make up the
+runs it missed: switched back on, it starts again at its next slot. Only a
+person who looks after the project can pause its orders, and Afi pauses an
+order only when asked — it does not switch one on.

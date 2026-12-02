@@ -166,6 +166,8 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 		return "", errors.New("Mail is not connected for this viewer")
 	case "ws_creation_context", "ws_project_create", "ws_order_create":
 		out, err = d.createFromAfi(ctx, tool, args)
+	case "ws_order_pause":
+		out, err = d.pauseOrderFromAfi(ctx, args)
 	case "ws_tasks":
 		out, err = d.wsTasks(ctx, args)
 	case "ws_task_create":
