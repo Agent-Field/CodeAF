@@ -34,10 +34,16 @@ const FeatureDevicesOSVersion = "devices.os_version"
 // for the operator.
 const FeaturePeopleEmail = "org.people_email"
 
+// FeatureCrewsMessages names an engine whose local crews carry messages.
+const FeatureCrewsMessages = "crews.messages"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
 		hello = withFeature(hello, FeatureFileChangeKind)
+	}
+	if _, ok := e.(Crewer); ok {
+		hello = withFeature(hello, FeatureCrewsMessages)
 	}
 	if _, ok := e.(DeviceManager); ok {
 		hello = withFeature(hello, FeatureDevicesOSVersion)

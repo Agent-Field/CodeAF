@@ -549,6 +549,9 @@ func (b *appBackend) crewView(read appCrewRead, t teamstore.Team) appwire.Crew {
 		view.IdleSince = b.crewIdleSince(view.Members)
 	}
 	view.LastActivityAt = b.crewLastActivity(t, view.Members)
+	if n, err := teamstore.CountMessages(b.crewProfile(), t.ID); err == nil {
+		view.Messages = &n
+	}
 	return view
 }
 

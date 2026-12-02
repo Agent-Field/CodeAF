@@ -134,6 +134,10 @@ type Crew struct {
 	// on its log, a current member's conversation changing, and when it was
 	// made. Absent when none of these is known.
 	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+	// Messages is how many messages the crew's retained log holds (notes,
+	// directives, the person speaking, questions and answers; not events).
+	// Absent when the log could not be read. Hello feature crews.messages.
+	Messages *int `json:"messages,omitempty"`
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	// ArchivedAt is when a closed crew was put away; absent otherwise. The
 	// crew's state stays closed: archived is closed and listed only when asked.
