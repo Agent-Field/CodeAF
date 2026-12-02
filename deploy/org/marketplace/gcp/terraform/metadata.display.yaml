@@ -1,0 +1,93 @@
+# Apply the marketplace presentation and image picker to CFT's generated inputs.
+apiVersion: blueprints.cloud.google.com/v1alpha1
+kind: BlueprintMetadata
+metadata:
+  name: codeaf-display
+  annotations:
+    autogenSpecType: SINGLE_VM
+    config.kubernetes.io/local-config: 'true'
+spec:
+  ui:
+    input:
+      variables:
+        acme_email:
+          name: acme_email
+          title: ACME contact email
+        admin_source_ranges:
+          name: admin_source_ranges
+          title: SSH access CIDRs
+        boot_disk_size_gb:
+          name: boot_disk_size_gb
+          title: Boot disk size in GiB
+          min: 24
+        domain:
+          name: domain
+          title: Organization DNS name
+        gh_token:
+          name: gh_token
+          title: GitHub token
+        goog_cm_deployment_name:
+          name: goog_cm_deployment_name
+          title: Deployment name
+        machine_type:
+          name: machine_type
+          title: Machine type
+          xGoogleProperty:
+            type: ET_GCE_MACHINE_TYPE
+            zoneProperty: zone
+        network:
+          name: network
+          title: VPC network
+          xGoogleProperty:
+            type: ET_GCE_NETWORK
+            gceNetwork:
+              allowSharedVpcs: false
+              machineTypeVariable: machine_type
+        openrouter_api_key:
+          name: openrouter_api_key
+          title: OpenRouter key
+        org_name:
+          name: org_name
+          title: Organization name
+        project_id:
+          name: project_id
+          title: Project ID
+          invisible: true
+        public_ip:
+          name: public_ip
+          title: Public IPv4 name override
+        relay_domain:
+          name: relay_domain
+          title: Relay DNS name
+        source_image:
+          name: source_image
+          title: Image version
+          xGoogleProperty:
+            type: ET_GCE_DISK_IMAGE
+        subnetwork:
+          name: subnetwork
+          title: Subnetwork
+          xGoogleProperty:
+            type: ET_GCE_SUBNETWORK
+            zoneProperty: zone
+            gceSubnetwork:
+              networkVariable: network
+        tls:
+          name: tls
+          title: TLS mode
+        web_source_ranges:
+          name: web_source_ranges
+          title: Web access CIDRs
+        zone:
+          name: zone
+          title: Zone
+          xGoogleProperty:
+            type: ET_GCE_ZONE
+    runtime:
+      outputs:
+        public_ip:
+          label: Public address
+        organization_url:
+          label: Organization address
+        next_step:
+          label: Check the VM
