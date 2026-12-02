@@ -138,3 +138,42 @@ func TestNextAttentionLearnsFromRealTaskRunAsks(t *testing.T) {
 		t.Fatalf("task estimate = %+v", out.Next)
 	}
 }
+
+func TestNextAttentionKeepsLegacyJobsAndExplicitMembership(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	ws := strings.TrimPrefix(path, "/v1/workstreams/")
+	other := o.create(t, "santosh", api.WorkstreamNew{Name: "Another project"}).ID
+	job := func(group string) int {
+		t.Helper()
+		item, err := o.st.Create(factory.Item{Title: "Job", PolicyGroup: group, Repo: "acme/api", State: factory.StateRunning, Assignee: "santosh",
+			Stages: []factory.Stage{{Name: "code", Kind: factory.StageChat, On: true}, {Name: "verify", Kind: factory.StageGate, Pass: factory.PassPerson, On: true}},
+			Stream: &factory.Stream{Cur: 0, Phases: []factory.Phase{
+				{Name: "code", Kind: factory.StageChat, State: factory.PhaseRunning, Started: o.now},
+				{Name: "verify", Kind: factory.StageGate, State: factory.PhasePending},
+			}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item.ID
+	}
+	moved := job(ws)
+	legacy := job(ws)
+	for range 25 {
+		job(other)
+	}
+	if _, err := o.st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+		project := all[other]
+		project.Jobs = append(project.Jobs, moved)
+		all[other] = project
+		return []string{other}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var first, exact api.AttentionResult
+	o.do(t, "santosh", "GET", path+"/next-attention", -1, nil, 200, &first)
+	o.do(t, "santosh", "GET", path+"/jobs/"+itoa(legacy)+"/next-gate", -1, nil, 200, &exact)
+	if first.Next == nil || exact.Next == nil || first.Next.JobID != legacy || first.Next.Gate != "verify" || *first.Next != *exact.Next {
+		t.Fatalf("legacy job: attention=%+v, exact=%+v", first.Next, exact.Next)
+	}
+	o.do(t, "santosh", "GET", path+"/jobs/"+itoa(moved)+"/next-gate", -1, nil, 404, nil)
+}

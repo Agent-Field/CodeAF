@@ -75,24 +75,15 @@ func (st *Store) ObserveTaskRunEnd(ws, task, owner string, ended time.Time) erro
 // TaskRunTimings reads the latest distinct finished runs for the same owner
 // and standing order (or ad hoc work) within this workstream.
 func (st *Store) TaskRunTimings(t factory.WorkstreamTask) ([]time.Duration, error) {
-	db, err := st.wsDB(false)
-	if err != nil || db == nil {
-		return nil, err
-	}
-	rows, err := db.Query(`SELECT elapsed_ns FROM task_run_timings
-		WHERE ws=? AND task_owner=? AND order_id=? AND task<>? ORDER BY done_at DESC LIMIT 32`,
-		t.WS, taskTimingOwner(t), t.CameFrom.OrderID, t.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var samples []time.Duration
-	for rows.Next() {
-		var elapsed time.Duration
-		if err := rows.Scan(&elapsed); err != nil {
-			return nil, err
-		}
-		samples = append(samples, elapsed)
-	}
-	return samples, rows.Err()
+	note("TaskRunTimings")
+	return st.readTaskTimings(`SELECT elapsed_ns FROM task_run_timings
+		WHERE ws=? AND task_owner=? AND order_id=? AND task<>? ORDER BY done_at DESC LIMIT ?`,
+		nil, t.WS, taskTimingOwner(t), t.CameFrom.OrderID, t.ID, taskTimingSamples)
+}
+
+// Run keeps each cohort's newest rows so tasks asking about the same work
+// share a read while each still excludes its own sample.
+func (h *TaskTimingHistory) Run(t factory.WorkstreamTask) ([]time.Duration, error) {
+	return h.samples(t, &h.runs, "TaskRunTimingCohort", `SELECT elapsed_ns, task FROM task_run_timings
+		WHERE ws=? AND task_owner=? AND order_id=? ORDER BY done_at DESC LIMIT ?`, h.store.TaskRunTimings)
 }

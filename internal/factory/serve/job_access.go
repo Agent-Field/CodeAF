@@ -125,7 +125,6 @@ func (h *Handler) workstreamsMatter() bool {
 // It reads each workstream once per request, so filtering a whole floor costs
 // one read per workstream, not one per job. A failed read hides the job.
 func (h *Handler) jobSight(r *http.Request) func(factory.Item) bool {
-	seen := map[string]bool{}
 	var member map[int]string
 	if h.config.Store != nil {
 		// Read once for every job this sight is asked about; a read that
@@ -133,6 +132,13 @@ func (h *Handler) jobSight(r *http.Request) func(factory.Item) bool {
 		// that fails too).
 		member, _ = h.config.Store.JobWorkstreams()
 	}
+	return h.jobSightWith(r, member)
+}
+
+// jobSightWith reuses the membership a caller has already read so its sight
+// and its job grouping use the same snapshot.
+func (h *Handler) jobSightWith(r *http.Request, member map[int]string) func(factory.Item) bool {
+	seen := map[string]bool{}
 	return func(it factory.Item) bool {
 		id := h.jobWorkstreamOf(it, member)
 		if id == "" {

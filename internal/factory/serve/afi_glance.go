@@ -29,17 +29,35 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	var tasks []factory.WorkstreamTask
-	orders := map[orderKey]string{}
+	var visible []factory.OrgWorkstream
 	for _, ws := range workstreams {
-		if ws.ArchivedAt != nil || !inWorkstream(v, ws) || !v.canSee(ws) {
-			continue
+		if ws.ArchivedAt == nil && inWorkstream(v, ws) && v.canSee(ws) {
+			visible = append(visible, ws)
 		}
-		got, err := h.readTasks(r, ws)
+	}
+	jobs, err := h.jobsByWorkstream(r, visible)
+	if h.failed(w, err) {
+		return
+	}
+	projectTasks := make([][]factory.WorkstreamTask, len(visible))
+	leaseKeys := map[string][]string{}
+	orders := map[orderKey]string{}
+	for i, ws := range visible {
+		got, err := h.readTasksWith(ws, jobs[ws.ID])
 		if h.failed(w, err) {
 			return
 		}
-		tasks = append(tasks, got...)
+		projectTasks[i] = got
+		for _, task := range got {
+			runFacts := hasAfiRun(task)
+			forecast := task.State == factory.TaskRunning && afiGlanceOwns(v.Handle, task)
+			if runFacts {
+				leaseKeys[ws.ID] = append(leaseKeys[ws.ID], task.ID)
+			}
+			if forecast && (!runFacts || task.WS != ws.ID) {
+				leaseKeys[task.WS] = append(leaseKeys[task.WS], task.ID)
+			}
+		}
 		kept, err := h.config.Store.WorkstreamOrders(ws.ID)
 		if h.failed(w, err) {
 			return
@@ -48,8 +66,14 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 			orders[orderKey{ws.ID, o.ID}] = o.Title
 		}
 	}
+	leases := h.taskLeases(leaseKeys)
+	var tasks []factory.WorkstreamTask
+	for i, ws := range visible {
+		h.fillRunsWith(ws.ID, projectTasks[i], leases)
+		tasks = append(tasks, projectTasks[i]...)
+	}
 	out := afiGlanceOf(v.Handle, h.clock(), loc, tasks, orders)
-	if h.failed(w, h.afiForecasts(&out, tasks)) {
+	if h.failed(w, h.afiForecasts(&out, tasks, leases)) {
 		return
 	}
 	out.Timezone = zone
@@ -72,7 +96,7 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: orders[orderKey{t.WS, t.CameFrom.OrderID}],
 				Run: t.CameFrom.Run, Task: t.ID, Title: t.Title, State: t.State, At: t.CreatedAt})
 		}
-		if t.Owner.Kind != factory.TaskOwnerEveryone && !(t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == person) {
+		if !afiGlanceOwns(person, t) {
 			continue
 		}
 		switch t.State {
@@ -112,6 +136,11 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 	slices.SortStableFunc(out.NeedsYouBy, func(a, b api.AfiGlanceWorkstreamCount) int { return b.Count - a.Count })
 	out.Day = api.DayOf(out.Counts)
 	return out
+}
+
+func afiGlanceOwns(person string, t factory.WorkstreamTask) bool {
+	return t.Owner.Kind == factory.TaskOwnerEveryone ||
+		t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == person
 }
 
 // afiPersonName is the member's name as the organization holds it, or "".

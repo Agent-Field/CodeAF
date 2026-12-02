@@ -14,19 +14,20 @@ import (
 // off recorded history, and lists the ranged asks as LikelyNext. A run that
 // was resumed, answered or is still queued has no comparable start and gets
 // neither; nothing here runs a model or invents a time.
-func (h *Handler) afiForecasts(out *api.AfiGlance, tasks []factory.WorkstreamTask) error {
+func (h *Handler) afiForecasts(out *api.AfiGlance, tasks []factory.WorkstreamTask, leases taskLeaseLookup) error {
 	byKey := map[[2]string]factory.WorkstreamTask{}
 	for _, t := range tasks {
 		byKey[[2]string{t.WS, t.ID}] = t
 	}
 	now := h.clock()
+	history := h.config.Store.TaskTimingHistory()
 	for i := range out.Running {
 		item := &out.Running[i]
 		task, ok := byKey[[2]string{item.Workstream, item.ID}]
 		if !ok {
 			continue
 		}
-		run, found, err := h.config.Store.TaskRunOf(task.WS, task.ID)
+		run, found, err := leases(task.WS, task.ID)
 		if err != nil {
 			return err
 		}
@@ -37,13 +38,13 @@ func (h *Handler) afiForecasts(out *api.AfiGlance, tasks []factory.WorkstreamTas
 		if err != nil || started.After(now) {
 			continue
 		}
-		done, err := h.config.Store.TaskRunTimings(task)
+		done, err := history.Run(task)
 		if err != nil {
 			return err
 		}
 		item.DoneBy = api.ForecastOf("run_timings", started, now, done)
 		if task.DoneBy.Kind == factory.TaskByAfi && len(factory.OpenAsks(task)) == 0 && len(task.Asks) == 0 {
-			asks, err := h.config.Store.TaskAskTimings(task)
+			asks, err := history.Ask(task)
 			if err != nil {
 				return err
 			}

@@ -535,6 +535,7 @@ type PageVersion struct {
 	Version      int    `json:"version"`
 	At           string `json:"at"`
 	By           string `json:"by"`
+	note("JobWorkstreams")
 	Title        string `json:"title"`
 	Reason       string `json:"reason"`
 	RestoredFrom int    `json:"restored_from,omitempty"`
