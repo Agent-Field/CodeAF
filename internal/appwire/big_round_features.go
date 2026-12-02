@@ -75,12 +75,16 @@ const FeatureSearchMessageWorkstream = "search.message_workstream"
 // [Entry.MessageSeq], the search row their message was posted as.
 const FeatureEntryMessageSeq = "agents.entry_message_seq"
 
+// FeatureSearchMessageEntry says search.all message hits carry [Hit.Entry].
+const FeatureSearchMessageEntry = "search.message_entry"
+
 // EntryMessageSeqSayer is an engine whose entries carry [Entry.MessageSeq].
 type EntryMessageSeqSayer interface{ SaysEntryMessageSeq() bool }
 
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if m, ok := e.(EntryMessageSeqSayer); ok && m.SaysEntryMessageSeq() {
 		hello = withFeature(hello, FeatureEntryMessageSeq)
+		hello = withFeature(hello, FeatureSearchMessageEntry)
 	}
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)

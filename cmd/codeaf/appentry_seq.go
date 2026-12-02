@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -62,3 +64,37 @@ func appEntrySeqs(entries []appwire.Entry) map[int64]string {
 
 // SaysEntryMessageSeq answers hello's agents.entry_message_seq.
 func (b *appBackend) SaysEntryMessageSeq() bool { return true }
+
+// entrySeqIDs maps each proven search row of a chat this computer reads
+// locally to its entry id, counted over the whole record exactly as
+// agents.entries counts it. A chat held elsewhere, live or hosted answers
+// nothing: its rows are not this computer's to prove.
+func (b *appBackend) entrySeqIDs(chat string) map[int64]string {
+	a, err := b.find(chat)
+	if err != nil {
+		return nil
+	}
+	var transcript string
+	var at time.Time
+	var elsewhere bool
+	marks := map[int]appTurnMark{}
+	b.locked(func() {
+		transcript, at = a.transcript, a.view.UpdatedAt
+		elsewhere = a.liveRemote != nil || a.hosted != nil
+		for n, mark := range a.marks {
+			marks[n] = mark
+		}
+	})
+	if elsewhere || transcript == "" {
+		return nil
+	}
+	var out map[int64]string
+	_ = appRecords.WithRecord(transcript, func(record session.Record) error {
+		items, _ := appRecordPlaced(record)
+		entries, from := appEntryShapes(chat, items, at, marks)
+		appStampMessageSeqs(chat, entries, from, items)
+		out = appEntrySeqs(entries)
+		return nil
+	})
+	return out
+}
