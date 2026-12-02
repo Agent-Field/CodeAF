@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -217,7 +218,7 @@ func newAppFactoryHub() *appFactoryHub {
 	return &appFactoryHub{
 		dir: func() string { return filepath.Join(home.Dir(), "app") },
 		client: &http.Client{
-			Transport:     transport,
+			Transport:     appUserAgent{transport},
 			Timeout:       appFactoryTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
@@ -1769,4 +1770,17 @@ func (b *appBackend) FactorySignInCancel(ctx context.Context, caller, flow strin
 		_, _ = h.send(ctx, row.URL, f.bearer, http.MethodDelete, "/v1/auth/device", api.DevicePoll{DeviceCode: f.code}, appFactorySmall, nil)
 	}
 	return nil
+}
+
+// appUserAgent names the app and its operating system on every factory
+// request that names nothing else, so the factory's sign-in list can say
+// "macOS app" (deviceOS in internal/factory/serve).
+type appUserAgent struct{ next http.RoundTripper }
+
+func (a appUserAgent) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("User-Agent") == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("User-Agent", "codeaf-app ("+runtime.GOOS+")")
+	}
+	return a.next.RoundTrip(r)
 }

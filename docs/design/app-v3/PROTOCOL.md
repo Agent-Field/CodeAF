@@ -5773,3 +5773,10 @@ gains `used_bytes` and `limit_bytes`: the relay's last stats answer
 (`stored_bytes`, `limit_bytes`) for this account, saved with the storage
 reading. Either is absent when the relay never reported it; the desk shows
 "1.2 of 5 GB" only when both are present.
+
+Sign-in OS (hello `org_session_os`). Rows of `GET /v1/me/sessions` and
+`factory.org_person_sessions` carry `os` (macos, windows, linux, ios, android,
+chromeos) read from the device label captured at sign-in; absent when the
+label does not say. Person session `kind` is now `app` (the codeaf app),
+`web` (a browser) or `other`. The app's factory client sends
+`User-Agent: codeaf-app (<GOOS>)`, so "macOS app" reads from `kind` + `os`.

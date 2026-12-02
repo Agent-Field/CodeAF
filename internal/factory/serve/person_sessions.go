@@ -48,7 +48,7 @@ func (h *Handler) personSessions(w http.ResponseWriter, r *http.Request) {
 		if session.id <= cursor || profileHandle(session) != handle || !h.sessionUsable(session) {
 			continue
 		}
-		row := api.PersonSession{ID: session.id, Kind: "other", CreatedAt: session.created, Current: session.id == caller.id}
+		row := api.PersonSession{ID: session.id, Kind: deviceKind(session.device), OS: deviceOS(session.device), CreatedAt: session.created, Current: session.id == caller.id}
 		if !session.lastSeen.IsZero() {
 			last := session.lastSeen
 			row.LastSeenAt = &last
