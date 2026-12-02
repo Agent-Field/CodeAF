@@ -161,6 +161,10 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	ctx = provider.WithQuoteBudget(provider.WithCallTag(ctx, "auxiliary"), q.Budget(rates))
 	if effort, ok := provider.ParseEffort(config.KnowledgeEffortAt(b.profileDir)); ok && effort != provider.EffortNone {
 		ctx = provider.WithConfiguredReasoningEffort(ctx, effort)
+	} else {
+		// The quote limits completion tokens. A reasoning model's default
+		// can spend that entire allowance before it emits any answer.
+		ctx = provider.WithRequiredReasoningEffort(ctx, provider.EffortOff)
 	}
 	ctx, record := factoryAIAccounting(ctx, settings, cc.Model, "knowledge.recall", nil)
 	state.run.Lock()

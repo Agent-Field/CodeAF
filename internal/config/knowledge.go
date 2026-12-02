@@ -43,8 +43,9 @@ func KnowledgeModelAt(profileDir, chosen string) string {
 
 // KnowledgeEffortAt is how hard a Library recall is asked to think: the
 // `:low`, `:medium` or `:high` suffix of the knowledge row, the same form the
-// planner row takes, and empty when the row names none (the model's own
-// default). Building the Library ignores it: compilation always asks for no
+// planner row takes, and empty when the row names none. Scoped recall then
+// asks for no thinking, reserving its quoted completion tokens for the answer.
+// Building the Library ignores it: compilation always asks for no
 // thinking, because its answer budget is part of its correctness.
 func KnowledgeEffortAt(profileDir string) string {
 	_, effort := roles.SplitEffort(KnowledgeModelRowAt(profileDir))
