@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+const localWireChat = "ch_01M4NDBP10PKPYCZ4R6N636YJY"
+
 // localChatEngine is an organization engine whose server answers one runner
 // chat and its pane, and which records the turn it was asked to run.
 type localChatEngine struct {
@@ -20,10 +22,10 @@ type localChatEngine struct {
 func (e *localChatEngine) FactoryOrgCall(_ context.Context, _ string, req OrgRequest, out any) error {
 	switch {
 	case strings.HasSuffix(req.Path, "/chats"):
-		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": "ch_a", "run_on": e.runOn, "model": e.model}}})
+		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": localWireChat, "run_on": e.runOn, "model": e.model}}})
 		return json.Unmarshal(row, out)
-	case strings.Contains(req.Path, "/agent?chat=ch_a"):
-		row, _ := json.Marshal(map[string]any{"id": "ws_a", "chat": "ch_a", "cannot": e.cannot, "local_cannot": e.local})
+	case strings.Contains(req.Path, "/agent?chat="+localWireChat):
+		row, _ := json.Marshal(map[string]any{"id": "ws_a", "chat": localWireChat, "cannot": e.cannot, "local_cannot": e.local})
 		return json.Unmarshal(row, out)
 	}
 	return Errorf(CodeNotFound, "no")
@@ -49,12 +51,12 @@ func fenced(local string) *localChatEngine {
 // runs on the chat's own model, and the engine quotes before it spends.
 func TestOrgChatLocalSendRunsOnlyInsideTheFence(t *testing.T) {
 	send := func(e Engine, approval string) error {
-		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": "ch_a", "text": "Hello", "approval": approval})
+		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": localWireChat, "text": "Hello", "approval": approval})
 		_, err := methods["factory.org_chat_local_send"].call(e, raw)
 		return err
 	}
 	e := fenced("")
-	if err := send(e, ""); err != nil || e.turn == nil || e.turn.Model != "deepseek/deepseek-v4.1-flash" || e.turn.Text != "Hello" || e.turn.Chat != "ch_a" {
+	if err := send(e, ""); err != nil || e.turn == nil || e.turn.Model != "deepseek/deepseek-v4.1-flash" || e.turn.Text != "Hello" || e.turn.Chat != localWireChat {
 		t.Fatalf("quote: %v %+v", err, e.turn)
 	}
 	if err := send(e, "tok"); err != nil || e.turn.Approval != "tok" {
