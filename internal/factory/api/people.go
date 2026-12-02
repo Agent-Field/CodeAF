@@ -22,6 +22,11 @@ type Person struct {
 	Sessions    []Session   `json:"sessions,omitempty"`
 	Role        string      `json:"role"`
 	LastSeen    *time.Time  `json:"last_seen,omitempty"`
+	// JoinedAt is when the person first signed in to this organization, off
+	// their member record; absent when the record has none (the operator row
+	// the server makes up for an empty member list). Hello feature
+	// factory.people_joined_at.
+	JoinedAt *time.Time `json:"joined_at,omitempty"`
 	TimeZone    *string     `json:"time_zone,omitempty"`
 	LocalTime   *string     `json:"local_time,omitempty"`
 	Owns        []Ownership `json:"owns"`

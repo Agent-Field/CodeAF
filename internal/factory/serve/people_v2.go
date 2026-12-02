@@ -154,6 +154,9 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		if !last.IsZero() {
 			p.LastSeen = &last
 		}
+		if joined := member.JoinedAt; !joined.IsZero() {
+			p.JoinedAt = &joined
+		}
 		if passive {
 			out.People = append(out.People, p)
 			continue
