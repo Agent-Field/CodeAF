@@ -341,6 +341,7 @@ type appConversation interface {
 // new one in a workspace. Minted is a folder this process minted a moment ago
 // for agents.create: nobody else can be holding it, so it is never joined.
 type appOpenAsk struct {
+	jobManager         bool
 	firstQuote         *provider.QuoteBudget
 	Hosted             *appHostedOpen
 	IntentSiblingNames func() []string
@@ -582,10 +583,15 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 		// A JOIN CARRIES THE APP'S LAUNCH, and the engine applies what of it a
 		// conversation another window opened can carry (engine.go's JoinedWith).
 		hello := remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript, Join: true, Launch: launch}
-		// A CONVERSATION THIS PROCESS ALREADY HOLDS IS LENT, NEVER REOPENED:
-		// the factory worker's running stage is the app's own, not another
-		// window's (app_lend.go). Only a factory stage is lent.
-		if agent, ok := liveStageFor(ask.Transcript); ok {
+		// A stage or a job's manager that this process already holds can
+		// share its journal with the desk through a borrowed view.
+		live := func() (*session.Agent, bool) {
+			if ask.jobManager {
+				return session.LiveAgentFor(ask.Transcript)
+			}
+			return liveStageFor(ask.Transcript)
+		}
+		if agent, ok := live(); ok {
 			return appLendLive(agent, ask, hello)
 		}
 		deadline := time.Now().Add(appHostJoinWait)
@@ -626,6 +632,9 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 		// one holding it answers; opening it here as well would be refused by
 		// its journal's lock, and is never tried while somebody holds it.
 		if session.InUse(ask.Transcript) {
+			if agent, ok := live(); ok {
+				return appLendLive(agent, ask, hello)
+			}
 			dialer.Timeout = appHostDialTimeout
 			for _, path := range enginehost.Sockets() {
 				if expired() {
@@ -2229,7 +2238,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	}
 	// A stored conversation carries its model even before another turn.
 	// Opening without it would replace the saved choice with the profile default.
-	ask := appOpenAsk{Workspace: workspace, Transcript: transcript, Model: view.Model, ClockS: appProposedClockS}
+	ask := appOpenAsk{Workspace: workspace, Transcript: transcript, Model: view.Model, ClockS: appProposedClockS, jobManager: jobModel != nil}
 	b.locked(func() { ask.TeamListeningSince = a.listening })
 	ask.IntentSiblingNames = func() []string {
 		var names []string
