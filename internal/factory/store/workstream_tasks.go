@@ -325,8 +325,8 @@ func setTaskFollowing(tx *sql.Tx, ws, task, person string, on bool) error {
 		_, err := tx.Exec(`DELETE FROM task_follows WHERE ws=? AND task=? AND person=?`, ws, task, person)
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO task_follows (ws, task, person, seq, rev)
-		SELECT ?, ?, ?, COALESCE(MAX(seq), 0), (SELECT rev FROM tasks WHERE ws=? AND id=?)
+	_, err := tx.Exec(`INSERT INTO task_follows (ws, task, person, seq, rev, followed_at)
+		SELECT ?, ?, ?, COALESCE(MAX(seq), 0), (SELECT rev FROM tasks WHERE ws=? AND id=?), `+followedAtSQL+`
 		FROM task_events WHERE ws=? AND task=?
 		ON CONFLICT DO NOTHING`, ws, task, person, ws, task, ws, task)
 	return err

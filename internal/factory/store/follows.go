@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -23,6 +24,37 @@ func addTaskFollowRevision(db *sql.DB) error {
 type TaskFollowPosition struct {
 	FollowedRev *int
 	Read        int64
+	// FollowedAt is when the person started following; zero for a follow
+	// kept before the time was recorded.
+	FollowedAt time.Time
+}
+
+// followedAtSQL is the moment a follow row is written, RFC 3339 in UTC.
+const followedAtSQL = `strftime('%Y-%m-%dT%H:%M:%SZ','now')`
+
+// addFollowedAt gives both follow tables the moment each follow started.
+func addFollowedAt(db *sql.DB) error {
+	for _, table := range []string{"task_follows", "object_follows"} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name='followed_at'`, table).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN followed_at TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// parseFollowedAt is a kept followed_at, zero when none was kept.
+func parseFollowedAt(raw string) time.Time {
+	at, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
 }
 
 func (st *Store) TaskFollowPositions(ws, person string) (map[string]TaskFollowPosition, error) {
@@ -30,7 +62,7 @@ func (st *Store) TaskFollowPositions(ws, person string) (map[string]TaskFollowPo
 	if err != nil || db == nil {
 		return nil, err
 	}
-	rows, err := db.Query(`SELECT f.task, f.rev, COALESCE(r.seq,0)
+	rows, err := db.Query(`SELECT f.task, f.rev, COALESCE(r.seq,0), f.followed_at
 		FROM task_follows f LEFT JOIN task_reads r ON r.ws=f.ws AND r.task=f.task AND r.person=f.person
 		WHERE f.ws=? AND f.person=?`, ws, person)
 	if err != nil {
@@ -39,11 +71,12 @@ func (st *Store) TaskFollowPositions(ws, person string) (map[string]TaskFollowPo
 	defer rows.Close()
 	out := map[string]TaskFollowPosition{}
 	for rows.Next() {
-		var id string
+		var id, at string
 		var pos TaskFollowPosition
-		if err := rows.Scan(&id, &pos.FollowedRev, &pos.Read); err != nil {
+		if err := rows.Scan(&id, &pos.FollowedRev, &pos.Read, &at); err != nil {
 			return nil, err
 		}
+		pos.FollowedAt = parseFollowedAt(at)
 		out[id] = pos
 	}
 	return out, rows.Err()

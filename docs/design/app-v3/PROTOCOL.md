@@ -1755,6 +1755,12 @@ stop or move it".
 | `work.next_attention` | none | The viewer's next item in `{next?}` |
 | `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
 
+Hello `follows.followed_at` adds `followed_at` to each `follows.list`,
+`follows.set` and `follows.changes` row. It is the time the viewer started
+following. It is absent for a follow kept before the time was recorded. Only
+the signed-in person can start a follow, because agents are refused, so a
+follow carries no separate starter.
+
 The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
 `afi_spend_policy`, `afi_reply_preferences`, `afi_ask_answer_quote`,
 `afi_planning_quote`, `task_follows`, `follow_summary`, `follow_summary_draft`

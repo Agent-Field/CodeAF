@@ -125,6 +125,10 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 func applyObjectFollow(obj *followObject, followed store.ObjectFollow) {
 	obj.Following, obj.FollowedRev, obj.ReadPosition = true, &followed.Rev, int64(followed.Position)
 	obj.seenRev = followed.SeenRev
+	if !followed.FollowedAt.IsZero() {
+		at := followed.FollowedAt
+		obj.FollowedAt = &at
+	}
 }
 
 func (h *Handler) loadObjectFollow(ws, who string, obj *followObject) error {

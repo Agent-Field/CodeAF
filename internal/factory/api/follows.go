@@ -14,6 +14,10 @@ type Follow struct {
 	Rev          int    `json:"rev"`
 	FollowedRev  *int   `json:"followed_rev,omitempty"`
 	ReadPosition int64  `json:"read_position"`
+	// FollowedAt is when the caller started following; absent for a follow
+	// kept before it was recorded. Only the person follows (an agent cannot),
+	// so there is no separate who. Hello follows.followed_at.
+	FollowedAt *time.Time `json:"followed_at,omitempty"`
 }
 
 type Follows struct {
