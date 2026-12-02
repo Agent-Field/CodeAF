@@ -1527,6 +1527,7 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 
 		StartOnItsOwn: h.StartOnItsOwn,
 		StartLabels:   append([]string(nil), h.StartLabels...),
+		Approvers:     maps.Clone(h.Approvers),
 	}
 }
 

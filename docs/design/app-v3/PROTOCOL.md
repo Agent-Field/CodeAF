@@ -2801,6 +2801,20 @@ the rules were never written, and when the factory last wrote them with a build
 that did not record the change. A write sent with the factory's script
 credential records the factory's operator.
 
+An engine whose hello carries the feature `factory.rules_approvers` answers
+`factory.rules` with `rules.approvers`, the factory's default approver for each
+person step a repository left to the job's person, and takes the same object as
+`approvers` on `factory.rules_set`: `{"approve": "@release-owner", "*":
+"operator"}`. Each key is a step name (an approve step or a gate) or `*` for
+every such step without a key of its own; each value is `@handle` or
+`operator`. An empty value is dropped, the object is absent when it holds
+nothing, a key that is not a step name or a value that is not an approver word
+is `bad_params`, and at most 40 keys are kept. Omitted on `factory.rules_set`
+keeps the factory's approvers; `{}` clears them. IT ONLY TIGHTENS: a step that
+names its own `who` keeps it, no person step is added or removed, and a named
+approver is one neither Auto nor the manager passes for. Only the operator may
+change them, as with the rest of the rules.
+
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
 `factory.ai_search_estimate {factory, question, jobs?}` asks no model and answers

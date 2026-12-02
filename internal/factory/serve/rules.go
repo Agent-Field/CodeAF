@@ -29,6 +29,9 @@ type houseRulesBody struct {
 	// factory has.
 	StartOnItsOwn *bool     `json:"start_on_its_own"`
 	StartLabels   *[]string `json:"start_labels"`
+	// Approvers is optional too: omitted keeps the factory's default
+	// approvers, and {} clears them.
+	Approvers *map[string]string `json:"approvers"`
 	// Expect is the rules as the writer last read them. When it is sent and
 	// the factory keeps anything else, NOTHING IS WRITTEN: two views that
 	// each read the rules cannot quietly undo each other's change.
@@ -80,6 +83,9 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 	if body.StartLabels != nil {
 		next.StartLabels = *body.StartLabels
 	}
+	if body.Approvers != nil {
+		next.Approvers = *body.Approvers
+	}
 	if _, err := next.Clean(); err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -109,6 +115,9 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.StartLabels == nil {
 			cur.StartLabels = was.StartLabels
+		}
+		if body.Approvers == nil {
+			cur.Approvers = was.Approvers
 		}
 		return nil
 	})

@@ -17,6 +17,9 @@ func TestFactoryRulesSaysWhoChangedThemLastAndWhen(t *testing.T) {
 	if !strings.Contains(r.hello, appwire.FeatureFactoryRulesChangedBy) {
 		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactoryRulesChangedBy, r.hello)
 	}
+	if !strings.Contains(r.hello, appwire.FeatureFactoryRulesApprovers) {
+		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactoryRulesApprovers, r.hello)
+	}
 	lists := `"rules":["keep the diff small"],"ask_first":[],"never":[]`
 	stub.other = serveRaw(`{` + lists + `}`)
 	var fresh map[string]any
