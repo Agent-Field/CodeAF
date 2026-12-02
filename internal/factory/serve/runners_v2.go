@@ -90,6 +90,7 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 			if row.Org {
 				got.OrgOwned, got.OrgName = true, h.factory.Name
 			}
+			got.OS, got.Cores = row.OS, row.Cores
 			if got.Slots <= 0 {
 				got.Slots = api.DefaultRunnerSlots
 			}

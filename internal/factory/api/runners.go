@@ -82,7 +82,15 @@ type Runner struct {
 	// the organization's name, absent when the factory has none.
 	OrgOwned bool   `json:"org_owned,omitempty"`
 	OrgName  string `json:"org_name,omitempty"`
+	// OS and Cores are what the runner's worker said of its machine at its
+	// newest attach (Go's GOOS word, such as linux or darwin, and its CPU
+	// cores); absent when it said nothing.
+	OS    string `json:"os,omitempty"`
+	Cores int    `json:"cores,omitempty"`
 }
+
+// MaxRunnerCores is the most CPU cores a worker may say its machine has.
+const MaxRunnerCores = 4096
 
 // RunnerActiveSlot identifies a worker without exposing its credential.
 type RunnerActiveSlot struct {

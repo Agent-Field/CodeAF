@@ -3355,6 +3355,14 @@ for visible jobs held by the caller's own runner slots. `id` is the recorded
 worker identity. Worker credentials, idle slot identities and availability
 forecasts are absent.
 
+Under hello `factory.runner_machine`, each `factory.runners` row carries `os`
+and `cores`: the operating system (Go's word, such as `linux` or `darwin`) and
+the CPU core count its worker said at its newest attach (`POST
+/v1/runners/attach {os, cores}`), each absent when it said nothing; a worker
+saying more than 4096 cores is refused at attach (422). The engine's own
+workers say both. A runner's models are not on the row: the factory does not
+know which models a runner's machine routes its steps to.
+
 Under hello `factory.job_runner_slot` (the factory says `job_runner_slot`), a job
 read (`factory.job`, and jobs in `factory.queue`) carries `runner_slot` beside
 `runner`: which slot of that computer holds the job, one-based ("Runs on build-02 ·
