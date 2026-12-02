@@ -310,6 +310,10 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 		Size:            strings.TrimSpace(parsed.Size),
 		InputReferences: references,
 	}
+	if gen.routing != nil && gen.routing.route.MaxPictures == 1 {
+		// Some single-picture endpoints reject n even when its value is one.
+		request.N = 0
+	}
 	if gen.maker != "" {
 		request.OutputFormat = ""
 		// Chat size may be the Images API's named resolution. Explicit

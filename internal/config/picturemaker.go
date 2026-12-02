@@ -117,7 +117,7 @@ type PictureMaker struct {
 	ReadsPhotos bool
 	MasksEdits  bool
 	// MaxPictures is how many pictures one request returns (zero: unpublished;
-	// several requests are sent when more are asked for). MaxPhotos is how
+	// the maker is treated as single-picture). MaxPhotos is how
 	// many pictures it takes in.
 	MaxPictures int
 	MaxPhotos   int
@@ -224,6 +224,27 @@ func PicturePrice(row catalog.Model) (usd float64, unit string, ok bool) {
 	return 0, "", false
 }
 
+// EstimatePictureBatch prices one request. A published token rate alone
+// cannot tell how many tokens this maker will produce for these dimensions.
+func EstimatePictureBatch(row catalog.Model, width, height, count int) *float64 {
+	unitPrice, unit, ok := PicturePrice(row)
+	if !ok {
+		return nil
+	}
+	var usd float64
+	switch unit {
+	case "image":
+		usd = unitPrice * float64(count)
+	case "megapixel":
+		usd = unitPrice * float64(width) * float64(height) * float64(count) / (1024 * 1024)
+	case "request":
+		usd = unitPrice
+	default:
+		return nil
+	}
+	return &usd
+}
+
 func finitePrice(value float64) bool {
 	return value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
@@ -328,6 +349,8 @@ type PictureAsk struct {
 type PictureRoute struct {
 	Model string
 	Scope string
+	// MaxPictures is the published batch limit, or one when unpublished.
+	MaxPictures int
 	// Reason is how Automatic chose (curated or listed), or why there is no
 	// model (a Picture* refusal).
 	Reason string
@@ -368,6 +391,9 @@ func (r PictureRoute) Chosen() bool { return r.Model != "" && r.Scope != Picture
 // because the provider is the only one who can say no to a name a person typed.
 func ResolvePicture(models *catalog.Catalog, profileDir string, ask PictureAsk) PictureRoute {
 	route := resolvePicture(models, profileDir, ask)
+	if route.Model != "" {
+		route.MaxPictures = max(1, PictureMakerOf(models, route.Model).MaxPictures)
+	}
 	route.Names = map[string]string{}
 	for _, id := range append(append([]string{route.Model, route.Alternative}, route.Then...), route.Options...) {
 		if id != "" {
