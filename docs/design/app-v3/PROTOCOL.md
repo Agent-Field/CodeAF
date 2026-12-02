@@ -5463,6 +5463,14 @@ units, and `end` is exclusive. The model names those words, and the engine keeps
 the span only when the words occur in the answer. A citation with no span gives no
 claim start, so the desk keeps its sentence-mark fallback.
 
+Hello feature `knowledge.learned_at` adds optional `learned_at` to each
+`knowledge.snapshot` page head and to `knowledge.read`: when a publication last
+changed what learning wrote on the page (UTC RFC 3339, fixed width). Publishing
+the same words keeps it; a person's edit does not move it. Absent on pages no
+chat taught and on pages unchanged since the engine started recording it. A page
+marked Not right in Review is `review.decision: "not_right"` (the board's
+"reported").
+
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
 snapshot `revision`. It applies to pending learned pages without unresolved

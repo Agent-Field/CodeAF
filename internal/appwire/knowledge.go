@@ -32,6 +32,8 @@ type KnowledgeHead struct {
 	Sections  []string `json:"sections"`
 	// Links is how many pages this page links to. Hello knowledge.link_counts.
 	Links int `json:"links"`
+	// LearnedAt is when learning last changed this page. Hello knowledge.learned_at.
+	LearnedAt string `json:"learned_at,omitempty"`
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
@@ -169,6 +171,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
 		h = withFeature(h, FeatureKnowledgeEditAccept)
 		h = withFeature(h, FeatureKnowledgeRecallShortOf)
+		h = withFeature(h, FeatureKnowledgeLearnedAt)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)
