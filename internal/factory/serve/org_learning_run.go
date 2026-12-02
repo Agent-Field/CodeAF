@@ -338,8 +338,8 @@ const orgLearnSystem = "You keep an organization's Library, the pages teammates 
 // than writing a page twice), then the records. Each page is listed by title
 // with its opening words, since a title alone rarely shows what a page
 // covers. The list is cut to what fits [factory.OrgLearnInstructionBytes]
-// beside the instructions: suggestions waiting for review first (a call may rewrite
-// them), then published pages, most recently updated first.
+// beside the instructions: suggestions waiting for review first (a call may
+// rewrite them), then published pages, most recently updated first.
 func orgLearnPrompt(lib factory.OrgLibrary, chunk string) string {
 	var waiting, published []factory.OrgLibraryPage
 	for _, p := range lib {
