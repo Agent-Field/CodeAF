@@ -806,7 +806,7 @@ func (h *appFactoryHub) view(ctx context.Context, row appFactoryRow) (out appwir
 			out.Name = localFactoryName(handle)
 		}
 	}()
-	out = appwire.FactoryConnection{ID: row.ID, URL: row.URL, Name: row.Name, Mode: row.Mode, State: appwire.FactoryUnreachable}
+	out = appwire.FactoryConnection{ID: row.ID, URL: row.URL, Name: row.Name, Mode: row.Mode, Hosted: row.Hosted, State: appwire.FactoryUnreachable}
 	if out.Name == "" {
 		out.Name = "Factory"
 	}
