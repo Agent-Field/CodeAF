@@ -90,7 +90,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Appearance | appearanceSet | appearance_set (Tauri; persistence path pending verification) | NONE | W |
 | Autonomy, notifications and AI defaults | autonomySet / notifyPrefsSet / repoAiSet | settings and Tauri preference paths | NONE | A when it changes spending/permission, otherwise W |
 
-Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. The Personal draft-creation path also has a provider-shaped fixture in desk `88b73d4006`. Desk `f8ea546f25` includes the actions above. The desk order tools cover Personal orders. Organization orders use separate server routes. Chat tools cover Personal project chats. General and organization-hosted chat actions still need explicit target resolution and verification through their own viewer paths.
+Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. The Personal draft-creation path also has a provider-shaped fixture in desk `88b73d4006`. Desk `3c994bf03b` includes the actions above and verifies sharing with person and team principals, owner exclusion and Private in the tool and approval tests. The desk order tools cover Personal orders. Organization orders use separate server routes. Chat tools cover Personal project chats. General and organization-hosted chat actions still need explicit target resolution and verification through their own viewer paths.
 
 ## Remaining boundaries for this lane
 
@@ -104,7 +104,7 @@ Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause
 Run these in a disposable project with its task list and project overview open. Confirm the receipt opens the same object and the open view refreshes.
 
 1. “Create a task called Venue check in Sandbox and assign it to me.” Then “Rename Venue check to Confirm venue, set its description to Call the venue, and make it due Friday.” Finally, “Post the comment Please check the dates on Confirm venue.”
-2. “Rename Sandbox to Planning sandbox and change its purpose to Plan the workshop.”
+2. “Rename Sandbox to Planning sandbox and change its purpose to Plan the workshop.” Then “Set its review date to Friday.” In a disposable organization project, ask to share it with a known team and check the team and role shown in the approval.
 3. “Move Confirm venue to Workshop logistics and make me the owner.” Then “Start the Venue plan.” Verify the destination link and the list of tasks in the plan approval. In an organization, try “Archive the finished task Confirm venue” and “Bring it back.”
 4. “Create a draft standing order called Morning brief for Sandbox. Every weekday at 9, summarize open tasks.” Verify that it is proposed. Switch it on, then ask “Pause Morning brief” and “Resume Morning brief.” Dismiss the resume card and verify it stays paused.
 5. “Create an empty chat named Venue review in Sandbox.” Then “Rename Venue review to Venue follow-up” and “Queue ‘Check the dates’ in Venue follow-up.” Verify that the exact words appear in the card and the message queues only after approval.
