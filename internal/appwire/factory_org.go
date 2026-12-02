@@ -91,7 +91,7 @@ type OrgTeam struct {
 	// org_team_intake.
 	Intake    *OrgTeamIntake `json:"intake,omitempty"`
 	CreatedAt string         `json:"created_at,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	UpdatedAt string         `json:"updated_at,omitempty"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.

@@ -35,6 +35,11 @@ const FeatureFactoryRoutes = "factory.routes"
 // matched job is run by, with no repository needed ([route.Action.RunOn]).
 const FeatureFactoryRouteRunOn = "factory.route_run_on"
 
+// FeatureFactoryRouteTeam is announced beside [FeatureFactoryRoutes] when a
+// rule's then may name team: a verified ticket it matches becomes one request
+// in that team's intake and starts nothing ([route.Action.Team]).
+const FeatureFactoryRouteTeam = "factory.route_team"
+
 // FactoryRoutes is the read: the connection and the table as the factory
 // keeps it (`[]` when empty), with changed_by and changed_at when it was ever
 // written.
@@ -119,6 +124,7 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 	if _, tests := e.(FactoryRoutesTester); keeps && tests {
 		hello = withFeature(hello, FeatureFactoryRoutes)
 		hello = withFeature(hello, FeatureFactoryRouteRunOn)
+		hello = withFeature(hello, FeatureFactoryRouteTeam)
 	}
 	return hello
 }

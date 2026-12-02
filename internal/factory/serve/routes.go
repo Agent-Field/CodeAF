@@ -70,6 +70,17 @@ func (h *Handler) routes(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, why)
 		return
 	}
+	// A rule that sends to a team names one this organization keeps.
+	teams, err := h.config.Store.Teams()
+	if h.failed(w, err) {
+		return
+	}
+	for _, rule := range clean {
+		if t := rule.Then.Team; t != "" && !slices.ContainsFunc(teams, func(k store.Team) bool { return k.ID == t }) {
+			h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("routing rule %s: there is no team %s", rule.Name, t))
+			return
+		}
+	}
 	if body.Expect != nil {
 		if _, err := route.Clean(*body.Expect); err != nil {
 			h.fail(w, http.StatusUnprocessableEntity, "expect: "+err.Error())
