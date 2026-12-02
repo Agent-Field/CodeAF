@@ -22,13 +22,28 @@ func TestAnOrganizationsOrderIsKeptAndRunByItsServer(t *testing.T) {
 	o, path := taskOrg(t, "edit")
 	body := api.WorkstreamOrderNew{When: "every 1h", Zone: "UTC", Does: "Check Pantry for tasks due today or late, and write a three-line note."}
 
-	// A server that cannot run Afi keeps no orders: it says so, and refuses one.
+	// A server that cannot run Afi keeps no order that runs: a default (on) order is refused and turns on later.
 	var list api.WorkstreamOrders
 	o.do(t, "santosh", "GET", path+"/orders", -1, nil, 200, &list)
 	if list.Runs || len(list.Orders) != 0 {
 		t.Fatalf("a server with no runner lists %+v", list)
 	}
 	o.do(t, "santosh", "POST", path+"/orders", -1, body, 409, nil)
+
+	// A draft spends nothing, so it is kept even here (t-jy5l); switching it on is what still needs the key.
+	draftOff := false
+	var draft api.WorkstreamOrder
+	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{When: "every 1h", Zone: "UTC", Does: "Summarise the day.", On: &draftOff}, 201, &draft)
+	if draft.On || draft.Next != "" {
+		t.Fatalf("a server with no runner kept an order that runs: %+v", draft)
+	}
+	o.do(t, "santosh", "GET", path+"/orders", -1, nil, 200, &list)
+	if list.Runs || len(list.Orders) != 1 || list.Orders[0].ID != draft.ID {
+		t.Fatalf("the draft is not listed where no run can happen: %+v", list)
+	}
+	on := true
+	o.do(t, "santosh", "PATCH", path+"/orders/"+draft.ID, draft.Rev, api.WorkstreamOrderPatch{On: &on}, 409, nil)
+	o.do(t, "santosh", "DELETE", path+"/orders/"+draft.ID, -1, nil, 204, nil)
 
 	var mu sync.Mutex
 	var turns []AgentTurn
