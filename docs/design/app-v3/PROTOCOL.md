@@ -2900,6 +2900,19 @@ lists`), and a factory not connected to AgentField is `conflict`. A source in
 `when.sources` written `agentfield:*` matches every AgentField source, as
 `agentfield` does.
 
+With the feature `factory.route_team`, a rule's `then` may name `team`, a
+team id: a verified ticket the rule matches (owner or collaborator trust, as
+its source says) becomes one `factory.team_request` into that team's intake
+workstream, owned by the team's receiver, with `came_from {kind: "factory",
+name: <source>, issue: <source ref or URL>}`, and the job starts nothing. The
+job then carries `TeamRequest {team, ws, task, at}` and is sent once. Such a
+rule names no `repo`, `pipeline` or `run_on` (`bad_params`); on a team server
+`factory.routes_set` refuses a team the organization does not keep
+(`routing rule <name>: there is no team <id>`). A stranger's ticket is refused
+on the job (`routing rule <name>: only a verified ticket is sent to a team`),
+as is one whose team takes no requests or whose intake is full; the activity
+row says `routing rule <name> · sent to <workstream>'s requests`.
+
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
 ran its repository (`owner/name`), the way out of Backlog for outside work
