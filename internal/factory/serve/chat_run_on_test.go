@@ -131,6 +131,7 @@ func TestARunnerChatsComputerReadsItsLocalCaps(t *testing.T) {
 	if agent.Cannot != chatRunsElsewhereWords || agent.LocalCannot == nil || *agent.LocalCannot != "" {
 		t.Fatalf("agent = %+v", agent)
 	}
+	agent = api.WorkstreamAgent{}
 	o.do(t, "santosh", "GET", p+"/agent?chat="+plain.ID, -1, nil, 200, &agent)
 	if agent.LocalCannot != nil {
 		t.Fatalf("a server chat read local caps: %+v", agent)

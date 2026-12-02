@@ -33,6 +33,11 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
+// Runner chats open a full local agent with its tool schemas, skill catalog
+// and workspace context. Reserve for that context before asking for approval;
+// the provider still counts the actual request against the approved ceiling.
+const orgLocalChatContextBytes = 128 << 10
+
 var _ appwire.OrgChatLocalRunner = (*appBackend)(nil)
 
 // OrgRunnerID is this computer's runner id: the machine name its runner
@@ -69,7 +74,7 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	priced := appwire.ChatStartParams{Model: model, Text: t.Text}
 	digest := orgLocalDigest(t, model)
 	if t.Approval == "" {
-		usd, _, err := b.chatStartPrice(ctx, priced, 0)
+		usd, _, err := b.chatStartPrice(ctx, priced, orgLocalChatContextBytes)
 		if err != nil {
 			return appwire.OrgChatLocalResult{}, err
 		}
@@ -84,7 +89,7 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	if quote.cell != "" {
 		return appwire.OrgChatLocalResult{Agent: quote.cell}, nil
 	}
-	usd, rates, err := b.chatStartPrice(ctx, priced, 0)
+	usd, rates, err := b.chatStartPrice(ctx, priced, orgLocalChatContextBytes)
 	if err != nil {
 		return appwire.OrgChatLocalResult{}, err
 	}

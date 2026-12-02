@@ -68,7 +68,13 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	if !me.RunnerSessionBinding {
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeForbidden, "this Factory did not confirm it can bind a runner to your current sign-in")
 	}
-	floor, err := store.Open(v3FactoryRoot())
+	root := v3FactoryRoot()
+	if row.Hosted {
+		// An app-hosted organization owns a separate floor and slot pool.
+		// Elect its worker on that floor so Personal keeps its own worker.
+		root = hostedOrgRoot(id)
+	}
+	floor, err := store.Open(root)
 	if err != nil {
 		return appwire.FactoryRunnerRegistration{}, err
 	}

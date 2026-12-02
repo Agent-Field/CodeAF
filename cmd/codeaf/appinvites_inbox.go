@@ -4,19 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
-	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/home"
 )
 
 var _ appwire.InviteInbox = (*appBackend)(nil)
 
 // appInviteInboxFile keeps the invite links that reached this computer, in
-// the profile beside its other private state (0600: a link is its secret).
+// the engine home beside its other private state (0600: a link is its secret).
 const appInviteInboxFile = "invite_inbox.json"
 
 // appInviteCaller is the caller an inbox check goes as: it only reads.
@@ -30,7 +29,7 @@ type appInviteRow struct {
 var appInviteInboxMu sync.Mutex
 
 func appInviteInboxPath() string {
-	return filepath.Join(config.ProfileDir(), appInviteInboxFile)
+	return home.Join(appInviteInboxFile)
 }
 
 func appReadInviteInbox() []appInviteRow {
