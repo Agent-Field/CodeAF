@@ -368,6 +368,13 @@ type Task struct {
 	Program string `json:"program,omitempty"`
 	Ending  string `json:"ending,omitempty"`
 	Branch  string `json:"branch,omitempty"`
+	// BaseBranch is the branch Branch was cut from and lands on; RunsOn the
+	// computer the task ran on, by name, absent for this one; Commits how
+	// many commits Branch made since it was cut, on a page read (hello
+	// tasks.branch_facts). Absent is unknown for each.
+	BaseBranch string `json:"base_branch,omitempty"`
+	RunsOn     string `json:"runs_on,omitempty"`
+	Commits    *int   `json:"commits,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
 	// $CODEAF_AGENT_DID. Once the task has ended (done, failed, your_call, or a

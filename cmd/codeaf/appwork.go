@@ -367,6 +367,7 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	task.Model, task.StartedBy = view.Model, view.Origin
 	task.Source, task.Dismissed = appSourceOf(view.Source), view.Dismissed
 	task.Program, task.Ending, task.Branch = view.RunProgram, view.Ending, view.Branch
+	task.BaseBranch, task.RunsOn, task.Commits = view.BaseBranch, view.Computer, view.Commits
 	if !view.FinishedAt.IsZero() && (task.State == appwire.TaskDone || task.State == appwire.TaskFailed) {
 		ended := view.FinishedAt
 		task.FinishedAt = &ended
@@ -725,6 +726,14 @@ func (b *appBackend) GetTask(id string) (appwire.TaskPage, error) {
 		}
 	})
 	page := appwire.TaskPage{Task: task, Result: task.Result, Files: task.Files, Brief: view.Brief, Program: appTaskProgram(view.Program)}
+	// The branch's own account, when git can read it: each file with its kind
+	// of change and line counts (W06 Files changed).
+	if len(view.FileChanges) > 0 {
+		page.Files = make([]appwire.FileChange, 0, len(view.FileChanges))
+		for _, f := range view.FileChanges {
+			page.Files = append(page.Files, appwire.FileChange{Path: f.Path, Add: f.Added, Del: f.Removed, Change: f.Change, OldPath: f.From})
+		}
+	}
 	at := b.now()
 	page.Log = appTaskLog(agent, task.ID, view, at)
 	for i, note := range view.Notes {

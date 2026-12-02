@@ -73,6 +73,15 @@ type AppTaskView struct {
 	// on. "" is unknown for each. They need no log read, so a list carries them
 	// as cheaply as a page does (task_app_runs.go, [appRunFacts]).
 	RunProgram, Ending, Branch string
+	// BaseBranch is the branch the task's branch was cut from, and lands on
+	// (W06 "→ base"); Computer the computer it ran on, by name, "" for this
+	// one. Both are the row's record; "" is unknown.
+	BaseBranch, Computer string
+	// Commits and FileChanges are what the branch did since it was cut, read
+	// from git by a page read only (task_app_branch.go); nil when unknown.
+	Commits     *int
+	FileChanges []AppFileChange
+	copyRecord  *TaskCopyRecord
 }
 type AppTaskNote struct {
 	Direction uint64 `json:"direction,omitempty"`
@@ -369,6 +378,11 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 	}
 	for _, row := range rows {
 		if row.ID == id {
+			// A page read says what the branch did (W06): commits, and each
+			// file's kind of change. A list never pays for git.
+			if facts := readAppBranchFacts(row.copyRecord, row.Branch); facts.Commits != nil || len(facts.Files) > 0 {
+				row.Commits, row.FileChanges = facts.Commits, facts.Files
+			}
 			// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
 			// whole-log read (task_app_program.go).
 			if page, source, ok := a.planTaskPageFor(id, false); ok {

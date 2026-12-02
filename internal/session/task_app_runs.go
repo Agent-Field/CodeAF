@@ -120,6 +120,10 @@ func (a *Agent) appRunViewIn(row TaskNotice, cap float64, read *planTaskRead) Ap
 	view.Group = row.Run
 	view.Source, view.FinishedAt = cloneSource(row.Source), row.EndedAt
 	view.RunProgram, view.Ending, view.Branch = appRunFacts(row)
+	view.Computer, view.copyRecord = strings.TrimSpace(row.Computer), row.Copy
+	if row.Copy != nil {
+		view.BaseBranch = strings.TrimSpace(row.Copy.Home)
+	}
 	view.Dismissed = view.State == "failed" && row.Ending != TaskEndingStopped && a.tasker().isDismissed(view.ID)
 	if row.Parent != 0 {
 		view.Parent = strconv.FormatUint(row.Parent, 10)

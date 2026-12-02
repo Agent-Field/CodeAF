@@ -62,6 +62,11 @@ type FileChange struct {
 	Path string `json:"path"`
 	Add  int    `json:"add"`
 	Del  int    `json:"del"`
+	// Change is what the task's branch did to the file, on a task page whose
+	// branch git can read (hello tasks.branch_facts): added, changed, moved
+	// or deleted. OldPath is a moved file's old path. Absent is unknown.
+	Change  string `json:"change,omitempty" enum:"added,changed,moved,deleted"`
+	OldPath string `json:"old_path,omitempty"`
 }
 
 // TaskNote is one note on a task's page, who said it, and the step it was read
@@ -234,6 +239,10 @@ func init() {
 
 // worker is the engine as a Worker, or a refusal saying the method is not
 // served by this engine.
+// FeatureTasksBranchFacts advertises a task's base_branch, runs_on and
+// commits, and each page file's change and old_path.
+const FeatureTasksBranchFacts = "tasks.branch_facts"
+
 func worker(e Engine, name string) (Worker, error) {
 	w, ok := e.(Worker)
 	if !ok {

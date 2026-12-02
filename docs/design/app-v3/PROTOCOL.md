@@ -5747,3 +5747,11 @@ which skills each chat turn carried in the profile. `skills.catalog` rows carry
 SKILL.md, the frontmatter `version` (or `metadata.version`), up to 200 files
 with sizes, and the ten newest turns that carried it. `not_found` when no
 Personal skill has that name. Make a copy is `skills.create` from this read.
+
+Task branch facts (hello `tasks.branch_facts`, W06). A task carries
+`base_branch` (the branch its branch was cut from and lands on) and `runs_on`
+(the computer it ran on, by name; absent for this one). A `tasks.get` page also
+carries `task.commits`, the commits its branch made since it was cut, and each
+`files` row gains `change` (`added`, `changed`, `moved`, `deleted`) and, for a
+moved file, `old_path`, with `add`/`del` from the same git read. These are read
+from git when the page is read and never stored; each is absent when unknown.
