@@ -80,6 +80,9 @@ type AgentChat struct {
 	// MessageCount is the chat's messages: what the person asked and what the
 	// agent answered, not its steps or notes. Hello org_chat_message_count.
 	MessageCount int `json:"message_count"`
+	// Model is the model chosen when the chat was made, absent for the
+	// server's. Hello org_chat_model.
+	Model string `json:"model,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
@@ -117,6 +120,10 @@ type AgentChatNew struct {
 	// Agent is the id of a named agent to talk to instead of Afi: one of the
 	// caller's own in their space, or one the workstream lists.
 	Agent string `json:"agent,omitempty"`
+	// Model is the model this chat answers on, "" for the server's. The
+	// server's model route rules still decide whether a turn may use it.
+	// Hello org_chat_model.
+	Model string `json:"model,omitempty"`
 }
 
 // AgentChatsMost is how many chats one person keeps in one workstream.

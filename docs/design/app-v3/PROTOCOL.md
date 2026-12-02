@@ -5936,6 +5936,15 @@ calendar event IDs and times for the current day in the configured timezone.
 
 Entries for hello words added by lane w1. Append below this line only.
 
+- `org_chat_model`: `factory.org_workstream_chat_new` takes an optional
+  `model` (a model id, at most 200 characters, no spaces). The chat keeps
+  it. The create answer and each row of `factory.org_workstream_chats`
+  carry `model`, absent when the chat runs on the server's model. Every
+  turn in that chat asks for that model. The server's model route rules
+  and price check still decide whether the turn may run on it; a model
+  they refuse fails the turn with a sentence, and nothing is spent. An
+  approved quote keeps the model it was approved on.
+
 ### big-work3 lane w2
 
 Entries for hello words added by lane w2. Append below this line only.

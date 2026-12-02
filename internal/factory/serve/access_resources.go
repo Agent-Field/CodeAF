@@ -368,7 +368,7 @@ func (h *Handler) registerAccessResource(w http.ResponseWriter, r *http.Request)
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
 	}
-	row, err := h.keepNewChat(v, parent, v.Handle, title, "")
+	row, err := h.keepNewChat(v, parent, v.Handle, title, "", "")
 	if h.accessFailed(w, err) {
 		return
 	}
