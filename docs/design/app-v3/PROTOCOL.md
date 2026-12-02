@@ -4210,6 +4210,12 @@ applies at once: the door stops handing chats out and every view another
 computer has of a chat this desktop holds is ended (that computer reads it as the
 chat closing); the desktop's own chats go on and keep what was said.
 
+With hello `settings.you`, `settings.get` carries `you: {name, source}`, the
+person this engine runs for: the computer account's full name
+(`source: "account_name"`), else its login (`source: "login"`). It is absent
+when the account names nobody. It is read only; a personal-mode window uses
+it for "Hi <name>" without a sign-in.
+
 In `settings.models.get`, a task role can carry `eligible_price_range` with
 `min` and `max`, each `{in_per_m, out_per_m}` in USD per million tokens.
 The extrema are independent for input and output, across eligible, priced

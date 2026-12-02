@@ -850,6 +850,9 @@ type Settings struct {
 	// fixes the value, which makes the switch read only; absent is not pinned.
 	RemoteControl         *bool  `json:"remote_control,omitempty"`
 	RemoteControlPinnedBy string `json:"remote_control_pinned_by,omitempty"`
+	// You is the person this engine runs for (hello settings.you); absent
+	// when the computer account names nobody.
+	You *SettingsYou `json:"you,omitempty"`
 }
 
 // SettingsPatch is settings.set's params: only the fields present change. A
