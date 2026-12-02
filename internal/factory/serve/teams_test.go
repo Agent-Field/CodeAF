@@ -1,9 +1,12 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
@@ -186,4 +189,83 @@ func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
 	if team.Lead != "" {
 		t.Fatalf("removing the lead must clear it: %+v", team)
 	}
+}
+
+func TestATeamTakesRequestsIntoAWorkstreamItOwns(t *testing.T) {
+	f, priya, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+	var ws api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 200, &ws)
+
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 409, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", priya, api.TeamIntake{Workstream: ws.ID}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: "ws_nope"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID, Receiver: "raj"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID, Receiver: "priya"}, 200, &team)
+	if team.Intake == nil || team.Intake.Receiver != "priya" {
+		t.Fatalf("intake: %+v", team.Intake)
+	}
+	var sent api.RequestSent
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 201, &sent)
+	if sent.WS != ws.ID || sent.Owner.ID != "priya" {
+		t.Fatalf("sent: %+v", sent)
+	}
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &team)
+	if team.Intake == nil || team.Intake.Receiver != "" {
+		t.Fatalf("receiver must leave with the member: %+v", team.Intake)
+	}
+}
+
+// A team's lead sets their own team's intake, and only that: the operator
+// keeps full control, and naming no lead takes the grant back.
+func TestATeamLeadSetsTheirOwnTeamsIntakeOnly(t *testing.T) {
+	f, priya, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var support, sales api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &support)
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Sales"}, 200, &sales)
+	for _, id := range []string{support.ID, sales.ID} {
+		f.request(t, "PUT", "/v1/teams/"+id+"/members/priya", op, nil, 200, nil)
+		f.request(t, "PUT", "/v1/teams/"+id+"/members/raj", op, nil, 200, nil)
+	}
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", op, map[string]string{"lead": "priya"}, 200, nil)
+	var ws, salesWS api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": support.ID}}, 200, &ws)
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Sales queue", "owner": map[string]string{"kind": "team", "id": sales.ID}}, 200, &salesWS)
+
+	// The lead sets their own team's intake, with its rules.
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{Workstream: salesWS.ID}, 422, nil)
+	var got api.Team
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{Workstream: ws.ID, Receiver: "raj"}, 200, &got)
+	if got.Intake == nil || got.Intake.Receiver != "raj" {
+		t.Fatalf("intake: %+v", got.Intake)
+	}
+	// Not another team's, nor anything else about their own team.
+	f.request(t, "PUT", "/v1/teams/"+sales.ID+"/intake", priya, api.TeamIntake{Workstream: salesWS.ID}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", raj, api.TeamIntake{}, 403, nil)
+	f.request(t, "PATCH", "/v1/teams/"+support.ID, priya, api.TeamName{Name: "Help"}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", priya, map[string]string{"lead": "raj"}, 403, nil)
+
+	// Every change records who made it, and a lead does not act as operator.
+	events, err := f.h.config.Record.Since(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intakeBy []string
+	for _, e := range events {
+		if e.Verb == "set team intake" {
+			intakeBy = append(intakeBy, fmt.Sprintf("%s/%v", e.Handle, e.Actor.Operator))
+		}
+	}
+	if strings.Join(intakeBy, ",") != "priya/false" {
+		t.Fatalf("intake changes recorded as %v", intakeBy)
+	}
+
+	// The operator still sets it, and naming no lead takes the grant back.
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID}, 200, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", op, map[string]string{"lead": ""}, 200, nil)
+	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{}, 403, nil)
 }
