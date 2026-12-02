@@ -54,6 +54,49 @@ type Settings struct {
 	// Replies is which moments the factory writes back on a ticket; nil, as
 	// a connection kept before the setting existed reads, is every one.
 	Replies *Replies `json:"replies,omitempty"`
+	// Moves is the status the factory moves a ticket to at each moment;
+	// nil, as every connection starts, moves nothing.
+	Moves *Moves `json:"moves,omitempty"`
+}
+
+// Moves is the status a ticket a job came from is moved to at each moment,
+// each on its own: PROpened when the job opens its pull request, Merged when
+// that merges, NeedsPerson when the job stops for a person. "" moves nothing.
+// A ticket moves only through a transition Jira offers the connected
+// credential on that ticket ([Client.Transitions]); a status it does not
+// offer moves nothing.
+type Moves struct {
+	PROpened    string `json:"pr_opened,omitempty"`
+	Merged      string `json:"merged,omitempty"`
+	NeedsPerson string `json:"needs_person,omitempty"`
+}
+
+// MaxStatus is the longest status name a move names, in bytes.
+const MaxStatus = 255
+
+// For is the status ev moves a ticket to, "" for none.
+func (m Moves) For(ev inbox.Event) string {
+	switch ev.Kind {
+	case inbox.EventPROpened:
+		return m.PROpened
+	case inbox.EventMerged:
+		return m.Merged
+	case inbox.EventStuck, inbox.EventQuestion:
+		return m.NeedsPerson
+	}
+	return ""
+}
+
+// Clean is m with each status trimmed, refusing one that is not one line of
+// at most [MaxStatus] bytes.
+func (m Moves) Clean() (Moves, error) {
+	for _, s := range []*string{&m.PROpened, &m.Merged, &m.NeedsPerson} {
+		*s = strings.TrimSpace(*s)
+		if len(*s) > MaxStatus || strings.ContainsAny(*s, "\r\n") {
+			return Moves{}, errors.New("a status is one line of at most 255 bytes")
+		}
+	}
+	return m, nil
 }
 
 // Replies is which moments the factory comments on a ticket a job came from,
@@ -98,6 +141,9 @@ type Health struct {
 	LastError string
 	// Reads is the poll's earlier passes, newest first (store.SourceRead).
 	Reads []store.SourceRead
+	// Refused is the tickets the poll refused before they became jobs, newest
+	// first (store.SourceRefusal).
+	Refused []store.SourceRefusal
 }
 
 // Status is a connection as a person reads it. It never carries the token.
@@ -108,6 +154,8 @@ type Status struct {
 	Settings
 	Health
 	Replies Replies
+	// Moves is the status each moment moves a ticket to; none until set.
+	Moves Moves
 }
 
 // Connection is one factory's Jira connection: Store is the floor (its
@@ -141,9 +189,6 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 	case len(jql) > MaxJQL:
 		return Status{}, errors.New("the JQL is longer than codeaf keeps")
 	}
-	// Refused is the tickets the poll refused before they became jobs, newest
-	// first (store.SourceRefusal).
-	Refused []store.SourceRefusal
 	first, err := Query(jql, "")
 	if err != nil {
 		return Status{}, err
@@ -163,6 +208,7 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 	// to write back.
 	if old, ok := c.settings(); ok {
 		kept.Replies = old.Replies
+		kept.Moves = old.Moves
 	}
 	if err := keepToken(c.Profile, token); err != nil {
 		return Status{}, fmt.Errorf("%w: the token was not kept", ErrNotKept)
@@ -185,6 +231,29 @@ func (c *Connection) SetReplies(r Replies) (Status, error) {
 		return Status{}, errors.New("Jira is not connected")
 	}
 	settings.Replies = &r
+	if err := writePrivate(c.path(), settings); err != nil {
+		return Status{}, ErrNotKept
+	}
+	return c.statusLocked(), nil
+}
+
+// SetMoves keeps the status each moment moves a ticket to, and answers the
+// connection as it stands. A factory that is not connected keeps nothing.
+func (c *Connection) SetMoves(m Moves) (Status, error) {
+	m, err := m.Clean()
+	if err != nil {
+		return Status{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	settings, ok := c.settings()
+	if !ok || config.JiraTokenAt(c.Profile) == "" {
+		return Status{}, errors.New("Jira is not connected")
+	}
+	settings.Moves = &m
+	if m == (Moves{}) {
+		settings.Moves = nil
+	}
 	if err := writePrivate(c.path(), settings); err != nil {
 		return Status{}, ErrNotKept
 	}
@@ -222,7 +291,11 @@ func (c *Connection) statusLocked() Status {
 	}
 	meta, _ := c.Store.SourceMeta(Source)
 	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads, Refused: meta.Refused}
-	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
+	st := Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
+	if settings.Moves != nil {
+		st.Moves = *settings.Moves
+	}
+	return st
 }
 
 // Feed is the feed over the kept connection, and false when the factory is
@@ -247,10 +320,15 @@ func (r liveReplier) Reply(ctx context.Context, key string, ev inbox.Event) erro
 	if !ok {
 		return errors.New("Jira is not connected")
 	}
-	if !settings.replies().Allows(ev) {
+	if settings.replies().Allows(ev) {
+		if err := (Replier{Client: client}).Reply(ctx, key, ev); err != nil {
+			return err
+		}
+	}
+	if settings.Moves == nil {
 		return nil
 	}
-	return Replier{Client: client}.Reply(ctx, key, ev)
+	return client.MoveTo(ctx, key, settings.Moves.For(ev))
 }
 
 // client is a client over the kept connection, or false.

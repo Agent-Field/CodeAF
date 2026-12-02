@@ -883,6 +883,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.jira_disconnect` | `in.FactoryRef` | `FactoryJiraStatus` |
 | `factory.jira_status` | `in.FactoryRef` | `FactoryJiraStatus` |
 | `factory.jira_replies_set` | `in.FactoryJiraRepliesSetParams` | `FactoryJiraStatus` |
+| `factory.jira_moves_set` | `in.FactoryJiraMovesSetParams` | `FactoryJiraStatus` |
 | `factory.library` | `in.FactoryRef` | `FactoryLibrary` |
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
@@ -994,8 +995,23 @@ needs_person}` keeps all three at once; each is required (`bad_params`
 otherwise). It answers the status. A factory not connected is `conflict`;
 one that is not this machine's is `not_found`. Connecting again keeps the
 setting, disconnecting forgets it. A moment turned off writes nothing on the
-ticket and never changes the job. The factory does not move a ticket's
-status or comment on a refusal.
+ticket and never changes the job. The factory does not comment on a refusal,
+and moves a ticket's status only as `factory.jira_moves` below sets.
+
+`factory.jira_moves` (hello word): while connected, `factory.jira_status`
+carries `moves: {pr_opened, merged, needs_person}`, the Jira status the
+factory moves a job's ticket to at each moment, `""` for none. Absent, or all
+empty, for a connection that never set one: moving is off by default.
+`factory.jira_moves_set {factory, pr_opened, merged, needs_person}` keeps all
+three at once; each is required, `""` for none (`bad_params` otherwise, and
+for a status longer than 255 bytes or not one line). It answers the status. A
+factory not connected is `conflict`; one that is not this machine's is
+`not_found`. Connecting again keeps the setting, disconnecting forgets it. A
+ticket moves only through a transition Jira offers the connection's
+credential to a status of that name (matched without case); when none is
+offered the ticket stays where it is, and a move never changes the job. A
+move happens after the moment's comment, whether or not that comment is
+turned on.
 
 `factory.connection_trouble` (hello word): a connection in `factory.list`
 that this engine could not reach carries `trouble: {since, attempts, last_at,

@@ -156,6 +156,25 @@ func (b *appBackend) jiraHost(id string) (*appFactoryHost, error) {
 var _ appwire.FactoryJira = (*appBackend)(nil)
 var _ appwire.FactoryJiraReplier = (*appBackend)(nil)
 
+var _ appwire.FactoryJiraMover = (*appBackend)(nil)
+
+// FactoryJiraMovesSet keeps the status each moment moves a ticket to on the
+// factory on this machine. The answerer reads it when each moment arrives.
+func (b *appBackend) FactoryJiraMovesSet(_ context.Context, id string, m appwire.FactoryJiraMoves) (appwire.FactoryJiraStatus, error) {
+	host, err := b.jiraHost(id)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, err
+	}
+	st, err := host.jiraConnection().SetMoves(jira.Moves{PROpened: m.PROpened, Merged: m.Merged, NeedsPerson: m.NeedsPerson})
+	if errors.Is(err, jira.ErrNotKept) {
+		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeEngine, "%s", err.Error())
+	}
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeConflict, "%s", err.Error())
+	}
+	return jiraWireStatus(id, st), nil
+}
+
 // FactoryJiraRepliesSet keeps which moments the factory on this machine
 // writes back on tickets. The answerer reads the setting when each moment
 // arrives, so nothing restarts.
@@ -219,6 +238,7 @@ func jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	}
 	if st.Connected {
 		out.Replies = &appwire.FactoryJiraReplies{PROpened: st.Replies.PROpened, Merged: st.Replies.Merged, NeedsPerson: st.Replies.NeedsPerson}
+		out.Moves = &appwire.FactoryJiraMoves{PROpened: st.Moves.PROpened, Merged: st.Moves.Merged, NeedsPerson: st.Moves.NeedsPerson}
 	}
 	for _, r := range st.Reads {
 		out.Reads = append(out.Reads, appwire.FactorySourceRead{At: r.At, OK: r.OK, Fetched: r.Fetched, Filed: r.Filed, Error: r.Error})

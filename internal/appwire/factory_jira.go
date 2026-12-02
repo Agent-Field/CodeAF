@@ -71,6 +71,9 @@ type FactoryJiraStatus struct {
 	// Replies is which moments the factory writes back on a ticket
 	// ([FeatureFactoryJiraReplies]); present while connected.
 	Replies *FactoryJiraReplies `json:"replies,omitempty"`
+	// Moves is the status each moment moves a ticket to
+	// ([FeatureFactoryJiraMoves]); present while connected, "" for none.
+	Moves *FactoryJiraMoves `json:"moves,omitempty"`
 }
 
 // FeatureFactoryJiraReads is announced in hello when factory.jira_status
@@ -122,7 +125,7 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJiraReplies)
 		hello = withFeature(hello, FeatureFactoryJiraRefused)
 	}
-	return hello
+	return withFactoryJiraMovesFeature(hello, e)
 }
 
 // CheckJiraConnect bounds a connect without asking anyone. It never quotes the
