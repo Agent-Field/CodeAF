@@ -298,7 +298,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	// setting that is half written stops the start with a sentence instead of
 	// running chats on a secret nobody checked.
 	var hosted *serve.HostedConfig
-	if servedBy == "factory" {
+	if servedBy == "factory" && !host.appHosted {
 		hosted, err = serve.ParseHostedConfig(env.Get("CODEAF_HOSTED_URL"), env.Get("CODEAF_HOSTED_SECRET"),
 			env.Get("CODEAF_HOSTED_MODEL_URL"), env.Get("CODEAF_HOSTED_MODEL_UPSTREAM"), env.Get("CODEAF_HOSTED_MODEL_KEY"), true)
 		if err != nil {
@@ -373,7 +373,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	}
 	// An organization's server mails its invites only when told how to send
 	// mail; without it an invite is a link to copy, and People says so.
-	if servedBy == "factory" && mode == api.FactoryTeam {
+	if servedBy == "factory" && mode == api.FactoryTeam && !host.appHosted {
 		send, err := serve.SMTPMailer(env.Get("CODEAF_SMTP_URL"), env.Get("CODEAF_SMTP_FROM"))
 		if err != nil {
 			return nil, fmt.Errorf("CODEAF_SMTP_URL: %w", err)
@@ -413,6 +413,10 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		s.running.Store(false)
 		s.done <- err
 	})
+	if host.appHosted {
+		s.discovery = ""
+		return s, nil
+	}
 	body, err := json.Marshal(factoryDiscovery{URL: s.url, PID: os.Getpid(), Token: token})
 	if err == nil {
 		err = writeFactoryPrivate(s.discovery, append(body, '\n'))
@@ -482,13 +486,17 @@ func (s *factoryService) serveTLS(ctx context.Context, secure factoryTLS, listen
 // service that is gone.
 func (s *factoryService) close() {
 	s.running.Store(false)
-	_ = os.Remove(s.discovery)
+	if s.discovery != "" {
+		_ = os.Remove(s.discovery)
+	}
 	_ = s.server.Close()
 	if s.door != nil {
 		_ = s.door.Close()
 	}
 	s.handler.Close()
-	stopFactoryLoaders("")
+	if s.discovery != "" {
+		stopFactoryLoaders("")
+	}
 }
 
 // factoryFileLock coordinates service discovery and token writes across

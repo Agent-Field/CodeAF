@@ -150,7 +150,8 @@ func (b *appBackend) FactorySessionsStore(_ context.Context, p appwire.FactorySe
 // FactorySessionRestore takes back a sign-in the app kept, for a saved
 // connection at the same address that is not this machine's own factory. It is
 // not queued to be kept again, and a refusal later forgets it once.
-func (b *appBackend) FactorySessionRestore(_ context.Context, p appwire.FactorySessionRestoreParams) (appwire.FactorySessionRestored, error) {
+func (b *appBackend) FactorySessionRestore(ctx context.Context, p appwire.FactorySessionRestoreParams) (appwire.FactorySessionRestored, error) {
+	running := b.resumeHostedOrgs(ctx)
 	h := b.factoryHub()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -178,7 +179,7 @@ func (b *appBackend) FactorySessionRestore(_ context.Context, p appwire.FactoryS
 		if row.ID != p.Factory || row.Local {
 			continue
 		}
-		if row.URL != p.URL {
+		if row.URL != p.URL || (row.Hosted && !running[row.ID]) {
 			return appwire.FactorySessionRestored{}, nil
 		}
 		// A device or sign-in made in this run is newer than one kept from the
