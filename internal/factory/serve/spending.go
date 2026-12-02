@@ -36,6 +36,7 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if len(saved.RepoDailyCapsUSD) > 0 && !h.isOperator(r) {
 			if allow, filter := h.repoAccess(r, slices.Collect(maps.Keys(saved.RepoDailyCapsUSD))); filter {
 				maps.DeleteFunc(saved.RepoDailyCapsUSD, func(repo string, _ float64) bool { return !allow[repo] })
+				maps.DeleteFunc(saved.RepoDailyAlertPct, func(repo string, _ int) bool { return !allow[repo] })
 			}
 			if h.authFailed(w, r) {
 				return
@@ -66,14 +67,25 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clearPhase(w)
+	var alertsRefused error
 	saved, err := h.config.Store.ChangeSpending(func(cur *factory.Spending) error {
 		if body.Expect != nil && (!body.Expect.SameDefaults(*cur) || body.ChangesPeriodCaps() && !body.Expect.SamePeriodCaps(*cur)) {
 			return errSpendingMoved
 		}
 		next, err := body.Apply(*cur)
+		if err == nil {
+			if alertsRefused = next.AlertsCapped(); alertsRefused != nil {
+				return alertsRefused
+			}
+		}
 		*cur = next
 		return err
 	})
+	if alertsRefused != nil && errors.Is(err, alertsRefused) {
+		w.Header().Set(api.PhaseHeader, api.PhasePreMutation)
+		h.fail(w, http.StatusUnprocessableEntity, alertsRefused.Error())
+		return
+	}
 	if errors.Is(err, errSpendingMoved) {
 		// Refused before anything was written: again a proven no-write.
 		w.Header().Set(api.PhaseHeader, api.PhasePreMutation)

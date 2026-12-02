@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -53,6 +54,9 @@ type SpendingPatch struct {
 	AutoStartMaxUSD  json.RawMessage `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     *string         `json:"default_model,omitempty"`
 	Expect           *Spending       `json:"expect,omitempty"`
+	// RepoDailyAlertPct replaces every repository's alert share, an object
+	// of owner/name to 1..99; null clears them all.
+	RepoDailyAlertPct json.RawMessage `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // Empty says the patch changes nothing.
@@ -62,7 +66,7 @@ func (p SpendingPatch) Empty() bool {
 
 // ChangesPeriodCaps reports whether a patch replaces either period limit.
 func (p SpendingPatch) ChangesPeriodCaps() bool {
-	return len(p.RepoDailyCapsUSD) > 0 || len(p.WeeklyLimitUSD) > 0
+	return len(p.RepoDailyCapsUSD) > 0 || len(p.WeeklyLimitUSD) > 0 || len(p.RepoDailyAlertPct) > 0
 }
 
 // Apply is cur with the patch's fields in place, or why a figure cannot be read.
@@ -83,6 +87,17 @@ func (p SpendingPatch) Apply(cur factory.Spending) (factory.Spending, error) {
 			}
 			cur.RepoDailyCapsUSD[repo] = *cap
 		}
+	}
+	if len(p.RepoDailyAlertPct) > 0 {
+		if cur.RepoDailyAlertPct, err = patchAlerts(p.RepoDailyAlertPct); err != nil {
+			return cur, err
+		}
+	} else {
+		// A cap taken away takes its alert with it.
+		maps.DeleteFunc(cur.RepoDailyAlertPct, func(repo string, _ int) bool {
+			_, capped := cur.RepoDailyCapsUSD[repo]
+			return !capped
+		})
 	}
 	if cur.DefaultBudgetUSD, err = patchFigure(p.DefaultBudgetUSD, cur.DefaultBudgetUSD); err != nil {
 		return cur, fmt.Errorf("default_budget_usd: %w", err)

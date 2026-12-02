@@ -36,6 +36,9 @@ type Spending struct {
 	DefaultBudgetUSD *float64 `json:"default_budget_usd,omitempty"`
 	AutoStartMaxUSD  *float64 `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     string   `json:"default_model,omitempty"`
+	// RepoDailyAlertPct is, per repository with a daily cap, the share of
+	// that cap (1 to 99 percent) at which the operator asked to be told.
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // BudgetMostUSD is the largest dollar figure a person may give a factory budget
@@ -63,8 +66,24 @@ func (s Spending) Check() error {
 			return fmt.Errorf("repo_daily_caps_usd needs lowercase owner/repo keys and caps between 0 and %g dollars", BudgetMostUSD)
 		}
 	}
+	for repo, pct := range s.RepoDailyAlertPct {
+		if len(repo) > 140 || repo != strings.ToLower(strings.TrimSpace(repo)) || !RepoName(repo) || pct < 1 || pct > 99 {
+			return fmt.Errorf("repo_daily_alert_pct needs lowercase owner/repo keys and 1 to 99 percent")
+		}
+	}
 	if !ModelID(s.DefaultModel) {
 		return ErrModelID
+	}
+	return nil
+}
+
+// AlertsCapped refuses an alert share on a repository with no daily cap: it
+// is checked on the whole of what the factory would keep.
+func (s Spending) AlertsCapped() error {
+	for repo := range s.RepoDailyAlertPct {
+		if _, capped := s.RepoDailyCapsUSD[repo]; !capped {
+			return fmt.Errorf("repo_daily_alert_pct names %s, which has no daily cap", repo)
+		}
 	}
 	return nil
 }
@@ -73,7 +92,8 @@ func validPeriodCap(v float64) bool { return finite(v) && v >= 0 && v <= BudgetM
 
 // SamePeriodCaps compares the optional aggregate spending limits.
 func (s Spending) SamePeriodCaps(o Spending) bool {
-	return sameFigure(s.WeeklyLimitUSD, o.WeeklyLimitUSD) && maps.Equal(s.RepoDailyCapsUSD, o.RepoDailyCapsUSD)
+	return sameFigure(s.WeeklyLimitUSD, o.WeeklyLimitUSD) && maps.Equal(s.RepoDailyCapsUSD, o.RepoDailyCapsUSD) &&
+		maps.Equal(s.RepoDailyAlertPct, o.RepoDailyAlertPct)
 }
 
 // Same says two readings keep the same values.

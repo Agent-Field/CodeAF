@@ -50,6 +50,9 @@ const (
 	FeatureFactoryDefaultBudget   = "factory.default_budget"
 	FeatureFactoryAutoStartCap    = "factory.auto_start_cap"
 	FeatureFactoryDefaultModel    = "factory.default_model"
+	// FeatureFactoryRepoDailyAlert: spending carries repo_daily_alert_pct,
+	// and factory.spending_set takes it.
+	FeatureFactoryRepoDailyAlert = "factory.repo_daily_alert"
 )
 
 // FactorySpendingValues is the optimistic spending snapshot.
@@ -59,6 +62,9 @@ type FactorySpendingValues struct {
 	DefaultBudgetUSD *float64           `json:"default_budget_usd" nullable:"true"`
 	AutoStartMaxUSD  *float64           `json:"auto_start_max_usd" nullable:"true"`
 	DefaultModel     string             `json:"default_model"`
+	// RepoDailyAlertPct is each capped repository's alert share, 1..99
+	// (hello factory.repo_daily_alert).
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // FactorySpending is both methods' answer: the connection and the values the
@@ -70,6 +76,9 @@ type FactorySpending struct {
 	DefaultBudgetUSD *float64           `json:"default_budget_usd" nullable:"true"`
 	AutoStartMaxUSD  *float64           `json:"auto_start_max_usd" nullable:"true"`
 	DefaultModel     string             `json:"default_model"`
+	// RepoDailyAlertPct is each capped repository's alert share, 1..99
+	// (hello factory.repo_daily_alert).
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // FactorySpendingSetParams is factory.spending_set's params as they travel.
@@ -82,6 +91,8 @@ type FactorySpendingSetParams struct {
 	AutoStartMaxUSD  *float64               `json:"auto_start_max_usd,omitempty" nullable:"true"`
 	DefaultModel     *string                `json:"default_model,omitempty"`
 	Expect           *FactorySpendingValues `json:"expect,omitempty"`
+	// RepoDailyAlertPct replaces every alert share; null clears them.
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty" nullable:"true"`
 }
 
 // FactorySpendingSet is factory.spending_set as the engine is handed it: the
@@ -100,7 +111,8 @@ type FactorySpendingKeeper interface {
 
 // FactorySpendingOf is one factory's [factory.Spending] as the wire says it.
 func FactorySpendingOf(id string, s factory.Spending) FactorySpending {
-	return FactorySpending{Factory: id, RepoDailyCapsUSD: s.RepoDailyCapsUSD, WeeklyLimitUSD: s.WeeklyLimitUSD, DefaultBudgetUSD: s.DefaultBudgetUSD, AutoStartMaxUSD: s.AutoStartMaxUSD, DefaultModel: s.DefaultModel}
+	return FactorySpending{Factory: id, RepoDailyCapsUSD: s.RepoDailyCapsUSD, WeeklyLimitUSD: s.WeeklyLimitUSD, DefaultBudgetUSD: s.DefaultBudgetUSD, AutoStartMaxUSD: s.AutoStartMaxUSD, DefaultModel: s.DefaultModel,
+		RepoDailyAlertPct: s.RepoDailyAlertPct}
 }
 
 func withFactorySpendingFeature(hello Hello, e Engine) Hello {
@@ -108,7 +120,7 @@ func withFactorySpendingFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactorySpendingKeeper); ok {
-		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps} {
+		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryRepoDailyAlert} {
 			hello = withFeature(hello, word)
 		}
 	}
@@ -125,6 +137,8 @@ type spendingSetRaw struct {
 	AutoStartMaxUSD  json.RawMessage        `json:"auto_start_max_usd"`
 	DefaultModel     *string                `json:"default_model"`
 	Expect           *FactorySpendingValues `json:"expect"`
+	// RepoDailyAlertPct stays raw, as the figures do.
+	RepoDailyAlertPct json.RawMessage `json:"repo_daily_alert_pct,omitempty"`
 }
 
 // DecodeSpendingSet reads factory.spending_set's params STRICTLY and checks
@@ -139,7 +153,8 @@ func DecodeSpendingSet(raw json.RawMessage) (FactorySpendingSet, error) {
 	if err != nil {
 		return FactorySpendingSet{}, err
 	}
-	patch := api.SpendingPatch{RepoDailyCapsUSD: p.RepoDailyCapsUSD, WeeklyLimitUSD: p.WeeklyLimitUSD, DefaultBudgetUSD: p.DefaultBudgetUSD, AutoStartMaxUSD: p.AutoStartMaxUSD, DefaultModel: p.DefaultModel}
+	patch := api.SpendingPatch{RepoDailyCapsUSD: p.RepoDailyCapsUSD, WeeklyLimitUSD: p.WeeklyLimitUSD, DefaultBudgetUSD: p.DefaultBudgetUSD, AutoStartMaxUSD: p.AutoStartMaxUSD, DefaultModel: p.DefaultModel,
+		RepoDailyAlertPct: p.RepoDailyAlertPct}
 	if patch.Empty() {
 		return FactorySpendingSet{}, Errorf(CodeBadParams, "name a spending field to change")
 	}
@@ -150,7 +165,8 @@ func DecodeSpendingSet(raw json.RawMessage) (FactorySpendingSet, error) {
 		return FactorySpendingSet{}, Errorf(CodeBadParams, "changing a spending limit requires expect from the last spending read")
 	}
 	if e := p.Expect; e != nil {
-		expect := factory.Spending{RepoDailyCapsUSD: e.RepoDailyCapsUSD, WeeklyLimitUSD: e.WeeklyLimitUSD, DefaultBudgetUSD: e.DefaultBudgetUSD, AutoStartMaxUSD: e.AutoStartMaxUSD, DefaultModel: strings.TrimSpace(e.DefaultModel)}
+		expect := factory.Spending{RepoDailyCapsUSD: e.RepoDailyCapsUSD, WeeklyLimitUSD: e.WeeklyLimitUSD, DefaultBudgetUSD: e.DefaultBudgetUSD, AutoStartMaxUSD: e.AutoStartMaxUSD, DefaultModel: strings.TrimSpace(e.DefaultModel),
+			RepoDailyAlertPct: e.RepoDailyAlertPct}
 		if err := expect.Check(); err != nil {
 			return FactorySpendingSet{}, Errorf(CodeBadParams, "expect: %s", err.Error())
 		}

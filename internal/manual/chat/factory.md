@@ -1401,6 +1401,8 @@ A factory can keep three settings for every repository it watches, said once ins
 - **Most a job may cost to start on its own**: a job whose budget is above it asks you before it starts by itself (with Start on its own on); a job you start is not held by it. Without it the built-in $5 applies. Where a repository sets `start.max_cost`, the stricter of the two holds. Zero makes every such job ask first.
 - **Default model**: the model a step runs on when neither the step nor its job names one; without it steps run on your worker seat (Settings › Models › worker), and only without that on the runner's own default. The app offers only models it lists. With Task models on one model, steps keep that one model. A job carries the default that stood when it was queued, so a runner on another machine uses it too.
 
+A repository with a daily cap can also keep **Tell me at** a share of that cap (1 to 99 percent, such as 80%). It is kept with the cap and goes when the cap goes; the factory does not send the alert yet.
+
 Each figure is at most $10,000. A change applies to jobs queued after it; a job already queued keeps its budget and model. A settings file the factory cannot read refuses to start jobs rather than starting them on figures nobody chose.
 
 ## pick one step's model for one job — a step's own model, the job's model, use_model

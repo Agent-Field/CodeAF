@@ -6332,3 +6332,12 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   Work already leased may settle costs after reaching a cap. A stop-only
   lease can still carry an external cancellation and accepts an empty
   acknowledgment through the worker done endpoint.
+- Under hello `factory.repo_daily_alert` (server feature `repo_daily_alert`),
+  spending also carries `repo_daily_alert_pct`: per repository with a daily
+  cap, the share of it (whole percent, 1 to 99) at which the operator asked
+  to be told. `factory.spending_set` takes it as a whole replacement object,
+  null clears it, and it is a period setting (expect, operator only). A
+  repository without a daily cap is `bad_params`; removing a cap removes its
+  alert. A reader who cannot see a repository does not see its alert. The
+  factory keeps the share; telling the operator when today's spend reaches it
+  is not served yet.
