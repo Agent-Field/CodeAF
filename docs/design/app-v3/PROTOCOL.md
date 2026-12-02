@@ -5930,3 +5930,26 @@ and an absent field means unknown.
   chat. It answers `{told, already, skipped}`. A person who cannot see the
   chat is skipped, never told. The notice carries `chat`. Server route:
   `POST /v1/resources/chat/{id}/mentions`.
+- `agents.entry_message_seq`: local `agents.entries` entries carry
+  `message_seq`, the conversation-search row their message was posted as
+  (the `seq` in a `search.all` message hit id `chat#seq`). Each posted row
+  records the fingerprint of its transcript message. A row is named only when
+  the chat's count of messages and rows under that fingerprint agree. Rows
+  are recorded from this build on, and appear once the conversation store is
+  open.
+- `search.message_entry`: `search.all` message hits carry `entry`, the
+  `agents.entries` id of the message, for chats this computer holds locally.
+- `agents.entries_around`: `agents.entries` takes `around: <entry id>` (not
+  with `before`). The page holds that entry, up to half of `limit` entries
+  after it, and older entries before it. It is read through the same paging,
+  so it carries notices too. The result's `after: true` says newer entries
+  follow. An unknown id answers `not_found`.
+- `devices.chat_share`: `devices.chat_share {chat, device, watch?, drive?}`
+  shares one chat on this computer to a paired computer. Typing implies
+  watching, and turning both off removes the share.
+  `devices.chat_shares {chat}` answers `{chat, shares: [{device, name, watch,
+  drive}], line?}`. A share admits that computer to that chat alone, on the
+  relay, even with no computer-wide watch. Its link reads `scoped: true` and
+  is never offered the direct road. Opening any other chat is refused.
+  Removing the share ends that chat's view. Shares count for nothing while
+  remote control is off. Removing the computer forgets its shares.
