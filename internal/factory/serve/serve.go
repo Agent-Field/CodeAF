@@ -972,6 +972,7 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 		jobs[0].Checkout = string(state)
 	}
 	h.presentJob(r, &jobs[0])
+	jobs[0].Workstream = h.jobWorkstreamLink(r, it)
 	// A job of a repository that is off stays readable, so a page already
 	// open on it can say why it left the queue (repo_off.go).
 	sw, err := h.repoSwitch()

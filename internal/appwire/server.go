@@ -277,6 +277,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryJobHeldByPersonFeature(hello, engine)
 	hello = withFactoryJobPlanSummaryFeature(hello, engine)
 	hello = withFactoryPRReviewCommentsFeature(hello, engine)
+	hello = withFactoryJobWorkstreamFeature(hello, engine)
 	hello = withFactoryJobStepRerunFromFeature(hello, engine)
 	hello = withFactoryLibraryStepRenameFeature(hello, engine)
 	hello = withFactoryJobStepEditFeature(hello, engine)

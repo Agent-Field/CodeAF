@@ -539,6 +539,12 @@ type Job struct {
 	// ([factory.JobBlocked]); absent when nothing covers it or it started.
 	Blocked *factory.JobBlocked `json:"blocked,omitempty"`
 
+	// Workstream is the workstream the job belongs to and the task it is
+	// there, on the job's own read (`GET /v1/jobs/{id}`) only; absent for a
+	// job outside every workstream or one whose workstream the caller may not
+	// view. Hello word `factory.job_workstream`.
+	Workstream *JobWorkstream `json:"workstream,omitempty"`
+
 	// Following is whether the CALLER follows this job ([ForViewer]); absent
 	// is not following. Nobody else's following is ever answered.
 	Following bool `json:"following,omitempty"`
@@ -1572,6 +1578,15 @@ type HeldBy struct {
 	Handle      string    `json:"handle"`
 	HeartbeatAt time.Time `json:"heartbeat_at"`
 	Since       time.Time `json:"since"`
+}
+
+// JobWorkstream is the workstream a job belongs to ([Job.Workstream]): its id
+// and name, and the job's task id there (`job:<n>`, as the workstream's tasks
+// name it), absent when the workstream hid that task.
+type JobWorkstream struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Task string `json:"task,omitempty"`
 }
 
 // PersonHold is a person's hold on a queued job ([Job.HeldByPerson]).

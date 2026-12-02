@@ -3289,6 +3289,13 @@ zero.
   the pull request's feedback was read and GitHub named the review; absent is
   unknown. Each `pr.feedback_items[]` inline item also carries `ReviewID`, the
   review it was left in. A worker's report never sends either.
+- `factory.job_workstream`: `factory.job` (the job's own read, not
+  `factory.queue`) carries `workstream: {id, name, task?}`, the workstream the
+  job belongs to (by membership, or the go-ahead group that started it) and
+  its task id there, `job:<n>` as the workstream's tasks name it ("Task ·
+  Billing v2 › Fix #412"). `task` is absent when the workstream hid that task.
+  Absent for a job outside every workstream, one whose membership cannot be
+  read, and one whose workstream the caller may not view.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:
