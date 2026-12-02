@@ -107,3 +107,41 @@ func TestAReadScopeKeepsAChatOffItsComputer(t *testing.T) {
 	}
 	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{RunOn: mine}, 409, nil)
 }
+
+// A RUNNER CHAT'S COMPUTER READS WHAT STILL STOPS IT: local_cannot is the
+// project's own limits (budget, space limit, monthly caps, archive, pause)
+// with the runs-elsewhere line and the organization's key left out, "" when
+// nothing stops a turn there. A server chat carries none.
+func TestARunnerChatsComputerReadsItsLocalCaps(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Local"})
+	p := "/v1/workstreams/" + ws.ID
+	var chat, plain api.AgentChat
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: api.ChatRunOnRunnerPrefix + runners.Runners[0].ID}, 201, &chat)
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{Title: "Here"}, 201, &plain)
+
+	var agent api.WorkstreamAgent
+	o.do(t, "santosh", "GET", p+"/agent?chat="+chat.ID, -1, nil, 200, &agent)
+	if agent.Cannot != chatRunsElsewhereWords || agent.LocalCannot == nil || *agent.LocalCannot != "" {
+		t.Fatalf("agent = %+v", agent)
+	}
+	o.do(t, "santosh", "GET", p+"/agent?chat="+plain.ID, -1, nil, 200, &agent)
+	if agent.LocalCannot != nil {
+		t.Fatalf("a server chat read local caps: %+v", agent)
+	}
+
+	budget := 1.0
+	var got api.Workstream
+	o.do(t, "santosh", "GET", p, -1, nil, 200, &got)
+	o.do(t, "santosh", "PATCH", p, got.Rev, api.WorkstreamPatch{BudgetUSD: &budget}, 200, nil)
+	o.do(t, "santosh", "POST", p+"/spend", -1, api.WorkstreamSpendNew{USD: 2, Chat: chat.ID}, 200, nil)
+	o.do(t, "santosh", "GET", p+"/agent?chat="+chat.ID, -1, nil, 200, &agent)
+	if agent.Cannot != chatRunsElsewhereWords || agent.LocalCannot == nil || *agent.LocalCannot != "This workstream has spent its budget." {
+		t.Fatalf("agent = %+v", agent)
+	}
+}

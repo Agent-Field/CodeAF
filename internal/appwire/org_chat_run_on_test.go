@@ -34,3 +34,15 @@ func TestHelloSaysChatRowsNameTheirParts(t *testing.T) {
 		t.Fatalf("hello lacks %s", FeatureOrgChatParts)
 	}
 }
+
+// factory.org_workstream_agent carries local_cannot through, and an
+// organization engine says so.
+func TestOrgAgentCarriesARunnerChatsLocalCaps(t *testing.T) {
+	var a OrgWorkstreamAgent
+	if err := json.Unmarshal([]byte(`{"id":"ws_a","cannot":"x","local_cannot":""}`), &a); err != nil || a.LocalCannot == nil || *a.LocalCannot != "" {
+		t.Fatalf("agent = %+v, %v", a, err)
+	}
+	if got := withBigWork3Features(Hello{}, &orgSpaceEngine{}); !slices.Contains(got.Features, FeatureOrgChatRunOnCaps) {
+		t.Fatalf("hello lacks %s", FeatureOrgChatRunOnCaps)
+	}
+}

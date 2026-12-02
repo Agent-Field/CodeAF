@@ -6142,3 +6142,13 @@ Entries for hello words added by lane w4. Append below this line only.
   own model. A part with no model is left out, and `parts` is absent when no
   part has one. A server chat keeps no git branch (it works in the
   workstream's files), so rows carry no branch.
+- Hello `org_chat_run_on_caps`: for a chat with `run_on` whose `cannot` is
+  the runs-on-your-computer sentence, `factory.org_workstream_agent` also
+  answers `local_cannot`: what still stops a turn on that computer, `""` when
+  nothing does. It is the project's archive or pause, the space's monthly
+  limit, the workstream's budget, the project's monthly cap or the
+  organization's monthly cap, each in the pane's own words; the
+  organization's model key and runner choice are left out, since that
+  computer uses neither. It is absent for every other chat (and whenever
+  `cannot` reads anything else), so a computer that does not see it does not
+  run the turn.

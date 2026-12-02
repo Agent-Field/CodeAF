@@ -28,3 +28,17 @@ func init() {
 		return hello
 	})
 }
+
+// FeatureOrgChatRunOnCaps says factory.org_workstream_agent answers
+// local_cannot for a chat run on the caller's own computer: what still stops
+// a turn there.
+const FeatureOrgChatRunOnCaps = "org_chat_run_on_caps"
+
+func init() {
+	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
+		if _, ok := e.(FactoryOrg); ok {
+			hello = withFeature(hello, FeatureOrgChatRunOnCaps)
+		}
+		return hello
+	})
+}
