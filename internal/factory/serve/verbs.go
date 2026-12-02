@@ -1109,7 +1109,14 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.Autostart && h.failed(w, h.recordAction(r, factory.Item{ID: id}, record.AutoStarted, "", func() error { return h.seam.Launch(id) })) {
+	if body.Autostart && h.failed(w, h.recordAction(r, factory.Item{ID: id}, record.AutoStarted, "", func() error {
+		if err := h.seam.Launch(id); err != nil {
+			return err
+		}
+		who, _ := h.callerHandle(r)
+		h.stampStart(id, who, factory.StartByHand)
+		return nil
+	})) {
 		return
 	}
 	h.write(w, http.StatusCreated, struct {

@@ -384,6 +384,13 @@ func (in *Intake) decide(ctx context.Context, it factory.Item, book estimate.Boo
 	if handle == "" {
 		handle = owner
 	}
+	if !decision.Ask {
+		how := factory.StartByRule
+		if routed != nil {
+			how = factory.StartByRouting
+		}
+		in.stampStart(it.ID, handle, how, in.now())
+	}
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: kind, Job: it.ID, Handle: handle, Detail: reason})
 	return err
 }

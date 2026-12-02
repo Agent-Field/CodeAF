@@ -1091,6 +1091,12 @@ type JobDesk struct {
 	Assignee string `json:"assignee,omitempty"`
 	Starter  string `json:"starter,omitempty"`
 	Taker    string `json:"taker,omitempty"`
+
+	// StartedBy is the job's latest start: who it was made for, how
+	// (factory.StartBy*), and when. Absent on a job not started since the
+	// factory began keeping it. Hello word `factory.job_started_by`.
+	StartedBy *factory.JobStart `json:"started_by,omitempty"`
+
 	// Assignees is the forge's assignee set, a fact apart from the routing
 	// facts above: absent means unknown, [] means the forge said nobody.
 	Assignees []string  `json:"assignees,omitzero"`

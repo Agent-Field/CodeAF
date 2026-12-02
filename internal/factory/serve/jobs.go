@@ -190,6 +190,9 @@ func (h *Handler) startRefused(w http.ResponseWriter, r *http.Request, it factor
 // queues the job at the top and waits for a slot like any other.
 func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.Item, pick string, also func(*factory.Item)) bool {
 	mark, queued := false, false
+	// prevStart is the job's start before this one, put back if the launch
+	// is refused ([factory.Item.StartedBy]).
+	var prevStart *factory.JobStart
 	if st := h.config.Store; st != nil {
 		cur, err := st.Get(it.ID)
 		if h.failed(w, err) {
@@ -314,9 +317,21 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 				if cur.Starter == "" {
 					cur.Starter = factory.NormalizeHandle(who)
 				}
+				prevStart = cur.StartedBy
+				factory.StampStart(cur, who, factory.StartByHand, h.clock())
 				if cur.Cap <= 0 {
 					cur.Cap = budget
 				}
+				return nil
+			})
+			if h.failed(w, err) {
+				return false
+			}
+		} else {
+			// A start that changes nothing else on the job still keeps who made it.
+			err := st.Update(it.ID, func(cur *factory.Item) error {
+				prevStart = cur.StartedBy
+				factory.StampStart(cur, who, factory.StartByHand, h.clock())
 				return nil
 			})
 			if h.failed(w, err) {
@@ -334,6 +349,9 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 		started = err == nil
 		if err != nil && mark {
 			_ = h.config.Store.Update(it.ID, func(cur *factory.Item) error { cur.Marked = false; return nil })
+		}
+		if err != nil && h.config.Store != nil {
+			_ = h.config.Store.Update(it.ID, func(cur *factory.Item) error { cur.StartedBy = prevStart; return nil })
 		}
 		return err
 	}))

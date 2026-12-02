@@ -293,6 +293,7 @@ func (in *Intake) startGoAhead(ctx context.Context, it factory.Item, c covering,
 	if handle == "" {
 		handle = owner
 	}
+	in.stampStart(it.ID, handle, factory.StartByAllowance, now)
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: record.AutoStarted, Job: it.ID, Handle: handle, Detail: GoAheadDetail(c.allowance.ID)})
 	return budget, err
 }
@@ -363,6 +364,7 @@ func (in *Intake) startScheduled(ctx context.Context, it factory.Item, sw factor
 	if err := in.opts.Launch(it.ID); err != nil {
 		return fmt.Errorf("scheduled start of job %d: %w", it.ID, err)
 	}
+	in.stampStart(it.ID, setter, factory.StartBySchedule, now)
 	_, err = in.opts.Record.Append(ctx, record.Event{Kind: record.AutoStarted, Job: it.ID, Handle: setter, Detail: ScheduledStartDetail})
 	return err
 }

@@ -886,6 +886,10 @@ type Item struct {
 	Assignee string `json:",omitempty"`
 	Starter  string `json:",omitempty"`
 	Taker    string `json:",omitempty"`
+
+	// StartedBy is the job's latest start ([JobStart]); nil before one.
+	StartedBy *JobStart `json:",omitempty"`
+
 	// SourceAssignees is the set of logins the forge listed as assignees at
 	// the last read: a FACT about the forge, never the execution owner. nil
 	// means never read (or the forge did not say); non-nil and empty means the

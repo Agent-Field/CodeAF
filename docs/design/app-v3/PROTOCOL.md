@@ -3492,6 +3492,21 @@ them, which reads as unknown.
   preview takes it only for a file its factory attested: an older reader drops
   it and would auto-merge without the narrowing.
 
+### Factory job start (`factory.job_started_by`)
+
+A job's desk carries `started_by: {by?, how, at}` under hello
+`factory.job_started_by`, on `factory.job` and on the queue's rows: the job's
+latest start. `how` is `hand` (a person's run or start-now press, or a job
+created to start at once), `manager` (the job's manager starting it from its
+chat), `rule` (the repository's start rules as the job came in), `routing` (a
+routing rule that picked its pipeline), `allowance` (a go-ahead allowance) or
+`schedule` (a person's scheduled start). `by` is the handle the start was
+made for: the person who pressed it, the schedule's setter, or the owner a rule
+or allowance started it as. It is absent when the start names nobody (a rule
+start with no owner, or a manager's start). `at` is when the factory made the
+start. `started_by` is kept apart from `starter`, which is ownership. It is
+absent on a job not started since the factory began keeping it.
+
 ### Factory queue forecast (`factory.queue_forecast`)
 
 `factory.queue` carries `forecast {next_approval?, next_release?}`, what the
