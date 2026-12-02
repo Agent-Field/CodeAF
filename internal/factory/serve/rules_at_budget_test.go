@@ -27,6 +27,9 @@ func TestFactoryRulesRouteKeepsAtBudgetUnlessItIsSent(t *testing.T) {
 	if got.AtBudget != factory.AtBudgetStop {
 		t.Fatalf("an omitted at_budget changed the word: %#v", got)
 	}
+	// A fresh answer: "ask" is kept as none, so the reply omits at_budget
+	// and decoding into the earlier answer would keep its stale word.
+	got = factory.HouseRules{}
 	f.request(t, "PUT", "/v1/rules", "operator-secret", lists(map[string]any{"at_budget": "ask"}), 200, &got)
 	if got.AtBudget != "" {
 		t.Fatalf("ask kept %q", got.AtBudget)
