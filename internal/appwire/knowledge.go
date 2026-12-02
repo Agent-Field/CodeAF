@@ -160,6 +160,9 @@ const FeatureKnowledgeLastConfirmed = "knowledge.last_confirmed_at"
 // build.finished_at.
 const FeatureKnowledgeHeadsLinks = "knowledge.heads_links"
 
+// FeatureKnowledgeSourceTitles advertises sources[].title on knowledge.read.
+const FeatureKnowledgeSourceTitles = "knowledge.source_titles"
+
 type knowledgeFileSearch interface {
 	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
 }
@@ -180,6 +183,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
 		h = withFeature(h, FeatureKnowledgeHeadsLinks)
+		h = withFeature(h, FeatureKnowledgeSourceTitles)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h

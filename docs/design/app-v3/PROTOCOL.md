@@ -5755,3 +5755,9 @@ carries `task.commits`, the commits its branch made since it was cut, and each
 `files` row gains `change` (`added`, `changed`, `moved`, `deleted`) and, for a
 moved file, `old_path`, with `add`/`del` from the same git read. These are read
 from git when the page is read and never stored; each is absent when unknown.
+
+Library source titles (hello `knowledge.source_titles`, L01). `knowledge.read`
+`sources[key]` entries carry `title`, the source chat's title, when this app
+holds the chat. A Personal source's speaker stays `role` (you or the agent):
+Personal has no handles. A file source already resolves through
+`knowledge.source` to `{file: {workstream, id, name}}`.

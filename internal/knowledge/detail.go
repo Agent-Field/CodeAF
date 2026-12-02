@@ -25,6 +25,9 @@ type SourceLocation struct {
 	ID      string `json:"id"`
 	Role    string `json:"role"`
 	TS      string `json:"ts"`
+	// Title is the source chat's title, filled by the app from its own chat
+	// list when it knows the chat (L01 Sources "Backoff for webhooks").
+	Title string `json:"title,omitempty"`
 }
 type ChangeDetail struct {
 	Before string `json:"before"`

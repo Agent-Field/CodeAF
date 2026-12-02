@@ -106,6 +106,15 @@ func (b *appBackend) KnowledgeRead(id string) (knowledge.PageDetail, error) {
 				p.Sections[i].Paragraphs = []knowledge.Paragraph{}
 			}
 		}
+		// Each source chat by its title, when this app holds the chat.
+		b.locked(func() {
+			for key, loc := range p.Sources {
+				if a := b.agents[loc.Session]; a != nil && loc.Session != "" {
+					loc.Title = strings.TrimSpace(a.view.Title)
+					p.Sources[key] = loc
+				}
+			}
+		})
 	}
 	return p, libraryError(e)
 }
