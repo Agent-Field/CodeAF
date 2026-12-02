@@ -6111,3 +6111,34 @@ Entries for hello words added by lane w4. Append below this line only.
   spend and `median_ms` is the median length of a run's latest round (absent
   when none kept its start). A factory that predates it leaves both absent;
   an empty window leaves `step_stats` absent beside `step_stats_days`.
+- Hello `org_chat_run_on`: `factory.org_workstream_chat_new` takes an optional
+  `run_on`: `"server"` (the same as leaving it out) or `"runner:<id>"`, where
+  `<id>` is the `id` of one of the caller's own runners as `GET /v1/runners`
+  answers them. The chat keeps it, and the create answer and each row of
+  `factory.org_workstream_chats` carry `run_on: "runner:<id>"`; it is absent
+  for a chat on the server. Any other spelling, a runner that is not
+  registered, or someone else's runner answers `bad_params` (422). A
+  project whose agent read scope restricts its sources answers 409
+  `Project agent read scopes require server-run agents.`, as a driver's hand
+  does. The chat's sharing, the workstream's budget and the space's limit are
+  unchanged.
+  The server never answers a chat with `run_on`: `factory.org_workstream_agent`
+  with that `chat` reads `can_talk: false` and `cannot: "This chat runs on your
+  computer. Open it there to talk to it."`; `factory.org_workstream_agent_send`,
+  a planning quote and a task comment turn in it answer `conflict` with that
+  sentence, and making it always on or bringing helpers answers 409. No turn
+  runs on the server, so nothing is spent on the organization's key for it.
+  A computer runs such a chat only while `cannot` is exactly that sentence:
+  once the project (or a parent) gains an agent read scope, `cannot` reads
+  `Project agent read scopes require server-run agents.` instead, and moving
+  a `run_on` chat into a read-scoped project answers 409 with that sentence.
+- Hello `org_chat_parts`: each row of `factory.org_workstream_chats` may carry
+  `parts: [{part, model}]`, the model each part of the chat uses as the server
+  would run it now. `answer` is what its turns run on: the chat's own model
+  (`org_chat_model`), else the server's one model while it runs agents (the
+  same model `factory.org_agents` rows name). `planning` is what a planning
+  quote prices and runs on: the chat's own model, else the caller's planning
+  model; it is absent when neither is set. A chat with `run_on` names only its
+  own model. A part with no model is left out, and `parts` is absent when no
+  part has one. A server chat keeps no git branch (it works in the
+  workstream's files), so rows carry no branch.
