@@ -600,6 +600,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
 | `factory.team_member_add` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_member_remove` | `in.OrgTeamMemberParams` | `OrgTeam` |
+| `factory.team_lead_set` | `in.OrgTeamLeadParams` | `OrgTeam` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -1045,6 +1046,7 @@ caller's session: `factory.teams` `GET /v1/teams`, `factory.team_create {name}`
 `POST /v1/teams`, `factory.team_rename {team, name}` `PATCH /v1/teams/{id}`,
 `factory.team_delete {team}` `DELETE /v1/teams/{id}`, `factory.team_member_add` and
 `factory.team_member_remove {team, handle}` `PUT`/`DELETE /v1/teams/{id}/members/{handle}`;
+`factory.team_lead_set {team, lead}` `PUT /v1/teams/{id}/lead` (hello word `org_team_lead`; the lead is one of the team's members, `""` is none, operator only, a non-member is 422; removing the lead from the team clears it, and each team carries `lead` when set);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update

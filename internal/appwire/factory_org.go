@@ -81,11 +81,14 @@ type FactoryOrg interface {
 
 // OrgTeam is one team: a group of people in the organization.
 type OrgTeam struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Members   []string `json:"members"`
-	CreatedAt string   `json:"created_at,omitempty"`
-	UpdatedAt string   `json:"updated_at,omitempty"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+	// Lead is the member who leads the team; absent is none. Hello
+	// org_team_lead.
+	Lead      string `json:"lead,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.
@@ -280,6 +283,13 @@ type OrgTeamMemberParams struct {
 	OrgConn
 	Team   string `json:"team"`
 	Handle string `json:"handle"`
+}
+
+// OrgTeamLeadParams names a team's lead, one of its members, or "" for none.
+type OrgTeamLeadParams struct {
+	OrgConn
+	Team string `json:"team"`
+	Lead string `json:"lead"`
 }
 
 // OrgWorkstreamParams names one workstream.
@@ -677,6 +687,19 @@ func init() {
 	}
 	methods["factory.team_member_add"] = filled(orgMethod[OrgTeamMemberParams, OrgTeam]("factory.team_member_add", member(http.MethodPut)), team)
 	methods["factory.team_member_remove"] = filled(orgMethod[OrgTeamMemberParams, OrgTeam]("factory.team_member_remove", member(http.MethodDelete)), team)
+	methods["factory.team_lead_set"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_lead_set", func(p OrgTeamLeadParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		lead := ""
+		if strings.TrimSpace(p.Lead) != "" {
+			if lead, err = orgHandle(p.Lead); err != nil {
+				return OrgRequest{}, err
+			}
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/lead", Body: map[string]string{"lead": lead}}, nil
+	}), team)
 
 	methods["factory.org_workstreams"] = filled(orgMethod[OrgWorkstreamsParams, OrgWorkstreams]("factory.org_workstreams", func(p OrgWorkstreamsParams) (OrgRequest, error) {
 		// The server leaves archived workstreams out unless asked, so an

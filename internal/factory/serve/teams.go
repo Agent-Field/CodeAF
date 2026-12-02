@@ -99,6 +99,42 @@ func (h *Handler) teamRoutes() {
 	h.route("/v1/teams", map[string]http.HandlerFunc{http.MethodGet: h.listTeams, http.MethodPost: h.createTeam})
 	h.route("/v1/teams/{id}", map[string]http.HandlerFunc{http.MethodPatch: h.renameTeam, http.MethodDelete: h.deleteTeam})
 	h.route("/v1/teams/{id}/members/{handle}", map[string]http.HandlerFunc{http.MethodPut: h.addTeamMember, http.MethodDelete: h.removeTeamMember})
+	h.route("/v1/teams/{id}/lead", map[string]http.HandlerFunc{http.MethodPut: h.setTeamLead})
+}
+
+var errTeamLeadNotMember = errors.New("a team's lead is one of its members")
+
+// setTeamLead names the member who leads a team, or none with "". Only the
+// operator sets it, as only the operator changes who is in a team.
+func (h *Handler) setTeamLead(w http.ResponseWriter, r *http.Request) {
+	if !h.requireVerb(w, h.config.Store != nil) || !h.requireOperator(w, r) {
+		return
+	}
+	var body struct {
+		Lead string `json:"lead"`
+	}
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	lead := factory.NormalizeHandle(body.Lead)
+	id := r.PathValue("id")
+	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
+		if lead != "" && !slices.Contains(t.Members, lead) {
+			return errTeamLeadNotMember
+		}
+		t.Lead = lead
+		return nil
+	})
+	if errors.Is(err, errTeamLeadNotMember) {
+		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if h.teamFailed(w, err) {
+		return
+	}
+	h.recordTeam(r, id, "set team lead", "@"+lead)
+	h.teamChanged(r, id)
+	h.write(w, http.StatusOK, saved)
 }
 
 var (
@@ -254,6 +290,9 @@ func (h *Handler) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
 		t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+		if t.Lead == handle {
+			t.Lead = ""
+		}
 		return nil
 	})
 	if h.teamFailed(w, err) {
@@ -280,6 +319,9 @@ func (h *Handler) leaveEveryTeam(r *http.Request, handle string) error {
 			t := &(*all)[i]
 			if slices.Contains(t.Members, handle) {
 				t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+				if t.Lead == handle {
+					t.Lead = ""
+				}
 				t.UpdatedAt = now
 				left = append(left, t.ID)
 			}

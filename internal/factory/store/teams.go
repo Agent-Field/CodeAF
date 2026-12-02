@@ -19,9 +19,12 @@ const (
 // are GitHub handles, normalized and sorted; a team with nobody in it keeps an
 // empty list, never null.
 type Team struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Members   []string  `json:"members"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+	// Lead is the member who leads the team, by handle; "" is none. A lead
+	// who leaves the team stops leading it.
+	Lead      string    `json:"lead,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

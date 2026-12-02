@@ -168,3 +168,22 @@ func TestRemovingAPersonTakesThemOutOfEveryTeamAndSaysSo(t *testing.T) {
 		t.Fatalf("team.changed is for every member: %+v %v", out, ok)
 	}
 }
+
+func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
+	f, priya, _ := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Platform"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "raj"}, 422, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", priya, map[string]string{"lead": "priya"}, 403, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "@Priya"}, 200, &team)
+	if team.Lead != "priya" {
+		t.Fatalf("lead: %+v", team)
+	}
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &team)
+	if team.Lead != "" {
+		t.Fatalf("removing the lead must clear it: %+v", team)
+	}
+}
