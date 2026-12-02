@@ -407,3 +407,9 @@ func workstreamFileSource(source string) (appwire.KnowledgeFile, bool) {
 	}
 	return appwire.KnowledgeFile{Workstream: rest[:slash], ID: rest[slash+1:]}, true
 }
+
+// KnowledgeSessionLessons lists what one chat taught across every page.
+func (b *appBackend) KnowledgeSessionLessons(session string) ([]knowledge.SessionLesson, error) {
+	out, err := b.library().SessionLessons(session)
+	return out, libraryError(err)
+}

@@ -180,6 +180,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(KnowledgePersonal); ok {
 		h = withFeature(h, FeatureKnowledgePersonal)
 	}
+	if _, ok := e.(knowledgeSessionLessons); ok {
+		h = withFeature(h, FeatureKnowledgeSessionLessons)
+	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
 		h = withFeature(h, FeatureKnowledgeHeadsLinks)

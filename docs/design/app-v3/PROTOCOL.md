@@ -5761,3 +5761,9 @@ Library source titles (hello `knowledge.source_titles`, L01). `knowledge.read`
 holds the chat. A Personal source's speaker stays `role` (you or the agent):
 Personal has no handles. A file source already resolves through
 `knowledge.source` to `{file: {workstream, id, name}}`.
+
+Library chat lessons (hello `knowledge.session_lessons`, L05).
+
+| method | params | result |
+|---|---|---|
+| `knowledge.session_lessons` | `{session}` | `[{page, title, claim, text, ts?}]`: every published claim whose evidence cites that chat, across all pages, sorted by page then claim |
