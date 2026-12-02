@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -172,7 +173,7 @@ func factoryCheckIdentity(sources modelsource.Set, provider, pinned, picked, sen
 }
 
 // factoryApplyTaskPolicy settles cfg on the saved Task models policy. Auto
-// returns cfg EXACTLY as it came (the old path); an explicit --one-model launch
+// uses the chosen chat default when present; an explicit --one-model launch
 // pin wins untouched; a saved one model replaces the model and clears every
 // ladder, router, judge and launch-model figure that could name another model.
 // A policy that cannot be met returns [factoryRefusedParent] and the reason.
@@ -184,6 +185,11 @@ func factoryApplyTaskPolicy(cfg session.Config, profileDir string) (session.Conf
 	send, one, err := factoryTaskOneModel(profileDir, cfg.Sources)
 	switch {
 	case !one:
+		if v3HasDefaultModelPin(profileDir) {
+			chosen := v3TalkModel("", config.Config{ProfileDir: profileDir, Model: strings.TrimSpace(env.Get(config.ModelEnv))})
+			cfg.Sources = sources
+			return factoryPinTaskModel(cfg, chosen), nil
+		}
 		return cfg, nil
 	case err != nil:
 		return factoryRefusedParent(cfg), err
