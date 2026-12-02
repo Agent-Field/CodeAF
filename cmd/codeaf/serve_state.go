@@ -10,21 +10,28 @@ import (
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
 
-// startServeKeeping starts serve's home-state and presence workers only when
-// syncsetup.ServeStateVar asks for them (a dev box sets it), and returns their
-// join.
+// startServeKeeping maintains live chat transfer for the serving process.
+// Home-state sync and presence still require syncsetup.ServeStateVar.
 func startServeKeeping(ctx context.Context, service string) func() {
 	return serveKeeping(ctx, service, syncsetup.ServeKeepsState())
 }
 
 // serveKeeping is startServeKeeping with the decision made. With keep false
-// only permission discovery runs; home-state and presence remain opt-in.
+// permission discovery and the gated live chat transfer worker still run.
 func serveKeeping(ctx context.Context, service string, keep bool) func() {
-	stopStorage := syncsetup.StartStorageRefresh(ctx, home.Dir())
-	if !keep {
-		return stopStorage
+	dir := home.Dir()
+	stopStorage := syncsetup.StartStorageRefresh(ctx, dir)
+	// A short-lived chat process can publish frames for this computer. Keep
+	// their files door available here after that process exits.
+	stopLive := syncsetup.StartLiveTransfer(ctx, dir)
+	stopTransfer := func() {
+		stopLive()
+		stopStorage()
 	}
-	joinState := startServeHomeState(ctx, home.Dir(), func(err error) {
+	if !keep {
+		return stopTransfer
+	}
+	joinState := startServeHomeState(ctx, dir, func(err error) {
 		fmt.Fprintln(os.Stderr, "could not sync this machine's saved keys and settings:", err)
 	})
 	presenceCtx, stopPresence := context.WithCancel(ctx)
@@ -34,7 +41,7 @@ func serveKeeping(ctx context.Context, service string, keep bool) func() {
 		stopPresence()
 		<-presenceDone
 		joinState()
-		stopStorage()
+		stopTransfer()
 	}
 }
 
