@@ -35,10 +35,19 @@ type orgJobRetryParams struct {
 }
 
 func (p orgJobRetryParams) request(path string) (OrgRequest, error) {
-	if p.Job < 1 || p.Rev == nil || *p.Rev < 1 {
-		return OrgRequest{}, Errorf(CodeBadParams, "job and rev are required")
+	if err := checkJobRevision(p.Job, p.Rev); err != nil {
+		return OrgRequest{}, err
 	}
 	return OrgRequest{Method: http.MethodPost, Path: fmt.Sprintf("/v1/jobs/%d/%s", p.Job, path), Body: p.JobRetry}, nil
+}
+
+// checkJobRevision gives retries and proof revisions the same refusal before
+// they send a run or estimate request to the factory.
+func checkJobRevision(job int, rev *int) error {
+	if job < 1 || rev == nil || *rev < 1 {
+		return Errorf(CodeBadParams, "job and rev are required")
+	}
+	return nil
 }
 
 func init() {
@@ -76,8 +85,8 @@ type FactoryProofSendBackParams struct {
 }
 
 func (p FactoryProofSendBackParams) request(path string) (OrgRequest, error) {
-	if p.Job < 1 || p.Rev == nil || *p.Rev < 1 {
-		return OrgRequest{}, Errorf(CodeBadParams, "job and rev are required")
+	if err := checkJobRevision(p.Job, p.Rev); err != nil {
+		return OrgRequest{}, err
 	}
 	return OrgRequest{Method: http.MethodPost, Path: fmt.Sprintf("/v1/jobs/%d/proof/send-back%s", p.Job, path), Body: p.ProofSendBack}, nil
 }

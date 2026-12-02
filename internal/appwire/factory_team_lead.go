@@ -18,17 +18,21 @@ type OrgTeamLeadParams struct {
 }
 
 func init() {
-	methods["factory.team_set_lead"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_set_lead", func(p OrgTeamLeadParams) (OrgRequest, error) {
-		path, err := orgTeamPath(p.Team)
-		if err != nil {
+	methods["factory.team_set_lead"] = filled(orgMethod[OrgTeamLeadParams, OrgTeam]("factory.team_set_lead", OrgTeamLeadParams.request), func(t *OrgTeam) { t.fill() })
+}
+
+// request keeps both lead-setting methods on the same route and lets a blank
+// lead clear the role without going through handle validation.
+func (p OrgTeamLeadParams) request() (OrgRequest, error) {
+	path, err := orgTeamPath(p.Team)
+	if err != nil {
+		return OrgRequest{}, err
+	}
+	lead := ""
+	if strings.TrimSpace(p.Lead) != "" {
+		if lead, err = orgHandle(p.Lead); err != nil {
 			return OrgRequest{}, err
 		}
-		lead := ""
-		if strings.TrimSpace(p.Lead) != "" {
-			if lead, err = orgHandle(p.Lead); err != nil {
-				return OrgRequest{}, err
-			}
-		}
-		return OrgRequest{Method: http.MethodPut, Path: path + "/lead", Body: map[string]string{"lead": lead}}, nil
-	}), func(t *OrgTeam) { t.fill() })
+	}
+	return OrgRequest{Method: http.MethodPut, Path: path + "/lead", Body: map[string]string{"lead": lead}}, nil
 }
