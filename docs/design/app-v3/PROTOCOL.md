@@ -3844,14 +3844,21 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | method | params | result |
 |---|---|---|
 | `roles.list` | `{}` | `RolesResult` |
-| `roles.update` | `{id, instructions?, model?, name?, effort?, posture?, folder?, budget_usd?}` | `{role}` |
-| `roles.create` | `{name, instructions, model?, effort?, posture?, folder?, budget_usd?}` | `{role}` |
+| `roles.update` | `{id, instructions?, model?, name?, effort?, posture?, folder?, budget_usd?, skills?}` | `{role}` |
+| `roles.create` | `{name, instructions, model?, effort?, posture?, folder?, budget_usd?, skills?}` | `{role}` |
 | `roles.catalog` | `{}` | `{roles}`; engine-owned crew templates |
 | `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
 | `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
 | `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
+
+Under hello `role_skills` a saved role carries `skills: string[]` (names from
+`skills.catalog`, at most 32, matched case-insensitively and stored in the catalog's
+spelling; an unknown name is refused). `roles.update {skills: []}` clears them. Roles
+read them back on `roles.list`, and `roles.start` turns each on in the new chat (as
+`skills.set {on: true}`) before its first message; a skill removed since is passed
+over.
 
 Hello word `roles.library` announces the saved role methods. A role's
 optional `effort`, `posture`, `folder`, and positive `budget_usd` are
