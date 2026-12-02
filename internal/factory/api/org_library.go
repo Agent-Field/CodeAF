@@ -129,6 +129,49 @@ type OrgLearning struct {
 	// own chats are never read), "jobs" their Factory jobs, "drive" the
 	// connected Drive files (none until a Drive is connected).
 	Inputs []OrgLearningInput `json:"inputs,omitempty"`
+	// Quote is the priced estimate waiting for approval and Run the latest
+	// learning run, said to the operator only.
+	Quote *OrgLearningQuote `json:"quote,omitempty"`
+	Run   *OrgLearningRun   `json:"run,omitempty"`
+}
+
+// OrgLearningQuote is POST /v1/library/learning/quote: an estimate, in
+// dollars, of reading every admitted input once with the organization's
+// model. It is an estimate: the provider's receipt is what is charged, and a
+// run never spends past the cap the operator approves.
+type OrgLearningQuote struct {
+	ID         string  `json:"id"`
+	Model      string  `json:"model"`
+	Calls      int     `json:"calls"`
+	InputBytes int     `json:"input_bytes"`
+	CallUSD    float64 `json:"call_usd"`
+	TotalUSD   float64 `json:"total_usd"`
+	Estimate   bool    `json:"estimate"`
+	ExpiresAt  string  `json:"expires_at"`
+}
+
+// OrgLearningRunStart is POST /v1/library/learning/run: approve a quote with
+// the most the run may spend.
+type OrgLearningRunStart struct {
+	Quote  string  `json:"quote"`
+	CapUSD float64 `json:"cap_usd"`
+}
+
+// OrgLearningRun is the latest run; State is running, done or stopped, and
+// Reason says why a run stopped (cap_reached, overrun, unconfirmed_receipt,
+// model_error, interrupted).
+type OrgLearningRun struct {
+	Model      string  `json:"model"`
+	CapUSD     float64 `json:"cap_usd"`
+	SpentUSD   float64 `json:"spent_usd"`
+	Calls      int     `json:"calls"`
+	CallsTotal int     `json:"calls_total"`
+	Pages      int     `json:"pages"`
+	State      string  `json:"state"`
+	Reason     string  `json:"reason,omitempty"`
+	By         string  `json:"by"`
+	StartedAt  string  `json:"started_at"`
+	FinishedAt string  `json:"finished_at,omitempty"`
 }
 
 // OrgLearningInput is one admitted source's eligible count.

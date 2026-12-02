@@ -5980,3 +5980,27 @@ and an absent field means unknown.
   absolute, resolved, `~/`, `$HOME/` or workspace-relative path. The refusal
   is a tool error that says the person turned scripts off. Other commands run
   unchanged. No new method or hello flag.
+- `org.library.learning.run`: the organization's learning run. It is
+  operator only (403 otherwise) and spends nothing without an approved quote.
+  `org.library.learning.quote {connection}` (`POST
+  /v1/library/learning/quote`) reads the admitted inputs. Chats are agent
+  task conversations in the admitted shared workstreams, jobs are their
+  Factory job tasks, and drive is the policy folder's text files. It answers
+  `{id, model, calls, input_bytes, call_usd, total_usd, estimate: true,
+  expires_at}`. Inputs are packed into chunks of at most 12,000 bytes, with
+  at most 50 calls. Each call is priced at the full chunk in and 2,048 tokens
+  out with the organization's Afi model and key. Learning off, no model route
+  or nothing to read answers 409. `org.library.learning.run {connection,
+  quote, cap_usd}` (`POST /v1/library/learning/run`) approves the quote. It
+  is valid for 24 hours, only under the same policy and over the same inputs;
+  otherwise it answers 409. `cap_usd` must cover one call and be at most
+  $10,000 (422 otherwise). A Factory at its weekly limit answers 402. The run
+  answers 202 with the run row `{model, cap_usd, spent_usd, calls,
+  calls_total, pages, state: running|done|stopped, reason?, by, started_at,
+  finished_at?}`. It never makes a call that could pass the cap
+  (`cap_reached`). It stops on a receipt over the quote margin (`overrun`),
+  on an unconfirmed receipt (`unconfirmed_receipt`, charged as a full call)
+  and on a model error. A restart stops it as `interrupted`. Every page it
+  writes is held (`org.library.review`); a held page with the same title is
+  rewritten. The operator's `org.library.learning` also carries `quote?` and
+  `run?`.

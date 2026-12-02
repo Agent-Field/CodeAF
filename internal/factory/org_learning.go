@@ -35,3 +35,60 @@ type OrgLearning struct {
 	SetBy       string    `json:"set_by,omitempty"`
 	SetAt       time.Time `json:"set_at,omitzero"`
 }
+
+// Bounds of one organization learning run. Each call reads at most
+// OrgLearnChunkBytes of admitted inputs and writes at most OrgLearnMaxTokens;
+// a run makes at most OrgLearnMaxCalls calls.
+const (
+	OrgLearnChunkBytes = 12000
+	OrgLearnMaxTokens  = 2048
+	OrgLearnMaxCalls   = 50
+)
+
+// OrgLearningQuote is the priced estimate the operator approves before a run
+// spends anything. It is bound to the policy it was made under (PolicyAt) and
+// to the inputs it priced (InputRevision); either changing voids it.
+type OrgLearningQuote struct {
+	ID            string    `json:"id"`
+	Model         string    `json:"model"`
+	Calls         int       `json:"calls"`
+	InputBytes    int       `json:"input_bytes"`
+	CallUSD       float64   `json:"call_usd"`
+	TotalUSD      float64   `json:"total_usd"`
+	Prompt        float64   `json:"prompt_per_million"`
+	Completion    float64   `json:"completion_per_million"`
+	InputRevision string    `json:"input_revision"`
+	PolicyAt      time.Time `json:"policy_at"`
+	By            string    `json:"by"`
+	ExpiresAt     time.Time `json:"expires_at"`
+}
+
+// The states of a learning run.
+const (
+	OrgLearnRunning = "running"
+	OrgLearnDone    = "done"
+	OrgLearnStopped = "stopped"
+)
+
+// OrgLearningRun is the latest run: what it may spend, what it spent and what
+// it wrote. Every page it writes is Held until the operator reviews it.
+type OrgLearningRun struct {
+	QuoteID    string    `json:"quote_id"`
+	Model      string    `json:"model"`
+	CapUSD     float64   `json:"cap_usd"`
+	SpentUSD   float64   `json:"spent_usd"`
+	Calls      int       `json:"calls"`
+	CallsTotal int       `json:"calls_total"`
+	Pages      int       `json:"pages"`
+	State      string    `json:"state"`
+	Reason     string    `json:"reason,omitempty"`
+	By         string    `json:"by"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
+}
+
+// OrgLearningState is the quote waiting for approval and the latest run.
+type OrgLearningState struct {
+	Quote *OrgLearningQuote `json:"quote,omitempty"`
+	Run   *OrgLearningRun   `json:"run,omitempty"`
+}

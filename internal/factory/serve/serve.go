@@ -147,6 +147,10 @@ type Config struct {
 	AfiBriefModel         func() string
 	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
 	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	// OrgLearnRun reads one chunk of the organization's admitted inputs with
+	// the Afi model route and answers the learned pages as JSON, with the
+	// provider's dollar receipt. It shares AfiBriefModel and AfiBriefPrice.
+	OrgLearnRun func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// TextModel is the model a text call that names model runs on: the
 	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO

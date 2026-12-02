@@ -39,3 +39,42 @@ func (st *Store) SetOrgLearning(next factory.OrgLearning) error {
 		return writeAtomic(filepath.Join(st.root, orgLearningFile), append(raw, '\n'))
 	})
 }
+
+const orgLearningStateFile = "org-learning-run.json"
+
+// OrgLearningState reads the pending quote and latest run; none answers empty.
+func (st *Store) OrgLearningState() (factory.OrgLearningState, error) {
+	var out factory.OrgLearningState
+	raw, err := os.ReadFile(filepath.Join(st.root, orgLearningStateFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return factory.OrgLearningState{}, errors.New("invalid organization learning run")
+	}
+	return out, nil
+}
+
+// EditOrgLearningState changes the quote and run under one lock.
+func (st *Store) EditOrgLearningState(edit func(*factory.OrgLearningState) error) (factory.OrgLearningState, error) {
+	var out factory.OrgLearningState
+	err := st.underLock(filepath.Join(st.root, "org-learning-run.lock"), func() error {
+		cur, err := st.OrgLearningState()
+		if err != nil {
+			return err
+		}
+		if err := edit(&cur); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(cur)
+		if err != nil {
+			return err
+		}
+		out = cur
+		return writeAtomic(filepath.Join(st.root, orgLearningStateFile), append(raw, '\n'))
+	})
+	return out, err
+}

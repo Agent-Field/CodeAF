@@ -20,6 +20,7 @@ import (
 
 func (h *Handler) orgLearningRoutes() {
 	h.route("/v1/library/learning", map[string]http.HandlerFunc{http.MethodGet: h.orgLearning, http.MethodPut: h.setOrgLearning})
+	h.orgLearningRunRoutes()
 }
 
 func orgLearningWire(v Viewer, p factory.OrgLearning) api.OrgLearning {
@@ -46,6 +47,9 @@ func (h *Handler) orgLearning(w http.ResponseWriter, r *http.Request) {
 	out := orgLearningWire(v, p)
 	if v.Operator {
 		if out.Inputs, err = h.orgLearningInputs(r.Context(), p); h.failed(w, err) {
+			return
+		}
+		if h.failed(w, h.orgLearningStateWire(&out, p)) {
 			return
 		}
 	}
