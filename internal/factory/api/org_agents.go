@@ -6,8 +6,11 @@ package api
 // its person, and to everyone once it is on the organization's list or the
 // operator is deciding on it; a workstream's people read its name only.
 type OrgAgent struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Handle is how the organization @mentions it: lowercase, unique among
+	// its agents, set once (hello org_agent.handle).
+	Handle       string `json:"handle,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Owner        string `json:"owner"`
 	OwnerName    string `json:"owner_name,omitempty"`
@@ -61,8 +64,9 @@ type OrgAgentRosterPut struct {
 
 // AgentRef names an agent where it is used: a chat, a workstream's list.
 type AgentRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Handle string `json:"handle,omitempty"`
 }
 
 // WorkstreamAgentRow is one agent a workstream lists under People and rules ›
@@ -72,6 +76,7 @@ type AgentRef struct {
 type WorkstreamAgentRow struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
+	Handle    string `json:"handle,omitempty"`
 	Kind      string `json:"kind"`
 	From      string `json:"from"`
 	Owner     string `json:"owner"`
