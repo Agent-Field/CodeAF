@@ -28,7 +28,10 @@ const (
 )
 
 type BuildStatus struct {
-	NextRunAt                *time.Time
+	NextRunAt *time.Time
+	// FinishedAt is when the last build ended (ready, partial, waiting or
+	// failed); nil before any build recorded it.
+	FinishedAt               *time.Time
 	Phase                    BuildPhase
 	Chats, Imported, Sources int
 	Problems                 int
@@ -170,6 +173,7 @@ func (v *Vault) Run(ctx context.Context, history History, key func() string) err
 				return loadErr
 			}
 			job["phase"] = string(BuildFailed)
+			job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 			job["error"] = "Knowledge build paused: " + err.Error() + ". " + buildRetryNotice(number(job["build_attempts"]))
 			saveErr := saveState(db, "job", job)
 			db.Close()
@@ -486,6 +490,7 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 		if number(job["build_attempts"]) >= ordinaryBuildAttemptLimit {
 			if job["phase"] != string(BuildFailed) {
 				job["phase"] = string(BuildFailed)
+				job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 				job["error"] = "Knowledge build interrupted. " + buildRetryNotice(number(job["build_attempts"]))
 				return saveState(db, "job", job)
 			}
@@ -559,6 +564,7 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 		}
 	}
 	job["backfill"] = false
+	job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	job["phase"] = string(BuildReady)
 	if problems > 0 {
 		job["phase"] = string(BuildPartial)

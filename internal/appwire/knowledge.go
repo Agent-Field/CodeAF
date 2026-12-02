@@ -35,12 +35,15 @@ type KnowledgeHead struct {
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
-	NextRunAt *time.Time           `json:"next_run_at,omitempty"`
-	Phase     knowledge.BuildPhase `json:"phase"`
-	Chats     int                  `json:"chats"`
-	Imported  int                  `json:"imported"`
-	Sources   int                  `json:"sources"`
-	Problems  int                  `json:"problems"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	// FinishedAt is when the last build ended; absent before one recorded it
+	// (hello "knowledge.build_finished_at").
+	FinishedAt *time.Time           `json:"finished_at,omitempty"`
+	Phase      knowledge.BuildPhase `json:"phase"`
+	Chats      int                  `json:"chats"`
+	Imported   int                  `json:"imported"`
+	Sources    int                  `json:"sources"`
+	Problems   int                  `json:"problems"`
 }
 type KnowledgeSnapshot struct {
 	Collections []knowledge.Collection `json:"collections,omitempty"`
@@ -156,6 +159,10 @@ type knowledgeFileSearch interface {
 	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
 }
 
+// FeatureKnowledgeBuildFinishedAt says knowledge.snapshot's build carries
+// finished_at, when the last build ended.
+const FeatureKnowledgeBuildFinishedAt = "knowledge.build_finished_at"
+
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(h, FeatureKnowledgeRecallEstimate)
@@ -171,6 +178,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
+		h = withFeature(h, FeatureKnowledgeBuildFinishedAt)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
