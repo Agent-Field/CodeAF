@@ -398,7 +398,10 @@ type StageResult struct {
 	PublishSummary []string        `json:",omitempty"`
 	Repair         *CIRepairResult `json:",omitempty"`
 	// Tests is absent when the command did not report individual outcomes.
-	Tests    *TestCounts `json:",omitempty"`
+	Tests *TestCounts `json:",omitempty"`
+	// Cases is each test the command named, with its verdict, time and
+	// failure line ([TestCase]); at most [TestCasesMost].
+	Cases    []TestCase `json:",omitempty"`
 	Done     bool
 	Findings int
 	Claims   []Claim

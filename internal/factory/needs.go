@@ -158,6 +158,9 @@ type RoundLine struct {
 	// Tests is the counts this try's check command reported ([TestCounts]),
 	// absent when it reported none and on tries recorded before it was kept.
 	Tests *TestCounts `json:",omitempty"`
+	// Cases is each test this try's check command named ([TestCase]),
+	// absent when it named none and on tries recorded before they were kept.
+	Cases []TestCase `json:",omitempty"`
 }
 
 // MarkSentBack records that the step named by sent ph's try round back for
@@ -682,6 +685,9 @@ func NoteRound(ph *Phase, cap int, line RoundLine) {
 			// And so are the try's test counts.
 			if old := ph.Rounds[i]; line.Tests == nil && old.Round == line.Round {
 				line.Tests = old.Tests
+			}
+			if old := ph.Rounds[i]; line.Cases == nil && old.Round == line.Round {
+				line.Cases = old.Cases
 			}
 			ph.Rounds[i] = line
 			replaced = true

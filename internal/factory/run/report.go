@@ -782,7 +782,7 @@ func foldResult(it *factory.Item, st factory.Stage, i int, res factory.StageResu
 	word, reason := factory.TryResult(st, res)
 	factory.NoteRound(ph, factory.RoundLinesMost, factory.RoundLine{
 		Rejected: !factory.Met(st, res) && res.ExecutionBlocked == "", Round: round, Summary: factory.RoundSummary(kept), At: now, Started: ph.Started, Chat: res.Chat,
-		Result: word, Reason: reason, Tests: cloneTests(kept.Tests),
+		Result: word, Reason: reason, Tests: cloneTests(kept.Tests), Cases: factory.CloneTestCases(kept.Cases),
 	})
 	it.Stream.Findings = res.Findings
 	sheet := makesSheet(st)

@@ -197,6 +197,10 @@ type StepResult struct {
 	Notes                  []string                `json:"notes,omitempty"`
 	Cost                   float64                 `json:"cost,omitempty"`
 	Chat                   string                  `json:"chat,omitempty"`
+
+	// Cases is each test the step's command named ([factory.TestCase]), sent
+	// only to a factory that admits them ([ReportAdmits.TestCases]).
+	Cases []factory.TestCase `json:"cases,omitempty"`
 }
 
 // stepResultWire is one step's report in the wire's words, both ways a
@@ -211,13 +215,13 @@ type StepResult struct {
 // ([ReportAdmits.FailureSummaries]). A field added here is
 // one a factory older than it refuses a worker's whole report for.
 func stepResultWire(r factory.StageResult) *StepResult {
-	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
+	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Cost: r.Spent, Chat: r.Chat}
 }
 
 // stageResultItem is [stepResultWire] read back.
 func stageResultItem(r StepResult) factory.StageResult {
-	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
+	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Spent: r.Cost, Chat: r.Chat}
 }
 
@@ -236,7 +240,7 @@ func stageResultItem(r StepResult) factory.StageResult {
 func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
-	j.StepChecks = true
+	j.StepChecks, j.TestCases = true, true
 	// The scopes are a reader's; a runner never reruns a step itself.
 	j.RerunFrom = nil
 	for i := range j.Context {
@@ -333,11 +337,13 @@ type ReportAdmits struct {
 	StepCopies bool
 	// StepChecks is [Job.StepChecks]: the checks a step ended this round.
 	StepChecks bool
+	// TestCases is [Job.TestCases]: a step result's test cases.
+	TestCases bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -386,6 +392,14 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		}
 		for i := range out.Steps {
 			clearSentBackBy(out.Steps[i].Rounds)
+		}
+	}
+	if !admit.TestCases {
+		// Keep the established result body for strict older factories.
+		for i := range out.Steps {
+			if res := out.Steps[i].Result; res != nil {
+				res.Cases = nil
+			}
 		}
 	}
 	if !admit.StepChecks {

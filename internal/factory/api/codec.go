@@ -1431,7 +1431,7 @@ func roundsWire(lines []factory.RoundLine) []RoundLine {
 	}
 	out := make([]RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy, Tests: copyTests(line.Tests)}
+		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy, Tests: copyTests(line.Tests), Cases: factory.CloneTestCases(line.Cases)}
 	}
 	return out
 }
@@ -1460,7 +1460,7 @@ func clearTryResults(lines []RoundLine) {
 	for i := range lines {
 		// A try's test counts are the factory's to keep from the result it
 		// folds, as its word is.
-		lines[i].Result, lines[i].Reason, lines[i].Tests = "", "", nil
+		lines[i].Result, lines[i].Reason, lines[i].Tests, lines[i].Cases = "", "", nil, nil
 	}
 }
 
@@ -1480,7 +1480,7 @@ func roundsItem(lines []RoundLine) []factory.RoundLine {
 	}
 	out := make([]factory.RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy, Tests: copyTests(line.Tests)}
+		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy, Tests: copyTests(line.Tests), Cases: factory.CloneTestCases(line.Cases)}
 	}
 	return out
 }

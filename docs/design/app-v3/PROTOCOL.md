@@ -3438,6 +3438,18 @@ and on tries recorded before the factory kept it; never parse it out of
 factory keeps it from the result it folds; a worker's report never carries it.
 A fanned-out step's copies carry no counts of their own yet.
 
+Under hello `factory.round_test_cases`, a line in `steps[].rounds[]` also
+carries `cases: [{package?, name, verdict, seconds?, where?}]`: each test that
+try's check command named, as its own output said it (Go verbose or JSON, and
+TAP). `verdict` is `passed`, `failed` or `skipped`; `seconds` is present when
+the output timed the test; `where` is a failure's first reported `file:line`,
+only on a failed case. A try keeps at most 200 cases, failures first, in run
+order; `tests` keeps the whole totals. It is absent when the output named no
+test and on tries recorded before the factory kept it. The factory keeps it
+from the step result it folds; a worker sends that result's `cases` only to a
+factory that admits them on the pulled job (`test_cases`). A step whose agent
+ran the tests itself, and a fanned-out step's copies, carry no cases yet.
+
 Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
 {done, total}` while it fans out (a step whose `fanout` is `per-file`,
 `per-finding` or `per-claim`): of the copies the step's conversation handed

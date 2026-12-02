@@ -535,6 +535,9 @@ type Job struct {
 	// StepChecks advertises, on worker admission only, that this factory
 	// reads the checks a step ended in a worker's report ([factory.StepChecks]).
 	StepChecks bool `json:"step_checks,omitempty"`
+	// TestCases advertises, on worker admission only, that this factory reads
+	// a step result's test cases in a worker's report ([factory.TestCase]).
+	TestCases bool `json:"test_cases,omitempty"`
 	// RerunFrom lists the scopes this factory's step rerun takes
 	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
 	// factory older than the scopes lists none and takes no `from`.
@@ -963,6 +966,12 @@ type RoundLine struct {
 	// factory.round_tests): command, passed, failed and skipped. Absent when
 	// it reported none, and on tries recorded before it was kept.
 	Tests *factory.TestCounts `json:"tests,omitempty"`
+	// Cases is each test this try's check command named (hello
+	// factory.round_test_cases): name, package when Go said it, verdict
+	// (passed, failed, skipped), seconds when the output said them, and a
+	// failure's file:line. At most factory.TestCasesMost, failures first;
+	// tests gives the whole totals. Absent when the output named none.
+	Cases []factory.TestCase `json:"cases,omitempty"`
 }
 
 // Can is which verbs this caller may use on this job. It follows the
