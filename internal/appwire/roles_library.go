@@ -13,6 +13,13 @@ const FeatureRoleLibrary = "roles.library"
 // and whose roles.update takes reason.
 const FeatureRoleHistory = "roles.history"
 
+// FeatureRoleHistoryReason says roles.update takes reason and history[]
+// entries carry it: why the change was made.
+const FeatureRoleHistoryReason = "roles.history_reason"
+
+// RoleReasonMost bounds a roles.update reason, in bytes.
+const RoleReasonMost = 200
+
 // FeatureRoleChats says roles.list and roles.catalog rows carry chats[], the
 // chats roles.start began from each role.
 const FeatureRoleChats = "roles.chats"
@@ -90,6 +97,7 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(RoleLibrary); ok {
 		h = withFeature(h, FeatureRoleLibrary)
 		h = withFeature(h, FeatureRoleHistory)
+		h = withFeature(h, FeatureRoleHistoryReason)
 		h = withFeature(h, FeatureRoleSkills)
 		h = withFeature(h, FeatureRoleChats)
 	}

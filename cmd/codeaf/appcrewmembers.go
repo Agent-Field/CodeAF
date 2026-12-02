@@ -526,7 +526,7 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 		}
 	}
 	reason := strings.TrimSpace(p.Reason)
-	if len(reason) > 200 {
+	if len(reason) > appwire.RoleReasonMost {
 		return appwire.Role{}, appwire.Errorf(appwire.CodeBadParams, "the reason is at most 200 bytes")
 	}
 	err := b.crewLayer().write(func(f *appCrewLayerFile) error {
