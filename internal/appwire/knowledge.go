@@ -25,6 +25,8 @@ type KnowledgeHead struct {
 	HumanEdited          bool                  `json:"human_edited"`
 	NeedsEditorialUpdate bool                  `json:"needs_editorial_update"`
 	HasConflict          bool                  `json:"has_conflict"`
+	// Links is how many other pages this one links to, each once.
+	Links int `json:"links"`
 	// FromChats is set when learning from chats wrote some of this page, not
 	// only what a person added on purpose. The Library marks it "From your
 	// chats", and a person can remove it.

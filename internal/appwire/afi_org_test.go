@@ -20,7 +20,7 @@ func (e *afiWireEngine) FactoryOrgCall(_ context.Context, connection string, req
 
 func TestAfiWireRoutesAndRevisions(t *testing.T) {
 	e := &afiWireEngine{}
-	for _, feature := range []string{FeatureAfiBrief, FeatureAfiToday, FeatureAfiSources} {
+	for _, feature := range []string{FeatureAfiBrief, FeatureAfiToday, FeatureAfiSources, FeatureAfiGlance} {
 		if !slices.Contains(helloFeatures(t, e), feature) {
 			t.Errorf("hello omitted %s", feature)
 		}
@@ -31,6 +31,7 @@ func TestAfiWireRoutesAndRevisions(t *testing.T) {
 		{"afi.brief.get", http.MethodGet, "/v1/afi/brief?space=org", "", ""},
 		{"afi.today.list", http.MethodGet, "/v1/afi/today?date=&space=org&timezone=America%2FToronto", `,"timezone":"America/Toronto"`, ""},
 		{"afi.today.get", http.MethodGet, "/v1/afi/today/2026-11-30?space=org&timezone=UTC", `,"date":"2026-11-30","timezone":"UTC"`, ""},
+		{"afi.glance", http.MethodGet, "/v1/afi/glance?timezone=Europe%2FLondon", `,"timezone":"Europe/London"`, ""},
 		{"afi.sources.list", http.MethodGet, "/v1/afi/sources?space=org", "", ""},
 		{"afi.sources.configure", http.MethodPut, "/v1/afi/sources/configure", `,"source":"github","rev":0`, "0"},
 		{"afi.sources.snapshot", http.MethodGet, "/v1/afi/sources/snapshot?space=org", "", ""},

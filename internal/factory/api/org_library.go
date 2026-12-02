@@ -18,6 +18,11 @@ const (
 	// Library sends at most this much of a file.
 	OrgLibraryBodyMost  = 64000
 	OrgLibraryPagesMost = 500
+	// A page is filed under a collection and, inside it, a topic: at most
+	// OrgLibraryFolderDepth names of at most OrgLibraryFolderNameMost
+	// characters each.
+	OrgLibraryFolderDepth    = 2
+	OrgLibraryFolderNameMost = 80
 )
 
 // OrgLibraryPage is one page as the wire carries it. Body is empty in a list.
@@ -38,11 +43,35 @@ type OrgLibraryPage struct {
 	Changeable bool   `json:"changeable,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
+	// Folder is where the page is filed: its collection, then its topic;
+	// empty when it is filed nowhere.
+	Folder []string `json:"folder"`
+	// Links is how many other pages of the Library this one links to.
+	Links int `json:"links"`
+	// The organization's Library learns nothing (OWNER-DECISIONS §5): a page
+	// is published by the person who adds it, so none holds a conflict, waits
+	// in Review or asks for an editorial update. The fields are the Personal
+	// Library's, said here so the desk reads one shape.
+	HasConflict          bool `json:"has_conflict"`
+	ReviewPending        bool `json:"review_pending"`
+	NeedsEditorialUpdate bool `json:"needs_editorial_update"`
 }
 
 // OrgLibraryList is GET /v1/library.
 type OrgLibraryList struct {
 	Pages []OrgLibraryPage `json:"pages"`
+	// Collections are the folders pages are filed in, by title, each with
+	// its page count.
+	Collections []OrgLibraryCollection `json:"collections"`
+	// Pending is how many pages wait in Review: none, as nothing is learned.
+	Pending int `json:"pending"`
+}
+
+// OrgLibraryCollection is one collection of the Library. Its id is its title.
+type OrgLibraryCollection struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Pages int    `json:"pages"`
 }
 
 // OrgLibraryNew is POST /v1/library. With FromWorkstream and FromFile, the
@@ -52,10 +81,14 @@ type OrgLibraryNew struct {
 	Body           string `json:"body"`
 	FromWorkstream string `json:"from_workstream,omitempty"`
 	FromFile       string `json:"from_file,omitempty"`
+	// Folder files the page: a collection, then a topic.
+	Folder []string `json:"folder,omitempty"`
 }
 
 // OrgLibraryPatch is PATCH /v1/library/{id}; an absent field is unchanged.
 type OrgLibraryPatch struct {
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// Folder refiles the page; an empty one files it nowhere.
+	Folder *[]string `json:"folder,omitempty"`
 }

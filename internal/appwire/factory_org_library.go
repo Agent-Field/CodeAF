@@ -21,8 +21,11 @@ import (
 //	factory.org_library_delete  OrgLibraryPageParams   -> {}          DELETE /v1/library/{page}
 //
 // A page is {id, title, body? (one page only), by, by_name?, from_workstream?,
-// from_name?, mine?, changeable?, created_at, updated_at}; where it came from
-// is said only to a person who may see that workstream.
+// from_name?, mine?, changeable?, folder[], links, has_conflict,
+// review_pending, needs_editorial_update, created_at, updated_at}; where it
+// came from is said only to a person who may see that workstream. The list
+// also carries collections[] ({id, title, pages}) and pending. Add and set
+// take folder: a collection, then a topic.
 //
 // An engine that serves them says "org_library" in hello.
 
@@ -43,6 +46,8 @@ type OrgLibraryAddParams struct {
 	Body           string `json:"body"`
 	FromWorkstream string `json:"from_workstream,omitempty"`
 	FromFile       string `json:"from_file,omitempty"`
+	// Folder files the page: a collection, then a topic.
+	Folder []string `json:"folder,omitempty"`
 }
 
 // OrgLibrarySetParams changes what is sent.
@@ -51,6 +56,8 @@ type OrgLibrarySetParams struct {
 	Page  string  `json:"page"`
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// Folder refiles the page; an empty one files it nowhere.
+	Folder *[]string `json:"folder,omitempty"`
 }
 
 func orgLibraryPath(page string) (string, error) {
@@ -85,7 +92,10 @@ func init() {
 		return OrgRequest{Method: http.MethodGet, Path: path}, err
 	})
 	methods["factory.org_library_add"] = orgMethod[OrgLibraryAddParams, json.RawMessage]("factory.org_library_add", func(p OrgLibraryAddParams) (OrgRequest, error) {
-		body := map[string]string{"title": p.Title, "body": p.Body}
+		body := map[string]any{"title": p.Title, "body": p.Body}
+		if len(p.Folder) > 0 {
+			body["folder"] = p.Folder
+		}
 		if p.FromWorkstream != "" {
 			body["from_workstream"] = p.FromWorkstream
 		}
@@ -99,15 +109,19 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		body := map[string]*string{}
+		body := map[string]any{}
 		if p.Title != nil {
 			body["title"] = p.Title
 		}
 		if p.Body != nil {
 			body["body"] = p.Body
 		}
+		if p.Folder != nil {
+			folder := append([]string{}, *p.Folder...)
+			body["folder"] = folder
+		}
 		if len(body) == 0 {
-			return OrgRequest{}, Errorf(CodeBadParams, "send title or body")
+			return OrgRequest{}, Errorf(CodeBadParams, "send title, body or folder")
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: body}, nil
 	})

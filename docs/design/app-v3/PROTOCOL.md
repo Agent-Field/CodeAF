@@ -563,6 +563,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
 | `afi.today.get` | `{connection, space, timezone, date}` | `AfiToday` |
+| `afi.glance` | `{connection, timezone}` | `AfiGlance` |
 | `afi.sources.connect` | `{connection, space, source, rev}` | `{url, expires_at}` |
 | `afi.sources.connect_finish` | `{connection, space, source, rev, receipt}` | `AfiConnection` |
 | `afi.sources.revoke` | `{connection, space, source, rev, connection_id}` | `AfiConnection` tombstone |
@@ -701,6 +702,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_list` | `in.OrgWorkstreamParams` | `{agents}` |
 | `factory.org_workstream_agent_add` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
+| `factory.org_crews` | `in.OrgConn` | `{crews}` |
+| `factory.org_crew` | `in.OrgCrewParams` | the crew |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
 | `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?}` |
 | `org.library.questions.publish` | `{connection, question}` | The published question |
@@ -1594,6 +1597,18 @@ to talk to one instead of Afi: in a space one's own or one on the list, in a wor
 one it lists. Its chats carry `agent: {id, name}`, and a message to one whose agent is
 no longer usable there is refused (`conflict`). When the operator removes a person,
 their agents go to the heir.
+
+An engine whose hello carries `org_crews` serves an organization's crews to an
+organization window. `factory.org_crews` `GET /v1/crews` answers `{crews: [{id, name,
+owner, owner_name?, started_by, started_at?, projects: [{id, name}], chat?, mine?}]}` and
+`factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them. A crew is an agent whose
+person brought helpers into its chat (`factory.org_workstream_chat_crew`); `started_by`
+is that person and `started_at` when the chat became a crew (absent for a crew made
+before the server recorded it). Each answer holds only the crews the caller could already
+know: their own, the organization's list, the operator's waiting ones, and crews listed by
+a live project they see; `projects` names those projects. No instructions or helper brief
+cross, and `chat` (the crew's conversation, read through its chat resource with that
+resource's own rules) is its person's only. Another crew is `not_found`.
 
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
@@ -5623,6 +5638,19 @@ A Today day contains `space`, `date`, `timezone`, `recorded_at`, `entries`,
 records `at`, `kind`, `paragraphs`, `references`, `input_revision`, `model` and
 `spend_usd`. Historical days use saved observations. A viewer who loses
 access to a referenced workstream stops receiving the affected day.
+
+Today's aside is read live, without a model and without recording anything:
+an engine whose hello carries `afi_glance` answers `afi.glance {connection,
+timezone}` (`GET /v1/afi/glance`) with `{date, timezone, counts: {needs_you,
+running, finished_today, didnt_finish_today, up_next}, order_runs: [{workstream,
+order, order_title?, run, task, title, state, at}], running: [{workstream, id,
+title, step?, spend_usd?, run?, updated_at}]}`, where `run` is an Afi run's live
+`{live, since?, now?, steps?, usd?}`. Counts and `running` are the viewer's
+own tasks (theirs or everyone's) in the live workstreams they are in, read with
+each task list's own repository and hidden-task rules; `didnt_finish_today` is
+failed, interrupted or never reported back, last changed today. `order_runs`
+are the standing-order runs made today in those workstreams, whoever holds them,
+each with the state of the task it made.
 
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number

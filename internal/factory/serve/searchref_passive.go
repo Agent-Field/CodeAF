@@ -485,5 +485,5 @@ func (h *Handler) searchRefLibraryPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, errLibraryGone.Error())
 		return
 	}
-	h.searchRefWrite(w, h.libraryWire(v, page, false, h.personNames(), h.workstreamsSeenBy(v)))
+	h.searchRefWrite(w, h.libraryWire(v, page, false, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }

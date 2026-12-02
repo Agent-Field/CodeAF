@@ -20,8 +20,12 @@ func (h *Handler) followRoutes() {
 	h.route("/v1/workstreams/{id}/follows/{kind}/{tid}/summary", map[string]http.HandlerFunc{http.MethodPost: h.objectSummaryRoute(h.getFollowSummary)})
 }
 
-func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool) api.Follow {
-	return api.Follow{Kind: "task", ID: t.ID, ParentID: t.WS, Following: on, Rev: t.Rev, FollowedRev: pos.FollowedRev, ReadPosition: pos.Read}
+func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool, who string) api.Follow {
+	out := api.Follow{Kind: "task", ID: t.ID, ParentID: t.WS, Following: on, Rev: t.Rev, FollowedRev: pos.FollowedRev, ReadPosition: pos.Read}
+	if on {
+		out.FollowedAt, out.FollowedBy = pos.FollowedAt, who
+	}
+	return out
 }
 
 func (h *Handler) listFollows(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +52,7 @@ func (h *Handler) listFollows(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, task := range all {
 		if pos, follow := positions[task.ID]; follow {
-			out.Follows = append(out.Follows, followTaskRow(task, pos, true))
+			out.Follows = append(out.Follows, followTaskRow(task, pos, true, v.Handle))
 		}
 	}
 	h.write(w, http.StatusOK, out)
@@ -92,7 +96,7 @@ func (h *Handler) setFollow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pos, on := positions[task.ID]
-	h.write(w, http.StatusOK, followTaskRow(task, pos, on))
+	h.write(w, http.StatusOK, followTaskRow(task, pos, on, v.Handle))
 }
 
 func (h *Handler) followChanges(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +115,7 @@ func (h *Handler) followChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	changes, err := h.config.Store.VisibleTaskFollowChanges(ws.ID, task.ID, v.Handle)
 	if !h.failed(w, err) {
-		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true), Changes: changes})
+		h.write(w, http.StatusOK, api.FollowChanges{Follow: followTaskRow(task, pos, true, v.Handle), Changes: changes})
 	}
 }
 
