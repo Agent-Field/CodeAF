@@ -323,11 +323,11 @@ func TestClientToolsRemoteReholdPushesSets(t *testing.T) {
 		rig.backend.release(rig.agent)
 	}()
 	_ = rig.loops[0].Close()
-	if _, sets := rig.hub.ClientToolSets(); len(sets) != 0 {
+	if sets := appDeclaredOf(rig.hub.ClientToolSets()); len(sets) != 0 {
 		t.Fatal("old link left its sets attached")
 	}
 	rig.hold(t)
-	if _, sets := rig.hub.ClientToolSets(); len(sets) != 1 || sets[0].Tools[0].Name != "app_note" {
+	if sets := appDeclaredOf(rig.hub.ClientToolSets()); len(sets) != 1 || sets[0].Tools[0].Name != "app_note" {
 		t.Fatalf("re-hold snapshot: %+v", sets)
 	}
 }
@@ -440,7 +440,7 @@ func TestClientToolsRemoteHolderRefusalIsAtomic(t *testing.T) {
 	if _, sets := rig.door.ClientToolSets(); len(sets) != 0 {
 		t.Fatal("holder refusal changed the app registry")
 	}
-	if _, sets := rig.hub.ClientToolSets(); len(sets) != 0 {
+	if sets := appDeclaredOf(rig.hub.ClientToolSets()); len(sets) != 0 {
 		t.Fatal("holder refusal changed its own snapshot")
 	}
 }
