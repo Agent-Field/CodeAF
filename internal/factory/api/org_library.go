@@ -92,3 +92,31 @@ type OrgLibraryPatch struct {
 	// Folder refiles the page; an empty one files it nowhere.
 	Folder *[]string `json:"folder,omitempty"`
 }
+
+// OrgLearning is GET and PUT /v1/library/learning: whether the
+// organization's Library learns, and from what. Learning is off until the
+// operator switches it on, and every learned page waits for review.
+type OrgLearning struct {
+	On bool `json:"on"`
+	// Sources are what learning reads: "chats", "jobs", "drive".
+	Sources []string `json:"sources"`
+	// Workstreams are the workstreams whose chats learning reads, said to
+	// the operator only; a member reads WorkstreamCount.
+	Workstreams     []string `json:"workstreams,omitempty"`
+	WorkstreamCount int      `json:"workstream_count"`
+	// ReviewFirst is always true: a learned page waits for review before
+	// anyone reads it.
+	ReviewFirst bool   `json:"review_first"`
+	SetBy       string `json:"set_by,omitempty"`
+	SetAt       string `json:"set_at,omitempty"`
+}
+
+// OrgLearningSet is PUT /v1/library/learning, the whole policy.
+type OrgLearningSet struct {
+	On          bool     `json:"on"`
+	Sources     []string `json:"sources"`
+	Workstreams []string `json:"workstreams,omitempty"`
+}
+
+// OrgLearningWorkstreamsMost bounds the workstreams a policy names.
+const OrgLearningWorkstreamsMost = 200

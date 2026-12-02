@@ -10,7 +10,8 @@ import "time"
 //
 //   - NOTHING REACHES IT ON ITS OWN (OWNER-DECISIONS §5). A page arrives
 //     because a person chose Add to Library on a file, or wrote one there.
-//     The organization's Library learns nothing from chats.
+//     It learns from chats only once the operator opts in
+//     (org_learning.go), and a learned page waits for review.
 //   - IT IS THE ORGANIZATION'S. Once added, a page is everyone's to read,
 //     whatever the file it came from; the person who added it and the
 //     operator may change or remove it.

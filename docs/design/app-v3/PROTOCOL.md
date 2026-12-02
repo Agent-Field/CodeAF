@@ -5891,3 +5891,13 @@ and an absent field means unknown.
   in the Library when the hold is switched on stay published. An accepted page
   that learning later changes stays published and shows `review_pending`.
   Switching the hold off releases every held page.
+- `org.library.learning`: `org.library.learning {connection}` returns the
+  organization's learning policy `{on, sources, workstreams?,
+  workstream_count, review_first, set_by?, set_at?}`
+  (`GET /v1/library/learning`). `org.library.learning.set {connection, on,
+  sources, workstreams}` replaces it (`PUT`, operator only, 403 otherwise).
+  Sources are `chats`, `jobs` and `drive`. Workstreams name whose chats
+  learning reads. A private workstream or a person's own space is refused
+  (422). Only the operator reads `workstreams`; members read the count.
+  Learning is off until the operator opts in. `review_first` is always true:
+  every learned page waits for review before anyone reads it.
