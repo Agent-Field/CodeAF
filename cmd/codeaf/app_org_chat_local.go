@@ -1,0 +1,199 @@
+package main
+
+// ── AN ORGANIZATION RUNNER CHAT, ANSWERED HERE ─────────────────────────────
+//
+// appwire checks the fence against the organization's server before it asks
+// anything of this half (org_chat_local.go): the chat is the caller's, its
+// run_on names this computer, the pane says it runs here and nothing in
+// local_cannot stops it. This half then does what chats.start does for a
+// paired computer's first turn (app_chat_start.go), on every turn:
+//
+//   - IT QUOTES BEFORE IT SPENDS. Without an approval it prices the message
+//     on the chat's model with the person's own key and keeps the estimate
+//     for one use; with it, it prices again and refuses a higher price.
+//   - THE TURN IS HELD TO THE ESTIMATE. The provider's quote ceiling binds
+//     the submit with the approval's client id ([appTurnQuoteContext]), and
+//     that id is refused if it is ever submitted again.
+//   - THE CONVERSATION STAYS HERE: the chat's turns run in one local agent,
+//     remembered by connection, workstream and chat.
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/provider"
+)
+
+var _ appwire.OrgChatLocalRunner = (*appBackend)(nil)
+
+// OrgRunnerID is this computer's runner id: the machine name its runner
+// registers with (appFactoryHost.runWorker).
+func (b *appBackend) OrgRunnerID() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
+// orgLocalKey is the state key of a runner chat's local agent.
+func orgLocalKey(t appwire.OrgChatLocalTurn) string {
+	return t.Connection + "\x00" + t.ID + "\x00" + t.Chat
+}
+
+// orgLocalDigest names one message to one runner chat on one model.
+func orgLocalDigest(t appwire.OrgChatLocalTurn, model string) [32]byte {
+	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + model + "\x00" + t.Text))
+}
+
+// RunOrgChatLocal quotes a runner chat's turn, or runs it on its approval.
+func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgChatLocalResult, error) {
+	model := t.Model
+	if model == "" {
+		model = appDefaultModel()
+	}
+	if model == "" {
+		return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "choose a model for this chat")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), appChatStartWithin)
+	defer cancel()
+	priced := appwire.ChatStartParams{Model: model, Text: t.Text}
+	digest := orgLocalDigest(t, model)
+	if t.Approval == "" {
+		usd, _, err := b.chatStartPrice(ctx, priced, 0)
+		if err != nil {
+			return appwire.OrgChatLocalResult{}, err
+		}
+		estimate, err := b.keepChatQuote(digest, usd)
+		return appwire.OrgChatLocalResult{Estimate: estimate}, err
+	}
+
+	quote, err := b.takeChatStartQuote(t.Approval, digest)
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	if quote.cell != "" {
+		return appwire.OrgChatLocalResult{Agent: quote.cell}, nil
+	}
+	usd, rates, err := b.chatStartPrice(ctx, priced, 0)
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	if usd > quote.usd {
+		return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "the model price changed. Get a new estimate")
+	}
+	budget := &provider.QuoteBudget{
+		ID: t.Approval, Model: model, USD: quote.usd,
+		PromptPerMillion: rates.Prompt * 1e6, CompletionPerMillion: rates.Output * 1e6,
+	}
+
+	key := orgLocalKey(t)
+	var agent string
+	_ = b.state.read(func(f *appStateFile) { agent = f.OrgLocalChats[key] })
+	if agent != "" {
+		release := holdTurnQuote(budget)
+		_, err := b.SendWith(agent, t.Text, t.Approval, nil)
+		if err == nil && !turnQuoteUsed(t.Approval) {
+			// The turn started without passing the ceiling (a conversation
+			// not held in this process): it is stopped, never left to spend.
+			_ = b.Stop(agent)
+			return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "this chat cannot be held to its estimate here")
+		}
+		if err == nil {
+			b.finishChatStartQuote(t.Approval, agent)
+			return appwire.OrgChatLocalResult{Agent: agent}, nil
+		}
+		release()
+		var wire *appwire.Error
+		if !errors.As(err, &wire) || wire.Code != appwire.CodeNotFound {
+			return appwire.OrgChatLocalResult{}, err
+		}
+		// The local agent was deleted here: the chat starts a new one.
+	}
+	made, err := b.createRemoteChat(appwire.CreateAsk{Model: model, Text: t.Text, ClientID: t.Approval}, nil, budget)
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	b.finishChatStartQuote(t.Approval, made.ID)
+	_ = b.state.write(func(f *appStateFile) error {
+		if f.OrgLocalChats == nil {
+			f.OrgLocalChats = map[string]string{}
+		}
+		f.OrgLocalChats[key] = made.ID
+		return nil
+	})
+	return appwire.OrgChatLocalResult{Agent: made.ID}, nil
+}
+
+// appTurnQuotes are the quotes kept for later turns of runner chats, by the
+// approval the turn is submitted with. A used one stays, so its client id is
+// refused if it is submitted again (a retry needs a fresh estimate).
+var appTurnQuotes = struct {
+	sync.Mutex
+	held map[string]*appTurnQuote
+	used []string
+}{held: map[string]*appTurnQuote{}}
+
+type appTurnQuote struct {
+	q    *provider.QuoteBudget
+	used bool
+}
+
+// appTurnQuotesUsedMost is how many used approvals are remembered.
+const appTurnQuotesUsedMost = 1024
+
+// holdTurnQuote keeps q for the submit with its id; release forgets it if no
+// submit used it.
+func holdTurnQuote(q *provider.QuoteBudget) (release func()) {
+	appTurnQuotes.Lock()
+	defer appTurnQuotes.Unlock()
+	appTurnQuotes.held[q.ID] = &appTurnQuote{q: q}
+	return func() {
+		appTurnQuotes.Lock()
+		defer appTurnQuotes.Unlock()
+		if got := appTurnQuotes.held[q.ID]; got != nil && !got.used {
+			delete(appTurnQuotes.held, q.ID)
+		}
+	}
+}
+
+// turnQuoteUsed is whether a submit took the turn quote kept for id.
+func turnQuoteUsed(id string) bool {
+	appTurnQuotes.Lock()
+	defer appTurnQuotes.Unlock()
+	got := appTurnQuotes.held[id]
+	return got != nil && got.used
+}
+
+// appTurnQuoteContext binds a held turn quote to the submit with its id,
+// else defers to first (a new chat's first-turn quote).
+func appTurnQuoteContext(first func(context.Context, string) (context.Context, error)) func(context.Context, string) (context.Context, error) {
+	return func(ctx context.Context, clientID string) (context.Context, error) {
+		appTurnQuotes.Lock()
+		got := appTurnQuotes.held[clientID]
+		used := got != nil && got.used
+		if got != nil && !used {
+			got.used = true
+			appTurnQuotes.used = append(appTurnQuotes.used, clientID)
+			if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
+				delete(appTurnQuotes.held, appTurnQuotes.used[0])
+				appTurnQuotes.used = appTurnQuotes.used[1:]
+			}
+		}
+		appTurnQuotes.Unlock()
+		switch {
+		case used:
+			return nil, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
+		case got != nil:
+			return provider.WithQuoteBudget(ctx, got.q), nil
+		case first != nil:
+			return first(ctx, clientID)
+		}
+		return ctx, nil
+	}
+}

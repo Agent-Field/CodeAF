@@ -157,6 +157,11 @@ const (
 	ChatRunOnRunnerPrefix = "runner:"
 )
 
+// ChatRunsElsewhereWords is the pane's cannot for a chat run on its person's
+// computer. That computer runs the chat's turns only while cannot is exactly
+// this sentence.
+const ChatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
+
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
 

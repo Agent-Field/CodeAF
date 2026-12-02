@@ -325,11 +325,18 @@ func (b *appBackend) quoteChatStart(ctx context.Context, device string, p appwir
 	if err != nil {
 		return appwire.ChatStartResult{}, err
 	}
+	estimate, err := b.keepChatQuote(chatStartDigest(device, p, files...), usd)
+	return appwire.ChatStartResult{Estimate: estimate}, err
+}
+
+// keepChatQuote keeps an estimate of usd for the message digest names, for
+// appChatQuoteTTL, and answers it with its one-use approval.
+func (b *appBackend) keepChatQuote(digest [32]byte, usd float64) (*appwire.ChatStartEstimate, error) {
 	var entropy [16]byte
 	_, _ = rand.Read(entropy[:])
 	token := hex.EncodeToString(entropy[:])
 	now := b.now()
-	quote := appChatQuote{digest: chatStartDigest(device, p, files...), expires: now.Add(appChatQuoteTTL), usd: usd}
+	quote := appChatQuote{digest: digest, expires: now.Add(appChatQuoteTTL), usd: usd}
 
 	b.chatStartMu.Lock()
 	defer b.chatStartMu.Unlock()
@@ -339,11 +346,11 @@ func (b *appBackend) quoteChatStart(ctx context.Context, device string, p appwir
 		}
 	}
 	if len(b.chatStartQuotes) >= appChatQuotesMax {
-		return appwire.ChatStartResult{}, appwire.Errorf(appwire.CodeConflict, "too many pending chat estimates. Try again in two minutes")
+		return nil, appwire.Errorf(appwire.CodeConflict, "too many pending chat estimates. Try again in two minutes")
 	}
 	if b.chatStartQuotes == nil {
 		b.chatStartQuotes = make(map[string]appChatQuote)
 	}
 	b.chatStartQuotes[token] = quote
-	return appwire.ChatStartResult{Estimate: &appwire.ChatStartEstimate{USD: quote.usd, Approval: token, ExpiresAt: quote.expires}}, nil
+	return &appwire.ChatStartEstimate{USD: quote.usd, Approval: token, ExpiresAt: quote.expires}, nil
 }

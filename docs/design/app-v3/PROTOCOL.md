@@ -6152,3 +6152,23 @@ Entries for hello words added by lane w4. Append below this line only.
   computer uses neither. It is absent for every other chat (and whenever
   `cannot` reads anything else), so a computer that does not see it does not
   run the turn.
+- Hello `org_chat_local_turns` (announced once local turns run end to end,
+  spend posted included; the desk shows "This computer" only then):
+  `factory.org_chat_local_send {connection, id,
+  chat, text, approval?}` runs one turn of a `run_on` chat on this engine,
+  with the person's own model key and the chat's `model` (this computer's
+  default when the chat names none). Before every quote and every run the
+  engine reads the chat from `factory.org_workstream_chats` and its pane from
+  `factory.org_workstream_agent`, and runs nothing unless the chat's `run_on`
+  is `runner:<this computer's runner id>`, `cannot` is exactly `This chat
+  runs on your computer. Open it there to talk to it.` and `local_cannot`
+  (`org_chat_run_on_caps`) is present and `""`; otherwise it answers
+  `conflict` with the server's sentence (a missing `local_cannot` asks to
+  update the server). Without `approval` it answers `{estimate: {usd,
+  approval, expires_at}}`, priced as `chats.start` prices a first turn (an
+  OpenRouter model with an enforceable ceiling); the same message with that
+  approval, within two minutes and once, answers `{agent}`: the local agent
+  the chat's turns run in, kept per chat, so the conversation's lines stay
+  on this computer. A higher price at run time answers `conflict` (get a new
+  estimate), and the turn is held to the estimate by the provider's quote
+  ceiling; an approval is never let through twice.
