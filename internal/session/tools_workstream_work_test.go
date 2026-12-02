@@ -197,3 +197,43 @@ func TestWorkstreamRulesLeaveRoomInAClientToolSet(t *testing.T) {
 		t.Fatalf("WorkstreamWorkRules is %d bytes; an app's set allows %d, and the rules may take at most half", len(WorkstreamWorkRules), ClientToolInstructionsMax)
 	}
 }
+
+// AFI ACTS AS THE VIEWER ON A PERSONAL WORKSTREAM (Afi actions, Tasks): the
+// person owns it, so Afi may change a task the person does by its content —
+// title, request, brief, dependencies, due date and checklist — through the
+// same tool and the same door. Whether a task runs, who does it, and what an
+// agent made stay the person's own presses; the schema offers no way to start
+// paid work here.
+func TestTaskUpdateCarriesAPersonalViewersReversibleEdits(t *testing.T) {
+	var def WorkstreamWorkTool
+	for _, d := range WorkstreamWorkTools() {
+		if d.Name == WSTaskUpdateTool {
+			def = d
+		}
+	}
+	if def.Name == "" {
+		t.Fatalf("%s is not on the belt", WSTaskUpdateTool)
+	}
+	for _, field := range []string{`"goal"`, `"deliverable"`, `"acceptance"`, `"inputs"`, `"constraints"`, `"checklist"`, `"waiting_on"`, `"due"`} {
+		if !strings.Contains(string(def.InputSchema), field) {
+			t.Errorf("ws_task_update has no %s, so Afi cannot edit that part of a Personal task", field)
+		}
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(def.InputSchema, &schema); err != nil {
+		t.Fatalf("ws_task_update's schema does not parse: %v", err)
+	}
+	if !strings.Contains(def.Description, "On a Personal workstream you also change a task the person does, as them") {
+		t.Error("ws_task_update does not say Afi may edit a person's task on a Personal workstream")
+	}
+	if !strings.Contains(def.Description, "Its state and who does it are their own presses, never yours") {
+		t.Error("ws_task_update does not keep state and the doer for the person")
+	}
+	if !strings.Contains(schema.Properties["checklist"].Description, "keeps its tick") {
+		t.Error("ws_task_update's checklist does not say a line with an id keeps its tick")
+	}
+}

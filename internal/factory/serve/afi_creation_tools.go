@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
@@ -13,6 +15,26 @@ import (
 )
 
 func (d *agentDoor) PrivateAfiCreation() bool { return d.turn != "" && d.agent == "" && !d.space }
+
+// creationContext answers the project and its revision, and the standing
+// orders with the revisions a pause must carry. The orders are read through
+// the route a person's client reads, so the ids and revisions Afi is given
+// are the ones the route accepts.
+func (d *agentDoor) creationContext(ctx context.Context) (any, error) {
+	ws, err := d.Workstream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := d.call(ctx, d.h.listWorkstreamOrders, http.MethodGet, "/v1/workstreams/"+d.id+"/orders", nil, nil, -1)
+	if err != nil {
+		return nil, err
+	}
+	var orders api.WorkstreamOrders
+	if err := json.Unmarshal(raw, &orders); err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": ws.ID, "rev": ws.Rev, "orders": orders.Orders}, nil
+}
 
 func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.RawMessage) (any, error) {
 	if !d.PrivateAfiCreation() {
@@ -27,8 +49,7 @@ func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.Ra
 		Does    string `json:"does"`
 	}
 	if tool == "ws_creation_context" {
-		ws, err := d.Workstream(ctx)
-		return map[string]any{"id": ws.ID, "rev": ws.Rev}, err
+		return d.creationContext(ctx)
 	}
 	if err := agentArgs(args, &input); err != nil {
 		return nil, err
@@ -46,6 +67,33 @@ func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.Ra
 		raw, err = d.call(ctx, d.h.createWorkstreamOrder, http.MethodPost, "/v1/workstreams/"+d.id+"/orders", nil,
 			factory.WorkstreamOrderNew{Title: input.Name, Does: input.Does, When: input.When, Zone: input.Zone, On: &on}, *input.Rev)
 	}
+	return json.RawMessage(raw), err
+}
+
+// pauseOrderFromAfi switches off one standing order through the PATCH a
+// person's client sends, so the workstream's steward, revision and history
+// rules are the route's own. Only the switch is sent: Afi never turns one on.
+func (d *agentDoor) pauseOrderFromAfi(ctx context.Context, args json.RawMessage) (any, error) {
+	if !d.PrivateAfiCreation() {
+		return nil, errors.New("pausing a standing order needs a private Afi project conversation")
+	}
+	var input struct {
+		Order string `json:"order"`
+		Rev   *int   `json:"rev"`
+	}
+	if err := agentArgs(args, &input); err != nil {
+		return nil, err
+	}
+	order := strings.TrimSpace(input.Order)
+	if order == "" {
+		return nil, errors.New("invalid arguments: name the standing order by the id ws_creation_context gives")
+	}
+	if input.Rev == nil || *input.Rev <= 0 {
+		return nil, errors.New("read the standing order's revision with ws_creation_context first")
+	}
+	off := false
+	raw, err := d.call(ctx, d.h.patchWorkstreamOrder, http.MethodPatch, "/v1/workstreams/"+d.id+"/orders/"+url.PathEscape(order),
+		map[string]string{"oid": order}, factory.WorkstreamOrderPatch{On: &off}, *input.Rev)
 	return json.RawMessage(raw), err
 }
 

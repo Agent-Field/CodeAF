@@ -236,11 +236,18 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "change one of on, trust, or the order's words and schedule")
 		return
 	}
-	if _, fromAgent := agentCallOf(r); fromAgent && body.Edits() {
-		// An agent drafts a paused order (createWorkstreamOrder); it never
-		// rewrites one that may already run without asking.
-		h.fail(w, http.StatusForbidden, "only a person edits a standing order")
-		return
+	if _, fromAgent := agentCallOf(r); fromAgent {
+		// An agent drafts a paused order (createWorkstreamOrder) and switches
+		// one off; it never rewrites one that may already run, and never
+		// switches one on, which may start spend.
+		if body.Edits() {
+			h.fail(w, http.StatusForbidden, "only a person edits a standing order")
+			return
+		}
+		if body.On != nil && *body.On {
+			h.fail(w, http.StatusForbidden, "only a person switches a standing order on")
+			return
+		}
 	}
 	if body.Trust != nil && !body.Trust.Valid() {
 		h.fail(w, http.StatusUnprocessableEntity, "trust must be asks_first, earning or trusted")

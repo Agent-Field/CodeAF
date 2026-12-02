@@ -166,6 +166,8 @@ func (d *agentDoor) Work(ctx context.Context, tool string, args json.RawMessage)
 		return "", errors.New("Mail is not connected for this viewer")
 	case "ws_creation_context", "ws_project_create", "ws_order_create":
 		out, err = d.createFromAfi(ctx, tool, args)
+	case "ws_order_pause":
+		out, err = d.pauseOrderFromAfi(ctx, args)
 	case "ws_tasks":
 		out, err = d.wsTasks(ctx, args)
 	case "ws_task_create":
@@ -266,6 +268,18 @@ func taskBrief(t factory.WorkstreamTask) map[string]any {
 // commented on, never changed.
 func agentDoes(t factory.WorkstreamTask) bool {
 	return factory.AgentDoes(t)
+}
+
+// afiEditsTaskAsViewer is whether this door changes a task as the person
+// rather than as its doer: Afi's own conversation on a Personal (solo)
+// factory, where one person owns the workstream and Afi answers them alone.
+// A Factory job is never edited this way, and a named agent's chat (d.agent
+// set) is still only its doer.
+func (d *agentDoor) afiEditsTaskAsViewer(t factory.WorkstreamTask) bool {
+	if d.h.mode() != api.FactorySolo || d.turn == "" || d.agent != "" {
+		return false
+	}
+	return t.DoneBy.Kind != factory.TaskByFactory
 }
 
 func (d *agentDoor) tasks(ctx context.Context) ([]factory.WorkstreamTask, error) {
@@ -484,14 +498,24 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			// Files are what the question is about, by id from ws_files.
 			Files []string `json:"files"`
 		} `json:"ask"`
-		WaitingOn   *[]string `json:"waiting_on"`
-		Due         *string   `json:"due"`
-		RequestNote string    `json:"request_note"`
-		Decision    string    `json:"decision"`
-		Assumed     []string  `json:"assumed"`
-		CheckDone   []string  `json:"checklist_done"`
-		CheckUndone []string  `json:"checklist_undone"`
-		Handoff     *string   `json:"handoff"`
+		WaitingOn *[]string `json:"waiting_on"`
+		Due       *string   `json:"due"`
+		// The brief's fields, each on its own: what is sent replaces that part
+		// of the brief and the rest stays (ws_task_create writes one whole).
+		Goal        *string                   `json:"goal"`
+		Deliverable *string                   `json:"deliverable"`
+		Acceptance  *[]string                 `json:"acceptance"`
+		Inputs      *[]factory.TaskBriefInput `json:"inputs"`
+		Constraints *[]string                 `json:"constraints"`
+		// Checklist replaces the whole checklist; a line with an id keeps its
+		// tick, every line with none is new.
+		Checklist   *[]factory.TaskCheckItem `json:"checklist"`
+		RequestNote string                   `json:"request_note"`
+		Decision    string                   `json:"decision"`
+		Assumed     []string                 `json:"assumed"`
+		CheckDone   []string                 `json:"checklist_done"`
+		CheckUndone []string                 `json:"checklist_undone"`
+		Handoff     *string                  `json:"handoff"`
 	}
 	if err := agentArgs(args, &a); err != nil {
 		return nil, err
@@ -502,9 +526,38 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	// AFI ACTS AS THE VIEWER ON A PERSONAL WORKSTREAM. There the person owns
+	// the workstream and Afi answers them alone, so it may change a task the
+	// person does as them, through the same PATCH route and viewer checks a
+	// person's client uses. It still changes only what a task ASKS (title,
+	// request, brief, dependencies, due date, checklist): whether it runs,
+	// who does it and what it made are the person's own presses, and a start
+	// spends. A Factory job is never edited this way, and a named agent's
+	// chat still changes only the tasks that agent does.
+	viewerEdits := false
 	if !agentDoes(t) {
-		who := firstNonEmpty(t.DoneBy.Name, t.DoneBy.Kind)
-		return nil, fmt.Errorf("this task is done by %s, not by you; you change only the tasks an agent does. Comment on it with ws_task_comment instead", who)
+		if !d.afiEditsTaskAsViewer(t) {
+			who := firstNonEmpty(t.DoneBy.Name, t.DoneBy.Kind)
+			return nil, fmt.Errorf("this task is done by %s, not by you; you change only the tasks an agent does. Comment on it with ws_task_comment instead", who)
+		}
+		viewerEdits = true
+	}
+	if viewerEdits {
+		if a.State != nil {
+			return nil, errors.New("Afi changes what a task asks, not whether it runs: starting, stopping or finishing work is the person's own press")
+		}
+		switch {
+		case a.StateReason != nil:
+			return nil, errors.New("Afi changes what a task asks, not whether it runs: state_reason belongs to starting, stopping or finishing it")
+		case a.Check != nil || a.Handoff != nil:
+			return nil, errors.New("Afi changes what a task asks; check and handoff belong to the agent that does it, and this task is done by a person")
+		case a.Results != nil:
+			return nil, errors.New("Afi changes what a task asks; results belong to the agent that does it, and this task is done by a person")
+		case a.Ask != nil:
+			return nil, errors.New("Afi changes what a task asks; an Ask belongs to the agent that does it. Say what you need in your reply")
+		case len(a.Assumed) > 0:
+			return nil, errors.New("Afi changes what a task asks; assumed belongs to the agent that does it, and this task is done by a person")
+		}
 	}
 	rev := t.Rev
 	if a.Rev != nil {
@@ -671,6 +724,49 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			}
 		}
 		p["due"] = *a.Due
+	}
+	if a.Goal != nil || a.Deliverable != nil || a.Acceptance != nil || a.Inputs != nil || a.Constraints != nil {
+		// WHAT IS SENT REPLACES THAT PART OF THE BRIEF; the rest stays, so a
+		// model fixing a goal cannot silently drop the acceptance lines.
+		b := factory.TaskBrief{}
+		if t.Brief != nil {
+			b = *t.Brief
+		}
+		if a.Goal != nil {
+			b.Goal = *a.Goal
+		}
+		if a.Deliverable != nil {
+			b.Deliverable = *a.Deliverable
+		}
+		if a.Acceptance != nil {
+			b.Acceptance = *a.Acceptance
+		}
+		if a.Inputs != nil {
+			b.Inputs = *a.Inputs
+		}
+		if a.Constraints != nil {
+			b.Constraints = *a.Constraints
+		}
+		waits := t.WaitingOn
+		if a.WaitingOn != nil {
+			waits = *a.WaitingOn
+		}
+		clean, err := d.briefOf(ctx, agentBriefArgs{Goal: b.Goal, Deliverable: b.Deliverable, Acceptance: b.Acceptance, Inputs: b.Inputs, Constraints: b.Constraints}, waits, agentDoes(t))
+		if err != nil {
+			return nil, err
+		}
+		if clean == nil {
+			// An emptied brief reaches the route as an object, not a null
+			// the patch would read as "no change".
+			clean = &factory.TaskBrief{}
+		}
+		p["brief"] = clean
+	}
+	if a.Checklist != nil {
+		if len(*a.Checklist) > factory.TaskChecklistMost {
+			return nil, fmt.Errorf("invalid arguments: a checklist has at most %d lines", factory.TaskChecklistMost)
+		}
+		p["checklist"] = *a.Checklist
 	}
 	if len(a.Assumed) > 0 {
 		if len(a.Assumed) > 10+len(nonEmptyStrings(decidedLine)) {
