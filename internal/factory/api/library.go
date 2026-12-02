@@ -47,4 +47,8 @@ type PipelineChoice struct {
 	From  string   `json:"from" enum:"repo,factory_copy,library,built_in"`
 	Steps []string `json:"steps"`
 	Over  []string `json:"over,omitempty"`
+	// Changed is who last changed this pipeline and when, on the library's
+	// own answer only, absent when not known (hello
+	// factory.library_pipeline_changes).
+	Changed *factory.RulesChange `json:"changed,omitempty"`
 }

@@ -3092,6 +3092,11 @@ writes only what the text wrote; a key other than `pipeline` and `steps`, a
 pipeline named `pr` or `ci`, a problem in the file or a step the runner would
 skip is `bad_params`; only the operator may write (`forbidden`); an `expect`
 that is not the kept version is `stale` with nothing written.
+Under hello `factory.library_pipeline_changes`, each of `pipelines` may carry
+`changed {changed_by, changed_at}`: who last wrote a change to that pipeline's
+steps (its step list, or a step it uses) and when. A write stamps only the
+pipelines it changed; one it leaves as it was keeps its own; a pipeline last
+changed before the library kept this has no `changed` until it changes again.
 `factory.library_preview {factory, base_text, edits}` applies the same edits
 as `factory.pipeline_preview` (only the verbs that touch `pipeline:` and
 `steps:`: `set_step`, `add_step`, `remove_step`, `move_step`, `rename_step`,

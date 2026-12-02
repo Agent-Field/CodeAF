@@ -660,6 +660,7 @@ The factory keeps a **pipeline library**: named pipelines and the step definitio
 - A library pipeline runs the library's own words for its steps, never a repository step of the same name.
 - It is read and written over the app protocol, `factory.library`, `factory.library_preview` (the same edits as the pipeline editor, `add_pipeline` included) and `factory.library_set`. A change sent after someone else changed the library is refused: read it again, then make the change.
 - A library that names `issue` is what a repository runs when its own file does not list `issue` itself.
+- Each library pipeline says who changed it last and when ("Priya · 2d"): a save marks only the pipelines whose steps it changed, including a change to a step a pipeline uses. A pipeline nobody has changed since this was kept shows no name until its next change.
 
 ## remove a library pipeline — its steps go with it, add a step of the same name again, "There is already a step named"
 
