@@ -47,3 +47,26 @@ type WorkstreamOrders struct {
 type WorkstreamOrderEvents struct {
 	Events []factory.WorkstreamOrderTrustEvent `json:"events"`
 }
+
+// TeamOrderRun is one run of a standing order kept in a project the team
+// owns or is shared on: the order, the run's number and the one task it made.
+type TeamOrderRun struct {
+	WS         string `json:"ws"`
+	WSName     string `json:"ws_name"`
+	OrderID    string `json:"order_id"`
+	OrderTitle string `json:"order_title"`
+	Run        int64  `json:"run"`
+	Task       string `json:"task"`
+	Title      string `json:"title"`
+	State      string `json:"state"`
+	CreatedAt  string `json:"created_at"`
+	DoneAt     string `json:"done_at,omitempty"`
+}
+
+// TeamOrderRuns is GET /v1/teams/{id}/order-runs: the team's standing
+// orders the caller may see, oldest first per project, and their newest runs.
+type TeamOrderRuns struct {
+	Team   string            `json:"team"`
+	Orders []WorkstreamOrder `json:"orders"`
+	Runs   []TeamOrderRun    `json:"runs"`
+}

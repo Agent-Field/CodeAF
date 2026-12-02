@@ -615,6 +615,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_lead_set` | `in.OrgTeamLeadParams` | `OrgTeam` |
 | `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
 | `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
+| `factory.team_order_runs` | `in.OrgTeamOrderRunsParams` | `OrgTeamOrderRuns` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -6038,6 +6039,17 @@ Entries for hello words added by lane w2. Append below this line only.
   on it. Otherwise the quote uses the person's planning model as before, and
   `409 Choose a planning model first` comes back when neither is set. The quote
   is still shown and approved before any spend. No shape changes.
+- Hello `org_team_order_runs`. `factory.team_order_runs {connection, team,
+  limit?}` reads `GET /v1/teams/{id}/order-runs?limit=N` (1 to 100, 20 when
+  absent). It answers `{team, orders, runs}`. `orders` are the standing orders
+  (the `factory.org_workstream_orders` row shape) kept in the projects the team
+  owns or is shared on. `runs` are their newest runs, newest first: `[{ws,
+  ws_name, order_id, order_title, run, task, title, state, created_at,
+  done_at?}]`, one per run's task, read and answered through the task methods.
+  Only the team's members and the operator read it (403 for anyone else and
+  for agent calls; 404 for an unknown team). Each project must also be one the
+  caller may see; private, archived and personal-space projects and hidden
+  tasks are left out. It is read-only.
 
 ### big-work3 lane w3
 
