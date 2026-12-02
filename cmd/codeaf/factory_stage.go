@@ -267,6 +267,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		progress:             spec.Progress,
 		verificationProgress: spec.Verification,
 		copies:               spec.Copies,
+		checks:               spec.Checks,
 		copiesMark:           agent.TaskSeq(),
 		done:                 make(chan struct{}),
 		verification:         verification,
@@ -439,6 +440,9 @@ type stageConversation struct {
 	// conversation handed out after copiesMark ([watchCopies]).
 	copies     func(factory.StepCopies)
 	copiesMark uint64
+
+	// checks relays the verification checks this run saw end ([endedStageChecks]).
+	checks func(factory.StepChecks)
 
 	wakes        <-chan (<-chan session.Event)
 	stopWakes    func()
@@ -1013,7 +1017,8 @@ func (c *stageConversation) watchVerification() {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	defer c.verificationProgress(nil)
-	last := ""
+	last, lastEnded := "", ""
+	since := time.Now()
 	for {
 		current, _ := verification.Current(c.file)
 		status := liveStageVerification(current, c.agent.StageChecks())
@@ -1021,6 +1026,12 @@ func (c *stageConversation) watchVerification() {
 		if string(raw) != last {
 			last = string(raw)
 			c.verificationProgress(status)
+		}
+		if ended := endedStageChecks(current, since); ended != nil && c.checks != nil {
+			if raw, _ := json.Marshal(ended); string(raw) != lastEnded {
+				lastEnded = string(raw)
+				c.checks(*ended)
+			}
 		}
 		select {
 		case <-c.closing:

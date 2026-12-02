@@ -3566,6 +3566,22 @@ them, which reads as unknown.
   preview takes it only for a file its factory attested: an older reader drops
   it and would auto-merge without the narrowing.
 
+### Factory step check results (`factory.step_check_results`)
+
+Under hello `factory.step_check_results`, a step in `steps[]` carries
+`check_results: {passed, failed, checks?}`: the verification checks the
+step's conversation ran and saw end in its latest round. `checks` is the
+latest 16 of them, each `{id, purpose, outcome, ended_at}`, where `outcome`
+is `passed`, `failed` or `instrumentation_error` (a check whose receipt
+could not say how it ended); `passed` and `failed` count every ended check.
+`verification.checks` stays the running checks only. `check_results` stays on
+the step after it finishes, and a new round starts without it. It counts the
+checks started since the step's conversation last began on its machine, so a
+round resumed after a pause or a restart counts from the resume. It is absent
+on a step that ended no check and on steps recorded before the factory kept
+it. A worker reports it only to a factory that admits it on the pulled job
+(`step_checks`).
+
 ### Factory job start (`factory.job_started_by`)
 
 A job's desk carries `started_by: {by?, how, at}` under hello

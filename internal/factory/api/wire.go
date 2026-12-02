@@ -532,6 +532,12 @@ type Job struct {
 	// factory older than the scopes lists none and takes no `from`.
 	// StepCopies advertises, on worker admission only, that this factory reads
 	// a step's copies in a worker's report ([factory.StepCopies]). A factory
+	// StepChecks advertises, on worker admission only, that this factory
+	// reads the checks a step ended in a worker's report ([factory.StepChecks]).
+	StepChecks bool `json:"step_checks,omitempty"`
+	// RerunFrom lists the scopes this factory's step rerun takes
+	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
+	// factory older than the scopes lists none and takes no `from`.
 	// older than it decodes reports strictly and refuses the whole one that
 	// carries them.
 	StepCopies bool `json:"step_copies,omitempty"`
@@ -1190,6 +1196,11 @@ type Step struct {
 	Tasks   int         `json:"tasks,omitempty"` // desk
 
 	// Copies is a fanned-out step's copies, {done, total}, in its latest
+	// CheckResults is the verification checks the step ran and saw end in its
+	// latest round, {passed, failed, checks}; absent before any ended (hello
+	// factory.step_check_results).
+	CheckResults *factory.StepChecks `json:"check_results,omitempty"`
+
 	// round; absent when it handed out none (hello factory.step_copies).
 	Copies *factory.StepCopies `json:"copies,omitempty"`
 

@@ -106,6 +106,9 @@ type Job struct {
 	// conversation hands them out and they end. Nil for a step that does not
 	// fan out.
 	Copies func(factory.StepCopies)
+	// Checks records the verification checks the step's conversation ran and
+	// saw end this round, as they end.
+	Checks func(factory.StepChecks)
 	// Spend reports model cost the round incurred, in dollars, as it happens.
 	Spend func(usd float64)
 	// Resume names the conversation a pause cut short (a chat stage's

@@ -356,6 +356,9 @@ type Phase struct {
 	// Copies is how far the step's fanned-out copies have got ([StepCopies]);
 	// nil when it handed out none.
 	Copies *StepCopies `json:",omitempty"`
+	// Checks is the verification checks the step ran and saw end in its
+	// latest round ([StepChecks]); nil before any ended.
+	Checks *StepChecks `json:",omitempty"`
 
 	Left time.Duration
 	// Chat and Handle name the stage's conversation when the stage is one:

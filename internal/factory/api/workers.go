@@ -177,6 +177,9 @@ type StepReport struct {
 	// Copies is a fanned-out step's copies ([factory.StepCopies]), sent only
 	// to a factory that admits them ([ReportAdmits.StepCopies]).
 	Copies *factory.StepCopies `json:"copies,omitempty"`
+	// Checks is the checks the step ended this round ([factory.StepChecks]),
+	// sent only to a factory that admits them ([ReportAdmits.StepChecks]).
+	Checks *factory.StepChecks `json:"check_results,omitempty"`
 }
 
 // StepResult preserves the evidence that later steps need after a restart.
@@ -233,6 +236,7 @@ func stageResultItem(r StepResult) factory.StageResult {
 func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
+	j.StepChecks = true
 	// The scopes are a reader's; a runner never reruns a step itself.
 	j.RerunFrom = nil
 	for i := range j.Context {
@@ -286,7 +290,7 @@ func ToWorkerReport(r WorkerReport) factory.RunReport {
 		out.Pipeline = &factory.PipelineChange{Stages: stages, Phases: stream.Phases}
 	}
 	for _, s := range r.Steps {
-		stage := factory.StageReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: factory.PhaseState(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, Failure: failureItem(s.Failure), Rounds: roundsItem(s.Rounds), Copies: s.Copies}
+		stage := factory.StageReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: factory.PhaseState(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, Failure: failureItem(s.Failure), Rounds: roundsItem(s.Rounds), Copies: s.Copies, Checks: s.Checks}
 		if s.StartedAt != nil {
 			stage.Started = *s.StartedAt
 		}
@@ -327,11 +331,13 @@ type ReportAdmits struct {
 	SentBackBy bool
 	// StepCopies is [Job.StepCopies]: a fanned-out step's copies.
 	StepCopies bool
+	// StepChecks is [Job.StepChecks]: the checks a step ended this round.
+	StepChecks bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -358,7 +364,7 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Pipeline = steps(factory.Item{Stages: p.Stages, Stream: &factory.Stream{Phases: p.Phases}})
 	}
 	for _, s := range r.Stages {
-		step := StepReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: string(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, StartedAt: timeOrNil(s.Started), Failure: failureWireOrNil(s.Failure), Rounds: roundsWire(s.Rounds), Copies: s.Copies}
+		step := StepReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: string(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, StartedAt: timeOrNil(s.Started), Failure: failureWireOrNil(s.Failure), Rounds: roundsWire(s.Rounds), Copies: s.Copies, Checks: s.Checks}
 		if res := s.Result; res != nil {
 			step.Result = stepResultWire(*res)
 			step.Model = res.Model
@@ -380,6 +386,15 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		}
 		for i := range out.Steps {
 			clearSentBackBy(out.Steps[i].Rounds)
+		}
+	}
+	if !admit.StepChecks {
+		// Keep the established step body for strict older factories.
+		for i := range out.Pipeline {
+			out.Pipeline[i].CheckResults = nil
+		}
+		for i := range out.Steps {
+			out.Steps[i].Checks = nil
 		}
 	}
 	if !admit.StepCopies {

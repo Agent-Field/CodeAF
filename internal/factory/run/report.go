@@ -611,6 +611,8 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		if step.Round != ph.Round {
 			// A new round has handed out no copies yet.
 			ph.Copies = nil
+			// Nor ended any check.
+			ph.Checks = nil
 		}
 		ph.Round = step.Round
 	}
@@ -653,6 +655,11 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 	if step.Copies != nil {
 		c := *step.Copies
 		ph.Copies = &c
+	}
+	if step.Checks != nil {
+		c := *step.Checks
+		c.Checks = append([]factory.CheckEnd(nil), c.Checks...)
+		ph.Checks = &c
 	}
 	if ph.State == factory.PhaseSkipped || ph.State == factory.PhaseDone || ph.State == factory.PhaseFailed || ph.State == factory.PhasePending {
 		ph.Verification = nil

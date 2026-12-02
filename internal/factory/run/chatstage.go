@@ -123,6 +123,8 @@ type ConversationSpec struct {
 	// Copies receives the step's fanned-out copies as the conversation hands
 	// them out as tasks and they end; nil for a step that does not fan out.
 	Copies func(factory.StepCopies)
+	// Checks receives the checks the conversation ran and saw end this round.
+	Checks func(factory.StepChecks)
 }
 
 // Conversation is one open stage conversation.
@@ -305,6 +307,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 		Progress:          job.Progress,
 		Verification:      job.Verification,
 		Copies:            job.Copies,
+		Checks:            job.Checks,
 	}
 	if job.SyncPRBase != nil {
 		spec.SyncPRBase = func(toolCtx context.Context) (string, error) {

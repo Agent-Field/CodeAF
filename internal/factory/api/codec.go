@@ -1389,6 +1389,7 @@ func runStep(s Step, p factory.Phase) Step {
 	s.SkipReason = p.SkipReason
 	s.RoundLimit, s.Verification = p.RoundLimit, p.Verification
 	s.Copies = p.Copies
+	s.CheckResults = p.Checks
 	s.InRun, s.State, s.Round, s.Note, s.Tasks = true, string(p.State), p.Round, p.Note, p.Tasks
 	// Keep the interrupted attempt in the run, but its checks are no longer live.
 	if p.State == factory.PhaseRunning && p.Failure != nil && p.Failure.Code == factory.CodeMachineLost && p.Failure.Next == factory.FailureStopped {
@@ -1538,7 +1539,7 @@ func toPhase(s Step) factory.Phase {
 		kind = s.RunKind
 	}
 	p := factory.Phase{Name: s.Name, Kind: factory.StageKind(kind), State: factory.PhaseState(s.State), SkipReason: s.SkipReason, Note: s.Note,
-		Round: s.Round, RoundLimit: s.RoundLimit, RetryModel: s.RetryModel, Verification: s.Verification, Copies: s.Copies, Tasks: s.Tasks, Left: time.Duration(s.LeftMS) * time.Millisecond, Chat: s.Chat, Handle: s.Handle}
+		Round: s.Round, RoundLimit: s.RoundLimit, RetryModel: s.RetryModel, Verification: s.Verification, Copies: s.Copies, Checks: s.CheckResults, Tasks: s.Tasks, Left: time.Duration(s.LeftMS) * time.Millisecond, Chat: s.Chat, Handle: s.Handle}
 	// A step of the run that is no step of the pipeline and has an ask is an
 	// extra task ([phaseDef]). A call of an AgentField run is never one.
 	if !s.InPipeline && strings.TrimSpace(s.Ask) != "" && kind != string(factory.StageAgentField) && s.Target == "" {
