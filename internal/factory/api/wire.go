@@ -1491,6 +1491,13 @@ type CheckRun struct {
 	Name   string `json:"name"`
 	State  string `json:"state"`
 	URL    string `json:"url,omitempty"`
+	// StartedAt and CompletedAt are when the forge says the check began and
+	// finished ([factory.CheckRun]); each absent when the forge gave none. A
+	// client shows a duration only when both are present. They are read
+	// facts: a worker's report never sends them ([FromRunReport]).
+	// Hello word `factory.check_run_times`.
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 // Activity is one line of a job's own short history (desk).

@@ -623,7 +623,7 @@ func checkRuns(in []forge.CheckRun) []factory.CheckRun {
 		if r.Status != "completed" || state == "" {
 			state = r.Status
 		}
-		out = append(out, factory.CheckRun{Source: r.Source, AppID: r.AppID, Name: r.Name, State: state, URL: r.URL})
+		out = append(out, factory.CheckRun{Source: r.Source, AppID: r.AppID, Name: r.Name, State: state, URL: r.URL, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt})
 	}
 	return out
 }

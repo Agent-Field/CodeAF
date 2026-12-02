@@ -941,6 +941,16 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
 
+`factory.local_machine` (hello word): `factory.local_status` (and the other
+`factory.local_*` replies) carry `machine: {cores, slots}`, this machine as its
+runner would offer it. `cores` is the logical CPU count the engine sees;
+`slots` is how many jobs at once the runner asks for when it attaches. A
+factory that already saved a number for this computer keeps its own, which
+`factory.runners` shows. On `factory.local_status` only, an `available` or
+`adopted` attachment also carries `engine: "codeaf"` and `version`, read from
+that factory's public `/v1/about` with no bearer. Both are absent when it did
+not answer as a codeaf factory; a client then names it by `name` or `url`.
+
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
 `job`, `message` and `team`. Job ids are decimal Factory document ids.
@@ -3143,6 +3153,21 @@ them, which reads as unknown.
   whether the job is ready to, and only while the merge gate offers Merge. A
   client brings the job's Merge card up again, as it stands now, when the value
   moves. Absent when never re-offered. It merges nothing.
+
+### Factory job page details
+
+Each word below adds read facts to the jobs of `factory.queue` and to
+`factory.job`. All are additive and read-only; an engine without the word
+sends none of them, which reads as unknown. An absent value is unknown, never
+zero.
+
+- `factory.check_run_times`: each check in `pr.check_runs[]` (and
+  `desk.check_runs[]`) carries `started_at` and `completed_at` (RFC 3339),
+  when the forge says the check began and finished. Each is absent when the
+  forge gave none: a commit status carries neither, and a check still running
+  has no `completed_at`. A client shows a duration ("build 1m 12s") only when
+  both are present, and never counts one from its own clock. A worker's report
+  never sends them; the factory reads them from the forge.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:

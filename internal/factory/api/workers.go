@@ -376,8 +376,10 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Question = &Question{FromStep: q.Stage, Text: q.Question, Options: q.Options, Pick: q.Pick, Why: q.Why, Kind: r.QuestionKind, At: timeOrNil(q.At)}
 	}
 	out.PR = fromPR(r.PR)
+	withoutReadPRFacts(out.PR)
 	if m := r.Merge; m != nil {
 		out.Merge = &WorkerMerge{State: m.State, SHA: m.SHA, Why: m.Why, PR: fromPR(m.PR)}
+		withoutReadPRFacts(out.Merge.PR)
 	}
 	return out
 }

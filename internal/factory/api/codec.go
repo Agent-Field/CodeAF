@@ -1140,10 +1140,29 @@ func toFile(f File) factory.FileChange {
 }
 
 func fromCheckRun(c factory.CheckRun) CheckRun {
-	return CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	return CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL, StartedAt: timeOrNil(c.StartedAt), CompletedAt: timeOrNil(c.CompletedAt)}
 }
 func toCheckRun(c CheckRun) factory.CheckRun {
-	return factory.CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	out := factory.CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	if c.StartedAt != nil {
+		out.StartedAt = *c.StartedAt
+	}
+	if c.CompletedAt != nil {
+		out.CompletedAt = *c.CompletedAt
+	}
+	return out
+}
+
+// withoutReadPRFacts takes off a pull request the facts only the factory's
+// own read of the forge keeps, so a worker's report stays the body a strict
+// older factory reads: the factory reads them again itself.
+func withoutReadPRFacts(pr *PR) {
+	if pr == nil {
+		return
+	}
+	for i := range pr.CheckRuns {
+		pr.CheckRuns[i].StartedAt, pr.CheckRuns[i].CompletedAt = nil, nil
+	}
 }
 
 func fromActivity(e factory.Event) Activity { return Activity{At: e.At, What: e.What} }

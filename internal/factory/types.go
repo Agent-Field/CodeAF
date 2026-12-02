@@ -1172,6 +1172,12 @@ type CheckRun struct {
 	Name   string
 	State  string
 	URL    string
+	// StartedAt and CompletedAt are when the forge says the check began and
+	// finished, as read; zero is not known (a commit status carries neither,
+	// and a check that has not finished has no CompletedAt). A reader shows a
+	// duration only when both are set, never one guessed from the clock.
+	StartedAt   time.Time `json:",omitzero"`
+	CompletedAt time.Time `json:",omitzero"`
 }
 
 // Event is one line of an item's activity: when, and what, in a few plain
