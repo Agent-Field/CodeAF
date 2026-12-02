@@ -222,3 +222,33 @@ func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
 		}
 	}
 }
+
+// RoleFromChat is a chat's own setup as an unsaved role draft. Every value is
+// the chat's as this engine holds it; a value the chat does not set is left
+// for the role to leave unset too.
+func (b *appBackend) RoleFromChat(chat string) (appwire.RoleCreate, error) {
+	var view appwire.Agent
+	found := false
+	b.locked(func() {
+		if a := b.agents[chat]; a != nil {
+			view, found = a.view, true
+		}
+	})
+	if !found {
+		return appwire.RoleCreate{}, appwire.Errorf(appwire.CodeNotFound, "there is no chat %s", chat)
+	}
+	return roleDraftOf(view), nil
+}
+
+// roleDraftOf copies a chat's setup into a role draft.
+func roleDraftOf(view appwire.Agent) appwire.RoleCreate {
+	out := appwire.RoleCreate{Name: strings.TrimSpace(view.Title), Model: strings.TrimSpace(view.Model)}
+	out.Effort = view.Effort
+	if view.Approval != nil {
+		if posture, ok := appwire.AppApprovalPosture(view.Approval.Posture); ok {
+			out.Posture = posture
+		}
+	}
+	out.Folder = strings.TrimSpace(view.Workspace)
+	return out
+}
