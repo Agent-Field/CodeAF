@@ -732,6 +732,7 @@ func (b *appBackend) GetTask(id string) (appwire.TaskPage, error) {
 	for _, e := range view.Timeline {
 		page.Timeline = append(page.Timeline, appwire.TaskTimelineEntry{Phase: e.Phase, At: e.At, Round: e.Round, Rounds: e.Rounds, Text: redact.Secrets(e.Text)})
 	}
+	page.ThinkingTokens = view.ThinkingTokens
 	at := b.now()
 	page.Log = appTaskLog(agent, task.ID, view, at)
 	for i, note := range view.Notes {

@@ -3916,6 +3916,11 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
 
+Under hello `tasks.thinking_tokens`, a `tasks.get` page carries
+`thinking_tokens`. It is the total that the task's finished model calls
+reported as thinking, read from the task's own record. It is absent when no
+call reported any. Thinking text itself is still live-only (`turn.thinking`).
+
 Under hello `tasks.timeline`, a `tasks.get` page carries `timeline: [{phase, at, round?,
 rounds?, text?}]`, oldest first: every life the task moved into, kept on disk beside
 its pulse so a page opened later still has it. `working` is its worker starting (and
