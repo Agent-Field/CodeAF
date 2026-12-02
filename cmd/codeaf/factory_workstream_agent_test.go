@@ -7,7 +7,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -21,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 type agentTestDoor struct {
@@ -494,8 +494,9 @@ func TestUnpinnedOrganizationSurfacesAnswerOnTheHostsCodeafModel(t *testing.T) {
 
 // ONE MODEL MEANS ONE MODEL (live round 6). A host launched with --one-model
 // --model runs every text call on its pin, including a turn that names its
-// own model through an approved quote or a plan: the quote is priced on the
-// pin and the turn is sent to the pin.
+// own model through a plan: the turn is sent to the pin. A quote is priced on
+// the pin when it is made, so an approved quote naming another model is
+// refused for a new quote, never moved onto the pin (live round 9).
 func TestAOneModelPinWinsOverAModelATurnNames(t *testing.T) {
 	const pin, other = "deepseek/deepseek-v4.1-flash", "acme/other-model"
 	var mu sync.Mutex
@@ -552,12 +553,20 @@ func TestAOneModelPinWinsOverAModelATurnNames(t *testing.T) {
 	if len(sent) == 0 || slices.ContainsFunc(sent, func(m string) bool { return m != pin }) {
 		t.Fatalf("a turn naming %s asked %q; want only the pin %s", other, sent, pin)
 	}
-	// An approved quote is sent only to OpenRouter itself, so this server
-	// cannot answer it; the quote it carries is bound to the pin, at the
-	// pin's rates, under the ceiling the person approved.
+	// A quote is priced on the pin when it is made, so an approved quote that
+	// names another model was approved before the pin moved. It is refused
+	// and asks for a new quote; it is never rewritten onto the pin.
 	quote := &provider.QuoteBudget{ID: "q_1", Model: other, USD: 1}
-	_ = turn("turn_2", quote)
-	if quote.Model != pin || math.Abs(quote.PromptPerMillion-0.1) > 1e-9 || quote.USD != 1 {
-		t.Fatalf("the approved quote is bound to %q at %v per million prompt tokens, ceiling %v; want %s at 0.1, ceiling 1", quote.Model, quote.PromptPerMillion, quote.USD, pin)
+	err = turn("turn_2", quote)
+	if words, ok := stated.Words(err); !ok || !strings.Contains(words, "new quote") {
+		t.Fatalf("a quote naming %s under the pin %s answered %v; want a stated refusal asking for a new quote", other, pin, err)
+	}
+	if quote.Model != other || quote.PromptPerMillion != 0 || quote.USD != 1 {
+		t.Fatalf("the approved quote was rewritten to %q at %v per million prompt tokens, ceiling %v; want %s as approved", quote.Model, quote.PromptPerMillion, quote.USD, other)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != len(sent) {
+		t.Fatalf("the refused quote still asked %q", asked[len(sent):])
 	}
 }

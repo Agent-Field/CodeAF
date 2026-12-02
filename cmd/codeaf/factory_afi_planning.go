@@ -47,9 +47,18 @@ func factoryAfiPlanning(ctx context.Context, profile string, turn serve.AgentTur
 	if factoryWorkstreamAgentBaseURL() != config.DefaultBaseURL {
 		return "", "", 0, errors.New("planning requires the OpenRouter price ceiling")
 	}
-	row, err := factoryPricedTextModel(ctx, profile, turn.Key, turn.Model)
-	if err != nil || afiPlanningCost(turn.Text, row.PromptPrice, row.CompletionPrice) > turn.Planning.USD {
+	row, err := factoryPricedTextModel(ctx, profile, turn.Key, turn.Planning.Model)
+	if err != nil {
 		return "", "", 0, errors.New("the planning model price or route changed")
+	}
+	// The reserved quote is spent only on the model it priced and within the
+	// ceiling it was approved under: a pin or price that moved since then
+	// needs a new quote, never the pin's row in its place ([factoryHoldQuote]).
+	if row.ID != turn.Planning.Model {
+		return "", "", 0, errQuoteModelMoved
+	}
+	if afiPlanningCost(turn.Text, row.PromptPrice, row.CompletionPrice) > turn.Planning.USD {
+		return "", "", 0, errQuoteRateMoved
 	}
 	system := afiPlanningSystem
 	switch turn.Preferences.Tone {

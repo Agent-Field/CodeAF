@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -42,6 +43,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/stated"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
 )
 
@@ -90,12 +92,12 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 				return serve.AgentTurnEnd{}, err
 			}
 			if turn.Quote != nil {
-				// The quote names the model that answers it: the pin's row
-				// when one model runs everything ([factoryOneModel]). Its USD
-				// ceiling is the one the person approved.
-				turn.Quote.Model = priced.ID
-				turn.Quote.PromptPerMillion = priced.PromptPrice * 1e6
-				turn.Quote.CompletionPerMillion = priced.CompletionPrice * 1e6
+				// The quote answers on the model it was approved on, at the
+				// rates and USD ceiling it was approved under; a pin or price
+				// that moved since then needs a new quote ([factoryHoldQuote]).
+				if err := factoryHoldQuote(turn.Quote, priced); err != nil {
+					return serve.AgentTurnEnd{}, err
+				}
 				ctx = provider.WithQuoteBudget(ctx, turn.Quote)
 			}
 			model = priced.ID
@@ -536,6 +538,40 @@ func factoryOneModel(model string) string {
 		return strings.TrimSpace(pin.Model)
 	}
 	return model
+}
+
+var (
+	errQuoteModelMoved = stated.New("The server's model changed after this quote was approved. Get a new quote.")
+	errQuoteRateMoved  = stated.New("The model's price changed after this quote was approved. Get a new quote.")
+)
+
+// factoryHoldQuote checks an approved quote against the row its call would run
+// on, the pin's when one model runs everything ([factoryPricedTextModel]).
+// AN APPROVED QUOTE'S PRICING IS IMMUTABLE. A quote is priced on the pin when
+// it is made, so a row that names another model means the pin moved since the
+// approval, and rates that differ from the ones the quote recorded mean the
+// price moved; either is refused for a new quote, and nothing on the quote is
+// rewritten. A quote that recorded no rates has them recorded here, once, from
+// the row that answers it, under the USD ceiling its person approved.
+func factoryHoldQuote(q *provider.QuoteBudget, row catalog.Model) error {
+	if row.ID != q.Model {
+		return errQuoteModelMoved
+	}
+	prompt, completion := row.PromptPrice*1e6, row.CompletionPrice*1e6
+	if q.PromptPerMillion == 0 && q.CompletionPerMillion == 0 {
+		q.PromptPerMillion, q.CompletionPerMillion = prompt, completion
+		return nil
+	}
+	if !sameQuoteRate(q.PromptPerMillion, prompt) || !sameQuoteRate(q.CompletionPerMillion, completion) {
+		return errQuoteRateMoved
+	}
+	return nil
+}
+
+// sameQuoteRate allows only the rounding of a per-token price scaled to a
+// per-million one.
+func sameQuoteRate(recorded, live float64) bool {
+	return math.Abs(recorded-live) <= 1e-9*max(1, math.Abs(live))
 }
 
 // factoryWorkstreamAgentModel is the model the server's agent answers on: the
