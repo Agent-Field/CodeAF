@@ -860,6 +860,10 @@ type appBackend struct {
 
 	sweepStop chan struct{}
 	sweepDone chan struct{}
+
+	// The factory outbox (appfactory_outbox.go), made on first use.
+	outboxOnce    sync.Once
+	factoryOutbox *appFactoryOutbox
 	// left closes when Close begins, whatever started the leaving: the app's
 	// pipe closing, its shutdown request, a signal or the app's process ending.
 	// runApp bounds the leaving from that moment (appleave.go).

@@ -5933,3 +5933,20 @@ Source logs (hello `factory.source_log`, F06).
 an inbox trigger's name) keeps its newest 50 reads and 50 write-backs (a
 comment on the item a job came from); `week` counts them since Monday 00:00
 UTC. Errors were redacted when kept.
+
+Factory outbox (hello `factory.outbox`, EF6).
+
+| method | params | result |
+|---|---|---|
+| `factory.outbox_add` | `{answer: FactoryJobAnswerParams}` | `{id, at, answer, state, tries, last_tried?, error?}` |
+| `factory.outbox` | `{factory?}` | `{items: [same]}` |
+| `factory.outbox_drop` | `{id}` | `{}` |
+
+While a factory answers `unreachable`, the desk keeps a job answer with
+`factory.outbox_add` instead of losing it. The engine saves it on this computer
+and every 30 seconds sends waiting answers, oldest first, stopping at a factory
+that still does not answer so its replies keep their order. A sent answer
+leaves the outbox. An answer carries its `question_id` and `expect`, so a late
+send that no longer applies is refused by the factory rather than repeated; it
+stays `failed` with the factory's words until `factory.outbox_drop`. At most 100
+wait. Reading `factory.outbox` after a restart resumes sending.
