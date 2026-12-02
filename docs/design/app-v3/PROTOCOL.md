@@ -5805,3 +5805,8 @@ calendar event IDs and times for the current day in the configured timezone.
   Work already leased may settle costs after reaching a cap. A stop-only
   lease can still carry an external cancellation and accepts an empty
   acknowledgment through the worker done endpoint.
+- Hello `factory.repo_models` adds `repo_models` (lowercase owner/repo to a
+  model id) to the Factory spending read and set. A repository's model replaces
+  `default_model` for that repository's jobs when they start. A set replaces the
+  map, and null clears it. Every value must be a model id. The operator-only
+  rule and `expect` apply as they do for `default_model`.
