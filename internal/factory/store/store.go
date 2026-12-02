@@ -147,6 +147,12 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 		if err != nil {
 			return err
 		}
+		if highest == 0 {
+			// The factory's first job: its run history begins complete.
+			if err := st.beginRunHistory(); err != nil {
+				return err
+			}
+		}
 		it.ID = highest + 1
 		data, err := st.firstJobDocument(&it, st.now())
 		if err != nil {
@@ -570,6 +576,7 @@ func (st *Store) mainAgentAsked() factory.MainAgentAsked {
 func nobodyAsked(factory.Item) bool { return false }
 
 func (st *Store) tellWritten(before, after factory.Item) {
+	st.noteFirstRun(before, after)
 	if fn := st.observer.Load(); fn != nil && *fn != nil {
 		(*fn)(before, after)
 	}

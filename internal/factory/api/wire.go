@@ -96,6 +96,12 @@ type Queue struct {
 	HasRecordedRuns bool `json:"has_recorded_runs,omitempty"`
 	// SetupClaim is the saved team operator claim, available to whole-floor viewers.
 	SetupClaim *FactorySetupClaim `json:"setup_claim,omitempty"`
+	// FirstRunAt and FirstRunJob are the earliest job run the factory
+	// keeps in its run history, and NeverRun says for certain that it has
+	// never started a job; all three for whole-floor viewers only.
+	FirstRunAt  *time.Time `json:"first_run_at,omitempty"`
+	FirstRunJob int        `json:"first_run_job,omitempty"`
+	NeverRun    bool       `json:"never_run,omitempty"`
 
 	Mode     string                           `json:"mode,omitempty"`
 	People   map[string]factory.PersonSummary `json:"people"`

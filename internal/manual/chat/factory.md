@@ -86,6 +86,8 @@ Three things make one factory:
 
 A machine with no factory set up has none of this: the chat's factory tools are absent from its belt rather than present and failing.
 
+A factory remembers whether it has ever run a job, even after its jobs are cleared. Someone who sees the whole floor can tell a factory that has never run anything from one whose queue is empty now, and sees when its first job ran and which job it was. A factory that had jobs before it started keeping this names the earliest run its jobs still showed, and never claims it has never run. On a team factory the same view names who claimed it as operator.
+
 ## a job on a folder on this computer — a local repository, a repo that isn't on GitHub, "A folder on this computer…", Open a pull request
 
 On the factory that runs on this computer (Personal), Factory › New job can point a job at a folder instead of a repository: open the Repo field, pick **A folder on this computer…** and choose a folder that holds a git repository (a folder inside one works on the whole repository). The job runs the same steps in its own worktree on its own branch, so your checkout and its uncommitted changes are never touched.

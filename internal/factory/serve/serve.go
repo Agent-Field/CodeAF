@@ -860,6 +860,12 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 			q.SetupClaim = &api.FactorySetupClaim{Login: claim.Login, ClaimedAt: claim.ClaimedAt}
 		}
 	}
+	if whole && h.config.Store != nil {
+		if hist, err := h.config.Store.RunHistory(); err == nil {
+			q.FirstRunAt, q.FirstRunJob = hist.FirstRunAt, hist.FirstRunJob
+			q.NeverRun = hist.NeverRun() && !hasRecordedRuns
+		}
+	}
 	retention := h.retention()
 	operator := h.mode() != api.FactorySolo && h.isOperator(r)
 	issues := factory.IssueJobs(s.Items)

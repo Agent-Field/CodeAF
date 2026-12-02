@@ -3262,6 +3262,14 @@ Queue-level optional fields are computed before search:
   repository has a saved run start. Absence leaves prior run history unknown.
   `setup_claim {login, claimed_at}` is the saved team operator claim,
   available in a whole-floor view.
+- Under hello `factory.run_history`, a whole-floor view also carries the
+  factory's lifetime run fact, kept beside its jobs so clearing or forgetting
+  jobs never forgets it: `first_run_at` and `first_run_job`, the earliest job
+  run start it knows, and `never_run: true` when it has certainly never
+  started a job (its history began before its first job, none has started
+  since, and no readable job shows a run). A factory whose jobs predate its
+  history names the earliest run they still showed and never says
+  `never_run`. All three absent is "not known".
 
 ORGANIZATION RUNNERS (engine hello `factory.runner_org`, factory feature
 `org_runners`, team factories only). `factory.runner_org {factory, runner, org}`
