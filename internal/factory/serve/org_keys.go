@@ -27,6 +27,7 @@ const orgKeyMost = 512
 func (h *Handler) orgKeyRoutes() {
 	h.route("/v1/org/keys", map[string]http.HandlerFunc{http.MethodGet: h.listOrgKeys})
 	h.route("/v1/org/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.putOrgKey, http.MethodDelete: h.deleteOrgKey})
+	h.route("/v1/org/readiness", map[string]http.HandlerFunc{http.MethodGet: h.orgReadiness})
 }
 
 func (h *Handler) listOrgKeys(w http.ResponseWriter, r *http.Request) {

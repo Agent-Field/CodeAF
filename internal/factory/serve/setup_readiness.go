@@ -63,13 +63,16 @@ func (h *Handler) setupReadiness(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, out)
 }
 
+// readinessRunnerCounts counts the latest registration of each machine owned
+// by one of owners; nil owners counts every machine (the operator's
+// [Handler.orgReadiness]).
 func (h *Handler) readinessRunnerCounts(owners []string) (online, need int) {
 	now, offlineAfter := h.clock(), h.runnerOfflineAfter()
 	latest := map[string]registeredWorker{}
 	h.workers.mu.RLock()
 	defer h.workers.mu.RUnlock()
 	for _, row := range h.workers.credentials {
-		if slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
+		if owners == nil || slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
 			old, exists := latest[row.Worker.Machine]
 			if !exists || row.Last.After(old.Last) {
 				latest[row.Worker.Machine] = row

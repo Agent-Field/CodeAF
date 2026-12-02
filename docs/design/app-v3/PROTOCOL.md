@@ -655,6 +655,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_let_go` | `in.OrgWorkstreamParams` | `Empty` |
 | `factory.org_workstream_spend` | `in.OrgWorkstreamSpendParams` | `OrgWorkstreamSpend` |
 | `factory.org_keys` | `in.OrgConn` | `OrgKeys` |
+| `factory.org_readiness` | `in.OrgConn` | `OrgReadiness` |
 | `factory.org_key_set` | `in.OrgKeySetParams` | `OrgKey` |
 | `factory.org_key_delete` | `in.OrgKeyParams` | `Empty` |
 | `factory.org_workstream_agent` | `in.OrgWorkstreamAgentParams` | `OrgWorkstreamAgent` |
@@ -1357,6 +1358,20 @@ answers `driver` while someone holds it. `factory.org_workstream_spend {id, usd,
 job?, chat?}` `POST /v1/workstreams/{id}/spend` posts what the driver's agent spent,
 with `key` sent as `Idempotency-Key` so a retry counts once, and answers `{spend_usd,
 budget_usd}`; the server names the spender from the session.
+
+An engine whose hello carries `org_readiness` serves `factory.org_readiness
+{connection}`: `GET /v1/org/readiness`, the operator's one read of what the
+organization's server has in place before a factory is attached. It answers
+`{github?: {connected, login?, via?}, key_providers, agent_runner, runners?:
+{enrolled, online, need_provider}}`. `github` is who the server reaches
+GitHub as (`via` is `gh`, `token` or `env`); it is absent on a server with no
+GitHub link and `{connected: false}` when no token resolves. `key_providers`
+are the providers the organization keeps a model key for (`[]` is none).
+`agent_runner` is where its agents run (`server` or `driver`). `runners`
+counts every computer enrolled on the server, by machine, those online and
+ready, and those online that need a model provider; it is absent on a server
+that keeps no runners. Anyone but the operator is refused (403), because it
+names every runner and the server's own GitHub identity.
 
 An engine whose hello carries `org_agent_server` speaks to the organization's own
 model keys and to a workstream's agent on the server. `factory.org_keys` `GET
