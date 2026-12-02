@@ -136,6 +136,11 @@ type WorkstreamAgent struct {
 	// Private is true from a server where each person has their own
 	// conversation with the agent, which no one else reads.
 	Private bool `json:"private,omitempty"`
+	// LocalCannot is, for a chat run on its person's computer (Cannot is
+	// the runs-elsewhere sentence), what stops a turn there: the project's
+	// archive, pause or a spending limit it reached, "" when nothing does.
+	// Absent for every other chat. Hello org_chat_run_on_caps.
+	LocalCannot *string `json:"local_cannot,omitempty"`
 }
 
 // AgentEntriesMost is how many lines one read answers.

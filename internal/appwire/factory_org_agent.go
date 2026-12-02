@@ -129,6 +129,10 @@ type OrgWorkstreamAgent struct {
 	// Private is true when the server keeps each person's conversation with
 	// the agent to that person alone: the pane says "Private to you".
 	Private bool `json:"private,omitempty"`
+	// LocalCannot is, for a chat run on the caller's own computer, what
+	// stops a turn there ("" when nothing does); absent for any other chat.
+	// Hello org_chat_run_on_caps.
+	LocalCannot *string `json:"local_cannot,omitempty"`
 }
 
 func (a *OrgWorkstreamAgent) fill() {

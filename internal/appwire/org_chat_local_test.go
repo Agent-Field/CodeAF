@@ -1,0 +1,95 @@
+package appwire
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// localChatEngine is an organization engine whose server answers one runner
+// chat and its pane, and which records the turn it was asked to run.
+type localChatEngine struct {
+	factoryEngine
+	runOn, model, cannot string
+	local                *string
+	runner               string
+	turn                 *OrgChatLocalTurn
+}
+
+func (e *localChatEngine) FactoryOrgCall(_ context.Context, _ string, req OrgRequest, out any) error {
+	switch {
+	case strings.HasSuffix(req.Path, "/chats"):
+		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": "ch_a", "run_on": e.runOn, "model": e.model}}})
+		return json.Unmarshal(row, out)
+	case strings.Contains(req.Path, "/agent?chat=ch_a"):
+		row, _ := json.Marshal(map[string]any{"id": "ws_a", "chat": "ch_a", "cannot": e.cannot, "local_cannot": e.local})
+		return json.Unmarshal(row, out)
+	}
+	return Errorf(CodeNotFound, "no")
+}
+
+func (e *localChatEngine) OrgRunnerID() string { return e.runner }
+
+func (e *localChatEngine) RunOrgChatLocal(t OrgChatLocalTurn) (OrgChatLocalResult, error) {
+	e.turn = &t
+	if t.Approval == "" {
+		return OrgChatLocalResult{Estimate: &ChatStartEstimate{USD: 0.01, Approval: "tok"}}, nil
+	}
+	return OrgChatLocalResult{Agent: "a1"}, nil
+}
+
+func fenced(local string) *localChatEngine {
+	return &localChatEngine{runOn: "runner:mbp", model: "deepseek/deepseek-v4.1-flash", cannot: OrgChatRunsElsewhereWords, local: &local, runner: "mbp"}
+}
+
+// factory.org_chat_local_send runs a runner chat's turn on this engine only
+// while the chat's run_on names this computer, the pane's cannot is exactly
+// the runs-on-your-computer sentence and nothing in local_cannot stops it; it
+// runs on the chat's own model, and the engine quotes before it spends.
+func TestOrgChatLocalSendRunsOnlyInsideTheFence(t *testing.T) {
+	send := func(e Engine, approval string) error {
+		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": "ch_a", "text": "Hello", "approval": approval})
+		_, err := methods["factory.org_chat_local_send"].call(e, raw)
+		return err
+	}
+	e := fenced("")
+	if err := send(e, ""); err != nil || e.turn == nil || e.turn.Model != "deepseek/deepseek-v4.1-flash" || e.turn.Text != "Hello" || e.turn.Chat != "ch_a" {
+		t.Fatalf("quote: %v %+v", err, e.turn)
+	}
+	if err := send(e, "tok"); err != nil || e.turn.Approval != "tok" {
+		t.Fatalf("run: %v %+v", err, e.turn)
+	}
+
+	refused := map[string]*localChatEngine{}
+	refused["another computer"] = fenced("")
+	refused["another computer"].runOn = "runner:desk"
+	refused["a server chat"] = fenced("")
+	refused["a server chat"].runOn = ""
+	refused["a read scope"] = fenced("")
+	refused["a read scope"].cannot = "Project agent read scopes require server-run agents."
+	refused["no caps read"] = fenced("")
+	refused["no caps read"].local = nil
+	refused["a budget spent"] = fenced("This workstream has spent its budget.")
+	refused["no runner here"] = fenced("")
+	refused["no runner here"].runner = ""
+	for why, e := range refused {
+		if err := send(e, ""); err == nil || e.turn != nil {
+			t.Fatalf("%s: ran %+v (%v)", why, e.turn, err)
+		}
+	}
+	if err := send(refused["a budget spent"], ""); err == nil || !strings.Contains(err.Error(), "spent its budget") {
+		t.Fatalf("budget refusal = %v", err)
+	}
+}
+
+// An organization engine that runs runner chats' turns says so.
+func TestHelloSaysLocalTurnsRun(t *testing.T) {
+	got := withBigWork3Features(Hello{}, fenced(""))
+	for _, f := range got.Features {
+		if f == FeatureOrgChatLocalTurns {
+			return
+		}
+	}
+	t.Fatalf("hello lacks %s", FeatureOrgChatLocalTurns)
+}

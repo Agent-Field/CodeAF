@@ -268,7 +268,9 @@ type Handler struct {
 	drivers driverHands
 	// agentDesk holds each organization workstream's server agent and its
 	// conversation (workstream_agent.go).
-	agentDesk               agentDesk
+	agentDesk agentDesk
+	// runOnStates is what runner chats' computers last said (chat_run_on_state.go).
+	runOnStates             runOnStates
 	commentQuotes           commentQuotes
 	taskRetryQuotes         taskRetryQuotes
 	afiMu                   sync.Mutex

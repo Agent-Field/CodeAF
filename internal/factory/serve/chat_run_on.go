@@ -35,7 +35,7 @@ var (
 
 // chatRunsElsewhereWords is why this server will not answer a chat that runs
 // on its person's computer.
-const chatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
+const chatRunsElsewhereWords = api.ChatRunsElsewhereWords
 
 // chatRunsOn is the "runner:<id>" seat's chat runs on, "" when it runs here
 // (or is Afi's conversation). THIS SERVER NEVER ANSWERS A CHAT THAT RUNS

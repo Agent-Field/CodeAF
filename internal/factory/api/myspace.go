@@ -157,6 +157,11 @@ const (
 	ChatRunOnRunnerPrefix = "runner:"
 )
 
+// ChatRunsElsewhereWords is the pane's cannot for a chat run on its person's
+// computer. That computer runs the chat's turns only while cannot is exactly
+// this sentence.
+const ChatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
+
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
 
@@ -221,4 +226,13 @@ type OrgMonthlyCap struct {
 	LimitUSD *float64 `json:"limit_usd,omitempty"`
 	SpentUSD float64  `json:"spent_usd"`
 	AtLimit  bool     `json:"at_limit"`
+}
+
+// ChatRunOnState is what a runner chat's computer says of it: POST
+// /v1/workstreams/{id}/chats/{chat}/state takes State (AgentWorking or
+// AgentIdle) and answers it with TTL, the seconds a working lasts unless said
+// again. Hello org_chat_run_on_state.
+type ChatRunOnState struct {
+	State string `json:"state"`
+	TTL   int    `json:"ttl_s,omitempty"`
 }
