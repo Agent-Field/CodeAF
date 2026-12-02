@@ -5857,3 +5857,17 @@ and an absent field means unknown.
   lists an excluded chat from the next pass on. Text already learned from it
   stays until the person removes it. Only the person marks a chat as
   excluded.
+- `access_model_providers`: on `factory.access_check`, `factory` carries
+  `model_providers: string[]`. These are the providers the organization holds
+  a model key for, as names only, never a key or its tail. Only a link that
+  matched carries them. The list is absent when the organization holds none.
+- `spend.ledger_workstream`: `spend.ledger` rows carry `workstream`, the
+  project the row's conversation is marked with. A task row uses its root
+  conversation. The field is absent when the conversation is unmarked or no
+  longer held.
+- `spend.report_workstream`: `spend.report` cells carry the same
+  `workstream`, so a Project breakdown can group cells by it.
+- `factory.week_spent`: `factory.spending` carries `week_spent_usd` for the
+  operator only. It is job spending this UTC week, from Monday, counted the
+  same way the weekly limit counts it. The organization keeps a weekly limit
+  and per-repository day caps. It has no monthly limit and no per-person caps.
