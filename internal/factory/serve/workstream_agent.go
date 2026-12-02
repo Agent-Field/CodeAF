@@ -496,6 +496,9 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 			return false, "This workstream has spent its budget."
 		}
 	}
+	if h.chatDayCapHit(ws.ID, factory.NormalizeHandle(v.Handle), chat, 0) {
+		return false, chatAtDayCap
+	}
 	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
 		if errors.Is(err, errProjectMonthlyCap) {
 			return false, errProjectMonthlyCap.Error()
@@ -769,6 +772,9 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			if h.overBudget(ws.ID, usd) {
 				return errors.New("This workstream has spent its budget.")
 			}
+			if h.chatDayCapHit(ws.ID, seat.person, chat, usd) {
+				return errors.New(chatAtDayCap)
+			}
 			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
 				return err
 			}
@@ -914,7 +920,7 @@ func (h *Handler) postAgentSpend(run AgentTurn, usd float64) {
 	if run.Quote == nil {
 		usd = min(usd, spendOneMostUSD)
 	}
-	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: "agent", Key: "agent:" + run.Turn}
+	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: chatSpendKey(run.Chat), Key: "agent:" + run.Turn}
 	if _, err := h.config.Store.AddSpend(run.Workstream, s); err != nil {
 		slog.Error("could not post workstream agent spend", "turn", run.Turn, "actual_usd", usd, "error", err)
 		return

@@ -80,6 +80,9 @@ type AgentChat struct {
 	// MessageCount is the chat's messages: what the person asked and what the
 	// agent answered, not its steps or notes. Hello org_chat_message_count.
 	MessageCount int `json:"message_count"`
+	// DayCapUSD is the chat's own daily cap, set when it was made; absent
+	// when it has none. Hello org_chat_day_cap.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
@@ -121,7 +124,14 @@ type AgentChatNew struct {
 	// Agent is the id of a named agent to talk to instead of Afi: one of the
 	// caller's own in their space, or one the workstream lists.
 	Agent string `json:"agent,omitempty"`
+	// DayCapUSD is the most this chat may spend in one UTC day, beside every
+	// other limit it already runs under: more than 0 and at most
+	// AgentChatDayCapMostUSD. Absent, the chat has no cap of its own.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
 }
+
+// AgentChatDayCapMostUSD is the largest daily cap a chat may be made with.
+const AgentChatDayCapMostUSD = 1000
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500

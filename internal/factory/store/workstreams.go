@@ -817,6 +817,18 @@ func (st *Store) ChatSpend(ws, chat string) (float64, error) {
 	return total, err
 }
 
+// ChatDaySpend is what ws has spent under the spend column chat on day, a
+// UTC date (YYYY-MM-DD): every post is written in UTC.
+func (st *Store) ChatDaySpend(ws, chat, day string) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	var total float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND chat = ? AND substr(at, 1, 10) = ?`, ws, chat, day).Scan(&total)
+	return total, err
+}
+
 // WorkstreamSpend is what every workstream has spent, by id; one with none
 // posted is absent.
 func (st *Store) WorkstreamSpend() (map[string]float64, error) {

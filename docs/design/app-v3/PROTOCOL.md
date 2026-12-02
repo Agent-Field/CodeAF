@@ -1616,6 +1616,15 @@ one it lists. Its chats carry `agent: {id, name}`, and a message to one whose ag
 no longer usable there is refused (`conflict`). When the operator removes a person,
 their agents go to the heir.
 
+A chat's own daily cap (hello `org_chat_day_cap`). `factory.org_workstream_chat_new`
+takes `day_cap_usd`, more than 0 and at most 1000 (`bad_params` otherwise): the most the
+chat may spend in one UTC day. The new chat and every row of
+`factory.org_workstream_chats` carry it back as `day_cap_usd`, absent when the chat has
+none. It only adds a limit: the workstream budget, the space's monthly limit and the
+project, crew and organization caps all still apply. A chat that has reached it says
+`cannot: "This chat has spent its daily cap. It can talk again tomorrow (UTC)."` and a
+message to it is refused (`conflict`) until the UTC day turns.
+
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
 `factory.org_profile_set {name?, description?}` `PUT /v1/org` is the operator's "Start your
