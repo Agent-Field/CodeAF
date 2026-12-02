@@ -744,6 +744,8 @@ workstream's words there.
 The desktop sidebar separates Home from To review. Collections start
 collapsed; opening a guide reveals its collection and topic. To review opens
 the review list without putting that queue above the collection tree.
+Learned collections named for a workspace path show the folder name, or `~`
+for your home directory. Each workspace keeps its own collection.
 
 A guide with two conflicting accounts also appears as a question in Inbox.
 Open it to compare the source chats and keep an account. Later keeps the question
