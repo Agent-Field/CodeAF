@@ -21,7 +21,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Create | workstreamTaskCreate | Personal task store / factory.org_workstream_task_create | work_task_add (desk); ws_task_create (hosted planning) | W |
 | Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description, provider-shaped replay); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
 | Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do assign_owner (desk person), hand_to / take_back (desk person, Afi, roster agent or Personal project chat; approval if work can start) | W |
-| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | work_task_do move (same-place projects and Personal unfiled in both directions); ws_task_update (own-work state subset) | W |
+| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | work_task_do move (same-place projects, Personal unfiled and organization My space in both directions); ws_task_update (own-work state subset) | W |
 | Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (task patches support due; neither task wire has priority) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date); NONE for priority | W |
 | Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk, provider-shaped replay); ws_task_comment (hosted scoped) | W |
 | Answer Ask | workstreamTaskAnswer | Personal task store / factory.org_workstream_task_answer | ws_ask_answer (approved quote) | W |
@@ -44,11 +44,11 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create chat | agentsCreate / chatsCreate / newServerChat | agents.create / chats.create / factory.org_workstream_chat_new | work_chat create (empty Personal project, general and organization-hosted chat); ws_chat_start (hosted planning chat) | W |
+| Create chat | agentsCreate / chatsCreate / newServerChat | agents.create / chats.create / factory.org_workstream_chat_new | work_chat create (empty Personal project, general and organization-hosted chat in a project or My space); ws_chat_start (hosted planning chat) | W |
 | Send or queue a message | agentsSend / chatsSend / agentsQueue / orgWorkstreamAgentSend | agents.send / chats.send / agents.queue / factory.org_workstream_agent_send | work_chat send and queue (Personal project and general, approval); organization-hosted send (approval); NONE for hosted queue | A when it triggers paid work |
 | Rename | agentsRename | agents.rename | work_chat rename (Personal project and general); NONE for organization-hosted chat | W |
 | Steer or stop | agentsSteer / agentsStop / orgWorkstreamAgentStop | agents.steer / agents.stop / factory.org_workstream_agent_stop | work_chat steer (Personal project and general, approval); stop (general and organization-hosted); NONE for hosted steer or Personal project stop | W/A when it triggers paid work |
-| Archive/delete | agentsArchive / agentsDelete | agents.archive / agents.delete | work_chat archive/delete (general, approval); NONE for project or organization-hosted chat | A |
+| Archive/delete | agentsArchive / agentsDelete | agents.archive / agents.delete | work_chat archive/delete (general, approval); hosted archive (desk mark after approval); NONE for hosted delete or Personal project archive/delete | A |
 
 ## Library
 
@@ -103,10 +103,10 @@ Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause
 
 - Task priority has no field in either task patch contract or control in the task editor. Factory job priority is a different object.
 - Organization removal uses the viewer archive route and can be undone with Bring back. Permanent organization purge has no desk action. Personal deletion is available for empty projects.
-- Personal tasks move between projects and the Personal unfiled space through the viewer move actions. Moving across Personal and an organization remains NO because no native task transfer exists (t-afi-task-cross-place).
+- Tasks move between projects and the viewer’s unfiled space in both Personal and organizations. Organization My space uses the signed-in viewer’s own destination and the revision-checked move. Moving across Personal and an organization remains NO because no native task transfer exists (t-afi-task-cross-place).
 - Personal task archive remains NO because the task type, persistence schema and patch have no archive field. Organization task archive uses its existing viewer capability (t-afi-task-personal-archive-store).
 - The organization standing-order viewer can stop an order. It has no permanent removal action.
-- Hosted chat rename, queue, steer, archive and delete remain NO because the server has no viewer routes for them. Hosted send may still be refused under the viewer’s spend policy.
+- Hosted chat rename, queue, steer and delete remain NO because the server has no viewer routes for them. Hosted archive uses the existing desk-local mark. Hosted send preserves the viewer’s spend policy.
 - Afi organization child-project archive does not yet offer the native dialog’s optional shortcuts to parent files (t-afi-child-archive-files).
 
 ## Native smoke prompts
@@ -118,8 +118,6 @@ Run these in a disposable project with its task list and project overview open. 
 3. “Move Confirm venue to Workshop logistics and make me the owner.” Then “Start the Venue plan.” Verify the destination link and the list of tasks in the plan approval. In an organization, try “Archive the finished task Confirm venue” and “Bring it back.”
 4. “Create a draft standing order called Morning brief for Sandbox. Every weekday at 9, summarize open tasks.” Verify that it is proposed. Switch it on, then ask “Pause Morning brief” and “Resume Morning brief.” Dismiss the resume card and verify it stays paused.
 5. “Create an empty chat named Venue review in Sandbox.” Then “Rename Venue review to Venue follow-up” and “Queue ‘Check the dates’ in Venue follow-up.” Verify that the exact words appear in the card and the message queues only after approval.
-
-For organization removal, ask “Remove Old launch from this organization” in a disposable organization project. Check that the card says Archive project and names any running tasks it will stop. Approve it and verify the project leaves the active list. Ask “Bring back Old launch” and verify the receipt opens it.
 
 These approval cards live in the current desktop window session.
 
@@ -139,6 +137,6 @@ Use disposable chats, projects, and orders. Keep the affected view open and conf
 
 1. **Organization orders:** “Draft Morning brief at 9 every weekday with a $0.75 cap.” Then ask to turn it on, pause it, edit its schedule and instructions, run it now and remove it. Verify the stop card turns it off and leaves it in the list.
 2. **General chat:** “Create a general chat named Venue review and rename it Venue follow-up.” Ask to send, queue and steer with specific words. Approve each card only for the intended chat.
-3. **Hosted chat:** “In the Workshop project, start Venue review and send ‘Check the dates.’” Open the chat from the receipt and approval card, and verify the message arrives only after approval.
-4. **Personal tasks:** “Take Draft out of Workshop.” Open the unfiled task from the receipt, then ask “Put Draft back in Workshop.” Verify both task lists and the destination link.
+3. **Hosted chat:** In an organization, “Start a chat named Venue review in My space and send ‘Check the dates.’” Open the chat from the receipt and approval card. Verify the text arrives only after approval, then ask to archive it.
+4. **Task filing:** In Personal and an organization, “Take Draft out of Workshop.” Open the unfiled task from the receipt, then ask “Put Draft back in Workshop.” Verify both task lists and the destination link.
 5. **Organization project removal:** “Remove Old launch from this organization.” Approve the archive and confirm the active list refreshes. Then ask “Bring back Old launch.”
