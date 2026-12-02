@@ -6025,3 +6025,15 @@ and an absent field means unknown.
   the opt-in signal. The desk can read engine availability, including the
   factory estimators, from the handshake. Its own local core RPCs and its
   design audit counts are desk data.
+- `org.invites.suggestions`: suggests people to invite from the operator's
+  own Slack member list. The operator connects it read only through the Afi
+  source connect flow (`source: "slack_people"`, Slack user scopes
+  `users:read,users:read.email`). This is separate from the `slack` search
+  grant, so that consent is unchanged. `org.invites.suggestions
+  {connection}` (`GET /v1/invites/suggestions`) is operator only. It answers
+  `{connected, suggestions: [{slack_id, name, email, title?,
+  member_named?}]}`, sorted by name, at most 200. Bots, app users,
+  deactivated accounts, people without an email and anyone holding an open
+  invite are left out. `member_named` flags a name a member already uses.
+  Nothing is sent; the operator invites through `factory.org_invite` as
+  before. An unreadable grant answers 502.

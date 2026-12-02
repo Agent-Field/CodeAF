@@ -74,10 +74,15 @@ func (h *Handler) afiOAuthConfig(source string) (oauth2.Config, bool) {
 			scope = "drive.readonly"
 		}
 		out.Scopes = []string{"https://www.googleapis.com/auth/" + scope}
-	case "slack":
+	case "slack", orgSlackPeopleSource:
 		out.ClientID, out.ClientSecret = c.SlackID, c.SlackSecret
 		out.Endpoint = oauth2.Endpoint{AuthURL: "https://slack.com/oauth/v2/authorize", TokenURL: "https://slack.com/api/oauth.v2.access"}
 		out.Scopes = []string{"search:read"}
+		if source == orgSlackPeopleSource {
+			// The operator's invite suggestions (people_invite_suggest.go):
+			// the workspace's member list and emails, read only.
+			out.Scopes = []string{"users:read", "users:read.email"}
+		}
 	default:
 		return out, false
 	}
@@ -103,7 +108,7 @@ func (h *Handler) afiConnectionWrite(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if body.Space != "org" || !afiOAuthSource(body.Source) && body.Source != orgDriveSource {
+	if body.Space != "org" || !afiOAuthSource(body.Source) && body.Source != orgDriveSource && body.Source != orgSlackPeopleSource {
 		h.fail(w, 422, "select mail, calendar, Slack or Drive in org space")
 		return
 	}
@@ -146,6 +151,11 @@ func (h *Handler) afiConnectionWrite(w http.ResponseWriter, r *http.Request) {
 	h.afiGrantReply(w, afiGrantView(grant, ready), err)
 }
 
+// slackSource is a source granted as a Slack user token.
+func slackSource(source string) bool {
+	return source == "slack" || source == orgSlackPeopleSource
+}
+
 func afiOAuthSource(source string) bool {
 	return source == "mail" || source == "calendar" || source == "slack"
 }
@@ -171,9 +181,10 @@ func (h *Handler) afiStartOAuth(w http.ResponseWriter, viewer, source string, re
 	h.afiOAuth.flows[state] = flow
 	h.afiOAuth.mu.Unlock()
 	options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(flow.verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent")}
-	if source == "slack" {
+	if slackSource(source) {
+		userScope := strings.Join(config.Scopes, ",")
 		config.Scopes = nil
-		options = []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("user_scope", "search:read")}
+		options = []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("user_scope", userScope)}
 	}
 	h.write(w, 200, factory.AfiConnectStart{URL: config.AuthCodeURL(state, options...), ExpiresAt: flow.expires})
 }
@@ -281,7 +292,7 @@ type afiOAuthTokenReply struct {
 func (h *Handler) afiExchange(ctx context.Context, cfg oauth2.Config, source string, data url.Values, oldScopes []string) (store.AfiSourceToken, []string, error) {
 	data.Set("client_id", cfg.ClientID)
 	data.Set("client_secret", cfg.ClientSecret)
-	if source == "slack" {
+	if slackSource(source) {
 		data.Del("code_verifier")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Endpoint.TokenURL, strings.NewReader(data.Encode()))
@@ -290,10 +301,10 @@ func (h *Handler) afiExchange(ctx context.Context, cfg oauth2.Config, source str
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var out afiOAuthTokenReply
-	if err := h.afiSourceJSON(req, &out); err != nil || out.Error != "" || source == "slack" && !out.OK {
+	if err := h.afiSourceJSON(req, &out); err != nil || out.Error != "" || slackSource(source) && !out.OK {
 		return store.AfiSourceToken{}, nil, errAfiSourceRead
 	}
-	if source == "slack" && data.Get("grant_type") == "authorization_code" {
+	if slackSource(source) && data.Get("grant_type") == "authorization_code" {
 		if out.User == nil {
 			return store.AfiSourceToken{}, nil, errAfiSourceRead
 		}
@@ -302,7 +313,7 @@ func (h *Handler) afiExchange(ctx context.Context, cfg oauth2.Config, source str
 	scopes := strings.FieldsFunc(out.Scope, func(r rune) bool { return r == ' ' || r == ',' })
 	if len(scopes) == 0 {
 		scopes = oldScopes
-		if len(scopes) == 0 && source != "slack" {
+		if len(scopes) == 0 && !slackSource(source) {
 			scopes = cfg.Scopes
 		}
 	}
