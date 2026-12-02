@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -353,7 +355,7 @@ func needsQuestion(it factory.Item) *NeedsQuestion {
 	}
 	form, options, who := factory.QuestionForm(it)
 	q := &NeedsQuestion{
-		ID: itQuestionID(it.ID), Kind: form, Text: it.Question, Options: options, WhoCanAnswer: who,
+		ID: QuestionID(it), Kind: form, Text: it.Question, Options: options, WhoCanAnswer: who,
 	}
 	if it.Question == "" && it.Asking != nil {
 		q.Text = it.Asking.Question
@@ -429,6 +431,32 @@ func firstNonBlank(v ...string) string {
 }
 
 func itQuestionID(id int) string { return fmt.Sprintf("q%d", id) }
+
+// QuestionID is the job's open question's id: the job's number and the ask's
+// own key. EACH ASK HAS ITS OWN ID, so an answer names the question the person
+// saw, not only the job: a job asks again after an answer (Plan, then Proof),
+// and a click on the later question is not the earlier one answered twice.
+// The key is what the ask is (its kind, words and stage) and when its wait
+// began, so it holds while the question stays open.
+func QuestionID(it factory.Item) string {
+	asked := struct {
+		Kind, Text, Stage string
+		Asked, Since      time.Time
+	}{Kind: it.QKind, Text: it.Question, Since: it.NeedsAt}
+	if a := it.Asking; a != nil {
+		asked.Stage, asked.Asked = a.Stage, a.At
+		if asked.Text == "" {
+			asked.Text = a.Question
+		}
+	}
+	body, _ := json.Marshal(asked)
+	return fmt.Sprintf("%s.%x", itQuestionID(it.ID), sha256.Sum256(body))[:len(itQuestionID(it.ID))+1+12]
+}
+
+// IsJobQuestionID is whether id is the job's question id without an ask's
+// key, as clients before [QuestionID] sent it: it names whichever question
+// is open.
+func IsJobQuestionID(it factory.Item, id string) bool { return id == itQuestionID(it.ID) }
 
 func spendingLimit(it factory.Item) *SpendingLimit {
 	if factory.RecoveryPaused(it) || factory.NeedsKind(it) != factory.NeedsSpendingLimit {
