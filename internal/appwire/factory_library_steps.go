@@ -13,13 +13,18 @@ import (
 // approver) and whether the library wrote it or it ships with codeaf.
 const FeatureFactoryLibrarySteps = "factory.library_steps"
 
+// FeatureFactoryLibraryStepModel says factory.library steps[] carry model:
+// the model id the library's pipeline file pins the step to.
+const FeatureFactoryLibraryStepModel = "factory.library_step_model"
+
 // FactoryLibraryStep is one step a library pipeline runs, as it runs there.
 // Kind is the stage kind (chat, check, gate, post, agentfield); Effort the
 // crew word whose model the step runs on ("" the knee); Who and Pass an
 // approve step's approver words. From is library when the library writes the
-// step's definition and built_in when it runs the shipped one. The model is
-// not a library fact: a job decides it per step (factory.StepModel), and job
-// reads carry it as steps[].runs_on.
+// step's definition and built_in when it runs the shipped one. Model is the
+// model id the library pins the step to (pipeline.Step.Model), absent when it
+// pins none; a job may still pick another per step (factory.StepModel), and
+// job reads carry what it ran on as steps[].runs_on.
 type FactoryLibraryStep struct {
 	Name      string   `json:"name"`
 	Label     string   `json:"label,omitempty"`
@@ -29,6 +34,7 @@ type FactoryLibraryStep struct {
 	Who       string   `json:"who,omitempty"`
 	Pass      string   `json:"pass,omitempty"`
 	Max       int      `json:"max,omitempty"`
+	Model     string   `json:"model,omitempty"`
 	Pipelines []string `json:"pipelines"`
 }
 
@@ -66,7 +72,7 @@ func LibrarySteps(text string, choices []FactoryLibraryChoice) []FactoryLibraryS
 			}
 			at[st.Name] = len(out)
 			out = append(out, FactoryLibraryStep{Name: st.Name, Label: strings.TrimSpace(st.Label), From: from, Kind: kind,
-				Effort: st.Effort, Who: st.Who, Pass: st.Pass, Max: st.Max, Pipelines: []string{c.Name}})
+				Effort: st.Effort, Who: st.Who, Pass: st.Pass, Max: st.Max, Model: st.Model, Pipelines: []string{c.Name}})
 		}
 	}
 	return out
@@ -74,5 +80,5 @@ func LibrarySteps(text string, choices []FactoryLibraryChoice) []FactoryLibraryS
 
 func sameStep(a, b pipeline.Step) bool {
 	return a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort &&
-		a.Fanout == b.Fanout && a.Until == b.Until && a.Max == b.Max && a.Who == b.Who && a.Pass == b.Pass && len(a.Input) == 0 && len(b.Input) == 0
+		a.Fanout == b.Fanout && a.Until == b.Until && a.Max == b.Max && a.Who == b.Who && a.Pass == b.Pass && a.Model == b.Model && len(a.Input) == 0 && len(b.Input) == 0
 }

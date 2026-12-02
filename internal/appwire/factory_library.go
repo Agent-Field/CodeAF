@@ -125,6 +125,7 @@ func withFactoryLibraryFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryLibrary)
 		hello = withFeature(hello, FeatureFactoryLibraryPipelineChanges)
 		hello = withFeature(hello, FeatureFactoryLibrarySteps)
+		hello = withFeature(hello, FeatureFactoryLibraryStepModel)
 	}
 	return hello
 }

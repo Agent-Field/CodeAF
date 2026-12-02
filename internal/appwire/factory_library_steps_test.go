@@ -22,3 +22,18 @@ func TestLibraryStepsSayEachStepsRoleAndWhereItCameFrom(t *testing.T) {
 		t.Fatal("an empty library names no steps")
 	}
 }
+
+func TestLibraryStepsCarryTheModelTheLibraryPinsAStepTo(t *testing.T) {
+	text := "pipeline:\n  triage: [reproduce, proof]\nsteps:\n  reproduce:\n    prompt: reproduce it first\n    model: deepseek/deepseek-v4.1-flash\n"
+	steps := LibrarySteps(text, []FactoryLibraryChoice{{Name: "triage", From: "library", Steps: []string{"reproduce", "proof"}}})
+	got := map[string]FactoryLibraryStep{}
+	for _, s := range steps {
+		got[s.Name] = s
+	}
+	if r := got["reproduce"]; r.Model != "deepseek/deepseek-v4.1-flash" || r.From != "library" {
+		t.Fatalf("reproduce = %+v, want the pinned model from the library", r)
+	}
+	if p := got["proof"]; p.Model != "" {
+		t.Fatalf("proof = %+v, want no model: the shipped step pins none", p)
+	}
+}

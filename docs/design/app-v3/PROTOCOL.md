@@ -3541,9 +3541,12 @@ the library writes the step's definition and `built_in` when it runs the step
 codeaf ships; `kind` is the stage kind (`chat`, `check`, `gate`, `post`,
 `agentfield`); `effort` is the crew word whose model the step runs on (absent
 for the default); `who` and `pass` are an approve step's approver words;
-`pipelines` names the library pipelines that run it. The model is not a
-library fact: a job decides it per step, and job reads carry it as
-`steps[].runs_on`. `steps` is absent for an empty library.
+`pipelines` names the library pipelines that run it. A job may pick the
+model per step, and job reads carry what it ran on as `steps[].runs_on`.
+`steps` is absent for an empty library. An engine whose hello also carries
+`factory.library_step_model` adds `model` to each `steps[]` row: the model
+id the library's pipeline file pins that step to (`model:` on the step),
+absent when it pins none.
 
 A JOB'S PIPELINE NAME RESOLVES IN ONE ORDER, for `factory.job_start
 {pipeline}`, `factory.job_create {pipeline}`, a routing rule's
