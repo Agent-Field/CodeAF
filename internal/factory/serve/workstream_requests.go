@@ -51,9 +51,10 @@ func (h *Handler) requestableWorkstreams(w http.ResponseWriter, r *http.Request)
 		if !requestableBy(v, ws) {
 			continue
 		}
-		one := api.RequestableWorkstream{ID: ws.ID, Name: ws.Name, Parent: ws.Parent, In: v.canSee(ws)}
+		one := api.RequestableWorkstream{ID: ws.ID, Name: ws.Name, Parent: ws.Parent, In: v.canSee(ws), Disposition: "everyone"}
 		if o := taskDefaultOwner(ws); o.Kind == factory.TaskOwnerPerson {
 			one.Receiver = &factory.PersonRef{ID: o.ID, Name: nameOf(o.ID)}
+			one.Disposition = "person"
 		}
 		out.Workstreams = append(out.Workstreams, one)
 	}

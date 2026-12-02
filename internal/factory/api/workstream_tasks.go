@@ -125,6 +125,11 @@ type RequestableWorkstream struct {
 	Parent   string             `json:"parent,omitempty"`
 	In       bool               `json:"in"`
 	Receiver *factory.PersonRef `json:"receiver,omitempty"`
+	// Disposition is who a request sent there lands with, by the same rule
+	// the send uses: "person" (Receiver, its owner of incoming work) or
+	// "everyone" (it goes up for anyone in the workstream to take). Hello
+	// feature requestable_disposition.
+	Disposition string `json:"disposition,omitempty" enum:"person,everyone"`
 }
 
 // RequestableWorkstreams is GET /v1/workstreams/requestable.
