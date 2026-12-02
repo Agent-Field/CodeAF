@@ -6037,3 +6037,11 @@ and an absent field means unknown.
   invite are left out. `member_named` flags a name a member already uses.
   Nothing is sent; the operator invites through `factory.org_invite` as
   before. An unreadable grant answers 502.
+- `org.canvas.writer`: the organization Writer binding for a Doc.
+  `org.canvas.writer {connection, id}` (`GET /v1/canvases/{id}/writer`)
+  answers only to someone who may edit that exact canvas. Anyone else is
+  refused exactly as an edit would be (403 or 404). It answers `{canvas,
+  editable: true, writer?: {agent, name}, draft}`. `writer` is the
+  organization roster's agent named Writer, when there is one. `draft` is an
+  unsent composer line. Nothing is granted or sent: the Writer edits through
+  the caller's own chat, with the caller's own edit right.
