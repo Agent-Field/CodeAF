@@ -28,6 +28,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
 		hello = withFeature(hello, FeatureFileChangeKind)
 	}
+	if _, ok := e.(PersonalSkillReader); ok {
+		hello = withFeature(hello, FeatureSkillsPersonalRead)
+	}
 	if _, ok := e.(AgentWorkstreamer); ok {
 		hello = withFeature(hello, FeatureAgentWorkstreamRow)
 	}
