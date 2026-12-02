@@ -78,3 +78,24 @@ func TestAttachAttestsLiveCapacityInAHeaderNeverTheBody(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachSendsCoresInAHeaderNeverTheBody(t *testing.T) {
+	header, unknown := "", error(nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get(api.WorkerCoresHeader)
+		raw, _ := io.ReadAll(r.Body)
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		var old struct {
+			Name   string `json:"name"`
+			Handle string `json:"handle"`
+		}
+		unknown = dec.Decode(&old)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"credential":"c"}`))
+	}))
+	defer server.Close()
+	if _, err := Open(server.URL, "").Worker("").Attach(context.Background(), api.WorkerAttach{Name: "n", Handle: "h", Cores: 12}); err != nil || unknown != nil || header != "12" {
+		t.Fatalf("err=%v unknown=%v header=%q", err, unknown, header)
+	}
+}

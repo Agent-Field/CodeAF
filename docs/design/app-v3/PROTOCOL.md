@@ -3153,6 +3153,12 @@ job's pull request link and the comment for its merge. Omitted fields keep
 their current values. Both comments start on. A reconnect keeps both settings.
 Questions and stuck notices are still posted.
 
+An engine whose hello carries `factory.runner_machine` sends `os` (`darwin`,
+`linux` or `windows`) and `cores` (logical CPUs) on each runner row, as the
+runner's newest attach reported them. A worker sends its cores in the
+`X-Codeaf-Worker-Cores` header, so an older factory ignores them. Absent means
+unknown.
+
 An engine whose hello carries `factory.source_week` sends `week` on the same
 rows: `{start, reads, listed, jobs, waiting}` for the UTC week that starts on
 Monday. `reads` and `listed` count the completed reads and the entries they

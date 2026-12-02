@@ -14,6 +14,7 @@ const FeatureFactoryClaimRound = "factory.claim_round"
 func withFactoryClaimRoundFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(withFeature(withFeature(hello, FeatureFactoryClaimRound), FeatureFactorySourceReads), FeatureFactorySourceWeek)
+		hello = withFeature(hello, FeatureFactoryRunnerMachine)
 	}
 	return hello
 }
@@ -25,3 +26,6 @@ const FeatureFactorySourceReads = "factory.source_reads"
 // FeatureFactorySourceWeek says a queue's sources and factory.jira_status
 // carry week: this UTC week's reads, listed entries, jobs and waiting.
 const FeatureFactorySourceWeek = "factory.source_week"
+
+// FeatureFactoryRunnerMachine says runner rows carry os and cores.
+const FeatureFactoryRunnerMachine = "factory.runner_machine"
