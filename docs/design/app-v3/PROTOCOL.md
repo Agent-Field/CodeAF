@@ -812,6 +812,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_brief_spot` | `in.FactoryJobBriefSpotParams` | `FactoryJobBriefSpot` |
 | `factory.job_brief_write` | `in.FactoryJobBriefWriteParams` | `FactoryJobBriefWritten` |
 | `factory.job_chats` | `in.FactoryJobChatsParams` | `FactoryJobChats` |
+| `factory.job_step_conversation` | `in.FactoryJobStepConversationParams` | `FactoryJobStepConversation` |
 | `factory.agentfield_run` | `in.FactoryAgentFieldRunParams` | `FactoryAgentFieldRun` |
 | `factory.agentfield_reasoners` | `in.FactoryAgentFieldReasonersParams` | `FactoryAgentFieldReasoners` |
 | `factory.foreman_open` | `in.FactoryRef` | `FactoryForeman` |
@@ -5617,9 +5618,24 @@ the job, so `factory.job` and the queue are unchanged. Only the lease holder's
 report is kept, only for a step the job has in a round it reached, and not for
 a round whose execution the factory refused. A round sent again replaces
 itself. Dropping a job, or bringing it back fresh, deletes them with its other
-conversations. A desk reads them through `factory.job_step_conversation` once
-the engine announces hello `factory.job_step_conversation`, under the job
-read's own rule on who may see the job.
+conversations.
+
+Under hello `factory.job_step_conversation`, the desk reads a kept round with
+`factory.job_step_conversation {factory, job, step, round?, cursor?}`. It
+answers `{factory, job, step, round, rounds, entries, cut?, cursor, next?}`:
+`rounds` is every kept round of the step, oldest first; `round` is the one read
+(the newest when `round` is absent); `entries` are at most 100 lines from
+`cursor`; `next` is the following page's cursor, absent at the round's end;
+`cut` is as kept. It works for any factory the desk is attached to, wherever
+the step ran, and is carried to the factory's
+`GET /v1/jobs/{id}/steps/{step}/conversation?round=&cursor=`. The factory
+answers it under the job read's own rule, exactly as the job's thread: a caller
+who may not see the job is told it does not exist. A step or round with nothing
+kept (a step that has not finished a round, or a factory too old to keep them)
+is `not_found`. A missing step, a job below 1, or a negative round or cursor is
+`bad_params`; an engine that does not serve it answers `unknown_method`.
+`factory.job_chats` still opens the step's live chat on the machine that ran
+it.
 
 ## The factory's own manager (`factory.foreman_open`)
 

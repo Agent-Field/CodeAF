@@ -2,8 +2,12 @@ package serve
 
 import (
 	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── A STEP'S CONVERSATION, KEPT WHERE THE JOB IS ──────────────────────────
@@ -68,4 +72,72 @@ func (h *Handler) keepStepConversations(id int, cs []factory.StepConversation) {
 			h.noteKept(id, fmt.Sprintf("the %s step's round %d conversation could not be kept: %s", c.Step, c.Round, err))
 		}
 	}
+}
+
+// stepConversation is GET /v1/jobs/{id}/steps/{step}/conversation: one page
+// of one kept round of the step's conversation. IT IS THE JOB'S OWN READ
+// ([Handler.findJob]): a caller who may not see the job is told it does not
+// exist, as its thread is. round picks a kept round (the newest when absent)
+// and cursor the first line of the page.
+func (h *Handler) stepConversation(w http.ResponseWriter, r *http.Request) {
+	it, ok := h.findJob(w, r)
+	if !ok {
+		return
+	}
+	step := r.PathValue("step")
+	round, err := queryCount(r, "round")
+	if err != nil {
+		h.fail(w, http.StatusBadRequest, "round is a round's number")
+		return
+	}
+	cursor, err := queryCount(r, "cursor")
+	if err != nil {
+		h.fail(w, http.StatusBadRequest, "cursor is the next value a page answered")
+		return
+	}
+	if h.config.Store == nil || strings.TrimSpace(step) == "" {
+		h.fail(w, http.StatusNotFound, "no conversation was kept for this step")
+		return
+	}
+	rounds, err := h.config.Store.StepConversationRounds(it.ID, step)
+	if h.failed(w, err) {
+		return
+	}
+	if len(rounds) == 0 {
+		h.fail(w, http.StatusNotFound, "no conversation was kept for this step")
+		return
+	}
+	if round == 0 {
+		round = rounds[len(rounds)-1]
+	}
+	c, found, err := h.config.Store.StepConversation(it.ID, step, round)
+	if h.failed(w, err) {
+		return
+	}
+	if !found {
+		h.fail(w, http.StatusNotFound, "no conversation was kept for this round")
+		return
+	}
+	page := api.StepConversationPage{Factory: h.factory, Job: it.ID, Step: step, Round: round, Rounds: rounds, Cut: c.Cut, Cursor: cursor, Entries: []factory.StepEntry{}}
+	if cursor < len(c.Entries) {
+		end := min(len(c.Entries), cursor+api.StepConversationPageMost)
+		page.Entries = append(page.Entries, c.Entries[cursor:end]...)
+		if end < len(c.Entries) {
+			page.Next = end
+		}
+	}
+	h.write(w, http.StatusOK, page)
+}
+
+// queryCount is a non-negative whole number in r's query, zero when absent.
+func queryCount(r *http.Request, name string) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s is a whole number", name)
+	}
+	return n, nil
 }
