@@ -31,3 +31,7 @@ The Work rail nests children under their parent. “Archived · N” sits below 
 ## Find an archived workstream again — Archived list, Bring back
 
 In an organization the archive is kept on its server, so “Archived · N” and the Archived list survive a refresh or a restart and include what someone else archived, limited to workstreams you belong to. Each row in the Archived list has **Bring back**, which returns it to the Work list for everyone; opening the row and choosing Bring back in More does the same. No other list (Work, the Inbox, search pickers, requests) shows an archived workstream. An engine older than this lists only what this computer archived.
+
+## Move a task between Personal and an organization
+
+Ask Afi to move the task and name its destination. Review the destination on the card and press **Move task**. The task keeps its owner and conversation. If the move is interrupted, reopen the conversation in the original space and press **Finish move**. Stop a running task before moving it. Tasks that still belong to a job, chat, or linked set stay in their project.
