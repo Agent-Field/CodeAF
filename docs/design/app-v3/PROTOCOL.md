@@ -1764,6 +1764,8 @@ stop or move it".
 | `afi.turn.undo` | `turn, chat?, objects:[{id,rev}]` | Per-object results in `{outcomes}` |
 | `afi.permissions.get` | `action` | Viewer mode, effective permission, revision and optional audit ID |
 | `afi.permissions.set` | `action, mode, rev` | Updated policy and audit ID |
+| `afi.permissions.default.get` | `action` (no `ws`) | `{mode, rev, audit_id?}`: the viewer's permission for every project without its own choice |
+| `afi.permissions.default.set` | `action, mode, rev` (no `ws`) | Updated default and audit ID |
 | `afi.preferences.get` | none | Viewer reply and runtime preferences with revision |
 | `afi.preferences.set` | `tone, brief_length, planning_model?, trust_default?, promotion_runs?, pause_seconds?, retention_days?, pause_after_runs?, rev` | Updated preferences |
 | `afi.ask_answer.quote` | `id, ask, option?, text?, approved, rev` | One-use quote ID and expiry for the viewer's exact answer |
@@ -1791,6 +1793,18 @@ were answered Not right, the order is switched off instead, with no run counted
 and no task made, and the project's activity records the pause. A finished,
 skipped, otherwise stopped or interrupted run ends the streak; a run still
 waiting or working is passed over. Orders a person wrote never pause this way.
+
+Hello `afi_permission_default` adds `afi.permissions.default.get/set`, carried
+to `GET/PUT /v1/afi/permissions/{action}`: the signed-in person's own Afi
+permission for one action in every project of the organization that has no
+choice of its own. A project without its own choice answers
+`afi.permissions.get` with the default's `mode` and `inherited: true`, keeps
+its own `rev` (0), and is enforced by that mode; saving a project's own choice
+ends the inheritance there, and changing the default never changes a project
+that has one. The default binds only that person's Afi and cannot widen
+anything: a project with no choice and no default already reads `do_it`, and
+`effective` and the spend cap are still decided per project by the person's
+rights there. The default has no `effective` of its own.
 
 Policy and preference writes send `If-Match` and use revision zero before
 the first save. The actions are `task_edits`, `spend`, `ask_answers`,

@@ -8,6 +8,18 @@ type AfiPermission struct {
 	Effective            bool     `json:"effective"`
 	Rev                  int      `json:"rev"`
 	AuditID              string   `json:"audit_id,omitempty"`
+	// Inherited says the project has no choice of its own and Mode is the
+	// person's default for every project (AfiPermissionDefault).
+	Inherited bool `json:"inherited,omitempty"`
+}
+
+// AfiPermissionDefault is a person's Afi permission for one action in every
+// project without its own choice. It has no effective reading: that is
+// decided per project, by the person's rights there.
+type AfiPermissionDefault struct {
+	Mode    string `json:"mode"`
+	Rev     int    `json:"rev"`
+	AuditID string `json:"audit_id,omitempty"`
 }
 
 type AfiPermissionSet struct {

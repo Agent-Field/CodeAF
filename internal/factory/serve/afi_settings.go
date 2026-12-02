@@ -45,6 +45,17 @@ func (h *Handler) readAfiPermission(ws, viewer, action string) (api.AfiPermissio
 	p := api.AfiPermission{Mode: "do_it"}
 	rev, err := h.config.Store.AfiSetting(ws, viewer, action, &p)
 	p.Rev = rev
+	if err != nil || rev > 0 {
+		return p, err
+	}
+	// A project without its own choice follows the person's default for
+	// every project (afi_permission_default.go); its revision stays the
+	// project's own, so a first save there still sends zero.
+	var def api.AfiPermissionDefault
+	defRev, err := h.config.Store.AfiSetting(afiDefaultWS, viewer, action, &def)
+	if err == nil && defRev > 0 {
+		p.Mode, p.Inherited = def.Mode, true
+	}
 	return p, err
 }
 
@@ -54,9 +65,7 @@ func (h *Handler) afiPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
-	switch action {
-	case afiTaskEdits, afiSpend, afiAskAnswers, afiMailDraft, afiMailFile, afiMailSend:
-	default:
+	if !afiPermissionAction(action) {
 		h.fail(w, http.StatusNotFound, "This Afi action has no policy on this server")
 		return
 	}
