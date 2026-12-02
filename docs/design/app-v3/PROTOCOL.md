@@ -3853,6 +3853,12 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
 
+Under hello `tasks.runs_on`, a task row (tasks.list, tasks.get, task events) carries
+`runs_on: {name, here?}`: the computer that took the task elsewhere (its executor's
+name), else the paired computer it was placed on, else this engine's own computer
+(`here: true`, the name `devices` shows). Absent when unknown. The worker DID stays
+in `worker` and is never shown.
+
 Under hello `role_skills` a saved role carries `skills: string[]` (names from
 `skills.catalog`, at most 32, matched case-insensitively and stored in the catalog's
 spelling; an unknown name is refused). `roles.update {skills: []}` clears them. Roles

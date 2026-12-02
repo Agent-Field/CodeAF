@@ -375,6 +375,20 @@ type Task struct {
 	// so whatever an app keeps under it (a writer's lease) is the app's to let
 	// go. Absent when the agent has no DID.
 	Worker string `json:"worker,omitempty"`
+	// RunsOn is the computer the task's work runs on, by name (hello
+	// tasks.runs_on): this computer, a paired computer it was placed on, or
+	// the computer that took it elsewhere. Absent when unknown.
+	RunsOn *TaskRunsOn `json:"runs_on,omitempty"`
+}
+
+// FeatureTasksRunsOn says task rows carry runs_on.
+const FeatureTasksRunsOn = "tasks.runs_on"
+
+// TaskRunsOn names where a task runs. Here says it is this engine's own
+// computer.
+type TaskRunsOn struct {
+	Name string `json:"name"`
+	Here bool   `json:"here,omitempty"`
 }
 
 // TaskSource is [workgraph.TaskSource]: one spelling on both wires.

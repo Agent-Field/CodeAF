@@ -23,6 +23,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"sync/atomic"
 	"time"
 
@@ -254,6 +257,7 @@ func appTaskOf(agent string, notice *session.TaskNotice, proposal bool, phase st
 		Irreversible: notice.Irreversible, YourCall: state == appwire.TaskUnverified,
 		Result: redact.Secrets(strings.TrimSpace(notice.Result)), Files: appFiles(notice.Changed), SpentUSD: appFigure(notice.CostUSD),
 		Worker: strings.TrimSpace(notice.Worker), Waiting: redact.Secrets(notice.WaitingWords()),
+		RunsOn: appTaskRunsOn(notice),
 	}
 	if notice.RetriedAs != 0 {
 		task.RetriedAs = appTaskID(agent, notice.RetriedAs)
@@ -1923,4 +1927,22 @@ func appLiveJobNotices(conv interface {
 	case <-timer.C:
 		return nil, false, nil
 	}
+}
+
+// thisComputerName is what this codeaf home calls this computer, read once.
+var thisComputerName = sync.OnceValue(func() string { return devname.Name(home.Dir()) })
+
+// appTaskRunsOn names the computer a task runs on: the computer that took it
+// elsewhere, the paired computer it was placed on, or this one.
+func appTaskRunsOn(notice *session.TaskNotice) *appwire.TaskRunsOn {
+	switch {
+	case notice.Remote != nil && strings.TrimSpace(notice.Remote.Executor.Name) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Remote.Executor.Name))}
+	case strings.TrimSpace(notice.Computer) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Computer))}
+	}
+	if name := strings.TrimSpace(thisComputerName()); name != "" {
+		return &appwire.TaskRunsOn{Name: name, Here: true}
+	}
+	return nil
 }
