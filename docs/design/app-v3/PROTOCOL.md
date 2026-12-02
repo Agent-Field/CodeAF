@@ -753,6 +753,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_order_run` | `in.OrgOrderRunParams` | `json.RawMessage` |
+| `factory.org_workstream_order_send_to_team` | `in.OrgOrderTeamSendParams` | `api.TeamStatusSent` |
 | `project.agent_pause` | `in.projectAgentPauseParams` | `api.ProjectAgentPause` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
@@ -1942,6 +1943,18 @@ task a scheduled run makes, waits on `order:<run>` "Run … now?" unless
 start-without-asking covers the budget, counts in `runs`, and leaves `next` where it
 was. It works on an order switched off. Steward only; 409 where the server cannot
 run Afi; 403 when the project's team resource policy keeps the order out.
+
+A TEAM'S REVIEWED STATUS (hello `org_order_team_send`).
+`factory.org_workstream_order_send_to_team {connection, ws, task, text}` `POST
+/v1/workstreams/{ws}/tasks/{task}/send_to_team` sends the status a standing order's
+run drafted, in the words the person approved (`text`, 1 to 32768 bytes), to every
+other member of the team that owns the workstream: `{team, sent_to, already_sent}`.
+Each member gets it as a direct message from the sender that mentions them, so it
+shows in their Inbox (`GET /v1/messages/mentions`). A person sends it, never an
+agent, and only one who may change the workstream and looks after it or owns the
+run's task (403). The task must come from a standing order and the workstream be
+team-owned (422), and the run must be done (409). Sending the same run again
+delivers nothing new: those members are in `already_sent`.
 
 AFI'S PROPOSED MOVES (hello `organize_suggest`). `crews.organize_suggest_quote
 {connection, source}` (source = the person's own space) prices one pass of the

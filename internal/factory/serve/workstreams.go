@@ -87,6 +87,7 @@ func (h *Handler) workstreamRoutes() {
 	h.workstreamDecisionRoutes()
 	h.workstreamStructureRoutes()
 	h.workstreamOrderRoutes()
+	h.teamStatusRoutes()
 	h.route("/v1/workstreams/{id}/driver", map[string]http.HandlerFunc{http.MethodPut: h.takeWorkstreamDriver, http.MethodDelete: h.dropWorkstreamDriver})
 }
 
