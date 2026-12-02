@@ -336,6 +336,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureWorkstreamTaskWontDo)
 		hello = withFeature(hello, FeatureWorkstreamTaskAskFiles)
 		hello = withFeature(hello, FeatureWorkstreamTaskSubtasks)
+		hello = withFeature(hello, FeatureWorkstreamTaskAskQuote)
 		hello = withFeature(hello, FeatureWorkstreamTaskSpend)
 		hello = withFeature(hello, FeatureWorkstreamTaskRetry)
 		hello = withFeature(hello, FeatureWorkstreamTaskRetryOnFiles)

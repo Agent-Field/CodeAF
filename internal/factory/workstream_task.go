@@ -266,6 +266,24 @@ type TaskAskOption struct {
 	Picture string `json:"picture,omitempty"`
 }
 
+// TaskAskQuote is quoted context on an Ask: the words, who said them, and the
+// place they were said (Kind one of TaskAskQuoteKinds, ID its id there, Name
+// how it reads, e.g. "Launch page"). At is when they were said, RFC 3339.
+type TaskAskQuote struct {
+	Text string `json:"text"`
+	By   string `json:"by,omitempty"`
+	Kind string `json:"kind" enum:"thread,chat,page,document,task,mail,slack"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	At   string `json:"at,omitempty"`
+}
+
+// TaskAskQuoteKinds are the places an Ask's quote can come from.
+var TaskAskQuoteKinds = []string{"thread", "chat", "page", "document", "task", "mail", "slack"}
+
+// TaskAskQuoteMost is the longest quote an Ask keeps, in characters.
+const TaskAskQuoteMost = 600
+
 // TaskAskFilesMost is how many files one Ask can name as what it is about.
 const TaskAskFilesMost = 5
 
@@ -321,6 +339,10 @@ type TaskAsk struct {
 	// task's workstream when the Ask is raised; one deleted since no longer
 	// opens and is drawn as gone.
 	Files []string `json:"files,omitempty"`
+	// Quote is the words the question came from and where they were said, as
+	// whoever raised the Ask quoted them ("Maya in the Launch page thread").
+	// It is the raiser's quotation, like Detail, not a verified record.
+	Quote *TaskAskQuote `json:"quote,omitempty"`
 	// CoveredBy is the workstream's fallback person once this Ask has waited
 	// past the rules' wait on its decider: they may answer it too, and it
 	// reaches their Inbox. FILLED AT READ TIME, never kept ([FillCoveredBy]).
@@ -1852,6 +1874,21 @@ func checkAsk(a *TaskAsk, stamp string) error {
 	}
 	for i := range a.Options {
 		a.Options[i].Picture = strings.TrimSpace(a.Options[i].Picture)
+	}
+	if q := a.Quote; q != nil {
+		q.Text, q.By, q.ID, q.Name = strings.TrimSpace(q.Text), strings.TrimSpace(q.By), strings.TrimSpace(q.ID), strings.TrimSpace(q.Name)
+		switch {
+		case q.Text == "":
+			a.Quote = nil
+		case utf8.RuneCountInString(q.Text) > TaskAskQuoteMost || len(q.By) > 120 || len(q.Name) > 200 || len(q.ID) > 200:
+			return taskInvalidf("a quote is at most %d characters", TaskAskQuoteMost)
+		case !slices.Contains(TaskAskQuoteKinds, q.Kind):
+			return taskInvalidf("a quote comes from one of %s", strings.Join(TaskAskQuoteKinds, ", "))
+		case q.At != "":
+			if _, err := time.Parse(time.RFC3339, q.At); err != nil {
+				return TaskInvalid("a quote's time is RFC 3339")
+			}
+		}
 	}
 	if a.ID == "" {
 		a.ID = "ask_" + stamp

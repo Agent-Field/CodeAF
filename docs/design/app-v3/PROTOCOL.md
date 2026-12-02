@@ -2112,6 +2112,16 @@ one-task read carries `subtasks: [{id, title, state}]`, oldest first: the
 parent's live children the reader can see under the task list's own
 repository and hidden-task rules. Deleted children are absent.
 
+With hello `workstream_task_ask_quote`, an Ask (the task's `ask` or one of
+`asks`) may carry `quote: {text, kind, by?, id?, name?, at?}`: the words the
+question came from (at most 600 characters), who said them, and where
+(`kind` one of `thread`, `chat`, `page`, `document`, `task`, `mail`,
+`slack`; `id` and `name` of that place; `at` RFC 3339). It is the raiser's
+quotation, like `detail`, and not a verified record. Passing an Ask to
+another person is the existing hand (`ask_hand {to}`); a note to the Ask's
+author is a task comment, which reaches people through "Comments for you"
+and runs no model unless it names an agent with an approved estimate.
+
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
 `ws_decisions` (`{decisions: [{id, text, by, by_name}]}`, a tool the model also holds)

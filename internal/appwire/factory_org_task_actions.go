@@ -32,6 +32,9 @@ const (
 	// FeatureWorkstreamTaskSubtasks says a task create takes parent, every
 	// task carries parent, and a one-task read carries subtasks.
 	FeatureWorkstreamTaskSubtasks = "workstream_task_subtasks"
+	// FeatureWorkstreamTaskAskQuote says an Ask may carry quote: the words it
+	// came from, who said them and where.
+	FeatureWorkstreamTaskAskQuote = "workstream_task_ask_quote"
 )
 
 type orgTaskActionParams struct {
