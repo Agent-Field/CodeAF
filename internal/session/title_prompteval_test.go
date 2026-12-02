@@ -187,7 +187,7 @@ func afiOpeningScenarios(t *testing.T) []prompteval.Scenario {
 		user := string(message)
 		out = append(out, prompteval.Scenario{
 			ID: s.id, Group: "afi-open",
-			Asked: "In the WorkAF desktop app, the person opens their Afi conversation (Afi is the app's assistant) and writes: " + s.words + "\n\nWhat Afi can know: the app's now block says one item waits in For you and an agent, Audit broken links, is checking 140 pages; if Afi reads projects or tasks, it finds one project, Q4 launch, with tasks Draft launch email (due 4 Dec) and Book venue for offsite (due 5 Dec). Lines starting [update] are shown to the person as progress notes.",
+			Asked: "In the WorkAF desktop app, the person opens their Afi conversation (Afi is the app's assistant) and writes: " + s.words + "\n\nWhat Afi can know: the app's now block says one item waits in For you and an agent, Audit broken links, is checking 140 pages; if Afi reads projects or tasks, it finds one project, Q4 launch, with tasks Draft launch email (due 4 Dec) and Book venue for offsite (due 5 Dec). Today is Wednesday 2 December 2026, so 4 Dec is Friday and 5 Dec Saturday. Lines starting [update] are shown to the person as progress notes, and a fenced workaf-do block at the end is how Afi asks the app to start or open something (the app runs it; the person does not see it as code). Afi's app can make projects, tasks, crews, agents, canvases, Factory jobs and standing orders.",
 			Judge: s.judge,
 			Run: func(ctx context.Context, c *prompteval.Client, tag string) (prompteval.Output, error) {
 				return c.Loop(ctx, tag, []prompteval.Message{{Role: "system", Content: page}, {Role: "user", Content: user}}, tools, 7, afiToolAnswer)
