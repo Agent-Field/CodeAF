@@ -147,6 +147,11 @@ type Config struct {
 	AfiBriefModel         func() string
 	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
 	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	// OrganizeSuggestRun asks the organization's model, within the approved
+	// price, where a person's unfiled chats and files belong
+	// (org_organize_suggest.go): key, model, input, price -> a JSON list of
+	// {id, to, why}, what it cost. Nil offers no proposed moves.
+	OrganizeSuggestRun func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// TextModel is the model a text call that names model runs on: the
 	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO
