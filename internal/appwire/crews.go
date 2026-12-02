@@ -133,9 +133,11 @@ type Crew struct {
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	// ArchivedAt is when a closed crew was put away; absent otherwise. The
 	// crew's state stays closed: archived is closed and listed only when asked.
-	ArchivedAt    *time.Time    `json:"archived_at,omitempty"`
-	ClosedWith    string        `json:"closed_with,omitempty"`
-	Report        string        `json:"report,omitempty"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	ClosedWith string     `json:"closed_with,omitempty"`
+	Report     string     `json:"report,omitempty"`
+	// ReportTo is where the crew's closing report goes (hello crew_report_to).
+	ReportTo      *CrewReportTo `json:"report_to,omitempty"`
 	Wrap          *CrewWrap     `json:"wrap,omitempty"`
 	Settings      CrewSettings  `json:"settings"`
 	Effective     CrewEffective `json:"effective"`
@@ -162,6 +164,15 @@ type Crew struct {
 type CrewHistoryTask struct {
 	Task  string `json:"task"`
 	Owner string `json:"owner"`
+}
+
+// CrewReportTo is where a crew's closing report lands. Kind is "inbox": the
+// report is a decision on the person, asked on the crew's manager. ID is the
+// report (the decision packet) that closed the crew, absent until one has.
+type CrewReportTo struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // CrewReportsTo is the manager a member answers to.

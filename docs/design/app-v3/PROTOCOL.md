@@ -6050,6 +6050,13 @@ Entries for hello words added by lane w2. Append below this line only.
   for agent calls; 404 for an unknown team). Each project must also be one the
   caller may see; private, archived and personal-space projects and hidden
   tasks are left out. It is read-only.
+- Hello `crew_report_to`: every crew on `crews.list` and `crews.get` carries
+  `report_to: {kind, id?, name?}`, where its closing report goes. Today `kind`
+  is always `inbox` and `name` is `you`: a closing report is a decision on the
+  person, asked on the crew's manager. `id` is the closing report (decision
+  packet) that closed the crew, the same string as `report`; it is absent
+  until a report has closed it, and on a crew disbanded by hand. It is
+  read-only; the engine has no other destination to set.
 
 ### big-work3 lane w3
 

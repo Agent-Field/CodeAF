@@ -53,6 +53,11 @@ func init() {
 			// members and the operator (serve/team_order_runs.go).
 			hello = withFeature(hello, FeatureOrgTeamOrderRuns)
 		}
+		if _, ok := e.(Crewer); ok {
+			// A crew read says where its closing report goes
+			// (crews[].report_to, cmd/codeaf/appcrews.go crewView).
+			hello = withFeature(hello, "crew_report_to")
+		}
 		return hello
 	})
 }
