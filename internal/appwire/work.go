@@ -62,6 +62,11 @@ type FileChange struct {
 	Path string `json:"path"`
 	Add  int    `json:"add"`
 	Del  int    `json:"del"`
+	// Change is what happened to the file as a whole: "added", "changed",
+	// "moved" or "deleted", from the record of the change itself. ABSENT IS
+	// UNKNOWN: a list of bare changed paths never says. Hello feature
+	// tasks.file_change_kind.
+	Change string `json:"change,omitempty" enum:"added,changed,moved,deleted"`
 }
 
 // TaskNote is one note on a task's page, who said it, and the step it was read

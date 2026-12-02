@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/skills"
 )
 
 func (h *Handler) orgSkillRoutes() {
@@ -60,6 +61,7 @@ func (h *Handler) provisionedSkills() ([]api.OrgSkill, error) {
 			return nil, invalid
 		}
 		row.Source = "organization"
+		row.Description = skills.Description(row.Body)
 		// The manifest contains the bytes. A name never grants access to disk.
 		row.Files = slices.AppendSeq([]string{}, maps.Keys(row.SupportingFiles))
 		for _, name := range row.Files {
@@ -81,7 +83,7 @@ func (h *Handler) listOrgSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor := r.URL.Query().Get("cursor")
-	out := api.OrgSkillCatalog{Skills: []api.OrgSkillSummary{}}
+	out := api.OrgSkillCatalog{Skills: []api.OrgSkillSummary{}, Total: len(rows)}
 	const pageSize = 50
 	for _, row := range rows {
 		if row.ID <= cursor {

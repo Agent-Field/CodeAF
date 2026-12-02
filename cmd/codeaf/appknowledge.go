@@ -44,19 +44,25 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	if err != nil {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
-	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	if excluded, err := b.library().Excluded(); err == nil {
+		r.ExcludedChats = excluded
+	}
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
 		cancel()
 		if e == nil {
-			n := 0
+			n, jobs := 0, 0
 			for _, j := range journals {
 				if !j.Job {
 					n++
+				} else {
+					jobs++
 				}
 			}
 			r.SavedChats = &n
+			r.Inputs = appKnowledgeInputs(n, jobs, s.Build.Imported)
 		}
 	}
 	for _, p := range s.Pages {
@@ -296,8 +302,18 @@ func (b *appBackend) watchLibrary() {
 // from chats and jobs" off, the words are still kept and written into the
 // Library, and nothing else is read.
 func (b *appBackend) KnowledgeCapture(p appwire.KnowledgeCapture) error {
+	if p.File != nil && p.Upload != nil {
+		return appwire.Errorf(appwire.CodeBadParams, "Add one file at a time")
+	}
 	if p.File != nil {
 		return b.captureWorkstreamFile(*p.File, p.Text)
+	}
+	if p.Upload != nil {
+		source, err := uploadSource(*p.Upload, p.Text, b.now())
+		if err != nil {
+			return err
+		}
+		return b.keepInLibrary(source)
 	}
 	before := ""
 	for n := 0; n < 10; n++ {
@@ -404,4 +420,32 @@ func workstreamFileSource(source string) (appwire.KnowledgeFile, bool) {
 		return appwire.KnowledgeFile{}, false
 	}
 	return appwire.KnowledgeFile{Workstream: rest[:slash], ID: rest[slash+1:]}, true
+}
+
+// appKnowledgeInputs is the eligible input count by source, in a fixed order.
+func appKnowledgeInputs(chats, jobs, imported int) []appwire.KnowledgeInput {
+	return []appwire.KnowledgeInput{{Source: "chat", Count: chats}, {Source: "job", Count: jobs}, {Source: "imported", Count: imported}}
+}
+
+// uploadSource is a file from the person's disk as a Library source: its name
+// and words, keyed by their hash, so adding the same file twice is one source.
+func uploadSource(up appwire.KnowledgeUpload, text string, at time.Time) (knowledge.Source, error) {
+	name := strings.TrimSpace(up.Name)
+	if name == "" || len(name) > 255 || strings.ContainsAny(name, "/\\") || strings.TrimSpace(text) == "" {
+		return knowledge.Source{}, appwire.Errorf(appwire.CodeBadParams, "Choose a file by its name, with its words")
+	}
+	words := name + "\n\n" + text
+	sum := sha256.Sum256([]byte(words))
+	return knowledge.Source{ID: fmt.Sprintf("%s%x", knowledge.UploadSourcePrefix, sum[:12]), Session: "upload:" + name, Text: words,
+		TS: at.UTC().Format(time.RFC3339Nano), Role: "user", Kind: knowledge.KindUpload, Name: name}, nil
+}
+
+// KnowledgeExclude marks one chat as never read by learning, or reads it again.
+func (b *appBackend) KnowledgeExclude(chat string, exclude bool) (appwire.KnowledgeExclusion, error) {
+	out, err := b.library().SetExcluded(chat, exclude)
+	if err != nil {
+		return appwire.KnowledgeExclusion{}, libraryError(err)
+	}
+	b.libraryChanged()
+	return appwire.KnowledgeExclusion{Excluded: out}, nil
 }

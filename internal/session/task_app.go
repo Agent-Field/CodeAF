@@ -73,6 +73,9 @@ type AppTaskView struct {
 	// on. "" is unknown for each. They need no log read, so a list carries them
 	// as cheaply as a page does (task_app_runs.go, [appRunFacts]).
 	RunProgram, Ending, Branch string
+	// Home and HomeSha are the root checkout's branch and commit when the task
+	// branch was cut, copied from the task node's own record; "" is unknown.
+	Home, HomeSha string
 }
 type AppTaskNote struct {
 	Direction uint64 `json:"direction,omitempty"`
@@ -154,6 +157,22 @@ type AppQuickFile struct {
 	Path, BeforeHash, AfterHash string
 	// Added and Removed are this file's own changed lines.
 	Added, Removed int
+	// Change is what happened to the file as a whole, read off the capture's
+	// own before/after existence: "added", "deleted" or "changed".
+	Change string
+}
+
+// quickChange is a captured file's change kind from whether it existed
+// before and after; a capture records no rename, so "moved" never comes from
+// here.
+func quickChange(before, after bool) string {
+	switch {
+	case !before && after:
+		return "added"
+	case before && !after:
+		return "deleted"
+	}
+	return "changed"
 }
 
 // AppActionProposalModel is the proposal card's Change model: it moves one
@@ -352,6 +371,7 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		if len(view.Files) == 0 {
 			view.Files = append([]string{}, node.wrote...)
 		}
+		view.Home, view.HomeSha = node.Home, node.HomeSha
 		journal := node.journal
 		graph.mu.Unlock()
 		view.WorkLog = appTaskWorkLog(view.WorkLog, journal)
@@ -783,7 +803,7 @@ func (a *Agent) AppQuickTasks() ([]AppQuickTaskView, error) {
 		view := AppQuickTaskView{ID: strconv.FormatUint(id, 10), Title: node.spec.title, State: state, Grew: quick.grew, Version: node.app.Version + 1, Files: []AppQuickFile{}}
 		for _, c := range quick.captures {
 			added, removed := quickLineChanges(c.Before, c.After)
-			view.Files = append(view.Files, AppQuickFile{Path: c.Path, BeforeHash: quickHash(c.Before, c.BeforeExists), AfterHash: quickHash(c.After, c.AfterExists), Added: added, Removed: removed})
+			view.Files = append(view.Files, AppQuickFile{Path: c.Path, BeforeHash: quickHash(c.Before, c.BeforeExists), AfterHash: quickHash(c.After, c.AfterExists), Added: added, Removed: removed, Change: quickChange(c.BeforeExists, c.AfterExists)})
 			view.Added += added
 			view.Removed += removed
 		}

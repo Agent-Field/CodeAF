@@ -82,14 +82,22 @@ func taskSpendCap(ws factory.OrgWorkstream) float64 {
 }
 
 // overBudget is whether ws, with spent more from a run not yet posted, has
-// reached its budget.
+// reached its budget or its owning team's weekly limit.
 func (h *Handler) overBudget(wsID string, spent float64) bool {
 	st := h.config.Store
 	if st == nil {
 		return false
 	}
 	ws, ok, err := st.Workstream(wsID)
-	if err != nil || !ok || ws.BudgetUSD == nil {
+	if err != nil || !ok {
+		return false
+	}
+	// The team that owns the project caps it too: its weekly limit is read
+	// wherever a project's budget is.
+	if h.teamOverLimit(ws, spent) {
+		return true
+	}
+	if ws.BudgetUSD == nil {
 		return false
 	}
 	all, err := st.WorkstreamSpend()

@@ -302,8 +302,8 @@ func validateCapture(s Source) error {
 	}
 	// A workstream file a person chose to keep is theirs to vouch for, whoever
 	// wrote it, so it is a user source with its own kind.
-	if s.Role == "user" && s.Kind == KindWorkstreamFile {
-		expected = KindWorkstreamFile
+	if s.Role == "user" && (s.Kind == KindWorkstreamFile || s.Kind == KindUpload) {
+		expected = s.Kind
 	}
 	if s.Kind != "" && s.Kind != expected {
 		return errors.New("knowledge source kind does not match role")
@@ -406,6 +406,10 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	snapshot.CostUSD = number(status["cost_usd"])
 	snapshot.Model = v.model()
 	snapshot.Build = BuildStatus{Phase: BuildPhase(textValue(job["phase"])), Chats: int(number(job["chats"])), Imported: int(number(job["imported"])), Sources: totalSources, Problems: int(number(job["problems"])), Error: textValue(job["error"])}
+	if at, err := time.Parse(time.RFC3339Nano, textValue(job["finished_at"])); err == nil {
+		at = at.UTC()
+		snapshot.Build.FinishedAt = &at
+	}
 	if snapshot.Enabled {
 		snapshot.Build.NextRunAt = nextBuildRun(v.root)
 	}

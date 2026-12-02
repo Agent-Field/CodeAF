@@ -41,6 +41,9 @@ type OrgInviteNewParams struct {
 	Name        string   `json:"name,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
+	// Guest admits the person to Workstreams only, never to the organization.
+	// Hello factory.org_guest_invite.
+	Guest bool `json:"guest,omitempty"`
 }
 
 // OrgInviteParams names one invite.
@@ -110,8 +113,14 @@ func init() {
 				return OrgRequest{}, err
 			}
 		}
-		return OrgRequest{Method: http.MethodPost, Path: "/v1/invites", Body: map[string]any{
-			"email": p.Email, "name": p.Name, "team": p.Team, "workstreams": nonNil(p.Workstreams)}}, nil
+		if p.Guest && (len(p.Workstreams) == 0 || p.Team != "") {
+			return OrgRequest{}, Errorf(CodeBadParams, "a guest is invited to at least one project and to no team")
+		}
+		body := map[string]any{"email": p.Email, "name": p.Name, "team": p.Team, "workstreams": nonNil(p.Workstreams)}
+		if p.Guest {
+			body["guest"] = true
+		}
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/invites", Body: body}, nil
 	})
 	methods["factory.org_invite_resend"] = orgMethod[OrgInviteParams, OrgInviteMade]("factory.org_invite_resend", func(p OrgInviteParams) (OrgRequest, error) {
 		path, err := orgInvitePath(p.ID)

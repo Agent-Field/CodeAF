@@ -75,15 +75,39 @@ type OrgOrderCreateParams struct {
 	// WordsBy is "afi" when the desk's Afi wrote what the order does: it
 	// only ever lowers trust in those words (OrgTaskCreateParams.WordsBy).
 	WordsBy string `json:"words_by,omitempty"`
+	// On false makes the order switched off (hello "org_order_edit"); absent
+	// or true, it runs.
+	On *bool `json:"on,omitempty"`
 }
 
-// OrgOrderUpdateParams switches an order on or off, at the rev it was read.
+// OrgOrderEdit is what an edit replaces: title, schedule, brief and budget.
+type OrgOrderEdit struct {
+	Title           string  `json:"title,omitempty"`
+	When            string  `json:"when"`
+	Zone            string  `json:"zone,omitempty"`
+	Does            string  `json:"does"`
+	BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
+	WordsBy         string  `json:"words_by,omitempty"`
+}
+
+// OrgOrderUpdateParams switches an order on or off, or (hello
+// "org_order_edit") edits it, at the rev it was read: exactly one of On and
+// Edit.
 type OrgOrderUpdateParams struct {
+	OrgConn
+	WS   string        `json:"ws"`
+	ID   string        `json:"id"`
+	Rev  int           `json:"rev"`
+	On   *bool         `json:"on"`
+	Edit *OrgOrderEdit `json:"edit,omitempty"`
+}
+
+// OrgOrderRunParams runs one order now, at the rev it was read.
+type OrgOrderRunParams struct {
 	OrgConn
 	WS  string `json:"ws"`
 	ID  string `json:"id"`
 	Rev int    `json:"rev"`
-	On  *bool  `json:"on"`
 }
 
 // OrgOrderTrustParams changes approval policy at the revision last read.
@@ -185,7 +209,8 @@ func init() {
 			Does            string  `json:"does"`
 			BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
 			WordsBy         string  `json:"words_by,omitempty"`
-		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy)}}, nil
+			On              *bool   `json:"on,omitempty"`
+		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On}}, nil
 	})
 	methods["factory.org_workstream_order_update"] = orgMethod[OrgOrderUpdateParams, OrgOrder]("factory.org_workstream_order_update", func(p OrgOrderUpdateParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)
@@ -196,10 +221,27 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		if p.On == nil {
-			return OrgRequest{}, Errorf(CodeBadParams, "on says whether it runs")
+		if (p.On == nil) == (p.Edit == nil) {
+			return OrgRequest{}, Errorf(CodeBadParams, "on says whether it runs; edit changes what it does; send one")
+		}
+		if p.Edit != nil {
+			return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]any{"edit": p.Edit}, IfMatch: rev}, nil
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]bool{"on": *p.On}, IfMatch: rev}, nil
+	})
+	// factory.org_workstream_order_run runs an order once, now (hello
+	// "org_order_run"): only an order with a budget per run, which bounds
+	// the run, and at the revision read.
+	methods["factory.org_workstream_order_run"] = orgMethod[OrgOrderRunParams, json.RawMessage]("factory.org_workstream_order_run", func(p OrgOrderRunParams) (OrgRequest, error) {
+		path, err := orgOrderPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		rev, err := orgRev(p.Rev, false)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/run", Body: struct{}{}, IfMatch: rev}, nil
 	})
 	methods["factory.org_workstream_order_delete"] = orgMethod[OrgOrderParams, Empty]("factory.org_workstream_order_delete", func(p OrgOrderParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)

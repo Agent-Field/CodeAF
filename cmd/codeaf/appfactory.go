@@ -1496,7 +1496,7 @@ func (h *appFactoryHub) accessWith(ctx context.Context, caller, link string, ask
 	if l := h.links[key]; l != nil {
 		l.expires = h.now().Add(appFactoryFlowLife)
 	}
-	if verb == "cancel" {
+	if verb == "cancel" || verb == "decline" {
 		delete(h.links, key)
 	}
 	if joined && granted != "" {

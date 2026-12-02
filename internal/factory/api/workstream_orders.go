@@ -44,3 +44,10 @@ type WorkstreamOrders struct {
 type WorkstreamOrderEvents struct {
 	Events []factory.WorkstreamOrderTrustEvent `json:"events"`
 }
+
+// WorkstreamOrderRun is POST /v1/workstreams/{id}/orders/{oid}/run: the order
+// after the run was counted, and the task the run made.
+type WorkstreamOrderRun struct {
+	Order WorkstreamOrder `json:"order"`
+	Task  string          `json:"task"`
+}

@@ -110,3 +110,20 @@ func (h *Handler) orgModelKey() string {
 	key, _ := h.config.Store.OrgKey(modelsource.DefaultID)
 	return key
 }
+
+// orgModelProviders names the providers the organization holds a key for,
+// for a matched access link's preview: names only, never a key or its tail.
+func (h *Handler) orgModelProviders() []string {
+	if h.config.Store == nil {
+		return nil
+	}
+	keys, err := h.config.Store.OrgKeys()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, k := range keys {
+		out = append(out, k.Provider)
+	}
+	return out
+}

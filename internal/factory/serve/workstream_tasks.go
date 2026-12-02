@@ -150,15 +150,57 @@ func (h *Handler) workstreamJobs(r *http.Request, ws factory.OrgWorkstream) (map
 // each job as a task (its overlay applied), oldest first. A job's overlay whose
 // job left the workstream is not shown.
 func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factory.WorkstreamTask, error) {
+	jobs, err := h.workstreamJobs(r, ws)
+	if err != nil {
+		return nil, err
+	}
+	return h.readTasksWith(ws, jobs)
+}
+
+// jobsByWorkstream is every job the caller may see, by its workstream: the
+// jobs [Handler.workstreamJobs] answers for each workstream, read from the
+// floor once for a reader that walks many workstreams.
+func (h *Handler) jobsByWorkstream(r *http.Request) (map[string]map[int]factory.Item, error) {
+	items, err := h.config.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	member, err := h.config.Store.JobWorkstreams()
+	if err != nil {
+		return nil, err
+	}
+	sight := h.jobSight(r)
+	repos := map[string]bool{}
+	out := map[string]map[int]factory.Item{}
+	for _, it := range items {
+		repo := itemRepo(it)
+		visible, known := repos[repo]
+		if !known {
+			visible = h.repoVisible(r, repo)
+			repos[repo] = visible
+		}
+		if !visible || !sight(it) {
+			continue
+		}
+		ws := h.jobWorkstreamOf(it, member)
+		if out[ws] == nil {
+			out[ws] = map[int]factory.Item{}
+		}
+		out[ws][it.ID] = it
+	}
+	return out, nil
+}
+
+// readTasksWith is readTasks with ws's jobs already read.
+func (h *Handler) readTasksWith(ws factory.OrgWorkstream, jobs map[int]factory.Item) ([]factory.WorkstreamTask, error) {
+	if jobs == nil {
+		jobs = map[int]factory.Item{}
+	}
 	hidden, err := h.config.Store.HiddenTaskIDs(ws.ID)
 	if err != nil {
 		return nil, err
 	}
 	kept, err := h.config.Store.WorkstreamTasks(ws.ID)
-	if err != nil {
-		return nil, err
-	}
-	jobs, err := h.workstreamJobs(r, ws)
 	if err != nil {
 		return nil, err
 	}

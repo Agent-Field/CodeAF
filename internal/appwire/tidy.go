@@ -40,10 +40,14 @@ const (
 type Hit struct {
 	// Role is the recorded conversation role. ToolName is the recorded tool
 	// name, when known. Other result groups omit both.
-	Role       string             `json:"role,omitempty"`
-	ToolName   string             `json:"tool_name,omitempty"`
-	Kind       string             `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
-	ID         string             `json:"id"`
+	Role     string `json:"role,omitempty"`
+	ToolName string `json:"tool_name,omitempty"`
+	Kind     string `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
+	ID       string `json:"id"`
+	// Entry is the agents.entries id a message hit's row was posted from, on
+	// a chat this computer reads locally, where the record proves it. Hello
+	// word `search.message_entry`.
+	Entry      string             `json:"entry,omitempty"`
 	Agent      string             `json:"agent,omitempty"`
 	Title      string             `json:"title"`
 	Excerpt    string             `json:"excerpt,omitempty"`

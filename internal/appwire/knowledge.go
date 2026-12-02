@@ -35,17 +35,34 @@ type KnowledgeHead struct {
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
-	NextRunAt *time.Time           `json:"next_run_at,omitempty"`
-	Phase     knowledge.BuildPhase `json:"phase"`
-	Chats     int                  `json:"chats"`
-	Imported  int                  `json:"imported"`
-	Sources   int                  `json:"sources"`
-	Problems  int                  `json:"problems"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	// FinishedAt is when the last build ended; absent before one recorded it
+	// (hello "knowledge.build_finished_at").
+	FinishedAt *time.Time           `json:"finished_at,omitempty"`
+	Phase      knowledge.BuildPhase `json:"phase"`
+	Chats      int                  `json:"chats"`
+	Imported   int                  `json:"imported"`
+	Sources    int                  `json:"sources"`
+	Problems   int                  `json:"problems"`
 }
+// KnowledgeInput is one source's eligible input count.
+type KnowledgeInput struct {
+	Source string `json:"source" enum:"chat,job,imported"`
+	Count  int    `json:"count"`
+}
+
 type KnowledgeSnapshot struct {
 	Collections []knowledge.Collection `json:"collections,omitempty"`
 	CanRename   bool                   `json:"can_rename"`
 	SavedChats  *int                   `json:"saved_chats,omitempty"`
+	// Inputs is what learning would read if it were turned on, by source:
+	// "chat" (saved chats), "job" (Factory job and task journals) and
+	// "imported" (files and passages kept on purpose). Sent with saved_chats,
+	// while learning is off. Hello feature knowledge.inputs_by_source.
+	Inputs []KnowledgeInput `json:"inputs,omitempty"`
+	// ExcludedChats are the chats the person told learning never to read
+	// (knowledge.exclude). Hello feature knowledge.exclusions.
+	ExcludedChats []string `json:"excluded_chats,omitempty"`
 	Revision    string                 `json:"revision"`
 	Enabled     bool                   `json:"enabled"`
 	Build       KnowledgeBuild         `json:"build"`
@@ -55,6 +72,10 @@ type KnowledgeSnapshot struct {
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`
+	// Accepted answers a knowledge.edit that asked for accept: the edited
+	// revision was accepted in the same call. Hello feature
+	// knowledge.edit_accept.
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 // KnowledgeCapture keeps words in the Library. Its first form is a passage
@@ -67,7 +88,28 @@ type KnowledgeCapture struct {
 	Message string         `json:"message,omitempty"`
 	Text    string         `json:"text"`
 	File    *KnowledgeFile `json:"file,omitempty"`
+	// Upload is the third form: a file the person chose from their own disk,
+	// by its name, with its words in Text. The engine keeps the name and the
+	// words, never a path. Hello feature knowledge.capture_upload.
+	Upload *KnowledgeUpload `json:"upload,omitempty"`
 }
+
+// KnowledgeUpload names a file added from disk.
+type KnowledgeUpload struct {
+	Name string `json:"name"`
+}
+
+// FeatureKnowledgeCaptureUpload names an engine whose knowledge.capture
+// takes the upload form.
+const FeatureKnowledgeCaptureUpload = "knowledge.capture_upload"
+
+// FeatureKnowledgeConflictAroseAt names an engine whose page reads give each
+// conflict arose_at.
+const FeatureKnowledgeConflictAroseAt = "knowledge.conflict_arose_at"
+
+// FeatureKnowledgeMapEditedAt names an engine whose snapshot collections
+// carry map_edited_at.
+const FeatureKnowledgeMapEditedAt = "knowledge.map_edited_at"
 
 // KnowledgeFile names a workstream file: the desk's workstream address (a
 // Personal id, or org:<connection>/<id>), the file's id and its name.
@@ -114,6 +156,12 @@ type KnowledgeMutation struct {
 	ID       string `json:"id"`
 	Revision string `json:"revision"`
 	Markdown string `json:"markdown"`
+	// Accept, on knowledge.edit only, accepts the learned page AT THE
+	// REVISION THE EDIT WROTE, so nothing that lands between the two is
+	// accepted unseen. The edit is saved first; if the acceptance is refused
+	// (the page changed again, or it holds an unresolved conflict) the call
+	// fails and the edit stays.
+	Accept bool `json:"accept,omitempty"`
 }
 type KnowledgeRename struct {
 	ID       string `json:"id"`
@@ -156,9 +204,23 @@ type knowledgeFileSearch interface {
 	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
 }
 
+// FeatureKnowledgeBuildFinishedAt says knowledge.snapshot's build carries
+// finished_at, when the last build ended.
+const FeatureKnowledgeBuildFinishedAt = "knowledge.build_finished_at"
+
+// FeatureKnowledgeEditAccept names an engine whose knowledge.edit takes
+// accept.
+const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
+
+// FeatureKnowledgeInputsBySource names an engine whose snapshot carries
+// inputs while learning is off.
+const FeatureKnowledgeInputsBySource = "knowledge.inputs_by_source"
+
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(h, FeatureKnowledgeRecallEstimate)
+		h = withFeature(h, FeatureKnowledgeRecallRead)
+		h = withFeature(h, FeatureKnowledgeRecallSpans)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)
@@ -168,9 +230,20 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	}
 	if _, ok := e.(KnowledgePersonal); ok {
 		h = withFeature(h, FeatureKnowledgePersonal)
+		if _, lib := e.(KnowledgeLibrary); lib {
+			h = withFeature(h, FeatureKnowledgeEditAccept)
+		}
 	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
+		h = withFeature(h, FeatureKnowledgeBuildFinishedAt)
+		h = withFeature(h, FeatureKnowledgeInputsBySource)
+		h = withFeature(h, FeatureKnowledgeCaptureUpload)
+		h = withFeature(h, FeatureKnowledgeConflictAroseAt)
+		h = withFeature(h, FeatureKnowledgeMapEditedAt)
+		if _, ok := e.(KnowledgeExcluder); ok {
+			h = withFeature(h, FeatureKnowledgeExclusions)
+		}
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
@@ -214,6 +287,15 @@ func init() {
 		return &hits, err
 	})
 	methods["knowledge.capture"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeCapture) (*Empty, error) {
+		if p.Upload != nil {
+			if p.File != nil || p.Chat != "" || p.Message != "" || strings.TrimSpace(p.Upload.Name) == "" || len(p.Upload.Name) > 255 {
+				return nil, Errorf(CodeBadParams, "Choose one file from your computer by its name")
+			}
+			if strings.TrimSpace(p.Text) == "" || len(p.Text) > MaxKnowledgeCaptureFile {
+				return nil, Errorf(CodeBadParams, "Choose a file with words in it, under %d characters", MaxKnowledgeCaptureFile)
+			}
+			return done(l.KnowledgeCapture(p))
+		}
 		if p.File != nil {
 			if p.Chat != "" || p.Message != "" || p.File.Workstream == "" || p.File.ID == "" || len(p.File.Workstream) > 256 || len(p.File.ID) > 256 || len(p.File.Name) > 512 {
 				return nil, Errorf(CodeBadParams, "Choose a file in a workstream")
@@ -272,8 +354,22 @@ func init() {
 		if p.Revision == "" {
 			return nil, Errorf(CodeBadParams, "A page revision is required")
 		}
+		if p.Accept {
+			if _, ok := l.(KnowledgePersonal); !ok {
+				return nil, Errorf(CodeUnknownMethod, "this engine cannot accept a Library page")
+			}
+		}
 		r, e := l.KnowledgeEdit(p)
-		return &r, e
+		if e != nil || !p.Accept {
+			return &r, e
+		}
+		_, e = l.(KnowledgePersonal).KnowledgeReview(knowledge.ReviewRequest{Decision: knowledge.ReviewAccepted,
+			Pages: []knowledge.ReviewTarget{{ID: p.ID, Revision: r.Revision}}})
+		if e != nil {
+			return nil, e
+		}
+		r.Accepted = true
+		return &r, nil
 	})
 	methods["knowledge.rename"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeRename) (*KnowledgeRevision, error) {
 		if e := needID("knowledge.rename", p.ID); e != nil {

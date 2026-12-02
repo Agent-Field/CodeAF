@@ -260,6 +260,7 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 	withStructure(&out, ws, v)
 	if out.MyRole != "" {
 		out.Glyph, out.Color = ws.Glyph, ws.Color
+		out.ReviewOn = ws.ReviewOn
 	}
 	if out.MyRole == "" {
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}

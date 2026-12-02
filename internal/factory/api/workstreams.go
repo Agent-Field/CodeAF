@@ -247,11 +247,13 @@ type WorkstreamAppearance struct {
 // WorkstreamPatch is PATCH /v1/workstreams/{id}'s body: any subset, and an
 // array that is sent replaces the one kept.
 type WorkstreamPatch struct {
-	FoldInto  string                `json:"fold_into,omitempty"`
-	Unfold    string                `json:"unfold,omitempty"`
-	Name      *string               `json:"name,omitempty"`
-	Purpose   *string               `json:"purpose,omitempty"`
-	Stage     *string               `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the review day (YYYY-MM-DD); "" clears it.
+	ReviewOn  *string               `json:"review_on,omitempty"`
 	Pages     *[]WorkstreamPage     `json:"pages,omitempty"`
 	Decisions *[]WorkstreamDecision `json:"decisions,omitempty"`
 	Sources   *[]WorkstreamSource   `json:"sources,omitempty"`
@@ -266,8 +268,6 @@ type WorkstreamPatch struct {
 	Rules   *WorkstreamRules `json:"rules,omitempty"`
 	Steward *string          `json:"steward,omitempty"`
 	Parent  *string          `json:"parent,omitempty"`
-	// ReviewOn sets the next review date (YYYY-MM-DD); "" clears it.
-	ReviewOn *string `json:"review_on,omitempty"`
 }
 
 // WorkstreamSharesPut is PUT /v1/workstreams/{id}/shares's body, and it lands

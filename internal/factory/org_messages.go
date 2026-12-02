@@ -35,7 +35,14 @@ type OrgMentionNotification struct {
 	Cursor    int    `json:"cursor"`
 	MessageID string `json:"message_id"`
 	Sender    string `json:"sender"`
+	// Chat is set when the mention was made in a chat (POST
+	// /v1/resources/chat/{id}/mentions): the chat to open; MessageID is then
+	// "chat:<chat>:<message>".
+	Chat string `json:"chat,omitempty"`
 }
+
+// ChatMentionPrefix starts the message id of a mention made in a chat.
+const ChatMentionPrefix = "chat:"
 
 type OrgMentionInbox struct {
 	Notifications []OrgMentionNotification `json:"notifications"`

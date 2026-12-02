@@ -84,10 +84,19 @@ type OrgTeam struct {
 	Members   []string `json:"members"`
 	CreatedAt string   `json:"created_at,omitempty"`
 	UpdatedAt string   `json:"updated_at,omitempty"`
-	// Lead is the member who leads the team and CreatedBy the handle that
-	// made it, each absent when none or not known (hello factory.team_lead).
-	Lead      string `json:"lead,omitempty"`
-	CreatedBy string `json:"created_by,omitempty"`
+	// CreatedBy, Description and Lead (hello "org_team_about"): who made the
+	// team, its one line, and the member who leads it.
+	CreatedBy   string `json:"created_by,omitempty"`
+	Description string `json:"description,omitempty"`
+	Lead        string `json:"lead,omitempty"`
+}
+
+// OrgTeamAboutParams sets one team's description and lead (factory.team_about_set).
+type OrgTeamAboutParams struct {
+	OrgConn
+	Team        string `json:"team"`
+	Description string `json:"description"`
+	Lead        string `json:"lead"`
 }
 
 // OrgTeams is factory.teams's answer: every team in the organization.
@@ -316,11 +325,14 @@ type OrgWorkstreamCreateParams struct {
 // OrgWorkstreamPatch is any subset of a workstream's fields. A list sent
 // replaces the list kept, and [] empties it; a field left out is unchanged.
 type OrgWorkstreamPatch struct {
-	FoldInto  string         `json:"fold_into,omitempty"`
-	Unfold    string         `json:"unfold,omitempty"`
-	Name      *string        `json:"name,omitempty"`
-	Purpose   *string        `json:"purpose,omitempty"`
-	Stage     *string        `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the review day (YYYY-MM-DD); "" clears it. Hello
+	// feature workstream_review_on.
+	ReviewOn  *string        `json:"review_on,omitempty"`
 	Pages     *[]OrgPage     `json:"pages,omitempty"`
 	Decisions *[]OrgDecision `json:"decisions,omitempty"`
 	Sources   *[]OrgSource   `json:"sources,omitempty"`
@@ -333,9 +345,6 @@ type OrgWorkstreamPatch struct {
 	Rules   *OrgWorkstreamRules `json:"rules,omitempty"`
 	Steward *string             `json:"steward,omitempty"`
 	Parent  *string             `json:"parent,omitempty"`
-	// ReviewOn sets the next review date (YYYY-MM-DD); "" clears it (hello
-	// workstream_review_on).
-	ReviewOn *string `json:"review_on,omitempty"`
 }
 
 // OrgWorkstreamUpdateParams is a patch guarded by the rev it was read at.
@@ -555,6 +564,8 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgIdentityLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgKnowledgeRecall)
+		hello = withFeature(hello, FeatureKnowledgeRecallRead)
+		hello = withFeature(hello, FeatureKnowledgeRecallSpans)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, "org_workstream_fold_undo")
@@ -668,6 +679,13 @@ func init() {
 			return OrgRequest{}, err
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]string{"name": name}}, nil
+	}), team)
+	methods["factory.team_about_set"] = filled(orgMethod[OrgTeamAboutParams, OrgTeam]("factory.team_about_set", func(p OrgTeamAboutParams) (OrgRequest, error) {
+		path, err := orgTeamPath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/about", Body: map[string]string{"description": p.Description, "lead": p.Lead}}, nil
 	}), team)
 	methods["factory.team_delete"] = orgMethod[OrgTeamParams, Empty]("factory.team_delete", func(p OrgTeamParams) (OrgRequest, error) {
 		path, err := orgTeamPath(p.Team)

@@ -368,12 +368,20 @@ func (b *appBackend) SearchAll(query string, perGroup int) ([]appwire.HitGroup, 
 	messageHits := appwire.HitGroup{Kind: appwire.HitMessage}
 	if b.searchWords != nil {
 		if hits, err := b.searchWords(query, perGroup); err == nil {
+			placed := b.ledgerNamer()
+			entryOf := map[string]map[int64]string{}
+			for _, h := range hits {
+				if _, ok := entryOf[h.SessionID]; !ok {
+					entryOf[h.SessionID] = b.entrySeqIDs(h.SessionID)
+				}
+			}
 			for _, h := range hits {
 				title := h.Title
 				if title == "" {
 					title = titles[h.SessionID]
 				}
-				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName, Matches: h.ExcerptMatches})
+				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Entry: entryOf[h.SessionID][h.Seq], Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName, Matches: h.ExcerptMatches,
+					Workstream: placed.workstreamOf(session.UsageEntry{Kind: session.SubjectConversation, Subject: h.SessionID})})
 			}
 		}
 	}
@@ -447,11 +455,13 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 	if budget, err := b.budgetRecord(view.ID); err == nil {
 		view.Budget = &budget
 	}
+	var transcript string
 	b.locked(func() {
 		a := b.agents[view.ID]
 		if a == nil {
 			return
 		}
+		transcript = a.transcript
 		view.Location = a.view.Location
 		live := a.live
 		if live != nil && live.running && view.State == appwire.StateIdle && !live.needsYou() {
@@ -459,6 +469,9 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 		}
 		view.Line = agentLineLocked(a, view.State)
 	})
+	if strings.TrimSpace(transcript) != "" {
+		view.Workstream = session.WorkstreamAt(session.DirOf(transcript))
+	}
 	b.dressChatLocation(view)
 }
 

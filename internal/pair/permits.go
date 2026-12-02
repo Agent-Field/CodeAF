@@ -83,6 +83,11 @@ type permitFile struct {
 	New      *permitDefaults      `json:"new,omitempty"`
 	Asked    string               `json:"asked,omitempty"`
 	Devices  map[string]permitRow `json:"devices,omitempty"`
+	// Chats are the chats the person shared to one device by name, device
+	// then chat. A share admits that device to that chat alone, whatever its
+	// computer-wide row says; it never reaches any other chat. They are kept
+	// in this file so the one watcher that hears a permit edit hears these.
+	Chats map[string]map[string]permitDefaults `json:"chats,omitempty"`
 }
 
 func legacyPermit() (Permit, PermitClass) {
@@ -264,10 +269,13 @@ func (b *PermitBook) Forget(device string) error {
 	if !ok {
 		return nil
 	}
-	if _, exists := f.Devices[device]; !exists {
+	_, row := f.Devices[device]
+	_, chats := f.Chats[device]
+	if !row && !chats {
 		return nil
 	}
 	delete(f.Devices, device)
+	delete(f.Chats, device)
 	return b.write(f)
 }
 

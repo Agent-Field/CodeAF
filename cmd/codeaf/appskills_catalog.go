@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/skills"
 )
@@ -61,4 +62,34 @@ func (b *appBackend) SkillCreate(p skills.NewSkill) (appwire.SkillCatalogRow, er
 		return appwire.SkillCatalogRow{}, appEngineError(err)
 	}
 	return skillCatalogRow(s), nil
+}
+
+// SkillRead is one skill from the same catalog SkillCatalog lists: the one
+// that owns the name, never a shadowed copy.
+func (b *appBackend) SkillRead(name string) (appwire.PersonalSkill, error) {
+	release, ok := b.actions.reading()
+	if !ok {
+		return appwire.PersonalSkill{}, appActionReadsBusy()
+	}
+	defer release()
+	login, err := home.Login()
+	if err != nil {
+		return appwire.PersonalSkill{}, appEngineError(err)
+	}
+	disk, err := skills.Discover(skills.Options{HomeDir: login, OwnHomeDir: home.OwnLogin(login), OmitSize: true})
+	if err != nil {
+		return appwire.PersonalSkill{}, appEngineError(err)
+	}
+	for _, skill := range disk {
+		if skill.Shadowed || skill.Description == "" || !strings.EqualFold(skill.Name, name) {
+			continue
+		}
+		read, err := skills.Read(skill.Dir)
+		if err != nil {
+			return appwire.PersonalSkill{}, appEngineError(err)
+		}
+		return appwire.PersonalSkill{Name: skill.Name, Source: skill.Root, SkillMD: read.SkillMD, Files: read.Files, FileSizes: read.Sizes, More: read.More,
+			Uses: skills.UsesOf(config.ProfileDir(), skill.Name)}, nil
+	}
+	return appwire.PersonalSkill{}, appwire.Errorf(appwire.CodeNotFound, "there is no skill %s", name)
 }

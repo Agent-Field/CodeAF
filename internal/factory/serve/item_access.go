@@ -112,7 +112,7 @@ func (h *Handler) itemViewer(r *http.Request) (Viewer, error) {
 // naming a person) asks what someone may do.
 func (h *Handler) viewerOf(handle string) Viewer {
 	v := Viewer{Handle: factory.NormalizeHandle(handle), Teams: map[string]bool{}, acc: h.access()}
-	v.Member = v.Handle != ""
+	v.Member = v.Handle != "" && !h.isGuest(v.Handle)
 	if v.Member {
 		for _, team := range h.Membership().TeamsOf(v.Handle) {
 			v.Teams[team] = true

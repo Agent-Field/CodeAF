@@ -722,8 +722,12 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_crews` | `in.OrgConn` | `{crews}` |
 | `factory.org_crew` | `in.OrgCrewParams` | the crew |
+| `factory.team_about_set` | `{connection, team, description, lead}` | the team (operator only) |
+| `factory.org_team_activity` | `{connection, team, since?}` | `{events}` |
+| `factory.org_workstream_order_run` | `{connection, ws, id, rev}` | `{order, task}` (steward only) |
+| `skills.personal_read` | `{name}` | `{name, source, skill_md, files, more?}` |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
-| `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?}` |
+| `org.library.questions` | `{connection, query?, timezone?, before?, limit?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?, total, today, earlier, next?}` |
 | `org.library.questions.publish` | `{connection, question}` | The published question |
 | `org.library.questions.close` | `{connection, id}` | `Empty` (author or operator) |
 | `factory.org_library_page` | `in.OrgLibraryPageParams` | the page |
@@ -1767,6 +1771,17 @@ An engine whose hello carries `org_crews` serves an organization's crews to an
 organization window. `factory.org_crews` `GET /v1/crews` answers `{crews: [{id, name,
 owner, owner_name?, started_by, started_at?, projects: [{id, name}], chat?, mine?}]}` and
 `factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them. A crew is an agent whose
+owner, owner_name?, started_by, started_at?, last_activity_at?, projects: [{id, name}],
+chat?, mine?}], agents}` and `factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them,
+which also carries `messages?`: how many messages (the person's and the agent's) its
+conversation holds, a count to everyone who may read the crew and never what they say.
+`last_activity_at` is when the crew last did anything: its conversation's latest entry,
+or `started_at` when nothing has been said since. `agents` is how many agents the listed
+crews hold: each crew is its agent and the helper it brought, and neither is in another
+crew. A local `crews.list` and `crews.archived` likewise answer `agents`, each member
+counted once even when it is in several crews, and each local crew carries
+`last_activity_at?`: the latest of a line on its log, a current member's conversation
+changing, and when it was made. A crew is an agent whose
 person brought helpers into its chat (`factory.org_workstream_chat_crew`); `started_by`
 is that person and `started_at` when the chat became a crew (absent for a crew made
 before the server recorded it). Each answer holds only the crews the caller could already
@@ -6072,9 +6087,9 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
 | `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
 | `knowledge.recall_estimate` | `{question, scope:{space:"personal", pages:[id]}}` | `{quote, model, usd, expires_at}` |
-| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
+| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote, source?, role?, ts?, origin?, origin_kind?, origin_title?}], model}` |
 | `org.library.recall_estimate` | `{connection, question, scope:{space:"organization", pages:[id]}}` | `{quote, model, usd, expires_at}` |
-| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
+| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote, by?}], model}` |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
@@ -6084,6 +6099,25 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.pages.publish` | `{id, revision}` | `{id, revision}`; publishes a saved draft with a nonempty body |
 | `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
 | `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
+
+A recall citation says where its words came from; the model never writes
+these fields. On `knowledge.recall` they are the source behind the cited
+paragraph (`source`, `role`, `ts`) and its place: `origin_kind` is `chat`,
+`job` or `file`, `origin` the chat or job id, and `origin_title` its title
+as this engine knows it (a file's recorded name). On `org.library.recall`
+`by` is the handle of the person who added the cited page. A Personal
+citation has no `by`: its person is the Library's own. On `knowledge.read`
+each `sources` entry adds `kind?` (`chat`, `job`, `file`) and `title?` (a
+file's name), and each conflict adds `sides: [{claim, text, value?}]` in
+`claims` order, where `value` is the few words where two accounts differ
+("72 hours" and "24 hours"), absent when they differ in more than that.
+
+`org.library.questions` lists the organization's shared questions newest
+first, at most `limit` (1 to 50, default 50) after `before` (the last page's
+`next`). `total` is how many match, `today` how many were asked today in
+`timezone` (an IANA name, UTC by default) and `earlier` how many come after
+the page. A question whose asker is no longer in People is neither listed
+nor counted.
 
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
@@ -6629,3 +6663,216 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   `alerts_today: [{repo, day, at, spent_usd, cap_usd, pct}]`, today's
   crossings, filtered to repositories the reader can see. A crossing is
   recorded once per repository per day.
+
+## Engine big round: Library, Settings, Work, Chats and Project
+
+Each addition below is gated by its own hello word. An engine without that
+word does not send the field or serve the method. Every field is additive,
+and an absent field means unknown.
+
+- `knowledge.build_finished_at`: `build.finished_at` (RFC 3339) on the
+  Library snapshot is when the last learning pass ended, whether it finished
+  or failed. It sits beside the existing `build.next_run_at`.
+- `org_team_about`: org teams carry `created_by`, `description` (at most 200
+  bytes) and `lead`. `factory.team_about_set {connection, team, description,
+  lead}` (`PUT /v1/teams/{id}/about`) is operator only. The lead must be a
+  team member, and anyone else is refused with 422. A lead who leaves the
+  team stops leading it.
+- `org_order_edit`: `factory.org_workstream_order_create` takes `on` (false
+  creates the order switched off). `factory.org_workstream_order_update`
+  takes exactly one of `on`, `trust` or `edit`. `edit` carries
+  `{does, when, ...}`, uses the same validation as create, and is for people
+  only. When the order's words change, earned trust drops back to
+  `asks_first`.
+- `org_team_activity`: `factory.org_team_activity {connection, team,
+  since?}` (`GET /v1/activity?on=team:<id>`) returns the team's recent
+  activity rows. Only rows the caller can already see are returned.
+- `org_order_run`: `factory.org_workstream_order_run {connection, ws, id,
+  rev}` (`POST /v1/workstreams/{ws}/orders/{id}/run`, If-Match rev) starts
+  the order now, outside its schedule, and answers 202 `{order, task}`. It is
+  for the project's steward and people only, and requires the server agent.
+  Without a `budget_per_run_usd` on the order it is refused with 409, because
+  every run must be capped. The team policy check still applies. `runs` and
+  `rev` advance, and `next` is unchanged.
+- `tasks.base_branch`: `Task.base_branch` and `Task.base_commit` are the
+  branch the root checkout stood on, and its commit, when the task's branch
+  was cut. They are read from the task's own record and never inferred from
+  a branch name.
+- `tasks.file_change_kind`: file rows (`FileChange`) may carry `change`:
+  `added`, `changed`, `moved` or `deleted`. Quick tasks send it from their
+  before/after capture. A list of bare changed paths never sends it.
+- `factory.people_joined_at`: `factory.people[].joined_at` is when the
+  person first signed in to the organization, taken from their member
+  record.
+- `skills.org_catalog_description`: organization skill catalog rows carry
+  `description`, the one line from the skill's own SKILL.md frontmatter.
+- `agents.workstream_row`: agent rows carry `workstream`, the project mark
+  set by `agents.set_workstream`, read from the conversation's own folder.
+- `skills.personal_read`: `skills.personal_read {name}` returns the Personal
+  catalog skill that owns the name (never a shadowed copy) as `{name,
+  source, skill_md, files, more?}`. `files` lists regular files relative to
+  the skill folder, at most 200. Symbolic links are never followed.
+- `skills.org_catalog_total`: the organization skill catalog carries
+  `total`, the number of skills across all pages.
+- `devices.os_version`: this computer's own row on `devices.list` carries
+  `os_version`, the release as the system names it (macOS `sw_vers`, Linux
+  os-release `PRETTY_NAME`). It is absent when that can't be read.
+- `org.people_email`: `factory.people[].email` is the address the person was
+  invited at, taken from the invite they joined through. Only the
+  organization's operator receives it.
+- `crews.messages`: local crews carry `messages`, the number of messages
+  (notes, directives, the person speaking, questions and answers) the crew's
+  retained log holds.
+- `plugins.list_capabilities`: `plugins.list` rows carry `capabilities: [{id,
+  phrase, acts, state}]`. These are the connector's declared capabilities
+  with the person's answer for each, without describe's tool lists.
+- `knowledge.edit_accept`: `knowledge.edit` takes `accept: true`. It accepts
+  the learned page at the revision the edit wrote and answers `{revision,
+  accepted}`. The edit is saved first. If acceptance is refused because the
+  page changed again or holds an unresolved conflict, the call fails and the
+  edit stays.
+- `workstream_review_on`: workstreams carry `review_on` (YYYY-MM-DD), but only
+  for a reader with a role on them. `factory.org_workstream_update` takes
+  `review_on`, where `""` clears it. Anyone who may edit the workstream may
+  set it.
+- `requestable_disposition`: requestable workstream rows carry `disposition`,
+  using the same rule as the send. `person` means it lands with `receiver`.
+  `everyone` means it goes up for anyone in the workstream.
+- `knowledge.inputs_by_source`: while learning is off, `knowledge.snapshot`
+  carries `inputs: [{source, count}]` beside `saved_chats`. Sources are
+  `chat`, `job` (Factory job and task journals) and `imported`.
+- `knowledge.recall_read`: Personal and organization recall answers carry
+  `read: [{page, section_ids}]`. These are every page and section actually
+  sent to the model, recorded by the engine and never taken from the model.
+- `knowledge.recall_spans`: recall citations carry `spans: [{start, end}]`.
+  These are the stretches of `answer` the citation supports, as UTF-16 code
+  unit offsets. The model names the words, and only words found verbatim in
+  the answer are kept.
+- `org.library.questions_similar`: `org.library.questions` takes `similar_to`
+  (not with `query` or `before`). It lists the questions that share words
+  with it, most shared first, and each row carries `shared`.
+- `roles.from_chat`: `roles.from_chat {chat}` returns an unsaved role draft,
+  `{name, instructions: "", model, effort, posture, folder}`, copied from the
+  chat's own setup. Nothing is saved and no model is called.
+- `roles.history`: roles carry `version` (1 when made) and `history:
+  [{version, at, reason, changed}]`, newest last, at most 50 entries.
+  `roles.update` takes `reason` (at most 200 bytes). A save that changes
+  nothing keeps no version.
+- `knowledge.capture_upload`: `knowledge.capture {upload: {name}, text}` adds
+  a file from the person's disk as their own source. Citations name it with
+  `origin_kind: "file"`. The engine keeps the name and words, never a path.
+- `knowledge.conflict_arose_at`: on `knowledge.read`, each conflict carries
+  `arose_at`, when the later of its accounts was first said. It comes from the
+  claims' evidence, not from when learning noticed the conflict.
+- `knowledge.map_edited_at`: snapshot collections carry `map_edited_at`,
+  stamped by `knowledge.topics.update`.
+- `knowledge.exclusions`: `knowledge.exclude {chat, exclude}` returns
+  `{excluded}`, and the snapshot carries `excluded_chats`. Learning never
+  lists an excluded chat from the next pass on. Text already learned from it
+  stays until the person removes it. Only the person marks a chat as
+  excluded.
+- `access_model_providers`: on `factory.access_check`, `factory` carries
+  `model_providers: string[]`. These are the providers the organization holds
+  a model key for, as names only, never a key or its tail. Only a link that
+  matched carries them. The list is absent when the organization holds none.
+- `spend.ledger_workstream`: `spend.ledger` rows carry `workstream`, the
+  project the row's conversation is marked with. A task row uses its root
+  conversation. The field is absent when the conversation is unmarked or no
+  longer held.
+- `spend.report_workstream`: `spend.report` cells carry the same
+  `workstream`, so a Project breakdown can group cells by it.
+- `factory.week_spent`: `factory.spending` carries `week_spent_usd` for the
+  operator only. It is job spending this UTC week, from Monday, counted the
+  same way the weekly limit counts it. The organization keeps a weekly limit
+  and per-repository day caps. It has no monthly limit and no per-person caps.
+- `search.message_workstream`: `search.all` message hits from personal chats
+  carry `workstream`, the chat's project mark. `role` and `tool_name` already
+  name the speaker.
+- `org.chats_search`: `org.chats.search {factory, workstream, query}` returns
+  `{hits: [{chat, title?, seq, kind, by?, at, excerpt}], truncated?}`. It
+  searches only the caller's own chats in that project, using person and
+  agent turns. Memory expiry is honoured. It reads at most 200 chats and
+  returns at most 50 hits. To open a hit, use the existing anchor read
+  (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
+  people shared with the caller by name are searched too, and each hit from
+  one carries `owner`, the handle that owns the chat.
+- `skills.personal_file_sizes`: `skills.personal_read` carries
+  `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
+- `settings.follow_focus`: `settings.get` carries `follow_focus` (default
+  true), and `settings.set` takes it. The desk's notify policy reads it before
+  posting a banner.
+- `plugins.scope_used_by`: each `plugins.list` row carries
+  `scope: "personal"` and `used_by: {chats, folders, last_used_at}`. These
+  are recorded from each connector call that passes the standing check, from
+  this build on. The field is absent when nothing has used the connector.
+- `factory.org_guest_invite`: `factory.org_invite_create` takes
+  `guest: true`, which needs at least one project and no team. Invites carry
+  `guest`. A guest is not a member and sees only what is shared with them by
+  name. The server refuses a guest every route except `/v1/about`, `/v1/me*`,
+  `GET /v1/workstreams` and project routes, with "A guest reaches only the
+  projects they were invited to."
+- `invites.inbox`: `invites.inbox_add {link}` keeps an invite link that
+  reached this computer. `invites.inbox` answers `{invites: [{link, added_at,
+  access}], open}`, checking each link afresh. `invites.inbox_remove {link}`
+  forgets a link here only. `factory.access_decline {caller, link}` ends a
+  one-person, unused invite on the server, which then reads `declined`.
+  `/v1/about` says `access_decline: true`.
+- `roles.skills`: roles carry `skills: string[]` (at most 32 names).
+  `roles.create` and `roles.update` take the list, and an update replaces it
+  (`[]` clears it). `roles.from_chat` drafts the skills that are on in the
+  chat. `roles.start` turns the role's skills on before the first turn and
+  skips any that are no longer on this computer.
+- `roles.spend`: `roles.spend {id, from, to}` returns `{chats, chats_started,
+  records, calls, tokens_in, tokens_out, cost_usd?, unpriced_records}`,
+  added up over the chats `roles.start` made from the role plus its crew
+  copies. Chats are recorded only from this build on.
+- `roles.day_budget`: roles carry `day_budget_usd`. Before each turn, the
+  role's chats are checked together against it. Once they have spent the
+  budget that local day, the turn is refused with `error_kind: budget` and
+  "Role day budget reached · $x of $y". `roles.update` takes it, and 0
+  clears it.
+- `skills.uses`: `skills.personal_read` carries `uses: {count, recent:
+  [{chat, at}]}`. A use is a turn that carried the skill, recorded from this
+  build on.
+- `org.chat_people`: `org.chat_people {factory, chat}` returns
+  `{people: [{handle, name?, avatar_url?, role, owner?}]}`: the chat's owner
+  and each person a share or live grant names, team members included, as
+  they are now. An org-wide grant adds no one. Only someone who can see the
+  chat may ask. Server route: `GET /v1/resources/{kind}/{id}/people`.
+- `org.chat_mentions`: `org.chat_mention {factory, chat, message, mentions}`
+  tells each named handle once per `message` id that they were named in that
+  chat. It answers `{told, already, skipped}`. A person who cannot see the
+  chat is skipped, never told. The notice carries `chat`. Server route:
+  `POST /v1/resources/chat/{id}/mentions`.
+- `agents.entry_message_seq`: local `agents.entries` entries carry
+  `message_seq`, the conversation-search row their message was posted as
+  (the `seq` in a `search.all` message hit id `chat#seq`). Each posted row
+  records the fingerprint of its transcript message. A row is named only when
+  the chat's count of messages and rows under that fingerprint agree. Rows
+  are recorded from this build on, and appear once the conversation store is
+  open.
+- `search.message_entry`: `search.all` message hits carry `entry`, the
+  `agents.entries` id of the message, for chats this computer holds locally.
+- `agents.entries_around`: `agents.entries` takes `around: <entry id>` (not
+  with `before`). The page holds that entry, up to half of `limit` entries
+  after it, and older entries before it. It is read through the same paging,
+  so it carries notices too. The result's `after: true` says newer entries
+  follow. An unknown id answers `not_found`.
+- `devices.chat_share`: `devices.chat_share {chat, device, watch?, drive?}`
+  shares one chat on this computer to a paired computer. Typing implies
+  watching, and turning both off removes the share.
+  `devices.chat_shares {chat}` answers `{chat, shares: [{device, name, watch,
+  drive}], line?}`. A share admits that computer to that chat alone, on the
+  relay, even with no computer-wide watch. Its link reads `scoped: true` and
+  is never offered the direct road. Opening any other chat is refused.
+  Removing the share ends that chat's view. Shares count for nothing while
+  remote control is off. Removing the computer forgets its shares.
+- `org.teams.limit`: `org.teams.limit {factory, team}` answers `{team,
+  week_usd?, revision, start, spent_usd, can_edit}`, readable by the team's
+  members and the operator. The week is the UTC week from Monday, and
+  `spent_usd` is that week's spend posted to projects the team owns. With
+  `set: true, revision`, the operator sets `week_usd` (positive) or clears
+  it by leaving it out. Server route: `GET|PUT /v1/teams/{id}/limit`
+  (If-Match revision). Wherever a project's budget stops a run, the owning
+  team's limit stops it too, once the week's team spend plus the run reaches
+  the limit.

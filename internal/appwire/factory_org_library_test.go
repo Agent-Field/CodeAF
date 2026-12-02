@@ -35,3 +35,16 @@ func TestOrgLibraryAddAndSetForwardTheFolder(t *testing.T) {
 		})
 	}
 }
+
+// The recent questions read forwards where today is counted and which page.
+func TestOrgLibraryQuestionsForwardPaging(t *testing.T) {
+	e := &orgTaskActionEngine{}
+	params := `{"connection":"c","query":"deploy","timezone":"Asia/Kolkata","before":"2026-12-01T09:00:00Z lq_1","limit":20}`
+	if _, err := methods[FeatureOrgLibraryQuestions].call(e, json.RawMessage(params)); err != nil {
+		t.Fatal(err)
+	}
+	want := "/v1/library/questions?before=2026-12-01T09%3A00%3A00Z+lq_1&limit=20&query=deploy&timezone=Asia%2FKolkata"
+	if e.request.Method != http.MethodGet || e.request.Path != want {
+		t.Fatalf("request %+v, want GET %s", e.request, want)
+	}
+}

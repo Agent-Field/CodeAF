@@ -227,6 +227,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withReplySuggestionFeature(hello, engine)
 	hello = withUnreadFeature(hello, engine)
 	hello = withAgentScopeFeature(hello, engine)
+	hello = withBigRoundFeatures(hello, engine)
 	hello = withAgentWorkstreamFeature(hello, engine)
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
@@ -603,6 +604,18 @@ var methods = map[string]method{
 		if p.Limit == 0 || p.Limit > MaxEntries {
 			p.Limit = MaxEntries
 		}
+		if strings.TrimSpace(p.Around) != "" {
+			if p.Before != "" {
+				return nil, Errorf(CodeBadParams, "agents.entries takes before or around, not both")
+			}
+			reader, ok := e.(ChatEntryAroundReader)
+			if !ok {
+				return nil, Errorf(CodeBadParams, "this engine cannot read around an entry")
+			}
+			result, err := reader.EntriesAround(p.ID, strings.TrimSpace(p.Around), p.Limit)
+			result.Entries = nonNil(result.Entries)
+			return &result, err
+		}
 		if reader, ok := e.(ChatEntryPageReader); ok {
 			result, err := reader.EntriesWithFallback(p.ID, p.Before, p.Limit)
 			result.Entries = nonNil(result.Entries)
@@ -940,10 +953,7 @@ var methods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
-		for i := range crews {
-			crews[i].Members = nonNil(crews[i].Members)
-		}
-		return &CrewsResult{nonNil(crews)}, nil
+		return crewsResult(crews), nil
 	}),
 }
 
@@ -959,6 +969,10 @@ type (
 		ID     string `json:"id"`
 		Before string `json:"before"`
 		Limit  int    `json:"limit"`
+		// Around is an entry id: the page holds that entry with up to half
+		// the limit of the entries after it, and older ones before. Hello
+		// word `agents.entries_around`.
+		Around string `json:"around,omitempty"`
 	}
 	AgentsResult struct {
 		Agents []Agent `json:"agents"`
@@ -973,6 +987,8 @@ type (
 		// Messages is the whole transcript's totals on a page read from this
 		// engine's own journal (FeatureEntryTotals), absent otherwise.
 		Messages *EntryTotals `json:"messages,omitempty"`
+		// After says newer entries follow an around page.
+		After bool `json:"after,omitempty"`
 	}
 	TurnResult struct {
 		Turn uint64 `json:"turn"`
@@ -1000,6 +1016,9 @@ type (
 	}
 	CrewsResult struct {
 		Crews []Crew `json:"crews"`
+		// Agents is how many agents the listed crews hold now, each counted
+		// once even when it is in several of them.
+		Agents *int `json:"agents,omitempty"`
 	}
 )
 

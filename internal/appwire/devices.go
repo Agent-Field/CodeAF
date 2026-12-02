@@ -19,9 +19,13 @@ const (
 
 // Device is a computer paired to this identity. Unknown presence is absent.
 type Device struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Platform   string    `json:"platform,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Platform string `json:"platform,omitempty"`
+	// OSVersion is the operating system release as this computer names it,
+	// on its own row only; absent when it could not be read. Hello feature
+	// devices.os_version.
+	OSVersion  string    `json:"os_version,omitempty"`
 	Self       bool      `json:"self"`
 	Removed    bool      `json:"removed"`
 	LastSeen   time.Time `json:"last_seen,omitzero"`

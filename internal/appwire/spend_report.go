@@ -73,7 +73,11 @@ type SpendReportCell struct {
 	// Provider is which account road answered (a source id or a host such
 	// as "openrouter.ai"), absent where the ledger lines did not say (hello
 	// spend.report.provider).
-	Provider        string   `json:"provider,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	// Workstream is the project the cell's conversation is marked with (a
+	// task cell's by its root); absent when unmarked. Hello
+	// spend.report_workstream.
+	Workstream      string   `json:"workstream,omitempty"`
 	Records         int      `json:"records"`
 	Calls           int      `json:"calls"`
 	TokensIn        int64    `json:"tokens_in"`

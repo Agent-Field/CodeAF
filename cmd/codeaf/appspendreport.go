@@ -41,7 +41,21 @@ func (b *appBackend) SpendReport(ask appwire.SpendReportAsk) (appwire.SpendRepor
 	if err != nil {
 		return appwire.SpendReportResult{}, appReportError(err)
 	}
-	return appReportResult(ask.Filter, report, session.UsageDrops()), nil
+	out := appReportResult(ask.Filter, report, session.UsageDrops())
+	appReportWorkstreams(out.Cells, report.Cells, b.ledgerNamer())
+	return out, nil
+}
+
+// appReportWorkstreams marks each cell with its conversation's project, as
+// the ledger's rows are; cells and from are the same cells in the same order.
+func appReportWorkstreams(cells []appwire.SpendReportCell, from []session.UsageReportCell, names *appLedgerNamer) {
+	for i := range cells {
+		if i >= len(from) {
+			return
+		}
+		c := from[i]
+		cells[i].Workstream = names.workstreamOf(session.UsageEntry{Kind: c.Kind, Subject: c.Subject, Root: c.Root})
+	}
 }
 
 // appReportResult is the report on the wire. A figure no line carried is

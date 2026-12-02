@@ -8,6 +8,23 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
+// addFollowStart records when each follow started, on both follow tables.
+func addFollowStart(db *sql.DB) error {
+	for _, table := range []string{"task_follows", "object_follows"} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('` + table + `') WHERE name='followed_at'`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN followed_at TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func addTaskFollowRevision(db *sql.DB) error {
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('task_follows') WHERE name='rev'`).Scan(&n); err != nil {

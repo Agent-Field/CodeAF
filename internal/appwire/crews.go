@@ -130,6 +130,14 @@ type Crew struct {
 	MadeAt         *time.Time `json:"made_at,omitempty"`
 	State          string     `json:"state"`
 	IdleSince      *time.Time `json:"idle_since,omitempty"`
+	// LastActivityAt is when the crew last did anything: the latest of a line
+	// on its log, a current member's conversation changing, and when it was
+	// made. Absent when none of these is known.
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
+	// Messages is how many messages the crew's retained log holds (notes,
+	// directives, the person speaking, questions and answers; not events).
+	// Absent when the log could not be read. Hello feature crews.messages.
+	Messages *int `json:"messages,omitempty"`
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	// ArchivedAt is when a closed crew was put away; absent otherwise. The
 	// crew's state stays closed: archived is closed and listed only when asked.
@@ -233,6 +241,10 @@ type LogLine struct {
 	Turn     string `json:"turn,omitempty"`
 	Run      string `json:"run,omitempty"`
 	RunAgent string `json:"run_agent,omitempty"`
+	// AgentTurn is, on the person's own line (kind you), the turn their words
+	// opened in Agent's conversation: the same number as that entry's turn.
+	// Absent when the words waited in its queue, and on every other line.
+	AgentTurn uint64 `json:"agent_turn,omitempty"`
 }
 
 // DecisionParty is one side of a decision.
@@ -322,6 +334,24 @@ type Role struct {
 	Model        string     `json:"model,omitempty"`
 	MadeAt       time.Time  `json:"made_at,omitzero"`
 	Copies       []RoleCopy `json:"copies"`
+	// Version counts the role's saved changes, 1 when it was made; History
+	// is each change after that, newest last and at most RoleHistoryMost:
+	// which fields changed, when, and the reason the person gave. A role
+	// saved before versions were kept reads version 0 and no history until
+	// its next change. Hello feature roles.history.
+	Version int           `json:"version,omitempty"`
+	History []RoleVersion `json:"history,omitempty"`
+}
+
+// RoleHistoryMost is how many changes a role keeps in its history.
+const RoleHistoryMost = 50
+
+// RoleVersion is one saved change to a role.
+type RoleVersion struct {
+	Version int       `json:"version"`
+	At      time.Time `json:"at"`
+	Reason  string    `json:"reason,omitempty"`
+	Changed []string  `json:"changed"`
 }
 
 // ProposalHelper is one helper a proposal would start.
@@ -768,10 +798,7 @@ var crewMethods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
-		for i := range crews {
-			crews[i].Members = nonNil(crews[i].Members)
-		}
-		return &CrewsResult{nonNil(crews)}, nil
+		return crewsResult(crews), nil
 	}),
 	"crews.archive": crewCall("crews.archive", func(c Crewer, p crewID) (*crewResult, error) {
 		if err := needID("crews.archive", p.ID); err != nil {
@@ -966,3 +993,19 @@ type (
 		Role Role `json:"role"`
 	}
 )
+
+// crewsResult is crews as a list answers them, with how many agents they hold
+// now, each counted once even when it is in several crews.
+func crewsResult(crews []Crew) *CrewsResult {
+	seen := map[string]bool{}
+	for i := range crews {
+		crews[i].Members = nonNil(crews[i].Members)
+		for _, m := range crews[i].Members {
+			if m.Agent != "" {
+				seen[m.Agent] = true
+			}
+		}
+	}
+	n := len(seen)
+	return &CrewsResult{Crews: nonNil(crews), Agents: &n}
+}

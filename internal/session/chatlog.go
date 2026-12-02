@@ -279,6 +279,11 @@ func (j *chatJournal) write(message ai.Message) string {
 	if err != nil {
 		return ""
 	}
+	// AND WHICH TRANSCRIPT MESSAGE IT WAS POSTED FROM, so a search hit at this
+	// row names the entry a reader opens. Every transcript
+	// append is paired with one post under the agent's lock, in order, so the
+	// nth row under a fingerprint is the nth transcript message carrying it.
+	_ = j.store.NoteMessageRef(landed.Seq, j.thread, chatRefKey(message))
 	return fmt.Sprintf("%s%d", chatRefPrefix, landed.Seq)
 }
 
@@ -352,3 +357,8 @@ func chatRefKey(message ai.Message) string {
 		messageContentText(message) + "\x00" + chatToolCallLines(message)))
 	return hex.EncodeToString(sum[:12])
 }
+
+// MessageRefKey is the fingerprint the chat journal records beside each row it
+// posts ([store.Store.NoteMessageRef]): what a reader recomputes from a
+// transcript message to find the row it became.
+func MessageRefKey(message ai.Message) string { return chatRefKey(message) }

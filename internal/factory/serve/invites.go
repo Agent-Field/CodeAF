@@ -122,6 +122,9 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 	if err != nil {
 		return api.Invite{}, "", err
 	}
+	if in.Guest && (len(wsIDs) == 0 || in.Team != "") {
+		return api.Invite{}, "", inviteInvalid("a guest is invited to at least one project and to no team")
+	}
 	now := h.now()
 	by := h.orgActor(r)
 	secret, err := tokens.Mint()
@@ -152,7 +155,7 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 		row = secret
 		row.Created, row.Expires, row.InvitedBy = now, now.Add(tokens.HumanLinkTTL), by
 		row.AccessLink, row.MaxUses, row.InvitedName = true, 1, in.Name
-		row.Invite = &tokens.Invite{Email: in.Email, Name: in.Name, Team: in.Team, Workstreams: wsIDs}
+		row.Invite = &tokens.Invite{Email: in.Email, Name: in.Name, Team: in.Team, Workstreams: wsIDs, Guest: in.Guest}
 		return append(rows, row), nil
 	})
 	if err != nil {
@@ -170,6 +173,11 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 // sameInvitee is whether old is the open invite in would refresh.
 func sameInvitee(old tokens.Token, in api.InviteNew, now time.Time) bool {
 	if old.Invite == nil || old.Revoked || !old.Invite.Settled.IsZero() || old.Used() > 0 {
+		return false
+	}
+	// A guest invite and a member invite are never one invite: refreshing
+	// one into the other would change what the person is admitted to.
+	if old.Invite.Guest != in.Guest {
 		return false
 	}
 	if in.Email != "" {
@@ -311,7 +319,7 @@ func (h *Handler) inviteWire(row tokens.Token, now time.Time) api.Invite {
 		inv = &tokens.Invite{}
 	}
 	out := api.Invite{ID: row.ID, Ref: tokens.InviteRef(row.ID), Email: inv.Email, Name: inv.Name, Team: inv.Team,
-		Workstreams: slices.Clone(inv.Workstreams), WorkstreamNames: []string{}, InvitedBy: row.InvitedBy,
+		Workstreams: slices.Clone(inv.Workstreams), WorkstreamNames: []string{}, InvitedBy: row.InvitedBy, Guest: inv.Guest,
 		CreatedAt: row.Created, ExpiresAt: row.Expires, State: api.InviteInvited, Handle: inv.Handle,
 		Emailed: !inv.Emailed.IsZero() && !inv.Emailed.Before(row.Expires.Add(-tokens.HumanLinkTTL))}
 	if out.Workstreams == nil {
@@ -330,6 +338,8 @@ func (h *Handler) inviteWire(row tokens.Token, now time.Time) api.Invite {
 	if members := row.Members(); len(members) > 0 {
 		at := members[0].Joined
 		out.State, out.JoinedAt, out.Handle = api.InviteJoined, &at, members[0].Profile.Handle
+	} else if !row.DeclinedAt.IsZero() {
+		out.State = api.InviteDeclined
 	} else if row.Reason(now) == "expired" {
 		out.State = api.InviteExpired
 	}
@@ -348,7 +358,7 @@ func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	out := api.Invites{Invites: []api.Invite{}, Mailer: h.config.SendMail != nil}
 	for _, row := range rows {
-		if row.Invite == nil || row.Revoked {
+		if row.Invite == nil || row.Revoked && row.DeclinedAt.IsZero() {
 			continue
 		}
 		out.Invites = append(out.Invites, h.inviteWire(row, now))

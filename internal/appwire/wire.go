@@ -221,6 +221,11 @@ type Agent struct {
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 	// Crews are the crews this agent is a member of, open ones only.
 	Crews []string `json:"crews,omitempty"`
+	// Workstream is the project this conversation is marked as belonging to
+	// (agents.set_workstream), read off its own folder; absent when unmarked
+	// or when this computer holds no folder for it. Hello feature
+	// agents.workstream_row.
+	Workstream string `json:"workstream,omitempty"`
 	// Line is its live one-liner: the step it is on while it works, or the
 	// question it is waiting on.
 	Line string `json:"line,omitempty"`
@@ -368,6 +373,14 @@ type Task struct {
 	Program string `json:"program,omitempty"`
 	Ending  string `json:"ending,omitempty"`
 	Branch  string `json:"branch,omitempty"`
+	// BaseBranch and BaseCommit are the branch the root checkout stood on, and
+	// the commit it named, when the task's branch was cut ("→ main"). They are
+	// read off the task's own record and never guessed from a branch name.
+	// ABSENT IS UNKNOWN: a task from before they were recorded, a plan or run
+	// row, or a task that never cut a branch has neither. Hello feature
+	// tasks.base_branch.
+	BaseBranch string `json:"base_branch,omitempty"`
+	BaseCommit string `json:"base_commit,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
 	// $CODEAF_AGENT_DID. Once the task has ended (done, failed, your_call, or a
@@ -541,12 +554,17 @@ type Entry struct {
 	Link       *EntryLink            `json:"link,omitempty"`
 	Why        string                `json:"why,omitempty"`
 
-	RunID string    `json:"run_id,omitempty"`
-	ID    string    `json:"id"`
-	Agent string    `json:"agent"`
-	Turn  uint64    `json:"turn,omitempty"`
-	Kind  string    `json:"kind" enum:"user,answer,tool,receipt,notice,error,update,steer,note,summary,footer"`
-	At    time.Time `json:"at"`
+	RunID string `json:"run_id,omitempty"`
+	ID    string `json:"id"`
+	// MessageSeq is the conversation-search row this entry's message was
+	// posted as: a search.all message hit `chat#seq` names this entry. It is
+	// set only where the record proves the pairing. Hello word
+	// `agents.entry_message_seq`.
+	MessageSeq int64     `json:"message_seq,omitempty"`
+	Agent      string    `json:"agent"`
+	Turn       uint64    `json:"turn,omitempty"`
+	Kind       string    `json:"kind" enum:"user,answer,tool,receipt,notice,error,update,steer,note,summary,footer"`
+	At         time.Time `json:"at"`
 	// Author is who wrote the entry's words: the person, the engine (codeaf's
 	// own words in the conversation — a factory step's opening instructions,
 	// a "[carry on]" nudge, the runner's progress lines, a session note) or
@@ -837,6 +855,10 @@ type Settings struct {
 	TextSize    string `json:"text_size" enum:"small,medium,large"`
 	OpenAtLogin bool   `json:"open_at_login"`
 	DockBadge   bool   `json:"dock_badge"`
+	// FollowFocus says banners follow the computer's Focus (true by default,
+	// as the system does). The desk's notify policy reads it before posting.
+	// Hello settings.follow_focus.
+	FollowFocus bool `json:"follow_focus"`
 	// The Models rows: the pinned models (⌥⌘1–5), the model checks run on and
 	// the one plans are made on (empty follows the default), and the model a
 	// call falls to when its own cannot answer (empty for none).
@@ -881,6 +903,7 @@ type SettingsPatch struct {
 	TextSize           *string
 	OpenAtLogin        *bool
 	DockBadge          *bool
+	FollowFocus        *bool
 	ChecksModel        *string
 	PlannerModel       *string
 	FallbackModel      *string

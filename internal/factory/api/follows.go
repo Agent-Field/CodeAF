@@ -14,11 +14,12 @@ type Follow struct {
 	Rev          int    `json:"rev"`
 	FollowedRev  *int   `json:"followed_rev,omitempty"`
 	ReadPosition int64  `json:"read_position"`
-	// FollowedAt is when the viewer started following (RFC 3339). Absent on
-	// a follow kept before the time was recorded. Only the signed-in person
-	// starts their own follow; an agent or Afi cannot, so there is no
-	// "started by" other than the viewer.
+	// FollowedAt is when the follow started (RFC 3339); empty for a follow
+	// kept before the engine recorded it.
 	FollowedAt string `json:"followed_at,omitempty"`
+	// FollowedBy is the handle of the person who started the follow. Only a
+	// signed-in person starts their own follow: no agent or rule does.
+	FollowedBy string `json:"followed_by,omitempty"`
 }
 
 type Follows struct {

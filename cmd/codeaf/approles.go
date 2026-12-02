@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -77,7 +78,7 @@ func (b *appBackend) RoleCreate(p appwire.RoleCreate) (appwire.RoleResult, error
 	if err != nil {
 		return appwire.RoleResult{}, err
 	}
-	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}}
+	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}, Version: 1}
 	err = b.crewLayer().write(func(f *appCrewLayerFile) error {
 		if f.Roles == nil {
 			f.Roles = map[string]*appwire.Role{}
@@ -144,6 +145,14 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	agent, launch, err := b.createAgentHeld(prep, "")
 	if err != nil {
 		return appwire.Agent{}, err
+	}
+	// The role's skills are on before its first turn. A skill no longer on
+	// this computer is skipped; the chat starts without it.
+	for _, name := range role.Skills {
+		_, _ = b.SetSkill(appwire.SkillSetParams{Agent: agent.ID, Name: name, On: true})
+	}
+	if p.Connection == "" {
+		b.recordRoleChat(role.ID, agent.ID)
 	}
 	launch()
 	return agent, nil
@@ -221,4 +230,57 @@ func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
 			r.BudgetUSD = nil
 		}
 	}
+	if p.DayBudgetUSD != nil {
+		r.DayBudgetUSD = p.DayBudgetUSD
+		if *p.DayBudgetUSD == 0 {
+			r.DayBudgetUSD = nil
+		}
+	}
+	if p.Skills != nil {
+		r.Skills = nil
+		for _, name := range *p.Skills {
+			if name = strings.TrimSpace(name); name != "" && !slices.Contains(r.Skills, name) {
+				r.Skills = append(r.Skills, name)
+			}
+		}
+	}
+}
+
+// RoleFromChat is a chat's own setup as an unsaved role draft. Every value is
+// the chat's as this engine holds it; a value the chat does not set is left
+// for the role to leave unset too.
+func (b *appBackend) RoleFromChat(chat string) (appwire.RoleCreate, error) {
+	var view appwire.Agent
+	found := false
+	b.locked(func() {
+		if a := b.agents[chat]; a != nil {
+			view, found = a.view, true
+		}
+	})
+	if !found {
+		return appwire.RoleCreate{}, appwire.Errorf(appwire.CodeNotFound, "there is no chat %s", chat)
+	}
+	draft := roleDraftOf(view)
+	// The skills on in the chat become the role's.
+	if rows, err := b.ListSkills(chat); err == nil {
+		for _, row := range rows {
+			if row.On && len(draft.Skills) < appwire.RoleSkillsMost {
+				draft.Skills = append(draft.Skills, row.Name)
+			}
+		}
+	}
+	return draft, nil
+}
+
+// roleDraftOf copies a chat's setup into a role draft.
+func roleDraftOf(view appwire.Agent) appwire.RoleCreate {
+	out := appwire.RoleCreate{Name: strings.TrimSpace(view.Title), Model: strings.TrimSpace(view.Model)}
+	out.Effort = view.Effort
+	if view.Approval != nil {
+		if posture, ok := appwire.AppApprovalPosture(view.Approval.Posture); ok {
+			out.Posture = posture
+		}
+	}
+	out.Folder = strings.TrimSpace(view.Workspace)
+	return out
 }

@@ -56,6 +56,7 @@ const (
 	// FeatureFactoryRepoDailyAlertSent: factory.spending carries
 	// alerts_today, the crossings the factory recorded today.
 	FeatureFactoryRepoDailyAlertSent = "factory.repo_daily_alert_sent"
+	FeatureFactoryWeekSpent          = "factory.week_spent"
 )
 
 // FactorySpendingValues is the optimistic spending snapshot.
@@ -85,6 +86,9 @@ type FactorySpending struct {
 	// AlertsToday are the repositories whose spend reached their alert
 	// share today, UTC (hello factory.repo_daily_alert_sent).
 	AlertsToday []factory.SpendAlert `json:"alerts_today,omitempty"`
+	// WeekSpentUSD is job spending this UTC week as the weekly limit counts
+	// it; the operator's read only. Hello factory.week_spent.
+	WeekSpentUSD *float64 `json:"week_spent_usd,omitempty"`
 }
 
 // FactorySpendingSetParams is factory.spending_set's params as they travel.
@@ -126,7 +130,7 @@ func withFactorySpendingFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactorySpendingKeeper); ok {
-		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryRepoDailyAlert, FeatureFactoryRepoDailyAlertSent} {
+		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryRepoDailyAlert, FeatureFactoryRepoDailyAlertSent, FeatureFactoryWeekSpent} {
 			hello = withFeature(hello, word)
 		}
 	}

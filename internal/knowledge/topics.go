@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 type TopicMove struct {
@@ -107,6 +108,14 @@ func (v *Vault) UpdateTopics(update TopicUpdate) (string, error) {
 		if err = republishPages(tx, overrides); err != nil {
 			return err
 		}
+		edits, err := stateDocument(tx, topicEditsKey)
+		if err != nil {
+			return err
+		}
+		edits[update.Collection] = time.Now().UTC().Format(time.RFC3339Nano)
+		if err = saveState(tx, topicEditsKey, edits); err != nil {
+			return err
+		}
 		current, err = stateDocument(tx, "revision")
 		revision = textValue(current["value"])
 		return err
@@ -127,3 +136,6 @@ func applyTopicChange(folder []string, topic *string) []string {
 	}
 	return changed
 }
+
+// topicEditsKey keeps, per collection, when its topic map was last edited.
+const topicEditsKey = "topic_edits"

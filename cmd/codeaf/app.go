@@ -73,6 +73,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/shell"
+	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/store"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -234,6 +235,15 @@ func runApp(args []string) error {
 			return nil, errors.New("conversation search is unavailable")
 		}
 		return proc.Search.SearchConversations(terms, limit)
+	}
+	// An entries read never opens the engine for this: until something else
+	// has opened the conversation store, entries carry no search row.
+	appMessageRefs = func(chat string) ([]store.MessageRef, error) {
+		proc := openedEngineProcess()
+		if proc == nil || proc.Search == nil {
+			return nil, nil
+		}
+		return proc.Search.MessageRefs(chat)
 	}
 	// ONE SUPERVISOR FOR EVERY CONVERSATION THE APP BUILDS (appservices.go).
 	services := openAppServices()
@@ -3051,6 +3061,22 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 				return turn, nil
 			}
 		}
+		// A ROLE'S DAY BUDGET is held the same way: every chat of the role
+		// together, refused before the engine hears of the turn.
+		if _, roleLimit, chats := b.roleDayBudget(id); roleLimit > 0 {
+			spent, err := roleSpentToday(chats, now)
+			if err != nil {
+				return 0, appLedgerError(err)
+			}
+			if spent >= roleLimit {
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its role's day budget")
+				}
+				turn := b.roleDayRefused(a, live, text, clientID, spent, roleLimit)
+				b.locked(func() { a.failedShown = shown })
+				return turn, nil
+			}
+		}
 		// The agent's budget is bound again, so a raise for today ends at midnight.
 		if err := b.bindBudgetConn(id, live.conn); err != nil {
 			return 0, appEngineError(err)
@@ -3461,6 +3487,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 					notice.NoticeKind = event.NoticeKind
 				}
 				notice.Skills = append([]string(nil), event.Skills...)
+				if len(event.Skills) > 0 {
+					_ = skills.NoteUses(config.ProfileDir(), event.Skills, id, b.now())
+				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
@@ -4374,6 +4403,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, totals *appwire.EntryTotals, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
+	appStampMessageSeqs(id, all, from, items)
 	appMarkProgress(all, from, places, record.Progress)
 	if len(record.ReplyReferences) > 0 {
 		for i, item := range from {
