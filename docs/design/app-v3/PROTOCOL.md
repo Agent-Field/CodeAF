@@ -5956,3 +5956,12 @@ and an absent field means unknown.
   only, same-host redirects (at most four), and 256 KiB of the page head.
   Refusals: bad URL `bad_params`, site not allowed `forbidden`, no preview
   `engine`. A dismissed Personal preview is the desk's own state.
+- `org.library.learning` with Drive: the operator connects their own Google
+  Drive read-only through the Afi source connect flow (`source: "drive"`,
+  scope `drive.readonly`). They then name one folder:
+  `org.library.learning.set {…, sources: [..., "drive"], drive_folder}`. The
+  server checks that the operator's grant can read that folder. Otherwise it
+  answers 422, as it does when the folder is missing. The operator reads
+  `drive_folder` and `drive_name`; members read `drive_connected`. The
+  `drive` input counts the folder's files, up to 1000, through the grant. It
+  counts 0 when Drive cannot be read at the moment.

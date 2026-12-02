@@ -26,7 +26,12 @@ type OrgLearning struct {
 	On      bool     `json:"on"`
 	Sources []string `json:"sources,omitempty"`
 	// Workstreams are the workstreams whose chats learning may read.
-	Workstreams []string  `json:"workstreams,omitempty"`
+	Workstreams []string `json:"workstreams,omitempty"`
+	// DriveFolder is the one Google Drive folder learning reads, with its
+	// name when set, through DriveBy's own read-only Drive grant.
+	DriveFolder string    `json:"drive_folder,omitempty"`
+	DriveName   string    `json:"drive_name,omitempty"`
+	DriveBy     string    `json:"drive_by,omitempty"`
 	SetBy       string    `json:"set_by,omitempty"`
 	SetAt       time.Time `json:"set_at,omitzero"`
 }

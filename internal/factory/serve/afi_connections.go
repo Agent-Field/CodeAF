@@ -61,12 +61,17 @@ func (h *Handler) afiOAuthConfig(source string) (oauth2.Config, bool) {
 	}
 	out := oauth2.Config{RedirectURL: origin + afiOAuthCallbackPath}
 	switch source {
-	case "mail", "calendar":
+	case "mail", "calendar", orgDriveSource:
 		out.ClientID, out.ClientSecret = c.GoogleID, c.GoogleSecret
 		out.Endpoint = oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: "https://oauth2.googleapis.com/token"}
 		scope := "gmail.metadata"
-		if source == "calendar" {
+		switch source {
+		case "calendar":
 			scope = "calendar.events.readonly"
+		case orgDriveSource:
+			// The organization Library's Drive folder (org_learning_drive.go):
+			// read only, never written.
+			scope = "drive.readonly"
 		}
 		out.Scopes = []string{"https://www.googleapis.com/auth/" + scope}
 	case "slack":
@@ -98,8 +103,8 @@ func (h *Handler) afiConnectionWrite(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if body.Space != "org" || !afiOAuthSource(body.Source) {
-		h.fail(w, 422, "select mail, calendar or Slack in org space")
+	if body.Space != "org" || !afiOAuthSource(body.Source) && body.Source != orgDriveSource {
+		h.fail(w, 422, "select mail, calendar, Slack or Drive in org space")
 		return
 	}
 	config, ready := h.afiOAuthConfig(body.Source)

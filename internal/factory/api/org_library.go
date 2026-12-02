@@ -104,6 +104,11 @@ type OrgLearning struct {
 	// the operator only; a member reads WorkstreamCount.
 	Workstreams     []string `json:"workstreams,omitempty"`
 	WorkstreamCount int      `json:"workstream_count"`
+	// DriveFolder and DriveName are the Drive folder learning reads, said to
+	// the operator only; DriveConnected tells a member one is set.
+	DriveFolder    string `json:"drive_folder,omitempty"`
+	DriveName      string `json:"drive_name,omitempty"`
+	DriveConnected bool   `json:"drive_connected"`
 	// ReviewFirst is always true: a learned page waits for review before
 	// anyone reads it.
 	ReviewFirst bool   `json:"review_first"`
@@ -128,6 +133,9 @@ type OrgLearningSet struct {
 	On          bool     `json:"on"`
 	Sources     []string `json:"sources"`
 	Workstreams []string `json:"workstreams,omitempty"`
+	// DriveFolder is a Google Drive folder id, required with the "drive"
+	// source. The operator connects their Drive first (Afi source "drive").
+	DriveFolder string `json:"drive_folder,omitempty"`
 }
 
 // OrgLearningWorkstreamsMost bounds the workstreams a policy names.

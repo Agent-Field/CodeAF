@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"time"
@@ -22,12 +23,13 @@ func (h *Handler) orgLearningRoutes() {
 }
 
 func orgLearningWire(v Viewer, p factory.OrgLearning) api.OrgLearning {
-	out := api.OrgLearning{On: p.On, Sources: append([]string{}, p.Sources...), WorkstreamCount: len(p.Workstreams), ReviewFirst: true, SetBy: p.SetBy}
+	out := api.OrgLearning{On: p.On, Sources: append([]string{}, p.Sources...), WorkstreamCount: len(p.Workstreams), ReviewFirst: true, SetBy: p.SetBy, DriveConnected: p.DriveFolder != ""}
 	if !p.SetAt.IsZero() {
 		out.SetAt = p.SetAt.UTC().Format(time.RFC3339Nano)
 	}
 	if v.Operator {
 		out.Workstreams = append([]string{}, p.Workstreams...)
+		out.DriveFolder, out.DriveName = p.DriveFolder, p.DriveName
 	}
 	return out
 }
@@ -43,7 +45,7 @@ func (h *Handler) orgLearning(w http.ResponseWriter, r *http.Request) {
 	}
 	out := orgLearningWire(v, p)
 	if v.Operator {
-		if out.Inputs, err = h.orgLearningInputs(p); h.failed(w, err) {
+		if out.Inputs, err = h.orgLearningInputs(r.Context(), p); h.failed(w, err) {
 			return
 		}
 	}
@@ -94,11 +96,31 @@ func (h *Handler) setOrgLearning(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	next := factory.OrgLearning{On: body.On, Sources: sources, Workstreams: streams, SetBy: v.Handle, SetAt: time.Now().UTC()}
+	if slices.Contains(sources, factory.OrgLearnDrive) {
+		prior, err := h.config.Store.OrgLearning()
+		if h.failed(w, err) {
+			return
+		}
+		if body.DriveFolder == "" {
+			h.fail(w, http.StatusUnprocessableEntity, "choose the Drive folder learning reads")
+			return
+		}
+		if body.DriveFolder == prior.DriveFolder && prior.DriveBy != "" {
+			next.DriveFolder, next.DriveName, next.DriveBy = prior.DriveFolder, prior.DriveName, prior.DriveBy
+		} else {
+			name, err := h.orgDriveFolderName(r.Context(), v.Handle, body.DriveFolder)
+			if err != nil {
+				h.fail(w, http.StatusUnprocessableEntity, errDriveFolder.Error())
+				return
+			}
+			next.DriveFolder, next.DriveName, next.DriveBy = body.DriveFolder, name, v.Handle
+		}
+	}
 	if h.failed(w, h.config.Store.SetOrgLearning(next)) {
 		return
 	}
 	out := orgLearningWire(v, next)
-	if out.Inputs, err = h.orgLearningInputs(next); h.failed(w, err) {
+	if out.Inputs, err = h.orgLearningInputs(r.Context(), next); h.failed(w, err) {
 		return
 	}
 	h.write(w, http.StatusOK, out)
@@ -109,7 +131,7 @@ func (h *Handler) setOrgLearning(w http.ResponseWriter, r *http.Request) {
 // in the workstream already reads (OWNER-DECISIONS §8); a person's own chats
 // and Afi's pane are private and never counted. A workstream that became
 // private or left since the policy was set is skipped.
-func (h *Handler) orgLearningInputs(p factory.OrgLearning) ([]api.OrgLearningInput, error) {
+func (h *Handler) orgLearningInputs(ctx context.Context, p factory.OrgLearning) ([]api.OrgLearningInput, error) {
 	all, err := h.config.Store.Workstreams()
 	if err != nil {
 		return nil, err
@@ -142,6 +164,11 @@ func (h *Handler) orgLearningInputs(p factory.OrgLearning) ([]api.OrgLearningInp
 			row.Count = chats
 		case factory.OrgLearnJobs:
 			row.Count = jobs
+		case factory.OrgLearnDrive:
+			// A Drive that cannot be read now counts none; the folder stays set.
+			if p.DriveFolder != "" && p.DriveBy != "" {
+				row.Count, _ = h.orgDriveFileCount(ctx, p.DriveBy, p.DriveFolder)
+			}
 		}
 		out = append(out, row)
 	}

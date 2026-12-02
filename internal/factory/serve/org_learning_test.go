@@ -44,8 +44,11 @@ func TestOrgLearningInventoryCountsOnlyAdmittedSources(t *testing.T) {
 	open := o.create(t, "owner", api.WorkstreamNew{Name: "Billing"})
 	o.create(t, "owner", api.WorkstreamNew{Name: "Other"})
 	var set api.OrgLearning
-	o.do(t, "owner", "PUT", "/v1/library/learning", -1, api.OrgLearningSet{Sources: []string{"chats", "jobs", "drive"}, Workstreams: []string{open.ID}}, http.StatusOK, &set)
-	if len(set.Inputs) != 3 || set.Inputs[0].Source != "chats" || set.Inputs[0].Count != 0 || set.Inputs[2].Source != "drive" || set.Inputs[2].Count != 0 {
+	// Drive needs a folder the operator's connected Drive can read.
+	o.do(t, "owner", "PUT", "/v1/library/learning", -1, api.OrgLearningSet{Sources: []string{"drive"}}, http.StatusUnprocessableEntity, nil)
+	o.do(t, "owner", "PUT", "/v1/library/learning", -1, api.OrgLearningSet{Sources: []string{"drive"}, DriveFolder: "1AbCdEfGhIjKlMnOp"}, http.StatusUnprocessableEntity, nil)
+	o.do(t, "owner", "PUT", "/v1/library/learning", -1, api.OrgLearningSet{Sources: []string{"chats", "jobs"}, Workstreams: []string{open.ID}}, http.StatusOK, &set)
+	if len(set.Inputs) != 2 || set.Inputs[0].Source != "chats" || set.Inputs[0].Count != 0 || set.Inputs[1].Source != "jobs" || set.DriveConnected {
 		t.Fatalf("operator inputs = %+v", set.Inputs)
 	}
 	var member api.OrgLearning
