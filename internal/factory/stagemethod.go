@@ -1,9 +1,17 @@
 package factory
 
-// StageMethod leaves a person's replacement ask free of shipped instructions.
+// StageMethod is the shipped way of working for a step that is one of the
+// shipped steps by name, "" for any other step.
+//
+// AN EDITED ASK KEEPS THE METHOD. Until 2026-12 a person who changed one word
+// of a shipped step's ask lost the whole method behind it, so "write: make the
+// change and add a changelog line" ran without test-first, without the cause
+// fixed where it lives, without a finish line. The step is still that step; the
+// brief tells it the person's ask wins wherever the two differ (internal/
+// factory/run's stageMethodYields). A renamed step is a custom step and gets
+// none.
 func StageMethod(st Stage) string {
-	shipped, ok := ShippedStage(st.Name)
-	if !ok || st.Ask != shipped.Ask {
+	if _, ok := ShippedStage(st.Name); !ok {
 		return ""
 	}
 	return stageMethods[st.Name]
