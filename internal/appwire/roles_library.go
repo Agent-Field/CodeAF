@@ -9,6 +9,10 @@ import (
 
 const FeatureRoleLibrary = "roles.library"
 
+// FeatureRoleHistory names an engine whose roles carry version and history
+// and whose roles.update takes reason.
+const FeatureRoleHistory = "roles.history"
+
 type RoleSetup struct {
 	Effort    string   `json:"effort,omitempty"`
 	Posture   string   `json:"posture,omitempty"`
@@ -33,6 +37,9 @@ type RolePatch struct {
 	Folder       *string `json:"folder,omitempty"`
 	// Zero clears a saved cap. Positive amounts set one.
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+	// Reason is the person's own words for the change, kept on the role's
+	// history (at most 200 bytes).
+	Reason string `json:"reason,omitempty"`
 }
 
 type RoleStart struct {
@@ -58,6 +65,7 @@ type RoleLibrary interface {
 func withRoleLibraryFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(RoleLibrary); ok {
 		h = withFeature(h, FeatureRoleLibrary)
+		h = withFeature(h, FeatureRoleHistory)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)

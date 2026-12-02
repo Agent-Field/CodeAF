@@ -334,6 +334,24 @@ type Role struct {
 	Model        string     `json:"model,omitempty"`
 	MadeAt       time.Time  `json:"made_at,omitzero"`
 	Copies       []RoleCopy `json:"copies"`
+	// Version counts the role's saved changes, 1 when it was made; History
+	// is each change after that, newest last and at most RoleHistoryMost:
+	// which fields changed, when, and the reason the person gave. A role
+	// saved before versions were kept reads version 0 and no history until
+	// its next change. Hello feature roles.history.
+	Version int           `json:"version,omitempty"`
+	History []RoleVersion `json:"history,omitempty"`
+}
+
+// RoleHistoryMost is how many changes a role keeps in its history.
+const RoleHistoryMost = 50
+
+// RoleVersion is one saved change to a role.
+type RoleVersion struct {
+	Version int       `json:"version"`
+	At      time.Time `json:"at"`
+	Reason  string    `json:"reason,omitempty"`
+	Changed []string  `json:"changed"`
 }
 
 // ProposalHelper is one helper a proposal would start.

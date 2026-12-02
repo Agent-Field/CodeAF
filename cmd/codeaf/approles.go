@@ -77,7 +77,7 @@ func (b *appBackend) RoleCreate(p appwire.RoleCreate) (appwire.RoleResult, error
 	if err != nil {
 		return appwire.RoleResult{}, err
 	}
-	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}}
+	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}, Version: 1}
 	err = b.crewLayer().write(func(f *appCrewLayerFile) error {
 		if f.Roles == nil {
 			f.Roles = map[string]*appwire.Role{}
