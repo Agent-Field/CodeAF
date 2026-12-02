@@ -268,8 +268,8 @@ func TestCrewMessageOrderIsReadBackAsMadeInTheCrew(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if made.Agent != member.ID || made.ID == legacy.ID {
-		t.Fatalf("the order made in the crew is %+v; want the member %s's", made, member.ID)
+	if made.Agent != member.ID || made.ID == legacy.ID || made.CreatedBy == nil || made.CreatedBy.ID != "you" {
+		t.Fatalf("the order made in the crew is %+v; want an order you started for member %s", made, member.ID)
 	}
 	stored, err := store.Get(made.ID)
 	if err != nil {

@@ -29,6 +29,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -111,6 +112,10 @@ func orderView(asking map[string]automation.Run, a automation.Automation, now ti
 		CreatedAt:    a.Created,
 	}
 	o.Agent = orderAgent(a)
+	if a.CreatedBy != nil {
+		creator := factory.PersonRef(*a.CreatedBy)
+		o.CreatedBy = &creator
+	}
 	switch {
 	case a.Look != nil:
 		o.Kind = appwire.OrderKindWatch
@@ -296,6 +301,9 @@ func (b *appBackend) RatifyOrder(id string, edits *appwire.OrderEdits) (appwire.
 		return appwire.Order{}, err
 	}
 	if edits != nil {
+		if edits.Run != nil {
+			return appwire.Order{}, appwire.Errorf(appwire.CodeBadParams, "run feedback belongs to orders.change")
+		}
 		if _, err := b.changeOrder(store, id, *edits); err != nil {
 			return appwire.Order{}, err
 		}
@@ -339,10 +347,30 @@ func (b *appBackend) ChangeOrder(id string, edits appwire.OrderEdits) (appwire.O
 	if err != nil {
 		return appwire.Order{}, err
 	}
-	if _, err := b.changeOrder(store, id, edits); err != nil {
+	if edits.Run != nil {
+		if err := orderRunFeedback(store, id, edits); err != nil {
+			return appwire.Order{}, err
+		}
+	} else if _, err := b.changeOrder(store, id, edits); err != nil {
 		return appwire.Order{}, err
 	}
 	return b.sayOrder(store, id)
+}
+
+// orderRunFeedback resets trust without changing the finished run or any other run.
+func orderRunFeedback(store *automation.Store, id string, edits appwire.OrderEdits) error {
+	if edits.Trust == nil || *edits.Trust != appwire.TrustAsksFirst || edits != (appwire.OrderEdits{Run: edits.Run, Trust: edits.Trust}) {
+		return appwire.Errorf(appwire.CodeBadParams, "run feedback only resets trust to asks first")
+	}
+	run, err := store.Run(*edits.Run)
+	if err != nil || run.AutomationID != id {
+		return appwire.Errorf(appwire.CodeNotFound, "that run is not this order's")
+	}
+	if run.Phase != automation.PhaseOver || run.Outcome == "" || run.Outcome == automation.OutcomeSkipped {
+		return appwire.Errorf(appwire.CodeBadParams, "that run has no reviewable result")
+	}
+	_, err = store.SetTrust(id, automation.TrustAsksFirst)
+	return orderError(err)
 }
 
 // changeOrder lays edits over the order and saves it through the store's own

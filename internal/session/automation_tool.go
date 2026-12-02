@@ -331,6 +331,12 @@ func (a *Agent) automationFrom(ctx context.Context, parsed automationArguments, 
 		Action:    automation.Action{Say: strings.TrimSpace(parsed.Say), Do: strings.TrimSpace(parsed.Do)},
 		Origin:    origin,
 	}
+	// Use the recorded turn origin. A scheduled or delegated turn has no person's opening message.
+	if turnOriginFrom(ctx).person {
+		item.CreatedBy = automation.PersonCreator()
+	} else if origin.SessionID != "" {
+		item.CreatedBy = &automation.Creator{ID: "agent:" + origin.SessionID, Name: "Agent"}
+	}
 	if item.Title == "" {
 		item.Title = clip(firstNonEmptyString(item.Words, item.Action.Say, item.Action.Do), 60)
 	}

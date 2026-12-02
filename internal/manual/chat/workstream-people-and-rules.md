@@ -82,6 +82,12 @@ The sheet sets a schedule. It cannot start an order on an event, such as "when a
 
 In Personal, an order runs on your computer while codeaf is open there; what fell due while it was closed runs once, late, when it opens. An organization's workstream is different: its server keeps and runs them (next section).
 
+## who created a standing order and Not right on a finished run
+
+Afi's Standing orders lists the orders you started, including those in projects and organizations. Work's Standing orders shows the orders you can see. The list can identify the creator when it was recorded. Older orders without that information have an unknown creator.
+
+In a local order's run history, select a finished run and choose "Not right". The order goes back to asking first. The run keeps its outcome, and any run waiting for your answer stays open.
+
 ## standing orders in an organization's workstream — kept and run by its server, never your computer
 
 In an organization's workstream, standing orders are kept and run by the organization's server. Everyone who can see the workstream sees them under "Keeps running"; only the person who looks after it adds, switches or removes one. They run while every member's computer is off.
