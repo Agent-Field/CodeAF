@@ -18,7 +18,13 @@ type RoleSetup struct {
 	Posture   string   `json:"posture,omitempty"`
 	Folder    string   `json:"folder,omitempty"`
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+	// Skills are the skills a chat started from this role turns on, by name
+	// (at most RoleSkillsMost). Hello roles.skills.
+	Skills []string `json:"skills,omitempty"`
 }
+
+// RoleSkillsMost bounds a role's skill list.
+const RoleSkillsMost = 32
 
 type RoleCreate struct {
 	Name         string `json:"name"`
@@ -37,6 +43,8 @@ type RolePatch struct {
 	Folder       *string `json:"folder,omitempty"`
 	// Zero clears a saved cap. Positive amounts set one.
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+	// Skills replaces the role's skill list; [] clears it.
+	Skills *[]string `json:"skills,omitempty"`
 	// Reason is the person's own words for the change, kept on the role's
 	// history (at most 200 bytes).
 	Reason string `json:"reason,omitempty"`
@@ -86,6 +94,14 @@ func (s RoleSetup) Check() error {
 	}
 	if s.BudgetUSD != nil && (*s.BudgetUSD <= 0 || math.IsNaN(*s.BudgetUSD) || math.IsInf(*s.BudgetUSD, 0)) {
 		return Errorf(CodeBadParams, "budget_usd must be positive")
+	}
+	if len(s.Skills) > RoleSkillsMost {
+		return Errorf(CodeBadParams, "a role turns on at most %d skills", RoleSkillsMost)
+	}
+	for _, name := range s.Skills {
+		if !plainText(name, SkillNameMax) {
+			return Errorf(CodeBadParams, "a skill name is 1–%d bytes on one line", SkillNameMax)
+		}
 	}
 	return nil
 }

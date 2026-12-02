@@ -45,6 +45,10 @@ const FeatureSpendLedgerWorkstream = "spend.ledger_workstream"
 // workstream, so a Project breakdown groups cells by it.
 const FeatureSpendReportWorkstream = "spend.report_workstream"
 
+// FeatureRolesSkills names an engine whose roles keep skills, turned on in a
+// chat roles.start makes.
+const FeatureRolesSkills = "roles.skills"
+
 // FeaturePluginsScopeUsedBy names an engine whose plugins.list rows carry
 // scope and used_by.
 const FeaturePluginsScopeUsedBy = "plugins.scope_used_by"
@@ -67,6 +71,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(RoleFromChatter); ok {
 		hello = withFeature(hello, FeatureRolesFromChat)
+		hello = withFeature(hello, FeatureRolesSkills)
 	}
 	if _, ok := e.(Plugins); ok {
 		hello = withFeature(hello, FeaturePluginsListCapabilities)

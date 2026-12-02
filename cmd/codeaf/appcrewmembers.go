@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -559,7 +560,7 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			r.Model, moved = next, true
 		}
 		applyRolePatch(r, p)
-		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil {
+		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil || p.Skills != nil {
 			setup, err := b.checkedRoleSetup(r.RoleSetup)
 			if err != nil {
 				return err
@@ -1319,7 +1320,7 @@ func recordRoleChange(r *appwire.Role, was appwire.Role, reason string, at time.
 		diff bool
 	}{{"name", r.Name != was.Name}, {"instructions", r.Instructions != was.Instructions}, {"model", r.Model != was.Model},
 		{"effort", r.Effort != was.Effort}, {"posture", r.Posture != was.Posture}, {"folder", r.Folder != was.Folder},
-		{"budget_usd", !sameBudget(r.BudgetUSD, was.BudgetUSD)}} {
+		{"budget_usd", !sameBudget(r.BudgetUSD, was.BudgetUSD)}, {"skills", !slices.Equal(r.Skills, was.Skills)}} {
 		if f.diff {
 			changed = append(changed, f.name)
 		}
