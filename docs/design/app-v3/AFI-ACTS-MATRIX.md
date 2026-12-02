@@ -19,7 +19,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create | workstreamTaskCreate | Personal task store / factory.org_workstream_task_create | work_task_add (desk); ws_task_create (hosted planning) | W |
-| Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description); ws_task_update (hosted own-work subset) | W |
+| Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
 | Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do hand_to / take_back (desk doer); ws_task_create (initial assignment) | W |
 | Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | ws_task_update (own-work state subset) | W |
 | Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (due verified, priority needs verification) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date) | W |

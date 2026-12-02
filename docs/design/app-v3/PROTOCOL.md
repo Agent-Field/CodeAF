@@ -2091,6 +2091,14 @@ connection for the viewer. Pass an approved Ask answer's quote ID to the
 private `ws_ask_answer` tool. The quote covers the answer, and a delegated
 answer that would resume Afi leaves the task Up next for a separate start.
 
+On a solo factory, a private Afi turn can use `ws_task_update` to edit a
+person's task under the existing `afi_task_policy` permission and the
+task's normal viewer and revision checks. The tool schema advertises
+`goal`, `deliverable`, `acceptance`, `inputs` and `constraints` as individual
+brief replacements, and `checklist` as a whole-checklist replacement.
+An existing checklist ID keeps its tick. Viewer edits exclude task state,
+run results and Asks.
+
 To run a quoted plan, send the quoted text and chat with
 `factory.org_workstream_agent_send`, `planning_quote_id` and
 `planning_approved:true`. A quote binds the viewer, conversation sequence,

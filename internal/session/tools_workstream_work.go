@@ -203,12 +203,18 @@ var workstreamWorkTools = []WorkstreamWorkTool{
 			"The workstream's rule \"" + factory.AsksBeforePublishingRule + "\" binds you unless it says otherwise: before a task publishes, sends, posts or pays, make it ready and raise an ask to the owner. " +
 			"When you cannot do the task (an input is missing, or it needs something you lack, such as a sign-in only a person holds), do not set failed: raise an ask to the owner saying what you lack, with options such as \"Paste their text\" (words true), \"Do it myself\" and \"Drop it\". A failed state you set becomes that question to the owner. " +
 			"When a private request changes this shared task, set request_note to ONE line naming who asked for what (\"Priya asked to keep it under 300 words\"), never the conversation, and decision to what it now settles. " +
-			"List what you decided without asking under assumed. Calling a task done is checked against the workstream's decisions; work that goes against one is not done until its maker answers.",
+			"List what you decided without asking under assumed. Calling a task done is checked against the workstream's decisions; work that goes against one is not done until its maker answers. " +
+			"On a Personal workstream you also change a task the person does, as them: its title, request, brief, dependencies, due date and checklist. Its state and who does it are their own presses, never yours.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"task":{"type":"string","minLength":1},` +
 			`"rev":{"type":"integer","minimum":0,"description":"The task's rev from ws_tasks; a changed task is refused so you read it again."},` +
 			`"title":{"type":"string","minLength":1,"maxLength":200},` +
 			`"request":{"type":"string","minLength":1,"maxLength":4000},` +
+			`"goal":{"type":"string","maxLength":600,"description":"Replaces the brief's goal; the rest of the brief stays."},` +
+			`"deliverable":{"type":"string","maxLength":600,"description":"Replaces the brief's deliverable; the rest of the brief stays."},` +
+			`"acceptance":{"type":"array","minItems":` + strconv.Itoa(factory.TaskAcceptanceFewest) + `,"maxItems":` + strconv.Itoa(factory.TaskAcceptanceMost) + `,"items":{"type":"string","minLength":1,"maxLength":600},"description":"Replaces the brief's checkable acceptance lines."},` +
+			`"inputs":{"type":"array","maxItems":` + strconv.Itoa(factory.TaskInputsMost) + `,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["file","task","decision","url"]},"id":{"type":"string"},"url":{"type":"string","maxLength":2048},"why":{"type":"string","maxLength":300}},"required":["kind"],"additionalProperties":false},"description":"Replaces the brief's inputs; ids from ws_files, ws_tasks or ws_decisions."},` +
+			`"constraints":{"type":"array","maxItems":` + strconv.Itoa(factory.TaskConstraintsMost) + `,"items":{"type":"string","minLength":1,"maxLength":600},"description":"Replaces the brief's must and must-not lines."},` +
 			`"state":{"type":"string","enum":["running","done","failed","stopped"]},` +
 			`"state_reason":{"type":"string","maxLength":500},` +
 			`"check":{"type":"string","maxLength":500,"description":"What the result was checked against, in one line: \"280 words, plain language, import fix included\"."},` +
@@ -227,7 +233,8 @@ var workstreamWorkTools = []WorkstreamWorkTool{
 			`"decision":{"type":"string","maxLength":300,"description":"With request_note: what the request now settles for this shared work, as one plain statement (\"The notes stay under 300 words\"). It is kept in the workstream's decisions."},` +
 			`"assumed":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1,"maxLength":300},"description":"What you decided without asking, one line each (\"Left out two fixes that only affect the team\"). Only cheap, reversible choices that go against no decision; anyone can send one back."},` +
 			`"checklist_done":{"type":"array","maxItems":` + strconv.Itoa(factory.TaskChecklistMost) + `,"items":{"type":"string"},"description":"Ids of the task's checklist lines (c1, c2… from ws_tasks) you have finished; tick each as you finish it."},` +
-			`"checklist_undone":{"type":"array","maxItems":` + strconv.Itoa(factory.TaskChecklistMost) + `,"items":{"type":"string"},"description":"Ids of checklist lines to untick."}` +
+			`"checklist_undone":{"type":"array","maxItems":` + strconv.Itoa(factory.TaskChecklistMost) + `,"items":{"type":"string"},"description":"Ids of checklist lines to untick."},` +
+			`"checklist":{"type":"array","maxItems":` + strconv.Itoa(factory.TaskChecklistMost) + `,"items":{"type":"object","properties":{"id":{"type":"string","description":"An existing line's id from ws_tasks, to keep its tick."},"text":{"type":"string","minLength":1,"maxLength":` + strconv.Itoa(factory.TaskChecklistLineMost) + `}},"required":["text"],"additionalProperties":false},"description":"Replaces the checklist whole: a line with an id keeps its tick, and every line with none is new."}` +
 			`},"required":["task"],"additionalProperties":false}`)},
 	{Name: WSTaskCommentTool, Category: "create",
 		Description: "Write on a task's thread, which everyone in the workstream reads. " +
