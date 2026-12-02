@@ -2139,6 +2139,14 @@ func (lp *floorLoop) capCheck(c *loopCtl, i int, name string, memoryBefore float
 	if !reached {
 		return true
 	}
+	// THE FACTORY'S RULE MAY SAY STOP (HouseRules.AtBudget): the job stops
+	// where it would have asked, spending nothing more, and is back in Backlog
+	// for a person to start again with a raised budget.
+	if house, err := lp.r.opts.Store.HouseRules(); err == nil && house.AtBudget == factory.AtBudgetStop {
+		lp.say(c, "fail", "budget of "+dollars(it.Cap)+" reached · job total "+dollars(factory.JobLifetimeSpent(it))+" · stopped by the factory's rule")
+		lp.stop(c)
+		return false
+	}
 	a, ok := lp.ask(c, i, "cap", kind, q, factory.PhaseWaiting, "", fmt.Sprintf(sayCapAsk, loopUSD(it.Cap)))
 	if !ok {
 		return false

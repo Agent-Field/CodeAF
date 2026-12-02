@@ -2827,8 +2827,11 @@ Under hello `factory.rules_at_budget`, `factory.rules` carries `rules.at_budget`
 and `factory.rules_set` takes optional `at_budget` (`ask` or `stop`): what a job
 does when its spend reaches its budget, on every repository. `stop` is kept as
 `"stop"`; `ask` (the default) and `""` are kept as absent. Omitted on a write keeps
-the factory's word. Only the operator may change it, as with every rule. Jobs do
-not act on `stop` yet: a job at its budget still asks until that lands.
+the factory's word. Only the operator may change it, as with every rule. Under
+`stop`, a job on the factory's own runner whose spend reaches its budget after a
+round stops instead of asking: its log says `budget of $1 reached · job total
+$1.50 · stopped by the factory's rule`, and it is back in Backlog, stopped, with
+no cap question. Jobs on leased runners still ask.
 
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
