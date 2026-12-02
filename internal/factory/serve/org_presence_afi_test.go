@@ -38,10 +38,16 @@ func TestPresenceCarriesAPersonsAfiDrafting(t *testing.T) {
 		t.Fatalf("the clearing was not published: %+v", seen[len(seen)-1])
 	}
 
-	for _, bad := range []map[string]any{{"state": "asking", "frame": "f"}, {"state": "drafting", "frame": ""}, {"state": "drafting", "frame": strings.Repeat("f", 201)}} {
+	for _, bad := range []map[string]any{{"state": "asking", "frame": "f"}, {"state": "drafting", "frame": strings.Repeat("f", 201)}} {
 		b := page(webhook.ID, "workstream", "pg_retry", true)
 		b["afi"] = bad
 		o.beat(t, "santosh", b, 422)
+	}
+	whole := page(webhook.ID, "workstream", "", false)
+	whole["afi"] = map[string]any{"state": "drafting", "frame": ""}
+	got = o.beat(t, "santosh", whole, 200)
+	if got.Here[1].Afi != (api.PresenceAfi{State: api.PresenceAfiDrafting}) {
+		t.Fatalf("Afi drafting on the whole item: %+v", got.Here)
 	}
 }
 

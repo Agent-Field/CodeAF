@@ -2662,7 +2662,7 @@ editing starting or stopping, a leaving or a silence), relayed as the event
 ```
 
 With hello `org_presence.afi` a beat may also carry `afi: {state: "drafting", frame}`
-while the person's own Afi drafts on that frame (a sheet has no relayed document
+while the person's own Afi drafts on that frame (`""` for the whole item; a sheet has no relayed document
 awareness to say so). Their row in the answer and the event then carries the same
 `afi`, kept for the same 30 s; a beat without it, or with `afi: null`, clears it,
 and a change is published like any other. Only the state and the frame travel,

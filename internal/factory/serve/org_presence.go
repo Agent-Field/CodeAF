@@ -113,8 +113,8 @@ func (h *Handler) presence(w http.ResponseWriter, r *http.Request) {
 	var afi api.PresenceAfi
 	if body.Afi != nil && !body.Left {
 		afi = api.PresenceAfi{State: strings.TrimSpace(body.Afi.State), Frame: strings.TrimSpace(body.Afi.Frame)}
-		if afi.State != api.PresenceAfiDrafting || afi.Frame == "" || len(afi.Frame) > presenceWordMost || strings.ContainsAny(afi.Frame, "\x00\n\r") {
-			h.fail(w, http.StatusUnprocessableEntity, `afi is {state: "drafting", frame} with frame one line of at most 200 characters, or null`)
+		if afi.State != api.PresenceAfiDrafting || len(afi.Frame) > presenceWordMost || strings.ContainsAny(afi.Frame, "\x00\n\r") {
+			h.fail(w, http.StatusUnprocessableEntity, `afi is {state: "drafting", frame} with frame one line of at most 200 characters ("" for the whole item), or null`)
 			return
 		}
 	}

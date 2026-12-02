@@ -37,7 +37,8 @@ const FeatureOrgPresence = "org_presence"
 // FeatureOrgPresenceAfi is the hello word for afi on the beat and the list.
 const FeatureOrgPresenceAfi = "org_presence.afi"
 
-// OrgPresenceAfi is a person's Afi drafting on one frame of the item.
+// OrgPresenceAfi is a person's Afi drafting on one frame of the item, Frame
+// "" for the whole item.
 type OrgPresenceAfi struct {
 	State string `json:"state"`
 	Frame string `json:"frame"`
@@ -163,7 +164,7 @@ func init() {
 		}
 		var afi *OrgPresenceAfi
 		if p.Afi != nil {
-			if p.Afi.State != "drafting" || strings.TrimSpace(p.Afi.Frame) == "" || !plainText(p.Afi.Frame, 200) {
+			if p.Afi.State != "drafting" || (p.Afi.Frame != "" && !plainText(p.Afi.Frame, 200)) {
 				return OrgRequest{}, Errorf(CodeBadParams, `afi is {state: "drafting", frame} or null`)
 			}
 			afi = &OrgPresenceAfi{State: p.Afi.State, Frame: strings.TrimSpace(p.Afi.Frame)}
