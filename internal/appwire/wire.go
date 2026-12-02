@@ -368,6 +368,14 @@ type Task struct {
 	Program string `json:"program,omitempty"`
 	Ending  string `json:"ending,omitempty"`
 	Branch  string `json:"branch,omitempty"`
+	// BaseBranch and BaseCommit are the branch the root checkout stood on, and
+	// the commit it named, when the task's branch was cut ("→ main"). They are
+	// read off the task's own record and never guessed from a branch name.
+	// ABSENT IS UNKNOWN: a task from before they were recorded, a plan or run
+	// row, or a task that never cut a branch has neither. Hello feature
+	// tasks.base_branch.
+	BaseBranch string `json:"base_branch,omitempty"`
+	BaseCommit string `json:"base_commit,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
 	// $CODEAF_AGENT_DID. Once the task has ended (done, failed, your_call, or a

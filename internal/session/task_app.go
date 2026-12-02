@@ -73,6 +73,9 @@ type AppTaskView struct {
 	// on. "" is unknown for each. They need no log read, so a list carries them
 	// as cheaply as a page does (task_app_runs.go, [appRunFacts]).
 	RunProgram, Ending, Branch string
+	// Home and HomeSha are the root checkout's branch and commit when the task
+	// branch was cut, copied from the task node's own record; "" is unknown.
+	Home, HomeSha string
 }
 type AppTaskNote struct {
 	Direction uint64 `json:"direction,omitempty"`
@@ -352,6 +355,7 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		if len(view.Files) == 0 {
 			view.Files = append([]string{}, node.wrote...)
 		}
+		view.Home, view.HomeSha = node.Home, node.HomeSha
 		journal := node.journal
 		graph.mu.Unlock()
 		view.WorkLog = appTaskWorkLog(view.WorkLog, journal)

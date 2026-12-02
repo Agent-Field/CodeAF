@@ -367,6 +367,7 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	task.Model, task.StartedBy = view.Model, view.Origin
 	task.Source, task.Dismissed = appSourceOf(view.Source), view.Dismissed
 	task.Program, task.Ending, task.Branch = view.RunProgram, view.Ending, view.Branch
+	task.BaseBranch, task.BaseCommit = strings.TrimSpace(view.Home), strings.TrimSpace(view.HomeSha)
 	if !view.FinishedAt.IsZero() && (task.State == appwire.TaskDone || task.State == appwire.TaskFailed) {
 		ended := view.FinishedAt
 		task.FinishedAt = &ended

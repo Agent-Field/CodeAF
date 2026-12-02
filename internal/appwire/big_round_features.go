@@ -1,0 +1,16 @@
+package appwire
+
+// The engine big round's local feature words (Library, Settings, Work, Chats,
+// Project). Each word names a field or method an older engine does not send,
+// so a desk binds it only when the word is in hello.
+
+// FeatureTaskBaseBranch names an engine whose task reads carry base_branch and
+// base_commit: what the task's branch was cut from.
+const FeatureTaskBaseBranch = "tasks.base_branch"
+
+func withBigRoundFeatures(hello Hello, e Engine) Hello {
+	if _, ok := e.(Worker); ok {
+		hello = withFeature(hello, FeatureTaskBaseBranch)
+	}
+	return hello
+}
