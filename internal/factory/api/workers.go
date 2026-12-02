@@ -13,6 +13,10 @@ import (
 // here and an older factory simply does not hear it.
 const LiveCapacityHeader = "X-Codeaf-Live-Capacity"
 
+// WorkerCoresHeader carries the worker machine's logical CPU count on attach,
+// in a header so a factory that predates it ignores it.
+const WorkerCoresHeader = "X-Codeaf-Worker-Cores"
+
 // LiveCapacityHeaderValue is the only value that attests; anything else is silence.
 const LiveCapacityHeaderValue = "1"
 

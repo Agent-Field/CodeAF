@@ -37,9 +37,11 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if len(saved.RepoDailyAlertPct) > 0 {
 			saved.AlertsToday, _ = h.config.Store.SpendAlerts(h.clock().UTC().Format(time.DateOnly))
 		}
-		if len(saved.RepoDailyCapsUSD) > 0 && !h.isOperator(r) {
-			if allow, filter := h.repoAccess(r, slices.Collect(maps.Keys(saved.RepoDailyCapsUSD))); filter {
+		named := slices.Concat(slices.Collect(maps.Keys(saved.RepoDailyCapsUSD)), slices.Collect(maps.Keys(saved.RepoModels)), slices.Collect(maps.Keys(saved.RepoDailyAlertPct)))
+		if len(named) > 0 && !h.isOperator(r) {
+			if allow, filter := h.repoAccess(r, named); filter {
 				maps.DeleteFunc(saved.RepoDailyCapsUSD, func(repo string, _ float64) bool { return !allow[repo] })
+				maps.DeleteFunc(saved.RepoModels, func(repo string, _ string) bool { return !allow[repo] })
 				maps.DeleteFunc(saved.RepoDailyAlertPct, func(repo string, _ int) bool { return !allow[repo] })
 				saved.AlertsToday = slices.DeleteFunc(saved.AlertsToday, func(a factory.SpendAlert) bool { return !allow[a.Repo] })
 			}
@@ -52,6 +54,16 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if h.isOperator(r) {
 			if weekly, _, err := h.periodSpent(); err == nil {
 				out.WeekSpentUSD = &weekly
+			}
+		}
+		if len(saved.RepoDailyCapsUSD) > 0 {
+			_, daily, err := h.periodSpent()
+			if h.failed(w, err) {
+				return
+			}
+			out.RepoDailySpentUSD = map[string]float64{}
+			for repo := range saved.RepoDailyCapsUSD {
+				out.RepoDailySpentUSD[repo] = daily[repo]
 			}
 		}
 		h.write(w, 200, out)

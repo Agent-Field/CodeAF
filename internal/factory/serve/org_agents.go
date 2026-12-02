@@ -71,9 +71,12 @@ func linkStands(l factory.WorkstreamAgentLink, a factory.OrgAgent) bool {
 func (h *Handler) orgAgentWire(v Viewer, a factory.OrgAgent, all factory.OrgWorkstreams, nameOf func(string) string) api.OrgAgent {
 	owner := factory.NormalizeHandle(a.Owner)
 	out := api.OrgAgent{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Owner: owner, Roster: a.Roster, Team: a.Team, Crew: a.Helper != "",
-		Mine: owner == v.Handle, CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		Mine: owner == v.Handle, Uses: a.Uses, CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 	if name := nameOf(owner); name != owner {
 		out.OwnerName = name
+	}
+	if at, ok := a.UsedAt[v.Handle]; ok && v.Handle != "" {
+		out.UsedAt = at.UTC().Format(time.RFC3339Nano)
 	}
 	if out.Mine {
 		for _, ws := range all {
@@ -611,4 +614,23 @@ func (h *Handler) chatAgent(ws factory.OrgWorkstream, person, id string) (factor
 		}
 	}
 	return a, false
+}
+
+// noteAgentUse counts a chat person started with agent id. The chat is kept
+// already, so a count that cannot be written is let go.
+func (h *Handler) noteAgentUse(id, person string) {
+	at := h.clock().UTC()
+	_, _ = h.config.Store.EditOrgAgents(func(all factory.OrgAgents) error {
+		a, ok := all[id]
+		if !ok {
+			return nil
+		}
+		a.Uses++
+		if a.UsedAt == nil {
+			a.UsedAt = map[string]time.Time{}
+		}
+		a.UsedAt[factory.NormalizeHandle(person)] = at
+		all[id] = a
+		return nil
+	})
 }

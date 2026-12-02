@@ -161,6 +161,8 @@ type PipelineEditStep struct {
 	Kind   string `json:"kind,omitempty"`
 	When   string `json:"when,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Model is the model id the file pins on a chat step, absent when none.
+	Model  string `json:"model,omitempty"`
 	Fanout string `json:"fanout,omitempty"`
 	// Who is who a person step waits on ("@handle" or operator); absent for
 	// the job's person.
@@ -224,6 +226,6 @@ func (s *PipelineEditSource) SetParsed(src pipeline.Source) {
 	}
 	for _, st := range src.Steps {
 		s.Steps = append(s.Steps, PipelineEditStep{Name: st.Name, Label: st.Label, Gate: st.Gate, Prompt: st.Prompt, Until: st.Until,
-			Max: st.Max, Kind: st.Kind, When: st.When, Effort: st.Effort, Fanout: st.Fanout, Who: st.Who, WhoPaths: st.WhoPaths, Pass: st.Pass, Locked: st.Locked, InFile: st.InFile})
+			Max: st.Max, Kind: st.Kind, When: st.When, Effort: st.Effort, Model: st.Model, Fanout: st.Fanout, Who: st.Who, WhoPaths: st.WhoPaths, Pass: st.Pass, Locked: st.Locked, InFile: st.InFile})
 	}
 }

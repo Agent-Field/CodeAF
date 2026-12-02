@@ -253,3 +253,28 @@ func TestLibrarySearchFindsKeptFileBeforeLearning(t *testing.T) {
 		t.Fatalf("different profile's file search = %+v, %v", hits, err)
 	}
 }
+
+func TestEditThenAcceptSavesTheWordsAndAcceptsThePage(t *testing.T) {
+	profile := t.TempDir()
+	v := knowledge.Open(profile)
+	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Use port 8443","role":"user","ts":"2026-11-01T12:00:00Z"}},"claims":[{"id":"claim","text":"Use port 8443","scope":"codeaf","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Use port 8443"}]}],"notes":[{"id":"relay","title":"Relay","kind":"subject","scope":"codeaf","folder":["codeaf","Engine"],"claims":["claim"],"sections":[{"heading":"Ports","paragraphs":[{"text":"Use port 8443","claims":["claim"],"evidence":[{"source":"s","quote":"Use port 8443"}],"inline_links":[]}]}],"links":[]}]}`
+	if e := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); e != nil {
+		t.Fatal(e)
+	}
+	b := &appBackend{profileDir: profile}
+	page, err := b.KnowledgeRead("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.KnowledgeEdit(appwire.KnowledgeMutation{ID: "relay", Revision: page.Revision, Markdown: "## Ports\n\nUse port 9443\n", Accept: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := b.KnowledgeRead("relay")
+	if err != nil || after.Revision != got.Revision || !strings.Contains(knowledge.PageMarkdown(after.Page), "9443") {
+		t.Fatalf("after: %+v %v", got, err)
+	}
+	if got.Accepted != (after.Review != nil && after.Review.Decision == knowledge.ReviewAccepted) {
+		t.Fatalf("accepted %v but review %+v", got.Accepted, after.Review)
+	}
+}

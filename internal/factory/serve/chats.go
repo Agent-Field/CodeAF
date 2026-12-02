@@ -417,6 +417,9 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 	if h.accessFailed(w, err) {
 		return
 	}
+	if ref != nil {
+		h.noteAgentUse(ref.ID, person)
+	}
 	if row.Visibility != acl.Private {
 		res := h.registeredResource(row, ws)
 		h.publishAccessEvent(res.ref, v.Handle, h.audienceOf(res.item))

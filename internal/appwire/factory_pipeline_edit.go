@@ -131,6 +131,13 @@ const FeatureFactoryApproverPaths = "factory.approver_paths"
 // file its factory attested. The source's steps then carry their pass.
 const FeatureFactoryPipelineEditPass = "factory.pipeline_edit_pass"
 
+// FeatureFactoryPipelineEditModel is announced beside FeatureFactoryPipelineEditSettings
+// when this engine previews model on set_step and add_step: the model id a
+// chat step pins ("" clears it). A step that pins one spells `model`, a
+// runtime key, so the preview takes it only for a file its factory attested.
+// The source's steps and the step values then carry their model.
+const FeatureFactoryPipelineEditModel = "factory.pipeline_edit_model"
+
 // FeatureFactoryPipelineEditAdaptKind is announced beside FeatureFactoryPipelineEditSettings
 // when this engine previews set_adapt with a pipeline (one word for one
 // pipeline, the file then writing `adapt:` as a map of kind to word) and its
@@ -355,10 +362,13 @@ type FactoryPipelineEdit struct {
 	Max    *int              `json:"max,omitempty"`
 	When   *string           `json:"when,omitempty"`
 	Effort *string           `json:"effort,omitempty"`
-	Fanout *string           `json:"fanout,omitempty"`
-	Value  *float64          `json:"value,omitempty"`
-	List   string            `json:"list,omitempty" enum:"rules,ask_first,never,labels"`
-	Lines  []string          `json:"lines,omitempty"`
+	// Model belongs to set_step and add_step on a chat step (feature
+	// factory.pipeline_edit_model): one model id, or "" to clear it.
+	Model  *string  `json:"model,omitempty"`
+	Fanout *string  `json:"fanout,omitempty"`
+	Value  *float64 `json:"value,omitempty"`
+	List   string   `json:"list,omitempty" enum:"rules,ask_first,never,labels"`
+	Lines  []string `json:"lines,omitempty"`
 	// Behind feature factory.pipeline_edit_settings: Adapt belongs to set_adapt
 	// (adapt, ask or fixed); Fixed, with Name, to set_fixed (true marks the step
 	// required); MaxSize and MaxCost to set_start, which names one or both. The
@@ -423,6 +433,7 @@ type FactoryPipelineStepValues struct {
 	Max    int    `json:"max"`
 	When   string `json:"when,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	Model  string `json:"model,omitempty"`
 	Fanout string `json:"fanout,omitempty"`
 }
 
@@ -659,6 +670,12 @@ type FactoryPipelinePassEditor interface {
 	PipelinePassEdits()
 }
 
+// FactoryPipelineModelEditor is implemented ONLY by a settings editor whose
+// preview applies model on a chat step.
+type FactoryPipelineModelEditor interface {
+	PipelineModelEdits()
+}
+
 // FactoryPipelineAdaptKindEditor is implemented ONLY by a settings editor whose
 // preview applies set_adapt with a pipeline and whose source carries
 // adapt_kinds. Without it a pipeline on set_adapt is refused before the engine
@@ -721,6 +738,9 @@ func withFactoryPipelineEditFeature(hello Hello, e Engine) Hello {
 				if _, pass := e.(FactoryPipelinePassEditor); pass {
 					hello = withFeature(hello, FeatureFactoryPipelineEditPass)
 				}
+				if _, model := e.(FactoryPipelineModelEditor); model {
+					hello = withFeature(hello, FeatureFactoryPipelineEditModel)
+				}
 				if _, kinds := e.(FactoryPipelineAdaptKindEditor); kinds {
 					hello = withFeature(hello, FeatureFactoryPipelineEditAdaptKind)
 				}
@@ -742,7 +762,7 @@ func PipelineEditOps(edits []FactoryPipelineEdit) []pipeline.EditOp {
 			kind = e.Kind
 		}
 		ops[i] = pipeline.EditOp{Op: e.Op, Name: e.Name, Pipeline: e.Pipeline, After: e.After, Kind: kind, Label: e.Label, Prompt: e.Prompt, Until: e.Until, Max: e.Max,
-			When: e.When, Effort: e.Effort, Fanout: e.Fanout, Value: e.Value, List: e.List, Lines: e.Lines,
+			When: e.When, Effort: e.Effort, Model: e.Model, Fanout: e.Fanout, Value: e.Value, List: e.List, Lines: e.Lines,
 			Adapt: e.Adapt, Fixed: e.Fixed, MaxSize: e.MaxSize, MaxCost: e.MaxCost, Who: e.Who, Path: e.Path, Pass: e.Pass, To: e.To, Steps: e.Steps, From: e.From, Input: e.Input}
 	}
 	return ops
@@ -1194,7 +1214,7 @@ var factoryPipelineEditMethods = map[string]method{}
 
 // PipelineStepValues is what a step says, on the wire.
 func PipelineStepValues(v pipeline.StepView) FactoryPipelineStepValues {
-	return FactoryPipelineStepValues{Label: v.Label, Prompt: v.Prompt, Until: v.Until, Max: v.Max, When: v.When, Effort: v.Effort, Fanout: v.Fanout}
+	return FactoryPipelineStepValues{Label: v.Label, Prompt: v.Prompt, Until: v.Until, Max: v.Max, When: v.When, Effort: v.Effort, Model: v.Model, Fanout: v.Fanout}
 }
 
 // PipelineStructureOf is the structural half of a preview on the wire, every

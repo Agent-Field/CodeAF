@@ -77,6 +77,45 @@ type HouseRules struct {
 	// repository: "" asks (raise the cap, or stop), [AtBudgetStop] stops it
 	// without asking. It only tightens: stop never spends more than ask.
 	AtBudget string `json:"at_budget,omitempty"`
+	// Merge are the factory's conditions on merging by itself
+	// ([MergeConditions]). Like the rules they only tighten: they hold an
+	// automatic merge a repository's pipeline turned on, never turn one on,
+	// and never bind a person pressing Merge. Nil says nothing.
+	Merge *MergeConditions `json:"merge,omitempty"`
+}
+
+// MergeConditions are what the factory asks of every automatic merge, on
+// every repository, beside what [MergeGate] already asks. Off keeps
+// auto-merge off everywhere; Approvals is how many trusted approving reviews
+// it waits for, Checks how many passing checks (the gate already waits for
+// one), and MaxFiles the most changed files it takes. Zero asks nothing.
+type MergeConditions struct {
+	Off       bool `json:"off,omitempty"`
+	Approvals int  `json:"approvals,omitempty"`
+	Checks    int  `json:"checks,omitempty"`
+	MaxFiles  int  `json:"max_files,omitempty"`
+}
+
+// The bounds on [MergeConditions].
+const (
+	MergeApprovalsMost = 10
+	MergeChecksMost    = 100
+	MergeFilesMost     = 10000
+)
+
+func (c MergeConditions) clean() (*MergeConditions, error) {
+	for _, b := range []struct {
+		name    string
+		n, most int
+	}{{"approvals", c.Approvals, MergeApprovalsMost}, {"checks", c.Checks, MergeChecksMost}, {"max_files", c.MaxFiles, MergeFilesMost}} {
+		if b.n < 0 || b.n > b.most {
+			return nil, fmt.Errorf("merge %s is a whole number from 0 to %d", b.name, b.most)
+		}
+	}
+	if c == (MergeConditions{}) {
+		return nil, nil
+	}
+	return &c, nil
 }
 
 // HouseApproversAll is the Approvers key for every person step that names
@@ -115,7 +154,7 @@ const (
 // Empty says the factory has no rules of its own.
 func (h HouseRules) Empty() bool {
 	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0 &&
-		h.Approver == "" && h.Pass == "" && len(h.StepPass) == 0 && len(h.Approvers) == 0 && h.AtBudget == ""
+		h.Approver == "" && h.Pass == "" && len(h.StepPass) == 0 && len(h.Approvers) == 0 && h.AtBudget == "" && h.Merge == nil
 }
 
 // Clean is h with every line trimmed, blank and repeated lines (ignoring case)
@@ -171,6 +210,11 @@ func (h HouseRules) Clean() (HouseRules, error) {
 	case AtBudgetStop:
 	default:
 		return HouseRules{}, fmt.Errorf("at_budget is ask or stop")
+	}
+	if h.Merge != nil {
+		if h.Merge, err = h.Merge.clean(); err != nil {
+			return HouseRules{}, err
+		}
 	}
 	return h, nil
 }

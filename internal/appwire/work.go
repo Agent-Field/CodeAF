@@ -122,7 +122,13 @@ type TaskPage struct {
 	// repairing (round of rounds, with the check's finding). Absent for a task
 	// that kept none.
 	Timeline []TaskTimelineEntry `json:"timeline,omitempty"`
+	// ThinkingTokens is what the task's finished model calls reported as
+	// thinking; absent when none reported any. Hello tasks.thinking_tokens.
+	ThinkingTokens int `json:"thinking_tokens,omitempty"`
 }
+
+// FeatureTasksThinkingTokens says tasks.get pages carry thinking_tokens.
+const FeatureTasksThinkingTokens = "tasks.thinking_tokens"
 
 // FeatureTasksTimeline says tasks.get pages carry timeline.
 const FeatureTasksTimeline = "tasks.timeline"

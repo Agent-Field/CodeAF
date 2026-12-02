@@ -60,6 +60,11 @@ const FeatureFactoryJobRunnerTime = "factory.job_runner_time"
 // stays the source's own; absent when no confirmed link names the author.
 const FeatureFactoryJobAuthorHandle = "factory.job_author_handle"
 
+// FeatureFactoryStepModel is announced when a pipeline step may pin its
+// model with the file key `model:`: steps carry pipeline_model, and runs_on
+// names the rung pipeline when that pin chose the model.
+const FeatureFactoryStepModel = "factory.step_model"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
@@ -71,6 +76,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobRunnerSlot)
 		hello = withFeature(hello, FeatureFactoryMergeRules)
 		hello = withFeature(hello, FeatureFactoryJobAuthorHandle)
+		hello = withFeature(hello, FeatureFactoryStepModel)
 	}
 	return hello
 }

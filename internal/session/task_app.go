@@ -63,6 +63,11 @@ type AppTaskView struct {
 	Timeline []TaskTimelineEvent
 	// timelinePath is where Timeline is read from, for the one-task read.
 	timelinePath string
+	// ThinkingTokens is what the task's ended model calls reported as
+	// thinking, summed off its journal's flight lines; read only by the
+	// one-task read, and zero when none reported any.
+	ThinkingTokens int
+	journalPath    string
 	// RoutingState and Crew are the task's models in brief (taskrouting.go):
 	// the published decision, never a settings read.
 	RoutingState string
@@ -392,6 +397,7 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		timeline := graph.store.timelinePath(node.id)
 		graph.mu.Unlock()
 		view.timelinePath = timeline
+		view.journalPath = journal
 		view.WorkLog = appTaskWorkLog(view.WorkLog, journal)
 		appTaskSteps(&view, live, journal)
 		ids[view.ID] = true
@@ -414,6 +420,9 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 			}
 			if row.timelinePath != "" {
 				row.Timeline = ReadTaskTimeline(row.timelinePath)
+			}
+			if row.journalPath != "" {
+				row.ThinkingTokens = journalThinkingTokens(row.journalPath)
 			}
 			// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
 			// whole-log read (task_app_program.go).

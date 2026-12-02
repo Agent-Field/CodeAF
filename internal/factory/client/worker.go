@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -94,6 +95,12 @@ func (w *WorkerClient) Attach(ctx context.Context, body api.WorkerAttach) (api.W
 	if body.LiveCapacity {
 		extra.Set(api.LiveCapacityHeader, api.LiveCapacityHeaderValue)
 		body.LiveCapacity = false
+	}
+	// Cores goes in a header for the same reason: an older factory would
+	// refuse it in the body.
+	if body.Cores > 0 {
+		extra.Set(api.WorkerCoresHeader, strconv.Itoa(body.Cores))
+		body.Cores = 0
 	}
 	_, err := w.sendWith(ctx, http.MethodPost, "/v1/workers/attach", w.token, extra, body, &out)
 	if err == nil {

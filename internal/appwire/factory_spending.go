@@ -50,9 +50,6 @@ const (
 	FeatureFactoryDefaultBudget   = "factory.default_budget"
 	FeatureFactoryAutoStartCap    = "factory.auto_start_cap"
 	FeatureFactoryDefaultModel    = "factory.default_model"
-	// FeatureFactoryRepoDailyAlert: spending carries repo_daily_alert_pct,
-	// and factory.spending_set takes it.
-	FeatureFactoryRepoDailyAlert = "factory.repo_daily_alert"
 	// FeatureFactoryRepoDailyAlertSent: factory.spending carries
 	// alerts_today, the crossings the factory recorded today.
 	FeatureFactoryRepoDailyAlertSent = "factory.repo_daily_alert_sent"
@@ -61,6 +58,12 @@ const (
 	// repository's own default model, used in place of default_model for its
 	// jobs. A patch replaces the map, and null clears it.
 	FeatureFactoryRepoModels = "factory.repo_models"
+	// FeatureFactoryRepoDailyAlert says factory.spending carries
+	// repo_daily_alert_pct (1-99 percent of a repository's daily cap),
+	// repo_daily_spent_usd (today's spend for each capped repository) and
+	// repo_daily_alerting (the capped repositories past their percent), and
+	// factory.spending_set takes repo_daily_alert_pct.
+	FeatureFactoryRepoDailyAlert = "factory.repo_daily_alert"
 )
 
 // FactorySpendingValues is the optimistic spending snapshot.
@@ -95,6 +98,11 @@ type FactorySpending struct {
 	// it; the operator's read only. Hello factory.week_spent.
 	WeekSpentUSD *float64          `json:"week_spent_usd,omitempty"`
 	RepoModels   map[string]string `json:"repo_models,omitempty"`
+	// RepoDailySpentUSD is today's (UTC) job spend for each capped
+	// repository; RepoDailyAlerting the ones past their alert percent. Read
+	// only, and only on factory.spending.
+	RepoDailySpentUSD map[string]float64 `json:"repo_daily_spent_usd,omitempty"`
+	RepoDailyAlerting []string           `json:"repo_daily_alerting,omitempty"`
 }
 
 // FactorySpendingSetParams is factory.spending_set's params as they travel.
@@ -130,6 +138,21 @@ type FactorySpendingKeeper interface {
 func FactorySpendingOf(id string, s factory.Spending) FactorySpending {
 	return FactorySpending{Factory: id, RepoDailyCapsUSD: s.RepoDailyCapsUSD, WeeklyLimitUSD: s.WeeklyLimitUSD, DefaultBudgetUSD: s.DefaultBudgetUSD, AutoStartMaxUSD: s.AutoStartMaxUSD, DefaultModel: s.DefaultModel,
 		RepoDailyAlertPct: s.RepoDailyAlertPct, AlertsToday: s.AlertsToday, RepoModels: s.RepoModels}
+}
+
+// FactorySpendingViewOf is factory.spending's answer: the kept settings with
+// today's spend, the repositories past their alert percent and, for the
+// operator, the week's spend.
+func FactorySpendingViewOf(id string, v api.SpendingRead) FactorySpending {
+	out := FactorySpendingOf(id, v.Spending)
+	out.RepoDailySpentUSD = v.RepoDailySpentUSD
+	if alerting := v.Alerting(v.RepoDailySpentUSD); len(alerting) > 0 {
+		out.RepoDailyAlerting = alerting
+	}
+	if w := v.WeekSpentUSD; w != nil && *w >= 0 {
+		out.WeekSpentUSD = w
+	}
+	return out
 }
 
 func withFactorySpendingFeature(hello Hello, e Engine) Hello {

@@ -13,7 +13,21 @@ const FeatureFactoryClaimRound = "factory.claim_round"
 
 func withFactoryClaimRoundFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
-		hello = withFeature(hello, FeatureFactoryClaimRound)
+		hello = withFeature(withFeature(withFeature(hello, FeatureFactoryClaimRound), FeatureFactorySourceReads), FeatureFactorySourceWeek)
+		hello = withFeature(hello, FeatureFactoryRunnerMachine)
+		hello = withFeature(hello, FeatureFactoryRepoLanguage)
 	}
 	return hello
 }
+
+// FeatureFactorySourceReads says a queue's sources and factory.jira_status
+// carry reads: the newest completed reads, newest first.
+const FeatureFactorySourceReads = "factory.source_reads"
+
+// FeatureFactorySourceWeek says a queue's sources and factory.jira_status
+// carry week: this UTC week's reads, listed entries, jobs and waiting.
+const FeatureFactorySourceWeek = "factory.source_week"
+
+// FeatureFactoryRepoLanguage says factory.repos available rows carry
+// language, GitHub's primary language.
+const FeatureFactoryRepoLanguage = "factory.repo_language"

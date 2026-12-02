@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // ── factory.jira_connect, factory.jira_status, factory.jira_disconnect ─────
@@ -78,6 +80,35 @@ type FactoryJiraStatus struct {
 	// Moves is the status each moment moves a ticket to
 	// ([FeatureFactoryJiraMoves]); present while connected, "" for none.
 	Moves *FactoryJiraMoves `json:"moves,omitempty"`
+	// Week is this UTC week's counts. Hello factory.source_week.
+	Week *factory.SourceWeek `json:"week,omitempty"`
+	// WriteBack is which ticket comments are on, the pull request's link and
+	// the merge, as [FactoryJiraStatus.Replies] holds them; absent while not
+	// connected. Hello factory.jira_write_back.
+	WriteBack *JiraWriteBack `json:"write_back,omitempty"`
+}
+
+// JiraWriteBack is the two ticket comments a person may switch: the pull
+// request's link when a job opens it, and again when it merges.
+type JiraWriteBack struct {
+	PRLink bool `json:"pr_link"`
+	Merged bool `json:"merged"`
+}
+
+// FeatureFactoryJiraWriteBack says factory.jira_write_back exists and the
+// status carries write_back.
+const FeatureFactoryJiraWriteBack = "factory.jira_write_back"
+
+// FactoryJiraWriteBackParams switches either comment; an absent one stays.
+type FactoryJiraWriteBackParams struct {
+	Factory string `json:"factory"`
+	PRLink  *bool  `json:"pr_link,omitempty"`
+	Merged  *bool  `json:"merged,omitempty"`
+}
+
+// FactoryJiraWriteBacker is the engine's half of factory.jira_write_back.
+type FactoryJiraWriteBacker interface {
+	FactoryJiraWriteBack(ctx context.Context, p FactoryJiraWriteBackParams) (FactoryJiraStatus, error)
 }
 
 // FeatureFactoryJiraReads is announced in hello when factory.jira_status
@@ -129,6 +160,9 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryJiraReplier); ok {
 		hello = withFeature(hello, FeatureFactoryJiraReplies)
 	}
+	if _, ok := e.(FactoryJiraWriteBacker); ok {
+		hello = withFeature(hello, FeatureFactoryJiraWriteBack)
+	}
 	return withFactoryJiraMovesFeature(hello, e)
 }
 
@@ -160,6 +194,27 @@ func CheckJiraConnect(p FactoryJiraConnectParams) (FactoryJiraConnectParams, err
 }
 
 func init() {
+	methods[FeatureFactoryJiraWriteBack] = typed(func(e Engine, p FactoryJiraWriteBackParams) (*FactoryJiraStatus, error) {
+		w, ok := e.(FactoryJiraWriteBacker)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not serve %s", FeatureFactoryJiraWriteBack)
+		}
+		id, err := factoryID(strings.TrimSpace(p.Factory))
+		if err != nil {
+			return nil, err
+		}
+		if p.PRLink == nil && p.Merged == nil {
+			return nil, Errorf(CodeBadParams, "name pr_link or merged to switch")
+		}
+		p.Factory = id
+		ctx, cancel := factoryCall()
+		defer cancel()
+		out, err := w.FactoryJiraWriteBack(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		return &out, nil
+	})
 	const connect = "factory.jira_connect"
 	methods[connect] = shaped[FactoryJiraConnectParams, FactoryJiraStatus](func(e Engine, raw json.RawMessage) (*FactoryJiraStatus, error) {
 		j, err := jiraEngine(e, connect)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -48,6 +49,139 @@ type PageDetail struct {
 	// FromChats marks a page learning from chats wrote, as [LearnedFromChats]
 	// reads it: the Library says "From your chats" on it.
 	FromChats bool `json:"from_chats,omitempty"`
+	// AlsoFromChats is every other page learned from one of the same chats
+	// (an evidence source in the same session), changes waiting in review
+	// first, at most AlsoFromChatsMost. Hello knowledge.also_from_chats.
+	AlsoFromChats []SiblingPage `json:"also_from_chats,omitempty"`
+}
+
+// SiblingPage is another page learned from the same chat.
+type SiblingPage struct {
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	ReviewPending bool   `json:"review_pending,omitempty"`
+	// Lessons are the claims on that page whose evidence comes from one of
+	// the same chats, in page order, at most SiblingLessonsMost. Hello
+	// knowledge.also_from_chats_lessons.
+	Lessons []SiblingLesson `json:"lessons,omitempty"`
+}
+
+// SiblingLesson is one claim another page learned from the same chat.
+type SiblingLesson struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// AlsoFromChatsMost is how many sibling pages a read lists.
+const AlsoFromChatsMost = 20
+
+// SiblingLessonsMost is how many lessons a sibling page lists.
+const SiblingLessonsMost = 3
+
+// pageClaimIDs is every claim a page carries, page-level first, then its
+// paragraphs', each once.
+func pageClaimIDs(p Page) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(ids []string) {
+		for _, id := range ids {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	add(p.Claims)
+	for _, s := range p.Sections {
+		for _, para := range s.Paragraphs {
+			add(para.Claims)
+		}
+	}
+	return out
+}
+
+// pageSources is every evidence source a page cites: on the page, in its
+// paragraphs, and on its claims (claimSources, claim id to sources).
+func pageSources(p Page, claimSources map[string][]string) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range p.Claims {
+		for _, s := range claimSources[c] {
+			out[s] = true
+		}
+	}
+	for _, e := range p.Evidence {
+		out[e.Source] = true
+	}
+	for _, s := range p.Sections {
+		for _, para := range s.Paragraphs {
+			for _, e := range para.Evidence {
+				out[e.Source] = true
+			}
+		}
+	}
+	return out
+}
+
+// siblingPages lists the other pages citing a source in one of sessions.
+func siblingPages(db *sql.DB, id string, sessions map[string]bool, sources document, claims []document) ([]SiblingPage, error) {
+	claimSources := map[string][]string{}
+	claimText := map[string]string{}
+	for _, c := range claims {
+		claimText[textValue(c["id"])] = textValue(c["text"])
+		for _, e := range items(c["evidence"]) {
+			claimSources[textValue(c["id"])] = append(claimSources[textValue(c["id"])], textValue(e["source"]))
+		}
+	}
+	fromSessions := func(source string) bool {
+		return sessions[textValue(object(sources[source])["session"])]
+	}
+	rows, err := db.Query("SELECT id, payload FROM pages WHERE id<>?", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SiblingPage
+	for rows.Next() {
+		var other, raw string
+		if err := rows.Scan(&other, &raw); err != nil {
+			return nil, err
+		}
+		var p Page
+		if json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		for source := range pageSources(p, claimSources) {
+			if fromSessions(source) {
+				sibling := SiblingPage{ID: other, Title: p.Title, ReviewPending: p.ReviewPending}
+				for _, claim := range pageClaimIDs(p) {
+					if len(sibling.Lessons) == SiblingLessonsMost {
+						break
+					}
+					if text := claimText[claim]; text != "" && slices.ContainsFunc(claimSources[claim], fromSessions) {
+						sibling.Lessons = append(sibling.Lessons, SiblingLesson{ID: claim, Text: text})
+					}
+				}
+				out = append(out, sibling)
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(out, func(a, b SiblingPage) int {
+		if a.ReviewPending != b.ReviewPending {
+			if a.ReviewPending {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Title, b.Title)
+	})
+	if len(out) > AlsoFromChatsMost {
+		out = out[:AlsoFromChatsMost]
+	}
+	return out, nil
 }
 
 // ReadDetail pins the page and its provenance to the same publication. Source
@@ -181,6 +315,17 @@ func (v *Vault) ReadDetail(id string) (PageDetail, error) {
 	for i := range result.Conflicts {
 		result.Conflicts[i].Sides = conflictSides(result.Conflicts[i].Claims, claimText)
 		result.Conflicts[i].AroseAt = conflictAroseAt(result.Conflicts[i].Claims, claimFirst)
+	}
+	sessions := map[string]bool{}
+	for _, location := range result.Sources {
+		if location.Session != "" {
+			sessions[location.Session] = true
+		}
+	}
+	if len(sessions) > 0 {
+		if result.AlsoFromChats, err = siblingPages(db, id, sessions, sources, items(published["claims"])); err != nil {
+			return result, err
+		}
 	}
 	restorePageQuoteFormatting(&result, sources)
 	return result, nil

@@ -938,6 +938,11 @@ func (b *appBackend) PipelineApproverEdits() {}
 // factory.pipeline_edit_pass.
 func (b *appBackend) PipelinePassEdits() {}
 
+// PipelineModelEdits marks this backend as one whose preview applies model
+// on a chat step, which is what lets hello announce
+// factory.pipeline_edit_model.
+func (b *appBackend) PipelineModelEdits() {}
+
 // PipelineAdaptKindEdits marks this backend as one whose preview applies
 // set_adapt for one pipeline and whose source carries each pipeline's word.
 func (b *appBackend) PipelineAdaptKindEdits() {}
@@ -1209,7 +1214,8 @@ func (b *appBackend) factoryRepos(ctx context.Context, id, path string) (appwire
 			Pushed  time.Time `json:"pushed"`
 			Open    int       `json:"open"`
 			// OpenIssues is believed only as a whole number from 0.
-			OpenIssues *int `json:"open_issues"`
+			OpenIssues *int   `json:"open_issues"`
+			Language   string `json:"language"`
 		} `json:"available"`
 	}
 	if err := b.factoryHub().read(ctx, id, path, appFactoryBody, &body); err != nil {
@@ -1220,7 +1226,7 @@ func (b *appBackend) factoryRepos(ctx context.Context, id, path string) (appwire
 		out.Watched = []string{}
 	}
 	for i, r := range body.Available {
-		out.Available[i] = appwire.FactoryRepo{Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private, Pushed: r.Pushed, Open: r.Open}
+		out.Available[i] = appwire.FactoryRepo{Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private, Pushed: r.Pushed, Open: r.Open, Language: r.Language}
 		if r.OpenIssues != nil && *r.OpenIssues >= 0 {
 			out.Available[i].OpenIssues = r.OpenIssues
 		}

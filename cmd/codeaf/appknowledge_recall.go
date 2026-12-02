@@ -159,6 +159,9 @@ func (b *appBackend) KnowledgeRecallApproved(p appwire.RecallApproval) (appwire.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	ctx = provider.WithQuoteBudget(provider.WithCallTag(ctx, "auxiliary"), q.Budget(rates))
+	if effort, ok := provider.ParseEffort(config.KnowledgeEffortAt(b.profileDir)); ok && effort != provider.EffortNone {
+		ctx = provider.WithConfiguredReasoningEffort(ctx, effort)
+	}
 	ctx, record := factoryAIAccounting(ctx, settings, cc.Model, "knowledge.recall", nil)
 	state.run.Lock()
 	defer state.run.Unlock()

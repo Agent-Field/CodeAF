@@ -49,7 +49,13 @@ type Spending = factory.Spending
 type SpendingRead struct {
 	factory.Spending
 	WeekSpentUSD *float64 `json:"week_spent_usd,omitempty"`
+	// RepoDailySpentUSD is, for each capped repository the reader may see,
+	// what its jobs have spent today (UTC).
+	RepoDailySpentUSD map[string]float64 `json:"repo_daily_spent_usd,omitempty"`
 }
+
+// SpendingView is the same GET /v1/spending answer under its other name.
+type SpendingView = SpendingRead
 
 // SpendingPatch is the whole PATCH /v1/spending body. A field that is absent
 // keeps the factory's value; a figure sent as null, and a model sent as "",
@@ -71,7 +77,7 @@ type SpendingPatch struct {
 
 // Empty says the patch changes nothing.
 func (p SpendingPatch) Empty() bool {
-	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && len(p.RepoModels) == 0 && !p.ChangesPeriodCaps()
+	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && len(p.RepoModels) == 0 && len(p.RepoDailyAlertPct) == 0 && !p.ChangesPeriodCaps()
 }
 
 // ChangesPeriodCaps reports whether a patch replaces either period limit.

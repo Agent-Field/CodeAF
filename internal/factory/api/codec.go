@@ -869,11 +869,11 @@ func toPR(pr *PR) *factory.PullRequest {
 }
 
 func fromSource(s factory.SourceInfo) Source {
-	return Source{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items}
+	return Source{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items, Reads: s.Reads, Week: s.Week}
 }
 
 func toSource(s Source) factory.SourceInfo {
-	return factory.SourceInfo{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items}
+	return factory.SourceInfo{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items, Reads: s.Reads, Week: s.Week}
 }
 
 // fromRepos carries each repository's watched fact as the floor stamped it
@@ -952,12 +952,12 @@ func toRecipe(p Pipeline) factory.Recipe {
 
 func fromStage(s factory.Stage) StepDef {
 	return StepDef{Name: s.Name, Label: strings.TrimSpace(s.Label), Parent: s.Parent, Group: s.Group, GroupLabel: s.GroupLabel, Target: s.Target, Input: s.Input, Kind: string(s.Kind), Ask: s.Ask, Until: s.Until, Max: s.Max, Fixed: s.Fixed,
-		Custom: custom(s), Off: !s.On, When: s.When, Effort: s.Effort, UseModel: s.Model, Fanout: s.Fanout, Proof: s.Proof, Why: s.Why, By: s.By, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass}
+		Custom: custom(s), Off: !s.On, When: s.When, Effort: s.Effort, UseModel: s.Model, PipelineModel: s.PipelineModel, Fanout: s.Fanout, Proof: s.Proof, Why: s.Why, By: s.By, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass}
 }
 
 func toStage(d StepDef) factory.Stage {
 	return factory.Stage{Name: d.Name, Label: strings.TrimSpace(d.Label), Parent: d.Parent, Group: d.Group, GroupLabel: d.GroupLabel, Target: d.Target, Input: d.Input, Kind: factory.StageKind(d.Kind), Ask: d.Ask, Until: d.Until, Max: d.Max, Fixed: d.Fixed,
-		On: !d.Off, When: d.When, Effort: d.Effort, Model: d.UseModel, Fanout: d.Fanout, Proof: d.Proof, Why: d.Why, By: d.By, Who: d.Who, WhoPaths: slices.Clone(d.WhoPaths), Pass: d.Pass}
+		On: !d.Off, When: d.When, Effort: d.Effort, Model: d.UseModel, PipelineModel: d.PipelineModel, Fanout: d.Fanout, Proof: d.Proof, Why: d.Why, By: d.By, Who: d.Who, WhoPaths: slices.Clone(d.WhoPaths), Pass: d.Pass}
 }
 
 // stockNames are the step names the default pipeline spells for any kind; a

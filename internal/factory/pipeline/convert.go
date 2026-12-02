@@ -20,6 +20,7 @@ func Encode(f File) ([]byte, error) {
 		Kind   string  `yaml:"kind,omitempty"`
 		When   string  `yaml:"when,omitempty"`
 		Effort string  `yaml:"effort,omitempty"`
+		Model  string  `yaml:"model,omitempty"`
 		Fanout string  `yaml:"fanout,omitempty"`
 		Until  string  `yaml:"until,omitempty"`
 		Max    int     `yaml:"max,omitempty"`
@@ -78,7 +79,7 @@ func Encode(f File) ([]byte, error) {
 				rounds = 0
 			}
 		}
-		steps[name] = step{strings.TrimSpace(s.Label), prompt, s.Kind, s.When, s.Effort, s.Fanout, until, rounds, s.Who, whoPathsYAML(s.WhoPaths), s.Pass, s.Input}
+		steps[name] = step{strings.TrimSpace(s.Label), prompt, s.Kind, s.When, s.Effort, s.Model, s.Fanout, until, rounds, s.Who, whoPathsYAML(s.WhoPaths), s.Pass, s.Input}
 	}
 	// A KEY THE FILE NEVER SAID IS NEVER WRITTEN, the same law as merge
 	// below. Writing a default spells it out, and a spelled-out key READS
@@ -214,7 +215,7 @@ func whoPathsYAML(in []factory.PathApprover) []whoPathYAML {
 }
 
 func sameStep(a, b Step) bool {
-	return slices.Equal(a.WhoPaths, b.WhoPaths) && a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort &&
+	return slices.Equal(a.WhoPaths, b.WhoPaths) && a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort && a.Model == b.Model &&
 		a.Fanout == b.Fanout && a.Until == b.Until && a.Max == b.Max && a.Who == b.Who && a.Pass == b.Pass && maps.Equal(a.Input, b.Input)
 }
 

@@ -32,13 +32,24 @@ import (
 // FeatureOrgLibrary is the hello word, exactly as the desk reads it.
 const FeatureOrgLibrary = "org_library"
 
-// FeatureOrgLibraryLinks advertises links on organization Library pages.
-const FeatureOrgLibraryLinks = "org.library.links"
+// FeatureOrgLibraryLinks advertises links on organization Library pages:
+// each page, listed or read, carries links, how many links its words make.
+// FeatureOrgLibraryLinksLegacy is the earlier spelling of the same word,
+// still advertised for a desk that reads it.
+const (
+	FeatureOrgLibraryLinks       = "org_library_links"
+	FeatureOrgLibraryLinksLegacy = "org.library.links"
+)
 
-// FeatureOrgLibraryFolders advertises collections and review state on
-// organization Library pages: factory.org_library_set takes collection and
-// reviewed, and factory.org_library answers collections[].
-const FeatureOrgLibraryFolders = "org.library.folders"
+// FeatureOrgLibraryFolders advertises folders, collections and review state
+// on organization Library pages: pages carry folder (collection, then
+// topic), add and set take folder, factory.org_library_set takes collection
+// and reviewed, and factory.org_library answers collections[] and pending.
+// FeatureOrgLibraryFoldersLegacy is the earlier spelling of the same word.
+const (
+	FeatureOrgLibraryFolders       = "org_library_folders"
+	FeatureOrgLibraryFoldersLegacy = "org.library.folders"
+)
 
 // OrgLibraryPageParams names one page.
 type OrgLibraryPageParams struct {
@@ -87,7 +98,9 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgLibrary)
 		hello = withFeature(hello, FeatureOrgLibraryLinks)
+		hello = withFeature(hello, FeatureOrgLibraryLinksLegacy)
 		hello = withFeature(hello, FeatureOrgLibraryFolders)
+		hello = withFeature(hello, FeatureOrgLibraryFoldersLegacy)
 		hello = withFeature(hello, FeatureOrgLibraryQuestions)
 		hello = withFeature(hello, FeatureOrgLibraryLearning)
 		hello = withFeature(hello, FeatureOrgLibraryReview)

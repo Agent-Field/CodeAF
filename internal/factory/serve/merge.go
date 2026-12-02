@@ -101,13 +101,20 @@ func (h *Handler) settleMerges(sweep bool, items []factory.Item) error {
 		return nil
 	}
 	now := h.clock().UTC()
+	var house *factory.MergeConditions
+	if sweep {
+		var ok bool
+		if house, ok = h.houseMerge(); !ok {
+			sweep = false
+		}
+	}
 	var due []factory.Item
 	for _, it := range items {
 		if m := it.Merging; m != nil && m.State == factory.MergeAsked && !now.Before(m.UndoUntil) {
 			due = append(due, it)
 			continue
 		}
-		if sweep && it.Merging == nil && it.MergePolicy != nil && it.MergePolicy.Auto && factory.MergeGate(it, factory.MergeAsk{Auto: true}).OK {
+		if sweep && it.Merging == nil && it.MergePolicy != nil && it.MergePolicy.Auto && factory.MergeGate(it, factory.MergeAsk{Auto: true, House: house}).OK {
 			due = append(due, it)
 		}
 	}
@@ -152,6 +159,11 @@ func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) 
 		if err != nil || manual {
 			return err
 		}
+		house, ok := h.houseMerge()
+		if !ok {
+			return nil
+		}
+		ask.House = house
 	}
 	check := it
 	check.Merging = nil
@@ -187,6 +199,17 @@ func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) 
 		_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeQueued, Job: it.ID, Handle: run.By, Detail: v.Rule})
 	}
 	return nil
+}
+
+// houseMerge is the factory's merge conditions ([factory.HouseRules.Merge]).
+// RULES THAT CANNOT BE READ HOLD EVERY AUTOMATIC MERGE (ok false): a
+// condition the operator set must never vanish for want of a read.
+func (h *Handler) houseMerge() (*factory.MergeConditions, bool) {
+	house, err := h.config.Store.HouseRules()
+	if err != nil {
+		return nil, false
+	}
+	return house.Merge, true
 }
 
 // pinnedMerge is the merge settings of the job's own pipeline file

@@ -38,8 +38,14 @@ func (b *appBackend) RoleSpend(p appwire.RoleSpendParams) (appwire.RoleSpend, er
 	found := false
 	chats := map[string]bool{}
 	started := 0
+	var budget *float64
 	if err := b.crewLayer().read(func(f *appCrewLayerFile) {
-		_, found = f.Roles[p.ID]
+		var role *appwire.Role
+		role, found = f.Roles[p.ID]
+		if role != nil && role.BudgetUSD != nil {
+			usd := *role.BudgetUSD
+			budget = &usd
+		}
 		for _, c := range f.RoleChats[p.ID] {
 			chats[c] = true
 		}
@@ -61,6 +67,7 @@ func (b *appBackend) RoleSpend(p appwire.RoleSpendParams) (appwire.RoleSpend, er
 		return appwire.RoleSpend{}, appLedgerError(err)
 	}
 	out.ID, out.From, out.To, out.ChatsStarted = p.ID, p.From, p.To, started
+	out.BudgetUSD = budget
 	return out, nil
 }
 

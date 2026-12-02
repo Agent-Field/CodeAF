@@ -27,6 +27,9 @@ type RoleSpend struct {
 	TokensOut       int64    `json:"tokens_out"`
 	CostUSD         *float64 `json:"cost_usd,omitempty"`
 	UnpricedRecords int      `json:"unpriced_records,omitempty"`
+	// BudgetUSD is the role's per-chat cap, if set; whether a chat hit it is
+	// not recorded.
+	BudgetUSD *float64 `json:"budget_usd,omitempty"`
 }
 
 // RoleSpender is the engine's half of roles.spend.

@@ -213,6 +213,20 @@ func (b *appBackend) FactoryJiraStatus(_ context.Context, id string) (appwire.Fa
 	return host.jiraWireStatus(id, host.jiraConnection().Status()), nil
 }
 
+var _ appwire.FactoryJiraWriteBacker = (*appBackend)(nil)
+
+func (b *appBackend) FactoryJiraWriteBack(_ context.Context, p appwire.FactoryJiraWriteBackParams) (appwire.FactoryJiraStatus, error) {
+	host, err := b.jiraHost(p.Factory)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, err
+	}
+	st, err := host.jiraConnection().SetWriteBack(p.PRLink, p.Merged)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, jiraWireError(err)
+	}
+	return host.jiraWireStatus(p.Factory, st), nil
+}
+
 func (b *appBackend) FactoryJiraDisconnect(_ context.Context, id string) (appwire.FactoryJiraStatus, error) {
 	host, err := b.jiraHost(id)
 	if err != nil {
@@ -238,7 +252,9 @@ func jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	if st.Connected {
 		out.Replies = &appwire.FactoryJiraReplies{PROpened: st.Replies.PROpened, Merged: st.Replies.Merged, NeedsPerson: st.Replies.NeedsPerson}
 		out.Moves = &appwire.FactoryJiraMoves{PROpened: st.Moves.PROpened, Merged: st.Moves.Merged, NeedsPerson: st.Moves.NeedsPerson}
+		out.WriteBack = &appwire.JiraWriteBack{PRLink: st.Replies.PROpened, Merged: st.Replies.Merged}
 	}
+	out.Week = st.Week
 	for _, r := range st.Reads {
 		out.Reads = append(out.Reads, appwire.FactorySourceRead{At: r.At, OK: r.OK, Fetched: r.Fetched, Filed: r.Filed, Error: r.Error})
 	}

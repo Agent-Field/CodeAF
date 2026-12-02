@@ -9,6 +9,11 @@ import (
 const FeatureKnowledge = "knowledge"
 const EventKnowledgeChanged = "knowledge.changed"
 
+// FeatureKnowledgeModelEffort is announced by an engine whose knowledge row
+// takes `model:effort`, whose snapshot carries model_effort, and whose
+// Library recall asks for that effort.
+const FeatureKnowledgeModelEffort = "knowledge.model_effort"
+
 type KnowledgeHead struct {
 	Review        *knowledge.PageReview `json:"review,omitempty"`
 	ReviewPending bool                  `json:"review_pending,omitempty"`
@@ -80,12 +85,16 @@ type KnowledgeSnapshot struct {
 	// HoldLearned is "Changes wait for review": newly learned pages wait for
 	// Accept before they appear (knowledge.hold). Hello feature
 	// knowledge.hold_learned.
-	HoldLearned bool            `json:"hold_learned"`
-	Revision    string          `json:"revision"`
-	Enabled     bool            `json:"enabled"`
-	Build       KnowledgeBuild  `json:"build"`
-	Pending     int             `json:"pending"`
-	Model       string          `json:"model"`
+	HoldLearned bool           `json:"hold_learned"`
+	Revision    string         `json:"revision"`
+	Enabled     bool           `json:"enabled"`
+	Build       KnowledgeBuild `json:"build"`
+	Pending     int            `json:"pending"`
+	Model       string         `json:"model"`
+	// ModelEffort is the Library recall's effort (low, medium, high) from the
+	// knowledge row's `:effort` suffix, absent when it names none. Hello
+	// knowledge.model_effort.
+	ModelEffort string          `json:"model_effort,omitempty"`
 	Pages       []KnowledgeHead `json:"pages"`
 }
 type KnowledgeRevision struct {
@@ -250,6 +259,10 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeRecallRead)
 		h = withFeature(h, FeatureKnowledgeRecallSpans)
 		h = withFeature(h, FeatureKnowledgeRecallPagesRead)
+		h = withFeature(h, FeatureKnowledgeLinkCounts)
+		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
+		h = withFeature(h, FeatureKnowledgeAlsoFromChatsLessons)
+		h = withFeature(h, FeatureKnowledgeRecallShortOf)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)

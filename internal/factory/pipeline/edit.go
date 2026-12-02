@@ -130,13 +130,15 @@ type EditOp struct {
 	Kind     *string
 	When     *string
 	Effort   *string
-	Fanout   *string
-	Label    *string
-	Until    *string
-	Max      *int
-	Value    *float64
-	List     string
-	Lines    []string
+	// Model is a chat step's pinned model id ([Step.Model]); "" clears it.
+	Model  *string
+	Fanout *string
+	Label  *string
+	Until  *string
+	Max    *int
+	Value  *float64
+	List   string
+	Lines  []string
 	// Adapt belongs to set_adapt, Fixed (with Name) to set_fixed, and MaxSize
 	// and MaxCost to set_start (edit_settings.go).
 	Adapt   *string
@@ -187,6 +189,7 @@ type StepView struct {
 	Kind   string
 	When   string
 	Effort string
+	Model  string
 	Fanout string
 	Until  string
 	Max    int
@@ -419,9 +422,9 @@ func stepView(f File, name string) StepView {
 		return StepView{Name: name, Label: f.Steps[name].Label, Gate: true, Locked: true, InFile: true, Who: f.Steps[name].Who, WhoPaths: slices.Clone(f.Steps[name].WhoPaths), Pass: f.Steps[name].Pass}
 	}
 	s := f.Steps[name]
-	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Fanout: s.Fanout, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass,
+	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Model: s.Model, Fanout: s.Fanout, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass,
 		Until: s.Until, Max: s.Max, Locked: lockedStep(f, name),
-		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Fanout != ""}
+		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Model != "" || s.Fanout != ""}
 }
 
 func describe(f File) Source {
@@ -674,6 +677,9 @@ func setStepWords(s *Step, op EditOp) {
 	if op.Effort != nil {
 		s.Effort = *op.Effort
 	}
+	if op.Model != nil {
+		s.Model = *op.Model
+	}
 	if op.Fanout != nil {
 		s.Fanout = *op.Fanout
 	}
@@ -754,7 +760,7 @@ func stepChanges(before Source, out File, renamed map[string]string) []StepChang
 			diff bool
 		}{
 			{"label", a.Label != b.Label}, {"prompt", a.Prompt != b.Prompt}, {"kind", a.Kind != b.Kind}, {"when", a.When != b.When},
-			{"effort", a.Effort != b.Effort}, {"fanout", a.Fanout != b.Fanout}, {"until", a.Until != b.Until}, {"max", a.Max != b.Max},
+			{"effort", a.Effort != b.Effort}, {"model", a.Model != b.Model}, {"fanout", a.Fanout != b.Fanout}, {"until", a.Until != b.Until}, {"max", a.Max != b.Max},
 		} {
 			if c.diff {
 				fields = append(fields, c.name)
@@ -911,6 +917,13 @@ func checkStepFields(i int, op EditOp) (EditOp, *EditError) {
 		}
 		*w.got = &word
 	}
+	if op.Model != nil {
+		m := strings.TrimSpace(*op.Model)
+		if !factory.ModelID(m) {
+			return op, refuseEdit(EditBadValue, i, "model is one model id with no spaces, at most %d characters, or empty for the job's model", factory.ModelIDMost)
+		}
+		op.Model = &m
+	}
 	if op.Until != nil {
 		u, why := cleanUntil(*op.Until)
 		if why != "" {
@@ -958,7 +971,7 @@ func stepsDiffer(back, want File) string {
 			continue
 		}
 		got := back.Steps[name]
-		if got.Prompt != s.Prompt || got.Kind != s.Kind || got.When != s.When || got.Effort != s.Effort ||
+		if got.Prompt != s.Prompt || got.Kind != s.Kind || got.When != s.When || got.Effort != s.Effort || got.Model != s.Model ||
 			got.Label != s.Label || got.Fanout != s.Fanout || got.Until != s.Until || got.Max != s.Max {
 			return fmt.Sprintf("the file format cannot hold that change to %s", name)
 		}

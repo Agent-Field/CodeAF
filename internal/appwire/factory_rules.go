@@ -66,6 +66,11 @@ const FeatureFactoryRulesAtBudget = "factory.rules_at_budget"
 // the factory's own runner.
 const FeatureFactoryRulesAtBudgetLeased = "factory.rules_at_budget_leased"
 
+// FeatureFactoryRulesMerge is announced in hello when factory.rules carries
+// merge and factory.rules_set takes it: the factory's conditions on merging
+// by itself, which only tighten each repository's auto-merge.
+const FeatureFactoryRulesMerge = "factory.rules_merge"
+
 // FactoryRules is the read: the connection and the factory's rules as it keeps
 // them, every list present (`[]` when empty), with changed_by and changed_at
 // beside them when the rules were ever written.
@@ -108,6 +113,10 @@ type FactoryRulesSetParams struct {
 	// every repository: ask or stop (hello factory.rules_at_budget). Omitted
 	// keeps the factory's word; "" and ask both say ask.
 	AtBudget *string `json:"at_budget,omitempty" enum:",ask,stop"`
+	// Merge is the factory's conditions on merging by itself, which only
+	// tighten a repository's auto-merge. Omitted keeps them; `{}` clears
+	// them. Hello factory.rules_merge.
+	Merge *factory.MergeConditions `json:"merge,omitempty"`
 	// Expect is the rules as the caller last read them (factory.rules). Sent,
 	// a factory that keeps anything else changes nothing and the call is
 	// [CodeStale]: read the rules again, then make the change.
@@ -133,6 +142,7 @@ func withFactoryRulesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryRulesApprovers)
 		hello = withFeature(hello, FeatureFactoryRulesAtBudget)
 		hello = withFeature(hello, FeatureFactoryRulesAtBudgetLeased)
+		hello = withFeature(hello, FeatureFactoryRulesMerge)
 	}
 	return hello
 }
@@ -171,6 +181,10 @@ func CheckRulesSet(p FactoryRulesSetParams) (FactoryRulesSetParams, factory.Hous
 	}
 	if p.AtBudget != nil {
 		rules.AtBudget = *p.AtBudget
+	}
+	if p.Merge != nil {
+		merge := *p.Merge
+		rules.Merge = &merge
 	}
 	clean, err := rules.Clean()
 	if err != nil {

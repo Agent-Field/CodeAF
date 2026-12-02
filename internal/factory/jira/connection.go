@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/inbox"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -57,6 +58,12 @@ type Settings struct {
 	// Moves is the status the factory moves a ticket to at each moment;
 	// nil, as every connection starts, moves nothing.
 	Moves *Moves `json:"moves,omitempty"`
+	// NoPRComment and NoMergeComment are the older write-back switches
+	// (factory.jira_write_back) as a connection kept before Replies existed
+	// holds them; they apply only while Replies is nil, and setting either
+	// through [Connection.SetWriteBack] moves them into Replies.
+	NoPRComment    bool `json:"no_pr_comment,omitempty"`
+	NoMergeComment bool `json:"no_merge_comment,omitempty"`
 }
 
 // Moves is the status a ticket a job came from is moved to at each moment,
@@ -127,11 +134,21 @@ func (r Replies) Allows(ev inbox.Event) bool {
 
 // replies is the kept setting as it applies.
 func (s Settings) replies() Replies {
-	if s.Replies == nil {
-		return AllReplies
+	if s.Replies != nil {
+		return *s.Replies
 	}
-	return *s.Replies
+	r := AllReplies
+	if s.NoPRComment {
+		r.PROpened = false
+	}
+	if s.NoMergeComment {
+		r.Merged = false
+	}
+	return r
 }
+
+// WritesBack says whether ev's comment is switched on.
+func (s Settings) WritesBack(ev inbox.Event) bool { return s.replies().Allows(ev) }
 
 // Health is what the last reads said. It is read from the poll's own record
 // of the source (store.SourceMeta, written by inbox.PollOnce), never kept a
@@ -144,6 +161,8 @@ type Health struct {
 	// Refused is the tickets the poll refused before they became jobs, newest
 	// first (store.SourceRefusal).
 	Refused []store.SourceRefusal
+	// Week is this UTC week's counts (store.SourceMeta.WeekOf).
+	Week *factory.SourceWeek
 }
 
 // Status is a connection as a person reads it. It never carries the token.
@@ -209,6 +228,7 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 	if old, ok := c.settings(); ok {
 		kept.Replies = old.Replies
 		kept.Moves = old.Moves
+		kept.NoPRComment, kept.NoMergeComment = old.NoPRComment, old.NoMergeComment
 	}
 	if err := keepToken(c.Profile, token); err != nil {
 		return Status{}, fmt.Errorf("%w: the token was not kept", ErrNotKept)
@@ -276,6 +296,31 @@ func (c *Connection) Disconnect() error {
 	return nil
 }
 
+// SetWriteBack switches the pull-request and merge comments; nil keeps one.
+// It is the older two-switch form of [Connection.SetReplies] and keeps its
+// choice in Replies, leaving the needs-person moment as it was.
+func (c *Connection) SetWriteBack(prLink, merged *bool) (Status, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	settings, ok := c.settings()
+	if !ok || config.JiraTokenAt(c.Profile) == "" {
+		return Status{}, errors.New("Jira is not connected")
+	}
+	r := settings.replies()
+	if prLink != nil {
+		r.PROpened = *prLink
+	}
+	if merged != nil {
+		r.Merged = *merged
+	}
+	settings.Replies = &r
+	settings.NoPRComment, settings.NoMergeComment = false, false
+	if err := writePrivate(c.path(), settings); err != nil {
+		return Status{}, ErrNotKept
+	}
+	return c.statusLocked(), nil
+}
+
 // Status is the connection as it is kept now.
 func (c *Connection) Status() Status {
 	c.mu.Lock()
@@ -291,6 +336,9 @@ func (c *Connection) statusLocked() Status {
 	}
 	meta, _ := c.Store.SourceMeta(Source)
 	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads, Refused: meta.Refused}
+	if items, err := c.Store.ListReadOnly(); err == nil {
+		health.Week = meta.WeekOf(Source, items, time.Now())
+	}
 	st := Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
 	if settings.Moves != nil {
 		st.Moves = *settings.Moves

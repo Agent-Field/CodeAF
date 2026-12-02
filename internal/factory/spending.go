@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -37,7 +38,8 @@ type Spending struct {
 	AutoStartMaxUSD  *float64 `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     string   `json:"default_model,omitempty"`
 	// RepoDailyAlertPct is, per repository with a daily cap, the share of
-	// that cap (1 to 99 percent) at which the operator asked to be told.
+	// that cap (1 to 99 percent) at which the operator asked to be told. It
+	// does nothing for a repository without a cap.
 	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
 	// AlertsToday are the repositories whose spend reached their alert share
 	// today (UTC), as the read finds them. It is never kept here and never
@@ -46,6 +48,19 @@ type Spending struct {
 	// RepoModels names a repository's own default model, used in place of
 	// DefaultModel for that repository's jobs ([Spending.ModelFor]).
 	RepoModels map[string]string `json:"repo_models,omitempty"`
+}
+
+// Alerting are the repositories whose spending today (spent, by lowercase
+// owner/repo) has reached their alert percent of their daily cap, sorted.
+func (s Spending) Alerting(spent map[string]float64) []string {
+	out := []string{}
+	for repo, pct := range s.RepoDailyAlertPct {
+		if cap, ok := s.RepoDailyCapsUSD[repo]; ok && cap > 0 && spent[repo] >= cap*float64(pct)/100 {
+			out = append(out, repo)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ModelFor is the default model a job on repo starts with: the repository's
@@ -81,6 +96,9 @@ func (s Spending) Check() error {
 		if len(repo) > 140 || repo != strings.ToLower(strings.TrimSpace(repo)) || !RepoName(repo) || !validPeriodCap(cap) {
 			return fmt.Errorf("repo_daily_caps_usd needs lowercase owner/repo keys and caps between 0 and %g dollars", BudgetMostUSD)
 		}
+	}
+	if len(s.RepoDailyAlertPct) > 100 {
+		return fmt.Errorf("repo_daily_alert_pct allows up to 100 repositories")
 	}
 	for repo, pct := range s.RepoDailyAlertPct {
 		if len(repo) > 140 || repo != strings.ToLower(strings.TrimSpace(repo)) || !RepoName(repo) || pct < 1 || pct > 99 {

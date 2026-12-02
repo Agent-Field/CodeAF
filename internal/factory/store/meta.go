@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
@@ -46,6 +47,61 @@ type SourceMeta struct {
 	// [SourceLogMost] (Sources page "Write back" log; [SourceMeta.Week]
 	// counts this week from it and from Reads).
 	Writes []SourceWrite `json:"writes,omitempty"`
+	// WeekCount counts this UTC week's reads, from Monday, beyond what Reads
+	// still holds ([SourceMeta.Logged], [SourceMeta.WeekOf]).
+	WeekCount SourceWeekCount `json:"week,omitzero"`
+}
+
+// SourceWeekCount is one UTC week's completed reads and the entries they
+// listed; a read in a later week starts the count again.
+type SourceWeekCount struct {
+	Start  time.Time `json:"start,omitzero"`
+	Reads  int       `json:"reads,omitempty"`
+	Listed int       `json:"listed,omitempty"`
+}
+
+// WeekOf is the source's [factory.SourceWeek] at now from its read count (or
+// its read log, when that says more) and the floor's items; a count from an
+// earlier week reads as none.
+func (m SourceMeta) WeekOf(name string, items []factory.Item, now time.Time) *factory.SourceWeek {
+	start := factory.WeekStart(now)
+	week := factory.SourceWeek{Start: start}
+	if m.WeekCount.Start.Equal(start) {
+		week.Reads, week.Listed = m.WeekCount.Reads, m.WeekCount.Listed
+	}
+	if logged := m.Week(now); logged.Reads > week.Reads {
+		week.Reads, week.Listed = logged.Reads, logged.Found
+	}
+	week.Jobs, week.Waiting = factory.WeekJobs(items, name, start)
+	if week.Reads == 0 && week.Jobs == 0 {
+		return nil
+	}
+	return &week
+}
+
+// SourceReadsKept is how many reads a source's log keeps.
+const SourceReadsKept = MaxSourceReads
+
+// Logged is m with read first in its log, cut to [SourceReadsKept], and
+// counted in this week's reads. A read that names only its count, new jobs
+// and trouble is filled in as the log's other readers read it.
+func (m SourceMeta) Logged(read SourceRead) SourceMeta {
+	// A read without trouble fetched: Logged's readers say no other way.
+	if read.Trouble == "" && read.Error == "" {
+		read.OK = true
+	}
+	m.NoteRead(read)
+	return m
+}
+
+// counted is m with read added to this week's count.
+func (m SourceMeta) counted(read SourceRead) SourceMeta {
+	if start := factory.WeekStart(read.At); !m.WeekCount.Start.Equal(start) {
+		m.WeekCount = SourceWeekCount{Start: start}
+	}
+	m.WeekCount.Reads++
+	m.WeekCount.Listed += read.Fetched
+	return m
 }
 
 // MaxSourceReads is how many passes [SourceMeta.Reads] keeps.
@@ -55,25 +111,60 @@ const MaxSourceReads = 20
 // how many entries the fetch handed over and how many new jobs it filed, and
 // what went wrong (redacted), when anything did. OK is about the fetch: a
 // pass that fetched but refused an entry is OK with an Error.
+//
+// Count, New and Trouble say the same as Fetched, Filed and Error for the
+// readers that name a read that way ([factory.SourceRead]); a read is kept
+// with both filled ([SourceRead.Filled]).
 type SourceRead struct {
 	At      time.Time `json:"at"`
 	OK      bool      `json:"ok"`
 	Fetched int       `json:"fetched,omitempty"`
 	Filed   int       `json:"filed,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	Count   int       `json:"count,omitempty"`
+	New     int       `json:"new,omitempty"`
+	Trouble string    `json:"trouble,omitempty"`
+}
+
+// Filled is r with each figure and its trouble said both ways.
+func (r SourceRead) Filled() SourceRead {
+	if r.Fetched == 0 {
+		r.Fetched = r.Count
+	}
+	if r.Count == 0 {
+		r.Count = r.Fetched
+	}
+	if r.Filed == 0 {
+		r.Filed = r.New
+	}
+	if r.New == 0 {
+		r.New = r.Filed
+	}
+	if r.Error == "" {
+		r.Error = r.Trouble
+	}
+	if r.Trouble == "" {
+		r.Trouble = r.Error
+	}
+	return r
 }
 
 // WithRead is reads with read put first, kept to [MaxSourceReads].
 func WithRead(reads []SourceRead, read SourceRead) []SourceRead {
-	out := append([]SourceRead{read}, reads...)
+	out := append([]SourceRead{read.Filled()}, reads...)
 	if len(out) > MaxSourceReads {
 		out = out[:MaxSourceReads]
 	}
 	return out
 }
 
-// NoteRead keeps one more read on m, newest first ([WithRead]).
-func (m *SourceMeta) NoteRead(r SourceRead) { m.Reads = WithRead(m.Reads, r) }
+// NoteRead keeps one more read on m, newest first ([WithRead]), and counts
+// it in this week's reads.
+func (m *SourceMeta) NoteRead(r SourceRead) {
+	r = r.Filled()
+	*m = m.counted(r)
+	m.Reads = WithRead(m.Reads, r)
+}
 
 type metaDoc struct {
 	Schema  int                   `json:"schema"`

@@ -1,7 +1,9 @@
 package factory
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -25,8 +27,8 @@ type OrgWorkstream struct {
 	// AgentPause, when set, holds the project agent's future work: no task
 	// run, agent turn or order run starts until it is resumed. Work already
 	// running goes on (Stop ends it).
-	AgentPause *AgentPause `json:"agent_pause,omitempty"`
-	TaskHeadings           []string        `json:"task_headings,omitempty"`
+	AgentPause   *AgentPause `json:"agent_pause,omitempty"`
+	TaskHeadings []string    `json:"task_headings,omitempty"`
 	// Glyph and Color are the project's saved mark choices, when set.
 	Glyph string `json:"glyph,omitempty"`
 	Color string `json:"color,omitempty"`
@@ -179,4 +181,17 @@ func (w *OrgWorkstream) FoldShares() {
 type AgentPause struct {
 	By PersonRef `json:"by"`
 	At string    `json:"at"`
+}
+
+// ReviewDay is a review date as kept: a calendar day written YYYY-MM-DD, or
+// "" to clear it.
+func ReviewDay(day string) (string, error) {
+	day = strings.TrimSpace(day)
+	if day == "" {
+		return "", nil
+	}
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return "", errors.New("review_on is a day written YYYY-MM-DD, or empty to clear it")
+	}
+	return day, nil
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -269,6 +270,9 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	// never sees an unknown JSON key; the body field stays for direct callers.
 	if r.Header.Get(api.LiveCapacityHeader) == api.LiveCapacityHeaderValue {
 		body.LiveCapacity = true
+	}
+	if cores, err := strconv.Atoi(r.Header.Get(api.WorkerCoresHeader)); err == nil && cores > 0 && cores <= 4096 {
+		body.Cores = cores
 	}
 	if body.Runner != "" {
 		body.Machine = body.Runner

@@ -49,8 +49,12 @@ type OrgAgent struct {
 	CrewStartedAt time.Time `json:"crew_started_at,omitzero"`
 	Roster        string    `json:"roster,omitempty"`
 	Team          string    `json:"team,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// Uses counts the chats anyone started with it; UsedAt is when each
+	// person last did, by handle, and is read back only to that person.
+	Uses      int                  `json:"uses,omitempty"`
+	UsedAt    map[string]time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time            `json:"created_at"`
+	UpdatedAt time.Time            `json:"updated_at"`
 }
 
 // OrgAgents is every agent, by id.

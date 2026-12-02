@@ -41,6 +41,9 @@ type houseRulesBody struct {
 	Approvers *map[string]string `json:"approvers"`
 	// AtBudget is optional: omitted keeps the factory's word.
 	AtBudget *string `json:"at_budget"`
+	// Merge is optional: omitted keeps the factory's merge conditions, and
+	// `{}` clears them.
+	Merge *factory.MergeConditions `json:"merge"`
 	// Expect is the rules as the writer last read them. When it is sent and
 	// the factory keeps anything else, NOTHING IS WRITTEN: two views that
 	// each read the rules cannot quietly undo each other's change.
@@ -107,6 +110,10 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 	if body.AtBudget != nil {
 		next.AtBudget = *body.AtBudget
 	}
+	if body.Merge != nil {
+		merge := *body.Merge
+		next.Merge = &merge
+	}
 	if _, err := next.Clean(); err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -151,6 +158,9 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.AtBudget == nil {
 			cur.AtBudget = was.AtBudget
+		}
+		if body.Merge == nil {
+			cur.Merge = was.Merge
 		}
 		return nil
 	})

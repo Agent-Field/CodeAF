@@ -470,6 +470,8 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.organize_suggest` | `in.organizeSuggestParams` | `api.OrganizeSuggestions` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
+| `crews.people` | `in.crewID` | `CrewPeople` |
+| `crews.share` | `in.CrewShareParams` | `CrewShared` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |
 | `crews.root.start` | `in.RootStartAsk` | `RootStartResult` |
@@ -477,6 +479,16 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.unlink` | `{id, item}` | `Empty` |
 | `crews.update` | `in.CrewUpdate` | `crewResult` |
 | `crews.wrap_up` | `{id, text}` | `Empty` |
+
+Hello feature `crews.people`: `crews.people {id}` answers `{people: [{you?, handle?,
+agent?, connection?, share?, at?}]}`, the owner (`you: true`) first, then each copy
+shared from one of the crew's conversations (present or former), newest first,
+from the engine's own record of `factory.org_local_conversation_share` calls. A
+crew lives on this computer, so nobody else sees it live; a revoked copy stays
+listed until `factory.org_conversation_share_list` says `revoked_at`.
+`crews.share {connection, id, recipient}` shares a copy of each present
+conversation with one person, answering `{shares: [ConversationShare]}`; it stops
+at the first refusal, and the shares made before it stand.
 
 `crews.organize {pass: "folders"}` stays free. A model request
 `{pass: "model"}` returns `estimate?: {model, usd, approval, expires_at}`
@@ -616,6 +628,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_member_add` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_member_remove` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_set_lead` | `in.OrgTeamLeadParams` | `OrgTeam` |
+| `factory.team_lead_set` | `in.OrgTeamLeadParams` | `OrgTeam` |
+| `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
+| `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -917,6 +932,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.jira_status` | `in.FactoryRef` | `FactoryJiraStatus` |
 | `factory.jira_replies_set` | `in.FactoryJiraRepliesSetParams` | `FactoryJiraStatus` |
 | `factory.jira_moves_set` | `in.FactoryJiraMovesSetParams` | `FactoryJiraStatus` |
+| `factory.jira_write_back` | `in.FactoryJiraWriteBackParams` | `FactoryJiraStatus` |
 | `factory.library` | `in.FactoryRef` | `FactoryLibrary` |
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
@@ -1194,6 +1210,19 @@ caller's session: `factory.teams` `GET /v1/teams`, `factory.team_create {name}`
 member the operator named, and `created_by`, the handle that made it, each
 absent when none or not known; only the operator names a lead, only one of the
 team's members, `""` names none, and a lead who leaves the team stops leading it);
+`factory.team_member_remove {team, handle}` `PUT`/`DELETE /v1/teams/{id}/members/{handle}`;
+`factory.team_intake_set {team, workstream, receiver?}` `PUT /v1/teams/{id}/intake`
+(hello word `org_team_intake`; operator only; `workstream` is an open workstream the
+team owns, else 422, and `""` ends the intake; `receiver` is a member, else 422, and
+absent means the workstream's own owner of incoming work; removing the receiver from
+the team clears it; each team carries `intake: {workstream, receiver?}` when set);
+`factory.team_request {team, title, request?, from_ws?, from_task?, words_by?}` `POST
+/v1/teams/{id}/requests` sends a request to the team: it is a
+`factory.org_workstream_request` into the intake workstream with the same answer and
+rules (404 when the sender may not request into it), owned by the receiver; 409 when
+the team takes no requests (no intake, or its workstream was archived or moved to
+another owner);
+`factory.team_lead_set {team, lead}` `PUT /v1/teams/{id}/lead` (hello word `org_team_lead`; the lead is one of the team's members, `""` is none, operator only, a non-member is 422; removing the lead from the team clears it, and each team carries `lead` when set);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,
 `factory.org_workstream_create` `POST /v1/workstreams`, `factory.org_workstream_update
@@ -1780,6 +1809,12 @@ presents the host's access token or a signed-in person's session even from the
 server's own computer, and names its handle unless its session does; with it on,
 nothing changes. A bot token is refused there.
 
+Hello `org_agent_uses` adds `uses` and `used_at` to each `factory.org_agents` row.
+`uses` counts the chats anyone started with that agent (`factory.org_workstream_chat_new`
+with `agent`), absent at zero; the desk draws it as "212×". `used_at` is when the caller
+last started one, absent if they never did; it is never another person's, and the desk
+sorts its Recent tab by it.
+
 An engine whose hello carries `org_agents` keeps an organization's agents: a name and
 instructions one person made in their space. `factory.org_agents` `GET /v1/agents`
 answers `{agents: [{id, name, instructions?, owner, owner_name?, roster?, team?, mine?,
@@ -1982,6 +2017,12 @@ stop or move it".
 | `follows.summary.get` | `kind, id, quote_id, approved, rev, version?, draft_revision?, draft_text?` | Cached or newly generated prose, revision and charged spend |
 | `work.next_attention` | none | The viewer's next item in `{next?}` |
 | `factory.jobs.next_gate` | `job` | The visible job's next approval for the viewer in `{next?}` |
+
+Hello `follows.followed_at` adds `followed_at` to each `follows.list`,
+`follows.set` and `follows.changes` row. It is the time the viewer started
+following. It is absent for a follow kept before the time was recorded. Only
+the signed-in person can start a follow, because agents are refused, so a
+follow carries no separate starter.
 
 The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
 `afi_spend_policy`, `afi_reply_preferences`, `afi_ask_answer_quote`,
@@ -2832,6 +2873,14 @@ anything is made. `setup.secret` is never filled: AgentField reads a source's
 secret from its own environment variable and never hands one back. A refusal
 of either add never quotes the `config` it was sent.
 
+**A pipeline step's model.** `factory.pipeline_edit_model` in hello features
+says `factory.pipeline_preview` takes `model` on a `set_step` or `add_step` of a
+chat step: one model id (no spaces, at most 200 characters), or `""` to clear
+it. A check, gate or agentfield step refuses it (`bad_value`). It writes the
+file key `model:` (`factory.step_model`), a runtime key, so it is taken only for
+a file its factory attested. The source's steps and a preview's step values
+carry `model`, and a step change lists `model` among its fields.
+
 **A pipeline step that runs on AgentField.** `factory.pipeline_edit_agentfield`
 in hello features says `factory.pipeline_preview` takes an `add_step` of
 `kind: "agentfield"`: `prompt` is the reasoner, `node.reasoner`, and the
@@ -3209,6 +3258,19 @@ no cap question. Jobs on leased runners still ask unless hello also carries
 when it is pulled or when its runner reports, is stopped the same way, with the
 same log line, and its lease is withdrawn, even if its runner had parked on the
 cap question.
+Hello feature `factory.rules_merge`: `factory.rules` carries `rules.merge:
+{off?, approvals?, checks?, max_files?}`, the factory's conditions on merging by
+itself, and `factory.rules_set` takes `merge` (omitted keeps them, `{}` clears
+them; operator only, like the rest). They only tighten: they hold an automatic
+merge a repository's pipeline turned on (`merge: auto`), never turn one on, and
+never bind a person pressing Merge. `off` keeps auto-merge off on every
+repository; `approvals` (0–10) is how many trusted approving reviews it waits
+for, each reviewer's latest review counted once; `checks` (0–100) how many
+passing checks; `max_files` (0–10000) the most changed files it takes, waiting
+until the head's files are read. Zero asks nothing; `merge` is absent when it
+asks nothing. A held automatic merge waits with the gate's words (for example
+"the factory's rules: auto-merge waits for 2 approving reviews; 1 so far"), and
+rules that cannot be read hold every automatic merge.
 
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
@@ -3815,13 +3877,45 @@ the container (`"internal/"`). Every response that carries the job says the
 same area. It is absent when the job changed no file or only files at the root.
 
 ### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`, `factory.job_runner_time`)
+An engine whose hello carries `factory.source_reads` sends `reads` on each
+`factory.queue` source and on `factory.jira_status`. These are the source's
+newest completed reads, newest first, with at most 20 kept: `{at, count, new,
+trouble?}`. `count` is how many entries the read listed. `new` is how many of
+them were jobs the factory did not hold before. `trouble` holds the failure's
+few words for a read that failed. A source with no recorded read has no
+`reads`.
+
+Hello `factory.jira_write_back` adds `write_back:{pr_link, merged}` to a
+connected `factory.jira_status`. It also adds `factory.jira_write_back
+{factory, pr_link?, merged?}`, which turns on or off the ticket comment for a
+job's pull request link and the comment for its merge. Omitted fields keep
+their current values. Both comments start on. A reconnect keeps both settings.
+Questions and stuck notices are still posted.
+
+An engine whose hello carries `factory.runner_machine` sends `os` (`darwin`,
+`linux` or `windows`) and `cores` (logical CPUs) on each runner row, as the
+runner's newest attach reported them. A worker sends its cores in the
+`X-Codeaf-Worker-Cores` header, so an older factory ignores them. Absent means
+unknown.
+
+An engine whose hello carries `factory.repo_language` sends `language` on each
+`factory.repos` `available` row: GitHub's primary language for that repository
+(`TypeScript`). Absent when GitHub names none or an older factory did not say.
+
+An engine whose hello carries `factory.source_week` sends `week` on the same
+rows: `{start, reads, listed, jobs, waiting}` for the UTC week that starts on
+Monday. `reads` and `listed` count the completed reads and the entries they
+listed. `jobs` counts the jobs this source filed this week. `waiting` counts
+those jobs that wait on a person now. The factory has no duplicate count.
+`week` is absent when the week has no read and no job.
+
 An engine whose hello carries `factory.claim_round` sends `round` on each row
 of a job's `claims`: the round of the step that reported the claim, from 1.
 The sheet keeps one row per claim; a later round that reports the same claim
 replaces the row and its round, so a client can fold earlier rounds' rows. A
 row without `round` was recorded before rounds were kept.
 
-### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`)
+### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.step_model`)
 
 Each fact below is computed once in the engine (`internal/factory`) and sent on
 every job of `factory.queue` and on `factory.job`; a client draws it and never
@@ -3852,6 +3946,11 @@ them, which reads as unknown.
   revoked link stops naming the member at once. `desk.author` stays Slack's
   own. Absent when no confirmed link names the author and on jobs filed before
   the factory recorded the account.
+- `factory.job_started_by`: `started_by: {kind, handle?, name?}`, who or what
+  started the job. `person` with `handle` (the person who started it), else
+  `trigger` with the AgentField trigger's `name`, else `rule` with the routing
+  rule's `name`, else `source` with the source's `name` (`github`, `jira`).
+  Never the issue's author. Absent when none is known.
 - `factory.job_steps`: `steps_done` and `steps_total`, always present, THE ONE
   STEP COUNT. The run's steps, then switched-on steps it has not reached; a
   skipped step counts for neither side. The Brief's `steps_done`/`steps_total`
@@ -3869,6 +3968,12 @@ them, which reads as unknown.
   person's pick for the job, `factory_model` the default it was queued under,
   and `step.model` the model a step ran on; a worker's report never carries
   `runs_on`.
+- `factory.step_model`: a pipeline file's chat step may pin its model with
+  `model: <id>` (one id, no spaces, at most 200 characters; a check, post,
+  agentfield or person step takes none and the file says so). The job's steps
+  carry it as `pipeline_model`, and `runs_on.from` is `pipeline` when it chose
+  the model: below a person's pick for the step or the job and a one-model
+  runner, above the effort word and every default.
 - `factory.job_merge_offered`: `merge_offered_at` (RFC 3339) is when the job's
   manager last offered the person the merge of its open pull request again
   (`factory_answer` action `offer_merge`, through `POST
@@ -4745,6 +4850,19 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `render.get` | `{agent, id}` | `RenderResult` |
 | `render.list` | `{agent, cursor, limit}` | `RenderPage` |
 
+## me methods
+
+| method | params | result |
+|---|---|---|
+| `me.get` | `{}` | `Me` |
+
+Under hello `me.get`, `me.get {}` answers `{handle?, via?}`: the GitHub login
+(lowercase, no `@`) of the token this computer's profile reads GitHub with, the
+same one the local factory uses, and how it was found (`gh`, `token` or `env`).
+A Personal window names the person's own sources `@handle` with it. Both are
+absent when no token resolves; a token GitHub will not confirm is an
+`unreachable` error, never a guessed handle. An answer stands for a minute.
+
 ## roles methods
 
 | method | params | result |
@@ -4756,8 +4874,22 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
 | `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
 | `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
+| `roles.spend` | `{id}` | `RoleSpend` |
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
+
+Under hello `roles.spend`, `roles.spend {id}` answers `{role, from, to, chats,
+calls, tokens_in, tokens_out, cost_usd?, unpriced_records?, budget_usd?}`: this
+calendar month (local days) of the chats `roles.start` made from the role on this
+computer, from the spend ledger. The engine records each start, so chats started
+before this existed are not counted. `cost_usd` is absent when no line carried a
+price. `budget_usd` is the role's per-chat cap. Whether a chat hit its cap is not
+recorded.
+
+Under hello `tasks.thinking_tokens`, a `tasks.get` page carries
+`thinking_tokens`. It is the total that the task's finished model calls
+reported as thinking, read from the task's own record. It is absent when no
+call reported any. Thinking text itself is still live-only (`turn.thinking`).
 
 Under hello `tasks.timeline`, a `tasks.get` page carries `timeline: [{phase, at, round?,
 rounds?, text?}]`, oldest first: every life the task moved into, kept on disk beside
@@ -6418,6 +6550,51 @@ first, at most `limit` (1 to 50, default 50) after `before` (the last page's
 `timezone` (an IANA name, UTC by default) and `earlier` how many come after
 the page. A question whose asker is no longer in People is neither listed
 nor counted.
+Hello feature `knowledge.link_counts` adds `links` to each `knowledge.snapshot`
+page head: how many pages that page links to (its outgoing links). Hello word
+`org_library_links` adds `links` to each `factory.org_library` and
+`factory.org_library_page` page: how many Markdown links (`[words](target)` and
+`[[page]]`) its words make, counted where they are written, in a list too.
+Hello word `org_library_folders` files org Library pages: each page carries
+`folder` (`[]` unfiled, else a collection then at most one topic, each name 1–80
+characters), `factory.org_library_add` and `factory.org_library_set` take
+`folder` (`[]` unfiles), and `factory.org_library` adds `collections: [{title,
+pages}]` (titles matched without case) and `pending` (always 0: nothing is
+learned into an organization's Library, so it has no review, conflicts or
+changed pages, and every page has a person as `by`).
+
+Hello feature `knowledge.also_from_chats` adds `also_from_chats: [{id, title,
+review_pending?}]` to `knowledge.read`: every other page that cites a source from
+one of the same chats as this page (its sources' `session`), pages waiting in
+Review first, then by title, at most 20. Absent when there are none.
+
+Hello feature `knowledge.also_from_chats_lessons` adds `lessons: [{id, text}]` to
+each `also_from_chats` page: the claims on that page whose evidence comes from one
+of the same chats, page-level claims first then paragraph claims, at most 3. The
+desk shows them as "Also learned from this chat" across pages. Absent when none.
+
+Hello feature `knowledge.edit_accept`: `knowledge.edit` takes `accept: true`
+(Edit, then accept). The edit is saved first; then the saved page is accepted in
+Review, and the answer says `accepted: true` with the page's revision after
+both. If the edit left the page outside Review (in conflict, or no longer
+learned), the edit still stands, and the answer has no `accepted` and the saved
+revision.
+
+Hello feature `knowledge.model_effort` (desktop engine): the knowledge row takes
+`model:effort` like the planner row, with effort `low`, `medium` or `high`, set
+through `settings.set {knowledge_model: "vendor/model:medium"}`. `knowledge.snapshot`
+keeps `model` as the bare model id and adds `model_effort`, absent when the row
+names no effort (the model's own default) or follows the chosen model. A personal
+`knowledge.recall` asks for that effort; reasoning still fits inside the same
+quoted answer cap, so the estimate does not change. Building the Library ignores
+the effort and always asks for no thinking.
+
+Hello feature `knowledge.recall_short_of`: an abstained `knowledge.recall` or
+`org.library.recall` answer may carry `short_of: {page, why}`, the chosen page
+that came closest and one sentence (at most 240 characters) on what it lacks for
+the question. The same quoted model call writes it, with no extra charge. It is
+kept only when `page` is one of the chosen pages; otherwise it is absent.
+
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the
 answer words that the citation supports. `start` and `end` count UTF-16 code
@@ -6696,6 +6873,12 @@ person with no password yet, which sets their first one.
 
 
 ### Workstream Fold and imported files
+
+Hello `org_workstream_review_on` adds `review_on` to a workstream read. It is
+the next day on which the workstream's people review where it stands, written
+`YYYY-MM-DD`. `factory.org_workstream_update` sets it with `review_on`, and
+`""` clears it. Any other spelling is `bad_params`. It is a date the people
+choose. Nothing runs on that day.
 
 `factory.org_workstream_update` accepts `fold_into` (destination workstream id),
 or `unfold` (the source id, on the destination). Fold requires governance on both
@@ -7549,3 +7732,15 @@ sorted. `factory.org_library_set` takes `collection` (a name of at most 80
 characters without slashes; `""` unfiles) and `reviewed` (true marks the words
 reviewed by the caller, false clears it), changeable people only. A change to
 a page's words clears its review. Conflicts between pages are not tracked.
+  A set checks every value against `models.list` as it checks the default.
+  A non-operator's read keeps only the repositories that the reader may see,
+  as it does for caps.
+- Hello `factory.repo_daily_alert` adds `repo_daily_alert_pct` (lowercase
+  owner/repo to a whole percent, 1 to 99) to the spending read and set. A set
+  replaces the map, null clears it, and it is compared under `expect` with the
+  period caps. The read also carries `repo_daily_spent_usd`, which is today's
+  UTC job spend for each capped repository that the reader may see. It also
+  carries `repo_daily_alerting`, which lists the capped repositories whose
+  spend has reached their percent of the cap. The factory pushes no
+  notification. A client tells the person when a repository appears in
+  `repo_daily_alerting`. A percent for a repository without a cap does nothing.

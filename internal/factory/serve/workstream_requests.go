@@ -101,6 +101,12 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
 		return
 	}
+	h.sendRequest(w, r, v, ws, nil)
+}
+
+// sendRequest makes the request task in ws, owned by receiver when one is
+// given (a team's intake receiver), else by ws's owner of incoming work.
+func (h *Handler) sendRequest(w http.ResponseWriter, r *http.Request, v Viewer, ws factory.OrgWorkstream, receiver *factory.TaskOwner) {
 	var body factory.TaskRequest
 	if !h.decode(w, r, &body, false) {
 		return
@@ -117,6 +123,9 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	incoming, _ := h.requestRecipient(ws)
+	if receiver != nil {
+		incoming = *receiver
+	}
 	if incoming.Kind == factory.TaskOwnerPerson {
 		incoming.Name = nameOf(incoming.ID)
 	}

@@ -340,6 +340,9 @@ type FactoryRepo struct {
 	// OpenIssues is open issues without pull requests, absent when the
 	// factory did not say (an older factory, or GitHub would not count them).
 	OpenIssues *int `json:"open_issues,omitempty"`
+	// Language is GitHub's primary language for it, absent when GitHub names
+	// none or the factory did not say. Hello factory.repo_language.
+	Language string `json:"language,omitempty"`
 }
 
 // FactoryRepos is factory.repos' answer.

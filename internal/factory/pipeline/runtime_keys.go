@@ -82,7 +82,7 @@ func stepSpellsRuntimeKey(n *yaml.Node) bool {
 			continue
 		}
 		switch strings.TrimSpace(n.Content[i].Value) {
-		case "kind", "when", "effort", "fanout", "who", "who_paths", "pass", "target", "input":
+		case "kind", "when", "effort", "model", "fanout", "who", "who_paths", "pass", "target", "input":
 			return true
 		}
 	}

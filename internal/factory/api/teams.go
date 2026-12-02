@@ -12,6 +12,10 @@ type Teams struct {
 	Teams []Team `json:"teams"`
 }
 
+// TeamIntake is the body of PUT /v1/teams/{id}/intake and a team's intake:
+// an empty workstream takes requests no more.
+type TeamIntake = store.TeamIntake
+
 // TeamName is the body of POST /v1/teams and PATCH /v1/teams/{id}.
 type TeamName struct {
 	Name string `json:"name"`

@@ -21,8 +21,12 @@ type OrgAgent struct {
 	// Workstreams are the ids of the workstreams it is shared into, for its
 	// person only.
 	Workstreams []string `json:"workstreams,omitempty"`
-	CreatedAt   string   `json:"created_at"`
-	UpdatedAt   string   `json:"updated_at"`
+	// Uses is how many chats anyone started with it; UsedAt is when the
+	// caller last did (hello org_agent_uses).
+	Uses      int    `json:"uses,omitempty"`
+	UsedAt    string `json:"used_at,omitempty"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // OrgAgentList is GET /v1/agents: the caller's own, the organization's list,

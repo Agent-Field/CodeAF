@@ -390,3 +390,22 @@ func TestLibraryTitleValidationDoesNotChangeThePage(t *testing.T) {
 		t.Fatal("valid Unicode title was refused", err)
 	}
 }
+
+func TestAPageNamesTheOtherPagesLearnedFromTheSameChat(t *testing.T) {
+	v := knowledge.Open(t.TempDir())
+	fixture := `{"relations":[],"sources":{"a":{"id":"a","session":"chat-a","role":"user","text":"Use 7443","ts":"2026-10-25T12:00:00Z"},"a2":{"id":"a2","session":"chat-a","role":"user","text":"Deploy Friday","ts":"2026-10-25T12:01:00Z"},"b":{"id":"b","session":"chat-b","role":"user","text":"Lunch at noon","ts":"2026-10-26T12:00:00Z"}},"claims":[{"id":"port","text":"Use 7443","kind":"fact","status":"active","evidence":[{"source":"a","quote":"Use 7443"}]},{"id":"deploy","text":"Deploy Friday","kind":"fact","status":"active","evidence":[{"source":"a2","quote":"Deploy Friday"}]},{"id":"lunch","text":"Lunch at noon","kind":"fact","status":"active","evidence":[{"source":"b","quote":"Lunch at noon"}]}],"notes":[{"id":"relay","title":"Relay","kind":"subject","claims":["port"],"sections":[{"heading":"Port","paragraphs":[{"text":"Use 7443","claims":["port"]}]}]},{"id":"release","title":"Release","kind":"subject","claims":["deploy"],"sections":[{"heading":"When","paragraphs":[{"text":"Deploy Friday","claims":["deploy"]}]}]},{"id":"food","title":"Food","kind":"subject","claims":["lunch"],"sections":[{"heading":"Lunch","paragraphs":[{"text":"Lunch at noon","claims":["lunch"]}]}]}]}`
+	if err := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := v.ReadDetail("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.AlsoFromChats) != 1 || page.AlsoFromChats[0].ID != "release" {
+		t.Fatalf("also from chats: %+v", page.AlsoFromChats)
+	}
+	lessons := page.AlsoFromChats[0].Lessons
+	if len(lessons) != 1 || lessons[0].ID != "deploy" || lessons[0].Text != "Deploy Friday" {
+		t.Fatalf("the sibling page should name the lesson the same chat taught it: %+v", lessons)
+	}
+}

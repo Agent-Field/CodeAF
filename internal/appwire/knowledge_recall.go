@@ -23,6 +23,22 @@ const FeatureKnowledgeRecallSpans = "knowledge.recall_spans"
 // distinct pages the model read, answered or abstained.
 const FeatureKnowledgeRecallPagesRead = "knowledge.recall_pages_read"
 
+// FeatureKnowledgeLinkCounts: each knowledge.snapshot page head carries links,
+// how many pages it links to.
+const FeatureKnowledgeLinkCounts = "knowledge.link_counts"
+
+// FeatureKnowledgeAlsoFromChats: knowledge.read carries also_from_chats, the
+// other pages learned from one of the same chats.
+const FeatureKnowledgeAlsoFromChats = "knowledge.also_from_chats"
+
+// FeatureKnowledgeAlsoFromChatsLessons: each also_from_chats page carries
+// lessons, the claims that page learned from one of the same chats.
+const FeatureKnowledgeAlsoFromChatsLessons = "knowledge.also_from_chats_lessons"
+
+// FeatureKnowledgeRecallShortOf: an abstained knowledge.recall or
+// org.library.recall answer may carry short_of {page, why}.
+const FeatureKnowledgeRecallShortOf = "knowledge.recall_short_of"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

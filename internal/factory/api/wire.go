@@ -316,6 +316,14 @@ type Source struct {
 	Read    int    `json:"read,omitempty"`
 	Of      int    `json:"of,omitempty"`
 	Items   int    `json:"items,omitempty"`
+	// Reads are the newest completed reads, newest first: when, how many
+	// entries were listed, how many were new jobs, and the trouble words of
+	// a read that failed. Hello factory.source_reads.
+	Reads []factory.SourceRead `json:"reads,omitempty"`
+	// Week is this UTC week from Monday: reads completed, entries listed, jobs
+	// filed and how many of those wait on a person now. Hello
+	// factory.source_week.
+	Week *factory.SourceWeek `json:"week,omitempty"`
 }
 
 // Repo is a repository the queue's jobs are on and the pipeline it runs. The
@@ -454,11 +462,16 @@ type StepDef struct {
 	// UseModel is the model the job's person picked for this step on this
 	// job (factory.Stage.Model), absent for the job's own model. It is the
 	// step's next run; Step.Model is the model it ran on.
-	UseModel string   `json:"use_model,omitempty"`
-	Fanout   string   `json:"fanout,omitempty"` // desk
-	Proof    []string `json:"proof,omitempty"`  // desk
-	Why      string   `json:"why,omitempty"`    // desk
-	By       string   `json:"by,omitempty"`     // desk
+	UseModel string `json:"use_model,omitempty"`
+	// PipelineModel is the model the pipeline file pins for this step
+	// (factory.Stage.PipelineModel), absent when it pins none. Only a
+	// factory that pinned one sends it, so a worker echoes it back only to
+	// a factory that knows it.
+	PipelineModel string   `json:"pipeline_model,omitempty"`
+	Fanout        string   `json:"fanout,omitempty"` // desk
+	Proof         []string `json:"proof,omitempty"`  // desk
+	Why           string   `json:"why,omitempty"`    // desk
+	By            string   `json:"by,omitempty"`     // desk
 	// Who is who an approve step waits on: absent for the job's person,
 	// "@handle" for a named person, operator for any of the factory's
 	// operators (factory.ApproverWord).
@@ -711,11 +724,15 @@ type Job struct {
 	// job. Labels is the source's labels as a reader filters on them, with
 	// `node:<node>` for an AgentField job ([factory.JobLabels]); absent when
 	// there are none. Both are read facts: a worker's report never sends them.
-	Origin        *factory.JobOrigin `json:"origin,omitempty"`
-	Labels        []string           `json:"labels,omitempty"`
-	RepoURL       string             `json:"repo_url,omitempty"`
-	Route         *JobRoute          `json:"route,omitempty"`
-	RouteDeclined []RouteDeclined    `json:"route_declined,omitempty"`
+	Origin *factory.JobOrigin `json:"origin,omitempty"`
+	// StartedBy is who or what started the job ([factory.JobStartedBy]): a
+	// person's handle, or the trigger, rule or source for a job no person
+	// started. A read fact. Hello word `factory.job_started_by`.
+	StartedBy     *factory.JobStarter `json:"started_by,omitempty"`
+	Labels        []string            `json:"labels,omitempty"`
+	RepoURL       string              `json:"repo_url,omitempty"`
+	Route         *JobRoute           `json:"route,omitempty"`
+	RouteDeclined []RouteDeclined     `json:"route_declined,omitempty"`
 	// StepsDone of StepsTotal is how far the job is ([factory.StepCount]): THE
 	// ONE STEP COUNT, which the Brief's own steps_done and steps_total read
 	// too. A skipped step counts for neither. Hello word `factory.job_steps`.
