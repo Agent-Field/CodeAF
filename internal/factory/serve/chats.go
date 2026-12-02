@@ -261,8 +261,12 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 	for i := range chats {
 		chats[i].Actions = &api.AgentChatRowActions{AlwaysOff: canConvert && !ws.Space && !isBotCall(r) && chats[i].AlwaysOn}
 	}
+	others, hidden := h.othersChats(ws, me, v)
+	if v.Agent != nil || isBotCall(r) {
+		hidden = 0
+	}
 	h.write(w, http.StatusOK, api.AgentChatList{
-		Chats: chats, Others: h.othersChats(ws, me, v),
+		Chats: chats, Others: others, Hidden: hidden,
 		Actions: &api.AgentChatActions{Move: me != "" && v.Agent == nil, Project: canEdit, AlwaysOn: canConvert && !ws.Space, Crew: canConvert},
 	})
 }
@@ -279,18 +283,18 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 // registry row is unknown, and unknown is hidden. An organization that wants
 // every member to see each other's chat titles sets the policy's default for
 // chats to owner or org; that applies to chats made after it.
-func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []api.OtherChat {
-	out := []api.OtherChat{}
+//
+// hidden counts the others' chats v may not see, so the list can say how
+// many there are without saying anything about them.
+func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) (out []api.OtherChat, hidden int) {
+	out = []api.OtherChat{}
 	if ws.Space {
-		return out
+		return out, 0
 	}
 	visible := h.chatsMaySee(ws, v)
-	if len(visible) == 0 {
-		return out
-	}
 	people, err := os.ReadDir(filepath.Join(h.config.Store.Root(), agentDirName, ws.ID, "people"))
 	if err != nil {
-		return out
+		return out, 0
 	}
 	nameOf := h.personNames()
 	for _, p := range people {
@@ -299,6 +303,7 @@ func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []a
 		}
 		for _, c := range h.myChats(ws.ID, p.Name(), false) {
 			if !visible[c.ID] {
+				hidden++
 				continue
 			}
 			out = append(out, api.OtherChat{ID: c.ID, Workstream: ws.ID, Title: c.Title, Owner: p.Name(), OwnerName: nameOf(p.Name()), State: c.State, LastActivity: c.UpdatedAt})
@@ -310,7 +315,7 @@ func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []a
 		}
 		return strings.Compare(b.ID, a.ID)
 	})
-	return out
+	return out, hidden
 }
 
 // chatsMaySee is the ids of the chats registered under ws that v may view,

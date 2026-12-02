@@ -89,6 +89,10 @@ type AgentChatList struct {
 	// people it is shared with unless the organization's policy says new chats
 	// start otherwise, so a private chat is not here. Always empty in a space.
 	Others []OtherChat `json:"others"`
+	// Hidden counts the other people's chats in this workstream the caller
+	// may not see (P07): a number only, never a title, owner or time. Zero in
+	// a space, and for an agent or bot caller.
+	Hidden int `json:"hidden"`
 }
 
 // OtherChat is another person's chat as someone it is shared with sees it

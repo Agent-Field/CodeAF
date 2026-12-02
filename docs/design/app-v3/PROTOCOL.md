@@ -5708,3 +5708,8 @@ for, or the job named by `done_by.job`. It is filled on read and never stored.
 in, unpaged; `truncated` stays absent, so the desk may count alternatives
 (another repository, another date range over `created_at`, `updated_at` or
 `done_at`) from the rows it holds.
+
+Hidden-chat count (hello `chat_hidden_count`, P07). A workstream's chat list
+(`GET /v1/workstreams/{id}/chats`) carries `hidden`: how many other people's
+chats in it the caller may not view. It is a number only, never a title, owner
+or time; 0 in a space and for an agent or bot caller.

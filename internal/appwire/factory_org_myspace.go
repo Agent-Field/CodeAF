@@ -67,6 +67,10 @@ func orgChatID(chat string) (string, error) {
 	return chat, nil
 }
 
+// FeatureChatHiddenCount: a workstream's chat list carries hidden, how many
+// of the others' chats the caller may not see.
+const FeatureChatHiddenCount = "chat_hidden_count"
+
 func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
@@ -82,6 +86,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgChatTransitions)
 		hello = withFeature(hello, api.FeatureChatAlwaysOff)
 		hello = withFeature(hello, api.FeatureWorkChatCounts)
+		hello = withFeature(hello, FeatureChatHiddenCount)
 		hello = withFeature(hello, api.FeatureChatLiveTool)
 	}
 	return hello
