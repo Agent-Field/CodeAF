@@ -41,8 +41,6 @@ const (
 	// pictureChosenNotAnswering: the chosen model did not answer and nothing
 	// was swapped; Options holds the model the person may switch to.
 	pictureChosenNotAnswering = "chosen_not_answering"
-	// pictureNoneAnswered: Automatic tried every model it may try.
-	pictureNoneAnswered = "none_answered"
 )
 
 // The three ways a model may not answer, as the record spells them.
@@ -52,24 +50,13 @@ const (
 	pictureGone        = "gone"
 )
 
-// pictureRouting is one routed call's state, shared by the attempts of one
-// Automatic ladder.
+// pictureRouting records the model selection for a single provider attempt.
 type pictureRouting struct {
-	route config.PictureRoute
-	count int
-	// picked is "chosen" or "automatic"; passedOver grows with each model
-	// that did not answer.
-	picked     string
-	passedOver []RenderPassedOver
-	// last is why the model just tried did not answer, empty when it did or
-	// when it failed for any other reason.
-	last string
-	// more says another Automatic model is still to be tried after this one.
-	more bool
+	route  config.PictureRoute
+	count  int
+	picked string
 }
 
-// generateRoutedPicture is generate_image on a route: resolve, refuse what
-// cannot be made before anything is paid for, then walk the ladder.
 func (a *Agent) generateRoutedPicture(ctx context.Context, client MediaGenerator, parsed GenerateImageArgs) (string, bool) {
 	route := a.config.PictureRoute(config.PictureAsk{
 		Word:        parsed.Model,
@@ -89,34 +76,23 @@ func (a *Agent) generateRoutedPicture(ctx context.Context, client MediaGenerator
 	if !route.Chosen() {
 		routing.picked = "automatic"
 	}
-	ladder := append([]string{route.Model}, route.Then...)
-	var text string
-	var failed bool
-	for i, model := range ladder {
-		routing.last, routing.more = "", !route.Chosen() && i+1 < len(ladder)
-		gen := a.imageGen(ctx, client, model)
-		gen.routing = routing
-		text, failed = GenerateImage(ctx, gen, parsed)
-		if !failed || routing.last == "" || !routing.more || ctx.Err() != nil {
-			return text, failed
-		}
-		routing.passedOver = append(routing.passedOver, RenderPassedOver{Model: model, Reason: routing.last})
-	}
-	return text, failed
+	gen := a.imageGen(ctx, client, route.Model)
+	gen.routing = routing
+	return GenerateImage(ctx, gen, parsed)
 }
 
 // notAnswering is the road's failure hook: it classifies why every request
 // failed and, when the model did not answer, says what happens next. The
 // note is appended to the result; refusal and options go on the record.
 func (r *pictureRouting) notAnswering(model string, err error) (note, refusal string, options []string) {
-	r.last = pictureNotAnswering(err)
-	if r.last == "" || r.more {
+	reason := pictureNotAnswering(err)
+	if reason == "" {
 		return "", "", nil
 	}
 	name := r.route.Name(model)
 	if r.route.Chosen() {
 		note = fmt.Sprintf("%s isn't answering (%s). Nothing was made, and no other picture maker was used, because %s was %s.",
-			name, notAnsweringWords(r.last), name, chosenWhere(r.route.Scope))
+			name, notAnsweringWords(reason), name, chosenWhere(r.route.Scope))
 		if alt := r.route.Alternative; alt != "" {
 			note += fmt.Sprintf(" %s can make %s instead. Ask the person before switching; only if they say yes, call generate_image again with model %q.",
 				r.route.Name(alt), theseWords(r.count), alt)
@@ -124,13 +100,7 @@ func (r *pictureRouting) notAnswering(model string, err error) (note, refusal st
 		}
 		return note + " No other picture maker is connected.", pictureChosenNotAnswering, nil
 	}
-	tried := len(r.passedOver) + 1
-	note = fmt.Sprintf("%s %s too: Automatic tried %d picture makers and none answered. Nothing was made; try again in a moment.",
-		name, notAnsweringWords(r.last), tried)
-	if tried == 1 {
-		note = fmt.Sprintf("%s %s, and no other picture maker can make this. Nothing was made; try again in a moment.", name, notAnsweringWords(r.last))
-	}
-	return note, pictureNoneAnswered, nil
+	return fmt.Sprintf("%s %s. Try again or choose another picture maker.", name, notAnsweringWords(reason)), "", nil
 }
 
 // madeNote is the closing line of a picture that was made: what made it, how
@@ -141,13 +111,6 @@ func (r *pictureRouting) madeNote(model string) string {
 		parts = append(parts, chosenWhere(r.route.Scope))
 	} else {
 		parts = append(parts, "Automatic")
-	}
-	if len(r.passedOver) > 0 {
-		var why []string
-		for _, passed := range r.passedOver {
-			why = append(why, r.route.Name(passed.Model)+" "+notAnsweringWords(passed.Reason))
-		}
-		parts = append(parts, strings.Join(why, ", "))
 	}
 	return strings.Join(parts, " · ") + "."
 }

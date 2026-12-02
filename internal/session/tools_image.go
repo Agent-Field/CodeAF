@@ -295,7 +295,6 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 	end := func(patch renderPatch) bool {
 		if gen.routing != nil {
 			patch.picked = gen.routing.picked
-			patch.passedOver = gen.routing.passedOver
 		}
 		return attempt == nil || attempt.end(patch)
 	}
@@ -345,7 +344,6 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 		text := "Image generation failed (" + model + "): " + err.Error()
 		patch := renderPatch{state: RenderFailed, err: text}
 		if gen.routing != nil {
-			gen.routing.more = false
 			note, refusal, options := gen.routing.notAnswering(model, err)
 			patch.refusal, patch.options = refusal, options
 			if note != "" {
@@ -431,7 +429,7 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 		// usage the provider reported, and the reference paths exactly as given.
 		fact := GeneratedMedia(path, data, model).WithReferences(parsed.ReferencePaths).WithRequested(requested)
 		if gen.routing != nil {
-			fact = fact.WithPicked(gen.routing.picked, gen.routing.passedOver)
+			fact = fact.WithPicked(gen.routing.picked, nil)
 		}
 		if numbered {
 			// One request, one total: the charge is the call's, never a picture's.

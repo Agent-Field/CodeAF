@@ -77,8 +77,8 @@ func TestAutomaticDoesNotSpendOnASecondModelAfterARefusal(t *testing.T) {
 	agent := routedAgent(t, painter, func(config.PictureAsk) config.PictureRoute {
 		return config.PictureRoute{Model: "seed/pro", Scope: config.PictureScopeAutomatic, Then: []string{"gem/image"}}
 	})
-	_, bad := runRouted(t, agent, `{"prompt":"a lighthouse"}`)
-	if !bad || strings.Join(painter.asked, ",") != "seed/pro" {
+	out, bad := runRouted(t, agent, `{"prompt":"a lighthouse"}`)
+	if !bad || !strings.Contains(out, "Try again or choose another picture maker") || strings.Join(painter.asked, ",") != "seed/pro" {
 		t.Fatalf("asked %v, want only the submitted model", painter.asked)
 	}
 }
