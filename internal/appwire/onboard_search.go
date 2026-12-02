@@ -44,6 +44,7 @@ func withOnboardSearchFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(Tidier); ok {
 		hello = withFeature(hello, FeatureSearchAllSearched)
+		hello = withFeature(hello, FeatureSearchAllAlternatives)
 	}
 	return hello
 }

@@ -4102,6 +4102,14 @@ organization group leave it out, because their counts are not known exactly.
 A desk can name what an empty search covered ("Searched 42 chats and 13
 tasks"); the count survives the reply's byte budget.
 
+With hello feature `search.all.alternatives`, a local `search.all` that found
+nothing answers `alternatives: [{query, count, capped?}]`, at most two near
+queries that a real search found something for: the query with one word left
+out (shortest word first), then a word of five or more letters without its
+last two. At most four extra searches run. `count` is the hits that search
+found, at most `per_group` in each group; `capped` says a group was full.
+Organization searches carry none.
+
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
 result kinds omit both fields.
