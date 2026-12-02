@@ -13,7 +13,7 @@ import (
 
 // Source is the name every entry from Jira carries, and the name its
 // [Replier] is registered under.
-const Source = "jira"
+const Source = factory.JiraSource
 
 // ProjectLabel prefixes the label every entry carries naming its Jira
 // project, so a routing rule can send one project's tickets to one
@@ -199,12 +199,7 @@ func EntryOf(site string, is Issue) inbox.Entry {
 }
 
 // ProjectOf is the project key of a ticket key: ENG of ENG-142.
-func ProjectOf(key string) string {
-	if i := strings.LastIndex(key, "-"); i > 0 {
-		return key[:i]
-	}
-	return key
-}
+func ProjectOf(key string) string { return factory.JiraProjectOf(key) }
 
 // trust is how far a reporter's words are trusted. A JIRA REPORTER IS NEVER
 // THE OPERATOR, so the best a ticket gets is collaborator: it runs, but an

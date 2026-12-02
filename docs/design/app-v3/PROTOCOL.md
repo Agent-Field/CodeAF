@@ -2816,6 +2816,15 @@ lists`), and a factory not connected to AgentField is `conflict`. A source in
 `when.sources` written `agentfield:*` matches every AgentField source, as
 `agentfield` does.
 
+With the feature `factory.route_jira_projects`, a rule's `when` may name
+`jira_projects`, a list of Jira project keys (`["BILL"]`). It holds for a job
+filed from Jira whose own issue key is in one of them (`BILL-12`, not
+`BILLING-3`), without regard to case, and never for a job from any other
+source, whatever its labels or id. Keys are kept in capitals; an entry that is
+not a project key (a letter, then letters, digits or underscores) is
+`bad_params`. There is no JQL condition: a rule is decided on the job alone,
+and the connection's one JQL already bounds what is read.
+
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
 ran its repository (`owner/name`), the way out of Backlog for outside work

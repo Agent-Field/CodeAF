@@ -71,7 +71,12 @@ Every job made from a Jira ticket carries a label naming its project:
 ticket `FL-12` carries `jira-project:FL`, alongside the ticket's own labels.
 A routing rule that matches that label (and source `jira`) is how one
 project's tickets go to one repository and one pipeline; the connector itself
-never picks a repository.
+never picks a repository. A rule can instead name the project itself,
+`when: {jira_projects: [FL]}`: it holds only for Jira tickets whose own key is
+in that project (`FL-12`, not `FLOW-3`), whatever labels a ticket carries, and
+never for a job from GitHub or another source. A project is its key in
+capitals; a ticket key such as `FL-12` is refused. A rule cannot hold a JQL
+query: the factory's one query is the connection's.
 
 Jira's priority becomes the factory's, which orders the queue:
 
