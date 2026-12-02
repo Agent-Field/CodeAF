@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/devname"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/home"
 )
 
 func TestAppCreatesLocalOrganizationAndRestoresOwner(t *testing.T) {
@@ -42,6 +44,9 @@ func TestAppCreatesLocalOrganizationAndRestoresOwner(t *testing.T) {
 
 func TestAppHostedOrganizationRegistersAlongsidePersonalRunner(t *testing.T) {
 	s := newLocalSetup(t)
+	if _, err := devname.Set(home.Dir(), "Ron’s Mac Studio"); err != nil {
+		t.Fatal(err)
+	}
 	personal := s.start()
 	eventually(t, "the Personal runner holds its worker election", func() bool { return runnerHeld(s) })
 
@@ -54,6 +59,9 @@ func TestAppHostedOrganizationRegistersAlongsidePersonalRunner(t *testing.T) {
 		s.must("factory.runners", org, &roster)
 		for _, runner := range roster.Runners {
 			if runner.ID == s.backend.OrgRunnerID() && runner.Owner == "owner" && runner.Kind == api.RunnerThisMac && runner.State != api.RunnerOffline {
+				if runner.Name != "Ron’s Mac Studio" {
+					t.Fatalf("runner display name = %q, want the configured computer name", runner.Name)
+				}
 				return true
 			}
 		}
