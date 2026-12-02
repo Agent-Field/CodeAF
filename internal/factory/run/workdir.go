@@ -404,8 +404,8 @@ func samePath(p string) string {
 // the remote's own (`git ls-remote --symref origin HEAD`), never assumed:
 // only a remote that does not say falls back to the checkout's recorded
 // origin/HEAD. ok is false with no error when dir has no `origin` (a
-// repository made on this machine) or the remote has no branches yet, whose
-// work starts from what it has. An
+// repository made on this machine) or the remote names no default branch
+// (an empty one), whose work starts from what it has. An
 // error is a remote that could not be read or fetched, which the caller says
 // rather than starting from a stale copy.
 func FetchDefault(git Git, dir string) (ref, name string, ok bool, err error) {
@@ -429,14 +429,12 @@ func FetchDefault(git Git, dir string) (ref, name string, ok bool, err error) {
 		}
 	}
 	if name == "" {
-		// A remote with no branches yet (a new, empty repository) has no
+		// A remote with no default branch (a new, empty repository) has no
 		// newer copy to miss: the work starts from what the checkout has.
-		if heads, herr := git.Run(dir, "ls-remote", "--heads", "origin"); herr == nil && strings.TrimSpace(heads) == "" {
-			return "", "", false, nil
-		}
+		return "", "", false, nil
 	}
-	if name == "" || strings.HasPrefix(name, "-") || strings.Contains(name, "..") || strings.ContainsAny(name, " :~^?*[\\") {
-		return "", "", true, errors.New("the remote did not say which branch is its default")
+	if strings.HasPrefix(name, "-") || strings.Contains(name, "..") || strings.ContainsAny(name, " :~^?*[\\") {
+		return "", "", true, fmt.Errorf("the remote named %q as its default branch, which is not a branch name git can fetch", name)
 	}
 	ref = "refs/remotes/origin/" + name
 	if _, err := git.Run(dir, "fetch", "--no-tags", "--quiet", "origin", "+refs/heads/"+name+":"+ref); err != nil {
