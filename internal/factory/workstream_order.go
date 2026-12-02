@@ -251,6 +251,14 @@ func (o WorkstreamOrder) WithTrust(trust WorkstreamOrderTrust, now time.Time) Wo
 	return o
 }
 
+// RanNow counts one run of o a person asked for, leaving its schedule where
+// it was.
+func (o WorkstreamOrder) RanNow(now time.Time) WorkstreamOrder {
+	o.Runs++
+	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return o
+}
+
 // Took counts one run of o that came due, and moves it on to its next slot
 // after now. HOWEVER MANY SLOTS WERE MISSED, ONE RUN IS MADE: a server back
 // after a weekend makes the weekly report once, not twice.

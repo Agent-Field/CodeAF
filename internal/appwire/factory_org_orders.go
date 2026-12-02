@@ -88,6 +88,14 @@ type OrgOrderUpdateParams struct {
 	Edit *OrgOrderEdit `json:"edit,omitempty"`
 }
 
+// OrgOrderRunParams runs one order now, at the rev it was read.
+type OrgOrderRunParams struct {
+	OrgConn
+	WS  string `json:"ws"`
+	ID  string `json:"id"`
+	Rev int    `json:"rev"`
+}
+
 // OrgOrderTrustParams changes approval policy at the revision last read.
 type OrgOrderTrustParams struct {
 	OrgOrderParams
@@ -198,6 +206,20 @@ func init() {
 			return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]any{"edit": p.Edit}, IfMatch: rev}, nil
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]bool{"on": *p.On}, IfMatch: rev}, nil
+	})
+	// factory.org_workstream_order_run runs an order once, now (hello
+	// "org_order_run"): only an order with a budget per run, which bounds
+	// the run, and at the revision read.
+	methods["factory.org_workstream_order_run"] = orgMethod[OrgOrderRunParams, json.RawMessage]("factory.org_workstream_order_run", func(p OrgOrderRunParams) (OrgRequest, error) {
+		path, err := orgOrderPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		rev, err := orgRev(p.Rev, false)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/run", Body: struct{}{}, IfMatch: rev}, nil
 	})
 	methods["factory.org_workstream_order_delete"] = orgMethod[OrgOrderParams, Empty]("factory.org_workstream_order_delete", func(p OrgOrderParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)
