@@ -43,7 +43,9 @@ Reopening the capture checks whether you can still see its Factory jobs.
 
 Select a source and open its connection URL. Approve read access in your
 browser, then enter the receipt in Afi. Enable the watch for that connection.
-Gmail shows Inbox totals, Slack uses your search phrases, and calendar shows
+Gmail shows Inbox totals and names the mailbox it reads once a read has
+succeeded; it cannot count only today's mail. Slack uses your search phrases,
+and calendar shows
 primary calendar events for the current day in your timezone: each event's
 time, title, location, guests and rooms as your calendar gives them. Event
 details are read live for you and are not stored by the organization.
