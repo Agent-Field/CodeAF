@@ -6019,3 +6019,9 @@ and an absent field means unknown.
   collection. A page added from a team project with no folder chosen is
   filed there. The team's repository stays its resource policy
   (`org.teams.resources_set {allowed: {repos: [...]}}`, already enforced).
+- `hello.methods`: the hello line carries `methods` with every request
+  method the engine's wire answers, sorted. A method whose capability the
+  running engine lacks still answers, with `unsupported`. `features` stays
+  the opt-in signal. The desk can read engine availability, including the
+  factory estimators, from the handshake. Its own local core RPCs and its
+  design audit counts are desk data.
