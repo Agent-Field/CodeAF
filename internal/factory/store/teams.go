@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"encoding/json"
 	"errors"
 	"os"
@@ -24,9 +25,31 @@ type Team struct {
 	Members []string `json:"members"`
 	// Lead is the member who leads the team, by handle; "" is none. A lead
 	// who leaves the team stops leading it.
-	Lead      string    `json:"lead,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Lead string `json:"lead,omitempty"`
+	// Intake is where requests to the team land, absent when it takes none.
+	Intake    *TeamIntake `json:"intake,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TeamIntake is where requests sent to a team land: one open workstream the
+// team owns, and the member who receives them ("" is that workstream's own
+// owner of incoming work).
+type TeamIntake struct {
+	Workstream string `json:"workstream"`
+	Receiver   string `json:"receiver,omitempty"`
+}
+
+// LetGo takes handle out of the team, and out of leading it or receiving its
+// requests.
+func (t *Team) LetGo(handle string) {
+	t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
+	if t.Lead == handle {
+		t.Lead = ""
+	}
+	if t.Intake != nil && t.Intake.Receiver == handle {
+		t.Intake.Receiver = ""
+	}
 }
 
 // Teams are every team this organization keeps, in the order they were saved.
