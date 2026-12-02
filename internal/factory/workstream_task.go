@@ -260,7 +260,14 @@ type TaskAskOption struct {
 	// Such an answer is never one click: the app asks for the words, and an
 	// Ask holding one is never quick (live test 2026-11-23 #37).
 	Words bool `json:"words,omitempty"`
+	// Picture is the id of an uploaded image in the task's workstream that
+	// shows this answer, drawn beside the choice. The server checks it is a
+	// live image file there when the Ask is raised.
+	Picture string `json:"picture,omitempty"`
 }
+
+// TaskAskFilesMost is how many files one Ask can name as what it is about.
+const TaskAskFilesMost = 5
 
 // NeedsWords is whether any of ask's answers needs the person's own words.
 func NeedsWords(ask TaskAsk) bool {
@@ -309,6 +316,11 @@ type TaskAsk struct {
 	// exceptions are named by it ([AskException]), and Afi suggests one when
 	// many waiting Asks share it. A person's Ask has none.
 	Kind string `json:"kind,omitempty"`
+	// Files are the ids of the workstream files this question is about, at
+	// most [TaskAskFilesMost]. The server checks each is a live file of the
+	// task's workstream when the Ask is raised; one deleted since no longer
+	// opens and is drawn as gone.
+	Files []string `json:"files,omitempty"`
 	// CoveredBy is the workstream's fallback person once this Ask has waited
 	// past the rules' wait on its decider: they may answer it too, and it
 	// reaches their Inbox. FILLED AT READ TIME, never kept ([FillCoveredBy]).
@@ -1791,6 +1803,22 @@ func checkAsk(a *TaskAsk, stamp string) error {
 	}
 	if len(a.Options) > taskOptionsMost {
 		return taskInvalidf("a question offers at most %d answers", taskOptionsMost)
+	}
+	files := []string{}
+	for _, id := range a.Files {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(files, id) {
+			files = append(files, id)
+		}
+	}
+	if len(files) > TaskAskFilesMost {
+		return taskInvalidf("a question names at most %d files", TaskAskFilesMost)
+	}
+	a.Files = nil
+	if len(files) > 0 {
+		a.Files = files
+	}
+	for i := range a.Options {
+		a.Options[i].Picture = strings.TrimSpace(a.Options[i].Picture)
 	}
 	if a.ID == "" {
 		a.ID = "ask_" + stamp

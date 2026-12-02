@@ -26,6 +26,9 @@ const (
 	FeatureWorkstreamTaskWontDo   = "workstream_task_wont_do"
 	FeatureWorkstreamTaskSpend    = "workstream_task_spend"
 	FeatureProjectMove            = "project_move"
+	// FeatureWorkstreamTaskAskFiles says an Ask may carry files (what it is
+	// about) and each option a picture, both workstream file ids.
+	FeatureWorkstreamTaskAskFiles = "workstream_task_ask_files"
 )
 
 type orgTaskActionParams struct {

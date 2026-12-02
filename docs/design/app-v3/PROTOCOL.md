@@ -2059,7 +2059,13 @@ Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the 
 `needs` while any is open. Every Ask may carry `by` (who raised it, a thread `by`),
 `views` `[{by: {id, name}, text, at}]` (one per person, never the decider's) and
 `against` `{decision, text, by, why}` (the Ask the decision check raised); an option
-may carry `decides`, the decision its answer records in one line. A task may carry
+may carry `decides`, the decision its answer records in one line. Under hello
+`workstream_task_ask_files` an Ask may also carry `files` (up to 5 workstream file
+ids it is about) and an option `picture` (the id of an uploaded image file that shows
+that answer). Both are set when the Ask is raised (`ask`, `add_ask`, or an agent's
+`ws_task_update`) and must then be live files of the task's workstream, a picture an
+image upload (else 422); an agent may name only files its own reads see. A file
+deleted later stays named and no longer opens. A task may carry
 `assumed` `[{id, text, at, by, overturned_by?}]`, what its agent decided without
 asking. `_task_update` also takes `add_ask` (another Ask, with its `decider`),
 `ask_later {ask, until}` (Later, by that Ask's decider), `assumed` (lines to add) and

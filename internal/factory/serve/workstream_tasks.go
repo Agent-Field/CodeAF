@@ -543,6 +543,10 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		ask.Decider = &d
 		p.Ask = &ask
 	}
+	if refused := h.askFilesRefused(ws, p.Ask, p.AddAsk); refused != nil {
+		h.taskRefused(w, refused)
+		return
+	}
 	if p.AddAsk != nil && p.AddAsk.Decider != nil {
 		// An Ask names ONE decider in the workstream (workstream_task_asks.go).
 		d, err := h.checkDecider(ws, *p.AddAsk.Decider)
