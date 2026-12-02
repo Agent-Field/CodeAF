@@ -5883,3 +5883,11 @@ and an absent field means unknown.
   people shared with the caller are not searched.
 - `skills.personal_file_sizes`: `skills.personal_read` carries
   `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
+- `knowledge.hold_learned`: `knowledge.hold {on}` returns `{on}`, and the
+  snapshot carries `hold_learned` ("Changes wait for review"). While it is on,
+  each page learning newly writes from chats is listed with `held: true` and
+  `review_pending: true`. A held page stays out of search, links and answers
+  until `knowledge.review` accepts it. Not right keeps it held. Pages already
+  in the Library when the hold is switched on stay published. An accepted page
+  that learning later changes stays published and shows `review_pending`.
+  Switching the hold off releases every held page.

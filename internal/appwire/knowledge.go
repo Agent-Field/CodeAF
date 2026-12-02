@@ -10,21 +10,25 @@ const FeatureKnowledge = "knowledge"
 const EventKnowledgeChanged = "knowledge.changed"
 
 type KnowledgeHead struct {
-	Review               *knowledge.PageReview `json:"review,omitempty"`
-	ReviewPending        bool                  `json:"review_pending,omitempty"`
-	Collection           string                `json:"collection,omitempty"`
-	Draft                bool                  `json:"draft,omitempty"`
-	Summary              string                `json:"summary,omitempty"`
-	UpdatedAt            string                `json:"updated_at,omitempty"`
-	ID                   string                `json:"id"`
-	Title                string                `json:"title"`
-	TitleEdited          bool                  `json:"title_edited,omitempty"`
-	Folder               []string              `json:"folder"`
-	Kind                 string                `json:"kind"`
-	Revision             string                `json:"revision"`
-	HumanEdited          bool                  `json:"human_edited"`
-	NeedsEditorialUpdate bool                  `json:"needs_editorial_update"`
-	HasConflict          bool                  `json:"has_conflict"`
+	Review        *knowledge.PageReview `json:"review,omitempty"`
+	ReviewPending bool                  `json:"review_pending,omitempty"`
+	Collection    string                `json:"collection,omitempty"`
+	Draft         bool                  `json:"draft,omitempty"`
+	// Held is a learned page waiting for Accept while the Library holds
+	// learned pages: listed here, absent from search and answers. Hello
+	// feature knowledge.hold_learned.
+	Held                 bool     `json:"held,omitempty"`
+	Summary              string   `json:"summary,omitempty"`
+	UpdatedAt            string   `json:"updated_at,omitempty"`
+	ID                   string   `json:"id"`
+	Title                string   `json:"title"`
+	TitleEdited          bool     `json:"title_edited,omitempty"`
+	Folder               []string `json:"folder"`
+	Kind                 string   `json:"kind"`
+	Revision             string   `json:"revision"`
+	HumanEdited          bool     `json:"human_edited"`
+	NeedsEditorialUpdate bool     `json:"needs_editorial_update"`
+	HasConflict          bool     `json:"has_conflict"`
 	// Links is how many other pages this one links to, each once.
 	Links int `json:"links"`
 	// FromChats is set when learning from chats wrote some of this page, not
@@ -45,6 +49,7 @@ type KnowledgeBuild struct {
 	Sources    int                  `json:"sources"`
 	Problems   int                  `json:"problems"`
 }
+
 // KnowledgeInput is one source's eligible input count.
 type KnowledgeInput struct {
 	Source string `json:"source" enum:"chat,job,imported"`
@@ -63,12 +68,16 @@ type KnowledgeSnapshot struct {
 	// ExcludedChats are the chats the person told learning never to read
 	// (knowledge.exclude). Hello feature knowledge.exclusions.
 	ExcludedChats []string `json:"excluded_chats,omitempty"`
-	Revision    string                 `json:"revision"`
-	Enabled     bool                   `json:"enabled"`
-	Build       KnowledgeBuild         `json:"build"`
-	Pending     int                    `json:"pending"`
-	Model       string                 `json:"model"`
-	Pages       []KnowledgeHead        `json:"pages"`
+	// HoldLearned is "Changes wait for review": newly learned pages wait for
+	// Accept before they appear (knowledge.hold). Hello feature
+	// knowledge.hold_learned.
+	HoldLearned bool            `json:"hold_learned"`
+	Revision    string          `json:"revision"`
+	Enabled     bool            `json:"enabled"`
+	Build       KnowledgeBuild  `json:"build"`
+	Pending     int             `json:"pending"`
+	Model       string          `json:"model"`
+	Pages       []KnowledgeHead `json:"pages"`
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`
@@ -243,6 +252,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeMapEditedAt)
 		if _, ok := e.(KnowledgeExcluder); ok {
 			h = withFeature(h, FeatureKnowledgeExclusions)
+		}
+		if _, ok := e.(KnowledgeHolder); ok {
+			h = withFeature(h, FeatureKnowledgeHoldLearned)
 		}
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}

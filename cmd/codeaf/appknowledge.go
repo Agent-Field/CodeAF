@@ -48,6 +48,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	if excluded, err := b.library().Excluded(); err == nil {
 		r.ExcludedChats = excluded
 	}
+	r.HoldLearned = s.HoldLearned
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
@@ -66,7 +67,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		}
 	}
 	for _, p := range s.Pages {
-		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, Held: p.Held, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
 		linked := map[string]bool{}
 		for _, l := range p.Links {
 			if l.ID != p.ID {
@@ -448,4 +449,14 @@ func (b *appBackend) KnowledgeExclude(chat string, exclude bool) (appwire.Knowle
 	}
 	b.libraryChanged()
 	return appwire.KnowledgeExclusion{Excluded: out}, nil
+}
+
+// KnowledgeHold switches "Changes wait for review" for the Library.
+func (b *appBackend) KnowledgeHold(on bool) (appwire.KnowledgeHold, error) {
+	out, err := b.library().SetHoldLearned(on)
+	if err != nil {
+		return appwire.KnowledgeHold{}, libraryError(err)
+	}
+	b.libraryChanged()
+	return appwire.KnowledgeHold{On: out}, nil
 }
