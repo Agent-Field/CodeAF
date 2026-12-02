@@ -285,6 +285,9 @@ type Handler struct {
 	// that wait on someone invited who has not joined (invite_chase.go). It
 	// shares ordersMu and ordersClosed with the orders' timer.
 	chaseTimer *time.Timer
+	// ciTimer wakes every [ciWatchEvery] to read the CI that standing orders
+	// watch (workstream_order_ci.go). It shares ordersMu and ordersClosed.
+	ciTimer *time.Timer
 	// workerSettled is when a runner's request last settled the floor
 	// ([Handler.workerSettleDue]).
 	workerSettleMu sync.Mutex
@@ -510,6 +513,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.scheduleOrderTimer()
 	h.startConfiguredAfi()
 	h.scheduleInviteChase()
+	h.scheduleCIWatch()
 	if config.Store != nil {
 		h.setupMu.Lock()
 		if saved, err := h.loadSetup("local"); err == nil {

@@ -77,6 +77,40 @@ type WorkstreamOrder struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 	Rev       int    `json:"rev"`
+	// Trigger, when set, runs the order on an event instead of a schedule
+	// (Every is then empty and Next stays empty).
+	Trigger *OrderTrigger `json:"trigger,omitempty"`
+	// CISeenSHA is the newest default-branch commit whose failed CI this
+	// order has already run for: each failing commit runs it once.
+	CISeenSHA string `json:"ci_seen_sha,omitempty"`
+}
+
+// OrderTriggerCIFailed runs an order when the default branch's CI fails on a
+// repository linked to the workstream.
+const OrderTriggerCIFailed = "ci_failed"
+
+// OrderTrigger is the event an order runs on.
+type OrderTrigger struct {
+	Kind string `json:"kind" enum:"ci_failed"`
+	// Repo is "owner/name", one of the workstream's repo sources.
+	Repo string `json:"repo"`
+}
+
+// Check is t made ready to keep, or why it cannot be. A CI order names what
+// one run may spend, so its per-run price is known before it is switched on.
+func (t OrderTrigger) Check(budgetPerRunUSD float64) (OrderTrigger, error) {
+	t.Kind, t.Repo = strings.TrimSpace(t.Kind), strings.Trim(strings.TrimSpace(t.Repo), "/")
+	if t.Kind != OrderTriggerCIFailed {
+		return t, TaskInvalid(`a standing order's trigger is "ci_failed"`)
+	}
+	owner, name, ok := strings.Cut(t.Repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return t, TaskInvalid(`a CI trigger names its repository as "owner/name"`)
+	}
+	if budgetPerRunUSD <= 0 {
+		return t, TaskInvalid("an order run by CI failures names what one run may spend")
+	}
+	return t, nil
 }
 
 // Schedule is the order's schedule.
@@ -102,8 +136,12 @@ func (o WorkstreamOrder) NextAt() time.Time {
 	return at
 }
 
-// When says o's schedule in a person's words: "every Monday at 09:00".
+// When says o's schedule in a person's words: "every Monday at 09:00", or
+// its trigger: "when CI fails on acme/api's default branch".
 func (o WorkstreamOrder) When(now time.Time) string {
+	if o.Trigger != nil {
+		return "when CI fails on " + o.Trigger.Repo + "'s default branch"
+	}
 	return automation.Describe(o.Schedule(), now)
 }
 
@@ -162,6 +200,8 @@ type WorkstreamOrderNew struct {
 	BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
 	// WordsBy only ever lowers trust in its words (TaskCreate.WordsBy).
 	WordsBy string `json:"words_by,omitempty"`
+	// Trigger runs it on an event in place of When, which is then empty.
+	Trigger *OrderTrigger `json:"trigger,omitempty"`
 }
 
 // WorkstreamOrderPatch is what may change on an order: on, trust, or its
@@ -196,7 +236,10 @@ func (p WorkstreamOrderPatch) EditsWords() bool { return p.Title != nil || p.Doe
 // schedule never runs a slot late. wordsBy, when the words change, is who
 // wrote them (WordsAuthor).
 func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time.Time) (WorkstreamOrder, error) {
-	in := WorkstreamOrderNew{Title: o.Title, When: "every " + o.Every, Zone: o.Zone, Does: o.Does, BudgetPerRunUSD: o.BudgetPerRunUSD}
+	in := WorkstreamOrderNew{Title: o.Title, When: "every " + o.Every, Zone: o.Zone, Does: o.Does, BudgetPerRunUSD: o.BudgetPerRunUSD, Trigger: o.Trigger}
+	if o.Trigger != nil {
+		in.When = ""
+	}
 	if p.Title != nil {
 		in.Title = *p.Title
 	}
@@ -207,7 +250,7 @@ func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time
 		}
 	}
 	if p.When != nil {
-		in.When = *p.When
+		in.When, in.Trigger = *p.When, nil // a schedule replaces a trigger
 	}
 	if p.Zone != nil {
 		in.Zone = *p.Zone
@@ -219,21 +262,31 @@ func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time
 		return WorkstreamOrder{}, taskInvalidf("a standing order's title is at most %d characters", workstreamOrderTitleMost)
 	}
 	off := false
-	made, err := NewWorkstreamOrder(o.WS, o.ID, WorkstreamOrderNew{Title: in.Title, When: in.When, Zone: in.Zone, Does: in.Does, On: &off, BudgetPerRunUSD: in.BudgetPerRunUSD}, o.CreatedBy, now)
+	made, err := NewWorkstreamOrder(o.WS, o.ID, WorkstreamOrderNew{Title: in.Title, When: in.When, Zone: in.Zone, Does: in.Does, On: &off, BudgetPerRunUSD: in.BudgetPerRunUSD, Trigger: in.Trigger}, o.CreatedBy, now)
 	if err != nil {
 		return WorkstreamOrder{}, err
 	}
 	out := o
-	out.Title, out.Does, out.Every, out.Zone, out.BudgetPerRunUSD = made.Title, made.Does, made.Every, made.Zone, made.BudgetPerRunUSD
+	out.Title, out.Does, out.Every, out.Zone, out.BudgetPerRunUSD, out.Trigger = made.Title, made.Does, made.Every, made.Zone, made.BudgetPerRunUSD, made.Trigger
 	if p.EditsWords() && (made.Title != o.Title || made.Does != o.Does) {
 		out.WordsBy = wordsBy
 	}
 	out.Next = ""
-	if out.On {
+	if out.On && out.Trigger == nil {
 		out.Next = stampOrZero(out.NextAfter(now))
 	}
 	out.Rev, out.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
 	return out, nil
+}
+
+// RanOnCI counts one run of o for the failing commit sha. ok is false when
+// o already ran for it (or a newer seen commit), or is off.
+func (o WorkstreamOrder) RanOnCI(sha string, now time.Time) (WorkstreamOrder, bool) {
+	if !o.On || o.Trigger == nil || o.Trigger.Kind != OrderTriggerCIFailed || sha == "" || o.CISeenSHA == sha {
+		return o, false
+	}
+	o.CISeenSHA = sha
+	return o.RanNow(now), true
 }
 
 // RanNow counts one run of o made at a person's word, outside its schedule:
@@ -257,18 +310,32 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	case in.BudgetPerRunUSD < 0:
 		return WorkstreamOrder{}, TaskInvalid("a budget per run is above zero")
 	}
-	every, ok := strings.CutPrefix(strings.TrimSpace(in.When), "every ")
-	every = strings.TrimSpace(every)
-	if !ok || every == "" {
-		return WorkstreamOrder{}, TaskInvalid(`a standing order repeats: its when is "every …"`)
-	}
 	zone := strings.TrimSpace(in.Zone)
 	if zone == "" {
 		zone = "UTC"
 	}
-	s := automation.Schedule{Every: every, Zone: zone}
-	if err := s.Validate(); err != nil {
-		return WorkstreamOrder{}, TaskInvalid(err.Error())
+	var every string
+	var trigger *OrderTrigger
+	if in.Trigger != nil {
+		if strings.TrimSpace(in.When) != "" {
+			return WorkstreamOrder{}, TaskInvalid("an order runs on a schedule or a trigger, not both")
+		}
+		t, err := in.Trigger.Check(in.BudgetPerRunUSD)
+		if err != nil {
+			return WorkstreamOrder{}, err
+		}
+		trigger = &t
+	} else {
+		var ok bool
+		every, ok = strings.CutPrefix(strings.TrimSpace(in.When), "every ")
+		every = strings.TrimSpace(every)
+		if !ok || every == "" {
+			return WorkstreamOrder{}, TaskInvalid(`a standing order repeats: its when is "every …"`)
+		}
+		s := automation.Schedule{Every: every, Zone: zone}
+		if err := s.Validate(); err != nil {
+			return WorkstreamOrder{}, TaskInvalid(err.Error())
+		}
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -276,8 +343,8 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	o := WorkstreamOrder{ID: id, WS: ws, Title: title, Does: does, Every: every, Zone: zone, On: in.On == nil || *in.On,
-		BudgetPerRunUSD: in.BudgetPerRunUSD, CreatedBy: by, CreatedAt: stamp, UpdatedAt: stamp, Rev: 1}
-	if o.On {
+		BudgetPerRunUSD: in.BudgetPerRunUSD, CreatedBy: by, CreatedAt: stamp, UpdatedAt: stamp, Rev: 1, Trigger: trigger}
+	if o.On && trigger == nil {
 		o.Next = stampOrZero(o.NextAfter(now))
 	}
 	return o, nil
@@ -287,7 +354,7 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 // now, so a run missed while it was off is not run late.
 func (o WorkstreamOrder) Switch(on bool, now time.Time) WorkstreamOrder {
 	o.On, o.Next = on, ""
-	if on {
+	if on && o.Trigger == nil {
 		o.Next = stampOrZero(o.NextAfter(now))
 	}
 	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)

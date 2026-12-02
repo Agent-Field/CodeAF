@@ -87,7 +87,7 @@ func (h *Handler) listWorkstreamOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.clock()
-	out := api.WorkstreamOrders{TrustOverrides: true, Runs: h.serverAgentServed(), Orders: make([]api.WorkstreamOrder, 0, len(all))}
+	out := api.WorkstreamOrders{TrustOverrides: true, Runs: h.serverAgentServed(), CITriggers: h.ciWatchServed(r.Context()), Orders: make([]api.WorkstreamOrder, 0, len(all))}
 	for _, o := range all {
 		out.Orders = append(out.Orders, orderView(o, ws.RulesOrDefault(), now))
 	}
@@ -136,6 +136,18 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	var body factory.WorkstreamOrderNew
 	if !h.decode(w, r, &body, false) {
 		return
+	}
+	if body.Trigger != nil {
+		if !h.ciWatchServed(r.Context()) {
+			h.fail(w, http.StatusConflict, errCINotWatched.Error())
+			return
+		}
+		repo, linked := linkedRepo(ws, body.Trigger.Repo)
+		if !linked {
+			h.fail(w, http.StatusUnprocessableEntity, "a CI trigger watches a repository this workstream links as a source")
+			return
+		}
+		body.Trigger.Repo = repo
 	}
 	call, fromAfi := agentCallOf(r)
 	var sourceRev int
@@ -451,6 +463,9 @@ func (h *Handler) closeOrders() {
 	}
 	if h.chaseTimer != nil {
 		h.chaseTimer.Stop()
+	}
+	if h.ciTimer != nil {
+		h.ciTimer.Stop()
 	}
 }
 
