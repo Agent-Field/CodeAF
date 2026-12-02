@@ -211,6 +211,23 @@ func (m *Money) CapQuestion(it factory.Item) (q string, kind string) {
 	return q + "raise it to " + dollars(factory.NextJobCap(it)) + ", or stop?", "cap"
 }
 
+// AtBudgetStopLine is the log line of a job the factory's rule at_budget stop
+// stopped where it would have asked to raise its budget.
+func AtBudgetStopLine(it factory.Item) string {
+	return "budget of " + dollars(it.Cap) + " reached · job total " + dollars(factory.JobLifetimeSpent(it)) + " · stopped by the factory's rule"
+}
+
+// StopAtBudget is the factory's rule at_budget stop on a stored job: its run
+// ends as a person's Stop ends it, back in Backlog for a person to start
+// again with a raised budget, and no cap question stands.
+func StopAtBudget(it *factory.Item, now time.Time) {
+	line := AtBudgetStopLine(*it)
+	stopStored(it, now)
+	factory.MarkPersonStopped(it)
+	it.Asking = nil
+	loopSay(it, now, "fail", line)
+}
+
 func dollars(usd float64) string {
 	if usd == float64(int64(usd)) {
 		return "$" + strconv.FormatInt(int64(usd), 10)

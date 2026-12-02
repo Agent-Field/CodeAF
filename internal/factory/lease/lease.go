@@ -399,7 +399,7 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 			return ErrNoJob
 		}
 		was := budgetHoldOf(*it)
-		if !taken.StopOnly && holdAtJobBudget(it, d.now()) {
+		if !taken.StopOnly && atBudget(holdAtJobBudget(it, d.now(), d.atBudgetStop)) {
 			// A JOB ALREADY HELD AT ITS BUDGET IS LEFT AS IT IS ON DISK. A
 			// job waiting on its budget with a reply pending stays eligible,
 			// and saving it unchanged made a fresh file every look; a fresh
@@ -464,21 +464,38 @@ func budgetHoldOf(it factory.Item) budgetHold {
 	return h
 }
 
+// atBudgetStop says the factory's rule at_budget is stop: a job at its budget
+// stops instead of asking. Rules that cannot be read say ask, the default.
+func (d *Desk) atBudgetStop() bool {
+	house, err := d.store.HouseRules()
+	return err == nil && house.AtBudget == factory.AtBudgetStop
+}
+
+// atBudget is a [holdAtJobBudget] hold, stopped or not.
+func atBudget(held, _ bool) bool { return held }
+
 // holdAtJobBudget uses the server's saved total while its item lock is held.
-func holdAtJobBudget(it *factory.Item, now time.Time) bool {
+// stop reads the factory's rule at_budget stop: the job stops where it would have
+// asked (stopped), as the factory's own runner stops it.
+func holdAtJobBudget(it *factory.Item, now time.Time, stop func() bool) (held, stopped bool) {
 	if it.Cap <= 0 || factory.JobLifetimeSpent(*it) < it.Cap || approvedWriteOnly(*it) {
-		return false
+		return false, false
 	}
 	// The held recovery decision stays in place even if the budget drops below spend.
 	if factory.RecoveryPaused(*it) {
-		return true
+		return true, false
 	}
 	// A stopped job keeps its Stop and waits on a person. It gets no cap question:
 	// a person starts it again, and is asked then.
 	if factory.StoppedByPerson(*it) {
 		it.State = factory.StateNeedsYou
 		it.OverLimit = false
-		return true
+		return true, false
+	}
+	if stop() {
+		run.StopAtBudget(it, now)
+		it.OverLimit = false
+		return true, true
 	}
 	ask := factory.Asked{With: factory.AskedYou, At: now}
 	if it.QKind == "cap" && it.Asking != nil {
@@ -489,7 +506,7 @@ func holdAtJobBudget(it *factory.Item, now time.Time) bool {
 	ask.Question = it.Question
 	it.Asking = &ask
 	it.OverLimit = false
-	return true
+	return true, false
 }
 
 // overLimit is a queued job a person said to start now, which may take a

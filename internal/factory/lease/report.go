@@ -35,7 +35,7 @@ func (d *Desk) Renew(id, worker string) (Lease, error) {
 // capWait acknowledges a worker already parked on its reported budget question;
 // it never admits a running step and retains the existing continue signal path.
 func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*factory.Item) error) error {
-	blocked := false
+	blocked, stoppedAtBudget := false, false
 	// THE TWO MOMENTS A JOB'S SOURCE IS TOLD OF — its pull request opened, it
 	// merged — and a stop that needs a person, all arrive here, in a worker's
 	// report. They are told after the write is kept, never inside it
@@ -131,8 +131,15 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 					return err
 				}
 			}
-			if !complete && holdAtJobBudget(it, now) {
-				blocked = !capWait
+			if !complete {
+				// UNDER THE FACTORY'S RULE AT_BUDGET STOP the job stops where
+				// its runner parked on the cap question, and the lease ends as
+				// a stop so the runner lets go.
+				if atCap, stop := holdAtJobBudget(it, now, d.atBudgetStop); stop {
+					stoppedAtBudget = true
+				} else if atCap {
+					blocked = !capWait
+				}
 			}
 			if complete && !held.ThreadOnly {
 				it.Publishing = false
@@ -153,6 +160,11 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 		if rejected {
 			return true, nil
 		}
+		if stoppedAtBudget {
+			delete(doc.Signals, held.Job)
+			stopRelease(doc, *held)
+			return true, nil
+		}
 		if blocked {
 			withdraw(doc, *held)
 			return true, nil
@@ -164,6 +176,9 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 	})
 	if err == nil {
 		inbox.Tell(context.Background(), d.store, job, moments)
+	}
+	if err == nil && stoppedAtBudget {
+		return ErrStopped
 	}
 	if err == nil && blocked {
 		return ErrWithdrawn

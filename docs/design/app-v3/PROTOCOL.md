@@ -2826,7 +2826,8 @@ the factory's word. Only the operator may change it, as with every rule. Under
 `stop`, a job on the factory's own runner whose spend reaches its budget after a
 round stops instead of asking: its log says `budget of $1 reached · job total
 $1.50 · stopped by the factory's rule`, and it is back in Backlog, stopped, with
-no cap question. Jobs on leased runners still ask.
+no cap question. Jobs on leased runners stop too under hello
+`factory.rules_at_budget_leased` (big-work3 lane w1 below).
 
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
@@ -5973,6 +5974,14 @@ Entries for hello words added by lane w1. Append below this line only.
   and price check still decide whether the turn may run on it; a model
   they refuse fails the turn with a sentence, and nothing is spent. An
   approved quote keeps the model it was approved on.
+- `factory.rules_at_budget_leased`: the factory's rule `at_budget` `stop`
+  also stops jobs on leased runners. A runner's report that parks its job
+  on the cap question, or a runner looking for work that finds a queued job
+  already past its budget, stops the job instead: its log says
+  `budget of $1 reached · job total $1.50 · stopped by the factory's rule`,
+  it is back in Backlog, stopped, with no cap question, and the runner's
+  lease ends as a person's Stop ends it (the runner lets go). Without this
+  word, jobs on leased runners still ask.
 
 ### big-work3 lane w2
 
