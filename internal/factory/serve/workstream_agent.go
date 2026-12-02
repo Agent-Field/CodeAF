@@ -757,6 +757,8 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 		quote.RecordOverrun = h.recordWorkstreamQuoteOverrun(asker, ws.ID)
 	} else if planning != nil {
 		model = planning.Model
+	} else {
+		model = h.chatModel(seat)
 	}
 	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
@@ -1028,6 +1030,10 @@ type agentDoor struct {
 	space bool
 	// allWork is the read-only scope of Afi in My space, never a named chat.
 	allWork bool
+	// team and maker are set for a standing order's run in a team-owned
+	// project alone: the owning team and the order's maker, whose sight
+	// bounds the run's read-only team work (team_work.go).
+	team, maker string
 }
 
 // madeByTask is the files Afi made for task, which an earlier run of it

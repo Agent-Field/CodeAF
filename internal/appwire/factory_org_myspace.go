@@ -53,6 +53,9 @@ type OrgWorkstreamChatNew struct {
 	Title string `json:"title,omitempty"`
 	// Agent is a named agent to talk to instead of Afi ("org_agents").
 	Agent string `json:"agent,omitempty"`
+	// Model is the model the chat answers on, "" for the server's
+	// ("org_chat_model"). The server's model route rules still apply.
+	Model string `json:"model,omitempty"`
 }
 
 // orgChatPattern is a chat id as the server makes it.
@@ -140,6 +143,12 @@ func init() {
 				return OrgRequest{}, err
 			}
 			body["agent"] = agent
+		}
+		if model := strings.TrimSpace(p.Model); model != "" {
+			if len(model) > 200 || strings.ContainsFunc(model, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+				return OrgRequest{}, Errorf(CodeBadParams, "model is a model id of at most 200 characters with no spaces")
+			}
+			body["model"] = model
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/chats", Body: body}, nil
 	})
