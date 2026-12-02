@@ -1625,6 +1625,12 @@ none. It only adds a limit: the workstream budget, the space's monthly limit and
 project, crew and organization caps all still apply. A chat that has reached it says
 `cannot: "This chat has spent its daily cap. It can talk again tomorrow (UTC)."` and a
 message to it is refused (`conflict`) until the UTC day turns.
+With hello `org_chat_new_skills`, `factory.org_workstream_chat_new` also takes
+`skills`, at most 64 organization skill ids. Sent, they are the skills the new chat
+keeps in place of the organization's new-chat defaults (`new_chats` on a skill's
+scope); `[]` keeps none, and leaving it out keeps the defaults. Each id must be a
+skill the organization provisioned and the workstream's team allows, or the server
+refuses the chat (422). The team's skill rule is still checked on every turn.
 
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
@@ -3164,6 +3170,12 @@ Queue-level optional fields are computed before search:
   128 pipeline rows and keeps the most frequent step failures within the
   pipeline step limit. `pipeline_performance_truncated` marks omitted rows
   or step counts, including when the optional 128 KiB budget is exhausted.
+  With hello `factory.pipeline_outcomes`, each row also carries `merged`,
+  the runs in the sample whose pull request merged, `proved`, the runs whose
+  `proof` step finished done, and `median_proof_ms`, the median of that
+  step's last round from start to end over the proved runs (absent when
+  none). Merged percent is `merged / runs`. A row from an older factory
+  carries neither count.
 - `week_job_spend {from, to, total_usd}` covers the current Monday through
   today in the factory's local calendar, including when a date skips midnight. It includes all retained jobs, including
   those with no repository or a powered-off repository, using the existing

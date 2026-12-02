@@ -57,11 +57,18 @@ type OrgWorkstreamChatNew struct {
 	// USD (hello org_chat_day_cap). It only adds a limit: every other one
 	// still applies.
 	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Skills, when sent, are the organization skills the chat keeps in place
+	// of the organization's new-chat defaults; [] keeps none
+	// ([FeatureOrgChatNewSkills]).
+	Skills *[]string `json:"skills,omitempty"`
 }
 
 // FeatureOrgChatDayCap: factory.org_workstream_chat_new takes day_cap_usd,
 // and each chat carries it back.
 const FeatureOrgChatDayCap = "org_chat_day_cap"
+
+// OrgChatNewSkillsMost is how many skills a chat may be started with.
+const OrgChatNewSkillsMost = 64
 
 // orgChatPattern is a chat id as the server makes it.
 var orgChatPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
@@ -78,6 +85,10 @@ func orgChatID(chat string) (string, error) {
 // FeatureChatHiddenCount: a workstream's chat list carries hidden, how many
 // of the others' chats the caller may not see.
 const FeatureChatHiddenCount = "chat_hidden_count"
+
+// FeatureOrgChatNewSkills: factory.org_workstream_chat_new takes skills, the
+// organization skills a new chat keeps instead of the new-chat defaults.
+const FeatureOrgChatNewSkills = "org_chat_new_skills"
 
 func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
@@ -96,6 +107,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, api.FeatureWorkChatCounts)
 		hello = withFeature(hello, FeatureChatHiddenCount)
 		hello = withFeature(hello, FeatureOrgChatDayCap)
+		hello = withFeature(hello, FeatureOrgChatNewSkills)
 		hello = withFeature(hello, api.FeatureChatLiveTool)
 	}
 	return hello
@@ -160,6 +172,20 @@ func init() {
 				return OrgRequest{}, err
 			}
 			body["agent"] = agent
+		}
+		if p.Skills != nil {
+			if len(*p.Skills) > OrgChatNewSkillsMost {
+				return OrgRequest{}, Errorf(CodeBadParams, "skills is at most %d", OrgChatNewSkillsMost)
+			}
+			skills := make([]string, 0, len(*p.Skills))
+			for _, id := range *p.Skills {
+				id, err := orgSegment("skills", id)
+				if err != nil {
+					return OrgRequest{}, err
+				}
+				skills = append(skills, id)
+			}
+			body["skills"] = skills
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/chats", Body: body}, nil
 	})

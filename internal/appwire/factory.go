@@ -37,6 +37,10 @@ const FeatureFactory = "factory.remote"
 // FeatureFactoryPlanFilesAnswer announces structured plan files on step reads.
 const FeatureFactoryPlanFilesAnswer = "factory.plan_files_answer"
 
+// FeatureFactoryPipelineOutcomes announces merged, proved and median_proof_ms
+// on factory.queue's pipeline_performance rows.
+const FeatureFactoryPipelineOutcomes = "factory.pipeline_outcomes"
+
 // The states a connection is seen in.
 const (
 	FactoryOK            = "ok"
@@ -489,6 +493,7 @@ func withFactoryFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactory)
 		hello = withFeature(hello, FeatureFactoryPlanFilesAnswer)
+		hello = withFeature(hello, FeatureFactoryPipelineOutcomes)
 		if _, ok := e.(FactoryReadinessReader); ok {
 			hello = withFeature(hello, FeatureFactorySetupReadiness)
 		}

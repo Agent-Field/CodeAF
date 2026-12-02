@@ -128,10 +128,17 @@ type AgentChatNew struct {
 	// other limit it already runs under: more than 0 and at most
 	// AgentChatDayCapMostUSD. Absent, the chat has no cap of its own.
 	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Skills, when sent, are the organization skills the chat keeps instead
+	// of the organization's new-chat defaults; [] keeps none. Each must be a
+	// skill the organization provisioned and the workstream's team allows.
+	Skills *[]string `json:"skills,omitempty"`
 }
 
 // AgentChatDayCapMostUSD is the largest daily cap a chat may be made with.
 const AgentChatDayCapMostUSD = 1000
+
+// AgentChatSkillsMost is how many skills a chat may be started with.
+const AgentChatSkillsMost = 64
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
