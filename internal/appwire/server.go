@@ -199,6 +199,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	if _, ok := engine.(PairedClientManager); ok {
 		hello = withFeature(hello, "clients.manage")
 	}
+	if _, ok := engine.(ChatEntryPageReader); ok {
+		hello = withFeature(hello, FeatureEntriesOlder)
+	}
 	hello = withProviderInstancesFeature(hello, engine)
 	hello = withFeature(hello, FeatureAgentEffortRungs)
 	hello = withCollectionsFeature(hello, engine)
@@ -939,6 +942,10 @@ type (
 	EntriesResult struct {
 		Entries []Entry `json:"entries"`
 		More    bool    `json:"more"`
+		// Older counts the conversation's own entries before this page, when
+		// this computer reads it (hello agents.entries_older); service notices
+		// are not counted, and a remote, hosted or live page leaves it absent.
+		Older *int `json:"older,omitempty"`
 		// RemoteHead identifies the saved page. LocalFallback says a remote
 		// page could not be read and this page came from the retained journal.
 		RemoteHead    string `json:"remote_head,omitempty"`
@@ -992,3 +999,7 @@ func nonNil[T any](list []T) []T {
 	}
 	return list
 }
+
+// FeatureEntriesOlder says agents.entries answers older on a page this
+// computer reads.
+const FeatureEntriesOlder = "agents.entries_older"

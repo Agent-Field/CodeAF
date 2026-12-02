@@ -4597,6 +4597,12 @@ chat, not the computer, is the address: a message not yet taken goes to
 whichever computer holds the chat when it is read, including the sender after a
 move. Only an engine that keeps the chat list (the app) takes messages.
 
+Older entries count (hello `agents.entries_older`). `agents.entries` on a
+conversation this computer reads answers `older`: how many of its own entries
+(messages, tool rows, formed rows) sit before the page, for "Show 44 earlier
+messages". Service notices are not counted. A remote, hosted or live page
+leaves `older` absent; `more` stays the signal that a page exists.
+
 `chats.read {cell, before?, limit?}` answers `{entries, more, before?, head,
 sealed_at_ms?, fetched_bytes}`: one page of the transcript of a chat another
 computer holds, as that computer last sealed it, without taking the chat. A

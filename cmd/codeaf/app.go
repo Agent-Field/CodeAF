@@ -4279,6 +4279,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 
 	var transcript string
 	var at time.Time
+	var older int
 	marks := map[int]appTurnMark{}
 	b.locked(func() {
 		transcript, at = a.transcript, a.view.UpdatedAt
@@ -4311,7 +4312,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		appFillJobHistory(jobs, appRecordItems(record))
 		record.Earlier = appLinkJobHistory(record.Earlier, jobs)
 		record.Entries = appLinkJobHistory(record.Entries, jobs)
-		page, more, err = appEntryPageOf(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
+		page, more, older, err = appEntryPageCounted(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
 			return b.appEntryFacts(a, item)
 		}, b.crewFormedEntries(id), footers)
 		return err
@@ -4320,7 +4321,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		return appwire.EntriesResult{}, appEntriesBusy(err)
 	}
 	appMarkStepBrief(page, transcript)
-	return appwire.EntriesResult{Entries: page, More: more, LocalFallback: remoteErr != nil}, nil
+	return appwire.EntriesResult{Entries: page, More: more, Older: &older, LocalFallback: remoteErr != nil}, nil
 }
 
 // appEntriesBusy says a reading refused at the gate as busy, so a client asks
@@ -4365,6 +4366,14 @@ func appEntryPageWith(id string, record session.Record, at time.Time, marks map[
 // however long the record is, and a notice's id is a cursor like any other
 // entry's.
 func appEntryPageOf(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
+	page, more, _, err := appEntryPageCounted(id, record, at, marks, notes, before, limit, facts, formed, kept...)
+	return page, more, err
+}
+
+// appEntryPageCounted is appEntryPageOf with older: how many of the record's
+// own entries (messages, tool rows, formed rows) sit before the page. Service
+// notices are not counted.
+func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
 	appMarkProgress(all, from, places, record.Progress)
@@ -4394,7 +4403,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	if notes != nil {
 		r, err := notes()
 		if err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 		reader = r
 	}
@@ -4433,7 +4442,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			}
 		}
 		if end < 0 {
-			return nil, false, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
+			return nil, false, 0, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
 		}
 	}
 	if reader != nil && bound != nil {
@@ -4480,7 +4489,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	}
 	transcript, err := appDressedPage(items, all, from, start, end, facts)
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	page := make([]appwire.Entry, 0, len(order))
 	ti, ni := 0, len(notices)-1
@@ -4495,7 +4504,7 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 			ti++
 		}
 	}
-	return page, more, nil
+	return page, more, start, nil
 }
 
 // appDressedPage is the transcript entries start to end, each tool row
