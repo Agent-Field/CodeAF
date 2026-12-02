@@ -36,7 +36,7 @@ func morningBriefConfig(cfg Config, runDir string) Config {
 // profile's workstream store, so the next run can report what changed. The
 // snapshot is one small file per project; the folder is already the profile's
 // own (personalWorkstreamsPath hashes the home root).
-const morningBriefSnapshotMost = 500
+const morningBriefLineMost = 32
 
 type morningBriefTask struct {
 	ID    string `json:"id"`
@@ -120,8 +120,7 @@ func morningBriefTasks(ctx context.Context, project string) ([]morningBriefTask,
 		LEFT JOIN workstream_tasks t ON t.workstream_id=w.id AND t.id NOT LIKE 'job:%'
 			AND NOT EXISTS (SELECT 1 FROM workstream_task_deletions d WHERE d.workstream_id=w.id AND d.id=t.id)
 		WHERE w.id=? AND s.deleted_at IS NULL
-		ORDER BY json_extract(t.doc, '$.updated_at') DESC, t.created_at DESC, t.id
-		LIMIT ?`, project, morningBriefSnapshotMost)
+		ORDER BY json_extract(t.doc, '$.updated_at') DESC, t.created_at DESC, t.id`, project)
 	if err != nil {
 		return nil, false, err
 	}
@@ -153,7 +152,7 @@ func morningBriefTasks(ctx context.Context, project string) ([]morningBriefTask,
 func morningBriefFacts(tasks []morningBriefTask, now time.Time) string {
 	var out strings.Builder
 	for i, task := range tasks {
-		if i >= 32 {
+		if i >= morningBriefLineMost {
 			break
 		}
 		fmt.Fprintf(&out, "- %q (%q)", task.Title, task.State)
@@ -171,20 +170,27 @@ func morningBriefFacts(tasks []morningBriefTask, now time.Time) string {
 func morningBriefChanges(previous *morningBriefSnapshot, current []morningBriefTask) string {
 	seen := map[string]bool{}
 	var out strings.Builder
+	count := 0
+	write := func(format string, args ...any) {
+		if count < morningBriefLineMost {
+			fmt.Fprintf(&out, format, args...)
+		}
+		count++
+	}
 	for _, task := range current {
 		before, known := previous.Tasks[task.ID]
 		seen[task.ID] = true
 		switch {
 		case !known:
-			fmt.Fprintf(&out, "Added: %q (state %q)\n", task.Title, task.State)
+			write("Added: %q (state %q)\n", task.Title, task.State)
 		case before.State != task.State:
 			if task.State == "done" {
-				fmt.Fprintf(&out, "Finished: %q\n", task.Title)
+				write("Finished: %q\n", task.Title)
 			} else {
-				fmt.Fprintf(&out, "Moved to %q: %q\n", task.State, task.Title)
+				write("Moved to %q: %q\n", task.State, task.Title)
 			}
 		case before.Title != task.Title:
-			fmt.Fprintf(&out, "Renamed: %q to %q\n", before.Title, task.Title)
+			write("Renamed: %q to %q\n", before.Title, task.Title)
 		}
 	}
 	gone := make([]string, 0, len(previous.Tasks))
@@ -195,7 +201,10 @@ func morningBriefChanges(previous *morningBriefSnapshot, current []morningBriefT
 	}
 	sort.Strings(gone)
 	for _, id := range gone {
-		fmt.Fprintf(&out, "No longer recorded: %q\n", previous.Tasks[id].Title)
+		write("No longer recorded: %q\n", previous.Tasks[id].Title)
+	}
+	if count > morningBriefLineMost {
+		fmt.Fprintf(&out, "%d additional changes are outside this brief.\n", count-morningBriefLineMost)
 	}
 	return out.String()
 }
@@ -243,11 +252,16 @@ func saveMorningBriefSnapshot(snap morningBriefSnapshot) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".morning-brief-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(body)
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // BriefTaskReference is a task of the Morning brief's Personal project that

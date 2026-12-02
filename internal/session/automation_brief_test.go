@@ -332,3 +332,42 @@ func TestMorningBriefKeepsSnapshotOnlyAfterASuccessfulRun(t *testing.T) {
 		t.Fatal("a run that said nothing replaced the last finished brief's snapshot")
 	}
 }
+
+func TestMorningBriefOlderTaskDoesNotDisappearWhenNewWorkArrives(t *testing.T) {
+	path := briefDeskFixture(t)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	seedMorningBriefTaskState(t, path, "the-project", "old", "oldest open task", "todo", now.Add(-time.Hour))
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<499)
+		INSERT INTO workstream_tasks
+		SELECT 'the-project', 't' || n, 1,
+			json_object('title', 'Regular task ' || n, 'state', 'todo', 'updated_at', '2026-12-02T09:00:00Z'), 1
+		FROM ids
+	`); err != nil {
+		t.Fatal(err)
+	}
+	item := automation.Automation{Workstream: "the-project", Action: automation.Action{Do: automation.MorningBriefStarter}}
+	_, snapshot, err := readOnlyAutomationBrief(t.Context(), item, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveMorningBriefSnapshot(*snapshot); err != nil {
+		t.Fatal(err)
+	}
+	seedMorningBriefTaskState(t, path, "the-project", "new", "newest task", "todo", now.Add(time.Hour))
+	second, _, err := readOnlyAutomationBrief(t.Context(), item, now.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(second, `No longer recorded: "oldest open task"`) {
+		t.Fatal("an unchanged task was reported missing when a new task took its spot")
+	}
+	if !strings.Contains(second, `Added: "newest task"`) {
+		t.Fatal("the new task was not reported")
+	}
+}
