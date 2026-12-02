@@ -285,13 +285,14 @@ func appendRoleChat(list []appwire.RoleChat, c appwire.RoleChat) []appwire.RoleC
 
 // keepRoleVersion keeps the role as it was before a change, when the change
 // moved anything a role is: its name, instructions, model or setup. A role
-// saved before versions were kept is version 1.
-func keepRoleVersion(r *appwire.Role, before appwire.Role, at time.Time) {
+// saved before versions were kept is version 1. reason, why the change was
+// made, is kept on the version it replaced.
+func keepRoleVersion(r *appwire.Role, before appwire.Role, at time.Time, reason string) {
 	if r.Name == before.Name && r.Instructions == before.Instructions && r.Model == before.Model && reflect.DeepEqual(r.RoleSetup, before.RoleSetup) {
 		return
 	}
 	was := max(before.Version, 1)
-	r.History = append(r.History, appwire.RoleVersion{RoleSetup: before.RoleSetup, Version: was, Name: before.Name, Instructions: before.Instructions, Model: before.Model, At: at})
+	r.History = append(r.History, appwire.RoleVersion{RoleSetup: before.RoleSetup, Version: was, Name: before.Name, Instructions: before.Instructions, Model: before.Model, At: at, Reason: reason})
 	if over := len(r.History) - appwire.RoleHistoryMost; over > 0 {
 		r.History = append([]appwire.RoleVersion(nil), r.History[over:]...)
 	}

@@ -503,6 +503,10 @@ func (b *appBackend) RoleUpdate(id string, name, instructions, model *string) (a
 
 func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 	id, name, instructions, model := p.ID, p.Name, p.Instructions, p.Model
+	reason := strings.TrimSpace(p.Reason)
+	if len(reason) > appwire.RoleReasonMost {
+		return appwire.Role{}, appwire.Errorf(appwire.CodeBadParams, "the change reason is longer than %d bytes", appwire.RoleReasonMost)
+	}
 	var role appwire.Role
 	var copies []appwire.RoleCopy
 	told, moved := false, false
@@ -530,7 +534,7 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			return appwire.Errorf(appwire.CodeNotFound, "there is no role %s", id)
 		}
 		before := *r
-		defer func() { keepRoleVersion(r, before, b.now()) }()
+		defer func() { keepRoleVersion(r, before, b.now(), reason) }()
 		if name != nil && strings.TrimSpace(*name) != "" {
 			next := strings.TrimSpace(*name)
 			if err := roleWords(next, "", ""); err != nil {

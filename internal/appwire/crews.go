@@ -332,7 +332,8 @@ type Role struct {
 	History []RoleVersion `json:"history,omitempty"`
 }
 
-// RoleVersion is a role as it was until a change replaced it at At.
+// RoleVersion is a role as it was until a change replaced it at At, for
+// Reason when roles.update gave one (hello roles.history_reason).
 type RoleVersion struct {
 	RoleSetup
 	Version      int       `json:"version"`
@@ -340,6 +341,7 @@ type RoleVersion struct {
 	Instructions string    `json:"instructions"`
 	Model        string    `json:"model,omitempty"`
 	At           time.Time `json:"at"`
+	Reason       string    `json:"reason,omitempty"`
 }
 
 // RoleHistoryMost is how many earlier versions a role keeps.

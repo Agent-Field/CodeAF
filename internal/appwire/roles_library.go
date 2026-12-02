@@ -17,6 +17,14 @@ const FeatureRoleChats = "roles.chats"
 // roles.update saves keeps the version it replaced.
 const FeatureRoleHistory = "roles.history"
 
+// FeatureRoleHistoryReason says roles.update takes reason (at most
+// RoleReasonMost bytes) and history[] entries carry it as reason: why the
+// change that replaced that version was made.
+const FeatureRoleHistoryReason = "roles.history_reason"
+
+// RoleReasonMost bounds a roles.update reason, in bytes.
+const RoleReasonMost = 200
+
 type RoleSetup struct {
 	Effort    string   `json:"effort,omitempty"`
 	Posture   string   `json:"posture,omitempty"`
@@ -54,6 +62,9 @@ type RolePatch struct {
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
 	// Skills replaces the role's skills; an empty list clears them.
 	Skills *[]string `json:"skills,omitempty"`
+	// Reason says why the change is made; it is kept on the version the
+	// change replaces (hello roles.history_reason).
+	Reason string `json:"reason,omitempty"`
 }
 
 type RoleStart struct {
@@ -82,6 +93,7 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureRoleSkills)
 		h = withFeature(h, FeatureRoleChats)
 		h = withFeature(h, FeatureRoleHistory)
+		h = withFeature(h, FeatureRoleHistoryReason)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)
