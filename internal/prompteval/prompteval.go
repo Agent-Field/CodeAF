@@ -32,6 +32,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
 )
@@ -110,14 +111,15 @@ func Open(t *testing.T) *Client {
 	}
 	model := strings.TrimSpace(envOr("AFI_PE_MODEL", config.DefaultFallbackModel))
 	c := &Client{Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), model: model, budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
-	funnel, err := provider.NewClient(provider.Config{APIKey: key, BaseURL: config.DefaultBaseURL, Model: model,
-		RouteGate: func(_ context.Context, sendingModel, _ string) error {
-			if sendingModel != model {
-				return fmt.Errorf("the eval selected %s, cannot send to %s", model, sendingModel)
-			}
-			return nil
-		},
-	})
+	// The key becomes provider settings only through config's one door (clientdoor law).
+	settings := config.ClientConfigFor(modelsource.Set{}.OrDefault(key, config.DefaultBaseURL), model)
+	settings.RouteGate = func(_ context.Context, sendingModel, _ string) error {
+		if sendingModel != model {
+			return fmt.Errorf("the eval selected %s, cannot send to %s", model, sendingModel)
+		}
+		return nil
+	}
+	funnel, err := provider.NewClient(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
