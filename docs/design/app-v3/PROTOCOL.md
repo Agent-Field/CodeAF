@@ -1414,6 +1414,14 @@ Under `org_chat_live_tool`, an own chat can carry `live_tool`, the last tool
 reported in its active turn. Shared chat metadata never includes the field.
 Its absence means there is no current tool to show.
 
+Under `chat_message_files`, `factory.org_workstream_agent_send` takes `files`, up
+to 10 ids of the workstream's files the sender can read (no folders, nothing
+deleted; 422 otherwise, and on a planning message). The person's line in the
+conversation carries `files: [{id, name}]`, and the agent's turn is told each
+file's name and id so it opens them with `ws_file_read`; the line's `text` stays
+what the person wrote. Files are uploaded first through the workstream's files
+route.
+
 The operator alone reads `factory.org_monthly_cap {connection}` and writes
 `factory.org_monthly_cap_set {connection, limit_usd}` (`GET` and `PUT /v1/org/monthly-cap`).
 They return `{month, limit_usd?, spent_usd, at_limit}`. The month is in UTC. The
