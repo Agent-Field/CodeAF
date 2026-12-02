@@ -526,6 +526,8 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 	if person == "" {
 		out.CanTalk, out.Cannot = false, ""
 	}
+	} else {
+		out.Model, out.Effort = h.agentServingModel(ws, v, agentSeat{ws.ID, person, chat})
 	return out
 }
 

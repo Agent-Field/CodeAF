@@ -946,6 +946,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.events_since` | `in.FactoryEventsSinceParams` | `FactoryEvents` |
 | `factory.usage_by_model` | `in.FactoryUsageParams` | `FactoryUsage` |
 | `factory.spend_by_repo` | `in.FactorySpendByRepoParams` | `FactorySpendByRepo` |
+| `factory.pipeline_performance` | `in.FactoryPipelinePerformanceParams` | `FactoryPipelinePerformance` |
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
@@ -1410,6 +1411,16 @@ reach only `person`, while they can see the workstream, and are relayed as `fact
 {connection, id, chat?, entry?, state?}`.
 
 Organization workstream summaries and full reads carry `glyph` and `color`
+Under hello `org_workstream_agent_model` (engine and server), the
+`factory.org_workstream_agent` read carries `model` and `effort`: the model the server
+answers the caller's ordinary messages on, resolved as a turn resolves it for that
+conversation, and the reasoning effort when the configured model names one (`:high`
+and the like; `effort` is absent otherwise). Both go only to a caller with `edit`, and
+only when the server answers that conversation (the server runner, a person's own
+chat, or their space). A workstream answered on its driver's laptop omits both: the
+server does not know that model. An approved planning quote names its own model for
+its turn.
+
 when set, to callers who can read the project's content.
 `workstream.appearance.set {connection, workstream_id, glyph, color, rev}` uses the
 same write access and revision check as rename and returns the updated
@@ -2726,6 +2737,28 @@ were kept; it is omitted when there is none. The model costs and
 `unknown_usd` add up to `factory.spend_by_repo`'s `total_usd` for the same
 days. A triage read, a scout, and page AI that is not booked on a job are in
 neither total. A factory older than the route answers not found.
+
+An engine whose hello carries `factory.pipeline_performance` serves
+`factory.pipeline_performance {factory, from, to}`: each pipeline's record over
+the same kind of range (the factory's own days, both inclusive, at most 366),
+from `GET /v1/pipelines/performance`, as
+`{factory, from, to, time_zone?, pipelines}`. Each line is
+`{repo, pipeline, ended, merged, answered?, median_cost_usd?, cost_jobs?,
+median_proof_seconds?, proof_jobs?, stops}`, sorted by repository and then
+pipeline name; only repositories the caller can read are counted. A job counts
+on the day it ended (its close, else its run's end or last change); jobs still
+open, and jobs with no recorded pipeline, are in no line. `answered` jobs
+ended with an answer and no pull request, so a merge rate is `merged` out of
+`ended - answered`. `median_cost_usd` is over the `cost_jobs` ended jobs that
+spent anything; `median_proof_seconds` is from a run's start to its step named
+`proof` finishing, over the `proof_jobs` ended jobs whose last run finished
+one. Each is omitted when no job gives it. `stops` are `{step, how, jobs}`,
+most jobs first: the step where the other ended jobs failed or were when they
+ended, and their `done_how` (`stopped`, `dropped`, `closed`,
+`closed_locally`). The record is of a pipeline's name, not one version of its
+file. Unlike the queue's all-time `pipeline_performance`, it covers a range
+of days and says how each job ended. A factory older than the route answers
+not found.
 The job manager's model tools also expose the plan send-back: `factory_status`
 includes the exact pending `question_id` in its text at every waiting gate.
 `factory_answer {action: "reject_plan", question_id, answer}` sends the requested

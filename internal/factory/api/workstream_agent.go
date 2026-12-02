@@ -136,7 +136,17 @@ type WorkstreamAgent struct {
 	// Private is true from a server where each person has their own
 	// conversation with the agent, which no one else reads.
 	Private bool `json:"private,omitempty"`
+	// Model is the model this server answers the caller's ordinary messages
+	// on, and Effort the reasoning effort that model is configured with.
+	// Both are said only to a caller who can talk to the agent and only when
+	// this server answers; Effort is absent when the configured model names
+	// none. Announced as [FeatureWorkstreamAgentModel].
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
+
+// FeatureWorkstreamAgentModel advertises WorkstreamAgent's Model and Effort.
+const FeatureWorkstreamAgentModel = "org_workstream_agent_model"
 
 // AgentEntriesMost is how many lines one read answers.
 const AgentEntriesMost = 200

@@ -129,6 +129,24 @@ type OrgWorkstreamAgent struct {
 	// Private is true when the server keeps each person's conversation with
 	// the agent to that person alone: the pane says "Private to you".
 	Private bool `json:"private,omitempty"`
+	// Model and Effort are what the server answers the caller's ordinary
+	// messages on (hello org_workstream_agent_model): said only to a caller
+	// who can talk to the agent and only when the server answers, Effort
+	// only when the configured model names one.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// withFactoryOrgAgentModelFeature announces that factory.org_workstream_agent
+// carries the server's model and effort through.
+func withFactoryOrgAgentModelFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(Factory); !ok {
+		return hello
+	}
+	if _, ok := e.(FactoryOrg); ok {
+		hello = withFeature(hello, api.FeatureWorkstreamAgentModel)
+	}
+	return hello
 }
 
 func (a *OrgWorkstreamAgent) fill() {

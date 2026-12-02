@@ -140,6 +140,10 @@ type Config struct {
 	// AfiExternalUndoers compensates creations on the viewer's original
 	// provider connection. An absent adapter leaves its receipts visible.
 	AfiExternalUndoers map[string]AfiExternalUndoer
+	// WorkstreamAgentModel answers the model, with any effort suffix, that
+	// [Config.WorkstreamAgent] runs an ordinary message on for the
+	// conversation whose profile folder is profile. Nil says nothing.
+	WorkstreamAgentModel func(profile string) string
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
 	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
@@ -470,6 +474,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/factory-days/today", h.factoryDay)
 	h.read("/v1/spend/repos", h.spendRepos)
 	h.read("/v1/spend/models", h.spendModels)
+	h.read("/v1/pipelines/performance", h.pipelinePerformance)
 	h.jobVerbs()
 	h.goAheadRoutes()
 	h.teamRoutes()

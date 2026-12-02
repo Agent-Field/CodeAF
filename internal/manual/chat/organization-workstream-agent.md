@@ -11,6 +11,8 @@ The server offers `server` only once it can run agents AND the operator has adde
 
 On the server the agent answers on the host's model: a server started with `--one-model --model` answers on that model; otherwise the factory's spending default, then the chat model saved on the server (`/model`), then the server's `CODEAF_MODEL`, then the built-in default. A message that names its own model, such as an approved quote, keeps it, except on a `--one-model` server: there every quote (a Follow Summary, Afi's planning, a task comment, a task retry) is priced on the server's model, and the quote, the call and its receipt all name that model. Each quote is bound to the one model it priced and says which: a task retry's estimate and a Factory step retry's estimate name it too. If the server's model or that model's price changes after you approve a quote and before it is used, including Afi's planning quote or a Follow Summary, the call is refused with "Get a new quote." Nothing is sent. codeaf never moves an approved quote onto another model and never changes the model, rates or ceiling it was approved under.
 
+The Afi pane names that model, and its reasoning effort when the model is set with one (`:high`), to anyone who can talk to the agent, while the server answers. In `driver` mode it names none: the laptop's model is not known to the server.
+
 Until the operator picks one, the server picks for them: `server` as soon as it has a model key, `driver` before. Adding the key moves every workstream's agent onto the server (and lets go of every driver's hand) unless the operator had chosen `driver`.
 
 ## Driver's laptop — what the agent cannot do on a laptop, and moving it onto the server
