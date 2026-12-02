@@ -1,11 +1,11 @@
 package store
 
 import (
-	"slices"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -29,7 +29,7 @@ type Team struct {
 	// Intake is where requests to the team land, absent when it takes none.
 	Intake    *TeamIntake `json:"intake,omitempty"`
 	CreatedAt time.Time   `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
 }
 
 // TeamIntake is where requests sent to a team land: one open workstream the
