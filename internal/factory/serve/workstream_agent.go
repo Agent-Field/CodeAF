@@ -1028,6 +1028,10 @@ type agentDoor struct {
 	space bool
 	// allWork is the read-only scope of Afi in My space, never a named chat.
 	allWork bool
+	// team and maker are set for a standing order's run in a team-owned
+	// project alone: the owning team and the order's maker, whose sight
+	// bounds the run's read-only team work (team_work.go).
+	team, maker string
 }
 
 // madeByTask is the files Afi made for task, which an earlier run of it

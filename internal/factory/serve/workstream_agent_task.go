@@ -227,6 +227,9 @@ func (h *Handler) launchLocked(r pendingRun) error {
 	owner := d.ownerLocked()
 
 	door := &agentDoor{h: h, id: ws.ID, asker: starter, wrote: &taskWrites{}, runTask: task.ID, goesOn: r.answered || resumes > 0}
+	if task.CameFrom.Kind == factory.TaskByOrder && ws.Owner.Kind == "team" {
+		door.team, door.maker = ws.Owner.ID, factory.NormalizeHandle(task.CreatedBy.ID)
+	}
 	var crewID string
 	switch task.DoneBy.Kind {
 	case factory.TaskByCrew:

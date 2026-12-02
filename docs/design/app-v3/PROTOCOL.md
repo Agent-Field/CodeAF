@@ -5940,6 +5940,14 @@ Entries for hello words added by lane w1. Append below this line only.
 
 Entries for hello words added by lane w2. Append below this line only.
 
+- Hello `order_team_work`. A standing order's run in a team-owned project gets
+  one more read on Afi's workstream pages tool: `ask: "team_work"`. It answers
+  `{looking_at, team, workstreams: [{id, name, purpose, tasks}]}`. It lists only
+  the projects the team owns or is shared on. Each one must also be visible to
+  both the order's maker and the person who started the run. Private, archived
+  and personal-space projects are left out. It is read-only. Other runs and
+  chats do not get it. No wire method changes.
+
 ### big-work3 lane w3
 
 Entries for hello words added by lane w3. Append below this line only.
