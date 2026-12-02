@@ -3917,6 +3917,7 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
+| `roles.like_count` | `{chat}` | `{chat, count, model?, workspace?}` |
 
 Under hello `tasks.thinking_tokens`, a `tasks.get` page carries
 `thinking_tokens`. It is the total that the task's finished model calls
@@ -3967,6 +3968,13 @@ endpoint rates, including scheduled rates. When pricing is unavailable there is 
 approval ID. An estimate expires after five minutes and covers one
 request at the stated route. Review the draft before saving it with
 `roles.create`.
+
+Hello word `roles.like_count` (with `roles.library`) announces `roles.like_count`,
+the count behind "used N times like this" on a chat's "Save as a role" offer: the
+person's own chats on this computer with the same `model` in the same folder
+(`workspace`), the given chat included and archived chats counted. Chats an agent,
+an app or the factory started, and organization chats, are not counted. A chat with
+no model yet counts 0. An unknown chat is `not_found`. It reads the chat list only.
 
 ## rules methods
 
