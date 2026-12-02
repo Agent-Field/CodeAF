@@ -757,7 +757,13 @@ type Job struct {
 	// named, so the brief can say how many it planned against how many the
 	// change touched. Unknown is omitted: no declaration, an ambiguous one, or
 	// a plan not finished.
-	PlannedFiles  []string              `json:"planned_files,omitempty"`
+	PlannedFiles []string `json:"planned_files,omitempty"`
+	// PlanSummary is the one line the job's finished plan opens with, as the
+	// plan wrote it, at most [factory.PlanSummaryMost] long
+	// ([factory.PlanSummaryOf]); absent exactly where planned_files is for
+	// want of a finished plan, and for a plan that wrote no words. Hello word
+	// `factory.job_plan_summary`.
+	PlanSummary   string                `json:"plan_summary,omitempty"`
 	Questions     []Question            `json:"questions,omitempty"`
 	NeedsYou      *NeedsYou             `json:"needs_you,omitempty"`
 	SpendingLimit *SpendingLimit        `json:"spending_limit,omitempty"`

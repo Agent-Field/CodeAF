@@ -218,6 +218,7 @@ func FromItem(it factory.Item) Job {
 		Steps:            steps(it),
 		Claims:           mapList(it.Proof, fromClaim),
 		PlannedFiles:     factory.PlanFilesOf(it),
+		PlanSummary:      factory.PlanSummaryOf(it),
 		Questions:        questions(it),
 		CreatedAt:        it.Created,
 		Desk:             fromDesk(it),

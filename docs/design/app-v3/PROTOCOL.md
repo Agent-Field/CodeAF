@@ -3238,6 +3238,12 @@ zero.
   from `held_by`, a computer's lease. Absent unless the job is held in the
   queue now and the factory kept who held it (a hold made before the word, or
   a pause no person made, names nobody); Resume and Start now take it down.
+- `factory.job_plan_summary`: `plan_summary` is the one line the job's
+  finished plan opens with, as the plan wrote it (a Markdown heading's marks
+  taken off), at most 160 bytes, cut at a word with an ellipsis ("Stream in
+  pages of 5k behind a cursor"). Absent exactly where `planned_files` is for
+  want of a finished plan (no plan step, two of them, a plan sent back or not
+  finished this round), and for a plan that wrote no words.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:
