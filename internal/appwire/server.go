@@ -206,6 +206,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withRoleLibraryFeature(hello, engine)
 	hello = withMessageReadsFeature(hello, engine)
 	hello = withEntryAuthorFeature(hello, engine)
+	hello = withEntryThinkingFeature(hello, engine)
 	hello = withEntryTotalsFeature(hello, engine)
 	hello = withTurnFactsFeatures(hello, engine)
 	hello = withWorkGraphFeature(hello, engine)

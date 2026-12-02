@@ -560,6 +560,11 @@ type Entry struct {
 	// Text is the words of a user, answer, receipt, notice or error entry.
 	Text     string `json:"text,omitempty"`
 	Thinking string `json:"thinking,omitempty"`
+	// ThinkingMS is how long the agent thought before an answer or update, in
+	// milliseconds, as the engine timed its streamed reasoning ("Thinking ·
+	// 14s"). Absent where it did not think, on other kinds, and on messages
+	// recorded before the engine kept it. Hello word `agents.entry_thinking_ms`.
+	ThinkingMS int64 `json:"thinking_ms,omitempty"`
 	// ClientID echoes the id the app sent with the person's message, on that
 	// message's user entry.
 	ClientID string `json:"client_id,omitempty"`

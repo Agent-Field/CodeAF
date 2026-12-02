@@ -3238,6 +3238,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	// ([session.NoChangeReply]), so they are kept back from the page until
 	// they cannot be: a reply that is only the token is never drawn.
 	withheld := true
+	// thoughtMS is how long the agent thought before the message being
+	// streamed, which its entry carries ([appwire.Entry.ThinkingMS]).
+	var thoughtMS int64
 	// sayReply ends the message being streamed and says it as kind, unless it
 	// said nothing or only withdrew itself.
 	//
@@ -3258,6 +3261,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			reply.Reset()
 			withheld = true
 			replyRun = ""
+			thoughtMS = 0
 		}()
 		if words == "" || session.IsNoChangeReply(words) {
 			return
@@ -3272,14 +3276,16 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		if kind == appwire.EntryAnswer && !discarded {
 			latestAnswer = entryID
 		}
-		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words)})
+		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), ThinkingMS: thoughtMS})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
 	var thoughtAt time.Time
 	endThought := func() {
 		if !thoughtAt.IsZero() {
-			live.box.Event(appwire.EventTurnThinkingDone, appwire.TurnThinkingDone{Agent: id, Turn: turn, Seconds: appwire.ThinkingSeconds(b.now().Sub(thoughtAt))})
+			took := b.now().Sub(thoughtAt)
+			thoughtMS += took.Milliseconds()
+			live.box.Event(appwire.EventTurnThinkingDone, appwire.TurnThinkingDone{Agent: id, Turn: turn, Seconds: appwire.ThinkingSeconds(took)})
 			thoughtAt = time.Time{}
 		}
 	}
@@ -3343,7 +3349,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			// the page, and a move to another model is said once.
 			reply.Reset()
 			withheld = true
-			thoughtAt = time.Time{}
+			thoughtAt, thoughtMS = time.Time{}, 0
 			// A wait already said with its countdown is not said twice; the
 			// attempt is the turn's own count of them either way.
 			announce := false
@@ -4647,6 +4653,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			}
 			msg := m
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
+			entry.ThinkingMS = item.ThinkingMS
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
 			}

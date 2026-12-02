@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/provider"
@@ -20,6 +21,10 @@ type reasoningBuffer struct {
 	// rides out on the snapshot so a later /model switch knows whose working
 	// this was and leaves it home.
 	model string
+
+	// first and last are when the attempt's first and latest reasoning
+	// arrived: the step's thinking time ([provider.MessageReasoning.ThinkingMS]).
+	first, last time.Time
 }
 
 func (a *Agent) alignReasoningLocked() {
@@ -32,7 +37,10 @@ func (a *Agent) alignReasoningLocked() {
 	}
 }
 
-func (b *reasoningBuffer) reset() { b.reasoning = provider.MessageReasoning{} }
+func (b *reasoningBuffer) reset() {
+	b.reasoning = provider.MessageReasoning{}
+	b.first, b.last = time.Time{}, time.Time{}
+}
 
 // begin resets the buffer for one attempt and names the model it is going to.
 func (b *reasoningBuffer) begin(model string) {
@@ -40,9 +48,19 @@ func (b *reasoningBuffer) begin(model string) {
 	b.model = model
 }
 
-func (b *reasoningBuffer) write(event provider.StreamEvent) {
+func (b *reasoningBuffer) write(event provider.StreamEvent) { b.writeAt(event, time.Now()) }
+
+func (b *reasoningBuffer) writeAt(event provider.StreamEvent, at time.Time) {
 	if b == nil || event.Kind != provider.StreamReasoning {
 		return
+	}
+	// THE THINKING IS TIMED WHATEVER CHANNEL IT CAME ON: working fenced in the
+	// answer is not replayed, but the person watched it all the same.
+	if event.Delta != "" || len(event.ReasoningDetails) > 0 {
+		if b.first.IsZero() {
+			b.first = at
+		}
+		b.last = at
 	}
 	// WORKING THAT CAME OUT OF THE ANSWER CHANNEL IS NOT A CONTINUATION. It was
 	// fenced inside `content` and the endpoint never gave it a reasoning field
@@ -67,6 +85,9 @@ func (b *reasoningBuffer) snapshot() provider.MessageReasoning {
 	kept.Details = assembledReasoningDetails(kept.Details)
 	if kept.Text != "" || len(kept.Details) > 0 {
 		kept.Model = b.model
+	}
+	if !b.first.IsZero() {
+		kept.ThinkingMS = b.last.Sub(b.first).Milliseconds()
 	}
 	return kept
 }

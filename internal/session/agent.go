@@ -5609,6 +5609,10 @@ func (s *eventStream) pump() {
 type DisplayEntry struct {
 	// RunID is the immutable producing turn, absent on legacy records.
 	RunID string
+	// ThinkingMS is how long the model thought before an assistant message,
+	// in milliseconds, as its journal line keeps it; zero where it did not
+	// think or the line predates the reading.
+	ThinkingMS int64
 	// Role is "user" | "assistant" | "tool" | "note" | "aside".
 	//
 	// "note" is a system-injected marker a surface draws as a rule of its own — a
@@ -6075,6 +6079,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 			Team:            team,
 			ForModel:        forModel,
 			At:              journal.written(msg),
+			ThinkingMS:      journal.thought(msg),
 			FactoryProgress: progress,
 		})
 		// A STEP LINE'S MARK GOES BESIDE THE ENTRY, never on it: nearly no

@@ -22,6 +22,9 @@ import (
 type stampIndex struct {
 	mu sync.Mutex
 	at map[any]time.Time
+	// thought is how long the model thought before each assistant message, in
+	// milliseconds, off the same line ([provider.MessageReasoning.ThinkingMS]).
+	thought map[any]int64
 }
 
 // stampKey is the message's identity for the index: its first part, or its
@@ -50,6 +53,32 @@ func (s *stampIndex) remember(message ai.Message, at time.Time) {
 	s.at[key] = at
 }
 
+// rememberThought records how long the model thought before the message. No
+// thinking is not kept.
+func (s *stampIndex) rememberThought(message ai.Message, ms int64) {
+	key := stampKey(message)
+	if s == nil || key == nil || ms <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.thought == nil {
+		s.thought = make(map[any]int64)
+	}
+	s.thought[key] = ms
+}
+
+// thoughtOf answers how long the model thought before the message, or zero.
+func (s *stampIndex) thoughtOf(message ai.Message) int64 {
+	key := stampKey(message)
+	if s == nil || key == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.thought[key]
+}
+
 // of answers when the message was written, or the zero time.
 func (s *stampIndex) of(message ai.Message) time.Time {
 	key := stampKey(message)
@@ -70,20 +99,27 @@ func (s *stampIndex) retain(live ...[]ai.Message) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.at) == 0 {
+	if len(s.at) == 0 && len(s.thought) == 0 {
 		return
 	}
 	kept := make(map[any]time.Time)
+	var thought map[any]int64
 	for _, messages := range live {
 		for index := range messages {
 			if key := stampKey(messages[index]); key != nil {
 				if at, ok := s.at[key]; ok {
 					kept[key] = at
 				}
+				if ms, ok := s.thought[key]; ok {
+					if thought == nil {
+						thought = make(map[any]int64)
+					}
+					thought[key] = ms
+				}
 			}
 		}
 	}
-	s.at = kept
+	s.at, s.thought = kept, thought
 }
 
 // retainStamps follows the live transcript and its queues at the same boundaries
@@ -113,6 +149,21 @@ func (s *sessionFile) rememberStamp(message ai.Message, at time.Time) {
 	stamps.remember(message, at)
 }
 
+// rememberThought puts back how long the model thought before a message an
+// undo is handing back, beside its instant ([sessionFile.rememberStamp]).
+func (s *sessionFile) rememberThought(message ai.Message, ms int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.stamps == nil {
+		s.stamps = &stampIndex{}
+	}
+	stamps := s.stamps
+	s.mu.Unlock()
+	stamps.rememberThought(message, ms)
+}
+
 // lineInstant reads a journal line's own timestamp, and the zero time for a
 // line that has none or one this build cannot read.
 func lineInstant(text string) time.Time {
@@ -133,4 +184,16 @@ func (s *sessionFile) written(message ai.Message) time.Time {
 	stamps := s.stamps
 	s.mu.Unlock()
 	return stamps.of(message)
+}
+
+// thought is how long the model thought before the message, through a
+// journal that may be nil.
+func (s *sessionFile) thought(message ai.Message) int64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	stamps := s.stamps
+	s.mu.Unlock()
+	return stamps.thoughtOf(message)
 }

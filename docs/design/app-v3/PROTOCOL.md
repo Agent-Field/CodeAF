@@ -4633,6 +4633,23 @@ that names a tool of the conversation's belt (an underscored name such as
 `stage_result`) or opens with `[carry on]` is dropped where drafts are made,
 and the reply is empty.
 
+## Answer thinking time (`agents.entry_thinking_ms`)
+
+An engine whose hello carries `agents.entry_thinking_ms` sends `thinking_ms`
+on an agent's `answer` and `update` entries, both live (`entry.added`) and read
+back (`agents.entries`). It is how long the agent thought before that message,
+in milliseconds, which a client can show as "Thinking · 14s".
+
+The engine times the model's streamed reasoning. Live, the time runs from the
+first reasoning delta to the moment the words or a tool call begin; the same
+figure is the `seconds` of `turn.thinking_done`. Read back, the time runs from
+the first reasoning delta to the last, as it is kept on the message's journal
+line. An attempt that is retried starts the time over.
+
+`thinking_ms` is absent when the model did not stream reasoning, on other entry
+kinds, on a message whose only content was tool calls, and on messages recorded
+before the engine kept it.
+
 ## Events
 
 | event | data |
