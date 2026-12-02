@@ -131,8 +131,16 @@ func (h *Handler) checkProjectMonthlyCap(id string, pending float64) error {
 		return nil
 	}
 	ws, found, err := h.config.Store.Workstream(id)
-	if err != nil || !found || ws.MonthlyLimitUSD == nil {
+	if err != nil || !found {
 		return err
+	}
+	// A team-owned project also answers to its team's monthly limit
+	// (org_team_rules.go).
+	if err := h.checkTeamMonthlyCap(ws, pending); err != nil {
+		return err
+	}
+	if ws.MonthlyLimitUSD == nil {
+		return nil
 	}
 	if pending >= *ws.MonthlyLimitUSD {
 		return errProjectMonthlyCap
@@ -163,7 +171,7 @@ func (h *Handler) projectSpendRefused(w http.ResponseWriter, err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, errProjectMonthlyCap) {
+	if errors.Is(err, errProjectMonthlyCap) || errors.Is(err, errTeamMonthlyCap) {
 		h.fail(w, http.StatusPaymentRequired, err.Error())
 	} else {
 		h.fail(w, http.StatusServiceUnavailable, "The project spending cap could not be checked.")

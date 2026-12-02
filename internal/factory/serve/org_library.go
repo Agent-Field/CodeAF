@@ -229,12 +229,24 @@ func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := factory.OrgLibraryPage{ID: "lb_" + id, Title: title, Body: words, By: v.Handle, From: from, CreatedAt: now, UpdatedAt: now}
+	teamCollection := ""
+	if from != nil {
+		teamCollection = h.teamLibraryCollection(from.Workstream)
+	}
 	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		if len(all) >= api.OrgLibraryPagesMost {
 			return errLibraryFull
 		}
 		var err error
-		if p.Folder, err = libraryFolder(body.Folder, all, p.ID); err != nil {
+		folder := body.Folder
+		// A page added from a team's project with no folder chosen is filed
+		// in the collection the team binds (org_team_rules.go).
+		if len(folder) == 0 && from != nil {
+			if c := teamCollection; c != "" {
+				folder = []string{c}
+			}
+		}
+		if p.Folder, err = libraryFolder(folder, all, p.ID); err != nil {
 			return libraryInvalid{err}
 		}
 		all[p.ID] = p
@@ -380,7 +392,9 @@ func (d libraryDoor) Library(ctx context.Context, query, page string, from int) 
 	if err != nil {
 		return "", err
 	}
-	lib = lib.Published()
+	// A team that binds a Library collection fences its projects' agents to
+	// it (org_team_rules.go).
+	lib = inCollection(lib.Published(), d.h.teamLibraryCollection(d.id))
 	nameOf := d.h.personNames()
 	if page != "" {
 		p, ok := lib[page]

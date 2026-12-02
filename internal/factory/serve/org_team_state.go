@@ -13,6 +13,7 @@ import (
 func (h *Handler) orgTeamStateRoutes() {
 	h.orgTeamCollectionRoutes()
 	h.route("/v1/teams/{id}/resources", map[string]http.HandlerFunc{http.MethodGet: h.orgTeamResourcesRead, http.MethodPut: h.orgTeamResourcesWrite})
+	h.orgTeamRulesRoutes()
 	h.route("/v1/teams/{id}/follow", map[string]http.HandlerFunc{http.MethodGet: h.readOrgTeamFollow, http.MethodPut: h.setOrgTeamFollow})
 	h.read("/v1/teams/{id}/spend", h.readOrgTeamSpend)
 }

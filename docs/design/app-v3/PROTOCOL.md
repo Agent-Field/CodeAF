@@ -6004,3 +6004,18 @@ and an absent field means unknown.
   writes is held (`org.library.review`); a held page with the same title is
   rewritten. The operator's `org.library.learning` also carries `quote?` and
   `run?`.
+- `org.teams.rules`: rules bound to a team. `org.teams.rules_get {connection,
+  team}` (`GET /v1/teams/{id}/rules`) is for team members and the operator;
+  anyone else gets 403. It answers `{team, monthly_limit_usd?,
+  library_collection?, revision, set_by?, set_at?, month_spent_usd,
+  can_edit}`. `org.teams.rules_set {connection, team, revision,
+  monthly_limit_usd?, library_collection?}` (`PUT`, If-Match `revision`) is
+  operator only. A limit is $0 to $10,000 and the collection must already
+  have pages (422 otherwise). A stale revision answers 409. The limit is
+  enforced wherever a project's own monthly cap is: once the team's projects
+  together reach it this UTC month, new paid work in any of them answers 402
+  "This team has reached its monthly spending limit." The collection fences
+  the team's project agents' `org_library` reads to pages in that
+  collection. A page added from a team project with no folder chosen is
+  filed there. The team's repository stays its resource policy
+  (`org.teams.resources_set {allowed: {repos: [...]}}`, already enforced).
