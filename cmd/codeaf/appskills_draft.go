@@ -9,7 +9,7 @@ import (
 )
 
 const skillDraftPrompt = "Draft a reusable agent skill (a SKILL.md) from the user's material: a past chat and/or a brief. Return only JSON with string fields name (lowercase words joined by hyphens, at most 64 characters), description (one line saying when to use the skill, at most 300 characters) and markdown (the SKILL.md body: when to use it, the steps, and how to check the result). Do not include secrets, personal data, file paths from the chat, a model, or spending limits."
-const skillDraftTokens = 2048
+const skillDraftTokens = draftAnswerRoom
 
 // skillDraftChatMost bounds the chat words sent: the latest turns, which
 // carry the working method, within the quoted prompt.

@@ -26,7 +26,13 @@ const roleBuildPrompt = "You draft a reusable agent role from the person's brief
 	"Answer only one JSON object: {\"name\": a short name for the job, at most five words, \"instructions\": the role's instructions}. " +
 	"Write the instructions to the agent, in the second person, under 250 words: what it does, how it works, what it never does, and how it checks its result before reporting. " +
 	"Keep the brief's own names and limits; leave out the model, spending limit, permissions and folder, which the person sets elsewhere."
-const roleBuildTokens = 1024
+// draftAnswerRoom is the answer a draft is priced and sent with: room for a
+// thinking model to think and then write the whole draft (N3: a 1,024 cap cut
+// the JSON and the person saw "Couldn't draft the role"). It is money the
+// person approves as the estimate, and only what is used is paid.
+const draftAnswerRoom = 16384
+
+const roleBuildTokens = draftAnswerRoom
 const roleBuildExpiry = 5 * time.Minute
 
 func init() { roles.Register(roles.RoleDraft, roles.TierLow, "a saved role's draft") }
@@ -303,7 +309,9 @@ func (b *appBackend) runDraft(id, kind, what string) (*ai.Response, string, floa
 	if proc := openedEngineProcess(); proc != nil {
 		lifetime = proc.lifetime()
 	}
-	ctx, cancel := context.WithTimeout(lifetime, 60*time.Second)
+	// The wall is the errand's, not a minute: the provider's stream guard ends
+	// a stalled call, and a draft still being written is never cut.
+	ctx, cancel := context.WithTimeout(lifetime, session.ErrandWall)
 	defer cancel()
 	ctx = provider.WithQuoteBudget(provider.WithCallTag(ctx, "auxiliary"), &provider.QuoteBudget{
 		ID: id, Model: cc.Model, USD: quote.estimate, StrictLimit: true,
