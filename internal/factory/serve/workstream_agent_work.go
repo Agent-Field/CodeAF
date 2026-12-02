@@ -509,13 +509,16 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		Constraints *[]string                 `json:"constraints"`
 		// Checklist replaces the whole checklist; a line with an id keeps its
 		// tick, every line with none is new.
-		Checklist   *[]factory.TaskCheckItem `json:"checklist"`
-		RequestNote string                   `json:"request_note"`
-		Decision    string                   `json:"decision"`
-		Assumed     []string                 `json:"assumed"`
-		CheckDone   []string                 `json:"checklist_done"`
-		CheckUndone []string                 `json:"checklist_undone"`
-		Handoff     *string                  `json:"handoff"`
+		Checklist *[]struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		} `json:"checklist"`
+		RequestNote string   `json:"request_note"`
+		Decision    string   `json:"decision"`
+		Assumed     []string `json:"assumed"`
+		CheckDone   []string `json:"checklist_done"`
+		CheckUndone []string `json:"checklist_undone"`
+		Handoff     *string  `json:"handoff"`
 	}
 	if err := agentArgs(args, &a); err != nil {
 		return nil, err
@@ -766,7 +769,18 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		if len(*a.Checklist) > factory.TaskChecklistMost {
 			return nil, fmt.Errorf("invalid arguments: a checklist has at most %d lines", factory.TaskChecklistMost)
 		}
-		p["checklist"] = *a.Checklist
+		// A LINE WITH AN ID KEEPS ITS TICK, and who ticked it: the tool sends
+		// only id and text, so the tick comes from the line as it is. The
+		// store replaces the list whole, then applies any ticks sent beside.
+		list := make([]factory.TaskCheckItem, 0, len(*a.Checklist))
+		for _, l := range *a.Checklist {
+			line := factory.TaskCheckItem{ID: strings.TrimSpace(l.ID), Text: l.Text}
+			if i := slices.IndexFunc(t.Checklist, func(c factory.TaskCheckItem) bool { return line.ID != "" && c.ID == line.ID }); i >= 0 {
+				line.Done, line.Who = t.Checklist[i].Done, t.Checklist[i].Who
+			}
+			list = append(list, line)
+		}
+		p["checklist"] = list
 	}
 	if len(a.Assumed) > 0 {
 		if len(a.Assumed) > 10+len(nonEmptyStrings(decidedLine)) {

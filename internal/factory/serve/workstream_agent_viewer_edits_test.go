@@ -15,6 +15,8 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -137,5 +139,39 @@ func TestPersonalAfiTaskEditsObeyTheViewerPermission(t *testing.T) {
 	set("ask")
 	if _, err := d.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+task.ID+`","title":"mine now"}`)); err == nil || !strings.Contains(err.Error(), "Ask") {
 		t.Fatalf("ask: %v", err)
+	}
+}
+
+// A CHECKLIST LINE SENT WITH ITS ID KEEPS ITS TICK, and who ticked it: the
+// tool replaces the checklist whole, and only a line with no id is new.
+func TestAfiReplacingAChecklistKeepsEachNamedLinesTick(t *testing.T) {
+	f, d, task := personalTask(t)
+	first, second := task.Checklist[0].ID, task.Checklist[1].ID
+	// The person ticks the first line on the task page, saying it was them.
+	ticked := []factory.TaskCheckItem{
+		{ID: first, Text: "Outline", Done: true, Who: &factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "owner"}},
+		{ID: second, Text: "Draft"},
+	}
+	data, _ := json.Marshal(map[string]any{"checklist": ticked})
+	r := httptest.NewRequest("PATCH", "/v1/workstreams/"+d.id+"/tasks/"+task.ID, strings.NewReader(string(data)))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer operator-secret")
+	r.Header.Set("If-Match", strconv.Itoa(task.Rev))
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("the person ticking a line: %d %s", w.Code, w.Body)
+	}
+
+	if _, err := personalDoorWork(t, d, "ws_task_update", `{"task":"`+task.ID+`","checklist":[{"id":"`+first+`","text":"Write the outline"},{"id":"`+second+`","text":"Draft"},{"text":"Check the numbers"}]}`); err != nil {
+		t.Fatalf("Afi rewording the checklist: %v", err)
+	}
+	var read factory.WorkstreamTask
+	f.request(t, "GET", "/v1/workstreams/"+d.id+"/tasks/"+task.ID, "operator-secret", nil, 200, &read)
+	got := read.Checklist
+	if len(got) != 3 || got[0].ID != first || got[0].Text != "Write the outline" || !got[0].Done ||
+		got[0].Who == nil || got[0].Who.Kind != factory.TaskByPerson || got[0].Who.ID != "owner" ||
+		got[1].Done || got[2].Done || got[2].ID == "" {
+		t.Fatalf("the checklist after Afi's rewording is %+v (first line's who %+v)", got, got[0].Who)
 	}
 }
