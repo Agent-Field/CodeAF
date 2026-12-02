@@ -403,7 +403,7 @@ func (b *appBackend) SetSetup(setup appwire.Setup) (appwire.Setup, error) {
 	setup.ProviderKey = appwire.ProviderKeyHealth{}
 	setup.Provider = strings.ToLower(strings.TrimSpace(setup.Provider))
 	setup.DefaultModel = strings.TrimSpace(setup.DefaultModel)
-	if setup.DefaultModel != "" && setup.DefaultModel != appDefaultModel() {
+	if setup.DefaultModel != "" && setup.DefaultModel != config.ChatModelAt(config.ProfileDir()) {
 		if err := config.WriteChatModel(config.ProfileDir(), setup.DefaultModel); err != nil {
 			return appwire.Setup{}, appEngineError(err)
 		}
