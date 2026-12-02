@@ -11,7 +11,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Rename, edit purpose or review date | workstreamUpdate / orgWorkstreamUpdate | Personal store / factory.org_workstream_update | work_project_edit (desk name and purpose; review date with feature gate) | W |
 | Archive | workstreamUpdate / orgWorkstreamUpdate (archived) | workstream.update / factory.org_workstream_update | work_project_edit archive (approval) | A |
 | Restore | workstreamUpdate / orgWorkstreamUpdate (archived=false) | workstream.update / factory.org_workstream_unarchive | work_project_edit restore | W |
-| Delete | workstreamDelete / orgWorkstreamDelete | Personal store / factory.org_workstream_delete | work_project_edit delete (approval for empty Personal projects; org adapter does not serve outright deletion) | A |
+| Remove | workstreamDelete / orgWorkstreamDelete | Personal store / factory.org_workstream_delete | work_project_edit delete (approval deletes an empty Personal project or archives an organization project, including one with work) | A |
 | Share with members or change owner | orgWorkstreamShares / orgWorkstreamOwner | factory.org_workstream_shares / factory.org_workstream_owner | work_project_edit shares and share (org, approval at displayed revision) | A |
 
 ## Tasks
@@ -95,7 +95,7 @@ Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause
 ## Remaining boundaries for this lane
 
 - Task priority has no field in either task patch contract or control in the task editor. Factory job priority is a different object.
-- Organization project deletion uses the archive route. The desk offers outright deletion for empty Personal projects.
+- Organization removal uses the viewer archive route and can be undone with Bring back. Permanent organization purge has no desk action. Personal deletion is available for empty projects.
 - Task moves support active projects in the same space. A Personal task can be filed out of its project into Not in a project by `work_task_do move` with destination `personal`, through the same `workstream_task_move_to_space` door as the app's Move to project menu; that door keeps the task id, owner and thread and refuses tasks with runs, project data or dependencies. Afi's receipt opens the unfiled task; the action's exact Undo token stays with the app's own toast rather than the receipt.
 - Cross-place task moves (Personal into an organization, or the reverse) have no native task door. The project import archives its source, but no task import or export exists, so Afi refuses that request instead of copying and deleting a task. Adding it needs one revision-checked server action that moves a task between stores; a two-sided copy would lose the id and thread and could duplicate a run.
 - Personal tasks have no archive. `crates/workstreams` keeps `archived_at` on workstreams only: the task type, store schema, task patch and desk `TaskPatch` carry no archive field, Personal's capabilities never announce `taskArchive`, and the desk offers Archive only where the engine hello says `workstream_task_archive` (an organization). Personal therefore keeps finished tasks and offers deletion with a short Undo. Afi refuses archive in Personal with that reason. Implementing it needs a task archive column and patch in the desk store, a Personal capability word, and tests for archive plus restore.
@@ -110,5 +110,7 @@ Run these in a disposable project with its task list and project overview open. 
 3. “Move Confirm venue to Workshop logistics and make me the owner.” Then “Start the Venue plan.” Verify the destination link and the list of tasks in the plan approval. In an organization, try “Archive the finished task Confirm venue” and “Bring it back.”
 4. “Create a draft standing order called Morning brief for Sandbox. Every weekday at 9, summarize open tasks.” Verify that it is proposed. Switch it on, then ask “Pause Morning brief” and “Resume Morning brief.” Dismiss the resume card and verify it stays paused.
 5. “Create an empty chat named Venue review in Sandbox.” Then “Rename Venue review to Venue follow-up” and “Queue ‘Check the dates’ in Venue follow-up.” Verify that the exact words appear in the card and the message queues only after approval.
+
+For organization removal, ask “Remove Old launch from this organization” in a disposable organization project. Check that the card says Archive project and names any running tasks it will stop. Approve it and verify the project leaves the active list. Ask “Bring back Old launch” and verify the receipt opens it.
 
 The task deletion and Library publication approval cards live in the current desktop window session. Project permissions and standing-order resume have desk approval cards. Factory job retry remains pending.
