@@ -4906,10 +4906,9 @@ empty model is Automatic. A canvas is named by its working folder, the folder
 its agents run in.
 
 A picture's render (`render.get`, `render.list`) says `picked`: `chosen` or
-`automatic`. Automatic falls through a model that does not answer and lists
-it in `passed_over` (`busy`, `unreachable`, `gone`); a chosen model is never
-swapped: the render fails with `refusal: chosen_not_answering` and `options`
-holds the one model the person may switch to. A chosen model that cannot read
+`automatic`. Each request uses one model. A chosen model that fails to
+answer records `refusal: chosen_not_answering` and may offer a model in
+`options` for the person to choose on a new request. A chosen model that cannot read
 a photo, asked to change one, is refused before anything is paid with
 `refusal: cannot_read_photos`.
 
