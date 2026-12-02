@@ -568,10 +568,10 @@ func jobMerge(it factory.Item) *JobMerge {
 	}
 	out := &JobMerge{}
 	if p := it.MergePolicy; p != nil {
-		out.Auto, out.Method = p.Auto, p.Method
+		out.Auto, out.Method, out.Rules = p.Auto, p.Method, p.Rules
 	}
 	if m := it.Merging; m != nil {
-		run := &JobMergeRun{State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, Why: m.Why, Commit: m.Commit, Method: m.Method}
+		run := &JobMergeRun{State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, RuleName: m.RuleName, Why: m.Why, Commit: m.Commit, Method: m.Method}
 		if !m.At.IsZero() {
 			at := m.At
 			run.At = &at
@@ -599,14 +599,14 @@ func unmerge(m *JobMerge) (*factory.MergePolicy, *factory.MergeRun) {
 		return nil, nil
 	}
 	var policy *factory.MergePolicy
-	if m.Auto || m.Method != "" {
-		policy = &factory.MergePolicy{Auto: m.Auto, Method: m.Method}
+	if m.Auto || m.Method != "" || len(m.Rules) > 0 {
+		policy = &factory.MergePolicy{Auto: m.Auto, Method: m.Method, Rules: m.Rules}
 	}
 	r := m.Run
 	if r == nil {
 		return policy, nil
 	}
-	run := &factory.MergeRun{State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, Why: r.Why, Commit: r.Commit, Method: r.Method}
+	run := &factory.MergeRun{State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, RuleName: r.RuleName, Why: r.Why, Commit: r.Commit, Method: r.Method}
 	if r.At != nil {
 		run.At = *r.At
 	}
@@ -913,8 +913,8 @@ func FromRecipe(r factory.Recipe) Pipeline {
 			p.Adapt[string(k)] = string(m)
 		}
 	}
-	if r.Merge != (factory.MergePolicy{}) {
-		p.Merge = &MergeBlock{Auto: r.Merge.Auto, Method: r.Merge.Method}
+	if !r.Merge.IsZero() {
+		p.Merge = &MergeBlock{Auto: r.Merge.Auto, Method: r.Merge.Method, Rules: r.Merge.Rules}
 	}
 	return p
 }
@@ -937,7 +937,7 @@ func toRecipe(p Pipeline) factory.Recipe {
 		}
 	}
 	if m := p.Merge; m != nil {
-		r.Merge = factory.MergePolicy{Auto: m.Auto, Method: m.Method}
+		r.Merge = factory.MergePolicy{Auto: m.Auto, Method: m.Method, Rules: m.Rules}
 	}
 	return r
 }

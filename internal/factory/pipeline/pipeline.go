@@ -302,6 +302,7 @@ type presence struct {
 	adapt         bool
 	mergeAuto     bool
 	mergeMethod   bool
+	mergeRules    bool
 }
 
 // Defaults is the file a repository with nothing of its own runs.

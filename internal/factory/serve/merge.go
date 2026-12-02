@@ -179,7 +179,7 @@ func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) 
 		}
 		return nil
 	}
-	run.Rule, run.Commit = v.Rule, v.Commit
+	run.Rule, run.RuleName, run.Commit = v.Rule, v.RuleName, v.Commit
 	if err := doors.Merge(it.ID, run); err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func (h *Handler) pinnedMerge(r *http.Request, it factory.Item) *factory.MergePo
 		}
 		recipe = f.Recipe()
 	}
-	if recipe.Merge == (factory.MergePolicy{}) {
+	if recipe.Merge.IsZero() {
 		return nil
 	}
 	p := recipe.Merge

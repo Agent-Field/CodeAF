@@ -49,6 +49,11 @@ const FeatureFactoryJobRunnerTime = "factory.job_runner_time"
 // ("Runs on build-02 · slot 3"). Absent when the worker never said.
 const FeatureFactoryJobRunnerSlot = "factory.job_runner_slot"
 
+// FeatureFactoryMergeRules is announced when pipeline reads carry
+// merge.rules and a job's merge carries its pinned rules and, on an
+// automatic merge, run.rule_name: the named rule that let it through.
+const FeatureFactoryMergeRules = "factory.merge_rules"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
@@ -57,6 +62,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobMergeOffered)
 		hello = withFeature(hello, FeatureFactoryJobApproverPath)
 		hello = withFeature(hello, FeatureFactoryJobRunnerSlot)
+		hello = withFeature(hello, FeatureFactoryMergeRules)
 		hello = withFeature(hello, FeatureFactoryJobRunnerTime)
 	}
 	return hello

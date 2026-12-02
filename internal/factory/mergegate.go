@@ -46,6 +46,9 @@ var MergeMethods = []string{MergeMethodMerge, MergeMethodSquash, MergeMethodReba
 type MergePolicy struct {
 	Auto   bool   `json:",omitempty"`
 	Method string `json:",omitempty"`
+	// Rules, when any, are the named conditions auto-merge also needs one of
+	// ([MergeRule]); the first that holds names the merge. They only narrow.
+	Rules []MergeRule `json:",omitempty"`
 }
 
 // Merge states while a merge is under way. A merge that worked leaves no
@@ -76,6 +79,10 @@ type MergeRun struct {
 	At        time.Time `json:"at"`
 	UndoUntil time.Time `json:"undo_until,omitempty"`
 	Why       string    `json:"why,omitempty"`
+	// RuleName is the pipeline's named merge rule that let an automatic
+	// merge through ([MergeRule]); empty for a person's merge, and for an
+	// auto-merge in a pipeline that names no rules.
+	RuleName string `json:"rule_name,omitempty"`
 }
 
 // MergeAsk is who is asking. By is a forge handle when a person pressed
@@ -92,6 +99,8 @@ type MergeVerdict struct {
 	Rule   string
 	Why    string
 	Commit string
+	// RuleName is the named merge rule that let an automatic merge through.
+	RuleName string
 }
 
 func refuseMerge(why string) MergeVerdict { return MergeVerdict{Why: why} }
@@ -221,6 +230,13 @@ func MergeGate(it Item, ask MergeAsk) MergeVerdict {
 		}
 		if total == 0 || shown < total {
 			return refuseMerge(fmt.Sprintf("auto-merge needs every claim proven; %d of %d are", shown, total))
+		}
+		if rules := it.MergePolicy.Rules; len(rules) > 0 {
+			rule, ok := matchingMergeRule(it, rules)
+			if !ok {
+				return refuseMerge("no merge rule matches this pull request")
+			}
+			return MergeVerdict{OK: true, Commit: head, Rule: "rule: " + rule.Name, RuleName: rule.Name}
 		}
 		return MergeVerdict{OK: true, Commit: head, Rule: "auto-merge is on in this job's pipeline"}
 	}

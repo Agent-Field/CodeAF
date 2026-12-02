@@ -272,6 +272,14 @@ func (d *draft) readMerge(n *yaml.Node) {
 			}
 			d.merge.Method = method
 			d.set.mergeMethod = true
+		case "rules":
+			rules, bad := mergeRulesOf(p.val)
+			if bad != "" {
+				d.problems = append(d.problems, Problem{Line: p.line, Where: "merge.rules", Why: bad})
+				continue
+			}
+			d.merge.Rules = rules
+			d.set.mergeRules = true
 		default:
 			d.problems = append(d.problems, Problem{Line: p.line, Where: "merge." + p.name, Why: "not a merge key"})
 		}
@@ -715,6 +723,9 @@ func (d draft) file(defaults bool) File {
 	}
 	if d.set.mergeMethod {
 		f.Merge.Method = d.merge.Method
+	}
+	if d.set.mergeRules {
+		f.Merge.Rules = d.merge.Rules
 	}
 	if defaults {
 		f.resolve()

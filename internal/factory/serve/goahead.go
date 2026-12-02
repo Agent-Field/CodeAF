@@ -26,7 +26,7 @@ func (h *Handler) goAheadRoutes() {
 // first write is not kept lives in the request path (keepReplay), and an
 // engine sends a create key only to a factory that lists it.
 func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
-	out := api.Features{Features: []string{api.FeatureKeyedCreate, api.FeatureJobRunnerSlot}}
+	out := api.Features{Features: []string{api.FeatureKeyedCreate, api.FeatureJobRunnerSlot, api.FeatureMergeRules}}
 	if h.config.Store != nil {
 		out.Features = append(out.Features, api.FeatureGroupPolicy, api.FeatureWaitsOn, api.FeatureJobCreateStatus)
 	}

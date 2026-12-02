@@ -156,12 +156,13 @@ func Encode(f File) ([]byte, error) {
 	// A FILE THAT SAYS NOTHING ABOUT MERGING IS WRITTEN WITHOUT THE KEY, so
 	// saving a pipeline never adds a line its author did not write.
 	type mergeKey struct {
-		Auto   string `yaml:"auto,omitempty"`
-		Method string `yaml:"method,omitempty"`
+		Auto   string         `yaml:"auto,omitempty"`
+		Method string         `yaml:"method,omitempty"`
+		Rules  []mergeRuleKey `yaml:"rules,omitempty"`
 	}
 	var merge *mergeKey
-	if f.Merge.Auto || f.Merge.Method != "" || f.set.mergeAuto {
-		merge = &mergeKey{Method: f.Merge.Method}
+	if f.Merge.Auto || f.Merge.Method != "" || f.set.mergeAuto || len(f.Merge.Rules) > 0 {
+		merge = &mergeKey{Method: f.Merge.Method, Rules: mergeRuleKeys(f.Merge.Rules)}
 		if f.Merge.Auto {
 			merge.Auto = "on"
 		} else if f.set.mergeAuto {

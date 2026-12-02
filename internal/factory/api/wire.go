@@ -377,6 +377,9 @@ type Pipeline struct {
 type MergeBlock struct {
 	Auto   bool   `json:"auto,omitempty"`
 	Method string `json:"method,omitempty"`
+	// Rules are the file's named merge rules ([factory.MergeRule]), absent
+	// when it names none ([FeatureMergeRules]).
+	Rules []factory.MergeRule `json:"rules,omitempty"`
 }
 
 // StartBlock is the file's start: what may begin without a person.
@@ -1334,6 +1337,10 @@ type JobMerge struct {
 	Method  string       `json:"method,omitempty"`
 	Run     *JobMergeRun `json:"run,omitempty"`
 	Blocked string       `json:"blocked,omitempty"`
+
+	// Rules are the named merge rules pinned with the policy
+	// ([FeatureMergeRules]); absent when the pipeline names none.
+	Rules []factory.MergeRule `json:"rules,omitempty"`
 }
 
 // JobMergeRun is [factory.MergeRun] on the wire.
@@ -1347,6 +1354,11 @@ type JobMergeRun struct {
 	Method    string     `json:"method,omitempty"`
 	At        *time.Time `json:"at,omitempty"`
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
+
+	// RuleName is the named merge rule that let this automatic merge
+	// through ([FeatureMergeRules]); absent for a person's merge and an
+	// auto-merge with no rules.
+	RuleName string `json:"rule_name,omitempty"`
 }
 
 // PRReview is one review on a pull request the factory opened.

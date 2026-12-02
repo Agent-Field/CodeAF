@@ -3333,6 +3333,25 @@ them, which reads as unknown.
   and a stop-only hold counts nothing. Absent for a job none of whose holds
   has ended since the factory began recording it. It is time only: no price
   rides on it, and a client never multiplies it by a rate of its own.
+- `factory.merge_rules` (the factory says `merge_rules`): NAMED MERGE RULES. A
+  pipeline file's `merge:` may list `rules: [{name, max_size?, paths?}]` (at
+  most 16; `name` one line of at most 80 bytes, unique ignoring case;
+  `max_size` one of `xs`, `s`, `m`, `l`, `xl`; `paths` path rules read as a
+  protected path is). A rule only narrows auto-merge: with rules, an automatic
+  merge still needs every fact auto-merge needs (green checks, every claim
+  proven, the approved head) and one rule whose every condition holds;
+  `max_size` reads a person's size label, else the forge's measured diff, and
+  `paths` must cover every file the pull request changes at the head being
+  merged. Unknown facts match no rule, and then the job waits for a person's
+  Merge ("no merge rule matches this pull request"). The first rule that holds
+  names the merge: `merge.run.rule` reads `rule: <name>` and
+  `merge.run.rule_name` the name ("Merged by · rule: small and green"). A
+  person's merge and an auto-merge with no rules carry no `rule_name`. The
+  rules are pinned with the policy when the proof is approved and read as
+  `merge.rules` on the job and `merge.rules` in a pipeline source. A personal
+  file's `merge.rules` is ignored with a problem. `merge.rules` is a runtime key, so a
+  preview takes it only for a file its factory attested: an older reader drops
+  it and would auto-merge without the narrowing.
 
 ### Factory job page details
 
