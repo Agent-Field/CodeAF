@@ -69,6 +69,10 @@ type Feed struct {
 	// earlier, because a JQL date read in a zone behind UTC would otherwise
 	// skip the hours between them.
 	Zone *time.Location
+	// RuleQueries are the routing rules' JQL queries, run over each read's
+	// tickets so a job records which find it ([factory.Item.JiraJQLMatched]).
+	// Nil runs none.
+	RuleQueries func() ([]string, error)
 }
 
 var _ inbox.Feed = (*Feed)(nil)
@@ -113,6 +117,9 @@ func (f *Feed) Fetch(ctx context.Context, cursor string) ([]inbox.Entry, string,
 		if page.IsLast || token == "" {
 			break
 		}
+	}
+	if err := f.markRuleQueries(ctx, entries); err != nil {
+		return nil, cursor, err
 	}
 	return entries, nextCursor(cursor, newest, f.Zone), nil
 }

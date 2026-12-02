@@ -55,6 +55,10 @@ type Entry struct {
 	// RunOn is an AgentField reasoner, "<node>.<reasoner>", that runs this job
 	// instead of the factory's own steps (factory.Item.RunOn).
 	RunOn string `json:"run_on,omitempty"`
+	// JQLMatched are the routing rules' JQL queries the Jira read found this
+	// ticket with ([factory.Item.JiraJQLMatched]). Only the Jira feed sets
+	// it; nothing sent over the wire can.
+	JQLMatched []string `json:"-"`
 }
 
 // tier is the [factory.Item.Tier] a first delivery of e files its job with.
@@ -203,6 +207,7 @@ func newItem(e Entry, now time.Time, o options) factory.Item {
 		Author:           e.Author,
 		URL:              e.URL,
 		Labels:           slices.Clone(e.Labels),
+		JiraJQLMatched:   slices.Clone(e.JQLMatched),
 		Tier:             e.tier(),
 		Autonomy:         factory.AutonomyAuto,
 		Priority:         priorityOf(e),
@@ -271,7 +276,7 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 	}
 	return st.Update(old.ID, func(it *factory.Item) error {
 		words := it.Title != e.Title || it.Body != e.Body
-		labels := !sameLabels(it.Labels, e.Labels)
+		labels := !sameLabels(it.Labels, e.Labels) || !sameLabels(it.JiraJQLMatched, e.JQLMatched)
 		if words {
 			factory.ClearRead(&it.Triage)
 			it.Triage.Type = factory.GuessType(e.Title)
@@ -284,6 +289,7 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 		}
 		it.Title, it.Body = e.Title, e.Body
 		it.Labels = slices.Clone(e.Labels)
+		it.JiraJQLMatched = slices.Clone(e.JQLMatched)
 		if e.URL != "" {
 			it.URL = e.URL
 		}
@@ -318,7 +324,7 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 
 // changed says whether e says anything the job does not already hold.
 func changed(it factory.Item, e Entry) bool {
-	if it.Title != e.Title || it.Body != e.Body || !sameLabels(it.Labels, e.Labels) || lowers(it.Tier, e.tier()) {
+	if it.Title != e.Title || it.Body != e.Body || !sameLabels(it.Labels, e.Labels) || lowers(it.Tier, e.tier()) || !sameLabels(it.JiraJQLMatched, e.JQLMatched) {
 		return true
 	}
 	if (e.URL != "" && it.URL != e.URL) || (e.Author != "" && it.Author != e.Author) {

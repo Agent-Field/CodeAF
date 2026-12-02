@@ -305,7 +305,7 @@ func (c *Connection) Feed() (*Feed, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &Feed{Client: client, JQL: settings.JQL, Zone: zoneOf(settings.Zone)}, true
+	return &Feed{Client: client, JQL: settings.JQL, Zone: zoneOf(settings.Zone), RuleQueries: c.ruleQueries}, true
 }
 
 // Replier answers through whatever connection is kept when a job's moment

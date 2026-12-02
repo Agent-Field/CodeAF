@@ -50,6 +50,10 @@ type Match struct {
 	// the ticket's own key (BILL for BILL-12), and never for a job from
 	// anywhere else. A project is its key in capitals.
 	JiraProjects []string `json:"jira_projects,omitempty" yaml:"jira_projects,omitempty"`
+	// JiraJQL holds for a Jira ticket the factory's Jira read found with this
+	// query, as the read recorded on the job ([factory.Item.JiraJQLMatched]),
+	// and never for a job from anywhere else.
+	JiraJQL string `json:"jira_jql,omitempty" yaml:"jira_jql,omitempty"`
 	// Ask is the AI filter: one yes/no question in a person's words, such as
 	// "Is this a small, well-specified bug fix that does not touch billing?".
 	// It is asked LAST, only when every other field already holds, so a model
@@ -166,7 +170,8 @@ func Matches(m Match, it factory.Item) bool {
 		anyOf(m.JiraProjects, func(p string) bool {
 			have, ok := factory.JiraProject(it)
 			return ok && strings.EqualFold(have, p)
-		})
+		}) &&
+		(m.JiraJQL == "" || jiraJQLFound(it, m.JiraJQL))
 }
 
 // anyOf is the one shape of every list field: empty holds, else any one entry.

@@ -93,6 +93,9 @@ func cleanRule(r Rule) (Rule, error) {
 	if w.JiraProjects, err = cleanList("jira project", w.JiraProjects, strings.ToUpper, jiraProjectWrong); err != nil {
 		return r, err
 	}
+	if w.JiraJQL, err = cleanJiraJQL(w.JiraJQL); err != nil {
+		return r, err
+	}
 	w.Ask = strings.TrimSpace(w.Ask)
 	if len(w.Ask) > MaxAskLen || strings.ContainsAny(w.Ask, "\r\n") {
 		return r, fmt.Errorf("when ask is one line of at most %d characters", MaxAskLen)

@@ -814,6 +814,12 @@ type Item struct {
 	// second delivery of the same outside item finds the job it already made,
 	// and empty for an item the forge itself reported (docs/design/factory-general).
 	SourceRef string `json:",omitempty"`
+	// JiraJQLMatched are the routing rules' JQL queries the factory's Jira
+	// read found this job's ticket with, each as [JiraJQLKey] spells it. The
+	// read records them, so a rule routing by a query decides on the job
+	// alone; a ticket's own words and labels never set them, and a job read
+	// before rules routed by a query has none.
+	JiraJQLMatched []string `json:",omitempty"`
 	// Route is the name of the routing rule that decided this item's repository,
 	// pipeline, priority and start ([route.Rule]), empty when none matched.
 	Route string `json:",omitempty"`

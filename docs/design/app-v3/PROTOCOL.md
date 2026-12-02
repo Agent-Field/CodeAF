@@ -3001,8 +3001,19 @@ filed from Jira whose own issue key is in one of them (`BILL-12`, not
 `BILLING-3`), without regard to case, and never for a job from any other
 source, whatever its labels or id. Keys are kept in capitals; an entry that is
 not a project key (a letter, then letters, digits or underscores) is
-`bad_params`. There is no JQL condition: a rule is decided on the job alone,
-and the connection's one JQL already bounds what is read.
+`bad_params`.
+
+With the feature `factory.route_jira_jql`, a rule's `when` may name
+`jira_jql`, one JQL query of at most 1000 characters (`"project = BILL AND
+priority = High"`; longer is `bad_params`). It holds for a job filed from Jira
+whose ticket the factory's Jira read found with that query, and never for a job
+from any other source. The read runs each distinct query of the table over the
+tickets it has just read (`(<query>) AND key in (...)`), so a rule's query never
+reads a ticket the connection's JQL does not, and records the result on the job;
+the rule then decides on the job alone. A ticket's labels and words never say
+it matched. A query Jira refuses finds nothing. A ticket read before the rule
+existed matches once Jira changes it and the read takes it again. The query's
+spacing does not matter.
 
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never

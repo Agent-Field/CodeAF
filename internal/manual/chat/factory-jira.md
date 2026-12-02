@@ -75,8 +75,12 @@ never picks a repository. A rule can instead name the project itself,
 `when: {jira_projects: [FL]}`: it holds only for Jira tickets whose own key is
 in that project (`FL-12`, not `FLOW-3`), whatever labels a ticket carries, and
 never for a job from GitHub or another source. A project is its key in
-capitals; a ticket key such as `FL-12` is refused. A rule cannot hold a JQL
-query: the factory's one query is the connection's.
+capitals; a ticket key such as `FL-12` is refused. A rule can also name a JQL
+query, `when: {jira_jql: "project = FL AND priority = High"}`: each read runs
+it over the tickets it just read and notes on the job which rules' queries
+found it, so the rule holds only for those tickets. It never reads beyond the
+connection's own query, a query Jira refuses matches nothing, and a ticket read
+before the rule was written matches once it changes in Jira and is read again.
 
 Jira's priority becomes the factory's, which orders the queue:
 
