@@ -1410,7 +1410,6 @@ The server's `agent.entry {id, person, entry}` and `agent.state {id, person, sta
 reach only `person`, while they can see the workstream, and are relayed as `factory.org_workstream_agent
 {connection, id, chat?, entry?, state?}`.
 
-Organization workstream summaries and full reads carry `glyph` and `color`
 Under hello `org_workstream_agent_model` (engine and server), the
 `factory.org_workstream_agent` read carries `model` and `effort`: the model the server
 answers the caller's ordinary messages on, resolved as a turn resolves it for that
@@ -1421,6 +1420,7 @@ chat, or their space). A workstream answered on its driver's laptop omits both: 
 server does not know that model. An approved planning quote names its own model for
 its turn.
 
+Organization workstream summaries and full reads carry `glyph` and `color`
 when set, to callers who can read the project's content.
 `workstream.appearance.set {connection, workstream_id, glyph, color, rev}` uses the
 same write access and revision check as rename and returns the updated
