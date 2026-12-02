@@ -7900,6 +7900,17 @@ for today is not copied. A chat that only inherits a limit drafts no
   left out, and so is a team, project or page since removed. Replacing the
   pipeline library now records `pipelines_changed` "changed pipelines" with
   detail `added a, b; removed c` (operator).
+- `org_setup_feed_organization`: the organization's own set-up now reaches
+  its record (`settings_changed` "set the organization up", "set the
+  organization up by hand", "named the organization", "described the
+  organization"; `spending_changed` "set organization monthly cap"; before,
+  the record refused these verbs and they were lost). `factory.org_setup_feed`
+  answers them as `kind` `organization` (`subject_id` `factory`,
+  `subject_name` `Organization`, `words` the verb) and the monthly cap as a
+  `rule` line. Moving files between projects now records "moved files out"
+  (detail `to <id>: <file ids>`) and "received files" (detail `from <id>:
+  ...` when every file came), not a verb carrying the project id. Readers are
+  unchanged.
 
 ### big-work3 lane w2
 

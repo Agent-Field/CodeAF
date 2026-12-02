@@ -1039,8 +1039,9 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 	if h.config.Record == nil || who == "" {
 		return
 	}
-	_, _ = h.config.Record.Append(ctx, record.Event{Kind: kind, Verb: verb, Object: object,
+	_, err := h.config.Record.Append(ctx, record.Event{Kind: kind, Verb: verb, Object: object,
 		Handle: who, Detail: strings.TrimSpace(detail), Actor: record.Actor{Kind: "person", Name: "@" + who}})
+	logRefusedOrgChange(kind, verb, err)
 }
 
 // ── the door the agent reads and writes through ──
