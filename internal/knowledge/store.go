@@ -324,7 +324,11 @@ func (v *Vault) captureTx(tx *sql.Tx, s Source) error {
 				part.Kind = "user_statement"
 			}
 		}
-		source := document{"id": part.ID, "session": part.Session, "role": part.Role, "ts": part.TS, "text": part.Text, "provenance": document{"kind": part.Kind, "content_hash": identity(part.Text), "recorded_at": part.TS, "valid_at": part.TS, "locator": document{"session": part.Session, "message": part.ID, "project": part.Project}, "revision": nil, "independently_verified": false}}
+		locator := document{"session": part.Session, "message": part.ID, "project": part.Project}
+		if project := personalFileProject(part.ID, part.Session); part.Kind == KindWorkstreamFile && project != "" {
+			locator["project_id"], locator["project_space"] = project, "personal"
+		}
+		source := document{"id": part.ID, "session": part.Session, "role": part.Role, "ts": part.TS, "text": part.Text, "provenance": document{"kind": part.Kind, "content_hash": identity(part.Text), "recorded_at": part.TS, "valid_at": part.TS, "locator": locator, "revision": nil, "independently_verified": false}}
 		if part.Kind == KindWorkstreamFile && part.Name != "" {
 			source["name"] = part.Name
 		}
@@ -452,6 +456,9 @@ func (v *Vault) Snapshot() (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	defer db.Close()
+	if err = backfillCollectionProjects(db); err != nil {
+		return Snapshot{}, err
+	}
 	// A deferred read transaction pins the revision and pages to one WAL
 	// snapshot without acquiring the immediate write lock used by mutations.
 	if _, err = db.Exec("BEGIN DEFERRED"); err != nil {

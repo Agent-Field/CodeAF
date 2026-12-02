@@ -17,8 +17,10 @@ import (
 var ErrInvalidLibraryChange = errors.New("invalid Library change")
 
 type Collection struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	ProjectID    string `json:"project_id,omitempty"`
+	ProjectSpace string `json:"project_space,omitempty"`
 	// MapEditedAt is when a person last renamed a topic or moved a page
 	// between topics in this collection (knowledge.topics.update); absent
 	// until the first such edit. Hello feature knowledge.map_edited_at.
@@ -42,8 +44,17 @@ func (v *Vault) CreateCollection(title string) (Collection, error) {
 	if !validTitle(title) {
 		return Collection{}, ErrInvalidTitle
 	}
-	c := Collection{ID: collectionID(title), Title: title}
+	legacyID := collectionID(title)
+	c := Collection{ID: "manual:" + legacyID, Title: title}
 	err := v.writeLibrary(func(tx *sql.Tx) error {
+		// Keep the ID of any collection explicitly created by an older engine.
+		var existing bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM collections WHERE id=?)", legacyID).Scan(&existing); err != nil {
+			return err
+		}
+		if existing {
+			c.ID = legacyID
+		}
 		_, err := tx.Exec("INSERT INTO collections(id,title) VALUES(?,?) ON CONFLICT(id) DO NOTHING", c.ID, c.Title)
 		if err != nil {
 			return err
@@ -64,6 +75,10 @@ type libraryReader interface {
 }
 
 func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
+	projects, err := stateDocument(db, collectionProjectsKey)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := db.Query("SELECT id,title FROM collections ORDER BY title,id")
 	if err != nil {
 		return nil, err
@@ -71,9 +86,16 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 	defer rows.Close()
 	byID := map[string]Collection{}
 	for _, p := range pages {
+		if p.Kind != "subject" {
+			continue
+		}
 		if id := pageCollection(p); id != "" && len(p.Folder) > 0 {
 			if _, ok := byID[id]; !ok {
-				byID[id] = Collection{ID: id, Title: p.Folder[0]}
+				collection := Collection{ID: id, Title: p.Folder[0], ProjectID: textValue(projects[id])}
+				if collection.ProjectID != "" {
+					collection.ProjectSpace = "personal"
+				}
+				byID[id] = collection
 			}
 		}
 	}
@@ -93,7 +115,12 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 		c.MapEditedAt = textValue(edits[c.ID])
 		out = append(out, c)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Title == out[j].Title {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Title < out[j].Title
+	})
 	return out, rows.Err()
 }
 
@@ -255,6 +282,9 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 		return err
 	}
 	if err = storePages(tx, pages); err != nil {
+		return err
+	}
+	if err = writeCollectionProjects(tx, pages, effective); err != nil {
 		return err
 	}
 	// Keep the existing revision and publication path for vaults that have

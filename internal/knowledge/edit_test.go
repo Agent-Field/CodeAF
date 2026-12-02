@@ -21,7 +21,7 @@ func editableVault(t *testing.T) *knowledge.Vault {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Original generated knowledge","role":"user","ts":"2026-10-25T12:00:00Z"}},"claims":[{"id":"c","scope":"Project","text":"Original generated knowledge","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Original"}]}],"notes":[{"id":"page","title":"Architecture","scope":"Project","folder":["Project"],"claims":["c"],"links":[{"id":"other","kind":"related","reason":"Related reading"}]},{"id":"other","title":"Other","scope":"Project","folder":["Project"],"claims":[],"sections":[{"heading":"Related","paragraphs":[{"text":"Architecture","claims":[],"evidence":[],"inline_links":[{"start":0,"end":12,"id":"page"}]}]}],"links":[{"id":"page","kind":"mention","reason":"Mentioned"}]}]}`
+	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Original generated knowledge","role":"user","ts":"2026-10-25T12:00:00Z"}},"claims":[{"id":"c","scope":"Project","text":"Original generated knowledge","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Original"}]}],"notes":[{"id":"page","kind":"subject","title":"Architecture","scope":"Project","folder":["Project"],"claims":["c"],"sections":[{"heading":"Recorded knowledge","paragraphs":[{"text":"[fact] Original generated knowledge","claims":["c"]}]}],"links":[{"id":"other","kind":"related","reason":"Related reading"}]},{"id":"other","kind":"subject","title":"Other","scope":"Project","folder":["Project"],"claims":[],"sections":[{"heading":"Related","paragraphs":[{"text":"Architecture","claims":[],"evidence":[],"inline_links":[{"start":0,"end":12,"id":"page"}]}]}],"links":[{"id":"page","kind":"mention","reason":"Mentioned"}]}]}`
 	if err := knowledgefixture.Write(filepath.Join(filepath.Dir(dir), "knowledge.sqlite"), []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestLibraryCitationPreservesOnlyQuotedMarkdown(t *testing.T) {
 	if err := v.StartBuild(); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `{"relations":[],"sources":{"s":{"id":"message","session":"chat","role":"user","text":"PRIVATE PREFIX\n\n## Pairing\n\nKeep **sharing** explicit.\n\nPRIVATE TAIL"}},"claims":[{"id":"c","scope":"Project","text":"Keep sharing explicit.","kind":"fact","status":"active","evidence":[{"source":"s","quote":"## Pairing Keep **sharing** explicit."}]}],"notes":[{"id":"page","title":"Pairing","scope":"Project","claims":["c"]}]}`
+	fixture := `{"relations":[],"sources":{"s":{"id":"message","session":"chat","role":"user","text":"PRIVATE PREFIX\n\n## Pairing\n\nKeep **sharing** explicit.\n\nPRIVATE TAIL"}},"claims":[{"id":"c","scope":"Project","text":"Keep sharing explicit.","kind":"fact","status":"active","evidence":[{"source":"s","quote":"## Pairing Keep **sharing** explicit."}]}],"notes":[{"id":"page","kind":"subject","title":"Pairing","scope":"Project","claims":["c"]}]}`
 	if err := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
