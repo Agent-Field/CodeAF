@@ -117,6 +117,7 @@ var Lost = map[string]string{
 	"Item.PausedRecoveryQuestion": "the service owns the paused decision identity; readers see the paused presentation",
 	"Item.LastRecoveryResume":     "the service's private acknowledgment for a repeated chat retry",
 	"Item.CreateMarker":           "the Factory's private index for caller-scoped job create recovery",
+	"Item.ScheduledStart":         "a Backlog job's start set in advance; readers see scheduled_start {at, label, by} while the job is in Backlog, without when it was set",
 	"Item.Passing":                "service-owned: who is passing the waiting approve step, set by the approval door just before its answer and moved onto the step's phase (Step.passed carries the result)",
 	"Item.PassJudge":              "service-owned: the manager's judgement of a manager-when approval, read only by the service that decides Auto (its reason reaches the job as needs_you's words)",
 	"Item.Overrides":              "service-owned: the failing checks a person told Auto to carry on past, read only by the service that decides Auto (autonomy_why clears); each one reaches readers as a line of the job's activity and a resumed record event",
@@ -691,6 +692,7 @@ func ToItem(j Job) factory.Item {
 	}
 	it.AskedFirstReason = j.AskedFirstReason
 	it.House = cloneHouse(j.HouseRules)
+	it.RunnerTime = slices.Clone(j.RunnerTime)
 	it.PipelineCopy = j.PipelineCopy.Clone()
 	if j.FirstRead != nil {
 		it.Briefs = []factory.BriefVersion{*j.FirstRead}
@@ -1604,6 +1606,8 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 
 		StartOnItsOwn: h.StartOnItsOwn,
 		StartLabels:   append([]string(nil), h.StartLabels...),
+		Approver:      h.Approver,
+		Pass:          h.Pass,
 	}
 }
 
