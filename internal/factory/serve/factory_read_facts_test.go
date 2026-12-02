@@ -235,3 +235,40 @@ func TestFactoryQueueKeepsBaseReplyUnderDeskReadLimit(t *testing.T) {
 		t.Fatalf("queue boundary: %d bytes, %d jobs", len(raw), len(got.Jobs))
 	}
 }
+
+func TestFactoryQueueReadCountsMergedRunsAndProofTime(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	proof := func(started time.Time, took time.Duration) []factory.Phase {
+		return []factory.Phase{{Name: "code", State: factory.PhaseDone}, {Name: factory.ProofName, State: factory.PhaseDone, Started: started, At: started.Add(took)}}
+	}
+	start := f.now.Add(-time.Hour)
+	f.h.seam.Load = func() (factory.Snapshot, error) {
+		return factory.Snapshot{Items: []factory.Item{
+			{ID: 1, Kind: factory.KindIssue, State: factory.StateShipped, Repo: "acme/api", SelectedPipeline: "quick",
+				Stream:      &factory.Stream{Started: start, Ended: f.now, Phases: proof(start, time.Minute)},
+				PullRequest: &factory.PullRequest{State: factory.PRMerged, MergedAt: f.now}},
+			{ID: 2, Kind: factory.KindIssue, State: factory.StateShipped, Repo: "acme/api", SelectedPipeline: "quick",
+				Stream:      &factory.Stream{Started: start, Ended: f.now, Phases: proof(start, 3*time.Minute)},
+				PullRequest: &factory.PullRequest{State: factory.PROpen}},
+			{ID: 3, Kind: factory.KindIssue, State: factory.StateNew, Repo: "acme/api", SelectedPipeline: "quick",
+				Stream: &factory.Stream{Started: start, Ended: f.now}, Failure: &factory.Failure{Step: "code", Code: "test_failed"}},
+		}}, nil
+	}
+	var q struct {
+		Performance []struct {
+			Runs          int      `json:"runs"`
+			Merged        *int     `json:"merged"`
+			Proved        *int     `json:"proved"`
+			MedianProofMS *float64 `json:"median_proof_ms"`
+		} `json:"pipeline_performance"`
+	}
+	f.request(t, "GET", "/v1/queue", "operator-secret", nil, 200, &q)
+	if len(q.Performance) != 1 {
+		t.Fatalf("rows: %+v", q.Performance)
+	}
+	row := q.Performance[0]
+	if row.Runs != 3 || row.Merged == nil || *row.Merged != 1 || row.Proved == nil || *row.Proved != 2 ||
+		row.MedianProofMS == nil || *row.MedianProofMS != 120000 {
+		t.Fatalf("merged and proof: runs=%d merged=%v proved=%v proof=%v", row.Runs, row.Merged, row.Proved, row.MedianProofMS)
+	}
+}

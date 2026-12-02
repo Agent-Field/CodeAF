@@ -3102,6 +3102,12 @@ Queue-level optional fields are computed before search:
   128 pipeline rows and keeps the most frequent step failures within the
   pipeline step limit. `pipeline_performance_truncated` marks omitted rows
   or step counts, including when the optional 128 KiB budget is exhausted.
+  With hello `factory.pipeline_outcomes`, each row also carries `merged`,
+  the runs in the sample whose pull request merged, `proved`, the runs whose
+  `proof` step finished done, and `median_proof_ms`, the median of that
+  step's last round from start to end over the proved runs (absent when
+  none). Merged percent is `merged / runs`. A row from an older factory
+  carries neither count.
 - `week_job_spend {from, to, total_usd}` covers the current Monday through
   today in the factory's local calendar, including when a date skips midnight. It includes all retained jobs, including
   those with no repository or a powered-off repository, using the existing

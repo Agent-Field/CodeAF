@@ -25,8 +25,8 @@ func unassignedIntake(it factory.Item) bool {
 func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance, hasRun, truncated bool) {
 	type pipelineKey struct{ repo, name string }
 	type pipelineSample struct {
-		row                  api.PipelinePerformance
-		durationMS, spentUSD []float64
+		row                           api.PipelinePerformance
+		durationMS, spentUSD, proofMS []float64
 	}
 	byPipeline := map[pipelineKey]*pipelineSample{}
 	for _, it := range items {
@@ -57,10 +57,20 @@ func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance,
 		if it.Failure != nil && it.Failure.Step != "" {
 			sample.row.StopsByStep[it.Failure.Step]++
 		}
+		if pr := it.PullRequest; pr != nil && pr.State == factory.PRMerged {
+			sample.row.Merged++
+		}
+		if took, ok := proofTook(run); ok {
+			sample.row.Proved++
+			sample.proofMS = append(sample.proofMS, float64(took.Milliseconds()))
+		}
 	}
 	for _, sample := range byPipeline {
 		sample.row.MedianDurationMS = median(sample.durationMS)
 		sample.row.MedianSpentUSD = median(sample.spentUSD)
+		if len(sample.proofMS) > 0 {
+			sample.row.MedianProofMS = median(sample.proofMS)
+		}
 		rows = append(rows, sample.row)
 	}
 	slices.SortFunc(rows, func(a, b api.PipelinePerformance) int {
@@ -91,6 +101,16 @@ func recordedPipelineRuns(items []factory.Item) (rows []api.PipelinePerformance,
 		bytes += len(raw) + 1
 	}
 	return rows, hasRun, truncated
+}
+
+// proofTook is how long a run's finished proof step took in its last round.
+func proofTook(run *factory.Stream) (time.Duration, bool) {
+	for _, ph := range run.Phases {
+		if ph.Name == factory.ProofName && ph.State == factory.PhaseDone && !ph.Started.IsZero() && !ph.At.Before(ph.Started) {
+			return ph.At.Sub(ph.Started), true
+		}
+	}
+	return 0, false
 }
 
 // median is called only for non-empty run samples.
