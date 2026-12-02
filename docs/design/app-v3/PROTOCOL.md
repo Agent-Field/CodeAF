@@ -5786,3 +5786,10 @@ Competence across models (hello `competence.maps`).
 | method | params | result |
 |---|---|---|
 | `competence.maps` | `{scope?}` | `{scope, maps: [CompetenceMap], omitted}`: one `competence.map` per model with results, in `competence.map`'s model order, all under the same scope, at most 24 (`omitted` counts the rest) |
+
+Role from a chat (hello `roles.build_from_chat`, EL4). `roles.build.estimate`
+takes `chat` beside `brief` (which may then be empty): the chat's person and
+agent words, newest 24000 bytes, go to the model with the brief. The estimate
+prices that whole prompt and `roles.build {estimate, approve}` spends only
+after the person approves it, as before. A chat this computer does not hold
+answers `not_found`.
