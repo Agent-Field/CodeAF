@@ -5780,3 +5780,9 @@ chromeos) read from the device label captured at sign-in; absent when the
 label does not say. Person session `kind` is now `app` (the codeaf app),
 `web` (a browser) or `other`. The app's factory client sends
 `User-Agent: codeaf-app (<GOOS>)`, so "macOS app" reads from `kind` + `os`.
+
+Competence across models (hello `competence.maps`).
+
+| method | params | result |
+|---|---|---|
+| `competence.maps` | `{scope?}` | `{scope, maps: [CompetenceMap], omitted}`: one `competence.map` per model with results, in `competence.map`'s model order, all under the same scope, at most 24 (`omitted` counts the rest) |
