@@ -161,6 +161,25 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(projects, func(a, b factory.OrgWorkstream) int { return strings.Compare(a.ID, b.ID) })
+	ctx := r.Context()
+	if ctx.Err() != nil {
+		return
+	}
+	ids := make([]string, 0, len(projects))
+	for _, ws := range projects {
+		ids = append(ids, ws.ID)
+	}
+	kept, batchErr := h.config.Store.WorkstreamTasksOf(ctx, ids)
+	if ctx.Err() != nil {
+		return
+	}
+	var hidden map[string]map[string]bool
+	if batchErr == nil {
+		hidden, batchErr = h.config.Store.HiddenTaskIDsOf(ctx, ids)
+		if ctx.Err() != nil {
+			return
+		}
+	}
 	const projectsMost, tasksMost = 100, 500
 	var projectHits [3][]api.WorkHomeRow
 	var taskHits [3][]factory.WorkstreamTask
@@ -186,9 +205,16 @@ func (h *Handler) searchRefWork(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		tasks, err := h.searchRefTasks(ws, jobs[ws.ID])
-		if h.failed(w, err) {
-			return
+		var tasks []factory.WorkstreamTask
+		if batchErr != nil {
+			// The individual reads preserve which project and table reports
+			// the first failure when the kept data cannot be batched.
+			tasks, err = h.searchRefTasks(ws, jobs[ws.ID])
+			if h.failed(w, err) {
+				return
+			}
+		} else {
+			tasks = overlayTaskRows(ws, kept[ws.ID], jobs[ws.ID], hidden[ws.ID])
 		}
 		for _, task := range tasks {
 			rank := searchRefRank(task.Title, query)
