@@ -11,20 +11,23 @@ import (
 )
 
 type Plugin struct {
-	ConnectedAt  string         `json:"connected_at,omitempty"`
-	KeySavedAt   string         `json:"key_saved_at,omitempty"`
-	ID           string         `json:"id"`
-	Name         string         `json:"name"`
-	Kind         string         `json:"kind" enum:"browser,key,server"`
-	Category     string         `json:"category"`
-	Blurb        string         `json:"blurb"`
-	Connected    bool           `json:"connected"`
-	Account      string         `json:"account,omitempty"`
-	KeyEnv       string         `json:"key_env,omitempty"`
-	KeyCheckable bool           `json:"key_checkable"`
-	Expired      bool           `json:"expired,omitempty"`
-	Ask          *PluginAsk     `json:"ask,omitempty"`
-	KeyHint      *PluginKeyHint `json:"key_hint,omitempty"`
+	ConnectedAt  string `json:"connected_at,omitempty"`
+	KeySavedAt   string `json:"key_saved_at,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind" enum:"browser,key,server"`
+	Category     string `json:"category"`
+	Blurb        string `json:"blurb"`
+	Connected    bool   `json:"connected"`
+	Account      string `json:"account,omitempty"`
+	KeyEnv       string `json:"key_env,omitempty"`
+	KeyCheckable bool   `json:"key_checkable"`
+	// Reads are the named reads a connected key's probe proved ("invoices"),
+	// absent when unprobed or none passed (hello plugins.key_reads).
+	Reads   []string       `json:"reads,omitempty"`
+	Expired bool           `json:"expired,omitempty"`
+	Ask     *PluginAsk     `json:"ask,omitempty"`
+	KeyHint *PluginKeyHint `json:"key_hint,omitempty"`
 	// AlsoKey says a browser plugin ALSO takes plugins.connect_key: GitHub
 	// signs in in the browser or takes a pasted token.
 	AlsoKey bool `json:"also_key,omitempty"`
@@ -94,7 +97,7 @@ func (m *Manager) Plugins() []Plugin {
 		if m.MCPService(s.ID) {
 			kind = "server"
 		}
-		p := Plugin{ID: s.ID, Name: s.Name, Kind: kind, Category: s.Category, Blurb: PluginBlurb(s.Service), Connected: s.Connected, Account: s.Account, KeyEnv: s.KeyEnv}
+		p := Plugin{ID: s.ID, Name: s.Name, Kind: kind, Category: s.Category, Blurb: PluginBlurb(s.Service), Connected: s.Connected, Account: s.Account, KeyEnv: s.KeyEnv, Reads: allowanceNames(s.Allowances)}
 		if plug, err := m.plug(s.ID); err == nil {
 			if keyed, ok := plug.(*keyPlug); ok {
 				p.KeyCheckable = keyed.probe.address != ""

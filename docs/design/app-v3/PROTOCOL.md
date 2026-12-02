@@ -5351,6 +5351,23 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
 
+### Key reads
+
+Hello's `plugins.key_reads` adds `reads` to a `plugins.list` row: the named
+reads a connected key proved when it was connected, as a sorted string list,
+absent when none passed or the service has none. A key is not one permission —
+a restricted Stripe key can be good for customers and refused on invoices — so
+a service with a read worth offering on its own carries one cheap GET probe,
+run with the key at `plugins.connect_key` time. Only a 2xx answer counts;
+anything else is refused and the connection still stands. Reconnecting the key
+probes again. Today: Stripe `invoices` (`GET /v1/invoices?limit=1`).
+
+A proved read arms one read-only agent tool, judged as the service's `read`
+capability (never `act`, so it never reaches the approval floor):
+`stripe_list_invoices` (`limit` 1–100, default 10; optional `status`
+draft/open/paid/uncollectible/void; optional `customer`). Without the proved
+read the tool is not on the belt.
+
 ### Custom MCP connections
 
 Hello's `plugins.mcp_connections` adds four methods to saved MCP settings.

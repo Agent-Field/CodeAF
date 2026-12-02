@@ -65,3 +65,8 @@ func init() {
 		return Empty{}, e.RemoveMCP(p)
 	})
 }
+
+// FeaturePluginsKeyReads advertises connect.Plugin.Reads: the named reads a
+// connected key's connect-time probe proved (Stripe "invoices"), and the
+// read-only tools those reads arm (stripe_list_invoices).
+const FeaturePluginsKeyReads = "plugins.key_reads"
