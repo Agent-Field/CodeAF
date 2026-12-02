@@ -416,6 +416,14 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	if snapshot.Enabled {
 		snapshot.Build.NextRunAt = nextBuildRun(v.root)
 	}
+	if capUSD, ok := job["cap_usd"].(float64); ok {
+		var spent float64
+		if err = db.QueryRow("SELECT coalesce(sum(cost),0) FROM receipts").Scan(&spent); err != nil {
+			return snapshot, err
+		}
+		used := max(0, spent-number(job["cap_base_usd"]))
+		snapshot.Build.CapUSD, snapshot.Build.CapSpentUSD = &capUSD, &used
+	}
 	return snapshot, nil
 }
 func readPages(db libraryReader) ([]Page, error) {

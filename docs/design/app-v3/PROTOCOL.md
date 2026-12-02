@@ -5906,3 +5906,13 @@ and an absent field means unknown.
   the admitted workstreams, `jobs` their Factory jobs, and `drive` is 0 until
   a Drive is connected. A person's own chats and Afi's pane are never counted
   or read. Members never receive `inputs`.
+- `knowledge.build_estimate`: `knowledge.build_estimate {}` returns
+  `{estimate: true, usd, suggested_cap_usd, model, chats, jobs,
+  input_bytes}` before any spend. It counts the saved chats and jobs that
+  learning would read, less excluded chats, priced at the Library model's
+  rates. `usd` is an estimate, not a bill. `knowledge.build {cap_usd}` starts a
+  build that stops before any model call once it has spent `cap_usd` from the
+  start of the build. The snapshot's `build` carries `cap_usd` and
+  `cap_spent_usd` while the cap holds. A capped build that stops reads
+  `phase: "failed"` with an error naming the cap. The cap ends when the build
+  finishes, and a `knowledge.build` without a cap clears it.

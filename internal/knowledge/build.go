@@ -36,6 +36,9 @@ type BuildStatus struct {
 	Chats, Imported, Sources int
 	Problems                 int
 	Error                    string
+	// CapUSD is the spending cap the person set on this build, and
+	// CapSpentUSD what it has spent against it; nil without a cap.
+	CapUSD, CapSpentUSD *float64
 }
 
 // Journal is one saved conversation, including an archived conversation. ID is
@@ -79,6 +82,10 @@ type History interface {
 // A failure between the two leaves the record and the switch off, which is
 // Memory off with an opt-in time that a retry keeps (INSERT OR IGNORE).
 func (v *Vault) StartBuild() error {
+	return v.startBuild(0)
+}
+
+func (v *Vault) startBuild(capUSD float64) error {
 	db, err := v.database()
 	if err != nil {
 		return err
@@ -97,6 +104,9 @@ func (v *Vault) StartBuild() error {
 		return err
 	}
 	job["backfill"] = true
+	if err = setBuildCap(tx, job, capUSD); err != nil {
+		return err
+	}
 	job["request"] = time.Now().UTC().Format(time.RFC3339Nano)
 	job["phase"] = string(BuildRunning)
 	job["error"] = ""
@@ -565,6 +575,7 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 		}
 	}
 	job["backfill"] = false
+	clearBuildCap(job)
 	job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	job["phase"] = string(BuildReady)
 	if problems > 0 {

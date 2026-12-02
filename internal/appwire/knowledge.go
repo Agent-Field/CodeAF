@@ -48,6 +48,11 @@ type KnowledgeBuild struct {
 	Imported   int                  `json:"imported"`
 	Sources    int                  `json:"sources"`
 	Problems   int                  `json:"problems"`
+	// CapUSD is the cap the person set on this build and CapSpentUSD what it
+	// has spent against it; absent without a cap. Hello feature
+	// knowledge.build_estimate.
+	CapUSD      *float64 `json:"cap_usd,omitempty"`
+	CapSpentUSD *float64 `json:"cap_spent_usd,omitempty"`
 }
 
 // KnowledgeInput is one source's eligible input count.
@@ -256,6 +261,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		if _, ok := e.(KnowledgeHolder); ok {
 			h = withFeature(h, FeatureKnowledgeHoldLearned)
 		}
+		if _, ok := e.(KnowledgeBuildEstimator); ok {
+			h = withFeature(h, FeatureKnowledgeBuildEstimate)
+		}
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
@@ -402,5 +410,21 @@ func init() {
 		}
 		return done(l.KnowledgeDelete(p))
 	})
-	methods["knowledge.build"] = libraryCall(func(l KnowledgeLibrary, _ struct{}) (*Empty, error) { return done(l.KnowledgeBuild()) })
+	// knowledge.build {cap_usd?}: with cap_usd (hello knowledge.build_estimate)
+	// the build stops before it spends more than that from now.
+	methods["knowledge.build"] = libraryCall(func(l KnowledgeLibrary, p struct {
+		CapUSD float64 `json:"cap_usd,omitempty"`
+	}) (*Empty, error) {
+		if p.CapUSD == 0 {
+			return done(l.KnowledgeBuild())
+		}
+		q, ok := l.(KnowledgeBuildEstimator)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine cannot cap a Library build")
+		}
+		if p.CapUSD < 0.01 || p.CapUSD > 10000 {
+			return nil, Errorf(CodeBadParams, "Choose a build cap from $0.01 to $10000")
+		}
+		return done(q.KnowledgeBuildCapped(p.CapUSD))
+	})
 }
