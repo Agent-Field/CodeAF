@@ -4353,6 +4353,15 @@ additional charges. The report retains the same date, model and owner filters,
 recorded model names, and unknown-price semantics. Older clients can ignore
 this optional field; older engines provide no Library breakdown.
 
+With hello `spend.report.provider`, each ledger line written by this engine
+records `provider`, the account road that answered the call (its source id,
+else its address's host, e.g. `openrouter.ai`), stamped by the transport per
+attempt whether or not a billing kind was stated. `spend.report` cells are
+then split by `provider` and carry it; lines written before, and mirrored or
+remote rows that did not carry it, have none and their cells omit it.
+`not_recorded` no longer lists `provider`. A provider card's month-to-date is
+the sum of its cells' `cost_usd` over `from` = the 1st of this month to today.
+
 
 ## sync methods
 

@@ -46,7 +46,11 @@ const (
 
 // SpendReportNotRecorded are the dimensions a spend screen may want and the
 // ledger does not hold, said on every answer so no client has to guess.
-var SpendReportNotRecorded = []string{"provider", "billing_source", "outcome", "crew"}
+var SpendReportNotRecorded = []string{"billing_source", "outcome", "crew"}
+
+// FeatureSpendReportProvider says spend.report cells carry provider when the
+// ledger lines recorded it, and not_recorded no longer lists it.
+const FeatureSpendReportProvider = "spend.report.provider"
 
 // SpendReportParams is spend.report's params: the ledger's filter, with from
 // and to required and at most 366 days apart. There is no paging.
@@ -58,14 +62,18 @@ type SpendReportParams struct {
 // subject. day is the day the ledger stored on the line. root is present only
 // on a task cell, because a task id alone repeats in every conversation.
 type SpendReportCell struct {
-	LibraryActivity string   `json:"library_activity,omitempty" enum:"learning,answers,unspecified"`
-	Day             string   `json:"day"`
-	Model           string   `json:"model,omitempty"`
-	Kind            string   `json:"kind,omitempty" enum:"agent,task,automation"`
-	Subject         string   `json:"subject,omitempty"`
-	Root            string   `json:"root,omitempty"`
-	Session         string   `json:"session,omitempty"`
-	Agent           string   `json:"agent,omitempty"`
+	LibraryActivity string `json:"library_activity,omitempty" enum:"learning,answers,unspecified"`
+	Day             string `json:"day"`
+	Model           string `json:"model,omitempty"`
+	Kind            string `json:"kind,omitempty" enum:"agent,task,automation"`
+	Subject         string `json:"subject,omitempty"`
+	Root            string `json:"root,omitempty"`
+	Session         string `json:"session,omitempty"`
+	Agent           string `json:"agent,omitempty"`
+	// Provider is which account road answered (a source id or a host such
+	// as "openrouter.ai"), absent where the ledger lines did not say (hello
+	// spend.report.provider).
+	Provider        string   `json:"provider,omitempty"`
 	Records         int      `json:"records"`
 	Calls           int      `json:"calls"`
 	TokensIn        int64    `json:"tokens_in"`
