@@ -49,6 +49,10 @@ const FeatureSpendReportWorkstream = "spend.report_workstream"
 // chat roles.start makes.
 const FeatureRolesSkills = "roles.skills"
 
+// FeatureRolesDayBudget names an engine whose roles keep day_budget_usd and
+// hold every chat of the role to it together.
+const FeatureRolesDayBudget = "roles.day_budget"
+
 // FeaturePluginsScopeUsedBy names an engine whose plugins.list rows carry
 // scope and used_by.
 const FeaturePluginsScopeUsedBy = "plugins.scope_used_by"
@@ -72,6 +76,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(RoleFromChatter); ok {
 		hello = withFeature(hello, FeatureRolesFromChat)
 		hello = withFeature(hello, FeatureRolesSkills)
+		hello = withFeature(hello, FeatureRolesDayBudget)
 	}
 	if _, ok := e.(RoleSpender); ok {
 		hello = withFeature(hello, FeatureRolesSpend)

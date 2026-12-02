@@ -230,6 +230,12 @@ func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
 			r.BudgetUSD = nil
 		}
 	}
+	if p.DayBudgetUSD != nil {
+		r.DayBudgetUSD = p.DayBudgetUSD
+		if *p.DayBudgetUSD == 0 {
+			r.DayBudgetUSD = nil
+		}
+	}
 	if p.Skills != nil {
 		r.Skills = nil
 		for _, name := range *p.Skills {

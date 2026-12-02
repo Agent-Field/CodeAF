@@ -21,6 +21,10 @@ type RoleSetup struct {
 	// Skills are the skills a chat started from this role turns on, by name
 	// (at most RoleSkillsMost). Hello roles.skills.
 	Skills []string `json:"skills,omitempty"`
+	// DayBudgetUSD caps what all of this role's chats spend in one local day
+	// together; a turn past it is refused before it starts. Hello
+	// roles.day_budget.
+	DayBudgetUSD *float64 `json:"day_budget_usd,omitempty"`
 }
 
 // RoleSkillsMost bounds a role's skill list.
@@ -45,6 +49,8 @@ type RolePatch struct {
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
 	// Skills replaces the role's skill list; [] clears it.
 	Skills *[]string `json:"skills,omitempty"`
+	// DayBudgetUSD sets the role's day budget; zero clears it.
+	DayBudgetUSD *float64 `json:"day_budget_usd,omitempty"`
 	// Reason is the person's own words for the change, kept on the role's
 	// history (at most 200 bytes).
 	Reason string `json:"reason,omitempty"`
@@ -94,6 +100,9 @@ func (s RoleSetup) Check() error {
 	}
 	if s.BudgetUSD != nil && (*s.BudgetUSD <= 0 || math.IsNaN(*s.BudgetUSD) || math.IsInf(*s.BudgetUSD, 0)) {
 		return Errorf(CodeBadParams, "budget_usd must be positive")
+	}
+	if s.DayBudgetUSD != nil && (*s.DayBudgetUSD <= 0 || math.IsNaN(*s.DayBudgetUSD) || math.IsInf(*s.DayBudgetUSD, 0)) {
+		return Errorf(CodeBadParams, "day_budget_usd must be positive")
 	}
 	if len(s.Skills) > RoleSkillsMost {
 		return Errorf(CodeBadParams, "a role turns on at most %d skills", RoleSkillsMost)

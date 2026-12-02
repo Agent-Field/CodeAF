@@ -3032,6 +3032,22 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 				return turn, nil
 			}
 		}
+		// A ROLE'S DAY BUDGET is held the same way: every chat of the role
+		// together, refused before the engine hears of the turn.
+		if _, roleLimit, chats := b.roleDayBudget(id); roleLimit > 0 {
+			spent, err := roleSpentToday(chats, now)
+			if err != nil {
+				return 0, appLedgerError(err)
+			}
+			if spent >= roleLimit {
+				if firstQuote != nil {
+					return 0, appwire.Errorf(appwire.CodeConflict, "the destination reached its role's day budget")
+				}
+				turn := b.roleDayRefused(a, live, text, clientID, spent, roleLimit)
+				b.locked(func() { a.failedShown = shown })
+				return turn, nil
+			}
+		}
 		// The agent's budget is bound again, so a raise for today ends at midnight.
 		if err := b.bindBudgetConn(id, live.conn); err != nil {
 			return 0, appEngineError(err)

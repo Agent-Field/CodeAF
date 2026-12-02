@@ -1,7 +1,9 @@
 package main
 
 import (
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -100,4 +102,72 @@ func roleSpendOver(query session.UsageQuery, chats map[string]bool) (appwire.Rol
 		out.CostUSD = &usd
 	}
 	return out, nil
+}
+
+// roleDayBudget is the role a chat belongs to (started from it, or a crew
+// copy of it) and that role's day budget; "" and 0 when it has none.
+func (b *appBackend) roleDayBudget(chat string) (role string, usd float64, chats map[string]bool) {
+	_ = b.crewLayer().read(func(f *appCrewLayerFile) {
+		for id, list := range f.RoleChats {
+			if slices.Contains(list, chat) {
+				role = id
+				break
+			}
+		}
+		if role == "" {
+			for key, m := range f.Members {
+				if _, agent, _ := strings.Cut(key, "/"); m != nil && agent == chat {
+					role = m.Role
+					break
+				}
+			}
+		}
+		r := f.Roles[role]
+		if r == nil || r.DayBudgetUSD == nil {
+			role = ""
+			return
+		}
+		usd = *r.DayBudgetUSD
+		chats = map[string]bool{}
+		for _, c := range f.RoleChats[role] {
+			chats[c] = true
+		}
+		for key, m := range f.Members {
+			if m != nil && m.Role == role {
+				_, agent, _ := strings.Cut(key, "/")
+				chats[agent] = true
+			}
+		}
+	})
+	return role, usd, chats
+}
+
+// roleSpentToday is what chats spent on now's local day.
+func roleSpentToday(chats map[string]bool, now time.Time) (float64, error) {
+	day := now.In(appLedgerZone()).Format(time.DateOnly)
+	query, err := appLedgerQuery(appwire.SpendLedgerFilter{From: day, To: day})
+	if err != nil {
+		return 0, err
+	}
+	out, err := roleSpendOver(query, chats)
+	if err != nil || out.CostUSD == nil {
+		return 0, err
+	}
+	return *out.CostUSD, nil
+}
+
+// roleDayRefused is a turn the role's day budget would not let start,
+// answered like the day cap's: it fails before it begins and its words wait.
+func (b *appBackend) roleDayRefused(a *appAgent, live *appLive, text, clientID string, spent, limit float64) uint64 {
+	turn := b.turns.Add(1)
+	words := "Role day budget reached · " + appUSD(spent) + " of " + appUSD(limit)
+	var id string
+	b.locked(func() {
+		id = a.view.ID
+		a.failed, a.failedKind, a.failedClient = text, appwire.ErrorBudget, clientID
+		a.view.Retryable = text != ""
+	})
+	live.box.Event(appwire.EventTurnStarted, appwire.TurnStarted{Agent: id, Turn: turn})
+	live.box.Event(appwire.EventTurnDone, appwire.TurnDone{Agent: id, Turn: turn, ClientID: clientID, OK: false, Error: words, ErrorKind: appwire.ErrorBudget})
+	return turn
 }
