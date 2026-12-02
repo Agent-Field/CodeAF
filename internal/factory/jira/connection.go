@@ -52,6 +52,21 @@ type Settings struct {
 	Zone string `json:"time_zone,omitempty"`
 	// Account is the connected account's display name.
 	Account string `json:"account,omitempty"`
+	// NoPRComment and NoMergeComment switch off the ticket comment when a
+	// job opens its pull request and when it merges. Zero is on, as before.
+	NoPRComment    bool `json:"no_pr_comment,omitempty"`
+	NoMergeComment bool `json:"no_merge_comment,omitempty"`
+}
+
+// WritesBack says whether ev's comment is switched on.
+func (s Settings) WritesBack(ev inbox.Event) bool {
+	switch ev.Kind {
+	case inbox.EventPROpened:
+		return !s.NoPRComment
+	case inbox.EventMerged:
+		return !s.NoMergeComment
+	}
+	return true
 }
 
 // Health is what the last reads said. It is read from the poll's own record
@@ -117,6 +132,10 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 	kept := Settings{Site: site, Email: email, JQL: jql, Zone: me.TimeZone, Account: me.DisplayName}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A reconnect keeps the person's write-back switches.
+	if was, ok := c.settings(); ok {
+		kept.NoPRComment, kept.NoMergeComment = was.NoPRComment, was.NoMergeComment
+	}
 	if err := keepToken(c.Profile, token); err != nil {
 		return Status{}, fmt.Errorf("%w: the token was not kept", ErrNotKept)
 	}
@@ -142,6 +161,28 @@ func (c *Connection) Disconnect() error {
 		return fmt.Errorf("%w: the token was not forgotten", ErrNotKept)
 	}
 	return nil
+}
+
+// SetWriteBack switches the pull-request and merge comments; nil keeps one.
+func (c *Connection) SetWriteBack(prLink, merged *bool) (Status, error) {
+	c.mu.Lock()
+	settings, ok := c.settings()
+	if !ok {
+		c.mu.Unlock()
+		return Status{}, errors.New("Jira is not connected")
+	}
+	if prLink != nil {
+		settings.NoPRComment = !*prLink
+	}
+	if merged != nil {
+		settings.NoMergeComment = !*merged
+	}
+	err := writePrivate(c.path(), settings)
+	c.mu.Unlock()
+	if err != nil {
+		return Status{}, ErrNotKept
+	}
+	return c.Status(), nil
 }
 
 // Status is the connection as it is kept now.
@@ -178,9 +219,12 @@ func (c *Connection) Replier() inbox.Replier { return liveReplier{c} }
 type liveReplier struct{ c *Connection }
 
 func (r liveReplier) Reply(ctx context.Context, key string, ev inbox.Event) error {
-	client, _, ok := r.c.client()
+	client, settings, ok := r.c.client()
 	if !ok {
 		return errors.New("Jira is not connected")
+	}
+	if !settings.WritesBack(ev) {
+		return nil
 	}
 	return Replier{Client: client}.Reply(ctx, key, ev)
 }

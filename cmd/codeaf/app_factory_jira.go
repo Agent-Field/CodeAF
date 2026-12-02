@@ -176,6 +176,20 @@ func (b *appBackend) FactoryJiraStatus(_ context.Context, id string) (appwire.Fa
 	return jiraWireStatus(id, host.jiraConnection().Status()), nil
 }
 
+var _ appwire.FactoryJiraWriteBacker = (*appBackend)(nil)
+
+func (b *appBackend) FactoryJiraWriteBack(_ context.Context, p appwire.FactoryJiraWriteBackParams) (appwire.FactoryJiraStatus, error) {
+	host, err := b.jiraHost(p.Factory)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, err
+	}
+	st, err := host.jiraConnection().SetWriteBack(p.PRLink, p.Merged)
+	if err != nil {
+		return appwire.FactoryJiraStatus{}, jiraWireError(err)
+	}
+	return jiraWireStatus(p.Factory, st), nil
+}
+
 func (b *appBackend) FactoryJiraDisconnect(_ context.Context, id string) (appwire.FactoryJiraStatus, error) {
 	host, err := b.jiraHost(id)
 	if err != nil {
@@ -199,6 +213,9 @@ func jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 		out.LastRead = &at
 	}
 	out.Week = st.Week
+	if st.Connected {
+		out.WriteBack = &appwire.JiraWriteBack{PRLink: !st.NoPRComment, Merged: !st.NoMergeComment}
+	}
 	for _, r := range st.Reads {
 		out.Reads = append(out.Reads, factory.SourceRead(r))
 	}

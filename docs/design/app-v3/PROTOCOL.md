@@ -887,6 +887,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.jira_connect` | `in.FactoryJiraConnectParams` | `FactoryJiraStatus` |
 | `factory.jira_disconnect` | `in.FactoryRef` | `FactoryJiraStatus` |
 | `factory.jira_status` | `in.FactoryRef` | `FactoryJiraStatus` |
+| `factory.jira_write_back` | `in.FactoryJiraWriteBackParams` | `FactoryJiraStatus` |
 | `factory.library` | `in.FactoryRef` | `FactoryLibrary` |
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
@@ -3144,6 +3145,13 @@ trouble?}`. `count` is how many entries the read listed. `new` is how many of
 them were jobs the factory did not hold before. `trouble` holds the failure's
 few words for a read that failed. A source with no recorded read has no
 `reads`.
+
+Hello `factory.jira_write_back` adds `write_back:{pr_link, merged}` to a
+connected `factory.jira_status`. It also adds `factory.jira_write_back
+{factory, pr_link?, merged?}`, which turns on or off the ticket comment for a
+job's pull request link and the comment for its merge. Omitted fields keep
+their current values. Both comments start on. A reconnect keeps both settings.
+Questions and stuck notices are still posted.
 
 An engine whose hello carries `factory.source_week` sends `week` on the same
 rows: `{start, reads, listed, jobs, waiting}` for the UTC week that starts on
