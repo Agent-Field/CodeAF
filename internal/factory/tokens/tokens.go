@@ -425,6 +425,12 @@ func (t Token) valid() error {
 		}
 		return nil
 	}
+	if t.Operator && t.AccessLink && t.Token == "" {
+		raw, err := hex.DecodeString(t.TokenHash)
+		if err == nil && len(raw) == sha256.Size {
+			return nil
+		}
+	}
 	if t.Token == "" || strings.TrimSpace(t.Token) != t.Token || strings.ContainsAny(t.Token, " \t\r\n") {
 		return errors.New("access token must contain no whitespace")
 	}

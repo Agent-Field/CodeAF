@@ -2,7 +2,9 @@
 
 ## start a new organization — create an organization, name it, and say what it does
 
-There is no hosted account and no plan to pick. An organization is a server someone runs with `codeaf factory serve`; you sign in to it in the desktop app (**Sign in to WorkAF**: a passkey first, then a password, then GitHub, as the server takes them).
+Open **Spaces**, choose **Create an organization**, enter its name, and choose **Create organization**. The desktop app starts the organization on this computer and signs you in as its first owner. The app brings the same organization back when you reopen it. To add a computer for running work, open **Factory › Computers** and choose **Add this computer**.
+
+For an organization that already runs on a server, use **Join an organization** with an invitation or its address. Its sign-in page offers a passkey, password, or GitHub according to what that server supports.
 
 The first time the operator signs in to an organization nobody has set up, the app opens **Start your organization**:
 

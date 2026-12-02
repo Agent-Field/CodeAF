@@ -518,6 +518,9 @@ type Factory interface {
 }
 
 func withFactoryFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(LocalOrganizationCreator); ok {
+		hello = withFeature(hello, FeatureOrgCreateLocal)
+	}
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactory)
 		hello = withFeature(hello, FeatureFactoryPlanFilesAnswer)
