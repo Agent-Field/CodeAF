@@ -5798,3 +5798,29 @@ and an absent field means unknown.
   catalog skill that owns the name (never a shadowed copy) as `{name,
   source, skill_md, files, more?}`. `files` lists regular files relative to
   the skill folder, at most 200. Symbolic links are never followed.
+- `skills.org_catalog_total`: the organization skill catalog carries
+  `total`, the number of skills across all pages.
+- `devices.os_version`: this computer's own row on `devices.list` carries
+  `os_version`, the release as the system names it (macOS `sw_vers`, Linux
+  os-release `PRETTY_NAME`). It is absent when that can't be read.
+- `org.people_email`: `factory.people[].email` is the address the person was
+  invited at, taken from the invite they joined through. Only the
+  organization's operator receives it.
+- `crews.messages`: local crews carry `messages`, the number of messages
+  (notes, directives, the person speaking, questions and answers) the crew's
+  retained log holds.
+- `plugins.list_capabilities`: `plugins.list` rows carry `capabilities: [{id,
+  phrase, acts, state}]`. These are the connector's declared capabilities
+  with the person's answer for each, without describe's tool lists.
+- `knowledge.edit_accept`: `knowledge.edit` takes `accept: true`. It accepts
+  the learned page at the revision the edit wrote and answers `{revision,
+  accepted}`. The edit is saved first. If acceptance is refused because the
+  page changed again or holds an unresolved conflict, the call fails and the
+  edit stays.
+- `workstream_review_on`: workstreams carry `review_on` (YYYY-MM-DD), but only
+  for a reader with a role on them. `factory.org_workstream_update` takes
+  `review_on`, where `""` clears it. Anyone who may edit the workstream may
+  set it.
+- `requestable_disposition`: requestable workstream rows carry `disposition`,
+  using the same rule as the send. `person` means it lands with `receiver`.
+  `everyone` means it goes up for anyone in the workstream.
