@@ -5767,3 +5767,9 @@ Library chat lessons (hello `knowledge.session_lessons`, L05).
 | method | params | result |
 |---|---|---|
 | `knowledge.session_lessons` | `{session}` | `[{page, title, claim, text, ts?}]`: every published claim whose evidence cites that chat, across all pages, sorted by page then claim |
+
+Relay storage meter (hello `sync.storage_bytes`). `sync.get` `sync.storage`
+gains `used_bytes` and `limit_bytes`: the relay's last stats answer
+(`stored_bytes`, `limit_bytes`) for this account, saved with the storage
+reading. Either is absent when the relay never reported it; the desk shows
+"1.2 of 5 GB" only when both are present.
