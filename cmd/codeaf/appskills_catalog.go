@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/skills"
 )
@@ -87,7 +88,8 @@ func (b *appBackend) SkillRead(name string) (appwire.PersonalSkill, error) {
 		if err != nil {
 			return appwire.PersonalSkill{}, appEngineError(err)
 		}
-		return appwire.PersonalSkill{Name: skill.Name, Source: skill.Root, SkillMD: read.SkillMD, Files: read.Files, FileSizes: read.Sizes, More: read.More}, nil
+		return appwire.PersonalSkill{Name: skill.Name, Source: skill.Root, SkillMD: read.SkillMD, Files: read.Files, FileSizes: read.Sizes, More: read.More,
+			Uses: skills.UsesOf(config.ProfileDir(), skill.Name)}, nil
 	}
 	return appwire.PersonalSkill{}, appwire.Errorf(appwire.CodeNotFound, "there is no skill %s", name)
 }

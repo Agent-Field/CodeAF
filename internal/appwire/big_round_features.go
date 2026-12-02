@@ -64,6 +64,9 @@ const FeatureSettingsFollowFocus = "settings.follow_focus"
 // answers file_sizes beside files.
 const FeatureSkillsPersonalFileSizes = "skills.personal_file_sizes"
 
+// FeatureSkillsUses names an engine whose skills.personal_read answers uses.
+const FeatureSkillsUses = "skills.uses"
+
 // FeatureSearchMessageWorkstream names an engine whose personal message hits
 // in search.all carry the chat's project mark as workstream.
 const FeatureSearchMessageWorkstream = "search.message_workstream"
@@ -96,6 +99,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(PersonalSkillReader); ok {
 		hello = withFeature(hello, FeatureSkillsPersonalFileSizes)
+		hello = withFeature(hello, FeatureSkillsUses)
 	}
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureSettingsFollowFocus)

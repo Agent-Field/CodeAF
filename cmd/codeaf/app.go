@@ -73,6 +73,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/shell"
+	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/store"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -3452,6 +3453,9 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 					notice.NoticeKind = event.NoticeKind
 				}
 				notice.Skills = append([]string(nil), event.Skills...)
+				if len(event.Skills) > 0 {
+					_ = skills.NoteUses(config.ProfileDir(), event.Skills, id, b.now())
+				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
