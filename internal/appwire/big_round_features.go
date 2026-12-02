@@ -136,6 +136,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Crewer); ok {
 		hello = withFeature(hello, FeatureCrewsMessages)
 	}
+	if _, ok := e.(CrewSeater); ok {
+		hello = withFeature(hello, FeatureCrewsProposeSeat)
+	}
 	if _, ok := e.(DeviceManager); ok {
 		hello = withFeature(hello, FeatureDevicesOSVersion)
 	}

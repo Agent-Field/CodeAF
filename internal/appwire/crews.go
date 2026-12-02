@@ -905,10 +905,22 @@ var crewMethods = map[string]method{
 		return done(c.CrewUnlink(p.ID, p.Item))
 	}),
 	"crews.propose": crewCall("crews.propose", func(c Crewer, p struct {
-		Agent string `json:"agent"`
+		Agent string   `json:"agent"`
+		Seat  []string `json:"seat,omitempty"`
+		Goal  string   `json:"goal,omitempty"`
 	}) (*Empty, error) {
 		if strings.TrimSpace(p.Agent) == "" {
 			return nil, Errorf(CodeBadParams, "crews.propose needs an agent")
+		}
+		// Seat names saved roles: the proposal is built from them, with no
+		// model asked (hello crews.propose.seat). An engine without it says so
+		// rather than asking its model for a crew the person did not name.
+		if len(p.Seat) > 0 {
+			seater, ok := c.(CrewSeater)
+			if !ok {
+				return nil, Errorf(CodeUnknownMethod, "this engine cannot seat saved roles in a crew proposal; update codeaf")
+			}
+			return done(seater.CrewProposeSeat(p.Agent, p.Seat, p.Goal))
 		}
 		return done(c.CrewPropose(p.Agent))
 	}),
@@ -1037,4 +1049,15 @@ func crewsResult(crews []Crew) *CrewsResult {
 	}
 	n := len(seen)
 	return &CrewsResult{Crews: nonNil(crews), Agents: &n}
+}
+
+// FeatureCrewsProposeSeat names an engine whose crews.propose takes seat: the
+// saved roles the person named, built into the proposal with no model asked,
+// and whose app conversations carry the crew_propose tool that raises the
+// same card.
+const FeatureCrewsProposeSeat = "crews.propose.seat"
+
+// CrewSeater is an engine that builds a crew proposal from saved roles.
+type CrewSeater interface {
+	CrewProposeSeat(agent string, seat []string, goal string) error
 }
