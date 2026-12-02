@@ -52,7 +52,9 @@ func (h *Handler) requestableWorkstreams(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 		one := api.RequestableWorkstream{ID: ws.ID, Name: ws.Name, Parent: ws.Parent, In: v.canSee(ws)}
-		if o := taskDefaultOwner(ws); o.Kind == factory.TaskOwnerPerson {
+		o, disposition := h.requestRecipient(ws)
+		one.Recipient = disposition
+		if o.Kind == factory.TaskOwnerPerson {
 			one.Receiver = &factory.PersonRef{ID: o.ID, Name: nameOf(o.ID)}
 		}
 		out.Workstreams = append(out.Workstreams, one)
@@ -61,6 +63,25 @@ func (h *Handler) requestableWorkstreams(w http.ResponseWriter, r *http.Request)
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	h.write(w, http.StatusOK, out)
+}
+
+// requestRecipient is who a request into ws goes to, and how the read names
+// that (EP5): the saved owner of incoming work while they are still a member
+// who can see ws ("person"); Everyone when that is the rule ("everyone"); and
+// Everyone, said plainly as "none", when the saved owner can no longer take
+// it. Delivery and the requestable read both ask this, so the read never
+// names someone a request would not reach. Tasks already made keep their
+// owners.
+func (h *Handler) requestRecipient(ws factory.OrgWorkstream) (factory.TaskOwner, string) {
+	o := taskDefaultOwner(ws)
+	if o.Kind != factory.TaskOwnerPerson {
+		return o, api.RecipientEveryone
+	}
+	handle := factory.NormalizeHandle(o.ID)
+	if !h.isMember(handle) || !h.viewerOf(handle).canSee(ws) {
+		return factory.TaskOwner{Kind: factory.TaskOwnerEveryone}, api.RecipientNone
+	}
+	return o, api.RecipientPerson
 }
 
 func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +115,7 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 			source, from.WS, from.WSName = src, src.ID, src.Name
 		}
 	}
-	incoming := taskDefaultOwner(ws)
+	incoming, _ := h.requestRecipient(ws)
 	if incoming.Kind == factory.TaskOwnerPerson {
 		incoming.Name = nameOf(incoming.ID)
 	}

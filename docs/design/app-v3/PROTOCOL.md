@@ -1922,6 +1922,14 @@ The task `from_task` in `from_ws` gains "Sent a request to <workstream>: <title>
 answers 201 `{id, ws, ws_name, title, owner, task?}`, the whole task only to someone in
 the workstream.
 
+Effective request recipient (hello `request_recipient`, EP5): each requestable row
+also carries `recipient: "person" | "everyone" | "none"`. `person`: `receiver` takes
+it. `everyone`: the workstream's rule is Everyone. `none`: the saved owner of
+incoming work has left the organization or can no longer see the workstream, so a
+request lands with Everyone and no one in particular; `receiver` is absent. The
+read and `factory.org_workstream_request` use the same check, so the read never
+names someone a request would not reach. Tasks already made keep their owners.
+
 Invites (workstreams v2, J4 and J7; hello word `org_invites`). `factory.org_invites {}` `GET /v1/invites`
 lists the organization's invites, each with `id`, `ref` ("invite:<id>", the name the person goes by before
 joining), `email`, `name`, `team`, `team_name`, `workstreams`, `workstream_names`, `state` ("invited",

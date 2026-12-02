@@ -125,7 +125,17 @@ type RequestableWorkstream struct {
 	Parent   string             `json:"parent,omitempty"`
 	In       bool               `json:"in"`
 	Receiver *factory.PersonRef `json:"receiver,omitempty"`
+	// Recipient is how a request lands: "person" (Receiver takes it),
+	// "everyone" (the workstream's rule), or "none" (the saved owner can no
+	// longer take it, so it lands with Everyone and no one in particular).
+	Recipient string `json:"recipient" enum:"person,everyone,none"`
 }
+
+const (
+	RecipientPerson   = "person"
+	RecipientEveryone = "everyone"
+	RecipientNone     = "none"
+)
 
 // RequestableWorkstreams is GET /v1/workstreams/requestable.
 type RequestableWorkstreams struct {

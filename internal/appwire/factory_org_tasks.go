@@ -103,6 +103,10 @@ const FeatureOrgWorkstreamTaskDelete = "org_workstream_task_delete"
 // FeatureOrgWorkstreamRequests is their hello word.
 const FeatureOrgWorkstreamRequests = "org_workstream_requests"
 
+// FeatureRequestRecipient: requestable rows carry recipient
+// (person|everyone|none), from the same check request delivery uses.
+const FeatureRequestRecipient = "request_recipient"
+
 // OrgTaskRequestParams is a request into ws: a title, the words, and the task
 // of the caller's own it came from (from_ws, from_task), which gains one line.
 type OrgTaskRequestParams struct {
@@ -314,6 +318,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgTaskCrewDoer)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDelete)
 		hello = withFeature(hello, FeatureOrgWorkstreamRequests)
+		hello = withFeature(hello, FeatureRequestRecipient)
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)
 		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
 		hello = withFeature(hello, FeatureAfiTurnEffects)
