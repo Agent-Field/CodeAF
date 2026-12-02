@@ -666,13 +666,16 @@ func (h *Handler) myWelcome(w http.ResponseWriter, r *http.Request) {
 	}
 	h.settleInvites(r)
 	row, ok := h.welcomeRow(handle)
-	if !ok || !row.Invite.WelcomeSeen.IsZero() {
+	if !ok {
 		h.write(w, http.StatusOK, out)
 		return
 	}
+	// Got it ends the line, never the record of how the caller came in.
 	wire := h.inviteWire(row, h.now())
-	out.Show, out.InvitedBy, out.InvitedByName = true, row.InvitedBy, h.personNames()(row.InvitedBy)
+	out.Show, out.InvitedBy, out.InvitedByName = row.Invite.WelcomeSeen.IsZero(), row.InvitedBy, h.personNames()(row.InvitedBy)
 	out.Workstreams, out.WorkstreamNames, out.Team, out.TeamName = wire.Workstreams, wire.WorkstreamNames, wire.Team, wire.TeamName
+	joined := row.Invite.Settled.UTC()
+	out.JoinedAt = &joined
 	h.write(w, http.StatusOK, out)
 }
 

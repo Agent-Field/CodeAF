@@ -39,3 +39,17 @@ func TestSearchAllSearchedIsAnnouncedAndSurvivesTheByteBudget(t *testing.T) {
 		t.Fatalf("searched counts after the byte budget: %+v", out.Groups)
 	}
 }
+
+// The lasting invite provenance rides factory.org_welcome, so only an engine
+// that reaches organizations announces it.
+func TestOrgWelcomeProvenanceIsAnnouncedOnlyWithOrganizations(t *testing.T) {
+	if h := withOnboardSearchFeatures(Hello{}, &fakeEngine{}); slices.Contains(h.Features, FeatureOrgWelcomeProvenance) {
+		t.Fatalf("an engine with no organizations announced %v", h.Features)
+	}
+	if h := withOnboardSearchFeatures(Hello{}, &factoryEngine{}); slices.Contains(h.Features, FeatureOrgWelcomeProvenance) {
+		t.Fatalf("a factory engine with no organization calls announced %v", h.Features)
+	}
+	if h := withOnboardSearchFeatures(Hello{}, &orgTaskActionEngine{}); !slices.Contains(h.Features, FeatureOrgWelcomeProvenance) {
+		t.Fatalf("an organization engine did not announce %s: %v", FeatureOrgWelcomeProvenance, h.Features)
+	}
+}

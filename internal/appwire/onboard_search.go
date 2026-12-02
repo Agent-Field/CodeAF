@@ -19,11 +19,21 @@ const FeatureFactoryAccessModelAccess = "factory.access_check.model_access"
 // organization group) leaves it out.
 const FeatureSearchAllSearched = "search.all.searched"
 
+// FeatureOrgWelcomeProvenance is announced when factory.org_welcome carries
+// how the caller came in after Got it: invited_by, the invite's workstreams
+// and team, and joined_at, with show false. joined_at is the server's proof:
+// a server older than the lasting provenance omits it and answers nothing
+// after Got it.
+const FeatureOrgWelcomeProvenance = "factory.org_welcome.provenance"
+
 // withOnboardSearchFeatures announces the onboarding and search facts this
 // engine serves.
 func withOnboardSearchFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryAccessModelAccess)
+		if _, ok := e.(FactoryOrg); ok {
+			hello = withFeature(hello, FeatureOrgWelcomeProvenance)
+		}
 	}
 	if _, ok := e.(Tidier); ok {
 		hello = withFeature(hello, FeatureSearchAllSearched)
