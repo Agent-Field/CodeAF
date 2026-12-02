@@ -5421,6 +5421,14 @@ preferred first, from the server's `/v1/about`; absent means GitHub only);
 `factory.people`'s rows' `kind`. `factory.me`'s `invite_available` no longer
 needs GitHub.
 
+WHOSE MODEL ACCESS (hello `factory.access_check.model_access`).
+`factory.access_check`'s `factory.model_access` says whose model access agents
+in the invited organization's projects use: `"organization"` when its server
+runs them with the model keys the operator set there, `"member"` when each
+runs on the driving member's own engine and key. Only a link the factory
+matched carries it, never with any part of a key; an unmatched link, or a
+factory older than the field, omits it, and the desk draws no Models row.
+
 THE DEVICE TOKEN. A sign-up, a reset, a change, and a sign-in without a
 valid one hand this machine the organization's device token, but only when the
 engine asks (`want_device`), and it asks only while the app's core has said

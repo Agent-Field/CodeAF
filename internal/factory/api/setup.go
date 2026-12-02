@@ -102,7 +102,20 @@ type AccessFactory struct {
 	// "password", "github". A server older than password accounts omits it,
 	// which a client reads as GitHub only.
 	SignIn []string `json:"sign_in,omitempty"`
+	// ModelAccess says whose model access agents in this organization's
+	// projects use: "organization" when its server runs them with the model
+	// keys the operator set there, "member" when each runs on the driving
+	// member's own engine and key. Only a link that matched carries it, and
+	// never a character of a key. A server older than this field omits it.
+	ModelAccess string `json:"model_access,omitempty" enum:"organization,member"`
 }
+
+// The values AccessFactory.ModelAccess may hold.
+const (
+	ModelAccessOrganization = "organization"
+	ModelAccessMember       = "member"
+)
+
 type FactoryAccessRequest struct {
 	Link string `json:"link"`
 	// check only reads or polls; it never starts a sign-in. A factory advertises
