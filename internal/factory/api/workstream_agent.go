@@ -92,14 +92,18 @@ type AgentEntry struct {
 	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Seq        int                   `json:"seq"`
-	At         string                `json:"at"`
-	Kind       string                `json:"kind" jsonschema:"enum=person,enum=agent,enum=step,enum=note,enum=cards"`
-	By         string                `json:"by,omitempty"`
-	Text       string                `json:"text"`
-	Tool       string                `json:"tool,omitempty"`
-	Failed     bool                  `json:"failed,omitempty"`
-	Turn       string                `json:"turn,omitempty"`
+	// Read are the rows (tasks, files, decisions, workstreams) the agent's
+	// tools read since its last reply in this turn, on an agent line only:
+	// the union over a conversation is its "Read" list (hello afi_read_rows).
+	Read   []replyrefs.Reference `json:"read,omitempty"`
+	Seq    int                   `json:"seq"`
+	At     string                `json:"at"`
+	Kind   string                `json:"kind" jsonschema:"enum=person,enum=agent,enum=step,enum=note,enum=cards"`
+	By     string                `json:"by,omitempty"`
+	Text   string                `json:"text"`
+	Tool   string                `json:"tool,omitempty"`
+	Failed bool                  `json:"failed,omitempty"`
+	Turn   string                `json:"turn,omitempty"`
 	// Cards is a cards line's proposal.
 	Cards *AgentCards `json:"cards,omitempty"`
 	// Took is the seq of the cards line a note says was added: a cards line

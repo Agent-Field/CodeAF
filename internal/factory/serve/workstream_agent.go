@@ -774,6 +774,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			if kind == api.AgentEntryAgent {
 				door.refMu.Lock()
 				entry.References = door.refs.Match(text)
+				entry.Read = door.newlyRead()
 				door.refMu.Unlock()
 			}
 			h.addAgentEntry(seat, entry)
@@ -986,6 +987,8 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 type agentDoor struct {
 	refMu      sync.Mutex
 	refs       replyrefs.List
+	// readSent is how many of refs an agent line has already listed as read.
+	readSent int
 	h          *Handler
 	id         string
 	asker      string
@@ -1065,6 +1068,21 @@ func (w *taskWrites) list() []string {
 
 // viewer is the asker as the access core sees them now: their teams are read
 // again on every call, so a membership taken away mid-answer counts.
+// agentReadMost bounds one line's read list; the rest ride the next line.
+const agentReadMost = 64
+
+// newlyRead is the rows observed since the last agent line listed them. The
+// caller holds refMu.
+func (d *agentDoor) newlyRead() []replyrefs.Reference {
+	if d.readSent >= len(d.refs) {
+		return nil
+	}
+	end := min(len(d.refs), d.readSent+agentReadMost)
+	out := append([]replyrefs.Reference{}, d.refs[d.readSent:end]...)
+	d.readSent = end
+	return out
+}
+
 func (d *agentDoor) viewer() wsViewer {
 	v := d.h.viewerOf(d.asker)
 	v.Solo = d.h.mode() == api.FactorySolo

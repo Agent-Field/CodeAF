@@ -105,6 +105,9 @@ const FeatureOrgWorkstreamRequests = "org_workstream_requests"
 
 // FeatureRequestRecipient: requestable rows carry recipient
 // (person|everyone|none), from the same check request delivery uses.
+// FeatureAfiReadRows advertises read[] on the workstream agent's reply lines.
+const FeatureAfiReadRows = "afi_read_rows"
+
 const FeatureRequestRecipient = "request_recipient"
 
 // FeatureTaskRepo: organization task reads carry repo, the repository the
@@ -327,6 +330,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)
 		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
 		hello = withFeature(hello, FeatureAfiTurnEffects)
+		hello = withFeature(hello, FeatureAfiReadRows)
 		hello = withFeature(hello, FeatureAfiTaskPolicy)
 		hello = withFeature(hello, FeatureAfiSpendPolicy)
 		hello = withFeature(hello, FeatureAfiReplyPreferences)

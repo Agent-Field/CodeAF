@@ -5793,3 +5793,9 @@ agent words, newest 24000 bytes, go to the model with the brief. The estimate
 prices that whole prompt and `roles.build {estimate, approve}` spends only
 after the person approves it, as before. A chat this computer does not hold
 answers `not_found`.
+
+Afi read rows (hello `afi_read_rows`, A07). An `agent` line of the workstream
+agent's conversation carries `read: [{kind, id, title}]`, the tasks, files,
+decisions and workstreams its tools read since its previous reply in that turn
+(at most 64 a line; the rest ride the next). The union over the conversation
+is its "Read N" list beside "Made here".
