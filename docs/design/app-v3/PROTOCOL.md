@@ -6076,3 +6076,14 @@ Entries for hello words added by lane w4. Append below this line only.
   spend and `median_ms` is the median length of a run's latest round (absent
   when none kept its start). A factory that predates it leaves both absent;
   an empty window leaves `step_stats` absent beside `step_stats_days`.
+- Hello `org_chat_run_on`: `factory.org_workstream_chat_new` takes an optional
+  `run_on`: `"server"` (the same as leaving it out) or `"runner:<id>"`, where
+  `<id>` is the `id` of one of the caller's own runners as `GET /v1/runners`
+  answers them. The chat keeps it, and the create answer and each row of
+  `factory.org_workstream_chats` carry `run_on: "runner:<id>"`; it is absent
+  for a chat on the server. Any other spelling, a runner that is not
+  registered, or someone else's runner answers `bad_params` (422). A
+  project whose agent read scope restricts its sources answers 409
+  `Project agent read scopes require server-run agents.`, as a driver's hand
+  does. The chat's sharing, the workstream's budget and the space's limit are
+  unchanged.

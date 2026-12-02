@@ -83,6 +83,10 @@ type AgentChat struct {
 	// Model is the model chosen when the chat was made, absent for the
 	// server's. Hello org_chat_model.
 	Model string `json:"model,omitempty"`
+	// RunOn is "runner:<id>" when the chat's person chose to run it on one
+	// of their own computers, absent when it runs on the server. Hello
+	// org_chat_run_on.
+	RunOn string `json:"run_on,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
@@ -124,7 +128,17 @@ type AgentChatNew struct {
 	// server's model route rules still decide whether a turn may use it.
 	// Hello org_chat_model.
 	Model string `json:"model,omitempty"`
+	// RunOn is where the chat runs: "server" (or "") for the organization's
+	// server, or "runner:<id>" for one of the caller's own registered
+	// runners. Hello org_chat_run_on.
+	RunOn string `json:"run_on,omitempty"`
 }
+
+// ChatRunOnServer and ChatRunOnRunnerPrefix spell AgentChatNew.RunOn.
+const (
+	ChatRunOnServer       = "server"
+	ChatRunOnRunnerPrefix = "runner:"
+)
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
