@@ -55,12 +55,13 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create draft page | knowledgePageCreate | knowledge.pages.create | work_library draft (Personal) | W |
-| Edit or rename page | knowledgeEdit / knowledgeRename | knowledge.edit / knowledge.rename | work_library edit (Personal drafts); NONE for rename or published edits | W |
+| Edit or rename page | knowledgeEdit / knowledgeRename | knowledge.edit / knowledge.rename | work_library read, edit (drafts and published) and rename (Personal) | W |
 | Publish page | knowledgePagePublish | knowledge.pages.publish | work_library publish (Personal, with approval) | A |
-| Accept/reject learned | knowledgeReview | knowledge.review | NONE | W/A (depending on whether it deletes data) |
+| Accept/reject learned | knowledgeReview | knowledge.review | work_library review (Personal; accepted/not_right or Accept all) | W |
 | Create collection | knowledgeCollectionCreate | knowledge.collections.create | work_library create_collection (Personal) | W |
-| Ask Library | knowledgeRecall / knowledgeRecallApproved | knowledge.recall | NONE (separate recall context exists) | A for priced recall |
-| Delete or settle page | knowledgeDelete / knowledgeSettle | knowledge.delete / knowledge.settle | NONE | A |
+| Edit collection topics or move pages | knowledgeTopicsUpdate | knowledge.topics.update | work_library edit_collection (Personal; topic rename and page moves within the collection) | W |
+| Ask Library | knowledgeRecall / knowledgeRecallApproved | knowledge.recall_estimate / knowledge.recall_approved | work_library ask (Personal; priced approval shows the answer and source links on the card) | A |
+| Delete or settle page | knowledgeDelete / knowledgeSettle | knowledge.delete / knowledge.settle | work_library delete / settle (Personal; approval cards) | A |
 
 ## Factory
 
