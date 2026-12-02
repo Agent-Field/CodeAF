@@ -2,6 +2,29 @@
 
 Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A means approval required for destructive actions, spending, permission changes, or model changes. Existing scoped tools count as partial until the same user-facing write is verified. Desk additions through `ea3c00effb` are included. NONE means BUILD. RPC labels described as families still need field-level verification. This is the baseline for the requested domains. Additional desktop surfaces such as Canvas, devices and integrations still need enumeration before app-wide parity can be claimed.
 
+## Ask mode
+
+The screen supplies the intent and destination. The listed arguments select a creation proposal in the Desktop Afi conversation. The card applies the displayed draft only when the viewer approves it. The split card uses the existing Personal and organization subtask creation routes.
+
+| Ask intent | Afi tool and arguments | Approval card | Status |
+|---|---|---|---|
+| project | `work_workstream_propose` | Project card, Create | Existing |
+| tasks | `work_task_add`, `approval=true` | Create tasks, with each task and its details | Desk proposal |
+| split-task | `work_split_task_propose` | Keep each row or Keep all | Desk and organization task stores |
+| job | `work_factory`, `action=create` | Factory job proposal | Existing Backlog creation approval |
+| split-job | `work_factory`, `action=split` | Create jobs, with each proposed Backlog job | Factory must support parent lineage |
+| order | `work_order`, `action=create`, `approval=true` | Create standing order with schedule, instructions and cap | Desk proposal. Creates a draft that remains switched off |
+| pipeline | `work_factory_setup`, `action=create_pipeline` | Create pipeline with ordered steps | Creates a new named pipeline in the Factory library |
+| trigger | `work_factory_setup`, `action=create_route` or `action=add_trigger` | Create trigger or Add the trigger | Appends a routing rule or adds an AgentField source trigger |
+| crew | `work_crew` | Create crew with name and goal | Personal, through the New crew control |
+| team | `work_org`, `action=team_create` | Team creation approval, with any requested members | Existing organization approval, extended to add people |
+| chat | `work_chat`, `action=create`, `approval=true` | Create chat with destination | Desk proposal. Creates an empty chat |
+| page | `work_library`, `action=draft`, `approval=true` | Create page with collection and draft text | Desk proposal in Personal |
+| collection | `work_library`, `action=create_collection`, `approval=true` | Create collection | Desk proposal in Personal |
+| role | `work_role` | Create role with instructions and optional budget | Creates a role in the Personal Library |
+| skill | `work_skill` | Create skill with description and instructions | Creates a skill in the Personal Library |
+| setup | `work_first_day_propose` | First-day card, Create | Existing project and first-plan approval |
+
 ## Projects
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
