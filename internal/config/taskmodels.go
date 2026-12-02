@@ -68,6 +68,16 @@ func routeOneModel(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		return crewroute.Decision{}, &crewroute.NoEligibleError{Seat: crewroute.Worker, Mode: crewroute.ModeOne,
 			Action: "choose the one model for every task, or switch Task models back to Auto"}
 	}
+	return routeFixedCrew(profileDir, ask, one)
+}
+
+// RoutePinnedCrew admits a task on the conversation's pinned model while
+// retaining the normal crew spending checks.
+func RoutePinnedCrew(profileDir, model string, task crewroute.Task) (crewroute.Decision, error) {
+	return routeFixedCrew(profileDir, CrewAsk{Task: task}, CrewPin{Model: model})
+}
+
+func routeFixedCrew(profileDir string, ask CrewAsk, one CrewPin) (crewroute.Decision, error) {
 	providers := CrewProvidersAt(profileDir)
 	route := resolveCrewPin(one, providers)
 	// THE ONE MODEL IS NOT PUT ON TRIAL. Auto may send a task's first call to

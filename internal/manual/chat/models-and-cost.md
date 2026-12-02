@@ -621,8 +621,14 @@ and only when nothing answers, the conversation model.
 
 ## The crew — which models a task runs on, and /crew
 
+When a conversation opens with a saved default model or `CODEAF_MODEL`,
+that choice pins its text calls, including the task worker, planner, checker
+and auxiliary calls. A saved default takes precedence over `CODEAF_MODEL`.
+Task and daily spending limits still apply.
+
 The crew is three seats: the **worker** that does the work, the **planner** that
-structures it, and the **checker** that reads the result. **By default all three are auto.**
+structures it, and the **checker** that reads the result. With no default model
+pin, all three start in Auto.
 codeaf picks each seat for each task: it reads what kind of work the task is — a
 **bugfix**, a **complex fix**, **open-ended** work, or **other** — and picks the model for
 each seat from what its catalog row says about it, weighed against what the model costs.

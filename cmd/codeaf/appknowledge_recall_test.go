@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -61,13 +62,19 @@ func callQuotedRecall(t *testing.T, b *appBackend, method string, p any) (any, e
 }
 
 func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
+	// The Studio log recorded an empty answer and the usage/finish fields,
+	// which are reproduced here as the provider response envelope.
+	exhausted, err := os.ReadFile("testdata/quoted-recall/studio-reasoning-exhausted.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var paid atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/models":
-			_, _ = io.WriteString(w, `{"data":[{"id":"fixture/recall","name":"Fixture","context_length":65536,"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
-		case "/models/fixture/recall/endpoints":
+			_, _ = io.WriteString(w, `{"data":[{"id":"deepseek/deepseek-v4.1-flash","name":"Fixture","context_length":65536,"supported_parameters":["reasoning"],"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
+		case "/models/deepseek/deepseek-v4.1-flash/endpoints":
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}}`)
 		case "/chat/completions":
 			paid.Add(1)
@@ -75,13 +82,26 @@ func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
 			if strings.Contains(string(body), "9443") {
 				t.Error("unselected page was sent to the provider")
 			}
-			_, _ = io.WriteString(w, `{"id":"fixture","model":"fixture/recall","choices":[{"message":{"role":"assistant","content":"{\"answer\":\"Port 8443.\",\"abstain\":false,\"citations\":[{\"page\":\"relay\",\"section_id\":\"s1\",\"quote\":\"The relay listens on port 8443.\"}]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":0.00011}}`)
+			var request struct {
+				Messages  []struct{ Content string }
+				Reasoning struct{ Enabled *bool }
+			}
+			if err := json.Unmarshal(body, &request); err != nil {
+				t.Error(err)
+			} else if len(request.Messages) == 0 || !strings.Contains(request.Messages[0].Content, `"quote":`) {
+				t.Error("recall prompt must name the quote JSON key in its output example")
+			}
+			if request.Reasoning.Enabled == nil || *request.Reasoning.Enabled {
+				_, _ = w.Write(exhausted)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"fixture","model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"role":"assistant","content":"\u0060\u0060\u0060json\n{\"answer\":\"Port 8443.\",\"abstain\":false,\"citations\":[{\"page\":\"relay\",\"section_id\":\"s1\",\"quote\":\"The relay listens on port 8443.\"}]}\n\u0060\u0060\u0060"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":0.00011}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer endpoint.Close()
-	b := setUpQuotedRecall(t, endpoint.URL, "fixture", "fixture/recall")
+	b := setUpQuotedRecall(t, endpoint.URL, "fixture", "deepseek/deepseek-v4.1-flash")
 	var current atomic.Int64
 	current.Store(time.Now().UnixNano())
 	b.now = func() time.Time { return time.Unix(0, current.Load()) }
@@ -110,7 +130,7 @@ func TestQuotedRecallBindsQuestionScopeAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := out.(*appwire.RecallResult)
-	if result.Model != "fixture/recall" || len(result.Citations) != 1 || result.Citations[0].Page != "relay" || result.Citations[0].SectionID != "s1" || result.Citations[0].Section != "Port" {
+	if result.Model != "deepseek/deepseek-v4.1-flash" || len(result.Citations) != 1 || result.Citations[0].Page != "relay" || result.Citations[0].SectionID != "s1" || result.Citations[0].Section != "Port" {
 		t.Fatalf("unexpected recall result: %+v", result)
 	}
 	if _, err := callQuotedRecall(t, b, "knowledge.recall", approval); appwireCode(err) != appwire.CodeConflict || paid.Load() != 1 {

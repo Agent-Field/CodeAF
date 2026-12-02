@@ -896,7 +896,7 @@ func (a *Agent) healthyModel(ctx context.Context, purpose callPurpose, model str
 	// AN EMPTY ProfileDir IS THE DEFAULT PROFILE, not no profile: every
 	// ordinary launch leaves it empty (config.ProfileDir is the override
 	// variable) and every read below resolves it to the home directory.
-	if a.config.RouteCrew == nil || isCrewSeatCall(ctx) || strings.TrimSpace(model) == "" {
+	if a.config.OneModel || a.config.RouteCrew == nil || isCrewSeatCall(ctx) || strings.TrimSpace(model) == "" {
 		return model
 	}
 	// ONLY THE PERSON'S OWN TURN ON THEIR OWN MODEL is theirs to send where
