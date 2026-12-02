@@ -82,9 +82,7 @@ func (b *appBackend) InviteInboxAdd(ctx context.Context, link string) (appwire.I
 
 // InviteInboxList checks every kept link afresh.
 func (b *appBackend) InviteInboxList(ctx context.Context) (appwire.InviteInboxResult, error) {
-	appInviteInboxMu.Lock()
-	rows := appReadInviteInbox()
-	appInviteInboxMu.Unlock()
+	rows := appInviteInboxSnapshot()
 	out := appwire.InviteInboxResult{Invites: make([]appwire.InviteInboxRow, 0, len(rows))}
 	for _, r := range rows {
 		access, err := b.FactoryAccessCheck(ctx, appInviteCaller, r.Link)
@@ -97,6 +95,12 @@ func (b *appBackend) InviteInboxList(ctx context.Context) (appwire.InviteInboxRe
 		out.Invites = append(out.Invites, appwire.InviteInboxRow{Link: r.Link, AddedAt: r.AddedAt, Access: access})
 	}
 	return out, nil
+}
+
+func appInviteInboxSnapshot() []appInviteRow {
+	appInviteInboxMu.Lock()
+	defer appInviteInboxMu.Unlock()
+	return appReadInviteInbox()
 }
 
 // InviteInboxRemove forgets link here; the factory is not told.

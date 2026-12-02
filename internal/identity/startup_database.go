@@ -83,7 +83,7 @@ func addStartupIndexes(out map[string]string, bases ...string) {
 }
 
 func graphStartupTables() map[string]string {
-	out := startupTables("events", "nodes", "edges", "messages", "commands", "sessions", "agent_questions", "usage", "usage_turns", "transcript", "surprises", "task_budgets", "role_bindings", "self_receipts", "self_inquiry_lines", "services", "facts", "question_practices", "scope_aliases", "retrospective_watermark", "resident_watermarks", "meta_parameters")
+	out := startupTables("events", "nodes", "edges", "messages", "message_refs", "commands", "sessions", "agent_questions", "usage", "usage_turns", "transcript", "surprises", "task_budgets", "role_bindings", "self_receipts", "self_inquiry_lines", "services", "facts", "question_practices", "scope_aliases", "retrospective_watermark", "resident_watermarks", "meta_parameters")
 	for name, predicate := range workRows {
 		out[name] = predicate
 	}
@@ -127,7 +127,9 @@ func knowledgeStartup(path string) (bool, error) {
  OR (key='job' AND json_extract(payload,'$.phase')='waiting'
  AND json_extract(payload,'$.backfill')=0 AND json_extract(payload,'$.sources')=0
  AND json_extract(payload,'$.problems')=0 AND json_extract(payload,'$.error')=''
- AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('backfill','chats','error','imported','inventory_hash','phase','problems','sources')))
+ AND (json_type(payload,'$.finished_at') IS NULL OR
+  (json_type(payload,'$.finished_at')='text' AND datetime(json_extract(payload,'$.finished_at')) IS NOT NULL))
+ AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('backfill','chats','error','finished_at','imported','inventory_hash','phase','problems','sources')))
  OR (key='job' AND json_extract(payload,'$.phase')='unbuilt'
  AND json_extract(payload,'$.chats')=0 AND json_extract(payload,'$.problems')=0 AND json_extract(payload,'$.error')=''
  AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('chats','error','inventory_hash','phase','problems')))), 0)`

@@ -35,13 +35,9 @@ func (b *appBackend) Me() (appwire.Me, error) {
 		profile = config.ProfileDir()
 	}
 	now := time.Now()
-	appMeCache.Lock()
-	if appMeCache.profile == profile && !appMeCache.at.IsZero() && now.Sub(appMeCache.at) < appMeFresh {
-		me := appMeCache.me
-		appMeCache.Unlock()
+	if me, ok := cachedAppMe(profile, now); ok {
 		return me, nil
 	}
-	appMeCache.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	link, err := appGitHubLink(ctx, profile)
@@ -52,8 +48,19 @@ func (b *appBackend) Me() (appwire.Me, error) {
 	if me.Handle != "" {
 		me.Via = link.Via
 	}
-	appMeCache.Lock()
-	appMeCache.profile, appMeCache.at, appMeCache.me = profile, now, me
-	appMeCache.Unlock()
+	saveAppMe(profile, now, me)
 	return me, nil
+}
+
+func cachedAppMe(profile string, now time.Time) (appwire.Me, bool) {
+	appMeCache.Lock()
+	defer appMeCache.Unlock()
+	fresh := appMeCache.profile == profile && !appMeCache.at.IsZero() && now.Sub(appMeCache.at) < appMeFresh
+	return appMeCache.me, fresh
+}
+
+func saveAppMe(profile string, now time.Time, me appwire.Me) {
+	appMeCache.Lock()
+	defer appMeCache.Unlock()
+	appMeCache.profile, appMeCache.at, appMeCache.me = profile, now, me
 }
