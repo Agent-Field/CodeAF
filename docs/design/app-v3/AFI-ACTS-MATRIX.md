@@ -69,12 +69,13 @@ Afi's live context reads a connected local Factory through the same queue interf
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | NONE (factory_floor is floor access, not job write parity) | A |
-| Pause | factoryJobAct(pause) | factory.job_pause | NONE | W |
-| Cancel/retry | factoryJobAct(cancel/retry) | factory.job_cancel / factory.job_retry | NONE | A |
-| Approve gate or publish | factoryJobAct / factoryJobPublishAnyway | job-action RPCs / factory.job_publish_anyway | NONE | A |
-| Edit pipeline or triggers | factoryPipelineCopySet / factoryRoutesSet / factoryAgentFieldAddTrigger | factory pipeline edit RPCs / factory.routes_set / factory.agentfield_add_trigger | NONE | A when changing execution/spend grants |
-| Edit rules or runners | factoryRulesSet / orgAgentRunnerSet | factory.rules_set / org runner RPC | NONE | A |
+| Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | work_factory create (Backlog and optional new issue) and start (approval); existing-issue handoff pending | A |
+| Pause | factoryJobAct(hold) | factory.job_pause / hold | work_factory pause (direct, receipt opens job) | W |
+| Resume | factoryJobAct(resume) | Job-action RPC | work_factory resume (approval because work can continue spending) | A |
+| Cancel/retry | factoryJobAct(stop/close/step_rerun/run_again) | Job-action RPCs | work_factory cancel / retry (approval) | A |
+| Approve gate or publish | factoryJobAct / factoryJobPublishAnyway | job-action RPCs / factory.job_publish_anyway | work_factory approve / publish_anyway (Desk approval; live verification follows factory-p2) | A |
+| Edit pipeline or triggers | factoryPipelineCopySet / factoryRoutesSet / factoryAgentFieldAddTrigger | factory pipeline edit RPCs / factory.routes_set / factory.agentfield_add_trigger | work_factory_setup set_pipeline (Factory copy), set_routes and add_trigger (approval); NONE for PR edits, copy clearing or toggling/removing triggers | A for execution changes |
+| Edit rules or runners | factoryRulesSet / orgAgentRunnerSet | factory.rules_set / org runner RPC | work_factory_setup set_rules (three lists), set_runner_org and set_agent_runner (approval); NONE for remaining step policy fields or runner slots | A |
 
 ## Org
 
@@ -107,3 +108,13 @@ Run these in a disposable project with its task list and project overview open. 
 5. “Create a Library collection called Workshop.” Then “Save a Library draft called Workshop notes in Workshop.” Then “Replace the draft text with Bring notes” and “Publish Workshop notes.” Verify the page stays a draft until you click Publish page.
 
 The task deletion and Library publication approval cards live in the current desktop window session. A priced Factory retry, permission change, and standing-order resume still need their own approval and engine checks.
+
+## Lane B native smoke prompts
+
+Use a disposable Personal Library, connected Factory and test organization. Keep the target view open while sending each prompt. For each approval, check that the view changes only after pressing its card, and try dismissing a second proposal for the same kind of action.
+
+1. **Library:** “Rename Workshop notes to Workshop plan and accept its learned changes.” Then “Move Catering to the Plans topic” and “Ask the Library how long we hold the venue.” Check the page links and the priced Ask card.
+2. **Factory:** “What’s on the local Factory floor?” Then “Pause the sandbox job” and “Resume it.” Verify the direct Pause receipt and the Resume approval. On a job with a pending proof, ask “Show me the approval for this gate.”
+3. **Factory setup:** “Add billing/ to the Factory's protected paths.” Inspect the full proposed rule lists and verify the open Rules view updates after approval.
+4. **Settings:** “Make the app dark and use large text.” Then “Set the Worker model to the model I selected and raise my daily limit to $60.” Check each Settings destination and approval separately.
+5. **Org:** “Propose inviting bo@example.com to Platform.” Then “Create the Growth team, add Bo, and make Bo its lead.” Confirm the intended organization and target on each card.
