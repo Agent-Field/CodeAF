@@ -303,8 +303,8 @@ func needsYou(it factory.Item) *NeedsYou {
 	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindAgentField {
 		ny.WhoCanAnswer = factory.WhoJobPerson
 	}
-	if who := factory.WaitingApprover(it); who != "" && factory.JobPersonOnly(kind) {
-		ny.WhoCanAnswer, ny.Approver = factory.WhoApprover, who
+	if who, path := factory.WaitingApproverPath(it); who != "" && factory.JobPersonOnly(kind) {
+		ny.WhoCanAnswer, ny.Approver, ny.ApproverPath = factory.WhoApprover, who, path
 	}
 	// A STEP'S OPEN QUESTION RIDES ON NEEDS_YOU even where a pull request's
 	// conflict or changes requested outranks it for the kind

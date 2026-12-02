@@ -984,6 +984,17 @@ setting, disconnecting forgets it. A moment turned off writes nothing on the
 ticket and never changes the job. The factory does not move a ticket's
 status or comment on a refusal.
 
+`factory.connection_trouble` (hello word): a connection in `factory.list`
+that this engine could not reach carries `trouble: {since, attempts, last_at,
+last_error}`. `since` is the first failed attempt since the factory last
+answered, `attempts` how many have failed since then (reads, writes and the
+list's own check alike), and `last_at` and `last_error` the newest one, in
+the engine's words ("the factory is not answering"). Any answer, a refusal
+included, ends it, so it is absent for a reachable factory. It is the engine's
+own record of its own requests, kept in memory: a relaunch starts clean. The
+engine retries nothing by itself, so there is no next-attempt time: the
+client's next read is the next attempt.
+
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
 `job`, `message` and `team`. Job ids are decimal Factory document ids.
@@ -2063,7 +2074,13 @@ Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the 
 `needs` while any is open. Every Ask may carry `by` (who raised it, a thread `by`),
 `views` `[{by: {id, name}, text, at}]` (one per person, never the decider's) and
 `against` `{decision, text, by, why}` (the Ask the decision check raised); an option
-may carry `decides`, the decision its answer records in one line. A task may carry
+may carry `decides`, the decision its answer records in one line. Under hello
+`workstream_task_ask_files` an Ask may also carry `files` (up to 5 workstream file
+ids it is about) and an option `picture` (the id of an uploaded image file that shows
+that answer). Both are set when the Ask is raised (`ask`, `add_ask`, or an agent's
+`ws_task_update`) and must then be live files of the task's workstream, a picture an
+image upload (else 422); an agent may name only files its own reads see. A file
+deleted later stays named and no longer opens. A task may carry
 `assumed` `[{id, text, at, by, overturned_by?}]`, what its agent decided without
 asking. `_task_update` also takes `add_ask` (another Ask, with its `decider`),
 `ask_later {ask, until}` (Later, by that Ask's decider), `assumed` (lines to add) and
@@ -3197,7 +3214,7 @@ first two segments (`"internal/factory/"`), and a file directly inside one is
 the container (`"internal/"`). Every response that carries the job says the
 same area. It is absent when the job changed no file or only files at the root.
 
-### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`)
+### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`)
 
 Each fact below is computed once in the engine (`internal/factory`) and sent on
 every job of `factory.queue` and on `factory.job`; a client draws it and never
@@ -3245,6 +3262,12 @@ them, which reads as unknown.
   whether the job is ready to, and only while the merge gate offers Merge. A
   client brings the job's Merge card up again, as it stands now, when the value
   moves. Absent when never re-offered. It merges nothing.
+- `factory.job_approver_path`: `needs_you.approver_path` is, beside
+  `needs_you.approver`, the step's `who_paths` path (as the step lists it)
+  whose approver the wait names: the most specific path the job's files touch
+  (`factory.approver_paths`). The desk says "waiting on @priya for ledger/"
+  from it and never matches paths itself. Absent when the step's own `who`
+  applies, and whenever `approver` is absent.
 
 ### Factory job page details
 
@@ -3293,6 +3316,13 @@ zero.
   the pull request's feedback was read and GitHub named the review; absent is
   unknown. Each `pr.feedback_items[]` inline item also carries `ReviewID`, the
   review it was left in. A worker's report never sends either.
+- `factory.job_workstream`: `factory.job` (the job's own read, not
+  `factory.queue`) carries `workstream: {id, name, task?}`, the workstream the
+  job belongs to (by membership, or the go-ahead group that started it) and
+  its task id there, `job:<n>` as the workstream's tasks name it ("Task ·
+  Billing v2 › Fix #412"). `task` is absent when the workstream hid that task.
+  Absent for a job outside every workstream, one whose membership cannot be
+  read, and one whose workstream the caller may not view.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:

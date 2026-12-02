@@ -63,8 +63,16 @@ func ApproverFiles(it Item) []string {
 // segments, then with a longer pattern; between equals the first listed wins.
 // Who may answer for that approver is unchanged ([MayApprove]).
 func StageApprover(it Item, st Stage) string {
+	who, _ := StageApproverPath(it, st)
+	return who
+}
+
+// StageApproverPath is [StageApprover] with the per-path rule that named the
+// approver: that rule's path as the step lists it, "" when the step's own Who
+// applies. The desk shows it beside the approver and never matches paths itself.
+func StageApproverPath(it Item, st Stage) (who, path string) {
 	if len(st.WhoPaths) == 0 {
-		return st.Who
+		return st.Who, ""
 	}
 	files := ApproverFiles(it)
 	best, bestScore := -1, [2]int{-1, -1}
@@ -84,9 +92,9 @@ func StageApprover(it Item, st Stage) string {
 		}
 	}
 	if best < 0 {
-		return st.Who
+		return st.Who, ""
 	}
-	return st.WhoPaths[best].Who
+	return st.WhoPaths[best].Who, st.WhoPaths[best].Path
 }
 
 // pathSpecificity is a path rule's literal segment count and its length.
@@ -105,29 +113,36 @@ func pathSpecificity(rule string) [2]int {
 // A landed job's proof is approved by whom its last approve step names, since
 // an approve step with nothing after it is the landing.
 func WaitingApprover(it Item) string {
+	who, _ := WaitingApproverPath(it)
+	return who
+}
+
+// WaitingApproverPath is [WaitingApprover] with the per-path rule that named
+// the approver ([StageApproverPath]): "" when the step's own Who applies.
+func WaitingApproverPath(it Item) (who, path string) {
 	if it.State == StateLanded {
 		for i := len(it.Stages) - 1; i >= 0; i-- {
 			if it.Stages[i].On {
 				if IsApprove(it.Stages[i]) {
-					return StageApprover(it, it.Stages[i])
+					return StageApproverPath(it, it.Stages[i])
 				}
-				return ""
+				return "", ""
 			}
 		}
-		return ""
+		return "", ""
 	}
 	if it.QKind != QKindApprove || it.Stream == nil {
-		return ""
+		return "", ""
 	}
 	cur := it.Stream.Cur
 	if cur < 0 || cur >= len(it.Stream.Phases) {
-		return ""
+		return "", ""
 	}
 	name := it.Stream.Phases[cur].Name
 	if i := StageIndex(it.Stages, name); i >= 0 && IsApprove(it.Stages[i]) {
-		return StageApprover(it, it.Stages[i])
+		return StageApproverPath(it, it.Stages[i])
 	}
-	return ""
+	return "", ""
 }
 
 // NamesOtherApprover says whether the approval an item waits at is for

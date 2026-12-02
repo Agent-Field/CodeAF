@@ -163,6 +163,9 @@ type appFactoryHub struct {
 	// sign-in ask the factory for a device token; unsaid is false.
 	keeper bool
 	seen   map[string]time.Time
+	// trouble is each origin's failed attempts since it last answered
+	// (appfactory_trouble.go).
+	trouble appFactoryTroubles
 	// adminBusy marks a connection whose sign-out or revoke-all is in flight
 	// (appfactory_admin.go), so one press is one request.
 	adminBusy map[string]bool
@@ -567,13 +570,18 @@ func (h *appFactoryHub) send(ctx context.Context, origin, token, method, path st
 	if err != nil {
 		// The Go error names the address; the person already knows it, and a
 		// proxy or a library may add more, so only the fact is passed on.
-		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, "the factory is not answering")
+		const words = "the factory is not answering"
+		h.trouble.failed(ctx, origin, words, h.now())
+		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, words)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, "the factory stopped answering")
+		const words = "the factory stopped answering"
+		h.trouble.failed(ctx, origin, words, h.now())
+		return appFactoryReply{}, appwire.Errorf(appwire.CodeUnreachable, words)
 	}
+	h.trouble.answered(origin)
 	if int64(len(raw)) > limit {
 		return appFactoryReply{}, appwire.Errorf(appwire.CodeTooLarge, "the factory's answer is too large to read")
 	}
@@ -822,6 +830,7 @@ func (h *appFactoryHub) view(ctx context.Context, row appFactoryRow) (out appwir
 		if t, ok := h.seen[row.ID]; ok {
 			out.LastSeen = &t
 		}
+		out.Trouble = h.trouble.of(row.URL)
 		return out
 	}
 	// A reply for a credential that has since changed describes the old caller:

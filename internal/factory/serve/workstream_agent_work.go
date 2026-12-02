@@ -481,6 +481,8 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			// undone (session.WSAskReversibleRule).
 			Reversible bool   `json:"reversible"`
 			Kind       string `json:"kind"`
+			// Files are what the question is about, by id from ws_files.
+			Files []string `json:"files"`
 		} `json:"ask"`
 		WaitingOn   *[]string `json:"waiting_on"`
 		Due         *string   `json:"due"`
@@ -607,10 +609,31 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			if err != nil {
 				return nil, err
 			}
+			picture := strings.TrimSpace(o.Picture)
+			if picture != "" {
+				// The agent names only a file its own reads can see; the task
+				// route then checks it is an image in this workstream.
+				if _, _, err := d.fileOf(ctx, picture, false); err != nil {
+					return nil, err
+				}
+			}
 			options = append(options, factory.TaskAskOption{ID: fmt.Sprintf("o%d", i+1), Label: label, Recommended: o.Recommended,
-				Decides: cutRunes(strings.TrimSpace(o.Decides), 300), Words: o.Words})
+				Decides: cutRunes(strings.TrimSpace(o.Decides), 300), Words: o.Words, Picture: picture})
 		}
-		ask := factory.TaskAsk{Title: title, Detail: cutRunes(strings.TrimSpace(a.Ask.Detail), 1000), Options: options, Kind: factory.AskKind(a.Ask.Kind), Reversible: a.Ask.Reversible}
+		if len(a.Ask.Files) > factory.TaskAskFilesMost {
+			return nil, fmt.Errorf("invalid arguments: an Ask names at most %d files", factory.TaskAskFilesMost)
+		}
+		var askFiles []string
+		for _, id := range a.Ask.Files {
+			if id = strings.TrimSpace(id); id == "" {
+				continue
+			}
+			if _, _, err := d.fileOf(ctx, id, false); err != nil {
+				return nil, err
+			}
+			askFiles = append(askFiles, id)
+		}
+		ask := factory.TaskAsk{Title: title, Detail: cutRunes(strings.TrimSpace(a.Ask.Detail), 1000), Options: options, Kind: factory.AskKind(a.Ask.Kind), Reversible: a.Ask.Reversible, Files: askFiles}
 		// AN ANSWER THAT NEEDS THE PERSON'S WORDS IS NEVER ONE CLICK (live
 		// test 2026-11-23 #37): no rule decides an Ask holding one for them,
 		// and no door treats it as quick (factory.NeedsWords). It keeps the
@@ -1244,6 +1267,7 @@ type agentAskOption struct {
 	Recommended bool   `json:"recommended"`
 	Decides     string `json:"decides"`
 	Words       bool   `json:"words"`
+	Picture     string `json:"picture"`
 }
 
 // ── decisions ──

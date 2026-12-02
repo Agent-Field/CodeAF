@@ -32,12 +32,19 @@ const FeatureFactoryJobRunsOn = "factory.job_runs_on"
 // so the job page brings its Merge card up anew. Absent when never re-offered.
 const FeatureFactoryJobMergeOffered = "factory.job_merge_offered"
 
+// FeatureFactoryJobApproverPath is announced when a job's needs_you carries
+// approver_path beside approver: the step's who_paths path whose approver the
+// wait names, so the desk says "waiting on @priya for ledger/" without
+// matching paths itself. Absent when the step's own who applies.
+const FeatureFactoryJobApproverPath = "factory.job_approver_path"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
 		hello = withFeature(hello, FeatureFactoryJobSteps)
 		hello = withFeature(hello, FeatureFactoryJobRunsOn)
 		hello = withFeature(hello, FeatureFactoryJobMergeOffered)
+		hello = withFeature(hello, FeatureFactoryJobApproverPath)
 	}
 	return hello
 }
