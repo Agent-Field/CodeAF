@@ -6636,6 +6636,7 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.collections.create` | `{title}` | `{id, title}`; creates a Personal collection or returns the existing collection of that name |
 | `knowledge.pages.create` | `{collection, title, markdown?, draft?}` | `{id, revision}`; writes a source-free Personal page |
 | `knowledge.pages.publish` | `{id, revision}` | `{id, revision}`; publishes a saved draft with a nonempty body |
+| `knowledge.pages.move` | `{id, revision, collection}` | `{id, revision}`; puts a page in another collection, keeping its id, words, history and published state (a learned page is moved, not rewritten) |
 | `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
 | `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
 

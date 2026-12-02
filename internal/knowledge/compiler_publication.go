@@ -18,8 +18,11 @@ func applyNativeOverrides(vault document, overrides map[string]pageOverride) doc
 	kept := []document{}
 	suppressed := map[string]bool{}
 	var manual []document
+	// A note learning wrote is moved by the override, not copied: a page
+	// already in the publication keeps its one entry and its article.
+	existing := index(items(vault["notes"]))
 	for _, change := range overrides {
-		if change.ManualCollection != "" && !change.Draft && !change.Deleted {
+		if change.ManualCollection != "" && !change.Draft && !change.Deleted && existing[change.ID] == nil {
 			manual = append(manual, document{"id": change.ID, "title": change.Title, "scope": change.ManualFolder, "folder": []string{change.ManualFolder}, "kind": "subject"})
 		}
 	}

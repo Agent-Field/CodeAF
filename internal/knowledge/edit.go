@@ -154,6 +154,9 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride, hold ho
 			}
 			page.Resolutions = override.Resolutions
 			page.Collection, page.Draft = override.ManualCollection, override.Draft
+			if override.ManualCollection != "" && (len(page.Folder) == 0 || page.Folder[0] != override.ManualFolder) {
+				page.Folder = []string{override.ManualFolder}
+			}
 			page.Folder = applyTopicChange(page.Folder, override.Topic)
 			if override.Title != "" {
 				page.Title, page.TitleEdited = override.Title, true

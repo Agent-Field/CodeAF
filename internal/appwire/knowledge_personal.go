@@ -10,6 +10,7 @@ type KnowledgePersonal interface {
 	KnowledgeCollectionCreate(string) (knowledge.Collection, error)
 	KnowledgePageCreate(knowledge.PageCreate) (KnowledgePageWrite, error)
 	KnowledgePagePublish(KnowledgePageRevision) (KnowledgePageWrite, error)
+	KnowledgePageMove(knowledge.PageMove) (KnowledgePageWrite, error)
 	KnowledgeTopicsUpdate(knowledge.TopicUpdate) (KnowledgeRevision, error)
 }
 
@@ -44,4 +45,5 @@ func init() {
 	})
 	methods["knowledge.pages.create"] = knowledgeExtension(KnowledgePersonal.KnowledgePageCreate)
 	methods["knowledge.pages.publish"] = knowledgeExtension(KnowledgePersonal.KnowledgePagePublish)
+	methods["knowledge.pages.move"] = knowledgeExtension(KnowledgePersonal.KnowledgePageMove)
 }
