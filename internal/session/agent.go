@@ -5607,6 +5607,10 @@ func (s *eventStream) pump() {
 // from this display shape even though the journal keeps it for model continuity;
 // nothing about the wire itself is shown to the person.
 type DisplayEntry struct {
+	// RefKey is the fingerprint of the transcript message this entry was told
+	// from, on that message's first entry only: the key its store row was
+	// posted under ([MessageRefKey]).
+	RefKey string
 	// RunID is the immutable producing turn, absent on legacy records.
 	RunID string
 	// Role is "user" | "assistant" | "tool" | "note" | "aside".
@@ -5985,7 +5989,18 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 	var replyTags []TaskReplyTag
 	var refs replyrefs.List
 	var refsRun string
+	// Each message's first entry carries the fingerprint its store row was
+	// posted under ([MessageRefKey]); the rest of a batch carry none.
+	refFrom, refKey := 0, ""
+	stampRef := func() {
+		if refKey != "" && len(entries) > refFrom {
+			entries[refFrom].RefKey = refKey
+		}
+		refKey = ""
+	}
 	for _, msg := range messages {
+		stampRef()
+		refFrom, refKey = len(entries), MessageRefKey(msg)
 		// THE MODEL'S PRIVATE CONTEXT IS NOT CONVERSATION. Use the same rule
 		// as compaction's count so hidden guidance cannot move the history seam.
 		if entryRows(msg) == 0 {
@@ -6157,6 +6172,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 			})
 		}
 	}
+	stampRef()
 	return entries
 }
 

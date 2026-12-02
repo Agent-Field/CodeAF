@@ -71,7 +71,17 @@ const FeatureSkillsUses = "skills.uses"
 // in search.all carry the chat's project mark as workstream.
 const FeatureSearchMessageWorkstream = "search.message_workstream"
 
+// FeatureEntryMessageSeq says local transcript entries carry
+// [Entry.MessageSeq], the search row their message was posted as.
+const FeatureEntryMessageSeq = "agents.entry_message_seq"
+
+// EntryMessageSeqSayer is an engine whose entries carry [Entry.MessageSeq].
+type EntryMessageSeqSayer interface{ SaysEntryMessageSeq() bool }
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
+	if m, ok := e.(EntryMessageSeqSayer); ok && m.SaysEntryMessageSeq() {
+		hello = withFeature(hello, FeatureEntryMessageSeq)
+	}
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
 		hello = withFeature(hello, FeatureFileChangeKind)

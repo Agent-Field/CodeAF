@@ -236,6 +236,15 @@ func runApp(args []string) error {
 		}
 		return proc.Search.SearchConversations(terms, limit)
 	}
+	// An entries read never opens the engine for this: until something else
+	// has opened the conversation store, entries carry no search row.
+	appMessageRefs = func(chat string) ([]store.MessageRef, error) {
+		proc := openedEngineProcess()
+		if proc == nil || proc.Search == nil {
+			return nil, nil
+		}
+		return proc.Search.MessageRefs(chat)
+	}
 	// ONE SUPERVISOR FOR EVERY CONVERSATION THE APP BUILDS (appservices.go).
 	services := openAppServices()
 	appServiceDoor.Store(services)
@@ -4361,6 +4370,7 @@ func appEntryPageWith(id string, record session.Record, at time.Time, marks map[
 func appEntryPageOf(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
+	appStampMessageSeqs(id, all, from, items)
 	appMarkProgress(all, from, places, record.Progress)
 	if len(record.ReplyReferences) > 0 {
 		for i, item := range from {

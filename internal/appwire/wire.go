@@ -554,12 +554,17 @@ type Entry struct {
 	Link       *EntryLink            `json:"link,omitempty"`
 	Why        string                `json:"why,omitempty"`
 
-	RunID string    `json:"run_id,omitempty"`
-	ID    string    `json:"id"`
-	Agent string    `json:"agent"`
-	Turn  uint64    `json:"turn,omitempty"`
-	Kind  string    `json:"kind" enum:"user,answer,tool,receipt,notice,error,update,steer,note,summary,footer"`
-	At    time.Time `json:"at"`
+	RunID string `json:"run_id,omitempty"`
+	ID    string `json:"id"`
+	// MessageSeq is the conversation-search row this entry's message was
+	// posted as: a search.all message hit `chat#seq` names this entry. It is
+	// set only where the record proves the pairing. Hello word
+	// `agents.entry_message_seq`.
+	MessageSeq int64     `json:"message_seq,omitempty"`
+	Agent      string    `json:"agent"`
+	Turn       uint64    `json:"turn,omitempty"`
+	Kind       string    `json:"kind" enum:"user,answer,tool,receipt,notice,error,update,steer,note,summary,footer"`
+	At         time.Time `json:"at"`
 	// Author is who wrote the entry's words: the person, the engine (codeaf's
 	// own words in the conversation — a factory step's opening instructions,
 	// a "[carry on]" nudge, the runner's progress lines, a session note) or
