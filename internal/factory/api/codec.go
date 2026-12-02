@@ -1402,7 +1402,9 @@ func runStep(s Step, p factory.Phase) Step {
 	s.Failure = failureWireOrNil(p.Failure)
 	s.Rounds = roundsWire(p.Rounds)
 	if p.Passed != nil && p.State == factory.PhaseDone {
-		s.Passed = &StepPassed{By: p.Passed.By, Handle: p.Passed.Handle, Why: p.Passed.Why}
+		s.Passed = &StepPassed{By: p.Passed.By, Handle: p.Passed.Handle, Why: p.Passed.Why, Rule: p.Passed.Rule}
+	} else if a := p.Accepted; a != nil && p.State == factory.PhaseDone {
+		s.Passed = acceptedPass(*a)
 	}
 	return s
 }
@@ -1678,4 +1680,20 @@ func withAgentFieldSteps(it factory.Item, steps []Step) []Step {
 		}
 	}
 	return out
+}
+
+// acceptedPass is a step taken as it stands ([factory.StepAcceptance]) said
+// as who passed it: the job's person, or the manager. An acceptance kept
+// before codeaf recorded who accepted names nobody, and passes as nil.
+func acceptedPass(a factory.StepAcceptance) *StepPassed {
+	var by string
+	switch a.By {
+	case factory.AcceptedByOwner:
+		by = factory.PassedByPerson
+	case factory.AcceptedByManager:
+		by = factory.PassedByManager
+	default:
+		return nil
+	}
+	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true}
 }

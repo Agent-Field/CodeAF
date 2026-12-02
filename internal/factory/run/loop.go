@@ -1483,7 +1483,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 		// WHERE THE PERSON READS A STEP BEFORE THE RUN GOES ON IS AN APPROVE
 		// STEP after it, never a question the step asks of itself.
 		if factory.Met(st, res) {
-			return lp.finish(c, i, name, "")
+			return lp.finishByRule(c, i, name, st)
 		}
 		sameFailedChecks := !factory.IsCIRepairStage(st) && res.VerificationFailureKey != "" && before.Result != nil && res.VerificationFailureKey == before.Result.VerificationFailureKey
 		if reason := verificationReason(res); reason != "" {
@@ -3479,7 +3479,7 @@ func (lp *floorLoop) reverifyRun(c *loopCtl) {
 		res.Claims = factory.CarryAccepted(job.Item, i, res)
 		lp.fold(c, it, st, i, res)
 		if factory.Met(st, res) {
-			lp.finish(c, i, ph.Name, "")
+			lp.finishByRule(c, i, ph.Name, st)
 		} else {
 			lp.emit(c.id, ph.Name, EventFailed, shortfall(res))
 		}

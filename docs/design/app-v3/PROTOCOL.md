@@ -3292,6 +3292,19 @@ steps recorded before the factory kept it; a new round starts without it. A
 worker reports it only to a factory that admits it on the pulled job
 (`step_copies`).
 
+A done step's `passed` says who passed it. On an approve step it is
+`{by: "manager" | "person", handle?, why?}` as before. Under hello
+`factory.step_passed_any` it covers every step kind: a step whose own until
+rule was met when it finished carries `{by: "rule", rule}`, where `rule` is
+the until word the factory's judge read (`done`, `clean`, `green`, `proven`
+or `no new failures`); a step taken as it stands at the accept door carries
+`{by: "person" | "manager", handle?, why?, accepted: true}`. No model and no
+person decided a `rule` pass. `passed` is absent on a step that is not done,
+on a step nothing recorded a pass for (such as one finished before the
+factory kept it), and on an acceptance recorded before codeaf kept who
+accepted. A worker's copy records the rule pass itself; the factory records
+it again from the worker's report, so no report field carries it.
+
 them, which reads as unknown.
 
 - `factory.job_source`:

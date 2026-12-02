@@ -1222,6 +1222,13 @@ type StepPassed struct {
 	By     string `json:"by"` // manager or person
 	Handle string `json:"handle,omitempty"`
 	Why    string `json:"why,omitempty"`
+	// Rule is the until word of a step its own rule passed (by "rule"), such
+	// as clean (hello factory.step_passed_any).
+	Rule string `json:"rule,omitempty"`
+	// Accepted says the step was taken as it stands at the accept door rather
+	// than passing its rule; by is who accepted it (hello
+	// factory.step_passed_any).
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 // Claim is one row of a proof sheet.

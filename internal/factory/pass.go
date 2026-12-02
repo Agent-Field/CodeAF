@@ -97,9 +97,12 @@ func PersonOnly(st Stage) bool {
 // the manager (in Auto) or a person, by handle when known, and the manager's
 // one sentence when it judged a condition.
 type Passed struct {
-	By     string `json:"By"` // PassedByManager or PassedByPerson
+	By     string `json:"By"` // PassedByManager, PassedByPerson or PassedByRule
 	Handle string `json:",omitempty"`
 	Why    string `json:",omitempty"`
+	// Rule is the until word of a step its own rule passed ([PassedByRule]);
+	// "" for every other pass.
+	Rule string `json:",omitempty"`
 }
 
 // Who passed an approve step ([Passed.By]).

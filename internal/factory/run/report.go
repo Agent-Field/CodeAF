@@ -645,6 +645,9 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 	// The acceptance is the one written where the answer arrived; a report
 	// keeps it on the step it finished, and writes none of its own.
 	factory.KeepAcceptance(ph, accepted)
+	// A step its own rule passed says so here too: a worker's copy keeps
+	// its pass, which no report carries.
+	factory.StampRulePass(it, i, st)
 	// This snapshot describes the current report, not the result folded above.
 	ph.Verification = step.Verification
 	if step.Copies != nil {
