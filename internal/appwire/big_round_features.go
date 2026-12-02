@@ -42,6 +42,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
 		hello = withFeature(hello, FeatureFileChangeKind)
 	}
+	if _, ok := e.(Plugins); ok {
+		hello = withFeature(hello, FeaturePluginsListCapabilities)
+	}
 	if _, ok := e.(Crewer); ok {
 		hello = withFeature(hello, FeatureCrewsMessages)
 	}

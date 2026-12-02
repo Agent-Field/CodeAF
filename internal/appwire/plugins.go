@@ -11,10 +11,13 @@ const (
 	FeaturePlugins = "plugins"
 	// FeaturePluginsGitHub says this engine lists GitHub as a connector and
 	// serves plugins.connect_local; an older engine simply does not list it.
-	FeaturePluginsGitHub   = "plugins_github"
-	EventPluginsChanged    = "plugins.changed"
-	EventPluginsNeeded     = "plugins.needed"
-	EventPluginsNeededDone = "plugins.needed_done"
+	FeaturePluginsGitHub = "plugins_github"
+	// FeaturePluginsListCapabilities says plugins.list rows carry
+	// capabilities.
+	FeaturePluginsListCapabilities = "plugins.list_capabilities"
+	EventPluginsChanged            = "plugins.changed"
+	EventPluginsNeeded             = "plugins.needed"
+	EventPluginsNeededDone         = "plugins.needed_done"
 )
 
 type PluginsResult struct {

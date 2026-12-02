@@ -31,6 +31,30 @@ type Plugin struct {
 	// LocalLogin is a login already on this computer that plugins.connect_local
 	// adopts — for GitHub, gh's own. Absent when there is none.
 	LocalLogin *PluginLocalLogin `json:"local_login,omitempty"`
+	// Capabilities is what the connector can do, as it declares it, with the
+	// person's answer for each: the same id, phrase, acts and state that
+	// plugins.describe gives, without describe's tool lists (which a server
+	// connector only knows by asking the server). Hello feature
+	// plugins.list_capabilities.
+	Capabilities []PluginCapabilityLine `json:"capabilities,omitempty"`
+}
+
+// PluginCapabilityLine is one declared capability on a catalog row.
+type PluginCapabilityLine struct {
+	ID     string          `json:"id"`
+	Phrase string          `json:"phrase"`
+	Acts   bool            `json:"acts"`
+	State  CapabilityState `json:"state" enum:"yes,ask,off"`
+}
+
+// capabilityLines is a connector's declared capabilities with the person's
+// answers; nil when it declares none.
+func (m *Manager) capabilityLines(id string) []PluginCapabilityLine {
+	var out []PluginCapabilityLine
+	for _, c := range m.Capabilities(id) {
+		out = append(out, PluginCapabilityLine{ID: c.ID, Phrase: c.Phrase, Acts: c.Acts, State: m.CapabilityState(id, c.ID)})
+	}
+	return out
 }
 
 // PluginLocalLogin names a login already on this computer and the program
@@ -95,6 +119,7 @@ func (m *Manager) Plugins() []Plugin {
 			kind = "server"
 		}
 		p := Plugin{ID: s.ID, Name: s.Name, Kind: kind, Category: s.Category, Blurb: PluginBlurb(s.Service), Connected: s.Connected, Account: s.Account, KeyEnv: s.KeyEnv}
+		p.Capabilities = m.capabilityLines(s.ID)
 		if plug, err := m.plug(s.ID); err == nil {
 			if keyed, ok := plug.(*keyPlug); ok {
 				p.KeyCheckable = keyed.probe.address != ""
