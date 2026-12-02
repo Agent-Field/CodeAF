@@ -206,6 +206,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withRoleLibraryFeature(hello, engine)
 	hello = withMessageReadsFeature(hello, engine)
 	hello = withEntryAuthorFeature(hello, engine)
+	hello = withEntryTotalsFeature(hello, engine)
 	hello = withTurnFactsFeatures(hello, engine)
 	hello = withWorkGraphFeature(hello, engine)
 	hello = withSlashCatalogFeature(hello, engine)
@@ -269,6 +270,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryIntakeFeature(hello, engine)
 	hello = withFactoryJobContextFeature(hello, engine)
 	hello = withFactoryJobStepRerunModelFeature(hello, engine)
+	hello = withFactoryRoundSentBackByFeature(hello, engine)
+	hello = withFactoryCheckRunTimesFeature(hello, engine)
+	hello = withFactoryPRForgeTitleFeature(hello, engine)
+	hello = withFactoryStepWholeFeature(hello, engine)
+	hello = withFactoryJobHeldByPersonFeature(hello, engine)
+	hello = withFactoryJobPlanSummaryFeature(hello, engine)
+	hello = withFactoryPRReviewCommentsFeature(hello, engine)
+	hello = withFactoryJobStepRerunFromFeature(hello, engine)
+	hello = withFactoryLibraryStepRenameFeature(hello, engine)
 	hello = withFactoryJobStepEditFeature(hello, engine)
 	hello = withFactoryJobStepEditMaxFeature(hello, engine)
 	hello = withFactoryJobStepEditWhenFeature(hello, engine)
@@ -285,6 +295,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryPublishAnywayFeature(hello, engine)
 	hello = withFactoryAcceptStepFeature(hello, engine)
 	hello = withFactoryJobReapproveFeature(hello, engine)
+	hello = withOnboardSearchFeatures(hello, engine)
 	hello = withFactoryJobChatsFeature(hello, engine)
 	hello = withFactoryAgentFieldRunFeature(hello, engine)
 	hello = withFactoryAgentFieldReasonersFeature(hello, engine)
@@ -931,6 +942,9 @@ type (
 		// page could not be read and this page came from the retained journal.
 		RemoteHead    string `json:"remote_head,omitempty"`
 		LocalFallback bool   `json:"local_fallback,omitempty"`
+		// Messages is the whole transcript's totals on a page read from this
+		// engine's own journal (FeatureEntryTotals), absent otherwise.
+		Messages *EntryTotals `json:"messages,omitempty"`
 	}
 	TurnResult struct {
 		Turn uint64 `json:"turn"`

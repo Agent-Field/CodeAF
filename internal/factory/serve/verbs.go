@@ -299,8 +299,35 @@ func (h *Handler) holdVerb(on bool) jobAction {
 				return
 			}
 		}
-		h.finish(w, h.recordAction(r, it, kind, "", func() error { return h.seam.Hold(it.ID, on) }))
+		h.finish(w, h.recordAction(r, it, kind, "", func() error {
+			if err := h.seam.Hold(it.ID, on); err != nil {
+				return err
+			}
+			if on && it.State == factory.StateQueued {
+				h.markQueueHold(r, it.ID)
+			}
+			return nil
+		}))
 	}
+}
+
+// markQueueHold records who held a queued job, once the hold is written. A
+// holder that cannot be named or written leaves the job held with no name:
+// the hold stands either way, and a reader shows no holder rather than a
+// guessed one.
+func (h *Handler) markQueueHold(r *http.Request, id int) {
+	if h.config.Store == nil {
+		return
+	}
+	handle, err := h.callerHandle(r)
+	if err != nil || handle == "" {
+		return
+	}
+	now := h.clock()
+	_ = h.config.Store.Update(id, func(cur *factory.Item) error {
+		factory.MarkQueueHold(cur, handle, now)
+		return nil
+	})
 }
 
 func (h *Handler) wordsVerb(verb string, door func(int, string) error) jobAction {

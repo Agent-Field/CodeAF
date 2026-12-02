@@ -18,6 +18,29 @@ type JobSourceFacts struct {
 	URL  string `json:"url,omitempty"`
 }
 
+// JiraSource is the source name every job filed from Jira carries, its
+// Origin and the front of its SourceRef (jira:ENG-142).
+const JiraSource = "jira"
+
+// JiraProjectOf is the project of a Jira issue key: ENG for ENG-142, the
+// whole key when it has no hyphen.
+func JiraProjectOf(key string) string {
+	if i := strings.LastIndex(key, "-"); i > 0 {
+		return key[:i]
+	}
+	return key
+}
+
+// JiraProject is the Jira project of a job filed from Jira, read from its own
+// issue key, and false for every other job.
+func JiraProject(it Item) (string, bool) {
+	source, key, ok := SourceKey(it)
+	if !ok || source != JiraSource {
+		return "", false
+	}
+	return JiraProjectOf(key), true
+}
+
 // SourceKey splits the SourceRef of a job filed from outside the forge into
 // its source and its key there. The source part is the item's Origin, which
 // is how the two halves are told apart when the source name itself holds a

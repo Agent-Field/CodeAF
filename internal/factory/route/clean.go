@@ -2,6 +2,7 @@ package route
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -89,6 +90,9 @@ func cleanRule(r Rule) (Rule, error) {
 	if w.Priority, err = cleanList("priority", w.Priority, strings.ToLower, priorityWrong); err != nil {
 		return r, err
 	}
+	if w.JiraProjects, err = cleanList("jira project", w.JiraProjects, strings.ToUpper, jiraProjectWrong); err != nil {
+		return r, err
+	}
 	w.Ask = strings.TrimSpace(w.Ask)
 	if len(w.Ask) > MaxAskLen || strings.ContainsAny(w.Ask, "\r\n") {
 		return r, fmt.Errorf("when ask is one line of at most %d characters", MaxAskLen)
@@ -164,6 +168,17 @@ func repoWrong(repo string) string {
 		return ""
 	}
 	return fmt.Sprintf("%q is not owner/name", repo)
+}
+
+// jiraProject is a Jira project key as Jira spells one: a letter, then
+// letters, digits or underscores.
+var jiraProject = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+func jiraProjectWrong(p string) string {
+	if jiraProject.MatchString(p) {
+		return ""
+	}
+	return fmt.Sprintf("%q is not a Jira project key, such as BILL", p)
 }
 
 func priorityWrong(p string) string {

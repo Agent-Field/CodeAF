@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -260,6 +261,9 @@ func checkGateWords(i int, op EditOp) (EditOp, *EditError) {
 		return op, refuseEdit(EditBadValue, i, "a gate is a person; it takes no until, rounds, effort or fanout")
 	}
 	if op.Who == nil {
+		if op.Path != nil {
+			return op, refuseEdit(EditBadValue, i, "a path needs who: @handle, operator, or \"\" for the job's person")
+		}
 		return op, nil
 	}
 	w, ok := factory.ApproverWord(*op.Who)
@@ -350,7 +354,12 @@ func (st *editState) define(i int, op EditOp) *EditError {
 	if op.Kind != nil {
 		want.Kind = *op.Kind
 	}
-	if op.Who != nil {
+	switch {
+	case op.Who != nil && op.Path != nil:
+		// The added gate's approver for that path; its default stays the
+		// job's person.
+		want.WhoPaths = []factory.PathApprover{{Path: *op.Path, Who: *op.Who}}
+	case op.Who != nil:
 		want.Who = *op.Who
 	}
 	if op.Input != nil {
@@ -371,7 +380,7 @@ func (st *editState) define(i int, op EditOp) *EditError {
 		return nil
 	}
 	if want.Label != have.Label || want.Kind != have.Kind || want.Prompt != have.Prompt || want.Until != have.Until || want.Max != have.Max ||
-		want.When != have.When || want.Effort != have.Effort || want.Fanout != have.Fanout || want.Who != have.Who || want.Pass != have.Pass || !maps.Equal(want.Input, have.Input) {
+		want.When != have.When || want.Effort != have.Effort || want.Fanout != have.Fanout || want.Who != have.Who || want.Pass != have.Pass || !maps.Equal(want.Input, have.Input) || !slices.Equal(want.WhoPaths, have.WhoPaths) {
 		bad := refuseEdit(EditBadValue, i, "%s is already a step with other words; pick another name or add it as it is", op.Name)
 		bad.Clash = op.Name
 		return bad

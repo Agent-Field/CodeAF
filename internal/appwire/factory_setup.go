@@ -106,6 +106,26 @@ type FactoryLocalAttachment struct {
 	Factory string `json:"factory,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Name    string `json:"name,omitempty"`
+	// Engine and Version are what that factory's own public /v1/about says it
+	// runs, read on factory.local_status ([FeatureFactoryLocalMachine]): Engine
+	// is "codeaf" once it answered as a codeaf factory, and Version is its
+	// codeaf_version. Both are absent when it did not answer, never guessed.
+	Engine  string `json:"engine,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+// FeatureFactoryLocalMachine is announced in hello when factory.local_status
+// carries [FactoryLocalStatus.Machine] and the attachment's Engine and
+// Version.
+const FeatureFactoryLocalMachine = "factory.local_machine"
+
+// FactoryLocalMachine is this machine as a runner would offer it. Cores is the
+// logical CPU count the engine sees. Slots is how many jobs at once this
+// machine's runner asks for when it attaches; a factory that already saved a
+// number for this computer keeps its own, which its runners roster shows.
+type FactoryLocalMachine struct {
+	Cores int `json:"cores"`
+	Slots int `json:"slots"`
 }
 
 // FactoryLocalStatus is the factory on this machine. Factory is the id
@@ -122,6 +142,8 @@ type FactoryLocalStatus struct {
 	// jobs the moment that one lets go.
 	Runner     bool                   `json:"runner"`
 	Attachment FactoryLocalAttachment `json:"attachment"`
+	// Machine is this machine's offer ([FeatureFactoryLocalMachine]).
+	Machine *FactoryLocalMachine `json:"machine,omitempty"`
 }
 
 // FactorySetupGitHub is what the first step knows of GitHub. Login is the
@@ -237,6 +259,7 @@ func withFactoryLocalFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryLocal); ok {
 		hello = withFeature(hello, FeatureFactoryLocal)
+		hello = withFeature(hello, FeatureFactoryLocalMachine)
 	}
 	return hello
 }

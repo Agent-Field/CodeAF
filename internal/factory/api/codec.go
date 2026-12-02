@@ -197,6 +197,7 @@ func FromItem(it factory.Item) Job {
 		WaitsOn: append([]int(nil), it.WaitsOn...), PolicyRun: it.PolicyRun, Blocked: cloneBlocked(it.Blocked),
 		Recovery: it.Recovery, Autonomy: it.Autonomy, AutonomyWhy: factory.AutonomyBlockReason(it), FollowUp: it.FollowUp, Wait: it.Wait, Offers: append([]factory.Offer(nil), it.Offers...), Manual: it.Manual, Effort: it.Effort,
 		Acts:      cloneActs(it.Acts),
+		RerunFrom: append([]string(nil), factory.RerunFromScopes...),
 		SetupHeld: it.SetupHeld, Held: heldInQueue(it), OverLimit: it.OverLimit && it.State == factory.StateQueued,
 		Owners: append([]string(nil), it.Owners...),
 		ID:     it.ID, Repo: it.Repo, Num: it.Num, Kind: string(it.Kind), Title: it.Title, URL: it.URL,
@@ -218,6 +219,7 @@ func FromItem(it factory.Item) Job {
 		Steps:            steps(it),
 		Claims:           mapList(it.Proof, fromClaim),
 		PlannedFiles:     factory.PlanFilesOf(it),
+		PlanSummary:      factory.PlanSummaryOf(it),
 		Questions:        questions(it),
 		CreatedAt:        it.Created,
 		Desk:             fromDesk(it),
@@ -238,6 +240,10 @@ func FromItem(it factory.Item) Job {
 		j.Folder = &JobFolder{Path: dir, Branch: factory.WorkBranch(it), PR: it.FolderPR}
 	}
 	j.Merge = jobMerge(it)
+	if by, since, ok := factory.QueueHoldOf(it); ok {
+		j.HeldByPerson = &PersonHold{Handle: by, Since: since}
+	}
+	withWhole(it, j.Steps)
 	if !it.MergeOfferedAt.IsZero() {
 		at := it.MergeOfferedAt.UTC()
 		j.MergeOfferedAt = &at
@@ -805,10 +811,10 @@ func fromPR(pr *factory.PullRequest) *PR {
 		ReadinessKey: pr.ReadinessKey, Conflict: pr.Conflict, Draft: pr.Draft, Number: pr.Number, URL: pr.URL, CI: pr.CI, State: pr.State,
 		MergedBy: pr.MergedBy, ReviewDecision: pr.ReviewDecision, RequiredReviews: pr.Required,
 		Reviews: mapList(pr.Reviews, func(r factory.PRReview) PRReview {
-			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
+			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted, Comments: reviewComments(pr, r)}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
-		Title: pr.Title, Body: pr.Body,
+		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
 	}
 	if !pr.MergedAt.IsZero() {
 		at := pr.MergedAt
@@ -839,7 +845,7 @@ func toPR(pr *PR) *factory.PullRequest {
 			return factory.PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
-		Title: pr.Title, Body: pr.Body,
+		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
 	}
 	if pr.MergedAt != nil {
 		out.MergedAt = *pr.MergedAt
@@ -939,12 +945,12 @@ func toRecipe(p Pipeline) factory.Recipe {
 
 func fromStage(s factory.Stage) StepDef {
 	return StepDef{Name: s.Name, Label: strings.TrimSpace(s.Label), Parent: s.Parent, Group: s.Group, GroupLabel: s.GroupLabel, Target: s.Target, Input: s.Input, Kind: string(s.Kind), Ask: s.Ask, Until: s.Until, Max: s.Max, Fixed: s.Fixed,
-		Custom: custom(s), Off: !s.On, When: s.When, Effort: s.Effort, UseModel: s.Model, Fanout: s.Fanout, Proof: s.Proof, Why: s.Why, By: s.By, Who: s.Who, Pass: s.Pass}
+		Custom: custom(s), Off: !s.On, When: s.When, Effort: s.Effort, UseModel: s.Model, Fanout: s.Fanout, Proof: s.Proof, Why: s.Why, By: s.By, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass}
 }
 
 func toStage(d StepDef) factory.Stage {
 	return factory.Stage{Name: d.Name, Label: strings.TrimSpace(d.Label), Parent: d.Parent, Group: d.Group, GroupLabel: d.GroupLabel, Target: d.Target, Input: d.Input, Kind: factory.StageKind(d.Kind), Ask: d.Ask, Until: d.Until, Max: d.Max, Fixed: d.Fixed,
-		On: !d.Off, When: d.When, Effort: d.Effort, Model: d.UseModel, Fanout: d.Fanout, Proof: d.Proof, Why: d.Why, By: d.By, Who: d.Who, Pass: d.Pass}
+		On: !d.Off, When: d.When, Effort: d.Effort, Model: d.UseModel, Fanout: d.Fanout, Proof: d.Proof, Why: d.Why, By: d.By, Who: d.Who, WhoPaths: slices.Clone(d.WhoPaths), Pass: d.Pass}
 }
 
 // stockNames are the step names the default pipeline spells for any kind; a
@@ -1140,10 +1146,52 @@ func toFile(f File) factory.FileChange {
 }
 
 func fromCheckRun(c factory.CheckRun) CheckRun {
-	return CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	return CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL, StartedAt: timeOrNil(c.StartedAt), CompletedAt: timeOrNil(c.CompletedAt)}
 }
 func toCheckRun(c CheckRun) factory.CheckRun {
-	return factory.CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	out := factory.CheckRun{Source: c.Source, Name: c.Name, State: c.State, URL: c.URL}
+	if c.StartedAt != nil {
+		out.StartedAt = *c.StartedAt
+	}
+	if c.CompletedAt != nil {
+		out.CompletedAt = *c.CompletedAt
+	}
+	return out
+}
+
+// withoutReadPRFacts takes off a pull request the facts only the factory's
+// own read of the forge keeps, so a worker's report stays the body a strict
+// older factory reads: the factory reads them again itself.
+func withoutReadPRFacts(pr *PR) {
+	if pr == nil {
+		return
+	}
+	for i := range pr.CheckRuns {
+		pr.CheckRuns[i].StartedAt, pr.CheckRuns[i].CompletedAt = nil, nil
+	}
+	pr.ForgeTitle = ""
+	for i := range pr.Reviews {
+		pr.Reviews[i].Comments = nil
+	}
+	for i := range pr.FeedbackItems {
+		pr.FeedbackItems[i].ReviewID = 0
+	}
+}
+
+// reviewComments counts the inline comments a review left among the pull
+// request's feedback items; nil (unknown) unless that feedback was read and
+// the forge named the review.
+func reviewComments(pr *factory.PullRequest, r factory.PRReview) *int {
+	if r.ID == 0 || !pr.FeedbackTracked {
+		return nil
+	}
+	n := 0
+	for _, f := range pr.FeedbackItems {
+		if f.ReviewID == r.ID {
+			n++
+		}
+	}
+	return &n
 }
 
 func fromActivity(e factory.Event) Activity { return Activity{At: e.At, What: e.What} }
@@ -1301,6 +1349,26 @@ func steps(it factory.Item) []Step {
 	return out
 }
 
+// withWhole gives each step of a reader's job its rounds summed
+// ([factory.WholeOf]). It is set here and not in [steps], which also builds a
+// worker's report, so a strict older factory never meets the field.
+func withWhole(it factory.Item, out []Step) {
+	if it.Stream == nil {
+		return
+	}
+	for i := range out {
+		if !out[i].InRun {
+			continue
+		}
+		for _, p := range it.Stream.Phases {
+			if p.Name == out[i].Name {
+				out[i].Whole = factory.WholeOf(p)
+				break
+			}
+		}
+	}
+}
+
 // phaseDef is the definition of a step the run holds and the pipeline does
 // not. AN EXTRA TASK CARRIES ITS INSTRUCTIONS AS THE STEP'S ASK AND WHO ASKED
 // AS ITS BY (factory's task.go), in the fields every step already has, so a
@@ -1355,7 +1423,7 @@ func roundsWire(lines []factory.RoundLine) []RoundLine {
 	}
 	out := make([]RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason}
+		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy}
 	}
 	return out
 }
@@ -1374,6 +1442,12 @@ func withoutTryResults(steps []Step, reports []StepReport) {
 	}
 }
 
+func clearSentBackBy(lines []RoundLine) {
+	for i := range lines {
+		lines[i].SentBackBy = ""
+	}
+}
+
 func clearTryResults(lines []RoundLine) {
 	for i := range lines {
 		lines[i].Result, lines[i].Reason = "", ""
@@ -1387,7 +1461,7 @@ func roundsItem(lines []RoundLine) []factory.RoundLine {
 	}
 	out := make([]factory.RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason}
+		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy}
 	}
 	return out
 }

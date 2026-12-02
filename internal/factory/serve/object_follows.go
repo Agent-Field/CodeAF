@@ -122,9 +122,9 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, obj.Follow)
 }
 
-func applyObjectFollow(obj *followObject, followed store.ObjectFollow, who string) {
+func applyObjectFollow(obj *followObject, followed store.ObjectFollow) {
 	obj.Following, obj.FollowedRev, obj.ReadPosition = true, &followed.Rev, int64(followed.Position)
-	obj.FollowedAt, obj.FollowedBy = followed.FollowedAt, who
+	obj.FollowedAt = followed.FollowedAt
 	obj.seenRev = followed.SeenRev
 }
 
@@ -135,7 +135,7 @@ func (h *Handler) loadObjectFollow(ws, who string, obj *followObject) error {
 	}
 	for _, row := range rows {
 		if row.Kind == obj.Kind && row.ID == obj.ID {
-			applyObjectFollow(obj, row, who)
+			applyObjectFollow(obj, row)
 			break
 		}
 	}
@@ -164,7 +164,7 @@ func (h *Handler) objectFollowChanges(w http.ResponseWriter, r *http.Request) {
 		for _, version := range versions {
 			out.CurrentPosition = max(out.CurrentPosition, version.Version)
 			if int64(version.Version) > obj.ReadPosition {
-				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version"})
+				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version", By: version.By})
 			}
 		}
 	}
@@ -185,7 +185,7 @@ func (h *Handler) visibleObjectFollows(ws factory.OrgWorkstream, who string) ([]
 		if err != nil {
 			return nil, err
 		}
-		applyObjectFollow(&obj, row, who)
+		applyObjectFollow(&obj, row)
 		out = append(out, obj.Follow)
 	}
 	return out, nil

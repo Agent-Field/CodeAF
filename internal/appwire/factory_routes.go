@@ -35,6 +35,11 @@ const FeatureFactoryRoutes = "factory.routes"
 // matched job is run by, with no repository needed ([route.Action.RunOn]).
 const FeatureFactoryRouteRunOn = "factory.route_run_on"
 
+// FeatureFactoryRouteJiraProjects is announced beside [FeatureFactoryRoutes]
+// when a rule's when may name jira_projects, the Jira projects whose tickets
+// it holds for ([route.Match.JiraProjects]).
+const FeatureFactoryRouteJiraProjects = "factory.route_jira_projects"
+
 // FactoryRoutes is the read: the connection and the table as the factory
 // keeps it (`[]` when empty), with changed_by and changed_at when it was ever
 // written.
@@ -119,6 +124,7 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 	if _, tests := e.(FactoryRoutesTester); keeps && tests {
 		hello = withFeature(hello, FeatureFactoryRoutes)
 		hello = withFeature(hello, FeatureFactoryRouteRunOn)
+		hello = withFeature(hello, FeatureFactoryRouteJiraProjects)
 	}
 	return hello
 }

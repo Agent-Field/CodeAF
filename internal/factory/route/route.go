@@ -46,6 +46,10 @@ type Match struct {
 	Authors  []string `json:"authors,omitempty" yaml:"authors,omitempty"`   // any of, handles or emails
 	Text     []string `json:"text,omitempty" yaml:"text,omitempty"`         // any of
 	Priority []string `json:"priority,omitempty" yaml:"priority,omitempty"` // any of p0..p3
+	// JiraProjects holds for a Jira ticket in any of these projects, read from
+	// the ticket's own key (BILL for BILL-12), and never for a job from
+	// anywhere else. A project is its key in capitals.
+	JiraProjects []string `json:"jira_projects,omitempty" yaml:"jira_projects,omitempty"`
 	// Ask is the AI filter: one yes/no question in a person's words, such as
 	// "Is this a small, well-specified bug fix that does not touch billing?".
 	// It is asked LAST, only when every other field already holds, so a model
@@ -158,7 +162,11 @@ func Matches(m Match, it factory.Item) bool {
 		}) &&
 		anyOf(m.Authors, func(a string) bool { return factory.NormalizeHandle(a) == factory.NormalizeHandle(it.Author) }) &&
 		anyOf(m.Text, func(t string) bool { return containsFold(it.Title, t) || containsFold(it.Body, t) }) &&
-		anyOf(m.Priority, func(p string) bool { return p == priorityOf(it) })
+		anyOf(m.Priority, func(p string) bool { return p == priorityOf(it) }) &&
+		anyOf(m.JiraProjects, func(p string) bool {
+			have, ok := factory.JiraProject(it)
+			return ok && strings.EqualFold(have, p)
+		})
 }
 
 // anyOf is the one shape of every list field: empty holds, else any one entry.

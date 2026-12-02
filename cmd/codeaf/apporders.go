@@ -19,6 +19,7 @@ package main
 // which the app says as order.missed.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,7 +248,13 @@ func (b *appBackend) Orders(agent string) ([]appwire.Order, error) {
 		if agent != "" && orderAgent(a) != agent {
 			continue
 		}
-		out = append(out, orderView(asking, a, now))
+		view := orderView(asking, a, now)
+		// The references are read here, on the person's own read, and not in
+		// orderView: the order watcher builds that view every few seconds.
+		if view.LastRun != nil {
+			briefReferences(a, view.LastRun)
+		}
+		out = append(out, view)
 	}
 	return out, nil
 }
@@ -262,11 +269,34 @@ func (b *appBackend) OrderRuns(id string, limit int) ([]appwire.OrderRun, error)
 	if err != nil {
 		return nil, orderError(err)
 	}
+	a, _ := store.Get(id)
 	out := make([]appwire.OrderRun, 0, len(runs))
 	for _, run := range runs {
-		out = append(out, orderRunView(run))
+		v := orderRunView(run)
+		briefReferences(a, &v)
+		out = append(out, v)
 	}
 	return out, nil
+}
+
+// briefReferences names the tasks a finished Morning brief's answer mentions,
+// read from its Personal project as it is now, on orders.list and
+// orders.runs only. A run of any other order, a
+// brief with no answer, or a project that cannot be read gets none: the
+// references are left out rather than guessed.
+func briefReferences(a automation.Automation, v *appwire.OrderRun) {
+	if v.Detail == "" || !a.IsMorningBrief() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	refs, err := session.MorningBriefReferences(ctx, a.Workstream, v.Detail)
+	if err != nil {
+		return
+	}
+	for _, ref := range refs {
+		v.References = append(v.References, appwire.OrderRunReference{Kind: "task", ID: ref.ID, Title: ref.Title, State: ref.State})
+	}
 }
 
 // sayOrder reads an order back and says it as order.changed.

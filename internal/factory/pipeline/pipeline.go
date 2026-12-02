@@ -29,6 +29,7 @@ package pipeline
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -161,6 +162,10 @@ type Step struct {
 	// Who is who a person step waits on ([factory.ApproverWord]): "" the job's
 	// person. Only approve and a gate take one.
 	Who string
+	// WhoPaths are per-path approvers ([factory.PathApprover]): the most
+	// specific path the job's files touch names who the step waits on, and
+	// Who is the default. Only approve and a gate take them.
+	WhoPaths []factory.PathApprover
 	// Pass is who may pass a person step ([factory.PassWord]): "" (a person
 	// or the manager, as before the key), person, manager, or `manager when
 	// <condition>`. Only approve and a gate take one.
@@ -457,7 +462,7 @@ func (f File) stages(names []string) []factory.Stage {
 				continue
 			}
 			used[raw] = true
-			out = append(out, factory.Stage{Name: raw, Label: strings.TrimSpace(f.Steps[raw].Label), Kind: factory.StageGate, On: true, Fixed: listed(f.Fixed, raw), Who: f.Steps[raw].Who, Pass: f.Steps[raw].Pass})
+			out = append(out, factory.Stage{Name: raw, Label: strings.TrimSpace(f.Steps[raw].Label), Kind: factory.StageGate, On: true, Fixed: listed(f.Fixed, raw), Who: f.Steps[raw].Who, WhoPaths: slices.Clone(f.Steps[raw].WhoPaths), Pass: f.Steps[raw].Pass})
 			continue
 		}
 		step, ok := f.Steps[raw]
@@ -496,12 +501,13 @@ func (f File) stages(names []string) []factory.Stage {
 			ask = withStop(ask, step.Until)
 		}
 		who, pass := "", ""
+		var whoPaths []factory.PathApprover
 		if kind == factory.StageGate {
-			who, pass = step.Who, step.Pass
+			who, pass, whoPaths = step.Who, step.Pass, slices.Clone(step.WhoPaths)
 		}
 		st := factory.Stage{
 			Name: name, Label: strings.TrimSpace(step.Label), Kind: kind, Ask: ask, When: step.When, Effort: step.Effort,
-			Fanout: step.Fanout, Until: word, Max: step.Max, On: true, Fixed: listed(f.Fixed, raw), Who: who, Pass: pass,
+			Fanout: step.Fanout, Until: word, Max: step.Max, On: true, Fixed: listed(f.Fixed, raw), Who: who, WhoPaths: whoPaths, Pass: pass,
 		}
 		if kind == factory.StageAgentField {
 			// AN AGENTFIELD STEP'S PROMPT IS ITS REASONER: what runs it is a

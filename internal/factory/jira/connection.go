@@ -51,6 +51,43 @@ type Settings struct {
 	Zone string `json:"time_zone,omitempty"`
 	// Account is the connected account's display name.
 	Account string `json:"account,omitempty"`
+	// Replies is which moments the factory writes back on a ticket; nil, as
+	// a connection kept before the setting existed reads, is every one.
+	Replies *Replies `json:"replies,omitempty"`
+}
+
+// Replies is which moments the factory comments on a ticket a job came from,
+// each on its own: PROpened the pull request's link, Merged the merge, and
+// NeedsPerson the job's own words when it stops for a person (a question or
+// a stop). A moment turned off writes nothing on the ticket.
+type Replies struct {
+	PROpened    bool `json:"pr_opened"`
+	Merged      bool `json:"merged"`
+	NeedsPerson bool `json:"needs_person"`
+}
+
+// AllReplies is every moment on, a new connection's setting.
+var AllReplies = Replies{PROpened: true, Merged: true, NeedsPerson: true}
+
+// Allows says whether the moment ev is written back.
+func (r Replies) Allows(ev inbox.Event) bool {
+	switch ev.Kind {
+	case inbox.EventPROpened:
+		return r.PROpened
+	case inbox.EventMerged:
+		return r.Merged
+	case inbox.EventStuck, inbox.EventQuestion:
+		return r.NeedsPerson
+	}
+	return true
+}
+
+// replies is the kept setting as it applies.
+func (s Settings) replies() Replies {
+	if s.Replies == nil {
+		return AllReplies
+	}
+	return *s.Replies
 }
 
 // Health is what the last reads said. It is read from the poll's own record
@@ -59,13 +96,18 @@ type Settings struct {
 type Health struct {
 	LastRead  time.Time
 	LastError string
+	// Reads is the poll's earlier passes, newest first (store.SourceRead).
+	Reads []store.SourceRead
 }
 
 // Status is a connection as a person reads it. It never carries the token.
+// Replies is the write-back setting as it applies, every moment on when
+// none was chosen.
 type Status struct {
 	Connected bool
 	Settings
 	Health
+	Replies Replies
 }
 
 // Connection is one factory's Jira connection: Store is the floor (its
@@ -114,6 +156,11 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 	kept := Settings{Site: site, Email: email, JQL: jql, Zone: me.TimeZone, Account: me.DisplayName}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Connecting again (a new query, a new token) keeps what a person chose
+	// to write back.
+	if old, ok := c.settings(); ok {
+		kept.Replies = old.Replies
+	}
 	if err := keepToken(c.Profile, token); err != nil {
 		return Status{}, fmt.Errorf("%w: the token was not kept", ErrNotKept)
 	}
@@ -122,7 +169,23 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 		return Status{}, ErrNotKept
 	}
 	c.forgetHealth()
-	return Status{Connected: true, Settings: kept}, nil
+	return Status{Connected: true, Settings: kept, Replies: kept.replies()}, nil
+}
+
+// SetReplies keeps which moments are written back on tickets, and answers the
+// connection as it stands. A factory that is not connected keeps nothing.
+func (c *Connection) SetReplies(r Replies) (Status, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	settings, ok := c.settings()
+	if !ok || config.JiraTokenAt(c.Profile) == "" {
+		return Status{}, errors.New("Jira is not connected")
+	}
+	settings.Replies = &r
+	if err := writePrivate(c.path(), settings); err != nil {
+		return Status{}, ErrNotKept
+	}
+	return c.statusLocked(), nil
 }
 
 // Disconnect forgets the token and the settings. Disconnecting a factory
@@ -145,13 +208,18 @@ func (c *Connection) Disconnect() error {
 func (c *Connection) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.statusLocked()
+}
+
+// statusLocked is [Connection.Status]; the caller holds mu.
+func (c *Connection) statusLocked() Status {
 	settings, ok := c.settings()
 	if !ok {
 		return Status{}
 	}
 	meta, _ := c.Store.SourceMeta(Source)
-	health := Health{LastRead: meta.Polled, LastError: meta.Trouble}
-	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health}
+	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads}
+	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
 }
 
 // Feed is the feed over the kept connection, and false when the factory is
@@ -172,9 +240,12 @@ func (c *Connection) Replier() inbox.Replier { return liveReplier{c} }
 type liveReplier struct{ c *Connection }
 
 func (r liveReplier) Reply(ctx context.Context, key string, ev inbox.Event) error {
-	client, _, ok := r.c.client()
+	client, settings, ok := r.c.client()
 	if !ok {
 		return errors.New("Jira is not connected")
+	}
+	if !settings.replies().Allows(ev) {
+		return nil
 	}
 	return Replier{Client: client}.Reply(ctx, key, ev)
 }

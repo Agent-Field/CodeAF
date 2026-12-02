@@ -125,6 +125,9 @@ type Review struct {
 	// Association is GitHub's own word for the reviewer's standing on the
 	// repository ([Untrusted] reads it).
 	Association string
+	// ID is GitHub's id for the review, which its inline comments name
+	// ([FeedbackItem.ReviewID]); zero when GitHub gave none.
+	ID int64
 }
 
 // RepoInfo is one repository a token can see, for the picker.
@@ -505,6 +508,7 @@ func (c *client) Reviews(ctx context.Context, owner, repo string, number int) ([
 			return nil, err
 		}
 		var rows []struct {
+			ID          int64     `json:"id"`
 			User        userJSON  `json:"user"`
 			State       string    `json:"state"`
 			SubmittedAt time.Time `json:"submitted_at"`
@@ -517,7 +521,7 @@ func (c *client) Reviews(ctx context.Context, owner, repo string, number int) ([
 		}
 		for _, r := range rows {
 			if r.User.Login != "" || r.State != "" {
-				out = append(out, Review{User: r.User.Login, State: r.State, At: r.SubmittedAt, Body: r.Body, URL: r.URL, Association: strings.ToUpper(strings.TrimSpace(r.Association))})
+				out = append(out, Review{ID: r.ID, User: r.User.Login, State: r.State, At: r.SubmittedAt, Body: r.Body, URL: r.URL, Association: strings.ToUpper(strings.TrimSpace(r.Association))})
 			}
 		}
 		if len(rows) < 100 {

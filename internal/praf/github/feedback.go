@@ -31,6 +31,9 @@ type FeedbackItem struct {
 	ReplyTo     int64
 	By          string
 	Association string
+	// ReviewID is the review an inline comment was left in ([Review.ID]),
+	// zero for a conversation comment or one GitHub names no review for.
+	ReviewID int64
 }
 
 // UntrustedNote is the line every reader of review feedback is given above
@@ -67,7 +70,9 @@ type feedbackComment struct {
 	// first comment itself.
 	InReplyTo   int64  `json:"in_reply_to_id"`
 	Association string `json:"author_association"`
-	inline      bool
+	// ReviewID is the review an inline comment was left in.
+	ReviewID int64 `json:"pull_request_review_id"`
+	inline   bool
 }
 
 // reviewThread is what GraphQL says of the thread an inline comment is in.
@@ -164,7 +169,7 @@ func renderFeedback(rows []feedbackComment, resolved map[int64]reviewThread) Rev
 		item := FeedbackItem{ID: kind + ":" + strconv.FormatInt(r.ID, 10), Revision: revision, Resolved: resolved[r.ID].resolved, External: external,
 			CommentID: r.ID, By: r.User.Login, Association: strings.ToUpper(strings.TrimSpace(r.Association))}
 		if r.inline {
-			item.Thread, item.ReplyTo = resolved[r.ID].id, r.ID
+			item.Thread, item.ReplyTo, item.ReviewID = resolved[r.ID].id, r.ID, r.ReviewID
 			if r.InReplyTo > 0 {
 				item.ReplyTo = r.InReplyTo
 			}

@@ -34,6 +34,34 @@ type SourceMeta struct {
 	// Items is how many issues and pull requests the read has listed so far,
 	// across every repository, zeroed with the rest.
 	Items int `json:"items,omitempty"`
+	// Reads is the feed's earlier passes, newest first, at most
+	// [MaxSourceReads]. Only a feed driven by inbox.PollOnce keeps it; the
+	// GitHub poll does not, and a source without it has no log to show.
+	Reads []SourceRead `json:"reads,omitempty"`
+}
+
+// MaxSourceReads is how many passes [SourceMeta.Reads] keeps.
+const MaxSourceReads = 20
+
+// SourceRead is one pass of a feed: when it ended, whether the fetch worked,
+// how many entries the fetch handed over and how many new jobs it filed, and
+// what went wrong (redacted), when anything did. OK is about the fetch: a
+// pass that fetched but refused an entry is OK with an Error.
+type SourceRead struct {
+	At      time.Time `json:"at"`
+	OK      bool      `json:"ok"`
+	Fetched int       `json:"fetched,omitempty"`
+	Filed   int       `json:"filed,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
+
+// WithRead is reads with read put first, kept to [MaxSourceReads].
+func WithRead(reads []SourceRead, read SourceRead) []SourceRead {
+	out := append([]SourceRead{read}, reads...)
+	if len(out) > MaxSourceReads {
+		out = out[:MaxSourceReads]
+	}
+	return out
 }
 
 type metaDoc struct {

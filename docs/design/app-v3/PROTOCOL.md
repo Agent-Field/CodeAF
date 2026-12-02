@@ -100,6 +100,14 @@ history when the originating conversation is archived. The write
 | `agents.stop` | `in.IDParams` | `Empty` |
 | `agents.suggest_reply` | `in.ReplySuggestionParams` | `ReplySuggestion` |
 
+Under hello `agents.create.reads`, `agents.create` takes `reads`, the same
+`MessageRead` list `agents.send` takes, for the first message: they are checked
+whole before anything is made (a read that says it is whole while cut is
+`bad_params` and nothing is created), need a first message (text or an
+attachment), and are kept on the first `user` entry and its record exactly as
+a later message's are, so `agents.entries` reads them back. A hosted create
+(`org`) refuses them, as hosted `agents.send` does.
+
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
 own and shared chats, newest first. Its `available` field is true when the
@@ -874,9 +882,11 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.jira_connect` | `in.FactoryJiraConnectParams` | `FactoryJiraStatus` |
 | `factory.jira_disconnect` | `in.FactoryRef` | `FactoryJiraStatus` |
 | `factory.jira_status` | `in.FactoryRef` | `FactoryJiraStatus` |
+| `factory.jira_replies_set` | `in.FactoryJiraRepliesSetParams` | `FactoryJiraStatus` |
 | `factory.library` | `in.FactoryRef` | `FactoryLibrary` |
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
+| `factory.library_step_rename` | `in.FactoryLibraryStepRenameParams` | `FactoryLibrary` |
 | `factory.me` | `in.FactoryRef` | `FactoryMe` |
 | `factory.people` | `in.FactoryRef` | `People` |
 | `factory.policy_get` | `in.FactoryPolicyGetParams` | `Policy` |
@@ -942,6 +952,37 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+`factory.local_machine` (hello word): `factory.local_status` (and the other
+`factory.local_*` replies) carry `machine: {cores, slots}`, this machine as its
+runner would offer it. `cores` is the logical CPU count the engine sees;
+`slots` is how many jobs at once the runner asks for when it attaches. A
+factory that already saved a number for this computer keeps its own, which
+`factory.runners` shows. On `factory.local_status` only, an `available` or
+`adopted` attachment also carries `engine: "codeaf"` and `version`, read from
+that factory's public `/v1/about` with no bearer. Both are absent when it did
+not answer as a codeaf factory; a client then names it by `name` or `url`.
+
+`factory.jira_reads` (hello word): `factory.jira_status` (and the connect and
+disconnect replies) carry `reads`, the factory's earlier reads of Jira, newest
+first, at most 20: `[{at, ok, fetched?, filed?, error?}]`. `ok` says the read
+itself worked; `fetched` is how many tickets it handed over and `filed` how
+many new jobs those made; `error` is what went wrong, redacted, and a read
+that worked but refused a ticket is `ok` with an `error`. Absent before the
+first read. Connecting again or disconnecting clears it with the rest of the
+read health.
+
+`factory.jira_replies` (hello word): while connected, `factory.jira_status`
+carries `replies: {pr_opened, merged, needs_person}`, which moments the
+factory comments on a ticket a job came from (the pull request's link, its
+merge, and the job's words when it stops for a person). All are true for a
+new connection. `factory.jira_replies_set {factory, pr_opened, merged,
+needs_person}` keeps all three at once; each is required (`bad_params`
+otherwise). It answers the status. A factory not connected is `conflict`;
+one that is not this machine's is `not_found`. Connecting again keeps the
+setting, disconnecting forgets it. A moment turned off writes nothing on the
+ticket and never changes the job. The factory does not move a ticket's
+status or comment on a refusal.
 
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
@@ -1738,8 +1779,10 @@ stop or move it".
 | `afi.turn.undo` | `turn, chat?, objects:[{id,rev}]` | Per-object results in `{outcomes}` |
 | `afi.permissions.get` | `action` | Viewer mode, effective permission, revision and optional audit ID |
 | `afi.permissions.set` | `action, mode, rev` | Updated policy and audit ID |
+| `afi.permissions.default.get` | `action` (no `ws`) | `{mode, rev, audit_id?}`: the viewer's permission for every project without its own choice |
+| `afi.permissions.default.set` | `action, mode, rev` (no `ws`) | Updated default and audit ID |
 | `afi.preferences.get` | none | Viewer reply and runtime preferences with revision |
-| `afi.preferences.set` | `tone, brief_length, planning_model?, trust_default?, promotion_runs?, pause_seconds?, retention_days?, rev` | Updated preferences |
+| `afi.preferences.set` | `tone, brief_length, planning_model?, trust_default?, promotion_runs?, pause_seconds?, retention_days?, pause_after_runs?, rev` | Updated preferences |
 | `afi.ask_answer.quote` | `id, ask, option?, text?, approved, rev` | One-use quote ID and expiry for the viewer's exact answer |
 | `afi.planning.quote` | `id` (replaces `ws`), `chat?, text, seq, rev` | Quote ID, selected model, USD ceiling, sequence, revision and expiry |
 | `follows.list` | none | The viewer’s visible subscriptions in `{follows}` |
@@ -1756,6 +1799,27 @@ The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
 and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
+
+Hello `afi_order_pause_runs` adds `pause_after_runs` (0 to 100, 0 or absent
+is off) to the preferences. A standing order Afi wrote (`words_by: "afi"`)
+follows its author's value in its workstream: before a run would be made, if
+its newest that many finished runs in a row failed (`failed`, `no_report`) or
+were answered Not right, the order is switched off instead, with no run counted
+and no task made, and the project's activity records the pause. A finished,
+skipped, otherwise stopped or interrupted run ends the streak; a run still
+waiting or working is passed over. Orders a person wrote never pause this way.
+
+Hello `afi_permission_default` adds `afi.permissions.default.get/set`, carried
+to `GET/PUT /v1/afi/permissions/{action}`: the signed-in person's own Afi
+permission for one action in every project of the organization that has no
+choice of its own. A project without its own choice answers
+`afi.permissions.get` with the default's `mode` and `inherited: true`, keeps
+its own `rev` (0), and is enforced by that mode; saving a project's own choice
+ends the inheritance there, and changing the default never changes a project
+that has one. The default binds only that person's Afi and cannot widen
+anything: a project with no choice and no default already reads `do_it`, and
+`effective` and the spend cap are still decided per project by the person's
+rights there. The default has no `effective` of its own.
 
 Policy and preference writes send `If-Match` and use revision zero before
 the first save. The actions are `task_edits`, `spend`, `ask_answers`,
@@ -1776,6 +1840,14 @@ and `draft_text`. With a draft, send the editor's current text again at
 approval. A moved journal or different text invalidates the approval.
 Attention estimates include a reason and omit their range until three
 comparable observations exist.
+
+Hello `follow_facts` adds `followed_at` (RFC 3339) to every follow row from
+`follows.list`, `follows.set` and `follows.changes`: when the viewer started
+following. A follow kept before the engine recorded it has none. Only the
+signed-in person starts their own follow (an agent or Afi is refused), so
+there is no separate "started by". A page or document's unseen `version`
+change in `follows.changes` also carries `by`, who saved that version; an
+`updated` change has no single writer and no `by`.
 
 - Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
   which sends `PUT .../follow` and returns `{following}`. A person who can read
@@ -1948,6 +2020,13 @@ four. `factory.org_welcome {}` `GET /v1/me/welcome` is the caller's "added you t
 `factory.org_welcome_seen {}` was sent. `factory.org_person_remove {handle}` `DELETE /v1/people/{handle}/sessions`
 is the operator removing someone: their workstreams go to the operator and the tasks they owned arrive in the
 operator's Handed to you.
+
+Under hello `factory.org_welcome.provenance`, `factory.org_welcome` keeps
+how the caller came in after Got it: `invited_by`, `invited_by_name`, the
+invite's `workstreams`/`workstream_names` and `team`/`team_name`, and
+`joined_at` (when the join was carried out), with `show: false`. Someone who
+came in another way gets none of these. `joined_at` is the server's proof: a
+server older than this omits it and answers only `show: false` after Got it.
 
 `factory.link_copy {factory, id}` takes a listed access link ID. It reports the
 link's current `entry.status` and only copies if the link is open and the engine still
@@ -2804,6 +2883,15 @@ lists`), and a factory not connected to AgentField is `conflict`. A source in
 `when.sources` written `agentfield:*` matches every AgentField source, as
 `agentfield` does.
 
+With the feature `factory.route_jira_projects`, a rule's `when` may name
+`jira_projects`, a list of Jira project keys (`["BILL"]`). It holds for a job
+filed from Jira whose own issue key is in one of them (`BILL-12`, not
+`BILLING-3`), without regard to case, and never for a job from any other
+source, whatever its labels or id. Keys are kept in capitals; an entry that is
+not a project key (a letter, then letters, digits or underscores) is
+`bad_params`. There is no JQL condition: a rule is decided on the job alone,
+and the connection's one JQL already bounds what is read.
+
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
 ran its repository (`owner/name`), the way out of Backlog for outside work
@@ -2845,6 +2933,19 @@ as `factory.pipeline_preview` (only the verbs that touch `pipeline:` and
 library (`base_text` `""` is an empty one) and answers `{factory, text,
 changed, steps, structure?}`, `text` being exactly what `library_set` would
 keep. It writes nothing and asks the factory nothing.
+
+Under hello `factory.library_step_rename`, `factory.library_step_rename
+{factory, name, to, expect: {version}}` renames one library step and saves the
+library in the same call. Its definition (with its words and `who`) and every
+library pipeline that runs it take the new name. A step the library defines is
+renamed even when no pipeline runs it yet. The new name is checked as every new
+step name is, under the same `rename_step` checks: spelled as a step, a stage
+the runner can run, not a step the library already has, and neither `approve`
+nor proof, from or into. A refusal answers as `factory.library_preview`'s does.
+The save is `factory.library_set`'s: only the operator may write (`forbidden`),
+and an `expect` that is not the kept version is `stale` with nothing written. It
+answers the saved `FactoryLibrary`. A job that already started keeps the stage
+names it started with.
 
 A JOB'S PIPELINE NAME RESOLVES IN ONE ORDER, for `factory.job_start
 {pipeline}`, `factory.job_create {pipeline}`, a routing rule's
@@ -3059,6 +3160,27 @@ otherwise `rejected: true` can read as "didn't pass". Only rejected rounds
 with a later round warrant "fixing them". Summary text never classifies an
 outcome. Existing saved lines are not migrated.
 
+Under hello `factory.job_step_rerun_from`, `factory.job_step_rerun` takes an
+optional `from`: `"round"` (This round, the default) or `"start"` (From round
+1). Both keep the earlier steps, their spend and the step's own round history,
+and number the new try after the earlier ones. From round 1, the new try carries
+nothing the step's earlier tries left for it: no last result and no carried
+conversation. Any other value is `bad_params`, and so is a `from` on
+`factory.job_step_stop`. A factory that serves the scopes lists them on each job
+it reads as `rerun_from: ["round", "start"]`. Offer the choice only when that
+list is present; an older factory lists none and is refused `from` with
+`factory_too_old`.
+
+Under hello `factory.round_sent_back_by`, a line in `steps[].rounds[]` also
+carries `sent_back_by`: the name of the step that sent that try's work back
+for another round. That is an approve step answered no (by the person, or by
+the out-of-attempts or stuck choice), or a failing check that sent the work
+back to the conversation before it. It is absent on a try nothing sent back
+and on tries recorded before the factory kept it; never infer it from
+`summary`. A worker reports the field only to a factory that admits it on the
+pulled job (`round_sent_back_by`), so an older factory still gets the report
+it reads.
+
 This corrects outcomes carried by the existing `factory.job` and
 `factory.queue` replies; method parameters, hello features and error codes
 are unchanged. Round numbering and limits are unchanged: an explicit rerun
@@ -3123,6 +3245,54 @@ them, which reads as unknown.
   whether the job is ready to, and only while the merge gate offers Merge. A
   client brings the job's Merge card up again, as it stands now, when the value
   moves. Absent when never re-offered. It merges nothing.
+
+### Factory job page details
+
+Each word below adds read facts to the jobs of `factory.queue` and to
+`factory.job`. All are additive and read-only; an engine without the word
+sends none of them, which reads as unknown. An absent value is unknown, never
+zero.
+
+- `factory.check_run_times`: each check in `pr.check_runs[]` (and
+  `desk.check_runs[]`) carries `started_at` and `completed_at` (RFC 3339),
+  when the forge says the check began and finished. Each is absent when the
+  forge gave none: a commit status carries neither, and a check still running
+  has no `completed_at`. A client shows a duration ("build 1m 12s") only when
+  both are present, and never counts one from its own clock. A worker's report
+  never sends them; the factory reads them from the forge.
+- `factory.pr_forge_title`: `pr.forge_title` is the pull request's title as
+  the forge showed it at the factory's last read, whoever wrote it ("Fix
+  duplicate charge on retried webhooks"). `pr.title` keeps its meaning, a
+  title a public act edited, which a later push keeps. Absent before the
+  factory has read the pull request; a worker's report never sends it.
+- `factory.step_whole`: each step that ran carries `whole: {rounds, cost?,
+  wall_ms?}`, its rounds summed for the one line per step ("Build · 2 rounds ·
+  $2.96 · 38m"). `rounds` is how many it ran. `cost` is every round's spend in
+  this run, from the step's receipt table; absent on a step recorded before
+  that table, whose `cost` is its last result's alone. `wall_ms` is the time
+  its rounds took, start to finish, summed: absent while the step runs, and
+  when any round's start or finish was not kept or a round fell out of the
+  kept `rounds[]`. A client never adds `rounds[]` up itself. A worker's report
+  never sends it.
+- `factory.job_held_by_person`: a queued job a person holds (`held: true`)
+  carries `held_by_person: {handle, since}`, who held it where it is
+  (`factory.job_hold`) and when ("held by Lena"). It is a person's hold, apart
+  from `held_by`, a computer's lease. Absent unless the job is held in the
+  queue now and the factory kept who held it (a hold made before the word, or
+  a pause no person made, names nobody); Resume and Start now take it down.
+- `factory.job_plan_summary`: `plan_summary` is the one line the job's
+  finished plan opens with, as the plan wrote it (a Markdown heading's marks
+  taken off), at most 160 bytes, cut at a word with an ellipsis ("Stream in
+  pages of 5k behind a cursor"). Absent exactly where `planned_files` is for
+  want of a finished plan (no plan step, two of them, a plan sent back or not
+  finished this round), and for a plan that wrote no words.
+- `factory.pr_review_comments`: each review in `pr.reviews[]` carries
+  `comments`, how many inline comments the reviewer left in that review that
+  the factory reads as feedback ("Sam · commented · 2"); bare thanks, `+1` and
+  the factory's own posts are not counted. Present, zero included, only once
+  the pull request's feedback was read and GitHub named the review; absent is
+  unknown. Each `pr.feedback_items[]` inline item also carries `ReviewID`, the
+  review it was left in. A worker's report never sends either.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:
@@ -3716,6 +3886,15 @@ look, begin after the go.
 `always`, "Go, and stop asking", on `orders.run {id, run?, verdict: "always"}` and as the
 option `always` of `asks.answer` on `order:<run>`. It runs that run once, counts it as one
 go, and sets the order `trusted`, so its next slots start without asking. The Ask's options
+Under hello's `order_run_references`, a finished Morning brief run with a
+`detail` read through `orders.list` (its `last_run`) or `orders.runs` may
+include `references: [{kind: "task", id, title, state}]`: the tasks of the
+brief's Personal project that the text names by exact title or id, with the
+title and state the project holds at the read. Only the rows the brief is
+written from count (the project's undeleted tasks, newest 32); a title two
+tasks share names neither, and a deleted or renamed task drops out. Events
+(`order.changed`, `order.fired`) do not carry references; read the order.
+
 are then, in order, `go` "Go", `always` "Go, and stop asking", `skip` "Skip this one",
 `not_right` "Not right". Against an engine without the feature the verdict is `bad_params`
 ("verdict is go, skip or not_right"); a surface draws the button only when hello names it.
@@ -3851,6 +4030,14 @@ UTC timestamp was recorded. Older rules without that fact omit it.
 | method | params | result |
 |---|---|---|
 | `search.all` | `{limit_per_group, query, connection?, workstream?, include_library?, task_crew_doer?}` | `GroupsResult2` |
+
+With hello feature `search.all.searched`, a local `search.all` group carries
+`searched`: how many objects of its kind the search read through, counted from
+the same lists it searched. The `agent` group counts the listed conversations,
+`crew` the crews, `task` the indexed tasks. `message`, `job` and every
+organization group leave it out, because their counts are not known exactly.
+A desk can name what an empty search covered ("Searched 42 chats and 13
+tasks"); the count survives the reply's byte budget.
 
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
@@ -4144,6 +4331,19 @@ The field is optional and does not indicate that provider keys can sync.
 | method | params | result |
 |---|---|---|
 | `work.graph` | `in.GraphRequest` | `GraphResult` |
+
+## Transcript message totals (`agents.entries.totals`)
+
+An engine whose hello carries `agents.entries.totals` sends
+`messages {user, answer}` on every `agents.entries` page it reads from a
+conversation's own journal on this computer. The totals count the whole
+transcript, not the page, so the newest page of `limit: 1` is enough to draw
+how many messages a conversation holds. `user` counts every message the person
+sent, queued ones included; `answer` counts every final answer the agent gave.
+An interim update between tool calls, a tool row, a notice and a summary are
+not messages. A page read from another computer's saved head, a hosted chat or
+a live view has no `messages`, because this engine does not hold that whole
+transcript; a client shows no count rather than zero.
 
 ## Transcript entry author (`agents.entry_author`)
 
@@ -5415,6 +5615,14 @@ preferred first, from the server's `/v1/about`; absent means GitHub only);
 `factory.people`'s rows' `kind`. `factory.me`'s `invite_available` no longer
 needs GitHub.
 
+WHOSE MODEL ACCESS (hello `factory.access_check.model_access`).
+`factory.access_check`'s `factory.model_access` says whose model access agents
+in the invited organization's projects use: `"organization"` when its server
+runs them with the model keys the operator set there, `"member"` when each
+runs on the driving member's own engine and key. Only a link the factory
+matched carries it, never with any part of a key; an unmatched link, or a
+factory older than the field, omits it, and the desk draws no Models row.
+
 THE DEVICE TOKEN. A sign-up, a reset, a change, and a sign-in without a
 valid one hand this machine the organization's device token, but only when the
 engine asks (`want_device`), and it asks only while the app's core has said
@@ -5662,9 +5870,23 @@ redeem the receipt shown after browser consent on the original signed-in
 connection. Revoke requires the connection ID and revision. Configure sends
 the source settings revision and current connection ID when enabling a watch.
 Connection metadata exposes ID, revision, readiness, connection status and
-read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
+read scopes. Hello `afi_source_account` adds `account` to a Gmail row's
+connection: the mailbox address Google's profile gives for the viewer's grant,
+read with the Inbox totals and kept on that grant, so `afi.sources.list` names
+it too. It is absent until a snapshot has read it, and a replaced or revoked
+grant starts without one. Gmail is read under `gmail.metadata`, which cannot
+search, so there is no count of mail that arrived today. Source snapshots
+contain Gmail Inbox totals, Slack channel and
 message identifiers filtered by the configured search phrases, or primary
 calendar event IDs and times for the current day in the configured timezone.
+
+Hello `afi_calendar_event_words` adds the calendar's own words to each
+`calendar_events` row: `summary`, `location`, `attendees` (each `{name,
+self?, response?}`, the guest's display name or else address, at most 50) and
+`rooms` (resource guests by name). They are read live under the same
+read-only grant, sent only to the viewer who owns the connection and never
+stored. Each is absent when the calendar gives none. An event has no link to
+a codeaf project, page or result; the engine does not bind meetings to work.
 
 
 ## Factory setup, proof send-back and period spending

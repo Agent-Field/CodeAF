@@ -404,6 +404,7 @@ func (h *Handler) runDueOrders(now time.Time) {
 // kept first, so a run that cannot be made is passed over, never retried.
 func (h *Handler) runOrder(o factory.WorkstreamOrder, now time.Time) {
 	var took factory.WorkstreamOrder
+	var paused bool
 	if err := h.config.Store.EditWorkstreamOrders(func(ow store.OrderWrite) error {
 		cur, err := ow.Order(o.WS, o.ID)
 		if err != nil {
@@ -412,9 +413,25 @@ func (h *Handler) runOrder(o factory.WorkstreamOrder, now time.Time) {
 		if !cur.On || cur.NextAt().After(now) {
 			return store.ErrWorkstreamOrderChanged
 		}
+		// "Pause after N runs": a streak of failed or turned-down runs
+		// switches the order off instead of making another.
+		if paused, err = h.afiOrderPaused(cur); err != nil {
+			return err
+		} else if paused {
+			took = cur.Switch(false, now)
+			return ow.Put(took, cur.Rev)
+		}
 		took = cur.Took(now)
 		return ow.Put(took, cur.Rev)
 	}); err != nil {
+		return
+	}
+	if paused {
+		if ws, found, err := h.config.Store.Workstream(o.WS); err == nil && found {
+			by := factory.NormalizeHandle(took.CreatedBy.ID)
+			h.recordAs(context.Background(), by, record.WorkstreamChanged, "paused standing order after failed or turned-down runs in a row", orgObjectWorkstream+ws.ID, took.Title)
+			h.publishWorkstreamPart(ws, api.PartOrders, took.ID, by, took.Rev, false)
+		}
 		return
 	}
 	ws, found, err := h.config.Store.Workstream(o.WS)

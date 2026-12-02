@@ -82,6 +82,7 @@ func ResumeItem(it *factory.Item, now time.Time) error {
 		return fmt.Errorf("%s is not paused", it.Ref())
 	}
 	it.Stream.Paused = false
+	factory.ClearQueueHold(it)
 	it.State = factory.StateQueued
 	loopSay(it, now, "said", sayResumed)
 	return nil
@@ -97,6 +98,7 @@ func PauseItem(it *factory.Item, now time.Time) error {
 		it.Stream = freshStream(it, now)
 	}
 	it.Stream.Paused = true
+	factory.ClearQueueHold(it)
 	loopSay(it, now, "said", sayPaused)
 	return nil
 }
@@ -112,6 +114,9 @@ func HoldQueued(it *factory.Item, now time.Time) error {
 		it.Stream = freshStream(it, now)
 	}
 	it.Stream.Paused = true
+	// Who held it is recorded by the door that knows the caller
+	// ([factory.MarkQueueHold]); an earlier holder is not this hold's.
+	factory.ClearQueueHold(it)
 	it.OverLimit = false
 	loopSay(it, now, "said", sayPaused)
 	return nil

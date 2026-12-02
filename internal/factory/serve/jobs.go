@@ -306,6 +306,7 @@ func (h *Handler) launchJob(w http.ResponseWriter, r *http.Request, it factory.I
 					cur.OverLimit = true
 					if cur.Stream != nil {
 						cur.Stream.Paused = false
+						factory.ClearQueueHold(cur)
 					}
 				}
 				cur.Marked = cur.Marked || mark

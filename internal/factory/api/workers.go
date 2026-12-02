@@ -218,7 +218,9 @@ func stageResultItem(r StepResult) factory.StageResult {
 // only the lease holder may read (serve's withholdChats).
 func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
-	j.RoundCostTables, j.FailureSummaries = true, true
+	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy = true, true, true
+	// The scopes are a reader's; a runner never reruns a step itself.
+	j.RerunFrom = nil
 	for i := range j.Context {
 		j.Context[i].Markdown = it.Context[i].Markdown
 	}
@@ -307,11 +309,13 @@ type ReportAdmits struct {
 	RoundCostTables bool
 	// FailureSummaries is [Job.FailureSummaries]: a failure's one-line summary.
 	FailureSummaries bool
+	// SentBackBy is [Job.RoundSentBackBy]: which step sent a try back.
+	SentBackBy bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -353,6 +357,15 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Steps = append(out.Steps, step)
 	}
 	withoutTryResults(out.Pipeline, out.Steps)
+	if !admit.SentBackBy {
+		// Keep the established round lines for strict older factories.
+		for i := range out.Pipeline {
+			clearSentBackBy(out.Pipeline[i].Rounds)
+		}
+		for i := range out.Steps {
+			clearSentBackBy(out.Steps[i].Rounds)
+		}
+	}
 	if !admit.FailureSummaries {
 		// Keep the established failure body for strict older factories.
 		for i := range out.Pipeline {
@@ -366,8 +379,10 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		out.Question = &Question{FromStep: q.Stage, Text: q.Question, Options: q.Options, Pick: q.Pick, Why: q.Why, Kind: r.QuestionKind, At: timeOrNil(q.At)}
 	}
 	out.PR = fromPR(r.PR)
+	withoutReadPRFacts(out.PR)
 	if m := r.Merge; m != nil {
 		out.Merge = &WorkerMerge{State: m.State, SHA: m.SHA, Why: m.Why, PR: fromPR(m.PR)}
+		withoutReadPRFacts(out.Merge.PR)
 	}
 	return out
 }

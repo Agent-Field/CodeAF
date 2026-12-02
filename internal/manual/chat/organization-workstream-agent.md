@@ -113,6 +113,16 @@ the edit for you to apply. **Never** blocks Afi's task editing tools. Reply
 preferences let you choose a direct or warm tone and a short, standard or
 detailed brief. Named agents have their own instructions.
 
+## Set Afi's permissions for every project at once
+
+Each Afi permission (task editing, spending, Ask answers, mail) can also be
+set once for every project in the organization. A project where you never
+chose that permission follows this setting and says it is inherited; a project
+where you chose one keeps its own, and changing the setting for every project
+does not change it. The setting is yours alone and only governs your Afi. It
+never gives Afi more than you can do in a project: **Do it** still uses your
+rights in each project and that project's budget.
+
 ## Afi spending permission in a workstream
 
 **Do it** allows ordinary private server Afi messages under the

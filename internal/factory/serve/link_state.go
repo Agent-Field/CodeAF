@@ -158,6 +158,12 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	if tok.InvitedLogin != "" {
 		out.Factory.SignIn = slices.DeleteFunc(out.Factory.SignIn, func(m string) bool { return m == signInPassword || m == signInPasskey })
 	}
+	// Only a link that matched learns whose model access the organization's
+	// agents use; the policy names no key.
+	out.Factory.ModelAccess = api.ModelAccessMember
+	if h.agentRunner() == factory.AgentRunnerServer && h.serverAgentServed() {
+		out.Factory.ModelAccess = api.ModelAccessOrganization
+	}
 	// Only a link that matched earns the host's face; the secret is the proof.
 	if known, ok := h.signedInPeople([]string{out.Factory.Operator})[factory.NormalizeHandle(out.Factory.Operator)]; ok {
 		out.Factory.OperatorName, out.Factory.OperatorAvatarURL = known.Name, known.AvatarURL

@@ -152,6 +152,11 @@ type Stage struct {
 	// person, "@handle" a named person, operator any of the factory's
 	// operators. Only an approve step carries one.
 	Who string `json:",omitempty"`
+	// WhoPaths are per-path approvers on an approve step: when the job's
+	// files touch a path, the most specific matching path's approver is who
+	// the step waits on, and Who is the default ([StageApprover]). Each who is
+	// an [ApproverWord]. Only an approve step carries them.
+	WhoPaths []PathApprover `json:",omitempty"`
 	// Pass is who may pass an approve step ([PassWord]): "" (as manager, for
 	// every pipeline written before it), person, manager, or `manager when
 	// <condition>`. Only an approve step carries one ([PassOf]).
@@ -413,9 +418,15 @@ type Stream struct {
 	Activity []int // 0..7, oldest first
 	Log      []LogLine
 	Paused   bool
-	Findings int
-	Bench    int
-	Room     string // the item team's id, when known; its Traffic is this log
+	// HeldBy and HeldSince are the person who held this queued job where it
+	// is, and when ([MarkQueueHold]): a person's hold, apart from a
+	// computer's lease. Kept only while that hold stands; a resume, a Start
+	// now or any other hold clears them ([ClearQueueHold]).
+	HeldBy    string    `json:",omitempty"`
+	HeldSince time.Time `json:",omitzero"`
+	Findings  int
+	Bench     int
+	Room      string // the item team's id, when known; its Traffic is this log
 	// Models is this run's priced calls by the model that answered. A run
 	// recorded before the field has none; that spend cannot be tied to a model.
 	Models []ModelUse `json:",omitempty"`
@@ -462,6 +473,9 @@ type PRReview struct {
 	// ([PRFeedback.Untrusted]).
 	Association string `json:",omitempty"`
 	Untrusted   bool   `json:",omitempty"`
+	// ID is the forge's id for the review, which its inline comments name
+	// ([PRFeedback.ReviewID]); zero when not read.
+	ID int64 `json:",omitempty"`
 }
 
 // PRChecks is how that pull request's check runs add up. A zero count is
@@ -508,6 +522,10 @@ type PRFeedback struct {
 	By          string `json:",omitempty"`
 	Association string `json:",omitempty"`
 	Untrusted   bool   `json:",omitempty"`
+	// ReviewID is the review an inline comment was left in, as GitHub names
+	// it ([PRReview.ID]); zero for a conversation comment. A read fact: a
+	// worker's report never sends it.
+	ReviewID int64 `json:",omitempty"`
 }
 
 type PullRequest struct {
@@ -569,6 +587,11 @@ type PullRequest struct {
 	// ([ActKindEditPR]): a later push keeps it instead of putting the job's
 	// own title back. Empty is a title nobody edited here.
 	Title string `json:",omitempty"`
+	// ForgeTitle is the pull request's title as the forge showed it at the
+	// factory's last read of it, whoever wrote it. It is a read fact only:
+	// nothing pushes it back, and Title alone says a public act edited it.
+	// Empty is not read yet.
+	ForgeTitle string `json:",omitempty"`
 	// Body is the pull request's description once a public act has edited
 	// it, the person's or the manager's: a later repair push leaves it as it
 	// is instead of writing the proof over it. Empty is a description nobody
@@ -1172,6 +1195,12 @@ type CheckRun struct {
 	Name   string
 	State  string
 	URL    string
+	// StartedAt and CompletedAt are when the forge says the check began and
+	// finished, as read; zero is not known (a commit status carries neither,
+	// and a check that has not finished has no CompletedAt). A reader shows a
+	// duration only when both are set, never one guessed from the clock.
+	StartedAt   time.Time `json:",omitzero"`
+	CompletedAt time.Time `json:",omitzero"`
 }
 
 // Event is one line of an item's activity: when, and what, in a few plain

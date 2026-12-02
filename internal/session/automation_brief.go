@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/plandb"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 )
 
 func morningBriefConfig(cfg Config, runDir string) Config {
@@ -97,6 +98,70 @@ func morningBriefFacts(ctx context.Context, project string, now time.Time) (stri
 		return "", errors.New("Personal project not found")
 	}
 	return out.String(), nil
+}
+
+// BriefTaskReference is a task of the Morning brief's Personal project that
+// the brief's text names by its exact title or id.
+type BriefTaskReference struct {
+	ID    string
+	Title string
+	State string
+}
+
+// MorningBriefReferences finds the tasks a written Morning brief names. It
+// reads the same rows the brief was written from (the project's live,
+// undeleted tasks, newest first, at most 32), so a reference is always a
+// row the brief could have seen, with the title and state the project holds
+// now. A title shared by two tasks names neither, and a task deleted or
+// renamed since is not referenced. Nothing is guessed from the prose.
+func MorningBriefReferences(ctx context.Context, project, text string) ([]BriefTaskReference, error) {
+	if strings.TrimSpace(project) == "" || strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	path, err := personalWorkstreamsPath()
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", plandb.StoreURI(path, "mode=ro&_pragma=busy_timeout(2000)"))
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `
+		SELECT t.id, COALESCE(substr(json_extract(t.doc, '$.title'),1,160),''),
+			COALESCE(substr(json_extract(t.doc, '$.state'),1,40),'')
+		FROM workstreams w
+		LEFT JOIN workstream_states s ON s.workstream_id=w.id
+		JOIN workstream_tasks t ON t.workstream_id=w.id AND t.id NOT LIKE 'job:%'
+			AND NOT EXISTS (SELECT 1 FROM workstream_task_deletions d WHERE d.workstream_id=w.id AND d.id=t.id)
+		WHERE w.id=? AND s.deleted_at IS NULL
+		ORDER BY json_extract(t.doc, '$.updated_at') DESC, t.created_at DESC, t.id
+		LIMIT 32`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var candidates replyrefs.List
+	states := map[string]string{}
+	for rows.Next() {
+		var id, title, state string
+		if err := rows.Scan(&id, &title, &state); err != nil {
+			return nil, err
+		}
+		if id == "" || strings.TrimSpace(title) == "" || state == "" {
+			continue
+		}
+		candidates.Add([]replyrefs.Reference{{Kind: "task", ID: id, Title: title}})
+		states[id] = state
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []BriefTaskReference
+	for _, ref := range candidates.Match(text) {
+		out = append(out, BriefTaskReference{ID: ref.ID, Title: ref.Title, State: states[ref.ID]})
+	}
+	return out, nil
 }
 
 // Resolve the profile preference once for this run. The device zone is

@@ -239,6 +239,28 @@ type FactoryJobStepParams struct {
 	// step's own. Sent only where [FeatureFactoryJobStepRerunModel] is
 	// announced. A step stop takes none.
 	Model string `json:"model,omitempty"`
+	// From is, on a rerun, its scope: "round" (This round, the default) or
+	// "start" (From round 1: the step's next try carries nothing its earlier
+	// tries left for it). Both keep the earlier steps and their spend. Sent
+	// only where [FeatureFactoryJobStepRerunFrom] is announced and the job
+	// read lists the scope in rerun_from. A step stop takes none.
+	From string `json:"from,omitempty"`
+}
+
+// FeatureFactoryJobStepRerunFrom is announced when factory.job_step_rerun
+// carries `from` ("round" | "start"). A factory serving the scopes lists them
+// on each job it reads (`rerun_from`); one that lists none is older and
+// takes no scope.
+const FeatureFactoryJobStepRerunFrom = "factory.job_step_rerun_from"
+
+func withFactoryJobStepRerunFromFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(Factory); !ok {
+		return hello
+	}
+	if _, ok := e.(FactoryActor); ok {
+		hello = withFeature(hello, FeatureFactoryJobStepRerunFrom)
+	}
+	return hello
 }
 
 // FeatureFactoryJobStepRerunModel is announced beside
@@ -660,17 +682,21 @@ func prepStepRerun(p *FactoryJobStepParams) error {
 	if !factory.ModelID(model) {
 		return Errorf(CodeBadParams, "%s", factory.ErrModelID.Error())
 	}
-	p.Words, p.Model = "", ""
+	from := strings.TrimSpace(p.From)
+	if !factory.RerunFromKnown(from) {
+		return Errorf(CodeBadParams, "%s", factory.ErrRerunFrom.Error())
+	}
+	p.Words, p.Model, p.From = "", "", ""
 	if err := prepStep(p); err != nil {
 		return err
 	}
-	p.Words, p.Model = words, model
+	p.Words, p.Model, p.From = words, model, from
 	return nil
 }
 
 func prepStep(p *FactoryJobStepParams) error {
-	if strings.TrimSpace(p.Words) != "" || strings.TrimSpace(p.Model) != "" {
-		return Errorf(CodeBadParams, "only a rerun takes words or a model")
+	if strings.TrimSpace(p.Words) != "" || strings.TrimSpace(p.Model) != "" || strings.TrimSpace(p.From) != "" {
+		return Errorf(CodeBadParams, "only a rerun takes words, a model or a scope")
 	}
 	if err := checkStop(&p.Factory, p.Job, p.Expect); err != nil {
 		return err

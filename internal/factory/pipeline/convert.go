@@ -24,7 +24,9 @@ func Encode(f File) ([]byte, error) {
 		Until  string  `yaml:"until,omitempty"`
 		Max    int     `yaml:"max,omitempty"`
 		Who    string  `yaml:"who,omitempty"`
-		Pass   string  `yaml:"pass,omitempty"`
+		// WhoPaths are the step's per-path approvers.
+		WhoPaths []whoPathYAML `yaml:"who_paths,omitempty"`
+		Pass     string        `yaml:"pass,omitempty"`
 		// Input is an agentfield step's input mapping.
 		Input map[string]string `yaml:"input,omitempty"`
 	}
@@ -45,8 +47,8 @@ func Encode(f File) ([]byte, error) {
 		}
 		// An approval carries its label and who it waits on, but no prompt.
 		if factory.ApproveWord(name) {
-			if s.Who != "" || s.Pass != "" || strings.TrimSpace(s.Label) != "" {
-				steps[name] = step{Label: strings.TrimSpace(s.Label), Who: s.Who, Pass: s.Pass}
+			if s.Who != "" || s.Pass != "" || strings.TrimSpace(s.Label) != "" || len(s.WhoPaths) > 0 {
+				steps[name] = step{Label: strings.TrimSpace(s.Label), Who: s.Who, WhoPaths: whoPathsYAML(s.WhoPaths), Pass: s.Pass}
 			}
 			continue
 		}
@@ -76,7 +78,7 @@ func Encode(f File) ([]byte, error) {
 				rounds = 0
 			}
 		}
-		steps[name] = step{strings.TrimSpace(s.Label), prompt, s.Kind, s.When, s.Effort, s.Fanout, until, rounds, s.Who, s.Pass, s.Input}
+		steps[name] = step{strings.TrimSpace(s.Label), prompt, s.Kind, s.When, s.Effort, s.Fanout, until, rounds, s.Who, whoPathsYAML(s.WhoPaths), s.Pass, s.Input}
 	}
 	// A KEY THE FILE NEVER SAID IS NEVER WRITTEN, the same law as merge
 	// below. Writing a default spells it out, and a spelled-out key READS
@@ -191,8 +193,26 @@ func Encode(f File) ([]byte, error) {
 
 // sameStep says a and b say the same thing in a file, reading only what a
 // file can say.
+// whoPathYAML is one per-path approver as a file writes it. Who is always
+// written, "" included, so a path that waits on the job's person says so.
+type whoPathYAML struct {
+	Path string `yaml:"path"`
+	Who  string `yaml:"who"`
+}
+
+func whoPathsYAML(in []factory.PathApprover) []whoPathYAML {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]whoPathYAML, len(in))
+	for i, r := range in {
+		out[i] = whoPathYAML{Path: r.Path, Who: r.Who}
+	}
+	return out
+}
+
 func sameStep(a, b Step) bool {
-	return a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort &&
+	return slices.Equal(a.WhoPaths, b.WhoPaths) && a.Label == b.Label && a.Prompt == b.Prompt && a.Kind == b.Kind && a.When == b.When && a.Effort == b.Effort &&
 		a.Fanout == b.Fanout && a.Until == b.Until && a.Max == b.Max && a.Who == b.Who && a.Pass == b.Pass && maps.Equal(a.Input, b.Input)
 }
 

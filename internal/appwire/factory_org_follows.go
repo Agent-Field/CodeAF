@@ -13,6 +13,10 @@ const FeatureTaskFollows = "task_follows"
 const FeatureFollowSummary = "follow_summary"
 const FeatureFollowSummaryDraft = "follow_summary_draft"
 
+// FeatureFollowFacts says follows carry followed_at and that a followed page
+// or document's unseen versions name who saved them (by).
+const FeatureFollowFacts = "follow_facts"
+
 type followsListParams struct {
 	OrgConn
 	WS string `json:"ws"`

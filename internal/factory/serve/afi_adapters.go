@@ -173,6 +173,17 @@ func (h *Handler) afiReadSource(ctx context.Context, token string, row *factory.
 			return errAfiSourceRead
 		}
 		row.Mail = &factory.AfiMailCounts{Total: *counts.Total, Unread: *counts.Unread}
+		// The mailbox's address is Google's own answer for this grant; a
+		// profile that cannot be read leaves the account unnamed and the counts
+		// stand.
+		var profile struct {
+			Email string `json:"emailAddress"`
+		}
+		if h.afiSourceGET(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress", token, &profile) == nil && row.Connection != nil {
+			if email := strings.TrimSpace(profile.Email); email != "" {
+				row.Connection.Account = email
+			}
+		}
 		return nil
 	case "slack":
 		matches, err := h.afiSlackMatches(ctx, token, row.SlackFilters)
@@ -235,6 +246,38 @@ func (t afiCalendarTime) parse(loc *time.Location) (time.Time, error) {
 	return time.ParseInLocation(time.DateOnly, t.Date, loc)
 }
 
+// afiCalendarGuest is one entry of an event's attendees as the calendar API
+// returns it. A resource is a room or other bookable thing, not a person.
+type afiCalendarGuest struct {
+	DisplayName string `json:"displayName"`
+	Email       string `json:"email"`
+	Self        bool   `json:"self"`
+	Resource    bool   `json:"resource"`
+	Response    string `json:"responseStatus"`
+}
+
+// afiCalendarGuests splits an event's attendees into people and rooms, each
+// named as the calendar names it. A guest with neither a name nor an address
+// is left out rather than shown blank.
+func afiCalendarGuests(guests []afiCalendarGuest) ([]factory.AfiEventAttendee, []string) {
+	var people []factory.AfiEventAttendee
+	var rooms []string
+	for _, guest := range guests {
+		name := strings.TrimSpace(guest.DisplayName)
+		if name == "" {
+			name = strings.TrimSpace(guest.Email)
+		}
+		switch {
+		case name == "":
+		case guest.Resource:
+			rooms = append(rooms, name)
+		case len(people) < factory.AfiEventAttendeesMost:
+			people = append(people, factory.AfiEventAttendee{Name: name, Self: guest.Self, Response: guest.Response})
+		}
+	}
+	return people, rooms
+}
+
 func (h *Handler) afiCalendarEvents(ctx context.Context, token, zone string) ([]factory.AfiCalendarEvent, error) {
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
@@ -246,7 +289,7 @@ func (h *Handler) afiCalendarEvents(ctx context.Context, token, zone string) ([]
 	query := url.Values{
 		"timeMin": {start.Format(time.RFC3339)}, "timeMax": {end.Format(time.RFC3339)},
 		"singleEvents": {"true"}, "orderBy": {"startTime"}, "maxResults": {"250"},
-		"fields": {"timeZone,nextPageToken,items(id,start(dateTime,date),end(dateTime,date))"},
+		"fields": {"timeZone,nextPageToken,items(id,summary,location,start(dateTime,date),end(dateTime,date),attendees(displayName,email,self,resource,responseStatus))"},
 	}
 	out := []factory.AfiCalendarEvent{}
 	for page := 0; page < 4; page++ {
@@ -254,9 +297,12 @@ func (h *Handler) afiCalendarEvents(ctx context.Context, token, zone string) ([]
 			Next  string `json:"nextPageToken"`
 			Zone  string `json:"timeZone"`
 			Items []struct {
-				ID    string          `json:"id"`
-				Start afiCalendarTime `json:"start"`
-				End   afiCalendarTime `json:"end"`
+				ID        string             `json:"id"`
+				Summary   string             `json:"summary"`
+				Location  string             `json:"location"`
+				Start     afiCalendarTime    `json:"start"`
+				End       afiCalendarTime    `json:"end"`
+				Attendees []afiCalendarGuest `json:"attendees"`
 			} `json:"items"`
 		}
 		if err := h.afiSourceGET(ctx, "https://www.googleapis.com/calendar/v3/calendars/primary/events?"+query.Encode(), token, &result); err != nil {
@@ -270,7 +316,10 @@ func (h *Handler) afiCalendarEvents(ctx context.Context, token, zone string) ([]
 			from, fromErr := event.Start.parse(eventLoc)
 			to, toErr := event.End.parse(eventLoc)
 			if event.ID != "" && fromErr == nil && toErr == nil && from.Before(end) && to.After(start) && !to.Before(from) {
-				out = append(out, factory.AfiCalendarEvent{ID: event.ID, Start: from.In(loc), End: to.In(loc), Timezone: zone, AllDay: event.Start.Date != ""})
+				row := factory.AfiCalendarEvent{ID: event.ID, Start: from.In(loc), End: to.In(loc), Timezone: zone, AllDay: event.Start.Date != "",
+					Summary: strings.TrimSpace(event.Summary), Location: strings.TrimSpace(event.Location)}
+				row.Attendees, row.Rooms = afiCalendarGuests(event.Attendees)
+				out = append(out, row)
 			}
 		}
 		if result.Next == "" {

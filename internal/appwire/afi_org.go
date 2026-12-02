@@ -19,6 +19,9 @@ const (
 	FeatureAfiSourceConnections = "afi_source_connections"
 	// FeatureAfiGlance is afi.glance: Today's aside read without a model.
 	FeatureAfiGlance = "afi_glance"
+	// FeatureAfiCalendarEventWords says calendar snapshot events carry the
+	// calendar's own summary, location, attendees and rooms when it has them.
+	FeatureAfiCalendarEventWords = "afi_calendar_event_words"
 )
 
 type afiGlanceParams struct {

@@ -43,9 +43,23 @@ Reopening the capture checks whether you can still see its Factory jobs.
 
 Select a source and open its connection URL. Approve read access in your
 browser, then enter the receipt in Afi. Enable the watch for that connection.
-Gmail shows Inbox totals, Slack uses your search phrases, and calendar shows
-primary calendar event times for the current day in your timezone.
+Gmail shows Inbox totals and names the mailbox it reads once a read has
+succeeded; it cannot count only today's mail. Slack uses your search phrases,
+and calendar shows
+primary calendar events for the current day in your timezone: each event's
+time, title, location, guests and rooms as your calendar gives them. Event
+details are read live for you and are not stored by the organization.
 
 Your organization operator configures the provider app once. If the app is
 unavailable, the source shows its setup status. Revoking the connection clears
 the credential stored by the organization and turns off its watch.
+
+## Pause a standing order after failed or rejected runs
+
+Afi's preferences in a project can set **Pause after N runs** (1 to 100; off
+by default). A standing order Afi wrote for you switches itself off, before it
+would run again, once its newest N finished runs in a row failed, never
+reported back, or were answered **Not right**. A run that finished, was
+skipped with **Skip this one**, or is still waiting or working ends or leaves
+the streak. The order keeps its settings; switch it back on to run it again.
+Orders a person wrote are never paused this way.

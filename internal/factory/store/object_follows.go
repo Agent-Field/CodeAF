@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS object_follows (
 type ObjectFollow struct {
 	Kind, ID               string
 	Rev, Position, SeenRev int
-	// FollowedAt is when the follow started; empty for an older follow.
+	// FollowedAt is when the follow began (RFC 3339), empty when unknown.
 	FollowedAt string
 }
 
@@ -32,7 +32,7 @@ func (st *Store) ObjectFollows(ws, person string) ([]ObjectFollow, error) {
 	if err != nil || db == nil {
 		return nil, err
 	}
-	rows, err := db.Query(`SELECT kind,object,rev,position,seen_rev,followed_at FROM object_follows WHERE ws=? AND person=? ORDER BY kind,object`, ws, person)
+	rows, err := db.Query(`SELECT kind,object,rev,position,seen_rev,COALESCE(followed_at,'') FROM object_follows WHERE ws=? AND person=? ORDER BY kind,object`, ws, person)
 	if err != nil {
 		return nil, err
 	}

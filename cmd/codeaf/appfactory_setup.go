@@ -98,6 +98,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -348,12 +349,46 @@ func (b *appBackend) startLocalRunner() (appwire.FactoryLocalStatus, error) {
 func (b *appBackend) FactoryLocalStatus(ctx context.Context, _ string) (appwire.FactoryLocalStatus, error) {
 	b.resumeLocal(ctx)
 	b.ensureLocalRunner(ctx)
-	return b.localStatus(), nil
+	out := b.localStatus()
+	// The attachment's engine is read outside the local lock: it is one
+	// network read of a factory that may be slow or gone.
+	b.attachmentEngine(ctx, &out.Attachment)
+	return out, nil
+}
+
+// attachmentEngine names the engine an available or adopted attachment runs,
+// from that factory's own public /v1/about, asked with no bearer (the one in
+// attach.json is never sent from here). A factory that does not answer as a
+// codeaf factory leaves both fields empty.
+func (b *appBackend) attachmentEngine(ctx context.Context, a *appwire.FactoryLocalAttachment) {
+	if a.URL == "" || (a.State != appwire.AttachmentAvailable && a.State != appwire.AttachmentAdopted) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, appFactoryProbe)
+	defer cancel()
+	r, err := b.factoryHub().send(ctx, a.URL, "", http.MethodGet, "/v1/about", nil, appFactorySmall, nil)
+	if err != nil || r.status < 200 || r.status >= 300 {
+		return
+	}
+	var about struct {
+		CodeafVersion string `json:"codeaf_version"`
+		Contract      int    `json:"contract"`
+	}
+	if json.Unmarshal(r.body, &about) != nil || about.Contract < 1 {
+		return
+	}
+	a.Engine, a.Version = "codeaf", strings.TrimSpace(about.CodeafVersion)
+}
+
+// localMachine is this machine as its runner would offer it: its logical
+// cores and the jobs at once the runner asks for when it attaches.
+func localMachine() *appwire.FactoryLocalMachine {
+	return &appwire.FactoryLocalMachine{Cores: runtime.NumCPU(), Slots: factoryBenches()}
 }
 
 func (b *appBackend) localStatusLocked() appwire.FactoryLocalStatus {
 	l := &b.local
-	out := appwire.FactoryLocalStatus{State: appwire.LocalStopped, Attachment: b.localAttachment()}
+	out := appwire.FactoryLocalStatus{State: appwire.LocalStopped, Attachment: b.localAttachment(), Machine: localMachine()}
 	if l.running && !l.closed {
 		out.State, out.Authority, out.Factory, out.URL, out.Name, out.Runner = appwire.LocalRunning, l.authority, l.id, l.origin, appLocalName, l.runner
 	}
