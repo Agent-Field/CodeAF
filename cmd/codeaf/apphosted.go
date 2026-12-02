@@ -290,6 +290,10 @@ func (b *appBackend) createHostedAgent(ask appwire.CreateAsk) (appwire.Agent, er
 	if len(ask.Attachments) > 0 {
 		return appwire.Agent{}, appHostedAttachments(door.host)
 	}
+	// A hosted conversation keeps no reads, as its agents.send refuses them.
+	if len(ask.Reads) != 0 {
+		return appwire.Agent{}, b.RefuseHostedAction(ask.Org)
+	}
 	if err := (session.Submission{ClientID: ask.ClientID}).Check(); err != nil {
 		return appwire.Agent{}, appEngineError(err)
 	}

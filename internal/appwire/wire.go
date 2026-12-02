@@ -1285,6 +1285,11 @@ type CreateAsk struct {
 	// Said is the person's own words for the first message: what its entry and
 	// the record show in place of Text, as agents.send's said does. Absent is Text.
 	Said *string `json:"said,omitempty"`
+	// Reads are the reads of references the first message's words were written
+	// from, as agents.send's reads are (hello agents.create.reads): checked
+	// whole before anything is made, kept on the first entry and the record.
+	// They need a first message, and a hosted conversation refuses them.
+	Reads []MessageRead `json:"reads,omitempty"`
 	// Effort is the new conversation's own thinking rung, set as
 	// agents.set_effort sets it before the first turn runs. Absent (or auto)
 	// leaves the conversation on the scopes above it.

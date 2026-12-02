@@ -53,3 +53,14 @@ func TestOrgWelcomeProvenanceIsAnnouncedOnlyWithOrganizations(t *testing.T) {
 		t.Fatalf("an organization engine did not announce %s: %v", FeatureOrgWelcomeProvenance, h.Features)
 	}
 }
+
+// A first message's reads are announced only by an engine that keeps a
+// message's reads at all.
+func TestCreateReadsIsAnnouncedOnlyWithMessageReads(t *testing.T) {
+	if h := withOnboardSearchFeatures(Hello{}, &fakeEngine{}); slices.Contains(h.Features, FeatureCreateReads) {
+		t.Fatalf("an engine that keeps no reads announced %v", h.Features)
+	}
+	if h := withOnboardSearchFeatures(Hello{}, &messageEngine{}); !slices.Contains(h.Features, FeatureCreateReads) {
+		t.Fatalf("an engine that keeps reads did not announce %s: %v", FeatureCreateReads, h.Features)
+	}
+}

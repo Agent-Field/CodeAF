@@ -26,6 +26,10 @@ const FeatureSearchAllSearched = "search.all.searched"
 // after Got it.
 const FeatureOrgWelcomeProvenance = "factory.org_welcome.provenance"
 
+// FeatureCreateReads is announced when agents.create takes reads for the
+// first message and keeps them as agents.send keeps a later message's.
+const FeatureCreateReads = "agents.create.reads"
+
 // withOnboardSearchFeatures announces the onboarding and search facts this
 // engine serves.
 func withOnboardSearchFeatures(hello Hello, e Engine) Hello {
@@ -34,6 +38,9 @@ func withOnboardSearchFeatures(hello Hello, e Engine) Hello {
 		if _, ok := e.(FactoryOrg); ok {
 			hello = withFeature(hello, FeatureOrgWelcomeProvenance)
 		}
+	}
+	if _, ok := e.(MessageSender); ok {
+		hello = withFeature(hello, FeatureCreateReads)
 	}
 	if _, ok := e.(Tidier); ok {
 		hello = withFeature(hello, FeatureSearchAllSearched)

@@ -1701,6 +1701,8 @@ type appCreatePrep struct {
 	// an explicit none from [appBackend.prepareCreate], a crew's id when a
 	// crew start sets it, nil for a bare open with no words.
 	creation *session.CreationContext
+	// reads are the first message's reads, as the record will keep them.
+	reads []session.MessageRead
 }
 
 // prepareCreate is everything agents.create can refuse, checked with nothing
@@ -1739,7 +1741,16 @@ func (b *appBackend) prepareCreate(ask appwire.CreateAsk) (appCreatePrep, error)
 	if err := appAttachChars(kept); err != nil {
 		return appCreatePrep{}, err
 	}
-	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam()}, nil
+	// THE FIRST MESSAGE'S READS ARE CHECKED WHOLE WITH THE REST, as
+	// agents.send checks them: a read that is refused makes nothing.
+	reads, err := appKeptReads(ask.Reads)
+	if err != nil {
+		return appCreatePrep{}, err
+	}
+	if len(reads) > 0 && strings.TrimSpace(ask.Text) == "" && len(kept) == 0 {
+		return appCreatePrep{}, appwire.Errorf(appwire.CodeBadParams, "reads need a first message to keep them on")
+	}
+	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam(), reads: reads}, nil
 }
 
 // createAgentHeld is [appBackend.CreateAgent] after its preparation and up to,
@@ -1818,6 +1829,14 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 				first.shown = &appSending{text: said, bare: true}
 			}
 			first.shown.firstQuote = prep.firstQuote
+		}
+		// What the app read to write the first message is kept on it, as
+		// agents.send keeps a later message's reads.
+		if first.words != "" && len(prep.reads) > 0 {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
 		}
 		a.transcript = transcript
 		// THE NAME THE TAB DRAWS UNTIL THE ENGINE'S ARRIVES is the one the engine

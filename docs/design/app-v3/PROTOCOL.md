@@ -100,6 +100,14 @@ history when the originating conversation is archived. The write
 | `agents.stop` | `in.IDParams` | `Empty` |
 | `agents.suggest_reply` | `in.ReplySuggestionParams` | `ReplySuggestion` |
 
+Under hello `agents.create.reads`, `agents.create` takes `reads`, the same
+`MessageRead` list `agents.send` takes, for the first message: they are checked
+whole before anything is made (a read that says it is whole while cut is
+`bad_params` and nothing is created), need a first message (text or an
+attachment), and are kept on the first `user` entry and its record exactly as
+a later message's are, so `agents.entries` reads them back. A hosted create
+(`org`) refuses them, as hosted `agents.send` does.
+
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
 own and shared chats, newest first. Its `available` field is true when the
