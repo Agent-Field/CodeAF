@@ -1472,11 +1472,18 @@ func (h *appFactoryHub) accessWith(ctx context.Context, caller, link string, ask
 		method, path, in = http.MethodPost, "/v1/factory-access", ask
 	}
 	if err == nil {
-		r, err = h.send(ctx, origin, token, method, path, in, appFactorySmall, func(req *http.Request) {
+		decorate := func(req *http.Request) {
 			if cookie != nil {
 				req.AddCookie(cookie)
 			}
-		})
+		}
+		r, err = h.send(ctx, origin, token, method, path, in, appFactorySmall, decorate)
+		// An address attachment can hold an invitation secret or an expired
+		// session as its bearer. If the server refuses that bearer, the link
+		// itself is still proof for the invitation check.
+		if verb == "" && token != "" && err == nil && r.status == http.StatusUnauthorized {
+			r, err = h.send(ctx, origin, "", method, path, in, appFactorySmall, decorate)
+		}
 	}
 	var out api.FactoryAccess
 	switch {
