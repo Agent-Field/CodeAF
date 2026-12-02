@@ -1616,6 +1616,13 @@ one it lists. Its chats carry `agent: {id, name}`, and a message to one whose ag
 no longer usable there is refused (`conflict`). When the operator removes a person,
 their agents go to the heir.
 
+With hello `org_chat_new_skills`, `factory.org_workstream_chat_new` also takes
+`skills`, at most 64 organization skill ids. Sent, they are the skills the new chat
+keeps in place of the organization's new-chat defaults (`new_chats` on a skill's
+scope); `[]` keeps none, and leaving it out keeps the defaults. Each id must be a
+skill the organization provisioned and the workstream's team allows, or the server
+refuses the chat (422). The team's skill rule is still checked on every turn.
+
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
 `factory.org_profile_set {name?, description?}` `PUT /v1/org` is the operator's "Start your

@@ -121,3 +121,31 @@ func TestOrganizationSkillCatalogSaysWhatEachDoesAndTheCallersUses(t *testing.T)
 		t.Fatalf("catalog: %+v", catalog.Skills)
 	}
 }
+
+// W08c1: a chat started with skills keeps exactly those, in place of the
+// organization's new-chat defaults; an unknown skill is refused.
+func TestOrganizationChatStartedWithSkillsKeepsThemInsteadOfDefaults(t *testing.T) {
+	o := newWSOrg(t)
+	if err := os.WriteFile(filepath.Join(o.st.Root(), "org-skills.json"), []byte(`[
+		{"id":"review","name":"Review","owner":"santosh","revision":2,"version":"1.0","skill_md":"Review the patch."},
+		{"id":"lint","name":"Lint","owner":"santosh","revision":1,"version":"1.0","skill_md":"Lint the patch."}
+	]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "owner", "PUT", "/v1/skills/review/scope", 0,
+		map[string]any{"new_chats": true, "roles": []string{}, "scripts": "disabled"}, 200, nil)
+	ws := contractSpace(t, o, "santosh")
+	contractChat(t, o, ws, "")
+	route := "/v1/workstreams/" + ws + "/chats"
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", route, -1, map[string]any{"title": "Lint only", "skills": []string{"lint"}}, 201, &chat)
+	meta, ok := readChatMeta(o.h.chatDir(ws, "santosh", chat.ID))
+	if !ok || len(meta.DefaultSkills) != 1 || meta.DefaultSkills[0] != "lint" {
+		t.Fatalf("chosen skills: %+v", meta.DefaultSkills)
+	}
+	o.do(t, "santosh", "POST", route, -1, map[string]any{"skills": []string{}}, 201, &chat)
+	if meta, _ := readChatMeta(o.h.chatDir(ws, "santosh", chat.ID)); len(meta.DefaultSkills) != 0 {
+		t.Fatalf("no skills chosen: %+v", meta.DefaultSkills)
+	}
+	o.do(t, "santosh", "POST", route, -1, map[string]any{"skills": []string{"missing"}}, 422, nil)
+}

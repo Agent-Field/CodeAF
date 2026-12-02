@@ -121,7 +121,14 @@ type AgentChatNew struct {
 	// Agent is the id of a named agent to talk to instead of Afi: one of the
 	// caller's own in their space, or one the workstream lists.
 	Agent string `json:"agent,omitempty"`
+	// Skills, when sent, are the organization skills the chat keeps instead
+	// of the organization's new-chat defaults; [] keeps none. Each must be a
+	// skill the organization provisioned and the workstream's team allows.
+	Skills *[]string `json:"skills,omitempty"`
 }
+
+// AgentChatSkillsMost is how many skills a chat may be started with.
+const AgentChatSkillsMost = 64
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500

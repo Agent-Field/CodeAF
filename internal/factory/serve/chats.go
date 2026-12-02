@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -400,7 +401,11 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		}
 		ref = &api.AgentRef{ID: a.ID, Name: a.Name}
 	}
-	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent))
+	skills, ok := h.chosenChatSkills(w, ws, body.Skills)
+	if !ok {
+		return
+	}
+	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent), skills)
 	if h.accessFailed(w, err) {
 		return
 	}
@@ -412,24 +417,61 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref})
 }
 
-func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string) (store.Resource, error) {
+// chosenChatSkills checks the skills a chat is started with: each one the
+// organization provisioned and the workstream's team allows. Nil when none
+// were sent, so the organization's new-chat defaults apply.
+func (h *Handler) chosenChatSkills(w http.ResponseWriter, ws factory.OrgWorkstream, chosen *[]string) (*[]string, bool) {
+	if chosen == nil {
+		return nil, true
+	}
+	if len(*chosen) > api.AgentChatSkillsMost {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("a chat starts with at most %d skills", api.AgentChatSkillsMost))
+		return nil, false
+	}
+	rows, err := h.orgSkillsWithScope()
+	if h.failed(w, err) {
+		return nil, false
+	}
+	policy, err := h.projectTeamResourcePolicy(ws)
+	if h.failed(w, err) {
+		return nil, false
+	}
+	out := make([]string, 0, len(*chosen))
+	for _, id := range *chosen {
+		known := slices.ContainsFunc(rows, func(row api.OrgSkill) bool { return row.ID == id })
+		if !known || !policy.Allows("skills", id) {
+			h.fail(w, http.StatusUnprocessableEntity, "each skill must be one this organization provisioned and this workstream's team allows")
+			return nil, false
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	return &out, true
+}
+
+func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string, chosen *[]string) (store.Resource, error) {
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if err != nil {
 		return store.Resource{}, err
 	}
 	chat := "ch_" + id
-	scopes, err := h.config.Store.OrgSkillScopes()
-	if err != nil {
-		return store.Resource{}, err
-	}
 	var defaults []string
-	for id, scope := range scopes {
-		if scope.NewChats {
-			defaults = append(defaults, id)
+	if chosen != nil {
+		defaults = *chosen
+	} else {
+		scopes, err := h.config.Store.OrgSkillScopes()
+		if err != nil {
+			return store.Resource{}, err
 		}
+		for id, scope := range scopes {
+			if scope.NewChats {
+				defaults = append(defaults, id)
+			}
+		}
+		slices.Sort(defaults)
 	}
-	slices.Sort(defaults)
 	policy := v.acc.rules()
 	row := store.Resource{Resource: Ref{Kind: "chat", ID: chat}, Parent: workstreamResource(ws).ref,
 		Owner: acl.Subject{Kind: "person", ID: person}, CreatedBy: accessPrincipal(v), Label: title,
