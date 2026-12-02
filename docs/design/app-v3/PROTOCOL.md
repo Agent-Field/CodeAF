@@ -3438,27 +3438,6 @@ and on tries recorded before the factory kept it; never parse it out of
 factory keeps it from the result it folds; a worker's report never carries it.
 A fanned-out step's copies carry no counts of their own yet.
 
-This corrects outcomes carried by the existing `factory.job` and
-`factory.queue` replies; method parameters, hello features and error codes
-are unchanged. Round numbering and limits are unchanged: an explicit rerun
-advances the round and grants the step's configured allowance anew; automatic
-recovery still consumes its separate bounded retry allowance. Result words
-and the rejected flag do not determine those allowances.
-
-An engine whose hello carries `factory.job_area` sends `area` on each job of
-`factory.queue` and on `factory.job`: the part of the repository the job's
-change touched most, the repository's declared area or else the top-level
-directory with a trailing slash (`"cli/"`). Under a container directory (`src`,
-`internal`, `pkg`, `lib`, `app`, `apps`, `packages`, `crates`, `cmd`) it is the
-first two segments (`"internal/factory/"`), and a file directly inside one is
-the container (`"internal/"`). Every response that carries the job says the
-same area. It is absent when the job changed no file or only files at the root.
-
-### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`, `factory.job_runner_time`)
-
-Each fact below is computed once in the engine (`internal/factory`) and sent on
-every job of `factory.queue` and on `factory.job`; a client draws it and never
-derives it again. All are additive; an engine without the word sends none of
 Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
 {done, total}` while it fans out (a step whose `fanout` is `per-file`,
 `per-finding` or `per-claim`): of the copies the step's conversation handed
@@ -3484,6 +3463,27 @@ factory kept it), and on an acceptance recorded before codeaf kept who
 accepted. A worker's copy records the rule pass itself; the factory records
 it again from the worker's report, so no report field carries it.
 
+This corrects outcomes carried by the existing `factory.job` and
+`factory.queue` replies; method parameters, hello features and error codes
+are unchanged. Round numbering and limits are unchanged: an explicit rerun
+advances the round and grants the step's configured allowance anew; automatic
+recovery still consumes its separate bounded retry allowance. Result words
+and the rejected flag do not determine those allowances.
+
+An engine whose hello carries `factory.job_area` sends `area` on each job of
+`factory.queue` and on `factory.job`: the part of the repository the job's
+change touched most, the repository's declared area or else the top-level
+directory with a trailing slash (`"cli/"`). Under a container directory (`src`,
+`internal`, `pkg`, `lib`, `app`, `apps`, `packages`, `crates`, `cmd`) it is the
+first two segments (`"internal/factory/"`), and a file directly inside one is
+the container (`"internal/"`). Every response that carries the job says the
+same area. It is absent when the job changed no file or only files at the root.
+
+### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`, `factory.job_runner_time`)
+
+Each fact below is computed once in the engine (`internal/factory`) and sent on
+every job of `factory.queue` and on `factory.job`; a client draws it and never
+derives it again. All are additive; an engine without the word sends none of
 them, which reads as unknown.
 
 - `factory.job_source`:
@@ -4263,6 +4263,15 @@ Under hello's `order_run_elapsed`, completed runs may include `elapsed_ms`.
 It is the recorded finish time minus the recorded start time. Waiting runs
 and runs without both timestamps leave it out.
 
+Under hello's `order_run_references`, a finished Morning brief run with a
+`detail` read through `orders.list` (its `last_run`) or `orders.runs` may
+include `references: [{kind: "task", id, title, state}]`: the tasks of the
+brief's Personal project that the text names by exact title or id, with the
+title and state the project holds at the read. Only the rows the brief is
+written from count (the project's undeleted tasks, newest 32); a title two
+tasks share names neither, and a deleted or renamed task drops out. Events
+(`order.changed`, `order.fired`) do not carry references; read the order.
+
 ### Orders that ask first: one waiting run, "Go, and stop asking", trust
 
 A work order that is not yet trusted (`trust` `asks_first` or `earning`) parks each run
@@ -4284,15 +4293,6 @@ look, begin after the go.
 `always`, "Go, and stop asking", on `orders.run {id, run?, verdict: "always"}` and as the
 option `always` of `asks.answer` on `order:<run>`. It runs that run once, counts it as one
 go, and sets the order `trusted`, so its next slots start without asking. The Ask's options
-Under hello's `order_run_references`, a finished Morning brief run with a
-`detail` read through `orders.list` (its `last_run`) or `orders.runs` may
-include `references: [{kind: "task", id, title, state}]`: the tasks of the
-brief's Personal project that the text names by exact title or id, with the
-title and state the project holds at the read. Only the rows the brief is
-written from count (the project's undeleted tasks, newest 32); a title two
-tasks share names neither, and a deleted or renamed task drops out. Events
-(`order.changed`, `order.fired`) do not carry references; read the order.
-
 are then, in order, `go` "Go", `always` "Go, and stop asking", `skip` "Skip this one",
 `not_right` "Not right". Against an engine without the feature the verdict is `bad_params`
 ("verdict is go, skip or not_right"); a surface draws the button only when hello names it.
