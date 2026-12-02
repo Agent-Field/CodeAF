@@ -108,6 +108,10 @@ const FeatureOrgWorkstreamRequests = "org_workstream_requests"
 // FeatureAfiReadRows advertises read[] on the workstream agent's reply lines.
 const FeatureAfiReadRows = "afi_read_rows"
 
+// FeatureTaskSentBack advertises sent_back {by, why?} on an organization
+// task that was sent back and waits up next.
+const FeatureTaskSentBack = "task_sent_back"
+
 const FeatureRequestRecipient = "request_recipient"
 
 // FeatureTaskRepo: organization task reads carry repo, the repository the
@@ -331,6 +335,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
 		hello = withFeature(hello, FeatureAfiTurnEffects)
 		hello = withFeature(hello, FeatureAfiReadRows)
+		hello = withFeature(hello, FeatureTaskSentBack)
 		hello = withFeature(hello, FeatureAfiTaskPolicy)
 		hello = withFeature(hello, FeatureAfiSpendPolicy)
 		hello = withFeature(hello, FeatureAfiReplyPreferences)

@@ -618,6 +618,9 @@ type WorkstreamTask struct {
 	// says "Stopped by you" to that person alone and "Stopped by Marco" to
 	// everyone else.
 	StoppedBy *PersonRef `json:"stopped_by,omitempty"`
+	// SentBack is who sent finished work back and why, while it waits up next
+	// (hello task_sent_back); StateReason keeps the same words as text.
+	SentBack *TaskSentBack `json:"sent_back,omitempty"`
 	// Run is what the server knows of the run behind a running task an agent
 	// does: whether one is going right now, and since when. It is FILLED AT
 	// READ TIME by the organization's server and never kept, so a task that
@@ -1386,7 +1389,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if len(t.Asks) == 0 {
 			t.Asks = nil
 		}
-		t.State, t.StateReason, t.StoppedBy = TaskUpNext, "", nil
+		t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		if t.Ask != nil || len(t.Asks) > 0 {
 			t.State = TaskNeeds
 		}
@@ -1417,7 +1420,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		t.DoneBy = d
 		switch t.State {
 		case TaskFailed, TaskInterrupted, TaskStopped, TaskNoReport:
-			t.State, t.StateReason, t.StoppedBy = TaskUpNext, "", nil
+			t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		}
 		event(TaskEventHanded, "from "+from+" to "+DoerWords(d))
 	}
@@ -1717,6 +1720,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			}
 			event(TaskEventState, words)
 			t.StateReason = words
+			t.SentBack = &TaskSentBack{By: PersonRef{ID: by.ID, Name: by.Name}, Why: why}
 			sentBack = true
 		} else if t.State == TaskStopped && by.Kind == TaskByPerson {
 			// WHO STOPPED IT IS KEPT (final spec, States): the thread names
@@ -1732,6 +1736,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if t.State != TaskStopped {
 		t.StoppedBy = nil
+	}
+	if t.State != TaskUpNext || (p.State != nil && *p.State != before.State && !sentBack) {
+		t.SentBack = nil
 	}
 	if p.StateReason != nil && !sentBack {
 		t.StateReason = strings.TrimSpace(*p.StateReason)
@@ -2747,4 +2754,11 @@ func RebindPerson(t WorkstreamTask, from, to, name string, now time.Time) (Works
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, now.UTC().Format(time.RFC3339Nano)
 	return t, true
+}
+
+// TaskSentBack is who sent a done task back to up next, and why. By is a
+// person by handle, or the doer that sent it (an agent's or Afi's id).
+type TaskSentBack struct {
+	By  PersonRef `json:"by"`
+	Why string    `json:"why,omitempty"`
 }

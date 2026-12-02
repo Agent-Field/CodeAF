@@ -5921,6 +5921,12 @@ prices that whole prompt and `roles.build {estimate, approve}` spends only
 after the person approves it, as before. A chat this computer does not hold
 answers `not_found`.
 
+Task sent back (hello `task_sent_back`, K3n). An organization task sent back
+from done to up next carries `sent_back: {by: {id, name}, why?}`: `by.id` is
+the sender's handle (or the doer's id when an agent sent it back), and `why`
+is the reason they gave. `state_reason` keeps the same words as text. It is
+cleared when the task moves on from up next.
+
 Afi read rows (hello `afi_read_rows`, A07). An `agent` line of the workstream
 agent's conversation carries `read: [{kind, id, title}]`, the tasks, files,
 decisions and workstreams its tools read since its previous reply in that turn
