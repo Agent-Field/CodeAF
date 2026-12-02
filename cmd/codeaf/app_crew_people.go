@@ -1,13 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
-	"errors"
-	"os"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
@@ -19,8 +14,6 @@ import (
 // shared: the server's share does not say which local conversation it was
 // made from, so crews.people reads it here.
 const conversationShareLedger = "conversation-shares.jsonl"
-
-var conversationShareLedgerMu sync.Mutex
 
 type localShareRecord struct {
 	Agent      string    `json:"agent"`
@@ -44,40 +37,17 @@ func (b *appBackend) noteLocalShare(connection, agent string, s api.Conversation
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	line, err := json.Marshal(localShareRecord{Agent: agent, Connection: connection, Share: s.ID, Recipient: s.Recipient, At: at.UTC()})
-	if err != nil {
-		return
-	}
-	conversationShareLedgerMu.Lock()
-	defer conversationShareLedgerMu.Unlock()
-	f, err := os.OpenFile(b.shareLedgerPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.Write(append(line, '\n'))
+	_ = appendJSONLine(b.shareLedgerPath(), localShareRecord{Agent: agent, Connection: connection, Share: s.ID, Recipient: s.Recipient, At: at.UTC()})
 }
 
 func (b *appBackend) localShares() ([]localShareRecord, error) {
-	conversationShareLedgerMu.Lock()
-	defer conversationShareLedgerMu.Unlock()
-	f, err := os.Open(b.shareLedgerPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	var out []localShareRecord
-	scan := bufio.NewScanner(f)
-	for scan.Scan() {
-		var r localShareRecord
-		if json.Unmarshal(scan.Bytes(), &r) == nil && r.Share != "" {
+	err := readJSONLines(b.shareLedgerPath(), func(r localShareRecord) {
+		if r.Share != "" {
 			out = append(out, r)
 		}
-	}
-	return out, scan.Err()
+	})
+	return out, err
 }
 
 // CrewPeople is the owner, then each copy shared from one of the crew's

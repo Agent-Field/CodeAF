@@ -167,6 +167,7 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	if err != nil {
 		return appwire.Agent{}, err
 	}
+	b.noteRoleStart(role.ID, agent.ID)
 	// The role's skills are on before its first message is read. A skill
 	// removed since the role was saved is passed over; the chat starts.
 	for _, name := range role.Skills {

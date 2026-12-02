@@ -3936,8 +3936,17 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
 | `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
 | `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
+| `roles.spend` | `{id}` | `RoleSpend` |
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
+
+Under hello `roles.spend`, `roles.spend {id}` answers `{role, from, to, chats,
+calls, tokens_in, tokens_out, cost_usd?, unpriced_records?, budget_usd?}`: this
+calendar month (local days) of the chats `roles.start` made from the role on this
+computer, from the spend ledger. The engine records each start, so chats started
+before this existed are not counted. `cost_usd` is absent when no line carried a
+price. `budget_usd` is the role's per-chat cap. Whether a chat hit its cap is not
+recorded.
 
 Under hello `tasks.thinking_tokens`, a `tasks.get` page carries
 `thinking_tokens`. It is the total that the task's finished model calls
