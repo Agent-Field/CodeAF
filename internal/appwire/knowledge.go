@@ -9,6 +9,11 @@ import (
 const FeatureKnowledge = "knowledge"
 const EventKnowledgeChanged = "knowledge.changed"
 
+// FeatureKnowledgeModelEffort is announced by an engine whose knowledge row
+// takes `model:effort`, whose snapshot carries model_effort, and whose
+// Library recall asks for that effort.
+const FeatureKnowledgeModelEffort = "knowledge.model_effort"
+
 type KnowledgeHead struct {
 	Review               *knowledge.PageReview `json:"review,omitempty"`
 	ReviewPending        bool                  `json:"review_pending,omitempty"`
@@ -51,7 +56,11 @@ type KnowledgeSnapshot struct {
 	Build       KnowledgeBuild         `json:"build"`
 	Pending     int                    `json:"pending"`
 	Model       string                 `json:"model"`
-	Pages       []KnowledgeHead        `json:"pages"`
+	// ModelEffort is the Library recall's effort (low, medium, high) from the
+	// knowledge row's `:effort` suffix, absent when it names none. Hello
+	// knowledge.model_effort.
+	ModelEffort string          `json:"model_effort,omitempty"`
+	Pages       []KnowledgeHead `json:"pages"`
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`

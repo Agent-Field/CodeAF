@@ -5463,6 +5463,15 @@ both. If the edit left the page outside Review (in conflict, or no longer
 learned), the edit still stands, and the answer has no `accepted` and the saved
 revision.
 
+Hello feature `knowledge.model_effort` (desktop engine): the knowledge row takes
+`model:effort` like the planner row, with effort `low`, `medium` or `high`, set
+through `settings.set {knowledge_model: "vendor/model:medium"}`. `knowledge.snapshot`
+keeps `model` as the bare model id and adds `model_effort`, absent when the row
+names no effort (the model's own default) or follows the chosen model. A personal
+`knowledge.recall` asks for that effort; reasoning still fits inside the same
+quoted answer cap, so the estimate does not change. Building the Library ignores
+the effort and always asks for no thinking.
+
 Hello feature `knowledge.recall_short_of`: an abstained `knowledge.recall` or
 `org.library.recall` answer may carry `short_of: {page, why}`, the chosen page
 that came closest and one sentence (at most 240 characters) on what it lacks for
