@@ -3044,6 +3044,17 @@ otherwise `rejected: true` can read as "didn't pass". Only rejected rounds
 with a later round warrant "fixing them". Summary text never classifies an
 outcome. Existing saved lines are not migrated.
 
+Under hello `factory.job_step_rerun_from`, `factory.job_step_rerun` takes an
+optional `from`: `"round"` (This round, the default) or `"start"` (From round
+1). Both keep the earlier steps, their spend and the step's own round history,
+and number the new try after the earlier ones. From round 1, the new try carries
+nothing the step's earlier tries left for it: no last result and no carried
+conversation. Any other value is `bad_params`, and so is a `from` on
+`factory.job_step_stop`. A factory that serves the scopes lists them on each job
+it reads as `rerun_from: ["round", "start"]`. Offer the choice only when that
+list is present; an older factory lists none and is refused `from` with
+`factory_too_old`.
+
 Under hello `factory.round_sent_back_by`, a line in `steps[].rounds[]` also
 carries `sent_back_by`: the name of the step that sent that try's work back
 for another round. That is an approve step answered no (by the person, or by

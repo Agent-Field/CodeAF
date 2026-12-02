@@ -507,6 +507,10 @@ type Job struct {
 	// A factory older than it decodes reports strictly and refuses the whole
 	// one that carries it.
 	RoundSentBackBy bool `json:"round_sent_back_by,omitempty"`
+	// RerunFrom lists the scopes this factory's step rerun takes
+	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
+	// factory older than the scopes lists none and takes no `from`.
+	RerunFrom []string `json:"rerun_from,omitempty"`
 	FromJob          int    `json:"from_job,omitempty"`
 	SplitFrom        int    `json:"split_from,omitempty"`
 	SourceIssue      string `json:"source_issue,omitempty"`

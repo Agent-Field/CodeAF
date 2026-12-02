@@ -450,8 +450,9 @@ func (b *appBackend) FactoryJobStepRerun(ctx context.Context, p appwire.FactoryJ
 		Expect *api.Expect `json:"expect,omitempty"`
 		Words  string      `json:"words,omitempty"`
 		Model  string      `json:"model,omitempty"`
-	}{p.Expect, p.Words, model})
-	if model != "" && unknownFactoryField(err, "model") {
+		From   string      `json:"from,omitempty"`
+	}{p.Expect, p.Words, model, p.From})
+	if (model != "" && unknownFactoryField(err, "model")) || (p.From != "" && unknownFactoryField(err, "from")) {
 		return appwire.FactoryJobActed{}, factoryTooOld()
 	}
 	return acted, err

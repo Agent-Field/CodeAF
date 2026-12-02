@@ -216,6 +216,8 @@ func stageResultItem(r StepResult) factory.StageResult {
 func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy = true, true, true
+	// The scopes are a reader's; a runner never reruns a step itself.
+	j.RerunFrom = nil
 	for i := range j.Context {
 		j.Context[i].Markdown = it.Context[i].Markdown
 	}
