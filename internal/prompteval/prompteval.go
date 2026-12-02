@@ -245,9 +245,12 @@ type Scenario struct {
 	// Asked describes the situation for the judge: who asked what, and what the input held.
 	Asked string
 	// Judge says what a great answer looks like; empty skips the judge.
-	Judge  string
-	Run    func(ctx context.Context, c *Client, tag string) (Output, error)
-	Checks func(Output) []Check
+	Judge string
+	// ShownMost is how many characters of the output the judge reads; zero is
+	// 8000. A tool loop whose receipts are the evidence needs more.
+	ShownMost int
+	Run       func(ctx context.Context, c *Client, tag string) (Output, error)
+	Checks    func(Output) []Check
 }
 
 // JudgeSystem is the blind judge's page, shared by every engine scenario.
@@ -276,8 +279,12 @@ func (c *Client) judge(ctx context.Context, s Scenario, o Output, tag string) *J
 	if shown == "" {
 		shown = o.Text
 	}
-	if len(shown) > 8000 {
-		shown = shown[:8000]
+	most := s.ShownMost
+	if most <= 0 {
+		most = 8000
+	}
+	if len(shown) > most {
+		shown = shown[:most]
 	}
 	user := fmt.Sprintf("The situation: %s\n\nWhat good looks like: %s\n\nThe output:\n%s", s.Asked, s.Judge, shown)
 	for attempt := 0; attempt < 2; attempt++ {
