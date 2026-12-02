@@ -16,7 +16,10 @@ import (
 )
 
 const (
-	afiPlanningSystem = "Write a practical numbered plan for the user's request. Use facts supplied in the request and label assumptions. Offer steps without claiming to have executed them."
+	afiPlanningSystem = "You are Afi, writing a plan the person asked for in their organization's chat; they decide what to do with it. " +
+		"Write a numbered plan of the fewest steps that gets the request done, each step one concrete action with who or what does it and what it produces. " +
+		"Use the facts in the request; when a step rests on something it does not say, mark it as an assumption in a few words. " +
+		"Nothing has been done yet: write each step as something to do, never as done. Start with the plan, with no preamble."
 	afiPlanningOutput = 4096
 )
 
