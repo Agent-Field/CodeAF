@@ -7,47 +7,47 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create child | workstreamCreate / orgWorkstreamCreate | workstream.create / factory.org_workstream_create | ws_project_create (hosted child); work_workstream_propose (desk approval card) | W |
-| Create root or import | workstreamCreate / orgWorkstreamImport | Personal store / factory.org_workstream_import | work_workstream_propose (root creation after approval); NONE for import | W |
-| Rename, edit purpose or review date | workstreamUpdate / orgWorkstreamUpdate | Personal store / factory.org_workstream_update | work_project_edit (desk name and purpose); NONE for review date | W |
-| Archive | workstreamUpdate / orgWorkstreamUpdate (archived) | workstream.update / factory.org_workstream_update | NONE | A |
-| Restore | workstreamUpdate / orgWorkstreamUpdate (archived=false) | workstream.update / factory.org_workstream_update | NONE | W |
-| Delete | orgWorkstreamDelete | factory.org_workstream_delete | NONE | A |
-| Share with members or change owner | orgWorkstreamShares / orgWorkstreamOwner | factory.org_workstream_shares / factory.org_workstream_owner | NONE | A |
+| Create root or import | workstreamCreate / orgWorkstreamImport | Personal store / factory.org_workstream_import | work_workstream_propose (root creation after approval); work_project_edit import (Personal to org; approval archives source) | W/A |
+| Rename, edit purpose or review date | workstreamUpdate / orgWorkstreamUpdate | Personal store / factory.org_workstream_update | work_project_edit (desk name and purpose; review date with feature gate) | W |
+| Archive | workstreamUpdate / orgWorkstreamUpdate (archived) | workstream.update / factory.org_workstream_update | work_project_edit archive (approval) | A |
+| Restore | workstreamUpdate / orgWorkstreamUpdate (archived=false) | workstream.update / factory.org_workstream_unarchive | work_project_edit restore | W |
+| Delete | workstreamDelete / orgWorkstreamDelete | Personal store / factory.org_workstream_delete | work_project_edit delete (approval for empty Personal projects; org adapter does not serve outright deletion) | A |
+| Share with members or change owner | orgWorkstreamShares / orgWorkstreamOwner | factory.org_workstream_shares / factory.org_workstream_owner | work_project_edit shares and share (org, approval at displayed revision) | A |
 
 ## Tasks
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create | workstreamTaskCreate | Personal task store / factory.org_workstream_task_create | work_task_add (desk); ws_task_create (hosted planning) | W |
-| Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
-| Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do hand_to / take_back (desk doer); ws_task_create (initial assignment) | W |
-| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | ws_task_update (own-work state subset) | W |
-| Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (due verified, priority needs verification) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date) | W |
-| Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk); ws_task_comment (hosted scoped) | W |
+| Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description, provider-shaped replay); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
+| Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do assign_owner (desk person), hand_to / take_back (desk person, Afi, roster agent or Personal project chat; approval if work can start) | W |
+| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | work_task_do move (projects within the same space); ws_task_update (own-work state subset) | W |
+| Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (task patches support due; neither task wire has priority) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date); NONE for priority | W |
+| Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk, provider-shaped replay); ws_task_comment (hosted scoped) | W |
 | Answer Ask | workstreamTaskAnswer | Personal task store / factory.org_workstream_task_answer | ws_ask_answer (approved quote) | W |
-| Archive or delete | workstreamTaskUpdate / workstreamTaskDelete | Personal task store / factory.org_workstream_task_update / factory.org_workstream_task_delete | work_task_do delete (desk approval); NONE for archive | A |
-| Restore | workstreamTaskRestore | Personal task store / factory.org_workstream_task_restore | NONE | W |
-| Start or retry paid work | workstreamTasksStartAll / org task work | workstream.tasks.start_all / factory.org_workstream_task_work | NONE | A |
+| Archive or delete | workstreamTaskUpdate / workstreamTaskDelete | Personal task store / factory.org_workstream_task_update / factory.org_workstream_task_delete | work_task_do delete (desk approval); work_task_do archive (organization task owner with feature, approval) | A |
+| Restore | workstreamTaskRestore | Personal task store / factory.org_workstream_task_restore | work_task_do restore (unarchives organization tasks) and restore_deleted (viewer undo within the restore window) | W |
+| Start or retry paid work | workstreamTasksStartAll / org task work | task Start/Send back viewer writes / workstream.tasks.start_all / factory.org_workstream_task_work | work_task_do start, send_back and start_all (approval for an agent task or selected plan tasks); Factory jobs use their own write path | A |
 
 ## Standing orders
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create draft | ordersCreate | orders.create | ws_order_create (paused draft) | W |
-| Edit | ordersAct(change) | orders.change | NONE | W/A (when it changes spend or permissions) |
-| Pause | ordersAct(pause) | orders.pause / workstream order PATCH | work_order pause (desk); ws_order_pause (private Afi) | W |
-| Resume or turn on | ordersAct(resume/ratify) | orders.resume / orders.ratify | NONE | A |
-| Stop/remove | ordersAct(stop) | orders.stop | NONE | A |
-| Run now | ordersRun | orders.run | NONE | A |
+| Create draft | ordersCreate | orders.create | work_order create (Personal desk, proposed); ws_order_create (paused draft) | W |
+| Edit | ordersAct(change) | orders.change | work_order edit (Personal draft directly; active or paused with approval) | W/A (when it changes spend or permissions) |
+| Pause | ordersAct(pause) | orders.pause / workstream order PATCH | work_order list and pause (desk, provider-shaped replay); ws_order_pause (private Afi) | W |
+| Resume or turn on | ordersAct(resume/ratify) | orders.resume / orders.ratify | work_order resume (Personal, approval) | A |
+| Stop/remove | ordersAct(stop) | orders.stop / orders.not_now | work_order remove (Personal, approval) | A |
+| Run now | ordersRun | orders.run | work_order run_now (Personal, approval for the model-backed run) | A |
 
 ## Agents and chats
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create chat | agentsCreate / chatsCreate | agents.create / chats.create | ws_chat_start (planning chat only) | W |
-| Send or queue a message | agentsSend / chatsSend / agentsQueue | agents.send / chats.send / agents.queue | ws_chat_start (initial planning brief only) | A when it triggers paid work |
-| Rename | agentsRename | agents.rename | NONE | W |
-| Steer or stop | agentsSteer / agentsStop | agents.steer / agents.stop | NONE | W/A when it triggers paid work |
+| Create chat | agentsCreate / chatsCreate | agents.create / chats.create | work_chat create (empty Personal project chat); ws_chat_start (hosted planning chat) | W |
+| Send or queue a message | agentsSend / chatsSend / agentsQueue | agents.send / chats.send / agents.queue | work_chat send and queue (Personal project chat, approval); ws_chat_start (initial planning brief) | A when it triggers paid work |
+| Rename | agentsRename | agents.rename | work_chat rename (Personal project chat) | W |
+| Steer or stop | agentsSteer / agentsStop | agents.steer / agents.stop | work_chat steer (Personal project chat, approval); NONE for stop | W/A when it triggers paid work |
 | Archive/delete | agentsArchive / agentsDelete | agents.archive / agents.delete | NONE | A |
 
 ## Library
@@ -97,17 +97,26 @@ Afi's live context reads a connected local Factory through the same queue interf
 | Notifications | notifyPrefsSet | notify_prefs_set | work_settings notifications (Desk receipt opens Notifications) | W |
 | Repository AI defaults | repoAiSet | Per-Factory repo_ai.json | work_settings repo_ai (Desk, mode queues a direct write and monthly limit queues after approval; persistence confirmation pending) | W/A |
 
+Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. The Personal draft-creation path also has a provider-shaped fixture in desk `88b73d4006`. Desk `3c994bf03b` includes the actions above and verifies sharing with person and team principals, owner exclusion and Private in the tool and approval tests. The desk order tools cover Personal orders. Organization orders use separate server routes. Chat tools cover Personal project chats. General and organization-hosted chat actions still need explicit target resolution and verification through their own viewer paths.
+
+## Remaining boundaries for this lane
+
+- Task priority has no field in either task patch contract or control in the task editor. Factory job priority is a different object.
+- Organization project deletion uses the archive route. The desk offers outright deletion for empty Personal projects.
+- Task moves support active projects in the same space. Cross-space transfer and filing out of a project use separate native actions.
+- Organization standing orders and general or hosted chats still need Afi adapters for their viewer writes. Chat stop and chat archive/delete remain open.
+
 ## Native smoke prompts
 
 Run these in a disposable project with its task list and project overview open. Confirm the receipt opens the same object and the open view refreshes.
 
 1. “Create a task called Venue check in Sandbox and assign it to me.” Then “Rename Venue check to Confirm venue, set its description to Call the venue, and make it due Friday.” Finally, “Post the comment Please check the dates on Confirm venue.”
-2. “Rename Sandbox to Planning sandbox and change its purpose to Plan the workshop.”
-3. “Delete Confirm venue.” Verify the task stays in place until approval. Click Delete task in the proposal card. Repeat with another task and dismiss the card to verify no delete.
-4. “Pause the morning brief.” Verify its next run is disabled. Then ask to resume it and verify approval is required. Resume approval is pending.
-5. “Create a Library collection called Workshop.” Then “Save a Library draft called Workshop notes in Workshop.” Then “Replace the draft text with Bring notes” and “Publish Workshop notes.” Verify the page stays a draft until you click Publish page.
+2. “Rename Sandbox to Planning sandbox and change its purpose to Plan the workshop.” Then “Set its review date to Friday.” In a disposable organization project, ask to share it with a known team and check the team and role shown in the approval.
+3. “Move Confirm venue to Workshop logistics and make me the owner.” Then “Start the Venue plan.” Verify the destination link and the list of tasks in the plan approval. In an organization, try “Archive the finished task Confirm venue” and “Bring it back.”
+4. “Create a draft standing order called Morning brief for Sandbox. Every weekday at 9, summarize open tasks.” Verify that it is proposed. Switch it on, then ask “Pause Morning brief” and “Resume Morning brief.” Dismiss the resume card and verify it stays paused.
+5. “Create an empty chat named Venue review in Sandbox.” Then “Rename Venue review to Venue follow-up” and “Queue ‘Check the dates’ in Venue follow-up.” Verify that the exact words appear in the card and the message queues only after approval.
 
-The task deletion and Library publication approval cards live in the current desktop window session. A priced Factory retry, permission change, and standing-order resume still need their own approval and engine checks.
+These approval cards live in the current desktop window session.
 
 ## Lane B native smoke prompts
 

@@ -92,6 +92,7 @@ type appFactoryRow struct {
 	// row from a release that predates it carries none, so nothing resumes by
 	// inference.
 	Resume bool `json:"resume,omitempty"`
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 type appFactoryFile struct {
@@ -411,7 +412,7 @@ func (h *appFactoryHub) load() error {
 			}
 			haveLocal, id = true, appLocalID
 		}
-		h.rows = append(h.rows, appFactoryRow{ID: id, URL: origin, Name: row.Name, Label: row.Label, Mode: row.Mode, Local: row.Local, Resume: row.Local && row.Resume})
+		h.rows = append(h.rows, appFactoryRow{ID: id, URL: origin, Name: row.Name, Label: row.Label, Mode: row.Mode, Local: row.Local, Resume: row.Local && row.Resume, Hosted: !row.Local && row.Hosted})
 	}
 	// A conflicting saved local marker must never discard an address the
 	// person attached. Keep the manual row; only our own local metadata may
@@ -962,6 +963,7 @@ func (b *appBackend) FactoryList(ctx context.Context) (appwire.FactoryList, erro
 	// THE LOCAL FACTORY IS BACK BEFORE IT IS LISTED, so its row carries this
 	// launch's address and the list probes the service that is actually there.
 	b.resumeLocal(ctx)
+	b.resumeHostedOrgs(ctx)
 	rows, err := h.snapshot()
 	if err != nil {
 		return appwire.FactoryList{}, err

@@ -702,6 +702,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_send_estimate` | `in.OrgWorkstreamAgentEstimateParams` | `AgentMessageEstimate` |
 | `factory.org_workstream_agent_cards_add` | `in.OrgAgentCardsAddParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_stop` | `in.OrgWorkstreamAgentStopParams` | `OrgWorkstreamAgent` |
+| `factory.org_create_local` | `in.OrgCreateLocalParams` | `OrgCreateLocalResult` |
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
 | `factory.org_factory_attach` | `in.OrgFactoryAttachParams` | `OrgProfile` |
 | `factory.org_profile_set` | `in.OrgProfileSetParams` | `OrgProfile` |
@@ -1907,6 +1908,11 @@ keeps in place of the organization's new-chat defaults (`new_chats` on a skill's
 scope); `[]` keeps none, and leaving it out keeps the defaults. Each id must be a
 skill the organization provisioned and the workstream's team allows, or the server
 refuses the chat (422). The team's skill rule is still checked on every turn.
+
+With hello `org_create_local`, the app can send `factory.org_create_local {name}`.
+It starts a private team service on this computer, claims its first owner and
+returns `{connection}`. Bootstrap secrets stay inside the engine. The resulting
+sign-in uses the existing `factory.sessions` secure-store handoff.
 
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
