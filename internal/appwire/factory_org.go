@@ -589,6 +589,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureAfiSourceConnections)
 		hello = withFeature(hello, FeatureAfiCalendarEventWords)
 		hello = withFeature(hello, FeatureOrgMessages)
+		hello = withFeature(hello, FeatureOrgAgentsAsk)
 		hello = withFeature(hello, FeatureOrgLinkUnfurl)
 		hello = withFeature(hello, FeatureOrgLinkPolicy)
 		if _, ok := e.(FactoryOrgReadScoper); ok {
