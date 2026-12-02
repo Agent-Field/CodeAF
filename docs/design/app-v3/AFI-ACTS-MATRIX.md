@@ -7,12 +7,12 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create child | workstreamCreate / orgWorkstreamCreate | workstream.create / factory.org_workstream_create | ws_project_create (hosted child); work_workstream_propose (desk approval card) | W |
-| Create root or import | workstreamCreate / orgWorkstreamImport | Personal store / factory.org_workstream_import | work_workstream_propose (root creation after approval); NONE for import | W |
-| Rename, edit purpose or review date | workstreamUpdate / orgWorkstreamUpdate | Personal store / factory.org_workstream_update | work_project_edit (desk name and purpose); NONE for review date | W |
-| Archive | workstreamUpdate / orgWorkstreamUpdate (archived) | workstream.update / factory.org_workstream_update | NONE | A |
-| Restore | workstreamUpdate / orgWorkstreamUpdate (archived=false) | workstream.update / factory.org_workstream_update | NONE | W |
-| Delete | orgWorkstreamDelete | factory.org_workstream_delete | NONE | A |
-| Share with members or change owner | orgWorkstreamShares / orgWorkstreamOwner | factory.org_workstream_shares / factory.org_workstream_owner | NONE | A |
+| Create root or import | workstreamCreate / orgWorkstreamImport | Personal store / factory.org_workstream_import | work_workstream_propose (root creation after approval); work_project_edit import (Personal to org; approval archives source) | W/A |
+| Rename, edit purpose or review date | workstreamUpdate / orgWorkstreamUpdate | Personal store / factory.org_workstream_update | work_project_edit (desk name and purpose; review date with feature gate) | W |
+| Archive | workstreamUpdate / orgWorkstreamUpdate (archived) | workstream.update / factory.org_workstream_update | work_project_edit archive (approval) | A |
+| Restore | workstreamUpdate / orgWorkstreamUpdate (archived=false) | workstream.update / factory.org_workstream_unarchive | work_project_edit restore | W |
+| Delete | workstreamDelete / orgWorkstreamDelete | Personal store / factory.org_workstream_delete | work_project_edit delete (approval for empty Personal projects; org adapter does not serve outright deletion) | A |
+| Share with members or change owner | orgWorkstreamShares / orgWorkstreamOwner | factory.org_workstream_shares / factory.org_workstream_owner | work_project_edit shares and share (org, approval at displayed revision) | A |
 
 ## Tasks
 
@@ -20,20 +20,20 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 |---|---|---|---|---|
 | Create | workstreamTaskCreate | Personal task store / factory.org_workstream_task_create | work_task_add (desk); ws_task_create (hosted planning) | W |
 | Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description, provider-shaped replay); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
-| Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do hand_to / take_back (desk doer); ws_task_create (initial assignment) | W |
-| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | ws_task_update (own-work state subset) | W |
+| Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do assign_owner (desk person), hand_to / take_back (desk person or Afi, approval for Afi); named agents still pending | W |
+| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | work_task_do move (projects within the same space); ws_task_update (own-work state subset) | W |
 | Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (due verified, priority needs verification) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date) | W |
 | Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk, provider-shaped replay); ws_task_comment (hosted scoped) | W |
 | Answer Ask | workstreamTaskAnswer | Personal task store / factory.org_workstream_task_answer | ws_ask_answer (approved quote) | W |
 | Archive or delete | workstreamTaskUpdate / workstreamTaskDelete | Personal task store / factory.org_workstream_task_update / factory.org_workstream_task_delete | work_task_do delete (desk approval); NONE for archive | A |
 | Restore | workstreamTaskRestore | Personal task store / factory.org_workstream_task_restore | NONE | W |
-| Start or retry paid work | workstreamTasksStartAll / org task work | workstream.tasks.start_all / factory.org_workstream_task_work | NONE | A |
+| Start or retry paid work | workstreamTasksStartAll / org task work | task Start/Send back viewer writes / workstream.tasks.start_all / factory.org_workstream_task_work | work_task_do start and send_back (approval for a single agent task); grouped Start all and Factory job work still pending | A |
 
 ## Standing orders
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create draft | ordersCreate | orders.create | ws_order_create (paused draft) | W |
+| Create draft | ordersCreate | orders.create | work_order create (Personal desk, proposed); ws_order_create (paused draft) | W |
 | Edit | ordersAct(change) | orders.change | NONE | W/A (when it changes spend or permissions) |
 | Pause | ordersAct(pause) | orders.pause / workstream order PATCH | work_order list and pause (desk, provider-shaped replay); ws_order_pause (private Afi) | W |
 | Resume or turn on | ordersAct(resume/ratify) | orders.resume / orders.ratify | NONE | A |
@@ -90,7 +90,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Appearance | appearanceSet | appearance_set (Tauri; persistence path pending verification) | NONE | W |
 | Autonomy, notifications and AI defaults | autonomySet / notifyPrefsSet / repoAiSet | settings and Tauri preference paths | NONE | A when it changes spending/permission, otherwise W |
 
-Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. Standing-order creation on desk is tracked separately.
+Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. The Personal draft-creation path also has a provider-shaped fixture in desk `88b73d4006`. Desk `8e89e3e8d1` includes the Projects and Tasks actions above.
 
 ## Native smoke prompts
 
