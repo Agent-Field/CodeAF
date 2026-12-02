@@ -1,0 +1,16 @@
+# Create per-instance SSH host keys before the SSH listener can use them.
+[Unit]
+Description=Generate instance SSH host keys
+# The socket starts before basic.target, so this service orders itself after local filesystems.
+DefaultDependencies=no
+After=local-fs.target
+Before=ssh.service ssh.socket shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+
+[Install]
+WantedBy=multi-user.target

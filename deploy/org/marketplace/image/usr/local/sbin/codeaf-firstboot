@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Generate instance secrets once and configure the stack before it starts.
+set -euo pipefail
+umask 077
+install -d -m 0700 /var/lib/codeaf
+if [[ -e /var/lib/codeaf/firstboot.done ]]; then
+  exit 0
+fi
+printf '%s\n' 'Configuring the codeaf instance.'
+cd /opt/codeaf
+# Publish the initial secrets atomically so an interrupted setup can retry safely.
+if [[ ! -f .env ]]; then
+  stage=$(mktemp -d .firstboot-env.XXXXXXXX)
+  trap 'rm -rf "$stage"' EXIT
+  ln -s ../setup.sh ../.env.example "$stage/"
+  (cd "$stage" && ./setup.sh)
+  sync "$stage/.env"
+  ln "$stage/.env" .env || [[ -f .env ]]
+else
+  ./setup.sh
+fi
+chmod 0600 .env
+python3 -B /usr/local/lib/codeaf/config.py --firstboot
+touch /var/lib/codeaf/firstboot.done
