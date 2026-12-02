@@ -7759,3 +7759,36 @@ a page's words clears its review. Conflicts between pages are not tracked.
   spend has reached their percent of the cap. The factory pushes no
   notification. A client tells the person when a repository appears in
   `repo_daily_alerting`. A percent for a repository without a cap does nothing.
+
+### big-work3 lane w1
+
+Entries for hello words added by lane w1. Append below this line only.
+
+- `org_chat_model`: `factory.org_workstream_chat_new` takes an optional
+  `model` (a model id, at most 200 characters, no spaces). The chat keeps
+  it. The create answer and each row of `factory.org_workstream_chats`
+  carry `model`, absent when the chat runs on the server's model. Every
+  turn in that chat asks for that model. The server's model route rules
+  and price check still decide whether the turn may run on it; a model
+  they refuse fails the turn with a sentence, and nothing is spent. An
+  approved quote keeps the model it was approved on.
+
+### big-work3 lane w2
+
+Entries for hello words added by lane w2. Append below this line only.
+
+- Hello `order_team_work`. A standing order's run in a team-owned project gets
+  one more read on Afi's workstream pages tool: `ask: "team_work"`. It answers
+  `{looking_at, team, workstreams: [{id, name, purpose, tasks}]}`. It lists only
+  the projects the team owns or is shared on. Each one must also be visible to
+  both the order's maker and the person who started the run. Private, archived
+  and personal-space projects are left out. It is read-only. Other runs and
+  chats do not get it. No wire method changes.
+
+### big-work3 lane w3
+
+Entries for hello words added by lane w3. Append below this line only.
+
+### big-work3 lane w4
+
+Entries for hello words added by lane w4. Append below this line only.

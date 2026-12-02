@@ -83,6 +83,9 @@ type AgentChat struct {
 	// DayCapUSD is the chat's own daily cap, set when it was made; absent
 	// when it has none. Hello org_chat_day_cap.
 	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Model is the model chosen when the chat was made, absent for the
+	// server's. Hello org_chat_model.
+	Model string `json:"model,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
@@ -132,6 +135,10 @@ type AgentChatNew struct {
 	// of the organization's new-chat defaults; [] keeps none. Each must be a
 	// skill the organization provisioned and the workstream's team allows.
 	Skills *[]string `json:"skills,omitempty"`
+	// Model is the model this chat answers on, "" for the server's. The
+	// server's model route rules still decide whether a turn may use it.
+	// Hello org_chat_model.
+	Model string `json:"model,omitempty"`
 }
 
 // AgentChatDayCapMostUSD is the largest daily cap a chat may be made with.

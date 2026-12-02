@@ -102,6 +102,13 @@ type AllWorkDoor interface {
 	AllWork(context.Context) (string, error)
 }
 
+// TeamWorkDoor reads, read-only, the projects a team owns or is shared on
+// that the order's maker may see: a standing order's run in a team project.
+type TeamWorkDoor interface {
+	TeamWorkAvailable() bool
+	TeamWork(context.Context) (string, error)
+}
+
 // workstreamTool reads and writes the workstream through [Config.Workstream].
 func (a *Agent) workstreamTool() bare.Tool {
 	scope, scoped := a.config.Workstream.(AllWorkDoor)
@@ -110,6 +117,12 @@ func (a *Agent) workstreamTool() bare.Tool {
 	if scoped {
 		description += " In My space, ask all_work reads all workstreams you can access and their tasks. It is read-only; writes still go to My space."
 		schema = strings.Replace(schema, `"enum":["read"`, `"enum":["all_work","read"`, 1)
+	}
+	team, teamed := a.config.Workstream.(TeamWorkDoor)
+	teamed = teamed && team.TeamWorkAvailable()
+	if teamed {
+		description += " In a standing order's run for a team, ask team_work reads the projects the team owns or is shared on that the order's maker may see, and their tasks. It is read-only."
+		schema = strings.Replace(schema, `"enum":[`, `"enum":["team_work",`, 1)
 	}
 	return bare.Tool{
 		Name:        WorkstreamPagesTool,
@@ -136,6 +149,15 @@ func (a *Agent) workstreamTool() bare.Tool {
 				text, err := scope.AllWork(ctx)
 				if err != nil {
 					return "Could not read all work: " + oneLine(err.Error()), true, nil
+				}
+				return text, false, nil
+			case "team_work":
+				if !teamed {
+					return "Team work is available only to a standing order's run in a team's project.", true, nil
+				}
+				text, err := team.TeamWork(ctx)
+				if err != nil {
+					return "Could not read the team's work: " + oneLine(err.Error()), true, nil
 				}
 				return text, false, nil
 			case wsAskRead:

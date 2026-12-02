@@ -51,7 +51,9 @@ var chatIDPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
 type chatMeta struct {
 	Title string `json:"title"`
 	// Agent is the named agent the chat talks to (org_agents.go), "" for Afi.
-	Agent         string   `json:"agent,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	// Model is the model the chat answers on, "" for the server's.
+	Model         string   `json:"model,omitempty"`
 	DefaultSkills []string `json:"default_skills,omitempty"`
 	// DayCapUSD is the most the chat may spend in one UTC day, set when it
 	// was made ([chatAtDayCap]); nil is no cap of its own.
@@ -223,7 +225,7 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 			liveTool = liveChatTool(agent)
 		}
 		h.agentDesk.mu.Unlock()
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD, Model: m.Model}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
@@ -396,6 +398,11 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a chat's daily cap is more than 0 and at most 1000 USD")
 		return
 	}
+	model := strings.TrimSpace(body.Model)
+	if !factory.ModelID(model) {
+		h.fail(w, http.StatusUnprocessableEntity, "a chat's model is a model id of at most 200 characters with no spaces")
+		return
+	}
 	if len(h.myChats(ws.ID, person, false)) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
@@ -413,7 +420,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent), skills, body.DayCapUSD)
+	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent), model, skills, body.DayCapUSD)
 	if h.accessFailed(w, err) {
 		return
 	}
@@ -425,7 +432,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(res.ref, v.Handle, h.audienceOf(res.item))
 	}
 	at := row.CreatedAt.Format(time.RFC3339Nano)
-	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD})
+	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD, Model: model})
 }
 
 // chosenChatSkills checks the skills a chat is started with: each one the
@@ -461,7 +468,7 @@ func (h *Handler) chosenChatSkills(w http.ResponseWriter, ws factory.OrgWorkstre
 	return &out, true
 }
 
-func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string, chosen *[]string, dayCap *float64) (store.Resource, error) {
+func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent, model string, chosen *[]string, dayCap *float64) (store.Resource, error) {
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if err != nil {
@@ -497,7 +504,7 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, DayCapUSD: dayCap, CreatedAt: at, UpdatedAt: at})
+		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, Model: model, DefaultSkills: defaults, DayCapUSD: dayCap, CreatedAt: at, UpdatedAt: at})
 	})
 	if err != nil && wrote {
 		_ = os.RemoveAll(dir)
