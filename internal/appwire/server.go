@@ -273,6 +273,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryRoundSentBackByFeature(hello, engine)
 	hello = withFactoryCheckRunTimesFeature(hello, engine)
 	hello = withFactoryPRForgeTitleFeature(hello, engine)
+	hello = withFactoryStepWholeFeature(hello, engine)
 	hello = withFactoryJobStepRerunFromFeature(hello, engine)
 	hello = withFactoryLibraryStepRenameFeature(hello, engine)
 	hello = withFactoryJobStepEditFeature(hello, engine)

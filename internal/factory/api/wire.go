@@ -1150,6 +1150,12 @@ type Step struct {
 	// accepted, so its acceptance counts for nothing until the job's owner
 	// approves it again ([factory.NeedsReapproval], door reapprove).
 	NeedsReapproval bool `json:"needs_reapproval,omitempty"`
+	// Whole is the step's rounds summed ([factory.WholeOf]): how many it
+	// ran, every round's cost and the time they took, each sum present only
+	// when every round behind it is known. ONLY A READER'S JOB CARRIES IT
+	// ([FromItem]); a worker's report never does. Hello word
+	// `factory.step_whole`.
+	Whole *factory.StepWhole `json:"whole,omitempty"`
 }
 
 // StepPassed is who passed an approve step ([Step.Passed]).

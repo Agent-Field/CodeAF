@@ -238,6 +238,7 @@ func FromItem(it factory.Item) Job {
 		j.Folder = &JobFolder{Path: dir, Branch: factory.WorkBranch(it), PR: it.FolderPR}
 	}
 	j.Merge = jobMerge(it)
+	withWhole(it, j.Steps)
 	if !it.MergeOfferedAt.IsZero() {
 		at := it.MergeOfferedAt.UTC()
 		j.MergeOfferedAt = &at
@@ -1319,6 +1320,26 @@ func steps(it factory.Item) []Step {
 		}
 	}
 	return out
+}
+
+// withWhole gives each step of a reader's job its rounds summed
+// ([factory.WholeOf]). It is set here and not in [steps], which also builds a
+// worker's report, so a strict older factory never meets the field.
+func withWhole(it factory.Item, out []Step) {
+	if it.Stream == nil {
+		return
+	}
+	for i := range out {
+		if !out[i].InRun {
+			continue
+		}
+		for _, p := range it.Stream.Phases {
+			if p.Name == out[i].Name {
+				out[i].Whole = factory.WholeOf(p)
+				break
+			}
+		}
+	}
 }
 
 // phaseDef is the definition of a step the run holds and the pipeline does

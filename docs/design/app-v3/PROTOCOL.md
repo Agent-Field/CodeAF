@@ -3180,6 +3180,15 @@ zero.
   duplicate charge on retried webhooks"). `pr.title` keeps its meaning, a
   title a public act edited, which a later push keeps. Absent before the
   factory has read the pull request; a worker's report never sends it.
+- `factory.step_whole`: each step that ran carries `whole: {rounds, cost?,
+  wall_ms?}`, its rounds summed for the one line per step ("Build · 2 rounds ·
+  $2.96 · 38m"). `rounds` is how many it ran. `cost` is every round's spend in
+  this run, from the step's receipt table; absent on a step recorded before
+  that table, whose `cost` is its last result's alone. `wall_ms` is the time
+  its rounds took, start to finish, summed: absent while the step runs, and
+  when any round's start or finish was not kept or a round fell out of the
+  kept `rounds[]`. A client never adds `rounds[]` up itself. A worker's report
+  never sends it.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:
