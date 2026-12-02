@@ -371,7 +371,7 @@ func (st *editState) define(i int, op EditOp) *EditError {
 		return nil
 	}
 	if want.Label != have.Label || want.Kind != have.Kind || want.Prompt != have.Prompt || want.Until != have.Until || want.Max != have.Max ||
-		want.When != have.When || want.Effort != have.Effort || want.Fanout != have.Fanout || want.Who != have.Who || want.Pass != have.Pass || !maps.Equal(want.Input, have.Input) {
+		want.When != have.When || want.Effort != have.Effort || want.Model != have.Model || want.Fanout != have.Fanout || want.Who != have.Who || want.Pass != have.Pass || !maps.Equal(want.Input, have.Input) {
 		bad := refuseEdit(EditBadValue, i, "%s is already a step with other words; pick another name or add it as it is", op.Name)
 		bad.Clash = op.Name
 		return bad

@@ -36,6 +36,11 @@ const FeatureFactoryJobMergeOffered = "factory.job_merge_offered"
 // person|trigger|rule|source, handle?, name?}: who or what started the job.
 const FeatureFactoryJobStartedBy = "factory.job_started_by"
 
+// FeatureFactoryStepModel is announced when a pipeline step may pin its
+// model with the file key `model:`: steps carry pipeline_model, and runs_on
+// names the rung pipeline when that pin chose the model.
+const FeatureFactoryStepModel = "factory.step_model"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
@@ -43,6 +48,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobRunsOn)
 		hello = withFeature(hello, FeatureFactoryJobMergeOffered)
 		hello = withFeature(hello, FeatureFactoryJobStartedBy)
+		hello = withFeature(hello, FeatureFactoryStepModel)
 	}
 	return hello
 }

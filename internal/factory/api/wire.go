@@ -433,11 +433,16 @@ type StepDef struct {
 	// UseModel is the model the job's person picked for this step on this
 	// job (factory.Stage.Model), absent for the job's own model. It is the
 	// step's next run; Step.Model is the model it ran on.
-	UseModel string   `json:"use_model,omitempty"`
-	Fanout   string   `json:"fanout,omitempty"` // desk
-	Proof    []string `json:"proof,omitempty"`  // desk
-	Why      string   `json:"why,omitempty"`    // desk
-	By       string   `json:"by,omitempty"`     // desk
+	UseModel string `json:"use_model,omitempty"`
+	// PipelineModel is the model the pipeline file pins for this step
+	// (factory.Stage.PipelineModel), absent when it pins none. Only a
+	// factory that pinned one sends it, so a worker echoes it back only to
+	// a factory that knows it.
+	PipelineModel string   `json:"pipeline_model,omitempty"`
+	Fanout        string   `json:"fanout,omitempty"` // desk
+	Proof         []string `json:"proof,omitempty"`  // desk
+	Why           string   `json:"why,omitempty"`    // desk
+	By            string   `json:"by,omitempty"`     // desk
 	// Who is who an approve step waits on: absent for the job's person,
 	// "@handle" for a named person, operator for any of the factory's
 	// operators (factory.ApproverWord).

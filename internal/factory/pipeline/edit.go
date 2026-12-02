@@ -414,7 +414,7 @@ func stepView(f File, name string) StepView {
 	s := f.Steps[name]
 	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Fanout: s.Fanout, Who: s.Who, Pass: s.Pass,
 		Until: s.Until, Max: s.Max, Locked: lockedStep(f, name),
-		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Fanout != ""}
+		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Model != "" || s.Fanout != ""}
 }
 
 func describe(f File) Source {
@@ -931,7 +931,7 @@ func stepsDiffer(back, want File) string {
 			continue
 		}
 		got := back.Steps[name]
-		if got.Prompt != s.Prompt || got.Kind != s.Kind || got.When != s.When || got.Effort != s.Effort ||
+		if got.Prompt != s.Prompt || got.Kind != s.Kind || got.When != s.When || got.Effort != s.Effort || got.Model != s.Model ||
 			got.Label != s.Label || got.Fanout != s.Fanout || got.Until != s.Until || got.Max != s.Max {
 			return fmt.Sprintf("the file format cannot hold that change to %s", name)
 		}

@@ -155,6 +155,9 @@ type Step struct {
 	Kind   string
 	When   string
 	Effort string
+	// Model is the model a chat step runs on when the job picks none
+	// ([factory.Stage.PipelineModel]); "" leaves it to the defaults.
+	Model  string
 	Fanout string
 	Until  string
 	Max    int
@@ -363,7 +366,7 @@ func builtinSteps() ([]string, map[string]Step) {
 		if st.Kind == factory.StageChat {
 			kind = ""
 		}
-		table[st.Name] = Step{Prompt: st.Ask, Kind: kind, When: st.When, Effort: st.Effort, Fanout: st.Fanout, Until: st.Until, Max: st.Max}
+		table[st.Name] = Step{Prompt: st.Ask, Kind: kind, When: st.When, Effort: st.Effort, Model: st.PipelineModel, Fanout: st.Fanout, Until: st.Until, Max: st.Max}
 	}
 	return order, table
 }
@@ -502,6 +505,9 @@ func (f File) stages(names []string) []factory.Stage {
 		st := factory.Stage{
 			Name: name, Label: strings.TrimSpace(step.Label), Kind: kind, Ask: ask, When: step.When, Effort: step.Effort,
 			Fanout: step.Fanout, Until: word, Max: step.Max, On: true, Fixed: listed(f.Fixed, raw), Who: who, Pass: pass,
+		}
+		if kind == factory.StageChat {
+			st.PipelineModel = step.Model
 		}
 		if kind == factory.StageAgentField {
 			// AN AGENTFIELD STEP'S PROMPT IS ITS REASONER: what runs it is a

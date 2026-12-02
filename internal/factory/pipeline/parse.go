@@ -449,6 +449,14 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 			}
 		case "effort":
 			step.Effort = enumWord(p, factory.EffortWords, "effort is cheap or strong; leave it out for the default", &probs)
+		case "model":
+			// A model id is the engine's to know; the file only spells one.
+			s, ok := scalar(p.val)
+			if s = strings.TrimSpace(s); !ok || s == "" || !factory.ModelID(s) {
+				probs = append(probs, Problem{Line: p.line, Where: p.name, Why: "model is one model id with no spaces; leave it out for the job's model"})
+				continue
+			}
+			step.Model = s
 		case "fanout":
 			step.Fanout = enumWord(p, StepFanouts, "fanout is one, per-file, per-finding or per-claim", &probs)
 		case "who":
@@ -473,7 +481,7 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 			}
 			step.Pass = w
 		default:
-			probs = append(probs, Problem{Line: p.line, Where: p.name, Why: "a step is a prompt, a kind, when, effort, fanout, an until, a max, for a person who and pass, and for an agentfield step its target and input"})
+			probs = append(probs, Problem{Line: p.line, Where: p.name, Why: "a step is a prompt, a kind, when, effort, a model, fanout, an until, a max, for a person who and pass, and for an agentfield step its target and input"})
 		}
 	}
 	// An unreadable condition costs a chat or a check money when it falls back
@@ -483,6 +491,10 @@ func readStep(n *yaml.Node) (stepRead, []Problem) {
 		why := "a post with a condition the runner cannot read holds here for a person"
 		probs = append(probs, Problem{Line: badWhen, Where: "when", Why: why})
 		step.hold = why
+	}
+	if step.Model != "" && step.Kind != "" {
+		probs = append(probs, Problem{Where: "model", Why: "only a chat step runs on a model; this one is ignored"})
+		step.Model = ""
 	}
 	if len(step.Input) > 0 && step.Kind != string(factory.StageAgentField) {
 		probs = append(probs, Problem{Where: "input", Why: "only an agentfield step takes an input; this one is ignored"})
@@ -593,6 +605,7 @@ func (d draft) file(defaults bool) File {
 				base.wroteMax = true
 			}
 			base.Kind, base.When, base.Effort, base.Fanout, base.Who, base.Pass, base.hold, base.Input = step.Kind, step.When, step.Effort, step.Fanout, step.Who, step.Pass, step.hold, step.Input
+			base.Model = step.Model
 			if base.Kind != "" {
 				// A shipped prompt and stop sentence are words for a model. A
 				// check would run the prompt in a shell and a post would read it

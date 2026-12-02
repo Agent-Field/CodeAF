@@ -3229,7 +3229,7 @@ The sheet keeps one row per claim; a later round that reports the same claim
 replaces the row and its round, so a client can fold earlier rounds' rows. A
 row without `round` was recorded before rounds were kept.
 
-### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`)
+### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.step_model`)
 
 Each fact below is computed once in the engine (`internal/factory`) and sent on
 every job of `factory.queue` and on `factory.job`; a client draws it and never
@@ -3275,6 +3275,12 @@ them, which reads as unknown.
   person's pick for the job, `factory_model` the default it was queued under,
   and `step.model` the model a step ran on; a worker's report never carries
   `runs_on`.
+- `factory.step_model`: a pipeline file's chat step may pin its model with
+  `model: <id>` (one id, no spaces, at most 200 characters; a check, post,
+  agentfield or person step takes none and the file says so). The job's steps
+  carry it as `pipeline_model`, and `runs_on.from` is `pipeline` when it chose
+  the model: below a person's pick for the step or the job and a one-model
+  runner, above the effort word and every default.
 - `factory.job_merge_offered`: `merge_offered_at` (RFC 3339) is when the job's
   manager last offered the person the merge of its open pull request again
   (`factory_answer` action `offer_merge`, through `POST
