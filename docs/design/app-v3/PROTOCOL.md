@@ -970,6 +970,12 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
 
+Hello feature `org_agents.model` adds optional `model` to each
+`factory.org_agents` item (and the agent returned by new, set and roster): the
+model that agent's chats run on, which is the organization's one model on its
+server, the same for every role. Absent when the server cannot run agents (no
+runner, or the operator has not added a model key).
+
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
 `job`, `message` and `team`. Job ids are decimal Factory document ids.
@@ -5477,6 +5483,14 @@ answer words that the citation supports. `start` and `end` count UTF-16 code
 units, and `end` is exclusive. The model names those words, and the engine keeps
 the span only when the words occur in the answer. A citation with no span gives no
 claim start, so the desk keeps its sentence-mark fallback.
+
+Hello feature `knowledge.learned_at` adds optional `learned_at` to each
+`knowledge.snapshot` page head and to `knowledge.read`: when a publication last
+changed what learning wrote on the page (UTC RFC 3339, fixed width). Publishing
+the same words keeps it; a person's edit does not move it. Absent on pages no
+chat taught and on pages unchanged since the engine started recording it. A page
+marked Not right in Review is `review.decision: "not_right"` (the board's
+"reported").
 
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the

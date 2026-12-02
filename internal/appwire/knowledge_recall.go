@@ -30,6 +30,10 @@ const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
 // org.library.recall answer may carry short_of {page, why}.
 const FeatureKnowledgeRecallShortOf = "knowledge.recall_short_of"
 
+// FeatureKnowledgeLearnedAt: knowledge.snapshot heads and knowledge.read carry
+// learned_at, when learning last changed the page.
+const FeatureKnowledgeLearnedAt = "knowledge.learned_at"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

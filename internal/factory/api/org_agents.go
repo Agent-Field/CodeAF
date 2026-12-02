@@ -21,8 +21,12 @@ type OrgAgent struct {
 	// Workstreams are the ids of the workstreams it is shared into, for its
 	// person only.
 	Workstreams []string `json:"workstreams,omitempty"`
-	CreatedAt   string   `json:"created_at"`
-	UpdatedAt   string   `json:"updated_at"`
+	// Model is the model this agent's chats run on: the organization's one
+	// model on this server, the same for every role. Absent when the server
+	// cannot run agents (no runner or no key).
+	Model     string `json:"model,omitempty"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // OrgAgentList is GET /v1/agents: the caller's own, the organization's list,
