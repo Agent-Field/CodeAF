@@ -50,6 +50,7 @@ func (h *Handler) workHome(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(out.Workstreams, func(a, b api.WorkHomeRow) int { return strings.Compare(a.Name, b.Name) })
 	out.PersonStatus = h.workPeopleStatus(out.People)
+	out.Tasks = tasksForClient(r, out.Tasks)
 	h.write(w, http.StatusOK, out)
 }
 
@@ -141,6 +142,7 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(out.Children, func(a, b api.WorkstreamSummary) int { return strings.Compare(a.Name, b.Name) })
 	out.PersonStatus = h.workPeopleStatus(out.People)
+	out.Tasks = tasksForClient(r, out.Tasks)
 	h.write(w, http.StatusOK, out)
 }
 

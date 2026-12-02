@@ -84,6 +84,9 @@ type OrgWork = json.RawMessage
 // this word: an older server ignores done_by and changes nothing.
 const FeatureOrgWorkstreamTaskDoers = "org_workstream_task_doers"
 
+// FeatureOrgTaskCrewDoer adds kind crew and crew_id to task doers.
+const FeatureOrgTaskCrewDoer = "org_task_crew_doer"
+
 // FeatureOrgWorkstreamTaskDelete announces person-only Delete and short Undo for tasks.
 const FeatureOrgWorkstreamTaskDelete = "org_workstream_task_delete"
 
@@ -298,6 +301,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskStart)
 		hello = withFeature(hello, FeatureOrgTaskStarts)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDoers)
+		hello = withFeature(hello, FeatureOrgTaskCrewDoer)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDelete)
 		hello = withFeature(hello, FeatureOrgWorkstreamRequests)
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)

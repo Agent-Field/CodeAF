@@ -70,13 +70,16 @@ type AgentChat struct {
 	UpdatedAt string `json:"updated_at"`
 	// Agent is the named agent this chat talks to (org_agents.go); absent is
 	// Afi. Its name is read fresh, so a renamed agent reads renamed.
-	Agent *AgentRef `json:"agent,omitempty"`
+	Agent    *AgentRef `json:"agent,omitempty"`
+	AlwaysOn bool      `json:"always_on,omitempty"`
+	Crew     bool      `json:"crew,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
 // chats there, newest change first.
 type AgentChatList struct {
-	Chats []AgentChat `json:"chats"`
+	Actions *AgentChatActions `json:"actions,omitempty"`
+	Chats   []AgentChat       `json:"chats"`
 	// Others are the chats of other people in this workstream that the
 	// caller may see, metadata only. A chat is private to its owner and the
 	// people it is shared with unless the organization's policy says new chats
@@ -114,3 +117,23 @@ const AgentChatsMost = 500
 
 // AgentChatTitleMost is the longest title a chat may have, in bytes.
 const AgentChatTitleMost = 120
+
+// AgentChatProject makes a project and moves the caller's chat into it.
+type AgentChatProject struct {
+	Name string `json:"name"`
+}
+
+// AgentChatActions advertises mutations supported by this server.
+type AgentChatActions struct {
+	Move     bool `json:"move"`
+	Project  bool `json:"project"`
+	AlwaysOn bool `json:"always_on"`
+	Crew     bool `json:"crew"`
+}
+
+// AgentChatCrew is the crew's name, manager instructions and helper brief.
+type AgentChatCrew struct {
+	Name         string `json:"name"`
+	Instructions string `json:"instructions"`
+	Helper       string `json:"helper"`
+}

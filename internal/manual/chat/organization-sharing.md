@@ -55,6 +55,8 @@ By default only the person whose chat it is can move it (the operator can let pe
 
 Pages and files do not move this way: they keep **Move to workstream…** (see "Moving a document from My space into a workstream"). Afi's pane and a task's working conversation belong to their workstream and cannot be moved.
 
+**Make this a project** creates a project and moves your chat into it. The conversation stays yours, and the work it makes there is shared under the new project's rules. Existing files and tasks stay where they were made. If the chat uses a named agent, you must have permission to share that agent into the new project.
+
 ## Who may move a chat — the owner by default, and the policy setting that lets people with manage do it too
 
 By default only the person whose chat it is can move it, and they need permission to manage it. Someone a chat is shared with cannot move it, whatever role they hold, and a bot never can. They read "Only the person who owns this chat can move it, and they need permission to manage it."

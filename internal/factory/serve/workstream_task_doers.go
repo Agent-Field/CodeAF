@@ -18,10 +18,11 @@ import (
 // the id a task's done_by names it by, the name people read, and the brief it
 // works by (what it is for, in its maker's words).
 type WorkstreamAgent struct {
-	ID    string
-	Name  string
-	Crew  bool
-	Brief string
+	ID     string
+	Name   string
+	Crew   bool
+	Brief  string
+	Helper string
 }
 
 // errAgentNotHere is the refusal for a doer the workstream's agent list does
@@ -64,6 +65,12 @@ func (h *Handler) checkDoer(ws factory.OrgWorkstream, d factory.TaskDoneBy) (fac
 			return d, factory.TaskInvalid(errAgentNotHere.Error())
 		}
 		d.Name, d.Crew = a.Name, a.Crew
+	case factory.TaskByCrew:
+		a, ok := h.taskCrew(ws, d.CrewID)
+		if !ok {
+			return d, factory.TaskInvalid(errCrewNotHere.Error())
+		}
+		d = factory.TaskDoneBy{Kind: factory.TaskByCrew, CrewID: a.ID, Name: a.Name}
 	}
 	return d, nil
 }
@@ -80,4 +87,11 @@ func agentTaskWords(name, brief string, t factory.WorkstreamTask) string {
 	}
 	lines = append(lines, "", taskWords(t))
 	return strings.Join(lines, "\n")
+}
+
+var errCrewNotHere = errors.New("that crew is not one of this workstream's crews")
+
+func (h *Handler) taskCrew(ws factory.OrgWorkstream, id string) (WorkstreamAgent, bool) {
+	a, ok := h.workstreamAgent(ws, id)
+	return a, ok && a.Crew
 }

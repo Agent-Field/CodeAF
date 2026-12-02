@@ -188,7 +188,15 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// Every line is a line of the task's Working conversation, and its
 		// last step is what the running row says it is doing.
 		Step:     watch.noting(h.taskWorkStep(key, turn)),
-		Progress: watch.progress(limit, pause)}
+		Progress: watch.progress(limit, pause),
+		CheckSpend: func(usd float64) error {
+			if h.overBudget(ws.ID, usd) {
+				cause := runPause{kind: pauseBudget, usd: usd}
+				pause(cause)
+				return cause
+			}
+			return nil
+		}}
 	guard.Go("factory workstream task", func() {
 		// Counted out last of all, after the Working conversation has closed and
 		// told its watchers: Close waits for this run, and nothing of it may
@@ -241,15 +249,39 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
 		run.Text, _ = h.taskPacket(ctx, door, task.ID, run.Text)
+		var crewID string
+		switch task.DoneBy.Kind {
+		case factory.TaskByCrew:
+			crewID = task.DoneBy.CrewID
+		case factory.TaskByAgent:
+			if task.DoneBy.Crew {
+				crewID = task.DoneBy.AgentID
+			}
+		}
+		var err error
+		if crewID != "" {
+			// A queued crew run has to follow the current project roster.
+			fresh, found, readErr := h.config.Store.Workstream(ws.ID)
+			a, listed := h.taskCrew(fresh, crewID)
+			switch {
+			case readErr != nil:
+				err = readErr
+			case !found || !listed:
+				err = errCrewNotHere
+			case a.Helper != "":
+				run.Agent = &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Brief, Helper: a.Helper}
+			}
+		}
 		wall := time.AfterFunc(taskWallMost, func() { pause(runPause{kind: pauseWall, usd: watch.spent()}) })
 		defer wall.Stop()
 		var end AgentTurnEnd
-		var err error
-		if h.overBudget(ws.ID, 0) {
-			// Checked before the run spends anything.
-			pause(runPause{kind: pauseBudget})
-		} else {
-			end, err = h.config.WorkstreamAgent(ctx, run)
+		if err == nil {
+			if h.overBudget(ws.ID, 0) {
+				// Checked before the run spends anything.
+				pause(runPause{kind: pauseBudget})
+			} else {
+				end, err = h.config.WorkstreamAgent(ctx, run)
+			}
 		}
 		if ctx.Err() == nil {
 			failed = err

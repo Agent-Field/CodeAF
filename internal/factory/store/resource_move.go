@@ -4,12 +4,16 @@ import (
 	"database/sql"
 	"path/filepath"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 )
 
 // ResourceMove keeps the writer lock across the registry commit and the file
 // rename. Its operations must only be called inside WithResourceMove.
-type ResourceMove struct{ db *sql.DB }
+type ResourceMove struct {
+	db    *sql.DB
+	store *Store
+}
 
 // WithResourceMove acquires the writer lock before the caller takes any seat
 // lock. Task changes can already take the seat lock during a store write.
@@ -19,19 +23,41 @@ func (st *Store) WithResourceMove(move func(ResourceMove) error) error {
 		return err
 	}
 	return st.underLock(filepath.Join(st.root, workstreamsLock), func() error {
-		return move(ResourceMove{db: db})
+		return move(ResourceMove{db: db, store: st})
 	})
 }
 
 // MoveResource commits the new location and returns the previous row so a
 // failed rename can restore it. A pending grant drop survives a crash.
 func (m ResourceMove) MoveResource(next Resource, dropGrants bool) (Resource, error) {
+	return m.moveResource(next, dropGrants, nil, nil, 0)
+}
+
+// MakeProjectWithChat keeps the new workstream and chat location in one commit.
+func (m ResourceMove) MakeProjectWithChat(next Resource, project factory.OrgWorkstream, grant *acl.Grant, policyRev int) (Resource, error) {
+	return m.moveResource(next, false, &project, grant, policyRev)
+}
+
+func (m ResourceMove) moveResource(next Resource, dropGrants bool, project *factory.OrgWorkstream, grant *acl.Grant, policyRev int) (Resource, error) {
 	var before Resource
 	err := workstreamTx(m.db, func(tx *sql.Tx) error {
 		var err error
 		before, err = scanResource(tx.QueryRow(`SELECT `+resourceColumns+` FROM resources WHERE kind = ? AND id = ?`, next.Kind, next.ID))
 		if err != nil {
 			return err
+		}
+		if project != nil {
+			if err := checkPolicyRev(tx, policyRev); err != nil {
+				return err
+			}
+			if err := putWorkstream(tx, normalizeWorkstream(*project)); err != nil {
+				return err
+			}
+			if grant != nil {
+				if err := m.store.insertGrant(tx, grant); err != nil {
+					return err
+				}
+			}
 		}
 		if err := writeResource(tx, next, true, false); err != nil {
 			return err
@@ -46,9 +72,25 @@ func (m ResourceMove) MoveResource(next Resource, dropGrants bool) (Resource, er
 
 // RestoreResource rolls back a registry commit when the files could not move.
 func (m ResourceMove) RestoreResource(before Resource) error {
+	return m.restoreResource(before, "")
+}
+
+func (m ResourceMove) UndoNewProject(before Resource, project string) error {
+	return m.restoreResource(before, project)
+}
+
+func (m ResourceMove) restoreResource(before Resource, project string) error {
 	return workstreamTx(m.db, func(tx *sql.Tx) error {
 		if err := writeResource(tx, before, true, false); err != nil {
 			return err
+		}
+		if project != "" {
+			if err := deleteResource(tx, "workstream", project); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM workstreams WHERE id = ?`, project); err != nil {
+				return err
+			}
 		}
 		return clearResourceMove(tx, before.Resource)
 	})

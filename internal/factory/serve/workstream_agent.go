@@ -121,6 +121,8 @@ type AgentTurn struct {
 	// spent so far and how many steps it has taken, so the server can pause
 	// it at a limit (workstream_task_limits.go). Nil on a person's message.
 	Progress func(usd float64, steps int)
+	// CheckSpend applies the remaining place budget between crew members.
+	CheckSpend func(spent float64) error
 }
 
 // AgentOrg is what the set-up conversation knows of its organization, and
@@ -133,6 +135,7 @@ type AgentOrg struct {
 // AgentPersona is a named agent a turn speaks as.
 type AgentPersona struct {
 	ID, Name, Instructions string
+	Helper                 string
 }
 
 // AgentTask is the task a turn works.
@@ -617,6 +620,17 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 	}
 	run := AgentTurn{Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
+		CheckSpend: func(usd float64) error {
+			if ws.Space {
+				if limit, spent := h.spaceMonth(ws.ID); spent+usd >= limit {
+					return errors.New(spaceAtLimit)
+				}
+			}
+			if h.overBudget(ws.ID, usd) {
+				return errors.New("This workstream has spent its budget.")
+			}
+			return nil
+		},
 		Step: func(kind, text, tool string, failed bool) {
 			switch kind {
 			case api.AgentEntryStep, api.AgentEntryAgent, api.AgentEntryNote:
