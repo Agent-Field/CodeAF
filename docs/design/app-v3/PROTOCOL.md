@@ -5824,3 +5824,36 @@ and an absent field means unknown.
 - `requestable_disposition`: requestable workstream rows carry `disposition`,
   using the same rule as the send. `person` means it lands with `receiver`.
   `everyone` means it goes up for anyone in the workstream.
+- `knowledge.inputs_by_source`: while learning is off, `knowledge.snapshot`
+  carries `inputs: [{source, count}]` beside `saved_chats`. Sources are
+  `chat`, `job` (Factory job and task journals) and `imported`.
+- `knowledge.recall_read`: Personal and organization recall answers carry
+  `read: [{page, section_ids}]`. These are every page and section actually
+  sent to the model, recorded by the engine and never taken from the model.
+- `knowledge.recall_spans`: recall citations carry `spans: [{start, end}]`.
+  These are the stretches of `answer` the citation supports, as UTF-16 code
+  unit offsets. The model names the words, and only words found verbatim in
+  the answer are kept.
+- `org.library.questions_similar`: `org.library.questions` takes `similar_to`
+  (not with `query` or `before`). It lists the questions that share words
+  with it, most shared first, and each row carries `shared`.
+- `roles.from_chat`: `roles.from_chat {chat}` returns an unsaved role draft,
+  `{name, instructions: "", model, effort, posture, folder}`, copied from the
+  chat's own setup. Nothing is saved and no model is called.
+- `roles.history`: roles carry `version` (1 when made) and `history:
+  [{version, at, reason, changed}]`, newest last, at most 50 entries.
+  `roles.update` takes `reason` (at most 200 bytes). A save that changes
+  nothing keeps no version.
+- `knowledge.capture_upload`: `knowledge.capture {upload: {name}, text}` adds
+  a file from the person's disk as their own source. Citations name it with
+  `origin_kind: "file"`. The engine keeps the name and words, never a path.
+- `knowledge.conflict_arose_at`: on `knowledge.read`, each conflict carries
+  `arose_at`, when the later of its accounts was first said. It comes from the
+  claims' evidence, not from when learning noticed the conflict.
+- `knowledge.map_edited_at`: snapshot collections carry `map_edited_at`,
+  stamped by `knowledge.topics.update`.
+- `knowledge.exclusions`: `knowledge.exclude {chat, exclude}` returns
+  `{excluded}`, and the snapshot carries `excluded_chats`. Learning never
+  lists an excluded chat from the next pass on. Text already learned from it
+  stays until the person removes it. Only the person marks a chat as
+  excluded.
