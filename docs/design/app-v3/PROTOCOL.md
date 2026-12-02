@@ -5462,6 +5462,11 @@ review_pending?}]` to `knowledge.read`: every other page that cites a source fro
 one of the same chats as this page (its sources' `session`), pages waiting in
 Review first, then by title, at most 20. Absent when there are none.
 
+Hello feature `knowledge.also_from_chats_lessons` adds `lessons: [{id, text}]` to
+each `also_from_chats` page: the claims on that page whose evidence comes from one
+of the same chats, page-level claims first then paragraph claims, at most 3. The
+desk shows them as "Also learned from this chat" across pages. Absent when none.
+
 Hello feature `knowledge.edit_accept`: `knowledge.edit` takes `accept: true`
 (Edit, then accept). The edit is saved first; then the saved page is accepted in
 Review, and the answer says `accepted: true` with the page's revision after

@@ -176,6 +176,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(withFeature(h, FeatureKnowledgeRecallEstimate), FeatureKnowledgeRecallSpans)
 		h = withFeature(h, FeatureKnowledgeLinkCounts)
 		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
+		h = withFeature(h, FeatureKnowledgeAlsoFromChatsLessons)
 		h = withFeature(h, FeatureKnowledgeEditAccept)
 		h = withFeature(h, FeatureKnowledgeRecallShortOf)
 	}

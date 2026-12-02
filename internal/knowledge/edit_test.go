@@ -404,4 +404,8 @@ func TestAPageNamesTheOtherPagesLearnedFromTheSameChat(t *testing.T) {
 	if len(page.AlsoFromChats) != 1 || page.AlsoFromChats[0].ID != "release" {
 		t.Fatalf("also from chats: %+v", page.AlsoFromChats)
 	}
+	lessons := page.AlsoFromChats[0].Lessons
+	if len(lessons) != 1 || lessons[0].ID != "deploy" || lessons[0].Text != "Deploy Friday" {
+		t.Fatalf("the sibling page should name the lesson the same chat taught it: %+v", lessons)
+	}
 }

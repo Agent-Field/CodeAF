@@ -22,6 +22,10 @@ const FeatureKnowledgeLinkCounts = "knowledge.link_counts"
 // other pages learned from one of the same chats.
 const FeatureKnowledgeAlsoFromChats = "knowledge.also_from_chats"
 
+// FeatureKnowledgeAlsoFromChatsLessons: each also_from_chats page carries
+// lessons, the claims that page learned from one of the same chats.
+const FeatureKnowledgeAlsoFromChatsLessons = "knowledge.also_from_chats_lessons"
+
 // FeatureKnowledgeEditAccept: knowledge.edit takes accept, accepting the
 // saved page in Review, and answers accepted.
 const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
