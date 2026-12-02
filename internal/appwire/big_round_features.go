@@ -23,6 +23,9 @@ const FeatureOrgSkillDescription = "skills.org_catalog_description"
 // conversation's workstream mark.
 const FeatureAgentWorkstreamRow = "agents.workstream_row"
 
+// FeatureOrgSkillTotal names an engine whose org skill catalog carries total.
+const FeatureOrgSkillTotal = "skills.org_catalog_total"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
@@ -37,6 +40,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeaturePeopleJoinedAt)
 		hello = withFeature(hello, FeatureOrgSkillDescription)
+		hello = withFeature(hello, FeatureOrgSkillTotal)
 	}
 	return hello
 }

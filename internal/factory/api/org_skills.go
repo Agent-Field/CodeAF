@@ -29,6 +29,9 @@ type OrgSkill struct {
 type OrgSkillCatalog struct {
 	Skills     []OrgSkillSummary `json:"skills"`
 	NextCursor string            `json:"next_cursor,omitempty"`
+	// Total is how many organization skills the catalog holds across every
+	// page, so a count needs no paging. Hello feature skills.org_catalog_total.
+	Total int `json:"total"`
 }
 
 type OrgSkillUsageRow struct {

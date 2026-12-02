@@ -83,7 +83,7 @@ func (h *Handler) listOrgSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor := r.URL.Query().Get("cursor")
-	out := api.OrgSkillCatalog{Skills: []api.OrgSkillSummary{}}
+	out := api.OrgSkillCatalog{Skills: []api.OrgSkillSummary{}, Total: len(rows)}
 	const pageSize = 50
 	for _, row := range rows {
 		if row.ID <= cursor {
