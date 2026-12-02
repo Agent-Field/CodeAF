@@ -221,6 +221,11 @@ type Agent struct {
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 	// Crews are the crews this agent is a member of, open ones only.
 	Crews []string `json:"crews,omitempty"`
+	// Workstream is the project this conversation is marked as belonging to
+	// (agents.set_workstream), read off its own folder; absent when unmarked
+	// or when this computer holds no folder for it. Hello feature
+	// agents.workstream_row.
+	Workstream string `json:"workstream,omitempty"`
 	// Line is its live one-liner: the step it is on while it works, or the
 	// question it is waiting on.
 	Line string `json:"line,omitempty"`

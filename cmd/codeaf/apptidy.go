@@ -440,11 +440,13 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 	if budget, err := b.budgetRecord(view.ID); err == nil {
 		view.Budget = &budget
 	}
+	var transcript string
 	b.locked(func() {
 		a := b.agents[view.ID]
 		if a == nil {
 			return
 		}
+		transcript = a.transcript
 		view.Location = a.view.Location
 		live := a.live
 		if live != nil && live.running && view.State == appwire.StateIdle && !live.needsYou() {
@@ -452,6 +454,9 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 		}
 		view.Line = agentLineLocked(a, view.State)
 	})
+	if strings.TrimSpace(transcript) != "" {
+		view.Workstream = session.WorkstreamAt(session.DirOf(transcript))
+	}
 	b.dressChatLocation(view)
 }
 

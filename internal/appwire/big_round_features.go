@@ -19,10 +19,17 @@ const FeaturePeopleJoinedAt = "factory.people_joined_at"
 // carry description.
 const FeatureOrgSkillDescription = "skills.org_catalog_description"
 
+// FeatureAgentWorkstreamRow names an engine whose agent rows carry the
+// conversation's workstream mark.
+const FeatureAgentWorkstreamRow = "agents.workstream_row"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
 		hello = withFeature(hello, FeatureFileChangeKind)
+	}
+	if _, ok := e.(AgentWorkstreamer); ok {
+		hello = withFeature(hello, FeatureAgentWorkstreamRow)
 	}
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeaturePeopleJoinedAt)
