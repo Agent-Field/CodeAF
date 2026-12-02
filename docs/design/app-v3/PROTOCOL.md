@@ -5936,6 +5936,14 @@ label does not say. Person session `kind` is now `app` (the codeaf app),
 `User-Agent: codeaf-app (<GOOS>)`, so "macOS app" reads from `kind` + `os`.
 
 
+Role versions (hello `roles.history`, L07). A role carries `version` (from 1;
+absent on a role saved before versions were kept, which reads as 1) and
+`history: [{version, name, instructions, model?, effort?, posture?, folder?,
+budget_usd?, skills?, at}]`, oldest first, the newest 20 kept: each entry is the
+role as it was until a `roles.update` that changed its name, instructions,
+model or setup replaced it at `at`. A change that moves nothing keeps no
+version.
+
 Chats a role ran (hello `roles.chats`, L06/L07). `roles.list` and
 `roles.catalog` rows carry `chats: [{agent, at}]`, newest last: every chat
 `roles.start` began from that role on this computer, the newest 200 kept.

@@ -2,8 +2,10 @@ package main
 
 import (
 	"math"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -104,7 +106,7 @@ func (b *appBackend) RoleCreate(p appwire.RoleCreate) (appwire.RoleResult, error
 	if err != nil {
 		return appwire.RoleResult{}, err
 	}
-	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}}
+	role := appwire.Role{Name: name, Instructions: instructions, Model: model, MadeAt: b.now(), RoleSetup: setup, Copies: []appwire.RoleCopy{}, Version: 1}
 	err = b.crewLayer().write(func(f *appCrewLayerFile) error {
 		if f.Roles == nil {
 			f.Roles = map[string]*appwire.Role{}
@@ -279,4 +281,19 @@ func appendRoleChat(list []appwire.RoleChat, c appwire.RoleChat) []appwire.RoleC
 		list = append([]appwire.RoleChat(nil), list[over:]...)
 	}
 	return list
+}
+
+// keepRoleVersion keeps the role as it was before a change, when the change
+// moved anything a role is: its name, instructions, model or setup. A role
+// saved before versions were kept is version 1.
+func keepRoleVersion(r *appwire.Role, before appwire.Role, at time.Time) {
+	if r.Name == before.Name && r.Instructions == before.Instructions && r.Model == before.Model && reflect.DeepEqual(r.RoleSetup, before.RoleSetup) {
+		return
+	}
+	was := max(before.Version, 1)
+	r.History = append(r.History, appwire.RoleVersion{RoleSetup: before.RoleSetup, Version: was, Name: before.Name, Instructions: before.Instructions, Model: before.Model, At: at})
+	if over := len(r.History) - appwire.RoleHistoryMost; over > 0 {
+		r.History = append([]appwire.RoleVersion(nil), r.History[over:]...)
+	}
+	r.Version = was + 1
 }

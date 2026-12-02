@@ -13,6 +13,10 @@ const FeatureRoleLibrary = "roles.library"
 // chats roles.start began from each role.
 const FeatureRoleChats = "roles.chats"
 
+// FeatureRoleHistory says roles carry version and history[]: each change
+// roles.update saves keeps the version it replaced.
+const FeatureRoleHistory = "roles.history"
+
 type RoleSetup struct {
 	Effort    string   `json:"effort,omitempty"`
 	Posture   string   `json:"posture,omitempty"`
@@ -77,6 +81,7 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureRoleLibrary)
 		h = withFeature(h, FeatureRoleSkills)
 		h = withFeature(h, FeatureRoleChats)
+		h = withFeature(h, FeatureRoleHistory)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)

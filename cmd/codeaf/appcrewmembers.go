@@ -529,6 +529,8 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 		if r == nil {
 			return appwire.Errorf(appwire.CodeNotFound, "there is no role %s", id)
 		}
+		before := *r
+		defer func() { keepRoleVersion(r, before, b.now()) }()
 		if name != nil && strings.TrimSpace(*name) != "" {
 			next := strings.TrimSpace(*name)
 			if err := roleWords(next, "", ""); err != nil {

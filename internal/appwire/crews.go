@@ -325,7 +325,25 @@ type Role struct {
 	// Chats is every chat roles.start began from this role, newest last (hello
 	// roles.chats); crew members carrying it are Copies.
 	Chats []RoleChat `json:"chats,omitempty"`
+	// Version counts the role's saved changes from 1, and History is each
+	// version before this one, oldest first, the newest RoleHistoryMost kept
+	// (hello roles.history).
+	Version int           `json:"version,omitempty"`
+	History []RoleVersion `json:"history,omitempty"`
 }
+
+// RoleVersion is a role as it was until a change replaced it at At.
+type RoleVersion struct {
+	RoleSetup
+	Version      int       `json:"version"`
+	Name         string    `json:"name"`
+	Instructions string    `json:"instructions"`
+	Model        string    `json:"model,omitempty"`
+	At           time.Time `json:"at"`
+}
+
+// RoleHistoryMost is how many earlier versions a role keeps.
+const RoleHistoryMost = 20
 
 // RoleChat is one chat a role was started in, and when.
 type RoleChat struct {
