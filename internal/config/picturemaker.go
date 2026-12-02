@@ -535,7 +535,7 @@ func canvasFolder(folder string) (string, bool) {
 
 func readCanvasPictures(profileDir string) canvasPictures {
 	var store canvasPictures
-	raw, err := os.ReadFile(filepath.Join(profileDir, canvasPicturesFile))
+	raw, err := os.ReadFile(ProfilePath(profileDir, canvasPicturesFile))
 	if err == nil {
 		_ = json.Unmarshal(raw, &store)
 	}
@@ -550,7 +550,7 @@ func readCanvasPictures(profileDir string) canvasPictures {
 // when none was chosen there.
 func CanvasPictureMakerAt(profileDir, workspace string) (model, folder string) {
 	dir, ok := canvasFolder(workspace)
-	if !ok || strings.TrimSpace(profileDir) == "" {
+	if !ok {
 		return "", ""
 	}
 	store := readCanvasPictures(profileDir)
@@ -591,10 +591,12 @@ func SetCanvasPictureMakerAt(profileDir, folder, model string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+	path := ProfilePath(profileDir, canvasPicturesFile)
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(profileDir, canvasPicturesFile+".*")
+	temp, err := os.CreateTemp(directory, canvasPicturesFile+".*")
 	if err != nil {
 		return err
 	}
@@ -606,7 +608,7 @@ func SetCanvasPictureMakerAt(profileDir, folder, model string) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), filepath.Join(profileDir, canvasPicturesFile))
+	return os.Rename(temp.Name(), path)
 }
 
 func takesPrompt(model catalog.Model) bool {

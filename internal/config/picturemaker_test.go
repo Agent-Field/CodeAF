@@ -241,3 +241,14 @@ func drawingRow(id, imageOutput string, elo int) string {
 func drawingListing(rows ...string) string {
 	return `{"data":[` + strings.Join(append([]string{`{"id":"chat/model","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"pricing":{"prompt":"0.000001","completion":"0.000001"}}`}, rows...), ",") + `]}`
 }
+
+func TestCanvasPictureMakerUsesTheDefaultProfile(t *testing.T) {
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	workspace := t.TempDir()
+	if err := SetCanvasPictureMakerAt("", workspace, "vendor/image"); err != nil {
+		t.Fatal(err)
+	}
+	if model, _ := CanvasPictureMakerAt("", workspace); model != "vendor/image" {
+		t.Fatalf("saved canvas model = %q", model)
+	}
+}
