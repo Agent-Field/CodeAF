@@ -151,23 +151,33 @@ const peDecisions = `{"decisions":[{"id":"dc_price","text":"Launch posts never m
 // peFAQPacket and peContractPacket are task runs' first messages, in the
 // shape serve's taskPacket writes: the task, its brief, the workstream's
 // purpose, the decisions in force and the inputs' words.
-const peFAQPacket = "Draft the FAQ page\n\nDraft the FAQ for the cookbook website: ordering, shipping, signed copies, the launch event.\n\n" +
+var peFAQPacket = "Draft the FAQ page\n\nDraft the FAQ for the cookbook website: ordering, shipping, signed copies, the launch event.\n\n" +
 	"Goal: readers find answers without emailing us.\nDeliverable: a document in Files.\n\n" +
 	"Acceptance (your check answers each line):\n- 6 to 10 questions\n- every answer under 60 words\n- the launch date and venue match the Launch brief\n\n" +
 	"The workstream Cookbook launch is for: launching the cookbook on 15 January 2027.\n\n" +
-	"Decisions in force (keep to them):\n- Launch posts never mention the price (Priya)\n\n" +
-	"Inputs. Their words are below; you do not need to look them up.\n\n" +
-	"## Launch brief (document fl_brief)\n# Launch brief\n\nThe cookbook launches on 15 January 2027 at the Riverside Hall. Every guest will recieve a signed copy.\n\nAudience: home cooks in the city. Tone: warm, practical.\n\n" +
-	"## Ordering notes (document fl_orders)\nOrder on the website. Shipping is 5 euros within the city and free over 40 euros; orders ship within 3 working days. Signed copies are only handed out at the launch event.\n\n" +
-	"Every Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time."
+	"Decisions in force, every one as this run started (keep to them):\n- Launch posts never mention the price (Priya)\n\n" +
+	"Inputs, read for you as this run started; below is each one's current text.\n\n" +
+	"## File: Launch brief\n# Launch brief\n\nThe cookbook launches on 15 January 2027 at the Riverside Hall. Every guest will recieve a signed copy.\n\nAudience: home cooks in the city. Tone: warm, practical.\n\n" +
+	"## File: Ordering notes\nOrder on the website. Shipping is 5 euros within the city and free over 40 euros; orders ship within 3 working days. Signed copies are only handed out at the launch event.\n\n" +
+	"Every Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time.\n\n" +
+	pePacketEnd("tk_faq")
 
-const peContractPacket = "Summarise the supplier contract\n\nSummarise the payment terms and the notice period in the supplier contract.\n\n" +
+var peContractPacket = "Summarise the supplier contract\n\nSummarise the payment terms and the notice period in the supplier contract.\n\n" +
 	"Deliverable: an answer on the task.\n\n" +
 	"Acceptance (your check answers each line):\n- payment terms stated\n- notice period stated\n\n" +
 	"Decisions in force: none yet.\n\n" +
-	"Inputs. Their words are below; you do not need to look them up.\n\n" +
-	"## Supplier contract.pdf (upload fl_contract)\nNo text could be read from this file: it is a scanned PDF.\n\n" +
-	"Every Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time."
+	"Inputs, read for you as this run started; below is each one's current text.\n\n" +
+	"## File: fl_contract\nIt could not be read: this upload is a scanned PDF with no text to read\n\n" +
+	"Every Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time.\n\n" +
+	pePacketEnd("tk_contract")
+
+// pePacketEnd is the paragraph serve's assembleTaskPacket closes every
+// packet with, for the task id. Keep it word for word with serve's.
+func pePacketEnd(id string) string {
+	return "This is everything the task needs, read for you as this run started and current: so do not call ws_decisions, ws_tasks, ws_files or ws_file_read before you write; " +
+		"read with them only something this does not cover, such as decisions or a part it says it left out. " +
+		"This task's id is " + id + "; leave rev out when you update it. Make the deliverable with ws_file_create, from_task " + id + "."
+}
 
 // peWorld answers one tool call the way the server would, briefly. Each run
 // gets its own: a document it makes is then listed and read back.

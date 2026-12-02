@@ -785,9 +785,10 @@ func factoryNamedAgentInstructions(a serve.AgentPersona) string {
 // Working conversation, which everyone in the workstream reads, and the
 // task's owner or its starter may write into it while it works; a comment on
 // the task is still never an instruction. A run that ends without setting
-// done or failed is left failed by the server.
-const factoryWorkstreamAgentTaskRun = "The message below is what the task asks: its brief, the decisions in force, and the words of the files and earlier task Results it builds on, already read for you. " +
-	"Start the work from it: do not read those decisions (ws_decisions) or files again, and use your tools to read only what it does not cover. Say briefly what you are doing as you go. " +
+// done or failed is left failed by the server. How to work from the
+// decisions and inputs is said once, at the end of the message (serve's
+// assembleTaskPacket).
+const factoryWorkstreamAgentTaskRun = "The message below is what the task asks: its brief, the decisions in force, and the words of the files and earlier task Results it builds on, read for you as this run started. Say briefly what you are doing as you go. " +
 	"The task's owner or the person who started you may write to you here while you work: their words change the work, so follow them, and say in one line what you changed because of them. " +
 	"Everyone already reads their words here: never repeat them on the task as a note or a comment.\n\n" +
 	"Put anything you write in Files with ws_file_create, and anything visual on a canvas, and name it in the task's results. " +

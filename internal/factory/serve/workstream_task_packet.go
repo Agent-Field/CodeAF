@@ -227,10 +227,19 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 	// an agent to read the decisions before it writes anything shared, and a
 	// packet silent on them sent every run of the live L7 plan to
 	// ws_decisions "to be thorough".
-	if len(current) == 0 {
+	// THE PACKET SAYS IT IS COMPLETE AND CURRENT, where the decisions and the
+	// inputs stand: runs told only that they "need not look them up" still
+	// read both again first (t-afi-taskrun-rereads). When it carries only the
+	// newest decisions, it says how many it left out.
+	switch {
+	case len(current) == 0:
 		out.WriteString("\n\nDecisions in force: none yet.")
-	} else {
-		out.WriteString("\n\nDecisions in force (keep to them):")
+	case len(current) > taskPacketDecisionsMost:
+		out.WriteString(fmt.Sprintf("\n\nDecisions in force, the newest %d of %d (keep to them; ws_decisions lists the rest):", taskPacketDecisionsMost, len(current)))
+	default:
+		out.WriteString("\n\nDecisions in force, every one as this run started (keep to them):")
+	}
+	if len(current) > 0 {
 		for _, x := range current[max(0, len(current)-taskPacketDecisionsMost):] {
 			out.WriteString("\n- " + x.Text)
 			if x.ByName != "" {
@@ -254,7 +263,7 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 		used = append(used, f.name)
 	}
 	if len(parts) > 0 {
-		out.WriteString("\n\nInputs. Their words are below; you do not need to look them up.")
+		out.WriteString("\n\nInputs, read for you as this run started; below is each one's current text.")
 		left := taskPacketBytes
 		for i, p := range parts {
 			share := left / (len(parts) - i)
@@ -298,12 +307,12 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 			". Decide questions of these kinds yourself and list each under assumed; do not raise an Ask for them.")
 	}
 	out.WriteString("\n\nEvery Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time.")
-	out.WriteString(fmt.Sprintf("\n\nThis is everything the task needs, already read for you: the decisions above are the workstream's decisions, and the inputs' words are above. "+
-		"So do not call ws_decisions, ws_tasks, ws_files or ws_file_read before you write; read with them only something this does not cover. "+
-		"This task's id is %s; leave rev out when you update it. ", t.ID) +
-		"Make the deliverable with ws_file_create, from_task " + t.ID + ". " +
-		"When it is finished, call ws_task_update with state done, check saying what you checked it against, and handoff: two to four lines on what you made, what you assumed, and what the next task should know. " +
-		"If you cannot do it (an input is missing, or it needs something you do not have, such as a sign-in only a person holds), do not fail it: raise an ask to the owner with options such as \"Paste their text\".")
+	// The packet's last words say how to work from it, the one place a run
+	// is told so (its page names what the message holds). How a run ends is
+	// the page's alone (cmd/codeaf), so it is not said again here.
+	out.WriteString("\n\nThis is everything the task needs, read for you as this run started and current: so do not call ws_decisions, ws_tasks, ws_files or ws_file_read before you write; " +
+		"read with them only something this does not cover, such as decisions or a part it says it left out. " +
+		"This task's id is " + t.ID + "; leave rev out when you update it. Make the deliverable with ws_file_create, from_task " + t.ID + ".")
 	return out.String(), used
 }
 
