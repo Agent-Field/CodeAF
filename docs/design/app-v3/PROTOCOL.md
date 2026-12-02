@@ -951,6 +951,15 @@ factory that already saved a number for this computer keeps its own, which
 that factory's public `/v1/about` with no bearer. Both are absent when it did
 not answer as a codeaf factory; a client then names it by `name` or `url`.
 
+`factory.jira_reads` (hello word): `factory.jira_status` (and the connect and
+disconnect replies) carry `reads`, the factory's earlier reads of Jira, newest
+first, at most 20: `[{at, ok, fetched?, filed?, error?}]`. `ok` says the read
+itself worked; `fetched` is how many tickets it handed over and `filed` how
+many new jobs those made; `error` is what went wrong, redacted, and a read
+that worked but refused a ticket is `ok` with an `error`. Absent before the
+first read. Connecting again or disconnecting clears it with the rest of the
+read health.
+
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
 `job`, `message` and `team`. Job ids are decimal Factory document ids.

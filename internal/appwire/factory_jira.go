@@ -61,6 +61,25 @@ type FactoryJiraStatus struct {
 	// LastError is what the last read that failed said, cleared by the next
 	// read that works.
 	LastError string `json:"last_error,omitempty"`
+	// Reads is the factory's earlier reads of Jira, newest first, at most
+	// twenty ([FeatureFactoryJiraReads]). Absent before the first read.
+	Reads []FactorySourceRead `json:"reads,omitempty"`
+}
+
+// FeatureFactoryJiraReads is announced in hello when factory.jira_status
+// carries reads, the log of the factory's earlier reads of Jira.
+const FeatureFactoryJiraReads = "factory.jira_reads"
+
+// FactorySourceRead is one read of a source: when it ended, whether the read
+// itself worked (ok), how many items it fetched and how many new jobs it
+// filed, and what went wrong, redacted. A read that worked but refused an
+// item is ok with an error.
+type FactorySourceRead struct {
+	At      time.Time `json:"at"`
+	OK      bool      `json:"ok"`
+	Fetched int       `json:"fetched,omitempty"`
+	Filed   int       `json:"filed,omitempty"`
+	Error   string    `json:"error,omitempty"`
 }
 
 // FactoryJira is the engine's half of the three methods.
@@ -76,6 +95,7 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryJira); ok {
 		hello = withFeature(hello, FeatureFactoryJira)
+		hello = withFeature(hello, FeatureFactoryJiraReads)
 	}
 	return hello
 }

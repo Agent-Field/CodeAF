@@ -86,6 +86,7 @@ func PollOnce(ctx context.Context, f Feed, st *store.Store, cursor string, now f
 
 	entries, next, fetchErr := f.Fetch(ctx, cursor)
 	var errs []error
+	filed := 0
 	for _, e := range entries {
 		if e.Source == "" {
 			e.Source = name
@@ -94,8 +95,11 @@ func PollOnce(ctx context.Context, f Feed, st *store.Store, cursor string, now f
 			errs = append(errs, fmt.Errorf("%s handed over an entry from %q", name, e.Source))
 			continue
 		}
-		if _, err := Add(ctx, st, e, now(), opts...); err != nil {
+		res, err := Add(ctx, st, e, now(), opts...)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", name, e.ExternalID, err))
+		} else if res.Created {
+			filed++
 		}
 	}
 	if fetchErr != nil {
@@ -113,6 +117,7 @@ func PollOnce(ctx context.Context, f Feed, st *store.Store, cursor string, now f
 	if err != nil {
 		meta.Trouble = redact.Secrets(err.Error())
 	}
+	meta.Reads = store.WithRead(meta.Reads, store.SourceRead{At: at, OK: fetchErr == nil, Fetched: len(entries), Filed: filed, Error: meta.Trouble})
 	return next, errors.Join(err, st.SetSourceMeta(name, meta))
 }
 
