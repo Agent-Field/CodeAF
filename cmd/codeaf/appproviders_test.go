@@ -80,6 +80,14 @@ func appProviderTest(t *testing.T) (*appBackend, *appRecorder, string) {
 	t.Cleanup(restore)
 	rec := newAppRecorder()
 	backend := newFakeBackend(rec, nil)
+	// THE START-UP WARM-UP OPENS THE PROCESS-WIDE ENGINE HALF as soon as a
+	// provider key exists, and that half starts model discovery and stores of
+	// its own under the profile. Only closeEngineProcess joins them, as the app's
+	// exit does; without it they can still be writing when TempDir removes the
+	// profile ("directory not empty"). Registered BEFORE the backend's Close so
+	// it runs after it: Close waits for the warm-up, and only then is the half
+	// settled enough to close.
+	t.Cleanup(closeEngineProcess)
 	t.Cleanup(func() { _ = backend.Close() })
 	return backend, rec, profile
 }
