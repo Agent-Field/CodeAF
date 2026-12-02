@@ -463,6 +463,8 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.organize_suggest` | `in.organizeSuggestParams` | `api.OrganizeSuggestions` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
+| `crews.people` | `in.crewID` | `CrewPeople` |
+| `crews.share` | `in.CrewShareParams` | `CrewShared` |
 | `crews.propose` | `{agent}` | `Empty` |
 | `crews.reopen` | `in.crewID` | `crewResult` |
 | `crews.root.start` | `in.RootStartAsk` | `RootStartResult` |
@@ -470,6 +472,16 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.unlink` | `{id, item}` | `Empty` |
 | `crews.update` | `in.CrewUpdate` | `crewResult` |
 | `crews.wrap_up` | `{id, text}` | `Empty` |
+
+Hello feature `crews.people`: `crews.people {id}` answers `{people: [{you?, handle?,
+agent?, connection?, share?, at?}]}`, the owner (`you: true`) first, then each copy
+shared from one of the crew's conversations (present or former), newest first,
+from the engine's own record of `factory.org_local_conversation_share` calls. A
+crew lives on this computer, so nobody else sees it live; a revoked copy stays
+listed until `factory.org_conversation_share_list` says `revoked_at`.
+`crews.share {connection, id, recipient}` shares a copy of each present
+conversation with one person, answering `{shares: [ConversationShare]}`; it stops
+at the first refusal, and the shares made before it stand.
 
 `crews.organize {pass: "folders"}` stays free. A model request
 `{pass: "model"}` returns `estimate?: {model, usd, approval, expires_at}`
