@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -34,6 +35,19 @@ const FeatureOrgWorkstreamOrders = "org_workstream_orders"
 // FeatureOrgOrderTrust advertises the order trust methods. The remote list's
 // trust_overrides field indicates support on the selected organization.
 const FeatureOrgOrderTrust = "org_order_trust"
+
+// FeatureOrgOrderRunDraft advertises orders.run_draft: the exact pending run
+// of a standing order, read-only and permission-checked.
+const FeatureOrgOrderRunDraft = "org_order_run_draft"
+
+// OrgOrderRunDraftParams names one run of one order.
+type OrgOrderRunDraftParams struct {
+	OrgOrderParams
+	Run int64 `json:"run"`
+}
+
+// OrgOrderRunDraft is that run's draft.
+type OrgOrderRunDraft = api.OrderRunDraft
 
 // OrgOrdersParams names a workstream.
 type OrgOrdersParams struct {
@@ -113,6 +127,7 @@ func withFactoryOrgOrdersFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(withFeature(hello, FeatureOrgWorkstreamOrders), FeatureOrgOrderTrust)
+		hello = withFeature(hello, FeatureOrgOrderRunDraft)
 	}
 	return hello
 }
@@ -131,6 +146,13 @@ func init() {
 			return OrgRequest{}, Errorf(CodeBadParams, "trust must be asks_first, earning or trusted")
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, IfMatch: rev, Body: api.WorkstreamOrderPatch{Trust: &p.Trust}}, nil
+	})
+	methods["orders.run_draft"] = orgMethod[OrgOrderRunDraftParams, OrgOrderRunDraft]("orders.run_draft", func(p OrgOrderRunDraftParams) (OrgRequest, error) {
+		path, err := orgOrderPath(p.WS, p.ID)
+		if err == nil && p.Run < 1 {
+			err = Errorf(CodeBadParams, "run must be a positive number")
+		}
+		return OrgRequest{Method: http.MethodGet, Path: path + "/runs/" + strconv.FormatInt(p.Run, 10) + "/draft"}, err
 	})
 	methods["orders.events"] = orgMethod[OrgOrderParams, OrgOrderEvents]("orders.events", func(p OrgOrderParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)

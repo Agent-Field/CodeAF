@@ -747,6 +747,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_order_update` | `in.OrgOrderUpdateParams` | `json.RawMessage` |
 | `factory.org_orders.change` | `in.OrgOrderTrustParams` | `json.RawMessage` |
 | `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
+| `orders.run_draft` | `in.OrgOrderRunDraftParams` | `api.OrderRunDraft` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
@@ -2004,6 +2005,19 @@ order_id, actor, at, previous_trust, new_trust, rev}]}` in revision order.
 The previous rung is the prior override, or the effective rung before the first
 override. Trust changes and audit entries commit together, and repeat writes
 of the same override at the current revision are idempotent.
+
+Hello `org_order_run_draft` adds `orders.run_draft {connection, ws, id, run}`
+(`GET /v1/workstreams/{ws}/orders/{id}/runs/{run}/draft`): the exact pending
+run of one standing order, read-only. The viewer needs workstream read access
+and must see the task that run made under the task list's repository and
+hidden-task rules; otherwise it is 404, never another run. It answers
+`{workstream, order, order_title, run, task, task_rev, ask?, state, reviewable,
+may_go, words, asked_at?}`. `words` are exactly what the run will be asked.
+`reviewable` is true only while the task Needs and its open Ask is that run's
+own `order:<run>`; `may_go` is whether this viewer may answer that Ask. Once
+the run has started, been skipped or finished, `reviewable` is false, `ask` is
+absent and the desk opens `task` as history instead of a draft. Go stays the
+task's Ask answer (`factory.org_workstream_task_answer`).
 
 A REQUEST INTO ANOTHER WORKSTREAM (hello `org_workstream_requests`; Workstreams final
 spec, flow 7). `factory.org_workstreams_requestable {}` `GET /v1/workstreams/requestable`

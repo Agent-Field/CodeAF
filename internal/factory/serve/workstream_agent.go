@@ -267,6 +267,7 @@ type agentDesk struct {
 
 func (h *Handler) agentRoutes() {
 	h.attentionRoutes()
+	h.orderRunDraftRoutes()
 	h.followRoutes()
 	h.route("/v1/workstreams/{id}/agent/permissions/{action}", map[string]http.HandlerFunc{http.MethodGet: h.afiPermission, http.MethodPut: h.afiPermission})
 	h.route("/v1/workstreams/{id}/tasks/{tid}/afi-answer-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiAskAnswer})
