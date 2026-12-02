@@ -551,6 +551,16 @@ protected shortcut as a chat output.
 | `devices.permit` | `in.DevicePermitParams` | `DevicePermitResult` |
 | `devices.remove` | `in.DeviceRemoveParams` | `DeviceRemoveResult` |
 | `devices.rename` | `in.DeviceRenameParams` | `DeviceRenameResult` |
+| `devices.chat_share` | `in.DeviceChatShareParams` | `DeviceChatSharesResult` with the updated chat shares |
+| `devices.chat_shares` | `in.DeviceChatSharesParams` | `DeviceChatSharesResult` for one chat |
+
+## invites methods
+
+| method | params | result |
+|---|---|---|
+| `invites.inbox` | `{}` | `InviteInboxResult` with current invite states and the open count |
+| `invites.inbox_add` | `{link}` | `InviteInboxRow` for a link saved on this computer |
+| `invites.inbox_remove` | `{link}` | `Empty` after forgetting the link on this computer |
 
 ## clients methods
 
@@ -567,6 +577,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | method | params | result |
 |---|---|---|
 | `factory.access_cancel` | `in.FactoryAccessParams` | `FactoryAccess` |
+| `factory.access_decline` | `in.FactoryAccessParams` | `FactoryAccess` after declining an invite |
 | `factory.access_check` | `in.FactoryAccessParams` | `FactoryAccess` |
 | `factory.access_sign_in` | `in.FactoryAccessParams` | `FactoryAccess` |
 | `factory.access_sign_up` | `in.FactoryAccessSignUpParams` | `FactoryAccess` |
@@ -614,6 +625,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `links.policy` | `{connection}` | `{external_link_previews, external_link_previews_rev}` |
 | `links.policy.set` | `{connection, external_link_previews, external_link_previews_rev}` | `{external_link_previews, external_link_previews_rev}` (operator only) |
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
+| `links.unfurl_local` | `{url, consent_site}` | `factory.OrgLinkPreview` for a Personal chat link |
 | `links.unfurl.dismiss` | `{connection, recipient, message, revision}` | Updated direct message with `unfurl_dismissed: true` |
 | `links.unfurl.dismiss_agent` | `{connection, workstream, chat?, turn, revision}` | `{turn, revision, unfurl_dismissed}` |
 | `org.people.mention_candidates` | `{connection, query?, recipient?}` | `{people: [{handle, name?}]}` |
@@ -721,6 +733,11 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task_activity` | `in.OrgTasksParams` | `{tasks, activity?}` |
 | `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
+| `factory.org_chat_local_send` | `in.OrgChatLocalSendParams` | `OrgChatLocalResult` with a quote or the local agent for an approved message |
+| `factory.org_chat_state_set` | `in.OrgChatStateParams` | `OrgChatState` after reporting a runner chat as working or idle |
+| `org.chat_people` | `{connection, chat}` | `api.ResourcePeople` with the chat owner and people named by shares or live grants |
+| `org.chat_mention` | `{connection, chat, message, mentions}` | `api.ChatMentionResult` listing who was told, already told or skipped |
+| `org.chats.search` | `{connection, workstream, query}` | `api.OrgChatSearch` with hits in the caller’s own and explicitly shared project chats |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
 | `factory.org_workstream_chat_always_off` | `{connection, id, chat, rev}` | `AgentChatAlwaysOff` |
 | `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
@@ -736,6 +753,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
 | `factory.org_grant_remove` | `in.OrgGrantRemoveParams` | `{}` |
+| `org.access.ask` | `{connection, kind, id, note?}` | `api.AccessAskSent` after asking for access from a reference |
+| `org.access.asks` | `{connection}` | `api.AccessAskList` with the caller’s own asks and asks they can answer |
+| `org.access.ask_close` | `{connection, ask}` | `Empty` after closing or withdrawing an ask |
 | `factory.org_chat_move_preview` | `{connection, id, to}` | `ChatMovePreview` |
 | `factory.org_chat_move_undo` | `{connection, token}` | `ChatMoveLocations` |
 | `factory.org_move` | `in.OrgMoveParams` | `ResourceMoved` or `ChatMoveResult` for a guarded chat move |
@@ -802,6 +822,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_invites` | `in.OrgConn` | `json.RawMessage` |
+| `org.invites.suggestions` | `{connection}` | `{connected, suggestions}` from the operator’s Slack member list |
 | `factory.org_sessions` | `in.OrgConn` | `Sessions` |
 | `factory.org_sessions_end_others` | `in.OrgConn` | `SignedOut` |
 | `factory.org_invite_create` | `in.OrgInviteNewParams` | `json.RawMessage` |
@@ -815,6 +836,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.teams.resources_set` | `in.OrgTeamResourcesSetParams` | `factory.OrgTeamResources` |
 | `org.teams.spend` | `in.OrgTeamSpendParams` | `factory.OrgTeamSpend` |
 | `org.teams.follow` | `in.OrgTeamFollowParams` | `factory.OrgTeamFollow` |
+| `org.teams.limit` | `in.OrgTeamLimitParams` | `factory.OrgTeamLimit` when reading or setting the weekly limit |
+| `org.teams.rules_get` | `in.OrgTeamParams` | `{team, monthly_limit_usd?, library_collection?, revision, set_by?, set_at?, month_spent_usd, can_edit}` with the team’s current rules |
+| `org.teams.rules_set` | `in.OrgTeamRulesSetParams` | The same rules reply after saving the monthly limit and Library collection |
 | `skills.org_catalog` | `in.OrgSkillsCatalogParams` | `api.OrgSkillCatalog` |
 | `skills.read` | `in.OrgSkillReadParams` | `api.OrgSkill` |
 | `skills.usage` | `in.OrgSkillUsageParams` | `api.OrgSkillUsage` |
@@ -834,6 +858,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_page_comments_for_you` | `in.OrgTasksParams` | `OrgPageComments` |
 | `factory.org_canvases` | `in.OrgConn` | `OrgCanvasList` |
 | `factory.org_canvas_get` | `in.OrgCanvasParams` | `json.RawMessage` |
+| `org.canvas.writer` | `in.OrgCanvasParams` | `{canvas, editable, writer?, draft}` for a canvas the caller may edit |
 | `factory.org_canvas_create` | `in.OrgCanvasCreateParams` | `json.RawMessage` |
 | `factory.org_canvas_update` | `in.OrgCanvasUpdateParams` | `json.RawMessage` |
 | `factory.org_canvas_delete` | `in.OrgCanvasParams` | `Empty` |
@@ -900,6 +925,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_spend_answer` | `in.FactoryJobSpendAnswerParams` | `FactoryJobActed` |
 | `factory.job_set_budget` | `in.FactoryJobBudgetParams` | `FactoryJobActed` |
 | `factory.job_set_model` | `in.FactoryJobSetModelParams` | `FactoryJobActed` |
+| `factory.step_model_estimates` | `in.FactoryStepModelEstimatesParams` | `api.StepModelEstimates` with historical per-model estimates for a step |
 | `factory.job_set_priority` | `in.FactoryJobPriorityParams` | `FactoryJobActed` |
 | `factory.job_set_repo` | `in.FactoryJobSetRepoParams` | `FactoryJobActed` |
 | `factory.job_start` | `in.FactoryJobStartParams` | `FactoryJobActed` |
@@ -969,6 +995,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.repo_read` | `in.FactoryRepoReadParams` | `FactoryRepoRead` |
 | `factory.runner_join_command` | `in.FactoryRef` | `FactoryRunnerJoinCommand` |
 | `factory.repo_set` | `in.FactoryRepoSetParams` | `FactoryRepoSetDone` |
+| `factory.repo_branch_prefix_set` | `in.FactoryRepoBranchPrefixParams` | `api.RepoBranchPrefixSet` with the saved prefix for new job branches |
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.repos_refresh` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.revoke_sessions` | `in.FactoryAdminParams` | `FactoryAdminDone` |
@@ -5017,6 +5044,7 @@ absent when no token resolves; a token GitHub will not confirm is an
 | `roles.list` | `{}` | `RolesResult` |
 | `roles.update` | `{id, instructions?, model?, name?, effort?, posture?, folder?, budget_usd?, skills?}` | `{role}` |
 | `roles.create` | `{name, instructions, model?, effort?, posture?, folder?, budget_usd?, skills?}` | `{role}` |
+| `roles.from_chat` | `{chat}` | `RoleCreate` as an unsaved draft of the chat’s setup |
 | `roles.catalog` | `{}` | `{roles}`; engine-owned crew templates |
 | `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
 | `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
@@ -5334,6 +5362,9 @@ role pins and checked as the other pins are.
 | `skills.set` | `in.SkillSetParams` | `SkillState` |
 | `skills.catalog` | `{}` | `[{name, description, source, plugin?, warning?}]`; user-scope installed skills |
 | `skills.create` | `{name, description, markdown}` | `{name, description, source}`; creates a Personal `SKILL.md` |
+| `skills.draft.estimate` | `{chat?, brief?, model?}` | `RoleBuildEstimate` for drafting a skill |
+| `skills.draft` | `{estimate, approve}` | `SkillDraftResult` with the unsaved skill and usage |
+| `skills.personal_scope_set` | `{name, new_chats, scripts}` | `SkillCatalogRow` with the saved defaults |
 
 Hello word `skills.catalog` announces the Personal catalog and create
 methods. No chat is needed. The catalog uses the existing user-scope
@@ -6686,6 +6717,14 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
 | `knowledge.build` | `{}` | starts the process-owned build with the profile knowledge model |
+| `knowledge.build_estimate` | `{}` | `KnowledgeBuildEstimate` for the next Personal Library build |
+| `knowledge.exclude` | `{chat, exclude}` | `KnowledgeExclusion` listing chats excluded from future learning |
+| `knowledge.hold` | `{on}` | `{on}` after setting whether learned pages wait for review |
+| `org.library.learning` | `{connection}` | `api.OrgLearning` with the organization’s learning policy |
+| `org.library.learning.set` | `{connection, on, sources, workstreams?, drive_folder?}` | `api.OrgLearning` with the saved policy |
+| `org.library.learning.quote` | `{connection}` | `api.OrgLearningQuote` for one pass over admitted inputs |
+| `org.library.learning.run` | `{connection, quote, cap_usd}` | `api.OrgLearningRun` started under the approved quote and cap |
+| `org.library.review` | `{connection, page, decision}` | The accepted page or `{dropped: true}` for a rejected page |
 | `knowledge.collections.create` | `{title}` | `{id, title}`; creates a Personal collection or returns the existing collection of that name |
 | `knowledge.pages.create` | `{collection, title, markdown?, draft?}` | `{id, revision}`; writes a source-free Personal page |
 | `knowledge.pages.publish` | `{id, revision}` | `{id, revision}`; publishes a saved draft with a nonempty body |
