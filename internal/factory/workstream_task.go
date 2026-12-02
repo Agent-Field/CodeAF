@@ -642,6 +642,30 @@ type WorkstreamTask struct {
 	// limits (3 runs at once in a workstream, 10 in an organization), read
 	// as "Queued · 2nd". FILLED AT READ TIME and never kept.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// Parent is the task this one is a subtask of, in the same workstream,
+	// set when it is made and never changed.
+	Parent string `json:"parent,omitempty"`
+	// Subtasks are the live tasks whose Parent is this one, as the reader may
+	// see them, oldest first. FILLED AT READ TIME on a one-task read, never kept.
+	Subtasks []TaskChild `json:"subtasks,omitempty"`
+}
+
+// TaskChild is one subtask as its parent's read shows it.
+type TaskChild struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+// SubtasksOf are the tasks in all whose Parent is id, oldest first.
+func SubtasksOf(id string, all []WorkstreamTask) []TaskChild {
+	var out []TaskChild
+	for _, t := range all {
+		if t.Parent == id && t.ID != id {
+			out = append(out, TaskChild{ID: t.ID, Title: t.Title, State: t.State})
+		}
+	}
+	return out
 }
 
 // TaskQueue is a started task's place in its workstream's queue.
@@ -952,6 +976,9 @@ type TaskCreate struct {
 	// person's token). It only ever lowers trust (WordsAuthor): "person", or
 	// leaving it out, changes nothing, and older clients send none.
 	WordsBy string `json:"words_by,omitempty"`
+	// Parent makes the new task a subtask of a live task in the same
+	// workstream that the creator can see.
+	Parent string `json:"parent,omitempty"`
 }
 
 // WordsAuthor is who wrote words sent by a caller of kind by (TaskByPerson,
@@ -1016,6 +1043,12 @@ func NewTask(ws, id string, in TaskCreate, by PersonRef, defaultOwner TaskOwner,
 	if in.Group != nil {
 		g := groupFor(*in.Group, all)
 		t.Group = &g
+	}
+	if parent := strings.TrimSpace(in.Parent); parent != "" {
+		if !slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == parent }) {
+			return t, TaskInvalid("a subtask's parent is a task in the same workstream")
+		}
+		t.Parent = parent
 	}
 	if len(in.Checklist) > 0 {
 		lines := make([]TaskCheckItem, 0, len(in.Checklist))

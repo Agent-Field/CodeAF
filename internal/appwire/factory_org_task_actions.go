@@ -29,6 +29,9 @@ const (
 	// FeatureWorkstreamTaskAskFiles says an Ask may carry files (what it is
 	// about) and each option a picture, both workstream file ids.
 	FeatureWorkstreamTaskAskFiles = "workstream_task_ask_files"
+	// FeatureWorkstreamTaskSubtasks says a task create takes parent, every
+	// task carries parent, and a one-task read carries subtasks.
+	FeatureWorkstreamTaskSubtasks = "workstream_task_subtasks"
 )
 
 type orgTaskActionParams struct {

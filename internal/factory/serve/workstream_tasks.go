@@ -267,7 +267,8 @@ func (h *Handler) oneTask(w http.ResponseWriter, r *http.Request) (factory.OrgWo
 }
 
 func (h *Handler) getWorkstreamTask(w http.ResponseWriter, r *http.Request) {
-	if ws, v, t, _, ok := h.oneTask(w, r); ok {
+	if ws, v, t, all, ok := h.oneTask(w, r); ok {
+		t.Subtasks = factory.SubtasksOf(t.ID, all)
 		one := []factory.WorkstreamTask{t}
 		h.fillForYou(ws, v, one)
 		h.fillRead(ws, one)

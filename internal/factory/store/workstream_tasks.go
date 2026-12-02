@@ -202,7 +202,7 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 		return ErrTaskStale
 	}
 	// What a task holds for one reader is filled when it is read, never kept.
-	t.ForYou, t.Run, t.Queue = nil, nil, nil
+	t.ForYou, t.Run, t.Queue, t.Subtasks = nil, nil, nil, nil
 	t.AsksFirst = ""
 	if t.Ask != nil && t.Ask.CoveredBy != nil {
 		a := *t.Ask

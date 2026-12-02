@@ -2105,6 +2105,13 @@ made a decision can withdraw or replace it"); the old one stays, `withdrawn` or
 `superseded` with `replaced_by`, and both answer the workstream. A whole-workstream
 save that changes or leaves out someone else's kept decision is refused the same way.
 
+With hello `workstream_task_subtasks`, `factory.org_workstream_task_create`
+takes `parent`, a task id in the same workstream (another is 422). Every task
+carries `parent` when it has one, set at creation and never changed. A
+one-task read carries `subtasks: [{id, title, state}]`, oldest first: the
+parent's live children the reader can see under the task list's own
+repository and hidden-task rules. Deleted children are absent.
+
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
 `ws_decisions` (`{decisions: [{id, text, by, by_name}]}`, a tool the model also holds)
