@@ -938,6 +938,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 		api.RegroupNeedsYou(&q)
 	}
 	h.repoCheckouts(r.Context(), q.Repos)
+	h.repoKeepers(q.Repos)
 	summarize := h.summaries(r)
 	for _, job := range q.Jobs {
 		if job.HeldBy != nil {

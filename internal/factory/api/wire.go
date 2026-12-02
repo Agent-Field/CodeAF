@@ -338,6 +338,10 @@ type Repo struct {
 	Habits        []string  `json:"habits,omitempty"` // desk
 	Hue           int       `json:"hue,omitempty"`    // desk
 	CIRed         bool      `json:"ci_red,omitempty"` // desk
+	// Keeper is who keeps the repository on the factory: the operator who
+	// last turned it on, and when. Absent on a repository turned on before
+	// the factory kept it. Hello word `factory.repo_keeper`.
+	Keeper *factory.RepoKeep `json:"keeper,omitempty"`
 	// NeedsWorkstream says the caller reads this repository only through the
 	// organization, so a job on it is made in a workstream they can edit: the
 	// desk's New job sheet offers a Workstream field for it (Factory film D22).

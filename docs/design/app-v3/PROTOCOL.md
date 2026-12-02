@@ -3799,6 +3799,12 @@ first step; the normal state of a repository no job has run on yet) or
 It is absent on a factory that does not know its machine's checkouts and on an
 attached factory older than the field, which says nothing rather than a guess.
 
+An engine whose hello carries the feature `factory.repo_keeper` answers
+`factory.queue` with `keeper: {by, at}` on each of `repos[]` the factory
+keeps one for: the handle of the operator who last turned the repository on
+(`factory.repo_set` with `on: true`, or a whole list that added it), and when.
+It is absent on a repository turned on before the factory kept it.
+
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,
 path?, pattern?, from?, to?, job?}`: one read-only look at the factory's own
