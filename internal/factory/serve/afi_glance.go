@@ -29,13 +29,17 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	jobs, err := h.jobsByWorkstream(r)
+	if h.failed(w, err) {
+		return
+	}
 	var tasks []factory.WorkstreamTask
 	orders := map[orderKey]string{}
 	for _, ws := range workstreams {
 		if ws.ArchivedAt != nil || !inWorkstream(v, ws) || !v.canSee(ws) {
 			continue
 		}
-		got, err := h.readTasks(r, ws)
+		got, err := h.readTasksWith(ws, jobs[ws.ID])
 		if h.failed(w, err) {
 			return
 		}
