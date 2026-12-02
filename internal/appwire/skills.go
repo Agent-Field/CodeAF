@@ -93,6 +93,9 @@ func withSkillsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(PersonalSkillCatalog); ok {
 		hello = withFeature(hello, FeatureSkillsCatalog)
 	}
+	if _, ok := e.(PersonalSkillRead); ok {
+		hello = withFeature(hello, FeatureSkillsUsage)
+	}
 	if _, ok := e.(SkillShelf); !ok {
 		return hello
 	}

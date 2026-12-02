@@ -73,6 +73,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/shell"
+	"github.com/Agent-Field/codeaf/internal/skills"
 	"github.com/Agent-Field/codeaf/internal/store"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -3438,6 +3439,13 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				notice.Skills = append([]string(nil), event.Skills...)
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
+				// The profile keeps which skills each turn carried, for the
+				// Library's Used counts and Recent uses (L08, L09). A log
+				// that cannot be written costs a count, never the turn.
+				if event.NoticeKind == session.NoticeKindSkills && len(event.Skills) > 0 {
+					dir, names := config.ProfilePath(b.profileDir, ""), append([]string(nil), event.Skills...)
+					go func() { _ = skills.RecordUse(dir, id, names, time.Now()) }()
+				}
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
 				// REDRAWS ([session.Event.Unrecorded]): memory's lines and a
 				// factory's progress are said for the moment or held in memory

@@ -5734,3 +5734,16 @@ Organization skill rows: description and uses (hello `skills.org_catalog_uses`,
 L08). Each `skills.org_catalog` row carries `description` (SKILL.md's
 frontmatter description) and `uses`, how many of the caller's own chat turns
 ran the listed revision. Another member's uses are never counted.
+
+Personal skill use (hello `skills.personal_usage`; L08, L09). The engine keeps
+which skills each chat turn carried in the profile. `skills.catalog` rows carry
+`uses` (turns in all), `uses_month` (this calendar month) and `last_used`.
+
+| method | in | out |
+|---|---|---|
+| `skills.read` | `{name}` | `{name, description, source, plugin?, warning?, uses, uses_month, last_used?, skill_md, version?, files: [{path, size}], recent: [{at, chat?}]}` |
+
+`skills.read` reads the winning folder for a Personal skill's name: its
+SKILL.md, the frontmatter `version` (or `metadata.version`), up to 200 files
+with sizes, and the ten newest turns that carried it. `not_found` when no
+Personal skill has that name. Make a copy is `skills.create` from this read.
