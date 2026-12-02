@@ -1,6 +1,6 @@
 # Afi actions coverage matrix
 
-Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A means approval required for destructive actions, spending, permission changes, or model changes. Existing scoped tools count as partial until the same user-facing write is verified. Desk additions through `2ddfc76a68` are included. NONE means BUILD. RPC labels described as families still need field-level verification. This is the baseline for the requested domains. Additional desktop surfaces such as Canvas, devices and integrations still need enumeration before app-wide parity can be claimed.
+Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A means approval required for destructive actions, spending, permission changes, or model changes. Existing scoped tools count as partial until the same user-facing write is verified. Desk additions through `ea3c00effb` are included. NONE means BUILD. RPC labels described as families still need field-level verification. This is the baseline for the requested domains. Additional desktop surfaces such as Canvas, devices and integrations still need enumeration before app-wide parity can be claimed.
 
 ## Projects
 
@@ -58,7 +58,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Edit or rename page | knowledgeEdit / knowledgeRename | knowledge.edit / knowledge.rename | work_library edit (Personal drafts); NONE for rename or published edits | W |
 | Publish page | knowledgePagePublish | knowledge.pages.publish | work_library publish (Personal, with approval) | A |
 | Accept/reject learned | knowledgeReview | knowledge.review | NONE | W/A (depending on whether it deletes data) |
-| Create collection | knowledgeCollectionCreate | knowledge.collections.create | NONE | W |
+| Create collection | knowledgeCollectionCreate | knowledge.collections.create | work_library create_collection (Personal) | W |
 | Ask Library | knowledgeRecall / knowledgeRecallApproved | knowledge.recall | NONE (separate recall context exists) | A for priced recall |
 | Delete or settle page | knowledgeDelete / knowledgeSettle | knowledge.delete / knowledge.settle | NONE | A |
 
@@ -98,6 +98,6 @@ Run these in a disposable project with its task list and project overview open. 
 2. “Rename Sandbox to Planning sandbox and change its purpose to Plan the workshop.”
 3. “Delete Confirm venue.” Verify the task stays in place until approval. Click Delete task in the proposal card. Repeat with another task and dismiss the card to verify no delete.
 4. “Pause the morning brief.” Verify its next run is disabled. Then ask to resume it and verify approval is required. Resume approval is pending.
-5. “Save a Library draft called Workshop notes in Notes.” Then “Replace the draft text with Bring notes” and “Publish Workshop notes.” Verify the page stays a draft until you click Publish page.
+5. “Create a Library collection called Workshop.” Then “Save a Library draft called Workshop notes in Workshop.” Then “Replace the draft text with Bring notes” and “Publish Workshop notes.” Verify the page stays a draft until you click Publish page.
 
 The task deletion and Library publication approval cards live in the current desktop window session. A priced Factory retry, permission change, and standing-order resume still need their own approval and engine checks.
