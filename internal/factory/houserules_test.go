@@ -61,3 +61,28 @@ func TestTheJobsHouseAdaptBindsThePlanButNotThePerson(t *testing.T) {
 		t.Fatal("a bad adapt word was kept")
 	}
 }
+
+// THE MERGE CONDITIONS ARE BOUNDED, and conditions that ask nothing are no
+// conditions at all, so the file and the wire never carry an empty object.
+func TestHouseMergeConditionsAreBounded(t *testing.T) {
+	got, err := HouseRules{Merge: &MergeConditions{}}.Clean()
+	if err != nil || got.Merge != nil || !got.Empty() {
+		t.Fatalf("empty merge conditions kept: %+v %v", got.Merge, err)
+	}
+	if got, err = (HouseRules{Merge: &MergeConditions{Approvals: 2}}).Clean(); err != nil || got.Merge == nil || got.Empty() {
+		t.Fatalf("merge conditions dropped: %+v %v", got.Merge, err)
+	}
+	for name, bad := range map[string]MergeConditions{
+		"negative":        {Checks: -1},
+		"many approvals":  {Approvals: MergeApprovalsMost + 1},
+		"many checks":     {Checks: MergeChecksMost + 1},
+		"many files":      {MaxFiles: MergeFilesMost + 1},
+		"negative files":  {MaxFiles: -2},
+		"negative review": {Approvals: -1},
+	} {
+		bad := bad
+		if _, err := (HouseRules{Merge: &bad}).Clean(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

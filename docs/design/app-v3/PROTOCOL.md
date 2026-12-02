@@ -2831,6 +2831,20 @@ the rules were never written, and when the factory last wrote them with a build
 that did not record the change. A write sent with the factory's script
 credential records the factory's operator.
 
+Hello feature `factory.rules_merge`: `factory.rules` carries `rules.merge:
+{off?, approvals?, checks?, max_files?}`, the factory's conditions on merging by
+itself, and `factory.rules_set` takes `merge` (omitted keeps them, `{}` clears
+them; operator only, like the rest). They only tighten: they hold an automatic
+merge a repository's pipeline turned on (`merge: auto`), never turn one on, and
+never bind a person pressing Merge. `off` keeps auto-merge off on every
+repository; `approvals` (0–10) is how many trusted approving reviews it waits
+for, each reviewer's latest review counted once; `checks` (0–100) how many
+passing checks; `max_files` (0–10000) the most changed files it takes, waiting
+until the head's files are read. Zero asks nothing; `merge` is absent when it
+asks nothing. A held automatic merge waits with the gate's words (for example
+"the factory's rules: auto-merge waits for 2 approving reviews; 1 so far"), and
+rules that cannot be read hold every automatic merge.
+
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
 `factory.ai_search_estimate {factory, question, jobs?}` asks no model and answers
