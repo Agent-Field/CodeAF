@@ -188,6 +188,11 @@ type OrgWorkstreamAgentSendParams struct {
 	Cards            bool   `json:"cards,omitempty"`
 	PlanningQuoteID  string `json:"planning_quote_id,omitempty"`
 	PlanningApproved bool   `json:"planning_approved,omitempty"`
+	// Model and Approval send a priced message: the model and the approval
+	// of factory.org_workstream_agent_send_estimate for this exact text and
+	// chat (hello org_agent_message_estimate).
+	Model    string `json:"model,omitempty"`
+	Approval string `json:"approval,omitempty"`
 }
 
 // FactoryOrgWorkstreamAgent is one agent event on the connection it came
@@ -297,6 +302,9 @@ func init() {
 				return OrgRequest{}, Errorf(CodeBadParams, "planning messages require approval and a quote ID")
 			}
 			body["planning_approved"], body["planning_quote_id"] = true, p.PlanningQuoteID
+		}
+		if err := orgAgentPriced(body, p.Model, p.Approval, p.PlanningApproved || p.PlanningQuoteID != ""); err != nil {
+			return OrgRequest{}, err
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/agent/messages", Body: body}, nil
 	}), agent)

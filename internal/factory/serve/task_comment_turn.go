@@ -1,8 +1,6 @@
 package serve
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +14,9 @@ import (
 )
 
 type commentTurn struct {
+	// message is a project agent message's quote ([Handler.estimateAgentMessage]),
+	// never a task comment's, so neither approval stands for the other.
+	message                                                bool
 	ws, task, asker, chat, agent, crew, model, text, title string
 }
 
@@ -31,6 +32,33 @@ type commentQuotes struct {
 }
 
 var errCommentApproval = errors.New("approve a current estimate for this exact comment")
+
+var errCommentQuotesFull = errors.New("too many pending comment estimates")
+
+// put keeps turn's quote of usd until expiry after now and answers its
+// approval, dropping lapsed quotes first.
+func (q *commentQuotes) put(turn commentTurn, usd float64, now time.Time, expiry time.Duration) (string, time.Time, error) {
+	token, err := newQuoteToken()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	expires := now.Add(expiry)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for id, old := range q.items {
+		if !now.Before(old.expires) {
+			delete(q.items, id)
+		}
+	}
+	if len(q.items) >= 128 {
+		return "", time.Time{}, errCommentQuotesFull
+	}
+	if q.items == nil {
+		q.items = make(map[string]commentQuote)
+	}
+	q.items[token] = commentQuote{turn, expires, usd}
+	return token, expires, nil
+}
 
 func (q *commentQuotes) take(token string, turn commentTurn, now time.Time, usd float64) (float64, error) {
 	q.mu.Lock()
@@ -114,28 +142,14 @@ func (h *Handler) estimateTaskComment(w http.ResponseWriter, r *http.Request) {
 		h.crewSpendRefused(w, h.checkCrewMonthlyCap(turn.crew, usd)) {
 		return
 	}
-	now := h.clock()
-	expires := now.Add(2 * time.Minute)
-	var nonce [16]byte
-	_, _ = rand.Read(nonce[:])
-	token := hex.EncodeToString(nonce[:])
-	q := &h.commentQuotes
-	q.mu.Lock()
-	for id, old := range q.items {
-		if !now.Before(old.expires) {
-			delete(q.items, id)
-		}
-	}
-	if len(q.items) >= 128 {
-		q.mu.Unlock()
-		h.fail(w, http.StatusTooManyRequests, "too many pending comment estimates")
+	token, expires, err := h.commentQuotes.put(turn, usd, h.clock(), 2*time.Minute)
+	if errors.Is(err, errCommentQuotesFull) {
+		h.fail(w, http.StatusTooManyRequests, err.Error())
 		return
 	}
-	if q.items == nil {
-		q.items = make(map[string]commentQuote)
+	if h.failed(w, err) {
+		return
 	}
-	q.items[token] = commentQuote{turn, expires, usd}
-	q.mu.Unlock()
 	h.write(w, http.StatusOK, api.TaskCommentEstimate{USD: usd, Approval: token, ExpiresAt: expires})
 }
 

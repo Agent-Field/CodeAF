@@ -276,6 +276,7 @@ func (h *Handler) agentRoutes() {
 	h.route("/v1/workstreams/{id}/agent", map[string]http.HandlerFunc{http.MethodGet: h.getWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/planning-quote", map[string]http.HandlerFunc{http.MethodPost: h.quoteAfiPlanning})
 	h.route("/v1/workstreams/{id}/agent/messages", map[string]http.HandlerFunc{http.MethodPost: h.postAgentMessage})
+	h.route("/v1/workstreams/{id}/agent/messages/estimate", map[string]http.HandlerFunc{http.MethodPost: h.estimateAgentMessage})
 	h.route("/v1/workstreams/{id}/agent/messages/{turn}/unfurl", map[string]http.HandlerFunc{http.MethodDelete: h.orgDismissAgentUnfurl})
 	h.route("/v1/workstreams/{id}/agent/stop", map[string]http.HandlerFunc{http.MethodPost: h.stopWorkstreamAgent})
 	h.route("/v1/workstreams/{id}/agent/cards/{seq}", map[string]http.HandlerFunc{http.MethodPost: h.postAgentCards})
@@ -592,7 +593,16 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	if err == nil && h.crewSpendRefused(w, h.checkCrewMonthlyCap(crewForPersona(persona), 0)) {
 		return
 	}
-	if body.PlanningApproved || body.PlanningQuoteID != "" {
+	if body.Approval != "" || body.Model != "" {
+		if body.Approval == "" {
+			h.fail(w, http.StatusConflict, errCommentApproval.Error())
+			return
+		}
+		var priced bool
+		if priced, err = h.startPricedAgentMessage(w, r, ws, v, body); !priced {
+			return
+		}
+	} else if body.PlanningApproved || body.PlanningQuoteID != "" {
 		if _, agent := agentCallOf(r); agent || v.Agent != nil {
 			h.fail(w, http.StatusForbidden, "A planning turn needs a signed-in editor")
 			return
@@ -606,7 +616,7 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		err = h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
 	}
 	switch {
-	case errors.Is(err, store.ErrAfiPlanningQuote):
+	case errors.Is(err, store.ErrAfiPlanningQuote), errors.Is(err, errCommentApproval):
 		h.fail(w, http.StatusConflict, err.Error())
 		return
 	case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrTaskGone):
@@ -678,7 +688,9 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 		return err
 	}
 	if persona == nil {
-		if err := h.checkAfiSpend(ws.ID, asker, planning != nil); err != nil {
+		// An approved quote (a planning one, or a priced message's) is the
+		// asking that Afi's spend permission "ask" waits for.
+		if err := h.checkAfiSpend(ws.ID, asker, planning != nil || quote != nil); err != nil {
 			d.mu.Unlock()
 			return err
 		}
@@ -840,7 +852,9 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	var p afiPreferenceState
 	private := run.Agent == nil && run.Org == nil
 	if err == nil && private {
-		err = h.checkAfiSpend(run.Workstream, run.Asker, run.Planning != nil)
+		// A priced message's approved quote is the asking "ask" waits for; a
+		// task run's quote keeps the rule it had.
+		err = h.checkAfiSpend(run.Workstream, run.Asker, run.Planning != nil || run.Quote != nil && run.Task == nil)
 		if err == nil {
 			p, err = h.readAfiPreferenceState(run.Workstream, run.Asker)
 			run.Preferences = p.AfiPreferencesSet

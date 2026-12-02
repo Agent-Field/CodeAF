@@ -172,6 +172,34 @@ type AgentMessageNew struct {
 	// tool-capable chat runner and its configured model.
 	PlanningQuoteID  string `json:"planning_quote_id,omitempty"`
 	PlanningApproved bool   `json:"planning_approved,omitempty"`
+	// Model and Approval send a priced message ([FeatureAgentMessageEstimate]):
+	// Model is the model the turn runs on, and Approval the approval of an
+	// [AgentMessageEstimate] for this exact text, chat and model. The turn is
+	// held to the quoted USD. On the estimate itself Approval is absent.
+	Model    string `json:"model,omitempty"`
+	Approval string `json:"approval,omitempty"`
+}
+
+// FeatureAgentMessageEstimate advertises POST .../agent/messages/estimate and
+// AgentMessageNew's Model and Approval.
+const FeatureAgentMessageEstimate = "org_agent_message_estimate"
+
+// AgentMessageEstimateBasis says how an [AgentMessageEstimate] is reckoned.
+const AgentMessageEstimateBasis = "model_rates_turn_allowance"
+
+// AgentMessageEstimate prices one message to a project's agent before it is
+// sent, without running a model. USD is an estimate (Estimate is always true)
+// reckoned by Basis: the model's listed rates over a fixed turn allowance
+// plus the message. It is also the bound the approved turn is held to: the
+// turn stops rather than spend past it. Approval authorizes one send of the
+// same text, chat and model until ExpiresAt.
+type AgentMessageEstimate struct {
+	USD       float64   `json:"usd"`
+	Model     string    `json:"model"`
+	Estimate  bool      `json:"estimate"`
+	Basis     string    `json:"basis"`
+	Approval  string    `json:"approval"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type AfiPlanningQuoteRequest struct {

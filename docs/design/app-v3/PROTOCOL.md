@@ -659,6 +659,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_key_delete` | `in.OrgKeyParams` | `Empty` |
 | `factory.org_workstream_agent` | `in.OrgWorkstreamAgentParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_send` | `in.OrgWorkstreamAgentSendParams` | `OrgWorkstreamAgent` |
+| `factory.org_workstream_agent_send_estimate` | `in.OrgWorkstreamAgentEstimateParams` | `AgentMessageEstimate` |
 | `factory.org_workstream_agent_cards_add` | `in.OrgAgentCardsAddParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_stop` | `in.OrgWorkstreamAgentStopParams` | `OrgWorkstreamAgent` |
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
@@ -1402,6 +1403,22 @@ is the sender's IANA time zone (`America/Toronto`), and every turn tells the age
 date and time in it, or in the server's own zone when it is absent or unknown; while
 it still answers the caller's previous message the refusal is `conflict` with
 `detail.reason` `busy` (another person's conversation never makes it busy).
+Under hello `org_agent_message_estimate`, a message can be PRICED BEFORE SEND:
+`factory.org_workstream_agent_send_estimate {id, text, chat?, model}` `POST
+.../agent/messages/estimate` (`edit`, a signed-in person) answers `{usd, model,
+estimate, basis, approval, expires_at}` without running a model. `usd` is an
+estimate (`estimate` is always `true`), reckoned by `basis`
+`model_rates_turn_allowance`: the model's listed rates over a fixed turn
+allowance plus the message. It is also the bound: sending the same `text`,
+`chat` and `model` with `approval` to `factory.org_workstream_agent_send` runs
+the turn held to `usd`, and it stops rather than spend past it. One approval
+runs one message and lapses at `expires_at` (two minutes); a different text,
+chat, model or agent is `conflict`. A model that is unpriced or disallowed is
+`bad_params`; a project or crew monthly cap it would pass is `payment_required`;
+a server that cannot price is `conflict`. Every rule an ordinary send meets
+still applies; under Afi's spend permission `ask`, which refuses an unquoted
+message, the approved quote is the asking, as a planning quote is. A priced
+message is not a planning message (`bad_params` with `planning_*`).
 `factory.org_workstream_agent_stop {id}` `POST .../agent/stop` (`edit`) stops the
 caller's own answer. The agent writes as the person who asked (their rights are checked
 on every write); a decision is added `proposed`. What a
