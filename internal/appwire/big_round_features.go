@@ -26,10 +26,17 @@ const FeatureAgentWorkstreamRow = "agents.workstream_row"
 // FeatureOrgSkillTotal names an engine whose org skill catalog carries total.
 const FeatureOrgSkillTotal = "skills.org_catalog_total"
 
+// FeatureDevicesOSVersion names an engine whose own devices row carries
+// os_version.
+const FeatureDevicesOSVersion = "devices.os_version"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
 		hello = withFeature(hello, FeatureFileChangeKind)
+	}
+	if _, ok := e.(DeviceManager); ok {
+		hello = withFeature(hello, FeatureDevicesOSVersion)
 	}
 	if _, ok := e.(PersonalSkillReader); ok {
 		hello = withFeature(hello, FeatureSkillsPersonalRead)
