@@ -93,3 +93,4 @@ internal/subharness/exec_model.go:modelEnv.say:CompleteWithMessages	exception: u
 internal/subharness/exec_model.go:modelEnv.work:ExecuteToolCallLoop	exception: untraced execution helpers
 internal/factory/serve/org_library_recall.go:Handler.organizationRecallApply:CompleteWithMessages	owner: organization and member spend ledger (provider billing -> store.AddSpend on My space)
 cmd/codeaf/approles_build.go:appBackend.completeDraft:CompleteWithMessages	owner: One-use role or skill draft quote, daily cap and provider QuoteBudget, with usage accounting via factoryAIAccounting
+internal/prompteval/prompteval.go:evalCompleter.CompleteWithMessages:CompleteWithMessages	owner: Opt-in prompt evaluation via the model API, with its own budget and ledger.jsonl

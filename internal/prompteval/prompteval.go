@@ -8,7 +8,7 @@
 //	set -a; . ~/.config/secrets/.env.keys; set +a
 //	AFI_PE=1 AFI_PE_LABEL=titles-before go test ./internal/session -run '^TestPromptEval' -count=1 -timeout 30m
 //
-// Env: OPENROUTER_API_KEY (read, never written), AFI_PE_LABEL (output folder, default "run"), AFI_PE_OUT (default
+// Env: OPENROUTER_API_KEY (read, never written), AFI_PE_MODEL (optional explicit model), AFI_PE_LABEL (output folder, default "run"), AFI_PE_OUT (default
 // ~/work/live-proof-shots/afi-prompts/eval2), AFI_PE_N (runs per scenario, default 3), AFI_PE_BUDGET (USD per test,
 // default 0.5), AFI_PE_PAR (parallel runs, default 6). Every call's model, provider and cost go to ledger.jsonl.
 package prompteval
@@ -28,12 +28,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
 )
-
-// Model is the one model this eval runs, for every role including the judge (owner rule).
-const Model = "deepseek/deepseek-v4.1-flash"
-
-var provider = map[string]any{"order": []string{"Baidu", "DeepInfra", "Wafer"}, "allow_fallbacks": true}
 
 // Message is one chat message in the OpenAI-compatible shape OpenRouter speaks.
 type Message struct {
@@ -81,7 +82,7 @@ type Client struct {
 	Out    string
 	N      int
 	Par    int
-	key    string
+	model  string
 	budget float64
 	post   func(ctx context.Context, body []byte) ([]byte, int, error)
 
@@ -107,17 +108,59 @@ func Open(t *testing.T) *Client {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c := &Client{Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), key: key, budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
-	c.post = c.httpPost
+	model := strings.TrimSpace(envOr("AFI_PE_MODEL", config.DefaultFallbackModel))
+	c := &Client{Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), model: model, budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
+	funnel, err := provider.NewClient(provider.Config{APIKey: key, BaseURL: config.DefaultBaseURL, Model: model,
+		RouteGate: func(_ context.Context, sendingModel, _ string) error {
+			if sendingModel != model {
+				return fmt.Errorf("the eval selected %s, cannot send to %s", model, sendingModel)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.post = openEvalPost(t, model, evalCompleter{funnel})
 	return c
 }
 
-func (c *Client) httpPost(ctx context.Context, body []byte) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(body))
+func openEvalPost(t *testing.T, model string, door modelapi.Completer) func(context.Context, []byte) ([]byte, int, error) {
+	t.Helper()
+	server, err := modelapi.Open(modelapi.Config{
+		Seat:         model,
+		Serves:       func(requested string) bool { return requested == model },
+		CompleterFor: func(string) modelapi.Completer { return door },
+		Role:         lane.RoleAuxiliary,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	api := server.API()
+	return func(ctx context.Context, body []byte) ([]byte, int, error) {
+		return evalPost(ctx, modelapi.ChatURL(api.BaseURL), api.Token, body)
+	}
+}
+
+// evalCompleter keeps the benchmark's endpoint order through the normal model funnel.
+type evalCompleter struct{ *provider.Client }
+
+func (c evalCompleter) CompleteWithMessages(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error) {
+	ctx = provider.WithLaneChoice(ctx, lane.Choice{Order: []string{"Baidu", "DeepInfra", "Wafer"}})
+	return c.Client.CompleteWithMessages(ctx, messages, options...)
+}
+
+func evalPost(ctx context.Context, url, token string, body []byte) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -136,7 +179,7 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	if over {
 		return Message{}, fmt.Errorf("budget of $%.2f reached", c.budget)
 	}
-	body := map[string]any{"model": Model, "provider": provider, "usage": map[string]any{"include": true}, "messages": r.Messages}
+	body := map[string]any{"model": c.model, "usage": map[string]any{"include": true}, "messages": r.Messages}
 	if r.MaxTokens > 0 {
 		body["max_tokens"] = r.MaxTokens
 	}
