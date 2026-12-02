@@ -13,6 +13,10 @@ const FeatureTaskFollows = "task_follows"
 const FeatureFollowSummary = "follow_summary"
 const FeatureFollowSummaryDraft = "follow_summary_draft"
 
+// FeatureFollowChangeActor advertises by/subject/reason on page-version
+// follow changes and activity[] on a followed project's changes.
+const FeatureFollowChangeActor = "follow_change_actor"
+
 type followsListParams struct {
 	OrgConn
 	WS string `json:"ws"`

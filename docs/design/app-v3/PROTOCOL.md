@@ -5950,3 +5950,11 @@ leaves the outbox. An answer carries its `question_id` and `expect`, so a late
 send that no longer applies is refused by the factory rather than repeated; it
 stays `failed` with the factory's words until `factory.outbox_drop`. At most 100
 wait. Reading `factory.outbox` after a restart resumes sending.
+
+Follow changes with actor and subject (hello `follow_change_actor`, A04).
+`follows.changes` for a page or document: each `version` row carries `by`
+(who kept the version), `subject` (the page's title) and `reason`. For a
+project it adds `activity: [{at, by?, verb, detail?}]`, the project's recorded
+changes of the last 14 days, newest first, at most 50, filtered exactly as
+`factory.activity` filters for this caller. The desk keeps the rows after its
+last look ("Sam joined the project", "Priya edited Price table").
