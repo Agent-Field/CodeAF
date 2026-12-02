@@ -72,7 +72,7 @@ func LibrarySteps(text string, choices []FactoryLibraryChoice) []FactoryLibraryS
 			}
 			at[st.Name] = len(out)
 			out = append(out, FactoryLibraryStep{Name: st.Name, Label: strings.TrimSpace(st.Label), From: from, Kind: kind,
-				Effort: st.Effort, Who: st.Who, Pass: st.Pass, Max: st.Max, Model: st.Model, Pipelines: []string{c.Name}})
+				Effort: st.Effort, Who: st.Who, Pass: st.Pass, Max: st.Max, Model: st.PipelineModel, Pipelines: []string{c.Name}})
 		}
 	}
 	return out
