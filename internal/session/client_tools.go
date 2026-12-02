@@ -139,6 +139,32 @@ func (c Config) clientToolSets() (uint64, []ClientToolSet) {
 const clientToolHeading = "\n\n## Tools from the app: "
 const clientToolSectionEnd = "\n<!-- End tools from the app. -->"
 
+// engineOpening is the first paragraph of the engine's page
+// (prompts/system.md): who the model is, under the engine's own name.
+var engineOpening = systemPromptSource[:strings.Index(systemPromptSource, "\n\n")]
+
+// appOpening takes the engine opening's place on a conversation that carries
+// an app's tools. Such an app introduces the assistant to the person itself
+// (the desktop's Afi brief does), and a page that opened as codeaf, a working
+// colleague, would contradict that introduction before the model read it. The
+// rest of the opening is kept: it is how the model works, under any name.
+const appOpening = `This conversation belongs to an app that gives you its own tools and
+instructions, at the end of this page. The app introduces you to the person:
+your name, your voice and what you do for them. That introduction is who you
+are here; where this page says codeaf it means the engine underneath, never a
+name for you. Help the person think, make decisions, and turn requests into
+useful results. Use their material and your tools to ground your answers. Keep
+continuity while delegated work runs.`
+
+// withAppOpening opens page as an app conversation's page when sets is not
+// empty, and leaves every other page byte for byte.
+func withAppOpening(page string, sets []ClientToolSet) string {
+	if len(sets) == 0 {
+		return page
+	}
+	return strings.Replace(page, engineOpening, appOpening, 1)
+}
+
 func clientToolsSection(config Config) string {
 	_, sets := config.clientToolSets()
 	return clientToolsSectionOf(sets)
@@ -158,6 +184,8 @@ func clientToolsSectionOf(sets []ClientToolSet) string {
 
 // Child pages lose the app's instructions as well as the execution door.
 func clientToolsWithoutSections(page string) string {
+	// A child has none of the app's tools, so it opens as the engine again.
+	page = strings.Replace(page, appOpening, engineOpening, 1)
 	start := strings.Index(page, clientToolHeading)
 	if start < 0 {
 		return page
