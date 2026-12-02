@@ -39,6 +39,12 @@ type NewJob struct {
 	// request. A job on a repository the caller reads only because the
 	// organization turned it on must name one.
 	Workstream string `json:"workstream,omitempty"`
+	// FromTask names a task of Workstream this job takes the place of
+	// (hello factory.job_from_task): the job's task keeps the task's owner,
+	// waits, due date, heading and thread, and what waited on the task waits
+	// on the job. Only someone who may change who does the task hands it, and
+	// never one that runs or is done; it is refused before the job is made.
+	FromTask string `json:"from_task,omitempty"`
 	// Folder is a folder on the factory's own computer that holds a git
 	// repository, in place of Repo: the job works in its own worktree off it
 	// and finishes on a local branch ([factory.FolderOf]). Only a Personal

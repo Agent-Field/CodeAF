@@ -319,6 +319,10 @@ type FactoryJobCreateParams struct {
 	// same write. A job on a repository the caller reads only because the
 	// organization turned it on is refused without one.
 	Workstream string `json:"workstream,omitempty"`
+	// FromTask is a task of Workstream the job takes the place of (hello
+	// factory.job_from_task): its owner, waits, due date, heading and thread
+	// move to the job's task. Needs Workstream.
+	FromTask string `json:"from_task,omitempty"`
 	// Folder is a folder on the factory's own computer that holds a git
 	// repository, sent in place of Repo: the job works in its own worktree
 	// off it and finishes on a local branch. Only a Personal factory takes
@@ -470,6 +474,9 @@ func factoryActorOf(e Engine, name string) (FactoryActor, error) {
 // mints it: ws_ and a cell id. It is checked here only for shape; the factory
 // decides whether the caller may make a job in it.
 var factoryWorkstreamID = regexp.MustCompile(`^ws_[A-Za-z0-9]{1,64}$`)
+
+// factoryTaskID is a workstream task's id as the factory makes it.
+var factoryTaskID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 var factoryLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 
@@ -742,6 +749,9 @@ func prepCreate(p *FactoryJobCreateParams) error {
 	}
 	if p.Workstream = strings.TrimSpace(p.Workstream); p.Workstream != "" && !factoryWorkstreamID.MatchString(p.Workstream) {
 		return Errorf(CodeBadParams, "workstream must be a workstream id")
+	}
+	if p.FromTask = strings.TrimSpace(p.FromTask); p.FromTask != "" && (p.Workstream == "" || !factoryTaskID.MatchString(p.FromTask)) {
+		return Errorf(CodeBadParams, "from_task must be a task id of the job's workstream")
 	}
 	if p.Assignee != nil {
 		login := strings.TrimPrefix(strings.TrimSpace(*p.Assignee), "@")

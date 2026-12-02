@@ -937,7 +937,7 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	// MUST name one when its maker reads the repository only because the
 	// organization turned it on (org_repos.go): a view-only member makes none.
 	home, homeViewer, ok := h.newJobWorkstream(w, r, body)
-	if !ok {
+	if !ok || h.jobFromTaskRefused(w, body, home, homeViewer) {
 		return
 	}
 	pipelineName := firstNonEmpty(body.Pipeline, "default")
@@ -1072,6 +1072,13 @@ func (h *Handler) newJob(w http.ResponseWriter, r *http.Request) {
 	if home.ID != "" {
 		if _, err := h.joinWorkstreamJob(r, home, homeViewer, id); h.partRefused(w, err) {
 			return
+		}
+		// THE TASK IT WAS MADE FROM GIVES WAY TO IT once it is in the
+		// workstream ([Handler.handTaskToJob]).
+		if from := strings.TrimSpace(body.FromTask); from != "" {
+			if err := h.handTaskToJob(r, home, homeViewer, from, id); h.handRefused(w, err) {
+				return
+			}
 		}
 	}
 	// AN ASK THAT SAYS TO CHANGE NOTHING waits for its person before its

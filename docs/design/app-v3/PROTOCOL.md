@@ -2481,6 +2481,21 @@ the organization's." The operator is never asked for one. An older factory
 ignores the field, so a desk that sends it still adds the job to the workstream
 itself afterwards; that add is a no-op when the job is already in it.
 
+Under hello `factory.job_from_task`, `factory.job_create` also takes
+`from_task`, a task of that `workstream` the new job takes the place of (`POST
+/v1/jobs {workstream, from_task}`; `bad_params` without `workstream`). The app
+sends the task's title and request as the job's `title` and `text`. Once the job
+has joined the workstream, the task is gone from its list and the job's task
+(`job:<n>`) keeps the task's owner, what it waits on, its due date and heading,
+and its whole thread with who read and follows it, ending with a `handed` line
+"from <doer> to the Factory as job #<n>"; every task that waited on it waits on
+the job's task. Only the task's owner or whoever looks after the workstream may
+hand it (403), a task already a Factory job is 422, one that runs or is done is
+409, and a task not in the workstream is 404, each before the job is made. A
+factory whose `GET /v1/features` does not list `job_from_task` would make the job
+and leave the task beside it, so the engine refuses `from_task` to it as too old
+(`conflict` with reason `too_old`) before sending anything.
+
 
 An engine whose hello carries `factory.stop_any_version` accepts
 `factory.job_stop {factory, job, expect?}` and
