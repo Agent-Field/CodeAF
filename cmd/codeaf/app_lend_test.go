@@ -122,6 +122,7 @@ func newLendModel(t *testing.T, proposal string) *lendModel {
 // refused it with "open in another codeaf window" (the journal's lock is this
 // very process's), so the card reached nobody.
 func TestTheAppLendsItsOwnLiveFactoryStageInsteadOfRefusingIt(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))
@@ -329,6 +330,7 @@ func TestTheAppLendsItsOwnLiveFactoryStageInsteadOfRefusingIt(t *testing.T) {
 // twin: a journal held by something that is not in this process's live
 // registry is another window's, and the app says so.
 func TestAConversationLockedByAnotherOwnerIsStillRefused(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

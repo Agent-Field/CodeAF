@@ -46,6 +46,7 @@ type stageCall struct{ name, args string }
 const stageModelReport = `{"done":true,"findings":0,"output":"looked it over"}`
 
 func TestQuotedFactoryRetryDoesNotSendToAnotherModel(t *testing.T) {
+	needWholeFence(t)
 	const approved = "openai/gpt-4.1"
 	root := resolvedTempDir(t)
 	work := filepath.Join(root, "work")
@@ -133,6 +134,7 @@ func TestQuotedFactoryRetryDoesNotSendToAnotherModel(t *testing.T) {
 }
 
 func TestFactoryStageCallsPRBaseSyncThroughTheRealToolBelt(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, resolvedTempDir(t))
@@ -271,6 +273,7 @@ func newStageModelFixture(t *testing.T, refuseEffort bool, script ...stageCall) 
 // the round's result, the item's team, the conversation's membership in it,
 // and that the belt carried the stage verbs and not the card-raising ones.
 func TestAChatStageIsAConversationThatReportsThroughStageResult(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))
@@ -410,6 +413,7 @@ func TestAChatStageIsAConversationThatReportsThroughStageResult(t *testing.T) {
 // file is there afterwards, and no tool answer the model was handed is the
 // headless gate's refusal: a stage runs at the allow posture.
 func TestAStageConversationWritesInItsCheckout(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))
@@ -560,6 +564,7 @@ func TestTheStagePosturePinIsRegisteredAndRead(t *testing.T) {
 }
 
 func TestFactoryStageRecoversUnsupportedEffort(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

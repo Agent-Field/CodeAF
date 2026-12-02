@@ -24,6 +24,7 @@ import (
 // still exits 1 under the product's actual shell. A missing readiness report
 // must be corrected at the tool call, without opening another conversation.
 func TestFactoryReadinessRecoversLiveCountsAndChecklistThroughRealChat(t *testing.T) {
+	needWholeFence(t)
 	root := resolvedTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv(home.EnvVar, filepath.Join(root, "state"))

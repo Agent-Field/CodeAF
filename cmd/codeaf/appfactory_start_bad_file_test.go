@@ -27,6 +27,7 @@ import (
 )
 
 func TestFactoryStartBadRepositoryFile(t *testing.T) {
+	needWholeFence(t)
 	t.Run("safe diagnostics", func(t *testing.T) {
 		fallback := pipeline.RepoFile + ": could not read repository rules; check the file's syntax and access"
 		cases := []struct {

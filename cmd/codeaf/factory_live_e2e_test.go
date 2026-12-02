@@ -237,6 +237,7 @@ func (r *liveRecorder) read(chunk []byte) {
 // re-rooted profile, every model call through a [liveRecorder], and a local
 // seam over the real runner and stage maker pinned to [liveFactoryModel].
 func liveFactoryRig(t *testing.T) (runRig, *liveRecorder, factory.Seam) {
+	needWholeFence(t)
 	t.Helper()
 	g, recorder, launch := liveFactoryLaunch(t)
 	maker := factoryStageMaker(g.st, g.workspace, "", launch)

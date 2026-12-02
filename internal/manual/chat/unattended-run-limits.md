@@ -56,6 +56,12 @@ Each value is a list, or one comma-separated text, of:
 
 The repository's words are written by whoever writes the repository, so they never take the limits down. From the repository, `off` is ignored, as is a folder that holds or sits in a hidden path or the factory's own folder. In a factory step, `docker` from the repository is ignored too. Your profile and `CODEAF_JAIL_ALLOW` can still say each of these.
 
+A factory step's limits cannot be taken down from anywhere. If your profile or `CODEAF_JAIL_ALLOW` says `off`, `docker`, or a folder at, above or inside the factory's own folder, a factory step is not run, and it reads:
+
+`This computer's codeaf settings (jail.allow) would weaken the fence that keeps a factory step out of the factory's own records, so the step was not run. Take off, docker and any folder at, above or inside the factory's folder out of jail.allow to run factory steps here.`
+
+Other runs still follow those words.
+
 A relative path is ignored. The setting is read when the run starts. A run cannot widen its own limits: its `.codeaf` folder is read-only to it, and your checkout and profile are outside what it may write.
 
 ## Its own temp and cache folders — GOCACHE, GOPATH, npm cache, pip cache, TMPDIR
@@ -71,6 +77,10 @@ On macOS the limits come from the system sandbox. On Linux they come from Landlo
 `This system limits this run's commands only in part: writes and private files are protected, but docker and the checkout's own git hooks are not fully closed off.`
 
 In that case docker is only pointed at a socket nobody may open (`DOCKER_HOST`), and a command that sets `DOCKER_HOST` itself reaches the daemon. The checkout's own `.git` hooks and `.codeaf` folder are writable, while a worktree's repository keeps its hooks read-only. `/tmp` is the shared one.
+
+A factory step is not run on such a computer. Landlock alone cannot keep its commands from a container service, which could reach the factory's own records, so the step is refused before it starts and reads:
+
+`This computer can fence a factory step's commands only in part: without user namespaces it cannot keep them from a container service, which could reach the factory's own records, so the step was not run. Allow unprivileged user namespaces for codeaf to run factory steps here.`
 
 With neither Landlock nor user namespaces, or with no system sandbox, a factory step's commands are not run at all, because nothing would keep them out of the factory's own folder. Each command reads:
 
