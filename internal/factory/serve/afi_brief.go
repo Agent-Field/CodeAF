@@ -19,6 +19,7 @@ var (
 
 func (h *Handler) afiRoutes() {
 	h.afiConnectionRoutes()
+	h.afiBriefPreviewRoutes()
 	h.route("/v1/afi/permissions/{action}", map[string]http.HandlerFunc{http.MethodGet: h.afiPermissionDefault, http.MethodPut: h.afiPermissionDefault})
 	h.route("/v1/afi/brief/quote", map[string]http.HandlerFunc{http.MethodPost: h.afiBriefQuote})
 	h.route("/v1/afi/brief/configure", map[string]http.HandlerFunc{http.MethodPut: h.afiBriefConfigure})

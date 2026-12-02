@@ -528,6 +528,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureAfiGlance)
 		hello = withFeature(hello, FeatureAfiGlanceDay)
 		hello = withFeature(hello, FeatureAfiGlanceForecast)
+		hello = withFeature(hello, FeatureAfiBriefPreview)
 		hello = withFeature(hello, FeatureAfiMailToday)
 		hello = withFeature(hello, FeatureAfiTodayCapture)
 		hello = withFeature(hello, FeatureAfiSources)

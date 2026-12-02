@@ -567,6 +567,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
 | `afi.brief.configure` | Same settings and revision, with `quote_id` for active schedules | `AfiBriefQuote` with new revision |
 | `afi.brief.get` | `{connection, space}` | `AfiBriefQuote` and current day's `entries` |
+| `afi.brief.preview_quote` | `{connection, space, timezone, tone, brief_length}` | `AfiBriefPreviewQuote` (no spend) |
+| `afi.brief.preview` | `{connection, space, timezone, tone, brief_length, quote_id}` | `AfiBriefPreview` |
+| `afi.brief.preview_last` | `{connection, space}` | `AfiBriefPreview` (404 before the first) |
 | `afi.today.quote` | `{connection, space, timezone, date, rev}` | `AfiCaptureQuote` |
 | `afi.today.capture` | `{connection, space, timezone, date, rev, quote_id}` | `AfiToday` with the new revision and Factory job references |
 | `afi.today.list` | `{connection, space, timezone, date?}` | `{days: AfiToday[]}` |
@@ -5986,6 +5989,25 @@ open (needs you + running + up next), `steady` under 12, else `heavy`;
 `track` is `on_track` when nothing failed today and nothing needs the person,
 `behind` when more than 3 failed today or failures are at least a third of
 today's finished, else `mostly_on_track`. The desk words the headline.
+
+Hello `afi_brief_preview` adds a sample brief that is priced before it is
+written. `afi.brief.preview_quote` (`POST /v1/afi/brief/preview/quote`) spends
+nothing: it answers `{quote_id, space, timezone, tone, brief_length, model,
+price_usd, expires_at, ledger}`, where `price_usd` is the most the one call may
+cost and the quote lives 15 minutes (at most 4 open per person). `tone` is
+`""`, `direct` or `warm`; `brief_length` is `""`, `short`, `standard` or
+`detailed` (the `afi.preferences` values). `afi.brief.preview` (`POST
+/v1/afi/brief/preview`) names that exact quote with the same style, space and
+timezone; a different style, an expired quote, a moved model or a risen
+per-token price is 409 and nothing is spent. The quote is used once: its full
+price is reserved on the person's Afi ledger before the model is called, counts
+against the brief's `daily_cap_usd` when one is set (409 when it would pass),
+and settles to the actual cost after. The model reads the same recorded task
+facts the brief does. It answers `{sample: true, at, tone, brief_length,
+paragraphs, references, model, quote_id, spend_usd}`; the sample is kept as the
+person's latest (`afi.brief.preview_last`, `GET /v1/afi/brief/preview`) and is
+never one of the day's `entries`. No tasks recorded yet is 409 before any
+spend.
 
 With hello `afi_glance_forecast`, a `running` row may carry `done_by` (when the
 task likely finishes) and `asks_by` (when Afi likely first asks), each

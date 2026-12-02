@@ -33,6 +33,16 @@ type AfiViewer struct {
 	NextKind      string
 	Today         map[string]factory.AfiToday
 	Sources       map[string]factory.AfiSource
+	// PreviewQuotes are brief-preview prices answered and not yet used, with
+	// the per-token price each was read at; LastPreview is the latest sample.
+	PreviewQuotes map[string]AfiPreviewApproval `json:",omitempty"`
+	LastPreview   *factory.AfiBriefPreview      `json:",omitempty"`
+}
+
+// AfiPreviewApproval is one preview quote and the price it was read at.
+type AfiPreviewApproval struct {
+	Quote factory.AfiBriefPreviewQuote
+	Price factory.AfiPrice
 }
 
 const afiFile = "afi.json"

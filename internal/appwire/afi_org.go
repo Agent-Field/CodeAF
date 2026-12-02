@@ -26,6 +26,9 @@ const (
 	// asks_by forecasts read off recorded run and ask history, and the glance
 	// carries likely_next.
 	FeatureAfiGlanceForecast = "afi_glance_forecast"
+	// FeatureAfiBriefPreview is afi.brief.preview_quote, afi.brief.preview
+	// and afi.brief.preview_last: a sample brief priced before it is written.
+	FeatureAfiBriefPreview = "afi_brief_preview"
 	// FeatureAfiMailToday says a mail source configured with a timezone
 	// snapshots mail_counts.today (and today_capped).
 	FeatureAfiMailToday = "afi_mail_today"
@@ -78,6 +81,11 @@ type afiSourceParams struct {
 	OrgConn
 	factory.AfiSourceSettings
 	Rev *int `json:"rev"`
+}
+
+type afiPreviewParams struct {
+	OrgConn
+	factory.AfiBriefPreviewRequest
 }
 
 type afiBriefResult struct {
@@ -137,6 +145,22 @@ func init() {
 			return nil, err
 		}
 		return afiOrgCall[factory.AfiBriefQuote](e, "afi.brief.configure", p.OrgConn, req)
+	})
+	methods["afi.brief.preview_quote"] = typed(func(e Engine, p afiPreviewParams) (*factory.AfiBriefPreviewQuote, error) {
+		body := p.AfiBriefPreviewRequest
+		body.QuoteID = ""
+		return afiOrgCall[factory.AfiBriefPreviewQuote](e, "afi.brief.preview_quote", p.OrgConn,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/afi/brief/preview/quote", Body: body})
+	})
+	methods["afi.brief.preview"] = typed(func(e Engine, p afiPreviewParams) (*factory.AfiBriefPreview, error) {
+		if strings.TrimSpace(p.QuoteID) == "" {
+			return nil, Errorf(CodeBadParams, "send the preview quote the person approved")
+		}
+		return afiOrgCall[factory.AfiBriefPreview](e, "afi.brief.preview", p.OrgConn,
+			OrgRequest{Method: http.MethodPost, Path: "/v1/afi/brief/preview", Body: p.AfiBriefPreviewRequest})
+	})
+	methods["afi.brief.preview_last"] = typed(func(e Engine, p afiSpaceParams) (*factory.AfiBriefPreview, error) {
+		return afiOrgCall[factory.AfiBriefPreview](e, "afi.brief.preview_last", p.OrgConn, afiReadRequest("brief/preview", p.Space, nil))
 	})
 	methods["afi.brief.get"] = typed(func(e Engine, p afiSpaceParams) (*afiBriefResult, error) {
 		return afiOrgCall[afiBriefResult](e, "afi.brief.get", p.OrgConn, afiReadRequest("brief", p.Space, nil))
