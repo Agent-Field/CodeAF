@@ -32,6 +32,10 @@ import (
 // FeatureOrgAgents is the hello word, exactly as the desk reads it.
 const FeatureOrgAgents = "org_agents"
 
+// FeatureOrgAgentsModel: each factory.org_agents item may carry model, the
+// model that agent's chats run on (the organization's one model on its server).
+const FeatureOrgAgentsModel = "org_agents.model"
+
 // OrgAgentParams names one agent.
 type OrgAgentParams struct {
 	OrgConn
@@ -95,7 +99,7 @@ func withFactoryOrgAgentsFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactoryOrg); ok {
-		hello = withFeature(hello, FeatureOrgAgents)
+		hello = withFeature(withFeature(hello, FeatureOrgAgents), FeatureOrgAgentsModel)
 	}
 	return hello
 }

@@ -970,6 +970,12 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
 
+Hello feature `org_agents.model` adds optional `model` to each
+`factory.org_agents` item (and the agent returned by new, set and roster): the
+model that agent's chats run on, which is the organization's one model on its
+server, the same for every role. Absent when the server cannot run agents (no
+runner, or the operator has not added a model key).
+
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
 `job`, `message` and `team`. Job ids are decimal Factory document ids.

@@ -73,6 +73,9 @@ func (h *Handler) orgAgentWire(v Viewer, a factory.OrgAgent, all factory.OrgWork
 	if name := nameOf(owner); name != owner {
 		out.OwnerName = name
 	}
+	if h.serverAgentServed() && h.config.AfiBriefModel != nil {
+		out.Model = h.config.AfiBriefModel()
+	}
 	if out.Mine {
 		for _, ws := range all {
 			if ws.ArchivedAt != nil {
