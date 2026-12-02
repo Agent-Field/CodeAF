@@ -5902,3 +5902,20 @@ and an absent field means unknown.
   forgets a link here only. `factory.access_decline {caller, link}` ends a
   one-person, unused invite on the server, which then reads `declined`.
   `/v1/about` says `access_decline: true`.
+- `roles.skills`: roles carry `skills: string[]` (at most 32 names).
+  `roles.create` and `roles.update` take the list, and an update replaces it
+  (`[]` clears it). `roles.from_chat` drafts the skills that are on in the
+  chat. `roles.start` turns the role's skills on before the first turn and
+  skips any that are no longer on this computer.
+- `roles.spend`: `roles.spend {id, from, to}` returns `{chats, chats_started,
+  records, calls, tokens_in, tokens_out, cost_usd?, unpriced_records}`,
+  added up over the chats `roles.start` made from the role plus its crew
+  copies. Chats are recorded only from this build on.
+- `roles.day_budget`: roles carry `day_budget_usd`. Before each turn, the
+  role's chats are checked together against it. Once they have spent the
+  budget that local day, the turn is refused with `error_kind: budget` and
+  "Role day budget reached · $x of $y". `roles.update` takes it, and 0
+  clears it.
+- `skills.uses`: `skills.personal_read` carries `uses: {count, recent:
+  [{chat, at}]}`. A use is a turn that carried the skill, recorded from this
+  build on.
