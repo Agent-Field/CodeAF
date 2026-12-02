@@ -86,7 +86,12 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 	var buf bytes.Buffer
 	cmd := exec.CommandContext(runCtx, opts.Shell, "-c", command)
 	cmd.Dir = job.Dir
-	cmd.Env = checkEnv(os.Environ())
+	// EVERY PROCESS THE CHECK STARTS ENDS WITH IT, a server it left running
+	// in the background or in a session of its own included: each carries
+	// the step's marker, and the step's end reaps by it.
+	marker := processgroup.NewMarker()
+	defer processgroup.ReapMarked(processgroup.StepMarkerEnv, marker)
+	cmd.Env = append(checkEnv(os.Environ()), processgroup.StepMarkerEnv+"="+marker)
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	processgroup.Configure(cmd)

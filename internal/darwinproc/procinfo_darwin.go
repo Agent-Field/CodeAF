@@ -232,17 +232,24 @@ func Argv(pid int) []string {
 }
 
 func parseProcArgs(raw []byte) []string {
+	argv, _ := splitProcArgs(raw)
+	return argv
+}
+
+// splitProcArgs is the arguments of a kern.procargs2 answer and the bytes
+// after them, where the environment starts.
+func splitProcArgs(raw []byte) ([]string, []byte) {
 	if len(raw) < pidSize {
-		return nil
+		return nil, nil
 	}
 	argc := int(int32(binary.LittleEndian.Uint32(raw)))
 	if argc <= 0 || argc > len(raw)-pidSize {
-		return nil
+		return nil, nil
 	}
 	rest := raw[pidSize:]
 	end := bytes.IndexByte(rest, 0)
 	if end < 0 {
-		return nil
+		return nil, nil
 	}
 	// The kernel pads the executable path with NULs so the arguments start on
 	// a pointer-size boundary of the string area. Skipping every NUL instead
@@ -251,17 +258,41 @@ func parseProcArgs(raw []byte) []string {
 	// is a layout this parser does not know, and it reads as nothing.
 	start := (end + 1 + procArgsAlign - 1) &^ (procArgsAlign - 1)
 	if start > len(rest) || len(bytes.Trim(rest[end+1:start], "\x00")) != 0 {
-		return nil
+		return nil, nil
 	}
 	rest = rest[start:]
 	argv := make([]string, 0, argc)
 	for range argc {
 		end = bytes.IndexByte(rest, 0)
 		if end < 0 {
-			return nil
+			return nil, nil
 		}
 		argv = append(argv, string(rest[:end]))
 		rest = rest[end+1:]
 	}
-	return argv
+	return argv, rest
+}
+
+// HasEnv is whether pid's environment holds entry ("NAME=value") exactly. It
+// answers only that: the environment can hold secrets, and none of it leaves
+// this function.
+func HasEnv(pid int, entry string) bool {
+	if pid <= 0 || entry == "" {
+		return false
+	}
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return false
+	}
+	argv, rest := splitProcArgs(raw)
+	if argv == nil {
+		return false
+	}
+	want := []byte(entry)
+	for _, variable := range bytes.Split(rest, []byte{0}) {
+		if bytes.Equal(variable, want) {
+			return true
+		}
+	}
+	return false
 }

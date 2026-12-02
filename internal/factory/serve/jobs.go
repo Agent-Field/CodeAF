@@ -1581,15 +1581,33 @@ func approvalWords(it factory.Item) string {
 
 // A plain question is answered once. The second writer receives the exact
 // collision copy, even when they did not include a document revision.
+//
+// ONLY A CLICK ON THE QUESTION ALREADY ANSWERED IS THE SECOND WRITER. id names
+// the question the client saw ([api.QuestionID]): the open one goes on to the
+// answer, an answered one is refused with its answer. A blank id, or the
+// job's bare id older clients send, names whichever question is open; it is
+// the second writer when nothing is open or its revision is not the job's.
 func (h *Handler) questionCollision(w http.ResponseWriter, r *http.Request, it factory.Item, id string, exp *api.Expect) bool {
-	if len(it.AnsweredQuestions) == 0 {
+	if len(it.AnsweredQuestions) == 0 || (it.Question != "" && id == api.QuestionID(it)) {
 		return false
 	}
 	q := it.AnsweredQuestions[len(it.AnsweredQuestions)-1]
-	if q.Answer == nil || q.Kind == factory.QKindApprove || q.Kind == factory.QKindAskFirst {
+	if id != "" && !api.IsJobQuestionID(it, id) {
+		found := false
+		for i := len(it.AnsweredQuestions) - 1; i >= 0 && !found; i-- {
+			if it.AnsweredQuestions[i].ID == id {
+				q, found = it.AnsweredQuestions[i], true
+			}
+		}
+		// A question this job never showed is not an answer collision:
+		// [Handler.fresh] and the answer door judge it.
+		if !found && it.Question != "" {
+			return false
+		}
+	} else if it.Question != "" && (exp == nil || exp.Version == nil || *exp.Version == h.withVersion(api.FromItem(it)).Version) {
 		return false
 	}
-	if it.Question != "" && (id == "" || id != fmt.Sprintf("q%d", it.ID)) && (exp == nil || exp.Version == nil || *exp.Version == h.withVersion(api.FromItem(it)).Version) {
+	if q.Answer == nil || q.Kind == factory.QKindApprove || q.Kind == factory.QKindAskFirst {
 		return false
 	}
 	elapsed := max(0, int(h.clock().Sub(q.Answer.At).Seconds()))
