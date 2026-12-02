@@ -47,7 +47,10 @@ type PersonalSkill struct {
 	Source  string   `json:"source"`
 	SkillMD string   `json:"skill_md"`
 	Files   []string `json:"files"`
-	More    bool     `json:"more,omitempty"`
+	// FileSizes is each listed file's size in bytes, keyed by its name in
+	// files. Hello skills.personal_file_sizes.
+	FileSizes map[string]int64 `json:"file_sizes,omitempty"`
+	More      bool             `json:"more,omitempty"`
 }
 
 // PersonalSkillReader reads one skill from the person's own catalog.

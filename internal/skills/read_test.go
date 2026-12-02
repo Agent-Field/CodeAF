@@ -23,4 +23,7 @@ func TestReadListsOnlyTheSkillsOwnFiles(t *testing.T) {
 	if err != nil || got.SkillMD == "" || len(got.Files) != 1 || got.Files[0] != "scripts/run.sh" {
 		t.Fatalf("read = %+v (%v)", got, err)
 	}
+	if got.Sizes["scripts/run.sh"] != 4 || len(got.Sizes) != 1 {
+		t.Fatalf("sizes = %v", got.Sizes)
+	}
 }

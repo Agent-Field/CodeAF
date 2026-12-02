@@ -16,7 +16,9 @@ const MaxListedFiles = 200
 type Contents struct {
 	SkillMD string
 	Files   []string
-	More    bool
+	// Sizes is each listed file's size in bytes, by its name in Files.
+	Sizes map[string]int64
+	More  bool
 }
 
 // Read is the contents of the skill that lives in dir.
@@ -25,7 +27,7 @@ func Read(dir string) (Contents, error) {
 	if err != nil {
 		return Contents{}, err
 	}
-	out := Contents{SkillMD: string(body), Files: []string{}}
+	out := Contents{SkillMD: string(body), Files: []string{}, Sizes: map[string]int64{}}
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == dir {
 			return nil
@@ -48,6 +50,9 @@ func Read(dir string) (Contents, error) {
 			return fs.SkipAll
 		}
 		out.Files = append(out.Files, filepath.ToSlash(rel))
+		if info, ierr := d.Info(); ierr == nil {
+			out.Sizes[filepath.ToSlash(rel)] = info.Size()
+		}
 		return nil
 	})
 	sort.Strings(out.Files)
