@@ -72,7 +72,8 @@ func libraryChangeable(v Viewer, p factory.OrgLibraryPage) bool {
 func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
 	by := factory.NormalizeHandle(p.By)
 	out := api.OrgLibraryPage{ID: p.ID, Title: p.Title, By: by, Mine: by == v.Handle, Changeable: libraryChangeable(v, p),
-		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Links: factory.LibraryLinkCount(p.Body)}
 	if words {
 		out.Body = p.Body
 	}

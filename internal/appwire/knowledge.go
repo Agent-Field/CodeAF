@@ -30,6 +30,8 @@ type KnowledgeHead struct {
 	// chats", and a person can remove it.
 	FromChats bool     `json:"from_chats,omitempty"`
 	Sections  []string `json:"sections"`
+	// Links is how many pages this page links to. Hello knowledge.link_counts.
+	Links int `json:"links"`
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
@@ -157,6 +159,7 @@ type knowledgeFileSearch interface {
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(withFeature(h, FeatureKnowledgeRecallEstimate), FeatureKnowledgeRecallSpans)
+		h = withFeature(h, FeatureKnowledgeLinkCounts)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)

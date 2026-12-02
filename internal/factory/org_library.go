@@ -1,6 +1,9 @@
 package factory
 
-import "time"
+import (
+	"regexp"
+	"time"
+)
 
 // ── AN ORGANIZATION'S LIBRARY ──────────────────────────────────────────────
 //
@@ -39,3 +42,11 @@ type OrgLibraryFrom struct {
 
 // OrgLibrary is every page, by id.
 type OrgLibrary map[string]OrgLibraryPage
+
+var markdownLink = regexp.MustCompile(`\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\s]+[^)]*\)`)
+
+// LibraryLinkCount is how many links a page's Markdown makes: inline
+// [words](target) links and [[page]] links, each counted where it is written.
+func LibraryLinkCount(body string) int {
+	return len(markdownLink.FindAllStringIndex(body, -1))
+}

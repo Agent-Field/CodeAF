@@ -14,6 +14,10 @@ const FeatureOrgKnowledgeRecall = "org.library.recall"
 // FeatureKnowledgeRecallSpans: each recall citation may carry span {start, end, text} in the answer.
 const FeatureKnowledgeRecallSpans = "knowledge.recall_spans"
 
+// FeatureKnowledgeLinkCounts: each knowledge.snapshot page head carries links,
+// how many pages it links to.
+const FeatureKnowledgeLinkCounts = "knowledge.link_counts"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

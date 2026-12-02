@@ -5395,6 +5395,12 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
 | `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
 
+Hello feature `knowledge.link_counts` adds `links` to each `knowledge.snapshot`
+page head: how many pages that page links to (its outgoing links). Hello word
+`org_library_links` adds `links` to each `factory.org_library` and
+`factory.org_library_page` page: how many Markdown links (`[words](target)` and
+`[[page]]`) its words make, counted where they are written, in a list too.
+
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the
 answer words that the citation supports. `start` and `end` count UTF-16 code

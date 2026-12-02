@@ -38,6 +38,8 @@ type OrgLibraryPage struct {
 	Changeable bool   `json:"changeable,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
+	// Links is how many links the page's words make, in a list too.
+	Links int `json:"links"`
 }
 
 // OrgLibraryList is GET /v1/library.
