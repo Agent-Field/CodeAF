@@ -5927,3 +5927,12 @@ and an absent field means unknown.
   draft is unsaved; `skills.create` saves it. A blank skill needs no model:
   `skills.create` with the person's own name, description and markdown. An
   estimate drafts only its own kind: a role estimate cannot draft a skill.
+- `skills.personal_scope`: `skills.catalog` rows carry `new_chats` and
+  `scripts` (`"ask"` or `"disabled"`). `skills.personal_scope_set {name,
+  new_chats, scripts}` returns the row. `new_chats` attaches the skill to
+  every new chat before its first message, and a chat can still take it off.
+  Chats that already hold a message keep their skills. `scripts: "disabled"`
+  tells the agent, with the skill, never to run scripts from the skill's
+  folder. This is an instruction; the shell tool does not block it yet.
+  `"ask"` leaves the skill's scripts under the chat's approval posture.
+  Activation by roles is `roles` work (L07 role skills).

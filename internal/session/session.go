@@ -4345,6 +4345,9 @@ type Agent struct {
 	// carried the moment it exists, and a skill deleted from the shelf stops
 	// being carried without anybody having to tidy this list.
 	attachedSkills []string
+	// skillDefaultsSeen is set once this conversation's first message was
+	// offered the person's new-chat skill defaults (skilldefaults.go).
+	skillDefaultsSeen bool
 
 	// phase is the one stage this agent is holding open and the beat that keeps
 	// saying it while it lasts (phasenews.go). It has a lock of its own rather
