@@ -118,7 +118,7 @@ func (s *Source) followPR(ctx context.Context, owner, repo string, number int, p
 			out.FeedbackTracked = true
 			for _, item := range state.Items {
 				out.FeedbackItems = append(out.FeedbackItems, factory.PRFeedback{ID: item.ID, Revision: item.Revision, Resolved: item.Resolved, External: item.External,
-					Thread: item.Thread, CommentID: item.CommentID, ReplyTo: item.ReplyTo, By: item.By, Association: item.Association, Untrusted: forge.Untrusted(item.Association)})
+					Thread: item.Thread, CommentID: item.CommentID, ReplyTo: item.ReplyTo, By: item.By, Association: item.Association, Untrusted: forge.Untrusted(item.Association), ReviewID: item.ReviewID})
 			}
 		}
 	} else if feedback, ok := s.api.(interface {
@@ -228,7 +228,7 @@ func factoryReviews(in []forge.Review) []factory.PRReview {
 	}
 	out := make([]factory.PRReview, 0, len(in))
 	for _, r := range in {
-		out = append(out, factory.PRReview{By: r.User, State: strings.ToLower(r.State), At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: forge.Untrusted(r.Association)})
+		out = append(out, factory.PRReview{ID: r.ID, By: r.User, State: strings.ToLower(r.State), At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: forge.Untrusted(r.Association)})
 	}
 	return out
 }

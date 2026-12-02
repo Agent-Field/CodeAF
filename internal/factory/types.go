@@ -473,6 +473,9 @@ type PRReview struct {
 	// ([PRFeedback.Untrusted]).
 	Association string `json:",omitempty"`
 	Untrusted   bool   `json:",omitempty"`
+	// ID is the forge's id for the review, which its inline comments name
+	// ([PRFeedback.ReviewID]); zero when not read.
+	ID int64 `json:",omitempty"`
 }
 
 // PRChecks is how that pull request's check runs add up. A zero count is
@@ -519,6 +522,10 @@ type PRFeedback struct {
 	By          string `json:",omitempty"`
 	Association string `json:",omitempty"`
 	Untrusted   bool   `json:",omitempty"`
+	// ReviewID is the review an inline comment was left in, as GitHub names
+	// it ([PRReview.ID]); zero for a conversation comment. A read fact: a
+	// worker's report never sends it.
+	ReviewID int64 `json:",omitempty"`
 }
 
 type PullRequest struct {

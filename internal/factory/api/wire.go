@@ -1320,6 +1320,13 @@ type PRReview struct {
 	// repository; Untrusted says it carries no write access.
 	Association string `json:"association,omitempty"`
 	Untrusted   bool   `json:"untrusted,omitempty"`
+	// Comments is how many inline comments the reviewer left in this review
+	// that the factory reads as feedback (bare thanks, +1 and the factory's
+	// own posts are not counted): present, zero included, only when the
+	// pull request's feedback was read and GitHub named the review; absent
+	// is unknown. A read fact: a worker's report never sends it. Hello word
+	// `factory.pr_review_comments`.
+	Comments *int `json:"comments,omitempty"`
 }
 
 // RuleChecks is what the factory's own two checks found on a job, each

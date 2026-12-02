@@ -810,7 +810,7 @@ func fromPR(pr *factory.PullRequest) *PR {
 		ReadinessKey: pr.ReadinessKey, Conflict: pr.Conflict, Draft: pr.Draft, Number: pr.Number, URL: pr.URL, CI: pr.CI, State: pr.State,
 		MergedBy: pr.MergedBy, ReviewDecision: pr.ReviewDecision, RequiredReviews: pr.Required,
 		Reviews: mapList(pr.Reviews, func(r factory.PRReview) PRReview {
-			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
+			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted, Comments: reviewComments(pr, r)}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
 		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
@@ -1169,6 +1169,28 @@ func withoutReadPRFacts(pr *PR) {
 		pr.CheckRuns[i].StartedAt, pr.CheckRuns[i].CompletedAt = nil, nil
 	}
 	pr.ForgeTitle = ""
+	for i := range pr.Reviews {
+		pr.Reviews[i].Comments = nil
+	}
+	for i := range pr.FeedbackItems {
+		pr.FeedbackItems[i].ReviewID = 0
+	}
+}
+
+// reviewComments counts the inline comments a review left among the pull
+// request's feedback items; nil (unknown) unless that feedback was read and
+// the forge named the review.
+func reviewComments(pr *factory.PullRequest, r factory.PRReview) *int {
+	if r.ID == 0 || !pr.FeedbackTracked {
+		return nil
+	}
+	n := 0
+	for _, f := range pr.FeedbackItems {
+		if f.ReviewID == r.ID {
+			n++
+		}
+	}
+	return &n
 }
 
 func fromActivity(e factory.Event) Activity { return Activity{At: e.At, What: e.What} }

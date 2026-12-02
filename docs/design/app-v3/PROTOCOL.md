@@ -3271,6 +3271,13 @@ zero.
   pages of 5k behind a cursor"). Absent exactly where `planned_files` is for
   want of a finished plan (no plan step, two of them, a plan sent back or not
   finished this round), and for a plan that wrote no words.
+- `factory.pr_review_comments`: each review in `pr.reviews[]` carries
+  `comments`, how many inline comments the reviewer left in that review that
+  the factory reads as feedback ("Sam · commented · 2"); bare thanks, `+1` and
+  the factory's own posts are not counted. Present, zero included, only once
+  the pull request's feedback was read and GitHub named the review; absent is
+  unknown. Each `pr.feedback_items[]` inline item also carries `ReviewID`, the
+  review it was left in. A worker's report never sends either.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:
