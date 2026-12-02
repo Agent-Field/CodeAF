@@ -31,6 +31,8 @@ type RepoInfo struct {
 	// OpenIssues is how many issues alone are open, nil when the forge did
 	// not say; it is never 0 in place of an answer.
 	OpenIssues *int
+	// Language is the forge's primary language for it, "" when unnamed.
+	Language string
 	// Dir is where this machine has it checked out, "" when it does not know;
 	// the floor's stages run only where it is known.
 	Dir string

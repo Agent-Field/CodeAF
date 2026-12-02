@@ -3179,6 +3179,10 @@ runner's newest attach reported them. A worker sends its cores in the
 `X-Codeaf-Worker-Cores` header, so an older factory ignores them. Absent means
 unknown.
 
+An engine whose hello carries `factory.repo_language` sends `language` on each
+`factory.repos` `available` row: GitHub's primary language for that repository
+(`TypeScript`). Absent when GitHub names none or an older factory did not say.
+
 An engine whose hello carries `factory.source_week` sends `week` on the same
 rows: `{start, reads, listed, jobs, waiting}` for the UTC week that starts on
 Monday. `reads` and `listed` count the completed reads and the entries they
