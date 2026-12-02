@@ -66,13 +66,66 @@ func appEntrySeqs(entries []appwire.Entry) map[int64]string {
 func (b *appBackend) SaysEntryMessageSeq() bool { return true }
 
 // entrySeqIDs maps each proven search row of a chat this computer reads
-// locally to its entry id, counted over the whole record exactly as
-// agents.entries counts it. A chat held elsewhere, live or hosted answers
+// locally to its entry id. A chat held elsewhere, live or hosted answers
 // nothing: its rows are not this computer's to prove.
 func (b *appBackend) entrySeqIDs(chat string) map[int64]string {
-	a, err := b.find(chat)
+	entries, err := b.localEntryShapes(chat)
 	if err != nil {
 		return nil
+	}
+	return appEntrySeqs(entries)
+}
+
+
+// EntriesAround is the agents.entries page that holds around: up to half the
+// limit of the entries after it, and older ones before it, read through the
+// same paging as every other page, so it carries what a before page carries
+// and nothing a before page would not. It reads chats this computer holds
+// locally; around must be an entry id of the transcript.
+func (b *appBackend) EntriesAround(chat, around string, limit int) (appwire.EntriesResult, error) {
+	ids, err := b.entryIDs(chat)
+	if err != nil {
+		return appwire.EntriesResult{}, err
+	}
+	at := -1
+	for i, id := range ids {
+		if id == around {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return appwire.EntriesResult{}, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", around)
+	}
+	cursor, after := "", false
+	if next := at + limit/2 + 1; next < len(ids) {
+		cursor, after = ids[next], true
+	}
+	page, err := b.EntriesWithFallback(chat, cursor, limit)
+	page.After = after
+	return page, err
+}
+
+// entryIDs is a local chat's transcript entry ids, oldest first.
+func (b *appBackend) entryIDs(chat string) ([]string, error) {
+	entries, err := b.localEntryShapes(chat)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(entries))
+	for i, entry := range entries {
+		ids[i] = entry.ID
+	}
+	return ids, nil
+}
+
+// localEntryShapes is a chat's transcript entries with their ids and search
+// rows, counted over the whole record exactly as agents.entries counts them,
+// for a chat this computer holds locally.
+func (b *appBackend) localEntryShapes(chat string) ([]appwire.Entry, error) {
+	a, err := b.find(chat)
+	if err != nil {
+		return nil, err
 	}
 	var transcript string
 	var at time.Time
@@ -86,15 +139,15 @@ func (b *appBackend) entrySeqIDs(chat string) map[int64]string {
 		}
 	})
 	if elsewhere || transcript == "" {
-		return nil
+		return nil, appwire.Errorf(appwire.CodeBadParams, "this reads a chat this computer holds")
 	}
-	var out map[int64]string
-	_ = appRecords.WithRecord(transcript, func(record session.Record) error {
+	var entries []appwire.Entry
+	err = appRecords.WithRecord(transcript, func(record session.Record) error {
 		items, _ := appRecordPlaced(record)
-		entries, from := appEntryShapes(chat, items, at, marks)
+		var from []int
+		entries, from = appEntryShapes(chat, items, at, marks)
 		appStampMessageSeqs(chat, entries, from, items)
-		out = appEntrySeqs(entries)
 		return nil
 	})
-	return out
+	return entries, appEntriesBusy(err)
 }

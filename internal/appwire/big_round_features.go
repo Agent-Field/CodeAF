@@ -78,10 +78,21 @@ const FeatureEntryMessageSeq = "agents.entry_message_seq"
 // FeatureSearchMessageEntry says search.all message hits carry [Hit.Entry].
 const FeatureSearchMessageEntry = "search.message_entry"
 
+// FeatureEntriesAround says agents.entries takes around.
+const FeatureEntriesAround = "agents.entries_around"
+
+// ChatEntryAroundReader reads the page around one entry of a chat.
+type ChatEntryAroundReader interface {
+	EntriesAround(id, around string, limit int) (EntriesResult, error)
+}
+
 // EntryMessageSeqSayer is an engine whose entries carry [Entry.MessageSeq].
 type EntryMessageSeqSayer interface{ SaysEntryMessageSeq() bool }
 
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
+	if _, ok := e.(ChatEntryAroundReader); ok {
+		hello = withFeature(hello, FeatureEntriesAround)
+	}
 	if m, ok := e.(EntryMessageSeqSayer); ok && m.SaysEntryMessageSeq() {
 		hello = withFeature(hello, FeatureEntryMessageSeq)
 		hello = withFeature(hello, FeatureSearchMessageEntry)

@@ -565,6 +565,18 @@ var methods = map[string]method{
 		if p.Limit == 0 || p.Limit > MaxEntries {
 			p.Limit = MaxEntries
 		}
+		if strings.TrimSpace(p.Around) != "" {
+			if p.Before != "" {
+				return nil, Errorf(CodeBadParams, "agents.entries takes before or around, not both")
+			}
+			reader, ok := e.(ChatEntryAroundReader)
+			if !ok {
+				return nil, Errorf(CodeBadParams, "this engine cannot read around an entry")
+			}
+			result, err := reader.EntriesAround(p.ID, strings.TrimSpace(p.Around), p.Limit)
+			result.Entries = nonNil(result.Entries)
+			return &result, err
+		}
 		if reader, ok := e.(ChatEntryPageReader); ok {
 			result, err := reader.EntriesWithFallback(p.ID, p.Before, p.Limit)
 			result.Entries = nonNil(result.Entries)
@@ -918,6 +930,10 @@ type (
 		ID     string `json:"id"`
 		Before string `json:"before"`
 		Limit  int    `json:"limit"`
+		// Around is an entry id: the page holds that entry with up to half
+		// the limit of the entries after it, and older ones before. Hello
+		// word `agents.entries_around`.
+		Around string `json:"around,omitempty"`
 	}
 	AgentsResult struct {
 		Agents []Agent `json:"agents"`
@@ -929,6 +945,8 @@ type (
 		// page could not be read and this page came from the retained journal.
 		RemoteHead    string `json:"remote_head,omitempty"`
 		LocalFallback bool   `json:"local_fallback,omitempty"`
+		// After says newer entries follow an around page.
+		After bool `json:"after,omitempty"`
 	}
 	TurnResult struct {
 		Turn uint64 `json:"turn"`
