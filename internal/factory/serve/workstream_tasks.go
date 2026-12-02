@@ -177,6 +177,12 @@ func (h *Handler) readTasks(r *http.Request, ws factory.OrgWorkstream) ([]factor
 		if usd > 0 && !math.IsInf(usd, 0) {
 			t.SpendUSD = &usd
 		}
+		t.Repo = ""
+		if n := taskJob(*t); n > 0 {
+			if job, ok := jobs[n]; ok {
+				t.Repo = factory.RepoOf(job)
+			}
+		}
 	}
 
 	slices.SortStableFunc(out, func(a, b factory.WorkstreamTask) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
@@ -1321,4 +1327,13 @@ func rewaitOn(ch factory.TaskChange, id string) string {
 		return on
 	}
 	return ch.Task.Title
+}
+
+// taskJob is the Factory job that does t: the job a task stands for, or the
+// job its doer names.
+func taskJob(t factory.WorkstreamTask) int {
+	if n, ok := factory.IsJobTask(t.ID); ok {
+		return n
+	}
+	return t.DoneBy.Job
 }

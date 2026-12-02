@@ -107,6 +107,10 @@ const FeatureOrgWorkstreamRequests = "org_workstream_requests"
 // (person|everyone|none), from the same check request delivery uses.
 const FeatureRequestRecipient = "request_recipient"
 
+// FeatureTaskRepo: organization task reads carry repo, the repository the
+// task's Factory job works in.
+const FeatureTaskRepo = "task_repo"
+
 // OrgTaskRequestParams is a request into ws: a title, the words, and the task
 // of the caller's own it came from (from_ws, from_task), which gains one line.
 type OrgTaskRequestParams struct {
@@ -319,6 +323,7 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDelete)
 		hello = withFeature(hello, FeatureOrgWorkstreamRequests)
 		hello = withFeature(hello, FeatureRequestRecipient)
+		hello = withFeature(hello, FeatureTaskRepo)
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)
 		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
 		hello = withFeature(hello, FeatureAfiTurnEffects)

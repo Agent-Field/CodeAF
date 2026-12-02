@@ -541,10 +541,14 @@ type WorkstreamTask struct {
 	Following     bool               `json:"following,omitempty"`
 	FollowUpdates *TaskFollowUpdates `json:"follow_updates,omitempty"`
 	SpendUSD      *float64           `json:"spend_usd,omitempty"`
-	DoneBy        TaskDoneBy         `json:"done_by"`
-	CameFrom      TaskCameFrom       `json:"came_from"`
-	State         string             `json:"state"`
-	StateReason   string             `json:"state_reason,omitempty"`
+	// Repo is the repository the task's Factory job works in (owner/name),
+	// filled when tasks are read and never kept (EW7: Everything counts by
+	// repository). Absent for a task no job does.
+	Repo        string       `json:"repo,omitempty"`
+	DoneBy      TaskDoneBy   `json:"done_by"`
+	CameFrom    TaskCameFrom `json:"came_from"`
+	State       string       `json:"state"`
+	StateReason string       `json:"state_reason,omitempty"`
 	// Step is where a Factory task's job is, "Step 4 of 4, Review"; absent on
 	// every other task and on a job that is not running or waiting.
 	Step      string       `json:"step,omitempty"`

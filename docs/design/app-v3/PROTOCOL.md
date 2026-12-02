@@ -5697,3 +5697,14 @@ calendar event IDs and times for the current day in the configured timezone.
   Work already leased may settle costs after reaching a cap. A stop-only
   lease can still carry an external cancellation and accepts an empty
   acknowledgment through the worker done endpoint.
+
+## Work lane engine additions (Design 2)
+
+Task repository (hello `task_repo`, EW7). Every organization task read
+(`factory.org_workstream_tasks`, `factory.org_work_home_get`, overview) carries
+`repo` ("owner/name") when a Factory job does the task: the job a task stands
+for, or the job named by `done_by.job`. It is filled on read and never stored.
+`factory.org_work_home_get` lists every task of every open project the caller is
+in, unpaged; `truncated` stays absent, so the desk may count alternatives
+(another repository, another date range over `created_at`, `updated_at` or
+`done_at`) from the rows it holds.
