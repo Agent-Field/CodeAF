@@ -23,6 +23,7 @@ import (
 //	orders.events                       OrgOrderParams       -> OrgOrderEvents GET /v1/workstreams/{id}/orders/{oid}/events
 //	factory.org_workstream_order_delete  OrgOrderParams       -> Empty      DELETE /v1/workstreams/{id}/orders/{oid}
 //	factory.org_workstream_order_run     OrgOrderRunParams    -> OrgTask    POST   /v1/workstreams/{id}/orders/{oid}/run  If-Match: rev
+//	factory.org_workstream_order_send_to_team OrgOrderTeamSendParams -> OrgTeamStatusSent POST /v1/workstreams/{id}/tasks/{task}/send_to_team
 //
 // Under org_order_edit, create takes `on` (false makes a copy that is kept
 // switched off, in one write) and update takes the order's words and
@@ -53,6 +54,23 @@ const FeatureOrgOrderCITrigger = "org_order_ci_trigger"
 
 // FeatureOrgOrderRunNow advertises factory.org_workstream_order_run.
 const FeatureOrgOrderRunNow = "org_order_run_now"
+
+// FeatureOrgOrderTeamSend advertises factory.org_workstream_order_send_to_team:
+// a person sends the reviewed status a standing order's done run drafted to
+// the members of the team that owns the workstream, as an Inbox item.
+const FeatureOrgOrderTeamSend = "org_order_team_send"
+
+// OrgOrderTeamSendParams names the run's task and the words the person
+// approved.
+type OrgOrderTeamSendParams struct {
+	OrgConn
+	WS   string `json:"ws"`
+	Task string `json:"task"`
+	Text string `json:"text"`
+}
+
+// OrgTeamStatusSent is the server's answer: {team, sent_to, already_sent}.
+type OrgTeamStatusSent = api.TeamStatusSent
 
 // OrgOrderRunParams names the order and the rev its per-run budget was read at.
 type OrgOrderRunParams struct {
@@ -157,7 +175,7 @@ func withFactoryOrgOrdersFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(withFeature(hello, FeatureOrgWorkstreamOrders), FeatureOrgOrderTrust)
 		hello = withFeature(withFeature(hello, FeatureOrgOrderEdit), FeatureOrgOrderRunNow)
-		hello = withFeature(hello, FeatureOrgOrderCITrigger)
+		hello = withFeature(withFeature(hello, FeatureOrgOrderCITrigger), FeatureOrgOrderTeamSend)
 	}
 	return hello
 }
@@ -248,6 +266,21 @@ func init() {
 			return OrgRequest{}, err
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/run", IfMatch: rev}, nil
+	})
+	methods["factory.org_workstream_order_send_to_team"] = orgMethod[OrgOrderTeamSendParams, OrgTeamStatusSent]("factory.org_workstream_order_send_to_team", func(p OrgOrderTeamSendParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.WS)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		task, err := orgSegment("task", p.Task)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		text := strings.TrimSpace(p.Text)
+		if text == "" || len(text) > 32<<10 {
+			return OrgRequest{}, Errorf(CodeBadParams, "the status is 1 to 32768 bytes")
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/tasks/" + url.PathEscape(task) + "/send_to_team", Body: api.TeamStatusSend{Text: text}}, nil
 	})
 	methods["factory.org_workstream_order_delete"] = orgMethod[OrgOrderParams, Empty]("factory.org_workstream_order_delete", func(p OrgOrderParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)
