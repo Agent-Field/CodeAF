@@ -64,6 +64,9 @@ type FactoryJiraStatus struct {
 	// Reads is the factory's earlier reads of Jira, newest first, at most
 	// twenty ([FeatureFactoryJiraReads]). Absent before the first read.
 	Reads []FactorySourceRead `json:"reads,omitempty"`
+	// Replies is which moments the factory writes back on a ticket
+	// ([FeatureFactoryJiraReplies]); present while connected.
+	Replies *FactoryJiraReplies `json:"replies,omitempty"`
 }
 
 // FeatureFactoryJiraReads is announced in hello when factory.jira_status
@@ -96,6 +99,9 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryJira); ok {
 		hello = withFeature(hello, FeatureFactoryJira)
 		hello = withFeature(hello, FeatureFactoryJiraReads)
+	}
+	if _, ok := e.(FactoryJiraReplier); ok {
+		hello = withFeature(hello, FeatureFactoryJiraReplies)
 	}
 	return hello
 }

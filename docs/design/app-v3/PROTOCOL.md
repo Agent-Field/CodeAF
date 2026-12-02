@@ -879,6 +879,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.jira_connect` | `in.FactoryJiraConnectParams` | `FactoryJiraStatus` |
 | `factory.jira_disconnect` | `in.FactoryRef` | `FactoryJiraStatus` |
 | `factory.jira_status` | `in.FactoryRef` | `FactoryJiraStatus` |
+| `factory.jira_replies_set` | `in.FactoryJiraRepliesSetParams` | `FactoryJiraStatus` |
 | `factory.library` | `in.FactoryRef` | `FactoryLibrary` |
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
@@ -967,6 +968,18 @@ many new jobs those made; `error` is what went wrong, redacted, and a read
 that worked but refused a ticket is `ok` with an `error`. Absent before the
 first read. Connecting again or disconnecting clears it with the rest of the
 read health.
+
+`factory.jira_replies` (hello word): while connected, `factory.jira_status`
+carries `replies: {pr_opened, merged, needs_person}`, which moments the
+factory comments on a ticket a job came from (the pull request's link, its
+merge, and the job's words when it stops for a person). All are true for a
+new connection. `factory.jira_replies_set {factory, pr_opened, merged,
+needs_person}` keeps all three at once; each is required (`bad_params`
+otherwise). It answers the status. A factory not connected is `conflict`;
+one that is not this machine's is `not_found`. Connecting again keeps the
+setting, disconnecting forgets it. A moment turned off writes nothing on the
+ticket and never changes the job. The factory does not move a ticket's
+status or comment on a refusal.
 
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,

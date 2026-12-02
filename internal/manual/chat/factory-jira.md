@@ -90,7 +90,7 @@ Jira's priority becomes the factory's, which orders the queue:
 
 Any other priority name (a site's own scheme) is no priority. A routing rule that names a `priority` replaces Jira's on the jobs it routes; a priority a person set on the job stays.
 
-## Jira comment with the PR link — what codeaf writes back on the ticket
+## Jira comment with the PR link — what codeaf writes back on the ticket, turning a comment off
 
 The factory answers on the ticket a job came from:
 
@@ -103,13 +103,21 @@ Jira: codeaf does not change a ticket's status, assignee, fields or labels,
 and does not close it. A failed comment never fails the job. A factory that
 has been disconnected comments nothing.
 
+Each of the three moments can be turned off on its own (pull request link,
+merge, needs a person); all are on for a new connection. A moment turned off
+writes nothing on the ticket and changes nothing about the job. Connecting
+again with a new query or token keeps the choice; disconnecting forgets it.
+
 ## disconnect Jira and check the Jira connection — status, last read, last error
 
 `factory.jira_status` answers whether the factory is connected, the site, the
 email, the query, the account's name, when Jira was last read without an
 error (`last_read`), and what the last failed read said (`last_error`, cleared
 by the next good read). It never carries the token. An engine that serves
-these methods says `factory.jira` in its hello.
+these methods says `factory.jira` in its hello. It also lists the last 20
+reads (`reads`: when, whether the read worked, how many tickets it found and
+how many new jobs they made, and any error) and which moments are written
+back (`replies`).
 
 `factory.jira_disconnect` forgets the token, the site and the query, and
 stops the Jira read at once; the jobs already made from tickets stay as they
