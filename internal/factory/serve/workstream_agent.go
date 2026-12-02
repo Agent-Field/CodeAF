@@ -197,9 +197,12 @@ type wsAgent struct {
 	loaded    bool
 	entries   []api.AgentEntry
 	seq       int
-	state     api.AgentState
-	cancel    context.CancelFunc
-	done      <-chan struct{}
+	// messages counts every person and agent line in the file, past the
+	// entries kept in memory ([chatMessageCount]).
+	messages int
+	state    api.AgentState
+	cancel   context.CancelFunc
+	done     <-chan struct{}
 }
 
 // runEnded checks the run's final signal because idle is set before the
@@ -320,7 +323,7 @@ func (h *Handler) agentOfLocked(s agentSeat) *wsAgent {
 		if _, err := os.Stat(path); s.chat == "" && errors.Is(err, os.ErrNotExist) {
 			h.seedFromShared(s, path)
 		}
-		a.entries, a.seq = readAgentEntries(path)
+		a.entries, a.seq, a.messages = readAgentEntriesCounted(path)
 	}
 	return a
 }
@@ -357,13 +360,19 @@ func (h *Handler) seedFromShared(s agentSeat, path string) {
 // readAgentEntries reads a conversation file, keeping the newest lines. A
 // line that does not parse (a write cut by a crash) is skipped.
 func readAgentEntries(path string) ([]api.AgentEntry, int) {
+	out, seq, _ := readAgentEntriesCounted(path)
+	return out, seq
+}
+
+// readAgentEntriesCounted is [readAgentEntries] with the file's message count.
+func readAgentEntriesCounted(path string) ([]api.AgentEntry, int, int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0
+		return nil, 0, 0
 	}
 	defer f.Close()
 	var out []api.AgentEntry
-	seq := 0
+	seq, messages := 0, 0
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	for scan.Scan() {
@@ -375,6 +384,7 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 		if e.Kind == afiRetentionCursor {
 			continue
 		}
+		messages += chatMessageCount([]api.AgentEntry{e})
 		out = append(out, e)
 		if len(out) > 2*agentEntriesKept {
 			out = slices.Clone(out[len(out)-agentEntriesKept:])
@@ -383,7 +393,7 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 	if len(out) > agentEntriesKept {
 		out = out[len(out)-agentEntriesKept:]
 	}
-	return out, seq
+	return out, seq, messages
 }
 
 // addAgentEntry keeps one line of s's conversation, on disk and in memory,
@@ -394,6 +404,7 @@ func (h *Handler) addAgentEntry(s agentSeat, e api.AgentEntry) api.AgentEntry {
 	a.seq++
 	e.Seq = a.seq
 	e.At = h.clock().UTC().Format(time.RFC3339Nano)
+	a.messages += chatMessageCount([]api.AgentEntry{e})
 	a.entries = append(a.entries, e)
 	if len(a.entries) > agentEntriesKept {
 		a.entries = slices.Clone(a.entries[len(a.entries)-agentEntriesKept:])

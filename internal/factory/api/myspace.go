@@ -77,6 +77,9 @@ type AgentChat struct {
 	Crew        bool                 `json:"crew,omitempty"`
 	// LiveTool is the latest reported tool in the caller's active turn.
 	LiveTool string `json:"live_tool,omitempty"`
+	// MessageCount is the chat's messages: what the person asked and what the
+	// agent answered, not its steps or notes. Hello org_chat_message_count.
+	MessageCount int `json:"message_count"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own

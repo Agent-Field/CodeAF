@@ -1461,7 +1461,10 @@ people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing i
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
 removes a person, their space goes to the heir as one private workstream named
-"<handle>'s space". `factory.org_workstream_chats {id}` `GET .../chats` lists the
+"<handle>'s space". Hello `org_chat_message_count` adds `message_count` to each
+own chat row: the person's messages and the agent's answers in the whole
+conversation, without steps, notes or proposed cards.
+`factory.org_workstream_chats {id}` `GET .../chats` lists the
 caller's own chats in a workstream (`{chats: [{id, title, state, created_at,
 updated_at}]}`, newest first) and, metadata only, the chats of others that the
 caller may view (`others: [{id, workstream, title, owner, owner_name?, state,
