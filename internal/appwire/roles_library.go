@@ -14,7 +14,18 @@ type RoleSetup struct {
 	Posture   string   `json:"posture,omitempty"`
 	Folder    string   `json:"folder,omitempty"`
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+	// Skills are the skills (skills.catalog names) a chat started from the
+	// role turns on (hello role_skills).
+	Skills []string `json:"skills,omitempty"`
 }
+
+// FeatureRoleSkills says a role carries skills: roles.create and
+// roles.update take skills, roles read them back, and roles.start turns
+// them on in the new chat.
+const FeatureRoleSkills = "role_skills"
+
+// RoleSkillsMost bounds the skills one role turns on.
+const RoleSkillsMost = 32
 
 type RoleCreate struct {
 	Name         string `json:"name"`
@@ -33,6 +44,8 @@ type RolePatch struct {
 	Folder       *string `json:"folder,omitempty"`
 	// Zero clears a saved cap. Positive amounts set one.
 	BudgetUSD *float64 `json:"budget_usd,omitempty"`
+	// Skills replaces the role's skills; an empty list clears them.
+	Skills *[]string `json:"skills,omitempty"`
 }
 
 type RoleStart struct {
@@ -58,6 +71,7 @@ type RoleLibrary interface {
 func withRoleLibraryFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(RoleLibrary); ok {
 		h = withFeature(h, FeatureRoleLibrary)
+		h = withFeature(h, FeatureRoleSkills)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)
@@ -79,6 +93,14 @@ func (s RoleSetup) Check() error {
 	}
 	if s.BudgetUSD != nil && (*s.BudgetUSD <= 0 || math.IsNaN(*s.BudgetUSD) || math.IsInf(*s.BudgetUSD, 0)) {
 		return Errorf(CodeBadParams, "budget_usd must be positive")
+	}
+	if len(s.Skills) > RoleSkillsMost {
+		return Errorf(CodeBadParams, "a role turns on at most %d skills", RoleSkillsMost)
+	}
+	for _, name := range s.Skills {
+		if !plainText(name, SkillNameMax) {
+			return Errorf(CodeBadParams, "each skill is a name of 1–%d bytes on one line", SkillNameMax)
+		}
 	}
 	return nil
 }

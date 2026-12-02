@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,6 +55,27 @@ func (b *appBackend) checkedRoleSetup(set appwire.RoleSetup) (appwire.RoleSetup,
 	}
 	if set.Posture != "" {
 		set.Posture, _ = appwire.AppApprovalPosture(set.Posture)
+	}
+	if len(set.Skills) > 0 {
+		known := map[string]string{}
+		rows, err := b.SkillCatalog()
+		if err != nil {
+			return set, err
+		}
+		for _, row := range rows {
+			known[strings.ToLower(row.Name)] = row.Name
+		}
+		var names []string
+		for _, name := range set.Skills {
+			canon, ok := known[strings.ToLower(strings.TrimSpace(name))]
+			if !ok {
+				return set, appwire.Errorf(appwire.CodeBadParams, "there is no skill %s", strings.TrimSpace(name))
+			}
+			if !slices.Contains(names, canon) {
+				names = append(names, canon)
+			}
+		}
+		set.Skills = names
 	}
 	if set.Folder = strings.TrimSpace(set.Folder); set.Folder != "" {
 		folder, err := engineWorkspace(set.Folder)
@@ -145,6 +167,11 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	if err != nil {
 		return appwire.Agent{}, err
 	}
+	// The role's skills are on before its first message is read. A skill
+	// removed since the role was saved is passed over; the chat starts.
+	for _, name := range role.Skills {
+		_, _ = b.SetSkill(appwire.SkillSetParams{Agent: agent.ID, Name: name, On: true})
+	}
 	launch()
 	return agent, nil
 }
@@ -220,5 +247,8 @@ func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
 		if *p.BudgetUSD == 0 {
 			r.BudgetUSD = nil
 		}
+	}
+	if p.Skills != nil {
+		r.Skills = append([]string(nil), (*p.Skills)...)
 	}
 }

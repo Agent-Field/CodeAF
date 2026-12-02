@@ -232,7 +232,7 @@ func (d *Doors) prepareLaunch(ctx context.Context, it factory.Item) (launchRules
 		readErr, unread = err, err != nil
 		copied, decide = f.Copy, true
 	}
-	return launchRules{house: house, model: spending.DefaultModel, file: file, copied: copied, readErr: readErr, unread: unread, decide: decide}, nil
+	return launchRules{house: house, model: spending.ModelFor(it.Repo), file: file, copied: copied, readErr: readErr, unread: unread, decide: decide}, nil
 }
 
 func (start launchRules) apply(it *factory.Item, now time.Time) {

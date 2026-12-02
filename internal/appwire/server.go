@@ -203,7 +203,6 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFeature(hello, FeatureAgentEffortRungs)
 	hello = withCollectionsFeature(hello, engine)
 	hello = withKnowledgeFeature(hello, engine)
-	hello = withCompetenceMapsFeature(hello, engine)
 	hello = withRoleLibraryFeature(hello, engine)
 	hello = withMessageReadsFeature(hello, engine)
 	hello = withEntryAuthorFeature(hello, engine)
@@ -296,6 +295,8 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryForemanOpenFeature(hello, engine)
 	hello = withFactoryForemanFreshFeature(hello, engine)
 	hello = withFactoryJobProtectedFeature(hello, engine)
+	hello = withFactoryClaimRoundFeature(hello, engine)
+	hello = withCompetenceGridFeature(hello, engine)
 	hello = withFactoryEffortModelsFeature(hello, engine)
 	hello = withFactoryUsageFeature(hello, engine)
 	hello = withFactoryEstimateFeature(hello, engine)
@@ -319,6 +320,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryAgentFieldFeature(hello, engine)
 	hello = withFactoryAgentFieldTriggersFeature(hello, engine)
 	hello = withFactoryRefreshFeature(hello, engine)
+	hello = withWork2Features(hello, engine)
 	hello = withFactoryLocalFeature(hello, engine)
 	hello = withFactorySetupContinueFeature(hello, engine)
 	hello = withFactorySetupGitHubFeature(hello, engine)
@@ -529,6 +531,9 @@ var methods = map[string]method{
 		if p.Org != "" {
 			if _, ok := e.(HostedChats); !ok {
 				return nil, Errorf(CodeUnknownMethod, "this engine does not serve organization chats")
+			}
+			if len(p.Reads) > 0 {
+				return nil, Errorf(CodeBadParams, "reads go with a chat on this computer")
 			}
 		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err

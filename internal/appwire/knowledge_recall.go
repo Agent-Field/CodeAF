@@ -11,6 +11,9 @@ import (
 const FeatureKnowledgeRecallEstimate = "knowledge.recall_estimate"
 const FeatureOrgKnowledgeRecall = "org.library.recall"
 
+// FeatureKnowledgeRecallSpans: each recall citation may carry span {start, end, text} in the answer.
+const FeatureKnowledgeRecallSpans = "knowledge.recall_spans"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

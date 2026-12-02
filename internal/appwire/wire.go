@@ -368,12 +368,11 @@ type Task struct {
 	Program string `json:"program,omitempty"`
 	Ending  string `json:"ending,omitempty"`
 	Branch  string `json:"branch,omitempty"`
-	// BaseBranch is the branch Branch was cut from and lands on; RunsOn the
-	// computer the task ran on, by name, absent for this one; Commits how
+	// BaseBranch is the branch Branch was cut from and lands on; Commits how
 	// many commits Branch made since it was cut, on a page read (hello
-	// tasks.branch_facts). Absent is unknown for each.
+	// tasks.branch_facts). Absent is unknown for each. The computer it runs
+	// on is RunsOn (hello tasks.runs_on).
 	BaseBranch string `json:"base_branch,omitempty"`
-	RunsOn     string `json:"runs_on,omitempty"`
 	Commits    *int   `json:"commits,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
@@ -382,6 +381,20 @@ type Task struct {
 	// so whatever an app keeps under it (a writer's lease) is the app's to let
 	// go. Absent when the agent has no DID.
 	Worker string `json:"worker,omitempty"`
+	// RunsOn is the computer the task's work runs on, by name (hello
+	// tasks.runs_on): this computer, a paired computer it was placed on, or
+	// the computer that took it elsewhere. Absent when unknown.
+	RunsOn *TaskRunsOn `json:"runs_on,omitempty"`
+}
+
+// FeatureTasksRunsOn says task rows carry runs_on.
+const FeatureTasksRunsOn = "tasks.runs_on"
+
+// TaskRunsOn names where a task runs. Here says it is this engine's own
+// computer.
+type TaskRunsOn struct {
+	Name string `json:"name"`
+	Here bool   `json:"here,omitempty"`
 }
 
 // TaskSource is [workgraph.TaskSource]: one spelling on both wires.
@@ -1304,7 +1317,14 @@ type CreateAsk struct {
 	// acting for the person names itself, such as "afi:<agent id>"
 	// ([CheckCreatedBy]).
 	CreatedBy string `json:"created_by,omitempty"`
+	// Reads is what the app read for the first message's references, kept on
+	// the first entry exactly as agents.send keeps its reads. Personal chats
+	// only. Hello agents.create.reads.
+	Reads []MessageRead `json:"reads,omitempty"`
 }
+
+// FeatureAgentsCreateReads says agents.create takes reads for its first message.
+const FeatureAgentsCreateReads = "agents.create.reads"
 
 // CreatedByPerson is the origin of work the person started themselves.
 const CreatedByPerson = "person"

@@ -38,6 +38,8 @@ type accessSession struct {
 	refreshExpires time.Time
 	githubExpired  bool
 	profile        *api.Profile
+	// network is the coarse network of the newest request ([coarseNetwork]).
+	network string
 	// credGen is the password account's generation the session was made
 	// under (tokens.Account.Gen); a password person's session dies when the
 	// account's generation moves past it. Zero for a GitHub session.
@@ -214,6 +216,9 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 	// Every use of the session is the person being here.
 	previousSeen := session.lastSeen
 	session.lastSeen = h.now()
+	if network := coarseNetwork(clientOf(r).addr); network != "" {
+		session.network = network
+	}
 	// Use moves the idle end forward, never past the absolute one. It is
 	// written with lastSeen, so at most once a minute.
 	if next := session.lastSeen.Add(accessSessionTTL); next.After(session.expires) {

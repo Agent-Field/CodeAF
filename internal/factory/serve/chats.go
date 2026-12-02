@@ -178,6 +178,18 @@ func (h *Handler) chatTouched(s agentSeat, text string) {
 	_ = writeChatMeta(dir, m)
 }
 
+// chatMessageCount is a conversation's messages: the person's and the agent's
+// answers, never its steps, notes or proposed cards.
+func chatMessageCount(entries []api.AgentEntry) int {
+	n := 0
+	for _, e := range entries {
+		if e.Kind == api.AgentEntryPerson || e.Kind == api.AgentEntryAgent {
+			n++
+		}
+	}
+	return n
+}
+
 // myChats are person's chats in ws, newest change first.
 func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentChat {
 	out := []api.AgentChat{}
@@ -200,12 +212,13 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		h.agentDesk.mu.Lock()
 		agent := h.agentOfLocked(agentSeat{ws, person, e.Name()})
 		state := agent.state.State
+		messages := agent.messages
 		var liveTool string
 		if includeLiveTool {
 			liveTool = liveChatTool(agent)
 		}
 		h.agentDesk.mu.Unlock()
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)

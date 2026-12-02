@@ -109,37 +109,6 @@ func (b *appBackend) CompetenceMap(p appwire.CompetenceMapParams) (appwire.Compe
 	return readCompetenceMap(competenceReader(), p.Model, p.Scope)
 }
 
-// CompetenceMaps is every model's map under one scope, read with the same
-// reader the single map uses.
-func (b *appBackend) CompetenceMaps(p appwire.CompetenceMapsParams) (appwire.CompetenceMaps, error) {
-	return readCompetenceMaps(competenceReader(), p.Scope)
-}
-
-func readCompetenceMaps(reader competence.Reader, scope string) (appwire.CompetenceMaps, error) {
-	out := appwire.CompetenceMaps{Scope: scope, Maps: []appwire.CompetenceMap{}}
-	first, err := readCompetenceMap(reader, "", scope)
-	if err != nil {
-		return out, err
-	}
-	out.Omitted = first.Omitted.Models
-	for i, m := range first.Models {
-		if i >= appwire.CompetenceMapsMost {
-			out.Omitted += len(first.Models) - i
-			break
-		}
-		if m.ID == first.Model {
-			out.Maps = append(out.Maps, first)
-			continue
-		}
-		read, err := readCompetenceMap(reader, m.ID, scope)
-		if err != nil {
-			return out, err
-		}
-		out.Maps = append(out.Maps, read)
-	}
-	return out, nil
-}
-
 func (b *appBackend) CompetenceEvidence(p appwire.CompetenceEvidenceParams) (appwire.CompetenceEvidence, error) {
 	return readCompetenceEvidence(competenceReader(), p)
 }

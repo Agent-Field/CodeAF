@@ -553,7 +553,7 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			r.Model, moved = next, true
 		}
 		applyRolePatch(r, p)
-		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil {
+		if p.Effort != nil || p.Posture != nil || p.Folder != nil || p.BudgetUSD != nil || p.Skills != nil {
 			setup, err := b.checkedRoleSetup(r.RoleSetup)
 			if err != nil {
 				return err

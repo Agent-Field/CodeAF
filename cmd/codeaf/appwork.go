@@ -23,6 +23,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"sync/atomic"
 	"time"
 
@@ -254,6 +257,7 @@ func appTaskOf(agent string, notice *session.TaskNotice, proposal bool, phase st
 		Irreversible: notice.Irreversible, YourCall: state == appwire.TaskUnverified,
 		Result: redact.Secrets(strings.TrimSpace(notice.Result)), Files: appFiles(notice.Changed), SpentUSD: appFigure(notice.CostUSD),
 		Worker: strings.TrimSpace(notice.Worker), Waiting: redact.Secrets(notice.WaitingWords()),
+		RunsOn: appTaskRunsOn(notice),
 	}
 	if notice.RetriedAs != 0 {
 		task.RetriedAs = appTaskID(agent, notice.RetriedAs)
@@ -367,7 +371,7 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	task.Model, task.StartedBy = view.Model, view.Origin
 	task.Source, task.Dismissed = appSourceOf(view.Source), view.Dismissed
 	task.Program, task.Ending, task.Branch = view.RunProgram, view.Ending, view.Branch
-	task.BaseBranch, task.RunsOn, task.Commits = view.BaseBranch, view.Computer, view.Commits
+	task.BaseBranch, task.Commits = view.BaseBranch, view.Commits
 	if !view.FinishedAt.IsZero() && (task.State == appwire.TaskDone || task.State == appwire.TaskFailed) {
 		ended := view.FinishedAt
 		task.FinishedAt = &ended
@@ -733,6 +737,9 @@ func (b *appBackend) GetTask(id string) (appwire.TaskPage, error) {
 		for _, f := range view.FileChanges {
 			page.Files = append(page.Files, appwire.FileChange{Path: f.Path, Add: f.Added, Del: f.Removed, Change: f.Change, OldPath: f.From})
 		}
+	}
+	for _, e := range view.Timeline {
+		page.Timeline = append(page.Timeline, appwire.TaskTimelineEntry{Phase: e.Phase, At: e.At, Round: e.Round, Rounds: e.Rounds, Text: redact.Secrets(e.Text)})
 	}
 	at := b.now()
 	page.Log = appTaskLog(agent, task.ID, view, at)
@@ -1932,4 +1939,22 @@ func appLiveJobNotices(conv interface {
 	case <-timer.C:
 		return nil, false, nil
 	}
+}
+
+// thisComputerName is what this codeaf home calls this computer, read once.
+var thisComputerName = sync.OnceValue(func() string { return devname.Name(home.Dir()) })
+
+// appTaskRunsOn names the computer a task runs on: the computer that took it
+// elsewhere, the paired computer it was placed on, or this one.
+func appTaskRunsOn(notice *session.TaskNotice) *appwire.TaskRunsOn {
+	switch {
+	case notice.Remote != nil && strings.TrimSpace(notice.Remote.Executor.Name) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Remote.Executor.Name))}
+	case strings.TrimSpace(notice.Computer) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Computer))}
+	}
+	if name := strings.TrimSpace(thisComputerName()); name != "" {
+		return &appwire.TaskRunsOn{Name: name, Here: true}
+	}
+	return nil
 }
