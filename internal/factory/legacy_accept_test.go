@@ -68,7 +68,7 @@ func TestOnlyAnAcceptanceThatIsNotTheOwnersWaitsForThem(t *testing.T) {
 	if w := WaitOf(it); !strings.Contains(w.Words, "The main agent accepted proof") {
 		t.Fatalf("the wait reads %q", w.Words)
 	}
-	if err := ReapproveStep(&it, "proof"); err != nil || it.Stream.Phases[1].Accepted.By != AcceptedByOwner || len(FailingFindings(it)) != 0 {
+	if err := ReapproveStep(&it, "proof", "sam"); err != nil || it.Stream.Phases[1].Accepted.By != AcceptedByOwner || len(FailingFindings(it)) != 0 {
 		t.Fatalf("the owner's approval of the manager's acceptance: %v %+v", err, it.Stream.Phases[1].Accepted)
 	}
 }
@@ -85,7 +85,7 @@ func TestTheOwnersReapprovalWritesTheOwnersRecord(t *testing.T) {
 		if it.Stream.Phases[1].Accepted != nil {
 			it.Stream.Phases[1].Accepted.At = at
 		}
-		if err := ReapproveStep(&it, "proof"); err != nil {
+		if err := ReapproveStep(&it, "proof", "sam"); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		rec := it.Stream.Phases[1].Accepted
@@ -97,12 +97,41 @@ func TestTheOwnersReapprovalWritesTheOwnersRecord(t *testing.T) {
 		}
 	}
 	it := acceptedProof()
-	if err := ReapproveStep(&it, "proof"); err == nil {
+	if err := ReapproveStep(&it, "proof", "sam"); err == nil {
 		t.Fatal("re-approved a step that holds the owner's record")
 	}
 	it = legacyAccepted(true)
 	it.Stream.Phases[1].Result = &StageResult{Done: true, Claims: []Claim{it.Proof[1]}}
-	if err := ReapproveStep(&it, "proof"); err == nil {
+	if err := ReapproveStep(&it, "proof", "sam"); err == nil {
 		t.Fatal("re-approved a step whose notes no longer say it was accepted")
+	}
+}
+
+// A RE-APPROVAL IS THE RECORDED OWNER'S, ON A LANDED JOB (integrator review
+// of live8). The door's owner check let any authorised caller of a Personal
+// factory, and anyone at all on a job with no person yet, write a record that
+// says "owner"; and the step could be re-approved on a job that had not
+// landed. The write itself now names the caller, who must be the job's
+// recorded person, and the job must have landed. The record keeps who.
+func TestAReapprovalIsTheRecordedOwnersOnALandedJob(t *testing.T) {
+	refused := map[string]func(*Item) string{
+		"someone else":              func(*Item) string { return "mei" },
+		"no recorded owner":         func(it *Item) string { it.Assignee = ""; return "sam" },
+		"no caller":                 func(*Item) string { return "" },
+		"a job that has not landed": func(it *Item) string { it.State = StateRunning; return "sam" },
+	}
+	for name, set := range refused {
+		it := legacyAccepted(true)
+		who := set(&it)
+		if err := ReapproveStep(&it, "proof", who); err == nil || it.Stream.Phases[1].Accepted != nil {
+			t.Errorf("%s: re-approved (%v)", name, err)
+		}
+	}
+	it := legacyAccepted(true)
+	if err := ReapproveStep(&it, "proof", "Sam"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := it.Stream.Phases[1].Accepted; rec == nil || rec.By != AcceptedByOwner || rec.Handle != "sam" {
+		t.Fatalf("the owner's re-approval recorded %+v", rec)
 	}
 }

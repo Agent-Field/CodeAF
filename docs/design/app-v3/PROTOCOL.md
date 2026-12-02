@@ -827,6 +827,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_resume` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_publish_anyway` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_accept_step` | `in.FactoryJobActionParams` | `FactoryJobActed` |
+| `factory.job_reapprove` | `in.FactoryJobReapproveParams` | `FactoryJobActed` |
 | `factory.job_retry_publish` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_run_as_new` | `in.FactoryJobRunAsNewParams` | `FactoryJobActed` |
 | `factory.job_run_again` | `in.FactoryJobActionParams` | `FactoryJobActed` |
@@ -5012,6 +5013,22 @@ Each check that was still failing is kept on the step's result as accepted. A
 later step is not blocked by the same check failing in the same words, a new or
 different failure still blocks, and the pull request lists what was accepted.
 Only the person who may answer the job can accept; a manager cannot.
+
+### factory.job_reapprove
+
+Hello feature `factory.job_reapprove` advertises this owner action. Params:
+`factory`, `job`, `step` and `expect.version`. The result is `FactoryJobActed`
+with `action: "reapprove"` and the current job. The desk shows **Approve
+acceptance** on a step whose `needs_reapproval` is true, and the job offers
+`reapprove`.
+
+A landed job can rest on an acceptance that is not its owner's: the main
+agent's, or one kept before the factory recorded who accepted. Neither counts,
+and the job waits for the owner. Re-approving writes the owner's acceptance on
+that step as it stands. The factory decides inside its write: the caller must
+be the job's recorded person, the job must have landed and the step must still
+wait for it. A job with no person, another caller, an agent and a step run
+again since are refused, and nothing is written.
 
 ## plugins methods
 

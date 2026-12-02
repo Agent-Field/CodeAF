@@ -505,6 +505,7 @@ func CanFor(it factory.Item, caller string, clocks ...time.Time) Can {
 		SpendAnswer: owner && it.State == factory.StateNeedsYou && it.QKind == factory.QKindSpendStopped,
 		RejectPlan:  answer && planSendsBack(it),
 		AcceptStep:  answer && factory.OffersAccept(it),
+		Reapprove:   person != "" && factory.NormalizeHandle(caller) == person && len(factory.NeedsReapproval(it)) > 0,
 		Reject:      (answer || approve) && factory.WaitsOnApproval(it),
 		PRReady:     owner && factory.NormalizeHandle(caller) != "" && factory.OffersMarkReady(it),
 		Merge:       owner && factory.NormalizeHandle(caller) != "" && factory.MergeGate(it, factory.MergeAsk{By: caller}).OK,

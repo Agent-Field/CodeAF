@@ -127,7 +127,10 @@ func OutOfAttemptChoices(it Item) []string {
 // that round ([acceptanceOf]).
 type StepAcceptance struct {
 	// By is who accepted: [AcceptedByOwner] or [AcceptedByManager].
-	By     string          `json:",omitempty"`
+	By string `json:",omitempty"`
+	// Handle is the owner's handle when the acceptance was written by a
+	// door that knows the caller ([ReapproveStep]).
+	Handle string          `json:",omitempty"`
 	Round  int             `json:",omitempty"`
 	At     time.Time       `json:",omitzero"`
 	Checks []AcceptedCheck `json:",omitempty"`
@@ -469,22 +472,33 @@ func acceptedNotes(notes []string) []string {
 // ErrNoReapproval refuses a re-approval for a step that does not need one.
 var ErrNoReapproval = errors.New("that step does not wait for its acceptance to be approved again")
 
+// ErrReapprovalNotOwner refuses a re-approval by anyone but the job's
+// recorded person: the record it writes says the owner accepted.
+var ErrReapprovalNotOwner = errors.New("only the job's recorded owner can approve an acceptance again")
+
 // ReapproveStep is the owner taking as it stands, on the record, a step the
 // job landed with an acceptance that is not theirs ([NeedsReapproval]). It
 // writes the owner's record on the step as it stands: the result it
 // reported, its round and end, the checks the earlier acceptance named,
-// bound to their receipts, and its reason. The notes stay as they are. Only the job's owner
-// may press it; serve's door checks that.
-func ReapproveStep(it *Item, step string) error {
-	if it.Stream == nil {
+// bound to their receipts, and its reason. The notes stay as they are.
+//
+// THE WRITE ITSELF NAMES THE OWNER: who is the caller, and it must be the
+// job's recorded person ([Item.Person]); a job with no person has no owner to
+// write. The job must have landed. The record keeps who.
+func ReapproveStep(it *Item, step, who string) error {
+	if it.Stream == nil || it.State != StateLanded {
 		return ErrNoReapproval
+	}
+	who = NormalizeHandle(who)
+	if who == "" || it.Person() == "" || who != it.Person() {
+		return ErrReapprovalNotOwner
 	}
 	i := slices.IndexFunc(it.Stream.Phases, func(ph Phase) bool { return ph.Name == step })
 	if i < 0 || !legacyAcceptance(*it, i) {
 		return ErrNoReapproval
 	}
 	ph := &it.Stream.Phases[i]
-	rec := &StepAcceptance{By: AcceptedByOwner, Round: ph.Round, At: ph.At, Result: acceptedResult(ph.Result)}
+	rec := &StepAcceptance{By: AcceptedByOwner, Handle: who, Round: ph.Round, At: ph.At, Result: acceptedResult(ph.Result)}
 	receipts := checkReceipts(ph.Result.Notes)
 	var whys []string
 	if old := ph.Accepted; old != nil {

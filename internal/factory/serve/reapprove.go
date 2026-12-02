@@ -30,13 +30,21 @@ func (h *Handler) reapprove(w http.ResponseWriter, r *http.Request, it factory.I
 		return
 	}
 	step := strings.TrimSpace(body.Step)
-	change := func(cur *factory.Item) error { return factory.ReapproveStep(cur, step) }
-	err := h.recordAction(r, it, record.StepReapproved, step, func() error {
+	who, err := h.callerHandle(r)
+	if h.failed(w, err) {
+		return
+	}
+	change := func(cur *factory.Item) error { return factory.ReapproveStep(cur, step, who) }
+	err = h.recordAction(r, it, record.StepReapproved, step, func() error {
 		if body.Expect != nil && body.Expect.Version != nil {
 			return h.config.Store.UpdateExpected(it.ID, *body.Expect.Version, change)
 		}
 		return h.config.Store.Update(it.ID, change)
 	})
+	if errors.Is(err, factory.ErrReapprovalNotOwner) {
+		h.fail(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if errors.Is(err, factory.ErrNoReapproval) {
 		h.fail(w, http.StatusConflict, err.Error())
 		return

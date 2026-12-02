@@ -918,6 +918,10 @@ type Can struct {
 	// for this caller right now: the step reported, fell short of its rule,
 	// and may be taken as it stands ([factory.OffersAccept]).
 	AcceptStep bool `json:"accept_step,omitempty"`
+	// Reapprove is POST /v1/jobs/{id}/reapprove for this caller right now:
+	// the caller is the job's recorded person and a step of the landed job
+	// waits for their acceptance ([factory.NeedsReapproval]).
+	Reapprove bool `json:"reapprove,omitempty"`
 	// RequestChanges permits request_changes with the person's words for a
 	// waiting AgentField run's approval.
 	RequestChanges bool `json:"request_changes,omitempty"`
