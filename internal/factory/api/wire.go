@@ -502,6 +502,11 @@ type Job struct {
 	// reads a failure's one-line summary in a worker's report. A factory older
 	// than it decodes reports strictly and refuses the whole one that carries it.
 	FailureSummaries bool   `json:"failure_summaries,omitempty"`
+	// RoundSentBackBy advertises, on worker admission only, that this factory
+	// reads a try's sent_back_by in a worker's report ([RoundLine.SentBackBy]).
+	// A factory older than it decodes reports strictly and refuses the whole
+	// one that carries it.
+	RoundSentBackBy bool `json:"round_sent_back_by,omitempty"`
 	FromJob          int    `json:"from_job,omitempty"`
 	SplitFrom        int    `json:"split_from,omitempty"`
 	SourceIssue      string `json:"source_issue,omitempty"`
@@ -876,6 +881,10 @@ type RoundLine struct {
 	// a surface never guesses their outcome from summary.
 	Result string `json:"result,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// SentBackBy is the step (by name) that sent this try's work back for
+	// another round: an approve step answered no, or a failing check. Absent
+	// when nothing sent the try back, or on a try recorded before it was kept.
+	SentBackBy string `json:"sent_back_by,omitempty"`
 }
 
 // Can is which verbs this caller may use on this job. It follows the

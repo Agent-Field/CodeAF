@@ -3044,6 +3044,16 @@ otherwise `rejected: true` can read as "didn't pass". Only rejected rounds
 with a later round warrant "fixing them". Summary text never classifies an
 outcome. Existing saved lines are not migrated.
 
+Under hello `factory.round_sent_back_by`, a line in `steps[].rounds[]` also
+carries `sent_back_by`: the name of the step that sent that try's work back
+for another round. That is an approve step answered no (by the person, or by
+the out-of-attempts or stuck choice), or a failing check that sent the work
+back to the conversation before it. It is absent on a try nothing sent back
+and on tries recorded before the factory kept it; never infer it from
+`summary`. A worker reports the field only to a factory that admits it on the
+pulled job (`round_sent_back_by`), so an older factory still gets the report
+it reads.
+
 This corrects outcomes carried by the existing `factory.job` and
 `factory.queue` replies; method parameters, hello features and error codes
 are unchanged. Round numbering and limits are unchanged: an explicit rerun

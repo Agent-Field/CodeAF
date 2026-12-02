@@ -1354,7 +1354,7 @@ func roundsWire(lines []factory.RoundLine) []RoundLine {
 	}
 	out := make([]RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason}
+		out[i] = RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, StartedAt: line.Started, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy}
 	}
 	return out
 }
@@ -1373,6 +1373,12 @@ func withoutTryResults(steps []Step, reports []StepReport) {
 	}
 }
 
+func clearSentBackBy(lines []RoundLine) {
+	for i := range lines {
+		lines[i].SentBackBy = ""
+	}
+}
+
 func clearTryResults(lines []RoundLine) {
 	for i := range lines {
 		lines[i].Result, lines[i].Reason = "", ""
@@ -1386,7 +1392,7 @@ func roundsItem(lines []RoundLine) []factory.RoundLine {
 	}
 	out := make([]factory.RoundLine, len(lines))
 	for i, line := range lines {
-		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason}
+		out[i] = factory.RoundLine{Rejected: line.Rejected, Round: line.Round, Summary: line.Summary, At: line.At, Started: line.StartedAt, Chat: line.Chat, Result: line.Result, Reason: line.Reason, SentBackBy: line.SentBackBy}
 	}
 	return out
 }
