@@ -30,7 +30,7 @@ func measured(args []string, accepted bool) string {
 	if accepted {
 		flag = `,"accepted":true`
 	}
-	return `Check receipt: {"check":[` + strings.Join(quoted, ",") + `],"cwd":"/work/16","exit":2,"outcome":"failed"` + flag + `}`
+	return `Check receipt: {"check":[` + strings.Join(quoted, ",") + `],"cwd":"/work/stochastic-qc-16","exit":2,"outcome":"failed"` + flag + `}`
 }
 
 // AN OWNER-ACCEPTED FAILURE IS CARRIED INTO PROOF AS ACCEPTED (live round 6),
@@ -56,7 +56,7 @@ func TestAnOwnerAcceptedFailureIsCarriedOnlyByTheOwnersRecord(t *testing.T) {
 	if !Met(proof, StageResult{Done: true, Claims: carried}) {
 		t.Fatal("Proof is not met with only an accepted failure short")
 	}
-	it.Stream.Phases[1].Result = &StageResult{Done: true, Claims: carried}
+	it.Stream.Phases[1].Result = &StageResult{Done: true, Claims: carried, Notes: receipts}
 	if !FindingAccepted(it, OverrideProof, got) || FindingStands(it, OverrideProof, got) {
 		t.Fatal("the carried claim still stands as a finding on the sheet")
 	}

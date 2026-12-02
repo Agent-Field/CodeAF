@@ -147,6 +147,14 @@ type AcceptedCheck struct {
 	Words    string
 	ID       string `json:",omitempty"`
 	Revision string `json:",omitempty"`
+	// Cwd and Receipt are the folder the bound receipt ran in and that
+	// receipt's own identity (a digest of the receipt as the factory wrote
+	// it). A later step carries the check only in that folder.
+	Cwd     string `json:",omitempty"`
+	Receipt string `json:",omitempty"`
+	// Ambiguous says more than one receipt could be the check the line
+	// names; the acceptance binds none, and carries nothing.
+	Ambiguous bool `json:",omitempty"`
 }
 
 // AcceptStep records the person's acceptance on the step, at now, and
@@ -187,18 +195,58 @@ func AcceptStep(ph *Phase, why, by string, now time.Time) []string {
 	return accepted
 }
 
-// acceptedCheck is the guard's line words bound to the receipt of the check
-// it names: the line names a program by its file name, the receipt by the
-// exact command it ran, and that exact command is what is kept.
+// acceptedCheck is the guard's line words bound to the ONE receipt of the
+// check it names: the line names a program by its file name and the folder
+// it ran in; the receipt holds the exact command, the folder and the tree.
+// Exactly one failing receipt in that folder must match: none binds nothing,
+// and more than one is ambiguous and binds nothing either. What is kept is
+// that receipt's identity: full arguments, folder, receipt and tree.
 func acceptedCheck(words string, receipts []checkReceipt) AcceptedCheck {
 	args := checkArgs(words)
+	cwd, named := checkCwd(words)
 	out := AcceptedCheck{Args: args, Words: words}
+	if len(args) == 0 || !named {
+		return out
+	}
+	var match []checkReceipt
 	for _, r := range receipts {
-		if len(args) > 0 && (slices.Equal(args, r.Check) || slices.Equal(args, portableArgs(r.Check))) && r.Outcome != "passed" {
-			out.Args, out.ID, out.Revision = slices.Clone(r.Check), CheckCommand(r.Check), r.After.text()
+		if r.Outcome != "passed" && r.Cwd == cwd && (slices.Equal(args, r.Check) || slices.Equal(args, portableArgs(r.Check))) {
+			match = append(match, r)
 		}
 	}
+	switch {
+	case len(match) > 1:
+		out.Ambiguous = true
+	case len(match) == 1:
+		r := match[0]
+		out.Args, out.ID, out.Revision = slices.Clone(r.Check), CheckCommand(r.Check), r.After.text()
+		out.Cwd, out.Receipt = r.Cwd, r.id
+	}
 	return out
+}
+
+// checkCwd is the folder a guard's line says its check ran in: the
+// " (in …)" after the quoted arguments.
+func checkCwd(words string) (string, bool) {
+	rest := words
+	for strings.HasPrefix(rest, "'") {
+		end := strings.IndexByte(rest[1:], '\'')
+		if end < 0 {
+			return "", false
+		}
+		rest = rest[end+2:]
+		if after, ok := strings.CutPrefix(rest, "\\'"); ok {
+			rest = after
+			continue
+		}
+		rest = strings.TrimPrefix(rest, " ")
+	}
+	in, ok := strings.CutPrefix(rest, "(in ")
+	if !ok {
+		return "", false
+	}
+	cwd, _, ok := strings.Cut(in, ")")
+	return cwd, ok
 }
 
 // ownersAcceptanceOf is the step's acceptance while it holds and only when
@@ -538,6 +586,11 @@ type CarriedAcceptance struct {
 	Round    int    `json:",omitempty"`
 	Check    string `json:",omitempty"`
 	Revision string `json:",omitempty"`
+	// By and ByRound are the later step, and its round, whose own stored
+	// receipt measured the check failing again on Revision: the carry holds
+	// only while that receipt is in that step's notes ([CarriedHolds]).
+	By      string `json:",omitempty"`
+	ByRound int    `json:",omitempty"`
 }
 
 // CarryAccepted is step i's claims with each failing one tied to a check the
@@ -548,7 +601,8 @@ type CarriedAcceptance struct {
 //   - this step's own factory receipt measured that exact command failing as
 //     an accepted one, on a tree;
 //   - an EARLIER step holds the owner's acceptance ([ownersAcceptanceOf]) of
-//     that same exact command, measured on that same tree.
+//     that same exact command, bound to one receipt ([acceptedCheck]) and
+//     measured in that same folder on that same tree.
 //
 // A program named by another path is another command, and a check measured
 // on another tree is another failure. A policy row is never carried: the
@@ -567,7 +621,7 @@ func CarryAccepted(it Item, i int, res StageResult) []Claim {
 			}
 			if a := ownersAcceptanceOf(ph); a != nil {
 				for _, c := range a.Checks {
-					if c.ID != "" && c.Revision != "" {
+					if c.ID != "" && c.Revision != "" && c.Receipt != "" && !c.Ambiguous {
 						checks = append(checks, held{ph.Name, a.Round, c})
 					}
 				}
@@ -594,10 +648,11 @@ func CarryAccepted(it Item, i int, res StageResult) []Claim {
 				continue
 			}
 			for _, c := range checks {
-				if c.ID == cl.Check && c.Revision == r.Before.text() {
+				if c.ID == cl.Check && c.Revision == r.Before.text() && c.Cwd == r.Cwd {
 					out[k].Medium = MediumAccepted
 					out[k].Evidence = "Accepted as it stands on " + c.step + ": " + c.Words
-					out[k].Carried = CarriedAcceptance{Step: c.step, Round: c.round, Check: c.ID, Revision: c.Revision}
+					out[k].Carried = CarriedAcceptance{Step: c.step, Round: c.round, Check: c.ID, Revision: c.Revision,
+						By: it.Stream.Phases[i].Name, ByRound: it.Stream.Phases[i].Round}
 					break
 				}
 			}
@@ -609,12 +664,16 @@ func CarryAccepted(it Item, i int, res StageResult) []Claim {
 
 // CarriedHolds says a claim carried as accepted is held by the job's own
 // record: an earlier step of that name holds the owner's acceptance on that
-// round, of that exact check measured on that tree, and a later step reported
-// the claim. A claim marked accepted that is not so held is a failing claim
-// like any other.
+// round, of that exact check measured on that tree, and the later step the
+// carry names (By, on ByRound) reported the claim with the factory's own
+// receipt, in its stored notes, of that exact check failing as an accepted
+// one on that same tree. THE CLAIM IS NEVER ITS OWN WITNESS: that a step
+// reported it says nothing; the receipt is the evidence. A claim marked
+// accepted that is not so held is a failing claim like any other.
 func CarriedHolds(it Item, cl Claim) bool {
 	c := cl.Carried
-	if cl.OK || cl.Medium != MediumAccepted || it.Stream == nil || c.Step == "" || c.Check == "" || c.Revision == "" || c.Check != cl.Check {
+	if cl.OK || cl.Medium != MediumAccepted || it.Stream == nil || c.Step == "" || c.Check == "" || c.Revision == "" ||
+		c.Check != cl.Check || c.By == "" || c.By == c.Step {
 		return false
 	}
 	for j, ph := range it.Stream.Phases {
@@ -622,11 +681,23 @@ func CarriedHolds(it Item, cl Claim) bool {
 			continue
 		}
 		a := ownersAcceptanceOf(ph)
-		if a == nil || a.Round != c.Round || !slices.ContainsFunc(a.Checks, func(k AcceptedCheck) bool { return k.ID == c.Check && k.Revision == c.Revision }) {
+		if a == nil || a.Round != c.Round {
 			continue
 		}
+		k := slices.IndexFunc(a.Checks, func(k AcceptedCheck) bool {
+			return k.ID == c.Check && k.Revision == c.Revision && k.Receipt != "" && !k.Ambiguous
+		})
+		if k < 0 {
+			continue
+		}
+		cwd := a.Checks[k].Cwd
 		for _, later := range it.Stream.Phases[j+1:] {
-			if later.Result != nil && slices.Contains(later.Result.Claims, cl) {
+			if later.Name != c.By || later.Round != c.ByRound || later.Result == nil || !slices.Contains(later.Result.Claims, cl) {
+				continue
+			}
+			if slices.ContainsFunc(checkReceipts(later.Result.Notes), func(r checkReceipt) bool {
+				return r.Accepted && r.Outcome != "passed" && CheckCommand(r.Check) == c.Check && r.Cwd == cwd && r.Before.text() == c.Revision
+			}) {
 				return true
 			}
 		}
@@ -654,10 +725,13 @@ func WithoutUnheldCarries(it Item, claims []Claim) []Claim {
 // checkReceipt is the factory's own receipt of one check in a step's notes.
 type checkReceipt struct {
 	Check    []string  `json:"check"`
+	Cwd      string    `json:"cwd"`
 	Outcome  string    `json:"outcome"`
 	Accepted bool      `json:"accepted"`
 	Before   treeState `json:"before"`
 	After    treeState `json:"after"`
+	// id is the receipt's own identity: a digest of it as written.
+	id string
 }
 
 // treeState is the checkout a check ran on (verification.Snapshot).
@@ -688,6 +762,8 @@ func checkReceipts(notes []string) []checkReceipt {
 		if json.Unmarshal([]byte(raw), &r) != nil || len(r.Check) == 0 {
 			continue
 		}
+		sum := sha256.Sum256([]byte(raw))
+		r.id = hex.EncodeToString(sum[:])
 		out = append(out, r)
 	}
 	return out

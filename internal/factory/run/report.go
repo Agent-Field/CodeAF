@@ -545,24 +545,6 @@ func phaseIndex(it *factory.Item, name string) int {
 	return -1
 }
 
-// withReported is it with step i's claims as reported, so a carried claim is
-// read against the step that reports it ([factory.CarriedHolds]).
-func withReported(it factory.Item, i int, claims []factory.Claim) factory.Item {
-	if it.Stream == nil || i < 0 || i >= len(it.Stream.Phases) {
-		return it
-	}
-	s := *it.Stream
-	s.Phases = slices.Clone(s.Phases)
-	r := factory.StageResult{}
-	if s.Phases[i].Result != nil {
-		r = *s.Phases[i].Result
-	}
-	r.Claims = claims
-	s.Phases[i].Result = &r
-	it.Stream = &s
-	return it
-}
-
 func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error {
 	i := phaseIndex(it, step.Name)
 	if i < 0 {
@@ -647,10 +629,13 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		if step.Result.Edit != nil {
 			return fmt.Errorf("worker reports cannot change the pipeline")
 		}
-		// A CLAIM CARRIED AS ACCEPTED IS KEPT ONLY WHERE THE JOB'S OWN RECORD
-		// HOLDS IT ([factory.CarriedHolds]): the worker's word is not one.
+		// THE SERVER WORKS EVERY CARRY OUT ITSELF ([factory.CarryAccepted]):
+		// whatever the worker marked is dropped, and a claim is carried only
+		// on this report's own receipt of the exact check against the
+		// owner's acceptance on an earlier step. The worker's word, and the
+		// claim it reports, are never the evidence.
 		res := *step.Result
-		res.Claims = factory.WithoutUnheldCarries(withReported(*it, i, res.Claims), res.Claims)
+		res.Claims = factory.CarryAccepted(*it, i, res)
 		foldResult(it, st, i, res, now)
 	}
 	// The acceptance is the one written where the answer arrived; a report

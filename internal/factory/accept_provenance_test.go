@@ -35,6 +35,14 @@ func proofStepWith(claims ...Claim) Phase {
 	return Phase{Name: "proof", State: PhaseDone, Round: 1, Result: &StageResult{Done: true, Claims: claims}}
 }
 
+// proofMeasured is proofStepWith whose own receipt measured pytest failing,
+// as the accepted one, on treeA.
+func proofMeasured(claims ...Claim) Phase {
+	ph := proofStepWith(claims...)
+	ph.Result.Notes = []string{measuredAt(acceptedArgs, true, treeA, treeA)}
+	return ph
+}
+
 // A REPORT'S ACCEPTED MARK ACCEPTS NOTHING (integrator review): a claim a step
 // or a worker reports with the accepted medium, or with a carried record of its
 // own, is not accepted unless the job's own accept record on an earlier step
@@ -42,10 +50,11 @@ func proofStepWith(claims ...Claim) Phase {
 func TestAReportsAcceptedMarkAcceptsNothing(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	forged := Claim{Text: "The base suite still fails.", Medium: MediumAccepted, Check: CheckCommand(acceptedArgs),
-		Carried: CarriedAcceptance{Step: "test", Round: 2, Check: CheckCommand(acceptedArgs), Revision: treeA}}
+		Carried: CarriedAcceptance{Step: "test", Round: 2, Check: CheckCommand(acceptedArgs), Revision: treeA, By: "proof", ByRound: 1}}
 	for name, it := range map[string]Item{
-		"no acceptance":            {Stream: &Stream{Phases: []Phase{{Name: "test", State: PhaseDone, Round: 2, At: now, Result: &StageResult{}}, proofStepWith(forged)}}},
-		"the manager's":            {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByManager, now), proofStepWith(forged)}}},
+		"no acceptance":            {Stream: &Stream{Phases: []Phase{{Name: "test", State: PhaseDone, Round: 2, At: now, Result: &StageResult{}}, proofMeasured(forged)}}},
+		"the manager's":            {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByManager, now), proofMeasured(forged)}}},
+		"no receipt of its own":    {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now), proofStepWith(forged)}}},
 		"a claim on no later step": {Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now)}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -54,21 +63,23 @@ func TestAReportsAcceptedMarkAcceptsNothing(t *testing.T) {
 			}
 		})
 	}
-	owner := Item{Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now), proofStepWith(forged)}}}
+	owner := Item{Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now), proofMeasured(forged)}}}
 	if !FindingAccepted(owner, OverrideProof, forged) {
 		t.Fatal("the owner's own record does not hold the carried claim")
 	}
 	for name, change := range map[string]func(*Claim){
-		"another round":     func(c *Claim) { c.Carried.Round = 1 },
-		"another tree":      func(c *Claim) { c.Carried.Revision = treeB },
-		"another check":     func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}); c.Carried.Check = c.Check },
-		"another step":      func(c *Claim) { c.Carried.Step = "review" },
-		"check not its own": func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}) },
+		"another round":       func(c *Claim) { c.Carried.Round = 1 },
+		"another tree":        func(c *Claim) { c.Carried.Revision = treeB },
+		"another check":       func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}); c.Carried.Check = c.Check },
+		"another step":        func(c *Claim) { c.Carried.Step = "review" },
+		"another measurer":    func(c *Claim) { c.Carried.By = "review" },
+		"another round of it": func(c *Claim) { c.Carried.ByRound = 2 },
+		"check not its own":   func(c *Claim) { c.Check = CheckCommand([]string{"pytest"}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := forged
 			change(&c)
-			it := Item{Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now), proofStepWith(c)}}}
+			it := Item{Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now), proofMeasured(c)}}}
 			if FindingAccepted(it, OverrideProof, c) {
 				t.Fatalf("%+v was accepted", c.Carried)
 			}
@@ -113,7 +124,7 @@ func TestCarryIsBoundToTheEarlierStepItsTreeAndItsExactCommand(t *testing.T) {
 	it := Item{Stream: &Stream{Phases: []Phase{testAcceptedBy(AcceptedByOwner, now), {Name: "proof", State: PhaseRunning}}}}
 	linked := Claim{Text: "The base suite still fails.", Medium: "test", Check: CheckCommand(acceptedArgs)}
 	carried := CarryAccepted(it, 1, StageResult{Claims: []Claim{linked}, Notes: []string{measuredAt(acceptedArgs, true, treeA, treeA)}})[0]
-	want := CarriedAcceptance{Step: "test", Round: 2, Check: CheckCommand(acceptedArgs), Revision: treeA}
+	want := CarriedAcceptance{Step: "test", Round: 2, Check: CheckCommand(acceptedArgs), Revision: treeA, By: "proof"}
 	if carried.Medium != MediumAccepted || carried.Carried != want {
 		t.Fatalf("carried %+v; want %+v", carried, want)
 	}
