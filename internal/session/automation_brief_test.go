@@ -37,7 +37,9 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item.Action = automation.Action{Do: "Summarize the recorded work."}
+	if status != automation.StatusActive {
+		item.Action = automation.Action{Do: "Summarize the recorded work."}
+	}
 	item, err = store.Update(item)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +90,9 @@ func checkRatifiedMorningBrief(t *testing.T, status automation.Status) {
 	runner.child = func(cfg Config) (*Agent, error) {
 		agent, err := newAgent(cfg, &scriptedCompleter{steps: []step{func(ctx context.Context, messages []ai.Message) (*ai.Response, error) {
 			prompt := fmt.Sprint(messages)
+			if strings.Contains(prompt, "prior brief baseline") || strings.Contains(prompt, "since the last brief") || !strings.Contains(prompt, "what is up next") {
+				return nil, fmt.Errorf("first run must ask for a brief of current work")
+			}
 			if !strings.Contains(prompt, "cobalt release complete") || strings.Contains(prompt, "outside scope secret") ||
 				strings.Contains(prompt, "discarded task title") || strings.Contains(prompt, "stale Factory overlay") {
 				return nil, fmt.Errorf("brief did not contain exactly the scoped project fixture")

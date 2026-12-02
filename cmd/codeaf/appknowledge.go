@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func (b *appBackend) library() *knowledge.Vault {
@@ -97,7 +98,12 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		for _, section := range p.Sections {
 			if h.Summary == "" && len(section.Paragraphs) > 0 {
 				text := []rune(section.Paragraphs[0].Text)
-				h.Summary = string(text[:min(len(text), 240)])
+				const summaryLimit = 240
+				if len(text) > summaryLimit {
+					h.Summary = strings.TrimRightFunc(string(text[:summaryLimit-1]), unicode.IsSpace) + "…"
+				} else {
+					h.Summary = string(text)
+				}
 			}
 			h.Sections = append(h.Sections, section.Heading)
 		}
