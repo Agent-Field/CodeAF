@@ -144,13 +144,17 @@ func (w *Workdirs) Dir(it factory.Item) string {
 	return filepath.Join(w.root, repo+"-"+itemDigits(it))
 }
 
-// Branch keeps the recorded branch, or chooses Prefix/<number>-<slug> for
-// new work (factory when no prefix is supplied).
+// Branch keeps the recorded branch, or chooses <prefix>/<number>-<slug> for
+// new work: the job's stamped repository prefix ([factory.Item.BranchPrefix])
+// when it has one, else Prefix's (the person's handle), else factory.
 func (w *Workdirs) Branch(it factory.Item) string {
 	if branch := recordedWorkBranch(it); branch != "" {
 		return branch
 	}
 	branch := itemBranch(it)
+	if prefix := strings.Trim(it.BranchPrefix, "/ "); prefix != "" {
+		return prefix + "/" + strings.TrimPrefix(branch, "factory/")
+	}
 	if w.Prefix != nil {
 		prefix := strings.Trim(w.Prefix(it), "/ ")
 		if prefix != "" {

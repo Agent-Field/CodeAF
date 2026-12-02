@@ -766,6 +766,12 @@ type Job struct {
 	// THAT PULLS THE JOB GETS IT ([WorkerJob]); a reader reads the brief
 	// through GET /v1/jobs/{id}/brief.
 	FirstRead *factory.BriefVersion `json:"first_read,omitempty"`
+	// BranchPrefix is how the job's new branch starts ("fx/"), stamped from
+	// its repository's prefix at its first start
+	// ([factory.Item.BranchPrefix]). ONLY THE RUNNER THAT PULLS THE JOB GETS IT
+	// ([WorkerJob]); a worker older than the field reads pulls leniently,
+	// ignores it and keeps today's prefix. Absent is the default.
+	BranchPrefix string `json:"branch_prefix,omitempty"`
 	// PipelineDecided says the job's pipeline file was decided at its first
 	// start, for its life (factory.Item.DecidePipeline): pipeline_copy, or
 	// main's file alone when that is absent. Absent before its first start.

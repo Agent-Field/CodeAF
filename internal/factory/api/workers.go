@@ -253,6 +253,8 @@ func WorkerJob(it factory.Item) Job {
 	}
 	// The runner runs the file the job carries, so it is sent whole here.
 	j.PipelineCopy = it.PipelineCopy.Clone()
+	// The runner makes the job's branch, so it is told how that starts.
+	j.BranchPrefix = it.BranchPrefix
 	// The read written before work is what every step is told the issue
 	// asks, so the runner that holds the job is sent it.
 	if v, ok := factory.FirstReadOf(it); ok {

@@ -3896,7 +3896,10 @@ back to the default. Anything else is `bad_params` before it is sent; a
 narrower rule than git's own on purpose, because a restarted worker finds a
 job's branch again only under such a prefix. Only the factory's operator may
 set it (403 otherwise), and the repository must be one they can see (404). A
-job that already has a branch keeps it.
+job takes the prefix at its first start and keeps it for its life, so a prefix
+changed later names only branches not made yet; a job whose branch is already
+made or recorded keeps that branch, and a runner older than the prefix names
+the branch as before.
 
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,

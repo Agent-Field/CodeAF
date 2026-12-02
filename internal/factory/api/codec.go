@@ -146,6 +146,7 @@ var Lost = map[string]string{
 	"Stream.Models":                "the service's own split of the run's spend; a reader gets it summed by model from GET /v1/spend/models, and a worker reports each call beside its report through ModelSpendHeader",
 	"CheckRun.AppID":               "server-side readiness matching only; every poll reads it from GitHub again before a required check is matched",
 	"PullRequest.ReadinessContext": "server-side review material up to 384 KiB; a queued final review carries it to the worker as the follow-up's details",
+	"Item.BranchPrefix":            "the runner makes the job's branch, so only the worker's pull carries it (WorkerJob branch_prefix); a reader reads the repository's prefix on the queue's repos[].branch_prefix",
 	"PipelineCopy.Text":            "the whole copied file, up to 256 KiB a job; a reader's job carries who saved it and when, and only the worker's pull carries the file (WorkerJob)",
 	// Known gaps, recorded rather than carried (2026-10-27): each is the service's own record, and carrying it would
 	// make an older factory refuse a worker's whole report.
@@ -696,6 +697,7 @@ func ToItem(j Job) factory.Item {
 	it.House = cloneHouse(j.HouseRules)
 	it.RunnerTime = slices.Clone(j.RunnerTime)
 	it.PipelineCopy = j.PipelineCopy.Clone()
+	it.BranchPrefix = j.BranchPrefix
 	if j.FirstRead != nil {
 		it.Briefs = []factory.BriefVersion{*j.FirstRead}
 	}

@@ -1300,6 +1300,14 @@ On a factory on your own machine, a person's Start, Run, Start now or Run again 
 
 A factory that was never given repositories to watch has no switch, so nothing on it is off.
 
+## job branch prefix — jobs branch from fx/, name a repository's job branches, change the branch prefix
+
+**Each repository can have its own job branch prefix.** By default a job's branch starts with the handle of the person it is for, such as `sam/12-fix-login`, or `factory/12-fix-login` when it is for nobody. The factory's operator can give a repository a prefix instead, such as `fx`, and every new job on it branches as `fx/12-fix-login`.
+
+**What a prefix can be.** One word of lower-case letters, digits and dashes, at most 32 characters, not starting or ending with a dash; a trailing `/` is optional. `team-a/web` or `Fix Me` is refused, because a runner that restarts finds a job's branch again only under a one-word prefix. An empty prefix puts the repository back on the default.
+
+**A job keeps the branch it has.** A job takes its repository's prefix when it first starts and keeps it. Changing the prefix later names only branches not made yet: a job that already has a branch, or already started under another prefix, keeps its branch. Only the operator can set or change a prefix.
+
 ## connect GitHub in the app — sign in with GitHub in the browser, the one-time code, gh already signed in, paste a token instead
 
 The desktop app's first run connects GitHub with **Connect GitHub**. The app shows a one-time code such as `WDJB-MJHT`, with **Copy code**, and opens github.com/login/device in the browser. Type or paste the code there and approve. The app waits while you do, saying `Waiting for you to approve on GitHub…`, and moves on by itself once GitHub answers: `Connected as @you`. Nothing is typed in Terminal, and no token is shown or copied by hand.

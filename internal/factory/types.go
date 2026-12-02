@@ -936,6 +936,12 @@ type Item struct {
 	// its first launch (or intake's stamp), and again after Bring back.
 	PipelineDecided  bool   `json:",omitempty"`
 	SelectedPipeline string `json:",omitempty"`
+	// BranchPrefix is how the job's new branch starts ("fx/"): its
+	// repository's prefix as the operator had set it when the job first
+	// started ([RepoBranchPrefix]), stamped once and kept, so a prefix changed
+	// later never renames a job's branch. Empty is the default (the person's
+	// handle, or factory/). A job that already has a branch keeps it.
+	BranchPrefix string `json:",omitempty"`
 	// StartRules are the ask-first and never lines (never kept as an alias of
 	// a protected path) the job was started under
 	// (the repository's and the factory's), so the approval after its plan can

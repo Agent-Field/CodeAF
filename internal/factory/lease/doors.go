@@ -196,6 +196,9 @@ type launchRules struct {
 	copied         *factory.PipelineCopy
 	readErr        error
 	unread, decide bool
+	// branchPrefix is the job's repository's job branch prefix now ("" for
+	// the default), stamped on a job that has no branch yet.
+	branchPrefix string
 }
 
 func (d *Doors) prepareLaunch(ctx context.Context, it factory.Item) (launchRules, error) {
@@ -232,7 +235,36 @@ func (d *Doors) prepareLaunch(ctx context.Context, it factory.Item) (launchRules
 		readErr, unread = err, err != nil
 		copied, decide = f.Copy, true
 	}
-	return launchRules{house: house, model: spending.DefaultModel, file: file, copied: copied, readErr: readErr, unread: unread, decide: decide}, nil
+	// THE REPOSITORY'S JOB BRANCH PREFIX GOES WITH THE JOB the same way, so a
+	// runner on another machine names the branch as the operator asked; a
+	// prefix that cannot be read refuses the start rather than name the
+	// branch some other way.
+	prefixes, err := d.desk.store.RepoBranchPrefixes()
+	if err != nil {
+		return launchRules{}, err
+	}
+	return launchRules{house: house, model: spending.DefaultModel, file: file, copied: copied, readErr: readErr, unread: unread, decide: decide,
+		branchPrefix: prefixes[strings.ToLower(strings.TrimSpace(it.Repo))]}, nil
+}
+
+// stampBranchPrefix gives a job with no branch yet its repository's prefix,
+// ONCE ([factory.Item.BranchPrefix]): a job already stamped, or one whose
+// branch is already made or recorded, keeps the branch it has.
+func (start launchRules) stampBranchPrefix(it *factory.Item) {
+	if it.BranchPrefix != "" || start.branchPrefix == "" {
+		return
+	}
+	if it.Change != nil && it.Change.Branch != "" {
+		return
+	}
+	if it.Stream != nil {
+		for _, line := range it.Stream.Log {
+			if strings.HasPrefix(line.Text, "branch: ") {
+				return
+			}
+		}
+	}
+	it.BranchPrefix = start.branchPrefix
 }
 
 func (start launchRules) apply(it *factory.Item, now time.Time) {
@@ -242,6 +274,7 @@ func (start launchRules) apply(it *factory.Item, now time.Time) {
 	if start.file != nil {
 		pipeline.StampSteps(it, *start.file)
 	}
+	start.stampBranchPrefix(it)
 	// THE JOB'S PIPELINE FILE IS DECIDED AT ITS FIRST START, ONCE
 	// ([factory.Item.DecidePipeline]): the factory's copy this read used
 	// goes with the job ([factory.Item.PipelineCopy]), as the factory's
