@@ -3,6 +3,7 @@ package session
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ const taskTimelineSuffix = ".timeline.jsonl"
 
 // taskTimelineMost bounds what one node keeps; the oldest moves stay.
 const taskTimelineMost = 200
+
+var errTaskTimelineFull = errors.New("task timeline is full")
 
 // TaskTimelineEvent is one move: the life the node went into, at when, and
 // for a repair round which one of how many and the check's finding.
@@ -63,22 +66,20 @@ func appendTaskTimeline(path string, e TaskTimelineEvent) {
 	if e.At.IsZero() {
 		e.At = time.Now()
 	}
-	if info, err := os.Stat(path); err == nil && info.Size() > taskTimelineMost*512 {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	line, err := json.Marshal(e)
-	if err != nil {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.Write(append(line, '\n'))
+	_ = appendArtifactIndex(path, func() ([]byte, error) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if info.Size() > taskTimelineMost*512 {
+			return nil, errTaskTimelineFull
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
+			return nil, err
+		}
+		return append(line, '\n'), nil
+	}, false)
 }
 
 // ReadTaskTimeline reads a timeline back, oldest first; a missing file is
