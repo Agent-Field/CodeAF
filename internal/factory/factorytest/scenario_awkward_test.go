@@ -227,12 +227,6 @@ func unshown() *factory.StageResult {
 // Manual the person's Approve publishes; in Auto the job publishes by itself
 // and repairs nothing.
 //
-// ONLY THE OWNER'S ACCEPTANCE COUNTS (integrator review of live7). The main
-// agent's lets the run go on and land; the claim still stands there, and the
-// job waits for the person to approve the main agent's acceptance
-// (reapprove), never to repair it. Their approval is the owner's acceptance,
-// and the job goes on as if they had accepted on the card.
-//
 // THIS WAS A JOB WITH NOTHING TO PRESS. The accepted claim stayed on the sheet
 // as a failing finding: the job read "you: approve_publish", offered Approve,
 // and the approval's gate refused it ("has a claim not shown"). In Manual no
@@ -265,13 +259,12 @@ func TestScenarioProofTakenAsItStandsCanBePublished(t *testing.T) {
 					if _, said := turns.all(); len(said) != 1 || !said[0].OK() || !logged(it, "Main agent: accepted the step as it stands · "+why) {
 						t.Fatalf("the main agent's accept: %v\n%s", said, s.Story())
 					}
-					if len(factory.FailingFindings(it)) != 1 || it.Wait.Who != factory.WaitYou || !factory.Offered(it, factory.OfferByYou, factory.DoReapprove) ||
-						factory.Offered(it, factory.OfferByMainAgent, factory.DoReapprove) {
-						t.Fatalf("the main agent's acceptance does not wait for the person's: %s %v\n%s", waitKey(it), it.Offers, s.Story())
-					}
-					it = s.Do("the person approves the main agent's acceptance", func() { s.MustPress(factory.DoReapprove) })
 				}
-				if accepted := factory.AcceptedSteps(it); len(accepted) != 1 || accepted[0].Step != "proof" || len(factory.FailingFindings(it)) != 0 {
+				want := factory.AcceptedByOwner
+				if by == "the main agent" {
+					want = factory.AcceptedByManager
+				}
+				if accepted := it.Stream.Phases[1].Accepted; accepted == nil || accepted.By != want || len(factory.FailingFindings(it)) != 0 {
 					t.Fatalf("the acceptance on the job: %+v, findings that still stand: %+v\n%s", accepted, factory.FailingFindings(it), s.Story())
 				}
 				if mode == factory.AutonomyManual {

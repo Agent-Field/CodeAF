@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -26,14 +27,14 @@ func markedProcesses(entry string) []int {
 		if err != nil || pid <= 0 || pid == self {
 			continue
 		}
-		if carriesMarker(pid, entry) {
+		if processHasMarker(pid, entry) {
 			pids = append(pids, pid)
 		}
 	}
 	return pids
 }
 
-func carriesMarker(pid int, entry string) bool {
+func processHasMarker(pid int, entry string) bool {
 	environ, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
 	if err != nil {
 		return false
@@ -47,19 +48,49 @@ func carriesMarker(pid int, entry string) bool {
 	return false
 }
 
-// signalMarked signals pid only while it still holds entry. The process is
-// pinned by a pidfd before its environment is read again, so a pid handed to
-// another process between the listing and the signal is never signalled.
-func signalMarked(pid int, entry string, signal syscall.Signal) {
+// Pin the identity while signalling so a reused pid is never a target.
+func signalCaptured(pid int, start uint64, signal syscall.Signal) bool {
 	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil && !errors.Is(err, unix.ENOSYS) {
+		return false
+	}
+	if err == nil {
+		defer unix.Close(fd)
+	}
+	identity, ok := readProcessStart(pid)
+	state, _, live := processStateAndGroup(readStat(pid))
+	if !ok || identity != start || !live || !running(state) {
+		return false
+	}
 	if err != nil {
-		if errors.Is(err, unix.ENOSYS) && carriesMarker(pid, entry) {
-			_ = syscall.Kill(pid, signal)
+		return syscall.Kill(pid, signal) == nil
+	}
+	return unix.PidfdSendSignal(fd, signal, nil, 0) == nil
+}
+
+func processRelations() []processRelation {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	var rows []processRelation
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
 		}
-		return
+		raw := readStat(pid)
+		end := strings.LastIndexByte(raw, ')')
+		fields := strings.Fields(raw[end+1:])
+		if end < 0 || len(fields) < 20 || len(fields[0]) != 1 || !running(fields[0][0]) {
+			continue
+		}
+		parent, parentErr := strconv.Atoi(fields[1])
+		group, groupErr := strconv.Atoi(fields[2])
+		start, startErr := strconv.ParseUint(fields[19], 10, 64)
+		if parentErr == nil && groupErr == nil && startErr == nil {
+			rows = append(rows, processRelation{pid, parent, group, start})
+		}
 	}
-	defer unix.Close(fd)
-	if carriesMarker(pid, entry) {
-		_ = unix.PidfdSendSignal(fd, signal, nil, 0)
-	}
+	return rows
 }

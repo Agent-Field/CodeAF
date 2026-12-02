@@ -115,7 +115,7 @@ func (h *Handler) fresh(w http.ResponseWriter, r *http.Request, it factory.Item,
 // Approval, publication and plan revision always require the exact version.
 func bookkeepingAction(verb string) bool {
 	switch verb {
-	case "control", "step_rerun", "step_stop", "stop", "request_changes":
+	case "control", "step_rerun", "step_stop", "stop", "request_changes", "accept_step":
 		return true
 	default:
 		return false

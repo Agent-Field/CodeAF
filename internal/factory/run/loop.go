@@ -33,6 +33,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -101,9 +102,10 @@ type floorLoop struct {
 
 // loopCtl is one item's controls, reached by the doors.
 type loopCtl struct {
-	id     int
-	ctx    context.Context
-	cancel context.CancelFunc
+	processMarker string
+	id            int
+	ctx           context.Context
+	cancel        context.CancelFunc
 	// cause cancels ctx with why; a person's Stop cancels it with
 	// [factory.ErrPersonStopped] first ([StoppedHere]), and every other end
 	// (a withdrawn lease, the engine closing) with none.
@@ -625,6 +627,8 @@ func (lp *floorLoop) drive(c *loopCtl) {
 	if !lp.admitBench(c) {
 		return
 	}
+	c.processMarker = processgroup.NewMarker()
+	defer processgroup.ReapMarked(processgroup.JobMarkerEnv, c.processMarker)
 	if c.reverify {
 		lp.reverifyRun(c)
 		return
@@ -2133,6 +2137,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 	return Job{
 		BeforeWrite:     func(ctx context.Context) error { return lp.r.publishBoundary(ctx, c.id) },
 		Lifetime:        c.ctx,
+		ProcessMarker:   c.processMarker,
 		PendingSpend:    c.pendingSpend,
 		Item:            it,
 		Stage:           st,

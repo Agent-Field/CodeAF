@@ -17,6 +17,9 @@ import (
 // a program sets out to clear it.
 const StepMarkerEnv = "CODEAF_FACTORY_STEP"
 
+// JobMarkerEnv tags the processes of every step in one local drive.
+const JobMarkerEnv = "CODEAF_FACTORY_JOB"
+
 // NewMarker is a value no other step holds.
 func NewMarker() string {
 	var b [16]byte

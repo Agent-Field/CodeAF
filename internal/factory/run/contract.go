@@ -53,6 +53,8 @@ type Job struct {
 	BeforeWrite func(context.Context) error
 	// Lifetime ends with the job, rather than with one stage round.
 	Lifetime context.Context
+	// ProcessMarker identifies this drive’s local processes at cleanup.
+	ProcessMarker string
 	// PendingSpend retains the existing worker report path while owned work
 	// can still bank a receipt. Calling the returned function settles one unit.
 	PendingSpend func() func()
