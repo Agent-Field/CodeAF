@@ -39,11 +39,13 @@ var (
 func (h *Handler) orgLibraryRoutes() {
 	h.read("/v1/library/search", h.searchOrgLibrary)
 	h.route("/v1/library/questions", map[string]http.HandlerFunc{http.MethodGet: h.libraryQuestions, http.MethodPost: h.addLibraryQuestion})
-	h.route("/v1/library/questions/{question}", map[string]http.HandlerFunc{http.MethodDelete: h.closeLibraryQuestion})
+	// These paths overlap at /v1/library/questions/review. Register their
+	// methods in the mux so it can distinguish them.
+	h.routeMethod(http.MethodDelete, "/v1/library/questions/{question}", h.closeLibraryQuestion)
+	h.routeMethod(http.MethodPost, "/v1/library/{page}/review", h.reviewOrgLibrary)
 	h.route("/v1/library/recall/estimate", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallEstimate})
 	h.route("/v1/library/recall", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallApply})
 	h.route("/v1/library", map[string]http.HandlerFunc{http.MethodGet: h.listOrgLibrary, http.MethodPost: h.addOrgLibrary})
-	h.route("/v1/library/{page}/review", map[string]http.HandlerFunc{http.MethodPost: h.reviewOrgLibrary})
 	h.route("/v1/library/{page}", map[string]http.HandlerFunc{http.MethodGet: h.getOrgLibrary,
 		http.MethodPatch: h.patchOrgLibrary, http.MethodDelete: h.deleteOrgLibrary})
 }

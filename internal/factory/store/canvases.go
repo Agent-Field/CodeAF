@@ -17,7 +17,7 @@ const CanvasesFile = "factory-canvases.json"
 
 const canvasesSchema = `CREATE TABLE IF NOT EXISTS canvas_index (
 	singleton INTEGER PRIMARY KEY CHECK (singleton = 1), doc TEXT NOT NULL
-)`
+);`
 
 func (st *Store) CanvasRoot() string {
 	return filepath.Join(st.root, "canvases")
