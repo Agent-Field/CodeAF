@@ -94,8 +94,8 @@ Afi's live context reads a connected local Factory through the same queue interf
 | Spending caps | settingsSet / factorySpendingSet / factorySpendingPatch / agentsBudgetSet | settings.set / factory.spending_set / agent budget RPC | work_settings spending, factory_spending and agent_budget (Desk approvals for personal limits, Factory job, auto-start, weekly and repository daily caps, and per-chat budget) | A |
 | Settings appearance and text size | settingsSet | settings.set | work_settings appearance (Desk, receipt opens Appearance) | W |
 | Afi autonomy | Local Afi settings | Personal home store | work_settings autonomy (Personal Desk approval); NONE for hosted organization permissions | A |
-| Notifications | notifyPrefsSet | notify_prefs_set | work_settings notifications (Desk receipt opens General) | W |
-| Repository AI defaults | repoAiSet | Per-Factory repo_ai.json | work_settings repo_ai (Desk, mode direct and monthly limit by approval) | W/A |
+| Notifications | notifyPrefsSet | notify_prefs_set | work_settings notifications (Desk receipt opens Notifications) | W |
+| Repository AI defaults | repoAiSet | Per-Factory repo_ai.json | work_settings repo_ai (Desk, mode queues a direct write and monthly limit queues after approval; persistence confirmation pending) | W/A |
 
 ## Native smoke prompts
 
