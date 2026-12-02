@@ -494,7 +494,7 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 	case !serverAlways && h.agentRunner() != factory.AgentRunnerServer:
 		return false, "This organization runs its workstreams' agents on the laptop of whoever drives them."
 	case h.orgModelKey() == "":
-		return false, "The organization has no model key yet. Its operator adds one in Settings › Organizations."
+		return false, "The organization has no model key yet. Its operator opens the organization’s Settings and chooses Agents and keys."
 	}
 	if words := h.limitsCannot(ws, factory.NormalizeHandle(v.Handle), chat); words != "" {
 		return false, words

@@ -203,7 +203,7 @@ func (h *Handler) orgSetupCannot() (bool, string) {
 	case h.config.WorkstreamAgent == nil:
 		return false, "This organization's server does not run Afi. Set it up by hand."
 	case h.orgModelKey() == "":
-		return false, "Afi needs the organization's model key first. Add one in Settings › Organizations, or set it up by hand."
+		return false, "Afi needs the organization's model key first. Open the organization’s Settings and choose Agents and keys, or set it up by hand."
 	}
 	if err := h.checkOrgMonthlyCap(0); err != nil {
 		_, words := orgMonthlyCapRefused(err)
