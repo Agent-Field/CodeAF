@@ -187,9 +187,10 @@ func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
 	if team.Lead != "priya" {
 		t.Fatalf("lead: %+v", team)
 	}
-	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &team)
-	if team.Lead != "" {
-		t.Fatalf("removing the lead must clear it: %+v", team)
+	var afterLeave api.Team
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &afterLeave)
+	if afterLeave.Lead != "" {
+		t.Fatalf("removing the lead must clear it: %+v", afterLeave)
 	}
 }
 

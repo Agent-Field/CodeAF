@@ -33,13 +33,15 @@ func TestATeamNamesItsLead(t *testing.T) {
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, api.TeamLead{Lead: "stranger"}, 422, nil)
 	f.request(t, "PUT", "/v1/teams/tm_nope/lead", op, api.TeamLead{Lead: "raj"}, 404, nil)
 
-	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &got)
-	if got.Lead != "" {
-		t.Fatalf("a lead who left still leads: %+v", got)
+	var afterLeave api.Team
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &afterLeave)
+	if afterLeave.Lead != "" {
+		t.Fatalf("a lead who left still leads: %+v", afterLeave)
 	}
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, api.TeamLead{Lead: "raj"}, 200, &got)
-	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, api.TeamLead{Lead: ""}, 200, &got)
-	if got.Lead != "" {
-		t.Fatalf("cleared lead reads %q", got.Lead)
+	var afterClear api.Team
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, api.TeamLead{Lead: ""}, 200, &afterClear)
+	if afterClear.Lead != "" {
+		t.Fatalf("cleared lead reads %q", afterClear.Lead)
 	}
 }
