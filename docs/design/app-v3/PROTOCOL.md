@@ -2661,6 +2661,13 @@ editing starting or stopping, a leaving or a silence), relayed as the event
 {"event":"factory.org_presence","seq":813,"data":{"connection":"fc_acme","item":{"kind":"workstream","id":"ws_01JD…"},"here":[{"handle":"santosh","part":"pg_retry","editing":true}]}}
 ```
 
+With hello `org_presence.afi` a beat may also carry `afi: {state: "drafting", frame}`
+while the person's own Afi drafts on that frame (a sheet has no relayed document
+awareness to say so). Their row in the answer and the event then carries the same
+`afi`, kept for the same 30 s; a beat without it, or with `afi: null`, clears it,
+and a change is published like any other. Only the state and the frame travel,
+never the ask or the suggestion. A desk that never sends it never sees the field.
+
 Presence is not kept: a restarted server knows nobody until the next beat. Carets
 inside a document are not presence; they travel with that document's awareness.
 

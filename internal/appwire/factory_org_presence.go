@@ -24,11 +24,24 @@ import (
 // oldest first, each with the person who made it
 // (GET /v1/workstreams/{id}/activity).
 //
-// An engine that serves them says "org_presence" in hello.
+// An engine that serves them says "org_presence" in hello. With
+// "org_presence.afi" a beat may also carry afi {state: "drafting", frame} (or
+// null to clear it): the person's own Afi at work on that frame, returned on
+// their row of the list and the event, kept for the same TTL. Only the
+// state and the frame travel, never the ask or the suggestion.
 
 // FeatureOrgPresence is the hello word for presence, activity and `by` on
 // every organization event.
 const FeatureOrgPresence = "org_presence"
+
+// FeatureOrgPresenceAfi is the hello word for afi on the beat and the list.
+const FeatureOrgPresenceAfi = "org_presence.afi"
+
+// OrgPresenceAfi is a person's Afi drafting on one frame of the item.
+type OrgPresenceAfi struct {
+	State string `json:"state"`
+	Frame string `json:"frame"`
+}
 
 // EventFactoryOrgPresence is who is on one organization item now; its data
 // is [FactoryOrgPresence].
@@ -47,6 +60,8 @@ type OrgPresenceHere struct {
 	Handle  string `json:"handle"`
 	Part    string `json:"part,omitempty"`
 	Editing bool   `json:"editing,omitempty"`
+	// Afi is this person's own Afi drafting, absent when it is not.
+	Afi *OrgPresenceAfi `json:"afi,omitempty"`
 }
 
 // OrgPresence is factory.org_presence's answer: who is on the item now.
@@ -71,6 +86,8 @@ type OrgPresenceParams struct {
 	Editing bool            `json:"editing,omitempty"`
 	Left    bool            `json:"left,omitempty"`
 	Client  string          `json:"client,omitempty"`
+	// Afi is the person's own Afi drafting on a frame; absent or null is none.
+	Afi *OrgPresenceAfi `json:"afi,omitempty"`
 }
 
 // OrgActor is who made a recorded change.
@@ -122,6 +139,7 @@ func withFactoryOrgPresenceFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgPresence)
+		hello = withFeature(hello, FeatureOrgPresenceAfi)
 	}
 	return hello
 }
@@ -143,13 +161,21 @@ func init() {
 				return OrgRequest{}, Errorf(CodeBadParams, "%s must be one line of at most 200 characters", field)
 			}
 		}
+		var afi *OrgPresenceAfi
+		if p.Afi != nil {
+			if p.Afi.State != "drafting" || strings.TrimSpace(p.Afi.Frame) == "" || !plainText(p.Afi.Frame, 200) {
+				return OrgRequest{}, Errorf(CodeBadParams, `afi is {state: "drafting", frame} or null`)
+			}
+			afi = &OrgPresenceAfi{State: p.Afi.State, Frame: strings.TrimSpace(p.Afi.Frame)}
+		}
 		body := struct {
 			Item    OrgPresenceItem `json:"item"`
 			Part    string          `json:"part,omitempty"`
 			Editing bool            `json:"editing,omitempty"`
 			Left    bool            `json:"left,omitempty"`
 			Client  string          `json:"client,omitempty"`
-		}{OrgPresenceItem{p.Item.Kind, id}, strings.TrimSpace(p.Part), p.Editing, p.Left, strings.TrimSpace(p.Client)}
+			Afi     *OrgPresenceAfi `json:"afi,omitempty"`
+		}{OrgPresenceItem{p.Item.Kind, id}, strings.TrimSpace(p.Part), p.Editing, p.Left, strings.TrimSpace(p.Client), afi}
 		return OrgRequest{Method: http.MethodPost, Path: "/v1/presence", Body: body}, nil
 	}), func(p *OrgPresence) { p.Here = nonNil(p.Here) })
 	methods["factory.org_workstream_activity"] = filled(orgMethod[OrgActivityParams, OrgActivity]("factory.org_workstream_activity", func(p OrgActivityParams) (OrgRequest, error) {
