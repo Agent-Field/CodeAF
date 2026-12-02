@@ -260,6 +260,7 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 	withStructure(&out, ws, v)
 	if out.MyRole != "" {
 		out.Glyph, out.Color = ws.Glyph, ws.Color
+		out.ReviewOn = ws.ReviewOn
 	}
 	if out.MyRole == "" {
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}
@@ -651,6 +652,15 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		if body.Stage != nil {
 			cur.Stage = *body.Stage
 		}
+		if body.ReviewOn != nil {
+			day := strings.TrimSpace(*body.ReviewOn)
+			if day != "" {
+				if _, err := time.Parse(time.DateOnly, day); err != nil {
+					return nil, invalidf("review_on is a day written YYYY-MM-DD")
+				}
+			}
+			cur.ReviewOn = day
+		}
 		if body.Pages != nil {
 			cur.Pages = stampPages(*body.Pages, before.Pages, v.Handle, now)
 		}
@@ -730,7 +740,7 @@ func patchedFields(body api.WorkstreamPatch) string {
 		name string
 		sent bool
 	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil},
-		{"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
+		{"review_on", body.ReviewOn != nil}, {"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
 		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}} {
 		if f.sent {
 			out = append(out, f.name)

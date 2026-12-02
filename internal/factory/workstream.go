@@ -24,12 +24,15 @@ type OrgWorkstream struct {
 	AgentReadScope         *AgentReadScope `json:"agent_read_scope,omitempty"`
 	TaskHeadings           []string        `json:"task_headings,omitempty"`
 	// Glyph and Color are the project's saved mark choices, when set.
-	Glyph string          `json:"glyph,omitempty"`
-	Color string          `json:"color,omitempty"`
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Stage string          `json:"stage"`
-	Owner WorkstreamOwner `json:"owner"`
+	Glyph string `json:"glyph,omitempty"`
+	Color string `json:"color,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Stage string `json:"stage"`
+	// ReviewOn is the day its people mean to look at it again
+	// ("2006-01-02"), set by anyone who may edit it; "" is none.
+	ReviewOn string          `json:"review_on,omitempty"`
+	Owner    WorkstreamOwner `json:"owner"`
 	// Shares are who else may reach it, and with which role ([Share]).
 	Shares []Share `json:"shares"`
 	// SharedWith is the teams-only share list kept before roles. The store

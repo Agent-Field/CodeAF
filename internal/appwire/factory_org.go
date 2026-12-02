@@ -123,11 +123,13 @@ type OrgShare struct {
 // workstream, whose content the server answers 404.
 type OrgWorkstreamSummary struct {
 	// Glyph and Color are the project's saved mark choices, when set.
-	Glyph      string     `json:"glyph,omitempty"`
-	Color      string     `json:"color,omitempty"`
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Stage      string     `json:"stage"`
+	Glyph string `json:"glyph,omitempty"`
+	Color string `json:"color,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Stage string `json:"stage"`
+	// ReviewOn is the day its people mean to look at it again (YYYY-MM-DD).
+	ReviewOn   string     `json:"review_on,omitempty"`
 	Owner      OrgOwner   `json:"owner"`
 	SharedWith []string   `json:"shared_with"`
 	Shares     []OrgShare `json:"shares"`
@@ -324,11 +326,14 @@ type OrgWorkstreamCreateParams struct {
 // OrgWorkstreamPatch is any subset of a workstream's fields. A list sent
 // replaces the list kept, and [] empties it; a field left out is unchanged.
 type OrgWorkstreamPatch struct {
-	FoldInto  string         `json:"fold_into,omitempty"`
-	Unfold    string         `json:"unfold,omitempty"`
-	Name      *string        `json:"name,omitempty"`
-	Purpose   *string        `json:"purpose,omitempty"`
-	Stage     *string        `json:"stage,omitempty"`
+	FoldInto string  `json:"fold_into,omitempty"`
+	Unfold   string  `json:"unfold,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Purpose  *string `json:"purpose,omitempty"`
+	Stage    *string `json:"stage,omitempty"`
+	// ReviewOn sets the review day (YYYY-MM-DD); "" clears it. Hello
+	// feature workstream_review_on.
+	ReviewOn  *string        `json:"review_on,omitempty"`
 	Pages     *[]OrgPage     `json:"pages,omitempty"`
 	Decisions *[]OrgDecision `json:"decisions,omitempty"`
 	Sources   *[]OrgSource   `json:"sources,omitempty"`
