@@ -65,7 +65,8 @@ func (h *Handler) appendOrg(r *http.Request, kind, verb, object, detail, who str
 // marked as acting as operator. A workstream or a go-ahead is changed through
 // a person's own rights on it, whoever they are.
 var operatorOnly = map[string]bool{record.TeamChanged: true, record.RulesChanged: true,
-	record.RoutesChanged: true, record.SpendingChanged: true, record.SettingsChanged: true, record.OrgPolicyChanged: true}
+	record.RoutesChanged: true, record.SpendingChanged: true, record.SettingsChanged: true, record.OrgPolicyChanged: true,
+	record.PipelinesChanged: true}
 
 // orgActor is the handle the caller is, or "" when there is none. The
 // operator's host token is the claimed operator's login.

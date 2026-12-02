@@ -616,6 +616,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
 | `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
 | `factory.team_order_runs` | `in.OrgTeamOrderRunsParams` | `OrgTeamOrderRuns` |
+| `factory.org_setup_feed` | `in.OrgSetupFeedParams` | `OrgSetupFeed` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -6021,6 +6022,23 @@ Entries for hello words added by lane w1. Append below this line only.
   It is absent when the team has since been deleted. Team names are already
   readable by every member (`GET /v1/teams`), so the name reveals nothing
   more than the caller could read.
+- `org_setup_feed`: `factory.org_setup_feed {connection, since?}` reads
+  `GET /v1/org/setup-feed?since=T` (RFC3339; 30 days back when absent). It
+  answers `{items: [{by, at, kind, subject_id, subject_name?, count, words}]}`,
+  newest first, at most 20: who set up what in the organization, read from
+  the organization's record. `kind` is `team` (made a team), `project`
+  (started or imported a project), `crew` (added agents to a project),
+  `library` (wrote Library pages; `subject_id` `library`), `rule` (changed the
+  factory's rules, routing, spending or org policy, `subject_id` `factory`, or
+  a project's go-aheads) or `pipeline` (added pipelines to the pipeline
+  library; `subject_id` `pipeline-library`). One line per person, kind, thing
+  and action, with `count` and `at` the newest. `words` say what was done
+  without the person: "made the Platform team", "added 3 agents to Q1
+  launch", "wrote 14 Library pages". Readers and filters are the record's
+  own (`GET /v1/activity`): a change to a project the caller may not see is
+  left out, and so is a team, project or page since removed. Replacing the
+  pipeline library now records `pipelines_changed` "changed pipelines" with
+  detail `added a, b; removed c` (operator).
 
 ### big-work3 lane w2
 

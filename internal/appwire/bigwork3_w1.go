@@ -1,5 +1,39 @@
 package appwire
 
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// FeatureOrgSetupFeed advertises factory.org_setup_feed.
+const FeatureOrgSetupFeed = "org_setup_feed"
+
+// OrgSetupFeedParams reads who set up what since a time (RFC3339; 30 days
+// back when absent).
+type OrgSetupFeedParams struct {
+	OrgConn
+	Since string `json:"since,omitempty"`
+}
+
+// OrgSetupFeed is the server's api.OrgSetupFeed, passed through.
+type OrgSetupFeed = json.RawMessage
+
+func init() {
+	// factory.org_setup_feed  GET /v1/org/setup-feed?since=T
+	methods["factory.org_setup_feed"] = orgMethod[OrgSetupFeedParams, OrgSetupFeed]("factory.org_setup_feed", func(p OrgSetupFeedParams) (OrgRequest, error) {
+		path := "/v1/org/setup-feed"
+		if p.Since != "" {
+			if _, err := time.Parse(time.RFC3339Nano, p.Since); err != nil {
+				return OrgRequest{}, Errorf(CodeBadParams, "since must be an RFC3339 timestamp")
+			}
+			path += "?since=" + url.QueryEscape(p.Since)
+		}
+		return OrgRequest{Method: http.MethodGet, Path: path}, nil
+	})
+}
+
 // FeatureOrgChatModel says factory.org_workstream_chat_new takes model and
 // the chat answers on it.
 const FeatureOrgChatModel = "org_chat_model"
@@ -23,6 +57,8 @@ func init() {
 	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
 		if _, ok := e.(FactoryOrg); ok {
 			hello = withFeature(hello, FeatureOrgChatModel)
+			// Who set up what in the organization (serve/org_setup_feed.go).
+			hello = withFeature(hello, FeatureOrgSetupFeed)
 		}
 		if _, ok := e.(FactoryRulesKeeper); ok {
 			hello = withFeature(hello, FeatureFactoryRulesAtBudgetLeased)
