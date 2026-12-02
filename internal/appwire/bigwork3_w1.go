@@ -8,6 +8,10 @@ const FeatureOrgChatModel = "org_chat_model"
 // also stops jobs on leased runners, not only on the factory's own runner.
 const FeatureFactoryRulesAtBudgetLeased = "factory.rules_at_budget_leased"
 
+// FeatureFactoryJobTeamRequest says a job a routing rule sent to a team
+// carries team_request {team, ws, task, at}: where the request went.
+const FeatureFactoryJobTeamRequest = "factory.job_team_request"
+
 // Hello words of big-work3 lane w1. Add a line to the hook below for each
 // new word, keyed on the interface the engine must implement.
 func init() {
@@ -17,6 +21,11 @@ func init() {
 		}
 		if _, ok := e.(FactoryRulesKeeper); ok {
 			hello = withFeature(hello, FeatureFactoryRulesAtBudgetLeased)
+		}
+		if _, ok := e.(Factory); ok {
+			if _, keeps := e.(FactoryRoutesKeeper); keeps {
+				hello = withFeature(hello, FeatureFactoryJobTeamRequest)
+			}
 		}
 		return hello
 	})

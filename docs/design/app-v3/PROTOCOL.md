@@ -6008,6 +6008,12 @@ Entries for hello words added by lane w1. Append below this line only.
   it is back in Backlog, stopped, with no cap question, and the runner's
   lease ends as a person's Stop ends it (the runner lets go). Without this
   word, jobs on leased runners still ask.
+- `factory.job_team_request`: a job that a routing rule's `team` sent as a
+  request (hello `factory.route_team`) carries `team_request {team, ws,
+  task, at}`: the team, its intake workstream, the task made there and when.
+  It is absent on any other job. It appears on every job read and follows
+  the same visibility rules as the job. Opening the workstream or task still
+  checks the caller's own access there.
 
 ### big-work3 lane w2
 

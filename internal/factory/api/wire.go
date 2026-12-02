@@ -518,6 +518,11 @@ type Job struct {
 	UnassignedIntake bool `json:"unassigned_intake,omitempty"`
 	// RouteRefusal is the most recent routing refusal still kept on this job.
 	RouteRefusal string `json:"route_refusal,omitempty"`
+	// TeamRequest is where a routing rule's team sent this job as a request
+	// ([factory.Item.TeamRequest]): the team, its intake workstream and the
+	// task made there; absent on a job no rule sent to a team. Announced by
+	// hello feature factory.job_team_request.
+	TeamRequest *factory.TeamRequested `json:"team_request,omitempty"`
 
 	// Group and Milestone are opaque labels supplied at creation.
 	Group     string `json:"group,omitempty"`

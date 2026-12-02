@@ -230,6 +230,10 @@ func FromItem(it factory.Item) Job {
 	AreaIn(&j, nil)
 	j.ReadSize = readSize(it)
 	j.PR = fromPR(it.PullRequest)
+	if tr := it.TeamRequest; tr != nil {
+		c := *tr
+		j.TeamRequest = &c
+	}
 	// A pull request opened from a folder is carried whenever it was opened, so
 	// a read never loses it, even for an item whose place no longer reads as a
 	// folder.
