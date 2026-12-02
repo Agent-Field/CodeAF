@@ -69,7 +69,7 @@ Afi's live context reads a connected local Factory through the same queue interf
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | work_factory create (Backlog and optional new issue) and start (approval); existing-issue handoff pending | A |
+| Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | work_factory job_from_task (organization task handoff), create (Backlog and optional new issue), and start (approval); no standalone existing-issue picker | A |
 | Pause | factoryJobAct(hold) | factory.job_pause / hold | work_factory pause (direct, receipt opens job) | W |
 | Resume | factoryJobAct(resume) | Job-action RPC | work_factory resume (approval because work can continue spending) | A |
 | Cancel/retry | factoryJobAct(stop/close/step_rerun/run_again) | Job-action RPCs | work_factory cancel / retry (approval) | A |
@@ -114,7 +114,7 @@ The task deletion and Library publication approval cards live in the current des
 Use a disposable Personal Library, connected Factory and test organization. Keep the target view open while sending each prompt. For each approval, check that the view changes only after pressing its card, and try dismissing a second proposal for the same kind of action.
 
 1. **Library:** “Rename Workshop notes to Workshop plan and accept its learned changes.” Then “Move Catering to the Plans topic” and “Ask the Library how long we hold the venue.” Check the page links and the priced Ask card.
-2. **Factory:** “What’s on the local Factory floor?” Then “Pause the sandbox job” and “Resume it.” Verify the direct Pause receipt and the Resume approval. On a job with a pending proof, ask “Show me the approval for this gate.”
-3. **Factory setup:** “Add billing/ to the Factory's protected paths.” Inspect the full proposed rule lists and verify the open Rules view updates after approval.
+2. **Factory:** “What’s on the local Factory floor?” Then “Make a Factory job from the sandbox task,” “Pause the sandbox job” and “Resume it.” Verify the direct Pause receipt and the Resume approval. On a job with a pending proof, ask “Show me the approval for this gate.”
+3. **Factory setup:** “Add billing/ to the Factory's protected paths.” Inspect the proposed additions and removals and verify the open Rules view updates after approval.
 4. **Settings:** “Make the app dark and use large text.” Then “Set the Worker model to the model I selected and raise my daily limit to $60.” Check each Settings destination and approval separately.
 5. **Org:** “Propose inviting bo@example.com to Platform.” Then “Create the Growth team, add Bo, and make Bo its lead.” Confirm the intended organization and target on each card.
