@@ -141,6 +141,9 @@ func readChange(dir, base string) (*factory.Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An untracked text file's lines, for its part of the patch: git diff against the base never shows a file
+	// nobody added, though the list and the counts do.
+	newText := map[string][]byte{}
 	for _, path := range strings.Split(untracked, "\x00") {
 		if path == "" {
 			continue
@@ -169,6 +172,9 @@ func readChange(dir, base string) (*factory.Change, error) {
 			if content[len(content)-1] != '\n' {
 				f.Added++
 			}
+			if info.Mode().IsRegular() {
+				newText[path] = content
+			}
 		}
 		files[path] = f
 	}
@@ -188,6 +194,7 @@ func readChange(dir, base string) (*factory.Change, error) {
 	}
 	change := &factory.Change{Branch: strings.TrimSpace(branch)}
 	if patch, e := git.Run(dir, append([]string{"diff", "--no-ext-diff", "--no-renames", "--no-color", base, "--"}, excludeCopies(copies)...)...); e == nil {
+		patch += untrackedPatch(newText, copies)
 		if len(patch) > 512000 {
 			patch = patch[:512000]
 			change.PatchTruncated = true
@@ -295,4 +302,33 @@ func (changeGit) Run(dir string, args ...string) (string, error) {
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	raw, err := cmd.Output()
 	return string(raw), err
+}
+
+// untrackedPatch writes each untracked text file as git writes a new file, in path order, leaving out a repository
+// copy (scratch.go). A path git would quote (a tab, a newline, a quote) is left out rather than written unquoted.
+func untrackedPatch(text map[string][]byte, copies []string) string {
+	paths := make([]string, 0, len(text))
+	for path := range text {
+		if !inCopy(path, copies) && !strings.ContainsAny(path, "\t\n\"\\") {
+			paths = append(paths, path)
+		}
+	}
+	sort.Strings(paths)
+	var b strings.Builder
+	for _, path := range paths {
+		content := string(text[path])
+		lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+		fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1", path, path, path)
+		if len(lines) != 1 {
+			fmt.Fprintf(&b, ",%d", len(lines))
+		}
+		b.WriteString(" @@\n")
+		for _, line := range lines {
+			b.WriteString("+" + line + "\n")
+		}
+		if !strings.HasSuffix(content, "\n") {
+			b.WriteString("\\ No newline at end of file\n")
+		}
+	}
+	return b.String()
 }
