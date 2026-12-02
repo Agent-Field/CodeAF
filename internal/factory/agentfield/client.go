@@ -137,6 +137,7 @@ type Trigger struct {
 	ManagedBy      string          `json:"managed_by,omitempty"`
 	Enabled        bool            `json:"enabled"`
 	CreatedAt      *time.Time      `json:"created_at,omitempty"`
+	UpdatedAt      *time.Time      `json:"updated_at,omitempty"`
 	EventCount24h  int             `json:"event_count_24h,omitempty"`
 	Failed24h      int             `json:"dispatch_failed_24h,omitempty"`
 	LastEventAt    *time.Time      `json:"last_event_at,omitempty"`
@@ -318,6 +319,20 @@ func (c *Client) AddTrigger(ctx context.Context, t NewTrigger) (Trigger, error) 
 	var out Trigger
 	err := c.do(ctx, "trigger", http.MethodPost, "/api/v1/triggers", nil, t, &out)
 	return out, err
+}
+
+// EditTrigger changes only the event filter and enabled state.
+func (c *Client) EditTrigger(ctx context.Context, id string, events *[]string, enabled *bool) error {
+	body := struct {
+		EventTypes *[]string `json:"event_types,omitempty"`
+		Enabled    *bool     `json:"enabled,omitempty"`
+	}{events, enabled}
+	return c.do(ctx, "trigger edit", http.MethodPut, "/api/v1/triggers/"+url.PathEscape(id), nil, body, nil)
+}
+
+// RemoveTrigger deletes one trigger by ID.
+func (c *Client) RemoveTrigger(ctx context.Context, id string) error {
+	return c.do(ctx, "trigger removal", http.MethodDelete, "/api/v1/triggers/"+url.PathEscape(id), nil, nil, nil)
 }
 
 // do makes one call and decodes a success into out (nil reads nothing).
