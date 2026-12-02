@@ -55,9 +55,49 @@ CREATE TABLE IF NOT EXISTS workstream_job_effects (
 	job INTEGER PRIMARY KEY,
 	ws TEXT NOT NULL,
 	rev INTEGER NOT NULL,
- actor TEXT NOT NULL
+ actor TEXT NOT NULL,
+	admitted TEXT NOT NULL DEFAULT ''
 );
 `
+
+// WorkstreamJobAdmission is how a queued handoff entered its workstream.
+// IT IS KEPT AT ADMISSION, NOT READ FROM THE JOB LATER: a job admitted held
+// can be started, and one admitted queued can be held, before the
+// admission's effects are recovered.
+type WorkstreamJobAdmission string
+
+const (
+	// AdmittedUnknown is an admission kept before its status was, whose job
+	// has changed since: nothing says how it was admitted.
+	AdmittedUnknown WorkstreamJobAdmission = ""
+	// AdmittedStarted is a job admitted queued for a worker, started
+	// without asking.
+	AdmittedStarted WorkstreamJobAdmission = "started"
+	// AdmittedHeld is a job admitted held for its person
+	// ([factory.ReadOnlyHeld]), not started.
+	AdmittedHeld WorkstreamJobAdmission = "held"
+)
+
+func admissionOf(it factory.Item) WorkstreamJobAdmission {
+	if factory.ReadOnlyHeld(it) {
+		return AdmittedHeld
+	}
+	return AdmittedStarted
+}
+
+// addWorkstreamJobEffectsAdmitted gives a workstream_job_effects table made
+// before admitted existed that column, once. Its rows keep it empty.
+func addWorkstreamJobEffectsAdmitted(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('workstream_job_effects') WHERE name='admitted'`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return nil
+	}
+	_, err := db.Exec(`ALTER TABLE workstream_job_effects ADD COLUMN admitted TEXT NOT NULL DEFAULT ''`)
+	return err
+}
 
 func (st *Store) pendingWorkstreamJobPath() string {
 	return filepath.Join(st.root, pendingWorkstreamJobFlag)
@@ -105,17 +145,19 @@ func (st *Store) QueuedWorkstreamJobReceipt(marker string) (int, error) {
 	return id, st.recoverQueuedWorkstreamJob(id)
 }
 
-// FinishQueuedWorkstreamJob keeps the original workstream and revision until
-// the handler completes the effects of publication. Effects may be retried.
-func (st *Store) FinishQueuedWorkstreamJob(job int, finish func(string, int, string) error) error {
+// FinishQueuedWorkstreamJob keeps the original workstream, revision and
+// admission until the handler completes the effects of publication. Effects
+// may be retried.
+func (st *Store) FinishQueuedWorkstreamJob(job int, finish func(ws string, rev int, actor string, admitted WorkstreamJobAdmission) error) error {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return err
 	}
 	var ws, actor string
 	var rev int
+	var admitted WorkstreamJobAdmission
 	read := func() error {
-		return db.QueryRow(`SELECT ws, rev, actor FROM workstream_job_effects WHERE job = ?`, job).Scan(&ws, &rev, &actor)
+		return db.QueryRow(`SELECT ws, rev, actor, admitted FROM workstream_job_effects WHERE job = ?`, job).Scan(&ws, &rev, &actor, &admitted)
 	}
 	if err := read(); errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -128,12 +170,34 @@ func (st *Store) FinishQueuedWorkstreamJob(job int, finish func(string, int, str
 		} else if err != nil {
 			return err
 		}
-		if err := finish(ws, rev, actor); err != nil {
+		if admitted == AdmittedUnknown {
+			if admitted, err = st.keptAdmissionOf(job); err != nil {
+				return err
+			}
+			// Keep what was proven, so a retry does not lose it to a
+			// change made in between.
+			if _, err := db.Exec(`UPDATE workstream_job_effects SET admitted = ? WHERE job = ?`, admitted, job); err != nil {
+				return err
+			}
+		}
+		if err := finish(ws, rev, actor, admitted); err != nil {
 			return err
 		}
 		_, err := db.Exec(`DELETE FROM workstream_job_effects WHERE job = ?`, job)
 		return err
 	})
+}
+
+// keptAdmissionOf answers an admission kept before its status was. ONLY A
+// JOB STILL AT ITS FIRST REVISION IS AS IT WAS ADMITTED: its state now is its
+// state then. A job changed since may have been started or held after it was
+// admitted, so its admission is unknown and is never guessed from its state.
+func (st *Store) keptAdmissionOf(job int) (WorkstreamJobAdmission, error) {
+	it, revision, err := st.GetWithRevision(job)
+	if err != nil || revision != 1 {
+		return AdmittedUnknown, err
+	}
+	return admissionOf(it), nil
 }
 
 // CreateQueuedWorkstreamJob checks the current workstream under the writer lock
@@ -197,7 +261,7 @@ func (st *Store) CreateQueuedWorkstreamJob(it factory.Item, id string, check fun
 				if _, err := tx.Exec(`INSERT INTO workstream_job_admissions (marker, job) VALUES (?, ?)`, it.CreateMarker, it.ID); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`INSERT INTO workstream_job_effects (job, ws, rev, actor) VALUES (?, ?, ?, ?)`, it.ID, ws.ID, ws.Rev, it.Ask.By); err != nil {
+				if _, err := tx.Exec(`INSERT INTO workstream_job_effects (job, ws, rev, actor, admitted) VALUES (?, ?, ?, ?, ?)`, it.ID, ws.ID, ws.Rev, it.Ask.By, admissionOf(it)); err != nil {
 					return err
 				}
 				_, err = tx.Exec(`INSERT INTO queued_workstream_publications (job, doc) VALUES (?, ?)`, it.ID, data)
