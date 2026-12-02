@@ -186,18 +186,7 @@ func turnQuoteUsed(id string) bool {
 // else defers to first (a new chat's first-turn quote).
 func appTurnQuoteContext(first func(context.Context, string) (context.Context, error)) func(context.Context, string) (context.Context, error) {
 	return func(ctx context.Context, clientID string) (context.Context, error) {
-		appTurnQuotes.Lock()
-		got := appTurnQuotes.held[clientID]
-		used := got != nil && got.used
-		if got != nil && !used {
-			got.used = true
-			appTurnQuotes.used = append(appTurnQuotes.used, clientID)
-			if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
-				delete(appTurnQuotes.held, appTurnQuotes.used[0])
-				appTurnQuotes.used = appTurnQuotes.used[1:]
-			}
-		}
-		appTurnQuotes.Unlock()
+		got, used := takeAppTurnQuote(clientID)
 		switch {
 		case used:
 			return nil, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
@@ -208,6 +197,22 @@ func appTurnQuoteContext(first func(context.Context, string) (context.Context, e
 		}
 		return ctx, nil
 	}
+}
+
+func takeAppTurnQuote(clientID string) (*appTurnQuote, bool) {
+	appTurnQuotes.Lock()
+	defer appTurnQuotes.Unlock()
+	got := appTurnQuotes.held[clientID]
+	used := got != nil && got.used
+	if got != nil && !used {
+		got.used = true
+		appTurnQuotes.used = append(appTurnQuotes.used, clientID)
+		if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
+			delete(appTurnQuotes.held, appTurnQuotes.used[0])
+			appTurnQuotes.used = appTurnQuotes.used[1:]
+		}
+	}
+	return got, used
 }
 
 // orgSpendPoster posts what one quoted turn has spent, as each model call

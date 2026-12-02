@@ -11,8 +11,8 @@ import (
 func (h *appFactoryHost) jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	out := jiraWireStatus(id, st)
 	h.loopMu.Lock()
+	defer h.loopMu.Unlock()
 	running, every := h.jira.stop != nil, h.jira.every
-	h.loopMu.Unlock()
 	if !running {
 		return out
 	}

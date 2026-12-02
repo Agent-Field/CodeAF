@@ -16,10 +16,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
 
@@ -110,10 +112,7 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 	if err := o.save(append(items, item)); err != nil {
 		return appwire.FactoryOutboxItem{}, err
 	}
-	if !o.started {
-		o.started = true
-		go o.loop()
-	}
+	o.startLocked()
 	return item, nil
 }
 
@@ -122,15 +121,22 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 func (o *appFactoryOutbox) resume(items []appwire.FactoryOutboxItem) {
 	for _, it := range items {
 		if it.State == "waiting" {
-			o.mu.Lock()
-			start := !o.started
-			o.started = true
-			o.mu.Unlock()
-			if start {
-				go o.loop()
-			}
+			o.start()
 			return
 		}
+	}
+}
+
+func (o *appFactoryOutbox) start() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.startLocked()
+}
+
+func (o *appFactoryOutbox) startLocked() {
+	if !o.started {
+		o.started = true
+		guard.Go("app/factory-outbox", o.loop)
 	}
 }
 
@@ -176,13 +182,21 @@ func (o *appFactoryOutbox) loop() {
 		if o.stopped() {
 			return
 		}
-		if waiting := o.flush(context.Background()); !waiting {
-			o.mu.Lock()
-			o.started = false
-			o.mu.Unlock()
+		if waiting := o.flush(context.Background()); !waiting && o.stopIfDrained() {
 			return
 		}
 	}
+}
+
+func (o *appFactoryOutbox) stopIfDrained() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	items, err := o.load()
+	if err != nil || slices.ContainsFunc(items, func(it appwire.FactoryOutboxItem) bool { return it.State == "waiting" }) {
+		return false
+	}
+	o.started = false
+	return true
 }
 
 // flush tries each waiting reply once, oldest first, and stops at the first
