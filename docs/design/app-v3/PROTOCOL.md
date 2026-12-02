@@ -1289,6 +1289,16 @@ carries `outcome`, its own word (`done`, `your-call`, `incomplete`, `stopped`,
 workstream is the desk's own address for it, a Personal id or `org:<connection>/<id>`,
 opaque to the engine.
 
+An engine whose hello carries `order_estimate` quotes an order before its switch.
+`orders.estimate {does, workstream, when?, budget_per_run_usd?}` answers `{model, estimate:
+true, basis, usd_per_run, exchanges, cap_usd?, runs_per_week, usd_per_week?, past_runs,
+past_avg_usd?}`. `model` is the one a run is assembled with (the default talk model).
+`basis` is `catalog` (that model's catalog price for `exchanges` exchanges of the brief)
+until the workstream's orders have three finished, priced runs, then `past_runs` (their
+average). `when`, given, makes `runs_per_week` and `usd_per_week`, where no run counts above
+`budget_per_run_usd`. It spends and keeps nothing; an organization workstream is
+`bad_scope`, and a model with no price and too few past runs is `conflict`.
+
 The hello word `order_creator` announces the optional `Order.created_by {id, name}`
 field. A local order you started carries the profile's `you` identity. An order
 without recorded attribution omits the field. Organization workstream orders
@@ -3777,6 +3787,7 @@ its organisation's server, raises none.
 | `orders.archive_preflight` | `in.IDParams` | `ArchivePreflight` |
 | `orders.change` | `in.orderAt` | `OrderResult` |
 | `orders.create` | `OrderCreate` | `OrderResult` |
+| `orders.estimate` | `OrderEstimateParams` | `OrderEstimate` |
 | `orders.list` | `{agent}` | `OrdersResult` |
 | `orders.made_in` | `in.OrdersMadeAsk` | `OrdersMadeResult` |
 | `orders.not_now` | `in.orderAt` | `Empty` |
