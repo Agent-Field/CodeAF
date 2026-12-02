@@ -3216,6 +3216,11 @@ them, which reads as unknown.
   - `route_declined: [{rule, why, model?}]`: every other rule whose AI question
     was answered no about this job, in rule-name order. A job no rule started
     says why with it. Absent when there is none.
+- `factory.job_started_by`: `started_by: {kind, handle?, name?}`, who or what
+  started the job. `person` with `handle` (the person who started it), else
+  `trigger` with the AgentField trigger's `name`, else `rule` with the routing
+  rule's `name`, else `source` with the source's `name` (`github`, `jira`).
+  Never the issue's author. Absent when none is known.
 - `factory.job_steps`: `steps_done` and `steps_total`, always present, THE ONE
   STEP COUNT. The run's steps, then switched-on steps it has not reached; a
   skipped step counts for neither side. The Brief's `steps_done`/`steps_total`
