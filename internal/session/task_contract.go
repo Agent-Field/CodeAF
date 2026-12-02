@@ -672,7 +672,7 @@ type TaskNotice struct {
 	// RetriedAs is the run a person's Retry started for this row's work
 	// ([Agent.retryRunRow]); 0 for a row nobody retried. A retried row offers
 	// Retry no more, so one stopped task is never started twice.
-	RetriedAs uint64
+	RetriedAs uint64 `json:",omitempty"`
 	// PendingRun keeps an admitted request before it owns a working copy.
 	PendingRun *PendingRunRecord
 	// PlanTask is WHICH TASK OF THE PLAN STORE THIS ROW IS, and it is the one
@@ -752,7 +752,7 @@ type TaskNotice struct {
 	// say than its word: the machine gate's ceiling, its reading and the
 	// setting that moves it ([machineBusyWords]). It travels with Waiting and
 	// clears with it.
-	WaitingWhy string
+	WaitingWhy string `json:",omitempty"`
 	// park is what a hand-off WAITING ON A MODEL needs to start again, on the
 	// row and nowhere else (taskrouting.go's [taskParkRecord]): the row is
 	// what the checkpoint keeps, so a waiting task comes back waiting after a
