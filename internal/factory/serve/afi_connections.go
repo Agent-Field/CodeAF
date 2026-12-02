@@ -317,6 +317,16 @@ func (h *Handler) afiExchange(ctx context.Context, cfg oauth2.Config, source str
 }
 
 func (h *Handler) afiSourceJSON(req *http.Request, out any) error {
+	body, err := h.afiSourceBody(req, 1<<20)
+	if err != nil || json.Unmarshal(body, out) != nil {
+		return errAfiSourceRead
+	}
+	return nil
+}
+
+// afiSourceBody performs one source read and returns at most limit bytes of
+// a 200 answer; a longer answer is refused, not cut.
+func (h *Handler) afiSourceBody(req *http.Request, limit int64) ([]byte, error) {
 	client := http.Client{}
 	if h.config.AfiSources.HTTPClient != nil {
 		client = *h.config.AfiSources.HTTPClient
@@ -325,15 +335,15 @@ func (h *Handler) afiSourceJSON(req *http.Request, out any) error {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
-		return errAfiSourceRead
+		return nil, errAfiSourceRead
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return errAfiSourceRead
+		return nil, errAfiSourceRead
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
-	if err != nil || len(body) > 1<<20 || json.Unmarshal(body, out) != nil {
-		return errAfiSourceRead
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || int64(len(body)) > limit {
+		return nil, errAfiSourceRead
 	}
-	return nil
+	return body, nil
 }

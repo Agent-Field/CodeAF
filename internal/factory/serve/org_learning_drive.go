@@ -1,10 +1,14 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
+	"unicode/utf8"
 )
 
 // ── THE ORGANIZATION LIBRARY'S DRIVE FOLDER ────────────────────────────────
@@ -72,4 +76,83 @@ func (h *Handler) orgDriveToken(ctx context.Context, handle string) (string, err
 		return "", errDriveFolder
 	}
 	return h.afiSourceAccess(ctx, handle, orgDriveSource, grant)
+}
+
+// orgDriveInput is one Drive file as org learning reads it: its words as
+// plain text, named and dated, never the file itself.
+type orgDriveInput struct {
+	ID       string
+	Name     string
+	Modified string
+	Text     string
+}
+
+// Bounds of one Drive sync: files read per pass, and the words kept of each.
+const (
+	orgDriveSyncFiles = 200
+	orgDriveFileBytes = 256 << 10
+)
+
+// orgDriveExport says how a Drive file becomes text: Google Docs, Sheets and
+// Slides export as text/plain or text/csv; plain-text and markdown files are
+// read as they are. Anything else (PDFs, images, binaries) is skipped.
+func orgDriveExport(id, mime string) (string, bool) {
+	base := "https://www.googleapis.com/drive/v3/files/" + url.PathEscape(id)
+	switch mime {
+	case "application/vnd.google-apps.document", "application/vnd.google-apps.presentation":
+		return base + "/export?mimeType=" + url.QueryEscape("text/plain"), true
+	case "application/vnd.google-apps.spreadsheet":
+		return base + "/export?mimeType=" + url.QueryEscape("text/csv"), true
+	case "text/plain", "text/markdown", "text/csv", "text/x-markdown":
+		return base + "?alt=media&supportsAllDrives=true", true
+	}
+	return "", false
+}
+
+// orgDriveInputs reads the policy folder's text files with handle's grant
+// and nothing else of their Drive: newest first, at most orgDriveSyncFiles,
+// each at most orgDriveFileBytes. A file that cannot be read or is too long
+// is skipped rather than cut, so learning never reads half a document.
+func (h *Handler) orgDriveInputs(ctx context.Context, handle, folder string) ([]orgDriveInput, error) {
+	if !driveFileID.MatchString(folder) {
+		return nil, errDriveFolder
+	}
+	token, err := h.orgDriveToken(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	q := "'" + folder + "' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'"
+	var list struct {
+		Files []struct {
+			ID       string `json:"id"`
+			Name     string `json:"name"`
+			MimeType string `json:"mimeType"`
+			Modified string `json:"modifiedTime"`
+		} `json:"files"`
+	}
+	endpoint := "https://www.googleapis.com/drive/v3/files?pageSize=" + strconv.Itoa(orgDriveSyncFiles) + "&orderBy=modifiedTime%20desc&fields=files(id,name,mimeType,modifiedTime)&supportsAllDrives=true&includeItemsFromAllDrives=true&q=" + url.QueryEscape(q)
+	if err := h.afiSourceGET(ctx, endpoint, token, &list); err != nil {
+		return nil, err
+	}
+	out := []orgDriveInput{}
+	for _, f := range list.Files {
+		if !driveFileID.MatchString(f.ID) {
+			continue
+		}
+		read, ok := orgDriveExport(f.ID, f.MimeType)
+		if !ok {
+			continue
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, read, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		body, err := h.afiSourceBody(req, orgDriveFileBytes)
+		if err != nil || !utf8.Valid(body) || len(bytes.TrimSpace(body)) == 0 {
+			continue
+		}
+		out = append(out, orgDriveInput{ID: f.ID, Name: f.Name, Modified: f.Modified, Text: string(body)})
+	}
+	return out, nil
 }
