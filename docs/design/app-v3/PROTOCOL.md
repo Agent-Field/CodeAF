@@ -2018,6 +2018,13 @@ its immutable ID and returns `{id}`. Members can manage their own sign-ins,
 and operators can also manage another member's sign-ins. Member removal is
 a separate call.
 
+Hello `org_person_session_network` adds an optional `network` to each session:
+the coarse network of that sign-in's newest request, read through the
+factory's trusted proxies. It is an IPv4 /24 (`"203.0.113.0/24"`) or an IPv6 /48
+prefix, never the full address. A session that has not been used since the
+factory learned this field has no `network`. The factory has no geolocation
+database, so it sends no city or region.
+
 An engine whose hello carries `org_workstream_decisions` adds Asks, views and decisions
 (Workstreams final spec, "Working with other people"). A task's `ask` is its OWNER's
 Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the task is

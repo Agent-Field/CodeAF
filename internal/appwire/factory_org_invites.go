@@ -71,6 +71,7 @@ func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgInvites)
 		hello = withFeature(hello, FeatureOrgInviteCopy)
 		hello = withFeature(hello, FeatureOrgPersonSessions)
+		hello = withFeature(hello, FeatureOrgPersonSessionNetwork)
 	}
 	return hello
 }

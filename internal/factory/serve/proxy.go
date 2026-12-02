@@ -172,3 +172,20 @@ func scheme(r *http.Request) string {
 	}
 	return "http"
 }
+
+// coarseNetwork is the address's network for a sign-in's Where column: an
+// IPv4 /24 or IPv6 /48 prefix, so a session never records a full address.
+func coarseNetwork(addr netip.Addr) string {
+	if !addr.IsValid() {
+		return ""
+	}
+	bits := 48
+	if addr.Is4() {
+		bits = 24
+	}
+	prefix, err := addr.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return prefix.String()
+}
