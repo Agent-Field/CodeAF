@@ -3850,6 +3850,15 @@ look, begin after the go.
 `always`, "Go, and stop asking", on `orders.run {id, run?, verdict: "always"}` and as the
 option `always` of `asks.answer` on `order:<run>`. It runs that run once, counts it as one
 go, and sets the order `trusted`, so its next slots start without asking. The Ask's options
+Under hello's `order_run_references`, a finished Morning brief run with a
+`detail` read through `orders.list` (its `last_run`) or `orders.runs` may
+include `references: [{kind: "task", id, title, state}]`: the tasks of the
+brief's Personal project that the text names by exact title or id, with the
+title and state the project holds at the read. Only the rows the brief is
+written from count (the project's undeleted tasks, newest 32); a title two
+tasks share names neither, and a deleted or renamed task drops out. Events
+(`order.changed`, `order.fired`) do not carry references; read the order.
+
 are then, in order, `go` "Go", `always` "Go, and stop asking", `skip` "Skip this one",
 `not_right` "Not right". Against an engine without the feature the verdict is `bad_params`
 ("verdict is go, skip or not_right"); a surface draws the button only when hello names it.

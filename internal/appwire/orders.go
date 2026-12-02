@@ -23,11 +23,16 @@ const FeatureOrderRunElapsed = "order_run_elapsed"
 // FeatureOrderCreator announces recorded creator attribution on local orders.
 const FeatureOrderCreator = "order_creator"
 
+// FeatureOrderRunReferences announces references on a Morning brief run: the
+// Personal project's tasks its text names.
+const FeatureOrderRunReferences = "order_run_references"
+
 func withOrderFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Orderer); !ok {
 		return hello
 	}
 	hello = withFeature(withFeature(hello, FeatureOrderRunFeedback), FeatureOrderCreator)
+	hello = withFeature(hello, FeatureOrderRunReferences)
 	return withFeature(hello, FeatureOrderRunElapsed)
 }
 
@@ -168,6 +173,19 @@ type OrderRun struct {
 	// that agents.open and agents.entries can read.
 	Detail         string `json:"detail,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
+	// References are the tasks of a Morning brief's Personal project that
+	// its Detail names by exact title or id, with the title and state the
+	// project holds now. Absent on every other run, and on a brief that
+	// names none.
+	References []OrderRunReference `json:"references,omitempty"`
+}
+
+// OrderRunReference is one task a Morning brief run names. Kind is "task".
+type OrderRunReference struct {
+	Kind  string `json:"kind" enum:"task"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
 }
 
 // OrderEdits is what orders.change changes; an absent field stays as it was.
