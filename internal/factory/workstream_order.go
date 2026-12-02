@@ -26,7 +26,8 @@ import (
 //     task's own seat, with the workstream's tools and nothing else; Stop on
 //     the task stops it.
 //   - It runs only where the server runs Afi (a model key from the operator).
-//     A server that cannot does not offer orders at all.
+//     A server that cannot still keeps a draft switched off, which spends
+//     nothing; it refuses to switch one on or run it until the key arrives.
 //
 // The schedule is internal/automation's, so "every Monday at 09:00" is read
 // and said exactly as a Personal order's is.

@@ -29,8 +29,9 @@ import (
 //
 // THE LIST SAYS WHETHER THIS SERVER RUNS THEM (`runs`). Orders run as the
 // workstream's agent here, so a server that cannot run Afi (no runner, no
-// model key) refuses to make one and the desk offers none: a capability that
-// cannot work is absent.
+// model key) still keeps a draft switched off but refuses one that runs, and
+// switching any one on: a capability that cannot work is absent, and a draft
+// spends nothing until the operator adds the key.
 //
 // WHEN ONE COMES DUE, the server's own timer makes its run ONE TASK, made as
 // the person who added the order and owned by the owner of incoming work:
@@ -50,7 +51,7 @@ import (
 const orderTimerFloor = 2 * time.Second
 
 var (
-	errOrdersNotRun = errors.New("this organization's server cannot run Afi, so it keeps no standing orders: the operator adds a model key first")
+	errOrdersNotRun = errors.New("this organization's server cannot run a standing order: the operator adds a model key first")
 	errOrdersFull   = workstreamInvalid("a workstream keeps at most " + strconv.Itoa(factory.WorkstreamOrdersMost) + " standing orders")
 )
 
@@ -129,13 +130,15 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !h.serverAgentServed() {
-		h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
-		return
-	}
 	var body factory.WorkstreamOrderNew
 	if !h.decode(w, r, &body, false) {
 		return
+	}
+	if body.On == nil || *body.On {
+		if !h.serverAgentServed() {
+			h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
+			return
+		}
 	}
 	if body.Trigger != nil {
 		if !h.ciWatchServed(r.Context()) {
