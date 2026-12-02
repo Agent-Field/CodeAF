@@ -36,3 +36,37 @@ func TestFactoryRulesRouteKeepsAtBudgetUnlessItIsSent(t *testing.T) {
 	}
 	f.request(t, "PUT", "/v1/rules", "operator-secret", lists(map[string]any{"at_budget": "spend"}), 422, nil)
 }
+
+// SAVING AT_BUDGET STOP SETTLES THE JOBS ALREADY ASKING: a job parked on the
+// cap question is stopped in the same request, the reply counts it as
+// stopped_jobs, and a save that does not change the word to stop settles
+// nothing and carries no count.
+func TestFactoryRulesStopSettlesJobsAlreadyOnTheCapQuestion(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	it, err := f.st.Create(factory.Item{Repo: "acme/api", Title: "over", State: factory.StateNeedsYou, Cap: 1, Assignee: "sam",
+		QKind: "cap", Question: "budget of $1 reached · job total $1.50 · raise it to $2, or stop?", Stream: &factory.Stream{Spent: 1.5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"rules": []string{}, "ask_first": []string{}, "never": []string{}, "at_budget": "stop"}
+	var got struct {
+		factory.KeptRules
+		StoppedJobs *int `json:"stopped_jobs"`
+	}
+	f.request(t, "PUT", "/v1/rules", "operator-secret", body, 200, &got)
+	if got.AtBudget != factory.AtBudgetStop || got.StoppedJobs == nil || *got.StoppedJobs != 1 {
+		t.Fatalf("reply %+v stopped_jobs %v", got.KeptRules, got.StoppedJobs)
+	}
+	saved, err := f.st.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.QKind == "cap" || saved.Asking != nil || saved.State != factory.StateNew || !factory.StoppedByPerson(saved) {
+		t.Fatalf("job after settle: state %q kind %q", saved.State, saved.QKind)
+	}
+	got.StoppedJobs = nil
+	f.request(t, "PUT", "/v1/rules", "operator-secret", body, 200, &got)
+	if got.StoppedJobs != nil {
+		t.Fatalf("a save that kept stop counted %d", *got.StoppedJobs)
+	}
+}

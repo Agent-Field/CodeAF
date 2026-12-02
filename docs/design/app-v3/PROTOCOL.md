@@ -6063,6 +6063,16 @@ Entries for hello words added by lane w3. Append below this line only.
   `team_changed` "set team intake" with the person who made it; a lead's reads
   "as team lead" and is not marked operator. "set team lead" now lands too. Every
   other team change stays operator only.
+- Hello `factory.rules_set_stopped_jobs`: a `factory.rules_set` (`PUT
+  /v1/rules`) that turns `at_budget` to `stop` also stops, in the same request,
+  every job already waiting on the cap question, as the rule stops a job that
+  reaches its budget: back in Backlog as a person's Stop, no question, log line
+  "budget of $N reached · job total $M · stopped by the factory's rule", and a
+  runner still holding it let go as stopped. The reply then carries
+  `stopped_jobs` (0 included); a save that leaves the word as it was, or sets
+  ask, carries none. Only the operator's save does this; the rules are saved
+  even if the settle fails, and a job it missed is stopped on its next report
+  or pull.
 
 ### big-work3 lane w4
 

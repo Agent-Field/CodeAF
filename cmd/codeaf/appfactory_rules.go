@@ -99,7 +99,10 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 	if r.status != http.StatusOK {
 		return none, rulesUncertain()
 	}
-	var saved factory.KeptRules
+	var saved struct {
+		factory.KeptRules
+		StoppedJobs *int `json:"stopped_jobs"`
+	}
 	if r.bodyBad || json.Unmarshal(r.body, &saved) != nil {
 		return none, rulesUncertain()
 	}
@@ -108,7 +111,7 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		return none, rulesUncertain()
 	}
 	h.touch(p.Factory)
-	return appwire.FactoryRules{Factory: p.Factory, Rules: clean, RulesChange: saved.RulesChange}, nil
+	return appwire.FactoryRules{Factory: p.Factory, Rules: clean, RulesChange: saved.RulesChange, StoppedJobs: saved.StoppedJobs}, nil
 }
 
 func rulesUncertain() error {

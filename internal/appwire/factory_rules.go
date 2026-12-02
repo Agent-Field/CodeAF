@@ -49,6 +49,10 @@ type FactoryRules struct {
 	Factory string             `json:"factory"`
 	Rules   factory.HouseRules `json:"rules"`
 	factory.RulesChange
+	// StoppedJobs is factory.rules_set's count of the jobs already waiting on
+	// the cap question that the save stopped, sent only when the save turned
+	// at_budget to stop (hello factory.rules_set_stopped_jobs); 0 included.
+	StoppedJobs *int `json:"stopped_jobs,omitempty"`
 }
 
 // FactoryRulesSetParams is the whole request. The lists are pointers so that
