@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -23,6 +24,21 @@ import (
 func (c *stageConversation) ExecutionNotes() ([]string, *factory.TestCounts) {
 	notes, tests, _ := c.VerificationEvidence()
 	return notes, tests
+}
+
+// TestCases is the tests named by the measured go test whose counts the
+// latest execution evidence reported ([factory.TestCase]); none when that
+// evidence reported no counts.
+func (c *stageConversation) TestCases() []factory.TestCase {
+	c.casesMu.Lock()
+	defer c.casesMu.Unlock()
+	return factory.CloneTestCases(c.cases)
+}
+
+func (c *stageConversation) keepTestCases(cases []factory.TestCase) {
+	c.casesMu.Lock()
+	defer c.casesMu.Unlock()
+	c.cases = cases
 }
 
 // VerificationEvidence also identifies the current measured failures. The
@@ -66,6 +82,7 @@ func (c *stageConversation) executionNotesMode(fresh, requireAnyCheck bool) ([]s
 func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool, base string) ([]string, *factory.TestCounts, string) {
 	f, err := os.Open(c.file)
 	if err != nil {
+		c.keepTestCases(nil)
 		return []string{verification.FailurePrefix + " command journal could not be read: " + err.Error()}, nil, ""
 	}
 	defer f.Close()
@@ -74,6 +91,8 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 	background := map[string]bool{}
 	var notes []string
 	var tests *factory.TestCounts
+	var cases []factory.TestCase
+	defer func() { c.keepTestCases(cases) }()
 	lastOutcome := map[string]string{}
 	journalOrder := map[string]int{}
 	callOrder := map[string]int{}
@@ -304,6 +323,7 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 				counts.Command = cmd
 				if tests == nil || counts.Passed+counts.Failed+counts.Skipped >= tests.Passed+tests.Failed+tests.Skipped {
 					tests = counts
+					cases = factoryrun.ReadTestCases(row.Content)
 				}
 				receipt["tests"] = counts
 				receipt["count_scope"] = "named Go test outcomes including subtests; standalone PASS excluded"

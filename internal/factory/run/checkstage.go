@@ -143,7 +143,7 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 	}
 	return factory.StageResult{
 		Tests:    testCounts(buf.String()),
-		Cases:    testCases(buf.String()),
+		Cases:    ReadTestCases(buf.String()),
 		Done:     exit == 0,
 		Findings: findings,
 		Exit:     exit,

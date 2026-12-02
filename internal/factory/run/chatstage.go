@@ -615,6 +615,9 @@ loop:
 		}
 		if tests != nil {
 			res.Tests = tests
+			if named, ok := conv.(testCaseReporter); ok {
+				res.Cases = named.TestCases()
+			}
 		}
 	}
 	res = measuredTestEvidence(res)
@@ -1492,6 +1495,12 @@ const stageVerificationCorrections = 2
 
 type executionReporter interface {
 	ExecutionNotes() ([]string, *factory.TestCounts)
+}
+
+// testCaseReporter names the tests behind the counts the conversation's
+// latest execution evidence reported ([factory.TestCase]).
+type testCaseReporter interface {
+	TestCases() []factory.TestCase
 }
 
 func checksVerification(st factory.Stage) bool {

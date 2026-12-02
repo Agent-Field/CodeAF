@@ -21,10 +21,10 @@ var failedAt = regexp.MustCompile(`^\s*([\w./-]+\.go:[0-9]+): `)
 // tapCase is a TAP result line naming its test.
 var tapCase = regexp.MustCompile(`^(not )?ok [0-9]+(?: +-)? *([^#]*?)\s*(#.*)?$`)
 
-// testCases reads each test a check's output named: Go verbose or JSON, and
+// ReadTestCases reads each test a check's output named: Go verbose or JSON, and
 // TAP. A test's failure line is the first file:line it reported, and only
 // for a failure. Output that names no test gives none.
-func testCases(output string) []factory.TestCase {
+func ReadTestCases(output string) []factory.TestCase {
 	var cases []factory.TestCase
 	var keys []string // each case's key into where
 	where := map[string]string{}

@@ -444,6 +444,10 @@ type stageConversation struct {
 	// checks relays the verification checks this run saw end ([endedStageChecks]).
 	checks func(factory.StepChecks)
 
+	// cases is the tests behind the latest evidence's counts ([TestCases]).
+	casesMu sync.Mutex
+	cases   []factory.TestCase
+
 	wakes        <-chan (<-chan session.Event)
 	stopWakes    func()
 	done         chan struct{}

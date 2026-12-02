@@ -3448,7 +3448,9 @@ order; `tests` keeps the whole totals. It is absent when the output named no
 test and on tries recorded before the factory kept it. The factory keeps it
 from the step result it folds; a worker sends that result's `cases` only to a
 factory that admits them on the pulled job (`test_cases`). A step whose agent
-ran the tests itself, and a fanned-out step's copies, carry no cases yet.
+ran the tests itself keeps the cases of the measured `go test` whose counts
+it reports (a failure's `where` comes from that command's own output); a
+fanned-out step's copies carry no cases yet.
 
 Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
 {done, total}` while it fans out (a step whose `fanout` is `per-file`,

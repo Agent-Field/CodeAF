@@ -15,7 +15,7 @@ import (
 // only to a factory that admits them.
 func TestEachTryOfACheckKeepsItsTestCases(t *testing.T) {
 	output := "=== RUN   TestAdd\n--- PASS: TestAdd (0.01s)\n=== RUN   TestSub\n    sub_test.go:42: want 2, got 3\n--- FAIL: TestSub (0.20s)\n=== RUN   TestSkip\n    skip_test.go:9: later\n--- SKIP: TestSkip (0.00s)\nFAIL\nFAIL\texample.com/calc\t0.3s\n"
-	cases := testCases(output)
+	cases := ReadTestCases(output)
 	if len(cases) != 3 {
 		t.Fatalf("cases = %+v", cases)
 	}
@@ -32,10 +32,10 @@ func TestEachTryOfACheckKeepsItsTestCases(t *testing.T) {
 {"Action":"output","Package":"example.com/calc","Test":"TestMul","Output":"    mul_test.go:7: wrong\n"}
 {"Action":"fail","Package":"example.com/calc","Test":"TestMul","Elapsed":1.5}
 `
-	if got := testCases(json); len(got) != 1 || got[0].Package != "example.com/calc" || got[0].Where != "mul_test.go:7" || got[0].Seconds != 1.5 || got[0].Verdict != factory.TestFailed {
+	if got := ReadTestCases(json); len(got) != 1 || got[0].Package != "example.com/calc" || got[0].Where != "mul_test.go:7" || got[0].Seconds != 1.5 || got[0].Verdict != factory.TestFailed {
 		t.Fatalf("json cases = %+v", got)
 	}
-	if testCases("ok\n") != nil {
+	if ReadTestCases("ok\n") != nil {
 		t.Fatal("output naming no test made up cases")
 	}
 
