@@ -29,6 +29,11 @@ func builtInRole(id string) (appwire.Role, bool) {
 
 func (b *appBackend) RoleCatalog() (appwire.RolesResult, error) {
 	roles := append([]appwire.Role{}, builtInLibraryRoles...)
+	_ = b.crewLayer().read(func(f *appCrewLayerFile) {
+		for i := range roles {
+			roles[i].Chats = slices.Clone(f.RoleChats[roles[i].ID])
+		}
+	})
 	for i := range roles {
 		roles[i].Copies = []appwire.RoleCopy{}
 	}
@@ -167,6 +172,9 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	if err != nil {
 		return appwire.Agent{}, err
 	}
+	if p.Connection == "" {
+		b.noteRoleChat(role.ID, agent.ID)
+	}
 	// The role's skills are on before its first message is read. A skill
 	// removed since the role was saved is passed over; the chat starts.
 	for _, name := range role.Skills {
@@ -251,4 +259,24 @@ func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
 	if p.Skills != nil {
 		r.Skills = append([]string(nil), (*p.Skills)...)
 	}
+}
+
+// noteRoleChat keeps that a chat began from a role (roles.chats); the
+// newest RoleChatsMost are kept. A failed write loses only the count.
+func (b *appBackend) noteRoleChat(role, agent string) {
+	_ = b.crewLayer().write(func(f *appCrewLayerFile) error {
+		if f.RoleChats == nil {
+			f.RoleChats = map[string][]appwire.RoleChat{}
+		}
+		f.RoleChats[role] = appendRoleChat(f.RoleChats[role], appwire.RoleChat{Agent: agent, At: b.now()})
+		return nil
+	})
+}
+
+func appendRoleChat(list []appwire.RoleChat, c appwire.RoleChat) []appwire.RoleChat {
+	list = append(list, c)
+	if over := len(list) - appwire.RoleChatsMost; over > 0 {
+		list = append([]appwire.RoleChat(nil), list[over:]...)
+	}
+	return list
 }

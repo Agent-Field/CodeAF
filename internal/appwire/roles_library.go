@@ -9,6 +9,10 @@ import (
 
 const FeatureRoleLibrary = "roles.library"
 
+// FeatureRoleChats says roles.list and roles.catalog rows carry chats[], the
+// chats roles.start began from each role.
+const FeatureRoleChats = "roles.chats"
+
 type RoleSetup struct {
 	Effort    string   `json:"effort,omitempty"`
 	Posture   string   `json:"posture,omitempty"`
@@ -72,6 +76,7 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(RoleLibrary); ok {
 		h = withFeature(h, FeatureRoleLibrary)
 		h = withFeature(h, FeatureRoleSkills)
+		h = withFeature(h, FeatureRoleChats)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)

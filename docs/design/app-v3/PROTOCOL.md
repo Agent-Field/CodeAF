@@ -5926,6 +5926,12 @@ label does not say. Person session `kind` is now `app` (the codeaf app),
 `User-Agent: codeaf-app (<GOOS>)`, so "macOS app" reads from `kind` + `os`.
 
 
+Chats a role ran (hello `roles.chats`, L06/L07). `roles.list` and
+`roles.catalog` rows carry `chats: [{agent, at}]`, newest last: every chat
+`roles.start` began from that role on this computer, the newest 200 kept.
+Crew members carrying it stay `copies`. A role started from an organization's
+shared roles is not counted here.
+
 Role from a chat (hello `roles.build_from_chat`, EL4). `roles.build.estimate`
 takes `chat` beside `brief` (which may then be empty): the chat's person and
 agent words, newest 24000 bytes, go to the model with the brief. The estimate

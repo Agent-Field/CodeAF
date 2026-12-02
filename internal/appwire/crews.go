@@ -322,7 +322,19 @@ type Role struct {
 	Model        string     `json:"model,omitempty"`
 	MadeAt       time.Time  `json:"made_at,omitzero"`
 	Copies       []RoleCopy `json:"copies"`
+	// Chats is every chat roles.start began from this role, newest last (hello
+	// roles.chats); crew members carrying it are Copies.
+	Chats []RoleChat `json:"chats,omitempty"`
 }
+
+// RoleChat is one chat a role was started in, and when.
+type RoleChat struct {
+	Agent string    `json:"agent"`
+	At    time.Time `json:"at"`
+}
+
+// RoleChatsMost is how many started chats a role keeps.
+const RoleChatsMost = 200
 
 // ProposalHelper is one helper a proposal would start.
 type ProposalHelper struct {

@@ -482,6 +482,7 @@ func (b *appBackend) Roles() ([]appwire.Role, error) {
 			}
 			copied := *role
 			copied.Copies = []appwire.RoleCopy{}
+			copied.Chats = append([]appwire.RoleChat(nil), f.RoleChats[role.ID]...)
 			for key, m := range f.Members {
 				if m != nil && m.Role == role.ID {
 					crew, agent, _ := strings.Cut(key, "/")
