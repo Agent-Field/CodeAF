@@ -2936,6 +2936,18 @@ library (`base_text` `""` is an empty one) and answers `{factory, text,
 changed, steps, structure?}`, `text` being exactly what `library_set` would
 keep. It writes nothing and asks the factory nothing.
 
+An engine whose hello carries the feature `factory.library_steps` adds
+`steps` to every `factory.library` and `factory.library_set` answer: each step
+the library's pipelines run, once, in first-use order, as `{name, label?,
+from, kind, effort?, who?, pass?, max?, pipelines}`. `from` is `library` when
+the library writes the step's definition and `built_in` when it runs the step
+codeaf ships; `kind` is the stage kind (`chat`, `check`, `gate`, `post`,
+`agentfield`); `effort` is the crew word whose model the step runs on (absent
+for the default); `who` and `pass` are an approve step's approver words;
+`pipelines` names the library pipelines that run it. The model is not a
+library fact: a job decides it per step, and job reads carry it as
+`steps[].runs_on`. `steps` is absent for an empty library.
+
 A JOB'S PIPELINE NAME RESOLVES IN ONE ORDER, for `factory.job_start
 {pipeline}`, `factory.job_create {pipeline}`, a routing rule's
 `then.pipeline` and a job's own kind: the repository's file as the factory
