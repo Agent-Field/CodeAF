@@ -528,6 +528,9 @@ var methods = map[string]method{
 			if _, ok := e.(HostedChats); !ok {
 				return nil, Errorf(CodeUnknownMethod, "this engine does not serve organization chats")
 			}
+			if len(p.Reads) > 0 {
+				return nil, Errorf(CodeBadParams, "reads go with a chat on this computer")
+			}
 		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err
 		}

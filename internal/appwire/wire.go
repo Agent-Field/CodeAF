@@ -1311,7 +1311,14 @@ type CreateAsk struct {
 	// acting for the person names itself, such as "afi:<agent id>"
 	// ([CheckCreatedBy]).
 	CreatedBy string `json:"created_by,omitempty"`
+	// Reads is what the app read for the first message's references, kept on
+	// the first entry exactly as agents.send keeps its reads. Personal chats
+	// only. Hello agents.create.reads.
+	Reads []MessageRead `json:"reads,omitempty"`
 }
+
+// FeatureAgentsCreateReads says agents.create takes reads for its first message.
+const FeatureAgentsCreateReads = "agents.create.reads"
 
 // CreatedByPerson is the origin of work the person started themselves.
 const CreatedByPerson = "person"

@@ -262,7 +262,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -1697,6 +1697,8 @@ type appCreatePrep struct {
 	resolved         string
 	text             string
 	kept             []appAttach
+	// reads are the first message's reads as the record keeps them.
+	reads []session.MessageRead
 	// creation is what the first message states ([appSending.creation]):
 	// an explicit none from [appBackend.prepareCreate], a crew's id when a
 	// crew start sets it, nil for a bare open with no words.
@@ -1739,7 +1741,11 @@ func (b *appBackend) prepareCreate(ask appwire.CreateAsk) (appCreatePrep, error)
 	if err := appAttachChars(kept); err != nil {
 		return appCreatePrep{}, err
 	}
-	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, creation: appNoTeam()}, nil
+	reads, err := appKeptReads(ask.Reads)
+	if err != nil {
+		return appCreatePrep{}, err
+	}
+	return appCreatePrep{ask: ask, resolved: resolved, text: strings.TrimSpace(ask.Text), kept: kept, reads: reads, creation: appNoTeam()}, nil
 }
 
 // createAgentHeld is [appBackend.CreateAgent] after its preparation and up to,
@@ -1803,6 +1809,14 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 		first.shown = appAttachShown(said, kept)
 		if first.shown == nil && ask.Said != nil && first.words != "" {
 			first.shown = &appSending{text: said}
+		}
+		// THE FIRST MESSAGE KEEPS ITS READS as a sent one does: the entry shows
+		// what the app read for its references.
+		if len(prep.reads) > 0 && first.words != "" {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
 		}
 		// The first words are the person's own message, so they state the
 		// creation context the door knows: an explicit none for agents.create,

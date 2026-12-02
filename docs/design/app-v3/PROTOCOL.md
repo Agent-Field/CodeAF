@@ -100,6 +100,12 @@ history when the originating conversation is archived. The write
 | `agents.stop` | `in.IDParams` | `Empty` |
 | `agents.suggest_reply` | `in.ReplySuggestionParams` | `ReplySuggestion` |
 
+Hello `agents.create.reads` adds `reads` to `agents.create`. It has the same
+shape and limits as `agents.send`'s `reads` and is kept on the first entry, so
+a new chat reports what the app read for its first references, as an existing
+chat does. The field applies only to chats on this computer. It is refused with
+`org`. Invalid reads refuse the create before anything is made.
+
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
 own and shared chats, newest first. Its `available` field is true when the
