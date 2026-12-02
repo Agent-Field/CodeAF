@@ -1945,6 +1945,13 @@ four. `factory.org_welcome {}` `GET /v1/me/welcome` is the caller's "added you t
 is the operator removing someone: their workstreams go to the operator and the tasks they owned arrive in the
 operator's Handed to you.
 
+Under hello `factory.org_welcome.provenance`, `factory.org_welcome` keeps
+how the caller came in after Got it: `invited_by`, `invited_by_name`, the
+invite's `workstreams`/`workstream_names` and `team`/`team_name`, and
+`joined_at` (when the join was carried out), with `show: false`. Someone who
+came in another way gets none of these. `joined_at` is the server's proof: a
+server older than this omits it and answers only `show: false` after Got it.
+
 `factory.link_copy {factory, id}` takes a listed access link ID. It reports the
 link's current `entry.status` and only copies if the link is open and the engine still
 holds its secret for this sign-in. On `outcome: "not_copied"`, invite links can
@@ -4202,6 +4209,19 @@ The field is optional and does not indicate that provider keys can sync.
 | method | params | result |
 |---|---|---|
 | `work.graph` | `in.GraphRequest` | `GraphResult` |
+
+## Transcript message totals (`agents.entries.totals`)
+
+An engine whose hello carries `agents.entries.totals` sends
+`messages {user, answer}` on every `agents.entries` page it reads from a
+conversation's own journal on this computer. The totals count the whole
+transcript, not the page, so the newest page of `limit: 1` is enough to draw
+how many messages a conversation holds. `user` counts every message the person
+sent, queued ones included; `answer` counts every final answer the agent gave.
+An interim update between tool calls, a tool row, a notice and a summary are
+not messages. A page read from another computer's saved head, a hosted chat or
+a live view has no `messages`, because this engine does not hold that whole
+transcript; a client shows no count rather than zero.
 
 ## Transcript entry author (`agents.entry_author`)
 

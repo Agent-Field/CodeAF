@@ -206,6 +206,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withRoleLibraryFeature(hello, engine)
 	hello = withMessageReadsFeature(hello, engine)
 	hello = withEntryAuthorFeature(hello, engine)
+	hello = withEntryTotalsFeature(hello, engine)
 	hello = withTurnFactsFeatures(hello, engine)
 	hello = withWorkGraphFeature(hello, engine)
 	hello = withSlashCatalogFeature(hello, engine)
@@ -937,6 +938,9 @@ type (
 		// page could not be read and this page came from the retained journal.
 		RemoteHead    string `json:"remote_head,omitempty"`
 		LocalFallback bool   `json:"local_fallback,omitempty"`
+		// Messages is the whole transcript's totals on a page read from this
+		// engine's own journal (FeatureEntryTotals), absent otherwise.
+		Messages *EntryTotals `json:"messages,omitempty"`
 	}
 	TurnResult struct {
 		Turn uint64 `json:"turn"`

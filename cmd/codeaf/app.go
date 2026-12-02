@@ -4253,6 +4253,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 
 	var transcript string
 	var at time.Time
+	var totals appwire.EntryTotals
 	marks := map[int]appTurnMark{}
 	b.locked(func() {
 		transcript, at = a.transcript, a.view.UpdatedAt
@@ -4285,16 +4286,16 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		appFillJobHistory(jobs, appRecordItems(record))
 		record.Earlier = appLinkJobHistory(record.Earlier, jobs)
 		record.Entries = appLinkJobHistory(record.Entries, jobs)
-		page, more, err = appEntryPageOf(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
+		page, more, err = appEntryPageCounted(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
 			return b.appEntryFacts(a, item)
-		}, b.crewFormedEntries(id), footers)
+		}, b.crewFormedEntries(id), &totals, footers)
 		return err
 	})
 	if err != nil {
 		return appwire.EntriesResult{}, appEntriesBusy(err)
 	}
 	appMarkStepBrief(page, transcript)
-	return appwire.EntriesResult{Entries: page, More: more, LocalFallback: remoteErr != nil}, nil
+	return appwire.EntriesResult{Entries: page, More: more, LocalFallback: remoteErr != nil, Messages: &totals}, nil
 }
 
 // appEntriesBusy says a reading refused at the gate as busy, so a client asks
@@ -4339,6 +4340,13 @@ func appEntryPageWith(id string, record session.Record, at time.Time, marks map[
 // however long the record is, and a notice's id is a cursor like any other
 // entry's.
 func appEntryPageOf(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
+	return appEntryPageCounted(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+}
+
+// appEntryPageCounted is [appEntryPageOf] that also counts the whole
+// transcript's messages into totals when it is not nil, from the same shaped
+// entries every page is cut from.
+func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, totals *appwire.EntryTotals, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
 	appMarkProgress(all, from, places, record.Progress)
@@ -4363,6 +4371,9 @@ func appEntryPageOf(id string, record session.Record, at time.Time, marks map[in
 	}
 	if words := strings.TrimSpace(record.Unreadable); words != "" {
 		all = append(all, appwire.Entry{ID: "unreadable", Agent: id, Kind: appwire.EntryNotice, At: at, Text: words})
+	}
+	if totals != nil {
+		*totals = appEntryTotalsOf(all)
 	}
 	var reader *appNoticeReader
 	if notes != nil {
