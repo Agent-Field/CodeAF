@@ -86,7 +86,28 @@ type AgentChat struct {
 	// Model is the model chosen when the chat was made, absent for the
 	// server's. Hello org_chat_model.
 	Model string `json:"model,omitempty"`
+	// RunOn is "runner:<id>" when the chat's person chose to run it on one
+	// of their own computers, absent when it runs on the server. Hello
+	// org_chat_run_on.
+	RunOn string `json:"run_on,omitempty"`
+	// Parts are the models the chat's parts use, as the server would run
+	// them now: ChatPartAnswer for its turns, ChatPartPlanning for a planning
+	// quote and its turn. A part with no model is left out. Hello
+	// org_chat_parts.
+	Parts []AgentChatPart `json:"parts,omitempty"`
 }
+
+// AgentChatPart is one part of a chat and the model it uses.
+type AgentChatPart struct {
+	Part  string `json:"part"`
+	Model string `json:"model"`
+}
+
+// The parts a chat names.
+const (
+	ChatPartAnswer   = "answer"
+	ChatPartPlanning = "planning"
+)
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
 // chats there, newest change first.
@@ -139,6 +160,10 @@ type AgentChatNew struct {
 	// server's model route rules still decide whether a turn may use it.
 	// Hello org_chat_model.
 	Model string `json:"model,omitempty"`
+	// RunOn is where the chat runs: "server" (or "") for the organization's
+	// server, or "runner:<id>" for one of the caller's own registered
+	// runners. Hello org_chat_run_on.
+	RunOn string `json:"run_on,omitempty"`
 }
 
 // AgentChatDayCapMostUSD is the largest daily cap a chat may be made with.
@@ -146,6 +171,12 @@ const AgentChatDayCapMostUSD = 1000
 
 // AgentChatSkillsMost is how many skills a chat may be started with.
 const AgentChatSkillsMost = 64
+
+// ChatRunOnServer and ChatRunOnRunnerPrefix spell AgentChatNew.RunOn.
+const (
+	ChatRunOnServer       = "server"
+	ChatRunOnRunnerPrefix = "runner:"
+)
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500

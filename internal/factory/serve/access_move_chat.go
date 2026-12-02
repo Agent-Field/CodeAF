@@ -129,6 +129,20 @@ func (h *Handler) moveChat(move store.ResourceMove, v Viewer, id, to string, pro
 	if !found {
 		return out, audience, chatMoveRefusal{http.StatusNotFound, "resource not found"}
 	}
+	if meta.RunOn != "" {
+		// A chat run on its computer never goes past a read scope
+		// (chat_run_on.go). A new project is not kept yet: its own scope is
+		// empty, and its parent's is the one to read.
+		scoped := dest.ID
+		if project != nil {
+			scoped = dest.Parent
+		}
+		if scoped != "" {
+			if scopes, err := h.projectReadScopes(scoped); err != nil || len(scopes) != 0 {
+				return out, audience, chatMoveRefusal{http.StatusConflict, errChatRunOnScope.Error()}
+			}
+		}
+	}
 	if project != nil && meta.Agent != "" {
 		agents, err := h.config.Store.OrgAgents()
 		if err != nil {

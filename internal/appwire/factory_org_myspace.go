@@ -64,6 +64,10 @@ type OrgWorkstreamChatNew struct {
 	// Model is the model the chat answers on, "" for the server's
 	// ("org_chat_model"). The server's model route rules still apply.
 	Model string `json:"model,omitempty"`
+	// RunOn is where the chat runs: "server" or "" for the organization's
+	// server, "runner:<id>" for one of the caller's own computers
+	// ("org_chat_run_on").
+	RunOn string `json:"run_on,omitempty"`
 }
 
 // FeatureOrgChatDayCap: factory.org_workstream_chat_new takes day_cap_usd,
@@ -196,6 +200,13 @@ func init() {
 				return OrgRequest{}, Errorf(CodeBadParams, "model is a model id of at most 200 characters with no spaces")
 			}
 			body["model"] = model
+		}
+		if runOn := strings.TrimSpace(p.RunOn); runOn != "" {
+			id, isRunner := strings.CutPrefix(runOn, api.ChatRunOnRunnerPrefix)
+			if runOn != api.ChatRunOnServer && (!isRunner || id == "" || len(id) > 200 || strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r == 0x7f })) {
+				return OrgRequest{}, Errorf(CodeBadParams, `run_on is "server" or "runner:<id>"`)
+			}
+			body["run_on"] = runOn
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/chats", Body: body}, nil
 	})

@@ -7,9 +7,10 @@ import "testing"
 // organization's agents write is checked against the table here.
 func TestTheLibraryAndAgentVerbsAreOrganizationChanges(t *testing.T) {
 	for kind, verbs := range map[string][]string{
-		LibraryChanged:  {"added library page", "changed library page", "removed library page"},
-		AgentChanged:    {"asked for org agent", "approved org agent", "declined org agent", "added org agent", "removed org agent"},
-		SpendingChanged: {"set space limit"},
+		LibraryChanged:   {"added library page", "changed library page", "removed library page"},
+		AgentChanged:     {"asked for org agent", "approved org agent", "declined org agent", "added org agent", "removed org agent"},
+		SpendingChanged:  {"set space limit"},
+		PipelinesChanged: {"changed pipelines"},
 	} {
 		for _, verb := range verbs {
 			e := Event{Kind: kind, Verb: verb, Object: "library:lb_x", Handle: "santosh", Actor: Actor{Kind: "person", Name: "@santosh"}}

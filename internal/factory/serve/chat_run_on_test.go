@@ -1,0 +1,109 @@
+package serve
+
+import (
+	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// A CHAT MAY BE MADE TO RUN ON ONE OF ITS PERSON'S OWN COMPUTERS: run_on
+// names "server" (the default) or "runner:<id>" for a runner the caller
+// registered. The chat keeps it, and the create answer and the list say it.
+// Nobody may name someone else's computer or one that is not registered.
+func TestAChatMayRunOnItsPersonsOwnComputer(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	if len(runners.Runners) != 1 {
+		t.Fatalf("runners = %+v", runners)
+	}
+	mine := api.ChatRunOnRunnerPrefix + runners.Runners[0].ID
+
+	var space api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &space)
+	sp := "/v1/workstreams/" + space.Workstream.ID
+
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", sp+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: mine}, 201, &chat)
+	if chat.RunOn != mine {
+		t.Fatalf("create answered %+v", chat)
+	}
+	var list api.AgentChatList
+	o.do(t, "santosh", "GET", sp+"/chats", -1, nil, 200, &list)
+	if len(list.Chats) != 1 || list.Chats[0].RunOn != mine {
+		t.Fatalf("list = %+v", list.Chats)
+	}
+
+	var plain api.AgentChat
+	o.do(t, "santosh", "POST", sp+"/chats", -1, api.AgentChatNew{Title: "Here", RunOn: api.ChatRunOnServer}, 201, &plain)
+	if plain.RunOn != "" {
+		t.Fatalf("a server chat named a runner: %+v", plain)
+	}
+
+	o.do(t, "santosh", "POST", sp+"/chats", -1, api.AgentChatNew{RunOn: "laptop"}, 422, nil)
+	o.do(t, "santosh", "POST", sp+"/chats", -1, api.AgentChatNew{RunOn: api.ChatRunOnRunnerPrefix + "not-registered"}, 422, nil)
+
+	var theirs api.MySpace
+	o.do(t, "abir", "GET", "/v1/myspace", -1, nil, 200, &theirs)
+	o.do(t, "abir", "POST", "/v1/workstreams/"+theirs.Workstream.ID+"/chats", -1, api.AgentChatNew{RunOn: mine}, 422, nil)
+}
+
+// THIS SERVER NEVER ANSWERS A CHAT THAT RUNS ON ITS PERSON'S COMPUTER: a
+// message, a planning quote and making it always on are refused with the
+// sentence the pane shows, and no turn runs here, so nothing is spent on the
+// organization's key for it.
+func TestTheServerLeavesARunnerChatToItsComputer(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	var space api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &space)
+	sp := "/v1/workstreams/" + space.Workstream.ID
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", sp+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: api.ChatRunOnRunnerPrefix + runners.Runners[0].ID}, 201, &chat)
+
+	o.do(t, "santosh", "POST", sp+"/agent/messages", -1, api.AgentMessageNew{Text: "Hello", Chat: chat.ID}, 409, nil)
+	o.settle()
+	if len(turns) != 0 {
+		t.Fatalf("the server answered a runner chat: %+v", turns)
+	}
+	var agent api.WorkstreamAgent
+	o.do(t, "santosh", "GET", sp+"/agent?chat="+chat.ID, -1, nil, 200, &agent)
+	if agent.CanTalk || agent.Cannot != chatRunsElsewhereWords {
+		t.Fatalf("agent = %+v", agent)
+	}
+	o.do(t, "santosh", "POST", sp+"/chats/"+chat.ID+"/always-on", -1, api.OrgAgentNew{Name: "Helper", Instructions: "Help."}, 409, nil)
+}
+
+// A READ SCOPE KEEPS A CHAT OFF ITS COMPUTER: a project whose agent read
+// scope restricts its sources refuses run_on at create, and a scope set after
+// a runner chat was made turns its pane's sentence into the scope's, which
+// the computer does not take as leave to run it.
+func TestAReadScopeKeepsAChatOffItsComputer(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	mine := api.ChatRunOnRunnerPrefix + runners.Runners[0].ID
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Scoped"})
+	p := "/v1/workstreams/" + ws.ID
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: mine}, 201, &chat)
+
+	var scope api.ProjectAgentReadScope
+	o.do(t, "santosh", "PUT", p+"/agent-read-scope", ws.Rev, map[string]any{"scope": map[string]any{"file_ids": []string{}, "repository_ids": []string{}, "collection_ids": []string{}}}, 200, &scope)
+	var agent api.WorkstreamAgent
+	o.do(t, "santosh", "GET", p+"/agent?chat="+chat.ID, -1, nil, 200, &agent)
+	if agent.CanTalk || agent.Cannot != errChatRunOnScope.Error() {
+		t.Fatalf("agent = %+v", agent)
+	}
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{RunOn: mine}, 409, nil)
+}

@@ -3,9 +3,12 @@ package serve
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -62,6 +65,7 @@ func (h *Handler) pipelineLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clearPhase(w)
+	before, _ := h.config.Store.PipelineLibrary()
 	kept, err := h.config.Store.SetPipelineLibrary(string(data), h.rulesChange(r), body.Expect.Version)
 	if errors.Is(err, store.ErrLibraryMoved) {
 		// Refused before anything was written: a proven no-write.
@@ -72,7 +76,51 @@ func (h *Handler) pipelineLibrary(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	if detail := pipelineChangeDetail(libraryPipelineNames(before.Text), libraryPipelineNames(kept.Text)); detail != "" {
+		h.recordOrg(r, record.PipelinesChanged, "changed pipelines", orgObjectFactory, detail)
+	}
 	h.write(w, http.StatusOK, h.libraryAnswer(r, kept))
+}
+
+// libraryPipelineNames are the pipelines a library's text names, in its
+// order; none when it cannot be read.
+func libraryPipelineNames(text string) []string {
+	lib, err := pipeline.ParseLibrary(text)
+	if err != nil {
+		return nil
+	}
+	names := []string{}
+	for _, res := range pipeline.WithLibrary(pipeline.File{}, lib).Pipelines() {
+		if res.From == pipeline.FromLibrary {
+			names = append(names, res.Name)
+		}
+	}
+	return names
+}
+
+// pipelineChangeDetail is the record's words for a library change from
+// before to after: "added a, b; removed c", or "" when no pipeline was added
+// or removed.
+func pipelineChangeDetail(before, after []string) string {
+	var parts []string
+	if added := missingFrom(after, before); len(added) > 0 {
+		parts = append(parts, "added "+strings.Join(added, ", "))
+	}
+	if removed := missingFrom(before, after); len(removed) > 0 {
+		parts = append(parts, "removed "+strings.Join(removed, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// missingFrom is every name of these not in those, in order.
+func missingFrom(these, those []string) []string {
+	var out []string
+	for _, name := range these {
+		if !slices.Contains(those, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // libraryAnswer is the library as kept, with every pipeline it names.

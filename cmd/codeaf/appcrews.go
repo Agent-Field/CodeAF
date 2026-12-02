@@ -485,6 +485,9 @@ func (b *appBackend) crewView(read appCrewRead, t teamstore.Team) appwire.Crew {
 		ClosedWith: t.ClosedWith, Report: t.Report, Members: []appwire.CrewMember{},
 		Settings: appwire.CrewSettings{QuestionsUp: t.Settings.QuestionsUp, CapUSDDay: t.Settings.CapUSDDay, DepthLimit: t.Settings.DepthLimit, SubShare: t.Settings.SubShare, Wake: t.Settings.Wake},
 	}
+	// A closing report is always a decision on the person (session
+	// closingPacket), so it lands in the person's inbox.
+	view.ReportTo = &appwire.CrewReportTo{Kind: "inbox", ID: t.Report, Name: "you"}
 	if !t.Made.IsZero() {
 		made := t.Made
 		view.MadeAt = &made

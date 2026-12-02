@@ -48,6 +48,11 @@ func (h *Handler) keepChatAgent(w http.ResponseWriter, r *http.Request, crew boo
 	if !ok {
 		return
 	}
+	if h.chatRunsOn(agentSeat{ws.ID, person, chat}) != "" {
+		// An always-on agent answers here; this chat runs on its computer.
+		h.fail(w, http.StatusConflict, chatRunsElsewhereWords)
+		return
+	}
 	var body api.AgentChatCrew
 	if crew {
 		if !h.decode(w, r, &body, false) {

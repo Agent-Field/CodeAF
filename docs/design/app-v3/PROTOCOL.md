@@ -632,6 +632,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
 | `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
 | `factory.team_order_runs` | `in.OrgTeamOrderRunsParams` | `OrgTeamOrderRuns` |
+| `factory.org_setup_feed` | `in.OrgSetupFeedParams` | `OrgSetupFeed` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -7879,6 +7880,23 @@ Under hello `roles.from_chat_setup`, the draft also carries `skills` and
 with no repeats. `budget_usd` is the chat's own set per-chat limit. A raise
 for today is not copied. A chat that only inherits a limit drafts no
 `budget_usd`. When the chat cannot carry skills, `skills` is left out.
+- `org_setup_feed`: `factory.org_setup_feed {connection, since?}` reads
+  `GET /v1/org/setup-feed?since=T` (RFC3339; 30 days back when absent). It
+  answers `{items: [{by, at, kind, subject_id, subject_name?, count, words}]}`,
+  newest first, at most 20: who set up what in the organization, read from
+  the organization's record. `kind` is `team` (made a team), `project`
+  (started or imported a project), `crew` (added agents to a project),
+  `library` (wrote Library pages; `subject_id` `library`), `rule` (changed the
+  factory's rules, routing, spending or org policy, `subject_id` `factory`, or
+  a project's go-aheads) or `pipeline` (added pipelines to the pipeline
+  library; `subject_id` `pipeline-library`). One line per person, kind, thing
+  and action, with `count` and `at` the newest. `words` say what was done
+  without the person: "made the Platform team", "added 3 agents to Q1
+  launch", "wrote 14 Library pages". Readers and filters are the record's
+  own (`GET /v1/activity`): a change to a project the caller may not see is
+  left out, and so is a team, project or page since removed. Replacing the
+  pipeline library now records `pipelines_changed` "changed pipelines" with
+  detail `added a, b; removed c` (operator).
 
 ### big-work3 lane w2
 
@@ -7908,6 +7926,13 @@ Entries for hello words added by lane w2. Append below this line only.
   for agent calls; 404 for an unknown team). Each project must also be one the
   caller may see; private, archived and personal-space projects and hidden
   tasks are left out. It is read-only.
+- Hello `crew_report_to`: every crew on `crews.list` and `crews.get` carries
+  `report_to: {kind, id?, name?}`, where its closing report goes. Today `kind`
+  is always `inbox` and `name` is `you`: a closing report is a decision on the
+  person, asked on the crew's manager. `id` is the closing report (decision
+  packet) that closed the crew, the same string as `report`; it is absent
+  until a report has closed it, and on a crew disbanded by hand. It is
+  read-only; the engine has no other destination to set.
 
 ### big-work3 lane w3
 
@@ -7921,6 +7946,16 @@ Entries for hello words added by lane w3. Append below this line only.
   `team_changed` "set team intake" with the person who made it; a lead's reads
   "as team lead" and is not marked operator. "set team lead" now lands too. Every
   other team change stays operator only.
+- Hello `factory.rules_set_stopped_jobs`: a `factory.rules_set` (`PUT
+  /v1/rules`) that turns `at_budget` to `stop` also stops, in the same request,
+  every job already waiting on the cap question, as the rule stops a job that
+  reaches its budget: back in Backlog as a person's Stop, no question, log line
+  "budget of $N reached · job total $M · stopped by the factory's rule", and a
+  runner still holding it let go as stopped. The reply then carries
+  `stopped_jobs` (0 included); a save that leaves the word as it was, or sets
+  ask, carries none. Only the operator's save does this; the rules are saved
+  even if the settle fails, and a job it missed is stopped on its next report
+  or pull.
 
 ### big-work3 lane w4
 
@@ -7952,3 +7987,34 @@ Entries for hello words added by lane w4. Append below this line only.
   - `label` names the environment variable or the plan, when there is one.
   - The key itself is never sent. `source` is absent when a provider has no
     key.
+- Hello `org_chat_run_on`: `factory.org_workstream_chat_new` takes an optional
+  `run_on`: `"server"` (the same as leaving it out) or `"runner:<id>"`, where
+  `<id>` is the `id` of one of the caller's own runners as `GET /v1/runners`
+  answers them. The chat keeps it, and the create answer and each row of
+  `factory.org_workstream_chats` carry `run_on: "runner:<id>"`; it is absent
+  for a chat on the server. Any other spelling, a runner that is not
+  registered, or someone else's runner answers `bad_params` (422). A
+  project whose agent read scope restricts its sources answers 409
+  `Project agent read scopes require server-run agents.`, as a driver's hand
+  does. The chat's sharing, the workstream's budget and the space's limit are
+  unchanged.
+  The server never answers a chat with `run_on`: `factory.org_workstream_agent`
+  with that `chat` reads `can_talk: false` and `cannot: "This chat runs on your
+  computer. Open it there to talk to it."`; `factory.org_workstream_agent_send`,
+  a planning quote and a task comment turn in it answer `conflict` with that
+  sentence, and making it always on or bringing helpers answers 409. No turn
+  runs on the server, so nothing is spent on the organization's key for it.
+  A computer runs such a chat only while `cannot` is exactly that sentence:
+  once the project (or a parent) gains an agent read scope, `cannot` reads
+  `Project agent read scopes require server-run agents.` instead, and moving
+  a `run_on` chat into a read-scoped project answers 409 with that sentence.
+- Hello `org_chat_parts`: each row of `factory.org_workstream_chats` may carry
+  `parts: [{part, model}]`, the model each part of the chat uses as the server
+  would run it now. `answer` is what its turns run on: the chat's own model
+  (`org_chat_model`), else the server's one model while it runs agents (the
+  same model `factory.org_agents` rows name). `planning` is what a planning
+  quote prices and runs on: the chat's own model, else the caller's planning
+  model; it is absent when neither is set. A chat with `run_on` names only its
+  own model. A part with no model is left out, and `parts` is absent when no
+  part has one. A server chat keeps no git branch (it works in the
+  workstream's files), so rows carry no branch.

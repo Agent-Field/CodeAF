@@ -476,6 +476,15 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 	if !v.canWrite(ws) || h.config.WorkstreamAgent == nil {
 		return false, ""
 	}
+	if chat != "" && h.chatRunsOn(agentSeat{ws.ID, factory.NormalizeHandle(v.Handle), chat}) != "" {
+		// A read scope set after the chat was made keeps it from its
+		// computer too: the computer reads only chatRunsElsewhereWords as
+		// leave to run it (chat_run_on.go).
+		if scopes, err := h.projectReadScopes(ws.ID); err != nil || len(scopes) != 0 {
+			return false, errChatRunOnScope.Error()
+		}
+		return false, chatRunsElsewhereWords
+	}
 	serverAlways := chat != "" || ws.Space
 	switch {
 	case ws.ArchivedAt != nil:
@@ -697,6 +706,12 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	if !h.chatExists(seat) {
 		d.mu.Unlock()
 		return errChatNotHere
+	}
+	if h.chatRunsOn(seat) != "" {
+		// Whatever asked, a chat run on its person's computer is not
+		// answered here (chat_run_on.go).
+		d.mu.Unlock()
+		return errAgentRunsElsewhere
 	}
 	persona, err := h.chatPersona(ws, seat)
 	if err != nil {

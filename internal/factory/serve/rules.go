@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
@@ -129,11 +130,13 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 	}
 	clearPhase(w)
 	by := h.rulesChange(r)
+	wasStop := false
 	saved, err := h.config.Store.ChangeHouseRules(by, func(cur *factory.HouseRules) error {
 		if expect != nil && !sameRules(*expect, *cur) {
 			return errRulesMoved
 		}
 		was := *cur
+		wasStop = was.AtBudget == factory.AtBudgetStop
 		*cur = next
 		if body.Adapt == nil {
 			cur.Adapt = was.Adapt
@@ -174,7 +177,25 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.recordOrg(r, record.RulesChanged, "changed rules", orgObjectFactory, "")
-	h.write(w, 200, factory.KeptRules{HouseRules: saved, RulesChange: by})
+	reply := rulesSetReply{KeptRules: factory.KeptRules{HouseRules: saved, RulesChange: by}}
+	// AT_BUDGET TURNED TO STOP SETTLES THE JOBS ALREADY ASKING: a job parked
+	// on the cap question is stopped as the rule stops one that reaches its
+	// budget, in this request, so no question is left standing that the
+	// factory would no longer ask. The rules are saved either way; a settle
+	// that fails leaves the rest to the job's next report or pull.
+	if saved.AtBudget == factory.AtBudgetStop && !wasStop && h.workers != nil && h.workers.desk != nil {
+		n, _ := lease.NewDoors(h.workers.desk).SettleAtBudgetStop()
+		reply.StoppedJobs = &n
+	}
+	h.write(w, 200, reply)
+}
+
+// rulesSetReply is a PUT's answer: the rules as saved and, when the save
+// turned at_budget to stop, how many jobs waiting on the cap question it
+// stopped (stopped_jobs, 0 included). Any other save carries no count.
+type rulesSetReply struct {
+	factory.KeptRules
+	StoppedJobs *int `json:"stopped_jobs,omitempty"`
 }
 
 // rulesChange is the change a write of the rules records: the factory's
