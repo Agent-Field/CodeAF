@@ -3,10 +3,12 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // A DEPENDANT STARTS WITH WHAT IT BUILDS ON (lane L7, DESIGN §11.1–§11.2). The
@@ -103,4 +105,57 @@ func TestADependantStartsWithItsInputsWordsAndTheHandoff(t *testing.T) {
 func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// A RUN IS TOLD ITS PACKET IS COMPLETE AND CURRENT (t-afi-taskrun-rereads).
+// Runs given the decisions and the inputs' words still read them again first,
+// because nothing beside them said they were the whole list and the latest
+// words. The packet says so where they stand, and says it honestly: when it
+// carries only the newest decisions, it says how many were left out.
+func TestAPacketSaysItsDecisionsAndInputsAreCompleteAndCurrent(t *testing.T) {
+	o := newWSOrg(t)
+	ctx := context.Background()
+	packetFor := func(decisions []api.WorkstreamDecision) string {
+		t.Helper()
+		ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry", Decisions: decisions})
+		d := &agentDoor{h: o.h, id: ws.ID, asker: "santosh"}
+		f, err := d.Work(ctx, "ws_file_create", json.RawMessage(`{"name":"Ordering notes","markdown":"Shipping is 5 euros."}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct{ File struct{ ID string } }
+		_ = json.Unmarshal([]byte(f), &file)
+		made, err := d.Work(ctx, "ws_task_create", json.RawMessage(`{"title":"FAQ","request":"Write it.","goal":"g","deliverable":"A document in Files","acceptance":["a","b"],"inputs":[{"kind":"file","id":"`+file.File.ID+`"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct{ Task struct{ ID string } }
+		_ = json.Unmarshal([]byte(made), &m)
+		packet, _ := o.h.taskPacket(ctx, d, m.Task.ID, "FAQ")
+		return packet
+	}
+
+	packet := packetFor([]api.WorkstreamDecision{{Text: "Never mention the price", State: "kept"}})
+	for _, want := range []string{
+		"Decisions in force, every one as this run started (keep to them):",
+		"Inputs, read for you as this run started; below is each one's current text.",
+		"This is everything the task needs, read for you as this run started and current: so do not call ws_decisions, ws_tasks, ws_files or ws_file_read before you write",
+	} {
+		if !strings.Contains(packet, want) {
+			t.Errorf("the packet does not say %q:\n%s", want, packet)
+		}
+	}
+	// The run's page owns how a run ends; the packet does not say it again.
+	if strings.Contains(packet, "two to four lines") {
+		t.Errorf("the packet repeats the page's rule for ending a run:\n%s", packet)
+	}
+
+	many := make([]api.WorkstreamDecision, taskPacketDecisionsMost+2)
+	for i := range many {
+		many[i] = api.WorkstreamDecision{Text: fmt.Sprintf("Rule %d", i), State: "kept"}
+	}
+	packet = packetFor(many)
+	if want := fmt.Sprintf("Decisions in force, the newest %d of %d (keep to them; ws_decisions lists the rest):", taskPacketDecisionsMost, len(many)); !strings.Contains(packet, want) {
+		t.Errorf("a packet that left decisions out does not say %q:\n%s", want, packet)
+	}
 }
