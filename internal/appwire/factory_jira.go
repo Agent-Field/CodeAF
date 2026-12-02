@@ -61,6 +61,10 @@ type FactoryJiraStatus struct {
 	// LastError is what the last read that failed said, cleared by the next
 	// read that works.
 	LastError string `json:"last_error,omitempty"`
+	// ReadEverySeconds is how long the factory's own poll waits between
+	// reads of Jira while it runs ([FeatureFactoryJiraReadEvery]); a read that
+	// fails doubles the wait, up to ten minutes. Absent while no poll runs.
+	ReadEverySeconds int `json:"read_every_seconds,omitempty"`
 	// Reads is the factory's earlier reads of Jira, newest first, at most
 	// twenty ([FeatureFactoryJiraReads]). Absent before the first read.
 	Reads []FactorySourceRead `json:"reads,omitempty"`

@@ -988,6 +988,13 @@ filed because the factory's own store failed is not a refusal and is not
 listed. Absent when none was refused; connecting again or disconnecting
 clears it with the read health.
 
+`factory.jira_read_every` (hello word): while the factory's own poll reads
+Jira, `factory.jira_status` (and the connect and disconnect replies) carry
+`read_every_seconds`, how long the poll waits between reads (60 unless the
+engine was set otherwise). A read that fails doubles the wait, up to ten
+minutes, until a read works. Absent while no poll runs: not connected,
+disconnected, or a factory whose read loops are off.
+
 `factory.jira_replies` (hello word): while connected, `factory.jira_status`
 carries `replies: {pr_opened, merged, needs_person}`, which moments the
 factory comments on a ticket a job came from (the pull request's link, its

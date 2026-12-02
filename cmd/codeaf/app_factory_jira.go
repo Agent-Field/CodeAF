@@ -171,7 +171,7 @@ func (b *appBackend) FactoryJiraMovesSet(_ context.Context, id string, m appwire
 	if err != nil {
 		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeConflict, "%s", err.Error())
 	}
-	return jiraWireStatus(id, st), nil
+	return host.jiraWireStatus(id, st), nil
 }
 
 // FactoryJiraRepliesSet keeps which moments the factory on this machine
@@ -189,7 +189,7 @@ func (b *appBackend) FactoryJiraRepliesSet(_ context.Context, id string, r appwi
 	if err != nil {
 		return appwire.FactoryJiraStatus{}, appwire.Errorf(appwire.CodeConflict, "%s", err.Error())
 	}
-	return jiraWireStatus(id, st), nil
+	return host.jiraWireStatus(id, st), nil
 }
 
 func (b *appBackend) FactoryJiraConnect(ctx context.Context, p appwire.FactoryJiraConnectParams) (appwire.FactoryJiraStatus, error) {
@@ -202,7 +202,7 @@ func (b *appBackend) FactoryJiraConnect(ctx context.Context, p appwire.FactoryJi
 		return appwire.FactoryJiraStatus{}, jiraWireError(err)
 	}
 	host.restartJira()
-	return jiraWireStatus(p.Factory, st), nil
+	return host.jiraWireStatus(p.Factory, st), nil
 }
 
 func (b *appBackend) FactoryJiraStatus(_ context.Context, id string) (appwire.FactoryJiraStatus, error) {
@@ -210,7 +210,7 @@ func (b *appBackend) FactoryJiraStatus(_ context.Context, id string) (appwire.Fa
 	if err != nil {
 		return appwire.FactoryJiraStatus{}, err
 	}
-	return jiraWireStatus(id, host.jiraConnection().Status()), nil
+	return host.jiraWireStatus(id, host.jiraConnection().Status()), nil
 }
 
 func (b *appBackend) FactoryJiraDisconnect(_ context.Context, id string) (appwire.FactoryJiraStatus, error) {
@@ -224,7 +224,7 @@ func (b *appBackend) FactoryJiraDisconnect(_ context.Context, id string) (appwir
 	if err != nil {
 		return appwire.FactoryJiraStatus{}, jiraWireError(err)
 	}
-	return jiraWireStatus(id, conn.Status()), nil
+	return host.jiraWireStatus(id, conn.Status()), nil
 }
 
 // jiraWireStatus is a connection's status on the wire. It has no token to
