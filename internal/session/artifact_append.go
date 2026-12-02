@@ -10,9 +10,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/filelock"
 )
 
-// appendArtifactIndex is the only index append funnel. prepare runs under both
+// appendArtifactIndex appends to artifact indexes and task timelines. prepare runs under both
 // locks, so lookup-through-append transactions reuse the lock without taking it
-// twice. The lock coordinates processes sharing one local index; separate hosts
+// twice. The lock coordinates processes sharing one local file; separate hosts
 // with separate index files are out of scope.
 func appendArtifactIndex(path string, prepare func() ([]byte, error), durable bool) error {
 	if strings.TrimSpace(path) == "" {
