@@ -475,6 +475,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/spend/repos", h.spendRepos)
 	h.read("/v1/spend/models", h.spendModels)
 	h.read("/v1/pipelines/performance", h.pipelinePerformance)
+	h.read("/v1/pipelines/performance", h.pipelinePerformance)
 	h.jobVerbs()
 	h.goAheadRoutes()
 	h.teamRoutes()
