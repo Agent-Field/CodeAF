@@ -55,6 +55,9 @@ type KnowledgeSnapshot struct {
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`
+	// Accepted is set when knowledge.edit's accept also accepted the saved
+	// page in Review. Hello knowledge.edit_accept.
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 // KnowledgeCapture keeps words in the Library. Its first form is a passage
@@ -114,6 +117,9 @@ type KnowledgeMutation struct {
 	ID       string `json:"id"`
 	Revision string `json:"revision"`
 	Markdown string `json:"markdown"`
+	// Accept, on knowledge.edit, accepts the page in Review right after the
+	// edit is saved (Edit, then accept). Hello knowledge.edit_accept.
+	Accept bool `json:"accept,omitempty"`
 }
 type KnowledgeRename struct {
 	ID       string `json:"id"`
@@ -161,6 +167,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(withFeature(h, FeatureKnowledgeRecallEstimate), FeatureKnowledgeRecallSpans)
 		h = withFeature(h, FeatureKnowledgeLinkCounts)
 		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
+		h = withFeature(h, FeatureKnowledgeEditAccept)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)

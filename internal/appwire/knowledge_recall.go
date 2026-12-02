@@ -22,6 +22,10 @@ const FeatureKnowledgeLinkCounts = "knowledge.link_counts"
 // other pages learned from one of the same chats.
 const FeatureKnowledgeAlsoFromChats = "knowledge.also_from_chats"
 
+// FeatureKnowledgeEditAccept: knowledge.edit takes accept, accepting the
+// saved page in Review, and answers accepted.
+const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

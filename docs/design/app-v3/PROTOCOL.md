@@ -5434,6 +5434,13 @@ review_pending?}]` to `knowledge.read`: every other page that cites a source fro
 one of the same chats as this page (its sources' `session`), pages waiting in
 Review first, then by title, at most 20. Absent when there are none.
 
+Hello feature `knowledge.edit_accept`: `knowledge.edit` takes `accept: true`
+(Edit, then accept). The edit is saved first; then the saved page is accepted in
+Review, and the answer says `accepted: true` with the page's revision after
+both. If the edit left the page outside Review (in conflict, or no longer
+learned), the edit still stands, and the answer has no `accepted` and the saved
+revision.
+
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the
 answer words that the citation supports. `start` and `end` count UTF-16 code

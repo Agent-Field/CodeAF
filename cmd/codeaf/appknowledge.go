@@ -151,7 +151,30 @@ func (b *appBackend) KnowledgeEdit(p appwire.KnowledgeMutation) (appwire.Knowled
 		return appwire.KnowledgeRevision{}, libraryError(err)
 	}
 	b.libraryChanged()
-	return appwire.KnowledgeRevision{Revision: page.Revision}, nil
+	out := appwire.KnowledgeRevision{Revision: page.Revision}
+	if p.Accept {
+		out = b.acceptAfterEdit(p.ID, page.Revision)
+	}
+	return out, nil
+}
+
+// acceptAfterEdit accepts the page just saved, in Review. The edit stands
+// whatever happens: a page the edit left outside Review (no longer learned,
+// or in conflict) answers accepted false and the saved revision.
+func (b *appBackend) acceptAfterEdit(id, revision string) appwire.KnowledgeRevision {
+	out := appwire.KnowledgeRevision{Revision: revision}
+	r, err := b.library().ReviewPages(knowledge.ReviewRequest{Decision: knowledge.ReviewAccepted, Pages: []knowledge.ReviewTarget{{ID: id, Revision: revision}}})
+	if err != nil {
+		return out
+	}
+	b.libraryChanged()
+	out.Accepted = true
+	for _, p := range r.Pages {
+		if p.ID == id && p.Revision != "" {
+			out.Revision = p.Revision
+		}
+	}
+	return out
 }
 func (b *appBackend) KnowledgeRename(p appwire.KnowledgeRename) (appwire.KnowledgeRevision, error) {
 	v := b.library()
