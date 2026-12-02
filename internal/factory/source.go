@@ -74,6 +74,14 @@ func (readOnly) Error() string { return "this source only reads" }
 // Sources is what the seam serves: the connected ones by name, so the surface
 // can say "3 repos on github · chat" and offer `open on github` only where a
 // writing source exists.
+// SourceRead is one completed read of a source (store.SourceRead).
+type SourceRead struct {
+	At      time.Time `json:"at"`
+	Count   int       `json:"count"`
+	New     int       `json:"new"`
+	Trouble string    `json:"trouble,omitempty"`
+}
+
 type SourceInfo struct {
 	Name   string
 	Writes bool
@@ -100,4 +108,6 @@ type SourceInfo struct {
 	// so a big repository's read says `200 items so far` rather than go
 	// quiet; zero when no read is in flight.
 	Items int
+	// Reads are the source's newest completed reads, newest first.
+	Reads []SourceRead
 }

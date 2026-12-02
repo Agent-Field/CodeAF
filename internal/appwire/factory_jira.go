@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // ── factory.jira_connect, factory.jira_status, factory.jira_disconnect ─────
@@ -61,6 +63,9 @@ type FactoryJiraStatus struct {
 	// LastError is what the last read that failed said, cleared by the next
 	// read that works.
 	LastError string `json:"last_error,omitempty"`
+	// Reads are the newest completed reads, newest first. Hello
+	// factory.source_reads.
+	Reads []factory.SourceRead `json:"reads,omitempty"`
 }
 
 // FactoryJira is the engine's half of the three methods.

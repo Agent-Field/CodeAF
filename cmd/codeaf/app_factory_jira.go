@@ -198,6 +198,9 @@ func jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 		at := st.LastRead
 		out.LastRead = &at
 	}
+	for _, r := range st.Reads {
+		out.Reads = append(out.Reads, factory.SourceRead(r))
+	}
 	return out
 }
 

@@ -34,6 +34,31 @@ type SourceMeta struct {
 	// Items is how many issues and pull requests the read has listed so far,
 	// across every repository, zeroed with the rest.
 	Items int `json:"items,omitempty"`
+	// Reads are the source's newest completed reads, newest first, at most
+	// [SourceReadsKept] ([SourceMeta.Logged]).
+	Reads []SourceRead `json:"reads,omitempty"`
+}
+
+// SourceRead is one completed read of a source: when, how many entries it
+// listed, how many of those were new jobs, and its trouble words when it
+// failed.
+type SourceRead struct {
+	At      time.Time `json:"at"`
+	Count   int       `json:"count"`
+	New     int       `json:"new"`
+	Trouble string    `json:"trouble,omitempty"`
+}
+
+// SourceReadsKept is how many reads a source's log keeps.
+const SourceReadsKept = 20
+
+// Logged is m with read first in its log, cut to [SourceReadsKept].
+func (m SourceMeta) Logged(read SourceRead) SourceMeta {
+	m.Reads = append([]SourceRead{read}, m.Reads...)
+	if len(m.Reads) > SourceReadsKept {
+		m.Reads = m.Reads[:SourceReadsKept]
+	}
+	return m
 }
 
 type metaDoc struct {

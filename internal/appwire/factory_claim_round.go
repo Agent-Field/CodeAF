@@ -13,7 +13,11 @@ const FeatureFactoryClaimRound = "factory.claim_round"
 
 func withFactoryClaimRoundFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
-		hello = withFeature(hello, FeatureFactoryClaimRound)
+		hello = withFeature(withFeature(hello, FeatureFactoryClaimRound), FeatureFactorySourceReads)
 	}
 	return hello
 }
+
+// FeatureFactorySourceReads says a queue's sources and factory.jira_status
+// carry reads: the newest completed reads, newest first.
+const FeatureFactorySourceReads = "factory.source_reads"

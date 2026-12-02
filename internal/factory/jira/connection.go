@@ -59,6 +59,7 @@ type Settings struct {
 type Health struct {
 	LastRead  time.Time
 	LastError string
+	Reads     []store.SourceRead
 }
 
 // Status is a connection as a person reads it. It never carries the token.
@@ -150,7 +151,7 @@ func (c *Connection) Status() Status {
 		return Status{}
 	}
 	meta, _ := c.Store.SourceMeta(Source)
-	health := Health{LastRead: meta.Polled, LastError: meta.Trouble}
+	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads}
 	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health}
 }
 

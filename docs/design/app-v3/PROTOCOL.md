@@ -3137,6 +3137,14 @@ first two segments (`"internal/factory/"`), and a file directly inside one is
 the container (`"internal/"`). Every response that carries the job says the
 same area. It is absent when the job changed no file or only files at the root.
 
+An engine whose hello carries `factory.source_reads` sends `reads` on each
+`factory.queue` source and on `factory.jira_status`. These are the source's
+newest completed reads, newest first, with at most 20 kept: `{at, count, new,
+trouble?}`. `count` is how many entries the read listed. `new` is how many of
+them were jobs the factory did not hold before. `trouble` holds the failure's
+few words for a read that failed. A source with no recorded read has no
+`reads`.
+
 An engine whose hello carries `factory.claim_round` sends `round` on each row
 of a job's `claims`: the round of the step that reported the claim, from 1.
 The sheet keeps one row per claim; a later round that reports the same claim

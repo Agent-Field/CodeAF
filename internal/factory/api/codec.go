@@ -855,11 +855,11 @@ func toPR(pr *PR) *factory.PullRequest {
 }
 
 func fromSource(s factory.SourceInfo) Source {
-	return Source{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items}
+	return Source{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items, Reads: s.Reads}
 }
 
 func toSource(s Source) factory.SourceInfo {
-	return factory.SourceInfo{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items}
+	return factory.SourceInfo{Name: s.Name, Writes: s.Writes, Repos: s.Repos, Polled: s.Polled, Tried: s.Tried, Trouble: s.Trouble, Polling: s.Polling, Reading: s.Reading, Read: s.Read, Of: s.Of, Items: s.Items, Reads: s.Reads}
 }
 
 // fromRepos carries each repository's watched fact as the floor stamped it

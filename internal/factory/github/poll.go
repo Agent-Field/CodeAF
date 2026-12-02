@@ -176,6 +176,7 @@ func PollOnce(ctx context.Context, src factory.Source, st *store.Store, cursor s
 	} else {
 		meta.Trouble = TroubleWords(pollErr)
 	}
+	meta = meta.Logged(store.SourceRead{At: at, Count: len(items), New: newSince(before, items), Trouble: meta.Trouble})
 	_ = st.SetSourceMeta(src.Name(), meta)
 	// FOLLOW-UP IS ITS OWN READ. A merged or closed pull request is gone from
 	// the open list, so the list's error does not skip it, and a miss here
@@ -486,6 +487,33 @@ func Facts(seam factory.Seam, st *store.Store, now func() time.Time) factory.Sea
 	return seam
 }
 
+// sourceReads is a source's read log as the floor says it.
+func sourceReads(reads []store.SourceRead) []factory.SourceRead {
+	if len(reads) == 0 {
+		return nil
+	}
+	out := make([]factory.SourceRead, 0, len(reads))
+	for _, r := range reads {
+		out = append(out, factory.SourceRead(r))
+	}
+	return out
+}
+
+// newSince is how many of items the floor did not hold before the read.
+func newSince(before, items []factory.Item) int {
+	held := make(map[string]bool, len(before))
+	for _, it := range before {
+		held[factory.JobRef(it)] = true
+	}
+	n := 0
+	for _, it := range items {
+		if !held[factory.JobRef(it)] {
+			n++
+		}
+	}
+	return n
+}
+
 // SourceFacts is the github row of the floor's sources, and whether there is
 // one.
 func SourceFacts(st *store.Store, now time.Time) (factory.SourceInfo, bool) {
@@ -500,5 +528,5 @@ func SourceFacts(st *store.Store, now time.Time) (factory.SourceInfo, bool) {
 	// Writes stays false: Write exists, but only a post stage would call it,
 	// and none runs yet, so the floor offers nothing that would post.
 	return factory.SourceInfo{Name: Name, Repos: repos, Polled: meta.Polled, Tried: meta.Tried, Trouble: meta.Trouble, Polling: meta.Polling,
-		Reading: meta.Reading, Read: meta.Read, Of: meta.Of, Items: meta.Items}, true
+		Reading: meta.Reading, Read: meta.Read, Of: meta.Of, Items: meta.Items, Reads: sourceReads(meta.Reads)}, true
 }
