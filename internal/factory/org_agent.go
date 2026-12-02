@@ -42,12 +42,16 @@ type OrgAgent struct {
 	ChatDisabled           bool     `json:"chat_disabled,omitempty"`
 	ChatModeRev            int      `json:"chat_mode_rev,omitempty"`
 	// Helper is the brief of the other member when this agent manages a crew.
-	Helper      string    `json:"helper,omitempty"`
-	CrewProject string    `json:"crew_project,omitempty"`
-	Roster      string    `json:"roster,omitempty"`
-	Team        string    `json:"team,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Helper      string `json:"helper,omitempty"`
+	CrewProject string `json:"crew_project,omitempty"`
+	Roster      string `json:"roster,omitempty"`
+	Team        string `json:"team,omitempty"`
+	// Uses counts the chats anyone started with it; UsedAt is when each
+	// person last did, by handle, and is read back only to that person.
+	Uses      int                  `json:"uses,omitempty"`
+	UsedAt    map[string]time.Time `json:"used_at,omitempty"`
+	CreatedAt time.Time            `json:"created_at"`
+	UpdatedAt time.Time            `json:"updated_at"`
 }
 
 // OrgAgents is every agent, by id.

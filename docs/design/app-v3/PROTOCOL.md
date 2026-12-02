@@ -1618,6 +1618,12 @@ presents the host's access token or a signed-in person's session even from the
 server's own computer, and names its handle unless its session does; with it on,
 nothing changes. A bot token is refused there.
 
+Hello `org_agent_uses` adds `uses` and `used_at` to each `factory.org_agents` row.
+`uses` counts the chats anyone started with that agent (`factory.org_workstream_chat_new`
+with `agent`), absent at zero; the desk draws it as "212×". `used_at` is when the caller
+last started one, absent if they never did; it is never another person's, and the desk
+sorts its Recent tab by it.
+
 An engine whose hello carries `org_agents` keeps an organization's agents: a name and
 instructions one person made in their space. `factory.org_agents` `GET /v1/agents`
 answers `{agents: [{id, name, instructions?, owner, owner_name?, roster?, team?, mine?,
