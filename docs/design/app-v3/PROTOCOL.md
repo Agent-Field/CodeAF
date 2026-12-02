@@ -6426,9 +6426,11 @@ Skipped checks stay unmeasured and the PR lists each reason and the person decis
 ### factory.job_accept_step
 
 Hello feature `factory.accept_step` advertises this person action. Params:
-`factory`, `job`, and `expect.version`. The result is `FactoryJobActed` with
-`action: "accept_step"` and the current job. The desk shows **Accept** on a
-stuck step only when `can.accept_step` is true.
+`factory`, `job`, and `expect.version`. With
+`factory.accept_step.question_id`, send the displayed `needs_you.question.id`
+as `question_id`. The result is `FactoryJobActed` with `action: "accept_step"`
+and the current job. The desk shows **Accept** on a stuck step only when
+`can.accept_step` is true.
 
 It is the answer `accept` to an `out_of_rounds` wait: the step counts as
 finished as it stands and the run goes on. The factory offers it only on a step

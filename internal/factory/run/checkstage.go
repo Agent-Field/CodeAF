@@ -92,6 +92,9 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 	marker := processgroup.NewMarker()
 	defer processgroup.ReapMarked(processgroup.StepMarkerEnv, marker)
 	cmd.Env = append(checkEnv(os.Environ()), processgroup.StepMarkerEnv+"="+marker)
+	if job.ProcessMarker != "" {
+		cmd.Env = append(cmd.Env, processgroup.JobMarkerEnv+"="+job.ProcessMarker)
+	}
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	processgroup.Configure(cmd)
@@ -101,7 +104,10 @@ func runCheck(ctx context.Context, opts CheckOptions, job Job) (factory.StageRes
 		if cmd.Process == nil {
 			return nil
 		}
-		return processgroup.Kill(cmd.Process.Pid)
+		tree := processgroup.CaptureMarked(processgroup.StepMarkerEnv, marker)
+		err := processgroup.Kill(cmd.Process.Pid)
+		tree.Reap()
+		return err
 	}
 	// A child that escaped the group may hold the pipe open; do not wait on it.
 	cmd.WaitDelay = 2 * time.Second

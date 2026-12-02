@@ -25,16 +25,32 @@ func markedProcesses(entry string) []int {
 		if pid <= 0 || pid == self || p.Proc.P_stat == darwinproc.StatusZombie {
 			continue
 		}
-		if darwinproc.HasEnv(pid, entry) {
+		if processHasMarker(pid, entry) {
 			pids = append(pids, pid)
 		}
 	}
 	return pids
 }
 
-// signalMarked signals pid only while it still holds entry.
-func signalMarked(pid int, entry string, signal syscall.Signal) {
-	if darwinproc.HasEnv(pid, entry) {
-		_ = syscall.Kill(pid, signal)
+func processHasMarker(pid int, entry string) bool { return darwinproc.HasEnv(pid, entry) }
+
+func signalCaptured(pid int, start uint64, signal syscall.Signal) bool {
+	info, err := darwinproc.Task(pid)
+	return err == nil && info.Start == start && info.Status != darwinproc.StatusZombie &&
+		syscall.Kill(pid, signal) == nil
+}
+
+func processRelations() []processRelation {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Getuid())
+	if err != nil {
+		return nil
 	}
+	rows := make([]processRelation, 0, len(procs))
+	for _, p := range procs {
+		info, err := darwinproc.Task(int(p.Proc.P_pid))
+		if err == nil && info.Status != darwinproc.StatusZombie {
+			rows = append(rows, processRelation{info.PID, info.PPID, info.PGID, info.Start})
+		}
+	}
+	return rows
 }

@@ -175,7 +175,11 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if seat == nil {
 		seat = executor.Host
 	}
-	cfg.Seat = executor.WithEnvironment(seat, []string{processgroup.StepMarkerEnv + "=" + marker})
+	env := []string{processgroup.StepMarkerEnv + "=" + marker}
+	if spec.ProcessMarker != "" {
+		env = append(env, processgroup.JobMarkerEnv+"="+spec.ProcessMarker)
+	}
+	cfg.Seat = executor.WithEnvironment(seat, env)
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
 	if spec.Item.Stream != nil {
@@ -802,10 +806,11 @@ func (c *stageConversation) Close() {
 	}
 	c.stopWakes()
 	forgetStageAgent(c.agent)
+	tree := processgroup.CaptureMarked(processgroup.StepMarkerEnv, c.marker)
 	c.agent.Interrupt()
 	_ = c.agent.Close()
 	c.followers.Wait()
-	processgroup.ReapMarked(processgroup.StepMarkerEnv, c.marker)
+	tree.Reap()
 }
 
 // closeOnce answers true the first time it is asked, and false after.

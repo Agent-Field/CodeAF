@@ -99,9 +99,9 @@ func PublishBody(it Item, trailer string) string {
 	b.WriteString(AcceptedValidation(it))
 	acceptedClaims := make(map[string]bool)
 	for _, claim := range it.Proof {
-		if text := publicationSentence(claim.Text); text != "" && !acceptedClaims[text] && FindingAccepted(it, OverrideProof, claim) {
+		if text, by := publicationSentence(claim.Text), findingAcceptedBy(it, OverrideProof, claim); text != "" && !acceptedClaims[text] && by != "" {
 			acceptedClaims[text] = true
-			fmt.Fprintf(&b, "- Unproven claim accepted by the owner: %s\n", text)
+			fmt.Fprintf(&b, "- Unproven claim accepted by the %s: %s\n", by, text)
 		}
 	}
 	seen := map[string]bool{}

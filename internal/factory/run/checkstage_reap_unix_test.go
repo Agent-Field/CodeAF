@@ -68,18 +68,52 @@ func TestCheckStepLeavesNoListenerBehind(t *testing.T) {
 	}
 }
 
+func TestCheckStepReapsUnmarkedDetachedGrandchild(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	server := filepath.Join(dir, "grandchild")
+	t.Cleanup(func() {
+		if _, pid, ok := readServer(server); ok {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	command := fmt.Sprintf("CODEAF_REAP_HELPER=wrapper CODEAF_REAP_FILE=%q %q -test.run='^TestCheckReapHelperProcess$' -test.timeout=0 >/dev/null 2>&1 &\nwhile [ ! -s %q ]; do sleep 0.05; done", server, bin, server)
+	res, err := NewCheckExecutor(CheckOptions{Timeout: 10 * time.Second}).Run(context.Background(), Job{
+		Dir: dir, Item: factory.Item{Repo: "codeaf"},
+		Stage: factory.Stage{Name: "proof", Kind: factory.StageKind("check"), Ask: command, Until: factory.UntilGreen},
+	})
+	if err != nil || !res.Done {
+		t.Fatalf("step %+v %v", res, err)
+	}
+	if _, pid, ok := readServer(server); !ok || !gone(pid, time.Second) {
+		t.Fatalf("detached grandchild %d was not reaped", pid)
+	}
+}
+
 // TestCheckReapHelperProcess is the server the step above starts; run any
 // other way it does nothing. "escape" starts it again in a new session and
 // returns at once, as `setsid npm run dev &` does.
 func TestCheckReapHelperProcess(t *testing.T) {
 	mode, file := os.Getenv("CODEAF_REAP_HELPER"), os.Getenv("CODEAF_REAP_FILE")
 	switch mode {
-	case "escape":
+	case "wrapper":
+		cmd := exec.Command(os.Args[0], os.Args[1:]...)
+		cmd.Env = []string{"CODEAF_REAP_HELPER=escape_unmarked", "CODEAF_REAP_FILE=" + file}
+		if err := cmd.Run(); err != nil {
+			os.Exit(2)
+		}
+	case "escape", "escape_unmarked":
 		cmd := exec.Command(os.Args[0], os.Args[1:]...)
 		cmd.Env = append(os.Environ(), "CODEAF_REAP_HELPER=serve")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if err := cmd.Start(); err != nil {
 			os.Exit(2)
+		}
+		if mode == "escape_unmarked" {
+			_ = cmd.Wait()
 		}
 		os.Exit(0)
 	case "serve":

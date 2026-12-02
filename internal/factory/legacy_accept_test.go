@@ -61,6 +61,7 @@ func TestOnlyAnAcceptanceThatIsNotTheOwnersWaitsForThem(t *testing.T) {
 		t.Fatalf("an owner's record needs re-approval: %v", got)
 	}
 	it := acceptedProof()
+	it.Stages[1].Until = UntilGreen
 	it.Stream.Phases[1].Accepted.By = AcceptedByManager
 	if got := NeedsReapproval(it); !slices.Equal(got, []string{"proof"}) || len(FailingFindings(it)) != 1 {
 		t.Fatalf("a manager's acceptance: needs %v, findings %v; want the owner asked and the claim standing", got, FailingFindings(it))

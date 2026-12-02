@@ -349,14 +349,36 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 		Reason     string      `json:"reason"`
 		Expect     *api.Expect `json:"expect,omitempty"`
 	}
-	if !h.decode(w, r, &body, false) || h.questionCollision(w, r, it, body.QuestionID, body.Expect) || !h.fresh(w, r, it, "answer", body.Expect) {
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	verb := "answer"
+	accept := strings.EqualFold(strings.TrimSpace(body.Choice), factory.ChoiceAccept)
+	if accept && it.Question != "" {
+		// A version-only Accept on an open question is a stale control, not a
+		// reply to whichever earlier question happened to be answered last.
+		if body.QuestionID != "" {
+			if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
+				return
+			}
+			if body.QuestionID != api.QuestionID(it) {
+				h.moved(w, r, it, h.withVersion(api.FromItem(it)), "answer")
+				return
+			}
+			verb = "accept_step"
+		}
+	} else if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
+		return
+	}
+	if !h.fresh(w, r, it, verb, body.Expect) {
 		return
 	}
 	yes, words, ok := h.applyChoice(w, body.Yes, body.Words, body.Choice, body.Reason)
 	if !ok {
 		return
 	}
-	if it.QKind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, words) == factory.ChoiceAccept && !factory.OffersAccept(it) {
+	if (accept ||
+		(it.QKind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, words) == factory.ChoiceAccept)) && !factory.OffersAccept(it) {
 		h.refuse(w, http.StatusConflict, run.AcceptRefusal().Error(), "conflict", "", nil, factory.JobState(it))
 		return
 	}
