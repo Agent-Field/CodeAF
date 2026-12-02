@@ -5871,3 +5871,13 @@ and an absent field means unknown.
   operator only. It is job spending this UTC week, from Monday, counted the
   same way the weekly limit counts it. The organization keeps a weekly limit
   and per-repository day caps. It has no monthly limit and no per-person caps.
+- `search.message_workstream`: `search.all` message hits from personal chats
+  carry `workstream`, the chat's project mark. `role` and `tool_name` already
+  name the speaker.
+- `org.chats_search`: `org.chats.search {factory, workstream, query}` returns
+  `{hits: [{chat, title?, seq, kind, by?, at, excerpt}], truncated?}`. It
+  searches only the caller's own chats in that project, using person and
+  agent turns. Memory expiry is honoured. It reads at most 200 chats and
+  returns at most 50 hits. To open a hit, use the existing anchor read
+  (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
+  people shared with the caller are not searched.
