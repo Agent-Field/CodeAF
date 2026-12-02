@@ -3115,6 +3115,12 @@ first two segments (`"internal/factory/"`), and a file directly inside one is
 the container (`"internal/"`). Every response that carries the job says the
 same area. It is absent when the job changed no file or only files at the root.
 
+An engine whose hello carries `factory.claim_round` sends `round` on each row
+of a job's `claims`: the round of the step that reported the claim, from 1.
+The sheet keeps one row per claim; a later round that reports the same claim
+replaces the row and its round, so a client can fold earlier rounds' rows. A
+row without `round` was recorded before rounds were kept.
+
 ### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`)
 
 Each fact below is computed once in the engine (`internal/factory`) and sent on

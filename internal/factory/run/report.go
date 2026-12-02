@@ -417,7 +417,12 @@ func applyPipeline(it *factory.Item, change *factory.PipelineChange) error {
 }
 
 func mergeClaims(it *factory.Item, claims []factory.Claim) {
+	round := 0
+	if cur := it.Stream.Cur; cur >= 0 && cur < len(it.Stream.Phases) {
+		round = it.Stream.Phases[cur].Round
+	}
 	for _, claim := range claims {
+		claim.Round = round
 		if claim.Medium == "policy" {
 			it.Policy = mergeClaim(it.Policy, claim)
 		} else {

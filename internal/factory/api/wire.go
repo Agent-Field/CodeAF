@@ -1158,6 +1158,9 @@ type Claim struct {
 	// ([factory.CarryAccepted]). A reader checks it against the job's own
 	// record ([factory.CarriedHolds]); it is never taken on its own word.
 	Carried *factory.CarriedAcceptance `json:"carried,omitempty"`
+	// Round is the round of the step that reported the claim, from 1. Absent
+	// on a claim recorded before rounds were kept. Hello factory.claim_round.
+	Round int `json:"round,omitempty"`
 }
 
 // Evidence is what shows a claim, in its own medium.

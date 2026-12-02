@@ -439,6 +439,9 @@ type Claim struct {
 	// Carried is where the factory carried this claim as accepted from
 	// ([CarryAccepted]); zero for every other claim.
 	Carried CarriedAcceptance `json:",omitzero"`
+	// Round is the round of the step that reported this claim, from 1; zero
+	// on a claim recorded before rounds were kept.
+	Round int `json:",omitempty"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN
