@@ -261,6 +261,25 @@ func init() {
 // commits, and each page file's change and old_path.
 const FeatureTasksBranchFacts = "tasks.branch_facts"
 
+// FeatureTasksChecks advertises a task page's checks list.
+const FeatureTasksChecks = "tasks.checks"
+
+// TaskCheck is one check a task's run ran.
+type TaskCheck struct {
+	Label   string         `json:"label"`
+	Basis   string         `json:"basis" enum:"run,reading"`
+	Outcome string         `json:"outcome" enum:"passed,failed,running"`
+	Runs    []TaskCheckRun `json:"runs,omitempty"`
+	Seconds int64          `json:"seconds,omitempty"`
+	Notes   string         `json:"notes,omitempty"`
+}
+
+// TaskCheckRun is one declared command a check re-ran and its exit.
+type TaskCheckRun struct {
+	Command string `json:"command"`
+	Exit    int    `json:"exit"`
+}
+
 func worker(e Engine, name string) (Worker, error) {
 	w, ok := e.(Worker)
 	if !ok {

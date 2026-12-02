@@ -374,6 +374,10 @@ type Task struct {
 	// on is RunsOn (hello tasks.runs_on).
 	BaseBranch string `json:"base_branch,omitempty"`
 	Commits    *int   `json:"commits,omitempty"`
+	// Checks are the checks the task's run ran, on a page read (hello
+	// tasks.checks): label, basis (run re-ran the declared commands; reading
+	// judged from what it saw), outcome, each command's exit, seconds, notes.
+	Checks []TaskCheck `json:"checks,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
 	// $CODEAF_AGENT_DID. Once the task has ended (done, failed, your_call, or a

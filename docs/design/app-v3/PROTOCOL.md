@@ -5958,3 +5958,11 @@ project it adds `activity: [{at, by?, verb, detail?}]`, the project's recorded
 changes of the last 14 days, newest first, at most 50, filtered exactly as
 `factory.activity` filters for this caller. The desk keeps the rows after its
 last look ("Sam joined the project", "Priya edited Price table").
+
+Task checks (hello `tasks.checks`, W06). A task carries `checks: [{label,
+basis, outcome, runs?: [{command, exit}], seconds?, notes?}]`, each check its
+run ran, in the order they finished. `basis` is `run` when the declared
+commands were re-run (outcome is their exits: all zero passed) or `reading`
+when the checker judged from what it saw (outcome is its verdict). `seconds`
+is from the check's creation to its end. Test counts ("14 passed, 3 new") are
+not read from command output and are absent.

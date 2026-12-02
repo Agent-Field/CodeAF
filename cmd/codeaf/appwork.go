@@ -372,6 +372,13 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	task.Source, task.Dismissed = appSourceOf(view.Source), view.Dismissed
 	task.Program, task.Ending, task.Branch = view.RunProgram, view.Ending, view.Branch
 	task.BaseBranch, task.Commits = view.BaseBranch, view.Commits
+	for _, c := range view.Checks {
+		check := appwire.TaskCheck{Label: redact.Secrets(c.Label), Basis: c.Basis, Outcome: c.Outcome, Seconds: c.Seconds, Notes: redact.Secrets(c.Notes)}
+		for _, r := range c.Runs {
+			check.Runs = append(check.Runs, appwire.TaskCheckRun{Command: redact.Secrets(r.Command), Exit: r.Exit})
+		}
+		task.Checks = append(task.Checks, check)
+	}
 	if !view.FinishedAt.IsZero() && (task.State == appwire.TaskDone || task.State == appwire.TaskFailed) {
 		ended := view.FinishedAt
 		task.FinishedAt = &ended

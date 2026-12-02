@@ -86,6 +86,8 @@ type AppTaskView struct {
 	// from git by a page read only (task_app_branch.go); nil when unknown.
 	Commits     *int
 	FileChanges []AppFileChange
+	// Checks are the checks the task's run ran (W06), read with its detail.
+	Checks []AppTaskCheck
 	copyRecord  *TaskCopyRecord
 }
 type AppTaskNote struct {

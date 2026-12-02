@@ -224,6 +224,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withArchivePreflightFeature(hello, engine)
 	if _, ok := engine.(Worker); ok {
 		hello = withFeature(hello, FeatureTasksBranchFacts)
+		hello = withFeature(hello, FeatureTasksChecks)
 	}
 	hello = withReplySuggestionFeature(hello, engine)
 	hello = withUnreadFeature(hello, engine)
