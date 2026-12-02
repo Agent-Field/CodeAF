@@ -560,8 +560,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.intake_add` | `in.FactoryIntakeParams` | `inbox.Result` |
 | `factory.features` | `in.FactoryRef` | `FactoryFeatures` |
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
-| `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?}]}` |
-| `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
+| `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?, evidence?: {shared_threads, shared_tickets, last_at}}]}` |
+| `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}], collaboration?: [{people, shared_threads, shared_tickets, last_at}]}]}` |
 | `org.references.summary` | `{connection, kind, id, workstream?, task?, chat?}` | `{kind, id, title, workstream?, task?, state?, step?, due?, owner?, doer?, updated_at?, updated_by?, local_time?, open_asks?, options?, progress?, repo?, author?, excerpt?}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
@@ -1136,6 +1136,20 @@ organization members who own it or have direct edit or full access. A draft
 requires at least two people. The call uses the existing workstream and
 people reads with the caller's session and has no model charge. Team
 creation still requires the ordinary authorized create call.
+
+Hello feature `org.teams.collaboration`: each draft may carry
+`collaboration: [{people: [a, b], shared_threads, shared_tickets, last_at}]`
+for two of its people, and each `org.teams.teammates` candidate may carry
+`evidence: {shared_threads, shared_tickets, last_at}` with the caller. The
+factory counts it (`GET /v1/collaboration?people=…[&with_me=1]`, also under
+`/v1/searchref`, answering `{me?, pairs}`; at most 100 people, else 422) over
+only the jobs the caller's own queue would show, between members whose
+`org.identity_links` link is confirmed. Two members share a thread when each
+authored a Slack-filed job from the same Slack thread, and a ticket when one
+authored a Slack-filed job and the other is its person; `last_at` is the
+newest counted job. A pair with no evidence, an older factory or a failed read
+leaves the field absent, never zero. Jobs filed before the factory recorded
+the Slack account and thread count for nobody.
 
 An engine whose hello carries `org_teams` and `org_workstreams` reads and changes an
 organization's teams and workstreams, which live only on its `codeaf factory serve`

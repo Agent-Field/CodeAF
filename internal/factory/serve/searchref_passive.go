@@ -28,6 +28,7 @@ func (h *Handler) searchRefRoutes() {
 		"/workstreams/{id}/agent": h.searchRefMessage, "/jobs/{id}": h.searchRefJob,
 		"/workstreams/{id}/agents": h.listWorkstreamAgents, "/agents": h.listOrgAgents,
 		"/teams": h.listTeams, "/library/{page}": h.searchRefLibraryPage,
+		"/collaboration": h.peopleCollaboration,
 	} {
 		pattern := "/v1/searchref" + path
 		h.markPassiveRead(http.MethodGet, pattern)

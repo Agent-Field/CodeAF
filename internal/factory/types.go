@@ -823,6 +823,11 @@ type Item struct {
 	// member's confirmed [IdentityLink] can name them. Empty for every other
 	// job and for a job filed before the factory recorded it.
 	AuthorAccount string `json:",omitempty"`
+	// SourceThread is the conversation on the source the job's words were
+	// said in, "<provider>:<workspace>:<channel>:<thread>" (one Slack thread),
+	// so two members who each posted there are seen working together
+	// ([CollaborationAmong]). Empty for every other job.
+	SourceThread string `json:",omitempty"`
 	// SourceRef is the item's own key on a source that is not the forge it is
 	// published to, such as `jira:ENG-142` or `inbox:sentry/8812`. It is how a
 	// second delivery of the same outside item finds the job it already made,
