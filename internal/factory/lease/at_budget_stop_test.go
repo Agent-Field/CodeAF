@@ -141,7 +141,7 @@ func TestSettlingAtBudgetStopStopsJobsAlreadyOnTheCapQuestion(t *testing.T) {
 		t.Fatalf("not parked on the cap question: %+v", got)
 	}
 	other := f.add(t, factory.Item{Assignee: "sam", State: factory.StateNeedsYou, Question: "which file?", Cap: 5})
-	houseSaysStop(t, f)
+	stopAtBudget(t, f)
 	n, err := lease.NewDoors(f.desk).SettleAtBudgetStop()
 	if err != nil || n != 1 {
 		t.Fatalf("settled %d, %v; want 1", n, err)

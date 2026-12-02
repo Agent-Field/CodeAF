@@ -2,6 +2,7 @@ package knowledge_test
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/knowledge"
@@ -112,7 +113,7 @@ func TestRecallReplyCannotNameOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := out.Citations[0]; c != (knowledge.RecallCitation{Page: "p", SectionID: "s1", Section: "H", Quote: "uses 8443"}) {
+	if c := out.Citations[0]; !reflect.DeepEqual(c, knowledge.RecallCitation{Page: "p", SectionID: "s1", Section: "H", Quote: "uses 8443"}) {
 		t.Fatalf("citation = %+v", c)
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"testing"
 )
 
+// gridEngine answers only competence reads; the rest of Engine is unused.
 type gridEngine struct {
+	Engine
 	Competencer
 	asked []CompetenceMapParams
 }

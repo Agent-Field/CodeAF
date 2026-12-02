@@ -9,10 +9,10 @@ func TestSourceLogKeepsTheNewestAndCountsThisWeek(t *testing.T) {
 	st := &Store{root: t.TempDir()}
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) // a Wednesday
 	var m SourceMeta
-	for i := 0; i < SourceLogMost+5; i++ {
-		m.NoteRead(SourceRead{At: now.Add(-time.Duration(SourceLogMost+5-i) * time.Hour), OK: true, Found: 2, Filed: 1})
+	for i := 0; i < MaxSourceReads+5; i++ {
+		m.NoteRead(SourceRead{At: now.Add(-time.Duration(MaxSourceReads+5-i) * time.Hour), OK: true, Fetched: 2, Filed: 1})
 	}
-	if len(m.Reads) != SourceLogMost || !m.Reads[len(m.Reads)-1].At.Equal(now.Add(-time.Hour)) {
+	if len(m.Reads) != MaxSourceReads || !m.Reads[0].At.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("kept %d reads", len(m.Reads))
 	}
 	if err := st.SetSourceMeta("jira", m); err != nil {
@@ -25,7 +25,7 @@ func TestSourceLogKeepsTheNewestAndCountsThisWeek(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := st.SourceMeta("jira")
-	if err != nil || len(got.Reads) != SourceLogMost || len(got.Writes) != 2 {
+	if err != nil || len(got.Reads) != MaxSourceReads || len(got.Writes) != 2 {
 		t.Fatalf("record = %+v (%v)", got, err)
 	}
 	week := got.Week(now)

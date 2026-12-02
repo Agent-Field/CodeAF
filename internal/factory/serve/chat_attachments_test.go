@@ -35,7 +35,7 @@ func TestAHostedChatMessageCarriesTheFilesItAttaches(t *testing.T) {
 	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "Sum up these notes", Chat: chat.ID, Files: []string{notes.ID}}, 202, nil)
 	o.settle()
 	if len(turns) != 1 || !strings.HasPrefix(turns[0].Text, "Sum up these notes") || !strings.Contains(turns[0].Text, notes.ID) || !strings.Contains(turns[0].Text, "Field notes") {
-		t.Fatalf("the turn = %q", turns)
+		t.Fatalf("the turn = %+v", turns)
 	}
 	var got api.WorkstreamAgent
 	o.do(t, "santosh", "GET", path+"/agent?chat="+chat.ID, -1, nil, 200, &got)
