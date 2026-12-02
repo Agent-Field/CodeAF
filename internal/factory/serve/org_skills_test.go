@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -96,5 +97,27 @@ func TestOrganizationSkillUsageIsVisibleOnlyToTheChatOwner(t *testing.T) {
 	o.do(t, "mia", "GET", path, -1, nil, 200, &result)
 	if len(result.Uses) != 0 {
 		t.Fatalf("another member's usage: %+v", result)
+	}
+}
+
+// L08: each catalog row says what the skill does and how often the caller's
+// own chats ran the listed revision; another member's uses are not counted.
+func TestOrganizationSkillCatalogSaysWhatEachDoesAndTheCallersUses(t *testing.T) {
+	o := newWSOrg(t)
+	if err := os.WriteFile(filepath.Join(o.st.Root(), "org-skills.json"), []byte(`[
+		{"id":"review","name":"Review","owner":"santosh","revision":2,"version":"1.0","skill_md":"---\nname: review\ndescription: Review a patch for tests and risk\n---\nReview the patch."}
+	]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, who := range []string{"mia", "mia", "abir"} {
+		use := factory.OrgSkillUse{Turn: "t" + string(rune('a'+i)), Chat: "c", Workstream: "ws", At: "2026-12-01T00:00:00Z", Skills: map[string]int{"review": 2}}
+		if err := o.st.AddOrgSkillUse(who, use); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var catalog api.OrgSkillCatalog
+	o.do(t, "mia", "GET", "/v1/skills", -1, nil, 200, &catalog)
+	if len(catalog.Skills) != 1 || catalog.Skills[0].Description != "Review a patch for tests and risk" || catalog.Skills[0].Uses != 2 {
+		t.Fatalf("catalog: %+v", catalog.Skills)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/skills"
 )
 
 func (h *Handler) orgSkillRoutes() {
@@ -73,12 +74,32 @@ func (h *Handler) provisionedSkills() ([]api.OrgSkill, error) {
 }
 
 func (h *Handler) listOrgSkills(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.orgRoleCaller(w, r); !ok {
+	v, ok := h.orgRoleCaller(w, r)
+	if !ok {
 		return
 	}
 	rows, err := h.orgSkillsWithScope()
 	if h.failed(w, err) {
 		return
+	}
+	// What each skill does, and how often the caller's own chats ran the
+	// revision listed (L08 "What it does", "Used"). Only the caller's uses:
+	// another member's chats are theirs.
+	uses := map[string]int{}
+	if v.Handle != "" {
+		mine, err := h.config.Store.OrgSkillUsage(v.Handle)
+		if h.failed(w, err) {
+			return
+		}
+		for _, use := range mine {
+			for id, rev := range use.Skills {
+				uses[id+"@"+strconv.Itoa(rev)]++
+			}
+		}
+	}
+	for i := range rows {
+		rows[i].Description = skills.Describe(rows[i].Body)
+		rows[i].Uses = uses[rows[i].ID+"@"+strconv.Itoa(rows[i].Revision)]
 	}
 	cursor := r.URL.Query().Get("cursor")
 	out := api.OrgSkillCatalog{Skills: []api.OrgSkillSummary{}}

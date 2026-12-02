@@ -14,6 +14,9 @@ const (
 	FeatureOrgSkillsRead     = "skills.read"
 	FeatureOrgSkillsUsage    = "skills.usage"
 	FeatureOrgSkillsSetScope = "skills.scope_set"
+	// FeatureOrgSkillsCatalogUses: catalog rows carry description and the
+	// caller's own uses of the listed revision.
+	FeatureOrgSkillsCatalogUses = "skills.org_catalog_uses"
 )
 
 type OrgSkillsCatalogParams struct {

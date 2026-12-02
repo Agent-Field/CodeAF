@@ -13,6 +13,10 @@ type OrgSkillSummary struct {
 	PermittedTargets []string              `json:"permitted_targets"`
 	On               int                   `json:"on"`
 	Off              int                   `json:"off"`
+	// Description is SKILL.md's frontmatter description (What it does).
+	Description string `json:"description"`
+	// Uses counts the caller's own chat turns that ran this revision (Used).
+	Uses int `json:"uses"`
 }
 
 type OrgSkill struct {

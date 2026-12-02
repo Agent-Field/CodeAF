@@ -72,6 +72,7 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgSkillsRead)
 		hello = withFeature(hello, FeatureOrgSkillsUsage)
 		hello = withFeature(hello, FeatureOrgSkillsSetScope)
+		hello = withFeature(hello, FeatureOrgSkillsCatalogUses)
 	}
 	return hello
 }

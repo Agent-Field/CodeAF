@@ -5729,3 +5729,8 @@ Library heads: links and last run (hello `knowledge.heads_links`; L02, L05, EL3)
 (the Pages table's "🔗 2 · Conflict"). `build.finished_at` is when learning last
 finished a run, absent before the first; `build.next_run_at` and `build.chats`
 already give EL3's next run and chats.
+
+Organization skill rows: description and uses (hello `skills.org_catalog_uses`,
+L08). Each `skills.org_catalog` row carries `description` (SKILL.md's
+frontmatter description) and `uses`, how many of the caller's own chat turns
+ran the listed revision. Another member's uses are never counted.
