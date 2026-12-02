@@ -26,6 +26,7 @@ func (h *Handler) searchRefRoutes() {
 		"/workstreams/{id}": h.searchRefProject, "/workstreams/{id}/tasks/{tid}": h.searchRefTask,
 		"/workstreams/{id}/files": h.searchRefFile, "/workstreams/{id}/chats": h.searchRefChat,
 		"/workstreams/{id}/agent": h.searchRefMessage, "/jobs/{id}": h.searchRefJob,
+		"/workstreams/{id}/messages": h.searchRefChatMessages,
 		"/workstreams/{id}/agents": h.listWorkstreamAgents, "/agents": h.listOrgAgents,
 		"/teams": h.listTeams, "/library/{page}": h.searchRefLibraryPage,
 	} {
