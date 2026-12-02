@@ -176,7 +176,7 @@ type knowledgeFileSearch interface {
 
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
-		h = withFeature(withFeature(h, FeatureKnowledgeRecallEstimate), FeatureKnowledgeRecallSpans)
+		h = withFeature(withFeature(withFeature(h, FeatureKnowledgeRecallEstimate), FeatureKnowledgeRecallSpans), FeatureKnowledgeRecallPagesRead)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)

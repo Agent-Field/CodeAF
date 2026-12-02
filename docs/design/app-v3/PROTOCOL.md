@@ -5384,6 +5384,10 @@ units, and `end` is exclusive. The model names those words, and the engine keeps
 the span only when the words occur in the answer. A citation with no span gives no
 claim start, so the desk keeps its sentence-mark fallback.
 
+Hello feature `knowledge.recall_pages_read` adds `pages_read` to each
+`knowledge.recall` and `org.library.recall` answer: how many distinct pages the
+model was given to read, whether it answered or abstained ("Read 46 pages").
+
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
 snapshot `revision`. It applies to pending learned pages without unresolved

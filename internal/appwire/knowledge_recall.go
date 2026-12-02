@@ -14,6 +14,10 @@ const FeatureOrgKnowledgeRecall = "org.library.recall"
 // FeatureKnowledgeRecallSpans: each recall citation may carry span {start, end, text} in the answer.
 const FeatureKnowledgeRecallSpans = "knowledge.recall_spans"
 
+// FeatureKnowledgeRecallPagesRead: a recall answer carries pages_read, the
+// distinct pages the model read, answered or abstained.
+const FeatureKnowledgeRecallPagesRead = "knowledge.recall_pages_read"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

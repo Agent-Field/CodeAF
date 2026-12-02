@@ -60,6 +60,9 @@ type RecallResult struct {
 	Abstain   bool             `json:"abstain"`
 	Citations []RecallCitation `json:"citations"`
 	Model     string           `json:"model"`
+	// PagesRead is how many distinct pages the model was given to read,
+	// answered or abstained ("Read 46 pages").
+	PagesRead int `json:"pages_read"`
 }
 
 type RecallSection struct {
@@ -94,6 +97,7 @@ func DecodeRecallResult(raw, model string, sections []RecallSection) (RecallResu
 		out.Answer = ""
 	}
 	out.Model = model
+	out.PagesRead = recallPagesRead(sections)
 	if out.Citations == nil {
 		out.Citations = []RecallCitation{}
 	}
@@ -103,6 +107,15 @@ func DecodeRecallResult(raw, model string, sections []RecallSection) (RecallResu
 		c.Claim = ""
 	}
 	return out, nil
+}
+
+// recallPagesRead is how many distinct pages the sections come from.
+func recallPagesRead(sections []RecallSection) int {
+	pages := map[string]bool{}
+	for _, s := range sections {
+		pages[s.Page] = true
+	}
+	return len(pages)
 }
 
 // claimSpan places only words the answer really contains; anything else gets no span.
