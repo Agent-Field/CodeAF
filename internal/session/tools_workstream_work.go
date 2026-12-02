@@ -137,7 +137,8 @@ var WorkstreamBreakdownRules = "- A task is a deliverable of hours to days. " +
 	"Under " + strconv.Itoa(WorkstreamTaskSmallestMinutes) + " minutes (\"fix a typo\"), even when asked for a task: do it yourself now, by suggestion where you may not rewrite; say it is changed only after the tool has answered. " +
 	"Out of reach, first offer what you can do right now (\"Add the pricing page to Files and I'll fix it at once.\"), never \"I can't\".\n" +
 	"- Break big work into " + strconv.Itoa(WorkstreamPlanFewest) + " to " + strconv.Itoa(WorkstreamPlanMost) + " tasks, never more: merge small pieces until they fit. " +
-	"Five or more share one group name and wait as one plan: one press of Start releases all of it, never a Start per task.\n"
+	"Five or more share one group name and wait as one plan: one press of Start releases all of it, never a Start per task.\n" +
+	"- When the person names milestones, those are the tasks, in their order, never your own stock phases, each waits on the last if asked; the doer that fits each.\n"
 
 // WorkstreamWordsRule is how a conversation inside a workstream talks about
 // it. Live testing on 2026-11-16 found 33 of 64 replies quoting raw task ids,
@@ -163,12 +164,12 @@ const WorkstreamWordsRule = "- Talk in the words the person sees. Name a task by
 // "this_chat" and a bare "person" (the owner) still parse, for old prompts,
 // and are not offered.
 const WorkstreamDoneBySchema = `{"type":"string","pattern":"^(afi|this_chat|factory|person|person:.+|agent:.+)$",` +
-	`"description":"Who does the work: \"afi\" (you, the default), \"person:<id>\" (that person ticks it when done; an owner.id from ws_tasks), \"agent:<id>\" (one of the workstream's agents), or \"factory\" (a Factory job, started in the Factory). A review or sign-off is done by the reviewer, never by the owner."}`
+	`"description":"Who does the work: \"afi\" (you, the default), \"person:<id>\" (that person ticks it when done; an owner.id from ws_tasks), \"agent:<id>\" (one of the workstream's agents or crews), \"agent:role:<id>\" (a saved role) or \"agent:factory:<owner/name>\" (the Factory in that repo), each from ws_tasks' doers and kept until Start, or \"factory\" (a Factory job, started in the Factory). A review or sign-off is done by the reviewer, never by the owner."}`
 
 var workstreamWorkTools = []WorkstreamWorkTool{
 	{Name: WSTasksTool, Category: "read",
 		Description: "List the workstream's tasks, or read one whole with its activity and comments (set task). " +
-			"Read it before you say who is doing what or what waits on someone, and before you make a task: if one already covers the work, point the person to it instead of starting a duplicate.",
+			"The list also names everyone who can do a task here (doers). Read it before you say who is doing what or what waits on someone, and before you make a task: if one already covers the work, point the person to it instead of starting a duplicate.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"task":{"type":"string","description":"One task's id, to read it whole with its activity and comments."},` +
 			`"state":{"type":"string","enum":["up_next","running","needs","done","failed","interrupted","stopped","no_report"],"description":"Only tasks in this state."},` +
@@ -212,7 +213,7 @@ var workstreamWorkTools = []WorkstreamWorkTool{
 			"When you cannot do the task (an input is missing, or it needs something you lack, such as a sign-in only a person holds), do not set failed: raise an ask to the owner saying what you lack, with options such as \"Paste their text\" (words true), \"Do it myself\" and \"Drop it\". A failed state you set becomes that question to the owner. " +
 			"When a private request changes this shared task, set request_note to ONE line naming who asked for what (\"Priya asked to keep it under 300 words\"), never the conversation, and decision to what it now settles. " +
 			"List what you decided without asking under assumed. Calling a task done is checked against the workstream's decisions; work that goes against one is not done until its maker answers. " +
-			"On a Personal workstream you also change a task the person does, as them: its title, request, brief, dependencies, due date and checklist. Its state and who does it are their own presses, never yours.",
+			"On a Personal workstream you also change a task the person does, as them: its title, request, brief, dependencies, due date, checklist and place in its group. Its state is their own press, never yours: you may change who does a task that has not started (done_by), and nothing starts.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"task":{"type":"string","minLength":1},` +
 			`"rev":{"type":"integer","minimum":0,"description":"The task's rev from ws_tasks; a changed task is refused so you read it again."},` +
@@ -236,6 +237,8 @@ var workstreamWorkTools = []WorkstreamWorkTool{
 			`"kind":{"type":"string","maxLength":` + strconv.Itoa(factory.AskKindLongest) + `,"description":"What sort of question this is, in a few words, the same words for the same sort each time (\"docs wording\", \"release date\"). A kind the workstream lets you decide without asking is not raised: it is listed under assumed with your recommended answer."}},` +
 			`"required":["title","options"],"additionalProperties":false},` +
 			`"waiting_on":{"type":"array","items":{"type":"string"},"maxItems":20},` +
+			`"done_by":` + WorkstreamDoneBySchema + `,` +
+			`"after":{"type":"string","description":"The id of the task in the same group this one now follows, or \"\" to put it first."},` +
 			`"due":{"type":"string","pattern":"^([0-9]{4}-[0-9]{2}-[0-9]{2})?$"},` +
 			`"request_note":{"type":"string","maxLength":300,"description":"One line recording a private request that changed this task."},` +
 			`"decision":{"type":"string","maxLength":300,"description":"With request_note: what the request now settles for this shared work, as one plain statement (\"The notes stay under 300 words\"). It is kept in the workstream's decisions."},` +

@@ -55,7 +55,9 @@ func TestAppTaskModelsGetIsHeadersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Mode != appwire.TaskModelsAuto || got.OneModel != nil || got.ReadAt.IsZero() || got.Revision == "" {
+	// An untouched profile is on the default, one model for every role: the
+	// workspace default (dogfood t-9iie); Auto is the person's opt-in.
+	if got.Mode != appwire.TaskModelsOne || got.OneModel == nil || got.OneModel.ID != config.ChatDefaultAt(config.ProfileDir()) || got.ReadAt.IsZero() || got.Revision == "" {
 		t.Fatalf("got %+v", got)
 	}
 	or := got.Providers[0]

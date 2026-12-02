@@ -45,7 +45,8 @@ var _ appwire.FactoryJobBriefWriter = (*appBackend)(nil)
 // briefPurpose labels the writer's errand on the spend ledger.
 const briefPurpose = "factory_brief"
 
-// briefMaxTokens bounds the writer's answer: four blocks of short claims.
+// briefMaxTokens is the live e2e test's own bound for its direct call; the
+// writer's errand is never sized (N3).
 // MEASURED, NOT GUESSED: ten live briefs on deepseek/deepseek-v4.1-flash with
 // the bound at 4096 wrote 1189 to 2860 tokens (median 2036, p95 about 2830),
 // and at the old 2000 about half were cut, which read as invalid JSON or as
@@ -123,7 +124,7 @@ func (b *appBackend) briefErrand(ctx context.Context, factoryID string, job int,
 	ask, err := session.ErrandAsk{
 		Purpose: briefPurpose, Role: string(roles.RoleBrief), System: begin.System,
 		Messages: []session.ErrandMessage{{Role: "user", Text: begin.Input}},
-		JSON:     true, MaxTokens: briefMaxTokens, Deadline: appwire.BriefWriterDeadline,
+		JSON:     true, Deadline: appwire.BriefWriterDeadline,
 	}.Normalize()
 	if err != nil {
 		return session.ErrandAnswer{Reason: session.ErrandModelFailed}

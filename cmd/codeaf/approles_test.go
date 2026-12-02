@@ -102,14 +102,14 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 				t.Errorf("decode paid request: %v", err)
 			}
 			prices := request.Provider.MaxPrice
-			if request.MaxTokens <= 0 || request.MaxTokens > 1024 || !request.Provider.RequireParameters ||
+			if request.MaxTokens <= 0 || request.MaxTokens > draftAnswerRoom || !request.Provider.RequireParameters ||
 				request.Provider.AllowFallbacks == nil || *request.Provider.AllowFallbacks ||
 				prices.Prompt != 1 || prices.Completion != 3 || prices.Request == nil || *prices.Request != 0 {
 				t.Errorf("paid role request lacks quote limits: %+v", request)
 			}
 			cost := 0.00011
 			if overcharge.Load() {
-				cost = 0.04
+				cost = 0.4
 			}
 			_, _ = fmt.Fprintf(w, `{"id":"fixture","model":"fixture/role-writer","choices":[{"message":{"role":"assistant","content":"{\"name\":\"Proofreader\",\"instructions\":\"Check the spelling.\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":25,"cost":%g}}`, cost)
 		default:
@@ -178,7 +178,7 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 	}
 	charge, ok := refusal.Detail.(*provider.QuoteOverrun)
 	if !ok || price.EstimatedUSD == nil || charge.QuoteID != price.ID || charge.Model != "fixture/role-writer" ||
-		charge.ApprovedUSD != *price.EstimatedUSD || charge.CeilingUSD != *price.EstimatedUSD*1.25 || charge.ActualUSD != 0.04 {
+		charge.ApprovedUSD != *price.EstimatedUSD || charge.CeilingUSD != *price.EstimatedUSD*1.25 || charge.ActualUSD != 0.4 {
 		t.Fatalf("overrun detail: %+v", refusal.Detail)
 	}
 	if _, err = appwire.Call(b, "roles.build", run); appwireCode(err) != appwire.CodeConflict || paid.Load() != 2 {
@@ -194,7 +194,7 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ledger.Totals.Calls != 2 || ledger.Totals.CostUSD == nil || *ledger.Totals.CostUSD != 0.04011 {
+	if ledger.Totals.Calls != 2 || ledger.Totals.CostUSD == nil || *ledger.Totals.CostUSD != 0.40011 {
 		t.Fatalf("role charges were not retained once each: %+v", ledger.Totals)
 	}
 }

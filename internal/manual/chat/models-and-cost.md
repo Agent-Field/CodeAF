@@ -4750,8 +4750,13 @@ The app's **Settings → Models → Task models** page is the same crew `/crew` 
 words: the **worker**, **planner** and **checker** are the three seats, a role set to a model
 is a pin, and the allowed models are the same rule.
 
-- **Auto** (the default) picks each role per task from the models you allow, inside the
-  per-task and daily caps. A pinned role always runs its pin.
+- **The default** runs the worker, planner and checker all on your workspace default model,
+  the one new chats start on (Settings → Models → New chats and crews), and follows it when
+  you change it. The page shows it as **One model for every task** with that model. A profile
+  that already pinned a role, ticked allowed models or chose a one model before stays on Auto.
+- **Auto per role** is your choice, never the default: it picks each role per task from the
+  models you allow, inside the per-task and daily caps, and the option shows the price range
+  of the models it may pick. A pinned role always runs its pin.
 - **One model for every task** runs the worker, planner and checker all on the one model
   you choose, on the provider you choose, and picks nothing. Your pins and allowed models
   are kept, unchanged, for when you switch back. A one model that cannot be reached when a

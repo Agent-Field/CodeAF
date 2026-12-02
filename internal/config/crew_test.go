@@ -61,6 +61,12 @@ func crewProfile(t *testing.T) string {
 		{ID: "vendor/unpriced", PriceUnknown: true, Parameters: []string{"tools"}},
 	}
 	CrewCatalog = func() []catalog.Model { return rows }
+	// These are Auto's tests, so the profile has opted in to Auto: an untouched
+	// profile runs every role on the workspace default model
+	// (taskmodels_default_test.go).
+	if err := writeProfileValue(dir, KeyTaskModelsMode, string(crewroute.ModeAuto)); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -69,7 +75,7 @@ const (
 	openTask = "Add a --json flag to the status command so scripts can read it"
 )
 
-func TestAnUntouchedProfileRoutesEverySeat(t *testing.T) {
+func TestAnAutoProfileRoutesEverySeat(t *testing.T) {
 	dir := crewProfile(t)
 	seats, err := ResolveSeats(dir, SeatFlags{}, CrewAsk{Task: crewroute.Task{Text: fixTask}})
 	if err != nil {

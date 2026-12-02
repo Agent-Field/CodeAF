@@ -37,20 +37,26 @@ type ErrandCaps struct {
 	// V is the highest ask version this engine answers.
 	V int `json:"v"`
 	// Roles are the role names an errand may name.
-	Roles             []string `json:"roles"`
-	Model             bool     `json:"model"`
-	Efforts           []string `json:"efforts"`
-	JSON              bool     `json:"json"`
-	JSONSchema        bool     `json:"json_schema"`
-	Images            bool     `json:"images"`
-	MaxInputBytes     int      `json:"max_input_bytes"`
-	MaxMessages       int      `json:"max_messages"`
-	MaxSchemaBytes    int      `json:"max_schema_bytes"`
-	MaxCacheKey       int      `json:"max_cache_key"`
-	MaxTokens         int      `json:"max_tokens"`
-	DefaultTokens     int      `json:"default_tokens"`
-	DefaultDeadlineMS int      `json:"default_deadline_ms"`
-	MaxDeadlineMS     int      `json:"max_deadline_ms"`
+	Roles          []string `json:"roles"`
+	Model          bool     `json:"model"`
+	Efforts        []string `json:"efforts"`
+	JSON           bool     `json:"json"`
+	JSONSchema     bool     `json:"json_schema"`
+	Images         bool     `json:"images"`
+	MaxInputBytes  int      `json:"max_input_bytes"`
+	MaxMessages    int      `json:"max_messages"`
+	MaxSchemaBytes int      `json:"max_schema_bytes"`
+	MaxCacheKey    int      `json:"max_cache_key"`
+	// MaxTokens and DefaultTokens are 0: an errand is never sized, and a
+	// caller's max_tokens is ignored (the model's own room; money is the
+	// guard). The deadlines are the errand's wall, a backstop for a lost
+	// link; the real wait follows progress, and StallMS is how long a call
+	// may show none before it is retried once.
+	MaxTokens         int `json:"max_tokens"`
+	DefaultTokens     int `json:"default_tokens"`
+	DefaultDeadlineMS int `json:"default_deadline_ms"`
+	MaxDeadlineMS     int `json:"max_deadline_ms"`
+	StallMS           int `json:"stall_ms"`
 }
 
 // CurrentErrandCaps is this build's errand, read from session's own limits.
@@ -68,6 +74,7 @@ func CurrentErrandCaps() ErrandCaps {
 		MaxTokens: session.ErrandMaxTokens, DefaultTokens: session.ErrandDefaultTokens,
 		DefaultDeadlineMS: int(session.ErrandDefaultDeadline / time.Millisecond),
 		MaxDeadlineMS:     int(session.ErrandMaxDeadline / time.Millisecond),
+		StallMS:           int(session.ErrandStall / time.Millisecond),
 	}
 }
 

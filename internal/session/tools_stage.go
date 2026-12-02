@@ -75,7 +75,8 @@ func stageResultSchemaJSON(plan, repair bool) string {
 		`"claims":{"type":"array","items":{"type":"object","properties":{` +
 		`"text":{"type":"string"},"ok":{"type":"boolean"},"evidence":{"type":"string"},` +
 		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."},` +
-		`"check":{"type":"array","items":{"type":"string"},"description":"The exact command, word for word, of the check this claim's evidence ran."}` +
+		`"check":{"type":"array","items":{"type":"string"},"description":"The exact command, word for word, of the check this claim's evidence ran."},` +
+		`"cannot_show":{"type":"string","description":"Only with ok false, when this environment cannot show the claim at all (e.g. visual with no browser): why. The person is asked; no retry."}` +
 		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true, each with its evidence."},` +
 		ownField +
 		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for the stages after this one."},` +
@@ -129,6 +130,8 @@ type stageClaim struct {
 	Medium   string `json:"medium"`
 	// Check is the exact command of the check the claim's evidence ran.
 	Check []string `json:"check"`
+	// CannotShow is why this environment cannot show an unshown claim at all.
+	CannotShow string `json:"cannot_show"`
 }
 
 // stageResultArgs is `stage_result`'s arguments. Done is a pointer so a call
@@ -191,6 +194,9 @@ func parseStageResult(args json.RawMessage) (factory.StageResult, string) {
 			Medium:   strings.ToLower(oneLine(c.Medium)),
 			Check:    factory.CheckCommand(cleanCheck(c.Check)),
 		})
+		if !c.OK {
+			result.Claims[len(result.Claims)-1].CannotShow = oneLine(c.CannotShow)
+		}
 	}
 	return result, ""
 }

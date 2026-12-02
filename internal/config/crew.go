@@ -1489,7 +1489,8 @@ func OffsetKey(repo string, class crewroute.Class) string {
 // the task's ADMISSION, and the decision it answers is what the task runs for
 // its whole life, whatever changes on the profile after.
 //
-// In one-model mode ([TaskModelsModeAt]) every seat is the one model and
+// In one-model mode ([TaskModelsModeAt], or the default, [TaskModelsDefaultAt])
+// every seat is the one model and
 // nothing is routed. Otherwise a saved pin the allowed models no longer admit is
 // set aside for this task — the seat is routed — and the decision's warnings say
 // so; the pin itself stays saved.
@@ -1500,13 +1501,13 @@ func OffsetKey(repo string, class crewroute.Class) string {
 // [ErrCrewAtCap]; a seat nothing allowed can sit is a [*crewroute.NoEligibleError],
 // and is never seated on a model the allowed models leave out.
 func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
-	oneMode := TaskModelsModeAt(profileDir) == crewroute.ModeOne
+	one, haveOne, oneMode := taskModelsOneAt(profileDir)
 	autoOverride := false
 	for _, seat := range crewroute.Seats {
 		autoOverride = autoOverride || ask.AutoSeats[seat]
 	}
 	if oneMode && !autoOverride {
-		return routeOneModel(profileDir, ask)
+		return routeOneModel(profileDir, ask, one, haveOne)
 	}
 	reading := crewroute.Classify(ask.Task)
 	providers := CrewProvidersAt(profileDir)
@@ -1519,7 +1520,6 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		pins = map[crewroute.Seat]crewroute.Pin{}
 		warnings = nil
 		refused = map[crewroute.Seat]*crewroute.NoEligibleError{}
-		one, haveOne := TaskOneModelAt(profileDir)
 		for _, seat := range crewroute.Seats {
 			if ask.AutoSeats[seat] {
 				continue

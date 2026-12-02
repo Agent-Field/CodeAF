@@ -2,6 +2,7 @@ package api
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func TestNeedsYouKindsQuestionsAndWhoMayAnswer(t *testing.T) {
 				return
 			}
 			q := j.NeedsYou.Question
-			if q == nil || q.ID != "q"+itoa(tc.item.ID) || q.Kind != tc.form || q.WhoCanAnswer != tc.who || q.Text == "" {
+			if q == nil || !strings.HasPrefix(q.ID, "q"+itoa(tc.item.ID)+".") || q.Kind != tc.form || q.WhoCanAnswer != tc.who || q.Text == "" {
 				t.Fatalf("question = %+v", q)
 			}
 		})
