@@ -475,6 +475,12 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 		return false, ""
 	}
 	if chat != "" && h.chatRunsOn(agentSeat{ws.ID, factory.NormalizeHandle(v.Handle), chat}) != "" {
+		// A read scope set after the chat was made keeps it from its
+		// computer too: the computer reads only chatRunsElsewhereWords as
+		// leave to run it (chat_run_on.go).
+		if scopes, err := h.projectReadScopes(ws.ID); err != nil || len(scopes) != 0 {
+			return false, errChatRunOnScope.Error()
+		}
 		return false, chatRunsElsewhereWords
 	}
 	serverAlways := chat != "" || ws.Space

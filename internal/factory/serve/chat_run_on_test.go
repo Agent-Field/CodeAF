@@ -80,3 +80,30 @@ func TestTheServerLeavesARunnerChatToItsComputer(t *testing.T) {
 	}
 	o.do(t, "santosh", "POST", sp+"/chats/"+chat.ID+"/always-on", -1, api.OrgAgentNew{Name: "Helper", Instructions: "Help."}, 409, nil)
 }
+
+// A READ SCOPE KEEPS A CHAT OFF ITS COMPUTER: a project whose agent read
+// scope restricts its sources refuses run_on at create, and a scope set after
+// a runner chat was made turns its pane's sentence into the scope's, which
+// the computer does not take as leave to run it.
+func TestAReadScopeKeepsAChatOffItsComputer(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	mine := api.ChatRunOnRunnerPrefix + runners.Runners[0].ID
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Scoped"})
+	p := "/v1/workstreams/" + ws.ID
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: mine}, 201, &chat)
+
+	var scope api.ProjectAgentReadScope
+	o.do(t, "santosh", "PUT", p+"/agent-read-scope", ws.Rev, map[string]any{"scope": map[string]any{"file_ids": []string{}, "repository_ids": []string{}, "collection_ids": []string{}}}, 200, &scope)
+	var agent api.WorkstreamAgent
+	o.do(t, "santosh", "GET", p+"/agent?chat="+chat.ID, -1, nil, 200, &agent)
+	if agent.CanTalk || agent.Cannot != errChatRunOnScope.Error() {
+		t.Fatalf("agent = %+v", agent)
+	}
+	o.do(t, "santosh", "POST", p+"/chats", -1, api.AgentChatNew{RunOn: mine}, 409, nil)
+}

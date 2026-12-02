@@ -6093,6 +6093,10 @@ Entries for hello words added by lane w4. Append below this line only.
   a planning quote and a task comment turn in it answer `conflict` with that
   sentence, and making it always on or bringing helpers answers 409. No turn
   runs on the server, so nothing is spent on the organization's key for it.
+  A computer runs such a chat only while `cannot` is exactly that sentence:
+  once the project (or a parent) gains an agent read scope, `cannot` reads
+  `Project agent read scopes require server-run agents.` instead, and moving
+  a `run_on` chat into a read-scoped project answers 409 with that sentence.
 - Hello `org_chat_parts`: each row of `factory.org_workstream_chats` may carry
   `parts: [{part, model}]`, the model each part of the chat uses as the server
   would run it now. `answer` is what its turns run on: the chat's own model
