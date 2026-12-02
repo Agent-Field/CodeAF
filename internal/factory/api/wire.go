@@ -379,6 +379,26 @@ type Pipeline struct {
 	// the built-in steps, each once with where it came from: what "Pick the
 	// pipeline" offers. Absent from a factory that predates the library.
 	Pipelines []PipelineChoice `json:"pipelines,omitempty"`
+	// StepStats is how each step did on this repository's jobs over the last
+	// StepStatsDays days (pipeline read only); absent from an older factory.
+	StepStats     []StepStat `json:"step_stats,omitempty"`
+	StepStatsDays int        `json:"step_stats_days,omitempty"`
+}
+
+// StepStatsWindow is how far back a pipeline read's step stats look.
+const StepStatsWindow = 30
+
+// StepStat is one step's runs that ended in the window: done or failed, never
+// skipped. Passed counts done, Failed counts failed, CostUSD sums what they
+// spent and MedianMS is how long one round took at the median (absent when no
+// run kept its start).
+type StepStat struct {
+	Step     string  `json:"step"`
+	Runs     int     `json:"runs"`
+	Passed   int     `json:"passed"`
+	Failed   int     `json:"failed"`
+	CostUSD  float64 `json:"cost_usd"`
+	MedianMS int64   `json:"median_ms,omitempty"`
 }
 
 // MergeBlock is a pipeline's merge settings on the wire.
