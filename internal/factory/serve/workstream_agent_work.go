@@ -503,6 +503,11 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		} `json:"ask"`
 		WaitingOn *[]string `json:"waiting_on"`
 		Due       *string   `json:"due"`
+		// DoneBy and After are who does a task not started and its place in
+		// its group (session's ws_task_update). The desk's Personal door
+		// answers them; this door refuses them in plain words.
+		DoneBy *string `json:"done_by"`
+		After  *string `json:"after"`
 		// The brief's fields, each on its own: what is sent replaces that part
 		// of the brief and the rest stays (ws_task_create writes one whole).
 		Goal        *string                   `json:"goal"`
@@ -525,6 +530,9 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 	}
 	if err := agentArgs(args, &a); err != nil {
 		return nil, err
+	}
+	if a.DoneBy != nil || a.After != nil {
+		return nil, errors.New("who does a task and its place in its group are changed in Tasks here, not from a conversation: say what to change, and the person changes it in Tasks")
 	}
 	decidedLine := ""
 	id := strings.TrimSpace(a.Task)

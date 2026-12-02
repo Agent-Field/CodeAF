@@ -175,3 +175,16 @@ func TestAfiReplacingAChecklistKeepsEachNamedLinesTick(t *testing.T) {
 		t.Fatalf("the checklist after Afi's rewording is %+v (first line's who %+v)", got, got[0].Who)
 	}
 }
+
+// ws_task_update now names who does a task and its place in its group (dogfood t-8iws), which the desk's Personal door
+// answers. This server door does not change either from a conversation yet, and says so in plain words rather than
+// refusing an argument it does not know.
+func TestServerDoorRefusesADoerOrPlaceChangeInPlainWords(t *testing.T) {
+	_, d, task := personalTask(t)
+	for _, args := range []string{`{"task":"` + task.ID + `","done_by":"afi"}`, `{"task":"` + task.ID + `","after":""}`} {
+		_, err := personalDoorWork(t, d, "ws_task_update", args)
+		if err == nil || strings.Contains(err.Error(), "unknown field") || !strings.Contains(err.Error(), "in Tasks") {
+			t.Fatalf("%s: %v", args, err)
+		}
+	}
+}
