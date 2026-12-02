@@ -63,6 +63,25 @@ func (b *appBackend) PictureMakers(workspace string) (appwire.PictureMakers, err
 	return pictureMakersWire(models, config.ProfileDir(), workspace, connected, makes, appPicturePin(workspace)), nil
 }
 
+// QuotePicture estimates the current maker at the dimensions and count requested.
+func (b *appBackend) QuotePicture(p appwire.PictureQuoteParams) (appwire.PictureQuote, error) {
+	models, connected, makes, release, err := b.pictureCatalog()
+	defer release()
+	if err != nil || !connected || !makes || models == nil {
+		return appwire.PictureQuote{}, err
+	}
+	route := config.ResolvePicture(models, config.ProfileDir(), config.PictureAsk{
+		Workspace: p.Workspace, NeedsPhotos: p.FromPhoto, Pin: appPicturePin(p.Workspace),
+	})
+	out := appwire.PictureQuote{MaxPictures: route.MaxPictures}
+	row, ok := models.Model(route.Model)
+	if !ok || p.N > route.MaxPictures {
+		return out, nil
+	}
+	out.EstimatedUSD = config.EstimatePictureBatch(row, p.Width, p.Height, p.N)
+	return out, nil
+}
+
 // SetPictureMaker is pictures.maker.set. A model the catalogue knows does not
 // draw is refused; one it does not know is kept as written, because a person
 // may name a model their provider serves and the listing does not show, and

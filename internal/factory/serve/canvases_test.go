@@ -1,9 +1,13 @@
 package serve
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"net/http/httptest"
 	"os/exec"
 	"reflect"
@@ -420,4 +424,60 @@ func TestCanvasTrashPublishesFilesRefresh(t *testing.T) {
 		}
 	}
 	t.Fatal("canvas trash did not tell open Files views to refresh")
+}
+
+func TestPictureTriesAreScopedToAuthenticatedViewer(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{
+		Title: "Picture", Shares: []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}},
+	}, 201, &cv)
+	path := "/v1/canvases/" + cv["id"].(string)
+	const frame = "f_picture000001"
+	const draft = "v_picture000001"
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 256, 256))); err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(imageData.Bytes()))
+	r := httptest.NewRequest("PUT", path+"/assets/"+sha+"?name=draft.png", bytes.NewReader(imageData.Bytes()))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	r.Header.Set("Content-Type", "image/png")
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(
+		`{"t":"put","id":"`+frame+`","type":"frame","props":{"kind":"picture","name":"Hero","w":256,"h":256}}`,
+		`{"t":"put","id":"`+draft+`","parent":"`+frame+`","type":"version","props":{"asset":"`+sha+`","recipe":{"how":"generate","prompt":"draft recipe","model":"image-model"},"state":"offered","ai":true}}`,
+	), 200, nil)
+
+	check := func(viewer string, visible bool) {
+		t.Helper()
+		for _, endpoint := range []string{"/snapshot", "/ops?since=0"} {
+			w := o.raw(t, viewer, "GET", path+endpoint, nil)
+			if w.Code != 200 || strings.Contains(w.Body.String(), draft) != visible ||
+				strings.Contains(w.Body.String(), "draft recipe") != visible {
+				t.Fatalf("%s %s visibility %v: %d %s", viewer, endpoint, visible, w.Code, w.Body)
+			}
+		}
+		w := o.raw(t, viewer, "GET", path+"/assets/"+sha, nil)
+		if visible && (w.Code != 200 || !bytes.Equal(w.Body.Bytes(), imageData.Bytes())) || !visible && w.Code != 404 {
+			t.Fatalf("%s asset visibility %v: HTTP %d", viewer, visible, w.Code)
+		}
+	}
+	check("santosh", true)
+	check("abir", false)
+	toggle := func(value string) {
+		t.Helper()
+		o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"meta","key":"picture-tries-shared","value":"`+value+`"}`), 200, nil)
+	}
+	toggle("on")
+	check("abir", true)
+	toggle("")
+	check("abir", false)
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"patch","id":"`+draft+`","props":{"state":null}}`), 200, nil)
+	check("abir", true)
 }

@@ -25,6 +25,24 @@ import (
 // pictures.makers and pictures.maker.set, whose renders carry picked and
 // passed_over, and whose generate_image asks before swapping a chosen model.
 const FeaturePictureMakers = "pictures.makers"
+const FeaturePictureQuote = "pictures.quote"
+
+type PictureQuoteParams struct {
+	Workspace string `json:"workspace,omitempty"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	N         int    `json:"n"`
+	FromPhoto bool   `json:"from_photo"`
+}
+
+type PictureQuote struct {
+	EstimatedUSD *float64 `json:"estimated_usd"`
+	MaxPictures  int      `json:"max_pictures,omitempty"`
+}
+
+type pictureQuoter interface {
+	QuotePicture(PictureQuoteParams) (PictureQuote, error)
+}
 
 // The reaches a picture maker can be chosen at.
 const (
@@ -87,7 +105,7 @@ type PictureMaker struct {
 	ReadsPhotos bool `json:"reads_photos"`
 	MasksEdits  bool `json:"masks_edits"`
 	// MaxPictures is how many pictures one request returns, absent when
-	// unpublished (more are asked for as several requests). MaxPhotos is how
+	// unpublished (treated as one picture per request). MaxPhotos is how
 	// many pictures it takes in.
 	MaxPictures int `json:"max_pictures,omitempty"`
 	MaxPhotos   int `json:"max_photos,omitempty"`
@@ -148,6 +166,22 @@ func init() {
 		}
 		return &got, nil
 	})
+	methods[FeaturePictureQuote] = typed(func(e Engine, p PictureQuoteParams) (*PictureQuote, error) {
+		quoter, ok := e.(pictureQuoter)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine does not quote pictures")
+		}
+		if p.Width < 16 || p.Width > 16384 || p.Height < 16 || p.Height > 16384 || p.N < 1 || p.N > 10 {
+			return nil, Errorf(CodeBadParams, "supply picture dimensions from 16 to 16384 pixels and a count from 1 to 10")
+		}
+		workspace, err := pictureWorkspace(p.Workspace, false)
+		if err != nil {
+			return nil, err
+		}
+		p.Workspace = workspace
+		quote, err := quoter.QuotePicture(p)
+		return &quote, err
+	})
 	methods["pictures.maker.set"] = typed(func(e Engine, p PictureMakerSetParams) (*PictureMakers, error) {
 		k, err := pictureMakerKeeper(e, "pictures.maker.set")
 		if err != nil {
@@ -205,5 +239,9 @@ func withPictureMakersFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(PictureMakerKeeper); !ok {
 		return hello
 	}
-	return withFeature(hello, FeaturePictureMakers)
+	hello = withFeature(hello, FeaturePictureMakers)
+	if _, ok := e.(pictureQuoter); ok {
+		hello = withFeature(hello, FeaturePictureQuote)
+	}
+	return hello
 }

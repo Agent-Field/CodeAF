@@ -69,6 +69,17 @@ func (a *Agent) generateRoutedPicture(ctx context.Context, client MediaGenerator
 		})
 		return text, failed
 	}
+	if route.MaxPictures > 0 && parsed.N > route.MaxPictures {
+		limit := fmt.Sprintf("up to %d pictures per request", route.MaxPictures)
+		if route.MaxPictures == 1 {
+			limit = "one picture per request"
+		}
+		text, failed, _ := a.refuseMediaAdmission(ctx, modalityImage, MediaAdmission{
+			Reason:  "picture_batch_unsupported",
+			Message: fmt.Sprintf("%s makes %s. Choose fewer pictures or another picture maker.", route.Name(route.Model), limit),
+		})
+		return text, failed
+	}
 	// The call's word is already this route's model; the road must not
 	// resolve it a second time.
 	parsed.Model = ""

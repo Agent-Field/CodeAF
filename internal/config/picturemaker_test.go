@@ -252,3 +252,17 @@ func TestCanvasPictureMakerUsesTheDefaultProfile(t *testing.T) {
 		t.Fatalf("saved canvas model = %q", model)
 	}
 }
+
+func TestPictureBatchEstimateUsesDimensionsAndCount(t *testing.T) {
+	row := catalog.Model{MediaPrices: []catalog.MediaPrice{
+		{Billable: "image_output", Unit: "megapixel", USD: 0.02},
+	}}
+	got := EstimatePictureBatch(row, 1500, 1000, 4)
+	if got == nil || *got < 0.119999 || *got > 0.120001 {
+		t.Fatalf("estimate = %v, want $0.12", got)
+	}
+	row.MediaPrices[0].Unit = "token"
+	if got := EstimatePictureBatch(row, 1500, 1000, 4); got != nil {
+		t.Fatalf("an unknown token count received a quote: $%g", *got)
+	}
+}
