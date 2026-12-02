@@ -613,6 +613,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_member_add` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_member_remove` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_lead_set` | `in.OrgTeamLeadParams` | `OrgTeam` |
+| `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
+| `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -1058,6 +1060,17 @@ caller's session: `factory.teams` `GET /v1/teams`, `factory.team_create {name}`
 `POST /v1/teams`, `factory.team_rename {team, name}` `PATCH /v1/teams/{id}`,
 `factory.team_delete {team}` `DELETE /v1/teams/{id}`, `factory.team_member_add` and
 `factory.team_member_remove {team, handle}` `PUT`/`DELETE /v1/teams/{id}/members/{handle}`;
+`factory.team_intake_set {team, workstream, receiver?}` `PUT /v1/teams/{id}/intake`
+(hello word `org_team_intake`; operator only; `workstream` is an open workstream the
+team owns, else 422, and `""` ends the intake; `receiver` is a member, else 422, and
+absent means the workstream's own owner of incoming work; removing the receiver from
+the team clears it; each team carries `intake: {workstream, receiver?}` when set);
+`factory.team_request {team, title, request?, from_ws?, from_task?, words_by?}` `POST
+/v1/teams/{id}/requests` sends a request to the team: it is a
+`factory.org_workstream_request` into the intake workstream with the same answer and
+rules (404 when the sender may not request into it), owned by the receiver; 409 when
+the team takes no requests (no intake, or its workstream was archived or moved to
+another owner);
 `factory.team_lead_set {team, lead}` `PUT /v1/teams/{id}/lead` (hello word `org_team_lead`; the lead is one of the team's members, `""` is none, operator only, a non-member is 422; removing the lead from the team clears it, and each team carries `lead` when set);
 `factory.org_workstreams {archived?}` `GET /v1/workstreams` (`?archived=1` when
 archived is true, which adds the archived rows; hello word `org_workstreams_archived`), `factory.org_workstream {id}`,

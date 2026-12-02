@@ -100,6 +100,8 @@ func (h *Handler) teamRoutes() {
 	h.route("/v1/teams/{id}", map[string]http.HandlerFunc{http.MethodPatch: h.renameTeam, http.MethodDelete: h.deleteTeam})
 	h.route("/v1/teams/{id}/members/{handle}", map[string]http.HandlerFunc{http.MethodPut: h.addTeamMember, http.MethodDelete: h.removeTeamMember})
 	h.route("/v1/teams/{id}/lead", map[string]http.HandlerFunc{http.MethodPut: h.setTeamLead})
+	h.route("/v1/teams/{id}/intake", map[string]http.HandlerFunc{http.MethodPut: h.setTeamIntake})
+	h.route("/v1/teams/{id}/requests", map[string]http.HandlerFunc{http.MethodPost: h.requestIntoTeam})
 }
 
 var errTeamLeadNotMember = errors.New("a team's lead is one of its members")
@@ -289,10 +291,7 @@ func (h *Handler) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	handle := factory.NormalizeHandle(r.PathValue("handle"))
 	id := r.PathValue("id")
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
-		t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
-		if t.Lead == handle {
-			t.Lead = ""
-		}
+		t.LetGo(handle)
 		return nil
 	})
 	if h.teamFailed(w, err) {
@@ -318,10 +317,7 @@ func (h *Handler) leaveEveryTeam(r *http.Request, handle string) error {
 		for i := range *all {
 			t := &(*all)[i]
 			if slices.Contains(t.Members, handle) {
-				t.Members = slices.DeleteFunc(t.Members, func(m string) bool { return m == handle })
-				if t.Lead == handle {
-					t.Lead = ""
-				}
+				t.LetGo(handle)
 				t.UpdatedAt = now
 				left = append(left, t.ID)
 			}
