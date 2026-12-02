@@ -48,6 +48,10 @@ func WithHouseRules(f File, house factory.HouseRules) File {
 		// client can say where a start label came from.
 		StartOnItsOwn: house.StartOnItsOwn,
 		StartLabels:   append([]string(nil), house.StartLabels...),
+		// The approver and pass rule reach every approve step a job runs
+		// ([File.Resolve], [factory.WithHouseApprovals]).
+		Approver: house.Approver,
+		Pass:     house.Pass,
 	}
 	return out
 }

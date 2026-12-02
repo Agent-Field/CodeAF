@@ -50,6 +50,15 @@ type HouseRules struct {
 	// StartOnItsOwn is on, and they are the one thing here that lets more
 	// work start rather than less: turning the switch on is that consent.
 	StartLabels []string `json:"start_labels,omitempty"`
+	// Approver is who an approve step that names nobody waits on, on every
+	// repository ([ApproverWord]: "@handle" or operator); "" leaves such a
+	// step to the job's person. A step's own who and per-path approvers
+	// stand ([StageApprover]).
+	Approver string `json:"approver,omitempty"`
+	// Pass is the loosest pass any approve step may have ([PassWord]):
+	// person, or `manager when <condition>`; "" says nothing. A stricter
+	// step stays stricter ([StricterPass]).
+	Pass string `json:"pass,omitempty"`
 }
 
 // RulesChange is the last write of the factory's rules: the GitHub login of
@@ -77,7 +86,8 @@ const (
 
 // Empty says the factory has no rules of its own.
 func (h HouseRules) Empty() bool {
-	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0
+	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0 &&
+		h.Approver == "" && h.Pass == ""
 }
 
 // Clean is h with every line trimmed, blank and repeated lines (ignoring case)
@@ -108,6 +118,18 @@ func (h HouseRules) Clean() (HouseRules, error) {
 	case "", AdaptFree, AdaptAsk, AdaptFixed:
 	default:
 		return HouseRules{}, fmt.Errorf("adapt is adapt, ask or fixed")
+	}
+	var ok bool
+	if h.Approver, ok = ApproverWord(h.Approver); !ok {
+		return HouseRules{}, fmt.Errorf("approver is @handle or operator")
+	}
+	if h.Pass, ok = PassWord(h.Pass); !ok {
+		return HouseRules{}, fmt.Errorf("pass is person, manager or manager when <condition>")
+	}
+	// The manager passing is what every step already allows: saying it adds
+	// nothing, so it is kept as nothing.
+	if h.Pass == PassManager {
+		h.Pass = ""
 	}
 	return h, nil
 }

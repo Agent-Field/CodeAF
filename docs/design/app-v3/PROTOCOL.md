@@ -2861,6 +2861,22 @@ the rules were never written, and when the factory last wrote them with a build
 that did not record the change. A write sent with the factory's script
 credential records the factory's operator.
 
+Under hello `factory.rules_approvals`, the factory's rules carry two more
+optional words for every repository, `rules.approver` and `rules.pass`, and
+`factory.rules_set` takes `approver` and `pass` (each omitted keeps the
+factory's, `""` clears it; only the operator writes, as for the rest).
+`approver` is who an approve step that names nobody waits on: `@handle` or
+`operator`; absent leaves such a step to the job's person, as before. A step's
+own `who` and its `who_paths` stand. `pass` is the loosest pass any approve
+step may have: `person`, or `manager when <condition>`; `manager` adds nothing
+and is kept as absent. A step whose own pass is stricter keeps it (person over
+manager when over manager; between two manager-when words the step's own
+condition stands). Both reach every approve step a job is given from any
+pipeline layer (the repository's file, the factory copy, the library, the
+built-in steps) when it is staged, and travel with the job; a job already
+staged keeps the steps it has. A repository's file never loosens them. Any
+other word is `bad_params`.
+
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
 `factory.ai_search_estimate {factory, question, jobs?}` asks no model and answers

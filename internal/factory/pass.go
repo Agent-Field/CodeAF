@@ -314,3 +314,47 @@ func PassEvidence(it Item) Item {
 	}
 	return Item{ID: it.ID, Repo: it.Repo, Kind: it.Kind, Tier: TierOwner, Title: "approval: " + st.Name + " on " + it.Title, Body: b.String()}
 }
+
+// passRank orders pass words loosest first: nothing or manager, then manager
+// when, then person.
+func passRank(word string) int {
+	w, ok := PassWord(word)
+	switch {
+	case !ok || w == PassPerson:
+		return 2
+	case w == "" || w == PassManager:
+		return 0
+	}
+	return 1
+}
+
+// StricterPass is the stricter of a step's pass word and the factory's
+// ([HouseRules.Pass]): person over manager when over manager. Between two
+// manager-when words the step's own condition stands, since conditions do
+// not compare.
+func StricterPass(step, house string) string {
+	if passRank(house) > passRank(step) {
+		return house
+	}
+	return step
+}
+
+// WithHouseApprovals is stages with the factory's approver and pass rule on
+// every approve step: one that names nobody waits on house.Approver, and none
+// passes more loosely than house.Pass. The stages are copied.
+func WithHouseApprovals(stages []Stage, house HouseRules) []Stage {
+	if house.Approver == "" && house.Pass == "" {
+		return stages
+	}
+	out := CopyStages(stages)
+	for i := range out {
+		if !IsApprove(out[i]) {
+			continue
+		}
+		if out[i].Who == "" {
+			out[i].Who = house.Approver
+		}
+		out[i].Pass = StricterPass(out[i].Pass, house.Pass)
+	}
+	return out
+}

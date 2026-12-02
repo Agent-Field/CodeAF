@@ -144,6 +144,9 @@ func (f File) Resolve(name string) (Resolved, bool) {
 	if len(res.Over) == 0 {
 		res.Over = nil
 	}
+	// THE FACTORY'S APPROVER AND PASS RULE reach every approve step any
+	// layer supplies, here where every pipeline a job runs is resolved.
+	res.Stages = factory.WithHouseApprovals(res.Stages, f.House)
 	return res, len(res.Stages) > 0
 }
 

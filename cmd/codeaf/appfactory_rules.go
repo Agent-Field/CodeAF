@@ -69,8 +69,17 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		Adapt    *string             `json:"adapt,omitempty"`
 		Start    *bool               `json:"start_on_its_own,omitempty"`
 		Labels   *[]string           `json:"start_labels,omitempty"`
+		Approver *string             `json:"approver,omitempty"`
+		Pass     *string             `json:"pass,omitempty"`
 		Expect   *factory.HouseRules `json:"expect,omitempty"`
-	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, p.Expect}
+	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, nil, p.Expect}
+	// The approver and pass rule are sent only when asked, cleaned, "" included.
+	if p.Approver != nil {
+		body.Approver = &clean.Approver
+	}
+	if p.Pass != nil {
+		body.Pass = &clean.Pass
+	}
 	if p.StartLabels != nil {
 		labels := append([]string{}, clean.StartLabels...)
 		body.Labels = &labels
