@@ -18,6 +18,10 @@ const FeatureKnowledgeRecallSpans = "knowledge.recall_spans"
 // how many pages it links to.
 const FeatureKnowledgeLinkCounts = "knowledge.link_counts"
 
+// FeatureKnowledgeAlsoFromChats: knowledge.read carries also_from_chats, the
+// other pages learned from one of the same chats.
+const FeatureKnowledgeAlsoFromChats = "knowledge.also_from_chats"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

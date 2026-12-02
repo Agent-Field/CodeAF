@@ -5429,6 +5429,11 @@ pages}]` (titles matched without case) and `pending` (always 0: nothing is
 learned into an organization's Library, so it has no review, conflicts or
 changed pages, and every page has a person as `by`).
 
+Hello feature `knowledge.also_from_chats` adds `also_from_chats: [{id, title,
+review_pending?}]` to `knowledge.read`: every other page that cites a source from
+one of the same chats as this page (its sources' `session`), pages waiting in
+Review first, then by title, at most 20. Absent when there are none.
+
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the
 answer words that the citation supports. `start` and `end` count UTF-16 code
