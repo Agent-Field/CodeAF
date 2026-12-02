@@ -128,7 +128,37 @@ func retireOperatorLinks(rows []Token) {
 	for i := range rows {
 		row := &rows[i]
 		if row.Operator && !row.Revoked && row.Joined.IsZero() {
-			row.TokenHash, row.Token, row.Revoked = hashSecret(row.Token), "", true
+			if row.Token != "" {
+				row.TokenHash = hashSecret(row.Token)
+			}
+			row.Token, row.Revoked = "", true
 		}
 	}
+}
+
+// MintPrivateOperator creates a bootstrap invitation whose plaintext is
+// returned once. The server stores only the verifier used by its claim route.
+func MintPrivateOperator(path string, now time.Time) (Token, error) {
+	row, err := Mint()
+	if err != nil {
+		return Token{}, err
+	}
+	row.Operator, row.AccessLink = true, true
+	row.Created, row.Expires = now, now.Add(OperatorLinkTTL)
+	hashed := row
+	hashed.TokenHash, hashed.Token = hashSecret(row.Token), ""
+	err = Edit(path, func(rows []Token) ([]Token, error) {
+		claim, err := LoadOperator(path)
+		if err != nil {
+			return nil, err
+		}
+		if claim.Login != "" || len(rows) != 0 {
+			return nil, ErrExists
+		}
+		return append(rows, hashed), nil
+	})
+	if err != nil {
+		return Token{}, err
+	}
+	return row, nil
 }

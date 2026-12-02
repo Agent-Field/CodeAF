@@ -802,7 +802,8 @@ type appBackend struct {
 	clipboard clipboard.Copier
 	// local is the factory this engine serves or joined for its own person,
 	// only once a window asks (appfactory_setup.go).
-	local appLocalFactory
+	local      appLocalFactory
+	hostedOrgs appHostedOrgs
 	// setupGitHub is the first run's browser sign-ins (appfactory_setup_github.go).
 	setupGitHub appSetupGitHub
 	// startedAt is when this backend was made, and lastResume what its start
@@ -5504,6 +5505,7 @@ func (b *appBackend) Close() error {
 		balances.stop()
 	}
 	b.closeFactories()
+	b.closeHostedOrgs()
 	lap("factories")
 	// What was mid-reply and what was running is written down before anything
 	// stops, so the next start can carry on (appquit.go).
