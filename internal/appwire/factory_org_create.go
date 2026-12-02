@@ -28,3 +28,23 @@ func init() {
 		return &out, err
 	})
 }
+
+const FeatureOrgRecoverOwner = "org_recover_owner"
+
+type LocalOrganizationOwnerRecoverer interface {
+	RecoverLocalOrganizationOwner(context.Context, string) error
+}
+
+func init() {
+	methods["factory.org_recover_owner"] = typed(func(e Engine, p struct {
+		Factory string `json:"factory"`
+	}) (*Empty, error) {
+		recoverer, ok := e.(LocalOrganizationOwnerRecoverer)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine cannot recover an organization owner")
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		return &Empty{}, recoverer.RecoverLocalOrganizationOwner(ctx, p.Factory)
+	})
+}

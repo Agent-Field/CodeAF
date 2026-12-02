@@ -86,3 +86,27 @@ func TestAppHostedOrganizationReportsOptionalAgentHostingUnavailable(t *testing.
 		t.Fatal("the organization advertises agent hosting without a configured host")
 	}
 }
+
+func TestAppHostedOwnerRecoveryRequiresSignOutAndKeepsBootstrapClosed(t *testing.T) {
+	useLocalHome(t)
+	w := newFactoryWire(t, newAppFactoryHub())
+	var made appwire.OrgCreateLocalResult
+	w.must("factory.org_create_local", map[string]string{"name": "Acme"}, &made)
+	args := map[string]string{"factory": made.Connection}
+	w.mustFail("factory.org_recover_owner", args, appwire.CodeConflict)
+	w.must("factory.sign_out", args, nil)
+	w.backend.Close()
+
+	next := newFactoryWire(t, newAppFactoryHub())
+	next.must("factory.org_recover_owner", args, nil)
+	h := next.backend.factoryHub()
+	var me api.Me
+	if err := h.read(t.Context(), made.Connection, "/v1/me", appFactorySmall, &me); err != nil || !me.Operator || me.Handle != "owner" {
+		t.Fatalf("recovered owner: %+v, error = %v", me, err)
+	}
+	service := next.backend.hostedOrgs.services[made.Connection]
+	row, err := service.handler.MintOperatorLink(false)
+	if err != nil || row.Token != "" {
+		t.Fatal("recovery reopened the first owner link")
+	}
+}

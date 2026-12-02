@@ -3,6 +3,7 @@ package knowledge_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,33 @@ func TestPersonalPageDraftInCollection(t *testing.T) {
 	hits, err = v.Search("signed webhook", 10)
 	if err != nil || len(hits) != 1 || hits[0].Page.ID != p.ID || published.Draft || len(published.Evidence) != 0 {
 		t.Fatalf("published page: %+v, hits %v, err %v", published, hits, err)
+	}
+}
+
+func TestPathNamedCollectionsKeepDistinctWorkspaceIdentity(t *testing.T) {
+	first := filepath.Join(t.TempDir(), "shop")
+	second := filepath.Join(t.TempDir(), "shop")
+	publication := fmt.Sprintf(`{"notes":[
+		{"id":"one","kind":"subject","title":"First shop","scope":%q,"folder":[%q]},
+		{"id":"two","kind":"subject","title":"Second shop","scope":%q,"folder":[%q]}
+	]}`, first, first, second, second)
+	v := collectionFixture(t, publication)
+	for i := 0; i < 2; i++ {
+		snapshot, err := v.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := snapshot.Collections
+		if len(list) != 2 || list[0].Title != "shop" || list[1].Title != "shop" || list[0].ID == list[1].ID {
+			t.Fatalf("collections = %+v, want two distinct collections titled shop", list)
+		}
+	}
+	page, err := v.Read("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Scope != first {
+		t.Fatalf("scope = %q, want original workspace %q", page.Scope, first)
 	}
 }
 

@@ -660,12 +660,13 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 	defer func() { _ = agent.Close() }()
 	limit := item.Limits.Effective().USD
 	brief := automationBrief(item, evidence)
+	var snapshot *morningBriefSnapshot
 	if setup.cfg.automationReadOnlyBrief {
 		now := run.Started
 		if now.IsZero() {
 			now = time.Now()
 		}
-		brief, err = readOnlyAutomationBrief(ctx, item, now.In(briefViewerTimeZone(ctx, setup.cfg.BriefTimeZone)))
+		brief, snapshot, err = readOnlyAutomationBrief(ctx, item, now.In(briefViewerTimeZone(ctx, setup.cfg.BriefTimeZone)))
 		if err != nil {
 			return automation.Report{Outcome: automation.OutcomeYourCall, Line: err.Error()}, nil
 		}
@@ -675,7 +676,15 @@ func (r *automationRunner) Work(ctx context.Context, item automation.Automation,
 	if err != nil {
 		return automation.Report{Transcript: setup.dir}, err
 	}
-	return workReport(agent, setup, watchWork(agent, events, limit), limit)
+	report, err := workReport(agent, setup, watchWork(agent, events, limit), limit)
+	// THE SNAPSHOT IS KEPT FOR THE NEXT BRIEF ONLY WHEN THIS ONE FINISHED.
+	// A run the person must answer, or one that reached its cap, leaves the
+	// previous snapshot in place, so the next brief still compares with the
+	// last brief the person actually got.
+	if err == nil && snapshot != nil && report.Outcome == automation.OutcomeDone {
+		_ = saveMorningBriefSnapshot(*snapshot)
+	}
+	return report, err
 }
 
 // workSetup is one run's configuration and what its report needs from it: the

@@ -207,6 +207,7 @@ type FactoryCapabilities struct {
 // FactoryConnection is one attached factory. URL is an origin with no path,
 // query or credentials, and nothing here is a secret.
 type FactoryConnection struct {
+	Hosted   bool       `json:"hosted,omitempty"`
 	ID       string     `json:"id"`
 	URL      string     `json:"url"`
 	Name     string     `json:"name"`
@@ -518,6 +519,9 @@ type Factory interface {
 }
 
 func withFactoryFeature(hello Hello, e Engine) Hello {
+	if _, ok := e.(LocalOrganizationOwnerRecoverer); ok {
+		hello = withFeature(hello, FeatureOrgRecoverOwner)
+	}
 	if _, ok := e.(LocalOrganizationCreator); ok {
 		hello = withFeature(hello, FeatureOrgCreateLocal)
 	}
