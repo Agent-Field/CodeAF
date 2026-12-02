@@ -18,3 +18,18 @@ type ResourcePerson struct {
 	Role      string `json:"role"`
 	Owner     bool   `json:"owner,omitempty"`
 }
+
+// ChatMention is POST /v1/resources/chat/{id}/mentions: Message is the
+// sender's own id for the message, Mentions the handles it names.
+type ChatMention struct {
+	Message  string   `json:"message"`
+	Mentions []string `json:"mentions"`
+}
+
+// ChatMentionResult says who was told now, who had been told of this message
+// already, and who was not told because they cannot view the chat.
+type ChatMentionResult struct {
+	Told    []string `json:"told"`
+	Already []string `json:"already"`
+	Skipped []string `json:"skipped"`
+}

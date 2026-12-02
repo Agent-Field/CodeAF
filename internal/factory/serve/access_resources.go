@@ -43,6 +43,7 @@ func (h *Handler) accessRoutes() {
 	h.read("/v1/resources/{kind}/{id}", h.getAccessResource)
 	h.read("/v1/resources/{kind}/{id}/transcript", h.accessTranscript)
 	h.read("/v1/resources/{kind}/{id}/people", h.listResourcePeople)
+	h.route("/v1/resources/{kind}/{id}/mentions", map[string]http.HandlerFunc{http.MethodPost: h.mentionInChat})
 	h.route("/v1/resources/{kind}/{id}/conversation-shares", map[string]http.HandlerFunc{http.MethodPost: h.addConversationShare})
 	h.read("/v1/conversation-shares", h.listConversationShares)
 	h.route("/v1/conversation-shares/local", map[string]http.HandlerFunc{http.MethodPost: h.addLocalConversationShare})

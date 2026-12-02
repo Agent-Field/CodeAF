@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -128,6 +129,9 @@ func (st *Store) OrgMentionInbox(viewer string, after int) (factory.OrgMentionIn
 		if err := rows.Scan(&n.MessageID, &n.Sender); err != nil {
 			return out, err
 		}
+		if rest, ok := strings.CutPrefix(n.MessageID, factory.ChatMentionPrefix); ok {
+			n.Chat, _, _ = strings.Cut(rest, ":")
+		}
 		n.Cursor = after + len(out.Notifications) + 1
 		out.Notifications = append(out.Notifications, n)
 		out.NextCursor = n.Cursor
@@ -174,4 +178,24 @@ func (st *Store) DismissOrgUnfurl(viewer, peer, id string, expected int) (factor
 		return err
 	})
 	return msg, err
+}
+
+// AddOrgMentions notifies each recipient of messageID once: a recipient who
+// already has it is left as they are. It answers the ones newly told.
+func (st *Store) AddOrgMentions(sender, messageID string, recipients []string) ([]string, error) {
+	var told []string
+	err := st.wsTx(func(tx *sql.Tx) error {
+		told = nil
+		for _, recipient := range recipients {
+			res, err := tx.Exec(`INSERT OR IGNORE INTO org_message_mentions (recipient, message_id, sender) VALUES (?, ?, ?)`, recipient, messageID, sender)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				told = append(told, recipient)
+			}
+		}
+		return nil
+	})
+	return told, err
 }
