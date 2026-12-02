@@ -171,11 +171,16 @@ func (v *Vault) ReadDetail(id string) (PageDetail, error) {
 		}
 	}
 	claimText := map[string]string{}
+	claimFirst := map[string]time.Time{}
 	for _, c := range items(published["claims"]) {
 		claimText[textValue(c["id"])] = textValue(c["text"])
+		if first, _, _ := claimTimes(c, sources); !first.IsZero() {
+			claimFirst[textValue(c["id"])] = first
+		}
 	}
 	for i := range result.Conflicts {
 		result.Conflicts[i].Sides = conflictSides(result.Conflicts[i].Claims, claimText)
+		result.Conflicts[i].AroseAt = conflictAroseAt(result.Conflicts[i].Claims, claimFirst)
 	}
 	restorePageQuoteFormatting(&result, sources)
 	return result, nil
@@ -305,3 +310,22 @@ func restorePageQuoteFormatting(page *PageDetail, sources document) {
 
 // ConflictID survives reordering of the two accounts between publications.
 func ConflictID(c Conflict) string { return identity(sortedUnique(c.Claims)) }
+
+// conflictAroseAt is when the later account of a disagreement was first said,
+// or "" when any account has no dated evidence.
+func conflictAroseAt(claims []string, first map[string]time.Time) string {
+	var latest time.Time
+	for _, id := range claims {
+		at, ok := first[id]
+		if !ok {
+			return ""
+		}
+		if at.After(latest) {
+			latest = at
+		}
+	}
+	if latest.IsZero() {
+		return ""
+	}
+	return latest.UTC().Format(time.RFC3339Nano)
+}

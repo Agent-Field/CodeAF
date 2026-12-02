@@ -71,6 +71,11 @@ type Conflict struct {
 	State  string   `json:"state"`
 	// Sides is each account on a page read, in Claims order; never stored.
 	Sides []ConflictSide `json:"sides,omitempty"`
+	// AroseAt is when the disagreement began, on a page read: the moment the
+	// later of its accounts was first said, from the claims' own evidence.
+	// It is not when learning noticed it. Absent when an account has no
+	// dated evidence. Hello feature knowledge.conflict_arose_at.
+	AroseAt string `json:"arose_at,omitempty"`
 }
 
 // ConflictSide is one account of a disagreement: its claim, its words, and

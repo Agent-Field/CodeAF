@@ -100,6 +100,10 @@ type KnowledgeUpload struct {
 // takes the upload form.
 const FeatureKnowledgeCaptureUpload = "knowledge.capture_upload"
 
+// FeatureKnowledgeConflictAroseAt names an engine whose page reads give each
+// conflict arose_at.
+const FeatureKnowledgeConflictAroseAt = "knowledge.conflict_arose_at"
+
 // KnowledgeFile names a workstream file: the desk's workstream address (a
 // Personal id, or org:<connection>/<id>), the file's id and its name.
 type KnowledgeFile struct {
@@ -227,6 +231,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeBuildFinishedAt)
 		h = withFeature(h, FeatureKnowledgeInputsBySource)
 		h = withFeature(h, FeatureKnowledgeCaptureUpload)
+		h = withFeature(h, FeatureKnowledgeConflictAroseAt)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
