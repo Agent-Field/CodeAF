@@ -421,7 +421,13 @@ before returning text.
 | method | params | result |
 |---|---|---|
 | `competence.evidence` | `in.CompetenceEvidenceParams` | `CompetenceEvidence` |
+| `competence.grid` | `in.CompetenceGridParams` | `CompetenceGrid` |
 | `competence.map` | `in.CompetenceMapParams` | `CompetenceMap` |
+
+Hello `competence.grid` adds `competence.grid {models, scope?}`. It reads one to
+eight distinct exact model ids under one scope, each exactly as `competence.map`
+reads it, and returns `{maps}` in the order asked. One call replaces the good-at
+grid's per-model reads.
 
 `counts.unchecked` counts new recorded completed results without conclusive
 checks for the requested model and scope, independent of pagination and outcome
