@@ -43,6 +43,7 @@ func (h *Handler) orgLibraryRoutes() {
 	h.route("/v1/library/recall/estimate", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallEstimate})
 	h.route("/v1/library/recall", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallApply})
 	h.route("/v1/library", map[string]http.HandlerFunc{http.MethodGet: h.listOrgLibrary, http.MethodPost: h.addOrgLibrary})
+	h.route("/v1/library/{page}/review", map[string]http.HandlerFunc{http.MethodPost: h.reviewOrgLibrary})
 	h.route("/v1/library/{page}", map[string]http.HandlerFunc{http.MethodGet: h.getOrgLibrary,
 		http.MethodPatch: h.patchOrgLibrary, http.MethodDelete: h.deleteOrgLibrary})
 }
@@ -85,6 +86,7 @@ func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, li
 			out.FromWorkstream, out.FromName = p.From.Workstream, name
 		}
 	}
+	out.Learned, out.ReviewPending = p.Learned, p.Held
 	return out
 }
 
@@ -126,12 +128,20 @@ func (h *Handler) listOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pages := make([]factory.OrgLibraryPage, 0, len(lib))
+	held := 0
 	for _, p := range lib {
+		if p.Held {
+			if !v.Operator {
+				continue
+			}
+			held++
+		}
 		pages = append(pages, p)
 	}
 	slices.SortFunc(pages, libraryOrder)
-	nameOf, seeWS, links := h.personNames(), h.workstreamsSeenBy(v), newLibraryLinks(lib)
-	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages)), Collections: libraryCollections(lib)}
+	published := lib.Published()
+	nameOf, seeWS, links := h.personNames(), h.workstreamsSeenBy(v), newLibraryLinks(published)
+	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages)), Collections: libraryCollections(published), Pending: held}
 	for _, p := range pages {
 		out.Pages = append(out.Pages, h.libraryWire(v, p, false, links, nameOf, seeWS))
 	}
@@ -148,11 +158,11 @@ func (h *Handler) getOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := lib[r.PathValue("page")]
-	if !ok {
+	if !ok || p.Held && !v.Operator {
 		h.fail(w, http.StatusNotFound, errLibraryGone.Error())
 		return
 	}
-	h.write(w, http.StatusOK, h.libraryWire(v, p, true, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusOK, h.libraryWire(v, p, true, newLibraryLinks(lib.Published()), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 // libraryFields checks a title and words as a person sent them.
@@ -219,12 +229,24 @@ func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := factory.OrgLibraryPage{ID: "lb_" + id, Title: title, Body: words, By: v.Handle, From: from, CreatedAt: now, UpdatedAt: now}
+	teamCollection := ""
+	if from != nil {
+		teamCollection = h.teamLibraryCollection(from.Workstream)
+	}
 	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		if len(all) >= api.OrgLibraryPagesMost {
 			return errLibraryFull
 		}
 		var err error
-		if p.Folder, err = libraryFolder(body.Folder, all, p.ID); err != nil {
+		folder := body.Folder
+		// A page added from a team's project with no folder chosen is filed
+		// in the collection the team binds (org_team_rules.go).
+		if len(folder) == 0 && from != nil {
+			if c := teamCollection; c != "" {
+				folder = []string{c}
+			}
+		}
+		if p.Folder, err = libraryFolder(folder, all, p.ID); err != nil {
 			return libraryInvalid{err}
 		}
 		all[p.ID] = p
@@ -271,7 +293,7 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	var out factory.OrgLibraryPage
 	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		p, ok := all[id]
-		if !ok {
+		if !ok || p.Held && !v.Operator {
 			return errLibraryGone
 		}
 		if !libraryChangeable(v, p) {
@@ -314,7 +336,7 @@ func (h *Handler) deleteOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("page")
 	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		p, ok := all[id]
-		if !ok {
+		if !ok || p.Held && !v.Operator {
 			return errLibraryGone
 		}
 		if !libraryChangeable(v, p) {
@@ -370,6 +392,9 @@ func (d libraryDoor) Library(ctx context.Context, query, page string, from int) 
 	if err != nil {
 		return "", err
 	}
+	// A team that binds a Library collection fences its projects' agents to
+	// it (org_team_rules.go).
+	lib = inCollection(lib.Published(), d.h.teamLibraryCollection(d.id))
 	nameOf := d.h.personNames()
 	if page != "" {
 		p, ok := lib[page]
@@ -460,4 +485,55 @@ func librarySnippet(body string, at int) string {
 		end--
 	}
 	return strings.Join(strings.Fields(body[start:end]), " ")
+}
+
+// reviewOrgLibrary is the operator's decision on a learned page waiting for
+// review: accepted publishes it to everyone; not_right drops it, so it never
+// reaches the Library. To anyone else a held page does not exist.
+func (h *Handler) reviewOrgLibrary(w http.ResponseWriter, r *http.Request) {
+	v, ok := h.libraryCaller(w, r)
+	if !ok {
+		return
+	}
+	if !v.Operator {
+		h.fail(w, http.StatusForbidden, "only the operator reviews what the organization's Library learned")
+		return
+	}
+	var body api.OrgLibraryReview
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.Decision != "accepted" && body.Decision != "not_right" {
+		h.fail(w, http.StatusUnprocessableEntity, "choose accepted or not_right")
+		return
+	}
+	id := r.PathValue("page")
+	var out factory.OrgLibraryPage
+	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
+		p, ok := all[id]
+		if !ok || !p.Held {
+			return errLibraryGone
+		}
+		if body.Decision == "not_right" {
+			delete(all, id)
+			return nil
+		}
+		p.Held, p.ReviewedBy, p.UpdatedAt = false, v.Handle, h.clock().UTC()
+		all[id], out = p, p
+		return nil
+	})
+	if errors.Is(err, errLibraryGone) {
+		h.fail(w, http.StatusNotFound, "that page is not waiting for review")
+		return
+	}
+	if h.failed(w, err) {
+		return
+	}
+	if body.Decision == "not_right" {
+		h.write(w, http.StatusOK, struct {
+			Dropped bool `json:"dropped"`
+		}{true})
+		return
+	}
+	h.write(w, http.StatusOK, h.libraryWire(v, out, true, newLibraryLinks(lib.Published()), h.personNames(), h.workstreamsSeenBy(v)))
 }

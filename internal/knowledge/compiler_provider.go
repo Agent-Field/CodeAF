@@ -266,6 +266,11 @@ func (m compilerModel) callContext(ctx context.Context) (context.Context, error)
 	if !m.explicitRead && !deliberate(ctx) && !config.MemoryEnabledAt(filepath.Dir(m.root)) {
 		return nil, ErrDisabled
 	}
+	if !m.explicitRead {
+		if err := checkBuildCap(m.db); err != nil {
+			return nil, err
+		}
+	}
 	if m.calls != nil {
 		var err error
 		ctx, err = m.calls(ctx)

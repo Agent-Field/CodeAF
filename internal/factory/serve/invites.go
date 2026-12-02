@@ -50,6 +50,7 @@ var errInviteGone = errors.New("that invite is not there any more")
 
 func (h *Handler) inviteRoutes() {
 	h.route("/v1/invites", map[string]http.HandlerFunc{http.MethodGet: h.listInvites, http.MethodPost: h.postInvite})
+	h.inviteSuggestionRoutes()
 	h.route("/v1/invites/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.withdrawInvite})
 	h.read("/v1/invites/{id}/copy", h.copyInvite)
 	h.route("/v1/invites/{id}/resend", map[string]http.HandlerFunc{http.MethodPost: h.resendInvite})

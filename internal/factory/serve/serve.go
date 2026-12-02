@@ -146,14 +146,18 @@ type Config struct {
 	WorkstreamAgentModel func(profile string) string
 	// TaskCommentEstimate checks the selected model's allow rules and quotes
 	// a named-agent comment without running a model.
-	TaskCommentEstimate   func(ctx context.Context, key, model, text string) (float64, error)
-	AfiPlanningEstimate   func(ctx context.Context, key, model, text string) (float64, error)
-	AfiBriefModel         func() string
-	AfiBriefPrice         func(context.Context, string, string) (factory.AfiPrice, error)
-	AfiBriefRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	TaskCommentEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	AfiPlanningEstimate func(ctx context.Context, key, model, text string) (float64, error)
+	AfiBriefModel       func() string
+	AfiBriefPrice       func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiBriefRun         func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	// AfiBriefPreviewRun writes a sample brief in a style under an approved
 	// preview quote; nil serves no brief preview.
 	AfiBriefPreviewRun func(context.Context, string, string, string, factory.AfiPrice, factory.AfiBriefStyle) (string, float64, error)
+	// OrgLearnRun reads one chunk of the organization's admitted inputs with
+	// the Afi model route and answers the learned pages as JSON, with the
+	// provider's dollar receipt. It shares AfiBriefModel and AfiBriefPrice.
+	OrgLearnRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// TextModel is the model a text call that names model runs on: the
 	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO
@@ -503,6 +507,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.afiRoutes()
 	h.orgAgentRoutes()
 	h.orgLibraryRoutes()
+	h.orgLearningRoutes()
+	h.accessAskRoutes()
 	h.searchRefRoutes()
 	h.orgLibraryRoleRoutes()
 	h.orgSkillRoutes()

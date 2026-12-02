@@ -61,7 +61,7 @@ func bashBeltSourceCaps() bare.Caps {
 func (a *Agent) bashBelt() []bare.Tool {
 	var tools []bare.Tool
 	if hand := a.branchBash(); hand.Name != "" {
-		tools = append(tools, hand)
+		tools = append(tools, a.skillScriptsGuardedBash(hand))
 	}
 	tools = append(tools, a.documentTool(), a.jobsTool(), a.manualTool())
 	// ASK IS OFF THIS BELT. A bash-belt worker coordinates through the plan CLI

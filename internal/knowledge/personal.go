@@ -246,7 +246,11 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 			pages = append(pages, Page{ID: change.ID, Title: change.Title, Kind: "subject", Scope: change.ManualFolder, Folder: []string{change.ManualFolder}})
 		}
 	}
-	pages, err = applyPageOverrides(pages, overrides)
+	hold, err := readHold(tx)
+	if err != nil {
+		return err
+	}
+	pages, err = applyPageOverrides(pages, overrides, hold)
 	if err != nil {
 		return err
 	}
@@ -256,7 +260,7 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 	// Keep the existing revision and publication path for vaults that have
 	// no human metadata. The compiler's idle cycle does not need to read back
 	// its just-written article payload to compute a separate metadata hash.
-	if len(overrides) == 0 {
+	if len(overrides) == 0 && !hold.On {
 		var hasCollections bool
 		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM collections)").Scan(&hasCollections); err != nil {
 			return err
@@ -275,14 +279,20 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 }
 
 func saveLibraryRevision(tx *sql.Tx) error {
-	var published, overrides, collections string
+	var published, overrides, collections, hold string
 	err := tx.QueryRow(`SELECT coalesce((SELECT payload FROM state WHERE key='published'),'{}'),
   (SELECT json_group_array(payload) FROM (SELECT payload FROM overrides ORDER BY id)),
-  (SELECT json_group_array(json_array(id,title)) FROM (SELECT id,title FROM collections ORDER BY id))`).Scan(&published, &overrides, &collections)
+  (SELECT json_group_array(json_array(id,title)) FROM (SELECT id,title FROM collections ORDER BY id)),
+  coalesce((SELECT payload FROM state WHERE key='hold_learned'),'')`).Scan(&published, &overrides, &collections, &hold)
 	if err != nil {
 		return err
 	}
-	return saveState(tx, "revision", document{"value": identity([]string{hash(published), hash(overrides), hash(collections)})})
+	parts := []string{hash(published), hash(overrides), hash(collections)}
+	if hold != "" {
+		// A Library that never set the hold keeps its earlier revisions.
+		parts = append(parts, hash(hold))
+	}
+	return saveState(tx, "revision", document{"value": identity(parts)})
 }
 
 func republishPages(tx *sql.Tx, overrides map[string]pageOverride) error {

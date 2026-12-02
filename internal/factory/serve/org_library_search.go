@@ -42,6 +42,7 @@ func (h *Handler) searchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	lib = lib.Published()
 	pages := make([]factory.OrgLibraryPage, 0, len(lib))
 	for _, p := range lib {
 		pages = append(pages, p)

@@ -48,13 +48,21 @@ type OrgLibraryPage struct {
 	Folder []string `json:"folder"`
 	// Links is how many other pages of the Library this one links to.
 	Links int `json:"links"`
-	// The organization's Library learns nothing (OWNER-DECISIONS §5): a page
-	// is published by the person who adds it, so none holds a conflict, waits
-	// in Review or asks for an editorial update. The fields are the Personal
+	// A page a person adds is published at once. A page learning wrote
+	// (Learned) waits in Review (ReviewPending) until the operator accepts
+	// it; only the operator sees it meanwhile. The fields are the Personal
 	// Library's, said here so the desk reads one shape.
+	Learned              bool `json:"learned,omitempty"`
 	HasConflict          bool `json:"has_conflict"`
 	ReviewPending        bool `json:"review_pending"`
 	NeedsEditorialUpdate bool `json:"needs_editorial_update"`
+}
+
+// OrgLibraryReview is POST /v1/library/{id}/review, the operator's decision
+// on a learned page waiting for review: "accepted" publishes it, "not_right"
+// drops it.
+type OrgLibraryReview struct {
+	Decision string `json:"decision"`
 }
 
 // OrgLibraryList is GET /v1/library.
@@ -63,7 +71,8 @@ type OrgLibraryList struct {
 	// Collections are the folders pages are filed in, by title, each with
 	// its page count.
 	Collections []OrgLibraryCollection `json:"collections"`
-	// Pending is how many pages wait in Review: none, as nothing is learned.
+	// Pending is how many learned pages wait in Review; only the operator,
+	// who decides them, reads any.
 	Pending int `json:"pending"`
 }
 
@@ -92,3 +101,94 @@ type OrgLibraryPatch struct {
 	// Folder refiles the page; an empty one files it nowhere.
 	Folder *[]string `json:"folder,omitempty"`
 }
+
+// OrgLearning is GET and PUT /v1/library/learning: whether the
+// organization's Library learns, and from what. Learning is off until the
+// operator switches it on, and every learned page waits for review.
+type OrgLearning struct {
+	On bool `json:"on"`
+	// Sources are what learning reads: "chats", "jobs", "drive".
+	Sources []string `json:"sources"`
+	// Workstreams are the workstreams whose chats learning reads, said to
+	// the operator only; a member reads WorkstreamCount.
+	Workstreams     []string `json:"workstreams,omitempty"`
+	WorkstreamCount int      `json:"workstream_count"`
+	// DriveFolder and DriveName are the Drive folder learning reads, said to
+	// the operator only; DriveConnected tells a member one is set.
+	DriveFolder    string `json:"drive_folder,omitempty"`
+	DriveName      string `json:"drive_name,omitempty"`
+	DriveConnected bool   `json:"drive_connected"`
+	// ReviewFirst is always true: a learned page waits for review before
+	// anyone reads it.
+	ReviewFirst bool   `json:"review_first"`
+	SetBy       string `json:"set_by,omitempty"`
+	SetAt       string `json:"set_at,omitempty"`
+	// Inputs are what learning would read under this policy, one row per
+	// admitted source, said to the operator only: "chats" counts the agent
+	// task working conversations of the admitted workstreams (a person's
+	// own chats are never read), "jobs" their Factory jobs, "drive" the
+	// connected Drive files (none until a Drive is connected).
+	Inputs []OrgLearningInput `json:"inputs,omitempty"`
+	// Quote is the priced estimate waiting for approval and Run the latest
+	// learning run, said to the operator only.
+	Quote *OrgLearningQuote `json:"quote,omitempty"`
+	Run   *OrgLearningRun   `json:"run,omitempty"`
+}
+
+// OrgLearningQuote is POST /v1/library/learning/quote: an estimate, in
+// dollars, of reading every admitted input once with the organization's
+// model. It is an estimate: the provider's receipt is what is charged, and a
+// run never spends past the cap the operator approves.
+type OrgLearningQuote struct {
+	ID         string  `json:"id"`
+	Model      string  `json:"model"`
+	Calls      int     `json:"calls"`
+	InputBytes int     `json:"input_bytes"`
+	CallUSD    float64 `json:"call_usd"`
+	TotalUSD   float64 `json:"total_usd"`
+	Estimate   bool    `json:"estimate"`
+	ExpiresAt  string  `json:"expires_at"`
+}
+
+// OrgLearningRunStart is POST /v1/library/learning/run: approve a quote with
+// the most the run may spend.
+type OrgLearningRunStart struct {
+	Quote  string  `json:"quote"`
+	CapUSD float64 `json:"cap_usd"`
+}
+
+// OrgLearningRun is the latest run; State is running, done or stopped, and
+// Reason says why a run stopped (cap_reached, overrun, unconfirmed_receipt,
+// model_error, interrupted).
+type OrgLearningRun struct {
+	Model      string  `json:"model"`
+	CapUSD     float64 `json:"cap_usd"`
+	SpentUSD   float64 `json:"spent_usd"`
+	Calls      int     `json:"calls"`
+	CallsTotal int     `json:"calls_total"`
+	Pages      int     `json:"pages"`
+	State      string  `json:"state"`
+	Reason     string  `json:"reason,omitempty"`
+	By         string  `json:"by"`
+	StartedAt  string  `json:"started_at"`
+	FinishedAt string  `json:"finished_at,omitempty"`
+}
+
+// OrgLearningInput is one admitted source's eligible count.
+type OrgLearningInput struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
+}
+
+// OrgLearningSet is PUT /v1/library/learning, the whole policy.
+type OrgLearningSet struct {
+	On          bool     `json:"on"`
+	Sources     []string `json:"sources"`
+	Workstreams []string `json:"workstreams,omitempty"`
+	// DriveFolder is a Google Drive folder id, required with the "drive"
+	// source. The operator connects their Drive first (Afi source "drive").
+	DriveFolder string `json:"drive_folder,omitempty"`
+}
+
+// OrgLearningWorkstreamsMost bounds the workstreams a policy names.
+const OrgLearningWorkstreamsMost = 200

@@ -1,6 +1,7 @@
 package appwire
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -123,5 +124,36 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodPut, Path: path + "/limit", IfMatch: strconv.Itoa(*p.Revision),
 			Body: factory.OrgTeamLimitSet{WeekUSD: p.WeekUSD}}, nil
+	})
+}
+
+// FeatureOrgTeamRules names an engine that serves org.teams.rules_get and
+// org.teams.rules_set: a team's monthly spending limit (enforced on every
+// paid start in its projects) and the Library collection its agents read.
+const FeatureOrgTeamRules = "org.teams.rules"
+
+type OrgTeamRulesSetParams struct {
+	OrgTeamParams
+	Revision          *int     `json:"revision"`
+	MonthlyLimitUSD   *float64 `json:"monthly_limit_usd"`
+	LibraryCollection string   `json:"library_collection"`
+}
+
+func init() {
+	const get, set = "org.teams.rules_get", "org.teams.rules_set"
+	methods[get] = orgMethod[OrgTeamParams, json.RawMessage](get, func(p OrgTeamParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		return OrgRequest{Method: http.MethodGet, Path: path + "/rules"}, err
+	})
+	methods[set] = orgMethod[OrgTeamRulesSetParams, json.RawMessage](set, func(p OrgTeamRulesSetParams) (OrgRequest, error) {
+		path, err := orgTeamStatePath(p.Team)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		if p.Revision == nil || *p.Revision < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "revision must name the rules revision you read")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: path + "/rules", IfMatch: strconv.Itoa(*p.Revision),
+			Body: map[string]any{"monthly_limit_usd": p.MonthlyLimitUSD, "library_collection": p.LibraryCollection}}, nil
 	})
 }

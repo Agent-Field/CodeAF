@@ -179,11 +179,15 @@ type Hello struct {
 	// Features are additive request extensions; absent means unsupported.
 	Features []string `json:"features,omitempty"`
 	// Errand is what agents.errand accepts, present with that feature.
-	Errand   *ErrandCaps `json:"errand,omitempty"`
-	Contract int         `json:"contract"`
-	Version  string      `json:"version"`
-	PID      int         `json:"pid"`
-	Home     string      `json:"home"`
+	Errand *ErrandCaps `json:"errand,omitempty"`
+	// Methods is every request method this engine's wire answers, sorted
+	// (FeatureHelloMethods). A method whose capability the engine lacks still
+	// answers, with "unsupported"; Features stays the opt-in signal.
+	Methods  []string `json:"methods,omitempty"`
+	Contract int      `json:"contract"`
+	Version  string   `json:"version"`
+	PID      int      `json:"pid"`
+	Home     string   `json:"home"`
 }
 
 // Agent is one conversation as the app sees it. ID is the conversation's

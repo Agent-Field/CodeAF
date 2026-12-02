@@ -481,6 +481,7 @@ func (h *Handler) searchRefLibraryPage(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	lib = lib.Published()
 	page, found := lib[r.PathValue("page")]
 	if !found {
 		h.fail(w, http.StatusNotFound, errLibraryGone.Error())

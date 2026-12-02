@@ -6876,3 +6876,165 @@ and an absent field means unknown.
   (If-Match revision). Wherever a project's budget stops a run, the owning
   team's limit stops it too, once the week's team spend plus the run reaches
   the limit.
+- `knowledge.hold_learned`: `knowledge.hold {on}` returns `{on}`, and the
+  snapshot carries `hold_learned` ("Changes wait for review"). While it is on,
+  each page learning newly writes from chats is listed with `held: true` and
+  `review_pending: true`. A held page stays out of search, links and answers
+  until `knowledge.review` accepts it. Not right keeps it held. Pages already
+  in the Library when the hold is switched on stay published. An accepted page
+  that learning later changes stays published and shows `review_pending`.
+  Switching the hold off releases every held page.
+- `org.library.learning`: `org.library.learning {connection}` returns the
+  organization's learning policy `{on, sources, workstreams?,
+  workstream_count, review_first, set_by?, set_at?}`
+  (`GET /v1/library/learning`). `org.library.learning.set {connection, on,
+  sources, workstreams}` replaces it (`PUT`, operator only, 403 otherwise).
+  Sources are `chats`, `jobs` and `drive`. Workstreams name whose chats
+  learning reads. A private workstream or a person's own space is refused
+  (422). Only the operator reads `workstreams`; members read the count.
+  Learning is off until the operator opts in. `review_first` is always true:
+  every learned page waits for review before anyone reads it.
+  The operator's read and set answers carry `inputs: [{source, count}]`, one
+  row per admitted source: `chats` counts agent task working conversations in
+  the admitted workstreams, `jobs` their Factory jobs, and `drive` is 0 until
+  a Drive is connected. A person's own chats and Afi's pane are never counted
+  or read. Members never receive `inputs`.
+- `knowledge.build_estimate`: `knowledge.build_estimate {}` returns
+  `{estimate: true, usd, suggested_cap_usd, model, chats, jobs,
+  input_bytes}` before any spend. It counts the saved chats and jobs that
+  learning would read, less excluded chats, priced at the Library model's
+  rates. `usd` is an estimate, not a bill. `knowledge.build {cap_usd}` starts a
+  build that stops before any model call once it has spent `cap_usd` from the
+  start of the build. The snapshot's `build` carries `cap_usd` and
+  `cap_spent_usd` while the cap holds. A capped build that stops reads
+  `phase: "failed"` with an error naming the cap. The cap ends when the build
+  finishes, and a `knowledge.build` without a cap clears it.
+- `skills.draft`: `skills.draft.estimate {chat?, brief?, model?}` prices one
+  model request that drafts a SKILL.md from one of the person's chats (their
+  words and the agent's answers, newest 24000 bytes, no tool output) and/or a
+  brief. It answers the `roles.build.estimate` shape: `{id, model,
+  input_tokens, max_output_tokens, estimated_usd?, expires_at?}`.
+  `skills.draft {estimate, approve: true}` spends that estimate once, on the
+  same route at no higher price, within the day's limit. It answers
+  `{draft: {name, description, markdown}, model, served_model?, usage}`. The
+  draft is unsaved; `skills.create` saves it. A blank skill needs no model:
+  `skills.create` with the person's own name, description and markdown. An
+  estimate drafts only its own kind: a role estimate cannot draft a skill.
+- `skills.personal_scope`: `skills.catalog` rows carry `new_chats` and
+  `scripts` (`"ask"` or `"disabled"`). `skills.personal_scope_set {name,
+  new_chats, scripts}` returns the row. `new_chats` attaches the skill to
+  every new chat before its first message, and a chat can still take it off.
+  Chats that already hold a message keep their skills. `scripts: "disabled"`
+  tells the agent, with the skill, never to run scripts from the skill's
+  folder. This is an instruction; the shell tool does not block it yet.
+  `"ask"` leaves the skill's scripts under the chat's approval posture.
+  Activation by roles is `roles` work (L07 role skills).
+- `org.access.asks`: a sealed reference can ask for access.
+  `org.access.ask {connection, kind, id, note?}` (`POST /v1/access/asks`)
+  always answers `{sent: true}`, whether the item exists, is already readable
+  or is sealed. Only an ask for a real sealed item is kept, at most 50 open
+  asks per person, and asking again refreshes the note. `org.access.asks
+  {connection}` returns `{for_you: [{id, kind, resource, title, by, by_name?,
+  note?, at}], mine: [{id, kind, resource, at}]}`. `for_you` lists the asks
+  for items the caller may share, with their titles. `mine` lists the
+  caller's own asks, by kind and id only. `org.access.ask_close {connection,
+  ask}` lets the asker withdraw or a sharer close an ask (404 to anyone else).
+  Access is granted through the existing grants route. A person's own space
+  is never asked for.
+- `links.unfurl_local`: `links.unfurl_local {url, consent_site}` previews a
+  link in a Personal chat. It answers the organization preview shape
+  `{resolved_url, provider_key, title, description, metadata: {site}}`. This
+  computer fetches the page only when `consent_site` is the URL's exact host.
+  The fetch uses the organization route's guards: HTTPS, public addresses
+  only, same-host redirects (at most four), and 256 KiB of the page head.
+  Refusals: bad URL `bad_params`, site not allowed `forbidden`, no preview
+  `engine`. A dismissed Personal preview is the desk's own state.
+- `org.library.learning` with Drive: the operator connects their own Google
+  Drive read-only through the Afi source connect flow (`source: "drive"`,
+  scope `drive.readonly`). They then name one folder:
+  `org.library.learning.set {…, sources: [..., "drive"], drive_folder}`. The
+  server checks that the operator's grant can read that folder. Otherwise it
+  answers 422, as it does when the folder is missing. The operator reads
+  `drive_folder` and `drive_name`; members read `drive_connected`. The
+  `drive` input counts the folder's files, up to 1000, through the grant. It
+  counts 0 when Drive cannot be read at the moment.
+- `org.library.review`: a page that the organization's learning writes is
+  held. Only the operator sees it: it is listed with `learned: true,
+  review_pending: true`, and `pending` counts it. To everyone else (list, get,
+  links, collections, recall, search, agent Library door) it does not exist,
+  and patch/delete answer 404. `org.library.review {connection, page,
+  decision: "accepted"|"not_right"}` (`POST /v1/library/{page}/review`,
+  operator only, 403 otherwise). `accepted` publishes the page to everyone
+  and records `reviewed_by`. It answers the page. `not_right` drops the page
+  so it never reaches the Library, and answers `{dropped: true}`. A page that
+  is not waiting for review answers 404.
+- `skills.personal_scope_set {scripts: "disabled"}` is now enforced. The
+  agent's shell refuses any command that names that skill's folder by its
+  absolute, resolved, `~/`, `$HOME/` or workspace-relative path. The refusal
+  is a tool error that says the person turned scripts off. Other commands run
+  unchanged. No new method or hello flag.
+- `org.library.learning.run`: the organization's learning run. It is
+  operator only (403 otherwise) and spends nothing without an approved quote.
+  `org.library.learning.quote {connection}` (`POST
+  /v1/library/learning/quote`) reads the admitted inputs. Chats are agent
+  task conversations in the admitted shared workstreams, jobs are their
+  Factory job tasks, and drive is the policy folder's text files. It answers
+  `{id, model, calls, input_bytes, call_usd, total_usd, estimate: true,
+  expires_at}`. Inputs are packed into chunks of at most 12,000 bytes, with
+  at most 50 calls. Each call is priced at the full chunk in and 2,048 tokens
+  out with the organization's Afi model and key. Learning off, no model route
+  or nothing to read answers 409. `org.library.learning.run {connection,
+  quote, cap_usd}` (`POST /v1/library/learning/run`) approves the quote. It
+  is valid for 24 hours, only under the same policy and over the same inputs;
+  otherwise it answers 409. `cap_usd` must cover one call and be at most
+  $10,000 (422 otherwise). A Factory at its weekly limit answers 402. The run
+  answers 202 with the run row `{model, cap_usd, spent_usd, calls,
+  calls_total, pages, state: running|done|stopped, reason?, by, started_at,
+  finished_at?}`. It never makes a call that could pass the cap
+  (`cap_reached`). It stops on a receipt over the quote margin (`overrun`),
+  on an unconfirmed receipt (`unconfirmed_receipt`, charged as a full call)
+  and on a model error. A restart stops it as `interrupted`. Every page it
+  writes is held (`org.library.review`); a held page with the same title is
+  rewritten. The operator's `org.library.learning` also carries `quote?` and
+  `run?`.
+- `org.teams.rules`: rules bound to a team. `org.teams.rules_get {connection,
+  team}` (`GET /v1/teams/{id}/rules`) is for team members and the operator;
+  anyone else gets 403. It answers `{team, monthly_limit_usd?,
+  library_collection?, revision, set_by?, set_at?, month_spent_usd,
+  can_edit}`. `org.teams.rules_set {connection, team, revision,
+  monthly_limit_usd?, library_collection?}` (`PUT`, If-Match `revision`) is
+  operator only. A limit is $0 to $10,000 and the collection must already
+  have pages (422 otherwise). A stale revision answers 409. The limit is
+  enforced wherever a project's own monthly cap is: once the team's projects
+  together reach it this UTC month, new paid work in any of them answers 402
+  "This team has reached its monthly spending limit." The collection fences
+  the team's project agents' `org_library` reads to pages in that
+  collection. A page added from a team project with no folder chosen is
+  filed there. The team's repository stays its resource policy
+  (`org.teams.resources_set {allowed: {repos: [...]}}`, already enforced).
+- `hello.methods`: the hello line carries `methods` with every request
+  method the engine's wire answers, sorted. A method whose capability the
+  running engine lacks still answers, with `unsupported`. `features` stays
+  the opt-in signal. The desk can read engine availability, including the
+  factory estimators, from the handshake. Its own local core RPCs and its
+  design audit counts are desk data.
+- `org.invites.suggestions`: suggests people to invite from the operator's
+  own Slack member list. The operator connects it read only through the Afi
+  source connect flow (`source: "slack_people"`, Slack user scopes
+  `users:read,users:read.email`). This is separate from the `slack` search
+  grant, so that consent is unchanged. `org.invites.suggestions
+  {connection}` (`GET /v1/invites/suggestions`) is operator only. It answers
+  `{connected, suggestions: [{slack_id, name, email, title?,
+  member_named?}]}`, sorted by name, at most 200. Bots, app users,
+  deactivated accounts, people without an email and anyone holding an open
+  invite are left out. `member_named` flags a name a member already uses.
+  Nothing is sent; the operator invites through `factory.org_invite` as
+  before. An unreadable grant answers 502.
+- `org.canvas.writer`: the organization Writer binding for a Doc.
+  `org.canvas.writer {connection, id}` (`GET /v1/canvases/{id}/writer`)
+  answers only to someone who may edit that exact canvas. Anyone else is
+  refused exactly as an edit would be (403 or 404). It answers `{canvas,
+  editable: true, writer?: {agent, name}, draft}`. `writer` is the
+  organization roster's agent named Writer, when there is one. `draft` is an
+  unsent composer line. Nothing is granted or sent: the Writer edits through
+  the caller's own chat, with the caller's own edit right.

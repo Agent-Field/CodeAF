@@ -10,6 +10,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/knowledge"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -44,10 +45,11 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 	if err != nil {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
-	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems, CapUSD: s.Build.CapUSD, CapSpentUSD: s.Build.CapSpentUSD}}
 	if excluded, err := b.library().Excluded(); err == nil {
 		r.ExcludedChats = excluded
 	}
+	r.HoldLearned = s.HoldLearned
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
@@ -66,7 +68,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		}
 	}
 	for _, p := range s.Pages {
-		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, Held: p.Held, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
 		linked := map[string]bool{}
 		for _, l := range p.Links {
 			if l.ID != p.ID {
@@ -448,4 +450,63 @@ func (b *appBackend) KnowledgeExclude(chat string, exclude bool) (appwire.Knowle
 	}
 	b.libraryChanged()
 	return appwire.KnowledgeExclusion{Excluded: out}, nil
+}
+
+// KnowledgeHold switches "Changes wait for review" for the Library.
+func (b *appBackend) KnowledgeHold(on bool) (appwire.KnowledgeHold, error) {
+	out, err := b.library().SetHoldLearned(on)
+	if err != nil {
+		return appwire.KnowledgeHold{}, libraryError(err)
+	}
+	b.libraryChanged()
+	return appwire.KnowledgeHold{On: out}, nil
+}
+
+// KnowledgeBuildEstimate quotes a Personal Library build before any spend:
+// the saved chats and jobs learning would read, less excluded chats, priced
+// at the Library model's rates. It is an estimate; the cap is enforced.
+func (b *appBackend) KnowledgeBuildEstimate() (appwire.KnowledgeBuildEstimate, error) {
+	_, cc, rates, err := b.recallRoute()
+	if err != nil {
+		return appwire.KnowledgeBuildEstimate{}, err
+	}
+	excluded := map[string]bool{}
+	if ids, err := b.library().Excluded(); err == nil {
+		for _, id := range ids {
+			excluded[id] = true
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	journals, err := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
+	cancel()
+	if err != nil {
+		return appwire.KnowledgeBuildEstimate{}, libraryError(err)
+	}
+	out := appwire.KnowledgeBuildEstimate{Estimate: true, Model: cc.Model}
+	for _, j := range journals {
+		if excluded[j.Session] || excluded[j.ID] {
+			continue
+		}
+		if j.Job {
+			out.Jobs++
+		} else {
+			out.Chats++
+		}
+		out.InputBytes += max(j.Size, 0)
+	}
+	out.USD = knowledge.BuildEstimate(out.InputBytes, rates)
+	out.SuggestedCapUSD = max(0.5, math.Ceil(out.USD*1.25*2)/2)
+	return out, nil
+}
+
+// KnowledgeBuildCapped starts a build that stops at capUSD of new spend.
+func (b *appBackend) KnowledgeBuildCapped(capUSD float64) error {
+	if _, e := b.process(); e != nil {
+		return libraryError(e)
+	}
+	if e := b.library().StartBuildCapped(capUSD); e != nil {
+		return libraryError(e)
+	}
+	b.libraryChanged()
+	return nil
 }

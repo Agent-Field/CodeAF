@@ -401,6 +401,9 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	}
 	snapshot.Revision = textValue(revision["value"])
 	snapshot.Enabled = v.Enabled()
+	if hold, err := readHold(db); err == nil {
+		snapshot.HoldLearned = hold.On
+	}
 	snapshot.LastError = textValue(status["last_error"])
 	snapshot.NeedsUpdate = flag(status["needs_update"])
 	snapshot.CostUSD = number(status["cost_usd"])
@@ -412,6 +415,14 @@ func (v *Vault) status(db *sql.DB) (Snapshot, error) {
 	}
 	if snapshot.Enabled {
 		snapshot.Build.NextRunAt = nextBuildRun(v.root)
+	}
+	if capUSD, ok := job["cap_usd"].(float64); ok {
+		var spent float64
+		if err = db.QueryRow("SELECT coalesce(sum(cost),0) FROM receipts").Scan(&spent); err != nil {
+			return snapshot, err
+		}
+		used := max(0, spent-number(job["cap_base_usd"]))
+		snapshot.Build.CapUSD, snapshot.Build.CapSpentUSD = &capUSD, &used
 	}
 	return snapshot, nil
 }
@@ -488,7 +499,7 @@ func (v *Vault) Search(query string, limit int) ([]Result, error) {
 	defer db.Close()
 	terms := compilerWords.FindAllString(query, -1)
 	args := []any{}
-	statement := "SELECT payload FROM pages WHERE coalesce(json_extract(payload,'$.draft'),0)=0 ORDER BY title,id LIMIT ?"
+	statement := "SELECT payload FROM pages WHERE coalesce(json_extract(payload,'$.draft'),0)=0 AND coalesce(json_extract(payload,'$.held'),0)=0 ORDER BY title,id LIMIT ?"
 	if len(terms) > 0 {
 		match := []string{}
 		for _, term := range terms[:min(20, len(terms))] {
@@ -603,7 +614,7 @@ func storePages(tx *sql.Tx, pages []Page) error {
 			}
 		}
 		liveRows[rowID] = true
-		if p.Draft {
+		if p.Draft || p.Held {
 			if _, err = tx.Exec("DELETE FROM page_fts WHERE rowid=?", rowID); err != nil {
 				return err
 			}

@@ -41,7 +41,39 @@ func (b *appBackend) SkillCatalog() ([]appwire.SkillCatalogRow, error) {
 		rows = append(rows, skillCatalogRow(skill))
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+	if scopes, err := skills.Scopes(config.ProfilePath(b.profileDir, "")); err == nil {
+		for i := range rows {
+			s := scopes[strings.ToLower(rows[i].Name)]
+			rows[i].NewChats, rows[i].Scripts = s.NewChats, s.Scripts
+			if rows[i].Scripts == "" {
+				rows[i].Scripts = skills.ScriptsAsk
+			}
+		}
+	}
 	return rows, nil
+}
+
+// SkillScopeSet keeps the person's rules for one skill on their shelf.
+func (b *appBackend) SkillScopeSet(name string, newChats bool, scripts string) (appwire.SkillCatalogRow, error) {
+	rows, err := b.SkillCatalog()
+	if err != nil {
+		return appwire.SkillCatalogRow{}, err
+	}
+	for _, row := range rows {
+		if !strings.EqualFold(row.Name, name) {
+			continue
+		}
+		kept, err := skills.SetScope(config.ProfilePath(b.profileDir, ""), row.Name, skills.Scope{NewChats: newChats, Scripts: scripts})
+		if errors.Is(err, skills.ErrInvalidScope) {
+			return appwire.SkillCatalogRow{}, appwire.Errorf(appwire.CodeBadParams, "%s", err)
+		}
+		if err != nil {
+			return appwire.SkillCatalogRow{}, appEngineError(err)
+		}
+		row.NewChats, row.Scripts = kept.NewChats, kept.Scripts
+		return row, nil
+	}
+	return appwire.SkillCatalogRow{}, appwire.Errorf(appwire.CodeNotFound, "there is no skill %s on your shelf", name)
 }
 
 func (b *appBackend) SkillCreate(p skills.NewSkill) (appwire.SkillCatalogRow, error) {

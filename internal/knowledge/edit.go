@@ -144,7 +144,7 @@ func mergeTitleChange(page Page, prior, next pageOverride) pageOverride {
 	next.TitleAliases = sortedUnique(append(next.TitleAliases, page.Title))
 	return next
 }
-func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page, error) {
+func applyPageOverrides(pages []Page, overrides map[string]pageOverride, hold holdRule) ([]Page, error) {
 	kept := make([]Page, 0, len(pages))
 	visible := map[string]bool{}
 	for _, page := range pages {
@@ -174,13 +174,17 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 		change := overrides[page.ID]
 		page.Review = change.Review
 		page.ReviewPending = change.Review != nil && reviewable(page) && reviewFingerprint(page) != change.ReviewFingerprint
-		visible[page.ID] = !page.Draft
+		page.Held = hold.held(page)
+		if page.Held && change.Review == nil {
+			page.ReviewPending = reviewable(page)
+		}
+		visible[page.ID] = !page.Draft && !page.Held
 		kept = append(kept, page)
 	}
 	labels := map[string]string{}
 	ambiguous := map[string]bool{}
 	for _, p := range kept {
-		if p.Draft {
+		if p.Draft || p.Held {
 			continue
 		}
 		for _, label := range append([]string{p.Title}, p.Aliases...) {
@@ -252,7 +256,7 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride) ([]Page
 	}
 	incoming := map[string][]Link{}
 	for _, page := range kept {
-		if page.Draft {
+		if page.Draft || page.Held {
 			continue
 		}
 		seen := map[string]bool{}

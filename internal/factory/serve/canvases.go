@@ -80,6 +80,7 @@ func (h *Handler) canvasRoutes() {
 	h.route("/v1/canvases/import", map[string]http.HandlerFunc{http.MethodPost: h.importCanvas})
 	h.route("/v1/canvases/{id}", map[string]http.HandlerFunc{http.MethodGet: h.getCanvas, http.MethodPatch: h.patchCanvas, http.MethodDelete: h.deleteCanvas})
 	h.route("/v1/canvases/{id}/shares", map[string]http.HandlerFunc{http.MethodPut: h.setCanvasShares})
+	h.canvasWriterRoutes()
 	h.route("/v1/canvases/{id}/snapshot", map[string]http.HandlerFunc{http.MethodGet: h.canvasSnapshot})
 	h.route("/v1/canvases/{id}/ops", map[string]http.HandlerFunc{http.MethodGet: h.canvasOps, http.MethodPost: h.applyCanvasOps})
 	h.route("/v1/canvases/{id}/versions", map[string]http.HandlerFunc{http.MethodGet: h.canvasVersions, http.MethodPost: h.createCanvasVersion})

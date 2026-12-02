@@ -60,6 +60,7 @@ const turnSkillsLead = "\n\nSkills suited to this message:\n"
 // references; the words of a picture message still reach the catalog and
 // `use_skill`, so nothing is lost by waiting for the next text one.
 func (a *Agent) attachTurnSkillsLocked(user *userMessage) {
+	a.applySkillDefaultsLocked()
 	if user.empty() || user.refs != nil {
 		return
 	}
@@ -143,7 +144,7 @@ func (a *Agent) turnSkills(text string) (string, []string) {
 	if block == "" {
 		return "", nil
 	}
-	return turnSkillsLead + block, carried
+	return turnSkillsLead + block + a.scriptsOffNote(carried), carried
 }
 
 // fillSkillRoom takes at most room names off the retrieved half. It is the one

@@ -196,6 +196,8 @@ type request struct {
 // before it returns.
 func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine Engine) error {
 	hello.Contract = Contract
+	hello.Methods = methodNames()
+	hello = withFeature(hello, FeatureHelloMethods)
 	if _, ok := engine.(PairedClientManager); ok {
 		hello = withFeature(hello, "clients.manage")
 	}
@@ -213,6 +215,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withSlashCatalogFeature(hello, engine)
 	hello = withSyncFeatures(hello, engine)
 	hello = withSkillsFeatures(hello, engine)
+	hello = withLocalLinksFeature(hello, engine)
 	hello = withHostedFeatures(hello, engine)
 	hello = withPluginsFeature(hello, engine)
 	hello = withHealthFeature(hello, engine)

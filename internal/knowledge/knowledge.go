@@ -87,10 +87,14 @@ type ConflictSide struct {
 	Value string `json:"value,omitempty"`
 }
 type Page struct {
-	Review               *PageReview  `json:"review,omitempty"`
-	ReviewPending        bool         `json:"review_pending,omitempty"`
-	Collection           string       `json:"collection,omitempty"`
-	Draft                bool         `json:"draft,omitempty"`
+	Review        *PageReview `json:"review,omitempty"`
+	ReviewPending bool        `json:"review_pending,omitempty"`
+	Collection    string      `json:"collection,omitempty"`
+	Draft         bool        `json:"draft,omitempty"`
+	// Held is a learned page waiting for the person's Accept while the
+	// Library holds learned pages (SetHoldLearned): it is listed for review
+	// but kept out of search, links and answers.
+	Held                 bool         `json:"held,omitempty"`
 	Resolutions          []Resolution `json:"resolutions,omitempty"`
 	Conflicts            []Conflict   `json:"conflicts,omitempty"`
 	OriginalEvidence     []Evidence   `json:"original_evidence,omitempty"`
@@ -118,6 +122,7 @@ type Snapshot struct {
 	Revision    string
 	Build       BuildStatus
 	Enabled     bool
+	HoldLearned bool
 	Pages       []Page
 	Pending     int
 	NeedsUpdate bool

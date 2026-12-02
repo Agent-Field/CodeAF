@@ -10,6 +10,20 @@ type SkillCatalogRow struct {
 	Source      string `json:"source"`
 	Plugin      string `json:"plugin,omitempty"`
 	Warning     string `json:"warning,omitempty"`
+	// NewChats is whether the person puts this skill in front of every new
+	// chat, and Scripts what its scripts may do ("ask" or "disabled"). Hello
+	// feature skills.personal_scope.
+	NewChats bool   `json:"new_chats,omitempty"`
+	Scripts  string `json:"scripts,omitempty"`
+}
+
+// FeatureSkillsPersonalScope names an engine whose skills.catalog rows carry
+// new_chats and scripts and that serves skills.personal_scope_set.
+const FeatureSkillsPersonalScope = "skills.personal_scope"
+
+// PersonalSkillScoper keeps the person's own rules for a skill.
+type PersonalSkillScoper interface {
+	SkillScopeSet(name string, newChats bool, scripts string) (SkillCatalogRow, error)
 }
 
 type PersonalSkillCatalog interface {
@@ -18,6 +32,25 @@ type PersonalSkillCatalog interface {
 }
 
 func init() {
+	// skills.personal_scope_set {name, new_chats, scripts}: new_chats puts the
+	// skill in front of every new chat from its first message (a chat can
+	// still take it off); scripts "disabled" tells agents never to run the
+	// skill's scripts, "ask" leaves them under the chat's approval posture.
+	methods["skills.personal_scope_set"] = typed(func(e Engine, p struct {
+		Name     string `json:"name"`
+		NewChats bool   `json:"new_chats"`
+		Scripts  string `json:"scripts"`
+	}) (*SkillCatalogRow, error) {
+		if p.Name == "" || len(p.Name) > 128 || (p.Scripts != "" && p.Scripts != "ask" && p.Scripts != "disabled") {
+			return nil, Errorf(CodeBadParams, "choose a skill and scripts ask or disabled")
+		}
+		sc, ok := e.(PersonalSkillScoper)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine cannot keep skill defaults")
+		}
+		row, err := sc.SkillScopeSet(p.Name, p.NewChats, p.Scripts)
+		return &row, err
+	})
 	methods["skills.catalog"] = typed(func(e Engine, _ struct{}) (*[]SkillCatalogRow, error) {
 		catalog, ok := e.(PersonalSkillCatalog)
 		if !ok {
