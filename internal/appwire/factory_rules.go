@@ -37,6 +37,24 @@ const FeatureFactoryRules = "factory.rules"
 // and when. Both are absent for rules that were never written.
 const FeatureFactoryRulesChangedBy = "factory.rules_changed_by"
 
+// FeatureFactoryRulesApprovers is announced in hello when factory.rules
+// carries rules.approvers and factory.rules_set takes approvers: the
+// factory's default approver for each approve step or gate that names nobody,
+// by step name, with "*" for every such step. It only tightens: a step that
+// names its own approver keeps it.
+const FeatureFactoryRulesApprovers = "factory.rules_approvers"
+
+// FeatureFactoryRulesAtBudget is announced in hello when factory.rules carries
+// at_budget and factory.rules_set takes it: what a job does when its spend
+// reaches its budget, "stop" or absent (ask).
+const FeatureFactoryRulesAtBudget = "factory.rules_at_budget"
+
+// FeatureFactoryRulesAtBudgetLeased is announced beside
+// FeatureFactoryRulesAtBudget when at_budget stop also stops jobs on leased
+// runners (the server stops them at the pull and at a report), not only on
+// the factory's own runner.
+const FeatureFactoryRulesAtBudgetLeased = "factory.rules_at_budget_leased"
+
 // FactoryRules is the read: the connection and the factory's rules as it keeps
 // them, every list present (`[]` when empty), with changed_by and changed_at
 // beside them when the rules were ever written.
@@ -61,6 +79,14 @@ type FactoryRulesSetParams struct {
 	// omitted keeps the factory's setting.
 	StartOnItsOwn *bool     `json:"start_on_its_own,omitempty"`
 	StartLabels   *[]string `json:"start_labels,omitempty"`
+	// Approvers is the factory's default approver per person step, by step
+	// name or "*" ([factory.HouseRules.Approvers]). Omitted keeps the
+	// factory's; {} clears them.
+	Approvers *map[string]string `json:"approvers,omitempty"`
+	// AtBudget is what a job does when its spend reaches its budget, on
+	// every repository: ask or stop (hello factory.rules_at_budget). Omitted
+	// keeps the factory's word; "" and ask both say ask.
+	AtBudget *string `json:"at_budget,omitempty" enum:",ask,stop"`
 	// Expect is the rules as the caller last read them (factory.rules). Sent,
 	// a factory that keeps anything else changes nothing and the call is
 	// [CodeStale]: read the rules again, then make the change.
@@ -81,6 +107,9 @@ func withFactoryRulesFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryRulesKeeper); ok {
 		hello = withFeature(hello, FeatureFactoryRules)
 		hello = withFeature(hello, FeatureFactoryRulesChangedBy)
+		hello = withFeature(hello, FeatureFactoryRulesApprovers)
+		hello = withFeature(hello, FeatureFactoryRulesAtBudget)
+		hello = withFeature(hello, FeatureFactoryRulesAtBudgetLeased)
 	}
 	return hello
 }
@@ -104,6 +133,12 @@ func CheckRulesSet(p FactoryRulesSetParams) (FactoryRulesSetParams, factory.Hous
 	}
 	if p.StartLabels != nil {
 		rules.StartLabels = *p.StartLabels
+	}
+	if p.Approvers != nil {
+		rules.Approvers = *p.Approvers
+	}
+	if p.AtBudget != nil {
+		rules.AtBudget = *p.AtBudget
 	}
 	clean, err := rules.Clean()
 	if err != nil {

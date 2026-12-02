@@ -53,7 +53,15 @@ type OrgWorkstreamChatNew struct {
 	Title string `json:"title,omitempty"`
 	// Agent is a named agent to talk to instead of Afi ("org_agents").
 	Agent string `json:"agent,omitempty"`
+	// DayCapUSD is the chat's own daily cap, more than 0 and at most 1000
+	// USD (hello org_chat_day_cap). It only adds a limit: every other one
+	// still applies.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
 }
+
+// FeatureOrgChatDayCap: factory.org_workstream_chat_new takes day_cap_usd,
+// and each chat carries it back.
+const FeatureOrgChatDayCap = "org_chat_day_cap"
 
 // orgChatPattern is a chat id as the server makes it.
 var orgChatPattern = regexp.MustCompile(`^ch_[0-9A-Za-z]{26}$`)
@@ -87,6 +95,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, api.FeatureChatAlwaysOff)
 		hello = withFeature(hello, api.FeatureWorkChatCounts)
 		hello = withFeature(hello, FeatureChatHiddenCount)
+		hello = withFeature(hello, FeatureOrgChatDayCap)
 		hello = withFeature(hello, api.FeatureChatLiveTool)
 	}
 	return hello
@@ -136,9 +145,15 @@ func init() {
 		if len(title) > 120 {
 			return OrgRequest{}, Errorf(CodeBadParams, "title is at most 120 bytes")
 		}
-		body := map[string]string{}
+		body := map[string]any{}
 		if title != "" {
 			body["title"] = title
+		}
+		if c := p.DayCapUSD; c != nil {
+			if math.IsNaN(*c) || *c <= 0 || *c > api.AgentChatDayCapMostUSD {
+				return OrgRequest{}, Errorf(CodeBadParams, "day_cap_usd is more than 0 and at most 1000")
+			}
+			body["day_cap_usd"] = *c
 		}
 		if agent := strings.TrimSpace(p.Agent); agent != "" {
 			if _, err := orgSegment("agent", agent); err != nil {

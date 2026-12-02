@@ -380,6 +380,7 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 // running work without a lease that another worker could immediately take.
 func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo string, stopOnly, writeOnly bool) error {
 	blocked := false
+	stopRule := d.atBudgetStop()
 	err := d.store.Update(taken.Job, func(it *factory.Item) error {
 		if !eligible(*it, worker) {
 			return ErrNoJob
@@ -397,6 +398,10 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 		if !taken.StopOnly && (stopOnly || writeOnly && !approvedWriteOnly(*it) ||
 			candidateRepo != factory.RepoOf(*it)) {
 			return ErrNoJob
+		}
+		if !taken.StopOnly && stopRule && stopAtJobBudget(it, d.now()) {
+			blocked = true
+			return nil
 		}
 		was := budgetHoldOf(*it)
 		if !taken.StopOnly && holdAtJobBudget(it, d.now()) {
@@ -462,6 +467,26 @@ func budgetHoldOf(it factory.Item) budgetHold {
 		h.asking, h.asked = *it.Asking, true
 	}
 	return h
+}
+
+// atBudgetStop says whether the factory's rules say a job at its budget
+// stops rather than asks ([factory.AtBudgetStop]). Rules that cannot be read
+// say ask, as before the rule: a person is asked, nothing more is spent.
+func (d *Desk) atBudgetStop() bool {
+	house, err := d.store.HouseRules()
+	return err == nil && house.AtBudget == factory.AtBudgetStop
+}
+
+// stopAtJobBudget stops a job at its budget under the factory's rule
+// at_budget stop, where [holdAtJobBudget] would ask, and says whether it did.
+// A job a person already stopped, or whose recovery is held, is left to
+// holdAtJobBudget as before.
+func stopAtJobBudget(it *factory.Item, now time.Time) bool {
+	if it.Cap <= 0 || factory.JobLifetimeSpent(*it) < it.Cap || approvedWriteOnly(*it) ||
+		factory.RecoveryPaused(*it) || factory.StoppedByPerson(*it) {
+		return false
+	}
+	return run.StopAtBudget(it, now) == nil
 }
 
 // holdAtJobBudget uses the server's saved total while its item lock is held.

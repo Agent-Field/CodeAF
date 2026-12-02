@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,8 +52,11 @@ type chatMeta struct {
 	// Agent is the named agent the chat talks to (org_agents.go), "" for Afi.
 	Agent         string   `json:"agent,omitempty"`
 	DefaultSkills []string `json:"default_skills,omitempty"`
-	CreatedAt     string   `json:"created_at"`
-	UpdatedAt     string   `json:"updated_at"`
+	// DayCapUSD is the most the chat may spend in one UTC day, set when it
+	// was made ([chatAtDayCap]); nil is no cap of its own.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	CreatedAt string   `json:"created_at"`
+	UpdatedAt string   `json:"updated_at"`
 }
 
 func (h *Handler) chatRoutes() {
@@ -218,7 +222,7 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 			liveTool = liveChatTool(agent)
 		}
 		h.agentDesk.mu.Unlock()
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
@@ -387,6 +391,10 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a chat's title is at most 120 bytes")
 		return
 	}
+	if c := body.DayCapUSD; c != nil && (math.IsNaN(*c) || *c <= 0 || *c > api.AgentChatDayCapMostUSD) {
+		h.fail(w, http.StatusUnprocessableEntity, "a chat's daily cap is more than 0 and at most 1000 USD")
+		return
+	}
 	if len(h.myChats(ws.ID, person, false)) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
@@ -400,7 +408,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		}
 		ref = &api.AgentRef{ID: a.ID, Name: a.Name}
 	}
-	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent))
+	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent), body.DayCapUSD)
 	if h.accessFailed(w, err) {
 		return
 	}
@@ -409,10 +417,10 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(res.ref, v.Handle, h.audienceOf(res.item))
 	}
 	at := row.CreatedAt.Format(time.RFC3339Nano)
-	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref})
+	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD})
 }
 
-func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string) (store.Resource, error) {
+func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string, dayCap *float64) (store.Resource, error) {
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if err != nil {
@@ -444,7 +452,7 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, CreatedAt: at, UpdatedAt: at})
+		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, DayCapUSD: dayCap, CreatedAt: at, UpdatedAt: at})
 	})
 	if err != nil && wrote {
 		_ = os.RemoveAll(dir)
@@ -565,4 +573,32 @@ func (h *Handler) chatPersona(ws factory.OrgWorkstream, s agentSeat) (*AgentPers
 		return nil, chatAgentGone{name: a.Name}
 	}
 	return &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Helper: a.Helper}, nil
+}
+
+// chatAtDayCap is what a chat that has spent its own daily cap says.
+const chatAtDayCap = "This chat has spent its daily cap. It can talk again tomorrow (UTC)."
+
+// chatSpendKey is the spend column a turn in chat is posted under: "agent"
+// for Afi's pane, "agent:<chat>" for one of a person's own chats, so a chat's
+// day can be summed on its own.
+func chatSpendKey(chat string) string {
+	if chat == "" {
+		return "agent"
+	}
+	return "agent:" + chat
+}
+
+// chatDayCapHit says whether person's chat in ws has a daily cap of its own
+// that usd more would reach today. A chat without one, or Afi's pane, never
+// does; a spend that cannot be read counts as reached.
+func (h *Handler) chatDayCapHit(ws, person, chat string, usd float64) bool {
+	if chat == "" || h.config.Store == nil {
+		return false
+	}
+	m, ok := readChatMeta(h.chatDir(ws, person, chat))
+	if !ok || m.DayCapUSD == nil {
+		return false
+	}
+	spent, err := h.config.Store.ChatDaySpend(ws, chatSpendKey(chat), h.clock().UTC().Format("2006-01-02"))
+	return err != nil || spent+usd >= *m.DayCapUSD
 }
