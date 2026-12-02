@@ -508,6 +508,24 @@ type JobReadSize struct {
 	From  string `json:"from" jsonschema:"enum=read,enum=diff"`
 }
 
+// JobTeamRequest is a job's [factory.TeamRequested] as read: the stored
+// request plus the team's display name, resolved at read time from the
+// organization's teams (absent when the team is gone or unnamed).
+type JobTeamRequest struct {
+	factory.TeamRequested
+	TeamName string `json:"team_name,omitempty"`
+}
+
+// NameTeamRequests sets team_name on every job's team_request from names
+// (team id to display name), read once for the whole list.
+func NameTeamRequests(jobs []Job, names map[string]string) {
+	for i := range jobs {
+		if tr := jobs[i].TeamRequest; tr != nil {
+			tr.TeamName = names[tr.Team]
+		}
+	}
+}
+
 // Job is one unit of work on the floor (code: [factory.Item]).
 type Job struct {
 	// QueuePosition is the one-based position in the stored scheduler order
@@ -521,8 +539,9 @@ type Job struct {
 	// TeamRequest is where a routing rule's team sent this job as a request
 	// ([factory.Item.TeamRequest]): the team, its intake workstream and the
 	// task made there; absent on a job no rule sent to a team. Announced by
-	// hello feature factory.job_team_request.
-	TeamRequest *factory.TeamRequested `json:"team_request,omitempty"`
+	// hello feature factory.job_team_request; its team_name by
+	// factory.job_team_request_name.
+	TeamRequest *JobTeamRequest `json:"team_request,omitempty"`
 
 	// Group and Milestone are opaque labels supplied at creation.
 	Group     string `json:"group,omitempty"`

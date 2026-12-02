@@ -6014,6 +6014,12 @@ Entries for hello words added by lane w1. Append below this line only.
   It is absent on any other job. It appears on every job read and follows
   the same visibility rules as the job. Opening the workstream or task still
   checks the caller's own access there.
+- `factory.job_team_request_name`: `team_request` on `GET /v1/queue` rows
+  and `GET /v1/jobs/{id}` also carries `team_name`, the team's display name
+  read from the organization's teams at read time (one teams read per list).
+  It is absent when the team has since been deleted. Team names are already
+  readable by every member (`GET /v1/teams`), so the name reveals nothing
+  more than the caller could read.
 
 ### big-work3 lane w2
 

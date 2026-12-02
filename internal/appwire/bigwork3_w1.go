@@ -12,6 +12,11 @@ const FeatureFactoryRulesAtBudgetLeased = "factory.rules_at_budget_leased"
 // carries team_request {team, ws, task, at}: where the request went.
 const FeatureFactoryJobTeamRequest = "factory.job_team_request"
 
+// FeatureFactoryJobTeamRequestName says team_request on queue rows and job
+// reads also carries team_name, the team's display name (absent when the team
+// is gone).
+const FeatureFactoryJobTeamRequestName = "factory.job_team_request_name"
+
 // Hello words of big-work3 lane w1. Add a line to the hook below for each
 // new word, keyed on the interface the engine must implement.
 func init() {
@@ -25,6 +30,7 @@ func init() {
 		if _, ok := e.(Factory); ok {
 			if _, keeps := e.(FactoryRoutesKeeper); keeps {
 				hello = withFeature(hello, FeatureFactoryJobTeamRequest)
+				hello = withFeature(hello, FeatureFactoryJobTeamRequestName)
 			}
 		}
 		return hello

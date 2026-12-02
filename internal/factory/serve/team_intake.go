@@ -165,3 +165,23 @@ func (h *Handler) requestIntoTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sendRequest(w, r, v, ws, receiver)
 }
+
+// nameTeamRequests sets each job's team_request team_name from ONE read of
+// the organization's teams, whatever the list's length, and only when some
+// job carries a team request. Team names are already readable by every
+// member (GET /v1/teams), so a row reveals nothing its caller could not read.
+// Teams that cannot be read leave the names absent; the read still answers.
+func (h *Handler) nameTeamRequests(jobs []api.Job) {
+	if h.config.Store == nil || !slices.ContainsFunc(jobs, func(j api.Job) bool { return j.TeamRequest != nil }) {
+		return
+	}
+	teams, err := h.config.Store.Teams()
+	if err != nil {
+		return
+	}
+	names := make(map[string]string, len(teams))
+	for _, t := range teams {
+		names[t.ID] = t.Name
+	}
+	api.NameTeamRequests(jobs, names)
+}

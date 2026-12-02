@@ -893,6 +893,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	h.modelsIn(q.Jobs, issues)
 	h.judgeProtected(r.Context(), s.Items, q.Jobs)
+	h.nameTeamRequests(q.Jobs)
 	q.Reason = reason
 	if reason != "" {
 		if q.Jobs == nil {
@@ -956,6 +957,7 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs := []api.Job{h.withVersion(api.FromItem(it))}
 	h.modelsIn(jobs, []factory.Item{it})
+	h.nameTeamRequests(jobs)
 	if h.config.CodeOwners != nil && len(itemFiles(it)) > 0 {
 		rules, err := h.config.CodeOwners(r.Context(), itemRepo(it))
 		if err == nil {
