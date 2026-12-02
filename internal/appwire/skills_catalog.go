@@ -53,7 +53,7 @@ type PersonalSkill struct {
 	// Uses is how many turns carried this skill on this computer and the
 	// most recent ones; absent when none has. Hello skills.uses.
 	Uses *skills.Uses `json:"uses,omitempty"`
-	More      bool             `json:"more,omitempty"`
+	More bool         `json:"more,omitempty"`
 }
 
 // PersonalSkillReader reads one skill from the person's own catalog.
