@@ -19,11 +19,11 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create | workstreamTaskCreate | Personal task store / factory.org_workstream_task_create | work_task_add (desk); ws_task_create (hosted planning) | W |
-| Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
+| Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description, provider-shaped replay); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
 | Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do hand_to / take_back (desk doer); ws_task_create (initial assignment) | W |
 | Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | ws_task_update (own-work state subset) | W |
 | Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (due verified, priority needs verification) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date) | W |
-| Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk); ws_task_comment (hosted scoped) | W |
+| Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk, provider-shaped replay); ws_task_comment (hosted scoped) | W |
 | Answer Ask | workstreamTaskAnswer | Personal task store / factory.org_workstream_task_answer | ws_ask_answer (approved quote) | W |
 | Archive or delete | workstreamTaskUpdate / workstreamTaskDelete | Personal task store / factory.org_workstream_task_update / factory.org_workstream_task_delete | work_task_do delete (desk approval); NONE for archive | A |
 | Restore | workstreamTaskRestore | Personal task store / factory.org_workstream_task_restore | NONE | W |
@@ -35,7 +35,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 |---|---|---|---|---|
 | Create draft | ordersCreate | orders.create | ws_order_create (paused draft) | W |
 | Edit | ordersAct(change) | orders.change | NONE | W/A (when it changes spend or permissions) |
-| Pause | ordersAct(pause) | orders.pause / workstream order PATCH | work_order pause (desk); ws_order_pause (private Afi) | W |
+| Pause | ordersAct(pause) | orders.pause / workstream order PATCH | work_order list and pause (desk, provider-shaped replay); ws_order_pause (private Afi) | W |
 | Resume or turn on | ordersAct(resume/ratify) | orders.resume / orders.ratify | NONE | A |
 | Stop/remove | ordersAct(stop) | orders.stop | NONE | A |
 | Run now | ordersRun | orders.run | NONE | A |
@@ -89,6 +89,8 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Spending caps | factorySpendingSet / agentsBudgetSet | factory.spending_set / agent budget RPC | NONE | A for raises, W for reductions |
 | Appearance | appearanceSet | appearance_set (Tauri; persistence path pending verification) | NONE | W |
 | Autonomy, notifications and AI defaults | autonomySet / notifyPrefsSet / repoAiSet | settings and Tauri preference paths | NONE | A when it changes spending/permission, otherwise W |
+
+Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. Standing-order creation on desk is tracked separately.
 
 ## Native smoke prompts
 
