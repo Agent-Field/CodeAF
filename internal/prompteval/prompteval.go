@@ -71,6 +71,8 @@ type Request struct {
 	JSONObject bool
 	// Reasoning is the effort hint ("low", "medium"); empty leaves the model's default.
 	Reasoning string
+	// Temperature, when set, is sent as is (an errand that pins 0 is measured at 0).
+	Temperature *float64
 }
 
 // Client calls the model and records every call on the ledger.
@@ -153,6 +155,9 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	}
 	if r.Reasoning != "" {
 		body["reasoning"] = map[string]any{"effort": r.Reasoning}
+	}
+	if r.Temperature != nil {
+		body["temperature"] = *r.Temperature
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

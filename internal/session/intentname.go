@@ -30,14 +30,18 @@ const (
 	// request: how many, and how long each is.
 	intentFileMax  = 6
 	intentFileClip = 48
-	// intentTokens bounds a title answer, including any model preamble.
-	intentTokens = 256
+	// intentTokens bounds a title answer, including any model preamble and
+	// the thinking a reasoning model spends before it: measured on
+	// deepseek-v4.1-flash, thinking alone ran past 256 tokens on half of
+	// ordinary openings and left no name.
+	intentTokens = 1024
 )
 
 // intentPrompt is the instruction, and it goes LAST in the request for the
-// reason [titlePrompt] does. It asks for the intent and not a summary of the
-// message: "what is this conversation for" is the question a tab answers.
-const intentPrompt = "Name this conversation in 2–4 plain words, at most 24 characters. Use sentence case; preserve proper nouns and the person's own words and names. Put the distinguishing word first; tabs cut the end. Use only a concrete topic from the opening, files or current exchange. Do not invent topics or borrow other open names. No topic: KEEP_NAME. No quotes, full stop or ellipsis. Differ from the open names above. Examples: \"Release review\", \"Why is CI slow?\". Answer only the name."
+// reason [titlePrompt] does: the one naming convention ([conversationName]),
+// then what only the desktop's namer has — the other open names, and a topic
+// that may not have arrived yet.
+const intentPrompt = conversationName + " Name only a concrete topic from the opening, its files or this exchange, and invent none. Choose a name that differs from the other open names above. When there is no concrete topic yet, answer KEEP_NAME. Answer with the name only."
 
 // titleIntent carries the opening words and attachments, the sibling names to
 // distinguish them from, and the reply context for a second attempt.

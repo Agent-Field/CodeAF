@@ -147,8 +147,8 @@ func TestTheNamerAsksAtTheEndOfTheUserMessage(t *testing.T) {
 		t.Fatalf("the namer's system message = %q, want %q", got, titleSystem)
 	}
 	user := messageContentText(asked[1])
-	if !strings.Contains(user, "5-8 word phrase") || strings.Contains(user, "tab:") || strings.Contains(user, "≤12") {
-		t.Fatalf("namer must request only one five-to-eight-word title: %s", user)
+	if !strings.Contains(user, conversationName) || strings.Contains(user, "tab:") || strings.Contains(user, "≤12") {
+		t.Fatalf("namer must request only the one conversation name: %s", user)
 	}
 	if !strings.HasSuffix(user, titlePrompt) {
 		t.Fatalf("the instruction is not the last thing the namer says:\n%s", user)
