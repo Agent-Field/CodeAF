@@ -49,6 +49,9 @@ func (h *Handler) afiGlance(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := afiGlanceOf(v.Handle, h.clock(), loc, tasks, orders)
+	if h.failed(w, h.afiForecasts(&out, tasks)) {
+		return
+	}
 	out.Timezone = zone
 	out.You.Name = h.afiPersonName(v.Handle)
 	h.write(w, http.StatusOK, out)

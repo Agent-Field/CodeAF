@@ -116,6 +116,9 @@ func (h *Handler) holdTaskLease(ctx context.Context, key taskRunKey, owner, star
 	return func() {
 		once.Do(func() {
 			close(done)
+			// A fresh run that finished its task is history for the next
+			// run's forecast (task_run_timing.go).
+			_ = st.ObserveTaskRunEnd(key.ws, key.task, owner, h.clock())
 			_ = st.DropTaskRun(key.ws, key.task, owner)
 		})
 	}

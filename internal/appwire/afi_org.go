@@ -22,6 +22,10 @@ const (
 	// FeatureAfiGlanceDay says afi.glance also carries didnt_finish rows,
 	// needs_you_by, the rule-based day verdict and you {handle, name}.
 	FeatureAfiGlanceDay = "afi_glance_day"
+	// FeatureAfiGlanceForecast says afi.glance running rows carry done_by and
+	// asks_by forecasts read off recorded run and ask history, and the glance
+	// carries likely_next.
+	FeatureAfiGlanceForecast = "afi_glance_forecast"
 	// FeatureAfiMailToday says a mail source configured with a timezone
 	// snapshots mail_counts.today (and today_capped).
 	FeatureAfiMailToday = "afi_mail_today"

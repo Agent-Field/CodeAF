@@ -1,6 +1,11 @@
 package api
 
-import "github.com/Agent-Field/codeaf/internal/factory"
+import (
+	"slices"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+)
 
 // AfiGlance is GET /v1/afi/glance?timezone=…: Afi's Today aside for the
 // signed-in person, read without a model and never recorded. Counts and
@@ -23,6 +28,9 @@ type AfiGlance struct {
 	Day AfiDay `json:"day"`
 	// You is the signed-in person: handle and, when known, their name.
 	You AfiGlanceYou `json:"you"`
+	// LikelyNext are the running tasks with a ranged AsksBy forecast that the
+	// person would answer, soonest first (hello afi_glance_forecast).
+	LikelyNext []AfiGlanceTask `json:"likely_next,omitempty"`
 }
 
 type AfiGlanceYou struct {
@@ -107,4 +115,59 @@ type AfiGlanceTask struct {
 	SpendUSD   *float64            `json:"spend_usd,omitempty"`
 	Run        *factory.TaskRunNow `json:"run,omitempty"`
 	UpdatedAt  string              `json:"updated_at"`
+	// DoneBy forecasts when a running task finishes and AsksBy when it first
+	// asks, each from finished history only (hello afi_glance_forecast).
+	DoneBy *AfiForecast `json:"done_by,omitempty"`
+	AsksBy *AfiForecast `json:"asks_by,omitempty"`
+}
+
+// AfiForecast is a range read off recorded history, never a model's guess:
+// the 10th to the 90th percentile of N comparable finished observations
+// added to this run's start, clamped to now. Estimate is always true, so the
+// desk labels it as one. Below AfiForecastMin observations Earliest and
+// Latest are absent and Reason says why; N still counts what there is.
+type AfiForecast struct {
+	Estimate bool             `json:"estimate"`
+	Earliest string           `json:"earliest,omitempty"`
+	Latest   string           `json:"latest,omitempty"`
+	Reason   string           `json:"reason,omitempty"`
+	Basis    AfiForecastBasis `json:"basis"`
+}
+
+// AfiForecastBasis names what the range was read from. Kind is "run_timings"
+// (fresh runs, start to Done) or "ask_timings" (fresh runs, start to their
+// first own Ask); Cohort is "owner_order": the same owner and standing order
+// (or ad hoc work) in the same workstream. N is how many observations.
+type AfiForecastBasis struct {
+	Kind   string `json:"kind" enum:"run_timings,ask_timings"`
+	Cohort string `json:"cohort"`
+	N      int    `json:"n"`
+}
+
+// AfiForecastMin is how many observations a range needs, as Factory's
+// estimates (EF1) need five finished jobs.
+const AfiForecastMin = 5
+
+// AfiForecastNoHistory is Reason below AfiForecastMin.
+const AfiForecastNoHistory = "Not enough history yet"
+
+// ForecastOf reads samples into a forecast for a run that started at started.
+func ForecastOf(kind string, started, now time.Time, samples []time.Duration) *AfiForecast {
+	out := &AfiForecast{Estimate: true, Basis: AfiForecastBasis{Kind: kind, Cohort: "owner_order", N: len(samples)}}
+	if len(samples) < AfiForecastMin {
+		out.Reason = AfiForecastNoHistory
+		return out
+	}
+	sorted := slices.Clone(samples)
+	slices.Sort(sorted)
+	at := func(p int) time.Time {
+		t := started.Add(sorted[(len(sorted)-1)*p/100])
+		if t.Before(now) {
+			return now
+		}
+		return t
+	}
+	out.Earliest = at(10).UTC().Format(time.RFC3339)
+	out.Latest = at(90).UTC().Format(time.RFC3339)
+	return out
 }

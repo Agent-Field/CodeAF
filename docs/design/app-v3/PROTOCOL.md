@@ -5973,6 +5973,22 @@ open (needs you + running + up next), `steady` under 12, else `heavy`;
 `behind` when more than 3 failed today or failures are at least a third of
 today's finished, else `mostly_on_track`. The desk words the headline.
 
+With hello `afi_glance_forecast`, a `running` row may carry `done_by` (when the
+task likely finishes) and `asks_by` (when Afi likely first asks), each
+`{estimate: true, earliest?, latest?, reason?, basis: {kind, cohort, n}}`. They
+are read off recorded history, never a model: `kind` `run_timings` is fresh
+runs from start to Done, `ask_timings` is fresh runs from start to their first
+own Ask; `cohort` `owner_order` is the same owner and standing order (or ad hoc
+work) in the same workstream, latest 32. The range is the 10th to the 90th
+percentile added to this run's start and clamped to now (an overdue run reads
+now..now). Below 5 observations `earliest`/`latest` are absent, `reason` is
+"Not enough history yet" and `n` counts what exists. A resumed, answered or
+queued run has no comparable start and carries neither; `asks_by` is only on an
+Afi task that has not asked yet. The engine records a finished fresh run's
+duration from this build on. `likely_next` lists the running rows whose
+`asks_by` has a range, soonest `earliest` first; it is absent when none do. The
+desk labels every forecast as an estimate and shows its basis.
+
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number
 for matching mentions and its successful `synced_at` time.
