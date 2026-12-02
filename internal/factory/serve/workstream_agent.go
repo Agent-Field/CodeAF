@@ -496,31 +496,55 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 	case h.orgModelKey() == "":
 		return false, "The organization has no model key yet. Its operator adds one in Settings › Organizations."
 	}
+	if words := h.limitsCannot(ws, factory.NormalizeHandle(v.Handle), chat); words != "" {
+		return false, words
+	}
+	return true, ""
+}
+
+// localCannot is what stops a turn in a chat run on its person's computer
+// (chat_run_on.go), "" when nothing does: the project's archive and pause and
+// its limits, never the organization's key or runner choice, which that
+// computer does not use. Hello org_chat_run_on_caps.
+func (h *Handler) localCannot(ws factory.OrgWorkstream, person, chat string) string {
+	switch {
+	case ws.ArchivedAt != nil:
+		return workstreamArchivedWords
+	case ws.AgentPause != nil:
+		return "This project's agent is paused. Resume it in People and rules to start new work."
+	}
+	return h.limitsCannot(ws, person, chat)
+}
+
+// limitsCannot is the first of ws's spending limits it has reached, as the
+// pane says it, "" when none is. person and chat name the chat whose own
+// daily cap also counts ("" chat for Afi's pane).
+func (h *Handler) limitsCannot(ws factory.OrgWorkstream, person, chat string) string {
 	if ws.Space {
 		if limit, spent := h.spaceMonth(ws.ID); spent >= limit {
-			return false, spaceAtLimit
+			return spaceAtLimit
 		}
 	}
 	if ws.BudgetUSD != nil {
 		spent, _ := h.config.Store.WorkstreamSpend()
 		if spent[ws.ID] >= *ws.BudgetUSD {
-			return false, "This workstream has spent its budget."
+			return "This workstream has spent its budget."
 		}
 	}
-	if h.chatDayCapHit(ws.ID, factory.NormalizeHandle(v.Handle), chat, 0) {
-		return false, chatAtDayCap
+	if h.chatDayCapHit(ws.ID, person, chat, 0) {
+		return chatAtDayCap
 	}
 	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
 		if errors.Is(err, errProjectMonthlyCap) {
-			return false, errProjectMonthlyCap.Error()
+			return errProjectMonthlyCap.Error()
 		}
-		return false, "The project spending cap could not be checked."
+		return "The project spending cap could not be checked."
 	}
 	if err := h.checkOrgMonthlyCap(0); err != nil {
 		_, words := orgMonthlyCapRefused(err)
-		return false, words
+		return words
 	}
-	return true, ""
+	return ""
 }
 
 // agentWire is person's own conversation with ws's agent, as v reads it.
@@ -554,6 +578,12 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 		out.CanTalk, out.Cannot = false, ""
 	} else {
 		out.Model, out.Effort = h.agentServingModel(ws, v, agentSeat{ws.ID, person, chat})
+	}
+	if out.Cannot == chatRunsElsewhereWords {
+		// Only the computer the chat runs on reads this, and only while the
+		// pane says it may run there.
+		local := h.localCannot(ws, person, chat)
+		out.LocalCannot = &local
 	}
 	return out
 }

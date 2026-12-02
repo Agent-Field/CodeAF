@@ -142,6 +142,10 @@ type OrgWorkstreamAgent struct {
 	// Sees is what this agent reads and cannot reach (hello
 	// workstream_agent_sees); absent from an older server.
 	Sees *api.AgentSees `json:"sees,omitempty"`
+	// LocalCannot is, for a chat run on the caller's own computer, what
+	// stops a turn there ("" when nothing does); absent for any other chat.
+	// Hello org_chat_run_on_caps.
+	LocalCannot *string `json:"local_cannot,omitempty"`
 }
 
 // withFactoryOrgAgentModelFeature announces that factory.org_workstream_agent

@@ -154,6 +154,11 @@ type WorkstreamAgent struct {
 	// reads and what it cannot, so a screen never guesses (hello
 	// workstream_agent_sees).
 	Sees AgentSees `json:"sees"`
+	// LocalCannot is, for a chat run on its person's computer (Cannot is
+	// the runs-elsewhere sentence), what stops a turn there: the project's
+	// archive, pause or a spending limit it reached, "" when nothing does.
+	// Absent for every other chat. Hello org_chat_run_on_caps.
+	LocalCannot *string `json:"local_cannot,omitempty"`
 }
 
 // AgentSees names what a workstream's agent reads (Reads) and what is out of

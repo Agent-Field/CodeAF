@@ -75,6 +75,7 @@ func (h *Handler) chatRoutes() {
 	h.route("/v1/workstreams/{id}/chats/{chat}/always-on", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOn})
 	h.route("/v1/workstreams/{id}/chats/{chat}/always-off", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOff})
 	h.route("/v1/workstreams/{id}/chats/{chat}/crew", map[string]http.HandlerFunc{http.MethodPost: h.bringChatHelpers})
+	h.route("/v1/workstreams/{id}/chats/{chat}/state", map[string]http.HandlerFunc{http.MethodPost: h.setChatRunOnState})
 }
 
 // chatsDir is where person's chats in ws live.
@@ -232,6 +233,9 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 			liveTool = liveChatTool(agent)
 		}
 		h.agentDesk.mu.Unlock()
+		if m.RunOn != "" && h.runOnWorking(agentSeat{ws, person, e.Name()}) {
+			state = api.AgentWorking
+		}
 		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD, Model: m.Model, RunOn: m.RunOn, Parts: parts(m)}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}

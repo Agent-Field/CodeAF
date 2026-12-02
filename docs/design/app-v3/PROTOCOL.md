@@ -8032,3 +8032,49 @@ Entries for hello words added by lane w4. Append below this line only.
   own model. A part with no model is left out, and `parts` is absent when no
   part has one. A server chat keeps no git branch (it works in the
   workstream's files), so rows carry no branch.
+- Hello `org_chat_run_on_caps`: for a chat with `run_on` whose `cannot` is
+  the runs-on-your-computer sentence, `factory.org_workstream_agent` also
+  answers `local_cannot`: what still stops a turn on that computer, `""` when
+  nothing does. It is the project's archive or pause, the space's monthly
+  limit, the workstream's budget, the project's monthly cap or the
+  organization's monthly cap, each in the pane's own words; the
+  organization's model key and runner choice are left out, since that
+  computer uses neither. It is absent for every other chat (and whenever
+  `cannot` reads anything else), so a computer that does not see it does not
+  run the turn.
+- Hello `org_chat_local_turns` (announced once local turns run end to end,
+  spend posted included; the desk shows "This computer" only then):
+  `factory.org_chat_local_send {connection, id,
+  chat, text, approval?}` runs one turn of a `run_on` chat on this engine,
+  with the person's own model key and the chat's `model` (this computer's
+  default when the chat names none). Before every quote and every run the
+  engine reads the chat from `factory.org_workstream_chats` and its pane from
+  `factory.org_workstream_agent`, and runs nothing unless the chat's `run_on`
+  is `runner:<this computer's runner id>`, `cannot` is exactly `This chat
+  runs on your computer. Open it there to talk to it.` and `local_cannot`
+  (`org_chat_run_on_caps`) is present and `""`; otherwise it answers
+  `conflict` with the server's sentence (a missing `local_cannot` asks to
+  update the server). Without `approval` it answers `{estimate: {usd,
+  approval, expires_at}}`, priced as `chats.start` prices a first turn (an
+  OpenRouter model with an enforceable ceiling); the same message with that
+  approval, within two minutes and once, answers `{agent}`: the local agent
+  the chat's turns run in, kept per chat, so the conversation's lines stay
+  on this computer. A higher price at run time answers `conflict` (get a new
+  estimate), and the turn is held to the estimate by the provider's quote
+  ceiling; an approval is never let through twice. What the turn spends is
+  posted as each model call settles, through `POST
+  /v1/workstreams/{id}/spend` (`factory.org_workstream_spend`) in the
+  caller's name with `chat` and `Idempotency-Key: <approval>-<n>`, retried
+  under the same key, so the workstream's budget, the space's limit and the
+  monthly caps count it.
+- Hello `org_chat_run_on_state`: `factory.org_chat_state_set {connection, id,
+  chat, state}` (`POST /v1/workstreams/{id}/chats/{chat}/state {state}`) is a
+  `run_on` chat's computer saying it is `working` or `idle`. The answer is
+  `{state, ttl_s}`: a `working` lasts `ttl_s` seconds (90) unless said again,
+  then lapses to `idle`, so a computer that sleeps mid-turn stops reading as
+  working. While it lasts, the chat's row in `factory.org_workstream_chats`
+  (and others' rows of it, where they may see it) reads `state: "working"`.
+  Only the chat's own person may say it (anyone else's call answers 404, as
+  the chat is private), a caller who cannot edit the workstream answers 403,
+  a chat on the server answers 409, and any other state answers 422. It is
+  kept in memory only.
