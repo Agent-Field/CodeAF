@@ -58,14 +58,18 @@ type SpendReportParams struct {
 // subject. day is the day the ledger stored on the line. root is present only
 // on a task cell, because a task id alone repeats in every conversation.
 type SpendReportCell struct {
-	LibraryActivity string   `json:"library_activity,omitempty" enum:"learning,answers,unspecified"`
-	Day             string   `json:"day"`
-	Model           string   `json:"model,omitempty"`
-	Kind            string   `json:"kind,omitempty" enum:"agent,task,automation"`
-	Subject         string   `json:"subject,omitempty"`
-	Root            string   `json:"root,omitempty"`
-	Session         string   `json:"session,omitempty"`
-	Agent           string   `json:"agent,omitempty"`
+	LibraryActivity string `json:"library_activity,omitempty" enum:"learning,answers,unspecified"`
+	Day             string `json:"day"`
+	Model           string `json:"model,omitempty"`
+	Kind            string `json:"kind,omitempty" enum:"agent,task,automation"`
+	Subject         string `json:"subject,omitempty"`
+	Root            string `json:"root,omitempty"`
+	Session         string `json:"session,omitempty"`
+	Agent           string `json:"agent,omitempty"`
+	// Workstream is the project the cell's conversation is marked with (a
+	// task cell's by its root); absent when unmarked. Hello
+	// spend.report_workstream.
+	Workstream      string   `json:"workstream,omitempty"`
 	Records         int      `json:"records"`
 	Calls           int      `json:"calls"`
 	TokensIn        int64    `json:"tokens_in"`

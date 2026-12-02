@@ -41,6 +41,10 @@ const FeatureCrewsMessages = "crews.messages"
 // the conversation's project mark as workstream.
 const FeatureSpendLedgerWorkstream = "spend.ledger_workstream"
 
+// FeatureSpendReportWorkstream names an engine whose spend.report cells carry
+// workstream, so a Project breakdown groups cells by it.
+const FeatureSpendReportWorkstream = "spend.report_workstream"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
@@ -54,6 +58,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(SpendLedgerer); ok {
 		hello = withFeature(hello, FeatureSpendLedgerWorkstream)
+	}
+	if _, ok := e.(SpendReporter); ok {
+		hello = withFeature(hello, FeatureSpendReportWorkstream)
 	}
 	if _, ok := e.(Crewer); ok {
 		hello = withFeature(hello, FeatureCrewsMessages)

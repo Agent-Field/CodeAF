@@ -522,3 +522,19 @@ func TestAppLedgerRowWorkstream(t *testing.T) {
 		t.Fatalf("asked %d times, want 2 (cached)", asked)
 	}
 }
+
+// Report cells carry the same project mark as ledger rows.
+func TestAppReportWorkstreams(t *testing.T) {
+	namer := &appLedgerNamer{placed: func(id string) string {
+		if id == "c1" {
+			return "ws-1"
+		}
+		return ""
+	}}
+	from := []session.UsageReportCell{{Kind: session.SubjectTask, Subject: "2", Root: "c1"}, {Kind: session.SubjectConversation, Subject: "c2"}}
+	cells := make([]appwire.SpendReportCell, len(from))
+	appReportWorkstreams(cells, from, namer)
+	if cells[0].Workstream != "ws-1" || cells[1].Workstream != "" {
+		t.Fatalf("cells = %+v", cells)
+	}
+}
