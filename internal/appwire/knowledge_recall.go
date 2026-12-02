@@ -26,6 +26,10 @@ const FeatureKnowledgeAlsoFromChats = "knowledge.also_from_chats"
 // saved page in Review, and answers accepted.
 const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
 
+// FeatureKnowledgeRecallShortOf: an abstained knowledge.recall or
+// org.library.recall answer may carry short_of {page, why}.
+const FeatureKnowledgeRecallShortOf = "knowledge.recall_short_of"
+
 type RecallScope = knowledge.RecallScope
 type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval

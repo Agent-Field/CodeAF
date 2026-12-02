@@ -5441,6 +5441,12 @@ both. If the edit left the page outside Review (in conflict, or no longer
 learned), the edit still stands, and the answer has no `accepted` and the saved
 revision.
 
+Hello feature `knowledge.recall_short_of`: an abstained `knowledge.recall` or
+`org.library.recall` answer may carry `short_of: {page, why}`, the chosen page
+that came closest and one sentence (at most 240 characters) on what it lacks for
+the question. The same quoted model call writes it, with no extra charge. It is
+kept only when `page` is one of the chosen pages; otherwise it is absent.
+
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the
 answer words that the citation supports. `start` and `end` count UTF-16 code

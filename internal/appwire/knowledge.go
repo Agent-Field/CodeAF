@@ -168,6 +168,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeLinkCounts)
 		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
 		h = withFeature(h, FeatureKnowledgeEditAccept)
+		h = withFeature(h, FeatureKnowledgeRecallShortOf)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)
