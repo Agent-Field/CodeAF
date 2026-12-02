@@ -631,6 +631,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_lead_set` | `in.OrgTeamLeadParams` | `OrgTeam` |
 | `factory.team_intake_set` | `in.OrgTeamIntakeParams` | `OrgTeam` |
 | `factory.team_request` | `in.OrgTeamRequestParams` | `OrgRequestSent` |
+| `factory.team_order_runs` | `in.OrgTeamOrderRunsParams` | `OrgTeamOrderRuns` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -1102,6 +1103,11 @@ included, ends it, so it is absent for a reachable factory. It is the engine's
 own record of its own requests, kept in memory: a relaunch starts clean. The
 engine retries nothing by itself, so there is no next-attempt time: the
 client's next read is the next attempt.
+Hello feature `org_agents.model` adds optional `model` to each
+`factory.org_agents` item (and the agent returned by new, set and roster): the
+model that agent's chats run on, which is the organization's one model on its
+server, the same for every role. Absent when the server cannot run agents (no
+runner, or the operator has not added a model key).
 
 Reference summaries read existing caller-visible facts for `task`, `decision`,
 `person`, `workstream`, `page`, `file`, `library_page`, `agent`, `chat`,
@@ -3256,8 +3262,8 @@ $1.50 · stopped by the factory's rule`, and it is back in Backlog, stopped, wit
 no cap question. Jobs on leased runners still ask unless hello also carries
 `factory.rules_at_budget_leased`: then a leased job the server finds at its budget,
 when it is pulled or when its runner reports, is stopped the same way, with the
-same log line, and its lease is withdrawn, even if its runner had parked on the
-cap question.
+same log line, and its lease ends as a person's Stop ends it (the runner lets
+go), even if its runner had parked on the cap question.
 Hello feature `factory.rules_merge`: `factory.rules` carries `rules.merge:
 {off?, approvals?, checks?, max_files?}`, the factory's conditions on merging by
 itself, and `factory.rules_set` takes `merge` (omitted keeps them, `{}` clears
@@ -3366,6 +3372,18 @@ the rule then decides on the job alone. A ticket's labels and words never say
 it matched. A query Jira refuses finds nothing. A ticket read before the rule
 existed matches once Jira changes it and the read takes it again. The query's
 spacing does not matter.
+With the feature `factory.route_team`, a rule's `then` may name `team`, a
+team id: a verified ticket the rule matches (owner or collaborator trust, as
+its source says) becomes one `factory.team_request` into that team's intake
+workstream, owned by the team's receiver, with `came_from {kind: "factory",
+name: <source>, issue: <source ref or URL>}`, and the job starts nothing. The
+job then carries `TeamRequest {team, ws, task, at}` and is sent once. Such a
+rule names no `repo`, `pipeline` or `run_on` (`bad_params`); on a team server
+`factory.routes_set` refuses a team the organization does not keep
+(`routing rule <name>: there is no team <id>`). A stranger's ticket is refused
+on the job (`routing rule <name>: only a verified ticket is sent to a team`),
+as is one whose team takes no requests or whose intake is full; the activity
+row says `routing rule <name> · sent to <workstream>'s requests`.
 
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
@@ -4943,6 +4961,11 @@ server. It carries the name, instructions, model and portable dials.
 The local folder and crew assignments stay private. Repeating an
 identical share returns the existing shared role. Pass `connection`
 to start a Personal chat using a shared role.
+
+Under hello `roles.posture_block`, a role's saved `posture` may also be `deny`
+(Block): `roles.create` and `roles.update` take it, and `roles.start` sets the new
+chat to it before the first turn, so every call the rules do not name is refused.
+`agents.set_approval_posture` and `agents.create` still refuse `deny`.
 
 Hello word `roles.build` announces the drafting flow. Estimating does
 not send a model request. The router estimate uses its highest published
@@ -6620,6 +6643,13 @@ claim start, so the desk keeps its sentence-mark fallback.
 Hello feature `knowledge.recall_pages_read` adds `pages_read` to each
 `knowledge.recall` and `org.library.recall` answer: how many distinct pages the
 model was given to read, whether it answered or abstained ("Read 46 pages").
+Hello feature `knowledge.learned_at` adds optional `learned_at` to each
+`knowledge.snapshot` page head and to `knowledge.read`: when a publication last
+changed what learning wrote on the page (UTC RFC 3339, fixed width). Publishing
+the same words keeps it; a person's edit does not move it. Absent on pages no
+chat taught and on pages unchanged since the engine started recording it. A page
+marked Not right in Review is `review.decision: "not_right"` (the board's
+"reported").
 
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
@@ -7772,6 +7802,26 @@ Entries for hello words added by lane w1. Append below this line only.
   and price check still decide whether the turn may run on it; a model
   they refuse fails the turn with a sentence, and nothing is spent. An
   approved quote keeps the model it was approved on.
+- `factory.rules_at_budget_leased`: the factory's rule `at_budget` `stop`
+  also stops jobs on leased runners. A runner's report that parks its job
+  on the cap question, or a runner looking for work that finds a queued job
+  already past its budget, stops the job instead: its log says
+  `budget of $1 reached · job total $1.50 · stopped by the factory's rule`,
+  it is back in Backlog, stopped, with no cap question, and the runner's
+  lease ends as a person's Stop ends it (the runner lets go). Without this
+  word, jobs on leased runners still ask.
+- `factory.job_team_request`: a job that a routing rule's `team` sent as a
+  request (hello `factory.route_team`) carries `team_request {team, ws,
+  task, at}`: the team, its intake workstream, the task made there and when.
+  It is absent on any other job. It appears on every job read and follows
+  the same visibility rules as the job. Opening the workstream or task still
+  checks the caller's own access there.
+- `factory.job_team_request_name`: `team_request` on `GET /v1/queue` rows
+  and `GET /v1/jobs/{id}` also carries `team_name`, the team's display name
+  read from the organization's teams at read time (one teams read per list).
+  It is absent when the team has since been deleted. Team names are already
+  readable by every member (`GET /v1/teams`), so the name reveals nothing
+  more than the caller could read.
 
 ### big-work3 lane w2
 
@@ -7784,11 +7834,46 @@ Entries for hello words added by lane w2. Append below this line only.
   both the order's maker and the person who started the run. Private, archived
   and personal-space projects are left out. It is read-only. Other runs and
   chats do not get it. No wire method changes.
+- Hello `afi_planning_chat_model`. `POST /v1/workstreams/{id}/agent/planning-quote`
+  with `chat` naming a chat made on a model (`org_chat_model`) prices the quote
+  on that chat's model, and the answer's `model` is it. The approved turn runs
+  on it. Otherwise the quote uses the person's planning model as before, and
+  `409 Choose a planning model first` comes back when neither is set. The quote
+  is still shown and approved before any spend. No shape changes.
+- Hello `org_team_order_runs`. `factory.team_order_runs {connection, team,
+  limit?}` reads `GET /v1/teams/{id}/order-runs?limit=N` (1 to 100, 20 when
+  absent). It answers `{team, orders, runs}`. `orders` are the standing orders
+  (the `factory.org_workstream_orders` row shape) kept in the projects the team
+  owns or is shared on. `runs` are their newest runs, newest first: `[{ws,
+  ws_name, order_id, order_title, run, task, title, state, created_at,
+  done_at?}]`, one per run's task, read and answered through the task methods.
+  Only the team's members and the operator read it (403 for anyone else and
+  for agent calls; 404 for an unknown team). Each project must also be one the
+  caller may see; private, archived and personal-space projects and hidden
+  tasks are left out. It is read-only.
 
 ### big-work3 lane w3
 
 Entries for hello words added by lane w3. Append below this line only.
+- Hello `org_team_intake_lead`: `factory.team_intake_set` (`PUT
+  /v1/teams/{id}/intake`) also answers the signed-in person who is that team's
+  `lead`, for that team only; anyone else, an agent or a worker, gets 403. The
+  operator still sets any team's intake. Naming no lead (`factory.team_lead_set`
+  with `""`) or removing the lead from the team takes the grant back; the lead is
+  checked again as the change saves. Every intake change lands in the record as
+  `team_changed` "set team intake" with the person who made it; a lead's reads
+  "as team lead" and is not marked operator. "set team lead" now lands too. Every
+  other team change stays operator only.
 
 ### big-work3 lane w4
 
 Entries for hello words added by lane w4. Append below this line only.
+- Hello `factory.pipeline_step_stats`: `factory.pipeline` may carry
+  `pipeline.step_stats_days` (30) and `pipeline.step_stats: [{step, runs,
+  passed, failed, cost_usd, median_ms?}]`, sorted by step name. A run is one
+  of that step's records on this repository's jobs the caller may see that
+  ended done or failed in the last 30 days; skipped and running steps are not
+  counted. `passed` counts done, `failed` counts failed, `cost_usd` sums their
+  spend and `median_ms` is the median length of a run's latest round (absent
+  when none kept its start). A factory that predates it leaves both absent;
+  an empty window leaves `step_stats` absent beside `step_stats_days`.

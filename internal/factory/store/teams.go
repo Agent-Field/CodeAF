@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // teamsFile keeps the organization's teams beside its go-ahead policies. It is
@@ -103,4 +105,42 @@ func (st *Store) ChangeTeams(change func(*[]Team) error) error {
 		}
 		return writeAtomic(filepath.Join(st.root, teamsFile), append(raw, '\n'))
 	})
+}
+
+// ErrTeamTakesNothing is a team with no intake, or whose intake workstream
+// was archived or moved to another owner since it was named.
+var ErrTeamTakesNothing = errors.New("this team takes no requests")
+
+// TeamIntakeTarget is where a request to team id lands now: its open intake
+// workstream, and who receives it (the named receiver while still a member,
+// else the workstream's own owner of incoming work, else everyone).
+func (st *Store) TeamIntakeTarget(id string) (factory.OrgWorkstream, factory.TaskOwner, error) {
+	teams, err := st.Teams()
+	if err != nil {
+		return factory.OrgWorkstream{}, factory.TaskOwner{}, err
+	}
+	at := slices.IndexFunc(teams, func(t Team) bool { return t.ID == id })
+	if at < 0 || teams[at].Intake == nil {
+		return factory.OrgWorkstream{}, factory.TaskOwner{}, ErrTeamTakesNothing
+	}
+	team := teams[at]
+	ws, ok, err := st.Workstream(team.Intake.Workstream)
+	if err != nil {
+		return factory.OrgWorkstream{}, factory.TaskOwner{}, err
+	}
+	if !ok || ws.ArchivedAt != nil || ws.Space || ws.Owner.Kind != "team" || ws.Owner.ID != id {
+		return factory.OrgWorkstream{}, factory.TaskOwner{}, ErrTeamTakesNothing
+	}
+	ws.ID = team.Intake.Workstream
+	if r := team.Intake.Receiver; r != "" && slices.Contains(team.Members, r) {
+		return ws, factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: r, Name: r}, nil
+	}
+	if o := ws.RulesOrDefault().DefaultOwner; o.Kind == factory.RulesOwnerPerson && o.ID != "" {
+		name := o.Name
+		if name == "" {
+			name = o.ID
+		}
+		return ws, factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: o.ID, Name: name}, nil
+	}
+	return ws, factory.TaskOwner{Kind: factory.TaskOwnerEveryone}, nil
 }

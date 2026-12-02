@@ -263,6 +263,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeAlsoFromChats)
 		h = withFeature(h, FeatureKnowledgeAlsoFromChatsLessons)
 		h = withFeature(h, FeatureKnowledgeRecallShortOf)
+		h = withFeature(h, FeatureKnowledgeLearnedAt)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)

@@ -96,6 +96,7 @@ func (b teamBook) Members(team string) []string {
 // teams are kept, and answer that this server does not provide them without one.
 func (h *Handler) teamRoutes() {
 	h.orgTeamStateRoutes()
+	h.teamOrderRunRoutes()
 	h.route("/v1/teams", map[string]http.HandlerFunc{http.MethodGet: h.listTeams, http.MethodPost: h.createTeam})
 	h.route("/v1/teams/{id}", map[string]http.HandlerFunc{http.MethodPatch: h.renameTeam, http.MethodDelete: h.deleteTeam})
 	h.route("/v1/teams/{id}/members/{handle}", map[string]http.HandlerFunc{http.MethodPut: h.addTeamMember, http.MethodDelete: h.removeTeamMember})

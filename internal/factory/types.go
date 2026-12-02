@@ -856,6 +856,10 @@ type Item struct {
 	// says so is written once, not once a pass, and cleared when a rule
 	// applies. Empty is nothing refused.
 	RouteRefused string `json:",omitempty"`
+	// TeamRequest is the request a routing rule's `team` sent this item as,
+	// into that team's intake; nil when none was. It is kept so a ticket is
+	// sent once, however many passes read it.
+	TeamRequest *TeamRequested `json:",omitempty"`
 	// RepoSetBy is the handle of the person who gave this job its repository
 	// (factory.job_set_repo), empty when its source or a rule did. A PERSON'S
 	// REPOSITORY WINS over a routing rule's, as a person's priority mark wins
@@ -1494,4 +1498,13 @@ type ManagerAnswer struct {
 	Round      int
 	Chat       string
 	At         time.Time
+}
+
+// TeamRequested is where a routing rule sent an item as a team request: the
+// team, its intake workstream and the task made there.
+type TeamRequested struct {
+	Team string    `json:"team"`
+	WS   string    `json:"ws"`
+	Task string    `json:"task"`
+	At   time.Time `json:"at"`
 }

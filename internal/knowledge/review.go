@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"time"
@@ -151,4 +152,34 @@ func (v *Vault) ReviewPages(request ReviewRequest) (ReviewResult, error) {
 		return nil
 	})
 	return result, err
+}
+
+// learnedAtLayout is fixed width, so learned_at times sort as text.
+const learnedAtLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
+// learnedAt is the learned_at a publication stores for p: now when learning
+// changed the page's learned words since the stored payload (prior), else the
+// stored time. A person's edit is not learning, so the edit itself, and a
+// human-edited page's words, move it only when their evidence changes.
+func learnedAt(p Page, prior string, present bool, now string) string {
+	if !LearnedFromChats(p) {
+		return ""
+	}
+	if !present {
+		return now
+	}
+	var before Page
+	if json.Unmarshal([]byte(prior), &before) != nil {
+		return now
+	}
+	learned := func(page Page) string {
+		if page.HumanEdited {
+			return evidenceFingerprint(page.Evidence)
+		}
+		return reviewFingerprint(page)
+	}
+	if before.HumanEdited != p.HumanEdited || learned(before) == learned(p) {
+		return before.LearnedAt
+	}
+	return now
 }

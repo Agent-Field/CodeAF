@@ -45,6 +45,11 @@ const FeatureFactoryRouteJiraProjects = "factory.route_jira_projects"
 // the factory's Jira read recorded on the job ([route.Match.JiraJQL]).
 const FeatureFactoryRouteJiraJQL = "factory.route_jira_jql"
 
+// FeatureFactoryRouteTeam is announced beside [FeatureFactoryRoutes] when a
+// rule's then may name team: a verified ticket it matches becomes one request
+// in that team's intake and starts nothing ([route.Action.Team]).
+const FeatureFactoryRouteTeam = "factory.route_team"
+
 // FactoryRoutes is the read: the connection and the table as the factory
 // keeps it (`[]` when empty), with changed_by and changed_at when it was ever
 // written.
@@ -134,6 +139,7 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryRouteRunOn)
 		hello = withFeature(hello, FeatureFactoryRouteJiraProjects)
 		hello = withFeature(hello, FeatureFactoryRouteJiraJQL)
+		hello = withFeature(hello, FeatureFactoryRouteTeam)
 	}
 	return hello
 }

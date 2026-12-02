@@ -74,6 +74,12 @@ type Action struct {
 	// needs no repository, and runs exactly as a job filed with run_on does.
 	// A rule that names one names no pipeline.
 	RunOn string `json:"run_on,omitempty" yaml:"run_on,omitempty"`
+	// Team is an organization team's id: a matched job is sent as a request
+	// into that team's intake (its owned workstream, to its receiver) and
+	// starts nothing. Only a verified ticket is sent ([factory.Item.RefusesWrite]
+	// refuses a stranger's). A rule that names one names no repository,
+	// pipeline or AgentField agent.
+	Team string `json:"team,omitempty" yaml:"team,omitempty"`
 }
 
 // Rule is one line of the routing table.

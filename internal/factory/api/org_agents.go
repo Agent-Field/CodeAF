@@ -23,8 +23,12 @@ type OrgAgent struct {
 	Workstreams []string `json:"workstreams,omitempty"`
 	// Uses is how many chats anyone started with it; UsedAt is when the
 	// caller last did (hello org_agent_uses).
-	Uses      int    `json:"uses,omitempty"`
-	UsedAt    string `json:"used_at,omitempty"`
+	Uses   int    `json:"uses,omitempty"`
+	UsedAt string `json:"used_at,omitempty"`
+	// Model is the model this agent's chats run on: the organization's one
+	// model on this server, the same for every role. Absent when the server
+	// cannot run agents (no runner or no key).
+	Model     string `json:"model,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 }

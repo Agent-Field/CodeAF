@@ -1,8 +1,10 @@
 package serve
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -284,5 +286,24 @@ func TestAnAgentCountsItsChatsAndTellsEachPersonTheirOwnLastUse(t *testing.T) {
 	}
 	if a := o.agents(t, "owner")["Reviewer"]; a.Uses != 2 || a.UsedAt != "" {
 		t.Fatalf("the operator, who never used it, reads %+v", a)
+	}
+}
+
+// AN AGENT SAYS THE MODEL ITS CHATS RUN ON: the organization's one model on
+// this server, the same for every role. A server that cannot run agents (no
+// runner, or no key) names none rather than one it would not use.
+func TestAnAgentSaysTheModelItsChatsRunOn(t *testing.T) {
+	o := newWSOrg(t)
+	o.h.config.AfiBriefModel = func() string { return "vendor/picked" }
+	o.agent(t, "santosh", "Copywriter", "Write short, plain launch copy.")
+	if got := o.agents(t, "santosh")["Copywriter"].Model; got != "" {
+		t.Fatalf("a server with no runner names model %q", got)
+	}
+	o.h.config.WorkstreamAgent = func(context.Context, AgentTurn) (AgentTurnEnd, error) { return AgentTurnEnd{}, nil }
+	if _, err := o.st.SetOrgKey("openrouter", testOrgKey, "owner", o.h.clock().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.agents(t, "santosh")["Copywriter"].Model; got != "vendor/picked" {
+		t.Fatalf("model = %q, want the organization's", got)
 	}
 }

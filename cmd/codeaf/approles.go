@@ -60,7 +60,7 @@ func (b *appBackend) checkedRoleSetup(set appwire.RoleSetup) (appwire.RoleSetup,
 		set.Effort = level.String()
 	}
 	if set.Posture != "" {
-		set.Posture, _ = appwire.AppApprovalPosture(set.Posture)
+		set.Posture, _ = appwire.RolePosture(set.Posture)
 	}
 	if len(set.Skills) > 0 {
 		known := map[string]string{}

@@ -76,6 +76,9 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 			}
 		}
 		h.Links = len(linked)
+		if h.LearnedAt == "" {
+			h.LearnedAt = p.LearnedAt
+		}
 		for _, e := range p.Evidence {
 			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil {
 				previous, _ := time.Parse(time.RFC3339Nano, h.UpdatedAt)

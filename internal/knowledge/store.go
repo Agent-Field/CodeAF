@@ -599,12 +599,14 @@ func storePages(tx *sql.Tx, pages []Page) error {
 		delete(indexed, prior.rowID)
 	}
 	liveRows := make(map[int64]bool, len(pages))
+	learnedNow := time.Now().UTC().Format(learnedAtLayout)
 	for _, p := range pages {
+		prior, present := existing[p.ID]
+		p.LearnedAt = learnedAt(p, prior.payload, present, learnedNow)
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return err
 		}
-		prior, present := existing[p.ID]
 		rowID := prior.rowID
 		changed := !present || prior.payload != string(raw)
 		if changed {

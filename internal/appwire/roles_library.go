@@ -2,9 +2,11 @@ package appwire
 
 import (
 	"math"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 const FeatureRoleLibrary = "roles.library"
@@ -46,6 +48,23 @@ const RoleSkillsMost = 32
 // them on in the new chat. It is the same feature as roles.skills, kept as a
 // second hello word for clients that ask for it by this name.
 const FeatureRoleSkills = "role_skills"
+
+// FeatureRolePostureBlock says a role's saved posture may be "deny" (Block):
+// a chat started from it refuses every call the rules do not name, before its
+// first turn. A chat's own dial (agents.set_approval_posture) still refuses it.
+const FeatureRolePostureBlock = "roles.posture_block"
+
+// RolePosture is a posture a role may save, spelled the engine's way: the
+// words a chat's dial takes, plus deny. Block is stricter than any of them.
+func RolePosture(word string) (string, bool) {
+	if posture, ok := AppApprovalPosture(word); ok {
+		return posture, true
+	}
+	if posture := strings.ToLower(strings.TrimSpace(word)); posture == session.PostureDeny {
+		return posture, true
+	}
+	return "", false
+}
 
 type RoleCreate struct {
 	Name         string `json:"name"`
@@ -100,6 +119,7 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureRoleHistoryReason)
 		h = withFeature(h, FeatureRoleSkills)
 		h = withFeature(h, FeatureRoleChats)
+		h = withFeature(h, FeatureRolePostureBlock)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)
@@ -118,7 +138,7 @@ func (s RoleSetup) Check() error {
 		}
 	}
 	if s.Posture != "" {
-		if _, ok := AppApprovalPosture(s.Posture); !ok {
+		if _, ok := RolePosture(s.Posture); !ok {
 			return Errorf(CodeBadParams, "choose a valid approval posture")
 		}
 	}

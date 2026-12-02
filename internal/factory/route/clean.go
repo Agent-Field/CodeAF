@@ -101,7 +101,10 @@ func cleanRule(r Rule) (Rule, error) {
 		return r, fmt.Errorf("when ask is one line of at most %d characters", MaxAskLen)
 	}
 	t := &r.Then
-	t.Repo, t.Pipeline, t.RunOn = strings.TrimSpace(t.Repo), strings.TrimSpace(t.Pipeline), strings.TrimSpace(t.RunOn)
+	t.Repo, t.Pipeline, t.RunOn, t.Team = strings.TrimSpace(t.Repo), strings.TrimSpace(t.Pipeline), strings.TrimSpace(t.RunOn), strings.TrimSpace(t.Team)
+	if t.Team != "" && (t.Repo != "" || t.Pipeline != "" || t.RunOn != "") {
+		return r, fmt.Errorf("then team sends the job to a team's requests, so it names no repo, pipeline or run_on")
+	}
 	t.Priority = strings.ToLower(strings.TrimSpace(t.Priority))
 	t.Start = Start(strings.ToLower(strings.TrimSpace(string(t.Start))))
 	if t.Repo != "" {

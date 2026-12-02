@@ -78,6 +78,9 @@ func (h *Handler) orgAgentWire(v Viewer, a factory.OrgAgent, all factory.OrgWork
 	if at, ok := a.UsedAt[v.Handle]; ok && v.Handle != "" {
 		out.UsedAt = at.UTC().Format(time.RFC3339Nano)
 	}
+	if h.serverAgentServed() && h.config.AfiBriefModel != nil {
+		out.Model = h.config.AfiBriefModel()
+	}
 	if out.Mine {
 		for _, ws := range all {
 			if ws.ArchivedAt != nil {

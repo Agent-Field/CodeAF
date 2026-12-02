@@ -116,6 +116,11 @@ type Page struct {
 	Evidence             []Evidence   `json:"evidence,omitempty"`
 	NeedsEditorialUpdate bool         `json:"needs_editorial_update"`
 	LearningState        string       `json:"learning_state"`
+	// LearnedAt is when a publication last changed what learning wrote on
+	// this page (UTC, fixed-width RFC 3339). Absent on pages no chat taught
+	// and on pages not changed since this was first recorded. Hello
+	// knowledge.learned_at.
+	LearnedAt string `json:"learned_at,omitempty"`
 }
 type Snapshot struct {
 	Collections []Collection

@@ -405,6 +405,26 @@ type Pipeline struct {
 	// the built-in steps, each once with where it came from: what "Pick the
 	// pipeline" offers. Absent from a factory that predates the library.
 	Pipelines []PipelineChoice `json:"pipelines,omitempty"`
+	// StepStats is how each step did on this repository's jobs over the last
+	// StepStatsDays days (pipeline read only); absent from an older factory.
+	StepStats     []StepStat `json:"step_stats,omitempty"`
+	StepStatsDays int        `json:"step_stats_days,omitempty"`
+}
+
+// StepStatsWindow is how far back a pipeline read's step stats look.
+const StepStatsWindow = 30
+
+// StepStat is one step's runs that ended in the window: done or failed, never
+// skipped. Passed counts done, Failed counts failed, CostUSD sums what they
+// spent and MedianMS is how long one round took at the median (absent when no
+// run kept its start).
+type StepStat struct {
+	Step     string  `json:"step"`
+	Runs     int     `json:"runs"`
+	Passed   int     `json:"passed"`
+	Failed   int     `json:"failed"`
+	CostUSD  float64 `json:"cost_usd"`
+	MedianMS int64   `json:"median_ms,omitempty"`
 }
 
 // MergeBlock is a pipeline's merge settings on the wire.
@@ -526,6 +546,24 @@ type JobReadSize struct {
 	From  string `json:"from" jsonschema:"enum=read,enum=diff"`
 }
 
+// JobTeamRequest is a job's [factory.TeamRequested] as read: the stored
+// request plus the team's display name, resolved at read time from the
+// organization's teams (absent when the team is gone or unnamed).
+type JobTeamRequest struct {
+	factory.TeamRequested
+	TeamName string `json:"team_name,omitempty"`
+}
+
+// NameTeamRequests sets team_name on every job's team_request from names
+// (team id to display name), read once for the whole list.
+func NameTeamRequests(jobs []Job, names map[string]string) {
+	for i := range jobs {
+		if tr := jobs[i].TeamRequest; tr != nil {
+			tr.TeamName = names[tr.Team]
+		}
+	}
+}
+
 // Job is one unit of work on the floor (code: [factory.Item]).
 type Job struct {
 	// QueuePosition is the one-based position in the stored scheduler order
@@ -536,6 +574,12 @@ type Job struct {
 	UnassignedIntake bool `json:"unassigned_intake,omitempty"`
 	// RouteRefusal is the most recent routing refusal still kept on this job.
 	RouteRefusal string `json:"route_refusal,omitempty"`
+	// TeamRequest is where a routing rule's team sent this job as a request
+	// ([factory.Item.TeamRequest]): the team, its intake workstream and the
+	// task made there; absent on a job no rule sent to a team. Announced by
+	// hello feature factory.job_team_request; its team_name by
+	// factory.job_team_request_name.
+	TeamRequest *JobTeamRequest `json:"team_request,omitempty"`
 
 	// Group and Milestone are opaque labels supplied at creation.
 	Group     string `json:"group,omitempty"`
