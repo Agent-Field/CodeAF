@@ -222,11 +222,7 @@ func (c *Connection) statusLocked() Status {
 	}
 	meta, _ := c.Store.SourceMeta(Source)
 	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads, Refused: meta.Refused}
-	st := Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
-	if settings.Moves != nil {
-		st.Moves = *settings.Moves
-	}
-	return st
+	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
 }
 
 // Feed is the feed over the kept connection, and false when the factory is
