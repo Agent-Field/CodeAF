@@ -899,6 +899,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.pipeline` | `in.FactoryRepoParams` | `FactoryPipeline` |
 | `factory.pipeline_copy_clear` | `in.FactoryPipelineCopyClearParams` | `FactoryPipelineCopyDone` |
 | `factory.pipeline_copy_set` | `in.FactoryPipelineCopySetParams` | `FactoryPipelineCopyDone` |
+| `factory.pipeline_last_change` | `in.FactoryPipelineLastChangeParams` | `FactoryPipelineLastChange` |
 | `factory.pipeline_pr` | `in.FactoryPipelinePRParams` | `FactoryPipelinePRDone` |
 | `factory.pipeline_prs` | `in.FactoryPipelinePRsParams` | `FactoryPipelinePRs` |
 | `factory.pipeline_preview` | `in.FactoryPipelinePreviewParams` | `FactoryPipelinePreview` |
@@ -3063,6 +3064,18 @@ saying what was read; `factory.pipeline_preview` takes that `base_sha`, and
 `ref` answers no `ref` or `pr`. An engine without the feature refuses `ref` as
 an unknown field; a factory older than the read refuses it, and the engine says
 the factory cannot read a pull request.
+
+An engine whose hello carries the feature `factory.pipeline_last_change` serves
+`factory.pipeline_last_change {factory, repo}` (F08a, the Pipelines Changed
+column): who last changed the repository's `.codeaf/factory.yaml` on its default
+branch, and when. The factory reads the newest commit GitHub lists for that one
+path, once, with the caller's own GitHub credential
+(`GET /v1/repos/{owner}/{repo}/pipeline/last-change`), and writes nothing. The
+answer is `{factory, repo, path, state, sha?, by?, by_name?, at?}`: `state`
+`file` carries the 40-hex `sha`, `by` (the author's GitHub login when GitHub
+links one), `by_name` (the commit's author name, one line) and `at`; `missing`
+says the default branch never held the file and carries nothing else. Failures
+are edit-source's: `github_expired`, `not_found`, `forbidden` or `engine`.
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,
 path?, pattern?, from?, to?, job?}`: one read-only look at the factory's own
