@@ -26,6 +26,10 @@ func init() {
 				hello = withFeature(hello, FeatureFactoryJobTeamRequestName)
 			}
 		}
+		if _, ok := e.(RoleFromChatter); ok {
+			hello = withFeature(hello, FeatureRolesFromChat)
+			hello = withFeature(hello, FeatureRolesFromChatSetup)
+		}
 		return hello
 	})
 }

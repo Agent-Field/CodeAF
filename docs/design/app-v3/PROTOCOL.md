@@ -7868,6 +7868,17 @@ Entries for hello words added by lane w1. Append below this line only.
   It is absent when the team has since been deleted. Team names are already
   readable by every member (`GET /v1/teams`), so the name reveals nothing
   more than the caller could read.
+Under hello `roles.from_chat`, `roles.from_chat {chat}` answers an unsaved
+role draft in the `roles.create` shape. It copies the chat's title as the
+name, and its model, effort, approval posture and folder. Nothing is saved and
+no model is asked. The person writes the instructions and saves the draft with
+`roles.create`.
+
+Under hello `roles.from_chat_setup`, the draft also carries `skills` and
+`budget_usd`. `skills` are the skills attached to the chat now, at most 32,
+with no repeats. `budget_usd` is the chat's own set per-chat limit. A raise
+for today is not copied. A chat that only inherits a limit drafts no
+`budget_usd`. When the chat cannot carry skills, `skills` is left out.
 
 ### big-work3 lane w2
 

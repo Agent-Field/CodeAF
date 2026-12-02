@@ -3,6 +3,10 @@ package appwire
 // FeatureRolesFromChat names an engine that serves roles.from_chat.
 const FeatureRolesFromChat = "roles.from_chat"
 
+// FeatureRolesFromChatSetup says roles.from_chat also carries the chat's
+// attached skills and its own per-chat spend limit (budget_usd).
+const FeatureRolesFromChatSetup = "roles.from_chat_setup"
+
 // RoleFromChatter reads a chat's own setup as an unsaved role draft.
 type RoleFromChatter interface {
 	RoleFromChat(chat string) (RoleCreate, error)
