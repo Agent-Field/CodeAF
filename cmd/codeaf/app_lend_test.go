@@ -519,6 +519,7 @@ func (r *lendRig) askTitled(t *testing.T, want string) appwire.Ask {
 // hold, and lend the NEW agent a resume of the same transcript opens, so that
 // agent's card reaches the person.
 func TestTheOwnersClosingALentStageEndsTheAppViewAndAResumedStageIsLentAgain(t *testing.T) {
+	needWholeFence(t)
 	r := newLendRig(t, "read the ledger again")
 	r.askTitled(t, "read the ledger")
 	if lendWatchers() == 0 {
@@ -579,6 +580,7 @@ func TestTheOwnersClosingALentStageEndsTheAppViewAndAResumedStageIsLentAgain(t *
 // TestAPersonsStopThroughTheLentViewStillReachesTheStage pins the other half of
 // the lend: dropping a view's ENDINGS must not drop the person's own Stop.
 func TestAPersonsStopThroughTheLentViewStillReachesTheStage(t *testing.T) {
+	needWholeFence(t)
 	r := newLendRig(t, "")
 	r.askTitled(t, "read the ledger")
 	if !r.live.TurnRunning() {
@@ -604,6 +606,7 @@ func TestAPersonsStopThroughTheLentViewStillReachesTheStage(t *testing.T) {
 // runner's executor is not exercised. What is real is the maker, the registry,
 // the app's opener and the lent view.
 func TestALentStageKeepsTheFactorysModelPostureAndBudget(t *testing.T) {
+	needWholeFence(t)
 	r := newLendRig(t, "")
 	r.askTitled(t, "read the ledger")
 	model, posture, rail := r.live.Model(), r.live.ResolvedApprovalPosture(), r.live.SpendRail()
@@ -688,6 +691,7 @@ func TestALentStageKeepsTheFactorysModelPostureAndBudget(t *testing.T) {
 // turn, an in-process crew member) takes the path it took before the lend, and
 // is refused as another window's.
 func TestAnAgentThatIsNotAFactoryStageIsNotLent(t *testing.T) {
+	needWholeFence(t)
 	r := newLendRig(t, "")
 	r.askTitled(t, "read the ledger")
 	if err := r.backend.CloseAgent(r.agent); err != nil {
