@@ -120,6 +120,9 @@ type ConversationSpec struct {
 	// Progress receives committed model prose, not tool captions or reasoning.
 	Progress     func(line string)
 	Verification func(*factory.StepVerification)
+	// Copies receives the step's fanned-out copies as the conversation hands
+	// them out as tasks and they end; nil for a step that does not fan out.
+	Copies func(factory.StepCopies)
 }
 
 // Conversation is one open stage conversation.
@@ -301,6 +304,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 		VerifyRepair:      factory.IsCIRepairStage(job.Stage) && (job.Item.FollowUp == nil || job.Item.FollowUp.Kind != "readiness"),
 		Progress:          job.Progress,
 		Verification:      job.Verification,
+		Copies:            job.Copies,
 	}
 	if job.SyncPRBase != nil {
 		spec.SyncPRBase = func(toolCtx context.Context) (string, error) {

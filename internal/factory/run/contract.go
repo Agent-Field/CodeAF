@@ -102,6 +102,10 @@ type Job struct {
 	SyncPRBase func(context.Context) (string, error)
 	// Verification publishes engine-owned running check facts, not chat prose.
 	Verification func(*factory.StepVerification)
+	// Copies records how far a fanned-out step's copies have got, as the
+	// conversation hands them out and they end. Nil for a step that does not
+	// fan out.
+	Copies func(factory.StepCopies)
 	// Spend reports model cost the round incurred, in dollars, as it happens.
 	Spend func(usd float64)
 	// Resume names the conversation a pause cut short (a chat stage's

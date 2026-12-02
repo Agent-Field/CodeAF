@@ -266,6 +266,8 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		captions:             make(chan string, 256),
 		progress:             spec.Progress,
 		verificationProgress: spec.Verification,
+		copies:               spec.Copies,
+		copiesMark:           agent.TaskSeq(),
 		done:                 make(chan struct{}),
 		verification:         verification,
 		closing:              make(chan struct{}),
@@ -287,6 +289,10 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if c.verificationProgress != nil {
 		c.followers.Add(1)
 		guard.Go("factory/stage-check-progress", func() { defer c.followers.Done(); c.watchVerification() })
+	}
+	if c.copies != nil {
+		c.followers.Add(1)
+		guard.Go("factory/stage-copies", func() { defer c.followers.Done(); c.watchCopies() })
 	}
 	c.followers.Add(1)
 	guard.Go("factory/stage-conversation", func() { defer c.followers.Done(); c.follow(events, done) })
@@ -428,12 +434,18 @@ type stageConversation struct {
 	captions             chan string
 	progress             func(string)
 	verificationProgress func(*factory.StepVerification)
-	wakes                <-chan (<-chan session.Event)
-	stopWakes            func()
-	done                 chan struct{}
-	verification         *receiptStageDoor
-	followers            sync.WaitGroup
-	closing              chan struct{}
+
+	// copies and copiesMark relay a fanned-out step's copies: the tasks the
+	// conversation handed out after copiesMark ([watchCopies]).
+	copies     func(factory.StepCopies)
+	copiesMark uint64
+
+	wakes        <-chan (<-chan session.Event)
+	stopWakes    func()
+	done         chan struct{}
+	verification *receiptStageDoor
+	followers    sync.WaitGroup
+	closing      chan struct{}
 
 	mu      sync.Mutex
 	failure error

@@ -76,4 +76,7 @@ type StageReport struct {
 	Result  *StageResult
 	Rounds  []RoundLine
 	Failure *Failure
+	// Copies is how far a fanned-out step's copies have got on the worker;
+	// nil leaves the factory's as it is.
+	Copies *StepCopies
 }

@@ -352,7 +352,12 @@ type Phase struct {
 	RetryModel   string            `json:",omitempty"`
 	Verification *StepVerification `json:",omitempty"`
 	Tasks        int
-	Left         time.Duration
+
+	// Copies is how far the step's fanned-out copies have got ([StepCopies]);
+	// nil when it handed out none.
+	Copies *StepCopies `json:",omitempty"`
+
+	Left time.Duration
 	// Chat and Handle name the stage's conversation when the stage is one:
 	// the room a person walks into from the phase strip.
 	Chat   string

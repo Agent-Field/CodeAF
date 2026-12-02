@@ -1226,6 +1226,10 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			ph.Round = round
 			ph.RoundLimit = limit
 			ph.Verification = nil
+			if before.Round != round {
+				// A new round has handed out no copies yet.
+				ph.Copies = nil
+			}
 			// A ROUND BEGINS WHERE ITS CHAT DOES: a fresh chat is a fresh start,
 			// and a round carrying on in the chat a pause cut short keeps the
 			// start it had (one that never recorded one takes this one).
@@ -2072,6 +2076,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		Progress:     lp.followProgress(c, st, i, round),
 		SyncPRBase:   lp.baseSyncAction(c, it, st, dir),
 		Verification: lp.verificationProgress(c, i, round),
+		Copies:       lp.copiesProgress(c, st, i, round),
 		Spend:        lp.spender(c, st.Name, round),
 		Ask: func(ctx context.Context, q factory.Asked) (string, error) {
 			return lp.inbox(ctx, c, i, stageLabel(st), q)

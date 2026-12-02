@@ -3263,6 +3263,18 @@ same area. It is absent when the job changed no file or only files at the root.
 Each fact below is computed once in the engine (`internal/factory`) and sent on
 every job of `factory.queue` and on `factory.job`; a client draws it and never
 derives it again. All are additive; an engine without the word sends none of
+Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
+{done, total}` while it fans out (a step whose `fanout` is `per-file`,
+`per-finding` or `per-claim`): of the copies the step's conversation handed
+out as tasks in its latest round, `total` it handed out and `done` have
+finished, however each ended (done, failed or unverified; an interrupted copy
+has not finished). The runner records it as copies start and end, so a step
+reads `test ×4 · 3 of 4` as `copies: {done: 3, total: 4}`. It is absent on a
+step that handed out no copy yet, on a step that does not fan out, and on
+steps recorded before the factory kept it; a new round starts without it. A
+worker reports it only to a factory that admits it on the pulled job
+(`step_copies`).
+
 them, which reads as unknown.
 
 - `factory.job_source`:

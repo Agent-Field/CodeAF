@@ -608,6 +608,10 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.Started = step.Started
 	}
 	if step.Round > 0 {
+		if step.Round != ph.Round {
+			// A new round has handed out no copies yet.
+			ph.Copies = nil
+		}
 		ph.Round = step.Round
 	}
 	if step.RoundLimit > 0 {
@@ -643,6 +647,10 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 	factory.KeepAcceptance(ph, accepted)
 	// This snapshot describes the current report, not the result folded above.
 	ph.Verification = step.Verification
+	if step.Copies != nil {
+		c := *step.Copies
+		ph.Copies = &c
+	}
 	if ph.State == factory.PhaseSkipped || ph.State == factory.PhaseDone || ph.State == factory.PhaseFailed || ph.State == factory.PhasePending {
 		ph.Verification = nil
 	}
