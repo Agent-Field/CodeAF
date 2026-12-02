@@ -45,6 +45,10 @@ const FeatureSpendLedgerWorkstream = "spend.ledger_workstream"
 // workstream, so a Project breakdown groups cells by it.
 const FeatureSpendReportWorkstream = "spend.report_workstream"
 
+// FeaturePluginsScopeUsedBy names an engine whose plugins.list rows carry
+// scope and used_by.
+const FeaturePluginsScopeUsedBy = "plugins.scope_used_by"
+
 // FeatureSettingsFollowFocus names an engine whose settings keep follow_focus.
 const FeatureSettingsFollowFocus = "settings.follow_focus"
 
@@ -66,6 +70,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(Plugins); ok {
 		hello = withFeature(hello, FeaturePluginsListCapabilities)
+		hello = withFeature(hello, FeaturePluginsScopeUsedBy)
 	}
 	if _, ok := e.(SpendLedgerer); ok {
 		hello = withFeature(hello, FeatureSpendLedgerWorkstream)

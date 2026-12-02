@@ -221,6 +221,17 @@ func (h managerHub) SetCapabilityState(service, capability string, state connect
 	return h.manager.SetCapabilityState(service, capability, state)
 }
 
+// NoteUse records a connector call this conversation is about to make.
+func (h managerHub) NoteUse(service, chat, folder string, at time.Time) error {
+	return h.manager.NoteUse(service, chat, folder, at)
+}
+
+// useNoter is the optional half of the seam that records connector use; a
+// hub without it (a test's) simply keeps no record.
+type useNoter interface {
+	NoteUse(service, chat, folder string, at time.Time) error
+}
+
 func (h managerHub) ToolCapability(service, tool string) string {
 	return h.manager.ToolCapability(service, tool)
 }

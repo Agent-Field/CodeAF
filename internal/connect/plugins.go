@@ -37,6 +37,13 @@ type Plugin struct {
 	// connector only knows by asking the server). Hello feature
 	// plugins.list_capabilities.
 	Capabilities []PluginCapabilityLine `json:"capabilities,omitempty"`
+	// Scope is who installed the connector: "personal" for every connector
+	// this engine holds (keys and sign-ins live in the person's own profile).
+	// Hello plugins.scope_used_by.
+	Scope string `json:"scope,omitempty" enum:"personal"`
+	// UsedBy is what this computer saw use it: chats, work folders, last use.
+	// Absent when nothing has. Hello plugins.scope_used_by.
+	UsedBy *PluginUse `json:"used_by,omitempty"`
 }
 
 // PluginCapabilityLine is one declared capability on a catalog row.
@@ -120,6 +127,7 @@ func (m *Manager) Plugins() []Plugin {
 		}
 		p := Plugin{ID: s.ID, Name: s.Name, Kind: kind, Category: s.Category, Blurb: PluginBlurb(s.Service), Connected: s.Connected, Account: s.Account, KeyEnv: s.KeyEnv}
 		p.Capabilities = m.capabilityLines(s.ID)
+		p.Scope, p.UsedBy = "personal", m.Use(s.ID)
 		if plug, err := m.plug(s.ID); err == nil {
 			if keyed, ok := plug.(*keyPlug); ok {
 				p.KeyCheckable = keyed.probe.address != ""
