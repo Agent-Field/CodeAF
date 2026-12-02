@@ -6344,6 +6344,10 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   to be told. `factory.spending_set` takes it as a whole replacement object,
   null clears it, and it is a period setting (expect, operator only). A
   repository without a daily cap is `bad_params`; removing a cap removes its
-  alert. A reader who cannot see a repository does not see its alert. The
-  factory keeps the share; telling the operator when today's spend reaches it
-  is not served yet.
+  alert. A reader who cannot see a repository does not see its alert.
+- Under hello `factory.repo_daily_alert_sent`, the factory records the first
+  job write each UTC day that brings a repository's spend placed that day
+  (the cap's own rule) to its alert share, and `factory.spending` carries
+  `alerts_today: [{repo, day, at, spent_usd, cap_usd, pct}]`, today's
+  crossings, filtered to repositories the reader can see. A crossing is
+  recorded once per repository per day.

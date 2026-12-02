@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -33,10 +34,14 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
+		if len(saved.RepoDailyAlertPct) > 0 {
+			saved.AlertsToday, _ = h.config.Store.SpendAlerts(h.clock().UTC().Format(time.DateOnly))
+		}
 		if len(saved.RepoDailyCapsUSD) > 0 && !h.isOperator(r) {
 			if allow, filter := h.repoAccess(r, slices.Collect(maps.Keys(saved.RepoDailyCapsUSD))); filter {
 				maps.DeleteFunc(saved.RepoDailyCapsUSD, func(repo string, _ float64) bool { return !allow[repo] })
 				maps.DeleteFunc(saved.RepoDailyAlertPct, func(repo string, _ int) bool { return !allow[repo] })
+				saved.AlertsToday = slices.DeleteFunc(saved.AlertsToday, func(a factory.SpendAlert) bool { return !allow[a.Repo] })
 			}
 			if h.authFailed(w, r) {
 				return

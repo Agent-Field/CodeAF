@@ -53,6 +53,9 @@ const (
 	// FeatureFactoryRepoDailyAlert: spending carries repo_daily_alert_pct,
 	// and factory.spending_set takes it.
 	FeatureFactoryRepoDailyAlert = "factory.repo_daily_alert"
+	// FeatureFactoryRepoDailyAlertSent: factory.spending carries
+	// alerts_today, the crossings the factory recorded today.
+	FeatureFactoryRepoDailyAlertSent = "factory.repo_daily_alert_sent"
 )
 
 // FactorySpendingValues is the optimistic spending snapshot.
@@ -79,6 +82,9 @@ type FactorySpending struct {
 	// RepoDailyAlertPct is each capped repository's alert share, 1..99
 	// (hello factory.repo_daily_alert).
 	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
+	// AlertsToday are the repositories whose spend reached their alert
+	// share today, UTC (hello factory.repo_daily_alert_sent).
+	AlertsToday []factory.SpendAlert `json:"alerts_today,omitempty"`
 }
 
 // FactorySpendingSetParams is factory.spending_set's params as they travel.
@@ -112,7 +118,7 @@ type FactorySpendingKeeper interface {
 // FactorySpendingOf is one factory's [factory.Spending] as the wire says it.
 func FactorySpendingOf(id string, s factory.Spending) FactorySpending {
 	return FactorySpending{Factory: id, RepoDailyCapsUSD: s.RepoDailyCapsUSD, WeeklyLimitUSD: s.WeeklyLimitUSD, DefaultBudgetUSD: s.DefaultBudgetUSD, AutoStartMaxUSD: s.AutoStartMaxUSD, DefaultModel: s.DefaultModel,
-		RepoDailyAlertPct: s.RepoDailyAlertPct}
+		RepoDailyAlertPct: s.RepoDailyAlertPct, AlertsToday: s.AlertsToday}
 }
 
 func withFactorySpendingFeature(hello Hello, e Engine) Hello {
@@ -120,7 +126,7 @@ func withFactorySpendingFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	if _, ok := e.(FactorySpendingKeeper); ok {
-		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryRepoDailyAlert} {
+		for _, word := range []string{FeatureFactoryDefaultBudget, FeatureFactoryAutoStartCap, FeatureFactoryDefaultModel, FeatureFactoryPeriodSpendCaps, FeatureFactoryRepoDailyAlert, FeatureFactoryRepoDailyAlertSent} {
 			hello = withFeature(hello, word)
 		}
 	}

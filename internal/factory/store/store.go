@@ -577,6 +577,7 @@ func nobodyAsked(factory.Item) bool { return false }
 
 func (st *Store) tellWritten(before, after factory.Item) {
 	st.noteFirstRun(before, after)
+	st.noteSpendAlert(before, after)
 	if fn := st.observer.Load(); fn != nil && *fn != nil {
 		(*fn)(before, after)
 	}

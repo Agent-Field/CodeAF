@@ -39,6 +39,10 @@ type Spending struct {
 	// RepoDailyAlertPct is, per repository with a daily cap, the share of
 	// that cap (1 to 99 percent) at which the operator asked to be told.
 	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
+	// AlertsToday are the repositories whose spend reached their alert share
+	// today (UTC), as the read finds them. It is never kept here and never
+	// compared: the factory records crossings beside its jobs.
+	AlertsToday []SpendAlert `json:"alerts_today,omitempty"`
 }
 
 // BudgetMostUSD is the largest dollar figure a person may give a factory budget
