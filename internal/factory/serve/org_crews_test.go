@@ -97,3 +97,30 @@ func TestACrewStartsWhenItsHelpersCome(t *testing.T) {
 		t.Fatalf("started_at = %q, want %s", list.Crews[0].StartedAt, o.now.UTC().Format(time.RFC3339Nano))
 	}
 }
+
+// A crew's read says how many messages its conversation holds, to everyone
+// who may read the crew, and never what they say.
+func TestACrewSaysHowManyMessagesItHolds(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Release"}).ID
+	chat := contractChat(t, o, ws, "")
+	contractWorkstreamShares(t, o, ws, "abir", "view")
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0, &turns))
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+ws+"/agent/messages", -1, api.AgentMessageNew{Chat: chat.ID, Text: "Private plan one"}, 202, nil)
+	o.settle()
+	var made api.OrgAgent
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+ws+"/chats/"+chat.ID+"/crew", -1,
+		map[string]string{"name": "Release crew", "instructions": "Plan.", "helper": "Review."}, http.StatusCreated, &made)
+	for _, who := range []string{"santosh", "abir"} {
+		var c api.OrgCrew
+		o.do(t, who, "GET", "/v1/crews/"+made.ID, -1, nil, 200, &c)
+		if c.Messages == nil || *c.Messages != 2 {
+			t.Fatalf("%s reads messages %v, want 2", who, *c.Messages)
+		}
+	}
+	if body := o.raw(t, "abir", "GET", "/v1/crews/"+made.ID, nil).Body.String(); strings.Contains(body, "Private") {
+		t.Fatalf("the crew read carries its conversation: %s", body)
+	}
+	o.do(t, "mia", "GET", "/v1/crews/"+made.ID, -1, nil, http.StatusNotFound, nil)
+}

@@ -97,5 +97,39 @@ func (h *Handler) getOrgCrew(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "There is no such crew here.")
 		return
 	}
+	crew.Messages, err = h.crewMessages(agents[r.PathValue("crew")])
+	if h.failed(w, err) {
+		return
+	}
 	h.write(w, http.StatusOK, crew)
+}
+
+// crewMessages counts the person's and the agent's messages in a's chat, nil
+// when the chat cannot be found. It reads the chat where its resource says it
+// is, under the same lock a transcript read takes.
+func (h *Handler) crewMessages(a factory.OrgAgent) (*int, error) {
+	if a.OriginChat == "" {
+		return nil, nil
+	}
+	row, found, err := h.config.Store.Resource(chatKind, a.OriginChat)
+	if err != nil || !found || !chatLocationValid(row) || !safeWorkstreamFolder(row.Parent.ID) {
+		return nil, err
+	}
+	seat := agentSeat{row.Parent.ID, row.Owner.ID, row.ID}
+	h.agentDesk.mu.Lock()
+	defer h.agentDesk.mu.Unlock()
+	if !h.chatExists(seat) {
+		return nil, nil
+	}
+	_, _, entries, err := h.agentTranscript(seat, false)
+	if err != nil {
+		return nil, err
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Kind == api.AgentEntryPerson || e.Kind == api.AgentEntryAgent {
+			n++
+		}
+	}
+	return &n, nil
 }

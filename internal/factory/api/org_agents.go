@@ -108,6 +108,11 @@ type OrgCrew struct {
 	// person only.
 	Chat string `json:"chat,omitempty"`
 	Mine bool   `json:"mine,omitempty"`
+	// Messages is how many messages (the person's and the agent's) the
+	// crew's conversation holds, on GET /v1/crews/{crew} only: a count to
+	// everyone who may read the crew, never what they say. Absent when the
+	// conversation cannot be found.
+	Messages *int `json:"messages,omitempty"`
 }
 
 // OrgCrewProject names a project a crew works in.

@@ -1601,7 +1601,9 @@ their agents go to the heir.
 An engine whose hello carries `org_crews` serves an organization's crews to an
 organization window. `factory.org_crews` `GET /v1/crews` answers `{crews: [{id, name,
 owner, owner_name?, started_by, started_at?, projects: [{id, name}], chat?, mine?}]}` and
-`factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them. A crew is an agent whose
+`factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them, which also carries
+`messages?`: how many messages (the person's and the agent's) its conversation holds, a
+count to everyone who may read the crew and never what they say. A crew is an agent whose
 person brought helpers into its chat (`factory.org_workstream_chat_crew`); `started_by`
 is that person and `started_at` when the chat became a crew (absent for a crew made
 before the server recorded it). Each answer holds only the crews the caller could already
