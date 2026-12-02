@@ -70,7 +70,7 @@ func linkStands(l factory.WorkstreamAgentLink, a factory.OrgAgent) bool {
 
 func (h *Handler) orgAgentWire(v Viewer, a factory.OrgAgent, all factory.OrgWorkstreams, nameOf func(string) string) api.OrgAgent {
 	owner := factory.NormalizeHandle(a.Owner)
-	out := api.OrgAgent{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Owner: owner, Roster: a.Roster, Team: a.Team, Crew: a.Helper != "",
+	out := api.OrgAgent{ID: a.ID, Name: a.Name, Handle: a.Handle, Instructions: a.Instructions, Owner: owner, Roster: a.Roster, Team: a.Team, Crew: a.Helper != "",
 		Mine: owner == v.Handle, Uses: a.Uses, CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 	if name := nameOf(owner); name != owner {
 		out.OwnerName = name
@@ -126,7 +126,7 @@ func (h *Handler) listOrgAgents(w http.ResponseWriter, r *http.Request) {
 		out := api.OrgAgentList{Agents: []api.OrgAgent{}}
 		for _, a := range agents {
 			if a.ID == r.URL.Query().Get("ref") && agentSeen(v, a) {
-				out.Agents = append(out.Agents, api.OrgAgent{ID: a.ID, Name: a.Name, Owner: a.Owner,
+				out.Agents = append(out.Agents, api.OrgAgent{ID: a.ID, Name: a.Name, Handle: a.Handle, Owner: a.Owner,
 					UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)})
 				break
 			}
@@ -422,7 +422,7 @@ func (h *Handler) workstreamAgentRows(ws factory.OrgWorkstream, agents factory.O
 		if a.Helper != "" {
 			kind = "crew"
 		}
-		row := api.WorkstreamAgentRow{ID: a.ID, Name: a.Name, Kind: kind, From: "space", Owner: owner, Team: a.Team,
+		row := api.WorkstreamAgentRow{ID: a.ID, Name: a.Name, Handle: a.Handle, Kind: kind, From: "space", Owner: owner, Team: a.Team,
 			By: factory.NormalizeHandle(l.By), At: l.At.UTC().Format(time.RFC3339Nano)}
 		if factory.NormalizeHandle(l.By) != owner {
 			row.From = "org"

@@ -241,16 +241,16 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		}
 		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD, Model: m.Model, RunOn: m.RunOn, Parts: parts(m)}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
-			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
+			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name, Handle: a.Handle}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
 			row.Crew = a.Helper != ""
 		} else if m.Agent != "" {
 			// A deleted agent still names its chat, so the chat stays readable.
-			name := "An agent that was deleted"
+			ref := api.AgentRef{ID: m.Agent, Name: "An agent that was deleted"}
 			if a, ok := agents[m.Agent]; ok {
-				name = a.Name
+				ref.Name, ref.Handle = a.Name, a.Handle
 			}
-			row.Agent = &api.AgentRef{ID: m.Agent, Name: name}
+			row.Agent = &ref
 		}
 		out = append(out, row)
 	}
@@ -433,7 +433,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusNotFound, "that agent is not one you can chat with here; add it under People and rules › Agents first")
 			return
 		}
-		ref = &api.AgentRef{ID: a.ID, Name: a.Name}
+		ref = &api.AgentRef{ID: a.ID, Name: a.Name, Handle: a.Handle}
 	}
 	skills, ok := h.chosenChatSkills(w, ws, body.Skills)
 	if !ok {

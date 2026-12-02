@@ -1865,6 +1865,8 @@ server's own computer, and names its handle unless its session does; with it on,
 nothing changes. A bot token is refused there.
 
 Hello `org_agent_uses` adds `uses` and `used_at` to each `factory.org_agents` row.
+
+Hello `org_agent.handle` adds `handle` to an organization's agent wherever it is listed (`factory.org_agents`, `org.agents.reachable`, a workstream's agents, a chat's agent): lowercase, unique among the organization's agents and set once, so a rename keeps it. Agents kept before it existed get one from their name, oldest first, with `-2`, `-3`… telling apart two with the same name. A member's handle is the one `factory.members` already returns.
 `uses` counts the chats anyone started with that agent (`factory.org_workstream_chat_new`
 with `agent`), absent at zero; the desk draws it as "212×". `used_at` is when the caller
 last started one, absent if they never did; it is never another person's, and the desk
