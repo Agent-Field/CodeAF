@@ -52,6 +52,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureRepoDailyAlert)
 		out.Features = append(out.Features, api.FeatureRepoBranchPrefix)
 	}
+	if h.seam.Load != nil {
+		out.Features = append(out.Features, api.FeatureStepModelEstimates)
+	}
 	if h.config.WorkstreamAgent != nil && h.config.WorkstreamAgentModel != nil {
 		out.Features = append(out.Features, api.FeatureWorkstreamAgentModel)
 	}

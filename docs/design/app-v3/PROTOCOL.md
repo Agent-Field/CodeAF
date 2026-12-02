@@ -3501,6 +3501,22 @@ call and on tries recorded before the factory kept it. A worker sends the table
 as `steps[].round_model_costs` only to a factory that admits it on the pulled
 job (`round_model_costs`); report lines never carry it.
 
+An engine whose hello carries the feature `factory.rerun_model_estimate`
+serves `factory.step_model_estimates {factory, repo, step}`, read once from
+the factory's `GET /v1/repos/{owner}/{repo}/step-estimates?step=S` (factory
+feature `step_model_estimates`). It answers `{factory, repo, step, models}`:
+for each model that answered priced calls in finished tries of step `step` on
+the repository's jobs, `{model, estimate: {usd, estimate: true, basis:
+{rounds, since}}}`, by model name. `usd` is the median of that model's cost in
+one finished try (`steps[].rounds[].model_costs`); `basis.rounds` is how many
+tries it read and `since` the first one's end. It is an estimate from history,
+never a quote, so the rerun menu labels it so. Only finished tries of jobs the
+caller can see count; a try still running does not. A model with no such try
+is absent, and `models` is `[]` when the step has none. The repository must be
+one the caller can see (`not_found` otherwise); `repo` must be `owner/name`
+and `step` a name of at most 200 bytes, or the read is `bad_params` and never
+sent. An attached factory older than the route answers `not_found`.
+
 Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
 {done, total}` while it fans out (a step whose `fanout` is `per-file`,
 `per-finding` or `per-claim`): of the copies the step's conversation handed
