@@ -904,6 +904,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.estimate_new` | `in.FactoryEstimateNewParams` | `NewEstimate` |
 | `factory.read` | `in.FactoryReadParams` | `ReadResult` |
 | `factory.read_on_arrival` | `in.FactoryReadOnArrivalParams` | `FactoryReadOnArrival` |
+| `factory.runner_prices` | `in.FactoryRunnerPricesParams` | `FactoryRunnerPrices` |
 | `factory.rename` | `in.FactoryRenameParams` | `Empty` |
 | `factory.repo_facts` | `in.FactoryRepoFactsParams` | `FactoryRepoFacts` |
 | `factory.repo_issues` | `in.FactoryRepoIssuesParams` | `FactoryRepoIssues` |
@@ -3427,8 +3428,13 @@ them, which reads as unknown.
   when it began to when it ended, or, for a hold that lapsed, to when its
   runner was last recorded as heard; a hold still running is not counted yet,
   and a stop-only hold counts nothing. Absent for a job none of whose holds
-  has ended since the factory began recording it. It is time only: no price
-  rides on it, and a client never multiplies it by a rate of its own.
+  has ended since the factory began recording it. A client never multiplies
+  it by a rate of its own: under `factory.runner_prices` a row also carries
+  `usd` and `priced_seconds`, what the priced part of that time cost at the
+  operator's price for the machine in force when each hold ended, and how
+  many of its `seconds` that covers. Both are absent for a machine that was
+  never priced; a machine priced after some of its time was counted carries an
+  amount for the rest only, and a later price change rewrites nothing.
 - `factory.merge_rules` (the factory says `merge_rules`): NAMED MERGE RULES. A
   pipeline file's `merge:` may list `rules: [{name, max_size?, paths?}]` (at
   most 16; `name` one line of at most 80 bytes, unique ignoring case;
@@ -3657,6 +3663,18 @@ starts a job: size labels and the start rules decide; a read's rubric only place
 the job among similar finished jobs, so its measured cost over `max_cost` asks
 first. With `on` the operator changes
 it (`PATCH /v1/settings`); anyone else is `forbidden`.
+
+An engine whose hello carries the feature `factory.runner_prices` serves
+`factory.runner_prices {factory, prices?}` → `{prices}`: the operator's price
+per hour, in US dollars, of each runner machine by the name it registered
+under, the factory's `runner_prices` in `GET /v1/settings` (absent there when
+none is set; `{}` here). With `prices: {machine: usd}` the operator sets each
+machine named (`PATCH /v1/settings {runner_prices}`): 0 takes a machine's
+price off and machines not named keep theirs; a price is more than 0 and at
+most 1000 an hour, a machine name one line of at most 255 bytes, at most 256
+machines, and a change with any price out of bounds is refused whole
+(`bad_params`). Anyone but the operator is `forbidden`. A price counts from
+the next hold that ends on that machine (`factory.job_runner_time`).
 
 An engine whose hello carries the feature `factory.read` serves `factory.read
 {factory, jobs}` (`POST /v1/read`): the arrival read of exactly the chosen jobs,

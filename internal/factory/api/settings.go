@@ -23,6 +23,9 @@ type PatchFactorySettings struct {
 	// AgentRunner is "driver" or "server" (factory.AgentRunner*), and only
 	// one of the choices the server offers in [FactorySettingsView].
 	AgentRunner *string `json:"agent_runner,omitempty"`
+	// RunnerPrices sets the price per hour, in US dollars, of each machine
+	// named; 0 takes a machine's price off. Machines not named keep theirs.
+	RunnerPrices map[string]float64 `json:"runner_prices,omitempty"`
 }
 
 // FactorySettingsView is GET /v1/settings's answer and the answer to a PATCH

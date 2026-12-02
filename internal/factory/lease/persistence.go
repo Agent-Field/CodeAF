@@ -75,7 +75,18 @@ func (t *holdTrack) noteWritten(written []Lease) {
 // stop-only hold runs nothing and is not counted. A job that is gone keeps
 // nothing, and a write that fails loses only that span: runner time is a
 // record, never a reason to refuse the lease change it follows.
+//
+// A HOLD IS PRICED AT THE OPERATOR'S PRICE FOR ITS MACHINE AS IT ENDS, read
+// once per change; settings that cannot be read count the time unpriced,
+// never at a guessed price.
 func (d *Desk) countRunnerTime(ended []Lease, now time.Time) {
+	if len(ended) == 0 {
+		return
+	}
+	var prices map[string]float64
+	if settings, err := d.store.RunnerSettings(); err == nil {
+		prices = settings.RunnerPrices
+	}
 	for _, held := range ended {
 		if held.StopOnly || held.Since.IsZero() {
 			continue
@@ -89,7 +100,7 @@ func (d *Desk) countRunnerTime(ended []Lease, now time.Time) {
 			continue
 		}
 		_ = d.store.Annotate(held.Job, func(it *factory.Item) error {
-			factory.AddRunnerTime(it, held.Machine, span)
+			factory.AddRunnerTime(it, held.Machine, span, prices[held.Machine])
 			return nil
 		})
 	}
