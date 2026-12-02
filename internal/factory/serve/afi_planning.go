@@ -77,11 +77,11 @@ func (h *Handler) quoteAfiPlanning(w http.ResponseWriter, r *http.Request) {
 		h.taskRefused(w, store.ErrTaskStale)
 		return
 	}
-	if prefs.PlanningModel == "" {
+	planningModel := h.afiPlanningModel(seat, prefs.PlanningModel)
+	if planningModel == "" {
 		h.fail(w, http.StatusConflict, "Choose a planning model first")
 		return
 	}
-	planningModel := h.textModel(prefs.PlanningModel)
 	price, err := h.config.AfiPlanningEstimate(r.Context(), h.orgModelKey(), planningModel, text)
 	if err != nil || !validSummaryCost(price) || price > maxAfiPlanningQuoteUSD {
 		h.fail(w, http.StatusUnprocessableEntity, "This planning model is unavailable or too expensive")
@@ -134,7 +134,7 @@ func (h *Handler) startQuotedAfiPlanning(ws factory.OrgWorkstream, v wsViewer, a
 	}
 	q, err := h.reserveAfiPlanning(v, store.AfiPlanningQuote{
 		ID: quoteID, WS: ws.ID, Person: asker, Chat: chat, Seq: seq,
-		PrefsRev: prefs.Rev, Model: h.textModel(prefs.PlanningModel), Digest: afiPlanningDigest(text),
+		PrefsRev: prefs.Rev, Model: h.afiPlanningModel(seat, prefs.PlanningModel), Digest: afiPlanningDigest(text),
 	}, h.clock())
 	if err != nil {
 		return err
@@ -179,6 +179,19 @@ func (h *Handler) reserveAfiPlanning(v wsViewer, q store.AfiPlanningQuote, now t
 		}
 		return h.checkOrgMonthlyCap(price)
 	})
+}
+
+// afiPlanningModel is the model a planning turn in seat is quoted and run on:
+// the chat's stored model when it was made on one ([Handler.chatModel]),
+// otherwise the person's planning model. "" when neither is set.
+func (h *Handler) afiPlanningModel(seat agentSeat, planningModel string) string {
+	if m := h.chatModel(seat); m != "" {
+		return m
+	}
+	if planningModel == "" {
+		return ""
+	}
+	return h.textModel(planningModel)
 }
 
 // textModel is the model a text call that names model runs on

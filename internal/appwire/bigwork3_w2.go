@@ -8,6 +8,9 @@ func init() {
 			// A standing order's run in a team project reads the team's
 			// projects the maker may see (serve/team_work.go).
 			hello = withFeature(hello, "order_team_work")
+			// A planning quote in a chat made on a model prices and runs
+			// on that model (serve/afi_planning.go afiPlanningModel).
+			hello = withFeature(hello, "afi_planning_chat_model")
 		}
 		return hello
 	})
