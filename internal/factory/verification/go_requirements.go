@@ -2,7 +2,6 @@ package verification
 
 import (
 	"encoding/json"
-	"os"
 	"path"
 	"slices"
 	"sort"
@@ -210,11 +209,7 @@ func CoversUnrun(command, cwd string, pass Check) bool {
 	if len(args) == 0 || args[0] != "go" {
 		return false
 	}
-	var context []string
-	for _, name := range checkContextNames {
-		context = append(context, os.Getenv(name))
-	}
-	old, ok := goRequirement(Check{Args: args, Cwd: cwd, Context: context})
+	old, ok := goRequirement(Check{Args: args, Cwd: cwd, Context: CheckContext()})
 	if !ok || pass.Cwd != cwd || pass.Diagnostic || pass.Problem != "" || pass.Exit == nil || *pass.Exit != 0 || pass.Before.Head == "" || pass.Before != pass.After {
 		return false
 	}
