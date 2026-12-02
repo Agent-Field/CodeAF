@@ -12,8 +12,8 @@ func TestRecallSpansAreFoundInTheAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	spans := out.Citations[0].Spans
-	// "🙂 Webhooks retry for " is 2 + 21 UTF-16 units.
-	if len(spans) != 1 || spans[0].Start != 23 || spans[0].End != 31 {
+	// "🙂 Webhooks retry for " is 2 + 20 UTF-16 units.
+	if len(spans) != 1 || spans[0].Start != 22 || spans[0].End != 30 {
 		t.Fatalf("spans = %+v", spans)
 	}
 }
