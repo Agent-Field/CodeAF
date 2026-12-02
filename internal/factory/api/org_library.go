@@ -109,6 +109,18 @@ type OrgLearning struct {
 	ReviewFirst bool   `json:"review_first"`
 	SetBy       string `json:"set_by,omitempty"`
 	SetAt       string `json:"set_at,omitempty"`
+	// Inputs are what learning would read under this policy, one row per
+	// admitted source, said to the operator only: "chats" counts the agent
+	// task working conversations of the admitted workstreams (a person's
+	// own chats are never read), "jobs" their Factory jobs, "drive" the
+	// connected Drive files (none until a Drive is connected).
+	Inputs []OrgLearningInput `json:"inputs,omitempty"`
+}
+
+// OrgLearningInput is one admitted source's eligible count.
+type OrgLearningInput struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
 }
 
 // OrgLearningSet is PUT /v1/library/learning, the whole policy.

@@ -5901,3 +5901,8 @@ and an absent field means unknown.
   (422). Only the operator reads `workstreams`; members read the count.
   Learning is off until the operator opts in. `review_first` is always true:
   every learned page waits for review before anyone reads it.
+  The operator's read and set answers carry `inputs: [{source, count}]`, one
+  row per admitted source: `chats` counts agent task working conversations in
+  the admitted workstreams, `jobs` their Factory jobs, and `drive` is 0 until
+  a Drive is connected. A person's own chats and Afi's pane are never counted
+  or read. Members never receive `inputs`.

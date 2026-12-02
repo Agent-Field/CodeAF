@@ -34,3 +34,23 @@ func TestOrgLearningPolicyIsOperatorOptInAndFenced(t *testing.T) {
 		t.Fatalf("member read = %+v", member)
 	}
 }
+
+// The operator reads what learning would read, by source, before turning it
+// on: task working conversations and Factory jobs of the admitted
+// workstreams only. A person's own chats are never counted (OWNER-DECISIONS
+// §8), and no Drive is connected yet.
+func TestOrgLearningInventoryCountsOnlyAdmittedSources(t *testing.T) {
+	o := newWSOrg(t)
+	open := o.create(t, "owner", api.WorkstreamNew{Name: "Billing"})
+	o.create(t, "owner", api.WorkstreamNew{Name: "Other"})
+	var set api.OrgLearning
+	o.do(t, "owner", "PUT", "/v1/library/learning", -1, api.OrgLearningSet{Sources: []string{"chats", "jobs", "drive"}, Workstreams: []string{open.ID}}, http.StatusOK, &set)
+	if len(set.Inputs) != 3 || set.Inputs[0].Source != "chats" || set.Inputs[0].Count != 0 || set.Inputs[2].Source != "drive" || set.Inputs[2].Count != 0 {
+		t.Fatalf("operator inputs = %+v", set.Inputs)
+	}
+	var member api.OrgLearning
+	o.do(t, "abir", "GET", "/v1/library/learning", -1, nil, http.StatusOK, &member)
+	if member.Inputs != nil {
+		t.Fatalf("a member read the inventory: %+v", member.Inputs)
+	}
+}

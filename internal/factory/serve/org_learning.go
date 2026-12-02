@@ -41,7 +41,13 @@ func (h *Handler) orgLearning(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, orgLearningWire(v, p))
+	out := orgLearningWire(v, p)
+	if v.Operator {
+		if out.Inputs, err = h.orgLearningInputs(p); h.failed(w, err) {
+			return
+		}
+	}
+	h.write(w, http.StatusOK, out)
 }
 
 func (h *Handler) setOrgLearning(w http.ResponseWriter, r *http.Request) {
@@ -91,5 +97,53 @@ func (h *Handler) setOrgLearning(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, h.config.Store.SetOrgLearning(next)) {
 		return
 	}
-	h.write(w, http.StatusOK, orgLearningWire(v, next))
+	out := orgLearningWire(v, next)
+	if out.Inputs, err = h.orgLearningInputs(next); h.failed(w, err) {
+		return
+	}
+	h.write(w, http.StatusOK, out)
+}
+
+// orgLearningInputs counts what learning would read under p, per admitted
+// source. Chats are the agent tasks' working conversations, which everyone
+// in the workstream already reads (OWNER-DECISIONS §8); a person's own chats
+// and Afi's pane are private and never counted. A workstream that became
+// private or left since the policy was set is skipped.
+func (h *Handler) orgLearningInputs(p factory.OrgLearning) ([]api.OrgLearningInput, error) {
+	all, err := h.config.Store.Workstreams()
+	if err != nil {
+		return nil, err
+	}
+	chats, jobs := 0, 0
+	for _, id := range p.Workstreams {
+		ws, found := all[id]
+		if !found || ws.Private || ws.Space {
+			continue
+		}
+		jobs += len(ws.Jobs)
+		if !slices.Contains(p.Sources, factory.OrgLearnChats) {
+			continue
+		}
+		tasks, err := h.config.Store.WorkstreamTasks(id)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range tasks {
+			if factory.AgentDoes(t) {
+				chats++
+			}
+		}
+	}
+	out := []api.OrgLearningInput{}
+	for _, s := range p.Sources {
+		row := api.OrgLearningInput{Source: s}
+		switch s {
+		case factory.OrgLearnChats:
+			row.Count = chats
+		case factory.OrgLearnJobs:
+			row.Count = jobs
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
