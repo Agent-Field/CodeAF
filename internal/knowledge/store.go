@@ -302,8 +302,8 @@ func validateCapture(s Source) error {
 	}
 	// A workstream file a person chose to keep is theirs to vouch for, whoever
 	// wrote it, so it is a user source with its own kind.
-	if s.Role == "user" && s.Kind == KindWorkstreamFile {
-		expected = KindWorkstreamFile
+	if s.Role == "user" && (s.Kind == KindWorkstreamFile || s.Kind == KindUpload) {
+		expected = s.Kind
 	}
 	if s.Kind != "" && s.Kind != expected {
 		return errors.New("knowledge source kind does not match role")

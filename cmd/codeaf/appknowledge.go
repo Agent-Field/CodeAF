@@ -299,8 +299,18 @@ func (b *appBackend) watchLibrary() {
 // from chats and jobs" off, the words are still kept and written into the
 // Library, and nothing else is read.
 func (b *appBackend) KnowledgeCapture(p appwire.KnowledgeCapture) error {
+	if p.File != nil && p.Upload != nil {
+		return appwire.Errorf(appwire.CodeBadParams, "Add one file at a time")
+	}
 	if p.File != nil {
 		return b.captureWorkstreamFile(*p.File, p.Text)
+	}
+	if p.Upload != nil {
+		source, err := uploadSource(*p.Upload, p.Text, b.now())
+		if err != nil {
+			return err
+		}
+		return b.keepInLibrary(source)
 	}
 	before := ""
 	for n := 0; n < 10; n++ {
@@ -412,4 +422,17 @@ func workstreamFileSource(source string) (appwire.KnowledgeFile, bool) {
 // appKnowledgeInputs is the eligible input count by source, in a fixed order.
 func appKnowledgeInputs(chats, jobs, imported int) []appwire.KnowledgeInput {
 	return []appwire.KnowledgeInput{{Source: "chat", Count: chats}, {Source: "job", Count: jobs}, {Source: "imported", Count: imported}}
+}
+
+// uploadSource is a file from the person's disk as a Library source: its name
+// and words, keyed by their hash, so adding the same file twice is one source.
+func uploadSource(up appwire.KnowledgeUpload, text string, at time.Time) (knowledge.Source, error) {
+	name := strings.TrimSpace(up.Name)
+	if name == "" || len(name) > 255 || strings.ContainsAny(name, "/\\") || strings.TrimSpace(text) == "" {
+		return knowledge.Source{}, appwire.Errorf(appwire.CodeBadParams, "Choose a file by its name, with its words")
+	}
+	words := name + "\n\n" + text
+	sum := sha256.Sum256([]byte(words))
+	return knowledge.Source{ID: fmt.Sprintf("%s%x", knowledge.UploadSourcePrefix, sum[:12]), Session: "upload:" + name, Text: words,
+		TS: at.UTC().Format(time.RFC3339Nano), Role: "user", Kind: knowledge.KindUpload, Name: name}, nil
 }

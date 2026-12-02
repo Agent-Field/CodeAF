@@ -85,7 +85,20 @@ type KnowledgeCapture struct {
 	Message string         `json:"message,omitempty"`
 	Text    string         `json:"text"`
 	File    *KnowledgeFile `json:"file,omitempty"`
+	// Upload is the third form: a file the person chose from their own disk,
+	// by its name, with its words in Text. The engine keeps the name and the
+	// words, never a path. Hello feature knowledge.capture_upload.
+	Upload *KnowledgeUpload `json:"upload,omitempty"`
 }
+
+// KnowledgeUpload names a file added from disk.
+type KnowledgeUpload struct {
+	Name string `json:"name"`
+}
+
+// FeatureKnowledgeCaptureUpload names an engine whose knowledge.capture
+// takes the upload form.
+const FeatureKnowledgeCaptureUpload = "knowledge.capture_upload"
 
 // KnowledgeFile names a workstream file: the desk's workstream address (a
 // Personal id, or org:<connection>/<id>), the file's id and its name.
@@ -213,6 +226,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
 		h = withFeature(h, FeatureKnowledgeBuildFinishedAt)
 		h = withFeature(h, FeatureKnowledgeInputsBySource)
+		h = withFeature(h, FeatureKnowledgeCaptureUpload)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
@@ -256,6 +270,15 @@ func init() {
 		return &hits, err
 	})
 	methods["knowledge.capture"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeCapture) (*Empty, error) {
+		if p.Upload != nil {
+			if p.File != nil || p.Chat != "" || p.Message != "" || strings.TrimSpace(p.Upload.Name) == "" || len(p.Upload.Name) > 255 {
+				return nil, Errorf(CodeBadParams, "Choose one file from your computer by its name")
+			}
+			if strings.TrimSpace(p.Text) == "" || len(p.Text) > MaxKnowledgeCaptureFile {
+				return nil, Errorf(CodeBadParams, "Choose a file with words in it, under %d characters", MaxKnowledgeCaptureFile)
+			}
+			return done(l.KnowledgeCapture(p))
+		}
 		if p.File != nil {
 			if p.Chat != "" || p.Message != "" || p.File.Workstream == "" || p.File.ID == "" || len(p.File.Workstream) > 256 || len(p.File.ID) > 256 || len(p.File.Name) > 512 {
 				return nil, Errorf(CodeBadParams, "Choose a file in a workstream")

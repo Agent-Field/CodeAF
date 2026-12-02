@@ -186,7 +186,8 @@ func (v *Vault) ReadDetail(id string) (PageDetail, error) {
 func sourceOrigin(id string, source document) (string, string) {
 	title := strings.TrimSpace(textValue(source["name"]))
 	switch {
-	case textValue(source["kind"]) == KindWorkstreamFile || strings.HasPrefix(id, WorkstreamFileSourcePrefix):
+	case textValue(source["kind"]) == KindWorkstreamFile || strings.HasPrefix(id, WorkstreamFileSourcePrefix),
+		textValue(source["kind"]) == KindUpload || strings.HasPrefix(id, UploadSourcePrefix):
 		return "file", title
 	case source["job"] == true:
 		return "job", title

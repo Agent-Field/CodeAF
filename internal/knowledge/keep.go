@@ -29,10 +29,19 @@ const KeptPassagePrefix = "desk:"
 // to the Library ([KindWorkstreamFile]).
 const WorkstreamFileSourcePrefix = "workstream-file:"
 
+// UploadSourcePrefix starts the id of a file a person added from their own
+// disk ([KindUpload]): "upload:<hash>".
+const UploadSourcePrefix = "upload:"
+
+// KindUpload is the provenance of a file a person added from disk. Like a
+// kept workstream file it is theirs to vouch for, and it leads nowhere but
+// the Library, because the engine never keeps a path to the person's disk.
+const KindUpload = "upload"
+
 // DeliberateSource reports whether a source id is one a person added on
-// purpose: a kept workstream file or a kept passage.
+// purpose: a kept workstream file, a file from disk or a kept passage.
 func DeliberateSource(id string) bool {
-	return strings.HasPrefix(id, WorkstreamFileSourcePrefix) || strings.HasPrefix(id, KeptPassagePrefix)
+	return strings.HasPrefix(id, WorkstreamFileSourcePrefix) || strings.HasPrefix(id, UploadSourcePrefix) || strings.HasPrefix(id, KeptPassagePrefix)
 }
 
 // LearnedFromChats reports whether any of a page's evidence came from learning
