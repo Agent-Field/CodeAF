@@ -5948,3 +5948,11 @@ and an absent field means unknown.
   ask}` lets the asker withdraw or a sharer close an ask (404 to anyone else).
   Access is granted through the existing grants route. A person's own space
   is never asked for.
+- `links.unfurl_local`: `links.unfurl_local {url, consent_site}` previews a
+  link in a Personal chat. It answers the organization preview shape
+  `{resolved_url, provider_key, title, description, metadata: {site}}`. This
+  computer fetches the page only when `consent_site` is the URL's exact host.
+  The fetch uses the organization route's guards: HTTPS, public addresses
+  only, same-host redirects (at most four), and 256 KiB of the page head.
+  Refusals: bad URL `bad_params`, site not allowed `forbidden`, no preview
+  `engine`. A dismissed Personal preview is the desk's own state.

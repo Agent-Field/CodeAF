@@ -211,6 +211,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withSlashCatalogFeature(hello, engine)
 	hello = withSyncFeatures(hello, engine)
 	hello = withSkillsFeatures(hello, engine)
+	hello = withLocalLinksFeature(hello, engine)
 	hello = withHostedFeatures(hello, engine)
 	hello = withPluginsFeature(hello, engine)
 	hello = withHealthFeature(hello, engine)
