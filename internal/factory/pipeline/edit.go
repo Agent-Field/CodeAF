@@ -146,6 +146,11 @@ type EditOp struct {
 	// Who belongs to set_approver, with Name, and to an add_step of kind
 	// gate: who the added person waits on.
 	Who *string
+	// Path belongs to set_approver, with Name, and to an add_step of kind
+	// gate: the per-path approver Who names is for this path
+	// ([factory.PathApprover]), not the step's default. On set_approver a
+	// path with no who takes that path's approver off.
+	Path *string
 	// Pass belongs to set_pass, with Name, and to an add_step of kind gate:
 	// who may pass the person step ([factory.PassWord]). A gate added with no
 	// pass says person ([factory.PassForNewApprove]).
@@ -174,6 +179,8 @@ type StepView struct {
 	Gate  bool
 	// Who is who a person step waits on; "" the job's person.
 	Who string
+	// WhoPaths are the step's per-path approvers ([factory.PathApprover]).
+	WhoPaths []factory.PathApprover
 	// Pass is who may pass a person step ([factory.PassWord]); "" as before.
 	Pass   string
 	Prompt string
@@ -409,10 +416,10 @@ func lockedStep(f File, name string) bool {
 
 func stepView(f File, name string) StepView {
 	if factory.ApproveWord(name) {
-		return StepView{Name: name, Label: f.Steps[name].Label, Gate: true, Locked: true, InFile: true, Who: f.Steps[name].Who, Pass: f.Steps[name].Pass}
+		return StepView{Name: name, Label: f.Steps[name].Label, Gate: true, Locked: true, InFile: true, Who: f.Steps[name].Who, WhoPaths: slices.Clone(f.Steps[name].WhoPaths), Pass: f.Steps[name].Pass}
 	}
 	s := f.Steps[name]
-	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Fanout: s.Fanout, Who: s.Who, Pass: s.Pass,
+	return StepView{Name: name, Label: s.Label, Prompt: s.Prompt, Kind: s.Kind, When: s.When, Effort: s.Effort, Fanout: s.Fanout, Who: s.Who, WhoPaths: slices.Clone(s.WhoPaths), Pass: s.Pass,
 		Until: s.Until, Max: s.Max, Locked: lockedStep(f, name),
 		InFile: s.Label != "" || s.wrotePrompt || s.wroteUntil || s.wroteMax || s.Kind != "" || s.When != "" || s.Effort != "" || s.Fanout != ""}
 }
@@ -771,6 +778,16 @@ func CheckEdit(i int, op EditOp) (EditOp, *EditError) {
 	}
 	if op.Op != OpSetList && (op.List != "" || op.Lines != nil) {
 		return op, refuseEdit(EditBadOp, i, "%s takes no list and no lines", op.Op)
+	}
+	if op.Path != nil {
+		if op.Op != OpSetApprover && !(op.Op == OpAddStep && addsGate(op)) {
+			return op, refuseEdit(EditBadOp, i, "only set_approver and an add_step of kind gate take a path")
+		}
+		if bad := WhoPathProblem(*op.Path); bad != "" {
+			return op, refuseEdit(EditBadValue, i, "%s", bad)
+		}
+		p := strings.TrimSpace(*op.Path)
+		op.Path = &p
 	}
 	if pipelineOp(op.Op) {
 		if settingFieldsNamed(op) || op.Who != nil || op.Pass != nil {

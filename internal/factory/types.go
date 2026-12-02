@@ -152,6 +152,11 @@ type Stage struct {
 	// person, "@handle" a named person, operator any of the factory's
 	// operators. Only an approve step carries one.
 	Who string `json:",omitempty"`
+	// WhoPaths are per-path approvers on an approve step: when the job's
+	// files touch a path, the most specific matching path's approver is who
+	// the step waits on, and Who is the default ([StageApprover]). Each who is
+	// an [ApproverWord]. Only an approve step carries them.
+	WhoPaths []PathApprover `json:",omitempty"`
 	// Pass is who may pass an approve step ([PassWord]): "" (as manager, for
 	// every pipeline written before it), person, manager, or `manager when
 	// <condition>`. Only an approve step carries one ([PassOf]).

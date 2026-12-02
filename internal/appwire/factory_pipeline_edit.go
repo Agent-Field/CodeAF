@@ -115,6 +115,15 @@ const FeatureFactoryPipelineEditChecks = "factory.pipeline_edit_checks"
 // file its factory attested. The source's steps then carry their who.
 const FeatureFactoryPipelineEditApprovers = "factory.pipeline_edit_approvers"
 
+// FeatureFactoryApproverPaths is announced beside FeatureFactoryPipelineEditApprovers
+// when this engine serves per-path approvers: a gate or approve step's
+// who_paths, [{path, who}], in the source's steps and the library's step
+// definitions, `path` on set_approver and on an add_step of kind gate, and
+// the job's approval wait resolving the most specific path the job's files
+// touch, with the step's who as the default. Who may approve is unchanged:
+// the resolved name is waited on exactly as a who would be.
+const FeatureFactoryApproverPaths = "factory.approver_paths"
+
 // FeatureFactoryPipelineEditPass is announced beside FeatureFactoryPipelineEditSettings
 // when this engine previews set_pass and pass on an added gate: who may pass
 // an approve step, person, manager, or `manager when <condition>`. A step that
@@ -365,6 +374,12 @@ type FactoryPipelineEdit struct {
 	// (feature factory.pipeline_edit_approvers, and factory.pipeline_edit_gates
 	// for the add_step): "@handle", operator, or "".
 	Who *string `json:"who,omitempty"`
+	// Path belongs to set_approver, with Name and Who, and to an add_step of
+	// kind gate (feature factory.approver_paths): Who is that path's
+	// approver ([{path, who}] on the step's who_paths), not the step's
+	// default. A set_approver with a path and no who takes that path's
+	// approver off.
+	Path *string `json:"path,omitempty"`
 	// Pass belongs to set_pass, with Name, and to an add_step of kind gate
 	// (feature factory.pipeline_edit_pass): person, manager, or
 	// `manager when <condition>`. A gate added without one is a person's.
@@ -701,6 +716,7 @@ func withFactoryPipelineEditFeature(hello Hello, e Engine) Hello {
 				hello = withFeature(hello, FeatureFactoryPipelineEditSettings)
 				if _, approvers := e.(FactoryPipelineApproversEditor); approvers {
 					hello = withFeature(hello, FeatureFactoryPipelineEditApprovers)
+					hello = withFeature(hello, FeatureFactoryApproverPaths)
 				}
 				if _, pass := e.(FactoryPipelinePassEditor); pass {
 					hello = withFeature(hello, FeatureFactoryPipelineEditPass)
@@ -727,7 +743,7 @@ func PipelineEditOps(edits []FactoryPipelineEdit) []pipeline.EditOp {
 		}
 		ops[i] = pipeline.EditOp{Op: e.Op, Name: e.Name, Pipeline: e.Pipeline, After: e.After, Kind: kind, Label: e.Label, Prompt: e.Prompt, Until: e.Until, Max: e.Max,
 			When: e.When, Effort: e.Effort, Fanout: e.Fanout, Value: e.Value, List: e.List, Lines: e.Lines,
-			Adapt: e.Adapt, Fixed: e.Fixed, MaxSize: e.MaxSize, MaxCost: e.MaxCost, Who: e.Who, Pass: e.Pass, To: e.To, Steps: e.Steps, From: e.From, Input: e.Input}
+			Adapt: e.Adapt, Fixed: e.Fixed, MaxSize: e.MaxSize, MaxCost: e.MaxCost, Who: e.Who, Path: e.Path, Pass: e.Pass, To: e.To, Steps: e.Steps, From: e.From, Input: e.Input}
 	}
 	return ops
 }
@@ -1073,7 +1089,7 @@ func checkApproversServed(e Engine, edits []FactoryPipelineEdit) error {
 		return nil
 	}
 	for i, edit := range edits {
-		if edit.Op == PipelineEditSetApprover || edit.Who != nil {
+		if edit.Op == PipelineEditSetApprover || edit.Who != nil || edit.Path != nil {
 			return Errorf(CodeBadParams, "edit %d: this engine does not name who an approval waits on", i)
 		}
 	}

@@ -148,6 +148,9 @@ func checkSettings(i int, op EditOp) (EditOp, *EditError) {
 		if !stepNamed(op.Name) {
 			return op, refuseEdit(EditUnknownStep, i, "that is not a step name")
 		}
+		if op.Who == nil && op.Path != nil {
+			return op, nil // that path's approver comes off
+		}
 		if op.Who == nil {
 			return op, refuseEdit(EditBadValue, i, "set_approver needs who: @handle, operator, or \"\" for the job's person")
 		}
@@ -220,6 +223,15 @@ func (st *editState) settings(i int, op EditOp) *EditError {
 		}
 		if !st.inPipeline[op.Name] {
 			return refuseEdit(EditUnknownStep, i, "%s is not a step in this pipeline", op.Name)
+		}
+		if op.Path != nil {
+			paths, bad := setPathApprover(step.WhoPaths, *op.Path, op.Who)
+			if bad != "" {
+				return refuseEdit(EditBadValue, i, "%s", bad)
+			}
+			step.WhoPaths = paths
+			st.out.Steps[op.Name] = step
+			break
 		}
 		step.Who = *op.Who
 		st.out.Steps[op.Name] = step
@@ -372,4 +384,23 @@ func sortedStepNames(f File) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// setPathApprover sets path's approver to who in paths (a new path goes last),
+// or takes path's approver off when who is nil. It answers a new list.
+func setPathApprover(paths []factory.PathApprover, path string, who *string) ([]factory.PathApprover, string) {
+	out := slices.Clone(paths)
+	at := slices.IndexFunc(out, func(r factory.PathApprover) bool { return r.Path == path })
+	switch {
+	case who == nil && at < 0:
+		return nil, "there is no approver for " + path + " on this step"
+	case who == nil:
+		return slices.Delete(out, at, at+1), ""
+	case at >= 0:
+		out[at].Who = *who
+		return out, ""
+	case len(out) >= WhoPathsMost:
+		return nil, fmt.Sprintf("a step names at most %d per-path approvers", WhoPathsMost)
+	}
+	return append(out, factory.PathApprover{Path: path, Who: *who}), ""
 }

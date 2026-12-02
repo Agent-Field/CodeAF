@@ -434,6 +434,10 @@ type StepDef struct {
 	// "@handle" for a named person, operator for any of the factory's
 	// operators (factory.ApproverWord).
 	Who string `json:"who,omitempty"`
+	// WhoPaths are per-path approvers, [{path, who}]: the most specific path
+	// the job's files touch names who the step waits on, with Who the default
+	// (hello factory.approver_paths). Absent when the step names none.
+	WhoPaths []factory.PathApprover `json:"who_paths,omitempty"`
 	// Pass is who may pass an approve step: person, manager, or `manager when
 	// <condition>` (factory.PassWord); absent when the pipeline does not say,
 	// which reads as manager, or person on a fixed step.
@@ -501,7 +505,7 @@ type Job struct {
 	// FailureSummaries advertises, on worker admission only, that this factory
 	// reads a failure's one-line summary in a worker's report. A factory older
 	// than it decodes reports strictly and refuses the whole one that carries it.
-	FailureSummaries bool   `json:"failure_summaries,omitempty"`
+	FailureSummaries bool `json:"failure_summaries,omitempty"`
 	// RoundSentBackBy advertises, on worker admission only, that this factory
 	// reads a try's sent_back_by in a worker's report ([RoundLine.SentBackBy]).
 	// A factory older than it decodes reports strictly and refuses the whole
@@ -510,10 +514,10 @@ type Job struct {
 	// RerunFrom lists the scopes this factory's step rerun takes
 	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
 	// factory older than the scopes lists none and takes no `from`.
-	RerunFrom []string `json:"rerun_from,omitempty"`
-	FromJob          int    `json:"from_job,omitempty"`
-	SplitFrom        int    `json:"split_from,omitempty"`
-	SourceIssue      string `json:"source_issue,omitempty"`
+	RerunFrom   []string `json:"rerun_from,omitempty"`
+	FromJob     int      `json:"from_job,omitempty"`
+	SplitFrom   int      `json:"split_from,omitempty"`
+	SourceIssue string   `json:"source_issue,omitempty"`
 	// RunOn is the AgentField reasoner that runs this job, "<node>.<reasoner>",
 	// and AgentField the run once it was dispatched; both absent on a job
 	// this factory runs itself.
