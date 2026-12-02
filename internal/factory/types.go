@@ -569,6 +569,11 @@ type PullRequest struct {
 	// ([ActKindEditPR]): a later push keeps it instead of putting the job's
 	// own title back. Empty is a title nobody edited here.
 	Title string `json:",omitempty"`
+	// ForgeTitle is the pull request's title as the forge showed it at the
+	// factory's last read of it, whoever wrote it. It is a read fact only:
+	// nothing pushes it back, and Title alone says a public act edited it.
+	// Empty is not read yet.
+	ForgeTitle string `json:",omitempty"`
 	// Body is the pull request's description once a public act has edited
 	// it, the person's or the manager's: a later repair push leaves it as it
 	// is instead of writing the proof over it. Empty is a description nobody

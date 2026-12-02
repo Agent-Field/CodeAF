@@ -3168,6 +3168,11 @@ zero.
   has no `completed_at`. A client shows a duration ("build 1m 12s") only when
   both are present, and never counts one from its own clock. A worker's report
   never sends them; the factory reads them from the forge.
+- `factory.pr_forge_title`: `pr.forge_title` is the pull request's title as
+  the forge showed it at the factory's last read, whoever wrote it ("Fix
+  duplicate charge on retried webhooks"). `pr.title` keeps its meaning, a
+  title a public act edited, which a later push keeps. Absent before the
+  factory has read the pull request; a worker's report never sends it.
 
 Public acts (no hello word yet; the app does not read them in this phase). A
 job carries `acts`, the public acts on its own pull request, oldest first:

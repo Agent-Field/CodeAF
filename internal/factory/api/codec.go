@@ -808,7 +808,7 @@ func fromPR(pr *factory.PullRequest) *PR {
 			return PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
-		Title: pr.Title, Body: pr.Body,
+		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
 	}
 	if !pr.MergedAt.IsZero() {
 		at := pr.MergedAt
@@ -839,7 +839,7 @@ func toPR(pr *PR) *factory.PullRequest {
 			return factory.PRReview{By: r.By, State: r.State, At: r.At, Body: r.Body, URL: r.URL, Association: r.Association, Untrusted: r.Untrusted}
 		}),
 		HeadSHA: pr.HeadSHA, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Mergeable: pr.Mergeable, ChecksRead: pr.ChecksRead, ReviewsRead: pr.ReviewsRead,
-		Title: pr.Title, Body: pr.Body,
+		Title: pr.Title, Body: pr.Body, ForgeTitle: pr.ForgeTitle,
 	}
 	if pr.MergedAt != nil {
 		out.MergedAt = *pr.MergedAt
@@ -1163,6 +1163,7 @@ func withoutReadPRFacts(pr *PR) {
 	for i := range pr.CheckRuns {
 		pr.CheckRuns[i].StartedAt, pr.CheckRuns[i].CompletedAt = nil, nil
 	}
+	pr.ForgeTitle = ""
 }
 
 func fromActivity(e factory.Event) Activity { return Activity{At: e.At, What: e.What} }

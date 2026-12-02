@@ -1245,6 +1245,11 @@ type PR struct {
 	BaseBranch string `json:"base_branch,omitempty"`
 	// Title is the pull request's title once a public act has edited it.
 	Title string `json:"title,omitempty"`
+	// ForgeTitle is the pull request's title as the forge showed it at the
+	// factory's last read ([factory.PullRequest.ForgeTitle]), whoever wrote
+	// it; absent before that read. A read fact: a worker's report never sends
+	// it. Hello word `factory.pr_forge_title`.
+	ForgeTitle string `json:"forge_title,omitempty"`
 	// Body is the pull request's description once a public act has edited
 	// it; a repair push leaves it as it is.
 	Body string `json:"body,omitempty"`
