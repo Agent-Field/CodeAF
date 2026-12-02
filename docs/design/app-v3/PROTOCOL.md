@@ -5321,6 +5321,13 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
 | `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
 
+Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
+to each `knowledge.recall` and `org.library.recall` citation. The span covers the
+answer words that the citation supports. `start` and `end` count UTF-16 code
+units, and `end` is exclusive. The model names those words, and the engine keeps
+the span only when the words occur in the answer. A citation with no span gives no
+claim start, so the desk keeps its sentence-mark fallback.
+
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
 snapshot `revision`. It applies to pending learned pages without unresolved
