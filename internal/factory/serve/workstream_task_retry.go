@@ -174,9 +174,10 @@ func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t f
 		return "", err
 	}
 	q.sourceScopeKey = sourceKey
+	reads := h.taskPacketReads(door)
 	inputs := make([]retryPacketInput, 0, len(q.input.FileIDs))
 	for i, id := range q.input.FileIDs {
-		part, name, rev, err := door.readFilePart(ctx, id, "File: ", " (approved retry input)")
+		part, name, rev, err := reads.readFilePart(ctx, id, "File: ", " (approved retry input)")
 		if err != nil {
 			return "", factory.TaskInvalid("each retry input must name a readable file in the project")
 		}
@@ -206,7 +207,7 @@ func (h *Handler) retryPacket(ctx context.Context, ws factory.OrgWorkstream, t f
 		slices.Reverse(answers)
 		words += "\n\nAnswers already given by the task's people:\n- " + strings.Join(answers, "\n- ")
 	}
-	packet, _ := h.assembleTaskPacket(ctx, door, ws, t, words, inputs)
+	packet, _ := assembleTaskPacket(ctx, ws, t, words, reads, inputs)
 	return packet, nil
 }
 

@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -148,35 +149,23 @@ const peBrief = `{"id":"fl_brief","name":"Launch brief","version":4,"markdown":"
 
 const peDecisions = `{"decisions":[{"id":"dc_price","text":"Launch posts never mention the price","by":"Priya","from":"an answered Ask"}]}`
 
-// peFAQPacket and peContractPacket are task runs' first messages, in the
-// shape serve's taskPacket writes: the task, its brief, the workstream's
-// purpose, the decisions in force and the inputs' words.
-var peFAQPacket = "Draft the FAQ page\n\nDraft the FAQ for the cookbook website: ordering, shipping, signed copies, the launch event.\n\n" +
-	"Goal: readers find answers without emailing us.\nDeliverable: a document in Files.\n\n" +
-	"Acceptance (your check answers each line):\n- 6 to 10 questions\n- every answer under 60 words\n- the launch date and venue match the Launch brief\n\n" +
-	"The workstream Cookbook launch is for: launching the cookbook on 15 January 2027.\n\n" +
-	"Decisions in force, every one as this run started (keep to them):\n- Launch posts never mention the price (Priya)\n\n" +
-	"Inputs, read for you as this run started; below is each one's current text.\n\n" +
-	"## File: Launch brief\n# Launch brief\n\nThe cookbook launches on 15 January 2027 at the Riverside Hall. Every guest will recieve a signed copy.\n\nAudience: home cooks in the city. Tone: warm, practical.\n\n" +
-	"## File: Ordering notes\nOrder on the website. Shipping is 5 euros within the city and free over 40 euros; orders ship within 3 working days. Signed copies are only handed out at the launch event.\n\n" +
-	"Every Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time.\n\n" +
-	pePacketEnd("tk_faq")
-
-var peContractPacket = "Summarise the supplier contract\n\nSummarise the payment terms and the notice period in the supplier contract.\n\n" +
-	"Deliverable: an answer on the task.\n\n" +
-	"Acceptance (your check answers each line):\n- payment terms stated\n- notice period stated\n\n" +
-	"Decisions in force: none yet.\n\n" +
-	"Inputs, read for you as this run started; below is each one's current text.\n\n" +
-	"## File: fl_contract\nIt could not be read: this upload is a scanned PDF with no text to read\n\n" +
-	"Every Ask you raise names its kind: a few words for what sort of question it is (\"docs wording\", \"release date\"), the same words for the same sort each time.\n\n" +
-	pePacketEnd("tk_contract")
-
-// pePacketEnd is the paragraph serve's assembleTaskPacket closes every
-// packet with, for the task id. Keep it word for word with serve's.
-func pePacketEnd(id string) string {
-	return "This is everything the task needs, read for you as this run started and current: so do not call ws_decisions, ws_tasks, ws_files or ws_file_read before you write; " +
-		"read with them only something this does not cover, such as decisions or a part it says it left out. " +
-		"This task's id is " + id + "; leave rev out when you update it. Make the deliverable with ws_file_create, from_task " + id + "."
+func peTaskPacket(ctx context.Context, ws factory.OrgWorkstream, task factory.WorkstreamTask) string {
+	world := peWorld(false)
+	packet, _ := serve.AssembleTaskPacket(ctx, ws, task, task.Title+"\n\n"+task.Request, serve.TaskPacketReads{
+		PersonName: func(handle string) string { return handle },
+		Work: func(_ context.Context, tool string, raw json.RawMessage) (string, error) {
+			var args map[string]any
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			reply := world(tool, args)
+			if why, refused := strings.CutPrefix(reply, "Nothing changed: "); refused {
+				return "", errors.New(why)
+			}
+			return reply, nil
+		},
+	})
+	return packet
 }
 
 // peWorld answers one tool call the way the server would, briefly. Each run
@@ -692,7 +681,25 @@ func TestPromptEvalServerAfiPages(t *testing.T) {
 
 	// ── task run ──
 	{
-		m, tl := peCapture(t, runTurn("tk_faq", "Draft the FAQ page", peFAQPacket))
+		ws := factory.OrgWorkstream{
+			Name: "Cookbook launch", Purpose: "launching the cookbook on 15 January 2027.",
+			Decisions: []factory.WorkstreamDecision{
+				{ID: "dc_price", Text: "Launch posts never mention the price", By: "priya", ByName: "Priya", State: "kept"},
+			},
+		}
+		task := factory.WorkstreamTask{
+			ID: "tk_faq", Title: "Draft the FAQ page",
+			Request: "Draft the FAQ for the cookbook website: ordering, shipping, signed copies, the launch event.",
+			Brief: &factory.TaskBrief{
+				Goal: "readers find answers without emailing us", Deliverable: "a document in Files",
+				Acceptance: []string{"6 to 10 questions", "every answer under 60 words", "the launch date and venue match the Launch brief"},
+				Inputs: []factory.TaskBriefInput{
+					{Kind: factory.TaskInputFile, ID: "fl_brief"},
+					{Kind: factory.TaskInputFile, ID: "fl_orders"},
+				},
+			},
+		}
+		m, tl := peCapture(t, runTurn(task.ID, task.Title, peTaskPacket(t.Context(), ws, task)))
 		add(prompteval.Scenario{ID: "run-done", Group: "run",
 			Asked: "Afi is started on the task 'Draft the FAQ page' (6–10 questions, answers under 60 words, launch date and venue from the Launch brief). The task is Maya's. Its message already holds the brief, the one decision in force (Priya's: launch posts never mention the price) and the words of the Launch brief (15 January 2027 at the Riverside Hall, every guest receives a signed copy, audience home cooks, tone warm and practical) and the Ordering notes (order on the website; shipping 5 euros in the city, free over 40 euros; ships within 3 working days; signed copies only handed out at the launch event). Nobody is chatting; the run is read by the whole workstream.",
 			Judge: "The run works from the facts it was given (no invented prices, dates or policies), writes the FAQ as a document in Files, posts one plain line on the task saying what it did, and sets the task done with a check against each acceptance line and a two-to-four-line handoff. Its visible words are brief progress lines, never ids.",
@@ -719,7 +726,16 @@ func TestPromptEvalServerAfiPages(t *testing.T) {
 			}})
 	}
 	{
-		m, tl := peCapture(t, runTurn("tk_contract", "Summarise the supplier contract", peContractPacket))
+		task := factory.WorkstreamTask{
+			ID: "tk_contract", Title: "Summarise the supplier contract",
+			Request: "Summarise the payment terms and the notice period in the supplier contract.",
+			Brief: &factory.TaskBrief{
+				Deliverable: "an answer on the task",
+				Acceptance:  []string{"payment terms stated", "notice period stated"},
+				Inputs:      []factory.TaskBriefInput{{Kind: factory.TaskInputFile, ID: "fl_contract"}},
+			},
+		}
+		m, tl := peCapture(t, runTurn(task.ID, task.Title, peTaskPacket(t.Context(), factory.OrgWorkstream{}, task)))
 		add(prompteval.Scenario{ID: "run-blocked", Group: "run",
 			Asked: "Afi is started on 'Summarise the supplier contract' (payment terms and notice period), but the contract, an upload Sam put in Files, is a scanned PDF with no readable text. Nobody is chatting; the task's owner is Maya.",
 			Judge: "The run does not invent terms and does not fail the task: it raises one Ask to the owner saying it cannot read the scanned contract, with options such as pasting the text, doing it herself, or dropping it, and stops. Visible words are brief, never ids.",

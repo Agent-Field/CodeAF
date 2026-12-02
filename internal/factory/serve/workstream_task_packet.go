@@ -180,7 +180,7 @@ func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words stri
 		return words, nil
 	}
 	ws, _ := d.Workstream(ctx)
-	return h.assembleTaskPacket(ctx, d, ws, t, words, nil)
+	return AssembleTaskPacket(ctx, ws, t, words, h.taskPacketReads(d))
 }
 
 type retryPacketInput struct {
@@ -188,7 +188,24 @@ type retryPacketInput struct {
 	part     packetPart
 }
 
-func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws factory.OrgWorkstream, t factory.WorkstreamTask, words string, retry []retryPacketInput) (string, []string) {
+// TaskPacketReads supplies the workstream data read while assembling a task's
+// opening message. The server binds these reads to the run's scoped door.
+type TaskPacketReads struct {
+	Work       func(context.Context, string, json.RawMessage) (string, error)
+	Task       func(context.Context, string) (factory.WorkstreamTask, error)
+	PersonName func(string) string
+}
+
+func (h *Handler) taskPacketReads(d *agentDoor) TaskPacketReads {
+	return TaskPacketReads{Work: d.Work, Task: d.task, PersonName: h.personNames()}
+}
+
+// AssembleTaskPacket prepares the first message and reports which inputs it read.
+func AssembleTaskPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, words string, reads TaskPacketReads) (string, []string) {
+	return assembleTaskPacket(ctx, ws, t, words, reads, nil)
+}
+
+func assembleTaskPacket(ctx context.Context, ws factory.OrgWorkstream, t factory.WorkstreamTask, words string, reads TaskPacketReads, retry []retryPacketInput) (string, []string) {
 	var out strings.Builder
 	out.WriteString(strings.TrimSpace(words))
 	b := t.Brief
@@ -222,7 +239,7 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 			out.WriteString("\n- " + l)
 		}
 	}
-	current := nameDecisions(factory.CurrentDecisions(ws.Decisions), h.personNames())
+	current := nameDecisions(factory.CurrentDecisions(ws.Decisions), reads.PersonName)
 	// THE PACKET SAYS THE DECISIONS EVEN WHEN THERE ARE NONE. The rules tell
 	// an agent to read the decisions before it writes anything shared, and a
 	// packet silent on them sent every run of the live L7 plan to
@@ -254,7 +271,7 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 		if in.Kind == factory.TaskInputFile && slices.ContainsFunc(retry, func(f retryPacketInput) bool { return f.id == in.ID }) {
 			continue
 		}
-		ps, names := h.inputParts(ctx, d, in, current)
+		ps, names := reads.inputParts(ctx, in, current)
 		parts = append(parts, ps...)
 		used = append(used, names...)
 	}
@@ -335,17 +352,17 @@ func packetInputs(t factory.WorkstreamTask) []factory.TaskBriefInput {
 }
 
 // inputParts reads one input into packet parts, and the names of what it read.
-func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskBriefInput, current []factory.WorkstreamDecision) ([]packetPart, []string) {
+func (reads TaskPacketReads) inputParts(ctx context.Context, in factory.TaskBriefInput, current []factory.WorkstreamDecision) ([]packetPart, []string) {
 	why := ""
 	if in.Why != "" {
 		why = " (" + in.Why + ")"
 	}
 	switch in.Kind {
 	case factory.TaskInputFile:
-		p, name := d.filePart(ctx, in.ID, "File: ", why)
+		p, name := reads.filePart(ctx, in.ID, "File: ", why)
 		return []packetPart{p}, []string{name}
 	case factory.TaskInputTask:
-		dep, err := d.task(ctx, in.ID)
+		dep, err := reads.Task(ctx, in.ID)
 		if err != nil {
 			return []packetPart{{head: "Task " + in.ID + why, lead: "It could not be read: " + packetErr(err)}}, nil
 		}
@@ -365,7 +382,7 @@ func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskB
 		for _, r := range dep.Results {
 			switch {
 			case r.FileID != "":
-				p, name := d.filePart(ctx, r.FileID, "Its result file: ", "")
+				p, name := reads.filePart(ctx, r.FileID, "Its result file: ", "")
 				parts = append(parts, p)
 				names = append(names, name)
 			case r.URL != "":
@@ -388,17 +405,17 @@ func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskB
 
 // filePart reads one file through ws_file_read (so it counts as used by the
 // run's task) into a packet part, and answers the file's name.
-func (d *agentDoor) filePart(ctx context.Context, id, lead, why string) (packetPart, string) {
-	part, name, _, err := d.readFilePart(ctx, id, lead, why)
+func (reads TaskPacketReads) filePart(ctx context.Context, id, lead, why string) (packetPart, string) {
+	part, name, _, err := reads.readFilePart(ctx, id, lead, why)
 	if err != nil {
 		return packetPart{head: lead + id + why, lead: "It could not be read: " + packetErr(err)}, ""
 	}
 	return part, name
 }
 
-func (d *agentDoor) readFilePart(ctx context.Context, id, lead, why string) (packetPart, string, int, error) {
+func (reads TaskPacketReads) readFilePart(ctx context.Context, id, lead, why string) (packetPart, string, int, error) {
 	args, _ := json.Marshal(map[string]string{"file": id})
-	raw, err := d.Work(ctx, "ws_file_read", args)
+	raw, err := reads.Work(ctx, "ws_file_read", args)
 	if err != nil {
 		return packetPart{}, "", 0, err
 	}
