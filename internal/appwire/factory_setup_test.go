@@ -88,7 +88,7 @@ func TestLocalFactoryAbsentWithoutIt(t *testing.T) {
 		t.Fatalf("a non-local engine announced %v", got.Features)
 	}
 	got := withFactoryLocalFeature(Hello{}, &localEngine{})
-	if len(got.Features) != 1 || got.Features[0] != FeatureFactoryLocal {
+	if len(got.Features) != 2 || got.Features[0] != FeatureFactoryLocal || got.Features[1] != FeatureFactoryLocalMachine {
 		t.Fatalf("a local engine announced %v", got.Features)
 	}
 }

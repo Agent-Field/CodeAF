@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1039,7 +1040,11 @@ func TestWithoutTheEngineHalfTheMethodsAreUnknown(t *testing.T) {
 	scanner := bufio.NewScanner(outR)
 	scanner.Buffer(make([]byte, 1<<20), 1<<20)
 	scanner.Scan()
-	if strings.Contains(scanner.Text(), appwire.FeatureSessionActions) {
+	var hello struct{ Data appwire.Hello }
+	if err := json.Unmarshal(scanner.Bytes(), &hello); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(hello.Data.Features, appwire.FeatureSessionActions) {
 		t.Fatalf("hello announced it: %s", scanner.Text())
 	}
 	for i, m := range []string{"session.actions", "session.act", "session.action.get"} {

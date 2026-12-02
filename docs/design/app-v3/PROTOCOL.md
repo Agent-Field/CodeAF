@@ -8160,3 +8160,50 @@ Entries for hello words added by lane w4. Append below this line only.
   the chat is private), a caller who cannot edit the workstream answers 403,
   a chat on the server answers 409, and any other state answers 422. It is
   kept in memory only.
+
+### Method index for recent additions
+
+The entries below name callable methods. Earlier sections describe their
+capabilities and detailed payloads.
+
+| method | operation |
+| --- | --- |
+| `devices.chat_share` | Set a device's watch and drive access to a chat. |
+| `devices.chat_shares` | List the devices sharing a chat and their access. |
+| `factory.access_decline` | Decline an invitation made for one person. |
+| `factory.agentfield_change_trigger` | Edit or remove a recorded AgentField trigger. |
+| `factory.org_chat_local_send` | Send a turn to the runner holding an organization chat. |
+| `factory.org_chat_state_set` | Report whether a runner's organization chat is working or idle. |
+| `factory.org_person_role` | Set a member's organization role. |
+| `factory.org_recover_owner` | Recover the owner's access to an organization. |
+| `factory.org_task_place_transfer` | Apply one phase of an approved task move and return its receipt. |
+| `factory.repo_branch_prefix_set` | Set a repository's branch-name prefix. |
+| `factory.step_model_estimates` | Read the model cost estimates for a pipeline step. |
+| `invites.inbox` | List saved invitations with their current access state. |
+| `invites.inbox_add` | Save an invitation link on this computer. |
+| `invites.inbox_remove` | Forget a saved invitation link on this computer. |
+| `knowledge.build_estimate` | Estimate a knowledge build before asking for approval. |
+| `knowledge.exclude` | Include or exclude a chat from knowledge. |
+| `knowledge.hold` | Set whether learned material is held. |
+| `links.unfurl_local` | Preview a link on this computer with consent for its site. |
+| `org.access.ask` | Request access to a sealed organization reference. |
+| `org.access.ask_close` | Close an access request. |
+| `org.access.asks` | List the access requests visible to the caller. |
+| `org.canvas.writer` | Read the Writer binding for an organization document. |
+| `org.chat_mention` | Record mentions on an organization chat message. |
+| `org.chat_people` | List the people available to mention in an organization chat. |
+| `org.chats.search` | Search organization chats. |
+| `org.invites.suggestions` | Suggest people to invite using the operator's connected sources. |
+| `org.library.learning` | Read the organization's learning settings and state. |
+| `org.library.learning.quote` | Quote a learning run. |
+| `org.library.learning.run` | Start a learning run under its approved quote. |
+| `org.library.learning.set` | Update the organization's learning settings. |
+| `org.library.review` | Review a page held by organization learning. |
+| `org.teams.limit` | Read a team's spending limit. |
+| `org.teams.rules_get` | Read the rules bound to a team. |
+| `org.teams.rules_set` | Update a team's rules with a revision check. |
+| `pictures.quote` | Quote a picture before generation. |
+| `roles.from_chat` | Draft an unsaved role from a chat. |
+| `skills.draft` | Run an approved skill draft estimate. |
+| `skills.draft.estimate` | Estimate a skill draft before approval. |
+| `skills.personal_scope_set` | Update a personal skill's scope and script policy. |

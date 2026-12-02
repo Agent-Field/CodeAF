@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -195,7 +196,11 @@ func TestSetupGitHubBrowserSignInIsAbsentWithoutAClientID(t *testing.T) {
 		t.Skip("this build was stamped with a client ID")
 	}
 	s := newLocalSetup(t)
-	if strings.Contains(s.hello, appwire.FeatureFactorySetupGitHub) {
+	var hello struct{ Data appwire.Hello }
+	if err := json.Unmarshal([]byte(s.hello), &hello); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(hello.Data.Features, appwire.FeatureFactorySetupGitHub) {
 		t.Fatalf("hello announces %s with no client ID", appwire.FeatureFactorySetupGitHub)
 	}
 	s.start()

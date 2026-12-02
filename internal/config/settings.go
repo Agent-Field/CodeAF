@@ -1110,6 +1110,13 @@ var OperatorEnvPins = []string{
 	// without them an invite is a link to copy.
 	"CODEAF_SMTP_URL",
 	"CODEAF_SMTP_FROM",
+	// The organization server uses these launch pins for connected sources.
+	"CODEAF_AFI_SOURCE_KEY",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
 	// The id this computer's factory registers under on an AgentField control
 	// plane (internal/factory/agentfield), so two computers on one control
 	// plane each keep their own node. Launch plumbing: the node's name, not a

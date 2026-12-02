@@ -6,8 +6,8 @@ import "testing"
 // are not.
 func TestCountMessagesCountsOnlyWhatWasSaid(t *testing.T) {
 	dir := t.TempDir()
-	for _, e := range []Entry{{Kind: KindStart, From: "system"}, {Kind: KindYou, From: "you", Text: "go"},
-		{Kind: KindNote, From: "a", To: "manager", Text: "done"}, {Kind: KindEvent, From: "a", Text: "finished"}} {
+	for _, e := range []Entry{{Kind: KindStart, From: "system", To: ToRoom}, {Kind: KindYou, From: FromYou, To: ToManager, Text: "go"},
+		{Kind: KindNote, From: "a", To: "manager", Text: "done"}, {Kind: KindEvent, From: "a", To: ToRoom, Text: "finished"}} {
 		if err := AppendTraffic(dir, "crew1", e); err != nil {
 			t.Fatal(err)
 		}

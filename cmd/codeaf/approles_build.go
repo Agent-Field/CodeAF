@@ -221,7 +221,7 @@ func (b *appBackend) RoleBuild(p appwire.RoleBuildApproval) (appwire.RoleBuildRe
 	if b.isClosing() {
 		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
 	}
-	response, model, usd, err := b.runDraft(p.Estimate, "role", "role draft")
+	response, model, usd, err := b.completeDraft(p.Estimate, "role", "role draft")
 	if err != nil {
 		return appwire.RoleBuildResult{}, err
 	}
@@ -242,9 +242,9 @@ func (b *appBackend) RoleBuild(p appwire.RoleBuildApproval) (appwire.RoleBuildRe
 	return out, nil
 }
 
-// runDraft spends the approved quote id on its one request: the same route,
+// completeDraft spends the approved quote id on its one request: the same route,
 // no higher price, before expiry, within the day's limit.
-func (b *appBackend) runDraft(id, kind, what string) (*ai.Response, string, float64, error) {
+func (b *appBackend) completeDraft(id, kind, what string) (*ai.Response, string, float64, error) {
 	quote, ok := b.roleBuild.take(id)
 	if !ok || quote.kind != kind || !b.now().Before(quote.expires) {
 		return nil, "", 0, appwire.Errorf(appwire.CodeConflict, "get a fresh %s estimate", what)

@@ -51,6 +51,7 @@ func TestLocalStatusNamesTheAttachedEngineAndThisMachinesOffer(t *testing.T) {
 
 	// A factory that no longer answers is named by its address only.
 	remote.Close()
+	st = appwire.FactoryLocalStatus{}
 	w.must("factory.local_status", map[string]any{"caller": "w"}, &st)
 	if st.Attachment.Engine != "" || st.Attachment.Version != "" {
 		t.Fatalf("an unreachable attachment carries a version: %+v", st.Attachment)

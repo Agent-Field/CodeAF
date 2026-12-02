@@ -53,7 +53,7 @@ func TestFactoryJiraMethodsAreRegisteredAnnouncedAndBounded(t *testing.T) {
 		}
 	}
 	e := &jiraWireEngine{}
-	if h := withFactoryJiraFeature(Hello{}, e); len(h.Features) != 1 || h.Features[0] != FeatureFactoryJira {
+	if h := withFactoryJiraFeature(Hello{}, e); len(h.Features) != 3 || h.Features[0] != FeatureFactoryJira || h.Features[1] != FeatureFactoryJiraReads || h.Features[2] != FeatureFactoryJiraRefused {
 		t.Fatalf("announced %v", h.Features)
 	}
 	out, err := methods["factory.jira_connect"].call(e, json.RawMessage(`{"factory":" factory_local ","site":" acme.atlassian.net ","email":"a@b.c","token":" s3cret ","jql":" project = FL "}`))
