@@ -65,6 +65,11 @@ type Hit struct {
 type HitGroup struct {
 	Kind string `json:"kind" enum:"agent,crew,task,message,job,person,workstream,library_page"`
 	Hits []Hit  `json:"hits"`
+	// Searched is how many objects of this kind the search read through,
+	// so an empty group can say what came up empty (hello
+	// search.all.searched). It is absent where the count is not known
+	// exactly, never a guess.
+	Searched *int `json:"searched,omitempty"`
 }
 
 // FeatureSearchJobs announces factory queue jobs in search.all.

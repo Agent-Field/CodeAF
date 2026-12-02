@@ -13,11 +13,20 @@ package appwire
 // factory matched, and a factory older than the field omits it.
 const FeatureFactoryAccessModelAccess = "factory.access_check.model_access"
 
+// FeatureSearchAllSearched is announced when search.all's local groups carry
+// searched: how many conversations (agent), crews and tasks the search read
+// through. A group whose count is not known exactly (message, job, and every
+// organization group) leaves it out.
+const FeatureSearchAllSearched = "search.all.searched"
+
 // withOnboardSearchFeatures announces the onboarding and search facts this
 // engine serves.
 func withOnboardSearchFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryAccessModelAccess)
+	}
+	if _, ok := e.(Tidier); ok {
+		hello = withFeature(hello, FeatureSearchAllSearched)
 	}
 	return hello
 }

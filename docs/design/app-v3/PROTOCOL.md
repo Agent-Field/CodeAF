@@ -3897,6 +3897,14 @@ UTC timestamp was recorded. Older rules without that fact omit it.
 |---|---|---|
 | `search.all` | `{limit_per_group, query, connection?, workstream?, include_library?, task_crew_doer?}` | `GroupsResult2` |
 
+With hello feature `search.all.searched`, a local `search.all` group carries
+`searched`: how many objects of its kind the search read through, counted from
+the same lists it searched. The `agent` group counts the listed conversations,
+`crew` the crews, `task` the indexed tasks. `message`, `job` and every
+organization group leave it out, because their counts are not known exactly.
+A desk can name what an empty search covered ("Searched 42 chats and 13
+tasks"); the count survives the reply's byte budget.
+
 A message hit carries its stored `role` and carries `tool_name` if supplied by
 the source. The conversation index continues to rank visible prose. Other
 result kinds omit both fields.

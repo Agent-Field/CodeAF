@@ -87,7 +87,7 @@ func buildSearchReply(groups []HitGroup, query string, truncated bool) (*GroupsR
 	var candidates []candidate
 	empty := make([]HitGroup, len(groups))
 	for i, group := range groups {
-		empty[i] = HitGroup{Kind: group.Kind, Hits: []Hit{}}
+		empty[i] = HitGroup{Kind: group.Kind, Hits: []Hit{}, Searched: group.Searched}
 		for _, hit := range group.Hits {
 			candidates = append(candidates, candidate{i, hit})
 		}
