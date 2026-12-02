@@ -69,6 +69,17 @@ type Conflict struct {
 	Claims []string `json:"claims"`
 	Reason string   `json:"reason"`
 	State  string   `json:"state"`
+	// Sides is each account on a page read, in Claims order; never stored.
+	Sides []ConflictSide `json:"sides,omitempty"`
+}
+
+// ConflictSide is one account of a disagreement: its claim, its words, and
+// the words where it differs from the other account ("72 hours"), empty
+// when that cannot be said in a few words.
+type ConflictSide struct {
+	Claim string `json:"claim"`
+	Text  string `json:"text"`
+	Value string `json:"value,omitempty"`
 }
 type Page struct {
 	Review               *PageReview  `json:"review,omitempty"`

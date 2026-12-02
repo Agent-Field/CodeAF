@@ -16,6 +16,7 @@ type RecallRequest = knowledge.RecallRequest
 type RecallApproval = knowledge.RecallApproval
 type RecallEstimate = knowledge.RecallEstimate
 type RecallResult = knowledge.RecallResult
+type RecallCitation = knowledge.RecallCitation
 
 type scopedKnowledgeRecall interface {
 	KnowledgeRecallEstimate(RecallRequest) (RecallEstimate, error)

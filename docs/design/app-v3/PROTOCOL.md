@@ -705,7 +705,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_crews` | `in.OrgConn` | `{crews}` |
 | `factory.org_crew` | `in.OrgCrewParams` | the crew |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
-| `org.library.questions` | `{connection, query?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?}` |
+| `org.library.questions` | `{connection, query?, timezone?, before?, limit?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?, total, today, earlier, next?}` |
 | `org.library.questions.publish` | `{connection, question}` | The published question |
 | `org.library.questions.close` | `{connection, id}` | `Empty` (author or operator) |
 | `factory.org_library_page` | `in.OrgLibraryPageParams` | the page |
@@ -5255,9 +5255,9 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.search` | `{query, limit?}` | full-text page hits; no model call |
 | `knowledge.search_files` | `{query, limit?}` | saved workstream file hits; no model call |
 | `knowledge.recall_estimate` | `{question, scope:{space:"personal", pages:[id]}}` | `{quote, model, usd, expires_at}` |
-| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
+| `knowledge.recall` | Same question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote, source?, role?, ts?, origin?, origin_kind?, origin_title?}], model}` |
 | `org.library.recall_estimate` | `{connection, question, scope:{space:"organization", pages:[id]}}` | `{quote, model, usd, expires_at}` |
-| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote}], model}` |
+| `org.library.recall` | Same organization question and scope, with `{quote, approve:true}` | `{answer, abstain, citations:[{page, section_id, section, quote, by?}], model}` |
 | `knowledge.edit` | `{id, revision, markdown}` | new revision |
 | `knowledge.rename` | `{id, revision, title}` | new revision; changes only the label, retaining page identity, scope, links and generated learning |
 | `knowledge.delete` | `{id, revision}` | `{}` |
@@ -5267,6 +5267,25 @@ learning is enabled. A wake can bring the next pass forward.
 | `knowledge.pages.publish` | `{id, revision}` | `{id, revision}`; publishes a saved draft with a nonempty body |
 | `knowledge.topics.update` | `{collection, revision, rename?: {from, to}, moves?: [{id, revision, topic}]}` | `{revision}`; updates a collection's topic map in one transaction |
 | `knowledge.review` | `{decision, pages?: [{id, revision}], all?, revision?}` | `{revision, pages: [{id, revision}]}`; records an atomic editorial decision |
+
+A recall citation says where its words came from; the model never writes
+these fields. On `knowledge.recall` they are the source behind the cited
+paragraph (`source`, `role`, `ts`) and its place: `origin_kind` is `chat`,
+`job` or `file`, `origin` the chat or job id, and `origin_title` its title
+as this engine knows it (a file's recorded name). On `org.library.recall`
+`by` is the handle of the person who added the cited page. A Personal
+citation has no `by`: its person is the Library's own. On `knowledge.read`
+each `sources` entry adds `kind?` (`chat`, `job`, `file`) and `title?` (a
+file's name), and each conflict adds `sides: [{claim, text, value?}]` in
+`claims` order, where `value` is the few words where two accounts differ
+("72 hours" and "24 hours"), absent when they differ in more than that.
+
+`org.library.questions` lists the organization's shared questions newest
+first, at most `limit` (1 to 50, default 50) after `before` (the last page's
+`next`). `total` is how many match, `today` how many were asked today in
+`timezone` (an IANA name, UTC by default) and `earlier` how many come after
+the page. A question whose asker is no longer in People is neither listed
+nor counted.
 
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the

@@ -42,6 +42,18 @@ type RecallCitation struct {
 	SectionID string `json:"section_id"`
 	Section   string `json:"section"`
 	Quote     string `json:"quote"`
+	// Where the cited words came from, when the reader knows: the source
+	// behind them, who said them ("user" or "assistant") and when, the
+	// chat, job or file they are in (OriginKind "chat", "job" or "file";
+	// Origin its id, OriginTitle its name) and By, the person who said them,
+	// by handle, where one is known. The model never writes these.
+	Source      string `json:"source,omitempty"`
+	Role        string `json:"role,omitempty"`
+	TS          string `json:"ts,omitempty"`
+	Origin      string `json:"origin,omitempty"`
+	OriginKind  string `json:"origin_kind,omitempty"`
+	OriginTitle string `json:"origin_title,omitempty"`
+	By          string `json:"by,omitempty"`
 }
 
 type RecallResult struct {
@@ -76,7 +88,15 @@ func RecallPrice(raw []byte, rates catalog.TextRates) float64 {
 
 func DecodeRecallResult(raw, model string, sections []RecallSection) (RecallResult, error) {
 	var out RecallResult
-	if json.Unmarshal([]byte(raw), &out) != nil || !verifyRecallCitations(out, sections) {
+	if json.Unmarshal([]byte(raw), &out) != nil {
+		return RecallResult{}, errors.New("the model did not return an answer citing the chosen Library sections")
+	}
+	for i := range out.Citations {
+		// Where words came from is the reader's to say ([CiteOrigins]).
+		c := out.Citations[i]
+		out.Citations[i] = RecallCitation{Page: c.Page, SectionID: c.SectionID, Section: c.Section, Quote: c.Quote}
+	}
+	if !verifyRecallCitations(out, sections) {
 		return RecallResult{}, errors.New("the model did not return an answer citing the chosen Library sections")
 	}
 	if out.Abstain {
@@ -129,4 +149,67 @@ func verifyRecallCitations(out RecallResult, sections []RecallSection) bool {
 		}
 	}
 	return true
+}
+
+// CiteOrigins names where each citation's words came from, from the pages the
+// recall read: the cited section's paragraph that holds the quote (else its
+// first that names a source), the first source behind that paragraph, and
+// that source's place. A citation of a page not in pages is left as it is.
+func CiteOrigins(result *RecallResult, pages map[string]PageDetail) {
+	for i := range result.Citations {
+		c := &result.Citations[i]
+		page, ok := pages[c.Page]
+		if !ok {
+			continue
+		}
+		index, err := strconv.Atoi(strings.TrimPrefix(c.SectionID, "s"))
+		if err != nil || !strings.HasPrefix(c.SectionID, "s") || index < 1 || index > len(page.Sections) {
+			continue
+		}
+		source := citedSource(page, page.Sections[index-1], c.Quote)
+		location, ok := page.Sources[source]
+		if !ok {
+			continue
+		}
+		c.Source, c.Role, c.TS, c.OriginKind, c.OriginTitle = source, location.Role, location.TS, location.Kind, location.Title
+		if location.Kind == "chat" || location.Kind == "job" {
+			c.Origin = location.Session
+		}
+	}
+}
+
+func citedSource(page PageDetail, section Section, quote string) string {
+	evidence := map[string][]Evidence{}
+	for _, claim := range page.ClaimDetails {
+		evidence[claim.ID] = claim.Evidence
+	}
+	first := func(p Paragraph) string {
+		for _, e := range p.Evidence {
+			if _, ok := page.Sources[e.Source]; ok {
+				return e.Source
+			}
+		}
+		for _, id := range p.Claims {
+			for _, e := range evidence[id] {
+				if _, ok := page.Sources[e.Source]; ok {
+					return e.Source
+				}
+			}
+		}
+		return ""
+	}
+	quote = strings.TrimSpace(quote)
+	for _, p := range section.Paragraphs {
+		if quote != "" && strings.Contains(p.Text, quote) {
+			if s := first(p); s != "" {
+				return s
+			}
+		}
+	}
+	for _, p := range section.Paragraphs {
+		if s := first(p); s != "" {
+			return s
+		}
+	}
+	return ""
 }
