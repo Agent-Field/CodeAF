@@ -48,13 +48,21 @@ type OrgLibraryPage struct {
 	Folder []string `json:"folder"`
 	// Links is how many other pages of the Library this one links to.
 	Links int `json:"links"`
-	// The organization's Library learns nothing (OWNER-DECISIONS §5): a page
-	// is published by the person who adds it, so none holds a conflict, waits
-	// in Review or asks for an editorial update. The fields are the Personal
+	// A page a person adds is published at once. A page learning wrote
+	// (Learned) waits in Review (ReviewPending) until the operator accepts
+	// it; only the operator sees it meanwhile. The fields are the Personal
 	// Library's, said here so the desk reads one shape.
+	Learned              bool `json:"learned,omitempty"`
 	HasConflict          bool `json:"has_conflict"`
 	ReviewPending        bool `json:"review_pending"`
 	NeedsEditorialUpdate bool `json:"needs_editorial_update"`
+}
+
+// OrgLibraryReview is POST /v1/library/{id}/review, the operator's decision
+// on a learned page waiting for review: "accepted" publishes it, "not_right"
+// drops it.
+type OrgLibraryReview struct {
+	Decision string `json:"decision"`
 }
 
 // OrgLibraryList is GET /v1/library.
@@ -63,7 +71,8 @@ type OrgLibraryList struct {
 	// Collections are the folders pages are filed in, by title, each with
 	// its page count.
 	Collections []OrgLibraryCollection `json:"collections"`
-	// Pending is how many pages wait in Review: none, as nothing is learned.
+	// Pending is how many learned pages wait in Review; only the operator,
+	// who decides them, reads any.
 	Pending int `json:"pending"`
 }
 

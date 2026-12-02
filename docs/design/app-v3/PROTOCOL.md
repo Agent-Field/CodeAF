@@ -5965,3 +5965,13 @@ and an absent field means unknown.
   `drive_folder` and `drive_name`; members read `drive_connected`. The
   `drive` input counts the folder's files, up to 1000, through the grant. It
   counts 0 when Drive cannot be read at the moment.
+- `org.library.review`: a page that the organization's learning writes is
+  held. Only the operator sees it: it is listed with `learned: true,
+  review_pending: true`, and `pending` counts it. To everyone else (list, get,
+  links, collections, recall, search, agent Library door) it does not exist,
+  and patch/delete answer 404. `org.library.review {connection, page,
+  decision: "accepted"|"not_right"}` (`POST /v1/library/{page}/review`,
+  operator only, 403 otherwise). `accepted` publishes the page to everyone
+  and records `reviewed_by`. It answers the page. `not_right` drops the page
+  so it never reaches the Library, and answers `{dropped: true}`. A page that
+  is not waiting for review answers 404.

@@ -32,6 +32,27 @@ type OrgLibraryPage struct {
 	Folder    []string  `json:"folder,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Learned marks a page learning wrote under the organization's policy
+	// (org_learning.go), By OrgLearnedBy. Held is a learned page waiting for
+	// the operator's review: no member lists, opens, searches or cites it,
+	// and no agent reads it. ReviewedBy accepted it.
+	Learned    bool   `json:"learned,omitempty"`
+	Held       bool   `json:"held,omitempty"`
+	ReviewedBy string `json:"reviewed_by,omitempty"`
+}
+
+// OrgLearnedBy is the By of a page learning wrote.
+const OrgLearnedBy = "learning"
+
+// Published is the pages everyone reads: every page but a held one.
+func (l OrgLibrary) Published() OrgLibrary {
+	out := make(OrgLibrary, len(l))
+	for id, p := range l {
+		if !p.Held {
+			out[id] = p
+		}
+	}
+	return out
 }
 
 // OrgLibraryFrom is where a Library page was added from.

@@ -40,6 +40,7 @@ func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallReques
 	if h.failed(w, err) {
 		return nil, nil, false
 	}
+	lib = lib.Published()
 	var sections []knowledge.RecallSection
 	seen := map[string]bool{}
 	total := 0
@@ -267,6 +268,7 @@ func (h *Handler) organizationRecallApply(w http.ResponseWriter, r *http.Request
 	if h.failed(w, err) {
 		return
 	}
+	lib = lib.Published()
 	for i := range out.Citations {
 		if page, ok := lib[out.Citations[i].Page]; ok {
 			out.Citations[i].By = factory.NormalizeHandle(page.By)
