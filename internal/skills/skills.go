@@ -379,6 +379,14 @@ func readSkill(dir, root, scope string, sized bool) (Skill, skillState) {
 	return skill, stateLoaded
 }
 
+// Description is the one-line description a SKILL.md's frontmatter gives, or
+// "" when the frontmatter has none or will not parse. It is the same lenient
+// read Discover makes, so a catalog says what the skill says about itself.
+func Description(text string) string {
+	_, description, _ := parseSkillMarkdown(text)
+	return description
+}
+
 // parseSkillMarkdown reads the frontmatter of one SKILL.md leniently, the way
 // the agentskills.io client guide recommends. Two kinds of defect, two
 // dispositions: a skill whose name breaks the field rules or does not match

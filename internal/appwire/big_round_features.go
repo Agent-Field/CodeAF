@@ -15,6 +15,10 @@ const FeatureFileChangeKind = "tasks.file_change_kind"
 // joined_at.
 const FeaturePeopleJoinedAt = "factory.people_joined_at"
 
+// FeatureOrgSkillDescription names an engine whose org skill catalog rows
+// carry description.
+const FeatureOrgSkillDescription = "skills.org_catalog_description"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
@@ -22,6 +26,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeaturePeopleJoinedAt)
+		hello = withFeature(hello, FeatureOrgSkillDescription)
 	}
 	return hello
 }

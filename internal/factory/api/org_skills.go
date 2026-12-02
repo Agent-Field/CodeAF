@@ -13,6 +13,10 @@ type OrgSkillSummary struct {
 	PermittedTargets []string              `json:"permitted_targets"`
 	On               int                   `json:"on"`
 	Off              int                   `json:"off"`
+	// Description is the one line the skill's own SKILL.md frontmatter gives
+	// ("What it does"); absent when it gives none. Hello feature
+	// skills.org_catalog_description.
+	Description string `json:"description,omitempty"`
 }
 
 type OrgSkill struct {
