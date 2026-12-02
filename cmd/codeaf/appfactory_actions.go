@@ -168,6 +168,7 @@ func appFactoryWriteError(err error) error {
 // factory may have acted before it failed.
 func appFactoryActionFailure(r appFactoryReply) error {
 	var body struct {
+		UnshownClaims []string   `json:"unshown_claims"`
 		Error         string     `json:"error"`
 		Reason        string     `json:"reason"`
 		By            string     `json:"by"`
@@ -198,6 +199,9 @@ func appFactoryActionFailure(r appFactoryReply) error {
 		ApprovedBy: clean(body.ApprovedBy), Event: clean(body.Event), Commit: clean(body.Commit),
 		CurrentCommit: clean(body.CurrentCommit), HeadCommit: clean(body.HeadCommit), RequestID: clean(body.RequestID),
 		Outcome: refusalOutcome(body.Outcome),
+	}
+	for _, claim := range body.UnshownClaims {
+		detail.UnshownClaims = append(detail.UnshownClaims, clean(claim))
 	}
 	words := clean(body.Error)
 	refused := func(code, fallback string) error {

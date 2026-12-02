@@ -70,3 +70,37 @@ func TestConversationDefaultPinsTaskCrewWithPoolOff(t *testing.T) {
 		})
 	}
 }
+
+func TestFactoryDefaultUsesChosenChatModel(t *testing.T) {
+	const chosen = "deepseek/deepseek-v4.1-flash-1017"
+	for _, saved := range []bool{false, true} {
+		_, _, _ = useLocalHome(t)
+		profile := config.ProfileDir()
+		t.Setenv("CODEAF_MODEL", chosen)
+		if saved {
+			t.Setenv("CODEAF_MODEL", "vendor/env")
+			if err := config.WriteChatModel(profile, chosen); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host := &appFactoryHost{profile: profile, parent: func() session.Config {
+			return session.Config{Model: "meta/muse-ember"}
+		}}
+		runner, ok := host.runnerModels()
+		if !ok || !runner.OneModel || runner.Launch != chosen {
+			t.Errorf("saved=%t: runner resolved %+v, want a pin to %s", saved, runner, chosen)
+		}
+	}
+}
+
+func TestLibraryRouteIgnoresFactoryLaunchPin(t *testing.T) {
+	_, _, _ = useLocalHome(t)
+	previous := factoryWorkerParent()
+	t.Cleanup(func() { setFactoryProcess(func() { factoryProcess.parent = previous }) })
+	setFactoryModelPin("meta/muse-ember", true)
+	const chosen = "deepseek/deepseek-v4.1-flash-1017"
+	model, err := roleBuildRoute(config.Config{ProfileDir: config.ProfileDir(), Model: chosen}, chosen)
+	if err != nil || model != chosen {
+		t.Fatalf("Library estimate model = %q, %v; want %s", model, err, chosen)
+	}
+}

@@ -213,12 +213,16 @@ func factoryRoleModel(settings config.Config, role roles.Role) (string, error) {
 	} else if one {
 		return send, nil
 	}
+	return profileRoleModel(settings, role), nil
+}
+
+func profileRoleModel(settings config.Config, role roles.Role) string {
 	if source, err := v3RolesSource("", settings.ProfileDir); err == nil {
 		if m, err := roles.Resolve(source, role, settings.Model); err == nil && strings.TrimSpace(m) != "" {
-			return strings.TrimSpace(m), nil
+			return strings.TrimSpace(m)
 		}
 	}
-	return strings.TrimSpace(settings.Model), nil
+	return strings.TrimSpace(settings.Model)
 }
 
 // recordFactoryAIUsage puts one factory AI call's cost on the spend ledger

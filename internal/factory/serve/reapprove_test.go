@@ -2,6 +2,7 @@ package serve_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -57,6 +58,28 @@ func TestTheOwnerReapprovesALegacyAccept(t *testing.T) {
 	}
 	if j := f.read(t, it); slices.Contains(j.Offers, factory.Offer{Action: factory.DoReapprove, By: factory.OfferByYou}) {
 		t.Fatal("re-approve is still offered")
+	}
+}
+
+func TestOwnerCanResolveUnprovenClaimAcceptedByManager(t *testing.T) {
+	f := newV2Jobs(t)
+	job := legacyAcceptedJob()
+	proof := &job.Stream.Phases[1]
+	proof.At = now
+	factory.AcceptStep(proof, "could not verify on the finished checkout", factory.AcceptedByManager, now)
+	it := f.create(t, job)
+	f.person = "sam"
+	f.post(t, it, "approve", `{"commit":"abc"}`, 409)
+	f.post(t, it, "reapprove", `{"step":"proof"}`, 200)
+	got, err := f.st.Get(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(factory.FailingFindings(got)) != 0 {
+		t.Fatalf("claims still block approval after owner accepted proof: %+v", factory.FailingFindings(got))
+	}
+	if body := factory.PublishBody(got, ""); !strings.Contains(body, "Unproven claim accepted by the owner: no secret is committed") {
+		t.Fatalf("pull request body did not list the unproven claim: %s", body)
 	}
 }
 

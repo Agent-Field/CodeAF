@@ -1120,7 +1120,7 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 	}
 	if a.Kind == "proof" {
 		if err := run.ApprovalRefused(&it, body.Edited); err != nil {
-			h.refuse(w, 409, err.Error(), "conflict", "", nil, factory.JobState(it))
+			h.refuseApproval(w, err, factory.JobState(it))
 			return
 		}
 	}

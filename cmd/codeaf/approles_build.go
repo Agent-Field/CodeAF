@@ -78,12 +78,6 @@ func (b *appBackend) roleBuildSettings() (config.Config, error) {
 }
 
 func roleBuildRoute(settings config.Config, model string) (string, error) {
-	if parent := factoryWorkerParent(); parent.OneModel {
-		if model != "" && model != parent.Model {
-			return "", appwire.Errorf(appwire.CodeModelNotAllowed, "use the pinned model %s", parent.Model)
-		}
-		return strings.TrimSpace(parent.Model), nil
-	}
 	pinned, one, err := factoryTaskOneModel(settings.ProfileDir, settings.Sources)
 	if err != nil {
 		return "", err
@@ -97,7 +91,7 @@ func roleBuildRoute(settings config.Config, model string) (string, error) {
 	if model != "" {
 		return model, nil
 	}
-	return factoryRoleModel(settings, roles.RoleDraft)
+	return profileRoleModel(settings, roles.RoleDraft), nil
 }
 
 // roleDraftRates uses the current provider's actual published rates. On a
