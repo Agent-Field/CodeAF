@@ -52,7 +52,19 @@ type TaskCopy struct {
 	ID    uint64
 	Title string
 	State TaskState
+	// Word is the copy's plain word, the one its task row says ([ProjectTask]).
+	Word  string
 	Tests []factory.TestCounts
+}
+
+// Ended says the copy ended with an answer: done, failed or unverified, as
+// [Agent.TaskTally] counts it.
+func (c TaskCopy) Ended() bool {
+	switch c.State {
+	case TaskDone, TaskFailed, TaskUnverified:
+		return true
+	}
+	return false
 }
 
 // TaskCopies is [Agent.TaskTally]'s rows: every task the conversation itself
@@ -70,7 +82,8 @@ func (a *Agent) TaskCopies(after uint64) []TaskCopy {
 		if id <= after || n.parent != 0 || g.deleted[id] || (n.owner != nil && n.owner != a) {
 			continue
 		}
-		out = append(out, TaskCopy{ID: id, Title: n.spec.title, State: n.state, Tests: append([]factory.TestCounts(nil), n.tests...)})
+		word := ProjectTask(n.noticeLocked(0).StatusFacts()).Word
+		out = append(out, TaskCopy{ID: id, Title: n.spec.title, State: n.state, Word: word, Tests: append([]factory.TestCounts(nil), n.tests...)})
 	}
 	slices.SortFunc(out, func(x, y TaskCopy) int { return cmp.Compare(x.ID, y.ID) })
 	return out

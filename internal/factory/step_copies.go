@@ -1,5 +1,7 @@
 package factory
 
+import "reflect"
+
 // StepCopies is how far a fanned-out step's copies have got: of the Total
 // copies the step's conversation handed out as tasks in its latest round,
 // Done have finished, however each ended. It is recorded as the runner sees
@@ -8,6 +10,22 @@ package factory
 type StepCopies struct {
 	Done  int `json:"done"`
 	Total int `json:"total"`
+	// Each is every copy, in the order the conversation handed them out:
+	// its title, its plain word and what its worker's own test runs said
+	// ([CopyTests]). Absent on copies recorded before it was kept, and in a
+	// worker's report to a factory that does not admit it.
+	Each []CopyTests `json:"each,omitempty"`
+}
+
+// CopyTests is one fanned-out copy: its title, its state in the plain words
+// every task row says (working, finishing, done, incomplete, your call…), and
+// per test command its worker ran the outcomes that run's own output stated
+// ([TestCounts]); none when it ran no test that stated outcomes. They are the
+// copy's receipts, never a verdict.
+type CopyTests struct {
+	Title string       `json:"title"`
+	State string       `json:"state"`
+	Tests []TestCounts `json:"tests,omitempty"`
 }
 
 // SetStepCopies records c on the phase at index while that phase runs round,
@@ -26,7 +44,7 @@ func SetStepCopies(it *Item, index, round int, c StepCopies) bool {
 	if c.Done > c.Total {
 		c.Done = c.Total
 	}
-	if ph.Copies != nil && *ph.Copies == c {
+	if ph.Copies != nil && reflect.DeepEqual(*ph.Copies, c) {
 		return false
 	}
 	ph.Copies = &c
