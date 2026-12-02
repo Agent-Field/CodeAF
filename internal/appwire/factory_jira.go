@@ -92,9 +92,6 @@ type FactorySourceRead struct {
 	Error   string    `json:"error,omitempty"`
 }
 
-// FactoryJira is the engine's half of the three methods.
-type FactoryJira interface {
-	FactoryJiraConnect(ctx context.Context, p FactoryJiraConnectParams) (FactoryJiraStatus, error)
 // FeatureFactoryJiraRefused is announced in hello when factory.jira_status
 // carries refused, the tickets refused before they became jobs.
 const FeatureFactoryJiraRefused = "factory.jira_refused"
@@ -109,6 +106,9 @@ type FactorySourceRefusal struct {
 	Why   string    `json:"why"`
 }
 
+// FactoryJira is the engine's half of the three methods.
+type FactoryJira interface {
+	FactoryJiraConnect(ctx context.Context, p FactoryJiraConnectParams) (FactoryJiraStatus, error)
 	FactoryJiraStatus(ctx context.Context, id string) (FactoryJiraStatus, error)
 	FactoryJiraDisconnect(ctx context.Context, id string) (FactoryJiraStatus, error)
 }
@@ -120,10 +120,10 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryJira); ok {
 		hello = withFeature(hello, FeatureFactoryJira)
 		hello = withFeature(hello, FeatureFactoryJiraReads)
+		hello = withFeature(hello, FeatureFactoryJiraRefused)
 	}
 	if _, ok := e.(FactoryJiraReplier); ok {
 		hello = withFeature(hello, FeatureFactoryJiraReplies)
-		hello = withFeature(hello, FeatureFactoryJiraRefused)
 	}
 	return withFactoryJiraMovesFeature(hello, e)
 }

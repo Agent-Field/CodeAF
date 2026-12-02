@@ -155,7 +155,6 @@ func (b *appBackend) jiraHost(id string) (*appFactoryHost, error) {
 
 var _ appwire.FactoryJira = (*appBackend)(nil)
 var _ appwire.FactoryJiraReplier = (*appBackend)(nil)
-
 var _ appwire.FactoryJiraMover = (*appBackend)(nil)
 
 // FactoryJiraMovesSet keeps the status each moment moves a ticket to on the
@@ -243,6 +242,9 @@ func jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	for _, r := range st.Reads {
 		out.Reads = append(out.Reads, appwire.FactorySourceRead{At: r.At, OK: r.OK, Fetched: r.Fetched, Filed: r.Filed, Error: r.Error})
 	}
+	for _, r := range st.Refused {
+		out.Refused = append(out.Refused, appwire.FactorySourceRefusal{At: r.At, ID: r.ID, Title: r.Title, Why: r.Why})
+	}
 	return out
 }
 
@@ -259,6 +261,3 @@ func jiraWireError(err error) error {
 	}
 	return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 }
-	for _, r := range st.Refused {
-		out.Refused = append(out.Refused, appwire.FactorySourceRefusal{At: r.At, ID: r.ID, Title: r.Title, Why: r.Why})
-	}
