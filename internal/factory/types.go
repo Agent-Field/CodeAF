@@ -870,6 +870,9 @@ type Item struct {
 	// ([AddRunnerTime]); absent for a job no hold of has ended since the
 	// factory began recording it.
 	RunnerTime []RunnerTime `json:",omitempty"`
+	// ScheduledStart is a person's start of this Backlog job made in
+	// advance ([ScheduledStart]); nil when none waits.
+	ScheduledStart *ScheduledStart `json:",omitempty"`
 
 	// Assignee is the forge's person; Taker and Starter keep the person who
 	// took or started otherwise unassigned work. Author is never ownership:

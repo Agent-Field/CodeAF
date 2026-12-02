@@ -298,6 +298,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryPublishAnywayFeature(hello, engine)
 	hello = withFactoryAcceptStepFeature(hello, engine)
 	hello = withFactoryJobReapproveFeature(hello, engine)
+	hello = withFactoryJobScheduledStartFeature(hello, engine)
 	hello = withOnboardSearchFeatures(hello, engine)
 	hello = withFactoryJobChatsFeature(hello, engine)
 	hello = withFactoryAgentFieldRunFeature(hello, engine)

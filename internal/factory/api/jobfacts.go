@@ -60,6 +60,9 @@ func jobFacts(j *Job, it factory.Item) {
 	j.Labels = factory.JobLabels(it)
 	j.RepoURL = factory.RepoURL(it)
 	j.RunnerTime = slices.Clone(it.RunnerTime)
+	if s := it.ScheduledStart; s != nil && factory.JobState(it) == "backlog" {
+		j.ScheduledStart = &JobScheduledStart{At: s.At, Label: s.Label, By: "@" + s.By}
+	}
 	if rule := it.Route; rule != "" {
 		j.Route = &JobRoute{Rule: rule}
 		if a, ok := it.Judged[rule]; ok {

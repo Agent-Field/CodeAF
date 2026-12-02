@@ -837,6 +837,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_publish_anyway` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_accept_step` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_reapprove` | `in.FactoryJobReapproveParams` | `FactoryJobActed` |
+| `factory.job_schedule_start` | `in.FactoryJobScheduleStartParams` | `FactoryJobActed` |
 | `factory.job_retry_publish` | `in.FactoryJobActionParams` | `FactoryJobActed` |
 | `factory.job_run_as_new` | `in.FactoryJobRunAsNewParams` | `FactoryJobActed` |
 | `factory.job_run_again` | `in.FactoryJobActionParams` | `FactoryJobActed` |
@@ -5338,6 +5339,28 @@ that step as it stands. The factory decides inside its write: the caller must
 be the job's recorded person, the job must have landed and the step must still
 wait for it. A job with no person, another caller, an agent and a step run
 again since are refused, and nothing is written.
+
+### factory.job_schedule_start
+
+Hello feature `factory.job_scheduled_start` advertises this action and the
+`scheduled_start {at, label?, by}` a Backlog job carries while a start waits
+(`by` with @). Params: `factory`, `job`, `at?` (RFC 3339), `label?` and
+`expect`. With `at` it sets the job's start in advance; without `at` it takes
+it off. `at` must be later than now and within a year (`bad_params`); `label`
+is the setter's own words ("weekly tidy"), one line of at most 80 bytes, and
+the factory repeats nothing by it. The result is `FactoryJobActed` with
+`action: "schedule_start"`.
+
+The factory decides inside its write: only who may start the job sets one (its
+person, or anyone while it has none; `forbidden` otherwise), and only on a
+Backlog job that never ran and that nobody stopped (`conflict`). When it is
+due, the factory's go-ahead pass starts the job as the setter would have,
+once: the job takes its file's steps and rules and its own budget, becomes the
+setter's when it has no person, and is recorded as `auto_started` with detail
+`scheduled start`. The factory's spend caps hold at the pull as for any start.
+A job that ran, was stopped, or became someone else's by then is not started,
+and its schedule is spent either way. A start the runner side refuses is not
+tried again.
 
 ## plugins methods
 

@@ -811,9 +811,21 @@ type Job struct {
 	// [{machine?, seconds}], each hold counted once it ended; absent when none
 	// has. Hello word `factory.job_runner_time`.
 	RunnerTime []factory.RunnerTime `json:"runner_time,omitempty"`
-	Desk       *JobDesk             `json:"desk,omitempty"`
+	// ScheduledStart is, on a Backlog job, the start a person set for it in
+	// advance; absent when none waits. Hello word
+	// `factory.job_scheduled_start`.
+	ScheduledStart *JobScheduledStart `json:"scheduled_start,omitempty"`
+	Desk           *JobDesk           `json:"desk,omitempty"`
 	// Can is computed for the caller. It is not stored on the job.
 	Can Can `json:"can"`
+}
+
+// JobScheduledStart is a Backlog job's start set in advance: when it starts,
+// the setter's own words for it, and who set it (with @).
+type JobScheduledStart struct {
+	At    time.Time `json:"at"`
+	Label string    `json:"label,omitempty"`
+	By    string    `json:"by"`
 }
 
 // NeedsYou is why a job is waiting, and since when. question is set for a
