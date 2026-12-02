@@ -38,6 +38,10 @@ type RunReport struct {
 	Room string
 	// Merge is what the runner's merge did, nil when it carried none out.
 	Merge *MergeReport
+	// Conversations are finished rounds' step conversations the worker read
+	// from the rounds' chats ([StepConversation]); the factory keeps each by
+	// job, step and round rather than on the job.
+	Conversations []StepConversation
 	// AgentField is the AgentField run behind a run_on job as the runner last
 	// recorded it, nil for no change. The factory keeps it, so a runner that
 	// takes the job again follows the same run rather than starting another.

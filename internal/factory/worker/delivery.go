@@ -35,7 +35,10 @@ type pendingDelivery struct {
 	ReconciliationAt time.Time     `json:",omitzero"`
 	Thread           []factory.Message
 	Delivered        []string
-	Reason           string `json:",omitempty"`
+	// Conversations are the step rounds ([conversationKey]) whose
+	// conversations this request carries, marked sent once it lands.
+	Conversations    []string `json:",omitempty"`
+	Reason           string   `json:",omitempty"`
 	Deadline         time.Time
 	NextAt           time.Time
 	Attempts         int
@@ -200,6 +203,12 @@ func (j *job) sendPending(ctx context.Context) bool {
 		j.acknowledged[id] = true
 	}
 	j.mu.Unlock()
+	if len(p.Conversations) > 0 && j.conversed == nil {
+		j.conversed = map[string]bool{}
+	}
+	for _, key := range p.Conversations {
+		j.conversed[key] = true
+	}
 	j.thread = append(j.thread, p.Thread...)
 	if len(j.thread) > factory.ThreadMost {
 		j.thread = j.thread[len(j.thread)-factory.ThreadMost:]

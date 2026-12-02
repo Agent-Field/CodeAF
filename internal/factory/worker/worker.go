@@ -338,18 +338,23 @@ type job struct {
 	signalPending map[string]bool
 	acknowledged  map[string]bool
 	thread        []factory.Message
-	pending       *pendingDelivery
-	blocked       string
-	withdrawn     bool
-	stopped       bool
-	expiresAt     time.Time
-	missedBeats   int
-	control       *client.PreparedWorkerReport
-	controlTries  int
-	controlSent   bool
-	reconcile     func(string)
-	spendReport   *client.PreparedWorkerReport
-	spendBaseline float64
+	// conversed is each step round whose conversation the factory
+	// acknowledged on this lease, or that had none to send
+	// ([job.owedConversations]); moreConversations says rounds are still owed.
+	conversed         map[string]bool
+	moreConversations bool
+	pending           *pendingDelivery
+	blocked           string
+	withdrawn         bool
+	stopped           bool
+	expiresAt         time.Time
+	missedBeats       int
+	control           *client.PreparedWorkerReport
+	controlTries      int
+	controlSent       bool
+	reconcile         func(string)
+	spendReport       *client.PreparedWorkerReport
+	spendBaseline     float64
 	// quiet is the last flush that found nothing to send ([quietFlush]).
 	quiet quietFlush
 }
@@ -738,7 +743,7 @@ func (j *job) flush(ctx context.Context) bool {
 	// the two leaves the newer document under the older stamp and the next
 	// flush reads it again ([quietFlush]).
 	stamp, stampErr := j.o.Mirror.Stamp(j.id)
-	if stampErr == nil && j.quiet.holds(stamp, j.now()) && !j.owesDelivery() {
+	if stampErr == nil && j.quiet.holds(stamp, j.now()) && !j.owesDelivery() && !j.moreConversations {
 		return true
 	}
 	j.quiet = quietFlush{}
@@ -790,6 +795,9 @@ func (j *job) flush(ctx context.Context) bool {
 	}
 	j.mu.Unlock()
 	ok = ok || len(report.Delivered) > 0
+	var conversed []string
+	report.Conversations, conversed, j.moreConversations = j.owedConversations(cur)
+	ok = ok || len(report.Conversations) > 0
 	if !ok {
 		if stampErr == nil {
 			j.quiet = quietFlush{mirror: stamp, talk: cur.Talk, thread: factorythread.VersionOf(cur.Talk), at: j.now()}
@@ -810,6 +818,7 @@ func (j *job) flush(ctx context.Context) bool {
 		j.blockDelivery("Results could not be retained locally; work stopped before sending them.")
 		return j.reportBlocked(ctx)
 	}
+	pending.Conversations = conversed
 	j.pending = pending
 	return j.sendPending(ctx)
 }

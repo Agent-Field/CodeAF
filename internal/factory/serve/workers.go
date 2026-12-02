@@ -867,6 +867,10 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := api.ToWorkerReport(body)
+	if err := checkStepConversations(report.Conversations); err != nil {
+		h.fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	held, err := h.workers.desk.ReportLease(r.PathValue("lease"), requestWorker(r).ID)
 	if h.workerError(w, err) {
 		return
@@ -904,7 +908,10 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var refused error
+	var conversations []factory.StepConversation
+	var job int
 	committed := h.commitWorker(w, r, false, capWait, func(it *factory.Item) error {
+		conversations, job = nil, it.ID
 		before := failureKey(it.Failure)
 		spentBefore := factory.JobSpent(*it)
 		if advancesWorkerRound(*it, report) {
@@ -921,6 +928,10 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
 			return err
+		}
+		if refused == nil {
+			// A refused round's results are not kept, nor is its talk.
+			conversations = ranStepRounds(*it, report.Conversations)
 		}
 		if digest != "" {
 			// Advance earlier acknowledgments with ordinary deltas too. Recovery
@@ -952,6 +963,9 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		})
 		return nil
 	})
+	if committed {
+		h.keepStepConversations(job, conversations)
+	}
 	if committed && !h.teamResourceRefused(w, refused) {
 		h.finish(w, nil)
 	}

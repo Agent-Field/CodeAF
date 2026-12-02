@@ -543,6 +543,10 @@ type Job struct {
 	// TestCases advertises, on worker admission only, that this factory reads
 	// a step result's test cases in a worker's report ([factory.TestCase]).
 	TestCases bool `json:"test_cases,omitempty"`
+	// StepConversations advertises, on worker admission only, that this
+	// factory reads finished rounds' step conversations in a worker's report
+	// ([factory.StepConversation]) and keeps them per job, step and round.
+	StepConversations bool `json:"step_conversations,omitempty"`
 	// RerunFrom lists the scopes this factory's step rerun takes
 	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
 	// factory older than the scopes lists none and takes no `from`.

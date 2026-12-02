@@ -778,6 +778,13 @@ func (h *Handler) throwAway(it factory.Item, lead string) {
 			h.noteKept(it.ID, lead+" · the local branch and folder were kept: "+err.Error())
 		}
 	}
+	if h.config.Store != nil {
+		// The steps' conversations a worker sent are the job's too, kept in
+		// the factory's own store rather than named on the job.
+		if err := h.config.Store.DeleteStepConversations(it.ID); err != nil {
+			h.noteKept(it.ID, lead+" · its steps' conversations were not deleted: "+err.Error())
+		}
+	}
 	if h.config.DeleteChats == nil || h.config.Store == nil {
 		return
 	}

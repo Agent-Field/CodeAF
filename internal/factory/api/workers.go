@@ -138,6 +138,11 @@ type WorkerReport struct {
 	Room       string       `json:"room,omitempty"`  // desk: the item team's id (Stream.Room), write-once
 	// Merge is what the runner's merge did: merging, merged or failed.
 	Merge *WorkerMerge `json:"merge,omitempty"`
+	// StepConversations are finished rounds' step conversations
+	// ([factory.StepConversation]), at most [factory.StepConversationsPerReport]
+	// a report, sent only to a factory that admits them
+	// ([ReportAdmits.StepConversations]).
+	StepConversations []factory.StepConversation `json:"step_conversations,omitempty"`
 	// AgentField is a run_on job's AgentField run as the runner recorded it.
 	AgentField *factory.AgentFieldRun `json:"agentfield,omitempty"`
 	// AgentFieldSteps are the runs behind the job's agentfield steps, by step.
@@ -240,7 +245,7 @@ func stageResultItem(r StepResult) factory.StageResult {
 func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
-	j.StepChecks, j.TestCases = true, true
+	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
 	// The scopes are a reader's; a runner never reruns a step itself.
 	j.RerunFrom = nil
 	for i := range j.Context {
@@ -288,7 +293,7 @@ type WorkerDone struct {
 
 // ToWorkerReport is the single vocabulary boundary for worker writes.
 func ToWorkerReport(r WorkerReport) factory.RunReport {
-	out := factory.RunReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps}
+	out := factory.RunReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps, Conversations: r.StepConversations}
 	if r.Pipeline != nil {
 		stages, stream := unsteps(Job{Steps: r.Pipeline, Desk: &JobDesk{Run: &Run{}}})
 		out.Pipeline = &factory.PipelineChange{Stages: stages, Phases: stream.Phases}
@@ -339,11 +344,14 @@ type ReportAdmits struct {
 	StepChecks bool
 	// TestCases is [Job.TestCases]: a step result's test cases.
 	TestCases bool
+	// StepConversations is [Job.StepConversations]: finished rounds' step
+	// conversations.
+	StepConversations bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -393,6 +401,9 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		for i := range out.Steps {
 			clearSentBackBy(out.Steps[i].Rounds)
 		}
+	}
+	if admit.StepConversations && len(r.Conversations) > 0 {
+		out.StepConversations = r.Conversations
 	}
 	if !admit.TestCases {
 		// Keep the established result body for strict older factories.

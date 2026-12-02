@@ -5561,6 +5561,33 @@ desktop update before pairing with this engine for jobs without a manager.
 The hello feature is capability advertisement, not client negotiation; it does
 not by itself make those older desktops compatible.
 
+## Factory step conversations kept on the factory
+
+A step's chat is a file on the runner that ran it, so an organization's
+factory had only the manager's thread (`GET /v1/jobs/{id}/thread`). A factory
+that keeps step conversations admits them on the job it hands a worker
+(`step_conversations: true`, worker admission only). Such a worker's report
+then carries `step_conversations: [{step, round, entries, cut?}]`, at most 2
+per report: each finished round of a step (a round with a line on its step),
+read from that round's chat once it ended. An entry is `{at?, role, text,
+tool?, clipped?}`; `role` is `user` (the brief and every message put to the
+step), `agent` (the step's replies), `tool` (one call, `tool` naming it and
+`text` its caption) or `aside` (a line the session wrote). A round keeps its
+newest 400 entries and counts the rest in `cut`; a text longer than 4,000
+bytes is shortened and marked `clipped`. `at` is absent where the chat kept no
+clock. A worker never sends them to a factory that did not admit them, so an
+older factory still reads its report. A report with more than 2, or one that
+names no step or round or carries an unknown role, is refused (400).
+
+The factory keeps each round by job, step and round in its own store, never on
+the job, so `factory.job` and the queue are unchanged. Only the lease holder's
+report is kept, only for a step the job has in a round it reached, and not for
+a round whose execution the factory refused. A round sent again replaces
+itself. Dropping a job, or bringing it back fresh, deletes them with its other
+conversations. A desk reads them through `factory.job_step_conversation` once
+the engine announces hello `factory.job_step_conversation`, under the job
+read's own rule on who may see the job.
+
 ## The factory's own manager (`factory.foreman_open`)
 
 The hello feature `factory.foreman_open` announces the factory-wide manager,
