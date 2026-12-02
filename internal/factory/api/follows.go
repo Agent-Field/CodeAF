@@ -14,6 +14,11 @@ type Follow struct {
 	Rev          int    `json:"rev"`
 	FollowedRev  *int   `json:"followed_rev,omitempty"`
 	ReadPosition int64  `json:"read_position"`
+	// FollowedAt is when the viewer started following (RFC 3339). Absent on
+	// a follow kept before the time was recorded. Only the signed-in person
+	// starts their own follow; an agent or Afi cannot, so there is no
+	// "started by" other than the viewer.
+	FollowedAt string `json:"followed_at,omitempty"`
 }
 
 type Follows struct {
@@ -72,6 +77,9 @@ type FollowObjectChange struct {
 	Version int    `json:"version,omitempty"`
 	At      string `json:"at"`
 	Kind    string `json:"kind"`
+	// By is who saved a page or document version, as the version records
+	// it. Absent on an "updated" change, which no single writer made.
+	By string `json:"by,omitempty"`
 }
 
 type FollowObjectChanges struct {

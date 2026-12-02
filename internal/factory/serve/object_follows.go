@@ -124,6 +124,7 @@ func (h *Handler) objectFollow(w http.ResponseWriter, r *http.Request) {
 
 func applyObjectFollow(obj *followObject, followed store.ObjectFollow) {
 	obj.Following, obj.FollowedRev, obj.ReadPosition = true, &followed.Rev, int64(followed.Position)
+	obj.FollowedAt = followed.FollowedAt
 	obj.seenRev = followed.SeenRev
 }
 
@@ -163,7 +164,7 @@ func (h *Handler) objectFollowChanges(w http.ResponseWriter, r *http.Request) {
 		for _, version := range versions {
 			out.CurrentPosition = max(out.CurrentPosition, version.Version)
 			if int64(version.Version) > obj.ReadPosition {
-				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version"})
+				out.Changes = append(out.Changes, api.FollowObjectChange{Rev: obj.Rev, Version: version.Version, At: version.At, Kind: "version", By: version.By})
 			}
 		}
 	}

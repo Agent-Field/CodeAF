@@ -1790,6 +1790,14 @@ approval. A moved journal or different text invalidates the approval.
 Attention estimates include a reason and omit their range until three
 comparable observations exist.
 
+Hello `follow_facts` adds `followed_at` (RFC 3339) to every follow row from
+`follows.list`, `follows.set` and `follows.changes`: when the viewer started
+following. A follow kept before the engine recorded it has none. Only the
+signed-in person starts their own follow (an agent or Afi is refused), so
+there is no separate "started by". A page or document's unseen `version`
+change in `follows.changes` also carries `by`, who saved that version; an
+`updated` change has no single writer and no `by`.
+
 - Hello `workstream_task_follow` advertises `workstream.tasks.follow {ws,id,on}`,
   which sends `PUT .../follow` and returns `{following}`. A person who can read
   a task can set this private preference. Changes to the task still use the

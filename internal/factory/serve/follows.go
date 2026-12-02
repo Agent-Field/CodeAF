@@ -21,7 +21,7 @@ func (h *Handler) followRoutes() {
 }
 
 func followTaskRow(t factory.WorkstreamTask, pos store.TaskFollowPosition, on bool) api.Follow {
-	return api.Follow{Kind: "task", ID: t.ID, ParentID: t.WS, Following: on, Rev: t.Rev, FollowedRev: pos.FollowedRev, ReadPosition: pos.Read}
+	return api.Follow{Kind: "task", ID: t.ID, ParentID: t.WS, Following: on, Rev: t.Rev, FollowedRev: pos.FollowedRev, ReadPosition: pos.Read, FollowedAt: pos.FollowedAt}
 }
 
 func (h *Handler) listFollows(w http.ResponseWriter, r *http.Request) {
