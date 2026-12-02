@@ -5753,7 +5753,13 @@ redeem the receipt shown after browser consent on the original signed-in
 connection. Revoke requires the connection ID and revision. Configure sends
 the source settings revision and current connection ID when enabling a watch.
 Connection metadata exposes ID, revision, readiness, connection status and
-read scopes. Source snapshots contain Gmail Inbox totals, Slack channel and
+read scopes. Hello `afi_source_account` adds `account` to a Gmail row's
+connection: the mailbox address Google's profile gives for the viewer's grant,
+read with the Inbox totals and kept on that grant, so `afi.sources.list` names
+it too. It is absent until a snapshot has read it, and a replaced or revoked
+grant starts without one. Gmail is read under `gmail.metadata`, which cannot
+search, so there is no count of mail that arrived today. Source snapshots
+contain Gmail Inbox totals, Slack channel and
 message identifiers filtered by the configured search phrases, or primary
 calendar event IDs and times for the current day in the configured timezone.
 

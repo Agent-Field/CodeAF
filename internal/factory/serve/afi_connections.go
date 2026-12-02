@@ -220,7 +220,7 @@ func (h *Handler) afiGrantReply(w http.ResponseWriter, body any, err error) {
 }
 
 func afiGrantView(grant store.AfiSourceGrant, ready bool) factory.AfiConnection {
-	return factory.AfiConnection{ID: grant.ID, Rev: grant.Rev, Ready: ready, Connected: grant.ID != "", ReadScopes: nonNil(grant.Scopes)}
+	return factory.AfiConnection{ID: grant.ID, Rev: grant.Rev, Ready: ready, Connected: grant.ID != "", ReadScopes: nonNil(grant.Scopes), Account: grant.Account}
 }
 
 func (h *Handler) saveAfiGrant(owner, source, id string, rev int, token *store.AfiSourceToken, scopes []string) (store.AfiSourceGrant, error) {

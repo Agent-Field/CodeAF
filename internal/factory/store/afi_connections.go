@@ -14,6 +14,9 @@ type AfiSourceGrant struct {
 	Rev    int
 	Scopes []string
 	Sealed string
+	// Account is the address the provider's profile gave for this grant at
+	// its last read; a new grant starts without one.
+	Account string `json:",omitempty"`
 }
 
 type AfiSourceToken struct {
