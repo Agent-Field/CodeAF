@@ -1673,13 +1673,21 @@ func stepShort(name string, st factory.Stage, round int, res factory.StageResult
 		}
 		return note, shortfall(res)
 	}
+	why = personShortfall(res)
+	// A PROOF THAT FELL SHORT NAMES WHAT IT DID NOT SHOW (t-487o): "6 of 7
+	// claims shown" left the person reading the job's JSON for the seventh.
+	if until == factory.UntilProven {
+		if unshown := factory.NotShownWords(res.Claims); unshown != "" {
+			why += ". " + unshown
+		}
+	}
 	if st.Max > 1 {
-		return fmt.Sprintf("%s is not %s after %s", name, until, roundsWord(round)), personShortfall(res)
+		return fmt.Sprintf("%s is not %s after %s", name, until, roundsWord(round)), why
 	}
 	if until == factory.UntilDone && !res.Done {
 		return name + " did not finish", firstLine(res.Output)
 	}
-	return name + " is not " + until, personShortfall(res)
+	return name + " is not " + until, why
 }
 
 // personShortfall is [shortfall] as the person's question says it. A CHECK

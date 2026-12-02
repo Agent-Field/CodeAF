@@ -978,6 +978,10 @@ type NeedsYou struct {
 	// Step is, on an approve_step wait, the step that is next and waits for
 	// the person to go on, by its label when it has one, else its name.
 	Step string `json:"step,omitempty"`
+	// UnshownClaims is, on an out_of_rounds wait, the text of each claim the
+	// stuck step's last round did not show, in its order; absent when it
+	// reported none unshown. The question's words name the first few.
+	UnshownClaims []string `json:"unshown_claims,omitempty"`
 }
 
 // NeedsQuestion is the ask on a needs-you kind that is a question.

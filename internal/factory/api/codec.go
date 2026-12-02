@@ -328,6 +328,7 @@ func needsYou(it factory.Item) *NeedsYou {
 		ny.Step, _ = factory.StepHold(it)
 	case factory.NeedsOutOfAttempts:
 		ny.BackTo = stuckBackTo(it)
+		ny.UnshownClaims = stuckUnshown(it)
 	}
 	return ny
 }
@@ -343,6 +344,23 @@ func stuckBackTo(it factory.Item) string {
 		return it.Stream.Phases[prev].Name
 	}
 	return ""
+}
+
+// stuckUnshown is, on a step that stopped short of proven, the text of each
+// claim its last round did not show ([factory.UnshownClaims]); nil for any
+// other step, and when it showed every claim it made.
+func stuckUnshown(it factory.Item) []string {
+	if it.Stream == nil || it.Stream.Cur < 0 || it.Stream.Cur >= len(it.Stream.Phases) {
+		return nil
+	}
+	ph := it.Stream.Phases[it.Stream.Cur]
+	if ph.Result == nil {
+		return nil
+	}
+	if i := factory.StageIndex(it.Stages, ph.Name); i < 0 || strings.TrimSpace(it.Stages[i].Until) != factory.UntilProven {
+		return nil
+	}
+	return factory.UnshownClaims(ph.Result.Claims)
 }
 
 func needsQuestion(it factory.Item) *NeedsQuestion {
