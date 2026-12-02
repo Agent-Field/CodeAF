@@ -50,3 +50,33 @@ func TestAChatMayRunOnItsPersonsOwnComputer(t *testing.T) {
 	o.do(t, "abir", "GET", "/v1/myspace", -1, nil, 200, &theirs)
 	o.do(t, "abir", "POST", "/v1/workstreams/"+theirs.Workstream.ID+"/chats", -1, api.AgentChatNew{RunOn: mine}, 422, nil)
 }
+
+// THIS SERVER NEVER ANSWERS A CHAT THAT RUNS ON ITS PERSON'S COMPUTER: a
+// message, a planning quote and making it always on are refused with the
+// sentence the pane shows, and no turn runs here, so nothing is spent on the
+// organization's key for it.
+func TestTheServerLeavesARunnerChatToItsComputer(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	var space api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &space)
+	sp := "/v1/workstreams/" + space.Workstream.ID
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", sp+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: api.ChatRunOnRunnerPrefix + runners.Runners[0].ID}, 201, &chat)
+
+	o.do(t, "santosh", "POST", sp+"/agent/messages", -1, api.AgentMessageNew{Text: "Hello", Chat: chat.ID}, 409, nil)
+	o.settle()
+	if len(turns) != 0 {
+		t.Fatalf("the server answered a runner chat: %+v", turns)
+	}
+	var agent api.WorkstreamAgent
+	o.do(t, "santosh", "GET", sp+"/agent?chat="+chat.ID, -1, nil, 200, &agent)
+	if agent.CanTalk || agent.Cannot != chatRunsElsewhereWords {
+		t.Fatalf("agent = %+v", agent)
+	}
+	o.do(t, "santosh", "POST", sp+"/chats/"+chat.ID+"/always-on", -1, api.OrgAgentNew{Name: "Helper", Instructions: "Help."}, 409, nil)
+}

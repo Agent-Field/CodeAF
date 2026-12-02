@@ -29,7 +29,27 @@ var (
 	errChatRunOnBad   = errors.New(`run_on is "server" or "runner:<id>" naming one of your own computers`)
 	errChatRunOnNotMe = errors.New("that computer is not one of yours; register it from its own desk first")
 	errChatRunOnScope = errors.New("Project agent read scopes require server-run agents.")
+	// errAgentRunsElsewhere stops any turn in a chat run on its computer.
+	errAgentRunsElsewhere = errors.New(chatRunsElsewhereWords)
 )
+
+// chatRunsElsewhereWords is why this server will not answer a chat that runs
+// on its person's computer.
+const chatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
+
+// chatRunsOn is the "runner:<id>" seat's chat runs on, "" when it runs here
+// (or is Afi's conversation). THIS SERVER NEVER ANSWERS A CHAT THAT RUNS
+// THERE (agentCannot): no turn, no quote, no spend on the organization's key.
+func (h *Handler) chatRunsOn(seat agentSeat) string {
+	if seat.chat == "" || seat.person == "" {
+		return ""
+	}
+	meta, ok := readChatMeta(h.chatDir(seat.ws, seat.person, seat.chat))
+	if !ok {
+		return ""
+	}
+	return meta.RunOn
+}
 
 // chatRunOnMost is the longest runner id run_on may name.
 const chatRunOnMost = 200

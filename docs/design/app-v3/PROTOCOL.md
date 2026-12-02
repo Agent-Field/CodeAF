@@ -6087,3 +6087,9 @@ Entries for hello words added by lane w4. Append below this line only.
   `Project agent read scopes require server-run agents.`, as a driver's hand
   does. The chat's sharing, the workstream's budget and the space's limit are
   unchanged.
+  The server never answers a chat with `run_on`: `factory.org_workstream_agent`
+  with that `chat` reads `can_talk: false` and `cannot: "This chat runs on your
+  computer. Open it there to talk to it."`; `factory.org_workstream_agent_send`,
+  a planning quote and a task comment turn in it answer `conflict` with that
+  sentence, and making it always on or bringing helpers answers 409. No turn
+  runs on the server, so nothing is spent on the organization's key for it.
