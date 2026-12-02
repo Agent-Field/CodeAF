@@ -45,23 +45,35 @@ func newAppFlags() appFlags {
 	}
 }
 
-// useAppHomeEarly applies `codeaf app --home <dir>` at the very start of the
-// process, before anything reads the state root.
+// useAppHomeEarly applies `codeaf app --home <dir>` and
+// `codeaf phone serve --home <dir>` at the very start of the process, before
+// anything reads the state root.
 //
-// main reads the state root before runApp has parsed a flag: the legacy-folder
-// adoption, the first look at the root's identity (home.Witness), and the
-// crash-telemetry consent, which is read from the profile under it. Left to
-// runApp, an app started with --home would have its consent read from the
-// command line's folder and could adopt the command line's legacy folder.
-// Whatever is wrong with the rest of the command line is runApp's to say: this
-// reads the flag the way runApp will and acts on nothing else.
+// main reads the state root before runApp or runPhoneContext has parsed a flag:
+// the legacy-folder adoption, the first look at the root's identity
+// (home.Witness), and the crash-telemetry consent, which is read from the
+// profile under it. Left to the command handler, a run started with --home
+// would have its consent read from the default folder and could adopt the
+// default folder's legacy folder. Whatever is wrong with the rest of the command
+// line is the command handler's to say: this reads the flag the way the command
+// will and acts on nothing else.
 func useAppHomeEarly(args []string) {
-	if len(args) == 0 || args[0] != "app" {
+	if len(args) == 0 {
 		return
 	}
-	names := newAppFlags()
-	_ = names.set.Parse(args[1:])
-	_, _ = useAppHome(*names.home)
+	switch args[0] {
+	case "app":
+		names := newAppFlags()
+		_ = names.set.Parse(args[1:])
+		_, _ = useAppHome(*names.home)
+	case "phone":
+		if len(args) < 2 || args[1] != "serve" {
+			return
+		}
+		names := newPhoneServeFlags()
+		_ = names.set.Parse(reorder(names.set, args[2:]))
+		_, _ = useAppHome(*names.home)
+	}
 }
 
 // useAppHome points this process at the state folder the app asked for with

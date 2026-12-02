@@ -76,6 +76,10 @@ func TestAppHomeFlagIsReadBeforeTheStateRootIsRead(t *testing.T) {
 		{"app", "--home=" + state},
 		{"app", "-home", state},
 		{"app", "--turn-long", "5s", "--home", state},
+		{"phone", "serve", "--home", state},
+		{"phone", "serve", "--home=" + state},
+		{"phone", "serve", "-home", state},
+		{"phone", "serve", "--accept-older-list", "--home", state},
 	} {
 		t.Setenv(home.EnvVar, "")
 		t.Setenv(home.LoginEnvVar, "")
@@ -89,12 +93,47 @@ func TestAppHomeFlagIsReadBeforeTheStateRootIsRead(t *testing.T) {
 	}
 }
 
+func TestPhoneServeHomeFlagAppliesBeforeTelemetryChoiceAndDefaultHome(t *testing.T) {
+	login := t.TempDir()
+	state := filepath.Join(t.TempDir(), "phone-state")
+	defaultProfile := filepath.Join(login, ".codeaf")
+	if err := os.MkdirAll(defaultProfile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(defaultProfile, "config.yaml"), []byte("telemetry: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "config.yaml"), []byte("telemetry: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", login)
+	t.Setenv(home.EnvVar, "")
+	t.Setenv(home.LoginEnvVar, "")
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("CODEAF_TELEMETRY", "")
+
+	useAppHomeEarly([]string{"phone", "serve", "--home", state})
+	if got := home.Dir(); got != state {
+		t.Fatalf("home.Dir() = %q, want %q", got, state)
+	}
+	if telemetryConfiguredOff() {
+		t.Fatalf("telemetryConfiguredOff() read default home (%s) instead of --home (%s)", defaultProfile, state)
+	}
+}
+
 func TestAppHomeFlagIsLeftAloneByEveryOtherCommand(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, args := range [][]string{
 		nil,
 		{"app"},
 		{"app", "--schema"},
+		{"phone"},
+		{"phone", "serve"},
+		{"phone", "--home", "/elsewhere"},
+		{"phone", "other", "--home", "/elsewhere"},
 		{"chat", "--home", "/elsewhere"},
 		{"exec", "--home", "/elsewhere", "say hi"},
 		{"version"},
