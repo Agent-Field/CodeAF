@@ -19,6 +19,7 @@ import (
 	cellstoretest "github.com/Agent-Field/codeaf/internal/cellstore/celltest"
 	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/directory"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/identity"
 	"github.com/Agent-Field/codeaf/internal/reqsign"
@@ -173,6 +174,14 @@ func TestStorageOffSeatedTurnStopsWhenAnotherComputerContinuesIt(t *testing.T) {
 					t.Fatal(err)
 				}
 				cfg = v3Seated(cfg)
+				// THIS SECOND SEAT HAS NO SESSION TO CLOSE IT. Seating a chat starts a
+				// warm capture that seals whatever the first seat left unsaved, in the
+				// background, through furrow; the deferred agent.Close below drains only
+				// the first seat. Left alone, that seal can still be writing into the
+				// engine's store when the fixture's temp folder is removed ("directory
+				// not empty"), so the second seat is drained here, before any of the
+				// fixture's folders go.
+				defer func(seat executor.Seat) { _ = executor.Drain(context.Background(), seat) }(cfg.Seat)
 				resumed := syncDrives.renewalsOf(c.ID)
 				startupFinished(resumed)
 				if err := resumed.Gate(); err != nil {
