@@ -253,3 +253,57 @@ func applyRolePatch(r *appwire.Role, p appwire.RolePatch) {
 		r.Skills = append([]string(nil), (*p.Skills)...)
 	}
 }
+
+// RoleFromChat is a chat's own setup as an unsaved role draft. Every value is
+// the chat's as this engine holds it; a value the chat does not set is left
+// for the role to leave unset too. Its skills are the ones attached to the
+// chat now, and its limit is the chat's own set per-chat cap, never a raise
+// for today and never a limit the chat only inherits.
+func (b *appBackend) RoleFromChat(chat string) (appwire.RoleCreate, error) {
+	a, endRead, err := b.findCrewOwner(chat)
+	if err != nil {
+		return appwire.RoleCreate{}, err
+	}
+	var view appwire.Agent
+	b.locked(func() { view = a.view })
+	endRead()
+	if budget, err := b.budgetRecord(chat); err == nil {
+		view.Budget = &budget
+	} else {
+		view.Budget = nil
+	}
+	var skills []string
+	if _, door, endLive, err := b.skillConversation(chat); err == nil {
+		skills = door.AttachedSkills()
+		endLive()
+	}
+	return roleDraftOf(view, skills), nil
+}
+
+// roleDraftOf copies a chat's setup, attached skills and own limit into a
+// role draft.
+func roleDraftOf(view appwire.Agent, skills []string) appwire.RoleCreate {
+	out := appwire.RoleCreate{Name: strings.TrimSpace(view.Title), Model: strings.TrimSpace(view.Model)}
+	out.Effort = view.Effort
+	if view.Approval != nil {
+		if posture, ok := appwire.AppApprovalPosture(view.Approval.Posture); ok {
+			out.Posture = posture
+		}
+	}
+	out.Folder = strings.TrimSpace(view.Workspace)
+	if budget := view.Budget; budget != nil && budget.Source == appwire.BudgetSet && budget.BaseUSD != nil && *budget.BaseUSD > 0 {
+		usd := *budget.BaseUSD
+		out.BudgetUSD = &usd
+	}
+	for _, name := range skills {
+		name = strings.TrimSpace(name)
+		if name == "" || len(out.Skills) == appwire.RoleSkillsMost {
+			continue
+		}
+		if slices.ContainsFunc(out.Skills, func(have string) bool { return strings.EqualFold(have, name) }) {
+			continue
+		}
+		out.Skills = append(out.Skills, name)
+	}
+	return out
+}
