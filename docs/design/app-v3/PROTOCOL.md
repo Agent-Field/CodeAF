@@ -974,6 +974,17 @@ that worked but refused a ticket is `ok` with an `error`. Absent before the
 first read. Connecting again or disconnecting clears it with the rest of the
 read health.
 
+`factory.jira_refused` (hello word): `factory.jira_status` (and the connect and
+disconnect replies) carry `refused`, the tickets the factory refused before
+they became jobs, newest first, at most 20: `[{at, id?, title?, why}]`. `id`
+is the ticket's key and `title` its summary, made one line and cut to what a
+job may carry; `why` is the refusal in one sentence, redacted (such as a
+priority the factory does not read). A ticket refused again for the same
+reason is listed once, at its latest refusal. A ticket that could not be
+filed because the factory's own store failed is not a refusal and is not
+listed. Absent when none was refused; connecting again or disconnecting
+clears it with the read health.
+
 `factory.jira_replies` (hello word): while connected, `factory.jira_status`
 carries `replies: {pr_opened, merged, needs_person}`, which moments the
 factory comments on a ticket a job came from (the pull request's link, its

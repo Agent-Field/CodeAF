@@ -239,3 +239,6 @@ func jiraWireError(err error) error {
 	}
 	return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 }
+	for _, r := range st.Refused {
+		out.Refused = append(out.Refused, appwire.FactorySourceRefusal{At: r.At, ID: r.ID, Title: r.Title, Why: r.Why})
+	}

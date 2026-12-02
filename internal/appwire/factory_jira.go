@@ -64,6 +64,10 @@ type FactoryJiraStatus struct {
 	// Reads is the factory's earlier reads of Jira, newest first, at most
 	// twenty ([FeatureFactoryJiraReads]). Absent before the first read.
 	Reads []FactorySourceRead `json:"reads,omitempty"`
+	// Refused is the tickets the factory refused before they became jobs,
+	// newest first, at most twenty, each listed once at its latest refusal
+	// ([FeatureFactoryJiraRefused]). Absent when none was refused.
+	Refused []FactorySourceRefusal `json:"refused,omitempty"`
 	// Replies is which moments the factory writes back on a ticket
 	// ([FeatureFactoryJiraReplies]); present while connected.
 	Replies *FactoryJiraReplies `json:"replies,omitempty"`
@@ -88,6 +92,20 @@ type FactorySourceRead struct {
 // FactoryJira is the engine's half of the three methods.
 type FactoryJira interface {
 	FactoryJiraConnect(ctx context.Context, p FactoryJiraConnectParams) (FactoryJiraStatus, error)
+// FeatureFactoryJiraRefused is announced in hello when factory.jira_status
+// carries refused, the tickets refused before they became jobs.
+const FeatureFactoryJiraRefused = "factory.jira_refused"
+
+// FactorySourceRefusal is one item a source handed over that the factory
+// refused before it became a job: when, its id at the source, its title as
+// far as it could be read, and why (redacted).
+type FactorySourceRefusal struct {
+	At    time.Time `json:"at"`
+	ID    string    `json:"id,omitempty"`
+	Title string    `json:"title,omitempty"`
+	Why   string    `json:"why"`
+}
+
 	FactoryJiraStatus(ctx context.Context, id string) (FactoryJiraStatus, error)
 	FactoryJiraDisconnect(ctx context.Context, id string) (FactoryJiraStatus, error)
 }
@@ -102,6 +120,7 @@ func withFactoryJiraFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryJiraReplier); ok {
 		hello = withFeature(hello, FeatureFactoryJiraReplies)
+		hello = withFeature(hello, FeatureFactoryJiraRefused)
 	}
 	return hello
 }

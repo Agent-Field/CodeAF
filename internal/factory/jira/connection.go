@@ -141,6 +141,9 @@ func (c *Connection) Connect(ctx context.Context, site, email, token, jql string
 	case len(jql) > MaxJQL:
 		return Status{}, errors.New("the JQL is longer than codeaf keeps")
 	}
+	// Refused is the tickets the poll refused before they became jobs, newest
+	// first (store.SourceRefusal).
+	Refused []store.SourceRefusal
 	first, err := Query(jql, "")
 	if err != nil {
 		return Status{}, err
@@ -218,8 +221,12 @@ func (c *Connection) statusLocked() Status {
 		return Status{}
 	}
 	meta, _ := c.Store.SourceMeta(Source)
-	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads}
-	return Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
+	health := Health{LastRead: meta.Polled, LastError: meta.Trouble, Reads: meta.Reads, Refused: meta.Refused}
+	st := Status{Connected: config.JiraTokenAt(c.Profile) != "", Settings: settings, Health: health, Replies: settings.replies()}
+	if settings.Moves != nil {
+		st.Moves = *settings.Moves
+	}
+	return st
 }
 
 // Feed is the feed over the kept connection, and false when the factory is

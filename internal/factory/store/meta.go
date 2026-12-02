@@ -38,6 +38,10 @@ type SourceMeta struct {
 	// [MaxSourceReads]. Only a feed driven by inbox.PollOnce keeps it; the
 	// GitHub poll does not, and a source without it has no log to show.
 	Reads []SourceRead `json:"reads,omitempty"`
+	// Refused is the entries the feed handed over that were refused before
+	// they became jobs, newest first, at most [MaxSourceRefused]. Only a
+	// feed driven by inbox.PollOnce keeps it.
+	Refused []SourceRefusal `json:"refused,omitempty"`
 }
 
 // MaxSourceReads is how many passes [SourceMeta.Reads] keeps.
