@@ -407,6 +407,15 @@ as if you had typed it.
 The manager **cannot answer a member's permission prompt**. Those are yours; a member waiting
 on one waits for you.
 
+## Facts in a brief — why a member's brief says [Add your address]
+
+A manager passes on only facts it has: your words, a file it read, or a tool's answer, and
+those exactly. A fact it lacks (a name, address, phone, email, hours, price, date or supplier)
+stays a blank written for you, like `[Add your address]` or `[Add your prices]`, and the members
+keep every such blank as it is in what they write, for you to fill in. The manager asks you
+once only for a fact the work cannot go on without; otherwise it hands the work out with the
+blanks.
+
 ## The manager's verbs
 
 | Verb | What it does | Asks you first |
