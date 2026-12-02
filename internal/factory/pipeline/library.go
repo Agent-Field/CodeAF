@@ -59,6 +59,9 @@ const LibraryTextMax = EditTextMax
 // supplied it. Over is every lower layer that also has a pipeline of that
 // name, which this one overrides, in order (library, built_in).
 type Resolved struct {
+	// About is the one line the layer the pipeline came from says it is for
+	// ([File.About]); "" when it says none.
+	About  string
 	Name   string
 	From   string
 	Steps  []string
@@ -131,13 +134,13 @@ func (f File) Resolve(name string) (Resolved, bool) {
 		if f.Copy != nil {
 			from = FromFactoryCopy
 		}
-		res = Resolved{Name: name, From: from, Steps: slices.Clone(f.Pipeline[kind]), Stages: f.stages(f.Pipeline[kind]), Over: over}
+		res = Resolved{Name: name, From: from, Steps: slices.Clone(f.Pipeline[kind]), Stages: f.stages(f.Pipeline[kind]), Over: over, About: f.About[kind]}
 	case lib != nil && lib.names(kind):
-		res = Resolved{Name: name, From: FromLibrary, Steps: slices.Clone(lib.Pipeline[kind]), Stages: lib.stages(lib.Pipeline[kind]), Over: over[1:]}
+		res = Resolved{Name: name, From: FromLibrary, Steps: slices.Clone(lib.Pipeline[kind]), Stages: lib.stages(lib.Pipeline[kind]), Over: over[1:], About: lib.About[kind]}
 	case kind == factory.KindIssue:
 		// The built-in list, with whatever words the file gives its steps:
 		// what a repository with no issue pipeline of its own always ran.
-		res = Resolved{Name: name, From: FromBuiltIn, Steps: slices.Clone(f.Pipeline[kind]), Stages: f.stages(f.Pipeline[kind])}
+		res = Resolved{Name: name, From: FromBuiltIn, Steps: slices.Clone(f.Pipeline[kind]), Stages: f.stages(f.Pipeline[kind]), About: f.About[kind]}
 	default:
 		return Resolved{}, false
 	}
@@ -244,9 +247,9 @@ func CheckLibrary(text string) ([]byte, string) {
 		}
 		for i := 0; i+1 < len(root.Content); i += 2 {
 			switch key := root.Content[i].Value; key {
-			case "pipeline", "steps":
+			case "pipeline", "steps", "about":
 			default:
-				return nil, fmt.Sprintf("line %d: %s belongs to a repository's file; the library keeps pipeline and steps only", root.Content[i].Line, key)
+				return nil, fmt.Sprintf("line %d: %s belongs to a repository's file; the library keeps pipeline, steps and about only", root.Content[i].Line, key)
 			}
 		}
 	}

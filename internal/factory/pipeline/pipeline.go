@@ -88,6 +88,10 @@ type File struct {
 	// Merge is the `merge:` key. AUTO-MERGE IS OFF unless a file turns it on;
 	// a personal file may only turn it off ([Merge]).
 	Merge factory.MergePolicy
+	// About is the `about:` key: one line per pipeline the file names saying
+	// what it is for, shown after its name wherever a pipeline is picked. A
+	// pipeline it does not name carries none.
+	About map[factory.Kind]string
 	// Source is defaults, file or markdown. From is where it was read
 	// (factory.FromMainBranch and its siblings), empty until [Load].
 	Source string
@@ -303,6 +307,7 @@ type presence struct {
 	mergeAuto     bool
 	mergeMethod   bool
 	mergeRules    bool
+	about         bool
 }
 
 // Defaults is the file a repository with nothing of its own runs.

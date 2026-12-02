@@ -85,7 +85,7 @@ func (h *Handler) libraryAnswer(r *http.Request, kept store.KeptLibrary) api.Pip
 	}
 	for _, res := range pipeline.WithLibrary(pipeline.File{}, lib).Pipelines() {
 		if res.From == pipeline.FromLibrary {
-			choice := api.PipelineChoice{Name: res.Name, From: res.From, Steps: res.Steps}
+			choice := api.PipelineChoice{Name: res.Name, From: res.From, Steps: res.Steps, About: res.About}
 			if c, ok := kept.Pipelines[res.Name]; ok {
 				choice.Changed = &c
 			}
@@ -100,7 +100,7 @@ func (h *Handler) libraryAnswer(r *http.Request, kept store.KeptLibrary) api.Pip
 func pipelineChoices(f pipeline.File) []api.PipelineChoice {
 	out := []api.PipelineChoice{}
 	for _, res := range f.Pipelines() {
-		out = append(out, api.PipelineChoice{Name: res.Name, From: res.From, Steps: res.Steps, Over: res.Over})
+		out = append(out, api.PipelineChoice{Name: res.Name, From: res.From, Steps: res.Steps, Over: res.Over, About: res.About})
 	}
 	return out
 }

@@ -189,7 +189,8 @@ func Encode(f File) ([]byte, error) {
 		Rules         *[]string `yaml:"rules,omitempty"`
 		Adapt         any       `yaml:"adapt,omitempty"`
 		Merge         *mergeKey `yaml:"merge,omitempty"`
-	}{budget, start, size, pipelinesKey, stepsKey, fixed, rules, adaptKey(f), merge})
+		About         any       `yaml:"about,omitempty"`
+	}{budget, start, size, pipelinesKey, stepsKey, fixed, rules, adaptKey(f), merge, aboutKey(f)})
 }
 
 // sameStep says a and b say the same thing in a file, reading only what a
@@ -224,6 +225,19 @@ func listKey(s []string) *[]string {
 		s = []string{}
 	}
 	return &s
+}
+
+// aboutKey is `about:` as the file writes it, nothing when no pipeline
+// carries one.
+func aboutKey(f File) any {
+	if len(f.About) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(f.About))
+	for kind, line := range f.About {
+		out[string(kind)] = line
+	}
+	return out
 }
 
 // adaptKey is `adapt:` as the file writes it: one word, a map of one word per

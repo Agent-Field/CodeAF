@@ -101,6 +101,7 @@ type draft struct {
 	adapt    factory.AdaptMode
 	adaptBy  map[factory.Kind]factory.AdaptMode
 	merge    factory.MergePolicy
+	about    map[factory.Kind]string
 }
 
 func readDoc(root *yaml.Node) draft {
@@ -160,6 +161,8 @@ func readDoc(root *yaml.Node) draft {
 				d.rules = dedupeFold(rules)
 				d.set.rules = true
 			}
+		case "about":
+			d.readAbout(p.val)
 		default:
 			d.problems = append(d.problems, Problem{Line: p.line, Where: p.name, Why: "not a key factory.yaml reads"})
 		}
@@ -243,6 +246,32 @@ func (d *draft) readAdaptKinds(n *yaml.Node) {
 	}
 	if len(probs) == 0 {
 		d.adaptBy, d.set.adapt = by, true
+	}
+}
+
+// AboutMax is the longest one-line about a pipeline may carry, in bytes.
+const AboutMax = 160
+
+// readAbout reads `about:`, a map of pipeline name to one line. A line that
+// is not one, or longer than [AboutMax], is a problem and the key is unread.
+func (d *draft) readAbout(n *yaml.Node) {
+	pairs, probs := mapping(n)
+	d.problems = append(d.problems, tag("about", probs)...)
+	if n.Kind != yaml.MappingNode {
+		return
+	}
+	by := map[factory.Kind]string{}
+	for _, p := range pairs {
+		s, ok := scalar(p.val)
+		s = strings.TrimSpace(s)
+		if !ok || !stepNamed(p.name) || s == "" || len(s) > AboutMax || strings.ContainsAny(s, "\r\n") {
+			d.problems = append(d.problems, Problem{Line: p.line, Where: "about." + p.name, Why: fmt.Sprintf("about names a pipeline and says what it is for in one line of at most %d bytes", AboutMax)})
+			return
+		}
+		by[factory.Kind(p.name)] = s
+	}
+	if len(probs) == 0 {
+		d.about, d.set.about = by, true
 	}
 }
 
@@ -726,6 +755,14 @@ func (d draft) file(defaults bool) File {
 	}
 	if d.set.mergeRules {
 		f.Merge.Rules = d.merge.Rules
+	}
+	if d.set.about {
+		f.About = d.about
+		for kind := range f.About {
+			if _, named := f.Pipeline[kind]; !named {
+				f.Problems = append(f.Problems, Problem{Where: "about." + string(kind), Why: string(kind) + " is not a pipeline in this file"})
+			}
+		}
 	}
 	if defaults {
 		f.resolve()

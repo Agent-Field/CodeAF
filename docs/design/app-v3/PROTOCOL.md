@@ -3118,6 +3118,39 @@ and an `expect` that is not the kept version is `stale` with nothing written. It
 answers the saved `FactoryLibrary`. A job that already started keeps the stage
 names it started with.
 
+Under hello `factory.pipeline_about`, a repository's pipeline file and the
+library take `about:`, a map of pipeline name to ONE LINE saying what that
+pipeline is for (at most 160 bytes, no line break), and every pipeline choice
+(`factory.library`'s `pipelines[]` and `factory.pipeline`'s
+`pipeline.pipelines[]`) carries `about`, the line its own layer says: the
+repository file's for a repository pipeline, the library's for a library one.
+It is absent when that layer says none; a repository pipeline that overrides a
+library one never shows the library's line. An `about` for a pipeline the file
+does not name, or one that is not one line, is a problem the file reports, and
+the library refuses it as it refuses any problem. `rename_pipeline` carries a
+pipeline's line to its new name and `remove_pipeline` drops it.
+
+Under hello `factory.approver_paths` (announced beside
+`factory.pipeline_edit_approvers`), an approve step or a gate names
+PER-PATH APPROVERS: `who_paths: [{path, who}]`, in a repository's pipeline
+file and in a library step definition alike. `path` is a path rule read as a
+protected path is (a trailing `/` is the folder, a bare name the file or the
+folder, a glob as written; at most 200 bytes, one line, no `..`), `who` is an
+approver word as `who` takes, a step names at most 32, and one path at most
+once. While a job waits at the step, it waits on the `who` of the MOST SPECIFIC
+path its files touch (the plan's files, and the pull request's files when that
+list is about its head): more literal segments first, then the longer rule,
+then the first listed. No path touched, or files not yet known, waits on the
+step's own `who`. The resolved name is waited on exactly as a `who` is: who may
+answer it does not change. `set_approver {name, path, who}` sets that path's
+approver (a new path goes last) and `set_approver {name, path}` with no `who`
+takes it off, leaving the step's own `who` alone. An `add_step` of kind gate
+with `path` and `who` adds the gate with that one per-path approver and no
+default. `path` on any other op is `bad_op`. `who_paths` is a runtime key, so a
+preview takes it only for a file its factory attested. A pipeline source's
+`steps[].who_paths` and a job's `steps[].who_paths` carry them; both are absent
+when the step names none.
+
 A JOB'S PIPELINE NAME RESOLVES IN ONE ORDER, for `factory.job_start
 {pipeline}`, `factory.job_create {pipeline}`, a routing rule's
 `then.pipeline` and a job's own kind: the repository's file as the factory
