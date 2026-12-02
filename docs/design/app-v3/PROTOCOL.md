@@ -5975,3 +5975,8 @@ and an absent field means unknown.
   and records `reviewed_by`. It answers the page. `not_right` drops the page
   so it never reaches the Library, and answers `{dropped: true}`. A page that
   is not waiting for review answers 404.
+- `skills.personal_scope_set {scripts: "disabled"}` is now enforced. The
+  agent's shell refuses any command that names that skill's folder by its
+  absolute, resolved, `~/`, `$HOME/` or workspace-relative path. The refusal
+  is a tool error that says the person turned scripts off. Other commands run
+  unchanged. No new method or hello flag.
