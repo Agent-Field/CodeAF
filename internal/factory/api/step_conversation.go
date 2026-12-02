@@ -19,7 +19,27 @@ type StepConversationPage struct {
 	Cut     int                 `json:"cut,omitempty"`
 	Cursor  int                 `json:"cursor"`
 	Next    int                 `json:"next,omitempty"`
+	// Messages are every message a person sent to this step while it ran
+	// ([factory.StepMessage]), oldest first, with whether its runner heard
+	// it; absent when none was sent.
+	Messages []factory.StepMessage `json:"messages,omitempty"`
 }
 
 // StepConversationPageMost is how many entries one page carries.
 const StepConversationPageMost = 100
+
+// StepMessageSend is POST /v1/jobs/{id}/step_message: words for the step
+// running now ([factory.StepMessage]).
+type StepMessageSend struct {
+	Step string `json:"step"`
+	Text string `json:"text"`
+}
+
+// StepMessageSent answers a step message the factory took: ID is the
+// message, pending until the step's runner says whether it heard it.
+type StepMessageSent struct {
+	Factory Factory `json:"factory"`
+	Job     int     `json:"job"`
+	Step    string  `json:"step"`
+	ID      string  `json:"id"`
+}

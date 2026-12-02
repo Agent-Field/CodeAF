@@ -62,6 +62,11 @@ const (
 	// its next round or step; one that never hears of it loses nothing,
 	// because the job itself holds the task for the next pull.
 	SignalTask = "task"
+	// SignalStepMessage carries a person's message to the step running now
+	// ([factory.StepMessage]): ID is the message, Step the step it is for,
+	// Words its text and By who sent it. It is made from the job's waiting
+	// messages on every beat until the runner's report settles it.
+	SignalStepMessage = "step_message"
 )
 
 // Signal is one verb a person asked of a job, with the door's own arguments.
@@ -80,6 +85,8 @@ type Signal struct {
 	Execution string `json:"execution,omitempty"`
 	Decision  string `json:"decision,omitempty"`
 	By        string `json:"by,omitempty"`
+	// Step is the step a [SignalStepMessage] is for.
+	Step string `json:"step,omitempty"`
 }
 
 // Drain hands the holder of lease id every signal waiting for its job, oldest
@@ -127,6 +134,17 @@ func (d *Desk) drain(id, worker string, publishing bool, acknowledged ...[]strin
 				s := Signal{Verb: SignalReply, ID: m.ID, Words: m.Text}
 				if reliable {
 					s.Delivery = held.ID + "/reply/" + m.ID
+				}
+				if !received(s.Delivery) {
+					out = append(out, s)
+				}
+			}
+		}
+		for _, m := range it.StepMessages {
+			if m.State == factory.StepMessagePending {
+				s := Signal{Verb: SignalStepMessage, ID: m.ID, Step: m.Step, Words: m.Text, By: m.From}
+				if reliable {
+					s.Delivery = held.ID + "/step/" + m.ID
 				}
 				if !received(s.Delivery) {
 					out = append(out, s)

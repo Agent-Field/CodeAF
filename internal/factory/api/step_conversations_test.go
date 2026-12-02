@@ -38,3 +38,18 @@ func TestStepConversationsTravelOnlyToAFactoryThatAdmitsThem(t *testing.T) {
 		t.Fatal("a reader's job advertises a worker admission")
 	}
 }
+
+// A runner's receipts for step messages reach only a factory that admits them.
+func TestStepMessageReceiptsTravelOnlyToAFactoryThatAdmitsThem(t *testing.T) {
+	r := factory.RunReport{StepMessages: []factory.StepMessageReceipt{{ID: "step_1", State: factory.StepMessageDelivered}}}
+	admitted := api.FromRunReport(r, api.ReportAdmits{StepMessages: true})
+	if len(admitted.StepMessages) != 1 || len(api.ToWorkerReport(admitted).StepMessages) != 1 {
+		t.Fatalf("admitted report = %+v", admitted.StepMessages)
+	}
+	if older := api.FromRunReport(r, api.ReportAdmits{}); older.StepMessages != nil {
+		t.Fatalf("an older factory was sent receipts: %+v", older.StepMessages)
+	}
+	if !api.WorkerJob(factory.Item{}).StepMessages || !api.WorkerJob(factory.Item{}).ReportAdmits().StepMessages {
+		t.Fatal("a worker's job does not admit step message receipts")
+	}
+}

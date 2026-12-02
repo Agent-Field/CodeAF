@@ -95,6 +95,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
@@ -587,6 +588,9 @@ type TaskNode struct {
 	// not drawn anywhere — it is evidence for one question, refreshed by whichever
 	// worker spoke last, and a resumed node simply has none.
 	receipts []toolReceipt
+	// tests is what the node's last worker's own test runs said, per command
+	// ([testReceiptsOf]); it is in the checkpoint ([taskRecord.Tests]).
+	tests    []factory.TestCounts
 	branch   string
 	worktree string
 	// deliverSink is where this node's worker records the deliverables it
@@ -6078,6 +6082,7 @@ func (a *Agent) workTaskNode(ctx context.Context, node *TaskNode, listed *job) T
 		// knew (task_audit.go's [lastToolReceipts]). It is read here, while the
 		// worker's transcript still exists — `retire` closes it.
 		node.keepReceipts(lastToolReceipts(child, auditReceiptCount))
+		node.keepTestReceipts(lastTestReceipts(child))
 		// AND THE FILES THE NODE MADE WITH A COMMAND AND THEN NAMED. They are
 		// folded into the same list on the way past, so everything downstream —
 		// the card, the auditor's packet, the index it stages — reads ONE account

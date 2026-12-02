@@ -352,6 +352,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 	}
 	captions := conv.Captions(ctx)
 	steer, selections := job.Steer, job.ModelSelections
+	stepMessages := job.StepMessages
 	idle := make(chan error, 1)
 	go func() { idle <- conv.Wait(ctx) }()
 
@@ -394,6 +395,21 @@ loop:
 			} else {
 				door.invalidateCompletion(priorReports)
 			}
+		case req, ok := <-stepMessages:
+			if !ok {
+				stepMessages = nil
+				continue
+			}
+			if req.Step != job.Stage.Name {
+				req.Done <- factory.ErrStepNotRunning
+				continue
+			}
+			priorReports := door.result().Reports
+			err := conv.Send(ctx, req.Words)
+			if err == nil {
+				door.invalidateCompletion(priorReports)
+			}
+			req.Done <- err
 		case selection, ok := <-selections:
 			if !ok {
 				selections = nil

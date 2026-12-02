@@ -53,3 +53,20 @@ func TestSlackEntryKeepsTheVerifiedAccountAndAGenericOneCannotClaimIt(t *testing
 		t.Fatalf("a generic event claimed an account: %q", forged.File.AuthorAccount)
 	}
 }
+
+// A SLACK JOB KEEPS THE THREAD IT WAS SAID IN: a reply's thread is its
+// parent's time, a message that starts no thread is its own.
+func TestSlackEntryKeepsItsThread(t *testing.T) {
+	got, err := Translate(Meta{Source: "slack"}, fixture(t, "slack_app_mention.json"), "")
+	if err != nil || got.File == nil {
+		t.Fatalf("translation = %+v, %v", got, err)
+	}
+	if got.File.SourceThread != "slack:T061EG9R6:C0LAN2Q65:1515449522.000016" {
+		t.Fatalf("thread = %q", got.File.SourceThread)
+	}
+	reply := json.RawMessage(`{"type":"event_callback","team_id":"T1","event":{"type":"message","user":"U2","text":"same here","channel":"C1","ts":"101.0","thread_ts":"100.0"}}`)
+	got, err = Translate(Meta{Source: "slack"}, reply, "")
+	if err != nil || got.File == nil || got.File.SourceThread != "slack:T1:C1:100.0" {
+		t.Fatalf("reply = %+v, %v", got.File, err)
+	}
+}

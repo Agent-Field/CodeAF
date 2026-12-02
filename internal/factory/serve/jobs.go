@@ -687,6 +687,7 @@ func forgetRun(it *factory.Item, recipe factory.Recipe) {
 // before (the one its conversations are deleted by) still names them.
 func forgetChats(it *factory.Item) {
 	it.Talk, it.Thread, it.Heard = "", nil, time.Time{}
+	it.StepMessages = nil
 	if it.Stream == nil {
 		return
 	}

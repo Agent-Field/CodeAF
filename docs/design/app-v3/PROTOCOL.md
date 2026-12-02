@@ -573,8 +573,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.intake_add` | `in.FactoryIntakeParams` | `inbox.Result` |
 | `factory.features` | `in.FactoryRef` | `FactoryFeatures` |
 | `factory.teams` | `in.OrgConn` | `OrgTeams` |
-| `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?}]}` |
-| `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}]}]}` |
+| `org.teams.teammates` | `{connection, team}` | `{people: [{handle, name?, evidence?: {shared_threads, shared_tickets, last_at}}]}` |
+| `org.teams.suggest` | `in.OrgConn` | `{suggestions: [{name, people, projects, evidence: [{project, person, role}], collaboration?: [{people, shared_threads, shared_tickets, last_at}]}]}` |
 | `org.references.summary` | `{connection, kind, id, workstream?, task?, chat?}` | `{kind, id, title, workstream?, task?, state?, step?, due?, owner?, doer?, updated_at?, updated_by?, local_time?, open_asks?, options?, progress?, repo?, author?, excerpt?}` |
 | `org.people.ask_summary` | `{connection, person, workstream?}` | `{asks: [{id, title, target: {workstream, task}, asked_at?}]}` |
 | `afi.brief.quote` | `{connection, space, rev, timezone, daily_cap_usd, morning?, wrap?, write_through_day, notes_per_day}` | `AfiBriefQuote` |
@@ -839,6 +839,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_brief_write` | `in.FactoryJobBriefWriteParams` | `FactoryJobBriefWritten` |
 | `factory.job_chats` | `in.FactoryJobChatsParams` | `FactoryJobChats` |
 | `factory.job_step_conversation` | `in.FactoryJobStepConversationParams` | `FactoryJobStepConversation` |
+| `factory.job_step_message` | `in.FactoryJobStepMessageParams` | `FactoryJobStepMessageSent` |
 | `factory.agentfield_run` | `in.FactoryAgentFieldRunParams` | `FactoryAgentFieldRun` |
 | `factory.agentfield_reasoners` | `in.FactoryAgentFieldReasonersParams` | `FactoryAgentFieldReasoners` |
 | `factory.foreman_open` | `in.FactoryRef` | `FactoryForeman` |
@@ -1165,6 +1166,20 @@ organization members who own it or have direct edit or full access. A draft
 requires at least two people. The call uses the existing workstream and
 people reads with the caller's session and has no model charge. Team
 creation still requires the ordinary authorized create call.
+
+Hello feature `org.teams.collaboration`: each draft may carry
+`collaboration: [{people: [a, b], shared_threads, shared_tickets, last_at}]`
+for two of its people, and each `org.teams.teammates` candidate may carry
+`evidence: {shared_threads, shared_tickets, last_at}` with the caller. The
+factory counts it (`GET /v1/collaboration?people=…[&with_me=1]`, also under
+`/v1/searchref`, answering `{me?, pairs}`; at most 100 people, else 422) over
+only the jobs the caller's own queue would show, between members whose
+`org.identity_links` link is confirmed. Two members share a thread when each
+authored a Slack-filed job from the same Slack thread, and a ticket when one
+authored a Slack-filed job and the other is its person; `last_at` is the
+newest counted job. A pair with no evidence, an older factory or a failed read
+leaves the field absent, never zero. Jobs filed before the factory recorded
+the Slack account and thread count for nobody.
 
 An engine whose hello carries `org_teams` and `org_workstreams` reads and changes an
 organization's teams and workstreams, which live only on its `codeaf factory serve`
@@ -3742,6 +3757,22 @@ call and on tries recorded before the factory kept it. A worker sends the table
 as `steps[].round_model_costs` only to a factory that admits it on the pulled
 job (`round_model_costs`); report lines never carry it.
 
+An engine whose hello carries the feature `factory.rerun_model_estimate`
+serves `factory.step_model_estimates {factory, repo, step}`, read once from
+the factory's `GET /v1/repos/{owner}/{repo}/step-estimates?step=S` (factory
+feature `step_model_estimates`). It answers `{factory, repo, step, models}`:
+for each model that answered priced calls in finished tries of step `step` on
+the repository's jobs, `{model, estimate: {usd, estimate: true, basis:
+{rounds, since}}}`, by model name. `usd` is the median of that model's cost in
+one finished try (`steps[].rounds[].model_costs`); `basis.rounds` is how many
+tries it read and `since` the first one's end. It is an estimate from history,
+never a quote, so the rerun menu labels it so. Only finished tries of jobs the
+caller can see count; a try still running does not. A model with no such try
+is absent, and `models` is `[]` when the step has none. The repository must be
+one the caller can see (`not_found` otherwise); `repo` must be `owner/name`
+and `step` a name of at most 200 bytes, or the read is `bad_params` and never
+sent. An attached factory older than the route answers `not_found`.
+
 Under hello `factory.step_copies`, a step in `steps[]` carries `copies:
 {done, total}` while it fans out (a step whose `fanout` is `per-file`,
 `per-finding` or `per-claim`): of the copies the step's conversation handed
@@ -5964,6 +5995,27 @@ is `not_found`. A missing step, a job below 1, or a negative round or cursor is
 `bad_params`; an engine that does not serve it answers `unknown_method`.
 `factory.job_chats` still opens the step's live chat on the machine that ran
 it.
+
+Under hello `factory.job_step_message`, `factory.job_step_message {factory,
+job, step, text}` is the step composer for a job on any attached factory. It
+answers `{factory, job, step, id}`. The factory keeps the message on the job
+as pending and hands it to the runner holding the job on its next heartbeat
+(signal `step_message` with `id`, `step`, `words`, `by`); that runner gives it
+to the step's running conversation, where it then appears as a line put to
+the step. The runner's report says `step_messages: [{id, state, why?}]` with
+`state` `delivered` or `undelivered`, sent only to a factory that admits it on
+the pulled job (`step_messages`). A message still pending when its round ends
+is closed `undelivered` with `why`; a late `delivered` receipt still wins. The
+factory takes a message only for the step running now: any other step is
+`conflict`. Who may send is who may reply to the job's manager (its person, an
+editor of its workstream, the operator), under the job's chat rule; a job
+waits on at most 8 messages at once, and text is at most 16 KiB. Empty text,
+a missing step or a job below 1 is `bad_params`. Under the same hello,
+`factory.job_step_conversation` also answers `messages: [{id, step, round,
+from, text, at, state, why?}]`, every message sent to that step, oldest
+first; a step with messages but no kept round answers `round: 0`, `rounds:
+[]` and no entries rather than `not_found`. Dropping a job, or bringing it
+back fresh, forgets its step messages.
 
 ## The factory's own manager (`factory.foreman_open`)
 

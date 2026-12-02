@@ -90,6 +90,10 @@ type Job struct {
 	// Steer delivers the person's words while the round runs; a chat stage
 	// hands them to its conversation, a check ignores them.
 	Steer <-chan string
+	// StepMessages delivers a person's message for one step while the round
+	// runs ([StepMessageRequest]); a chat stage hands one for its own step to
+	// its conversation and answers on Done, a check never reads it.
+	StepMessages <-chan StepMessageRequest
 	// ModelSelections delivers the latest complete model/policy choice while a
 	// round runs. Later rounds open on the same choice recorded on Item.
 	ModelSelections <-chan ModelSelection

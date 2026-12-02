@@ -45,6 +45,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/people/{handle}/identity-links", map[string]http.HandlerFunc{http.MethodGet: h.identityLinks, http.MethodPost: h.identityLinks})
 	h.route("/v1/people/{handle}/identity-links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeIdentityLink})
 	h.route("/v1/people/{handle}/identity-links/{id}/confirm", map[string]http.HandlerFunc{http.MethodPost: h.confirmIdentityLink})
+	h.read("/v1/collaboration", h.peopleCollaboration)
 	h.route("/v1/access/links", map[string]http.HandlerFunc{http.MethodGet: h.accessLinks, http.MethodPost: h.createAccessLink})
 	h.route("/v1/access/links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeAccessLink})
 	h.read("/v1/activity", h.audit)

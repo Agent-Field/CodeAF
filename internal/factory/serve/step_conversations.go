@@ -103,8 +103,15 @@ func (h *Handler) stepConversation(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	if len(rounds) == 0 {
+	messages := stepMessagesFor(it, step)
+	if len(rounds) == 0 && (len(messages) == 0 || round != 0) {
 		h.fail(w, http.StatusNotFound, "no conversation was kept for this step")
+		return
+	}
+	if len(rounds) == 0 {
+		// A step running its first round has nothing kept yet, but the
+		// messages a person sent it are read here with whether it heard them.
+		h.write(w, http.StatusOK, api.StepConversationPage{Factory: h.factory, Job: it.ID, Step: step, Rounds: []int{}, Entries: []factory.StepEntry{}, Messages: messages})
 		return
 	}
 	if round == 0 {
@@ -118,7 +125,7 @@ func (h *Handler) stepConversation(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "no conversation was kept for this round")
 		return
 	}
-	page := api.StepConversationPage{Factory: h.factory, Job: it.ID, Step: step, Round: round, Rounds: rounds, Cut: c.Cut, Cursor: cursor, Entries: []factory.StepEntry{}}
+	page := api.StepConversationPage{Factory: h.factory, Job: it.ID, Step: step, Round: round, Rounds: rounds, Cut: c.Cut, Cursor: cursor, Entries: []factory.StepEntry{}, Messages: messages}
 	if cursor < len(c.Entries) {
 		end := min(len(c.Entries), cursor+api.StepConversationPageMost)
 		page.Entries = append(page.Entries, c.Entries[cursor:end]...)

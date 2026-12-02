@@ -362,6 +362,11 @@ func fromSlack(meta Meta, event json.RawMessage) (Translation, error) {
 	if env.TeamID != "" && ev.User != "" {
 		e.AuthorAccount = "slack:" + env.TeamID + ":" + ev.User
 	}
+	// A reply's thread is its parent's time; a message that starts none is
+	// its own.
+	if env.TeamID != "" && ev.Channel != "" && firstOf(ev.ThreadTS, ev.TS) != "" {
+		e.SourceThread = "slack:" + env.TeamID + ":" + ev.Channel + ":" + firstOf(ev.ThreadTS, ev.TS)
+	}
 	if ev.Channel == "" || ev.TS == "" {
 		e.ExternalID = ""
 	}

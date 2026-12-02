@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -134,4 +135,54 @@ func (h *Handler) authorHandlesIn(jobs []api.Job, items []factory.Item) {
 			jobs[i].AuthorHandle = linked[items[i].AuthorAccount]
 		}
 	}
+}
+
+// peopleCollaboration answers the collaboration evidence between the people
+// asked about, counted over THE CALLER'S OWN VIEW of the floor: the
+// repositories and projects they may read ([Handler.forViewer]) with
+// repositories that are off left out, exactly as the queue shows it. A job
+// the caller cannot read counts for nobody. with_me=1 keeps only the
+// caller's own pairs.
+func (h *Handler) peopleCollaboration(w http.ResponseWriter, r *http.Request) {
+	if !h.require(w, h.seam.Load != nil) {
+		return
+	}
+	query := r.URL.Query()
+	people := query["people"]
+	if len(people) > factory.CollaborationMaxPeople {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("ask about at most %d people at once", factory.CollaborationMaxPeople))
+		return
+	}
+	me := ""
+	if query.Get("with_me") == "1" {
+		handle, err := h.callerHandle(r)
+		if h.failed(w, err) {
+			return
+		}
+		me = factory.NormalizeHandle(handle)
+	}
+	out := factory.Collaborations{Me: me, Pairs: []factory.Collaboration{}}
+	if h.config.Store == nil || (query.Get("with_me") == "1" && me == "") {
+		h.write(w, http.StatusOK, out)
+		return
+	}
+	s, err := h.seam.Load()
+	if h.failed(w, err) {
+		return
+	}
+	s, _, _ = h.forViewer(r, s)
+	sw, err := h.repoSwitch()
+	if h.failed(w, err) {
+		return
+	}
+	s = onlyOn(s, sw)
+	if h.authFailed(w, r) {
+		return
+	}
+	linked, err := h.config.Store.IdentityLinkedAccounts()
+	if h.failed(w, err) {
+		return
+	}
+	out.Pairs = factory.CollaborationAmong(s.Items, linked, people, me)
+	h.write(w, http.StatusOK, out)
 }

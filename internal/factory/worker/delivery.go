@@ -37,7 +37,10 @@ type pendingDelivery struct {
 	Delivered        []string
 	// Conversations are the step rounds ([conversationKey]) whose
 	// conversations this request carries, marked sent once it lands.
-	Conversations    []string `json:",omitempty"`
+	Conversations []string `json:",omitempty"`
+	// StepMessages are the step messages whose receipts this request
+	// carries, forgotten once it lands.
+	StepMessages     []string `json:",omitempty"`
 	Reason           string   `json:",omitempty"`
 	Deadline         time.Time
 	NextAt           time.Time
@@ -209,6 +212,7 @@ func (j *job) sendPending(ctx context.Context) bool {
 	for _, key := range p.Conversations {
 		j.conversed[key] = true
 	}
+	j.settleStepReceipts(p.StepMessages)
 	j.thread = append(j.thread, p.Thread...)
 	if len(j.thread) > factory.ThreadMost {
 		j.thread = j.thread[len(j.thread)-factory.ThreadMost:]

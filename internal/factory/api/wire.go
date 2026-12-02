@@ -555,6 +555,9 @@ type Job struct {
 	// factory reads finished rounds' step conversations in a worker's report
 	// ([factory.StepConversation]) and keeps them per job, step and round.
 	StepConversations bool `json:"step_conversations,omitempty"`
+	// StepMessages advertises, on worker admission only, that this factory
+	// reads a worker's receipts for step messages ([factory.StepMessageReceipt]).
+	StepMessages bool `json:"step_messages,omitempty"`
 	// RoundModelCosts advertises, on worker admission only, that this factory
 	// reads a step's round_model_costs in a worker's report
 	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes

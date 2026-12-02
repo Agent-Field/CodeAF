@@ -42,6 +42,9 @@ type RunReport struct {
 	// from the rounds' chats ([StepConversation]); the factory keeps each by
 	// job, step and round rather than on the job.
 	Conversations []StepConversation
+	// StepMessages are the runner's receipts for step messages it was handed
+	// ([StepMessageReceipt]).
+	StepMessages []StepMessageReceipt
 	// AgentField is the AgentField run behind a run_on job as the runner last
 	// recorded it, nil for no change. The factory keeps it, so a runner that
 	// takes the job again follows the same run rather than starting another.
