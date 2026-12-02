@@ -97,6 +97,8 @@ func (g *prGitHub) stage(r *http.Request) string {
 		return "commit_pulls"
 	case r.Method == "GET" && strings.HasPrefix(p, "/repos/acme/api/pulls/"):
 		return "pull"
+	case r.Method == "GET" && p == "/repos/acme/api/commits":
+		return "history"
 	}
 	return ""
 }
@@ -193,6 +195,8 @@ func (g *prGitHub) transport(next http.RoundTripper) http.RoundTripper {
 			return g.filesReply(r.URL.Path), nil
 		case "commit_pulls":
 			return g.commitPullsReply(r.URL.Path), nil
+		case "history":
+			return reply(200, `[]`), nil
 		case "pull_request":
 			g.posts["pulls"] = in
 			return reply(201, `{"number":820,"html_url":"https://github.com/acme/api/pull/820"}`), nil
