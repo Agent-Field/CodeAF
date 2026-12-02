@@ -1253,7 +1253,24 @@ func (b *appBackend) FactoryPipeline(ctx context.Context, id, repo string) (appw
 func (b *appBackend) FactoryRunners(ctx context.Context, id string) (api.Runners, error) {
 	var out api.Runners
 	err := b.factoryHub().read(ctx, id, "/v1/runners", appFactoryBody, &out)
-	return out, err
+	if err != nil || id == appLocalID {
+		return out, err
+	}
+	// This computer is relative to the app reading the roster. Use the same
+	// machine identity that the local chat engine checks before every turn.
+	machine := b.OrgRunnerID()
+	for i := range out.Runners {
+		row := &out.Runners[i]
+		switch {
+		case machine != "" && row.ID == machine:
+			row.Kind = api.RunnerThisMac
+		case row.Kind == api.RunnerThisMac && row.OS == "darwin":
+			row.Kind = api.RunnerMac
+		case row.Kind == api.RunnerThisMac:
+			row.Kind = api.RunnerCI
+		}
+	}
+	return out, nil
 }
 
 func (b *appBackend) FactoryPeople(ctx context.Context, id string) (api.People, error) {

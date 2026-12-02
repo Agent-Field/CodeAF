@@ -39,3 +39,42 @@ func TestAppCreatesLocalOrganizationAndRestoresOwner(t *testing.T) {
 		t.Fatalf("restored first owner: operator = %t, error = %v", me.Operator, err)
 	}
 }
+
+func TestAppHostedOrganizationRegistersAlongsidePersonalRunner(t *testing.T) {
+	s := newLocalSetup(t)
+	personal := s.start()
+	eventually(t, "the Personal runner holds its worker election", func() bool { return runnerHeld(s) })
+
+	var made appwire.OrgCreateLocalResult
+	s.must("factory.org_create_local", map[string]string{"name": "Acme"}, &made)
+	org := map[string]string{"factory": made.Connection}
+	s.must("factory.runner_register", org, nil)
+	eventually(t, "the organization roster shows this computer signed in as its owner", func() bool {
+		var roster api.Runners
+		s.must("factory.runners", org, &roster)
+		for _, runner := range roster.Runners {
+			if runner.ID == s.backend.OrgRunnerID() && runner.Owner == "owner" && runner.Kind == api.RunnerThisMac && runner.State != api.RunnerOffline {
+				return true
+			}
+		}
+		return false
+	})
+
+	var roster api.Runners
+	s.must("factory.runners", map[string]string{"factory": personal.Factory}, &roster)
+	if len(roster.Runners) == 0 || !runnerHeld(s) {
+		t.Fatal("adding the organization runner displaced the Personal runner")
+	}
+}
+
+func TestAppHostedOrganizationReportsOptionalAgentHostingUnavailable(t *testing.T) {
+	useLocalHome(t)
+	w := newFactoryWire(t, newAppFactoryHub())
+	var made appwire.OrgCreateLocalResult
+	w.must("factory.org_create_local", map[string]string{"name": "Acme"}, &made)
+	var list appwire.HostedListResult
+	w.must("agents.hosted_list", map[string]string{"org": made.Connection}, &list)
+	if list.Available || len(list.Agents) != 0 {
+		t.Fatal("the organization advertises agent hosting without a configured host")
+	}
+}
