@@ -76,7 +76,6 @@ func (b *appBackend) entrySeqIDs(chat string) map[int64]string {
 	return appEntrySeqs(entries)
 }
 
-
 // EntriesAround is the agents.entries page that holds around: up to half the
 // limit of the entries after it, and older ones before it, read through the
 // same paging as every other page, so it carries what a before page carries
