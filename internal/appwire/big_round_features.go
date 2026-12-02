@@ -90,6 +90,7 @@ type ChatEntryAroundReader interface {
 type EntryMessageSeqSayer interface{ SaysEntryMessageSeq() bool }
 
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
+	hello = withDevicesChatShareFeature(hello, e)
 	if _, ok := e.(ChatEntryAroundReader); ok {
 		hello = withFeature(hello, FeatureEntriesAround)
 	}

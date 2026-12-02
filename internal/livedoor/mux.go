@@ -110,6 +110,10 @@ type HelloAck struct {
 	// room for another direct tunnel. ADDITIVE: an older host never sets it and
 	// an older viewer ignores it, so nobody offers to a host that cannot answer.
 	Direct bool `json:"direct,omitempty"`
+	// Scoped says this computer has no computer-wide watch here and is let in
+	// for the chats shared to it alone: opening any other chat is refused.
+	// ADDITIVE: an older viewer ignores it and learns the same at each open.
+	Scoped bool `json:"scoped,omitempty"`
 	// Off says that Watch is false BECAUSE the person turned remote control off on
 	// the host, not because this computer's permit has no watching in it. It is
 	// what a refused dial can say, since a refusal that never opened a channel
