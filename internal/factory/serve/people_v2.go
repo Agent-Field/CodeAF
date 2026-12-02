@@ -129,6 +129,17 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := h.now()
+	// AN INVITED ADDRESS IS THE OPERATOR'S TO READ. Everyone else's list is
+	// exactly what it was.
+	emails := map[string]string{}
+	if caller != "" && caller == operator {
+		for _, row := range h.tokenRows() {
+			if row.Invite == nil || row.Revoked || row.Invite.Settled.IsZero() || row.Invite.Email == "" {
+				continue
+			}
+			emails[factory.NormalizeHandle(row.Invite.Handle)] = row.Invite.Email
+		}
+	}
 	var recipient, handle string
 	if passive {
 		handle = factory.NormalizeHandle(r.URL.Query().Get("handle"))
@@ -157,6 +168,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		if joined := member.JoinedAt; !joined.IsZero() {
 			p.JoinedAt = &joined
 		}
+		p.Email = emails[factory.NormalizeHandle(member.Handle)]
 		if passive {
 			out.People = append(out.People, p)
 			continue

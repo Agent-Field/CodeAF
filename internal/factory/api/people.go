@@ -26,7 +26,12 @@ type Person struct {
 	// their member record; absent when the record has none (the operator row
 	// the server makes up for an empty member list). Hello feature
 	// factory.people_joined_at.
-	JoinedAt    *time.Time  `json:"joined_at,omitempty"`
+	JoinedAt *time.Time `json:"joined_at,omitempty"`
+	// Email is the address the person was invited at, from the invite they
+	// joined through. It is sent to the organization's operator only, and
+	// absent for anyone who joined without an addressed invite. Hello feature
+	// org.people_email.
+	Email       string      `json:"email,omitempty"`
 	TimeZone    *string     `json:"time_zone,omitempty"`
 	LocalTime   *string     `json:"local_time,omitempty"`
 	Owns        []Ownership `json:"owns"`

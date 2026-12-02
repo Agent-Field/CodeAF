@@ -30,6 +30,10 @@ const FeatureOrgSkillTotal = "skills.org_catalog_total"
 // os_version.
 const FeatureDevicesOSVersion = "devices.os_version"
 
+// FeaturePeopleEmail names an engine whose factory.people rows carry email
+// for the operator.
+const FeaturePeopleEmail = "org.people_email"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
@@ -46,6 +50,7 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeaturePeopleJoinedAt)
+		hello = withFeature(hello, FeaturePeopleEmail)
 		hello = withFeature(hello, FeatureOrgSkillDescription)
 		hello = withFeature(hello, FeatureOrgSkillTotal)
 	}
