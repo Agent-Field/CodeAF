@@ -37,6 +37,20 @@ type PresenceHere struct {
 	Handle  string `json:"handle"`
 	Part    string `json:"part,omitempty"`
 	Editing bool   `json:"editing,omitempty"`
+	// Afi is what this person's own Afi is doing on the item, when the desk
+	// said so on its beat; absent otherwise. Never the ask or the suggestion.
+	Afi PresenceAfi `json:"afi,omitzero"`
+}
+
+// PresenceAfiDrafting is the one state a person's Afi says on presence.
+const PresenceAfiDrafting = "drafting"
+
+// PresenceAfi is a person's Afi at work on one frame of the item, Frame ""
+// for the whole item (hello org_presence.afi). The zero value is no Afi at
+// work.
+type PresenceAfi struct {
+	State string `json:"state"`
+	Frame string `json:"frame"`
 }
 
 // Presence is POST /v1/presence's answer and the presence event's data.
