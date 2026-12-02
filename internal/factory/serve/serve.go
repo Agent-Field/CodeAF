@@ -495,6 +495,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.orgAgentRoutes()
 	h.orgLibraryRoutes()
 	h.orgLearningRoutes()
+	h.accessAskRoutes()
 	h.searchRefRoutes()
 	h.orgLibraryRoleRoutes()
 	h.orgSkillRoutes()

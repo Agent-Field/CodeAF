@@ -5936,3 +5936,15 @@ and an absent field means unknown.
   folder. This is an instruction; the shell tool does not block it yet.
   `"ask"` leaves the skill's scripts under the chat's approval posture.
   Activation by roles is `roles` work (L07 role skills).
+- `org.access.asks`: a sealed reference can ask for access.
+  `org.access.ask {connection, kind, id, note?}` (`POST /v1/access/asks`)
+  always answers `{sent: true}`, whether the item exists, is already readable
+  or is sealed. Only an ask for a real sealed item is kept, at most 50 open
+  asks per person, and asking again refreshes the note. `org.access.asks
+  {connection}` returns `{for_you: [{id, kind, resource, title, by, by_name?,
+  note?, at}], mine: [{id, kind, resource, at}]}`. `for_you` lists the asks
+  for items the caller may share, with their titles. `mine` lists the
+  caller's own asks, by kind and id only. `org.access.ask_close {connection,
+  ask}` lets the asker withdraw or a sharer close an ask (404 to anyone else).
+  Access is granted through the existing grants route. A person's own space
+  is never asked for.
