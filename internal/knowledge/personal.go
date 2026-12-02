@@ -75,10 +75,6 @@ type libraryReader interface {
 }
 
 func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
-	projects, err := stateDocument(db, collectionProjectsKey)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := db.Query("SELECT id,title FROM collections ORDER BY title,id")
 	if err != nil {
 		return nil, err
@@ -91,13 +87,9 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 		}
 		if id := pageCollection(p); id != "" && len(p.Folder) > 0 {
 			if _, ok := byID[id]; !ok {
-				project, dedicated := strings.CutPrefix(id, projectCollectionPrefix)
-				if !dedicated {
-					project = textValue(projects[id])
-				}
-				collection := Collection{ID: id, Title: p.Folder[0], ProjectID: project}
-				if collection.ProjectID != "" {
-					collection.ProjectSpace = "personal"
+				collection := Collection{ID: id, Title: p.Folder[0]}
+				if project, ok := strings.CutPrefix(id, projectCollectionPrefix); ok {
+					collection.ProjectID, collection.ProjectSpace = project, "personal"
 				}
 				byID[id] = collection
 			}
@@ -285,10 +277,13 @@ func publishPages(tx *sql.Tx, generated document, overrides map[string]pageOverr
 	if err != nil {
 		return err
 	}
+	if _, err = assignProjectCollections(tx, pages, effective); err != nil {
+		return err
+	}
 	if err = storePages(tx, pages); err != nil {
 		return err
 	}
-	if err = writeCollectionProjects(tx, pages, effective); err != nil {
+	if err = saveState(tx, projectCollectionsKey, true); err != nil {
 		return err
 	}
 	// Keep the existing revision and publication path for vaults that have

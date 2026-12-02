@@ -3,6 +3,7 @@ package knowledge
 import (
 	"database/sql"
 	"strings"
+	"time"
 )
 
 const projectCollectionPrefix = "project:"
@@ -43,14 +44,32 @@ func (v *Vault) KeepProjectPassage(source Source, project, title string) error {
 	}
 	source.ID += ":" + project
 	passage := &projectPassage{Source: source, ProjectID: project}
-	_, err := v.changeLibraryPage("manual:"+source.ID, "", func(_ *sql.Tx, _ Page, prior pageOverride) (pageOverride, error) {
-		if prior.ID != "" {
-			return prior, nil
+	return v.writeLibrary(func(tx *sql.Tx) error {
+		overrides, err := readOverrides(tx)
+		if err != nil {
+			return err
 		}
-		return pageOverride{
-			Title: title, Markdown: source.Text, ManualCollection: projectCollectionPrefix + project,
-			ManualFolder: "Project", KeptPassage: passage,
-		}, nil
+		id := "manual:" + source.ID
+		if _, kept := overrides[id]; kept {
+			return nil
+		}
+		for _, override := range overrides {
+			previous := override.KeptPassage
+			// Older engines and live/history views can use different entry
+			// IDs. The saved reply's chat, timestamp and selected text survive.
+			if previous != nil && previous.ProjectID == project &&
+				previous.Session == source.Session && previous.TS == source.TS && previous.Text == source.Text {
+				return nil
+			}
+		}
+		next := pageOverride{
+			ID: id, Title: title, Markdown: source.Text, ManualCollection: projectCollectionPrefix + project,
+			ManualFolder: "Project", KeptPassage: passage, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		}
+		if err := writeOverride(tx, next); err != nil {
+			return err
+		}
+		overrides[id] = next
+		return republishPages(tx, overrides)
 	})
-	return err
 }
