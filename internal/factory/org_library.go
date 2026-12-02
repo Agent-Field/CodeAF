@@ -1,7 +1,9 @@
 package factory
 
 import (
+	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -29,9 +31,12 @@ type OrgLibraryPage struct {
 	By string `json:"by"`
 	// From is the file it was added from, when it was; it names a place, and
 	// the page stays whatever happens to the file.
-	From      *OrgLibraryFrom `json:"from,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	From *OrgLibraryFrom `json:"from,omitempty"`
+	// Folder is where the person filed it: a collection, then a topic in it.
+	// Empty is unfiled.
+	Folder    []string  `json:"folder,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // OrgLibraryFrom is where a Library page was added from.
@@ -49,4 +54,61 @@ var markdownLink = regexp.MustCompile(`\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\s]+[^)
 // [words](target) links and [[page]] links, each counted where it is written.
 func LibraryLinkCount(body string) int {
 	return len(markdownLink.FindAllStringIndex(body, -1))
+}
+
+// LibraryFolderMost is how deep a folder goes (a collection, then a topic),
+// and LibraryFolderNameMost the runes in one name.
+const (
+	LibraryFolderMost     = 2
+	LibraryFolderNameMost = 80
+)
+
+// LibraryFolder trims a folder a person sent, refusing one deeper than a
+// collection and a topic, a blank name, or a name too long.
+func LibraryFolder(folder []string) ([]string, error) {
+	if len(folder) > LibraryFolderMost {
+		return nil, errors.New("a folder is a collection, then at most one topic")
+	}
+	out := make([]string, 0, len(folder))
+	for _, name := range folder {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, errors.New("a folder name is not blank")
+		}
+		if len([]rune(name)) > LibraryFolderNameMost {
+			return nil, errors.New("a folder name is at most 80 characters")
+		}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// LibraryCollection is one collection and how many pages are filed in it.
+type LibraryCollection struct {
+	Title string `json:"title"`
+	Pages int    `json:"pages"`
+}
+
+// LibraryCollections lists the collections pages are filed in, by title,
+// matching titles without regard to case (the first spelling met is kept).
+func LibraryCollections(pages []OrgLibraryPage) []LibraryCollection {
+	at := map[string]int{}
+	out := []LibraryCollection{}
+	for _, p := range pages {
+		if len(p.Folder) == 0 {
+			continue
+		}
+		key := strings.ToLower(p.Folder[0])
+		i, ok := at[key]
+		if !ok {
+			i = len(out)
+			at[key] = i
+			out = append(out, LibraryCollection{Title: p.Folder[0]})
+		}
+		out[i].Pages++
+	}
+	return out
 }

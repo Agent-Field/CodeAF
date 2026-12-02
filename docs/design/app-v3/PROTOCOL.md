@@ -5400,6 +5400,13 @@ page head: how many pages that page links to (its outgoing links). Hello word
 `org_library_links` adds `links` to each `factory.org_library` and
 `factory.org_library_page` page: how many Markdown links (`[words](target)` and
 `[[page]]`) its words make, counted where they are written, in a list too.
+Hello word `org_library_folders` files org Library pages: each page carries
+`folder` (`[]` unfiled, else a collection then at most one topic, each name 1–80
+characters), `factory.org_library_add` and `factory.org_library_set` take
+`folder` (`[]` unfiles), and `factory.org_library` adds `collections: [{title,
+pages}]` (titles matched without case) and `pending` (always 0: nothing is
+learned into an organization's Library, so it has no review, conflicts or
+changed pages, and every page has a person as `by`).
 
 Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
 to each `knowledge.recall` and `org.library.recall` citation. The span covers the
