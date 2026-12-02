@@ -93,3 +93,35 @@ func TestSetupFeedLeavesOutWorkstreamsTheCallerCannotSee(t *testing.T) {
 	}
 	o.do(t, "abir", "GET", "/v1/org/setup-feed?since=yesterday", -1, nil, 422, nil)
 }
+
+// SETTING THE ORGANIZATION UP IS IN THE FEED: setting it up, by hand or from
+// a card, naming and describing it, and setting its monthly cap. Other
+// settings changes (a model key) are not set-up lines.
+func TestSetupFeedShowsTheOrganizationBeingSetUp(t *testing.T) {
+	events := []record.Event{
+		setupEvent(1, "ivan", record.SettingsChanged, "set the organization up", "factory", "1 project, 2 teams, 3 people invited"),
+		setupEvent(2, "maya", record.SettingsChanged, "set the organization up by hand", "factory", ""),
+		setupEvent(3, "ivan", record.SettingsChanged, "named the organization", "factory", "Acme"),
+		setupEvent(4, "ivan", record.SettingsChanged, "described the organization", "factory", "We build"),
+		setupEvent(5, "farah", record.SpendingChanged, "set organization monthly cap", "factory", ""),
+		setupEvent(6, "ivan", record.SettingsChanged, "set model key", "factory", "openrouter"),
+	}
+	got := setupFeedItems(events, setupNames{}, 20)
+	want := []api.OrgSetupItem{
+		{By: "farah", Kind: "rule", SubjectID: "factory", SubjectName: "Factory rules", Count: 1, Words: "set organization monthly cap"},
+		{By: "ivan", Kind: "organization", SubjectID: "factory", SubjectName: "Organization", Count: 1, Words: "described the organization"},
+		{By: "ivan", Kind: "organization", SubjectID: "factory", SubjectName: "Organization", Count: 1, Words: "named the organization"},
+		{By: "maya", Kind: "organization", SubjectID: "factory", SubjectName: "Organization", Count: 1, Words: "set the organization up by hand"},
+		{By: "ivan", Kind: "organization", SubjectID: "factory", SubjectName: "Organization", Count: 1, Words: "set the organization up"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("items = %+v", got)
+	}
+	for i := range want {
+		g := got[i]
+		g.At = time.Time{}
+		if g != want[i] {
+			t.Fatalf("item %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

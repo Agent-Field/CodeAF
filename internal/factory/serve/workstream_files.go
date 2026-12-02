@@ -1131,14 +1131,14 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 		}
 	}
 	if len(movedIDs) > 0 {
-		h.recordWorkstream(r, ws.ID, "moved files to "+other.ID, strings.Join(movedIDs, " "))
+		h.recordWorkstream(r, ws.ID, "moved files out", "to "+other.ID+": "+strings.Join(movedIDs, " "))
 	}
 	if len(received) > 0 {
-		action := "received files"
+		detail := strings.Join(received, " ")
 		if len(movedIDs) == len(received) {
-			action += " from " + ws.ID
+			detail = "from " + ws.ID + ": " + detail
 		}
-		h.recordWorkstream(r, other.ID, action, strings.Join(received, " "))
+		h.recordWorkstream(r, other.ID, "received files", detail)
 	}
 	if len(spaceMoves) > 0 {
 		h.recordSpaceMove(r, ws, other, v, spaceMoves, undo, now)

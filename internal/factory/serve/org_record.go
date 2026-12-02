@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,9 +57,19 @@ func (h *Handler) recordOrg(r *http.Request, kind, verb, object, detail string) 
 // appendOrg writes one organization change made by who, marked as made as
 // operator or not.
 func (h *Handler) appendOrg(r *http.Request, kind, verb, object, detail, who string, operator bool) {
-	_, _ = h.config.Record.Append(r.Context(), record.Event{Kind: kind, Verb: verb, Object: object,
+	_, err := h.config.Record.Append(r.Context(), record.Event{Kind: kind, Verb: verb, Object: object,
 		Handle: who, Detail: strings.TrimSpace(detail),
 		Actor: record.Actor{Kind: "person", Name: "@" + who, Operator: operator}})
+	logRefusedOrgChange(kind, verb, err)
+}
+
+// logRefusedOrgChange says out loud that an organization change did not
+// reach the record. The change itself stands, so the writer goes on; a verb
+// missing from record.OrgVerbs is the usual cause.
+func logRefusedOrgChange(kind, verb string, err error) {
+	if err != nil {
+		slog.Error("organization change not recorded", "kind", kind, "verb", verb, "error", err)
+	}
 }
 
 // operatorOnly are the kinds only the operator may make, so their actor is

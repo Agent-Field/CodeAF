@@ -51,6 +51,11 @@ const FeatureFactoryJobTeamRequest = "factory.job_team_request"
 // is gone).
 const FeatureFactoryJobTeamRequestName = "factory.job_team_request_name"
 
+// FeatureOrgSetupFeedOrganization says factory.org_setup_feed answers
+// kind organization lines (set up, named, described) and the organization's
+// monthly cap as a rule line, and that those changes now reach the record.
+const FeatureOrgSetupFeedOrganization = "org_setup_feed_organization"
+
 // Hello words of big-work3 lane w1. Add a line to the hook below for each
 // new word, keyed on the interface the engine must implement.
 func init() {
@@ -59,6 +64,7 @@ func init() {
 			hello = withFeature(hello, FeatureOrgChatModel)
 			// Who set up what in the organization (serve/org_setup_feed.go).
 			hello = withFeature(hello, FeatureOrgSetupFeed)
+			hello = withFeature(hello, FeatureOrgSetupFeedOrganization)
 		}
 		if _, ok := e.(FactoryRulesKeeper); ok {
 			hello = withFeature(hello, FeatureFactoryRulesAtBudgetLeased)

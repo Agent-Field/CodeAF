@@ -15,8 +15,9 @@ import (
 // GET /v1/org/setup-feed?since=<RFC3339> reads the organization's record
 // (org_record.go) for the things people set up: teams made, projects started,
 // agents added to a project (its crew), Library pages written, the factory's
-// rules, routing, spending and go-aheads changed, pipelines added to the
-// pipeline library. It answers the newest 20 lines, newest first, one line
+// rules, routing, spending (the organization's monthly cap among them) and
+// go-aheads changed, pipelines added to the pipeline library, and the
+// organization itself set up, named and described. It answers the newest 20 lines, newest first, one line
 // per person, kind and thing, counted. since defaults to 30 days back.
 //
 // IT IS THE RECORD'S OWN READ, NARROWED: the same readers as GET /v1/activity
@@ -100,6 +101,11 @@ func (h *Handler) setupNames() (setupNames, error) {
 	return out, nil
 }
 
+// orgSetupVerbs are the settings changes that set the organization itself
+// up; a model key or a bot's settings are not set-up lines.
+var orgSetupVerbs = map[string]bool{"set the organization up": true, "set the organization up by hand": true,
+	"named the organization": true, "described the organization": true}
+
 // setupLine is one feed line before its words are written.
 type setupLine struct {
 	item api.OrgSetupItem
@@ -168,6 +174,10 @@ func setupEntry(e record.Event, names setupNames) (setupLine, int, bool) {
 	case record.RulesChanged, record.RoutesChanged, record.SpendingChanged, record.OrgPolicyChanged:
 		if e.Object == orgObjectFactory {
 			return line("rule", "factory", "Factory rules", e.Verb), 1, true
+		}
+	case record.SettingsChanged:
+		if e.Object == orgObjectFactory && orgSetupVerbs[e.Verb] {
+			return line("organization", "factory", "Organization", e.Verb), 1, true
 		}
 	case record.PolicyChanged:
 		group, _ := strings.CutPrefix(e.Object, orgObjectPolicy)
