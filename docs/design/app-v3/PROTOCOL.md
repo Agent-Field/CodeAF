@@ -704,6 +704,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_drop` | `in.OrgWorkstreamAgentLink` | `{agents}` |
 | `factory.org_crews` | `in.OrgConn` | `{crews}` |
 | `factory.org_crew` | `in.OrgCrewParams` | the crew |
+| `factory.team_about_set` | `{connection, team, description, lead}` | the team (operator only) |
+| `factory.org_team_activity` | `{connection, team, since?}` | `{events}` |
+| `factory.org_workstream_order_run` | `{connection, ws, id, rev}` | `{order, task}` (steward only) |
+| `skills.personal_read` | `{name}` | `{name, source, skill_md, files, more?}` |
 | `factory.org_library` | `in.OrgConn` | `{pages}` |
 | `org.library.questions` | `{connection, query?, timezone?, before?, limit?}` | `{questions: [{id, question, by, by_name?, asked_at}], truncated?, total, today, earlier, next?}` |
 | `org.library.questions.publish` | `{connection, question}` | The published question |
@@ -5745,3 +5749,52 @@ calendar event IDs and times for the current day in the configured timezone.
   Work already leased may settle costs after reaching a cap. A stop-only
   lease can still carry an external cancellation and accepts an empty
   acknowledgment through the worker done endpoint.
+
+## Engine big round: Library, Settings, Work, Chats and Project
+
+Each addition below is gated by its own hello word. An engine without that
+word does not send the field or serve the method. Every field is additive,
+and an absent field means unknown.
+
+- `knowledge.build_finished_at`: `build.finished_at` (RFC 3339) on the
+  Library snapshot is when the last learning pass ended, whether it finished
+  or failed. It sits beside the existing `build.next_run_at`.
+- `org_team_about`: org teams carry `created_by`, `description` (at most 200
+  bytes) and `lead`. `factory.team_about_set {connection, team, description,
+  lead}` (`PUT /v1/teams/{id}/about`) is operator only. The lead must be a
+  team member, and anyone else is refused with 422. A lead who leaves the
+  team stops leading it.
+- `org_order_edit`: `factory.org_workstream_order_create` takes `on` (false
+  creates the order switched off). `factory.org_workstream_order_update`
+  takes exactly one of `on`, `trust` or `edit`. `edit` carries
+  `{does, when, ...}`, uses the same validation as create, and is for people
+  only. When the order's words change, earned trust drops back to
+  `asks_first`.
+- `org_team_activity`: `factory.org_team_activity {connection, team,
+  since?}` (`GET /v1/activity?on=team:<id>`) returns the team's recent
+  activity rows. Only rows the caller can already see are returned.
+- `org_order_run`: `factory.org_workstream_order_run {connection, ws, id,
+  rev}` (`POST /v1/workstreams/{ws}/orders/{id}/run`, If-Match rev) starts
+  the order now, outside its schedule, and answers 202 `{order, task}`. It is
+  for the project's steward and people only, and requires the server agent.
+  Without a `budget_per_run_usd` on the order it is refused with 409, because
+  every run must be capped. The team policy check still applies. `runs` and
+  `rev` advance, and `next` is unchanged.
+- `tasks.base_branch`: `Task.base_branch` and `Task.base_commit` are the
+  branch the root checkout stood on, and its commit, when the task's branch
+  was cut. They are read from the task's own record and never inferred from
+  a branch name.
+- `tasks.file_change_kind`: file rows (`FileChange`) may carry `change`:
+  `added`, `changed`, `moved` or `deleted`. Quick tasks send it from their
+  before/after capture. A list of bare changed paths never sends it.
+- `factory.people_joined_at`: `factory.people[].joined_at` is when the
+  person first signed in to the organization, taken from their member
+  record.
+- `skills.org_catalog_description`: organization skill catalog rows carry
+  `description`, the one line from the skill's own SKILL.md frontmatter.
+- `agents.workstream_row`: agent rows carry `workstream`, the project mark
+  set by `agents.set_workstream`, read from the conversation's own folder.
+- `skills.personal_read`: `skills.personal_read {name}` returns the Personal
+  catalog skill that owns the name (never a shadowed copy) as `{name,
+  source, skill_md, files, more?}`. `files` lists regular files relative to
+  the skill folder, at most 200. Symbolic links are never followed.
