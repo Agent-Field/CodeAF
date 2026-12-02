@@ -5985,6 +5985,12 @@ Entries for hello words added by lane w2. Append below this line only.
   both the order's maker and the person who started the run. Private, archived
   and personal-space projects are left out. It is read-only. Other runs and
   chats do not get it. No wire method changes.
+- Hello `afi_planning_chat_model`. `POST /v1/workstreams/{id}/agent/planning-quote`
+  with `chat` naming a chat made on a model (`org_chat_model`) prices the quote
+  on that chat's model, and the answer's `model` is it. The approved turn runs
+  on it. Otherwise the quote uses the person's planning model as before, and
+  `409 Choose a planning model first` comes back when neither is set. The quote
+  is still shown and approved before any spend. No shape changes.
 
 ### big-work3 lane w3
 

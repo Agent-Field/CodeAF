@@ -857,7 +857,7 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 		if err == nil {
 			p, err = h.readAfiPreferenceState(run.Workstream, run.Asker)
 			run.Preferences = p.AfiPreferencesSet
-			if err == nil && run.Planning != nil && (p.Rev != run.Planning.PrefsRev || h.textModel(p.PlanningModel) != run.Model || !h.clock().Before(run.Planning.Expires)) {
+			if err == nil && run.Planning != nil && (p.Rev != run.Planning.PrefsRev || h.afiPlanningModel(seat, p.PlanningModel) != run.Model || !h.clock().Before(run.Planning.Expires)) {
 				err = store.ErrAfiPlanningQuote
 			}
 		}
