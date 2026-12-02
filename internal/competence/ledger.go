@@ -148,6 +148,11 @@ type Record struct {
 	Outcome Outcome    `json:"outcome,omitempty"`
 	Ran     int        `json:"ran,omitempty"`
 	Checks  []CheckRun `json:"checks,omitempty"`
+	// Planner and Checker are the models that planned and checked the task,
+	// when one model did each. They are absent on rows written before they
+	// were recorded, and never change whose result the row is: Model's.
+	Planner string `json:"planner,omitempty"`
+	Checker string `json:"checker,omitempty"`
 }
 
 // TaskID is the ledger id of one task in one conversation. Ids restart with

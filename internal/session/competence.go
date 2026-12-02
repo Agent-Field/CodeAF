@@ -95,6 +95,8 @@ func (a *Agent) recordRunAssessment(run *beltRun, complete bool) {
 	if !ok {
 		return
 	}
+	planner, _ := planOneRoleModel(run.store.Path(), plandb.RolePlan, ids)
+	checker, _ := planOneRoleModel(run.store.Path(), plandb.RoleCheck, ids)
 	sort.SliceStable(checks, func(i, j int) bool { return checks[i].CompletedAt.Before(checks[j].CompletedAt) })
 	// A DECLARED CHECK THAT COULD NOT RUN LEAVES THE RUN UNPROVEN, NOT PROVEN BY
 	// THE REST. Dropping it and folding the others would turn "the tests passed
@@ -120,7 +122,8 @@ func (a *Agent) recordRunAssessment(run *beltRun, complete bool) {
 		Kind: competence.KindResult, ID: competence.TaskID(agent, task), At: ended,
 		Model: model, Place: run.ground, PlaceKind: placeKindOf(run.ground),
 		Work: competence.WorkOf(run.title), Title: run.title,
-		Source: competence.Source{Kind: competence.SourceTask, Agent: agent, Task: task, Transcript: a.config.SessionFile},
+		Source:  competence.Source{Kind: competence.SourceTask, Agent: agent, Task: task, Transcript: a.config.SessionFile},
+		Planner: planner, Checker: checker,
 	}
 	if conclusive {
 		record.Checks = runs
@@ -184,6 +187,12 @@ func runTasks(all []*plandb.Task, root string) []*plandb.Task {
 // whole run unattributable even when its name matches the answered rows. It is
 // false too when the work was answered by no model or by more than one.
 func planOneWorkModel(path string, ids []string) (string, bool) {
+	return planOneRoleModel(path, plandb.RoleWork, ids)
+}
+
+// planOneRoleModel is the one model that answered role's calls for ids;
+// none, or more than one, is no model.
+func planOneRoleModel(path, role string, ids []string) (string, bool) {
 	if len(ids) == 0 {
 		return "", false
 	}
@@ -194,7 +203,7 @@ func planOneWorkModel(path string, ids []string) (string, bool) {
 	defer db.Close()
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := make([]any, 0, len(ids)+1)
-	args = append(args, plandb.RoleWork)
+	args = append(args, role)
 	for _, id := range ids {
 		args = append(args, id)
 	}

@@ -222,6 +222,8 @@ type item struct {
 	result   Outcome
 	checks   []CheckRun
 	undoneAt time.Time
+	// planner and checker are the record's other roles ([Record.Planner]).
+	planner, checker string
 }
 
 func (i *item) outcome() Outcome {
@@ -277,6 +279,7 @@ func (r Reader) read(ctx context.Context) (*folded, error) {
 				id: record.ID, model: record.Model, place: record.Place, placeKind: record.PlaceKind,
 				work: record.Work, title: record.Title, source: record.Source, at: record.At,
 				result: record.Outcome, checks: record.Checks,
+				planner: record.Planner, checker: record.Checker,
 			}
 			if it.result != Passed && it.result != Failed {
 				it.result = Passed
@@ -870,6 +873,50 @@ func decodeCursor(cursor, model, scope string) (cursorAt, error) {
 		return cursorAt{}, ErrBadCursor
 	}
 	return cursorAt{at: time.Unix(0, nanos).UTC(), id: parts[4]}, nil
+}
+
+// CheckedRoleResults counts checked task outcomes per task role: "worker"
+// over every checked task, "planner" and "checker" over the tasks whose row
+// recorded a model in that role (rows written before roles were recorded
+// count for the worker only).
+func (r Reader) CheckedRoleResults(ctx context.Context) (map[string]Counts, error) {
+	fold, err := r.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Counts{}
+	add := func(role string, o Outcome) {
+		c := out[role]
+		switch o {
+		case Passed:
+			c.Passed++
+		case Failed:
+			c.Failed++
+		default:
+			return
+		}
+		c.All = c.Passed + c.Failed
+		out[role] = c
+	}
+	for _, items := range fold.byModel {
+		for _, it := range items {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if it.source.Kind != SourceTask {
+				continue
+			}
+			o := it.outcome()
+			add("worker", o)
+			if it.planner != "" {
+				add("planner", o)
+			}
+			if it.checker != "" {
+				add("checker", o)
+			}
+		}
+	}
+	return out, nil
 }
 
 // CheckedWorkerResults counts the ledger's checked task outcomes. The writer

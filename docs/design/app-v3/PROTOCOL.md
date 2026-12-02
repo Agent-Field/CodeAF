@@ -7877,3 +7877,21 @@ Entries for hello words added by lane w4. Append below this line only.
   spend and `median_ms` is the median length of a run's latest round (absent
   when none kept its start). A factory that predates it leaves both absent;
   an empty window leaves `step_stats` absent beside `step_stats_days`.
+- `settings.models.role_results`: `settings.models.get` `roles.planner` and
+  `roles.checker` carry `checked_results {passed, sample}` beside the
+  worker's. Each counts the checked tasks a model planned or checked. Each
+  task result now records its planner and checker model, when one model did
+  each. Older results count for the worker only. A role with no checked task
+  has no `checked_results`.
+- `settings.models.provider_facts`: `settings.models.get` `providers[]` carry
+  `catalog_count` and `source`. `catalog_count` is how many models the
+  provider offers in the shared catalogue, including image, speech and
+  embedding models. `model_count` stays the ones a task role can use.
+  `source {owner, via, label?}` says whose key connects the provider:
+  - `owner` is always `you`: every key this engine holds is the person's
+    own. An organization's keys live on its server.
+  - `via` is `app` (the desktop's keychain), `profile`, `env` or `sign_in`
+    (a plan, not a key).
+  - `label` names the environment variable or the plan, when there is one.
+  - The key itself is never sent. `source` is absent when a provider has no
+    key.

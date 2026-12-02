@@ -240,6 +240,40 @@ type TaskModelsProvider struct {
 	KeyHint      string `json:"key_hint,omitempty"`
 	ModelCount   int    `json:"model_count"`
 	AllowedCount int    `json:"allowed_count"`
+	// CatalogCount is how many models the provider offers in the shared
+	// catalogue, including ones no task role can use; ModelCount is the ones
+	// a task role can. Sent with [FeatureTaskModelsProviderFacts].
+	CatalogCount int `json:"catalog_count,omitempty"`
+	// Source says whose key connects the provider and where it came from;
+	// absent for a provider with no key. Sent with [FeatureTaskModelsProviderFacts].
+	Source *TaskModelsKeySource `json:"source,omitempty"`
+}
+
+// TaskModelsKeySource is a provider key's owner and origin, never the key:
+// owner "you" (every key this engine holds is the person's own; an
+// organization's keys live on its server); via "app" (the desktop's
+// keychain), "profile", "env" or "sign_in" (a plan, not a key); label names
+// the environment variable or the plan when there is one.
+type TaskModelsKeySource struct {
+	Owner string `json:"owner" enum:"you,org"`
+	Via   string `json:"via" enum:"app,profile,env,sign_in"`
+	Label string `json:"label,omitempty"`
+}
+
+// FeatureTaskModelsProviderFacts is the hello's word for an engine whose
+// settings.models.get providers carry catalog_count and source.
+const FeatureTaskModelsProviderFacts = "settings.models.provider_facts"
+
+// FeatureTaskModelsRoleResults is the hello's word for an engine whose
+// settings.models.get roles.planner and roles.checker carry checked_results:
+// the checked tasks a model planned or checked, beside the worker's.
+const FeatureTaskModelsRoleResults = "settings.models.role_results"
+
+func withTaskModelsFactsFeatures(h Hello, e Engine) Hello {
+	if _, ok := e.(TaskModelsLister); !ok {
+		return h
+	}
+	return withFeature(withFeature(h, FeatureTaskModelsProviderFacts), FeatureTaskModelsRoleResults)
 }
 
 // TaskModelsListParams is settings.models.list's params. Limit is 40 when

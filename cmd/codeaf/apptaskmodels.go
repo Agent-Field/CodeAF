@@ -67,7 +67,26 @@ func taskModelsError(err error) error {
 func (b *appBackend) TaskModels() (appwire.TaskModels, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), taskModelsGetWindow)
 	defer cancel()
-	return b.taskModelsWithReads(ctx, config.TaskModelsAt, (competence.Reader{}).CheckedWorkerResults)
+	out, err := b.taskModelsWithReads(ctx, config.TaskModelsAt, (competence.Reader{}).CheckedWorkerResults)
+	if err != nil || ctx.Err() != nil {
+		return out, err
+	}
+	// The planner's and checker's checked results (settings.models.role_results):
+	// the outcomes of the checked tasks a model planned or checked.
+	if byRole, err := (competence.Reader{}).CheckedRoleResults(ctx); err == nil {
+		withRoleResults(&out.Roles, byRole)
+	}
+	return out, nil
+}
+
+// withRoleResults puts the planner's and checker's checked results on their
+// rows; a role with no checked task keeps none.
+func withRoleResults(roles *appwire.TaskModelRoles, byRole map[string]competence.Counts) {
+	for role, row := range map[string]*appwire.TaskModelRole{"planner": &roles.Planner, "checker": &roles.Checker} {
+		if c := byRole[role]; c.Passed+c.Failed > 0 {
+			row.CheckedResults = &appwire.TaskModelCheckedResults{Passed: c.Passed, Sample: c.Passed + c.Failed}
+		}
+	}
 }
 
 func (b *appBackend) taskModelsWithReads(ctx context.Context,
@@ -137,10 +156,15 @@ func (b *appBackend) taskModelsWire(profile string, state config.TaskModelsState
 	for _, p := range state.Providers {
 		view := appwire.TaskModelsProvider{
 			ID: p.ID, Name: p.Name, State: p.State, Reason: p.Reason, Fix: appwire.FixNone,
-			ModelCount: p.Models, AllowedCount: p.Allowed,
+			ModelCount: p.Models, AllowedCount: p.Allowed, CatalogCount: p.Catalog,
 		}
 		if service, ok := sources.ByID(p.ID); ok && p.Connected {
 			view.KeyHint = appKeyHint(service.Key)
+		}
+		if p.Connected {
+			if via, label := config.SourceKeyOriginAt(profile, p.ID); via != "" {
+				view.Source = &appwire.TaskModelsKeySource{Owner: "you", Via: via, Label: label}
+			}
 		}
 		view.Fix = b.taskModelsFix(p)
 		out.Providers = append(out.Providers, view)
