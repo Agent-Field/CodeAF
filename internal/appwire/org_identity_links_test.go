@@ -29,8 +29,10 @@ func TestOrgIdentityLinkCallsUseThePersonsRoutes(t *testing.T) {
 			if got.Method != tc.verb || got.Path != tc.path || string(body) != tc.body {
 				t.Fatalf("request = %+v, body = %s", got, body)
 			}
-			if !slices.Contains(helloFeatures(t, e), FeatureOrgIdentityLinks) {
-				t.Fatalf("hello is missing %q", FeatureOrgIdentityLinks)
+			for _, feature := range []string{FeatureOrgIdentityLinks, FeatureFactoryJobAuthorHandle} {
+				if !slices.Contains(helloFeatures(t, e), feature) {
+					t.Fatalf("hello is missing %q", feature)
+				}
 			}
 		})
 	}

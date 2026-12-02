@@ -59,6 +59,11 @@ type Entry struct {
 	// ticket with ([factory.Item.JiraJQLMatched]). Only the Jira feed sets
 	// it; nothing sent over the wire can.
 	JQLMatched []string `json:"-"`
+	// AuthorAccount is the author's outside account as the source itself
+	// verified the sender, "<provider>:<account>" ([factory.Item.AuthorAccount]).
+	// Only a translator whose source signs for its sender sets it; nothing
+	// sent over the wire can.
+	AuthorAccount string `json:"-"`
 }
 
 // tier is the [factory.Item.Tier] a first delivery of e files its job with.
@@ -205,6 +210,7 @@ func newItem(e Entry, now time.Time, o options) factory.Item {
 		Title:            e.Title,
 		Body:             e.Body,
 		Author:           e.Author,
+		AuthorAccount:    e.AuthorAccount,
 		URL:              e.URL,
 		Labels:           slices.Clone(e.Labels),
 		JiraJQLMatched:   slices.Clone(e.JQLMatched),
@@ -296,6 +302,9 @@ func update(st *store.Store, old factory.Item, e Entry, now time.Time, o options
 		if e.Author != "" {
 			it.Author = e.Author
 		}
+		if e.AuthorAccount != "" {
+			it.AuthorAccount = e.AuthorAccount
+		}
 		if lowers(it.Tier, e.tier()) {
 			it.Tier = e.tier()
 		}
@@ -327,7 +336,7 @@ func changed(it factory.Item, e Entry) bool {
 	if it.Title != e.Title || it.Body != e.Body || !sameLabels(it.Labels, e.Labels) || lowers(it.Tier, e.tier()) || !sameLabels(it.JiraJQLMatched, e.JQLMatched) {
 		return true
 	}
-	if (e.URL != "" && it.URL != e.URL) || (e.Author != "" && it.Author != e.Author) {
+	if (e.URL != "" && it.URL != e.URL) || (e.Author != "" && it.Author != e.Author) || (e.AuthorAccount != "" && it.AuthorAccount != e.AuthorAccount) {
 		return true
 	}
 	if factory.NamesNoRepo(it) && e.Repo != "" {

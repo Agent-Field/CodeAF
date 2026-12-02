@@ -812,6 +812,11 @@ type Item struct {
 	Author  string
 	Tier    Tier
 	Origin  Origin
+	// AuthorAccount is the author's outside account as the source verified
+	// the sender, "<provider>:<account>" (slack:T061EG9R6:U061F7AUR), so a
+	// member's confirmed [IdentityLink] can name them. Empty for every other
+	// job and for a job filed before the factory recorded it.
+	AuthorAccount string `json:",omitempty"`
 	// SourceRef is the item's own key on a source that is not the forge it is
 	// published to, such as `jira:ENG-142` or `inbox:sentry/8812`. It is how a
 	// second delivery of the same outside item finds the job it already made,

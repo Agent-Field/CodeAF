@@ -359,6 +359,9 @@ func fromSlack(meta Meta, event json.RawMessage) (Translation, error) {
 		Author:     ev.User,
 		Trust:      factory.TierCollab,
 	}
+	if env.TeamID != "" && ev.User != "" {
+		e.AuthorAccount = "slack:" + env.TeamID + ":" + ev.User
+	}
 	if ev.Channel == "" || ev.TS == "" {
 		e.ExternalID = ""
 	}

@@ -684,6 +684,12 @@ type Job struct {
 	// with why: what a job no rule started says instead of nothing.
 	// Hello word `factory.job_source`.
 	Source *factory.JobSourceFacts `json:"source,omitempty"`
+	// AuthorHandle is the member behind an outside author ([factory.Item.AuthorAccount])
+	// whose link to that account they confirmed ([factory.IdentityLink]),
+	// read from the links at each answer, so a revoked link stops naming
+	// them. desk.author stays the source's own. Absent when no confirmed link
+	// names the author. Hello word `factory.job_author_handle`.
+	AuthorHandle string `json:"author_handle,omitempty"`
 	// Origin is the AgentField node and reasoner that run the job and the
 	// trigger that filed it ([factory.JobOriginOf]); absent for every other
 	// job. Labels is the source's labels as a reader filters on them, with

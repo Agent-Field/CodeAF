@@ -3540,6 +3540,13 @@ them, which reads as unknown.
   - `route_declined: [{rule, why, model?}]`: every other rule whose AI question
     was answered no about this job, in rule-name order. A job no rule started
     says why with it. Absent when there is none.
+- `factory.job_author_handle`: `author_handle` on a job filed from Slack whose
+  author is a member with a confirmed `org.identity_links` link to the Slack
+  account that posted it (Slack's verified workspace and user id, recorded at
+  intake; no sender can set it). It is read from the links at each answer, so a
+  revoked link stops naming the member at once. `desk.author` stays Slack's
+  own. Absent when no confirmed link names the author and on jobs filed before
+  the factory recorded the account.
 - `factory.job_steps`: `steps_done` and `steps_total`, always present, THE ONE
   STEP COUNT. The run's steps, then switched-on steps it has not reached; a
   skipped step counts for neither side. The Brief's `steps_done`/`steps_total`
