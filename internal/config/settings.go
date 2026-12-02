@@ -1146,6 +1146,10 @@ var OperatorEnvPins = []string{
 	// The engine hands each command the identity of the agent running it
 	// (internal/agentdid). It names who acted, so it is never a preference.
 	"CODEAF_AGENT_DID",
+	// A Factory step marks every process it starts with its identity
+	// (internal/processgroup.StepMarkerEnv) so it can reap them all, detached
+	// servers included. The step sets it on its children; it is never a preference.
+	"CODEAF_FACTORY_STEP",
 	// These switches select unfinished ownership and archive lifecycles in an
 	// explicit prototype profile; they are not persisted settings. The archive
 	// executable path is operator plumbing, like CODEAF_FURROW below.
