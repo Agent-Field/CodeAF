@@ -50,6 +50,12 @@ func (h *Handler) recordOrg(r *http.Request, kind, verb, object, detail string) 
 	if strings.HasPrefix(object, botAgentPrefix) {
 		operator = h.isOperator(r)
 	}
+	h.appendOrg(r, kind, verb, object, detail, who, operator)
+}
+
+// appendOrg writes one organization change made by who, marked as made as
+// operator or not.
+func (h *Handler) appendOrg(r *http.Request, kind, verb, object, detail, who string, operator bool) {
 	_, _ = h.config.Record.Append(r.Context(), record.Event{Kind: kind, Verb: verb, Object: object,
 		Handle: who, Detail: strings.TrimSpace(detail),
 		Actor: record.Actor{Kind: "person", Name: "@" + who, Operator: operator}})
@@ -84,6 +90,15 @@ func (h *Handler) recordWorkstream(r *http.Request, id, verb, detail string) {
 // recordTeam is one change to team id.
 func (h *Handler) recordTeam(r *http.Request, id, verb, detail string) {
 	h.recordOrg(r, record.TeamChanged, verb, orgObjectTeam+id, detail)
+}
+
+// recordTeamByLead is one change to team id made by its lead, who acts
+// through the lead's own grant and not as operator.
+func (h *Handler) recordTeamByLead(r *http.Request, id, verb, detail, lead string) {
+	if h.config.Record == nil || lead == "" {
+		return
+	}
+	h.appendOrg(r, record.TeamChanged, verb, orgObjectTeam+id, strings.TrimSpace(detail+" as team lead"), lead, false)
 }
 
 // changedFields names the fields a workstream patch sent, in a fixed order,

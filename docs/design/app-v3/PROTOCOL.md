@@ -6002,6 +6002,15 @@ Entries for hello words added by lane w2. Append below this line only.
 ### big-work3 lane w3
 
 Entries for hello words added by lane w3. Append below this line only.
+- Hello `org_team_intake_lead`: `factory.team_intake_set` (`PUT
+  /v1/teams/{id}/intake`) also answers the signed-in person who is that team's
+  `lead`, for that team only; anyone else, an agent or a worker, gets 403. The
+  operator still sets any team's intake. Naming no lead (`factory.team_lead_set`
+  with `""`) or removing the lead from the team takes the grant back; the lead is
+  checked again as the change saves. Every intake change lands in the record as
+  `team_changed` "set team intake" with the person who made it; a lead's reads
+  "as team lead" and is not marked operator. "set team lead" now lands too. Every
+  other team change stays operator only.
 
 ### big-work3 lane w4
 

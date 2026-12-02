@@ -30,17 +30,50 @@ func teamIntakeWorkstream(ws factory.OrgWorkstream, id string) bool {
 	return ws.ArchivedAt == nil && !ws.Space && ws.Owner.Kind == api.OwnerTeam && ws.Owner.ID == id
 }
 
+// errNotTeamLead is a team's intake set by someone neither the operator nor
+// that team's lead.
+var errNotTeamLead = errors.New("only the operator or this team's lead can set its intake")
+
+// teamLeadCaller is the signed-in person a lead's grant can belong to, or ""
+// for anyone else: an agent, a worker, or a session with no person.
+func (h *Handler) teamLeadCaller(r *http.Request) string {
+	if _, ok := agentCallOf(r); ok || r.Context().Value(workerKey{}) != nil || h.profileless(r) {
+		return ""
+	}
+	who, err := h.callerHandle(r)
+	if err != nil {
+		return ""
+	}
+	return factory.NormalizeHandle(who)
+}
+
 // setTeamIntake names where a team's requests land, or none with an empty
-// workstream. Only the operator sets it, as only the operator shapes teams.
+// workstream. The operator sets any team's; a team's lead sets their own
+// team's and nothing else about it (hello org_team_intake_lead). Naming no
+// lead takes that back, and the lead is checked again as the change saves.
 func (h *Handler) setTeamIntake(w http.ResponseWriter, r *http.Request) {
-	if !h.requireVerb(w, h.config.Store != nil) || !h.requireOperator(w, r) {
+	if !h.requireVerb(w, h.config.Store != nil) {
 		return
+	}
+	id := r.PathValue("id")
+	operator := h.isOperator(r)
+	lead := ""
+	if !operator {
+		lead = h.teamLeadCaller(r)
+		teams, err := h.config.Store.Teams()
+		if h.failed(w, err) {
+			return
+		}
+		at := slices.IndexFunc(teams, func(t store.Team) bool { return t.ID == id })
+		if lead == "" || at < 0 || teams[at].Lead != lead {
+			h.fail(w, http.StatusForbidden, errNotTeamLead.Error())
+			return
+		}
 	}
 	var body api.TeamIntake
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	id := r.PathValue("id")
 	wsID := strings.TrimSpace(body.Workstream)
 	receiver := factory.NormalizeHandle(body.Receiver)
 	if wsID != "" {
@@ -54,6 +87,9 @@ func (h *Handler) setTeamIntake(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	saved, err := h.changeTeam(id, func(_ []store.Team, t *store.Team) error {
+		if !operator && t.Lead != lead {
+			return errNotTeamLead
+		}
 		if wsID == "" {
 			t.Intake = nil
 			return nil
@@ -68,10 +104,18 @@ func (h *Handler) setTeamIntake(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if errors.Is(err, errNotTeamLead) {
+		h.fail(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if h.teamFailed(w, err) {
 		return
 	}
-	h.recordTeam(r, id, "set team intake", wsID)
+	if operator {
+		h.recordTeam(r, id, "set team intake", wsID)
+	} else {
+		h.recordTeamByLead(r, id, "set team intake", wsID, lead)
+	}
 	h.teamChanged(r, id)
 	h.write(w, http.StatusOK, saved)
 }
