@@ -497,6 +497,9 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			Kind       string `json:"kind"`
 			// Files are what the question is about, by id from ws_files.
 			Files []string `json:"files"`
+			// Quote is the words it came from and where they were said; the
+			// store checks it as every Ask's (factory checkAsk).
+			Quote *factory.TaskAskQuote `json:"quote"`
 		} `json:"ask"`
 		WaitingOn *[]string `json:"waiting_on"`
 		Due       *string   `json:"due"`
@@ -690,6 +693,12 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			askFiles = append(askFiles, id)
 		}
 		ask := factory.TaskAsk{Title: title, Detail: cutRunes(strings.TrimSpace(a.Ask.Detail), 1000), Options: options, Kind: factory.AskKind(a.Ask.Kind), Reversible: a.Ask.Reversible, Files: askFiles}
+		if q := a.Ask.Quote; q != nil {
+			// Trimmed here so a stray space is not refused; the store drops
+			// one with no words and refuses one past its bounds.
+			ask.Quote = &factory.TaskAskQuote{Text: strings.TrimSpace(q.Text), Kind: strings.TrimSpace(q.Kind), By: strings.TrimSpace(q.By),
+				ID: strings.TrimSpace(q.ID), Name: strings.TrimSpace(q.Name), At: strings.TrimSpace(q.At)}
+		}
 		// AN ANSWER THAT NEEDS THE PERSON'S WORDS IS NEVER ONE CLICK (live
 		// test 2026-11-23 #37): no rule decides an Ask holding one for them,
 		// and no door treats it as quick (factory.NeedsWords). It keeps the
