@@ -23,6 +23,15 @@ import (
 //	factory.org_orders.change            OrgOrderTrustParams -> OrgOrder   PATCH  /v1/workstreams/{id}/orders/{oid}  If-Match: rev
 //	orders.events                       OrgOrderParams       -> OrgOrderEvents GET /v1/workstreams/{id}/orders/{oid}/events
 //	factory.org_workstream_order_delete  OrgOrderParams       -> Empty      DELETE /v1/workstreams/{id}/orders/{oid}
+//	factory.org_workstream_order_run     OrgOrderRunParams    -> OrgTask    POST   /v1/workstreams/{id}/orders/{oid}/run  If-Match: rev
+//
+// Under org_order_edit, create takes `on` (false makes a copy that is kept
+// switched off, in one write) and update takes the order's words and
+// schedule (title, does, when, zone, budget_per_run_usd) in place of `on`.
+// Under org_order_run_now, run makes one run now at the rev the person read,
+// so the per-run budget they were shown (budget_per_run_usd, the order's
+// trust) is the one the run keeps: it waits on "Run … now?" unless "Start
+// without asking" covers that budget. The next scheduled run does not move.
 //
 // The list says whether the server runs them (`runs`); a desk offers "Add a
 // standing order…" only where it does. Each run is a task of the workstream,
@@ -48,6 +57,17 @@ type OrgOrderRunDraftParams struct {
 
 // OrgOrderRunDraft is that run's draft.
 type OrgOrderRunDraft = api.OrderRunDraft
+
+// FeatureOrgOrderEdit advertises create's `on` and update's edit fields.
+const FeatureOrgOrderEdit = "org_order_edit"
+
+// FeatureOrgOrderCITrigger advertises create's trigger {kind: "ci_failed"}.
+// The selected server's list says ci_triggers: true where it can watch CI.
+const FeatureOrgOrderCITrigger = "org_order_ci_trigger"
+
+// FeatureOrgOrderRunNow advertises factory.org_workstream_order_run, the
+// same method the hello word "org_order_run" names.
+const FeatureOrgOrderRunNow = "org_order_run_now"
 
 // OrgOrdersParams names a workstream.
 type OrgOrdersParams struct {
@@ -78,6 +98,10 @@ type OrgOrderCreateParams struct {
 	// On false makes the order switched off (hello "org_order_edit"); absent
 	// or true, it runs.
 	On *bool `json:"on,omitempty"`
+	// Trigger runs it on an event in place of When (hello
+	// org_order_ci_trigger): {kind: "ci_failed", repo: "owner/name"}, a repo
+	// the workstream links, with budget_per_run_usd set.
+	Trigger *factory.OrderTrigger `json:"trigger,omitempty"`
 }
 
 // OrgOrderEdit is what an edit replaces: title, schedule, brief and budget.
@@ -91,8 +115,9 @@ type OrgOrderEdit struct {
 }
 
 // OrgOrderUpdateParams switches an order on or off, or (hello
-// "org_order_edit") edits it, at the rev it was read: exactly one of On and
-// Edit.
+// "org_order_edit") edits it, at the rev it was read: exactly one of On,
+// Edit (the whole of title, schedule, brief and budget) or the edit fields
+// (Title, Does, When, Zone, BudgetPerRunUSD, each left as it is when absent).
 type OrgOrderUpdateParams struct {
 	OrgConn
 	WS   string        `json:"ws"`
@@ -100,6 +125,17 @@ type OrgOrderUpdateParams struct {
 	Rev  int           `json:"rev"`
 	On   *bool         `json:"on"`
 	Edit *OrgOrderEdit `json:"edit,omitempty"`
+	// The partial edit: any of these, each left as it is when absent.
+	Title           *string  `json:"title,omitempty"`
+	Does            *string  `json:"does,omitempty"`
+	When            *string  `json:"when,omitempty"`
+	Zone            *string  `json:"zone,omitempty"`
+	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
+	WordsBy         string   `json:"words_by,omitempty"`
+}
+
+func (p OrgOrderUpdateParams) edits() bool {
+	return p.Title != nil || p.Does != nil || p.When != nil || p.Zone != nil || p.BudgetPerRunUSD != nil
 }
 
 // OrgOrderRunParams runs one order now, at the rev it was read.
@@ -152,6 +188,8 @@ func withFactoryOrgOrdersFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(withFeature(hello, FeatureOrgWorkstreamOrders), FeatureOrgOrderTrust)
 		hello = withFeature(hello, FeatureOrgOrderRunDraft)
+		hello = withFeature(withFeature(hello, FeatureOrgOrderEdit), FeatureOrgOrderRunNow)
+		hello = withFeature(hello, FeatureOrgOrderCITrigger)
 	}
 	return hello
 }
@@ -197,20 +235,23 @@ func init() {
 			return OrgRequest{}, Errorf(CodeBadParams, "a standing order needs something to do")
 		case len(does) > orderTextMost:
 			return OrgRequest{}, Errorf(CodeBadParams, "what a standing order does is at most %d characters", orderTextMost)
-		case when == "":
-			return OrgRequest{}, Errorf(CodeBadParams, "a standing order needs a when")
+		case when == "" && p.Trigger == nil:
+			return OrgRequest{}, Errorf(CodeBadParams, "a standing order needs a when or a trigger")
+		case when != "" && p.Trigger != nil:
+			return OrgRequest{}, Errorf(CodeBadParams, "a standing order runs on a when or a trigger, not both")
 		case p.BudgetPerRunUSD < 0:
 			return OrgRequest{}, Errorf(CodeBadParams, "a budget per run is above zero")
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path, Body: struct {
-			Title           string  `json:"title,omitempty"`
-			When            string  `json:"when"`
-			Zone            string  `json:"zone,omitempty"`
-			Does            string  `json:"does"`
-			BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
-			WordsBy         string  `json:"words_by,omitempty"`
-			On              *bool   `json:"on,omitempty"`
-		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On}}, nil
+			Title           string                `json:"title,omitempty"`
+			When            string                `json:"when,omitempty"`
+			Zone            string                `json:"zone,omitempty"`
+			Does            string                `json:"does"`
+			BudgetPerRunUSD float64               `json:"budget_per_run_usd,omitempty"`
+			WordsBy         string                `json:"words_by,omitempty"`
+			On              *bool                 `json:"on,omitempty"`
+			Trigger         *factory.OrderTrigger `json:"trigger,omitempty"`
+		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On, p.Trigger}}, nil
 	})
 	methods["factory.org_workstream_order_update"] = orgMethod[OrgOrderUpdateParams, OrgOrder]("factory.org_workstream_order_update", func(p OrgOrderUpdateParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)
@@ -221,11 +262,45 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		if (p.On == nil) == (p.Edit == nil) {
-			return OrgRequest{}, Errorf(CodeBadParams, "on says whether it runs; edit changes what it does; send one")
+		kinds := 0
+		for _, set := range []bool{p.On != nil, p.Edit != nil, p.edits()} {
+			if set {
+				kinds++
+			}
+		}
+		if kinds != 1 {
+			return OrgRequest{}, Errorf(CodeBadParams, "on says whether it runs; edit, or the edit fields, change what it does; send one")
 		}
 		if p.Edit != nil {
 			return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]any{"edit": p.Edit}, IfMatch: rev}, nil
+		}
+		if p.edits() {
+			switch {
+			case p.Does != nil && (strings.TrimSpace(*p.Does) == "" || len(*p.Does) > orderTextMost):
+				return OrgRequest{}, Errorf(CodeBadParams, "what a standing order does is 1 to %d characters", orderTextMost)
+			case p.BudgetPerRunUSD != nil && *p.BudgetPerRunUSD < 0:
+				return OrgRequest{}, Errorf(CodeBadParams, "a budget per run is above zero")
+			}
+			body := map[string]any{}
+			if p.Title != nil {
+				body["title"] = *p.Title
+			}
+			if p.Does != nil {
+				body["does"] = *p.Does
+			}
+			if p.When != nil {
+				body["when"] = *p.When
+			}
+			if p.Zone != nil {
+				body["zone"] = *p.Zone
+			}
+			if p.BudgetPerRunUSD != nil {
+				body["budget_per_run_usd"] = *p.BudgetPerRunUSD
+			}
+			if w := strings.TrimSpace(p.WordsBy); w != "" {
+				body["words_by"] = w
+			}
+			return OrgRequest{Method: http.MethodPatch, Path: path, Body: body, IfMatch: rev}, nil
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]bool{"on": *p.On}, IfMatch: rev}, nil
 	})

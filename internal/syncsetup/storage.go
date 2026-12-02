@@ -27,6 +27,10 @@ type storageReading struct {
 	Identity       string `json:"identity"`
 	Storage        string `json:"storage"`
 	ReportsStorage *bool  `json:"reports_storage,omitempty"`
+	// StoredBytes and LimitBytes are the relay's last stats answer for this
+	// account, when it reports them (Settings relay storage meter).
+	StoredBytes *int64 `json:"stored_bytes,omitempty"`
+	LimitBytes  *int64 `json:"limit_bytes,omitempty"`
 }
 
 // IsHostedRelay recognizes all hosted channels, including an explicitly saved URL.
@@ -95,6 +99,27 @@ func ReportedStorage(home, relay, identity string) string {
 // SaveStorage remembers a successful stats answer atomically. An empty state
 // records a relay without storage permission, so it need not be probed again.
 func SaveStorage(home, relay, identity, state string) error {
+	return saveStorage(home, relay, identity, state, nil, nil)
+}
+
+// SaveStorageCounts remembers a stats answer with the bytes it reports.
+func SaveStorageCounts(home, relay, identity string, c blobstore.Counts) error {
+	return saveStorage(home, relay, identity, c.Storage, c.StoredBytes, c.LimitBytes)
+}
+
+// StorageUsage is the last stored and limit bytes this relay reported for the
+// account; either is nil when the relay never said.
+func StorageUsage(home, relay, identity string) (stored, limit *int64) {
+	raw, err := os.ReadFile(filepath.Join(home, StorageFile))
+	var reading storageReading
+	if err != nil || json.Unmarshal(raw, &reading) != nil ||
+		normalizeStorageURL(reading.Relay) != normalizeStorageURL(relay) || reading.Identity != identity {
+		return nil, nil
+	}
+	return reading.StoredBytes, reading.LimitBytes
+}
+
+func saveStorage(home, relay, identity, state string, stored, limit *int64) error {
 	reports := state != ""
 	if reports && state != "on" {
 		state = "off"
@@ -102,7 +127,7 @@ func SaveStorage(home, relay, identity, state string) error {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(storageReading{Relay: normalizeStorageURL(relay), Identity: identity, Storage: state, ReportsStorage: &reports})
+	raw, err := json.Marshal(storageReading{Relay: normalizeStorageURL(relay), Identity: identity, Storage: state, ReportsStorage: &reports, StoredBytes: stored, LimitBytes: limit})
 	if err != nil {
 		return err
 	}

@@ -302,6 +302,7 @@ var ServiceRoutes = []ServiceRoute{
 	{"POST", "/v1/jobs/{id}/" + ActsApproveVerb, ActsApproveRequest{}, ActsAnswer{}},
 	{"POST", "/v1/jobs/{id}/" + ActsDeclineVerb, ActsDeclineRequest{}, ActsAnswer{}},
 	{"GET", "/v1/repos/{owner}/{repo}/pipeline/edit-source", nil, PipelineEditSource{}},
+	{"GET", "/v1/repos/{owner}/{repo}/pipeline/last-change", nil, PipelineLastChange{}},
 	{"GET", "/v1/repos/{owner}/{repo}/read", nil, RepoRead{}},
 	{"GET", "/v1/repos/{owner}/{repo}/pipeline/prs", nil, PipelinePRs{}},
 	{"POST", "/v1/repos/{owner}/{repo}/pipeline/open-pr", PipelinePRRequest{}, PipelinePRResponse{}},

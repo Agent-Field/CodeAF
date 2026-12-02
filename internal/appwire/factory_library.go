@@ -68,6 +68,9 @@ type FactoryLibrary struct {
 	Version   int                    `json:"version"`
 	Pipelines []FactoryLibraryChoice `json:"pipelines"`
 	Can       FactoryLibraryCan      `json:"can"`
+	// Steps is every step the pipelines run, with its role and whether the
+	// library wrote it (hello factory.library_steps).
+	Steps []FactoryLibraryStep `json:"steps,omitempty"`
 	factory.RulesChange
 }
 
@@ -121,6 +124,7 @@ func withFactoryLibraryFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryLibraryKeeper); ok {
 		hello = withFeature(hello, FeatureFactoryLibrary)
 		hello = withFeature(hello, FeatureFactoryLibraryPipelineChanges)
+		hello = withFeature(hello, FeatureFactoryLibrarySteps)
 	}
 	return hello
 }

@@ -167,7 +167,7 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	// Authorization inside a workstream edit can read the committed grants.
 	// Writes still serialize under the workstreams lock.
 	db.SetMaxOpenConns(2)
-	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema); err != nil {
+	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema + organizeSuggestSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
@@ -818,6 +818,18 @@ func (st *Store) ChatSpend(ws, chat string) (float64, error) {
 	var total float64
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend
 		WHERE ws = ? AND (chat = ? OR chat = ? || ':own')`, ws, chat, chat).Scan(&total)
+	return total, err
+}
+
+// ChatDaySpend is what ws has spent under the spend column chat on day, a
+// UTC date (YYYY-MM-DD): every post is written in UTC.
+func (st *Store) ChatDaySpend(ws, chat, day string) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	var total float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND chat = ? AND substr(at, 1, 10) = ?`, ws, chat, day).Scan(&total)
 	return total, err
 }
 

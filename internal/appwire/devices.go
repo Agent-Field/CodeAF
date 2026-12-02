@@ -10,11 +10,14 @@ const (
 	// what each paired computer may do in chats HERE, edited in this computer's
 	// own book. Absent unless remote control is on.
 	FeatureDevicesPermit = "devices.permit"
-	EventDevicesChanged  = "devices.changed"
-	DevicesQuiet         = "quiet"
-	DevicesOn            = "on"
-	DevicesOff           = "off"
-	DevicesUnavailable   = "unavailable"
+	// FeatureDevicesSelfVersions says this computer's row carries os_version
+	// and engine.
+	FeatureDevicesSelfVersions = "devices.self_versions"
+	EventDevicesChanged        = "devices.changed"
+	DevicesQuiet               = "quiet"
+	DevicesOn                  = "on"
+	DevicesOff                 = "off"
+	DevicesUnavailable         = "unavailable"
 )
 
 // Device is a computer paired to this identity. Unknown presence is absent.
@@ -37,6 +40,9 @@ type Device struct {
 	Permit *DevicePermit `json:"permit,omitempty"`
 	// GrantsType is what the destination grants this computer, when it answered.
 	GrantsType *bool `json:"grants_type,omitempty"`
+	// Engine is the build identity, said on this computer's own row only.
+	// Hello devices.self_versions.
+	Engine string `json:"engine,omitempty"`
 }
 
 // DevicePermit is the two switches kept for each paired computer: whether it
@@ -127,7 +133,7 @@ type DevicePermitOffer interface{ DevicePermitsOffered() bool }
 
 func withDevicesFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(DeviceManager); ok {
-		hello = withFeature(hello, FeatureDevicesManage)
+		hello = withFeature(withFeature(hello, FeatureDevicesManage), FeatureDevicesSelfVersions)
 	}
 	if _, ok := e.(DevicePermitter); ok {
 		if offer, asked := e.(DevicePermitOffer); asked && offer.DevicePermitsOffered() {

@@ -243,7 +243,7 @@ func (d *Doors) prepareLaunch(ctx context.Context, it factory.Item) (launchRules
 	if err != nil {
 		return launchRules{}, err
 	}
-	return launchRules{house: house, model: spending.DefaultModel, file: file, copied: copied, readErr: readErr, unread: unread, decide: decide,
+	return launchRules{house: house, model: spending.ModelFor(it.Repo), file: file, copied: copied, readErr: readErr, unread: unread, decide: decide,
 		branchPrefix: prefixes[strings.ToLower(strings.TrimSpace(it.Repo))]}, nil
 }
 

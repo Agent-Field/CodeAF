@@ -88,14 +88,18 @@ type OrgAgentEntry struct {
 	UnfurlDismissed bool `json:"unfurl_dismissed,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Seq        int                   `json:"seq"`
-	At         string                `json:"at"`
-	Kind       string                `json:"kind"`
-	By         string                `json:"by,omitempty"`
-	Text       string                `json:"text"`
-	Tool       string                `json:"tool,omitempty"`
-	Failed     bool                  `json:"failed,omitempty"`
-	Turn       string                `json:"turn,omitempty"`
+	// Read are the rows the agent's tools read since its last reply in the
+	// turn, on agent lines (hello afi_read_rows); their union is the
+	// conversation's Read list.
+	Read   []replyrefs.Reference `json:"read,omitempty"`
+	Seq    int                   `json:"seq"`
+	At     string                `json:"at"`
+	Kind   string                `json:"kind"`
+	By     string                `json:"by,omitempty"`
+	Text   string                `json:"text"`
+	Tool   string                `json:"tool,omitempty"`
+	Failed bool                  `json:"failed,omitempty"`
+	Turn   string                `json:"turn,omitempty"`
 	// Cards is a "cards" line's proposal: tasks the agent proposes, which the
 	// person adds with factory.org_workstream_agent_cards_add.
 	Cards *OrgAgentCards `json:"cards,omitempty"`

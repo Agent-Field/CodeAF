@@ -3310,8 +3310,10 @@ func (n *TaskNode) armBeat() *taskBeat {
 	n.graph.mu.Lock()
 	beat := newTaskBeat(n.graph.store.beatPath(n.id), n.id, n.spec.title, n.started)
 	n.beat = beat
+	timeline := n.graph.store.timelinePath(n.id)
 	n.graph.mu.Unlock()
 	beat.arm()
+	appendTaskTimeline(timeline, TaskTimelineEvent{Phase: TaskPhaseWorking})
 	return beat
 }
 
@@ -3358,10 +3360,12 @@ func (a *Agent) enterPhase(node *TaskNode, phase string, round, rounds int, text
 	restore := node.beatPhase(phase)
 	node.living(phase)
 	teller.emitTaskPhase(TaskPhaseNotice{ID: node.id, Phase: phase, Round: round, Rounds: rounds, Text: text})
+	node.recordTimeline(TaskTimelineEvent{Phase: phase, Round: round, Rounds: rounds, Text: text})
 	return func() {
 		restore()
 		node.living(TaskPhaseWorking)
 		teller.emitTaskPhase(TaskPhaseNotice{ID: node.id, Phase: TaskPhaseWorking})
+		node.recordTimeline(TaskTimelineEvent{Phase: TaskPhaseWorking})
 	}
 }
 

@@ -23,6 +23,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Agent-Field/codeaf/internal/devname"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"sync/atomic"
 	"time"
 
@@ -254,6 +257,7 @@ func appTaskOf(agent string, notice *session.TaskNotice, proposal bool, phase st
 		Irreversible: notice.Irreversible, YourCall: state == appwire.TaskUnverified,
 		Result: redact.Secrets(strings.TrimSpace(notice.Result)), Files: appFiles(notice.Changed), SpentUSD: appFigure(notice.CostUSD),
 		Worker: strings.TrimSpace(notice.Worker), Waiting: redact.Secrets(notice.WaitingWords()),
+		RunsOn: appTaskRunsOn(notice),
 	}
 	if notice.RetriedAs != 0 {
 		task.RetriedAs = appTaskID(agent, notice.RetriedAs)
@@ -368,6 +372,17 @@ func appTaskOfView(agent string, view session.AppTaskView) appwire.Task {
 	task.Source, task.Dismissed = appSourceOf(view.Source), view.Dismissed
 	task.Program, task.Ending, task.Branch = view.RunProgram, view.Ending, view.Branch
 	task.BaseBranch, task.BaseCommit = strings.TrimSpace(view.Home), strings.TrimSpace(view.HomeSha)
+	if task.BaseBranch == "" {
+		task.BaseBranch = view.BaseBranch
+	}
+	task.Commits = view.Commits
+	for _, c := range view.Checks {
+		check := appwire.TaskCheck{Label: redact.Secrets(c.Label), Basis: c.Basis, Outcome: c.Outcome, Seconds: c.Seconds, Notes: redact.Secrets(c.Notes)}
+		for _, r := range c.Runs {
+			check.Runs = append(check.Runs, appwire.TaskCheckRun{Command: redact.Secrets(r.Command), Exit: r.Exit})
+		}
+		task.Checks = append(task.Checks, check)
+	}
 	if !view.FinishedAt.IsZero() && (task.State == appwire.TaskDone || task.State == appwire.TaskFailed) {
 		ended := view.FinishedAt
 		task.FinishedAt = &ended
@@ -726,6 +741,17 @@ func (b *appBackend) GetTask(id string) (appwire.TaskPage, error) {
 		}
 	})
 	page := appwire.TaskPage{Task: task, Result: task.Result, Files: task.Files, Brief: view.Brief, Program: appTaskProgram(view.Program)}
+	// The branch's own account, when git can read it: each file with its kind
+	// of change and line counts (W06 Files changed).
+	if len(view.FileChanges) > 0 {
+		page.Files = make([]appwire.FileChange, 0, len(view.FileChanges))
+		for _, f := range view.FileChanges {
+			page.Files = append(page.Files, appwire.FileChange{Path: f.Path, Add: f.Added, Del: f.Removed, Change: f.Change, OldPath: f.From})
+		}
+	}
+	for _, e := range view.Timeline {
+		page.Timeline = append(page.Timeline, appwire.TaskTimelineEntry{Phase: e.Phase, At: e.At, Round: e.Round, Rounds: e.Rounds, Text: redact.Secrets(e.Text)})
+	}
 	at := b.now()
 	page.Log = appTaskLog(agent, task.ID, view, at)
 	for i, note := range view.Notes {
@@ -1924,4 +1950,22 @@ func appLiveJobNotices(conv interface {
 	case <-timer.C:
 		return nil, false, nil
 	}
+}
+
+// thisComputerName is what this codeaf home calls this computer, read once.
+var thisComputerName = sync.OnceValue(func() string { return devname.Name(home.Dir()) })
+
+// appTaskRunsOn names the computer a task runs on: the computer that took it
+// elsewhere, the paired computer it was placed on, or this one.
+func appTaskRunsOn(notice *session.TaskNotice) *appwire.TaskRunsOn {
+	switch {
+	case notice.Remote != nil && strings.TrimSpace(notice.Remote.Executor.Name) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Remote.Executor.Name))}
+	case strings.TrimSpace(notice.Computer) != "":
+		return &appwire.TaskRunsOn{Name: devname.Shown(strings.TrimSpace(notice.Computer))}
+	}
+	if name := strings.TrimSpace(thisComputerName()); name != "" {
+		return &appwire.TaskRunsOn{Name: name, Here: true}
+	}
+	return nil
 }

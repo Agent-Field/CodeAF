@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,7 +221,7 @@ func newAppFactoryHub() *appFactoryHub {
 	return &appFactoryHub{
 		dir: func() string { return filepath.Join(home.Dir(), "app") },
 		client: &http.Client{
-			Transport:     transport,
+			Transport:     appUserAgent{transport},
 			Timeout:       appFactoryTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
@@ -1254,9 +1255,21 @@ func (b *appBackend) FactoryPeople(ctx context.Context, id string) (api.People, 
 }
 
 func (b *appBackend) FactoryActivity(ctx context.Context, id string, since time.Time, limit int) (appwire.FactoryActivity, error) {
-	path := "/v1/activity"
+	return b.FactoryActivityOfKind(ctx, id, since, limit, "")
+}
+
+// FactoryActivityOfKind is the activity read with the server's kind filter.
+func (b *appBackend) FactoryActivityOfKind(ctx context.Context, id string, since time.Time, limit int, kind string) (appwire.FactoryActivity, error) {
+	query := url.Values{}
 	if !since.IsZero() {
-		path += "?since=" + url.QueryEscape(since.UTC().Format(time.RFC3339Nano))
+		query.Set("since", since.UTC().Format(time.RFC3339Nano))
+	}
+	if kind != "" {
+		query.Set("kind", kind)
+	}
+	path := "/v1/activity"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	var body struct {
 		Factory api.Factory                      `json:"factory"`
@@ -1778,4 +1791,17 @@ func (b *appBackend) FactorySignInCancel(ctx context.Context, caller, flow strin
 		_, _ = h.send(ctx, row.URL, f.bearer, http.MethodDelete, "/v1/auth/device", api.DevicePoll{DeviceCode: f.code}, appFactorySmall, nil)
 	}
 	return nil
+}
+
+// appUserAgent names the app and its operating system on every factory
+// request that names nothing else, so the factory's sign-in list can say
+// "macOS app" (deviceOS in internal/factory/serve).
+type appUserAgent struct{ next http.RoundTripper }
+
+func (a appUserAgent) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("User-Agent") == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("User-Agent", "codeaf-app ("+runtime.GOOS+")")
+	}
+	return a.next.RoundTrip(r)
 }

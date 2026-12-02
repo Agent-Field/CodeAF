@@ -36,6 +36,11 @@ type houseRulesBody struct {
 	// StepPass is optional: omitted keeps what the factory has, and {}
 	// says the factory has none.
 	StepPass *map[string]string `json:"step_pass"`
+	// Approvers is optional too: omitted keeps the factory's default
+	// approvers, and {} clears them.
+	Approvers *map[string]string `json:"approvers"`
+	// AtBudget is optional: omitted keeps the factory's word.
+	AtBudget *string `json:"at_budget"`
 	// Expect is the rules as the writer last read them. When it is sent and
 	// the factory keeps anything else, NOTHING IS WRITTEN: two views that
 	// each read the rules cannot quietly undo each other's change.
@@ -96,6 +101,12 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 	if body.StepPass != nil {
 		next.StepPass = *body.StepPass
 	}
+	if body.Approvers != nil {
+		next.Approvers = *body.Approvers
+	}
+	if body.AtBudget != nil {
+		next.AtBudget = *body.AtBudget
+	}
 	if _, err := next.Clean(); err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -134,6 +145,12 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.StepPass == nil {
 			cur.StepPass = was.StepPass
+		}
+		if body.Approvers == nil {
+			cur.Approvers = was.Approvers
+		}
+		if body.AtBudget == nil {
+			cur.AtBudget = was.AtBudget
 		}
 		return nil
 	})

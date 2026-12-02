@@ -483,6 +483,7 @@ func (b *appBackend) Roles() ([]appwire.Role, error) {
 			}
 			copied := *role
 			copied.Copies = []appwire.RoleCopy{}
+			copied.Chats = append([]appwire.RoleChat(nil), f.RoleChatLog[role.ID]...)
 			for key, m := range f.Members {
 				if m != nil && m.Role == role.ID {
 					crew, agent, _ := strings.Cut(key, "/")
@@ -1311,8 +1312,10 @@ func (b *appBackend) MemberBriefSet(crew, agent, text string, base *string) (app
 }
 
 // recordRoleChange keeps one version on a role whose saved fields changed:
-// the names of the fields, when, and the person's reason. A save that changed
-// nothing keeps no version.
+// the names of the fields, when, the person's reason, and the role as it was
+// before the change (its version, setup, name, instructions and model). A
+// save that changed nothing keeps no version. A role saved before versions
+// were kept is version 1.
 func recordRoleChange(r *appwire.Role, was appwire.Role, reason string, at time.Time) {
 	var changed []string
 	for _, f := range []struct {
@@ -1329,11 +1332,10 @@ func recordRoleChange(r *appwire.Role, was appwire.Role, reason string, at time.
 	if len(changed) == 0 {
 		return
 	}
-	if r.Version == 0 {
-		r.Version = 1
-	}
-	r.Version++
-	r.History = append(r.History, appwire.RoleVersion{Version: r.Version, At: at, Reason: reason, Changed: changed})
+	prior := max(was.Version, 1)
+	r.Version = prior + 1
+	r.History = append(r.History, appwire.RoleVersion{RoleSetup: was.RoleSetup, Version: prior, Name: was.Name, Instructions: was.Instructions,
+		Model: was.Model, At: at, Reason: reason, Changed: changed})
 	if len(r.History) > appwire.RoleHistoryMost {
 		r.History = append([]appwire.RoleVersion(nil), r.History[len(r.History)-appwire.RoleHistoryMost:]...)
 	}

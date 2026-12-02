@@ -61,7 +61,9 @@ type SpendingPatch struct {
 	DefaultBudgetUSD json.RawMessage `json:"default_budget_usd,omitempty"`
 	AutoStartMaxUSD  json.RawMessage `json:"auto_start_max_usd,omitempty"`
 	DefaultModel     *string         `json:"default_model,omitempty"`
-	Expect           *Spending       `json:"expect,omitempty"`
+	// RepoModels replaces the per-repository models; null clears them.
+	RepoModels json.RawMessage `json:"repo_models,omitempty"`
+	Expect     *Spending       `json:"expect,omitempty"`
 	// RepoDailyAlertPct replaces every repository's alert share, an object
 	// of owner/name to 1..99; null clears them all.
 	RepoDailyAlertPct json.RawMessage `json:"repo_daily_alert_pct,omitempty"`
@@ -69,7 +71,7 @@ type SpendingPatch struct {
 
 // Empty says the patch changes nothing.
 func (p SpendingPatch) Empty() bool {
-	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && !p.ChangesPeriodCaps()
+	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && len(p.RepoModels) == 0 && !p.ChangesPeriodCaps()
 }
 
 // ChangesPeriodCaps reports whether a patch replaces either period limit.
@@ -115,6 +117,16 @@ func (p SpendingPatch) Apply(cur factory.Spending) (factory.Spending, error) {
 	}
 	if p.DefaultModel != nil {
 		cur.DefaultModel = strings.TrimSpace(*p.DefaultModel)
+	}
+	if len(p.RepoModels) > 0 {
+		var models map[string]string
+		if err := json.Unmarshal(p.RepoModels, &models); err != nil {
+			return cur, errors.New("repo_models must be an object of model ids, or null")
+		}
+		cur.RepoModels = models
+		for repo, model := range models {
+			cur.RepoModels[repo] = strings.TrimSpace(model)
+		}
 	}
 	return cur, nil
 }

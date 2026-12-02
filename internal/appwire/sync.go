@@ -1,9 +1,11 @@
 package appwire
 
 const (
-	FeatureSyncStatus    = "sync.status"
-	FeatureChatsLocation = "chats.location"
-	EventSyncChanged     = "sync.changed"
+	FeatureSyncStatus = "sync.status"
+	// FeatureSyncStorageBytes advertises sync.storage.used_bytes/limit_bytes.
+	FeatureSyncStorageBytes = "sync.storage_bytes"
+	FeatureChatsLocation    = "chats.location"
+	EventSyncChanged        = "sync.changed"
 
 	SyncQuiet       = "quiet"
 	SyncOn          = "on"
@@ -36,6 +38,10 @@ type SyncStorage struct {
 	RequestURL  string `json:"request_url,omitempty"`
 	// LiveTransfer says chats can move directly between paired computers while both are running.
 	LiveTransfer bool `json:"live_transfer,omitempty"`
+	// UsedBytes and LimitBytes are the relay's last report of this account's
+	// stored bytes and quota (hello sync.storage_bytes); absent when unknown.
+	UsedBytes  *int64 `json:"used_bytes,omitempty"`
+	LimitBytes *int64 `json:"limit_bytes,omitempty"`
 }
 
 // SyncUnshared is how many of this computer's chats have no directory record,
@@ -160,6 +166,7 @@ type ChatLocator interface {
 func withSyncFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Syncer); ok {
 		hello = withFeature(hello, FeatureSyncStatus)
+		hello = withFeature(hello, FeatureSyncStorageBytes)
 	}
 	if door, ok := e.(ChatLocator); ok && door.ChatLocationsKnown() {
 		hello = withFeature(hello, FeatureChatsLocation)

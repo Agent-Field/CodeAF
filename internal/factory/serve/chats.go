@@ -3,7 +3,9 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,8 +53,11 @@ type chatMeta struct {
 	// Agent is the named agent the chat talks to (org_agents.go), "" for Afi.
 	Agent         string   `json:"agent,omitempty"`
 	DefaultSkills []string `json:"default_skills,omitempty"`
-	CreatedAt     string   `json:"created_at"`
-	UpdatedAt     string   `json:"updated_at"`
+	// DayCapUSD is the most the chat may spend in one UTC day, set when it
+	// was made ([chatAtDayCap]); nil is no cap of its own.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	CreatedAt string   `json:"created_at"`
+	UpdatedAt string   `json:"updated_at"`
 }
 
 func (h *Handler) chatRoutes() {
@@ -178,6 +183,18 @@ func (h *Handler) chatTouched(s agentSeat, text string) {
 	_ = writeChatMeta(dir, m)
 }
 
+// chatMessageCount is a conversation's messages: the person's and the agent's
+// answers, never its steps, notes or proposed cards.
+func chatMessageCount(entries []api.AgentEntry) int {
+	n := 0
+	for _, e := range entries {
+		if e.Kind == api.AgentEntryPerson || e.Kind == api.AgentEntryAgent {
+			n++
+		}
+	}
+	return n
+}
+
 // myChats are person's chats in ws, newest change first.
 func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentChat {
 	out := []api.AgentChat{}
@@ -200,12 +217,13 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		h.agentDesk.mu.Lock()
 		agent := h.agentOfLocked(agentSeat{ws, person, e.Name()})
 		state := agent.state.State
+		messages := agent.messages
 		var liveTool string
 		if includeLiveTool {
 			liveTool = liveChatTool(agent)
 		}
 		h.agentDesk.mu.Unlock()
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
@@ -261,8 +279,12 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 	for i := range chats {
 		chats[i].Actions = &api.AgentChatRowActions{AlwaysOff: canConvert && !ws.Space && !isBotCall(r) && chats[i].AlwaysOn}
 	}
+	others, hidden := h.othersChats(ws, me, v)
+	if v.Agent != nil || isBotCall(r) {
+		hidden = 0
+	}
 	h.write(w, http.StatusOK, api.AgentChatList{
-		Chats: chats, Others: h.othersChats(ws, me, v),
+		Chats: chats, Others: others, Hidden: hidden,
 		Actions: &api.AgentChatActions{Move: me != "" && v.Agent == nil, Project: canEdit, AlwaysOn: canConvert && !ws.Space, Crew: canConvert},
 	})
 }
@@ -279,18 +301,18 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 // registry row is unknown, and unknown is hidden. An organization that wants
 // every member to see each other's chat titles sets the policy's default for
 // chats to owner or org; that applies to chats made after it.
-func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []api.OtherChat {
-	out := []api.OtherChat{}
+//
+// hidden counts the others' chats v may not see, so the list can say how
+// many there are without saying anything about them.
+func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) (out []api.OtherChat, hidden int) {
+	out = []api.OtherChat{}
 	if ws.Space {
-		return out
+		return out, 0
 	}
 	visible := h.chatsMaySee(ws, v)
-	if len(visible) == 0 {
-		return out
-	}
 	people, err := os.ReadDir(filepath.Join(h.config.Store.Root(), agentDirName, ws.ID, "people"))
 	if err != nil {
-		return out
+		return out, 0
 	}
 	nameOf := h.personNames()
 	for _, p := range people {
@@ -299,6 +321,7 @@ func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []a
 		}
 		for _, c := range h.myChats(ws.ID, p.Name(), false) {
 			if !visible[c.ID] {
+				hidden++
 				continue
 			}
 			out = append(out, api.OtherChat{ID: c.ID, Workstream: ws.ID, Title: c.Title, Owner: p.Name(), OwnerName: nameOf(p.Name()), State: c.State, LastActivity: c.UpdatedAt})
@@ -310,7 +333,7 @@ func (h *Handler) othersChats(ws factory.OrgWorkstream, me string, v Viewer) []a
 		}
 		return strings.Compare(b.ID, a.ID)
 	})
-	return out
+	return out, hidden
 }
 
 // chatsMaySee is the ids of the chats registered under ws that v may view,
@@ -369,6 +392,10 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a chat's title is at most 120 bytes")
 		return
 	}
+	if c := body.DayCapUSD; c != nil && (math.IsNaN(*c) || *c <= 0 || *c > api.AgentChatDayCapMostUSD) {
+		h.fail(w, http.StatusUnprocessableEntity, "a chat's daily cap is more than 0 and at most 1000 USD")
+		return
+	}
 	if len(h.myChats(ws.ID, person, false)) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
@@ -382,7 +409,11 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		}
 		ref = &api.AgentRef{ID: a.ID, Name: a.Name}
 	}
-	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent))
+	skills, ok := h.chosenChatSkills(w, ws, body.Skills)
+	if !ok {
+		return
+	}
+	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent), skills, body.DayCapUSD)
 	if h.accessFailed(w, err) {
 		return
 	}
@@ -391,27 +422,64 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(res.ref, v.Handle, h.audienceOf(res.item))
 	}
 	at := row.CreatedAt.Format(time.RFC3339Nano)
-	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref})
+	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD})
 }
 
-func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string) (store.Resource, error) {
+// chosenChatSkills checks the skills a chat is started with: each one the
+// organization provisioned and the workstream's team allows. Nil when none
+// were sent, so the organization's new-chat defaults apply.
+func (h *Handler) chosenChatSkills(w http.ResponseWriter, ws factory.OrgWorkstream, chosen *[]string) (*[]string, bool) {
+	if chosen == nil {
+		return nil, true
+	}
+	if len(*chosen) > api.AgentChatSkillsMost {
+		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("a chat starts with at most %d skills", api.AgentChatSkillsMost))
+		return nil, false
+	}
+	rows, err := h.orgSkillsWithScope()
+	if h.failed(w, err) {
+		return nil, false
+	}
+	policy, err := h.projectTeamResourcePolicy(ws)
+	if h.failed(w, err) {
+		return nil, false
+	}
+	out := make([]string, 0, len(*chosen))
+	for _, id := range *chosen {
+		known := slices.ContainsFunc(rows, func(row api.OrgSkill) bool { return row.ID == id })
+		if !known || !policy.Allows("skills", id) {
+			h.fail(w, http.StatusUnprocessableEntity, "each skill must be one this organization provisioned and this workstream's team allows")
+			return nil, false
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	return &out, true
+}
+
+func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string, chosen *[]string, dayCap *float64) (store.Resource, error) {
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if err != nil {
 		return store.Resource{}, err
 	}
 	chat := "ch_" + id
-	scopes, err := h.config.Store.OrgSkillScopes()
-	if err != nil {
-		return store.Resource{}, err
-	}
 	var defaults []string
-	for id, scope := range scopes {
-		if scope.NewChats {
-			defaults = append(defaults, id)
+	if chosen != nil {
+		defaults = *chosen
+	} else {
+		scopes, err := h.config.Store.OrgSkillScopes()
+		if err != nil {
+			return store.Resource{}, err
 		}
+		for id, scope := range scopes {
+			if scope.NewChats {
+				defaults = append(defaults, id)
+			}
+		}
+		slices.Sort(defaults)
 	}
-	slices.Sort(defaults)
 	policy := v.acc.rules()
 	row := store.Resource{Resource: Ref{Kind: "chat", ID: chat}, Parent: workstreamResource(ws).ref,
 		Owner: acl.Subject{Kind: "person", ID: person}, CreatedBy: accessPrincipal(v), Label: title,
@@ -426,7 +494,7 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, CreatedAt: at, UpdatedAt: at})
+		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, DayCapUSD: dayCap, CreatedAt: at, UpdatedAt: at})
 	})
 	if err != nil && wrote {
 		_ = os.RemoveAll(dir)
@@ -547,4 +615,32 @@ func (h *Handler) chatPersona(ws factory.OrgWorkstream, s agentSeat) (*AgentPers
 		return nil, chatAgentGone{name: a.Name}
 	}
 	return &AgentPersona{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Helper: a.Helper}, nil
+}
+
+// chatAtDayCap is what a chat that has spent its own daily cap says.
+const chatAtDayCap = "This chat has spent its daily cap. It can talk again tomorrow (UTC)."
+
+// chatSpendKey is the spend column a turn in chat is posted under: "agent"
+// for Afi's pane, "agent:<chat>" for one of a person's own chats, so a chat's
+// day can be summed on its own.
+func chatSpendKey(chat string) string {
+	if chat == "" {
+		return "agent"
+	}
+	return "agent:" + chat
+}
+
+// chatDayCapHit says whether person's chat in ws has a daily cap of its own
+// that usd more would reach today. A chat without one, or Afi's pane, never
+// does; a spend that cannot be read counts as reached.
+func (h *Handler) chatDayCapHit(ws, person, chat string, usd float64) bool {
+	if chat == "" || h.config.Store == nil {
+		return false
+	}
+	m, ok := readChatMeta(h.chatDir(ws, person, chat))
+	if !ok || m.DayCapUSD == nil {
+		return false
+	}
+	spent, err := h.config.Store.ChatDaySpend(ws, chatSpendKey(chat), h.clock().UTC().Format("2006-01-02"))
+	return err != nil || spent+usd >= *m.DayCapUSD
 }

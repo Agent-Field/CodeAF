@@ -385,6 +385,14 @@ type Task struct {
 	// tasks.base_branch.
 	BaseBranch string `json:"base_branch,omitempty"`
 	BaseCommit string `json:"base_commit,omitempty"`
+	// Commits is how many commits Branch made since it was cut, on a page
+	// read (hello tasks.branch_facts); absent is unknown. The computer it
+	// runs on is RunsOn (hello tasks.runs_on).
+	Commits *int `json:"commits,omitempty"`
+	// Checks are the checks the task's run ran, on a page read (hello
+	// tasks.checks): label, basis (run re-ran the declared commands; reading
+	// judged from what it saw), outcome, each command's exit, seconds, notes.
+	Checks []TaskCheck `json:"checks,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
 	// $CODEAF_AGENT_DID. Once the task has ended (done, failed, your_call, or a
@@ -392,6 +400,20 @@ type Task struct {
 	// so whatever an app keeps under it (a writer's lease) is the app's to let
 	// go. Absent when the agent has no DID.
 	Worker string `json:"worker,omitempty"`
+	// RunsOn is the computer the task's work runs on, by name (hello
+	// tasks.runs_on): this computer, a paired computer it was placed on, or
+	// the computer that took it elsewhere. Absent when unknown.
+	RunsOn *TaskRunsOn `json:"runs_on,omitempty"`
+}
+
+// FeatureTasksRunsOn says task rows carry runs_on.
+const FeatureTasksRunsOn = "tasks.runs_on"
+
+// TaskRunsOn names where a task runs. Here says it is this engine's own
+// computer.
+type TaskRunsOn struct {
+	Name string `json:"name"`
+	Here bool   `json:"here,omitempty"`
 }
 
 // TaskSource is [workgraph.TaskSource]: one spelling on both wires.
@@ -1338,6 +1360,9 @@ type CreateAsk struct {
 	// ([CheckCreatedBy]).
 	CreatedBy string `json:"created_by,omitempty"`
 }
+
+// FeatureAgentsCreateReads says agents.create takes reads for its first message.
+const FeatureAgentsCreateReads = "agents.create.reads"
 
 // CreatedByPerson is the origin of work the person started themselves.
 const CreatedByPerson = "person"

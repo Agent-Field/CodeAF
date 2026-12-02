@@ -157,7 +157,12 @@ type Config struct {
 	// OrgLearnRun reads one chunk of the organization's admitted inputs with
 	// the Afi model route and answers the learned pages as JSON, with the
 	// provider's dollar receipt. It shares AfiBriefModel and AfiBriefPrice.
-	OrgLearnRun           func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	OrgLearnRun func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
+	// OrganizeSuggestRun asks the organization's model, within the approved
+	// price, where a person's unfiled chats and files belong
+	// (org_organize_suggest.go): key, model, input, price -> a JSON list of
+	// {id, to, why}, what it cost. Nil offers no proposed moves.
+	OrganizeSuggestRun    func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	FollowSummaryEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	// TextModel is the model a text call that names model runs on: the
 	// host's one-model pin, whatever the call names. EVERY QUOTE IS BOUND TO
@@ -296,6 +301,9 @@ type Handler struct {
 	// that wait on someone invited who has not joined (invite_chase.go). It
 	// shares ordersMu and ordersClosed with the orders' timer.
 	chaseTimer *time.Timer
+	// ciTimer wakes every [ciWatchEvery] to read the CI that standing orders
+	// watch (workstream_order_ci.go). It shares ordersMu and ordersClosed.
+	ciTimer *time.Timer
 	// workerSettled is when a runner's request last settled the floor
 	// ([Handler.workerSettleDue]).
 	workerSettleMu sync.Mutex
@@ -446,6 +454,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.route("/v1/repos", map[string]http.HandlerFunc{http.MethodGet: h.repos, http.MethodPut: h.setRepos})
 	h.read("/v1/repos/{owner}/{repo}/pipeline", h.pipeline)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
+	h.read("/v1/repos/{owner}/{repo}/pipeline/last-change", h.pipelineLastChange)
 	h.read("/v1/repos/{owner}/{repo}/read", h.repoRead)
 	h.markPassiveRead(http.MethodGet, repoIssuesPath)
 	h.read(repoIssuesPath, h.repoIssues)
@@ -526,6 +535,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.scheduleOrderTimer()
 	h.startConfiguredAfi()
 	h.scheduleInviteChase()
+	h.scheduleCIWatch()
 	if config.Store != nil {
 		h.setupMu.Lock()
 		if saved, err := h.loadSetup("local"); err == nil {

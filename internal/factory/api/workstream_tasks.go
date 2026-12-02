@@ -130,7 +130,17 @@ type RequestableWorkstream struct {
 	// "everyone" (it goes up for anyone in the workstream to take). Hello
 	// feature requestable_disposition.
 	Disposition string `json:"disposition,omitempty" enum:"person,everyone"`
+	// Recipient is how a request lands: "person" (Receiver takes it),
+	// "everyone" (the workstream's rule), or "none" (the saved owner can no
+	// longer take it, so it lands with Everyone and no one in particular).
+	Recipient string `json:"recipient" enum:"person,everyone,none"`
 }
+
+const (
+	RecipientPerson   = "person"
+	RecipientEveryone = "everyone"
+	RecipientNone     = "none"
+)
 
 // RequestableWorkstreams is GET /v1/workstreams/requestable.
 type RequestableWorkstreams struct {

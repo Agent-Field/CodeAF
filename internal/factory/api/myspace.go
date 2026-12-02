@@ -77,6 +77,12 @@ type AgentChat struct {
 	Crew        bool                 `json:"crew,omitempty"`
 	// LiveTool is the latest reported tool in the caller's active turn.
 	LiveTool string `json:"live_tool,omitempty"`
+	// MessageCount is the chat's messages: what the person asked and what the
+	// agent answered, not its steps or notes. Hello org_chat_message_count.
+	MessageCount int `json:"message_count"`
+	// DayCapUSD is the chat's own daily cap, set when it was made; absent
+	// when it has none. Hello org_chat_day_cap.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
 }
 
 // AgentChatList is GET /v1/workstreams/{id}/chats's answer: the caller's own
@@ -89,6 +95,10 @@ type AgentChatList struct {
 	// people it is shared with unless the organization's policy says new chats
 	// start otherwise, so a private chat is not here. Always empty in a space.
 	Others []OtherChat `json:"others"`
+	// Hidden counts the other people's chats in this workstream the caller
+	// may not see (P07): a number only, never a title, owner or time. Zero in
+	// a space, and for an agent or bot caller.
+	Hidden int `json:"hidden"`
 }
 
 // OtherChat is another person's chat as someone it is shared with sees it
@@ -114,7 +124,21 @@ type AgentChatNew struct {
 	// Agent is the id of a named agent to talk to instead of Afi: one of the
 	// caller's own in their space, or one the workstream lists.
 	Agent string `json:"agent,omitempty"`
+	// DayCapUSD is the most this chat may spend in one UTC day, beside every
+	// other limit it already runs under: more than 0 and at most
+	// AgentChatDayCapMostUSD. Absent, the chat has no cap of its own.
+	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
+	// Skills, when sent, are the organization skills the chat keeps instead
+	// of the organization's new-chat defaults; [] keeps none. Each must be a
+	// skill the organization provisioned and the workstream's team allows.
+	Skills *[]string `json:"skills,omitempty"`
 }
+
+// AgentChatDayCapMostUSD is the largest daily cap a chat may be made with.
+const AgentChatDayCapMostUSD = 1000
+
+// AgentChatSkillsMost is how many skills a chat may be started with.
+const AgentChatSkillsMost = 64
 
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500

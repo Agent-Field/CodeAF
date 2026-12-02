@@ -74,7 +74,13 @@ func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, li
 	by := factory.NormalizeHandle(p.By)
 	out := api.OrgLibraryPage{ID: p.ID, Title: p.Title, By: by, Mine: by == v.Handle, Changeable: libraryChangeable(v, p),
 		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano),
-		Folder: append([]string{}, p.Folder...), Links: links.from(p)}
+		Folder: append([]string{}, p.Folder...), Links: links.from(p), ReviewedBy: p.ReviewedBy}
+	if len(p.Folder) > 0 {
+		out.Collection = p.Folder[0]
+	}
+	if p.ReviewedAt != nil {
+		out.ReviewedAt = p.ReviewedAt.UTC().Format(time.RFC3339Nano)
+	}
 	if words {
 		out.Body = p.Body
 	}
@@ -182,6 +188,19 @@ func libraryFields(title, body string) (string, string, error) {
 		return "", "", errors.New("a Library page is text; this is not")
 	}
 	return title, body, nil
+}
+
+// libraryCollection is a collection's name with its spaces collapsed; empty
+// unfiles the page.
+func libraryCollection(name string) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	switch {
+	case utf8.RuneCountInString(name) > api.OrgLibraryCollectionMost:
+		return "", errors.New("a collection's name is at most 80 characters")
+	case strings.ContainsAny(name, "/\\"):
+		return "", errors.New("a collection's name has no slashes")
+	}
+	return name, nil
 }
 
 func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
@@ -306,16 +325,46 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		if body.Body != nil {
 			words = *body.Body
 		}
+		before := p.Body
 		var err error
 		if p.Title, p.Body, err = libraryFields(title, words); err != nil {
 			return libraryInvalid{err}
 		}
-		if body.Folder != nil {
-			if p.Folder, err = libraryFolder(*body.Folder, all, id); err != nil {
+		now := h.clock().UTC()
+		if p.Body != before {
+			// Reviewed words are the words that were reviewed.
+			p.ReviewedBy, p.ReviewedAt = "", nil
+		}
+		folder := body.Folder
+		if folder == nil && body.Collection != nil {
+			// A writer that files by collection alone: "" files the page
+			// nowhere; the same collection keeps its topic.
+			c, err := libraryCollection(*body.Collection)
+			if err != nil {
+				return libraryInvalid{err}
+			}
+			f := []string{}
+			switch {
+			case c == "":
+			case len(p.Folder) > 0 && strings.EqualFold(p.Folder[0], c):
+				f = append(f, p.Folder...)
+			default:
+				f = append(f, c)
+			}
+			folder = &f
+		}
+		if folder != nil {
+			if p.Folder, err = libraryFolder(*folder, all, id); err != nil {
 				return libraryInvalid{err}
 			}
 		}
-		p.UpdatedAt = h.clock().UTC()
+		if body.Reviewed != nil {
+			p.ReviewedBy, p.ReviewedAt = "", nil
+			if *body.Reviewed {
+				p.ReviewedBy, p.ReviewedAt = v.Handle, &now
+			}
+		}
+		p.UpdatedAt = now
 		all[id] = p
 		out = p
 		return nil
@@ -518,7 +567,8 @@ func (h *Handler) reviewOrgLibrary(w http.ResponseWriter, r *http.Request) {
 			delete(all, id)
 			return nil
 		}
-		p.Held, p.ReviewedBy, p.UpdatedAt = false, v.Handle, h.clock().UTC()
+		now := h.clock().UTC()
+		p.Held, p.ReviewedBy, p.ReviewedAt, p.UpdatedAt = false, v.Handle, &now, now
 		all[id], out = p, p
 		return nil
 	})

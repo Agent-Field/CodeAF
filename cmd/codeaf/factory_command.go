@@ -336,6 +336,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		AfiBriefRun:           factoryAfiComplete,
 		AfiBriefPreviewRun:    factoryAfiPreview,
 		OrgLearnRun:           factoryOrgLearnComplete,
+		OrganizeSuggestRun:    factoryOrganizeSuggest,
 		FollowSummaryEstimate: factoryFollowSummaryEstimate(home.Dir()),
 		TextModel:             factoryOneModel,
 		FollowSummary: func(ctx context.Context, key, model, text string, ceiling float64) (string, string, float64, error) {

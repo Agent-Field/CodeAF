@@ -40,6 +40,7 @@ type orgOrganizePlans struct {
 func (h *Handler) orgOrganizeRoutes() {
 	h.route("/v1/organize/preview", map[string]http.HandlerFunc{http.MethodPost: h.previewOrgOrganize})
 	h.route("/v1/organize/apply", map[string]http.HandlerFunc{http.MethodPost: h.applyOrgOrganize})
+	h.organizeSuggestRoutes()
 }
 
 func (h *Handler) orgOrganizeFailed(w http.ResponseWriter, err error) bool {

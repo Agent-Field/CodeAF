@@ -66,6 +66,10 @@ type (
 	OrgWelcome    = json.RawMessage
 )
 
+// FeatureOrgSessionOS advertises os on factory.org_my_sessions rows and
+// os + kind (app, web, other) on factory.org_person_sessions rows.
+const FeatureOrgSessionOS = "org_session_os"
+
 func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
@@ -75,6 +79,9 @@ func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgInviteSuggestions)
 		hello = withFeature(hello, FeatureOrgInviteCopy)
 		hello = withFeature(hello, FeatureOrgPersonSessions)
+		hello = withFeature(hello, FeatureOrgSessionOS)
+		hello = withFeature(hello, FeatureFactorySourceLog)
+		hello = withFeature(hello, FeatureOrgPersonSessionNetwork)
 	}
 	return hello
 }

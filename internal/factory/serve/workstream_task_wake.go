@@ -69,5 +69,5 @@ func (h *Handler) wakeTaskDoer(ws factory.OrgWorkstream, t factory.WorkstreamTas
 
 // wakeRefused reports whether err is a start the doer could not take.
 func wakeRefused(err error) bool {
-	return errors.Is(err, errTaskBusy) || errors.Is(err, errTaskNoRunner) || errors.Is(err, errAgentNotHere) || errors.Is(err, errCrewNotHere) || errors.Is(err, errBotRun)
+	return errors.Is(err, errTaskBusy) || errors.Is(err, errTaskNoRunner) || errors.Is(err, errAgentPaused) || errors.Is(err, errAgentNotHere) || errors.Is(err, errCrewNotHere) || errors.Is(err, errBotRun)
 }

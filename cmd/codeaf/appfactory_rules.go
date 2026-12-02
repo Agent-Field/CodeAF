@@ -72,9 +72,11 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		Labels   *[]string           `json:"start_labels,omitempty"`
 		Approver *string             `json:"approver,omitempty"`
 		Pass     *string             `json:"pass,omitempty"`
+		Approve  *map[string]string  `json:"approvers,omitempty"`
 		Expect   *factory.HouseRules `json:"expect,omitempty"`
 		StepPass *map[string]string  `json:"step_pass,omitempty"`
-	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, nil, p.Expect, nil}
+		AtBudget *string             `json:"at_budget,omitempty"`
+	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, nil, nil, p.Expect, nil, nil}
 	// The step pass is sent only when asked, cleaned, {} included.
 	if p.StepPass != nil {
 		steps := map[string]string{}
@@ -87,6 +89,15 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 	}
 	if p.Pass != nil {
 		body.Pass = &clean.Pass
+	}
+	if p.Approvers != nil {
+		approvers := map[string]string{}
+		maps.Copy(approvers, clean.Approvers)
+		body.Approve = &approvers
+	}
+	if p.AtBudget != nil {
+		word := clean.AtBudget
+		body.AtBudget = &word
 	}
 	if p.StartLabels != nil {
 		labels := append([]string{}, clean.StartLabels...)

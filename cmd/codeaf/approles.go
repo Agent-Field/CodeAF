@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -29,6 +30,11 @@ func builtInRole(id string) (appwire.Role, bool) {
 
 func (b *appBackend) RoleCatalog() (appwire.RolesResult, error) {
 	roles := append([]appwire.Role{}, builtInLibraryRoles...)
+	_ = b.crewLayer().read(func(f *appCrewLayerFile) {
+		for i := range roles {
+			roles[i].Chats = slices.Clone(f.RoleChatLog[roles[i].ID])
+		}
+	})
 	for i := range roles {
 		roles[i].Copies = []appwire.RoleCopy{}
 	}
@@ -55,6 +61,27 @@ func (b *appBackend) checkedRoleSetup(set appwire.RoleSetup) (appwire.RoleSetup,
 	}
 	if set.Posture != "" {
 		set.Posture, _ = appwire.AppApprovalPosture(set.Posture)
+	}
+	if len(set.Skills) > 0 {
+		known := map[string]string{}
+		rows, err := b.SkillCatalog()
+		if err != nil {
+			return set, err
+		}
+		for _, row := range rows {
+			known[strings.ToLower(row.Name)] = row.Name
+		}
+		var names []string
+		for _, name := range set.Skills {
+			canon, ok := known[strings.ToLower(strings.TrimSpace(name))]
+			if !ok {
+				return set, appwire.Errorf(appwire.CodeBadParams, "there is no skill %s", strings.TrimSpace(name))
+			}
+			if !slices.Contains(names, canon) {
+				names = append(names, canon)
+			}
+		}
+		set.Skills = names
 	}
 	if set.Folder = strings.TrimSpace(set.Folder); set.Folder != "" {
 		folder, err := engineWorkspace(set.Folder)
@@ -153,6 +180,7 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	}
 	if p.Connection == "" {
 		b.recordRoleChat(role.ID, agent.ID)
+		b.noteRoleChat(role.ID, agent.ID)
 	}
 	launch()
 	return agent, nil
@@ -283,4 +311,30 @@ func roleDraftOf(view appwire.Agent) appwire.RoleCreate {
 	}
 	out.Folder = strings.TrimSpace(view.Workspace)
 	return out
+}
+
+// noteRoleChat keeps that a chat began from a role (roles.chats); the
+// newest RoleChatsMost are kept. A failed write loses only the count.
+func (b *appBackend) noteRoleChat(role, agent string) {
+	_ = b.crewLayer().write(func(f *appCrewLayerFile) error {
+		if f.RoleChatLog == nil {
+			f.RoleChatLog = map[string][]appwire.RoleChat{}
+		}
+		f.RoleChatLog[role] = appendRoleChat(f.RoleChatLog[role], appwire.RoleChat{Agent: agent, At: b.now()})
+		return nil
+	})
+}
+
+func appendRoleChat(list []appwire.RoleChat, c appwire.RoleChat) []appwire.RoleChat {
+	list = append(list, c)
+	if over := len(list) - appwire.RoleChatsMost; over > 0 {
+		list = append([]appwire.RoleChat(nil), list[over:]...)
+	}
+	return list
+}
+
+// keepRoleVersion keeps the role as it was before a change, when the change
+// moved anything a role is. It is [recordRoleChange] with no reason given.
+func keepRoleVersion(r *appwire.Role, before appwire.Role, at time.Time) {
+	recordRoleChange(r, before, "", at)
 }

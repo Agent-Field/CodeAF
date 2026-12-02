@@ -41,6 +41,10 @@ const (
 	// FeatureWorkstreamAgentSees says a workstream agent read carries sees:
 	// what the agent reads and what is out of its reach.
 	FeatureWorkstreamAgentSees = "workstream_agent_sees"
+	// FeatureWorkstreamTaskArchive: factory.org_workstream_task_update takes
+	// archived true|false on a finished task, by its owner; reads carry
+	// archived_at.
+	FeatureWorkstreamTaskArchive = "workstream_task_archive"
 )
 
 type orgTaskActionParams struct {

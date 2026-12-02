@@ -126,7 +126,7 @@ func (h *Handler) mySessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		list = append(list, api.Session{
-			ID: session.id, Device: session.device, Created: session.created,
+			ID: session.id, Device: session.device, OS: deviceOS(session.device), Created: session.created,
 			LastSeen: session.lastSeen, Current: session.id != "" && session.id == caller.id,
 		})
 	}

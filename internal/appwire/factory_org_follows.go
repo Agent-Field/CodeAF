@@ -17,6 +17,10 @@ const FeatureFollowSummaryDraft = "follow_summary_draft"
 // or document's unseen versions name who saved them (by).
 const FeatureFollowFacts = "follow_facts"
 
+// FeatureFollowChangeActor advertises by/subject/reason on page-version
+// follow changes and activity[] on a followed project's changes.
+const FeatureFollowChangeActor = "follow_change_actor"
+
 type followsListParams struct {
 	OrgConn
 	WS string `json:"ws"`

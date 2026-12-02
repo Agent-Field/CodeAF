@@ -43,6 +43,18 @@ type Spending struct {
 	// today (UTC), as the read finds them. It is never kept here and never
 	// compared: the factory records crossings beside its jobs.
 	AlertsToday []SpendAlert `json:"alerts_today,omitempty"`
+	// RepoModels names a repository's own default model, used in place of
+	// DefaultModel for that repository's jobs ([Spending.ModelFor]).
+	RepoModels map[string]string `json:"repo_models,omitempty"`
+}
+
+// ModelFor is the default model a job on repo starts with: the repository's
+// own when it names one, else the factory's.
+func (s Spending) ModelFor(repo string) string {
+	if model := s.RepoModels[strings.ToLower(strings.TrimSpace(repo))]; model != "" {
+		return model
+	}
+	return s.DefaultModel
 }
 
 // BudgetMostUSD is the largest dollar figure a person may give a factory budget
@@ -78,6 +90,17 @@ func (s Spending) Check() error {
 	if !ModelID(s.DefaultModel) {
 		return ErrModelID
 	}
+	if len(s.RepoModels) > 100 {
+		return fmt.Errorf("repo_models allows up to 100 repositories")
+	}
+	for repo, model := range s.RepoModels {
+		if len(repo) > 140 || repo != strings.ToLower(strings.TrimSpace(repo)) || !RepoName(repo) {
+			return fmt.Errorf("repo_models needs lowercase owner/repo keys")
+		}
+		if strings.TrimSpace(model) == "" || !ModelID(model) {
+			return ErrModelID
+		}
+	}
 	return nil
 }
 
@@ -107,7 +130,7 @@ func (s Spending) Same(o Spending) bool {
 
 // SameDefaults compares the original Factory spending settings.
 func (s Spending) SameDefaults(o Spending) bool {
-	return sameFigure(s.DefaultBudgetUSD, o.DefaultBudgetUSD) && sameFigure(s.AutoStartMaxUSD, o.AutoStartMaxUSD) && s.DefaultModel == o.DefaultModel
+	return sameFigure(s.DefaultBudgetUSD, o.DefaultBudgetUSD) && sameFigure(s.AutoStartMaxUSD, o.AutoStartMaxUSD) && s.DefaultModel == o.DefaultModel && maps.Equal(s.RepoModels, o.RepoModels)
 }
 
 func sameFigure(a, b *float64) bool {

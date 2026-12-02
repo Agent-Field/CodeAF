@@ -36,9 +36,13 @@ type OrgLibraryPage struct {
 	// (org_learning.go), By OrgLearnedBy. Held is a learned page waiting for
 	// the operator's review: no member lists, opens, searches or cites it,
 	// and no agent reads it. ReviewedBy accepted it.
-	Learned    bool   `json:"learned,omitempty"`
-	Held       bool   `json:"held,omitempty"`
-	ReviewedBy string `json:"reviewed_by,omitempty"`
+	Learned bool `json:"learned,omitempty"`
+	Held    bool `json:"held,omitempty"`
+	// ReviewedBy and ReviewedAt also say who last marked the words reviewed
+	// (the operator accepting a learned page, or a changeable person marking
+	// it); a change to the words clears them.
+	ReviewedBy string     `json:"reviewed_by,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 }
 
 // OrgLearnedBy is the By of a page learning wrote.

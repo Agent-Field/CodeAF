@@ -58,6 +58,11 @@ type AppTaskView struct {
 	// FinishedAt is when the work ended, as the record kept it; the zero time is
 	// unknown.
 	FinishedAt time.Time
+	// Timeline is every life a graph node moved into, oldest first
+	// (task_timeline.go); nil for a row that kept none.
+	Timeline []TaskTimelineEvent
+	// timelinePath is where Timeline is read from, for the one-task read.
+	timelinePath string
 	// RoutingState and Crew are the task's models in brief (taskrouting.go):
 	// the published decision, never a settings read.
 	RoutingState string
@@ -76,6 +81,17 @@ type AppTaskView struct {
 	// Home and HomeSha are the root checkout's branch and commit when the task
 	// branch was cut, copied from the task node's own record; "" is unknown.
 	Home, HomeSha string
+	// BaseBranch is the branch the task's branch was cut from, and lands on
+	// (W06 "→ base"); Computer the computer it ran on, by name, "" for this
+	// one. Both are the row's record; "" is unknown.
+	BaseBranch, Computer string
+	// Commits and FileChanges are what the branch did since it was cut, read
+	// from git by a page read only (task_app_branch.go); nil when unknown.
+	Commits     *int
+	FileChanges []AppFileChange
+	// Checks are the checks the task's run ran (W06), read with its detail.
+	Checks     []AppTaskCheck
+	copyRecord *TaskCopyRecord
 }
 type AppTaskNote struct {
 	Direction uint64 `json:"direction,omitempty"`
@@ -373,7 +389,9 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		}
 		view.Home, view.HomeSha = node.Home, node.HomeSha
 		journal := node.journal
+		timeline := graph.store.timelinePath(node.id)
 		graph.mu.Unlock()
+		view.timelinePath = timeline
 		view.WorkLog = appTaskWorkLog(view.WorkLog, journal)
 		appTaskSteps(&view, live, journal)
 		ids[view.ID] = true
@@ -389,6 +407,14 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 	}
 	for _, row := range rows {
 		if row.ID == id {
+			// A page read says what the branch did (W06): commits, and each
+			// file's kind of change. A list never pays for git.
+			if facts := readAppBranchFacts(row.copyRecord, row.Branch); facts.Commits != nil || len(facts.Files) > 0 {
+				row.Commits, row.FileChanges = facts.Commits, facts.Files
+			}
+			if row.timelinePath != "" {
+				row.Timeline = ReadTaskTimeline(row.timelinePath)
+			}
 			// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
 			// whole-log read (task_app_program.go).
 			if page, source, ok := a.planTaskPageFor(id, false); ok {

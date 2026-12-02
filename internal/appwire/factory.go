@@ -37,6 +37,10 @@ const FeatureFactory = "factory.remote"
 // FeatureFactoryPlanFilesAnswer announces structured plan files on step reads.
 const FeatureFactoryPlanFilesAnswer = "factory.plan_files_answer"
 
+// FeatureFactoryPipelineOutcomes announces merged, proved and median_proof_ms
+// on factory.queue's pipeline_performance rows.
+const FeatureFactoryPipelineOutcomes = "factory.pipeline_outcomes"
+
 // The states a connection is seen in.
 const (
 	FactoryOK            = "ok"
@@ -308,6 +312,18 @@ type FactoryActivityParams struct {
 	Factory string     `json:"factory"`
 	Since   *time.Time `json:"since,omitempty"`
 	Limit   int        `json:"limit,omitempty"`
+	// Kind keeps only events of that kind or verb ("routes_changed" is the
+	// routing rules' change log; hello factory.activity_kind).
+	Kind string `json:"kind,omitempty"`
+}
+
+// FeatureFactoryActivityKind advertises factory.activity's kind filter.
+const FeatureFactoryActivityKind = "factory.activity_kind"
+
+// factoryActivityOfKind is a Factory whose activity read filters by kind on
+// the server.
+type factoryActivityOfKind interface {
+	FactoryActivityOfKind(ctx context.Context, id string, since time.Time, limit int, kind string) (FactoryActivity, error)
 }
 
 // FactoryRepo is one repository the factory can see. The factory's own
@@ -502,6 +518,7 @@ func withFactoryFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactory)
 		hello = withFeature(hello, FeatureFactoryPlanFilesAnswer)
+		hello = withFeature(hello, FeatureFactoryPipelineOutcomes)
 		if _, ok := e.(FactoryReadinessReader); ok {
 			hello = withFeature(hello, FeatureFactorySetupReadiness)
 		}
@@ -750,7 +767,15 @@ var factoryMethods = map[string]method{
 		}
 		ctx, cancel := factoryCall()
 		defer cancel()
-		out, err := f.FactoryActivity(ctx, id, since, limit)
+		var out FactoryActivity
+		if kinded, ok := f.(factoryActivityOfKind); ok && p.Kind != "" {
+			if len(p.Kind) > 64 {
+				return nil, Errorf(CodeBadParams, "kind is at most 64 characters")
+			}
+			out, err = kinded.FactoryActivityOfKind(ctx, id, since, limit, p.Kind)
+		} else {
+			out, err = f.FactoryActivity(ctx, id, since, limit)
+		}
 		if err != nil {
 			return nil, err
 		}

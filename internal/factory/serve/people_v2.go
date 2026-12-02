@@ -233,7 +233,7 @@ func (h *Handler) sessionsFor(handle string) []api.Session {
 	out := []api.Session{}
 	for _, s := range h.sessions.ids {
 		if profileHandle(s) == handle && h.sessionUsable(s) {
-			out = append(out, api.Session{ID: s.id, Device: s.device, Created: s.created, LastSeen: s.lastSeen})
+			out = append(out, api.Session{ID: s.id, Device: s.device, OS: deviceOS(s.device), Created: s.created, LastSeen: s.lastSeen})
 		}
 	}
 	return out

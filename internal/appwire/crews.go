@@ -137,8 +137,8 @@ type Crew struct {
 	// Messages is how many messages the crew's retained log holds (notes,
 	// directives, the person speaking, questions and answers; not events).
 	// Absent when the log could not be read. Hello feature crews.messages.
-	Messages *int `json:"messages,omitempty"`
-	ClosedAt       *time.Time `json:"closed_at,omitempty"`
+	Messages *int       `json:"messages,omitempty"`
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
 	// ArchivedAt is when a closed crew was put away; absent otherwise. The
 	// crew's state stays closed: archived is closed and listed only when asked.
 	ArchivedAt    *time.Time    `json:"archived_at,omitempty"`
@@ -334,11 +334,15 @@ type Role struct {
 	Model        string     `json:"model,omitempty"`
 	MadeAt       time.Time  `json:"made_at,omitzero"`
 	Copies       []RoleCopy `json:"copies"`
+	// Chats is every chat roles.start began from this role, newest last (hello
+	// roles.chats); crew members carrying it are Copies.
+	Chats []RoleChat `json:"chats,omitempty"`
 	// Version counts the role's saved changes, 1 when it was made; History
 	// is each change after that, newest last and at most RoleHistoryMost:
-	// which fields changed, when, and the reason the person gave. A role
-	// saved before versions were kept reads version 0 and no history until
-	// its next change. Hello feature roles.history.
+	// which fields changed, when, and the reason the person gave, plus the
+	// role as it was before that change (setup, name, instructions, model).
+	// A role saved before versions were kept reads version 0 and no history
+	// until its next change. Hello feature roles.history.
 	Version int           `json:"version,omitempty"`
 	History []RoleVersion `json:"history,omitempty"`
 }
@@ -346,13 +350,27 @@ type Role struct {
 // RoleHistoryMost is how many changes a role keeps in its history.
 const RoleHistoryMost = 50
 
-// RoleVersion is one saved change to a role.
+// RoleVersion is one saved change to a role: which fields changed, when and
+// why, and the role as it was until that change replaced it.
 type RoleVersion struct {
-	Version int       `json:"version"`
-	At      time.Time `json:"at"`
-	Reason  string    `json:"reason,omitempty"`
-	Changed []string  `json:"changed"`
+	RoleSetup
+	Version      int       `json:"version"`
+	Name         string    `json:"name,omitempty"`
+	Instructions string    `json:"instructions,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	At           time.Time `json:"at"`
+	Reason       string    `json:"reason,omitempty"`
+	Changed      []string  `json:"changed"`
 }
+
+// RoleChat is one chat a role was started in, and when.
+type RoleChat struct {
+	Agent string    `json:"agent"`
+	At    time.Time `json:"at"`
+}
+
+// RoleChatsMost is how many started chats a role keeps.
+const RoleChatsMost = 200
 
 // ProposalHelper is one helper a proposal would start.
 type ProposalHelper struct {

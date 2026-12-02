@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -112,4 +113,32 @@ func (v *Vault) Write(ctx context.Context, key, session string) error {
 	ctx = context.WithValue(ctx, deliberateKey{}, true)
 	ctx = WithOwnerSessions(provider.WithSession(ctx, session), []string{session})
 	return v.Flush(ctx, key, true)
+}
+
+// LearnedAt is the newest moment a chat said something the page was learned
+// from: the latest timestamp on its evidence from chats (not on what a person
+// added on purpose), as RFC 3339. It is "" for a page nothing was learned
+// into, or whose chat evidence carries no time.
+func LearnedAt(p Page) string {
+	var newest time.Time
+	note := func(list []Evidence) {
+		for _, e := range list {
+			if e.Source == "" || DeliberateSource(e.Source) || e.TS == "" {
+				continue
+			}
+			if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil && at.After(newest) {
+				newest = at
+			}
+		}
+	}
+	note(p.Evidence)
+	for _, s := range p.Sections {
+		for _, para := range s.Paragraphs {
+			note(para.Evidence)
+		}
+	}
+	if newest.IsZero() {
+		return ""
+	}
+	return newest.UTC().Format(time.RFC3339Nano)
 }

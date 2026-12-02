@@ -81,10 +81,32 @@ type FollowObjectChange struct {
 	// By is who saved a page or document version, as the version records
 	// it. Absent on an "updated" change, which no single writer made.
 	By string `json:"by,omitempty"`
+	// Subject says what the version is called ("Priya edited Price
+	// table"); Reason is the version's own word (hello
+	// follow_change_actor). Absent on a project's "updated" row.
+	Subject string `json:"subject,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
+
+// FollowActivity is one recorded change to a followed project, as the
+// organization's record has it and as the caller may read it: who, the verb
+// ("added task", "restored page") and its detail.
+type FollowActivity struct {
+	At     string `json:"at"`
+	By     string `json:"by,omitempty"`
+	Verb   string `json:"verb"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// FollowActivityMost bounds a project's activity list.
+const FollowActivityMost = 50
 
 type FollowObjectChanges struct {
 	Follow
 	CurrentPosition int                  `json:"current_position"`
 	Changes         []FollowObjectChange `json:"changes"`
+	// Activity is, on a followed project, its recorded changes of the last
+	// 14 days, newest first, at most [FollowActivityMost] (hello
+	// follow_change_actor); the desk keeps those after the last look.
+	Activity []FollowActivity `json:"activity,omitempty"`
 }

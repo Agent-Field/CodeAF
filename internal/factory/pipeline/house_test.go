@@ -241,3 +241,32 @@ func TestABareAskFirstPathHoldsAtStartAndPlan(t *testing.T) {
 		t.Errorf("an unguarded plan was held: %q", got)
 	}
 }
+
+// THE FACTORY'S DEFAULT APPROVER ONLY TIGHTENS: an approve step or a gate that
+// names nobody waits on the approver named for it (or on "*"), one that names
+// its own approver keeps it, a step that is no person is never given one, and
+// the read it was given is not changed in place.
+func TestHouseApproversFillOnlyPersonStepsThatNameNobody(t *testing.T) {
+	repo := Defaults()
+	repo.Pipeline[factory.KindIssue] = []string{"code", "approve", "security", "legal"}
+	repo.Steps = map[string]Step{
+		"code":     {Prompt: "write it"},
+		"security": {Kind: string(factory.StageGate)},
+		"legal":    {Kind: string(factory.StageGate), Who: "@counsel"},
+	}
+	house := factory.HouseRules{Approvers: map[string]string{"*": "operator", "security": "@sec-lead", "code": "@nobody"}}
+	got := WithHouseRules(repo, house)
+	who := map[string]string{}
+	for _, st := range got.Recipe().For(factory.KindIssue) {
+		who[st.Name] = st.Who
+	}
+	if who["approve"] != "operator" || who["security"] != "@sec-lead" || who["legal"] != "@counsel" || who["code"] != "" {
+		t.Errorf("approvers %v", who)
+	}
+	if !reflect.DeepEqual(got.House.Approvers, house.Approvers) {
+		t.Errorf("house approvers %v", got.House.Approvers)
+	}
+	if repo.Steps["security"].Who != "" {
+		t.Fatal("the repository read was changed in place")
+	}
+}

@@ -65,7 +65,29 @@ type HouseRules struct {
 	// ([WithHouseApprovals]); a kind it does not name is passed by its own
 	// until rule, as before.
 	StepPass map[string]string `json:"step_pass,omitempty"`
+	// Approvers is who a person step that names nobody waits on, by step
+	// name, with "*" for every such step ([ApproverWord]: "@handle" or
+	// operator). An approve step or a gate a repository left to the job's
+	// person waits instead on the approver named here. IT ONLY TIGHTENS: a
+	// step that names its own approver keeps it, no person step is added or
+	// removed, and a named approver is one neither Auto nor the manager
+	// passes for.
+	Approvers map[string]string `json:"approvers,omitempty"`
+	// AtBudget is what a job does when its spend reaches its budget, on every
+	// repository: "" asks (raise the cap, or stop), [AtBudgetStop] stops it
+	// without asking. It only tightens: stop never spends more than ask.
+	AtBudget string `json:"at_budget,omitempty"`
 }
+
+// HouseApproversAll is the Approvers key for every person step that names
+// nobody and has no key of its own.
+const HouseApproversAll = "*"
+
+// The words AtBudget takes. "ask" is the default and is kept as "".
+const (
+	AtBudgetAsk  = "ask"
+	AtBudgetStop = "stop"
+)
 
 // RulesChange is the last write of the factory's rules: the GitHub login of
 // the person who made it and when. Rules that were never written carry
@@ -93,7 +115,7 @@ const (
 // Empty says the factory has no rules of its own.
 func (h HouseRules) Empty() bool {
 	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0 &&
-		h.Approver == "" && h.Pass == "" && len(h.StepPass) == 0
+		h.Approver == "" && h.Pass == "" && len(h.StepPass) == 0 && len(h.Approvers) == 0 && h.AtBudget == ""
 }
 
 // Clean is h with every line trimmed, blank and repeated lines (ignoring case)
@@ -120,6 +142,9 @@ func (h HouseRules) Clean() (HouseRules, error) {
 	if len(labels) > 0 {
 		h.StartLabels = labels
 	}
+	if h.Approvers, err = cleanHouseApprovers(h.Approvers); err != nil {
+		return HouseRules{}, err
+	}
 	switch h.Adapt {
 	case "", AdaptFree, AdaptAsk, AdaptFixed:
 	default:
@@ -140,7 +165,60 @@ func (h HouseRules) Clean() (HouseRules, error) {
 	if h.StepPass, err = cleanStepPass(h.StepPass); err != nil {
 		return HouseRules{}, err
 	}
+	switch h.AtBudget = strings.ToLower(strings.TrimSpace(h.AtBudget)); h.AtBudget {
+	case "", AtBudgetAsk:
+		h.AtBudget = ""
+	case AtBudgetStop:
+	default:
+		return HouseRules{}, fmt.Errorf("at_budget is ask or stop")
+	}
 	return h, nil
+}
+
+// cleanHouseApprovers keys each approver by a step name (lowercased) or "*",
+// keeps each word as [ApproverWord] keeps it, and drops an empty word, which
+// would say only what a step that names nobody already says. Nothing left is
+// nil, so the wire omits it.
+func cleanHouseApprovers(in map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for key, word := range in {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key != HouseApproversAll && !houseStepName(key) {
+			return nil, fmt.Errorf("each approver is keyed by a step name or *")
+		}
+		w, ok := ApproverWord(word)
+		if !ok {
+			return nil, fmt.Errorf("each approver is @handle or operator")
+		}
+		if w == "" {
+			continue
+		}
+		out[key] = w
+	}
+	if len(out) > HouseRulesMost {
+		return nil, fmt.Errorf("the approvers list holds at most %d steps", HouseRulesMost)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// houseStepName is a step name as a pipeline file spells one: 2 to 32
+// lowercase letters, digits and inner hyphens.
+func houseStepName(name string) bool {
+	if len(name) < 2 || len(name) > 32 {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case r == '-' && i > 0 && i < len(name)-1:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func cleanRuleList(name string, in []string) ([]string, error) {

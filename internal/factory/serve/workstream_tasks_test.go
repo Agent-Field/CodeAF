@@ -291,3 +291,17 @@ func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
 		t.Fatalf("rejected transfer left owner %+v", moved.Owner)
 	}
 }
+
+// EW7: a task's repository comes from the Factory job that does it, whether
+// the task stands for the job or names it as its doer.
+func TestTaskJobNamesTheJobThatDoesIt(t *testing.T) {
+	if n := taskJob(factory.WorkstreamTask{ID: factory.JobTaskID(7)}); n != 7 {
+		t.Fatalf("a job's own task names job %d", n)
+	}
+	if n := taskJob(factory.WorkstreamTask{ID: "tk_a", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByFactory, Job: 9}}); n != 9 {
+		t.Fatalf("a task done by job 9 names job %d", n)
+	}
+	if n := taskJob(factory.WorkstreamTask{ID: "tk_b"}); n != 0 {
+		t.Fatalf("a task no job does names job %d", n)
+	}
+}

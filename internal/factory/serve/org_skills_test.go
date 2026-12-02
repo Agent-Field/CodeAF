@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
@@ -97,4 +98,54 @@ func TestOrganizationSkillUsageIsVisibleOnlyToTheChatOwner(t *testing.T) {
 	if len(result.Uses) != 0 {
 		t.Fatalf("another member's usage: %+v", result)
 	}
+}
+
+// L08: each catalog row says what the skill does and how often the caller's
+// own chats ran the listed revision; another member's uses are not counted.
+func TestOrganizationSkillCatalogSaysWhatEachDoesAndTheCallersUses(t *testing.T) {
+	o := newWSOrg(t)
+	if err := os.WriteFile(filepath.Join(o.st.Root(), "org-skills.json"), []byte(`[
+		{"id":"review","name":"Review","owner":"santosh","revision":2,"version":"1.0","skill_md":"---\nname: review\ndescription: Review a patch for tests and risk\n---\nReview the patch."}
+	]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, who := range []string{"mia", "mia", "abir"} {
+		use := factory.OrgSkillUse{Turn: "t" + string(rune('a'+i)), Chat: "c", Workstream: "ws", At: "2026-12-01T00:00:00Z", Skills: map[string]int{"review": 2}}
+		if err := o.st.AddOrgSkillUse(who, use); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var catalog api.OrgSkillCatalog
+	o.do(t, "mia", "GET", "/v1/skills", -1, nil, 200, &catalog)
+	if len(catalog.Skills) != 1 || catalog.Skills[0].Description != "Review a patch for tests and risk" || catalog.Skills[0].Uses != 2 {
+		t.Fatalf("catalog: %+v", catalog.Skills)
+	}
+}
+
+// W08c1: a chat started with skills keeps exactly those, in place of the
+// organization's new-chat defaults; an unknown skill is refused.
+func TestOrganizationChatStartedWithSkillsKeepsThemInsteadOfDefaults(t *testing.T) {
+	o := newWSOrg(t)
+	if err := os.WriteFile(filepath.Join(o.st.Root(), "org-skills.json"), []byte(`[
+		{"id":"review","name":"Review","owner":"santosh","revision":2,"version":"1.0","skill_md":"Review the patch."},
+		{"id":"lint","name":"Lint","owner":"santosh","revision":1,"version":"1.0","skill_md":"Lint the patch."}
+	]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "owner", "PUT", "/v1/skills/review/scope", 0,
+		map[string]any{"new_chats": true, "roles": []string{}, "scripts": "disabled"}, 200, nil)
+	ws := contractSpace(t, o, "santosh")
+	contractChat(t, o, ws, "")
+	route := "/v1/workstreams/" + ws + "/chats"
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", route, -1, map[string]any{"title": "Lint only", "skills": []string{"lint"}}, 201, &chat)
+	meta, ok := readChatMeta(o.h.chatDir(ws, "santosh", chat.ID))
+	if !ok || len(meta.DefaultSkills) != 1 || meta.DefaultSkills[0] != "lint" {
+		t.Fatalf("chosen skills: %+v", meta.DefaultSkills)
+	}
+	o.do(t, "santosh", "POST", route, -1, map[string]any{"skills": []string{}}, 201, &chat)
+	if meta, _ := readChatMeta(o.h.chatDir(ws, "santosh", chat.ID)); len(meta.DefaultSkills) != 0 {
+		t.Fatalf("no skills chosen: %+v", meta.DefaultSkills)
+	}
+	o.do(t, "santosh", "POST", route, -1, map[string]any{"skills": []string{"missing"}}, 422, nil)
 }

@@ -393,6 +393,13 @@ func Description(text string) string {
 // its folder still LOADS, with the defect in the returned warning; a skill
 // with no description, no name, or frontmatter that will not parse is SKIPPED,
 // and the returned warning says why.
+// Describe is a SKILL.md's frontmatter description, one line, or "" when it
+// has none that parses.
+func Describe(text string) string {
+	_, description, _ := parseSkillMarkdown(text)
+	return description
+}
+
 func parseSkillMarkdown(text string) (name, description, warning string) {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	if !strings.HasPrefix(normalized, "---\n") {

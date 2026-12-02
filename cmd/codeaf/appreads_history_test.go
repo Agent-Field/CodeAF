@@ -208,3 +208,25 @@ func TestAppCrewReadsAreKeptOnTheirTarget(t *testing.T) {
 		t.Fatalf("the manager reopened with %+v", users)
 	}
 }
+
+// A NEW CHAT'S FIRST MESSAGE KEEPS ITS READS as a sent message does, and a
+// read that lies about being whole refuses the create before anything is made.
+func TestAppCreateKeepsTheFirstMessagesReads(t *testing.T) {
+	root := resolvedTempDir(t)
+	_, workspace := wakeEnvironment(t, root)
+	rec := newAppRecorder()
+	b := newAppBackend(rec, appOpenInProcess)
+	defer b.Close()
+	lying := appCutRead()
+	lying.Complete = true
+	if _, err := b.CreateAgent(appwire.CreateAsk{Workspace: workspace, Text: "x", ClientID: "c-x", Reads: []appwire.MessageRead{lying}}); wireCode(err) != appwire.CodeBadParams {
+		t.Fatalf("a create whose read says it is whole while cut answered %v", err)
+	}
+	said := "compare these specs"
+	if _, err := mustCreate(t, b, appwire.CreateAsk{Workspace: workspace, Text: said + "\n\nSpecs:\n- docs/a.md", Said: &said, ClientID: "c-1", Reads: []appwire.MessageRead{appSpecsRead()}}); err != nil {
+		t.Fatal(err)
+	}
+	if live := appLiveUser(t, rec, "c-1"); live.Text != said || !reflect.DeepEqual(live.Reads, []appwire.MessageRead{appSpecsRead()}) {
+		t.Fatalf("the first entry = %+v", live)
+	}
+}

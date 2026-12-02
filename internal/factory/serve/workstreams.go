@@ -75,6 +75,7 @@ func (h *Handler) workstreamRoutes() {
 	h.route("/v1/workstreams/{id}/activity", map[string]http.HandlerFunc{http.MethodGet: h.workstreamActivity})
 	h.route("/v1/workstreams/{id}/limits", map[string]http.HandlerFunc{http.MethodGet: h.projectScopeLimit, http.MethodPut: h.projectScopeLimit})
 	h.route("/v1/workstreams/{id}/factory-policy", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryPolicy, http.MethodPut: h.projectFactoryPolicy})
+	h.route("/v1/workstreams/{id}/agent-pause", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentPause, http.MethodPut: h.projectAgentPause})
 	h.route("/v1/workstreams/{id}/agent-read-scope", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentReadScope, http.MethodPut: h.projectAgentReadScope})
 	h.route("/v1/workstreams/{id}/factory-proofs", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryProofs})
 	h.workstreamPartRoutes()

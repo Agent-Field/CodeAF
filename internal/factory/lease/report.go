@@ -36,6 +36,7 @@ func (d *Desk) Renew(id, worker string) (Lease, error) {
 // it never admits a running step and retains the existing continue signal path.
 func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*factory.Item) error) error {
 	blocked := false
+	stopRule := d.atBudgetStop()
 	// THE TWO MOMENTS A JOB'S SOURCE IS TOLD OF — its pull request opened, it
 	// merged — and a stop that needs a person, all arrive here, in a worker's
 	// report. They are told after the write is kept, never inside it
@@ -131,7 +132,12 @@ func (d *Desk) Apply(id, worker string, complete, capWait bool, change func(*fac
 					return err
 				}
 			}
-			if !complete && holdAtJobBudget(it, now) {
+			// UNDER THE FACTORY'S RULE at_budget stop the job stops where it
+			// would have asked, and its runner lets go even if it was parked
+			// on the question: there is no question any more.
+			if !complete && stopRule && stopAtJobBudget(it, now) {
+				blocked = true
+			} else if !complete && holdAtJobBudget(it, now) {
 				blocked = !capWait
 			}
 			if complete && !held.ThreadOnly {

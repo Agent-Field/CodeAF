@@ -158,6 +158,14 @@ type PipelinePerformance struct {
 	MedianDurationMS float64        `json:"median_duration_ms"`
 	MedianSpentUSD   float64        `json:"median_spent_usd"`
 	StopsByStep      map[string]int `json:"stops_by_step,omitempty"`
+	// Merged counts runs in the sample whose pull request merged. Proved
+	// counts runs whose proof step finished done with a recorded start, and
+	// MedianProofMS is the median of that step's last round, start to end,
+	// over those runs; absent when none did. An older factory sends neither
+	// count.
+	Merged        int     `json:"merged"`
+	Proved        int     `json:"proved"`
+	MedianProofMS float64 `json:"median_proof_ms,omitempty"`
 }
 
 // GitHubNotConnected is [Queue.GitHub]'s one value.
@@ -1324,6 +1332,9 @@ type Claim struct {
 	// ([factory.CarryAccepted]). A reader checks it against the job's own
 	// record ([factory.CarriedHolds]); it is never taken on its own word.
 	Carried *factory.CarriedAcceptance `json:"carried,omitempty"`
+	// Round is the round of the step that reported the claim, from 1. Absent
+	// on a claim recorded before rounds were kept. Hello factory.claim_round.
+	Round int `json:"round,omitempty"`
 }
 
 // Evidence is what shows a claim, in its own medium.

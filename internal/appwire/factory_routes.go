@@ -125,6 +125,9 @@ func withFactoryRoutesFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
+	if _, ok := e.(factoryActivityOfKind); ok {
+		hello = withFeature(hello, FeatureFactoryActivityKind)
+	}
 	_, keeps := e.(FactoryRoutesKeeper)
 	if _, tests := e.(FactoryRoutesTester); keeps && tests {
 		hello = withFeature(hello, FeatureFactoryRoutes)

@@ -966,6 +966,54 @@ func (d *agentDoor) wsFileRead(ctx context.Context, args json.RawMessage) (any, 
 		return nil, err
 	}
 	d.usedByTask(ctx, f, ws)
+	out, err := d.fileContents(f, ws, a.From)
+	if err != nil {
+		return nil, err
+	}
+	if f.Kind == factory.FileShortcut && f.Target != nil {
+		out["shows"] = f.Target.File
+		// A SHORTCUT READS AS WHAT IT SHOWS (EP3): the target is read
+		// through the same files door as the asker, so a workstream the
+		// asker cannot see answers a plain refusal, never its contents.
+		if target, tws, err := d.shortcutTarget(ctx, *f.Target); err != nil {
+			out["target_unreadable"] = err.Error()
+		} else if target.Kind == factory.FileShortcut {
+			out["target_unreadable"] = "The shortcut shows another shortcut; read that one by its own id."
+		} else if body, err := d.fileContents(target, tws, a.From); err != nil {
+			return nil, err
+		} else {
+			body["ws"] = tws.ID
+			out["target"] = body
+		}
+	}
+	return out, nil
+}
+
+// shortcutTarget finds the file a shortcut shows, listing its workstream's
+// files as the asker so the server's own view rules decide what is readable.
+func (d *agentDoor) shortcutTarget(ctx context.Context, t factory.FileTarget) (factory.WorkstreamFile, factory.OrgWorkstream, error) {
+	raw, err := d.call(ctx, d.h.listWorkstreamFiles, http.MethodGet, "/v1/workstreams/"+url.PathEscape(t.WS)+"/files", map[string]string{"id": t.WS}, nil, -1)
+	if err != nil {
+		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, err
+	}
+	var list api.WorkstreamFiles
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, err
+	}
+	i := slices.IndexFunc(list.Files, func(f factory.WorkstreamFile) bool { return f.ID == t.File && f.DeletedAt == nil })
+	if i < 0 {
+		return factory.WorkstreamFile{}, factory.OrgWorkstream{}, fmt.Errorf("the file this shortcut shows is gone or out of view")
+	}
+	ws, found, err := d.h.config.Store.Workstream(t.WS)
+	if err == nil && !found {
+		err = errWorkstreamGone
+	}
+	return list.Files[i], ws, err
+}
+
+// fileContents is one file as ws_file_read answers it: its brief and, for a
+// document or a text upload, its words.
+func (d *agentDoor) fileContents(f factory.WorkstreamFile, ws factory.OrgWorkstream, from int) (map[string]any, error) {
 	out := fileBrief(f)
 	out["version"] = f.Rev
 	switch f.Kind {
@@ -995,12 +1043,8 @@ func (d *agentDoor) wsFileRead(ctx context.Context, args json.RawMessage) (any, 
 				if err != nil {
 					return nil, err
 				}
-				uploadWords(out, data, a.From)
+				uploadWords(out, data, from)
 			}
-		}
-	case factory.FileShortcut:
-		if f.Target != nil {
-			out["shows"] = f.Target.File
 		}
 	}
 	return out, nil

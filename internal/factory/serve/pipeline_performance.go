@@ -66,7 +66,7 @@ func pipelineRecords(items []factory.Item, start, end time.Time) []api.PipelineR
 		if usd := factory.JobLifetimeSpent(it) + it.SpentCleared; usd > 0 {
 			t.costs = append(t.costs, usd)
 		}
-		if d, ok := proofTook(it); ok {
+		if d, ok := jobProofTook(it); ok {
 			t.proofs = append(t.proofs, d.Seconds())
 		}
 		switch how {
@@ -124,9 +124,9 @@ func endedAt(it factory.Item) time.Time {
 	return factory.ShippedAt(it)
 }
 
-// proofTook is how long the job's last run took from its start to its step
+// jobProofTook is how long the job's last run took from its start to its step
 // named proof finishing; false when that run finished no proof step.
-func proofTook(it factory.Item) (time.Duration, bool) {
+func jobProofTook(it factory.Item) (time.Duration, bool) {
 	s := it.Stream
 	if s == nil || s.Started.IsZero() {
 		return 0, false

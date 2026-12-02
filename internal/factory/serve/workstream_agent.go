@@ -197,9 +197,12 @@ type wsAgent struct {
 	loaded    bool
 	entries   []api.AgentEntry
 	seq       int
-	state     api.AgentState
-	cancel    context.CancelFunc
-	done      <-chan struct{}
+	// messages counts every person and agent line in the file, past the
+	// entries kept in memory ([chatMessageCount]).
+	messages int
+	state    api.AgentState
+	cancel   context.CancelFunc
+	done     <-chan struct{}
 }
 
 // runEnded checks the run's final signal because idle is set before the
@@ -322,7 +325,7 @@ func (h *Handler) agentOfLocked(s agentSeat) *wsAgent {
 		if _, err := os.Stat(path); s.chat == "" && errors.Is(err, os.ErrNotExist) {
 			h.seedFromShared(s, path)
 		}
-		a.entries, a.seq = readAgentEntries(path)
+		a.entries, a.seq, a.messages = readAgentEntriesCounted(path)
 	}
 	return a
 }
@@ -359,13 +362,19 @@ func (h *Handler) seedFromShared(s agentSeat, path string) {
 // readAgentEntries reads a conversation file, keeping the newest lines. A
 // line that does not parse (a write cut by a crash) is skipped.
 func readAgentEntries(path string) ([]api.AgentEntry, int) {
+	out, seq, _ := readAgentEntriesCounted(path)
+	return out, seq
+}
+
+// readAgentEntriesCounted is [readAgentEntries] with the file's message count.
+func readAgentEntriesCounted(path string) ([]api.AgentEntry, int, int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0
+		return nil, 0, 0
 	}
 	defer f.Close()
 	var out []api.AgentEntry
-	seq := 0
+	seq, messages := 0, 0
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 64<<10), 4<<20)
 	for scan.Scan() {
@@ -377,6 +386,7 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 		if e.Kind == afiRetentionCursor {
 			continue
 		}
+		messages += chatMessageCount([]api.AgentEntry{e})
 		out = append(out, e)
 		if len(out) > 2*agentEntriesKept {
 			out = slices.Clone(out[len(out)-agentEntriesKept:])
@@ -385,7 +395,7 @@ func readAgentEntries(path string) ([]api.AgentEntry, int) {
 	if len(out) > agentEntriesKept {
 		out = out[len(out)-agentEntriesKept:]
 	}
-	return out, seq
+	return out, seq, messages
 }
 
 // addAgentEntry keeps one line of s's conversation, on disk and in memory,
@@ -396,6 +406,7 @@ func (h *Handler) addAgentEntry(s agentSeat, e api.AgentEntry) api.AgentEntry {
 	a.seq++
 	e.Seq = a.seq
 	e.At = h.clock().UTC().Format(time.RFC3339Nano)
+	a.messages += chatMessageCount([]api.AgentEntry{e})
 	a.entries = append(a.entries, e)
 	if len(a.entries) > agentEntriesKept {
 		a.entries = slices.Clone(a.entries[len(a.entries)-agentEntriesKept:])
@@ -469,6 +480,8 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 	switch {
 	case ws.ArchivedAt != nil:
 		return false, workstreamArchivedWords
+	case ws.AgentPause != nil:
+		return false, "This project's agent is paused. Resume it in People and rules to start new work."
 	case !serverAlways && h.agentRunner() != factory.AgentRunnerServer:
 		return false, "This organization runs its workstreams' agents on the laptop of whoever drives them."
 	case h.orgModelKey() == "":
@@ -484,6 +497,9 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 		if spent[ws.ID] >= *ws.BudgetUSD {
 			return false, "This workstream has spent its budget."
 		}
+	}
+	if h.chatDayCapHit(ws.ID, factory.NormalizeHandle(v.Handle), chat, 0) {
+		return false, chatAtDayCap
 	}
 	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
 		if errors.Is(err, errProjectMonthlyCap) {
@@ -771,6 +787,9 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			if h.overBudget(ws.ID, usd) {
 				return errors.New("This workstream has spent its budget.")
 			}
+			if h.chatDayCapHit(ws.ID, seat.person, chat, usd) {
+				return errors.New(chatAtDayCap)
+			}
 			if err := h.checkProjectMonthlyCap(ws.ID, usd); err != nil {
 				return err
 			}
@@ -789,6 +808,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 			if kind == api.AgentEntryAgent {
 				door.refMu.Lock()
 				entry.References = door.refs.Match(text)
+				entry.Read = door.newlyRead()
 				door.refMu.Unlock()
 			}
 			h.addAgentEntry(seat, entry)
@@ -917,7 +937,7 @@ func (h *Handler) postAgentSpend(run AgentTurn, usd float64) {
 	if run.Quote == nil {
 		usd = min(usd, spendOneMostUSD)
 	}
-	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: "agent", Key: "agent:" + run.Turn}
+	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: chatSpendKey(run.Chat), Key: "agent:" + run.Turn}
 	if _, err := h.config.Store.AddSpend(run.Workstream, s); err != nil {
 		slog.Error("could not post workstream agent spend", "turn", run.Turn, "actual_usd", usd, "error", err)
 		return
@@ -1001,8 +1021,10 @@ func (h *Handler) recordAs(ctx context.Context, who, kind, verb, object, detail 
 // ── the door the agent reads and writes through ──
 
 type agentDoor struct {
-	refMu      sync.Mutex
-	refs       replyrefs.List
+	refMu sync.Mutex
+	refs  replyrefs.List
+	// readSent is how many of refs an agent line has already listed as read.
+	readSent   int
 	h          *Handler
 	id         string
 	asker      string
@@ -1082,6 +1104,21 @@ func (w *taskWrites) list() []string {
 
 // viewer is the asker as the access core sees them now: their teams are read
 // again on every call, so a membership taken away mid-answer counts.
+// agentReadMost bounds one line's read list; the rest ride the next line.
+const agentReadMost = 64
+
+// newlyRead is the rows observed since the last agent line listed them. The
+// caller holds refMu.
+func (d *agentDoor) newlyRead() []replyrefs.Reference {
+	if d.readSent >= len(d.refs) {
+		return nil
+	}
+	end := min(len(d.refs), d.readSent+agentReadMost)
+	out := append([]replyrefs.Reference{}, d.refs[d.readSent:end]...)
+	d.readSent = end
+	return out
+}
+
 func (d *agentDoor) viewer() wsViewer {
 	v := d.h.viewerOf(d.asker)
 	v.Solo = d.h.mode() == api.FactorySolo

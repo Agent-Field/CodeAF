@@ -344,3 +344,39 @@ func TestRevisionedOrgMonthlyCapOnlyLetsTheOperatorChangeCurrentPolicy(t *testin
 		t.Fatalf("cleared cap = %+v", got)
 	}
 }
+
+// A CHAT'S DAILY CAP ONLY TIGHTENS: set when the chat is made, it is echoed
+// on the chat, a turn that would pass it today is refused, the chat says why,
+// and a bad amount is refused before the chat is made.
+func TestAChatsDailyCapStopsItsTurnsForTheDay(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.serverMode(t, spaceRunner(0.84, &turns))
+	var mine api.MySpace
+	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &mine)
+	path := "/v1/workstreams/" + mine.Workstream.ID
+	bad := -1.0
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "x", DayCapUSD: &bad}, 422, nil)
+	capUSD := 0.5
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "Capped", DayCapUSD: &capUSD}, 201, &chat)
+	if chat.DayCapUSD == nil || *chat.DayCapUSD != 0.5 {
+		t.Fatalf("the new chat's cap = %v", chat.DayCapUSD)
+	}
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "first", Chat: chat.ID}, 202, nil)
+	o.settle()
+	var got api.WorkstreamAgent
+	o.do(t, "santosh", "GET", path+"/agent?chat="+chat.ID, -1, nil, 200, &got)
+	if got.CanTalk || got.Cannot != chatAtDayCap {
+		t.Fatalf("at its cap the chat says %q (can talk %v)", got.Cannot, got.CanTalk)
+	}
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "again", Chat: chat.ID}, 409, nil)
+	var list api.AgentChatList
+	o.do(t, "santosh", "GET", path+"/chats", -1, nil, 200, &list)
+	if len(list.Chats) != 1 || list.Chats[0].DayCapUSD == nil || *list.Chats[0].DayCapUSD != 0.5 {
+		t.Fatalf("the chat list = %+v", list.Chats)
+	}
+	var free api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "Free"}, 201, &free)
+	o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "uncapped", Chat: free.ID}, 202, nil)
+}

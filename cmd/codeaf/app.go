@@ -272,7 +272,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -869,6 +869,10 @@ type appBackend struct {
 
 	sweepStop chan struct{}
 	sweepDone chan struct{}
+
+	// The factory outbox (appfactory_outbox.go), made on first use.
+	outboxOnce    sync.Once
+	factoryOutbox *appFactoryOutbox
 	// left closes when Close begins, whatever started the leaving: the app's
 	// pipe closing, its shutdown request, a signal or the app's process ending.
 	// runApp bounds the leaving from that moment (appleave.go).
@@ -1707,12 +1711,12 @@ type appCreatePrep struct {
 	resolved         string
 	text             string
 	kept             []appAttach
+	// reads are the first message's reads as the record keeps them.
+	reads []session.MessageRead
 	// creation is what the first message states ([appSending.creation]):
 	// an explicit none from [appBackend.prepareCreate], a crew's id when a
 	// crew start sets it, nil for a bare open with no words.
 	creation *session.CreationContext
-	// reads are the first message's reads, as the record will keep them.
-	reads []session.MessageRead
 }
 
 // prepareCreate is everything agents.create can refuse, checked with nothing
@@ -1824,6 +1828,14 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 		first.shown = appAttachShown(said, kept)
 		if first.shown == nil && ask.Said != nil && first.words != "" {
 			first.shown = &appSending{text: said}
+		}
+		// THE FIRST MESSAGE KEEPS ITS READS as a sent one does: the entry shows
+		// what the app read for its references.
+		if len(prep.reads) > 0 && first.words != "" {
+			if first.shown == nil {
+				first.shown = &appSending{text: said}
+			}
+			first.shown.reads = prep.reads
 		}
 		// The first words are the person's own message, so they state the
 		// creation context the door knows: an explicit none for agents.create,
@@ -3492,6 +3504,13 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
+				// The profile keeps which skills each turn carried, for the
+				// Library's Used counts and Recent uses (L08, L09). A log
+				// that cannot be written costs a count, never the turn.
+				if event.NoticeKind == session.NoticeKindSkills && len(event.Skills) > 0 {
+					dir, names := config.ProfilePath(b.profileDir, ""), append([]string(nil), event.Skills...)
+					go func() { _ = skills.RecordUse(dir, id, names, time.Now()) }()
+				}
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
 				// REDRAWS ([session.Event.Unrecorded]): memory's lines and a
 				// factory's progress are said for the moment or held in memory
@@ -4308,6 +4327,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 	var transcript string
 	var at time.Time
 	var totals appwire.EntryTotals
+	var older int
 	marks := map[int]appTurnMark{}
 	b.locked(func() {
 		transcript, at = a.transcript, a.view.UpdatedAt
@@ -4340,7 +4360,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		appFillJobHistory(jobs, appRecordItems(record))
 		record.Earlier = appLinkJobHistory(record.Earlier, jobs)
 		record.Entries = appLinkJobHistory(record.Entries, jobs)
-		page, more, err = appEntryPageCounted(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
+		page, more, older, err = appEntryPageTotaled(id, record, at, marks, notes, before, limit, func(item session.DisplayEntry) appwire.ToolFacts {
 			return b.appEntryFacts(a, item)
 		}, b.crewFormedEntries(id), &totals, footers)
 		return err
@@ -4349,7 +4369,7 @@ func (b *appBackend) EntriesWithFallback(id, before string, limit int) (appwire.
 		return appwire.EntriesResult{}, appEntriesBusy(err)
 	}
 	appMarkStepBrief(page, transcript)
-	return appwire.EntriesResult{Entries: page, More: more, LocalFallback: remoteErr != nil, Messages: &totals}, nil
+	return appwire.EntriesResult{Entries: page, More: more, Older: &older, LocalFallback: remoteErr != nil, Messages: &totals}, nil
 }
 
 // appEntriesBusy says a reading refused at the gate as busy, so a client asks
@@ -4394,13 +4414,21 @@ func appEntryPageWith(id string, record session.Record, at time.Time, marks map[
 // however long the record is, and a notice's id is a cursor like any other
 // entry's.
 func appEntryPageOf(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
-	return appEntryPageCounted(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+	page, more, _, err := appEntryPageTotaled(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+	return page, more, err
 }
 
-// appEntryPageCounted is [appEntryPageOf] that also counts the whole
+// appEntryPageCounted is appEntryPageOf with older: how many of the record's
+// own entries (messages, tool rows, formed rows) sit before the page. Service
+// notices are not counted.
+func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
+	return appEntryPageTotaled(id, record, at, marks, notes, before, limit, facts, formed, nil, kept...)
+}
+
+// appEntryPageTotaled is [appEntryPageCounted] that also counts the whole
 // transcript's messages into totals when it is not nil, from the same shaped
 // entries every page is cut from.
-func appEntryPageCounted(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, totals *appwire.EntryTotals, kept ...[]appKeptFooter) ([]appwire.Entry, bool, error) {
+func appEntryPageTotaled(id string, record session.Record, at time.Time, marks map[int]appTurnMark, notes func() (*appNoticeReader, error), before string, limit int, facts func(session.DisplayEntry) appwire.ToolFacts, formed []appwire.Entry, totals *appwire.EntryTotals, kept ...[]appKeptFooter) ([]appwire.Entry, bool, int, error) {
 	items, places := appRecordPlaced(record)
 	all, from := appEntryShapes(id, items, at, marks)
 	appStampMessageSeqs(id, all, from, items)
@@ -4434,7 +4462,7 @@ func appEntryPageCounted(id string, record session.Record, at time.Time, marks m
 	if notes != nil {
 		r, err := notes()
 		if err != nil {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 		reader = r
 	}
@@ -4473,7 +4501,7 @@ func appEntryPageCounted(id string, record session.Record, at time.Time, marks m
 			}
 		}
 		if end < 0 {
-			return nil, false, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
+			return nil, false, 0, appwire.Errorf(appwire.CodeNotFound, "this conversation has no entry %s", before)
 		}
 	}
 	if reader != nil && bound != nil {
@@ -4520,7 +4548,7 @@ func appEntryPageCounted(id string, record session.Record, at time.Time, marks m
 	}
 	transcript, err := appDressedPage(items, all, from, start, end, facts)
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	page := make([]appwire.Entry, 0, len(order))
 	ti, ni := 0, len(notices)-1
@@ -4535,7 +4563,7 @@ func appEntryPageCounted(id string, record session.Record, at time.Time, marks m
 			ti++
 		}
 	}
-	return page, more, nil
+	return page, more, start, nil
 }
 
 // appDressedPage is the transcript entries start to end, each tool row

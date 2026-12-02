@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/Agent-Field/codeaf/internal/catalog"
 )
@@ -60,6 +61,12 @@ type RecallCitation struct {
 	// and is kept only where those words are found there; absent when none
 	// were. Hello feature knowledge.recall_spans.
 	Spans []RecallSpan `json:"spans,omitempty"`
+	// Claim is the model's copy of the answer words this citation supports,
+	// read only to place Span and never sent on. Span is the first of those
+	// stretches with its words, kept for readers of the single span (hello
+	// feature knowledge.recall_spans); absent when no words were found.
+	Claim string     `json:"claim,omitempty"`
+	Span  *ClaimSpan `json:"span,omitempty"`
 }
 
 // RecallSpan is one stretch of a recall answer.
@@ -100,6 +107,13 @@ func utf16Len(s string) int {
 	return n
 }
 
+// ClaimSpan locates a cited claim in the answer, in UTF-16 code units, end exclusive.
+type ClaimSpan struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Text  string `json:"text"`
+}
+
 type RecallResult struct {
 	Answer    string           `json:"answer"`
 	Abstain   bool             `json:"abstain"`
@@ -110,6 +124,9 @@ type RecallResult struct {
 	// abstention looked at, and it is the engine's record, never the
 	// model's. Hello feature knowledge.recall_read.
 	Read []RecallRead `json:"read,omitempty"`
+	// PagesRead is how many distinct pages the model was given to read,
+	// answered or abstained ("Read 46 pages").
+	PagesRead int `json:"pages_read"`
 }
 
 // RecallRead is one page's sections that a recall sent.
@@ -171,7 +188,7 @@ func DecodeRecallResult(raw, model string, sections []RecallSection) (RecallResu
 	for i := range out.Citations {
 		// Where words came from is the reader's to say ([CiteOrigins]).
 		c := out.Citations[i]
-		out.Citations[i] = RecallCitation{Page: c.Page, SectionID: c.SectionID, Section: c.Section, Quote: c.Quote}
+		out.Citations[i] = RecallCitation{Page: c.Page, SectionID: c.SectionID, Section: c.Section, Quote: c.Quote, Claim: c.Claim}
 		if i < len(phrases.Citations) && !out.Abstain {
 			out.Citations[i].Spans = answerSpans(out.Answer, phrases.Citations[i].AnswerQuotes)
 		}
@@ -184,10 +201,48 @@ func DecodeRecallResult(raw, model string, sections []RecallSection) (RecallResu
 	}
 	out.Model = model
 	out.Read = recallRead(sections)
+	out.PagesRead = recallPagesRead(sections)
 	if out.Citations == nil {
 		out.Citations = []RecallCitation{}
 	}
+	for i := range out.Citations {
+		c := &out.Citations[i]
+		c.Span = claimSpan(out.Answer, c.Claim)
+		if c.Span == nil && len(c.Spans) > 0 {
+			c.Span = spanText(out.Answer, c.Spans[0])
+		}
+		c.Claim = ""
+	}
 	return out, nil
+}
+
+// recallPagesRead is how many distinct pages the sections come from.
+func recallPagesRead(sections []RecallSection) int {
+	pages := map[string]bool{}
+	for _, s := range sections {
+		pages[s.Page] = true
+	}
+	return len(pages)
+}
+
+// spanText is one of answerSpans' stretches with the answer words it covers.
+func spanText(answer string, span RecallSpan) *ClaimSpan {
+	units := utf16.Encode([]rune(answer))
+	if span.Start < 0 || span.End > len(units) || span.Start >= span.End {
+		return nil
+	}
+	return &ClaimSpan{Start: span.Start, End: span.End, Text: string(utf16.Decode(units[span.Start:span.End]))}
+}
+
+// claimSpan places only words the answer really contains; anything else gets no span.
+func claimSpan(answer, claim string) *ClaimSpan {
+	claim = strings.TrimSpace(claim)
+	at := strings.Index(answer, claim)
+	if claim == "" || at < 0 {
+		return nil
+	}
+	start := len(utf16.Encode([]rune(answer[:at])))
+	return &ClaimSpan{Start: start, End: start + len(utf16.Encode([]rune(claim))), Text: claim}
 }
 
 func LibraryRecallSections(page string, sections []Section) []RecallSection {

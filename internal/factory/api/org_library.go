@@ -56,6 +56,12 @@ type OrgLibraryPage struct {
 	HasConflict          bool `json:"has_conflict"`
 	ReviewPending        bool `json:"review_pending"`
 	NeedsEditorialUpdate bool `json:"needs_editorial_update"`
+	// Collection is Folder's first name, said alone for a reader that
+	// files by collection only; ReviewedBy and ReviewedAt are who last
+	// marked its words reviewed (hello org.library.folders).
+	Collection string `json:"collection,omitempty"`
+	ReviewedBy string `json:"reviewed_by,omitempty"`
+	ReviewedAt string `json:"reviewed_at,omitempty"`
 }
 
 // OrgLibraryReview is POST /v1/library/{id}/review, the operator's decision
@@ -64,6 +70,9 @@ type OrgLibraryPage struct {
 type OrgLibraryReview struct {
 	Decision string `json:"decision"`
 }
+
+// OrgLibraryCollectionMost is a collection's name, in characters.
+const OrgLibraryCollectionMost = 80
 
 // OrgLibraryList is GET /v1/library.
 type OrgLibraryList struct {
@@ -100,6 +109,12 @@ type OrgLibraryPatch struct {
 	Body  *string `json:"body,omitempty"`
 	// Folder refiles the page; an empty one files it nowhere.
 	Folder *[]string `json:"folder,omitempty"`
+	// Collection files the page under that collection alone ("" unfiles
+	// it), for a writer that files by collection only; Folder wins when
+	// both are sent. Reviewed marks its words reviewed by the caller, or
+	// clears that.
+	Collection *string `json:"collection,omitempty"`
+	Reviewed   *bool   `json:"reviewed,omitempty"`
 }
 
 // OrgLearning is GET and PUT /v1/library/learning: whether the

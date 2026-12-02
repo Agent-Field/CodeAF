@@ -35,9 +35,12 @@ type WorkstreamOrder struct {
 // WorkstreamOrders is a workstream's orders, oldest first, and whether this
 // server runs them.
 type WorkstreamOrders struct {
-	TrustOverrides bool              `json:"trust_overrides,omitempty"`
-	Runs           bool              `json:"runs"`
-	Orders         []WorkstreamOrder `json:"orders"`
+	TrustOverrides bool `json:"trust_overrides,omitempty"`
+	Runs           bool `json:"runs"`
+	// CITriggers says this server can run an order when a linked
+	// repository's default-branch CI fails (trigger kind "ci_failed").
+	CITriggers bool              `json:"ci_triggers,omitempty"`
+	Orders     []WorkstreamOrder `json:"orders"`
 }
 
 // WorkstreamOrderEvents contains the order's recorded trust changes.

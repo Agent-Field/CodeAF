@@ -36,6 +36,10 @@ type KnowledgeHead struct {
 	// chats", and a person can remove it.
 	FromChats bool     `json:"from_chats,omitempty"`
 	Sections  []string `json:"sections"`
+	// LearnedAt is the newest moment a chat said something this page was
+	// learned from (hello knowledge.learned_at), for "learned 40m ago" on a
+	// pending change; absent when nothing was learned into it.
+	LearnedAt string `json:"learned_at,omitempty"`
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
@@ -214,6 +218,16 @@ const FeatureKnowledgeNextRun = "knowledge.next_run"
 
 const FeatureKnowledgeLastConfirmed = "knowledge.last_confirmed_at"
 
+// FeatureKnowledgeHeadsLinks advertises links on snapshot heads and
+// build.finished_at.
+const FeatureKnowledgeHeadsLinks = "knowledge.heads_links"
+
+// FeatureKnowledgeLearnedAt advertises learned_at on snapshot heads.
+const FeatureKnowledgeLearnedAt = "knowledge.learned_at"
+
+// FeatureKnowledgeSourceTitles advertises sources[].title on knowledge.read.
+const FeatureKnowledgeSourceTitles = "knowledge.source_titles"
+
 type knowledgeFileSearch interface {
 	KnowledgeSearchFiles(string, int) ([]KnowledgeSearchHit, error)
 }
@@ -235,6 +249,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeRecallEstimate)
 		h = withFeature(h, FeatureKnowledgeRecallRead)
 		h = withFeature(h, FeatureKnowledgeRecallSpans)
+		h = withFeature(h, FeatureKnowledgeRecallPagesRead)
 	}
 	if _, ok := e.(knowledgeFileSearch); ok {
 		h = withFeature(h, FeatureKnowledgeSearchFiles)
@@ -247,6 +262,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		if _, lib := e.(KnowledgeLibrary); lib {
 			h = withFeature(h, FeatureKnowledgeEditAccept)
 		}
+	}
+	if _, ok := e.(knowledgeSessionLessons); ok {
+		h = withFeature(h, FeatureKnowledgeSessionLessons)
 	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
@@ -264,6 +282,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		if _, ok := e.(KnowledgeBuildEstimator); ok {
 			h = withFeature(h, FeatureKnowledgeBuildEstimate)
 		}
+		h = withFeature(h, FeatureKnowledgeHeadsLinks)
+		h = withFeature(h, FeatureKnowledgeLearnedAt)
+		h = withFeature(h, FeatureKnowledgeSourceTitles)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h

@@ -13,6 +13,10 @@ const FeatureRoleLibrary = "roles.library"
 // and whose roles.update takes reason.
 const FeatureRoleHistory = "roles.history"
 
+// FeatureRoleChats says roles.list and roles.catalog rows carry chats[], the
+// chats roles.start began from each role.
+const FeatureRoleChats = "roles.chats"
+
 type RoleSetup struct {
 	Effort    string   `json:"effort,omitempty"`
 	Posture   string   `json:"posture,omitempty"`
@@ -29,6 +33,12 @@ type RoleSetup struct {
 
 // RoleSkillsMost bounds a role's skill list.
 const RoleSkillsMost = 32
+
+// FeatureRoleSkills says a role carries skills: roles.create and
+// roles.update take skills, roles read them back, and roles.start turns
+// them on in the new chat. It is the same feature as roles.skills, kept as a
+// second hello word for clients that ask for it by this name.
+const FeatureRoleSkills = "role_skills"
 
 type RoleCreate struct {
 	Name         string `json:"name"`
@@ -80,9 +90,12 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(RoleLibrary); ok {
 		h = withFeature(h, FeatureRoleLibrary)
 		h = withFeature(h, FeatureRoleHistory)
+		h = withFeature(h, FeatureRoleSkills)
+		h = withFeature(h, FeatureRoleChats)
 	}
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)
+		h = withFeature(h, FeatureRoleBuildFromChat)
 	}
 	if _, ok := e.(SkillDrafter); ok {
 		h = withFeature(h, FeatureSkillsDraft)

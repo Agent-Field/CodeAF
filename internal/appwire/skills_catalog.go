@@ -1,6 +1,10 @@
 package appwire
 
-import "github.com/Agent-Field/codeaf/internal/skills"
+import (
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/skills"
+)
 
 const FeatureSkillsCatalog = "skills.catalog"
 
@@ -15,6 +19,9 @@ type SkillCatalogRow struct {
 	// feature skills.personal_scope.
 	NewChats bool   `json:"new_chats,omitempty"`
 	Scripts  string `json:"scripts,omitempty"`
+	// SkillUses is filled when the engine keeps Personal skill use (hello
+	// skills.personal_usage).
+	SkillUses
 }
 
 // FeatureSkillsPersonalScope names an engine whose skills.catalog rows carry
@@ -111,5 +118,63 @@ func init() {
 		}
 		out.Files = nonNil(out.Files)
 		return &out, nil
+	})
+}
+
+// FeatureSkillsUsage advertises uses on skills.catalog rows and skills.read.
+const FeatureSkillsUsage = "skills.personal_usage"
+
+// SkillUses is how often a Personal skill ran: chat turns in all, this
+// calendar month, and the newest.
+type SkillUses struct {
+	Uses      int        `json:"uses"`
+	UsesMonth int        `json:"uses_month"`
+	LastUsed  *time.Time `json:"last_used,omitempty"`
+}
+
+// SkillFile is one file in a skill's folder, by path under it.
+type SkillFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// SkillRecentUse is one turn that carried the skill.
+type SkillRecentUse struct {
+	At   time.Time `json:"at"`
+	Chat string    `json:"chat,omitempty"`
+}
+
+// SkillRead is one Personal skill whole (L09): its SKILL.md, its files with
+// sizes, the frontmatter version when it has one, and its uses.
+type SkillRead struct {
+	SkillCatalogRow
+	Body    string           `json:"skill_md"`
+	Version string           `json:"version,omitempty"`
+	Files   []SkillFile      `json:"files"`
+	Recent  []SkillRecentUse `json:"recent"`
+}
+
+type skillReadParams struct {
+	Name string `json:"name"`
+}
+
+// PersonalSkillRead reads one Personal skill whole for skills.read. Its
+// method is not named SkillRead because PersonalSkillReader (skills.personal_read)
+// already takes that name with another answer.
+type PersonalSkillRead interface {
+	SkillReadWhole(name string) (SkillRead, error)
+}
+
+func init() {
+	methods["skills.read"] = typed(func(e Engine, p skillReadParams) (*SkillRead, error) {
+		reader, ok := e.(PersonalSkillRead)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine cannot read a Personal skill")
+		}
+		if p.Name == "" || len(p.Name) > 200 {
+			return nil, Errorf(CodeBadParams, "name is the skill's name")
+		}
+		row, err := reader.SkillReadWhole(p.Name)
+		return &row, err
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/session"
 	"math"
 	"net/http"
 	"strings"
@@ -139,8 +140,16 @@ func draftMessages(prompt, brief string) []ai.Message {
 func (b *appBackend) RoleBuildEstimate(p appwire.RoleBuildRequest) (appwire.RoleBuildEstimate, error) {
 	p.Brief = strings.TrimSpace(p.Brief)
 	p.Model = strings.TrimSpace(p.Model)
-	if p.Brief == "" || len(p.Brief) > 8000 || len(p.Model) > 512 {
+	p.Chat = strings.TrimSpace(p.Chat)
+	if (p.Brief == "" && p.Chat == "") || len(p.Brief) > 8000 || len(p.Model) > 512 {
 		return appwire.RoleBuildEstimate{}, appwire.Errorf(appwire.CodeBadParams, "describe the role in up to 8000 bytes")
+	}
+	if p.Chat != "" {
+		excerpt, ok := b.roleChatExcerpt(p.Chat)
+		if !ok {
+			return appwire.RoleBuildEstimate{}, appwire.Errorf(appwire.CodeNotFound, "That chat is not on this computer")
+		}
+		p.Brief = roleBriefFromChat(p.Brief, excerpt)
 	}
 	return b.quoteDraft(roleBuildQuote{brief: p.Brief, kind: "role"}, p.Model, "the role draft")
 }
@@ -320,4 +329,53 @@ func (b *appBackend) runDraft(id, kind, what string) (*ai.Response, string, floa
 		return nil, "", 0, appwire.Errorf(appwire.CodeEngine, "the model returned no %s", what)
 	}
 	return response, model, usd, nil
+}
+
+// roleChatMost is how much of a chat a role draft reads, newest kept.
+const roleChatMost = 24000
+
+// roleChatExcerpt is the chat's conversation as the person and the agent
+// said it: no tool output and nothing the session wrote to its model.
+func (b *appBackend) roleChatExcerpt(chat string) (string, bool) {
+	var transcript string
+	b.locked(func() {
+		if a := b.agents[chat]; a != nil {
+			transcript = a.transcript
+		}
+	})
+	if strings.TrimSpace(transcript) == "" {
+		return "", false
+	}
+	return roleChatText(appRecordItems(session.ReadTranscript(transcript))), true
+}
+
+func roleChatText(items []session.DisplayEntry) string {
+	var lines []string
+	for _, e := range items {
+		text := strings.TrimSpace(e.Text)
+		if text == "" || e.ForModel {
+			continue
+		}
+		switch e.Role {
+		case "user":
+			lines = append(lines, "Person: "+text)
+		case "assistant":
+			lines = append(lines, "Agent: "+text)
+		}
+	}
+	out := strings.Join(lines, "\n\n")
+	if len(out) > roleChatMost {
+		out = out[len(out)-roleChatMost:]
+		if i := strings.Index(out, "\n\n"); i >= 0 {
+			out = out[i+2:]
+		}
+	}
+	return out
+}
+
+func roleBriefFromChat(brief, excerpt string) string {
+	if brief == "" {
+		brief = "Make a role that works the way the agent in this chat worked."
+	}
+	return brief + "\n\nThe chat to learn from:\n\n" + excerpt
 }

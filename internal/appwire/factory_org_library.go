@@ -32,6 +32,14 @@ import (
 // FeatureOrgLibrary is the hello word, exactly as the desk reads it.
 const FeatureOrgLibrary = "org_library"
 
+// FeatureOrgLibraryLinks advertises links on organization Library pages.
+const FeatureOrgLibraryLinks = "org.library.links"
+
+// FeatureOrgLibraryFolders advertises collections and review state on
+// organization Library pages: factory.org_library_set takes collection and
+// reviewed, and factory.org_library answers collections[].
+const FeatureOrgLibraryFolders = "org.library.folders"
+
 // OrgLibraryPageParams names one page.
 type OrgLibraryPageParams struct {
 	OrgConn
@@ -58,6 +66,10 @@ type OrgLibrarySetParams struct {
 	Body  *string `json:"body,omitempty"`
 	// Folder refiles the page; an empty one files it nowhere.
 	Folder *[]string `json:"folder,omitempty"`
+	// Collection files the page ("" unfiles it); Reviewed marks its words
+	// reviewed by the caller, or clears that (hello org.library.folders).
+	Collection *string `json:"collection,omitempty"`
+	Reviewed   *bool   `json:"reviewed,omitempty"`
 }
 
 func orgLibraryPath(page string) (string, error) {
@@ -74,6 +86,8 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgLibrary)
+		hello = withFeature(hello, FeatureOrgLibraryLinks)
+		hello = withFeature(hello, FeatureOrgLibraryFolders)
 		hello = withFeature(hello, FeatureOrgLibraryQuestions)
 		hello = withFeature(hello, FeatureOrgLibraryLearning)
 		hello = withFeature(hello, FeatureOrgLibraryReview)
@@ -83,6 +97,7 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgSkillsRead)
 		hello = withFeature(hello, FeatureOrgSkillsUsage)
 		hello = withFeature(hello, FeatureOrgSkillsSetScope)
+		hello = withFeature(hello, FeatureOrgSkillsCatalogUses)
 	}
 	return hello
 }
@@ -124,8 +139,14 @@ func init() {
 			folder := append([]string{}, *p.Folder...)
 			body["folder"] = folder
 		}
+		if p.Collection != nil {
+			body["collection"] = p.Collection
+		}
+		if p.Reviewed != nil {
+			body["reviewed"] = p.Reviewed
+		}
 		if len(body) == 0 {
-			return OrgRequest{}, Errorf(CodeBadParams, "send title, body or folder")
+			return OrgRequest{}, Errorf(CodeBadParams, "send title, body, folder, collection or reviewed")
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: body}, nil
 	})

@@ -560,6 +560,9 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 			return err
 		}
 		job["build_attempts"] = 0
+		// When learning last finished a run: the Library's "learning ran
+		// 12m ago" (L05, EL3).
+		job["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		if err = saveState(db, "job", job); err != nil {
 			return err
 		}

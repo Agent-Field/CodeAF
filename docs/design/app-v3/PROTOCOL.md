@@ -107,6 +107,11 @@ whole before anything is made (a read that says it is whole while cut is
 attachment), and are kept on the first `user` entry and its record exactly as
 a later message's are, so `agents.entries` reads them back. A hosted create
 (`org`) refuses them, as hosted `agents.send` does.
+Hello `agents.create.reads` adds `reads` to `agents.create`. It has the same
+shape and limits as `agents.send`'s `reads` and is kept on the first entry, so
+a new chat reports what the app read for its first references, as an existing
+chat does. The field applies only to chats on this computer. It is refused with
+`org`. Invalid reads refuse the create before anything is made.
 
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
@@ -423,7 +428,13 @@ before returning text.
 | method | params | result |
 |---|---|---|
 | `competence.evidence` | `in.CompetenceEvidenceParams` | `CompetenceEvidence` |
+| `competence.grid` | `in.CompetenceGridParams` | `CompetenceGrid` |
 | `competence.map` | `in.CompetenceMapParams` | `CompetenceMap` |
+
+Hello `competence.grid` adds `competence.grid {models, scope?}`. It reads one to
+eight distinct exact model ids under one scope, each exactly as `competence.map`
+reads it, and returns `{maps}` in the order asked. One call replaces the good-at
+grid's per-model reads.
 
 `counts.unchecked` counts new recorded completed results without conclusive
 checks for the requested model and scope, independent of pagination and outcome
@@ -455,6 +466,8 @@ alone. An unchecked-only cell can answer with no checked rows.
 | `crews.organize.apply` | `in.OrgOrganizeApplyParams` | `api.OrgOrganizeApplied` |
 | `crews.organize` (files pass) | `{pass:"files", connection, source, source_rev, files, revisions, to?, destination_rev?, folder?}` | `{file_moves: {source, to, source_rev, destination_rev, folder, usd: 0, files}}` |
 | `crews.organize_apply` | Same file selection and revisions, with `confirmed:true` | `{files:[destination rows], receipts:[{source_file, file, rev, action}]}` |
+| `crews.organize_suggest_quote` | `in.organizeSuggestParams` | `api.OrganizeSuggestQuote` |
+| `crews.organize_suggest` | `in.organizeSuggestParams` | `api.OrganizeSuggestions` |
 | `crews.organize_output_get` | `{connection, id, file}` | `{ws, file}` source address, when readable |
 | `crews.overview` | `in.OverviewAsk` | `Overview` |
 | `crews.propose` | `{agent}` | `Empty` |
@@ -763,6 +776,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
 | `orders.run_draft` | `in.OrgOrderRunDraftParams` | `api.OrderRunDraft` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
+| `factory.org_workstream_order_run` | `in.OrgOrderRunParams` | `json.RawMessage` |
+| `project.agent_pause` | `in.projectAgentPauseParams` | `api.ProjectAgentPause` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_invites` | `in.OrgConn` | `json.RawMessage` |
@@ -906,12 +921,15 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
 | `factory.library_step_rename` | `in.FactoryLibraryStepRenameParams` | `FactoryLibrary` |
 | `factory.me` | `in.FactoryRef` | `FactoryMe` |
+| `factory.org_team_suggested_projects` | `in.OrgTeamParams` | `factory.OrgTeamSuggestedProjects` |
+| `factory.pipeline_starters` | `in.FactoryRef` | `FactoryPipelineStarters` |
 | `factory.people` | `in.FactoryRef` | `People` |
 | `factory.policy_get` | `in.FactoryPolicyGetParams` | `Policy` |
 | `factory.policy_set` | `in.FactoryPolicySetParams` | `Policy` |
 | `factory.pipeline` | `in.FactoryRepoParams` | `FactoryPipeline` |
 | `factory.pipeline_copy_clear` | `in.FactoryPipelineCopyClearParams` | `FactoryPipelineCopyDone` |
 | `factory.pipeline_copy_set` | `in.FactoryPipelineCopySetParams` | `FactoryPipelineCopyDone` |
+| `factory.pipeline_last_change` | `in.FactoryPipelineLastChangeParams` | `FactoryPipelineLastChange` |
 | `factory.pipeline_pr` | `in.FactoryPipelinePRParams` | `FactoryPipelinePRDone` |
 | `factory.pipeline_prs` | `in.FactoryPipelinePRsParams` | `FactoryPipelinePRs` |
 | `factory.pipeline_preview` | `in.FactoryPipelinePreviewParams` | `FactoryPipelinePreview` |
@@ -1618,7 +1636,10 @@ people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing i
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
 removes a person, their space goes to the heir as one private workstream named
-"<handle>'s space". `factory.org_workstream_chats {id}` `GET .../chats` lists the
+"<handle>'s space". Hello `org_chat_message_count` adds `message_count` to each
+own chat row: the person's messages and the agent's answers in the whole
+conversation, without steps, notes or proposed cards.
+`factory.org_workstream_chats {id}` `GET .../chats` lists the
 caller's own chats in a workstream (`{chats: [{id, title, state, created_at,
 updated_at}]}`, newest first) and, metadata only, the chats of others that the
 caller may view (`others: [{id, workstream, title, owner, owner_name?, state,
@@ -1790,6 +1811,20 @@ know: their own, the organization's list, the operator's waiting ones, and crews
 a live project they see; `projects` names those projects. No instructions or helper brief
 cross, and `chat` (the crew's conversation, read through its chat resource with that
 resource's own rules) is its person's only. Another crew is `not_found`.
+A chat's own daily cap (hello `org_chat_day_cap`). `factory.org_workstream_chat_new`
+takes `day_cap_usd`, more than 0 and at most 1000 (`bad_params` otherwise): the most the
+chat may spend in one UTC day. The new chat and every row of
+`factory.org_workstream_chats` carry it back as `day_cap_usd`, absent when the chat has
+none. It only adds a limit: the workstream budget, the space's monthly limit and the
+project, crew and organization caps all still apply. A chat that has reached it says
+`cannot: "This chat has spent its daily cap. It can talk again tomorrow (UTC)."` and a
+message to it is refused (`conflict`) until the UTC day turns.
+With hello `org_chat_new_skills`, `factory.org_workstream_chat_new` also takes
+`skills`, at most 64 organization skill ids. Sent, they are the skills the new chat
+keeps in place of the organization's new-chat defaults (`new_chats` on a skill's
+scope); `[]` keeps none, and leaving it out keeps the defaults. Each id must be a
+skill the organization provisioned and the workstream's team allows, or the server
+refuses the chat (422). The team's skill rule is still checked on every turn.
 
 Starting an organization (hello `org_setup`, v2 designs J2 and J3). `factory.org_profile`
 `GET /v1/org` answers `{name, description?, set_up, by_hand?, relay?}` to anyone signed in (`relay` is the address of the relay the organization runs for its members' computers, when the operator named one);
@@ -2127,6 +2162,57 @@ Asks first and earning require an Ask. Trusted still requires the existing
 start-without-asking spend rule. Pending Asks still belong to their task owners.
 A change relays part `orders`.
 
+ORGANIZATION ORDER EDIT AND RUN NOW (hello `org_order_edit`, `org_order_run_now`).
+`_order_create` takes `on: false` to make the order switched off in one write (a
+reviewed copy that never runs until switched on). `_order_update {ws, id, rev, …}`
+takes either `on` or an edit of `title`, `does`, `when` ("every …"), `zone` and
+`budget_per_run_usd` (0 clears it), never both; the edit is checked as a new
+order is, keeps `on`, moves `next` to the new schedule, and sets `words_by` when
+the words change. Only a person (not an agent call) edits. `factory.org_workstream_order_run
+{connection, ws, id, rev}` `POST /v1/workstreams/{ws}/orders/{id}/run` with
+`If-Match: rev` makes one run now at the rev whose `budget_per_run_usd` and `trust`
+the person was shown (412 when the order changed since): the run is the same ONE
+task a scheduled run makes, waits on `order:<run>` "Run … now?" unless
+start-without-asking covers the budget, counts in `runs`, and leaves `next` where it
+was. It works on an order switched off. Steward only; 409 where the server cannot
+run Afi; 403 when the project's team resource policy keeps the order out.
+
+AFI'S PROPOSED MOVES (hello `organize_suggest`). `crews.organize_suggest_quote
+{connection, source}` (source = the person's own space) prices one pass of the
+organization's Afi model over its unfiled chats and files (up to 30) against the
+projects the person can write (up to 40): `{quote_id, model, usd, expires_at, items,
+projects}`, held 2 minutes and bound to exactly what the pass reads.
+`crews.organize_suggest {connection, source, quote_id, approved: true}` reserves that
+price in the spend ledger (Afi spend policy, My space month and org month caps), asks
+once, settles at the actual cost and answers `{model, usd, suggestions: [{kind:
+chat|file, id, name, to, to_name, why}]}`: only items and projects it was given, one
+per item. Nothing moves; the desk shows Review moves and applies each with the chat
+move and file link actions. 409 when the server has no Afi model route or the quote is
+not current (anything unfiled changed); persons only.
+
+PROJECT AGENT PAUSE (hello `project_agent_pause`). `project.agent_pause {connection,
+id}` reads `GET /v1/workstreams/{id}/agent-pause` -> `{rev, paused, pause?: {by:
+{id, name}, at}}`; with `rev` and `paused` it writes `PUT` with `If-Match: rev`
+(steward only, never an agent). The workstream also carries `agent_pause`. While
+paused, no task run (Start, Go on an Ask, retry), agent turn (the agent read says
+why it cannot) or standing-order run starts by itself: an order's run waits on
+"Run … now?" and its Go is refused (409) until resumed. Work already running goes
+on; Stop ends it. A change relays part `workstream`.
+
+ORGANIZATION ORDER CI TRIGGER (hello `org_order_ci_trigger`; the selected server's
+`factory.org_workstream_orders` says `ci_triggers: true` where it can watch CI, i.e. it
+runs Afi and holds a GitHub read grant). `_order_create` takes `trigger: {kind:
+"ci_failed", repo: "owner/name"}` in place of `when`; `repo` must be one of the
+workstream's `repo` sources and `budget_per_run_usd` is required, so the per-run
+price is on the order before it is switched on (create it with `on: false`, show
+the price, then switch on). The order reads `trigger`, empty `every`/`next`, `when`
+"when CI fails on owner/name's default branch", and `ci_seen_sha` (the newest failing
+commit it ran for). Every 5 minutes the server reads each watched repository's
+default-branch head (commit status failure/error, or a failed/timed-out check run);
+each failing commit makes ONE run per order through the scheduled-run path ("Run …
+now?" unless start-without-asking covers the budget). An unlinked repository runs
+nothing. 409 where CI cannot be watched; 422 for an unlinked repo or a missing budget.
+
 `orders.events {connection, ws, id}` reads `GET /v1/workstreams/{ws}/orders/{id}/events`
 with workstream read access. It returns `{events: [{kind: "trust_changed",
 order_id, actor, at, previous_trust, new_trust, rev}]}` in revision order.
@@ -2161,6 +2247,14 @@ caller can edit `from_ws`, and the thread line "Requested by <name>[ from <works
 The task `from_task` in `from_ws` gains "Sent a request to <workstream>: <title>". It
 answers 201 `{id, ws, ws_name, title, owner, task?}`, the whole task only to someone in
 the workstream.
+
+Effective request recipient (hello `request_recipient`, EP5): each requestable row
+also carries `recipient: "person" | "everyone" | "none"`. `person`: `receiver` takes
+it. `everyone`: the workstream's rule is Everyone. `none`: the saved owner of
+incoming work has left the organization or can no longer see the workstream, so a
+request lands with Everyone and no one in particular; `receiver` is absent. The
+read and `factory.org_workstream_request` use the same check, so the read never
+names someone a request would not reach. Tasks already made keep their owners.
 
 Invites (workstreams v2, J4 and J7; hello word `org_invites`). `factory.org_invites {}` `GET /v1/invites`
 lists the organization's invites, each with `id`, `ref` ("invite:<id>", the name the person goes by before
@@ -2209,6 +2303,13 @@ with a default page size of 50 and maximum of 100.
 its immutable ID and returns `{id}`. Members can manage their own sign-ins,
 and operators can also manage another member's sign-ins. Member removal is
 a separate call.
+
+Hello `org_person_session_network` adds an optional `network` to each session:
+the coarse network of that sign-in's newest request, read through the
+factory's trusted proxies. It is an IPv4 /24 (`"203.0.113.0/24"`) or an IPv6 /48
+prefix, never the full address. A session that has not been used since the
+factory learned this field has no `network`. The factory has no geolocation
+database, so it sends no city or region.
 
 An engine whose hello carries `org_workstream_decisions` adds Asks, views and decisions
 (Workstreams final spec, "Working with other people"). A task's `ask` is its OWNER's
@@ -3066,6 +3167,33 @@ already standing straight after it with no condition of its own (or the
 step's) is made at least as strict and switched on with it instead. Keys are
 kept in lower case; `manager` adds nothing and is dropped; another kind or word
 is `bad_params`. A job already staged keeps the steps it has.
+An engine whose hello carries the feature `factory.rules_approvers` answers
+`factory.rules` with `rules.approvers`, the factory's default approver for each
+person step a repository left to the job's person, and takes the same object as
+`approvers` on `factory.rules_set`: `{"approve": "@release-owner", "*":
+"operator"}`. Each key is a step name (an approve step or a gate) or `*` for
+every such step without a key of its own; each value is `@handle` or
+`operator`. An empty value is dropped, the object is absent when it holds
+nothing, a key that is not a step name or a value that is not an approver word
+is `bad_params`, and at most 40 keys are kept. Omitted on `factory.rules_set`
+keeps the factory's approvers; `{}` clears them. IT ONLY TIGHTENS: a step that
+names its own `who` keeps it, no person step is added or removed, and a named
+approver is one neither Auto nor the manager passes for. Only the operator may
+change them, as with the rest of the rules.
+
+Under hello `factory.rules_at_budget`, `factory.rules` carries `rules.at_budget`
+and `factory.rules_set` takes optional `at_budget` (`ask` or `stop`): what a job
+does when its spend reaches its budget, on every repository. `stop` is kept as
+`"stop"`; `ask` (the default) and `""` are kept as absent. Omitted on a write keeps
+the factory's word. Only the operator may change it, as with every rule. Under
+`stop`, a job on the factory's own runner whose spend reaches its budget after a
+round stops instead of asking: its log says `budget of $1 reached · job total
+$1.50 · stopped by the factory's rule`, and it is back in Backlog, stopped, with
+no cap question. Jobs on leased runners still ask unless hello also carries
+`factory.rules_at_budget_leased`: then a leased job the server finds at its budget,
+when it is pulled or when its runner reports, is stopped the same way, with the
+same log line, and its lease is withdrawn, even if its runner had parked on the
+cap question.
 
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
@@ -3180,6 +3308,24 @@ queued and not yet taken: its steps are replaced and its run laid out again
 on them; only a job that ran is `conflict` "This job has already run, so it
 keeps its steps."
 
+Suggested projects for a team (hello `org.teams.suggested_projects`, FL6).
+`factory.org_team_suggested_projects {connection, team}` (GET
+`/v1/teams/{id}/suggested-projects`) answers `{team, projects: [{id, name,
+purpose?, members, evidence: [{handle, as, role?}]}]}`: projects the team's own
+people already work in (as `owner`, `steward`, `creator` or `shared` with a
+role) that the team neither owns nor is shared, most team members first, at
+most 10. It reads what is kept, never a model, and lists only projects the
+caller may see; Space and archived projects are left out.
+
+Pipeline starters (hello `factory.pipeline_starters`, EF3). An engine that
+keeps a factory pipeline library also answers `factory.pipeline_starters`
+`{factory}` with `{starters: [{name, title, about, steps[], edit}]}`: the
+pipelines codeaf suggests (`bugfix`, `feature`, `docs-update`), each made of
+shipped steps only. `edit` is the `add_pipeline` edit to send in
+`factory.library_preview`'s `edits`; adding it stays `factory.library_set`,
+the operator's. The built-in `issue` pipeline is always there and is not a
+starter. The method reads nothing and asks no one.
+
 An engine whose hello carries the feature `factory.library` serves the
 factory's PIPELINE LIBRARY: named pipelines and the step definitions they use,
 kept by the factory (not by one Mac, not in any repository) for every
@@ -3254,6 +3400,17 @@ default. `path` on any other op is `bad_op`. `who_paths` is a runtime key, so a
 preview takes it only for a file its factory attested. A pipeline source's
 `steps[].who_paths` and a job's `steps[].who_paths` carry them; both are absent
 when the step names none.
+An engine whose hello carries the feature `factory.library_steps` adds
+`steps` to every `factory.library` and `factory.library_set` answer: each step
+the library's pipelines run, once, in first-use order, as `{name, label?,
+from, kind, effort?, who?, pass?, max?, pipelines}`. `from` is `library` when
+the library writes the step's definition and `built_in` when it runs the step
+codeaf ships; `kind` is the stage kind (`chat`, `check`, `gate`, `post`,
+`agentfield`); `effort` is the crew word whose model the step runs on (absent
+for the default); `who` and `pass` are an approve step's approver words;
+`pipelines` names the library pipelines that run it. The model is not a
+library fact: a job decides it per step, and job reads carry it as
+`steps[].runs_on`. `steps` is absent for an empty library.
 
 A JOB'S PIPELINE NAME RESOLVES IN ONE ORDER, for `factory.job_start
 {pipeline}`, `factory.job_create {pipeline}`, a routing rule's
@@ -3370,6 +3527,18 @@ saying what was read; `factory.pipeline_preview` takes that `base_sha`, and
 `ref` answers no `ref` or `pr`. An engine without the feature refuses `ref` as
 an unknown field; a factory older than the read refuses it, and the engine says
 the factory cannot read a pull request.
+
+An engine whose hello carries the feature `factory.pipeline_last_change` serves
+`factory.pipeline_last_change {factory, repo}` (F08a, the Pipelines Changed
+column): who last changed the repository's `.codeaf/factory.yaml` on its default
+branch, and when. The factory reads the newest commit GitHub lists for that one
+path, once, with the caller's own GitHub credential
+(`GET /v1/repos/{owner}/{repo}/pipeline/last-change`), and writes nothing. The
+answer is `{factory, repo, path, state, sha?, by?, by_name?, at?}`: `state`
+`file` carries the 40-hex `sha`, `by` (the author's GitHub login when GitHub
+links one), `by_name` (the commit's author name, one line) and `at`; `missing`
+says the default branch never held the file and carries nothing else. Failures
+are edit-source's: `github_expired`, `not_found`, `forbidden` or `engine`.
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,
 path?, pattern?, from?, to?, job?}`: one read-only look at the factory's own
@@ -3421,6 +3590,12 @@ Queue-level optional fields are computed before search:
   128 pipeline rows and keeps the most frequent step failures within the
   pipeline step limit. `pipeline_performance_truncated` marks omitted rows
   or step counts, including when the optional 128 KiB budget is exhausted.
+  With hello `factory.pipeline_outcomes`, each row also carries `merged`,
+  the runs in the sample whose pull request merged, `proved`, the runs whose
+  `proof` step finished done, and `median_proof_ms`, the median of that
+  step's last round from start to end over the proved runs (absent when
+  none). Merged percent is `merged / runs`. A row from an older factory
+  carries neither count.
 - `week_job_spend {from, to, total_usd}` covers the current Monday through
   today in the factory's local calendar, including when a date skips midnight. It includes all retained jobs, including
   those with no repository or a powered-off repository, using the existing
@@ -3609,6 +3784,13 @@ the container (`"internal/"`). Every response that carries the job says the
 same area. It is absent when the job changed no file or only files at the root.
 
 ### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`, `factory.job_runner_time`)
+An engine whose hello carries `factory.claim_round` sends `round` on each row
+of a job's `claims`: the round of the step that reported the claim, from 1.
+The sheet keeps one row per claim; a later round that reports the same claim
+replaces the row and its round, so a client can fold earlier rounds' rows. A
+row without `round` was recorded before rounds were kept.
+
+### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`)
 
 Each fact below is computed once in the engine (`internal/factory`) and sent on
 every job of `factory.queue` and on `factory.job`; a client draws it and never
@@ -4537,14 +4719,36 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | method | params | result |
 |---|---|---|
 | `roles.list` | `{}` | `RolesResult` |
-| `roles.update` | `{id, instructions?, model?, name?, effort?, posture?, folder?, budget_usd?}` | `{role}` |
-| `roles.create` | `{name, instructions, model?, effort?, posture?, folder?, budget_usd?}` | `{role}` |
+| `roles.update` | `{id, instructions?, model?, name?, effort?, posture?, folder?, budget_usd?, skills?}` | `{role}` |
+| `roles.create` | `{name, instructions, model?, effort?, posture?, folder?, budget_usd?, skills?}` | `{role}` |
 | `roles.catalog` | `{}` | `{roles}`; engine-owned crew templates |
 | `roles.share` | `{connection, id}` | shared role with `id`, `by`, and `made_at` |
 | `roles.shared` | `{connection}` | `{roles}`; the organization's shared roles |
 | `roles.start` | `{id, connection?, ask}` | `{agent}`; `ask` is a Personal `agents.create` request with a first message or attachment |
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
+
+Under hello `tasks.timeline`, a `tasks.get` page carries `timeline: [{phase, at, round?,
+rounds?, text?}]`, oldest first: every life the task moved into, kept on disk beside
+its pulse so a page opened later still has it. `working` is its worker starting (and
+coming back after a check or round), `sizing` the planner's read of whether to divide
+it, `checking` the checker's look, `repairing` a repair round (`round` of `rounds`,
+`text` the check's finding in a person's words). The rounds a board counts are the
+`repairing` entries; "waiting for your call" is the task's own `your_call` state.
+Absent for a task that kept none (older rows, plan-store rows).
+
+Under hello `tasks.runs_on`, a task row (tasks.list, tasks.get, task events) carries
+`runs_on: {name, here?}`: the computer that took the task elsewhere (its executor's
+name), else the paired computer it was placed on, else this engine's own computer
+(`here: true`, the name `devices` shows). Absent when unknown. The worker DID stays
+in `worker` and is never shown.
+
+Under hello `role_skills` a saved role carries `skills: string[]` (names from
+`skills.catalog`, at most 32, matched case-insensitively and stored in the catalog's
+spelling; an unknown name is refused). `roles.update {skills: []}` clears them. Roles
+read them back on `roles.list`, and `roles.start` turns each on in the new chat (as
+`skills.set {on: true}`) before its first message; a skill removed since is passed
+over.
 
 Hello word `roles.library` announces the saved role methods. A role's
 optional `effort`, `posture`, `folder`, and positive `budget_usd` are
@@ -5283,6 +5487,12 @@ chat, not the computer, is the address: a message not yet taken goes to
 whichever computer holds the chat when it is read, including the sender after a
 move. Only an engine that keeps the chat list (the app) takes messages.
 
+Older entries count (hello `agents.entries_older`). `agents.entries` on a
+conversation this computer reads answers `older`: how many of its own entries
+(messages, tool rows, formed rows) sit before the page, for "Show 44 earlier
+messages". Service notices are not counted. A remote, hosted or live page
+leaves `older` absent; `more` stays the signal that a page exists.
+
 `chats.read {cell, before?, limit?}` answers `{entries, more, before?, head,
 sealed_at_ms?, fetched_bytes}`: one page of the transcript of a chat another
 computer holds, as that computer last sealed it, without taking the chat. A
@@ -5352,6 +5562,10 @@ for the next chat. The engine rechecks the destination each time. Omit the
 remote route and use `agents.create` for a chat on this computer.
 `devices.list` can include `grants_type` for an online peer whose door answered.
 It is that peer's current Type grant to this computer. Unknown grants are absent.
+Hello `devices.self_versions` adds `os_version` ("macOS 15.2", "Ubuntu 24.04.1
+LTS") and `engine` (the build identity) to this computer's own `devices.list`
+row. Other computers' rows do not carry them. An unreadable OS version is
+absent.
 
 Afi answers in `agents.entries`, `entry.added` and the organization agent
 read and event payloads may carry `references: [{kind, id, title}]`. Kinds
@@ -6152,6 +6366,16 @@ first, at most `limit` (1 to 50, default 50) after `before` (the last page's
 `timezone` (an IANA name, UTC by default) and `earlier` how many come after
 the page. A question whose asker is no longer in People is neither listed
 nor counted.
+Hello feature `knowledge.recall_spans` adds an optional `span:{start, end, text}`
+to each `knowledge.recall` and `org.library.recall` citation. The span covers the
+answer words that the citation supports. `start` and `end` count UTF-16 code
+units, and `end` is exclusive. The model names those words, and the engine keeps
+the span only when the words occur in the answer. A citation with no span gives no
+claim start, so the desk keeps its sentence-mark fallback.
+
+Hello feature `knowledge.recall_pages_read` adds `pages_read` to each
+`knowledge.recall` and `org.library.recall` answer: how many distinct pages the
+model was given to read, whether it answered or abstained ("Read 46 pages").
 
 Review takes `decision: "accepted" | "not_right"` and the revisions of selected
 learned pages. Accept all takes `all: true`, `decision: "accepted"`, and the
@@ -7072,3 +7296,198 @@ and an absent field means unknown.
   organization roster's agent named Writer, when there is one. `draft` is an
   unsent composer line. Nothing is granted or sent: the Writer edits through
   the caller's own chat, with the caller's own edit right.
+
+## Work lane engine additions (Design 2)
+
+Task repository (hello `task_repo`, EW7). Every organization task read
+(`factory.org_workstream_tasks`, `factory.org_work_home_get`, overview) carries
+`repo` ("owner/name") when a Factory job does the task: the job a task stands
+for, or the job named by `done_by.job`. It is filled on read and never stored.
+`factory.org_work_home_get` lists every task of every open project the caller is
+in, unpaged; `truncated` stays absent, so the desk may count alternatives
+(another repository, another date range over `created_at`, `updated_at` or
+`done_at`) from the rows it holds.
+
+Hidden-chat count (hello `chat_hidden_count`, P07). A workstream's chat list
+(`GET /v1/workstreams/{id}/chats`) carries `hidden`: how many other people's
+chats in it the caller may not view. It is a number only, never a title, owner
+or time; 0 in a space and for an agent or bot caller.
+
+Task archive (hello `workstream_task_archive`, W02).
+`factory.org_workstream_task_update {ws, id, rev, archived: true|false}` archives
+or restores one task. Only the task's owner (anyone with edit when it is
+Everyone's) may, and only a finished task is archived: `done`, `wont_do`,
+`stopped`, `failed`, `interrupted` or `no_report`. Archiving keeps the task, its
+thread and results and stamps `archived_at`; restoring clears it. Each adds a
+`state` thread line ("Archived", "Restored from the archive"). Bulk archive is
+one update per selected task; offer it when every selected task is finished and
+the caller owns each.
+
+Library heads: links and last run (hello `knowledge.heads_links`; L02, L05, EL3).
+`knowledge.snapshot` page heads carry `links`, the page's outgoing link count
+(the Pages table's "🔗 2 · Conflict"). `build.finished_at` is when learning last
+finished a run, absent before the first; `build.next_run_at` and `build.chats`
+already give EL3's next run and chats.
+
+Library heads: when learned (hello `knowledge.learned_at`, L05).
+`knowledge.snapshot` page heads carry `learned_at`: the newest moment a chat
+said something the page was learned from (the latest timestamp on its chat
+evidence), for "learned 40m ago" on a pending change. It is absent when nothing
+was learned into the page or its chat evidence has no time. It is when the
+chat said it, not when the learning pass ran; `build.finished_at` is the
+latter.
+
+Organization skill rows: description and uses (hello `skills.org_catalog_uses`,
+L08). Each `skills.org_catalog` row carries `description` (SKILL.md's
+frontmatter description) and `uses`, how many of the caller's own chat turns
+ran the listed revision. Another member's uses are never counted.
+
+Personal skill use (hello `skills.personal_usage`; L08, L09). The engine keeps
+which skills each chat turn carried in the profile. `skills.catalog` rows carry
+`uses` (turns in all), `uses_month` (this calendar month) and `last_used`.
+
+| method | in | out |
+|---|---|---|
+| `skills.read` | `{name}` | `{name, description, source, plugin?, warning?, uses, uses_month, last_used?, skill_md, version?, files: [{path, size}], recent: [{at, chat?}]}` |
+
+`skills.read` reads the winning folder for a Personal skill's name: its
+SKILL.md, the frontmatter `version` (or `metadata.version`), up to 200 files
+with sizes, and the ten newest turns that carried it. `not_found` when no
+Personal skill has that name. Make a copy is `skills.create` from this read.
+
+Task branch facts (hello `tasks.branch_facts`, W06). A task carries
+`base_branch` (the branch its branch was cut from and lands on); the computer
+it runs on is `runs_on {name, here?}` under hello `tasks.runs_on`. A `tasks.get` page also
+carries `task.commits`, the commits its branch made since it was cut, and each
+`files` row gains `change` (`added`, `changed`, `moved`, `deleted`) and, for a
+moved file, `old_path`, with `add`/`del` from the same git read. These are read
+from git when the page is read and never stored; each is absent when unknown.
+
+Library source titles (hello `knowledge.source_titles`, L01). `knowledge.read`
+`sources[key]` entries carry `title`, the source chat's title, when this app
+holds the chat. A Personal source's speaker stays `role` (you or the agent):
+Personal has no handles. A file source already resolves through
+`knowledge.source` to `{file: {workstream, id, name}}`.
+
+Library chat lessons (hello `knowledge.session_lessons`, L05).
+
+| method | params | result |
+|---|---|---|
+| `knowledge.session_lessons` | `{session}` | `[{page, title, claim, text, ts?}]`: every published claim whose evidence cites that chat, across all pages, sorted by page then claim |
+
+Relay storage meter (hello `sync.storage_bytes`). `sync.get` `sync.storage`
+gains `used_bytes` and `limit_bytes`: the relay's last stats answer
+(`stored_bytes`, `limit_bytes`) for this account, saved with the storage
+reading. Either is absent when the relay never reported it; the desk shows
+"1.2 of 5 GB" only when both are present.
+
+Sign-in OS (hello `org_session_os`). Rows of `GET /v1/me/sessions` and
+`factory.org_person_sessions` carry `os` (macos, windows, linux, ios, android,
+chromeos) read from the device label captured at sign-in; absent when the
+label does not say. Person session `kind` is now `app` (the codeaf app),
+`web` (a browser) or `other`. The app's factory client sends
+`User-Agent: codeaf-app (<GOOS>)`, so "macOS app" reads from `kind` + `os`.
+
+
+Role versions (hello `roles.history`, L07). A role carries `version` (from 1;
+absent on a role saved before versions were kept, which reads as 1) and
+`history: [{version, name, instructions, model?, effort?, posture?, folder?,
+budget_usd?, skills?, at}]`, oldest first, the newest 20 kept: each entry is the
+role as it was until a `roles.update` that changed its name, instructions,
+model or setup replaced it at `at`. A change that moves nothing keeps no
+version.
+
+Chats a role ran (hello `roles.chats`, L06/L07). `roles.list` and
+`roles.catalog` rows carry `chats: [{agent, at}]`, newest last: every chat
+`roles.start` began from that role on this computer, the newest 200 kept.
+Crew members carrying it stay `copies`. A role started from an organization's
+shared roles is not counted here.
+
+Role from a chat (hello `roles.build_from_chat`, EL4). `roles.build.estimate`
+takes `chat` beside `brief` (which may then be empty): the chat's person and
+agent words, newest 24000 bytes, go to the model with the brief. The estimate
+prices that whole prompt and `roles.build {estimate, approve}` spends only
+after the person approves it, as before. A chat this computer does not hold
+answers `not_found`.
+
+Task sent back (hello `task_sent_back`, K3n). An organization task sent back
+from done to up next carries `sent_back: {by: {id, name}, why?}`: `by.id` is
+the sender's handle (or the doer's id when an agent sent it back), and `why`
+is the reason they gave. `state_reason` keeps the same words as text. It is
+cleared when the task moves on from up next.
+
+Afi read rows (hello `afi_read_rows`, A07). An `agent` line of the workstream
+agent's conversation carries `read: [{kind, id, title}]`, the tasks, files,
+decisions and workstreams its tools read since its previous reply in that turn
+(at most 64 a line; the rest ride the next). The union over the conversation
+is its "Read N" list beside "Made here".
+- Hello `factory.repo_models` adds `repo_models` (lowercase owner/repo to a
+  model id) to the Factory spending read and set. A repository's model replaces
+  `default_model` for that repository's jobs when they start. A set replaces the
+  map, and null clears it. Every value must be a model id. The operator-only
+  rule and `expect` apply as they do for `default_model`.
+
+Factory activity by kind (hello `factory.activity_kind`, F07).
+`factory.activity {factory, since?, limit?, kind?}` keeps only events whose
+kind or verb is `kind`. The routing page's "Changes to the rules" is
+`kind: "routes_changed"` (who, when, "N rules"). "Tested on last 40" is
+`factory.routes_test {rules, limit: 40}`, run on demand and not stored; "The
+AI's questions" are the rules' own `match.ask` in `factory.routes`.
+
+Source logs (hello `factory.source_log`, F06).
+
+| method | params | result |
+|---|---|---|
+| `factory.source_log` | `{source}` | `{source, reads: [{at, ok, found, filed, error?}], writes: [{at, item, job?, ok, error?}], week: {reads, failed_reads, found, filed, wrote, failed_writes}}` |
+
+`GET /v1/sources/{name}/log`, operator only. Each source (`github`, `jira`,
+an inbox trigger's name) keeps its newest 50 reads and 50 write-backs (a
+comment on the item a job came from); `week` counts them since Monday 00:00
+UTC. Errors were redacted when kept.
+
+Factory outbox (hello `factory.outbox`, EF6).
+
+| method | params | result |
+|---|---|---|
+| `factory.outbox_add` | `{answer: FactoryJobAnswerParams}` | `{id, at, answer, state, tries, last_tried?, error?}` |
+| `factory.outbox` | `{factory?}` | `{items: [same]}` |
+| `factory.outbox_drop` | `{id}` | `{}` |
+
+While a factory answers `unreachable`, the desk keeps a job answer with
+`factory.outbox_add` instead of losing it. The engine saves it on this computer
+and every 30 seconds sends waiting answers, oldest first, stopping at a factory
+that still does not answer so its replies keep their order. A sent answer
+leaves the outbox. An answer carries its `question_id` and `expect`, so a late
+send that no longer applies is refused by the factory rather than repeated; it
+stays `failed` with the factory's words until `factory.outbox_drop`. At most 100
+wait. Reading `factory.outbox` after a restart resumes sending.
+
+Follow changes with actor and subject (hello `follow_change_actor`, A04).
+`follows.changes` for a page or document: each `version` row carries `by`
+(who kept the version), `subject` (the page's title) and `reason`. For a
+project it adds `activity: [{at, by?, verb, detail?}]`, the project's recorded
+changes of the last 14 days, newest first, at most 50, filtered exactly as
+`factory.activity` filters for this caller. The desk keeps the rows after its
+last look ("Sam joined the project", "Priya edited Price table").
+
+Task checks (hello `tasks.checks`, W06). A task carries `checks: [{label,
+basis, outcome, runs?: [{command, exit}], seconds?, notes?}]`, each check its
+run ran, in the order they finished. `basis` is `run` when the declared
+commands were re-run (outcome is their exits: all zero passed) or `reading`
+when the checker judged from what it saw (outcome is its verdict). `seconds`
+is from the check's creation to its end. Test counts ("14 passed, 3 new") are
+not read from command output and are absent.
+
+Organization Library links (hello `org.library.links`, L02). Each
+`factory.org_library` page carries `links`: its distinct `[[wiki]]` and
+Markdown links. An organization page is kept as its author wrote it and has no
+learning state; the Pages table's state column stays Personal-only. Personal
+heads carry `links` under `knowledge.heads_links`.
+
+Organization Library folders and review (hello `org.library.folders`, L02).
+Each `factory.org_library` page carries `collection?`, `reviewed_by?` and
+`reviewed_at?`; the list answers `collections[]`, every collection in use,
+sorted. `factory.org_library_set` takes `collection` (a name of at most 80
+characters without slashes; `""` unfiles) and `reviewed` (true marks the words
+reviewed by the caller, false clears it), changeable people only. A change to
+a page's words clears its review. Conflicts between pages are not tracked.

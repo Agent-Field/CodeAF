@@ -217,3 +217,23 @@ func (w OrderWrite) Delete(ws, id string) error {
 func (st *Store) EditWorkstreamOrders(edit func(w OrderWrite) error) error {
 	return st.wsTx(func(tx *sql.Tx) error { return edit(OrderWrite{tx: tx}) })
 }
+
+// TriggeredWorkstreamOrders are the orders switched on that run on an event
+// rather than a schedule, across every workstream, oldest first.
+func (st *Store) TriggeredWorkstreamOrders() ([]factory.WorkstreamOrder, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	all, err := ordersIn(db, `next_ms = 0 ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, o := range all {
+		if o.On && o.Trigger != nil {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}

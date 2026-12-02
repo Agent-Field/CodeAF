@@ -575,10 +575,14 @@ type WorkstreamTask struct {
 	Following     bool               `json:"following,omitempty"`
 	FollowUpdates *TaskFollowUpdates `json:"follow_updates,omitempty"`
 	SpendUSD      *float64           `json:"spend_usd,omitempty"`
-	DoneBy        TaskDoneBy         `json:"done_by"`
-	CameFrom      TaskCameFrom       `json:"came_from"`
-	State         string             `json:"state"`
-	StateReason   string             `json:"state_reason,omitempty"`
+	// Repo is the repository the task's Factory job works in (owner/name),
+	// filled when tasks are read and never kept (EW7: Everything counts by
+	// repository). Absent for a task no job does.
+	Repo        string       `json:"repo,omitempty"`
+	DoneBy      TaskDoneBy   `json:"done_by"`
+	CameFrom    TaskCameFrom `json:"came_from"`
+	State       string       `json:"state"`
+	StateReason string       `json:"state_reason,omitempty"`
 	// Step is where a Factory task's job is, "Step 4 of 4, Review"; absent on
 	// every other task and on a job that is not running or waiting.
 	Step      string       `json:"step,omitempty"`
@@ -605,13 +609,16 @@ type WorkstreamTask struct {
 	// Checklist is the steps of this one deliverable (org-space DESIGN §5.2):
 	// lines inside the task, each ticked or not. A line is never a task of
 	// its own: it has no owner, page, due date or state beyond its tick.
-	Checklist  []TaskCheckItem `json:"checklist,omitempty"`
-	CostUSD    *float64        `json:"cost_usd,omitempty"`
-	CreatedBy  PersonRef       `json:"created_by"`
-	CreatedAt  string          `json:"created_at"`
-	UpdatedAt  string          `json:"updated_at"`
-	DoneAt     string          `json:"done_at,omitempty"`
-	AnsweredBy *PersonRef      `json:"answered_by,omitempty"`
+	Checklist []TaskCheckItem `json:"checklist,omitempty"`
+	CostUSD   *float64        `json:"cost_usd,omitempty"`
+	CreatedBy PersonRef       `json:"created_by"`
+	CreatedAt string          `json:"created_at"`
+	UpdatedAt string          `json:"updated_at"`
+	DoneAt    string          `json:"done_at,omitempty"`
+	// ArchivedAt is when the task's owner archived it (TaskPatch.Archived);
+	// empty while it is not archived.
+	ArchivedAt string     `json:"archived_at,omitempty"`
+	AnsweredBy *PersonRef `json:"answered_by,omitempty"`
 	// TitleBy and RequestBy are who last wrote the task's title and its
 	// request, each as the kind of writer (TaskByPerson, TaskByAfi, …), and
 	// only ever written by the server; empty on a task made before they were
@@ -645,6 +652,9 @@ type WorkstreamTask struct {
 	// says "Stopped by you" to that person alone and "Stopped by Marco" to
 	// everyone else.
 	StoppedBy *PersonRef `json:"stopped_by,omitempty"`
+	// SentBack is who sent finished work back and why, while it waits up next
+	// (hello task_sent_back); StateReason keeps the same words as text.
+	SentBack *TaskSentBack `json:"sent_back,omitempty"`
 	// Run is what the server knows of the run behind a running task an agent
 	// does: whether one is going right now, and since when. It is FILLED AT
 	// READ TIME by the organization's server and never kept, so a task that
@@ -1303,6 +1313,20 @@ type TaskPatch struct {
 	// workstream's, never while the task runs (Stop it first), never on a
 	// Factory task (its job is its doer) and never once it is done.
 	DoneBy *TaskDoneBy `json:"done_by,omitempty"`
+	// Archived archives (true) or restores (false) a finished task, by its
+	// owner (W02). Archiving keeps the task, its thread and results; it only
+	// stamps ArchivedAt, and restoring clears it.
+	Archived *bool `json:"archived,omitempty"`
+}
+
+// TaskArchivable is whether t may be archived: it has finished, one way or
+// another, so nothing waits on it or runs for it.
+func TaskArchivable(t WorkstreamTask) bool {
+	switch t.State {
+	case TaskDone, TaskWontDo, TaskStopped, TaskFailed, TaskInterrupted, TaskNoReport:
+		return true
+	}
+	return false
 }
 
 // TaskAskLater is Later on one of a task's Asks.
@@ -1391,6 +1415,21 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		t.HandedBy = handedBy(t.Owner, by)
 		event(TaskEventHanded, "Handed to "+ownerWords(t.Owner))
 	}
+	if p.Archived != nil {
+		switch {
+		case !a.owns(t):
+			return TaskChange{}, TaskRefused("only the task's owner archives or restores it")
+		case *p.Archived && t.ArchivedAt == "" && !TaskArchivable(t):
+			return TaskChange{}, TaskRefused("only a finished task is archived: done, won't do, stopped or failed")
+		}
+		if *p.Archived && t.ArchivedAt == "" {
+			t.ArchivedAt = stamp
+			event(TaskEventState, "Archived")
+		} else if !*p.Archived && t.ArchivedAt != "" {
+			t.ArchivedAt = ""
+			event(TaskEventState, "Restored from the archive")
+		}
+	}
 	if p.TakeBack {
 		// TAKE IT BACK (build spec v2, screen 2): the owner does it now. The
 		// agent stops (the caller ends its run once the task is not running),
@@ -1417,7 +1456,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if len(t.Asks) == 0 {
 			t.Asks = nil
 		}
-		t.State, t.StateReason, t.StoppedBy = TaskUpNext, "", nil
+		t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		if t.Ask != nil || len(t.Asks) > 0 {
 			t.State = TaskNeeds
 		}
@@ -1448,7 +1487,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		t.DoneBy = d
 		switch t.State {
 		case TaskFailed, TaskInterrupted, TaskStopped, TaskNoReport:
-			t.State, t.StateReason, t.StoppedBy = TaskUpNext, "", nil
+			t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		}
 		event(TaskEventHanded, "from "+from+" to "+DoerWords(d))
 	}
@@ -1748,6 +1787,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			}
 			event(TaskEventState, words)
 			t.StateReason = words
+			t.SentBack = &TaskSentBack{By: PersonRef{ID: by.ID, Name: by.Name}, Why: why}
 			sentBack = true
 		} else if t.State == TaskStopped && by.Kind == TaskByPerson {
 			// WHO STOPPED IT IS KEPT (final spec, States): the thread names
@@ -1763,6 +1803,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if t.State != TaskStopped {
 		t.StoppedBy = nil
+	}
+	if t.State != TaskUpNext || (p.State != nil && *p.State != before.State && !sentBack) {
+		t.SentBack = nil
 	}
 	if p.StateReason != nil && !sentBack {
 		t.StateReason = strings.TrimSpace(*p.StateReason)
@@ -2809,4 +2852,11 @@ func RebindPerson(t WorkstreamTask, from, to, name string, now time.Time) (Works
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, now.UTC().Format(time.RFC3339Nano)
 	return t, true
+}
+
+// TaskSentBack is who sent a done task back to up next, and why. By is a
+// person by handle, or the doer that sent it (an agent's or Afi's id).
+type TaskSentBack struct {
+	By  PersonRef `json:"by"`
+	Why string    `json:"why,omitempty"`
 }

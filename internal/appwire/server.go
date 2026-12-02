@@ -201,6 +201,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	if _, ok := engine.(PairedClientManager); ok {
 		hello = withFeature(hello, "clients.manage")
 	}
+	if _, ok := engine.(ChatEntryPageReader); ok {
+		hello = withFeature(hello, FeatureEntriesOlder)
+	}
 	hello = withProviderInstancesFeature(hello, engine)
 	hello = withFeature(hello, FeatureAgentEffortRungs)
 	hello = withCollectionsFeature(hello, engine)
@@ -227,6 +230,10 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withCrewsOverviewFeature(hello, engine)
 	hello = withCrewsOrganizeFeature(hello, engine)
 	hello = withArchivePreflightFeature(hello, engine)
+	if _, ok := engine.(Worker); ok {
+		hello = withFeature(hello, FeatureTasksBranchFacts)
+		hello = withFeature(hello, FeatureTasksChecks)
+	}
 	hello = withReplySuggestionFeature(hello, engine)
 	hello = withUnreadFeature(hello, engine)
 	hello = withAgentScopeFeature(hello, engine)
@@ -324,6 +331,8 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryForemanOpenFeature(hello, engine)
 	hello = withFactoryForemanFreshFeature(hello, engine)
 	hello = withFactoryJobProtectedFeature(hello, engine)
+	hello = withFactoryClaimRoundFeature(hello, engine)
+	hello = withCompetenceGridFeature(hello, engine)
 	hello = withFactoryEffortModelsFeature(hello, engine)
 	hello = withFactoryUsageFeature(hello, engine)
 	hello = withFactoryEstimateFeature(hello, engine)
@@ -356,6 +365,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryAgentFieldFeature(hello, engine)
 	hello = withFactoryAgentFieldTriggersFeature(hello, engine)
 	hello = withFactoryRefreshFeature(hello, engine)
+	hello = withWork2Features(hello, engine)
 	hello = withFactoryLocalFeature(hello, engine)
 	hello = withFactorySetupContinueFeature(hello, engine)
 	hello = withFactorySetupGitHubFeature(hello, engine)
@@ -380,7 +390,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryRoutesFeature(hello, engine)
 	hello = withFactoryAISearchFeature(hello, engine)
 	hello = withFactoryLibraryFeature(hello, engine)
+	hello = withFactoryPipelineStartersFeature(hello, engine)
 	hello = withFactorySpendingFeature(hello, engine)
+	hello = withFactoryOutboxFeature(hello, engine)
 	hello = withFactoryGoAheadFeature(hello, engine)
 	if _, ok := engine.(factoryJobCreateReader); ok {
 		hello = withFeature(hello, FeatureFactoryJobCreateStatus)
@@ -570,6 +582,9 @@ var methods = map[string]method{
 		if p.Org != "" {
 			if _, ok := e.(HostedChats); !ok {
 				return nil, Errorf(CodeUnknownMethod, "this engine does not serve organization chats")
+			}
+			if len(p.Reads) > 0 {
+				return nil, Errorf(CodeBadParams, "reads go with a chat on this computer")
 			}
 		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err
@@ -985,6 +1000,10 @@ type (
 	EntriesResult struct {
 		Entries []Entry `json:"entries"`
 		More    bool    `json:"more"`
+		// Older counts the conversation's own entries before this page, when
+		// this computer reads it (hello agents.entries_older); service notices
+		// are not counted, and a remote, hosted or live page leaves it absent.
+		Older *int `json:"older,omitempty"`
 		// RemoteHead identifies the saved page. LocalFallback says a remote
 		// page could not be read and this page came from the retained journal.
 		RemoteHead    string `json:"remote_head,omitempty"`
@@ -1046,3 +1065,7 @@ func nonNil[T any](list []T) []T {
 	}
 	return list
 }
+
+// FeatureEntriesOlder says agents.entries answers older on a page this
+// computer reads.
+const FeatureEntriesOlder = "agents.entries_older"

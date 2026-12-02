@@ -17,6 +17,8 @@ type OrgSkillSummary struct {
 	// ("What it does"); absent when it gives none. Hello feature
 	// skills.org_catalog_description.
 	Description string `json:"description,omitempty"`
+	// Uses counts the caller's own chat turns that ran this revision (Used).
+	Uses int `json:"uses"`
 }
 
 type OrgSkill struct {

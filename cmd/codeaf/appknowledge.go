@@ -68,7 +68,7 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		}
 	}
 	for _, p := range s.Pages {
-		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, Held: p.Held, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}}
+		h := appwire.KnowledgeHead{Review: p.Review, ReviewPending: p.ReviewPending, Collection: p.Collection, Draft: p.Draft, Held: p.Held, ID: p.ID, Title: p.Title, TitleEdited: p.TitleEdited, Folder: append([]string{}, p.Folder...), Kind: p.Kind, Revision: p.Revision, HumanEdited: p.HumanEdited, NeedsEditorialUpdate: p.NeedsEditorialUpdate, FromChats: knowledge.LearnedFromChats(p), Sections: []string{}, LearnedAt: knowledge.LearnedAt(p)}
 		linked := map[string]bool{}
 		for _, l := range p.Links {
 			if l.ID != p.ID {
@@ -121,6 +121,15 @@ func (b *appBackend) KnowledgeRead(id string) (knowledge.PageDetail, error) {
 				p.Sections[i].Paragraphs = []knowledge.Paragraph{}
 			}
 		}
+		// Each source chat by its title, when this app holds the chat.
+		b.locked(func() {
+			for key, loc := range p.Sources {
+				if a := b.agents[loc.Session]; a != nil && loc.Session != "" {
+					loc.Title = strings.TrimSpace(a.view.Title)
+					p.Sources[key] = loc
+				}
+			}
+		})
 	}
 	return p, libraryError(e)
 }
@@ -509,4 +518,10 @@ func (b *appBackend) KnowledgeBuildCapped(capUSD float64) error {
 	}
 	b.libraryChanged()
 	return nil
+}
+
+// KnowledgeSessionLessons lists what one chat taught across every page.
+func (b *appBackend) KnowledgeSessionLessons(session string) ([]knowledge.SessionLesson, error) {
+	out, err := b.library().SessionLessons(session)
+	return out, libraryError(err)
 }

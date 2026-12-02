@@ -177,7 +177,7 @@ func (s *Sync) RefreshStorage(ctx context.Context) (blobstore.Counts, error) {
 		p.mu.Unlock()
 	}
 	if err == nil {
-		err = SaveStorage(s.Home, s.Relay, s.Identity.ID(), counts.Storage)
+		err = SaveStorageCounts(s.Home, s.Relay, s.Identity.ID(), counts)
 	}
 	return counts, err
 }

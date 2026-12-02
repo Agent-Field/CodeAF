@@ -140,7 +140,7 @@ func TestFactoryAbsentWithoutCapability(t *testing.T) {
 	if got := withFactoryFeature(Hello{}, &fakeEngine{}); len(got.Features) != 0 {
 		t.Fatalf("a plain engine announced %v", got.Features)
 	}
-	if got := withFactoryFeature(Hello{}, &factoryEngine{}); len(got.Features) != 2 || got.Features[0] != FeatureFactory || got.Features[1] != FeatureFactoryPlanFilesAnswer {
+	if got := withFactoryFeature(Hello{}, &factoryEngine{}); len(got.Features) != 3 || got.Features[0] != FeatureFactory || got.Features[1] != FeatureFactoryPlanFilesAnswer || got.Features[2] != FeatureFactoryPipelineOutcomes {
 		t.Fatalf("a factory engine announced %v", got.Features)
 	}
 }
