@@ -223,6 +223,12 @@ type liveStep struct {
 // recordStep folds one tool lifecycle event into the typed ring. It is called
 // from [taskLive.record] with l.mu held, so it never takes a lock of its own.
 func (l *taskLive) recordStep(event Event, at time.Time) {
+	// A SCRIPT IS ONE STEP here, as it is in the step count. Its own calls are
+	// drawn under it by the chat and the plan page; in this bounded ring they
+	// would push the worker's own steps out.
+	if event.FromScript() {
+		return
+	}
 	switch event.Kind {
 	case EventToolBegin:
 		l.openStep(event, at)

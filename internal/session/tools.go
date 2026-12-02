@@ -143,6 +143,11 @@ func (a *Agent) resultCaps() bare.Caps { return bare.CapsFor(a.window()) }
 // is exactly what the conversation has, which is the point: it is the same
 // worker, working somewhere quieter.
 func (a *Agent) belt() []bare.Tool {
+	return describeScript(a.composeBelt())
+}
+
+// composeBelt is [Agent.belt] before the script tool is told what it can reach.
+func (a *Agent) composeBelt() []bare.Tool {
 	// THE EXPERIMENT'S SECOND BELT, AND THE ONE DELEGATION THIS FUNCTION MAKES.
 	// A task worker built with CODEAF_TASK_BELT=bash reads a belt of one shell
 	// and the hands that cannot be a shell command, under a strict one-action
@@ -204,7 +209,7 @@ func (a *Agent) belt() []bare.Tool {
 	for index, tool := range tools {
 		switch tool.Name {
 		case "bash":
-			tools[index] = a.backgroundBash(a.publishingBash(tool))
+			tools[index] = a.backgroundBash(a.publishingBash(a.scriptWideBash(tool)))
 		case "read":
 			tools[index] = a.pdfRead(tool)
 		case "edit":
@@ -254,6 +259,11 @@ func (a *Agent) belt() []bare.Tool {
 	}
 	tools = append(tools, a.documentTool(), a.jobsTool(), a.manualTool())
 	tools = append(tools, a.askTool())
+	// script, on a conversation that asked for it (tool_script.go): the same
+	// tool a task worker carries, measured on the chat's own belt.
+	if a.config.mayChatScript() {
+		tools = append(tools, a.scriptTool())
+	}
 	// request_secret, only where a person can answer: headless, a credential
 	// question has nobody to type into it, and a verb that can only ever come
 	// back "nobody to ask" is a verb this belt does not carry.

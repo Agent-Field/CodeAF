@@ -415,9 +415,20 @@ type bashExitKey struct{}
 // arguments, a failed start, a timeout, a cancellation, a call handed to the
 // job registry, or a wait that produced no status, so a caller never has to
 // read the result text to learn any of those.
+//
+// OBSERVERS CHAIN. A context that already carries one keeps it: the new
+// observer is told first and the one it wraps after, so a caller that adds its
+// own never takes the status from a caller further out.
 func WithBashExit(ctx context.Context, observe func(code int)) context.Context {
 	if observe == nil {
 		return ctx
+	}
+	if outer, _ := ctx.Value(bashExitKey{}).(func(int)); outer != nil {
+		inner := observe
+		observe = func(code int) {
+			inner(code)
+			outer(code)
+		}
 	}
 	return context.WithValue(ctx, bashExitKey{}, observe)
 }
@@ -431,11 +442,28 @@ func WithBashOutput(ctx context.Context, output io.Writer) context.Context {
 	return context.WithValue(ctx, bashOutputKey{}, output)
 }
 
+// WithoutBashOutput is a context whose shell calls mirror nothing, whatever
+// writer a caller further out set: a call nested in another must not write
+// into the row of the call around it.
+func WithoutBashOutput(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bashOutputKey{}, nil)
+}
+
 // RunBash runs the ordinary non-interactive shell and mirrors its raw output to
 // a caller-owned writer as it arrives. The runner retains its normal bounds,
 // cancellation, process isolation and spill handling.
 func RunBash(ctx context.Context, cwd string, args json.RawMessage, caps Caps, output io.Writer) (string, bool, error) {
 	return newBashTool(cwd, caps).Execute(WithBashOutput(ctx, output), args)
+}
+
+// BashToolCapped is bash alone, built as [AllToolsCapped] builds it, for a
+// caller that needs only the shell; ok is false where bash is not available.
+func BashToolCapped(cwd string, caps Caps) (tool Tool, ok bool) {
+	tools := availableTools([]Tool{newBashTool(cwd, caps.resolve())})
+	if len(tools) == 0 {
+		return Tool{}, false
+	}
+	return tools[0], true
 }
 
 func newBashTool(cwd string, caps Caps) Tool {
@@ -729,7 +757,7 @@ func newBashTool(cwd string, caps Caps) Tool {
 				observe(exitCode)
 			}
 			if exitCode != 0 {
-				return appendStatus(text, fmt.Sprintf("Command exited with code %d", exitCode)), true, nil
+				return appendStatus(text, ExitStatusLine(exitCode)), true, nil
 			}
 
 			return text, false, nil
@@ -748,6 +776,11 @@ func startFailedText(goos string, err error) string {
 	}
 	return "Failed to start command: " + reason + "\n" + advice + "\nWindows said: " + err.Error()
 }
+
+// ExitStatusLine is the status line a non-zero exit appends to bash's output,
+// exported so a caller that receives the code as data ([WithBashExit]) can
+// take the line back off without spelling it a second time.
+func ExitStatusLine(code int) string { return fmt.Sprintf("Command exited with code %d", code) }
 
 // appendStatus mirrors pi's bash.js:appendStatus: join text and status with
 // "\n\n", or just status if text is empty.

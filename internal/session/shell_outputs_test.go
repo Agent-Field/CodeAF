@@ -495,3 +495,24 @@ func TestShellOutputsAControlCharacterInAPathIsRefused(t *testing.T) {
 		t.Fatal("ran")
 	}
 }
+
+// A SCRIPT'S BASH THAT DECLARES OUTPUTS KEEPS ITS EXIT CODE, and is not
+// overlapping anything merely because its own script is still in flight.
+func TestShellOutputsInAScriptKeepTheExitCodeAndRunAlone(t *testing.T) {
+	agent, _, _ := shellAgent(t)
+	agent.toolsInFlight.Add(2) // the script, and this call inside it
+	defer agent.toolsInFlight.Add(-2)
+	ctx, probe := withScriptBash(withScriptParent(callCtx(), "s"))
+	text, _, _ := beltTool(t, agent, "bash").Execute(ctx, bashArgs(t, writeCommand(shellPNG(t, 1), "s.png"), "s.png"))
+	if !strings.Contains(text, "registered (created)") {
+		t.Errorf("a script's lone call was read as overlapping:\n%s", text)
+	}
+	if probe.exit == nil || *probe.exit != 0 {
+		t.Errorf("the script's probe was not told the exit code: %v", probe.exit)
+	}
+	ctx, probe = withScriptBash(withScriptParent(callCtx(), "s"))
+	_, _, _ = beltTool(t, agent, "bash").Execute(ctx, bashArgs(t, writeCommand(shellPNG(t, 2), "t.png")+"; exit 2", "t.png"))
+	if probe.exit == nil || *probe.exit != 2 {
+		t.Errorf("a failing command's code did not reach the script: %v", probe.exit)
+	}
+}
