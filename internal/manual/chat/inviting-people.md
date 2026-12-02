@@ -1,4 +1,4 @@
-# Inviting people to an organization — invite by email, a team and workstreams, Send again, joining, removing someone
+# Inviting people to an organization — invite by email, a team and workstreams, Send again, joining, removing someone, linking your Slack account
 
 ## invite someone — add a person to the organization by email, with a team and workstreams
 
@@ -100,3 +100,12 @@ Organize can preview links from a chat in My space to a private project you
 own. The preview shows the output revisions and costs $0. Confirm the current
 preview to create shortcuts. Your chat and files stay in My space, and the
 destination needs the same audience. A preview expires after two minutes.
+
+## link your Slack account to your handle — a one-time code you post from Slack
+
+You can link your own Slack account to your organization handle, so work that arrives from Slack can be told apart as yours. Nobody can claim an account by naming it: codeaf gives you a one-time code (`codeaf-link-` and ten letters) that lasts **30 minutes**. Post it from your Slack account in a channel the organization's Slack trigger hears. That message files no job; Slack's verified id for whoever posted it becomes the link's account. Check the account it shows, then confirm it.
+
+- Only you can start or confirm a link for yourself. The admin (operator) can see your links and revoke them; nobody else can see them, and an agent cannot.
+- One Slack account belongs to one person: an account already linked to someone else cannot be linked again until that link is revoked.
+- You have one linked Slack account at a time; revoke it before linking another.
+- Only Slack can be linked today. Zendesk and other sources do not tell codeaf who sent a message, so they cannot prove an account.

@@ -589,6 +589,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.people.search` | `{connection, query, workstream?}` | `{people: [{handle, name, presence, time_zone, local_time, related}], truncated?}` |
 | `org.people.time_zone_get` | `{connection}` | `{time_zone, rev}` |
 | `org.people.time_zone_set` | `{connection, time_zone, rev}` | `{time_zone, rev}` for the signed-in member |
+| `org.identity_links.list` | `{connection, person}` | `{links: IdentityLink[]}`; the person or the operator (hello `org.identity_links`) |
+| `org.identity_links.start` | `{connection, person, provider}` | `{link: IdentityLink, code}`; the person only, `provider` is `slack` |
+| `org.identity_links.confirm` | `{connection, person, id}` | `IdentityLink` with `state: "linked"`; the person only, after the code arrived |
+| `org.identity_links.revoke` | `{connection, person, id}` | `Empty`; the person or the operator |
 | `factory.team_create` | `in.OrgTeamCreateParams` | `OrgTeam` |
 | `factory.team_rename` | `in.OrgTeamRenameParams` | `OrgTeam` |
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
@@ -957,6 +961,25 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.spending` | `in.FactoryRef` | `FactorySpending` |
 | `factory.spending_set` | `in.FactorySpendingSetParams` | `FactorySpending` |
 | `factory.waits_set` | `in.FactoryWaitsSetParams` | `FactoryWaitsSetResult` |
+
+`org.identity_links` (hello word): a member links their own outside account
+(a Slack user today) to their handle, proven from that account. `start` answers
+`{link, code}`: `code` (`codeaf-link-` and ten letters) is shown once, kept only
+as a hash, and lasts 30 minutes. The person posts it in a Slack channel the
+factory's Slack trigger hears; that message files no job, and the sender id
+Slack verified becomes the link's `account`. Only the control plane's own Slack
+dispatch proves a link; a direct execute never does. `IdentityLink` is
+`{id, handle, provider, account?, state, proof, created_at, expires_at?,
+proven_at?, linked_at?}`: `state` is `pending` (waiting for the code),
+`proven` (`account` arrived, as `<Slack workspace id>:<user id>`) or `linked`
+(the person confirmed it); `proof` is `posted_code`; `expires_at` is present
+until it is linked, and an expired link is not listed. `confirm` answers 409
+until the code arrived, after it expired, or when the account is already
+linked to someone else; an account is linked to at most one member, and a
+member has one linked account per provider (start answers 409 until it is
+revoked). Only the person starts or confirms; the person or the operator lists
+and revokes (204); an agent reads nobody's links. Any other `provider` answers
+422.
 
 `factory.local_machine` (hello word): `factory.local_status` (and the other
 `factory.local_*` replies) carry `machine: {cores, slots}`, this machine as its

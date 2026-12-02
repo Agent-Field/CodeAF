@@ -543,6 +543,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 			}
 		}
 		hello = withFeature(hello, FeatureOrgPersonTimeZone)
+		hello = withFeature(hello, FeatureOrgIdentityLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgKnowledgeRecall)
 		hello = withFeature(hello, FeatureOrgWorkstreams)
