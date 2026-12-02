@@ -14,6 +14,62 @@ type AfiGlance struct {
 	Counts    AfiGlanceCounts     `json:"counts"`
 	OrderRuns []AfiGlanceOrderRun `json:"order_runs"`
 	Running   []AfiGlanceTask     `json:"running"`
+	// DidntFinish are the tasks DidntFinishToday counts, newest first, with
+	// their last step (the right-side fact, e.g. "2 of 3 formats").
+	DidntFinish []AfiGlanceTask `json:"didnt_finish"`
+	// NeedsYouBy splits NeedsYou by workstream, most first.
+	NeedsYouBy []AfiGlanceWorkstreamCount `json:"needs_you_by"`
+	// Day is a rule-based verdict on the day from Counts; no model reads it.
+	Day AfiDay `json:"day"`
+	// You is the signed-in person: handle and, when known, their name.
+	You AfiGlanceYou `json:"you"`
+}
+
+type AfiGlanceYou struct {
+	Handle string `json:"handle"`
+	Name   string `json:"name,omitempty"`
+}
+
+type AfiGlanceWorkstreamCount struct {
+	Workstream string `json:"workstream"`
+	Count      int    `json:"count"`
+}
+
+// AfiDay words the day from the counts alone. Load is how much is open now
+// (needs you + running + up next): light under 5, steady under 12, heavy
+// from 12. Track: on_track when nothing failed today and nothing waits on
+// the person; behind when what failed today is at least a third of what
+// finished today, or more than 3; mostly_on_track otherwise.
+type AfiDay struct {
+	Load  string `json:"load" enum:"light,steady,heavy"`
+	Track string `json:"track" enum:"on_track,mostly_on_track,behind"`
+}
+
+const (
+	AfiDayLoadLight     = "light"
+	AfiDayLoadSteady    = "steady"
+	AfiDayLoadHeavy     = "heavy"
+	AfiDayOnTrack       = "on_track"
+	AfiDayMostlyOnTrack = "mostly_on_track"
+	AfiDayBehind        = "behind"
+)
+
+// DayOf is the verdict for counts.
+func DayOf(c AfiGlanceCounts) AfiDay {
+	out := AfiDay{Load: AfiDayLoadLight, Track: AfiDayMostlyOnTrack}
+	switch open := c.NeedsYou + c.Running + c.UpNext; {
+	case open >= 12:
+		out.Load = AfiDayLoadHeavy
+	case open >= 5:
+		out.Load = AfiDayLoadSteady
+	}
+	switch failed := c.DidntFinishToday; {
+	case failed == 0 && c.NeedsYou == 0:
+		out.Track = AfiDayOnTrack
+	case failed > 3 || (failed > 0 && failed*3 >= c.FinishedToday):
+		out.Track = AfiDayBehind
+	}
+	return out
 }
 
 // AfiGlanceCounts is where the person's tasks stand. NeedsYou and Running are

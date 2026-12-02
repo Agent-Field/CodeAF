@@ -68,3 +68,37 @@ func TestAfiGlanceSortsEachTaskIntoItsPlace(t *testing.T) {
 		t.Fatalf("order runs = %+v", g.OrderRuns)
 	}
 }
+
+// The aside lists what didn't finish today with its step, groups what needs
+// the person by project, names the person, and words the day without a
+// model: how full it is and whether it is on track.
+func TestAfiGlanceListsDidntFinishAndWordsTheDay(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, loc)
+	today := "2026-12-01T09:00:00Z"
+	me := factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}
+	tasks := []factory.WorkstreamTask{
+		{ID: "n1", WS: "launch", Title: "Ask 1", State: factory.TaskNeeds, Owner: me, UpdatedAt: today},
+		{ID: "n2", WS: "launch", Title: "Ask 2", State: factory.TaskNeeds, Owner: me, UpdatedAt: today},
+		{ID: "n3", WS: "billing", Title: "Ask 3", State: factory.TaskNeeds, Owner: me, UpdatedAt: today},
+		{ID: "f1", WS: "launch", Title: "Formats", State: factory.TaskFailed, Owner: me, Step: "2 of 3 formats", UpdatedAt: today},
+		{ID: "d1", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
+		{ID: "d2", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
+		{ID: "d3", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
+		{ID: "d4", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
+	}
+	g := afiGlanceOf("abir", now, loc, tasks, nil)
+	if len(g.DidntFinish) != 1 || g.DidntFinish[0].ID != "f1" || g.DidntFinish[0].Step != "2 of 3 formats" {
+		t.Fatalf("didnt_finish = %+v", g.DidntFinish)
+	}
+	if len(g.NeedsYouBy) != 2 || g.NeedsYouBy[0] != (api.AfiGlanceWorkstreamCount{Workstream: "launch", Count: 2}) || g.NeedsYouBy[1].Workstream != "billing" {
+		t.Fatalf("needs_you_by = %+v", g.NeedsYouBy)
+	}
+	if g.Day.Load != api.AfiDayLoadSteady || g.Day.Track != api.AfiDayMostlyOnTrack {
+		t.Fatalf("day = %+v", g.Day)
+	}
+	empty := afiGlanceOf("abir", now, loc, nil, nil)
+	if empty.Day.Load != api.AfiDayLoadLight || empty.Day.Track != api.AfiDayOnTrack || empty.DidntFinish == nil || empty.NeedsYouBy == nil {
+		t.Fatalf("empty day = %+v", empty)
+	}
+}

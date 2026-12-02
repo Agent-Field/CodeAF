@@ -5890,6 +5890,16 @@ failed, interrupted or never reported back, last changed today. `order_runs`
 are the standing-order runs made today in those workstreams, whoever holds them,
 each with the state of the task it made.
 
+With hello `afi_glance_day`, the glance also carries `didnt_finish` (the rows
+`didnt_finish_today` counts, newest first, each with its last `step`),
+`needs_you_by: [{workstream, count}]` (most first), `you: {handle, name?}`
+(the member's name as the organization holds it) and `day: {load, track}`, a
+rule-based verdict from the counts with no model: `load` is `light` under 5
+open (needs you + running + up next), `steady` under 12, else `heavy`;
+`track` is `on_track` when nothing failed today and nothing needs the person,
+`behind` when more than 3 failed today or failures are at least a third of
+today's finished, else `mostly_on_track`. The desk words the headline.
+
 GitHub watches use the viewer's GitHub credential and repositories the
 organization watches. The source snapshot returns the repo and issue number
 for matching mentions and its successful `synced_at` time.
