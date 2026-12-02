@@ -3958,6 +3958,19 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `render.get` | `{agent, id}` | `RenderResult` |
 | `render.list` | `{agent, cursor, limit}` | `RenderPage` |
 
+## me methods
+
+| method | params | result |
+|---|---|---|
+| `me.get` | `{}` | `Me` |
+
+Under hello `me.get`, `me.get {}` answers `{handle?, via?}`: the GitHub login
+(lowercase, no `@`) of the token this computer's profile reads GitHub with, the
+same one the local factory uses, and how it was found (`gh`, `token` or `env`).
+A Personal window names the person's own sources `@handle` with it. Both are
+absent when no token resolves; a token GitHub will not confirm is an
+`unreachable` error, never a guessed handle. An answer stands for a minute.
+
 ## roles methods
 
 | method | params | result |
