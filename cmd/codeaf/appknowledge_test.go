@@ -283,3 +283,59 @@ func TestEditThenAcceptSavesTheWordsAndAcceptsThePage(t *testing.T) {
 		t.Fatalf("accepted %v but review %+v", got.Accepted, after.Review)
 	}
 }
+
+func TestKeepInLibraryFilesOnlyTheSelectedProjectPassage(t *testing.T) {
+	d := newUnreadDisk(t)
+	d.backend.profileDir = t.TempDir()
+	if err := config.WriteMemoryEnabled(d.backend.profileDir, false); err != nil {
+		t.Fatal(err)
+	}
+	const project = "ws_cedar"
+	const selected = "Publish releases on Thursdays."
+	if _, err := d.backend.SetAgentWorkstream(d.id, project); err != nil {
+		t.Fatal(err)
+	}
+	journal := `{"type":"message","role":"user","content":"Explain our release rule.","timestamp":"2026-11-16T12:00:00Z"}` + "\n" +
+		`{"type":"message","role":"assistant","content":"Publish releases on Thursdays. Keep this extra sentence in the chat.","timestamp":"2026-11-16T12:00:01Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(d.dir, "transcript.jsonl"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, err := d.backend.Entries(d.id, "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer string
+	for _, entry := range entries {
+		if entry.Kind == appwire.EntryAnswer {
+			answer = entry.ID
+		}
+	}
+	if answer == "" {
+		t.Fatal("saved answer missing")
+	}
+	capture := appwire.KnowledgeCapture{Chat: d.id, Message: answer, Text: selected}
+	for range 2 {
+		if err := d.backend.KnowledgeCapture(capture); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := d.backend.KnowledgeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Collections) != 1 || snapshot.Collections[0].ProjectID != project || snapshot.Collections[0].ProjectSpace != "personal" ||
+		len(snapshot.Pages) != 1 || snapshot.Pages[0].Collection != snapshot.Collections[0].ID || snapshot.Pending != 0 {
+		t.Fatalf("expected one project collection and one kept page, got %+v / %+v (pending %d)", snapshot.Collections, snapshot.Pages, snapshot.Pending)
+	}
+	page, err := d.backend.KnowledgeRead(snapshot.Pages[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.EditableMarkdown != selected || len(page.Evidence) != 1 || page.Evidence[0].Quote != selected {
+		t.Fatalf("page does not preserve the selected evidence: %+v", page)
+	}
+	location, err := d.backend.KnowledgeSource(page.ID, page.Evidence[0].Source)
+	if err != nil || location.Chat != d.id || location.Message != answer {
+		t.Fatalf("source should lead back to the saved answer: %+v, %v", location, err)
+	}
+}
