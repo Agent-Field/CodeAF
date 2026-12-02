@@ -436,40 +436,44 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 				if row.Result == "" {
 					row.Result = page.Result
 				}
-				if len(row.Notes) == 0 {
-					// WHO LEFT EACH NOTE IS ON THE RECORD AND WAS BEING THROWN
-					// AWAY HERE. A plan task's page carries its worker's own
-					// handoffs beside the person's questions, each already marked
-					// ([PlanTaskNote.Person]); dropping the mark left a surface
-					// with nothing to attribute by, so every default put the
-					// worker's lines — the handoff, the account of the work —
-					// into the person's own bubble as words they never typed.
-					for _, note := range page.Notes {
-						from := AppNoteFromTask
-						if note.Person {
-							from = AppNoteFromPerson
-						}
-						// The key is the one the store committed with the note;
-						// nothing here stamps one ([plandb.Note.ClientID]).
-						row.Notes = append(row.Notes, AppTaskNote{Text: note.Body, From: from, ClientID: note.ClientID})
-					}
-				}
-				if len(row.Steps) == 0 {
-					appPlanTaskSteps(&row, page)
-				}
-				if len(row.WorkLog) == 0 {
-					row.WorkLog = appTrajectoryLines(row.Steps)
-					if len(row.WorkLog) == 0 {
-						for _, step := range page.Steps {
-							row.WorkLog = append(row.WorkLog, step.Command)
-						}
-					}
-				}
+				fillAppTaskPlanDetails(&row, page)
 			}
 			return row, true, nil
 		}
 	}
 	return AppTaskView{}, false, nil
+}
+
+func fillAppTaskPlanDetails(row *AppTaskView, page PlanTaskPage) {
+	if len(row.Notes) == 0 {
+		// WHO LEFT EACH NOTE IS ON THE RECORD AND WAS BEING THROWN
+		// AWAY HERE. A plan task's page carries its worker's own
+		// handoffs beside the person's questions, each already marked
+		// ([PlanTaskNote.Person]); dropping the mark left a surface
+		// with nothing to attribute by, so every default put the
+		// worker's lines — the handoff, the account of the work —
+		// into the person's own bubble as words they never typed.
+		for _, note := range page.Notes {
+			from := AppNoteFromTask
+			if note.Person {
+				from = AppNoteFromPerson
+			}
+			// The key is the one the store committed with the note;
+			// nothing here stamps one ([plandb.Note.ClientID]).
+			row.Notes = append(row.Notes, AppTaskNote{Text: note.Body, From: from, ClientID: note.ClientID})
+		}
+	}
+	if len(row.Steps) == 0 {
+		appPlanTaskSteps(row, page)
+	}
+	if len(row.WorkLog) == 0 {
+		row.WorkLog = appTrajectoryLines(row.Steps)
+		if len(row.WorkLog) == 0 {
+			for _, step := range page.Steps {
+				row.WorkLog = append(row.WorkLog, step.Command)
+			}
+		}
+	}
 }
 
 func appExpect(intent AppTaskIntent, state string, version uint64) error {

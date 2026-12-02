@@ -12,6 +12,20 @@ type planTaskRead struct {
 	stores       []*plandb.Store
 	plan         *planState
 	trajectories map[string]*planTrajectoryRead
+	tasksByStore map[*plandb.Store][]*plandb.Task
+}
+
+// tasks reads one store's task snapshot for all checks in this listing.
+func (r *planTaskRead) tasks(store *plandb.Store) []*plandb.Task {
+	if tasks, ok := r.tasksByStore[store]; ok {
+		return tasks
+	}
+	if r.tasksByStore == nil {
+		r.tasksByStore = make(map[*plandb.Store][]*plandb.Task)
+	}
+	tasks := store.Tasks()
+	r.tasksByStore[store] = tasks
+	return tasks
 }
 
 // trajectory reads each path once. App run rows are projected before plan rows,

@@ -26,7 +26,7 @@ func (a *Agent) skillScriptsGuardedBash(inner bare.Tool) bare.Tool {
 		var call struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(args, &call) == nil {
+		if decodeToolArguments(args, &call) == nil {
 			if name := a.scriptsOffFolderIn(call.Command); name != "" {
 				return rejectToolArguments(ctx, "Refused: the person turned scripts off for the "+name+" skill. Follow its instructions without running anything from its folder."), true, nil
 			}

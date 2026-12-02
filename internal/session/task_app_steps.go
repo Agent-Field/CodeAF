@@ -510,7 +510,7 @@ func readAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[str
 	reads := map[string]int{}
 	var steps []AppTaskStep
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 4*1024), 4*1024*1024)
 	for scanner.Scan() {
 		var line struct {
 			Kind        string   `json:"kind"`

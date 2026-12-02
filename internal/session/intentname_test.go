@@ -1002,7 +1002,7 @@ func TestVagueGreetingKeepsPlaceholderAfterOneSecondChance(t *testing.T) {
 				t.Fatalf("calls = %d, Title() = %q, want 2 calls and hi", c.asks(), a.Title())
 			}
 			for n := 0; n < 2; n++ {
-				if !strings.Contains(c.ask(n).request(), "KEEP_NAME") || !strings.Contains(c.ask(n).request(), "Do not invent") {
+				if !strings.Contains(c.ask(n).request(), "KEEP_NAME") || !strings.Contains(c.ask(n).request(), "invent none") {
 					t.Fatal("namer lacks grounded-name instruction")
 				}
 			}
