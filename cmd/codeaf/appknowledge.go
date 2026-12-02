@@ -45,6 +45,9 @@ func (b *appBackend) KnowledgeSnapshot() (appwire.KnowledgeSnapshot, error) {
 		return appwire.KnowledgeSnapshot{}, libraryError(err)
 	}
 	r := appwire.KnowledgeSnapshot{CanRename: true, Collections: s.Collections, Revision: s.Revision, Enabled: s.Enabled, Pending: s.Pending, Model: s.Model, Pages: []appwire.KnowledgeHead{}, Build: appwire.KnowledgeBuild{NextRunAt: s.Build.NextRunAt, FinishedAt: s.Build.FinishedAt, Phase: s.Build.Phase, Chats: s.Build.Chats, Imported: s.Build.Imported, Sources: s.Build.Sources, Problems: s.Build.Problems}}
+	if excluded, err := b.library().Excluded(); err == nil {
+		r.ExcludedChats = excluded
+	}
 	if !s.Enabled {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		journals, e := session.KnowledgeHistory(session.PlacesRoot(), config.ProfilePath(b.profileDir, "")).Inventory(ctx)
@@ -435,4 +438,14 @@ func uploadSource(up appwire.KnowledgeUpload, text string, at time.Time) (knowle
 	sum := sha256.Sum256([]byte(words))
 	return knowledge.Source{ID: fmt.Sprintf("%s%x", knowledge.UploadSourcePrefix, sum[:12]), Session: "upload:" + name, Text: words,
 		TS: at.UTC().Format(time.RFC3339Nano), Role: "user", Kind: knowledge.KindUpload, Name: name}, nil
+}
+
+// KnowledgeExclude marks one chat as never read by learning, or reads it again.
+func (b *appBackend) KnowledgeExclude(chat string, exclude bool) (appwire.KnowledgeExclusion, error) {
+	out, err := b.library().SetExcluded(chat, exclude)
+	if err != nil {
+		return appwire.KnowledgeExclusion{}, libraryError(err)
+	}
+	b.libraryChanged()
+	return appwire.KnowledgeExclusion{Excluded: out}, nil
 }

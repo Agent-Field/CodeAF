@@ -305,6 +305,7 @@ func (v *Vault) runPass(ctx context.Context, history History, key func() string,
 	if !v.Enabled() && !v.takeDiscoveryAsk() {
 		return nil
 	}
+	history = v.withoutExcluded(history)
 	journals, err := history.Inventory(ctx)
 	if err != nil {
 		return err

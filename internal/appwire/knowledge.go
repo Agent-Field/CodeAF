@@ -60,6 +60,9 @@ type KnowledgeSnapshot struct {
 	// "imported" (files and passages kept on purpose). Sent with saved_chats,
 	// while learning is off. Hello feature knowledge.inputs_by_source.
 	Inputs []KnowledgeInput `json:"inputs,omitempty"`
+	// ExcludedChats are the chats the person told learning never to read
+	// (knowledge.exclude). Hello feature knowledge.exclusions.
+	ExcludedChats []string `json:"excluded_chats,omitempty"`
 	Revision    string                 `json:"revision"`
 	Enabled     bool                   `json:"enabled"`
 	Build       KnowledgeBuild         `json:"build"`
@@ -238,6 +241,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 		h = withFeature(h, FeatureKnowledgeCaptureUpload)
 		h = withFeature(h, FeatureKnowledgeConflictAroseAt)
 		h = withFeature(h, FeatureKnowledgeMapEditedAt)
+		if _, ok := e.(KnowledgeExcluder); ok {
+			h = withFeature(h, FeatureKnowledgeExclusions)
+		}
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
 	return h
