@@ -3404,6 +3404,7 @@ cannot be reckoned; the whole object is absent when neither can.
   forecasts nothing, and a floor with too few finished jobs forecasts no
   release.
 
+### Factory job page details
 
 Each word below adds read facts to the jobs of `factory.queue` and to
 `factory.job`. All are additive and read-only; an engine without the word
