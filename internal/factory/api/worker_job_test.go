@@ -55,6 +55,16 @@ func TestTheWorkerPullCarriesEveryStepsWholeReport(t *testing.T) {
 				}
 				f.Set(reflect.Zero(f.Type()))
 			}
+			w.Claims = append([]factory.Claim(nil), w.Claims...)
+			for c := range w.Claims {
+				for field := range claimStaysBehind {
+					f := reflect.ValueOf(&w.Claims[c]).Elem().FieldByName(field)
+					if !f.IsValid() {
+						t.Fatalf("claimStaysBehind names Claim.%s, which does not exist", field)
+					}
+					f.Set(reflect.Zero(f.Type()))
+				}
+			}
 			want = &w
 		}
 		if got.Name != ph.Name || !reflect.DeepEqual(got.Result, want) {
@@ -79,6 +89,11 @@ var stayBehind = map[string]string{
 	// them, and carrying them would make an older factory refuse a worker's whole report.
 	"Checkpoint":       "known gap: runtime-only progress on the runner that reported it; a runner taking the job on reads the step's round lines",
 	"ExecutionBlocked": "known gap: runtime-only reason for a mechanical interruption on the runner that hit it",
+}
+
+// claimStaysBehind are the Claim fields a pull does not carry, and why (codec.go's Lost says the same of the wire).
+var claimStaysBehind = map[string]string{
+	"CannotShow": "runner-local: only the run whose proof round reported it reads it (factory.ProofStall); the claim crosses as not proven",
 }
 
 // A READER'S JOB IS AS IT WAS: no step carries a report, so the queue and a
