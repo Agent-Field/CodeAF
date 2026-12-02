@@ -34,6 +34,11 @@ type SourceMeta struct {
 	// Items is how many issues and pull requests the read has listed so far,
 	// across every repository, zeroed with the rest.
 	Items int `json:"items,omitempty"`
+	// Reads and Writes are the source's recent reads and write-backs, newest
+	// last, at most [SourceLogMost] each (Sources page "Reads" and "Write
+	// back" logs; [SourceMeta.Week] counts this week from them).
+	Reads  []SourceRead  `json:"reads,omitempty"`
+	Writes []SourceWrite `json:"writes,omitempty"`
 }
 
 type metaDoc struct {
@@ -325,3 +330,106 @@ func (st *Store) ReadCost() (last, avg float64, err error) {
 
 // TryIntake serializes policy decisions made by the poll and triage workers.
 func (st *Store) TryIntake() (release func(), ok bool) { return st.tryLock("intake.lock") }
+
+// SourceLogMost is how many reads and write-backs one source keeps.
+const SourceLogMost = 50
+
+// SourceRead is one read of a source: when, whether it worked, how many items
+// it found and how many of those it filed as new jobs, and its trouble.
+type SourceRead struct {
+	At    time.Time `json:"at"`
+	OK    bool      `json:"ok"`
+	Found int       `json:"found"`
+	Filed int       `json:"filed"`
+	Error string    `json:"error,omitempty"`
+}
+
+// SourceWrite is one write-back to a source: a comment on the item a job
+// came from (its external id), whether it landed, and why not.
+type SourceWrite struct {
+	At    time.Time `json:"at"`
+	Item  string    `json:"item"`
+	Job   int       `json:"job,omitempty"`
+	OK    bool      `json:"ok"`
+	Error string    `json:"error,omitempty"`
+}
+
+// SourceWeek is one source's counts since Monday 00:00 UTC.
+type SourceWeek struct {
+	Reads       int `json:"reads"`
+	FailedReads int `json:"failed_reads"`
+	Found       int `json:"found"`
+	Filed       int `json:"filed"`
+	Wrote       int `json:"wrote"`
+	FailedWrite int `json:"failed_writes"`
+}
+
+// NoteRead appends one read, keeping the newest [SourceLogMost].
+func (m *SourceMeta) NoteRead(r SourceRead) {
+	m.Reads = append(m.Reads, r)
+	if n := len(m.Reads) - SourceLogMost; n > 0 {
+		m.Reads = append([]SourceRead{}, m.Reads[n:]...)
+	}
+}
+
+// Week counts the reads and write-backs kept since the week began at now.
+func (m SourceMeta) Week(now time.Time) SourceWeek {
+	now = now.UTC()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	start := day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7))
+	var w SourceWeek
+	for _, r := range m.Reads {
+		if r.At.Before(start) {
+			continue
+		}
+		w.Reads++
+		if !r.OK {
+			w.FailedReads++
+		}
+		w.Found += r.Found
+		w.Filed += r.Filed
+	}
+	for _, x := range m.Writes {
+		if x.At.Before(start) {
+			continue
+		}
+		if x.OK {
+			w.Wrote++
+		} else {
+			w.FailedWrite++
+		}
+	}
+	return w
+}
+
+// NoteSourceWrite appends one write-back to name's record under the file's
+// flock, keeping the newest [SourceLogMost] and the rest of the record.
+func (st *Store) NoteSourceWrite(name string, x SourceWrite) error {
+	if st == nil {
+		return errors.New("factory store: no store")
+	}
+	if err := os.MkdirAll(st.root, 0o700); err != nil {
+		return err
+	}
+	return st.underLock(filepath.Join(st.root, "sources.lock"), func() error {
+		d, err := st.readMeta()
+		if err != nil {
+			return err
+		}
+		if d.Sources == nil {
+			d.Sources = map[string]SourceMeta{}
+		}
+		m := d.Sources[name]
+		m.Writes = append(m.Writes, x)
+		if n := len(m.Writes) - SourceLogMost; n > 0 {
+			m.Writes = append([]SourceWrite{}, m.Writes[n:]...)
+		}
+		d.Sources[name] = m
+		d.Schema = Schema
+		data, err := json.MarshalIndent(d, "", "  ")
+		if err != nil {
+			return err
+		}
+		return writeAtomic(st.MetaPath(), append(data, '\n'))
+	})
+}

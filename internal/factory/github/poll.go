@@ -171,11 +171,13 @@ func PollOnce(ctx context.Context, src factory.Source, st *store.Store, cursor s
 	meta.Tried = at
 	meta.Polling = false
 	meta.Reading, meta.Read, meta.Of, meta.Items = "", 0, 0, 0
-	if pollErr := errors.Join(readErr, mergeErr); pollErr == nil {
+	pollErr := errors.Join(readErr, mergeErr)
+	if pollErr == nil {
 		meta.Polled, meta.Trouble = at, ""
 	} else {
 		meta.Trouble = TroubleWords(pollErr)
 	}
+	meta.NoteRead(store.SourceRead{At: at, OK: pollErr == nil, Found: len(items), Filed: newlyFiled(before, items), Error: meta.Trouble})
 	_ = st.SetSourceMeta(src.Name(), meta)
 	// FOLLOW-UP IS ITS OWN READ. A merged or closed pull request is gone from
 	// the open list, so the list's error does not skip it, and a miss here
@@ -501,4 +503,22 @@ func SourceFacts(st *store.Store, now time.Time) (factory.SourceInfo, bool) {
 	// and none runs yet, so the floor offers nothing that would post.
 	return factory.SourceInfo{Name: Name, Repos: repos, Polled: meta.Polled, Tried: meta.Tried, Trouble: meta.Trouble, Polling: meta.Polling,
 		Reading: meta.Reading, Read: meta.Read, Of: meta.Of, Items: meta.Items}, true
+}
+
+// newlyFiled counts the issues in items that were not saved before the read:
+// the jobs this read filed.
+func newlyFiled(before, items []factory.Item) int {
+	have := map[string]bool{}
+	for _, it := range before {
+		if it.Num > 0 {
+			have[itemKey(it)] = true
+		}
+	}
+	n := 0
+	for _, in := range items {
+		if factory.IsIssueJob(in) && !have[itemKey(in)] {
+			n++
+		}
+	}
+	return n
 }

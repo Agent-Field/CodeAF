@@ -44,6 +44,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/access/links", map[string]http.HandlerFunc{http.MethodGet: h.accessLinks, http.MethodPost: h.createAccessLink})
 	h.route("/v1/access/links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeAccessLink})
 	h.read("/v1/activity", h.audit)
+	h.read("/v1/sources/{name}/log", h.sourceLog)
 	h.route("/v1/repos/{owner}/{repo}", map[string]http.HandlerFunc{http.MethodPut: h.repoPower})
 }
 

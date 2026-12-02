@@ -5922,3 +5922,14 @@ kind or verb is `kind`. The routing page's "Changes to the rules" is
 `kind: "routes_changed"` (who, when, "N rules"). "Tested on last 40" is
 `factory.routes_test {rules, limit: 40}`, run on demand and not stored; "The
 AI's questions" are the rules' own `match.ask` in `factory.routes`.
+
+Source logs (hello `factory.source_log`, F06).
+
+| method | params | result |
+|---|---|---|
+| `factory.source_log` | `{source}` | `{source, reads: [{at, ok, found, filed, error?}], writes: [{at, item, job?, ok, error?}], week: {reads, failed_reads, found, filed, wrote, failed_writes}}` |
+
+`GET /v1/sources/{name}/log`, operator only. Each source (`github`, `jira`,
+an inbox trigger's name) keeps its newest 50 reads and 50 write-backs (a
+comment on the item a job came from); `week` counts them since Monday 00:00
+UTC. Errors were redacted when kept.

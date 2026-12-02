@@ -133,6 +133,21 @@ func (s replierSink) Send(ctx context.Context, m Moment) error {
 	return s.r.Reply(ctx, m.ExternalID, m.Event)
 }
 
+// noteWrite keeps a source's write-back in its record: what the Sources
+// page's "Write back" log and this week's counts read. A moment with nothing
+// to say posts nothing, and a replier that answers nil for it is not counted
+// apart from one that posted; both read as a write that landed.
+func noteWrite(st *store.Store, m Moment, err error) {
+	if st == nil {
+		return
+	}
+	w := store.SourceWrite{At: time.Now().UTC(), Item: m.ExternalID, Job: m.Event.JobID, OK: err == nil}
+	if err != nil {
+		w.Error = redact.Secrets(err.Error())
+	}
+	_ = st.NoteSourceWrite(m.Source, w)
+}
+
 // replies counts the answers still on their way, so a test can wait for them.
 var replies sync.WaitGroup
 
@@ -168,7 +183,11 @@ func Notify(ctx context.Context, st *store.Store, jobID int, ev Event) {
 				defer replies.Done()
 				ctx, cancel := context.WithTimeout(ctx, replyWait)
 				defer cancel()
-				if err := s.Send(ctx, m); err != nil {
+				err := s.Send(ctx, m)
+				if _, own := s.(replierSink); own {
+					noteWrite(st, m, err)
+				}
+				if err != nil {
 					logf("factory: telling %s about job %d failed: %s", name, jobID, redact.Secrets(err.Error()))
 				}
 			}()
