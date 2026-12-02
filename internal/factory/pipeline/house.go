@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -52,6 +53,7 @@ func WithHouseRules(f File, house factory.HouseRules) File {
 		// ([File.Resolve], [factory.WithHouseApprovals]).
 		Approver: house.Approver,
 		Pass:     house.Pass,
+		StepPass: maps.Clone(house.StepPass),
 	}
 	return out
 }

@@ -33,6 +33,9 @@ type houseRulesBody struct {
 	// and "" says the factory has none.
 	Approver *string `json:"approver"`
 	Pass     *string `json:"pass"`
+	// StepPass is optional: omitted keeps what the factory has, and {}
+	// says the factory has none.
+	StepPass *map[string]string `json:"step_pass"`
 	// Expect is the rules as the writer last read them. When it is sent and
 	// the factory keeps anything else, NOTHING IS WRITTEN: two views that
 	// each read the rules cannot quietly undo each other's change.
@@ -90,6 +93,9 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 	if body.Pass != nil {
 		next.Pass = *body.Pass
 	}
+	if body.StepPass != nil {
+		next.StepPass = *body.StepPass
+	}
 	if _, err := next.Clean(); err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -125,6 +131,9 @@ func (h *Handler) houseRules(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Pass == nil {
 			cur.Pass = was.Pass
+		}
+		if body.StepPass == nil {
+			cur.StepPass = was.StepPass
 		}
 		return nil
 	})

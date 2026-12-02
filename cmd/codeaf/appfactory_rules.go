@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
@@ -72,7 +73,14 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		Approver *string             `json:"approver,omitempty"`
 		Pass     *string             `json:"pass,omitempty"`
 		Expect   *factory.HouseRules `json:"expect,omitempty"`
-	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, nil, p.Expect}
+		StepPass *map[string]string  `json:"step_pass,omitempty"`
+	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, nil, p.Expect, nil}
+	// The step pass is sent only when asked, cleaned, {} included.
+	if p.StepPass != nil {
+		steps := map[string]string{}
+		maps.Copy(steps, clean.StepPass)
+		body.StepPass = &steps
+	}
 	// The approver and pass rule are sent only when asked, cleaned, "" included.
 	if p.Approver != nil {
 		body.Approver = &clean.Approver

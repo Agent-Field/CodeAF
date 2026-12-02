@@ -43,6 +43,11 @@ const FeatureFactoryRulesChangedBy = "factory.rules_changed_by"
 // approve step may have.
 const FeatureFactoryRulesApprovals = "factory.rules_approvals"
 
+// FeatureFactoryRulesStepPass is announced in hello when factory.rules
+// carries step_pass and factory.rules_set takes it: who passes each review,
+// test and proof step ([factory.HouseRules.StepPass]).
+const FeatureFactoryRulesStepPass = "factory.rules_step_pass"
+
 // FactoryRules is the read: the connection and the factory's rules as it keeps
 // them, every list present (`[]` when empty), with changed_by and changed_at
 // beside them when the rules were ever written.
@@ -73,6 +78,10 @@ type FactoryRulesSetParams struct {
 	// none). Each omitted keeps the factory's (hello factory.rules_approvals).
 	Approver *string `json:"approver,omitempty"`
 	Pass     *string `json:"pass,omitempty"`
+	// StepPass is who passes each kind of review, test and proof step
+	// (review, test, proof → person or `manager when <condition>`); omitted
+	// keeps the factory's, {} clears it (hello factory.rules_step_pass).
+	StepPass *map[string]string `json:"step_pass,omitempty"`
 	// Expect is the rules as the caller last read them (factory.rules). Sent,
 	// a factory that keeps anything else changes nothing and the call is
 	// [CodeStale]: read the rules again, then make the change.
@@ -94,6 +103,7 @@ func withFactoryRulesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryRules)
 		hello = withFeature(hello, FeatureFactoryRulesChangedBy)
 		hello = withFeature(hello, FeatureFactoryRulesApprovals)
+		hello = withFeature(hello, FeatureFactoryRulesStepPass)
 	}
 	return hello
 }
@@ -123,6 +133,9 @@ func CheckRulesSet(p FactoryRulesSetParams) (FactoryRulesSetParams, factory.Hous
 	}
 	if p.Pass != nil {
 		rules.Pass = *p.Pass
+	}
+	if p.StepPass != nil {
+		rules.StepPass = *p.StepPass
 	}
 	clean, err := rules.Clean()
 	if err != nil {

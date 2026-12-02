@@ -344,12 +344,14 @@ func StricterPass(step, house string) string {
 
 // WithHouseApprovals is stages with the factory's approver and pass rule on
 // every approve step: one that names nobody waits on house.Approver, and none
-// passes more loosely than house.Pass. The stages are copied.
+// passes more loosely than house.Pass. The factory's step pass
+// ([HouseRules.StepPass]) first puts an approve step after every review, test
+// or proof step it names. The stages are copied.
 func WithHouseApprovals(stages []Stage, house HouseRules) []Stage {
-	if house.Approver == "" && house.Pass == "" {
+	if house.Approver == "" && house.Pass == "" && len(house.StepPass) == 0 {
 		return stages
 	}
-	out := CopyStages(stages)
+	out := withStepPass(CopyStages(stages), house.StepPass)
 	for i := range out {
 		if !IsApprove(out[i]) {
 			continue

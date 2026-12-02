@@ -599,6 +599,8 @@ Every approve step says who may pass it, in one field: `pass:` on the step in `.
 
 A newly added approve step is **Only a person** unless you choose otherwise. An approve step that says nothing (every pipeline written before the field, and the default steps) passes as **A person or the manager**. An approve step the repository fixes (`fixed: [approve]`) is always only a person's; the editor shows it locked. An unreadable `pass:` word is read as only a person's, and the file says why.
 
+The factory's rules can also say who passes Review, Test and Proof (`step_pass`, set by an operator: `{review: person}`, `{proof: "manager when every claim is shown"}`). Such a step finishing its own until rule no longer moves the job on by itself: every new job holds right after it at an approve step with that pass, waiting on the factory's approver, as any approve step does. An approve step already right after it is made at least as strict instead. Jobs already staged keep their steps.
+
 ## an approve step passed — who passed it and when
 
 A passed approve step reads "passed by the manager", "passed by you" or "passed by @handle" on the job's step rail, with when; open it for the time and, when the manager judged a condition, its one sentence. The run's activity says it too: `approve passed by the manager`. Until 2026-11-07 a job run on a computer could go on past an approve step Auto had passed while the step still read "waits for you"; the proof approval was then refused with `has an approve step nobody has passed yet`. That is fixed: an approval passes the approve step it answers.

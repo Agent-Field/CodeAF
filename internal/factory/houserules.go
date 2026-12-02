@@ -59,6 +59,12 @@ type HouseRules struct {
 	// person, or `manager when <condition>`; "" says nothing. A stricter
 	// step stays stricter ([StricterPass]).
 	Pass string `json:"pass,omitempty"`
+	// StepPass says who passes a review, test or proof step, by its kind
+	// ([PassStepKind]): person, or `manager when <condition>`. The job then
+	// holds right after each such step at an approve step with that pass
+	// ([WithHouseApprovals]); a kind it does not name is passed by its own
+	// until rule, as before.
+	StepPass map[string]string `json:"step_pass,omitempty"`
 }
 
 // RulesChange is the last write of the factory's rules: the GitHub login of
@@ -87,7 +93,7 @@ const (
 // Empty says the factory has no rules of its own.
 func (h HouseRules) Empty() bool {
 	return len(h.Rules) == 0 && len(h.AskFirst) == 0 && len(h.Never) == 0 && h.Adapt == "" && !h.StartOnItsOwn && len(h.StartLabels) == 0 &&
-		h.Approver == "" && h.Pass == ""
+		h.Approver == "" && h.Pass == "" && len(h.StepPass) == 0
 }
 
 // Clean is h with every line trimmed, blank and repeated lines (ignoring case)
@@ -130,6 +136,9 @@ func (h HouseRules) Clean() (HouseRules, error) {
 	// nothing, so it is kept as nothing.
 	if h.Pass == PassManager {
 		h.Pass = ""
+	}
+	if h.StepPass, err = cleanStepPass(h.StepPass); err != nil {
+		return HouseRules{}, err
 	}
 	return h, nil
 }

@@ -2921,6 +2921,20 @@ built-in steps) when it is staged, and travel with the job; a job already
 staged keeps the steps it has. A repository's file never loosens them. Any
 other word is `bad_params`.
 
+Under hello `factory.rules_step_pass`, the factory's rules also carry
+`rules.step_pass`, an object from a step kind (`review`, `test`, `proof`) to a
+pass word (`person` or `manager when <condition>`), and `factory.rules_set`
+takes `step_pass` (omitted keeps the factory's, `{}` clears it; only the
+operator writes). A kind it names is no longer passed by its own until rule
+alone: when a job is staged, each such step (proof: the proof step or any that
+runs until proven; test: the Test conversation; review: a conversation named
+`review…`) is followed by an approve step with that pass, waiting on
+`rules.approver` and holding exactly when the step runs. An approve step
+already standing straight after it with no condition of its own (or the
+step's) is made at least as strict and switched on with it instead. Keys are
+kept in lower case; `manager` adds nothing and is dropped; another kind or word
+is `bad_params`. A job already staged keeps the steps it has.
+
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
 `factory.ai_search_estimate {factory, question, jobs?}` asks no model and answers
