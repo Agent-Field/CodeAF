@@ -251,7 +251,7 @@ func (h *Handler) workstreamCounts(all factory.OrgWorkstreams) (map[string]works
 // called and when it changed, and nothing of what it says or how it is going.
 func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) api.WorkstreamSummary {
 	out := api.WorkstreamSummary{
-		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, Owner: ws.Owner,
+		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, ReviewOn: ws.ReviewOn, Owner: ws.Owner,
 		SharedWith: factory.ShareTeams(ws.Shares), Shares: nonNil(ws.Shares),
 		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)),
 		NeedsYou: c.needsYou, Merged: c.merged, Total: c.total,
@@ -602,7 +602,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil) && h.spaceRefused(w, ws) {
+	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil || body.ReviewOn != nil) && h.spaceRefused(w, ws) {
 		return
 	}
 	if !v.canWrite(ws) {
@@ -650,6 +650,13 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Stage != nil {
 			cur.Stage = *body.Stage
+		}
+		if body.ReviewOn != nil {
+			on := strings.TrimSpace(*body.ReviewOn)
+			if _, err := time.Parse(time.DateOnly, on); on != "" && err != nil {
+				return nil, workstreamInvalid("a review date is YYYY-MM-DD")
+			}
+			cur.ReviewOn = on
 		}
 		if body.Pages != nil {
 			cur.Pages = stampPages(*body.Pages, before.Pages, v.Handle, now)
@@ -731,7 +738,7 @@ func patchedFields(body api.WorkstreamPatch) string {
 		sent bool
 	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil},
 		{"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
-		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}} {
+		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}, {"review_on", body.ReviewOn != nil}} {
 		if f.sent {
 			out = append(out, f.name)
 		}

@@ -35,6 +35,9 @@ const (
 	// FeatureWorkstreamTaskAskQuote says an Ask may carry quote: the words it
 	// came from, who said them and where.
 	FeatureWorkstreamTaskAskQuote = "workstream_task_ask_quote"
+	// FeatureWorkstreamReviewOn says a workstream carries review_on and
+	// factory.org_workstream_update sets it.
+	FeatureWorkstreamReviewOn = "workstream_review_on"
 )
 
 type orgTaskActionParams struct {

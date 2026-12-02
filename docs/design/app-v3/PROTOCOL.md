@@ -2122,6 +2122,12 @@ another person is the existing hand (`ask_hand {to}`); a note to the Ask's
 author is a task comment, which reaches people through "Comments for you"
 and runs no model unless it names an agent with an approved estimate.
 
+With hello `workstream_review_on`, a workstream (summary and whole) carries
+`review_on` (YYYY-MM-DD), the project's next review date, when set.
+`factory.org_workstream_update` takes `review_on`; `""` clears it and any
+other value that is not a date is 422. Anyone who can change the workstream
+can set it; a space refuses it as it refuses other project fields.
+
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
 `ws_decisions` (`{decisions: [{id, text, by, by_name}]}`, a tool the model also holds)

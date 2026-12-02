@@ -24,3 +24,17 @@ func TestASubtaskIsListedOnItsParentsRead(t *testing.T) {
 	}
 	o.do(t, "abir", "POST", path+"/tasks", -1, api.TaskCreate{Title: "Orphan", DoneBy: by, Parent: "tk_nowhere"}, 422, nil)
 }
+
+// A project keeps the date it is next reviewed, and a bad date is refused.
+func TestAWorkstreamKeepsItsReviewDate(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var ws api.Workstream
+	o.do(t, "abir", "GET", path, -1, nil, 200, &ws)
+	day := "2026-12-05"
+	o.do(t, "abir", "PATCH", path, ws.Rev, api.WorkstreamPatch{ReviewOn: &day}, 200, &ws)
+	if ws.ReviewOn != day {
+		t.Fatalf("review_on = %q", ws.ReviewOn)
+	}
+	bad := "Friday"
+	o.do(t, "abir", "PATCH", path, ws.Rev, api.WorkstreamPatch{ReviewOn: &bad}, 422, nil)
+}
