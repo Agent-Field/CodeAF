@@ -73,6 +73,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureRolesFromChat)
 		hello = withFeature(hello, FeatureRolesSkills)
 	}
+	if _, ok := e.(RoleSpender); ok {
+		hello = withFeature(hello, FeatureRolesSpend)
+	}
 	if _, ok := e.(Plugins); ok {
 		hello = withFeature(hello, FeaturePluginsListCapabilities)
 		hello = withFeature(hello, FeaturePluginsScopeUsedBy)

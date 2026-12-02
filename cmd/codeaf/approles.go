@@ -151,6 +151,9 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	for _, name := range role.Skills {
 		_, _ = b.SetSkill(appwire.SkillSetParams{Agent: agent.ID, Name: name, On: true})
 	}
+	if p.Connection == "" {
+		b.recordRoleChat(role.ID, agent.ID)
+	}
 	launch()
 	return agent, nil
 }
