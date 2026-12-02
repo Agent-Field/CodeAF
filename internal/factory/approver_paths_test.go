@@ -68,3 +68,19 @@ func TestWaitingApproverResolvesPerPathApprovers(t *testing.T) {
 		t.Fatal("the path's approver could not answer")
 	}
 }
+
+// A WAIT NAMES THE PATH ITS APPROVER WAS MATCHED BY, so the desk says "waiting
+// on @writer for docs/" without matching paths again; the step's own who
+// matches no path and names none.
+func TestWaitingApproverPathNamesTheMatchedRule(t *testing.T) {
+	it := withPRFiles(waitingAt("@lead", "@sam"), "docs/a.md", "internal/billing/pay.go")
+	it.Stages[1].WhoPaths = []factory.PathApprover{{Path: "docs/", Who: "@writer"}, {Path: "internal/billing/**", Who: "@billing"}}
+	if who, path := factory.WaitingApproverPath(it); who != "@billing" || path != "internal/billing/**" {
+		t.Fatalf("waiting on %q for %q", who, path)
+	}
+	untouched := withPRFiles(waitingAt("@lead", "@sam"), "README.md")
+	untouched.Stages[1].WhoPaths = it.Stages[1].WhoPaths
+	if who, path := factory.WaitingApproverPath(untouched); who != "@lead" || path != "" {
+		t.Fatalf("default: waiting on %q for %q", who, path)
+	}
+}

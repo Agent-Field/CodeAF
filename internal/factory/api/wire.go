@@ -812,8 +812,12 @@ type NeedsYou struct {
 	// Approver is, on an approval that names who it waits on, that person
 	// ("@handle") or operator; who_can_answer is then approver. Absent when
 	// the approval is the job's person's.
-	Approver string         `json:"approver,omitempty"`
-	Question *NeedsQuestion `json:"question,omitempty"`
+	Approver string `json:"approver,omitempty"`
+	// ApproverPath is, beside Approver, the step's who_paths path that named
+	// it (as the step lists it); absent when the step's own who applies.
+	// Hello word `factory.job_approver_path`.
+	ApproverPath string         `json:"approver_path,omitempty"`
+	Question     *NeedsQuestion `json:"question,omitempty"`
 	// BackTo is, on an approve_plan wait, the finished step a plan sent back
 	// runs again (factory.PlanSendsBack). It is left out when there is none,
 	// and also when an old document's step carries no name; can.reject_plan,
