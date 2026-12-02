@@ -97,7 +97,9 @@ func (h *Handler) inviteSuggestions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	slices.SortFunc(out.Suggestions, func(a, b inviteSuggestion) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	slices.SortFunc(out.Suggestions, func(a, b inviteSuggestion) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
 	h.write(w, http.StatusOK, out)
 }
 
