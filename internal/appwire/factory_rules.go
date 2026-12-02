@@ -49,6 +49,12 @@ const FeatureFactoryRulesApprovers = "factory.rules_approvers"
 // reaches its budget, "stop" or absent (ask).
 const FeatureFactoryRulesAtBudget = "factory.rules_at_budget"
 
+// FeatureFactoryRulesAtBudgetLeased is announced beside
+// FeatureFactoryRulesAtBudget when at_budget stop also stops jobs on leased
+// runners (the server stops them at the pull and at a report), not only on
+// the factory's own runner.
+const FeatureFactoryRulesAtBudgetLeased = "factory.rules_at_budget_leased"
+
 // FactoryRules is the read: the connection and the factory's rules as it keeps
 // them, every list present (`[]` when empty), with changed_by and changed_at
 // beside them when the rules were ever written.
@@ -103,6 +109,7 @@ func withFactoryRulesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryRulesChangedBy)
 		hello = withFeature(hello, FeatureFactoryRulesApprovers)
 		hello = withFeature(hello, FeatureFactoryRulesAtBudget)
+		hello = withFeature(hello, FeatureFactoryRulesAtBudgetLeased)
 	}
 	return hello
 }

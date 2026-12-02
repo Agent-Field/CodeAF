@@ -17,6 +17,9 @@ func TestFactoryRulesSaysWhoChangedThemLastAndWhen(t *testing.T) {
 	if !strings.Contains(r.hello, appwire.FeatureFactoryRulesChangedBy) {
 		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactoryRulesChangedBy, r.hello)
 	}
+	if !strings.Contains(r.hello, appwire.FeatureFactoryRulesAtBudgetLeased) {
+		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactoryRulesAtBudgetLeased, r.hello)
+	}
 	if !strings.Contains(r.hello, appwire.FeatureFactoryRulesApprovers) {
 		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactoryRulesApprovers, r.hello)
 	}

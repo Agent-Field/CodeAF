@@ -2823,6 +2823,7 @@ keeps the factory's approvers; `{}` clears them. IT ONLY TIGHTENS: a step that
 names its own `who` keeps it, no person step is added or removed, and a named
 approver is one neither Auto nor the manager passes for. Only the operator may
 change them, as with the rest of the rules.
+
 Under hello `factory.rules_at_budget`, `factory.rules` carries `rules.at_budget`
 and `factory.rules_set` takes optional `at_budget` (`ask` or `stop`): what a job
 does when its spend reaches its budget, on every repository. `stop` is kept as
@@ -2831,7 +2832,11 @@ the factory's word. Only the operator may change it, as with every rule. Under
 `stop`, a job on the factory's own runner whose spend reaches its budget after a
 round stops instead of asking: its log says `budget of $1 reached · job total
 $1.50 · stopped by the factory's rule`, and it is back in Backlog, stopped, with
-no cap question. Jobs on leased runners still ask.
+no cap question. Jobs on leased runners still ask unless hello also carries
+`factory.rules_at_budget_leased`: then a leased job the server finds at its budget,
+when it is pulled or when its runner reports, is stopped the same way, with the
+same log line, and its lease is withdrawn, even if its runner had parked on the
+cap question.
 
 The job search bar's AI search (hello feature `factory.ai_search`) answers a
 person's question in their own words with the jobs it is about.
