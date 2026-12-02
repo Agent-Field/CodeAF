@@ -74,8 +74,10 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	for _, order := range orders {
 		out.StandingOrders = append(out.StandingOrders, orderView(order, ws.RulesOrDefault(), h.clock()))
 	}
-	files, err := h.foldFiles(ws)
-	if h.failed(w, err) {
+	ctx := r.Context()
+	listing := &fileListing{}
+	files, err := h.foldListingFiles(ctx, ws, listing)
+	if ctx.Err() != nil || h.failed(w, err) {
 		return
 	}
 	if fresh, found, readErr := h.config.Store.Workstream(ws.ID); readErr != nil {
@@ -84,8 +86,8 @@ func (h *Handler) workOverview(w http.ResponseWriter, r *http.Request) {
 	} else if found {
 		ws = fresh
 	}
-	liveFiles, _, err := h.filesAsRead(ws, v, files, "")
-	if h.failed(w, err) {
+	liveFiles, _, err := h.filesAsRead(ctx, ws, v, files, "", listing)
+	if ctx.Err() != nil || h.failed(w, err) {
 		return
 	}
 	out.Files = nonNil(liveFiles)

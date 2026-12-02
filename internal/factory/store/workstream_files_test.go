@@ -71,3 +71,38 @@ func TestFilesParentAndBlobs(t *testing.T) {
 		t.Fatalf("an unnamed blob is let go: %v", err)
 	}
 }
+
+func TestWorkstreamFilesRejectsUnrelatedRowsWithInvalidMetadata(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ws = "ws_files"
+	blob, err := st.PutBlob([]byte("healthy download"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EditWorkstreamFiles(ws, "", func(files map[string]factory.WorkstreamFile) ([]string, bool, error) {
+		files["healthy"] = factory.WorkstreamFile{Name: "report.txt", Kind: factory.FileUpload, Upload: &factory.UploadBlob{Blob: blob}}
+		return []string{"healthy"}, true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	files, err := st.WorkstreamFiles(ws)
+	if err != nil || files["healthy"].Upload == nil || files["healthy"].Upload.Blob != blob {
+		t.Fatalf("healthy lookup = %v, %v", files, err)
+	}
+
+	// This row is valid JSON but the decoder rejects a numeric file name,
+	// including on a download that only asks for the healthy record.
+	db, err := st.filesDB(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO workstream_files (ws,id,rev,doc) VALUES (?,?,1,?)`, ws, "unrelated", `{"name":42}`); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := st.WorkstreamFiles(ws); files != nil || err == nil || err.Error() != "the workstream's files cannot be read" {
+		t.Fatalf("whole-project read = %v, %v", files, err)
+	}
+}

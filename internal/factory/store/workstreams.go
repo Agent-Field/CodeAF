@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -313,6 +314,7 @@ func (st *Store) Workstreams() (factory.OrgWorkstreams, error) {
 
 // Workstream is one workstream, and false when the server keeps none by id.
 func (st *Store) Workstream(id string) (factory.OrgWorkstream, bool, error) {
+	note("Workstream")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return factory.OrgWorkstream{}, false, err
@@ -329,12 +331,51 @@ func readWorkstream(q interface{ QueryRow(string, ...any) *sql.Row }, id string)
 	if err != nil {
 		return factory.OrgWorkstream{}, false, err
 	}
+	w, err := decodeWorkstream(id, doc)
+	return w, err == nil, err
+}
+
+func decodeWorkstream(id, doc string) (factory.OrgWorkstream, error) {
 	var w factory.OrgWorkstream
 	if err := json.Unmarshal([]byte(doc), &w); err != nil {
-		return factory.OrgWorkstream{}, false, errors.New("the organization's workstreams cannot be read")
+		return factory.OrgWorkstream{}, errors.New("the organization's workstreams cannot be read")
 	}
 	w.ID = id
-	return normalizeWorkstream(w), true, nil
+	return normalizeWorkstream(w), nil
+}
+
+// CanvasWorkstreams reads the backing access records of a set of canvases.
+// A missing or unreadable record leaves its canvas with its own access rules,
+// just as when the canvas is read on its own.
+func (st *Store) CanvasWorkstreams(ctx context.Context, ids []string) (factory.OrgWorkstreams, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	requested, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	note("CanvasWorkstreams")
+	rows, err := db.QueryContext(ctx, `SELECT id, doc FROM workstreams WHERE id IN (SELECT value FROM json_each(?))`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(factory.OrgWorkstreams, len(ids))
+	for rows.Next() {
+		var id, doc string
+		if err := rows.Scan(&id, &doc); err != nil {
+			return nil, err
+		}
+		if ws, err := decodeWorkstream(id, doc); err == nil {
+			out[id] = ws
+		}
+	}
+	return out, rows.Err()
 }
 
 // wsTx runs write in one transaction under the cross-process lock.
@@ -494,6 +535,7 @@ func (st *Store) WorkstreamOfJob(job int) (string, bool, error) {
 
 // JobWorkstreams is every job's workstream by membership, read once.
 func (st *Store) JobWorkstreams() (map[int]string, error) {
+	note("JobWorkstreams")
 	out := map[int]string{}
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
@@ -535,7 +577,6 @@ type PageVersion struct {
 	Version      int    `json:"version"`
 	At           string `json:"at"`
 	By           string `json:"by"`
-	note("JobWorkstreams")
 	Title        string `json:"title"`
 	Reason       string `json:"reason"`
 	RestoredFrom int    `json:"restored_from,omitempty"`
@@ -612,6 +653,7 @@ func (st *Store) AddPageVersion(ws, page string, v PageVersion) (saved PageVersi
 
 // PageVersions are the page's versions, newest first, without words or state.
 func (st *Store) PageVersions(ws, page string) ([]PageVersion, error) {
+	note("PageVersions")
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return []PageVersion{}, err
@@ -629,6 +671,37 @@ func (st *Store) PageVersions(ws, page string) ([]PageVersion, error) {
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// PageVersionCounts counts the retained versions without materializing them.
+// Malformed numeric fields require the individual version reads so their
+// scan errors still surface only for the pages the caller actually reads.
+func (st *Store) PageVersionCounts(ctx context.Context, ws string) (map[string]int, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	note("PageVersionCounts")
+	maxInt := int64(^uint(0) >> 1)
+	rows, err := db.QueryContext(ctx, `SELECT page, CASE WHEN MAX(
+		typeof(version) <> 'integer' OR version NOT BETWEEN ?2 AND ?3 OR
+		typeof(restored_from) <> 'integer' OR restored_from NOT BETWEEN ?2 AND ?3 OR
+		typeof(based_on) <> 'integer' OR based_on NOT BETWEEN ?2 AND ?3
+	) THEN NULL ELSE count(*) END FROM page_versions WHERE ws = ?1 GROUP BY page`, ws, -maxInt-1, maxInt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var page string
+		var count int
+		if err := rows.Scan(&page, &count); err != nil {
+			return nil, err
+		}
+		out[page] = count
 	}
 	return out, rows.Err()
 }

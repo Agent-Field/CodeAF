@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -18,7 +19,7 @@ import (
 // ever handed to the agent, and the words the person wrote stay their own.
 
 // messageFiles resolves the ids a message carries, or writes the refusal.
-func (h *Handler) messageFiles(w http.ResponseWriter, ws factory.OrgWorkstream, v Viewer, ids []string) ([]api.AgentFileRef, bool) {
+func (h *Handler) messageFiles(ctx context.Context, w http.ResponseWriter, ws factory.OrgWorkstream, v Viewer, ids []string) ([]api.AgentFileRef, bool) {
 	if len(ids) == 0 {
 		return nil, true
 	}
@@ -30,8 +31,8 @@ func (h *Handler) messageFiles(w http.ResponseWriter, ws factory.OrgWorkstream, 
 	if h.failed(w, err) {
 		return nil, false
 	}
-	live, _, err := h.filesAsRead(ws, v, all, "")
-	if h.failed(w, err) {
+	live, _, err := h.filesAsRead(ctx, ws, v, all, "", &fileListing{})
+	if ctx.Err() != nil || h.failed(w, err) {
 		return nil, false
 	}
 	readable := make(map[string]factory.WorkstreamFile, len(live))

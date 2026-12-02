@@ -86,6 +86,17 @@ func (h *Handler) fileRefused(w http.ResponseWriter, err error) bool {
 // foldFiles is ws's files with everything it kept before Files folded in,
 // and anything deleted longer ago than [factory.FileKeptDeleted] let go.
 func (h *Handler) foldFiles(ws factory.OrgWorkstream) (map[string]factory.WorkstreamFile, error) {
+	return h.foldFilesWithCanvasTitle(ws, func(id string) (string, error) { return h.canvasTitle(id), nil })
+}
+
+func (h *Handler) foldListingFiles(ctx context.Context, ws factory.OrgWorkstream, listing *fileListing) (map[string]factory.WorkstreamFile, error) {
+	return h.foldFilesWithCanvasTitle(ws, func(id string) (string, error) {
+		summary := h.fileSummary(ctx, listing, id)
+		return summary.title, ctx.Err()
+	})
+}
+
+func (h *Handler) foldFilesWithCanvasTitle(ws factory.OrgWorkstream, titleOf func(string) (string, error)) (map[string]factory.WorkstreamFile, error) {
 	st := h.config.Store
 	now := h.clock().UTC()
 	seeded, err := st.FilesSeeded(ws.ID)
@@ -209,9 +220,13 @@ func (h *Handler) foldFiles(ws factory.OrgWorkstream) (map[string]factory.Workst
 			if canvasRefs[c.ID] {
 				continue
 			}
+			title, err := titleOf(c.ID)
+			if err != nil {
+				return nil, false, err
+			}
 			by := firstNonEmpty(c.CreatedBy, ws.CreatedBy)
 			add(factory.WorkstreamFile{
-				ID: "fl_" + c.ID, Kind: factory.FileCanvas, Name: h.canvasTitle(c.ID), CanvasID: c.ID,
+				ID: "fl_" + c.ID, Kind: factory.FileCanvas, Name: title, CanvasID: c.ID,
 				MadeBy: factory.FileMaker{Kind: factory.MakerPerson, ID: by, Name: by}, ChangedAt: c.CreatedAt, ChangedBy: c.UpdatedBy,
 			})
 		}
@@ -253,21 +268,27 @@ func (h *Handler) letGo(ws string, f factory.WorkstreamFile) {
 	}
 }
 
+const canvasFileNameFallback = "Canvas"
+
 // canvasTitle is a canvas's own title, "Canvas" when canvas-core is not
 // running or does not answer.
 func (h *Handler) canvasTitle(id string) string {
 	if h.config.Canvas == nil {
-		return "Canvas"
+		return canvasFileNameFallback
 	}
 	raw, err := h.config.Canvas.Raw(context.Background(), id, map[string]any{"cmd": "summary"})
 	if err != nil {
-		return "Canvas"
+		return canvasFileNameFallback
 	}
+	return canvasTitleFrom(raw)
+}
+
+func canvasTitleFrom(raw json.RawMessage) string {
 	var s struct {
 		Title string `json:"title"`
 	}
 	if json.Unmarshal(raw, &s) != nil || strings.TrimSpace(s.Title) == "" {
-		return "Canvas"
+		return canvasFileNameFallback
 	}
 	return s.Title
 }
@@ -305,10 +326,102 @@ func (h *Handler) checkCanvasFileView(v Viewer, f factory.WorkstreamFile) error 
 	return nil
 }
 
+// fileListing shares the canvas index and summary results with the visible
+// parent and with files first materialized during this listing.
+type fileListing struct {
+	canvases  factory.OrgCanvases
+	summaries map[string]fileCanvasSummary
+	visible   map[string]bool
+}
+
+type fileCanvasSummary struct {
+	title   string
+	trashed bool
+}
+
+func (h *Handler) fileSummary(ctx context.Context, listing *fileListing, id string) fileCanvasSummary {
+	if summary, seen := listing.summaries[id]; seen {
+		return summary
+	}
+	summary := fileCanvasSummary{title: canvasFileNameFallback}
+	if h.config.Canvas == nil {
+		return summary
+	}
+	var raw json.RawMessage
+	if err := h.config.Canvas.Call(ctx, id, map[string]any{"cmd": "summary"}, &raw); err == nil {
+		// The fold and the listing used to decode these fields independently,
+		// so a malformed field must not discard the other field's answer.
+		summary.title = canvasTitleFrom(raw)
+		var state struct {
+			Trashed string `json:"trashed"`
+		}
+		summary.trashed = json.Unmarshal(raw, &state) == nil && state.Trashed != ""
+	}
+	if listing.summaries == nil {
+		listing.summaries = make(map[string]fileCanvasSummary)
+	}
+	listing.summaries[id] = summary
+	return summary
+}
+
+// fileCanvasItems loads backing projects and grants together so checking
+// canvas sight doesn't exchange one metadata read per file for another.
+func (h *Handler) fileCanvasItems(ctx context.Context, viewer Viewer, listing *fileListing, files map[string]factory.WorkstreamFile) (map[string]Item, error) {
+	ids := map[string]bool{}
+	for _, f := range files {
+		if _, checked := listing.visible[f.CanvasID]; f.CanvasID != "" && !checked {
+			ids[f.CanvasID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if listing.canvases == nil {
+		var err error
+		listing.canvases, err = h.config.Store.Canvases()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if listing.visible == nil {
+		listing.visible = make(map[string]bool)
+	}
+	seen := map[string]bool{}
+	var projectIDs []string
+	for id := range ids {
+		if c, exists := listing.canvases[id]; exists && c.Workstream != "" && !seen[c.Workstream] {
+			seen[c.Workstream] = true
+			projectIDs = append(projectIDs, c.Workstream)
+		}
+	}
+	projects, err := h.config.Store.CanvasWorkstreams(ctx, projectIDs)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	items := make(map[string]Item, len(ids))
+	resources := make([]accessResource, 0, len(ids))
+	for id := range ids {
+		c, exists := listing.canvases[id]
+		if !exists {
+			continue
+		}
+		item := canvasItemIn(c, projects[c.Workstream])
+		if err != nil {
+			item = h.canvasItem(c)
+		}
+		items[id] = item
+		resources = append(resources, accessResource{ref: Ref{Kind: item.Kind, ID: item.ID}, item: item})
+	}
+	if viewer.acc != nil && viewer.acc.prefetch != nil {
+		viewer.acc.prefetchResources(resources)
+	}
+	return items, nil
+}
+
 // filesAsRead are ws's files the way a reader sees them: a document named by
 // its page's title and counting its versions and open comment threads, a
 // shortcut named after what it shows when it has no name of its own.
-func (h *Handler) filesAsRead(ws factory.OrgWorkstream, viewer Viewer, files map[string]factory.WorkstreamFile, q string) (live, deleted []factory.WorkstreamFile, err error) {
+func (h *Handler) filesAsRead(ctx context.Context, ws factory.OrgWorkstream, viewer Viewer, files map[string]factory.WorkstreamFile, q string, listing *fileListing) (live, deleted []factory.WorkstreamFile, err error) {
 	pages := map[string]factory.WorkstreamPage{}
 	for _, p := range ws.Pages {
 		pages[p.ID] = p
@@ -317,25 +430,32 @@ func (h *Handler) filesAsRead(ws factory.OrgWorkstream, viewer Viewer, files map
 	if err != nil {
 		return nil, nil, err
 	}
+	canvasItems, err := h.fileCanvasItems(ctx, viewer, listing, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	var counts map[string]int
+	var countsErr error
+	var counted bool
 	nameOf := h.personNames()
 	q = strings.ToLower(strings.TrimSpace(q))
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		// A canvas file follows the canvas's lifetime, keeping its links for Undo.
 		if f.CanvasID != "" {
-			canvas, exists, e := h.config.Store.Canvas(f.CanvasID)
-			if e != nil {
-				return nil, nil, e
+			visible, checked := listing.visible[f.CanvasID]
+			if !checked {
+				item, exists := canvasItems[f.CanvasID]
+				visible = exists && can(viewer, item, acl.VerbView) && !h.fileSummary(ctx, listing, f.CanvasID).trashed
+				if err := ctx.Err(); err != nil {
+					return nil, nil, err
+				}
+				listing.visible[f.CanvasID] = visible
 			}
-			if !exists || !can(viewer, h.canvasItem(canvas), acl.VerbView) {
+			if !visible {
 				continue
-			}
-			if h.config.Canvas != nil {
-				var summary struct {
-					Trashed string `json:"trashed"`
-				}
-				if e := h.config.Canvas.Call(context.Background(), f.CanvasID, map[string]any{"cmd": "summary"}, &summary); e == nil && summary.Trashed != "" {
-					continue
-				}
 			}
 		}
 		// Resolve names at the read boundary so imported files and renamed people stay current.
@@ -344,11 +464,21 @@ func (h *Handler) filesAsRead(ws factory.OrgWorkstream, viewer Viewer, files map
 		}
 		if p, ok := pages[f.PageID]; ok && f.Kind == factory.FileDocument {
 			f.Name = firstNonEmpty(p.Title, f.Name)
-			vs, err := h.config.Store.PageVersions(ws.ID, p.ID)
-			if err != nil {
-				return nil, nil, err
+			if !counted {
+				counts, countsErr = h.config.Store.PageVersionCounts(ctx, ws.ID)
+				if err := ctx.Err(); err != nil {
+					return nil, nil, err
+				}
+				counted = true
 			}
-			f.Versions = len(vs)
+			f.Versions = counts[p.ID]
+			if countsErr != nil {
+				vs, err := h.config.Store.PageVersions(ws.ID, p.ID)
+				if err != nil {
+					return nil, nil, err
+				}
+				f.Versions = len(vs)
+			}
 			f.OpenComments = open[p.ID]
 		}
 		if q != "" && !fileMatches(f, pages[f.PageID], q) && !h.uploadSays(f, q) {
@@ -380,8 +510,10 @@ func (h *Handler) listWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	files, err := h.foldFiles(ws)
-	if h.fileRefused(w, err) {
+	ctx := r.Context()
+	listing := &fileListing{}
+	files, err := h.foldListingFiles(ctx, ws, listing)
+	if ctx.Err() != nil || h.fileRefused(w, err) {
 		return
 	}
 	// The fold may have added the Decisions page; read the pages again so
@@ -392,8 +524,8 @@ func (h *Handler) listWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	out := api.WorkstreamFiles{}
 	var deleted []factory.WorkstreamFile
-	out.Files, deleted, err = h.filesAsRead(ws, v, files, q)
-	if h.failed(w, err) {
+	out.Files, deleted, err = h.filesAsRead(ctx, ws, v, files, q, listing)
+	if ctx.Err() != nil || h.failed(w, err) {
 		return
 	}
 	if r.URL.Query().Get("deleted") == "1" {
@@ -402,26 +534,28 @@ func (h *Handler) listWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 	// A child reads its parent's files, read-only, when the reader can see
 	// the parent.
 	parentID, err := h.config.Store.WorkstreamParent(ws.ID)
-	if h.failed(w, err) {
+	if ctx.Err() != nil || h.failed(w, err) {
 		return
 	}
 	if parentID != "" {
 		if parent, ok, err := h.config.Store.Workstream(parentID); err == nil && ok && v.canSee(parent) {
-			pf, err := h.foldFiles(parent)
-			if h.failed(w, err) {
+			pf, err := h.foldListingFiles(ctx, parent, listing)
+			if ctx.Err() != nil || h.failed(w, err) {
 				return
 			}
 			if fresh, ok, err := h.config.Store.Workstream(parent.ID); err == nil && ok {
 				parent = fresh
 			}
-			from, _, err := h.filesAsRead(parent, v, pf, q)
-			if h.failed(w, err) {
+			from, _, err := h.filesAsRead(ctx, parent, v, pf, q, listing)
+			if ctx.Err() != nil || h.failed(w, err) {
 				return
 			}
 			out.From = &api.FilesFrom{ID: parent.ID, Name: parent.Name, Files: from}
 		}
 	}
-	h.write(w, http.StatusOK, out)
+	if ctx.Err() == nil {
+		h.write(w, http.StatusOK, out)
+	}
 }
 
 // workstreamFileContent answers an upload's bytes.

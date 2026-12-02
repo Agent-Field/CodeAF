@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/cell"
@@ -244,27 +242,30 @@ func (st *Store) removeGrant(id string, rev *int) error {
 // GrantsOn lists every stored grant on one resource, lapsed ones included.
 // Callers filter with Grant.Live, so the audit rows stay readable.
 func (st *Store) GrantsOn(kind, id string) ([]acl.Grant, error) {
+	note("GrantsOn")
 	return st.readGrants(`resource_kind = ? AND resource_id = ?`, kind, id)
 }
 
-// GrantsOnMany reads the grants on many resources in a few queries, so a list
-// of items does not cost a query per item.
+// GrantsOnMany reads the grants on many resources together. Using one JSON
+// argument keeps the request independent of SQLite's bind parameter limit.
 func (st *Store) GrantsOnMany(refs []acl.Resource) (map[acl.Resource][]acl.Grant, error) {
 	out := make(map[acl.Resource][]acl.Grant, len(refs))
-	// Keep batches below SQLite's parameter limit.
-	for batch := range slices.Chunk(refs, 400) {
-		args := make([]any, 0, 2*len(batch))
-		for _, ref := range batch {
-			args = append(args, ref.Kind, ref.ID)
-		}
-		values := strings.TrimSuffix(strings.Repeat("(?, ?),", len(batch)), ",")
-		grants, err := st.readGrants(`(resource_kind, resource_id) IN (VALUES `+values+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for _, g := range grants {
-			out[g.Resource] = append(out[g.Resource], g)
-		}
+	if len(refs) == 0 {
+		return out, nil
+	}
+	requested, err := json.Marshal(refs)
+	if err != nil {
+		return nil, err
+	}
+	note("GrantsOnMany")
+	grants, err := st.readGrants(`(resource_kind, resource_id) IN (
+		SELECT json_extract(value,'$.kind'), json_extract(value,'$.id') FROM json_each(?)
+	)`, string(requested))
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		out[g.Resource] = append(out[g.Resource], g)
 	}
 	return out, nil
 }

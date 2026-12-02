@@ -659,7 +659,7 @@ func (h *Handler) sendAgentMessage(w http.ResponseWriter, r *http.Request, ws fa
 		h.fail(w, http.StatusForbidden, "talking to this workstream's agent needs a signed-in person")
 		return "", "", false
 	}
-	files, ok := h.messageFiles(w, ws, v, body.Files)
+	files, ok := h.messageFiles(r.Context(), w, ws, v, body.Files)
 	if !ok {
 		return "", "", false
 	}

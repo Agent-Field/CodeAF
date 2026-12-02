@@ -26,6 +26,7 @@ func (st *Store) CanvasRoot() string {
 // Canvases returns the index. A file or row that cannot be read is an
 // error, so an edit can never replace a damaged index with an empty one.
 func (st *Store) Canvases() (factory.OrgCanvases, error) {
+	note("Canvases")
 	db, err := st.wsDB(false)
 	if err != nil {
 		return nil, err
