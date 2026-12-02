@@ -70,7 +70,12 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		Start    *bool               `json:"start_on_its_own,omitempty"`
 		Labels   *[]string           `json:"start_labels,omitempty"`
 		Expect   *factory.HouseRules `json:"expect,omitempty"`
-	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, p.Expect}
+		AtBudget *string             `json:"at_budget,omitempty"`
+	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, p.Expect, nil}
+	if p.AtBudget != nil {
+		word := clean.AtBudget
+		body.AtBudget = &word
+	}
 	if p.StartLabels != nil {
 		labels := append([]string{}, clean.StartLabels...)
 		body.Labels = &labels
