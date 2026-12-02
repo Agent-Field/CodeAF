@@ -482,6 +482,16 @@ func TestLocalFactoryElectsOneAuthorityAndQuitCleansUp(t *testing.T) {
 
 	// A second engine on the same machine joins the first; it serves nothing.
 	b := newFactoryWire(t, testFactoryHub(t))
+	var waiting appwire.FactoryLocalStatus
+	b.must("factory.local_status", map[string]any{"caller": "b"}, &waiting)
+	if waiting.State != appwire.LocalStopped || !waiting.LocalAvailable || waiting.Factory != "" {
+		t.Fatalf("live Factory should be discoverable before connecting: %+v", waiting)
+	}
+	var list appwire.FactoryList
+	b.must("factory.list", nil, &list)
+	if len(list.Factories) != 0 {
+		t.Fatalf("discovering the Factory must not connect it: %+v", list)
+	}
 	var second appwire.FactoryLocalStatus
 	b.must("factory.local_start", map[string]any{"caller": "b"}, &second)
 	if second.Authority != appwire.LocalAuthorityOther || second.URL != first.URL || b.backend.local.host != nil || b.backend.local.server != nil {

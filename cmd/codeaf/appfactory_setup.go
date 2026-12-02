@@ -350,6 +350,9 @@ func (b *appBackend) FactoryLocalStatus(ctx context.Context, _ string) (appwire.
 	b.resumeLocal(ctx)
 	b.ensureLocalRunner(ctx)
 	out := b.localStatus()
+	if out.State == appwire.LocalStopped {
+		_, out.LocalAvailable = liveFactoryDiscovery()
+	}
 	// The attachment's engine is read outside the local lock: it is one
 	// network read of a factory that may be slow or gone.
 	b.attachmentEngine(ctx, &out.Attachment)
