@@ -5881,3 +5881,5 @@ and an absent field means unknown.
   returns at most 50 hits. To open a hit, use the existing anchor read
   (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
   people shared with the caller are not searched.
+- `skills.personal_file_sizes`: `skills.personal_read` carries
+  `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
