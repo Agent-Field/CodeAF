@@ -1916,6 +1916,20 @@ start-without-asking covers the budget, counts in `runs`, and leaves `next` wher
 was. It works on an order switched off. Steward only; 409 where the server cannot
 run Afi; 403 when the project's team resource policy keeps the order out.
 
+ORGANIZATION ORDER CI TRIGGER (hello `org_order_ci_trigger`; the selected server's
+`factory.org_workstream_orders` says `ci_triggers: true` where it can watch CI, i.e. it
+runs Afi and holds a GitHub read grant). `_order_create` takes `trigger: {kind:
+"ci_failed", repo: "owner/name"}` in place of `when`; `repo` must be one of the
+workstream's `repo` sources and `budget_per_run_usd` is required, so the per-run
+price is on the order before it is switched on (create it with `on: false`, show
+the price, then switch on). The order reads `trigger`, empty `every`/`next`, `when`
+"when CI fails on owner/name's default branch", and `ci_seen_sha` (the newest failing
+commit it ran for). Every 5 minutes the server reads each watched repository's
+default-branch head (commit status failure/error, or a failed/timed-out check run);
+each failing commit makes ONE run per order through the scheduled-run path ("Run …
+now?" unless start-without-asking covers the budget). An unlinked repository runs
+nothing. 409 where CI cannot be watched; 422 for an unlinked repo or a missing budget.
+
 `orders.events {connection, ws, id}` reads `GET /v1/workstreams/{ws}/orders/{id}/events`
 with workstream read access. It returns `{events: [{kind: "trust_changed",
 order_id, actor, at, previous_trust, new_trust, rev}]}` in revision order.
