@@ -1,9 +1,11 @@
 package main
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // watchCopies relays how far a fanned-out step's copies have got: the tasks
@@ -15,8 +17,7 @@ func (c *stageConversation) watchCopies() {
 	defer tick.Stop()
 	var last factory.StepCopies
 	for {
-		ended, total := c.agent.TaskTally(c.copiesMark)
-		if now := (factory.StepCopies{Done: ended, Total: total}); total > 0 && now != last {
+		if now := stepCopiesOf(c.agent.TaskCopies(c.copiesMark)); now.Total > 0 && !reflect.DeepEqual(now, last) {
 			last = now
 			c.copies(now)
 		}
@@ -26,4 +27,19 @@ func (c *stageConversation) watchCopies() {
 		case <-tick.C:
 		}
 	}
+}
+
+// stepCopiesOf is the step's copies as its conversation's task copies say
+// them: how many ended of how many, and each copy's title, plain word and its
+// worker's test receipts ([session.Agent.TaskCopies]).
+func stepCopiesOf(rows []session.TaskCopy) factory.StepCopies {
+	var out factory.StepCopies
+	for _, row := range rows {
+		out.Total++
+		if row.Ended() {
+			out.Done++
+		}
+		out.Each = append(out.Each, factory.CopyTests{Title: row.Title, State: row.Word, Tests: row.Tests})
+	}
+	return out
 }

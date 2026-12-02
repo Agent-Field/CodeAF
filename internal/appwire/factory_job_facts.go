@@ -71,6 +71,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobRunnerSlot)
 		hello = withFeature(hello, FeatureFactoryMergeRules)
 		hello = withFeature(hello, FeatureFactoryJobAuthorHandle)
+		hello = withFeature(hello, FeatureFactoryCopyTests)
 	}
 	return hello
 }

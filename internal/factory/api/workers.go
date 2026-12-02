@@ -256,6 +256,7 @@ func WorkerJob(it factory.Item) Job {
 	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
 	j.StepMessages = true
 	j.RoundModelCosts = true
+	j.CopyTests = true
 	// The scopes are a reader's; a runner never reruns a step itself.
 	j.RerunFrom = nil
 	for i := range j.Context {
@@ -353,6 +354,8 @@ type ReportAdmits struct {
 	SentBackBy bool
 	// StepCopies is [Job.StepCopies]: a fanned-out step's copies.
 	StepCopies bool
+	// CopyTests is [Job.CopyTests]: each copy's row in a step's copies.
+	CopyTests bool
 	// StepChecks is [Job.StepChecks]: the checks a step ended this round.
 	StepChecks bool
 	// TestCases is [Job.TestCases]: a step result's test cases.
@@ -369,7 +372,7 @@ type ReportAdmits struct {
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -453,6 +456,16 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		}
 		for i := range out.Steps {
 			out.Steps[i].Copies = nil
+		}
+	}
+	if !admit.CopyTests {
+		// Keep the established copies body for strict older factories. The
+		// copies are copied first: the report's steps share them with the run.
+		for i := range out.Pipeline {
+			out.Pipeline[i].Copies = withoutCopyRows(out.Pipeline[i].Copies)
+		}
+		for i := range out.Steps {
+			out.Steps[i].Copies = withoutCopyRows(out.Steps[i].Copies)
 		}
 	}
 	if !admit.FailureSummaries {
@@ -556,4 +569,15 @@ func withoutSummary(f *Failure) *Failure {
 	c := *f
 	c.Summary = ""
 	return &c
+}
+
+// withoutCopyRows is c without each copy's row, a copy so the step it came
+// from keeps its rows.
+func withoutCopyRows(c *factory.StepCopies) *factory.StepCopies {
+	if c == nil || c.Each == nil {
+		return c
+	}
+	out := *c
+	out.Each = nil
+	return &out
 }

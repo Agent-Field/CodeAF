@@ -29,8 +29,17 @@ func TestTaskCopiesListsTheTallysTasksWithTheirTestReceipts(t *testing.T) {
 	g.deleted[6] = true
 
 	got := a.TaskCopies(1)
+	// The word is the one every task row says ([ProjectTask]); a running
+	// copy's depends on which of its lives it is in, so only its presence is
+	// asserted here.
+	if len(got) == 2 && got[1].Word == "" {
+		t.Fatalf("a running copy has no plain word: %+v", got[1])
+	}
+	if len(got) == 2 {
+		got[1].Word = ""
+	}
 	want := []TaskCopy{
-		{ID: 2, Title: "ledger copy", State: TaskDone, Tests: unit},
+		{ID: 2, Title: "ledger copy", State: TaskDone, Word: "done", Tests: unit},
 		{ID: 3, Title: "export copy", State: TaskRunning},
 	}
 	if !reflect.DeepEqual(got, want) {

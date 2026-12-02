@@ -537,6 +537,11 @@ type Job struct {
 	// older than it decodes reports strictly and refuses the whole one that
 	// carries them.
 	StepCopies bool `json:"step_copies,omitempty"`
+	// CopyTests advertises, on worker admission only, that this factory reads
+	// each copy's row in a step's copies (copies.each, [factory.CopyTests]) in
+	// a worker's report. A factory older than it decodes reports strictly and
+	// refuses the whole one that carries them.
+	CopyTests bool `json:"copy_tests,omitempty"`
 	// StepChecks advertises, on worker admission only, that this factory
 	// reads the checks a step ended in a worker's report ([factory.StepChecks]).
 	StepChecks bool `json:"step_checks,omitempty"`

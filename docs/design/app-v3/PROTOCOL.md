@@ -3530,6 +3530,21 @@ steps recorded before the factory kept it; a new round starts without it. A
 worker reports it only to a factory that admits it on the pulled job
 (`step_copies`).
 
+Under hello `factory.copy_tests`, `copies` also carries `each: [{title, state,
+tests?}]`: every copy in the order the conversation handed them out, its title,
+`state` in the plain words its task row says (`working`, `finishing`, `done`,
+`incomplete`, `your call`, …), and `tests: [{command, passed?, failed?,
+skipped?}]`, one per test command the copy's last worker ran, from that
+command's latest run as its own output stated the outcomes (Go verbose or
+JSON, TAP, a pytest summary; the same reading a check step's `tests` uses).
+A run whose output was cut counts only when its whole output was read back;
+a copy that ran no test that stated outcomes has no `tests`. They are the
+copy's receipts from its own working copy, never a verdict, so a desk says
+`unit 162 · integration 38` per copy beside the step's own checks. Absent on
+copies recorded before the factory kept them. A worker sends `each` only to a
+factory that admits it on the pulled job (`copy_tests`); one that admits
+`step_copies` alone is sent `{done, total}`.
+
 A done step's `passed` says who passed it. On an approve step it is
 `{by: "manager" | "person", handle?, why?}` as before. Under hello
 `factory.step_passed_any` it covers every step kind: a step whose own until
