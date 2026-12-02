@@ -144,6 +144,8 @@ type FactoryLocalStatus struct {
 	Attachment FactoryLocalAttachment `json:"attachment"`
 	// Machine is this machine's offer ([FeatureFactoryLocalMachine]).
 	Machine *FactoryLocalMachine `json:"machine,omitempty"`
+	// LocalAvailable means the machine already serves a Factory the person can connect.
+	LocalAvailable bool `json:"local_available,omitempty"`
 }
 
 // FactorySetupGitHub is what the first step knows of GitHub. Login is the

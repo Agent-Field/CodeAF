@@ -21,7 +21,7 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Create | workstreamTaskCreate | Personal task store / factory.org_workstream_task_create | work_task_add (desk); ws_task_create (hosted planning) | W |
 | Edit title, body, brief, checklist or dependencies | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do edit (desk title/description, provider-shaped replay); ws_task_update (solo viewer title, body, brief, dependencies, due and checklist) | W |
 | Assign owner, person or agent | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update | work_task_do assign_owner (desk person), hand_to / take_back (desk person, Afi, roster agent or Personal project chat; approval if work can start) | W |
-| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | work_task_do move (projects within the same space); ws_task_update (own-work state subset) | W |
+| Move state or project | workstreamTaskUpdate / workstreamTaskMoveToSpace | Personal task store / factory.org_workstream_task_update / workstream.tasks.move_to_space | work_task_do move (same-place projects and Personal unfiled in both directions); ws_task_update (own-work state subset) | W |
 | Change due date or priority | workstreamTaskUpdate | Personal task store / factory.org_workstream_task_update (task patches support due; neither task wire has priority) | work_task_do edit (desk due date); ws_task_update (hosted own-work due date); NONE for priority | W |
 | Comment | workstreamTaskComment | Personal task store / factory.org_workstream_task_comment | work_task_do comment (desk, provider-shaped replay); ws_task_comment (hosted scoped) | W |
 | Answer Ask | workstreamTaskAnswer | Personal task store / factory.org_workstream_task_answer | ws_ask_answer (approved quote) | W |
@@ -55,40 +55,47 @@ Baseline engine `4e09eb73a5` and desk `4365e5f4b8`. W means reversible write. A 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
 | Create draft page | knowledgePageCreate | knowledge.pages.create | work_library draft (Personal) | W |
-| Edit or rename page | knowledgeEdit / knowledgeRename | knowledge.edit / knowledge.rename | work_library edit (Personal drafts); NONE for rename or published edits | W |
+| Edit or rename page | knowledgeEdit / knowledgeRename | knowledge.edit / knowledge.rename | work_library read, edit (drafts and published) and rename (Personal) | W |
 | Publish page | knowledgePagePublish | knowledge.pages.publish | work_library publish (Personal, with approval) | A |
-| Accept/reject learned | knowledgeReview | knowledge.review | NONE | W/A (depending on whether it deletes data) |
+| Accept/reject learned | knowledgeReview | knowledge.review | work_library review (Personal; accepted/not_right or Accept all) | W |
 | Create collection | knowledgeCollectionCreate | knowledge.collections.create | work_library create_collection (Personal) | W |
-| Ask Library | knowledgeRecall / knowledgeRecallApproved | knowledge.recall | NONE (separate recall context exists) | A for priced recall |
-| Delete or settle page | knowledgeDelete / knowledgeSettle | knowledge.delete / knowledge.settle | NONE | A |
+| Edit collection topics or move pages | knowledgeTopicsUpdate | knowledge.topics.update | work_library edit_collection (Personal; topic rename and page moves within the collection) | W |
+| Ask Library | knowledgeRecall / knowledgeRecallApproved | knowledge.recall_estimate / knowledge.recall_approved | work_library ask (Personal; priced approval shows the answer and source links on the card) | A |
+| Delete or settle page | knowledgeDelete / knowledgeSettle | knowledge.delete / knowledge.settle | work_library delete / settle (Personal; approval cards) | A |
 
 ## Factory
 
+Afi's live context reads a connected local Factory through the same queue interface as the Factory page. If another process serves the local Factory and Desk still needs to connect, Afi reports that state and points to Factory setup. Discovery itself adds no connection or grant.
+
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | NONE (factory_floor is floor access, not job write parity) | A |
-| Pause | factoryJobAct(pause) | factory.job_pause | NONE | W |
-| Cancel/retry | factoryJobAct(cancel/retry) | factory.job_cancel / factory.job_retry | NONE | A |
-| Approve gate or publish | factoryJobAct / factoryJobPublishAnyway | job-action RPCs / factory.job_publish_anyway | NONE | A |
-| Edit pipeline or triggers | factoryPipelineCopySet / factoryRoutesSet / factoryAgentFieldAddTrigger | factory pipeline edit RPCs / factory.routes_set / factory.agentfield_add_trigger | NONE | A when changing execution/spend grants |
-| Edit rules or runners | factoryRulesSet / orgAgentRunnerSet | factory.rules_set / org runner RPC | NONE | A |
+| Create or start an issue job | factoryJobFromTask / factoryJobAct | factory.job_create / job-action RPCs | work_factory job_from_task (organization task handoff), create (Backlog and optional new issue), and start (approval); no standalone existing-issue picker | A |
+| Pause | factoryJobAct(hold) | factory.job_pause / hold | work_factory pause (direct, receipt opens job) | W |
+| Resume | factoryJobAct(resume) | Job-action RPC | work_factory resume (approval because work can continue spending) | A |
+| Cancel/retry | factoryJobAct(stop/close/step_rerun/run_again) | Job-action RPCs | work_factory cancel / retry (approval) | A |
+| Approve gate or publish | factoryJobAct / factoryJobPublishAnyway | job-action RPCs / factory.job_publish_anyway | work_factory approve / publish_anyway (Desk approval; live verification follows factory-p2) | A |
+| Edit pipeline or triggers | factoryPipelineCopySet / factoryRoutesSet / factoryAgentFieldAddTrigger | factory pipeline edit RPCs / factory.routes_set / factory.agentfield_add_trigger | work_factory_setup set_pipeline (Factory copy), set_routes and add_trigger (approval); NONE for PR edits, copy clearing or toggling/removing triggers | A for execution changes |
+| Edit rules or runners | factoryRulesSet / orgAgentRunnerSet | factory.rules_set / org runner RPC | work_factory_setup set_rules (three lists), set_runner_org and set_agent_runner (approval); NONE for remaining step policy fields or runner slots | A |
 
 ## Org
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Invite or change roles | orgInviteCopy / org administration | factory.org_invite_create / org member-role RPC | work_first_day_propose (initial invites); org_propose_setup (hosted setup only) | A |
-| Create or update team settings | orgTeamCreate / orgTeamRename / orgTeamAboutSet / orgTeamIntakeSet | factory.team_* | org_propose_setup (setup proposal only) | W/A if routing or spend changes |
-| Add/remove member, set lead or delete team | orgTeamMemberAdd / orgTeamMemberRemove / orgTeamSetLead / orgTeamDelete | factory.team_* | org_propose_setup (setup proposal only) | A |
+| Invite a member | orgInviteCopy | factory.org_invite_create | work_org invite (Desk approval); work_first_day_propose (initial invites); org_propose_setup (hosted setup only) | A |
+| Change an organization member’s role | No Desk control | No organization member-role RPC | NONE; no viewer write path | A |
+| Create or update team settings | orgTeamCreate / orgTeamRename / orgTeamAboutSet / orgTeamIntakeSet | factory.team_* | work_org team_create / team_rename / team_about / team_intake (Desk approval); org_propose_setup (hosted setup) | A |
+| Add/remove member, set lead or delete team | orgTeamMemberAdd / orgTeamMemberRemove / orgTeamSetLead / orgTeamDelete | factory.team_* | work_org team_member_add / team_member_remove / team_lead / team_delete (Desk approval) | A |
 
 ## Settings
 
 | Action | Desk call | Engine endpoint | Afi tool today | Risk |
 |---|---|---|---|---|
-| Models by role | settingsModelsSet / agentsSetModels | settings.models.set / agent model RPCs | NONE | A |
-| Spending caps | factorySpendingSet / agentsBudgetSet | factory.spending_set / agent budget RPC | NONE | A for raises, W for reductions |
-| Appearance | appearanceSet | appearance_set (Tauri; persistence path pending verification) | NONE | W |
-| Autonomy, notifications and AI defaults | autonomySet / notifyPrefsSet / repoAiSet | settings and Tauri preference paths | NONE | A when it changes spending/permission, otherwise W |
+| Models by role | settingsModelsSet / agentsSetModels | settings.models.set / agent model RPCs | work_settings models (Desk approval for Planner / Worker / Checker); NONE for per-agent overrides | A |
+| Spending caps | settingsSet / factorySpendingSet / factorySpendingPatch / agentsBudgetSet | settings.set / factory.spending_set / agent budget RPC | work_settings spending, factory_spending and agent_budget (Desk approvals for personal limits, Factory job, auto-start, weekly and repository daily caps, and per-chat budget) | A |
+| Settings appearance and text size | settingsSet | settings.set | work_settings appearance (Desk, receipt opens Appearance) | W |
+| Afi autonomy | Local Afi settings | Personal home store | work_settings autonomy (Personal Desk approval); NONE for hosted organization permissions | A |
+| Notifications | notifyPrefsSet | notify_prefs_set | work_settings notifications (Desk receipt opens Notifications) | W |
+| Repository AI defaults | repoAiSet | Per-Factory repo_ai.json | work_settings repo_ai (Desk, mode queues a direct write and monthly limit queues after approval; persistence confirmation pending) | W/A |
 
 Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause using synthetic OpenRouter function-call envelopes at the desk tool seam. The fixtures verify dispatch and viewer writes. Native chat still needs a pass to verify model selection, receipt navigation, and open-view refresh. The Personal draft-creation path also has a provider-shaped fixture in desk `88b73d4006`. Desk `3c994bf03b` includes the actions above and verifies sharing with person and team principals, owner exclusion and Private in the tool and approval tests. The desk order tools cover Personal orders. Organization orders use separate server routes. Chat tools cover Personal project chats. General and organization-hosted chat actions still need explicit target resolution and verification through their own viewer paths.
 
@@ -96,8 +103,9 @@ Desk `96c20906b0` exercises task rename, comment, standing-order list, and pause
 
 - Task priority has no field in either task patch contract or control in the task editor. Factory job priority is a different object.
 - Organization removal uses the viewer archive route and can be undone with Bring back. Permanent organization purge has no desk action. Personal deletion is available for empty projects.
-- Task moves support active projects in the same space. Cross-space transfer and filing out of a project use separate native actions.
-- Factory jobs, organization standing orders, and general or hosted chats require their own viewer writes. Chat stop and chat archive/delete remain open.
+- Personal tasks move between projects and the Personal unfiled space through the viewer move actions. Moving across Personal and an organization remains NO because no native task transfer exists (t-afi-task-cross-place).
+- Personal task archive remains NO because the task type, persistence schema and patch have no archive field. Organization task archive uses its existing viewer capability (t-afi-task-personal-archive-store).
+- Organization standing orders and general or hosted chats still need Afi adapters for their viewer writes. Chat stop and chat archive/delete remain open.
 
 ## Native smoke prompts
 
@@ -111,4 +119,14 @@ Run these in a disposable project with its task list and project overview open. 
 
 For organization removal, ask “Remove Old launch from this organization” in a disposable organization project. Check that the card says Archive project and names any running tasks it will stop. Approve it and verify the project leaves the active list. Ask “Bring back Old launch” and verify the receipt opens it.
 
-The task deletion and Library publication approval cards live in the current desktop window session. Project permissions and standing-order resume have desk approval cards. Factory job retry remains pending.
+These approval cards live in the current desktop window session.
+
+## Lane B native smoke prompts
+
+Use a disposable Personal Library, connected Factory and test organization. Keep the target view open while sending each prompt. For each approval, check that the view changes only after pressing its card, and try dismissing a second proposal for the same kind of action.
+
+1. **Library:** “Rename Workshop notes to Workshop plan and accept its learned changes.” Then “Move Catering to the Plans topic” and “Ask the Library how long we hold the venue.” Check the page links and the priced Ask card.
+2. **Factory:** “What’s on the local Factory floor?” Then “Make a Factory job from the sandbox task,” “Pause the sandbox job” and “Resume it.” Verify the direct Pause receipt and the Resume approval. On a job with a pending proof, ask “Show me the approval for this gate.”
+3. **Factory setup:** “Add billing/ to the Factory's protected paths.” Inspect the proposed additions and removals and verify the open Rules view updates after approval.
+4. **Settings:** “Make the app dark and use large text.” Then “Set the Worker model to the model I selected and raise my daily limit to $60.” Check each Settings destination and approval separately.
+5. **Org:** “Propose inviting bo@example.com to Platform.” Then “Create the Growth team, add Bo, and make Bo its lead.” Confirm the intended organization and target on each card.
