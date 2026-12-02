@@ -1149,6 +1149,10 @@ func (h *Handler) pipeline(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	p.StepStats, p.StepStatsDays = h.pipelineStepStats(r, owner+"/"+repo, h.clock()), api.StepStatsWindow
+	if h.authFailed(w, r) {
+		return
+	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`
 		api.Pipeline

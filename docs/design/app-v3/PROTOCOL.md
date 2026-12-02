@@ -5962,3 +5962,12 @@ Entries for hello words added by lane w3. Append below this line only.
 ### big-work3 lane w4
 
 Entries for hello words added by lane w4. Append below this line only.
+- Hello `factory.pipeline_step_stats`: `factory.pipeline` may carry
+  `pipeline.step_stats_days` (30) and `pipeline.step_stats: [{step, runs,
+  passed, failed, cost_usd, median_ms?}]`, sorted by step name. A run is one
+  of that step's records on this repository's jobs the caller may see that
+  ended done or failed in the last 30 days; skipped and running steps are not
+  counted. `passed` counts done, `failed` counts failed, `cost_usd` sums their
+  spend and `median_ms` is the median length of a run's latest round (absent
+  when none kept its start). A factory that predates it leaves both absent;
+  an empty window leaves `step_stats` absent beside `step_stats_days`.
