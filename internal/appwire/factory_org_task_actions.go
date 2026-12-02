@@ -45,6 +45,10 @@ const (
 	// archived true|false on a finished task, by its owner; reads carry
 	// archived_at.
 	FeatureWorkstreamTaskArchive = "workstream_task_archive"
+	// FeatureWorkstreamTaskArchivePersonal: this engine's desk keeps its own
+	// tasks (crates/workstreams), whose update takes archived true|false on a
+	// finished task, by its owner.
+	FeatureWorkstreamTaskArchivePersonal = "workstream_task_archive_personal"
 )
 
 type orgTaskActionParams struct {

@@ -323,6 +323,8 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
+	// The desk keeps Personal tasks locally even when the engine also connects to organizations.
+	hello = withFeature(hello, FeatureWorkstreamTaskArchivePersonal)
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamTasks)
 		hello = withFeature(hello, api.FeatureWorkstreamTaskActivity)
