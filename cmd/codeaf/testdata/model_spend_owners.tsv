@@ -1,6 +1,5 @@
 # Exact production caller inventory. Exceptions are audit debt, not proof of missing charges.
 cmd/codeaf/appknowledge_recall.go:appBackend.KnowledgeRecallApproved:CompleteWithMessages	owner: Personal Library spend ledger (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
-cmd/codeaf/approles_build.go:appBackend.RoleBuild:CompleteWithMessages	owner: role draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/carried.go:wireCompleter.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:consolidateFacts:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:digestTerritory:CompleteWithMessages	exception: untraced terminal helpers
@@ -11,7 +10,7 @@ cmd/codeaf/chat.go:reflectAcrossJobs:CompleteWithMessages	exception: untraced te
 cmd/codeaf/chat.go:repairCraft:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:titleGoal:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:unlockedWhileThinking.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
-cmd/codeaf/factory_afi.go:factoryAfiCompleteAs:CompleteWithinQuote	owner: Afi brief (store Afi quote reservation and settlement) and Afi proposed moves (store.ReserveOrganizeSuggest -> store.SettleOrganizeSuggest), with Factory usage accounting via factoryAIAccounting
+cmd/codeaf/factory_afi.go:factoryQuotedComplete:CompleteWithinQuote	owner: Afi brief (store Afi quote reservation and settlement) Afi proposed moves (store.ReserveOrganizeSuggest -> store.SettleOrganizeSuggest), and organization learning (approved quote and settlement), with Factory usage accounting via factoryAIAccounting
 cmd/codeaf/factory_afi_planning.go:factoryAfiPlanning:CompleteQuotedText	owner: Private planning reservation and settlement (store.ReserveAfiPlanning -> store.SettleAfiPlanning)
 cmd/codeaf/factory_judge.go:factoryAICall:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_scout.go:factoryScoutChat:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
@@ -93,3 +92,4 @@ internal/shaped/shaped.go:repair:CompleteWithMessages	exception: untraced shaped
 internal/subharness/exec_model.go:modelEnv.say:CompleteWithMessages	exception: untraced execution helpers
 internal/subharness/exec_model.go:modelEnv.work:ExecuteToolCallLoop	exception: untraced execution helpers
 internal/factory/serve/org_library_recall.go:Handler.organizationRecallApply:CompleteWithMessages	owner: organization and member spend ledger (provider billing -> store.AddSpend on My space)
+cmd/codeaf/approles_build.go:appBackend.completeDraft:CompleteWithMessages	owner: One-use role or skill draft quote, daily cap and provider QuoteBudget, with usage accounting via factoryAIAccounting

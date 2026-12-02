@@ -262,6 +262,11 @@ var callSiteRoles = map[string]lane.Role{
 	"turn": lane.RoleTalk,
 	// An approved private planning reply belongs to the conversation.
 	"afi_planning": lane.RoleTalk,
+	// The quoted organization jobs return one complete answer.
+	"afi_brief":         lane.RoleAuxiliary,
+	"afi_brief_preview": lane.RoleAuxiliary,
+	"organize_suggest":  lane.RoleAuxiliary,
+	"org_learning":      lane.RoleAuxiliary,
 	// internal/session/checkpoint.go's draft rung: the model that has just spent
 	// the turn, asked on the turn's own transcript for the document a worker will
 	// finish from. It is made with lane.RoleAuxiliary and billed to the turn, and
@@ -398,7 +403,6 @@ var callSiteRoles = map[string]lane.Role{
 	// cmd/codeaf/appfactory_brief_writer.go writes a factory job's brief as an
 	// errand nobody waits on: the page keeps the previous version meanwhile.
 	"brief":      lane.RoleAuxiliary,
-	"afi_brief":  lane.RoleAuxiliary,
 	"role_draft": lane.RoleAuxiliary,
 	"shaper":     lane.RoleAuxiliary,
 	"intake":     lane.RoleAuxiliary,

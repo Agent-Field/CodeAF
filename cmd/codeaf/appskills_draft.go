@@ -81,7 +81,7 @@ func (b *appBackend) SkillDraft(p appwire.RoleBuildApproval) (appwire.SkillDraft
 	if b.isClosing() {
 		return appwire.SkillDraftResult{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
 	}
-	response, model, usd, err := b.runDraft(p.Estimate, "skill", "skill draft")
+	response, model, usd, err := b.completeDraft(p.Estimate, "skill", "skill draft")
 	if err != nil {
 		return appwire.SkillDraftResult{}, err
 	}

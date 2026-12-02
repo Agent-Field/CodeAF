@@ -26,8 +26,9 @@ package tui3
 // a name and a reason rather than a bare pair of event kinds.
 
 import (
-	"os"
-	"regexp"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"sort"
 	"strings"
 	"testing"
@@ -183,6 +184,21 @@ var salienceTable = []salienceCase{
 		Compaction: &session.CompactionFact{Seq: 1, TokensBefore: 120000}}},
 	{name: "EventSummaryFailed", ev: session.Event{Kind: session.EventSummaryFailed,
 		Compaction: &session.CompactionFact{Seq: 1, Failed: session.SummaryFailedError}}},
+	{name: "EventKeepRunning", chatOnly: "the command's continuation needs the person to answer",
+		ev: session.Event{Kind: session.EventKeepRunning, Keep: &session.KeepNotice{ID: 1, Name: "Preview server"}}},
+	{name: "EventRenderUpdate", ev: session.Event{Kind: session.EventRenderUpdate, Render: &session.RenderRecord{ID: "render", Kind: "video"}}},
+	{name: "EventMediaUpdate", ev: session.Event{Kind: session.EventMediaUpdate, Media: &session.MediaChange{ID: "media"}}},
+	{name: "EventArtifactUpdate", ev: session.Event{Kind: session.EventArtifactUpdate, Artifact: &session.ArtifactChange{ID: "artifact", Kind: "markdown"}}},
+	{name: "EventFactoryProposal", ev: session.Event{Kind: session.EventFactoryProposal, Factory: &session.FactoryNotice{ID: "proposal", Title: "Fix export"}}},
+	{name: "EventFactoryAdded", ev: session.Event{Kind: session.EventFactoryAdded, Factory: &session.FactoryNotice{Item: 1, Title: "Fix export"}}},
+	{name: "EventRecipeProposal", ev: session.Event{Kind: session.EventRecipeProposal, Recipe: &session.RecipeNotice{ID: "proposal", Repo: "app/site", Policy: "Preserve URLs"}}},
+	{name: "EventRecipeBanked", ev: session.Event{Kind: session.EventRecipeBanked, Recipe: &session.RecipeNotice{Repo: "app/site", Policy: "Preserve URLs"}}},
+	{name: "EventItemProposal", ev: session.Event{Kind: session.EventItemProposal, FactoryItem: &session.ItemNotice{ID: "proposal", Item: 1, Ref: "#1", Note: "Keep old URLs"}}},
+	{name: "EventItemChanged", ev: session.Event{Kind: session.EventItemChanged, FactoryItem: &session.ItemNotice{Item: 1, Ref: "#1", Note: "Keep old URLs"}}},
+	{name: "EventCloseContinued", ev: session.Event{Kind: session.EventCloseContinued, Text: "close-note"}},
+	{name: "EventConsentAllowed", ev: session.Event{Kind: session.EventConsentAllowed, Tool: "read", Rule: "saved read rule"}},
+	{name: "EventModelIdentity", ev: session.Event{Kind: session.EventModelIdentity, ModelIdentity: &session.ModelIdentity{Epoch: "run", Revision: 1, Active: "test/model"}}},
+	{name: "EventModelAvailability", ev: session.Event{Kind: session.EventModelAvailability, Availability: &session.ModelAvailability{Model: "test/model", State: "unavailable"}}},
 	{name: "EventChatStart", chatOnly: "only interactive conversations request new chats; task workers carry no start_chat tool",
 		ev: session.Event{Kind: session.EventChatStart}},
 	{name: "EventQuestionDiscussion", chatOnly: "a clarification belongs to the person's pending decision and arrives on the conversation's question subscription",
@@ -241,30 +257,34 @@ func TestEveryEventKindIsInTheSalienceTable(t *testing.T) {
 // block, read off the source.
 func declaredEventKinds(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile("../session/session.go")
+	file, err := parser.ParseFile(token.NewFileSet(), "../session/session.go", nil, 0)
 	if err != nil {
 		t.Fatalf("reading the engine's event list: %v", err)
 	}
-	body := string(raw)
-	start := strings.Index(body, "EventTextDelta EventKind = iota")
-	if start < 0 {
-		t.Fatal("internal/session/session.go no longer opens its event const block with " +
-			"EventTextDelta; this test reads that block and has to be pointed at the new one")
+	for _, decl := range file.Decls {
+		block, ok := decl.(*ast.GenDecl)
+		if !ok || block.Tok != token.CONST || len(block.Specs) == 0 {
+			continue
+		}
+		first := block.Specs[0].(*ast.ValueSpec)
+		if first.Names[0].Name != "EventTextDelta" {
+			continue
+		}
+		var out []string
+		for _, spec := range block.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				if strings.HasPrefix(name.Name, "Event") {
+					out = append(out, name.Name)
+				}
+			}
+		}
+		if len(out) < 20 {
+			t.Fatalf("only %d event kinds were read out of internal/session", len(out))
+		}
+		return out
 	}
-	end := strings.Index(body[start:], "\n)\n")
-	if end < 0 {
-		t.Fatal("the engine's event const block has no end")
-	}
-	line := regexp.MustCompile(`(?m)^\tEvent[A-Za-z]+ ?(?:EventKind = iota)?$`)
-	var out []string
-	for _, m := range line.FindAllString(body[start-len("\tEventTextDelta EventKind = iota")+len("\t"):start+end], -1) {
-		out = append(out, strings.Fields(m)[0])
-	}
-	if len(out) < 20 {
-		t.Fatalf("only %d event kinds were read out of internal/session; the scan is broken, "+
-			"not the engine", len(out))
-	}
-	return out
+	t.Fatal("internal/session/session.go has no EventTextDelta const block")
+	return nil
 }
 
 func contains(all []string, one string) bool {

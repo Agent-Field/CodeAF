@@ -710,7 +710,7 @@ func assertComparableProviderConfig(t *testing.T, got, want provider.Config) {
 	gotValue, wantValue := reflect.ValueOf(got), reflect.ValueOf(want)
 	for index := 0; index < typeOf.NumField(); index++ {
 		field := typeOf.Field(index)
-		if !field.Type.Comparable() {
+		if !field.IsExported() || !field.Type.Comparable() {
 			continue
 		}
 		if !reflect.DeepEqual(gotValue.Field(index).Interface(), wantValue.Field(index).Interface()) {

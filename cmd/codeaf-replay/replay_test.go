@@ -362,6 +362,9 @@ func tagsTheBuildWrites(t *testing.T) map[string]string {
 					found[word] = path
 					return true
 				}
+				if path == "cmd/codeaf/factory_afi.go" && source(t, call.Args[1]) == "tag" {
+					return true // Collected at the two quoted send entry points below.
+				}
 				spelling := source(t, call.Args[1])
 				derived, known := derivedTags[spelling]
 				if !known {
@@ -370,6 +373,20 @@ func tagsTheBuildWrites(t *testing.T) map[string]string {
 					return true
 				}
 				derived(func(tag, where string) { found[tag] = where })
+			case "factoryAfiWrite", "factoryQuotedComplete":
+				method := methodName(call.Fun)
+				index := 3
+				if method == "factoryAfiWrite" {
+					index = 5
+				}
+				if path == "cmd/codeaf/factory_afi.go" && method == "factoryQuotedComplete" && source(t, call.Args[index]) == "tag" {
+					return true // The tag was supplied to factoryAfiWrite.
+				}
+				if word, literal := stringLiteral(call.Args[index]); literal {
+					found[word] = path
+				} else {
+					t.Errorf("%s passes a nonliteral quoted-send tag to %s", path, method)
+				}
 			case "completeWithModel", "completeWithNamedModel":
 				// THE DOOR IS WHERE internal/session'S TAGS ARE STATED NOW. Its
 				// second argument is a [session.callPurpose], and it reaches

@@ -61,6 +61,7 @@ func billingProbe(ctx context.Context) (context.Context, *ServedEndpoint, func()
 func TestABoundDoorBillsItsAnswerAsItsOwnRoad(t *testing.T) {
 	server := pricedServer(t)
 	plan := IncludedDoorFact("z-ai", "coding-plan")
+	plan.Provider = "127.0.0.1"
 	client, err := NewClient(Config{
 		APIKey: "k", BaseURL: server.URL, Model: "m/x", Direct: true,
 		HTTPClient: server.Client(), Billing: plan,
@@ -107,7 +108,7 @@ func TestAnOverflowAnswerIsMeteredWhateverTheDoorSays(t *testing.T) {
 	if _, err := client.CompleteWithMessages(ctx, userMessages("hello")); err != nil {
 		t.Fatal(err)
 	}
-	want := BillingFact{Kind: BillingMetered, Basis: "overflow:pay-as-you-go"}
+	want := BillingFact{Kind: BillingMetered, Basis: "overflow:pay-as-you-go", Provider: "127.0.0.1"}
 	if got := billed(); len(got) != 1 || got[0].Billing != want {
 		t.Fatalf("billed = %+v, want one answer on %+v", got, want)
 	}
@@ -157,6 +158,7 @@ func TestALateReceiptKeepsTheRoadItsAttemptWentOutOn(t *testing.T) {
 	client.config.Billing = IncludedDoorFact("openrouter", "plan")
 	releaseOnce.Do(func() { close(releaseReceipt) })
 	result := receiptResult(t, results)
+	road.Provider = "127.0.0.1"
 	if !result.Found || result.Cost != 0.41 || result.Billing != road {
 		t.Fatalf("reconciled = %+v, want the $0.41 receipt on %+v", result, road)
 	}
@@ -177,6 +179,7 @@ func TestAnUnstatedRoadIsNeverIncluded(t *testing.T) {
 		}
 	}
 	plan := IncludedDoorFact("z-ai", "coding-plan")
+	plan.Provider = "127.0.0.1"
 	meter := MeteredDoorFact("z-ai", "metered")
 	unknown := BillingFact{Kind: BillingUnknown}
 	for _, fold := range []struct{ a, b, want BillingFact }{

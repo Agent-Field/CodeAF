@@ -214,7 +214,7 @@ func TestAppSearchJobs(t *testing.T) {
 		}
 		for _, name := range []string{"Hit", "HitGroup"} {
 			kinds := schema.Defs[name].Properties["kind"].Enum
-			if strings.Join(kinds, ",") != "agent,crew,task,message,job" {
+			if strings.Join(kinds, ",") != "agent,crew,task,message,job,person,workstream,library_page" {
 				t.Fatalf("%s kind enum: %v", name, kinds)
 			}
 		}
