@@ -5972,3 +5972,11 @@ Organization Library links (hello `org.library.links`, L02). Each
 Markdown links. An organization page is kept as its author wrote it and has no
 learning state; the Pages table's state column stays Personal-only. Personal
 heads carry `links` under `knowledge.heads_links`.
+
+Organization Library folders and review (hello `org.library.folders`, L02).
+Each `factory.org_library` page carries `collection?`, `reviewed_by?` and
+`reviewed_at?`; the list answers `collections[]`, every collection in use,
+sorted. `factory.org_library_set` takes `collection` (a name of at most 80
+characters without slashes; `""` unfiles) and `reviewed` (true marks the words
+reviewed by the caller, false clears it), changeable people only. A change to
+a page's words clears its review. Conflicts between pages are not tracked.

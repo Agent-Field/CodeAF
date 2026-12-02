@@ -32,6 +32,11 @@ const FeatureOrgLibrary = "org_library"
 // FeatureOrgLibraryLinks advertises links on organization Library pages.
 const FeatureOrgLibraryLinks = "org.library.links"
 
+// FeatureOrgLibraryFolders advertises collections and review state on
+// organization Library pages: factory.org_library_set takes collection and
+// reviewed, and factory.org_library answers collections[].
+const FeatureOrgLibraryFolders = "org.library.folders"
+
 // OrgLibraryPageParams names one page.
 type OrgLibraryPageParams struct {
 	OrgConn
@@ -54,6 +59,10 @@ type OrgLibrarySetParams struct {
 	Page  string  `json:"page"`
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// Collection files the page ("" unfiles it); Reviewed marks its words
+	// reviewed by the caller, or clears that (hello org.library.folders).
+	Collection *string `json:"collection,omitempty"`
+	Reviewed   *bool   `json:"reviewed,omitempty"`
 }
 
 func orgLibraryPath(page string) (string, error) {
@@ -71,6 +80,7 @@ func withFactoryOrgLibraryFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgLibrary)
 		hello = withFeature(hello, FeatureOrgLibraryLinks)
+		hello = withFeature(hello, FeatureOrgLibraryFolders)
 		hello = withFeature(hello, FeatureOrgLibraryQuestions)
 		hello = withFeature(hello, FeatureOrgSkillsCatalog)
 		hello = withFeature(hello, FeatureOrgSkillsRead)
@@ -104,15 +114,21 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		body := map[string]*string{}
+		body := map[string]any{}
 		if p.Title != nil {
 			body["title"] = p.Title
 		}
 		if p.Body != nil {
 			body["body"] = p.Body
 		}
+		if p.Collection != nil {
+			body["collection"] = p.Collection
+		}
+		if p.Reviewed != nil {
+			body["reviewed"] = p.Reviewed
+		}
 		if len(body) == 0 {
-			return OrgRequest{}, Errorf(CodeBadParams, "send title or body")
+			return OrgRequest{}, Errorf(CodeBadParams, "send title, body, collection or reviewed")
 		}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: body}, nil
 	})

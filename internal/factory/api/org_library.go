@@ -42,11 +42,21 @@ type OrgLibraryPage struct {
 	// org.library.links); an organization page is kept as its author wrote it,
 	// so it has no learning state.
 	Links int `json:"links"`
+	// Collection, ReviewedBy and ReviewedAt are the page's folder and who last
+	// marked its words reviewed (hello org.library.folders).
+	Collection string `json:"collection,omitempty"`
+	ReviewedBy string `json:"reviewed_by,omitempty"`
+	ReviewedAt string `json:"reviewed_at,omitempty"`
 }
+
+// OrgLibraryCollectionMost is a collection's name, in characters.
+const OrgLibraryCollectionMost = 80
 
 // OrgLibraryList is GET /v1/library.
 type OrgLibraryList struct {
 	Pages []OrgLibraryPage `json:"pages"`
+	// Collections is every collection a page is filed under, sorted.
+	Collections []string `json:"collections"`
 }
 
 // OrgLibraryNew is POST /v1/library. With FromWorkstream and FromFile, the
@@ -62,4 +72,8 @@ type OrgLibraryNew struct {
 type OrgLibraryPatch struct {
 	Title *string `json:"title,omitempty"`
 	Body  *string `json:"body,omitempty"`
+	// Collection files the page ("" unfiles it); Reviewed marks its words
+	// reviewed by the caller, or clears that.
+	Collection *string `json:"collection,omitempty"`
+	Reviewed   *bool   `json:"reviewed,omitempty"`
 }

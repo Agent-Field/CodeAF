@@ -29,6 +29,13 @@ type OrgLibraryPage struct {
 	From      *OrgLibraryFrom `json:"from,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	// Collection is the folder a changeable person filed it under; empty is
+	// unfiled.
+	Collection string `json:"collection,omitempty"`
+	// ReviewedBy and ReviewedAt say who last marked the words reviewed; a
+	// change to the words clears them.
+	ReviewedBy string     `json:"reviewed_by,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 }
 
 // OrgLibraryFrom is where a Library page was added from.
