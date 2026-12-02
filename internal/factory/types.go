@@ -861,6 +861,10 @@ type Item struct {
 	// be kept when the job's rules are read after the clone (run.settledCap).
 	CapChosen  bool           `json:",omitempty"`
 	ModelQuote *JobModelQuote `json:",omitempty"`
+	// RunnerTime is the wall time runners held the job, per machine
+	// ([AddRunnerTime]); absent for a job no hold of has ended since the
+	// factory began recording it.
+	RunnerTime []RunnerTime `json:",omitempty"`
 
 	// Assignee is the forge's person; Taker and Starter keep the person who
 	// took or started otherwise unassigned work. Author is never ownership:

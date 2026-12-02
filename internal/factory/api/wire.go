@@ -802,7 +802,11 @@ type Job struct {
 	// the job page brings its Merge card up anew; absent when never
 	// re-offered. Hello word `factory.job_merge_offered`.
 	MergeOfferedAt *time.Time `json:"merge_offered_at,omitempty"`
-	Desk           *JobDesk   `json:"desk,omitempty"`
+	// RunnerTime is the wall time runners held the job, per machine
+	// [{machine?, seconds}], each hold counted once it ended; absent when none
+	// has. Hello word `factory.job_runner_time`.
+	RunnerTime []factory.RunnerTime `json:"runner_time,omitempty"`
+	Desk       *JobDesk             `json:"desk,omitempty"`
 	// Can is computed for the caller. It is not stored on the job.
 	Can Can `json:"can"`
 }

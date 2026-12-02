@@ -59,6 +59,7 @@ func jobFacts(j *Job, it factory.Item) {
 	}
 	j.Labels = factory.JobLabels(it)
 	j.RepoURL = factory.RepoURL(it)
+	j.RunnerTime = slices.Clone(it.RunnerTime)
 	if rule := it.Route; rule != "" {
 		j.Route = &JobRoute{Rule: rule}
 		if a, ok := it.Judged[rule]; ok {

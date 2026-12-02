@@ -3258,7 +3258,7 @@ first two segments (`"internal/factory/"`), and a file directly inside one is
 the container (`"internal/"`). Every response that carries the job says the
 same area. It is absent when the job changed no file or only files at the root.
 
-### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`)
+### Factory job facts (`factory.job_source`, `factory.job_steps`, `factory.job_runs_on`, `factory.job_merge_offered`, `factory.job_approver_path`, `factory.job_runner_time`)
 
 Each fact below is computed once in the engine (`internal/factory`) and sent on
 every job of `factory.queue` and on `factory.job`; a client draws it and never
@@ -3312,6 +3312,14 @@ them, which reads as unknown.
   (`factory.approver_paths`). The desk says "waiting on @priya for ledger/"
   from it and never matches paths itself. Absent when the step's own `who`
   applies, and whenever `approver` is absent.
+- `factory.job_runner_time`: `runner_time: [{machine?, seconds}]` is the wall
+  time runners held the job, one row per runner machine (`machine` as it
+  registered, absent when it gave none). Each hold counts once it ends, from
+  when it began to when it ended, or, for a hold that lapsed, to when its
+  runner was last recorded as heard; a hold still running is not counted yet,
+  and a stop-only hold counts nothing. Absent for a job none of whose holds
+  has ended since the factory began recording it. It is time only: no price
+  rides on it, and a client never multiplies it by a rate of its own.
 
 ### Factory job page details
 

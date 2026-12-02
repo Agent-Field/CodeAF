@@ -38,6 +38,12 @@ const FeatureFactoryJobMergeOffered = "factory.job_merge_offered"
 // matching paths itself. Absent when the step's own who applies.
 const FeatureFactoryJobApproverPath = "factory.job_approver_path"
 
+// FeatureFactoryJobRunnerTime is announced when a job carries runner_time
+// [{machine?, seconds}]: the wall time runners held it, per machine, each hold
+// counted once it ended. Absent for a job none of whose holds has ended since
+// the factory began recording it. No price rides on it.
+const FeatureFactoryJobRunnerTime = "factory.job_runner_time"
+
 // FeatureFactoryJobRunnerSlot is announced when a job's read carries
 // runner_slot beside runner: which slot of that computer holds the job
 // ("Runs on build-02 · slot 3"). Absent when the worker never said.
@@ -51,6 +57,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobMergeOffered)
 		hello = withFeature(hello, FeatureFactoryJobApproverPath)
 		hello = withFeature(hello, FeatureFactoryJobRunnerSlot)
+		hello = withFeature(hello, FeatureFactoryJobRunnerTime)
 	}
 	return hello
 }

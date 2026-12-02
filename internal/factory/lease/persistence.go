@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -33,6 +34,65 @@ type document struct {
 	// Stopped keeps the last lease revoked by a person's Stop for each worker
 	// until its next pull, so an expired or lost hold is never mistaken for Stop.
 	Stopped map[string]string `json:"stopped,omitempty"`
+	// track follows the holds across the writes of one locked change, so a
+	// hold that leaves the file is counted as runner time once.
+	track *holdTrack
+}
+
+// holdTrack is the holds as last written, and the holds that left since.
+type holdTrack struct {
+	was   []Lease
+	ended []Lease
+}
+
+// holdKey names one hold: its id, or for an older one its job and start.
+func holdKey(l Lease) string {
+	if l.ID != "" {
+		return l.ID
+	}
+	return fmt.Sprintf("%d@%s", l.Job, l.Since.Format(time.RFC3339Nano))
+}
+
+// noteWritten records the holds in written that ended since the last write.
+func (t *holdTrack) noteWritten(written []Lease) {
+	if t == nil {
+		return
+	}
+	still := make(map[string]bool, len(written))
+	for _, l := range written {
+		still[holdKey(l)] = true
+	}
+	for _, l := range t.was {
+		if !still[holdKey(l)] {
+			t.ended = append(t.ended, l)
+		}
+	}
+	t.was = slices.Clone(written)
+}
+
+// countRunnerTime puts each ended hold's wall time on its job: from its start
+// to now while it was still live, else to when its runner was last heard. A
+// stop-only hold runs nothing and is not counted. A job that is gone keeps
+// nothing, and a write that fails loses only that span: runner time is a
+// record, never a reason to refuse the lease change it follows.
+func (d *Desk) countRunnerTime(ended []Lease, now time.Time) {
+	for _, held := range ended {
+		if held.StopOnly || held.Since.IsZero() {
+			continue
+		}
+		until := now
+		if !held.live(now) {
+			until = held.HeartbeatAt
+		}
+		span := until.Sub(held.Since)
+		if span <= 0 {
+			continue
+		}
+		_ = d.store.Annotate(held.Job, func(it *factory.Item) error {
+			factory.AddRunnerTime(it, held.Machine, span)
+			return nil
+		})
+	}
 }
 
 // File is the shared document's name beside the factory's numbered job files.
@@ -81,7 +141,11 @@ func (d *Desk) locked(change func(*document, time.Time) error) error {
 	if err != nil {
 		return err
 	}
-	return change(&doc, d.now())
+	doc.track = &holdTrack{was: slices.Clone(doc.Leases)}
+	now := d.now()
+	err = change(&doc, now)
+	d.countRunnerTime(doc.track.ended, now)
+	return err
 }
 
 func (d *Desk) read() (document, error) {
@@ -131,7 +195,11 @@ func (d *Desk) write(doc document) error {
 	if write == nil {
 		write = writeAtomic
 	}
-	return write(d.Path(), append(data, '\n'))
+	if err := write(d.Path(), append(data, '\n')); err != nil {
+		return err
+	}
+	doc.track.noteWritten(doc.Leases)
+	return nil
 }
 
 // writeAtomic publishes a complete synced document; a partial write can never
