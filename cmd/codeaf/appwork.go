@@ -1167,7 +1167,7 @@ func appQuickOf(agent string, view session.AppQuickTaskView, conflict []string) 
 	n, _ := strconv.ParseUint(view.ID, 10, 64)
 	quick := appwire.Quick{ID: appTaskID(agent, n), Agent: agent, Title: view.Title, Files: []appwire.FileChange{}}
 	for _, file := range view.Files {
-		quick.Files = append(quick.Files, appwire.FileChange{Path: file.Path, Add: file.Added, Del: file.Removed})
+		quick.Files = append(quick.Files, appwire.FileChange{Path: file.Path, Add: file.Added, Del: file.Removed, Change: file.Change})
 	}
 	switch view.State {
 	case "running":

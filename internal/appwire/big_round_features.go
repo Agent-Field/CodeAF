@@ -8,9 +8,13 @@ package appwire
 // base_commit: what the task's branch was cut from.
 const FeatureTaskBaseBranch = "tasks.base_branch"
 
+// FeatureFileChangeKind names an engine whose file rows can carry change.
+const FeatureFileChangeKind = "tasks.file_change_kind"
+
 func withBigRoundFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Worker); ok {
 		hello = withFeature(hello, FeatureTaskBaseBranch)
+		hello = withFeature(hello, FeatureFileChangeKind)
 	}
 	return hello
 }
