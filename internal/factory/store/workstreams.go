@@ -196,6 +196,10 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
+	if err := addIdentityLinkIndexes(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
+	}
 	if err := addWorkstreamJobEffectsAdmitted(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
@@ -931,6 +935,12 @@ func (st *Store) WorkstreamSpend() (map[string]float64, error) {
 	return out, rows.Err()
 }
 
+const (
+	workstreamSpendSinceSQL = `SELECT ws, sum(usd) FROM spend WHERE at >= ? GROUP BY ws`
+	workstreamMonthSpendSQL = `SELECT coalesce(sum(usd), 0) FROM spend WHERE at >= ? AND at < ?`
+	projectMonthSpendSQL    = `SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND at >= ? AND at < ?`
+)
+
 // WorkstreamSpendSince is what every workstream has spent from since on
 // (an RFC 3339 time, compared as kept: every post is written in UTC), by id;
 // one with none posted is absent. A person's space reads its month with it.
@@ -940,7 +950,7 @@ func (st *Store) WorkstreamSpendSince(since string) (map[string]float64, error) 
 	if err != nil || db == nil {
 		return out, err
 	}
-	rows, err := db.Query(`SELECT ws, sum(usd) FROM spend WHERE at >= ? GROUP BY ws`, since)
+	rows, err := db.Query(workstreamSpendSinceSQL, since)
 	if err != nil {
 		return nil, err
 	}
@@ -966,7 +976,7 @@ func (st *Store) WorkstreamMonthSpend(now time.Time) (float64, error) {
 	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var usd float64
-	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE at >= ? AND at < ?`,
+	err = db.QueryRow(workstreamMonthSpendSQL,
 		start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }
@@ -981,7 +991,7 @@ func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
 	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var usd float64
-	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND at >= ? AND at < ?`,
+	err = db.QueryRow(projectMonthSpendSQL,
 		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }
