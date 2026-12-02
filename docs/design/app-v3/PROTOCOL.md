@@ -5880,7 +5880,8 @@ and an absent field means unknown.
   agent turns. Memory expiry is honoured. It reads at most 200 chats and
   returns at most 50 hits. To open a hit, use the existing anchor read
   (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
-  people shared with the caller are not searched.
+  people shared with the caller by name are searched too, and each hit from
+  one carries `owner`, the handle that owns the chat.
 - `skills.personal_file_sizes`: `skills.personal_read` carries
   `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
 - `settings.follow_focus`: `settings.get` carries `follow_focus` (default
@@ -5919,3 +5920,13 @@ and an absent field means unknown.
 - `skills.uses`: `skills.personal_read` carries `uses: {count, recent:
   [{chat, at}]}`. A use is a turn that carried the skill, recorded from this
   build on.
+- `org.chat_people`: `org.chat_people {factory, chat}` returns
+  `{people: [{handle, name?, avatar_url?, role, owner?}]}`: the chat's owner
+  and each person a share or live grant names, team members included, as
+  they are now. An org-wide grant adds no one. Only someone who can see the
+  chat may ask. Server route: `GET /v1/resources/{kind}/{id}/people`.
+- `org.chat_mentions`: `org.chat_mention {factory, chat, message, mentions}`
+  tells each named handle once per `message` id that they were named in that
+  chat. It answers `{told, already, skipped}`. A person who cannot see the
+  chat is skipped, never told. The notice carries `chat`. Server route:
+  `POST /v1/resources/chat/{id}/mentions`.
