@@ -182,8 +182,8 @@ func checkCheckWords(i int, op EditOp) *EditError {
 	if op.Kind == nil || *op.Kind != string(factory.StageCheck) {
 		return nil
 	}
-	if (op.Effort != nil && *op.Effort != "") || (op.Fanout != nil && *op.Fanout != "") {
-		return refuseEdit(EditBadValue, i, "a check runs a command, not a model; it takes no effort or fanout")
+	if (op.Effort != nil && *op.Effort != "") || (op.Fanout != nil && *op.Fanout != "") || (op.Model != nil && *op.Model != "") {
+		return refuseEdit(EditBadValue, i, "a check runs a command, not a model; it takes no effort, model or fanout")
 	}
 	if op.Until != nil {
 		if _, free := mechanicalUntil(*op.Until); free {
@@ -208,8 +208,8 @@ func checkAgentFieldWords(i int, op *EditOp) *EditError {
 		return refuseEdit(EditBadValue, i, "an agentfield step names its reasoner as node.reasoner: %s", err.Error())
 	}
 	op.Prompt = &target
-	if op.Until != nil || op.Max != nil || (op.Effort != nil && *op.Effort != "") || (op.Fanout != nil && *op.Fanout != "") {
-		return refuseEdit(EditBadValue, i, "an agentfield step runs a reasoner, not a model; it takes no until, max, effort or fanout")
+	if op.Until != nil || op.Max != nil || (op.Effort != nil && *op.Effort != "") || (op.Fanout != nil && *op.Fanout != "") || (op.Model != nil && *op.Model != "") {
+		return refuseEdit(EditBadValue, i, "an agentfield step runs a reasoner, not a model; it takes no until, max, effort, model or fanout")
 	}
 	if len(op.Input) > 40 {
 		return refuseEdit(EditTooLarge, i, "an agentfield step's input names at most 40 fields")
@@ -256,8 +256,8 @@ func checkGateWords(i int, op EditOp) (EditOp, *EditError) {
 		}
 		op.Pass = &w
 	}
-	if op.Until != nil || op.Max != nil || (op.Effort != nil && *op.Effort != "") || (op.Fanout != nil && *op.Fanout != "") {
-		return op, refuseEdit(EditBadValue, i, "a gate is a person; it takes no until, rounds, effort or fanout")
+	if op.Until != nil || op.Max != nil || (op.Effort != nil && *op.Effort != "") || (op.Fanout != nil && *op.Fanout != "") || (op.Model != nil && *op.Model != "") {
+		return op, refuseEdit(EditBadValue, i, "a gate is a person; it takes no until, rounds, effort, model or fanout")
 	}
 	if op.Who == nil {
 		return op, nil
@@ -271,7 +271,7 @@ func checkGateWords(i int, op EditOp) (EditOp, *EditError) {
 }
 
 func stepFieldsNamed(op EditOp) bool {
-	return op.Label != nil || op.Prompt != nil || op.Until != nil || op.Max != nil || op.When != nil || op.Effort != nil || op.Fanout != nil
+	return op.Label != nil || op.Prompt != nil || op.Until != nil || op.Max != nil || op.When != nil || op.Effort != nil || op.Model != nil || op.Fanout != nil
 }
 
 // structure applies one structural edit to its pipeline's list. A pipeline row

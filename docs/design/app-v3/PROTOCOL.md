@@ -2532,6 +2532,14 @@ anything is made. `setup.secret` is never filled: AgentField reads a source's
 secret from its own environment variable and never hands one back. A refusal
 of either add never quotes the `config` it was sent.
 
+**A pipeline step's model.** `factory.pipeline_edit_model` in hello features
+says `factory.pipeline_preview` takes `model` on a `set_step` or `add_step` of a
+chat step: one model id (no spaces, at most 200 characters), or `""` to clear
+it. A check, gate or agentfield step refuses it (`bad_value`). It writes the
+file key `model:` (`factory.step_model`), a runtime key, so it is taken only for
+a file its factory attested. The source's steps and a preview's step values
+carry `model`, and a step change lists `model` among its fields.
+
 **A pipeline step that runs on AgentField.** `factory.pipeline_edit_agentfield`
 in hello features says `factory.pipeline_preview` takes an `add_step` of
 `kind: "agentfield"`: `prompt` is the reasoner, `node.reasoner`, and the

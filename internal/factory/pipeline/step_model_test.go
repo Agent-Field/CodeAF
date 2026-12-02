@@ -65,3 +65,26 @@ steps:
 		t.Fatalf("the job's pick must win: %+v", c)
 	}
 }
+
+// A PERSON SETS A CHAT STEP'S MODEL IN AN EDIT, and clears it with "". A check
+// runs no model and an id with a space is not one.
+func TestAnEditSetsAChatStepsModel(t *testing.T) {
+	got := mustApply(t, editBase, EditOp{Op: OpSetStep, Name: "plan", Model: s("anthropic/claude-sonnet-4.5")})
+	if !strings.Contains(got.Text, "model: anthropic/claude-sonnet-4.5") {
+		t.Fatalf("%s", got.Text)
+	}
+	if len(got.Steps) != 1 || got.Steps[0].After.Model != "anthropic/claude-sonnet-4.5" || len(got.Steps[0].Fields) != 1 || got.Steps[0].Fields[0] != "model" {
+		t.Fatalf("%+v", got.Steps)
+	}
+	cleared := mustApply(t, got.Text, EditOp{Op: OpSetStep, Name: "plan", Model: s("")})
+	if strings.Contains(cleared.Text, "model:") {
+		t.Fatalf("%s", cleared.Text)
+	}
+	if e := refusal(t, editBase, EditOp{Op: OpSetStep, Name: "plan", Model: s("two words")}); e.Code != EditBadValue {
+		t.Fatalf("%+v", e)
+	}
+	withCheck := strings.Replace(editBase, "  lint-pass:\n    prompt: run the linter\n", "  lint-pass:\n    kind: check\n    prompt: make lint\n", 1)
+	if e := refusal(t, withCheck, EditOp{Op: OpSetStep, Name: "lint-pass", Model: s("a/b")}); e.Code != EditBadValue {
+		t.Fatalf("%+v", e)
+	}
+}

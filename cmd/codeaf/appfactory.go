@@ -928,6 +928,11 @@ func (b *appBackend) PipelineApproverEdits() {}
 // factory.pipeline_edit_pass.
 func (b *appBackend) PipelinePassEdits() {}
 
+// PipelineModelEdits marks this backend as one whose preview applies model
+// on a chat step, which is what lets hello announce
+// factory.pipeline_edit_model.
+func (b *appBackend) PipelineModelEdits() {}
+
 // PipelineAdaptKindEdits marks this backend as one whose preview applies
 // set_adapt for one pipeline and whose source carries each pipeline's word.
 func (b *appBackend) PipelineAdaptKindEdits() {}

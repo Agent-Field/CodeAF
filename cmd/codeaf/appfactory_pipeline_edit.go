@@ -477,16 +477,16 @@ func (*appBackend) PipelineLabelEdits() {}
 func (*appBackend) PipelineTestBaseline() {}
 
 func pipelineStepValues(v pipeline.StepView) appwire.FactoryPipelineStepValues {
-	return appwire.FactoryPipelineStepValues{Label: v.Label, Prompt: v.Prompt, Until: v.Until, Max: v.Max, When: v.When, Effort: v.Effort, Fanout: v.Fanout}
+	return appwire.FactoryPipelineStepValues{Label: v.Label, Prompt: v.Prompt, Until: v.Until, Max: v.Max, When: v.When, Effort: v.Effort, Model: v.Model, Fanout: v.Fanout}
 }
 
-// firstRuntimeEdit is the position of the first edit that names when, effort or
-// fanout, adds a step of a kind other than chat (it writes `kind`), or sets
+// firstRuntimeEdit is the position of the first edit that names when, effort,
+// model or fanout, adds a step of a kind other than chat (it writes `kind`), or sets
 // adapt for one pipeline (it writes `adapt:` as a map), or -1. An explicit empty value counts: clearing a word is a runtime
 // edit too, and so does an add_step that spells one for the step it adds.
 func firstRuntimeEdit(edits []appwire.FactoryPipelineEdit) int {
 	for i, e := range edits {
-		if e.When != nil || e.Effort != nil || e.Fanout != nil || (e.Kind != nil && *e.Kind != "" && *e.Kind != "chat") || (e.Who != nil && *e.Who != "") || (e.Op == appwire.PipelineEditSetAdapt && e.Pipeline != "") {
+		if e.When != nil || e.Effort != nil || e.Model != nil || e.Fanout != nil || (e.Kind != nil && *e.Kind != "" && *e.Kind != "chat") || (e.Who != nil && *e.Who != "") || (e.Op == appwire.PipelineEditSetAdapt && e.Pipeline != "") {
 			return i
 		}
 	}
