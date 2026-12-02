@@ -288,7 +288,10 @@ func TestScenarioProofTakenAsItStandsCanBePublished(t *testing.T) {
 				if len(it.Proof) != 2 || it.Proof[1].OK {
 					t.Fatalf("the sheet lost the claim that was not shown: %+v\n%s", it.Proof, s.Story())
 				}
-				if got := s.Delegate.ran(); !slices.Equal(got, []string{"write#1", "proof#1", "proof#2", "proof#3"}) {
+				// The second round showed no more than the first on an
+				// unchanged checkout, so the person was asked then, not after a
+				// third (factory.ProofStall).
+				if got := s.Delegate.ran(); !slices.Equal(got, []string{"write#1", "proof#1", "proof#2"}) {
 					t.Fatalf("rounds ran as %v: an accepted finding was worked on again\n%s", got, s.Story())
 				}
 			})

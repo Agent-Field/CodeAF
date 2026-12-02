@@ -471,6 +471,12 @@ type Claim struct {
 	// Round is the round of the step that reported this claim, from 1; zero
 	// on a claim recorded before rounds were kept.
 	Round int `json:",omitempty"`
+	// CannotShow is, on a claim not shown, the step's reason this environment
+	// cannot show it at all (a visual claim with no browser or display), ""
+	// otherwise. It never passes the claim: a round whose every unshown claim
+	// says so asks the person at once instead of spending another round
+	// ([ProofStall]).
+	CannotShow string `json:",omitempty"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN

@@ -113,6 +113,7 @@ func ToSnapshot(q Queue, jobs []Job) factory.Snapshot {
 // test reads it, so a field is either carried or named here.
 var Lost = map[string]string{
 	"Claim.Check":                 "runner-local: only the run that ran the step reads it (factory.CarryAccepted, before it reports), and a report naming it would be refused whole by a factory older than the field",
+	"Claim.CannotShow":            "runner-local: only the run whose proof round reported it reads it, to ask the person at once (factory.ProofStall) instead of spending another round; the claim crosses as not proven, and its text crosses as needs_you.unshown_claims",
 	"JobContext.Markdown":         "attachment text is private to worker admission; ordinary job and queue reads carry only title and source",
 	"Item.Stall":                  "service-owned: the watchdog's record of a stalled wait and its manager turns; readers see the wait it becomes (wait.who you, action decide)",
 	"Item.Handoff":                "service-owned: the main agent's hold on the stop the job is on and its count of rounds given; readers see the wait it makes (wait.who main_agent, then you) and the offers by main_agent",
@@ -1429,6 +1430,9 @@ func runStep(s Step, p factory.Phase) Step {
 		s.Result, s.Tests, s.Model = r.Output, r.Tests, r.Model
 	}
 	s.Cost = p.StepCost()
+	if usd, round, left, ok := factory.RerunQuote(p); ok {
+		s.Rerun = &StepRerun{USD: usd, Round: round, Left: left}
+	}
 	s.At, s.StartedAt = timeOrNil(p.At), timeOrNil(p.Started)
 	s.Failure = failureWireOrNil(p.Failure)
 	s.Rounds = roundsWire(p.Rounds)
