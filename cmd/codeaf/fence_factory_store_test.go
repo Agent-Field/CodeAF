@@ -7,6 +7,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/home"
+	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
 // A FACTORY STEP'S FENCE CLOSES THE FACTORY'S STORE (live round 6): its
@@ -103,11 +104,49 @@ func TestARepositoryCannotTakeTheFenceDown(t *testing.T) {
 	if len(step.Sockets) == 0 {
 		t.Error("a repository opened docker to a factory step")
 	}
-	// The person's own profile still turns it off.
+	// The person's own profile still turns an unattended run's fence off; a
+	// factory step's it cannot (TestAProfileCannotWeakenAFactoryStepsFence).
 	if err := os.WriteFile(filepath.Join(home.Dir(), "config.json"), []byte(`{"jail.allow":"off"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if fence, err := factoryStepFence(where, home.Dir()); err != nil || fence != nil {
+	if fence, err := unattendedFence(where, home.Dir()); err != nil || fence != nil {
 		t.Fatalf("the profile's off: fence %v, %v", fence, err)
+	}
+}
+
+// THE PERSON'S OWN PROFILE CANNOT WEAKEN A FACTORY STEP'S FENCE EITHER (integrator
+// review of live8): off, docker, or a folder at, above or inside the factory's
+// store in the profile's jail.allow refuses the factory step with a stated
+// reason, instead of building no fence or a weaker one. Other unattended
+// doors keep the person's widening as before.
+func TestAProfileCannotWeakenAFactoryStepsFence(t *testing.T) {
+	t.Setenv(home.EnvVar, t.TempDir())
+	person := t.TempDir()
+	t.Setenv("HOME", person)
+	store := v3FactoryRoot()
+	where := filepath.Join(store, "work", "7")
+	if err := os.MkdirAll(where, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, allow := range map[string]string{
+		"off":       `"off"`,
+		"docker":    `"docker"`,
+		"the store": `"` + store + `"`,
+		"above it":  `"` + filepath.Dir(store) + `"`,
+		"inside it": `"` + filepath.Join(store, "runs") + `"`,
+	} {
+		if err := os.WriteFile(filepath.Join(home.Dir(), "config.json"), []byte(`{"jail.allow":[`+allow+`]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fence, err := factoryStepFence(where, home.Dir())
+		words, said := stated.Words(err)
+		if err == nil || !said || words == "" || fence != nil {
+			t.Errorf("%s: a factory step's fence was built (%v, %v)", name, fence != nil, err)
+		}
+		if name == "off" {
+			if f, err := unattendedFence(where, home.Dir()); err != nil || f != nil {
+				t.Errorf("the profile's off no longer turns an unattended run's fence off: %v %v", f != nil, err)
+			}
+		}
 	}
 }

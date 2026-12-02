@@ -12,3 +12,6 @@ func confineFence(_ *exec.Cmd, f *Fence) error {
 }
 
 func fenceLimit() string { return FenceDegradedLine }
+
+// storeFenceHere is [StoreFenceEnforceable] where codeaf has no fence.
+func storeFenceHere() error { return ErrStoreUnfenced }

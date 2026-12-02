@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -157,6 +158,12 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		receipts = append(receipts, verification.ReceiptRoot(cfg.SessionFile))
 	}
 	if cfg.Fence, err = factoryStepFence(where, m.profileDir, receipts...); err != nil {
+		return nil, err
+	}
+	// A FACTORY STEP RUNS ONLY UNDER THE WHOLE FENCE: where this computer can
+	// apply only part of it, the step is refused here, with the reason, before
+	// any command runs (executor.StoreFenceEnforceable).
+	if err := executor.StoreFenceEnforceable(cfg.Fence); err != nil {
 		return nil, err
 	}
 	cfg.AutomaticModels = spec.AutomaticModels

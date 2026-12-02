@@ -12,22 +12,22 @@ import (
 	"github.com/Agent-Field/codeaf/internal/stated"
 )
 
-// THE STORE IS CLOSED UNDER EVERY LINUX FENCE (integrator review): with user
-// namespaces (the store covered, its job areas bound back) and with Landlock
-// alone (nothing of the store granted but its job areas).
-func TestTheStoreIsClosedUnderEveryLinuxFence(t *testing.T) {
-	modes := map[string]fenceMode{"landlock": fenceLandlock}
-	if requireFence(t) {
-		modes["full"] = fenceFull
+// THE STORE IS CLOSED UNDER THE FULL LINUX FENCE (integrator review): with
+// user namespaces the store is covered and its job areas bound back. Landlock
+// alone refuses a store fence instead (live9:
+// TestAStoreFenceIsRefusedWhereOnlyLandlockIsAvailable).
+func TestTheStoreIsClosedUnderTheFullLinuxFence(t *testing.T) {
+	if !requireFence(t) {
+		t.Skip(fullFenceSkip)
 	}
-	for name, mode := range modes {
-		t.Run(name, func(t *testing.T) {
-			fenceModeInTests = func() fenceMode { return mode }
-			t.Cleanup(func() { fenceModeInTests = nil })
-			newStoreWorld(t, nil).check(t)
-		})
-	}
+	fenceModeInTests = func() fenceMode { return fenceFull }
+	t.Cleanup(func() { fenceModeInTests = nil })
+	newStoreWorld(t, nil).check(t)
 }
+
+// fullFenceSkip is why a test that runs a store fence's commands skips where
+// user namespaces are blocked: Landlock alone refuses a store fence.
+const fullFenceSkip = "user namespaces are not available to this user here (Ubuntu's AppArmor blocks them unless allowed), and Landlock alone refuses a store fence, so its commands cannot run; this test runs on a host that allows them"
 
 // A STORE THAT CANNOT BE FENCED IS NOT RUN BESIDE (integrator review): where
 // this computer can apply no fence, a step whose fence closes a store is
@@ -42,7 +42,10 @@ func TestAStepIsRefusedWhenItsStoreCannotBeFenced(t *testing.T) {
 	}
 }
 
-// A GRANT THAT REACHES OVER THE STORE DOES NOT OPEN IT (integrator review):
+// A GRANT THAT REACHES OVER THE STORE DOES NOT OPEN IT (integrator review),
+// AND LANDLOCK ALONE NO LONGER RUNS A STORE FENCE AT ALL (live9): a store
+// under the shared /tmp a Landlock-only fence writes is refused like any
+// other, before a grant could reach over it.
 // Landlock's grants are recursive, so the shared /tmp a Landlock-only fence
 // writes, or any folder granted above the store, reached its records when the
 // store sat beneath it. The closure wins: such a grant is split around the
@@ -58,7 +61,10 @@ func TestAGrantOverTheStoreDoesNotOpenItUnderLandlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
-	newStoreWorldIn(t, base, nil).check(t)
+	w := newStoreWorldIn(t, base, nil)
+	if _, err := FencedSeat(w.fence).In(w.root).Exec(context.Background(), ExecRequest{Argv: []string{"/bin/sh", "-c", "cat " + w.store + "/7.json"}, Env: os.Environ()}, nil); !errors.Is(err, ErrStoreNeedsFullFence) {
+		t.Fatalf("a store fence under /tmp ran under Landlock alone: %v", err)
+	}
 }
 
 // THE WORKING FOLDER IS THE CLOSED ONE (integrator review): with user

@@ -309,6 +309,9 @@ func itoa(n int) string {
 // NewFence builds the fence for one job, making its temp and cache folders. It
 // answers nil when the person turned the fence off.
 func NewFence(opts FenceOptions) (*Fence, error) {
+	if err := weakensClosure(opts); err != nil {
+		return nil, err
+	}
 	if opts.Allow.Off {
 		return nil, nil
 	}
@@ -884,6 +887,67 @@ func nonBlank(paths []string) []string {
 		}
 	}
 	return out
+}
+
+// ── A FENCE THAT CLOSES A STORE IS FAIL-CLOSED ─────────────────────────────
+//
+// A factory step's fence closes the factory's store. Nothing may make that
+// fence weaker: not the person's own widening (off, docker, a folder at,
+// above or inside the store), and not a host that can apply only part of it.
+// Each is refused with a stated reason, and the step does not run.
+
+// ErrStoreFenceWeakened refuses a store fence the person's own settings
+// would weaken.
+var ErrStoreFenceWeakened = stated.Wrap("This computer's codeaf settings (jail.allow) would weaken the fence that keeps a factory step out of the factory's own records, so the step was not run. Take off, docker and any folder at, above or inside the factory's folder out of jail.allow to run factory steps here.", ErrFenceRequired)
+
+// ErrStoreNeedsFullFence refuses a store fence on a host that can apply only
+// part of it: Landlock alone cannot keep a command from a container service,
+// and a container can mount the store.
+var ErrStoreNeedsFullFence = stated.Wrap("This computer can fence a factory step's commands only in part: without user namespaces it cannot keep them from a container service, which could reach the factory's own records, so the step was not run. Allow unprivileged user namespaces for codeaf to run factory steps here.", ErrFenceRequired)
+
+// StoreFenceEnforceable says whether this computer can apply the whole of f
+// when f closes a folder: nil when it can, or when f closes nothing; the
+// stated reason a factory step is refused otherwise. A step asks before it
+// starts, and every command it runs is held to the same rule.
+func StoreFenceEnforceable(f *Fence) error {
+	if f == nil || len(f.Closed) == 0 {
+		return nil
+	}
+	return storeFenceHere()
+}
+
+// weakensClosure says the person's widening would weaken a fence that closes
+// a folder.
+func weakensClosure(opts FenceOptions) error {
+	var closed []string
+	for _, c := range opts.Closed {
+		if strings.TrimSpace(c.Dir) == "" {
+			continue
+		}
+		dir := filepath.Clean(c.Dir)
+		if real, err := canonicalPath(c.Dir); err == nil {
+			dir = real
+		}
+		closed = append(closed, dir)
+	}
+	if len(closed) == 0 {
+		return nil
+	}
+	if opts.Allow.Off || opts.Allow.Docker {
+		return ErrStoreFenceWeakened
+	}
+	for _, p := range nonBlank(opts.Allow.Paths) {
+		c := filepath.Clean(p)
+		if real, err := canonicalPath(p); err == nil {
+			c = real
+		}
+		for _, dir := range closed {
+			if within(c, dir) || within(dir, c) {
+				return ErrStoreFenceWeakened
+			}
+		}
+	}
+	return nil
 }
 
 // ErrStoreUnfenced refuses a command whose fence closes a folder (a factory's

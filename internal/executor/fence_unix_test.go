@@ -405,7 +405,9 @@ func (w storeWorld) check(t *testing.T) {
 // for the file tools, and only the job areas, the step's checkout and its
 // receipts stay open.
 func TestAFencedStepCannotReadTheStoreItsCheckoutIsIn(t *testing.T) {
-	requireFence(t)
+	if !requireFence(t) {
+		t.Skip("this computer can fence only in part, and a store fence is refused there (see the Linux store tests)")
+	}
 	newStoreWorld(t, nil).check(t)
 }
 
@@ -413,7 +415,9 @@ func TestAFencedStepCannotReadTheStoreItsCheckoutIsIn(t *testing.T) {
 // fence no longer reads the store's entries, so a listing it may not read
 // leaves nothing open.
 func TestAStoreThatCannotBeListedIsStillClosed(t *testing.T) {
-	requireFence(t)
+	if !requireFence(t) {
+		t.Skip("this computer can fence only in part, and a store fence is refused there (see the Linux store tests)")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root reads any folder")
 	}

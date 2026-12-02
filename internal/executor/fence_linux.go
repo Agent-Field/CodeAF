@@ -88,6 +88,9 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 	if mode == fenceNone {
 		return f.mustConfine()
 	}
+	if len(f.Closed) > 0 && mode != fenceFull {
+		return ErrStoreNeedsFullFence
+	}
 	if _, ok := fenceScope(f, landlockABI()); !ok {
 		// A required fence that cannot keep this chat's local sockets apart from
 		// another's is no fence at all for the thing it was required for.
@@ -109,6 +112,18 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 	cmd.Args = append([]string{helperName, fenceArg, spec, cmd.Path}, cmd.Args...)
 	cmd.Path = "/proc/self/exe"
 	return nil
+}
+
+// storeFenceHere is [StoreFenceEnforceable] on Linux: only the full fence
+// (user namespaces and Landlock) holds a closed store.
+func storeFenceHere() error {
+	switch thisFenceMode() {
+	case fenceFull:
+		return nil
+	case fenceLandlock:
+		return ErrStoreNeedsFullFence
+	}
+	return ErrStoreUnfenced
 }
 
 // writeFenceSpec keeps the helper's spec in a file beside the job's folders and
