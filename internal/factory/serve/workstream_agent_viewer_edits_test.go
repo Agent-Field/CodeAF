@@ -91,12 +91,13 @@ func TestPersonalAfiEditsAPersonTaskAsTheViewer(t *testing.T) {
 	if _, err := personalDoorWork(t, d, "ws_task_update", `{"task":"`+task.ID+`","goal":"Get the launch note out this week","deliverable":"A note in Files","acceptance":["Covers the change","Plain words"],"checklist":[{"id":"`+first+`","text":"Outline"},{"id":"`+second+`","text":"Draft"},{"id":"","text":"Check the numbers"}]}`); err != nil {
 		t.Fatalf("Afi, as the person, editing the brief and checklist: %v", err)
 	}
-	f.request(t, "GET", "/v1/workstreams/"+d.id+"/tasks/"+task.ID, "operator-secret", nil, 200, &read)
-	if read.Brief == nil || read.Brief.Goal != "Get the launch note out this week" || read.Brief.Deliverable != "A note in Files" || len(read.Brief.Acceptance) != 2 {
-		t.Fatalf("the brief is %+v", read.Brief)
+	var updated factory.WorkstreamTask
+	f.request(t, "GET", "/v1/workstreams/"+d.id+"/tasks/"+task.ID, "operator-secret", nil, 200, &updated)
+	if updated.Brief == nil || updated.Brief.Goal != "Get the launch note out this week" || updated.Brief.Deliverable != "A note in Files" || len(updated.Brief.Acceptance) != 2 {
+		t.Fatalf("the brief is %+v", updated.Brief)
 	}
-	if len(read.Checklist) != 3 || !read.Checklist[0].Done || read.Checklist[1].Done || read.Checklist[2].Done {
-		t.Fatalf("the checklist after the edit is %+v", read.Checklist)
+	if len(updated.Checklist) != 3 || !updated.Checklist[0].Done || updated.Checklist[1].Done || updated.Checklist[2].Done {
+		t.Fatalf("the checklist after the edit is %+v", updated.Checklist)
 	}
 }
 

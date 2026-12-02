@@ -25,6 +25,7 @@ func (h *Handler) memberList() []api.Member {
 		sessions int
 	}
 	by := map[string]*row{}
+	guests := map[string]bool{}
 	take := func(handle string) *row {
 		if by[handle] == nil {
 			by[handle] = &row{}
@@ -37,27 +38,36 @@ func (h *Handler) memberList() []api.Member {
 		if tok.Invite != nil && tok.Revoked {
 			continue
 		}
-		// A guest joins projects, never the organization.
-		if tok.Invite != nil && tok.Invite.Guest {
-			continue
-		}
 		for _, joiner := range tok.Members() {
 			// A joiner the operator removed (closeInvitesOf) keeps their spent use but is no longer a member.
 			if joiner.Profile.Handle == "" || !joiner.Removed.IsZero() {
 				continue
 			}
-			m := take(joiner.Profile.Handle)
+			handle := factory.NormalizeHandle(joiner.Profile.Handle)
+			if tok.Invite != nil && tok.Invite.Guest {
+				guests[handle] = true
+				continue
+			}
+			m := take(handle)
 			m.profile = joiner.Profile
 			if !joiner.Joined.IsZero() && (m.joined.IsZero() || joiner.Joined.Before(m.joined)) {
 				m.joined = joiner.Joined
 			}
 		}
 	}
+	// A separate membership grant makes a guest a member. Signing in on its
+	// own does not, so neither session cache may add a guest-only handle.
+	for handle := range by {
+		delete(guests, handle)
+	}
 	// Copy under each lock separately. Holding the viewer lock and then the
 	// session lock would invert the lock order liveSession uses.
 	if h.viewer != nil {
 		h.viewer.mu.Lock()
 		for handle, person := range h.viewer.people {
+			if guests[factory.NormalizeHandle(handle)] {
+				continue
+			}
 			m := take(handle)
 			if m.profile.Handle == "" {
 				m.profile = person.profile
@@ -80,7 +90,7 @@ func (h *Handler) memberList() []api.Member {
 	}
 	h.sessions.mu.Lock()
 	for _, session := range h.sessions.ids {
-		if session.profile == nil || !h.sessionUsable(session) {
+		if session.profile == nil || guests[factory.NormalizeHandle(session.profile.Handle)] || !h.sessionUsable(session) {
 			continue
 		}
 		m := take(session.profile.Handle)

@@ -147,7 +147,7 @@ var orgKinds = map[string]bool{TeamChanged: true, WorkstreamChanged: true, Polic
 // OrgVerbs are the words an organization change may read as, by kind. They
 // are what a person reads in an activity list, so each is plain words.
 var OrgVerbs = map[string][]string{
-	TeamChanged: {"created team", "renamed team", "deleted team", "added to team", "removed from team", "set team lead", "set team intake"},
+	TeamChanged: {"created team", "renamed team", "changed team details", "deleted team", "added to team", "removed from team", "set team lead", "set team intake"},
 	WorkstreamChanged: {"created workstream", "imported workstream", "changed workstream", "archived workstream",
 		"unarchived workstream", "deleted workstream", "changed owner", "changed sharing",
 		"added page", "changed page", "removed page", "restored page", "changed plan",
@@ -161,7 +161,7 @@ var OrgVerbs = map[string][]string{
 		"folded workstream", "undid folding workstream",
 		"set Factory merge policy", "set Factory proof recipients",
 		"added standing order", "edited standing order", "changed standing order trust",
-		"switched off standing order", "switched on standing order", "removed standing order", "standing order ran",
+		"paused standing order after failed or turned-down runs in a row", "switched off standing order", "switched on standing order", "removed standing order", "standing order ran",
 		"added file", "changed file", "renamed file", "moved files", "moved files out", "received files",
 		"deleted file", "restored file",
 		"added task", "changed task", "started tasks", "answered task"},

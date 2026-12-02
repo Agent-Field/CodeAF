@@ -26,8 +26,5 @@ func TestDeclineEndsAOnePersonInvite(t *testing.T) {
 		t.Fatalf("invites = %+v", list.Invites)
 	}
 	shared, _ := f.makeLink(t, api.CreateAccessLink{MaxUses: 3})
-	w, _ := joinLinkRequest(t, f.h, "POST", shared.URL, "decline", nil)
-	if w.Code != 422 {
-		t.Fatalf("declining a shared link = %d %s", w.Code, w.Body)
-	}
+	f.request(t, "POST", "/v1/factory-access", "", api.FactoryAccessRequest{Link: shared.URL, Verb: "decline"}, 422, nil)
 }

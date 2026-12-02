@@ -15,7 +15,7 @@ import (
 func TestSlackJobCarriesTheAuthorHandleOfAConfirmedLinkOnly(t *testing.T) {
 	o := newWSOrg(t)
 	res, err := inbox.Add(context.Background(), o.st, inbox.Entry{Source: "agentfield:slack", ExternalID: "C1:1.2",
-		Title: "Fix the ledger total", Author: "U1", AuthorAccount: "slack:T1:U1", Trust: factory.TierCollab}, o.h.now())
+		Repo: "acme/api", Title: "Fix the ledger total", Author: "U1", AuthorAccount: "slack:T1:U1", Trust: factory.TierCollab}, o.h.now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ func TestAFreshRunThatFinishedIsKeptForTheNextForecast(t *testing.T) {
 	open := o.task(t, "santosh", path, api.TaskCreate{Title: "Still going", DoneBy: afi})
 	for _, id := range []string{finished.ID, resumed.ID} {
 		d := &agentDoor{h: o.h, id: wsID, asker: "santosh"}
-		if _, err := d.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+id+`","state":"done"}`)); err != nil {
+		if _, err := d.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+id+`","state":"done","handoff":"Finished the draft.\nThe next task can review it."}`)); err != nil {
 			t.Fatal(err)
 		}
 	}

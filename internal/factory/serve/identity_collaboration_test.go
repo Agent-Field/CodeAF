@@ -34,7 +34,7 @@ func TestCollaborationCountsOnlyJobsTheCallerMayRead(t *testing.T) {
 		{ExternalID: "C1:101.0", Title: "Ledger total off by a cent", Author: "U2", AuthorAccount: "slack:T1:U2", SourceThread: "slack:T1:C1:100.0"},
 		{ExternalID: "C1:200.0", Title: "Export the ledger", Author: "U1", AuthorAccount: "slack:T1:U1", SourceThread: "slack:T1:C1:200.0"},
 	} {
-		e.Source, e.Trust = "agentfield:slack", factory.TierCollab
+		e.Source, e.Trust, e.Repo = "agentfield:slack", factory.TierCollab, "acme/api"
 		res, err := inbox.Add(context.Background(), o.st, e, o.h.now())
 		if err != nil {
 			t.Fatal(err)

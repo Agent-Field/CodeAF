@@ -53,9 +53,10 @@ func TestTheOperatorPricesARunnerMachineByTheHour(t *testing.T) {
 	if got.RunnerPrices["build-02"] != 1.5 || got.RunnerPrices["build-03"] != 3 {
 		t.Fatalf("prices = %+v", got.RunnerPrices)
 	}
-	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-03": 0}}, 200, &got)
-	if _, kept := got.RunnerPrices["build-03"]; kept || got.RunnerPrices["build-02"] != 1.5 {
-		t.Fatalf("after taking one off = %+v", got.RunnerPrices)
+	var afterRemoval api.FactorySettingsView
+	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-03": 0}}, 200, &afterRemoval)
+	if _, kept := afterRemoval.RunnerPrices["build-03"]; kept || afterRemoval.RunnerPrices["build-02"] != 1.5 {
+		t.Fatalf("after taking one off = %+v", afterRemoval.RunnerPrices)
 	}
 	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-02": -1}}, 422, nil)
 	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-02": factory.MaxRunnerUSDPerHour + 1}}, 422, nil)

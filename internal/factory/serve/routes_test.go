@@ -211,7 +211,7 @@ func TestFactoryRoutesReadBoundsRepoMatchCounts(t *testing.T) {
 	}
 }
 
-func TestFactoryRoutesReadChecksEachRepositoryOnce(t *testing.T) {
+func TestFactoryRoutesReadDoesNotProbeUncachedRepositories(t *testing.T) {
 	h, token := repoIssuesFloor(t)
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -232,7 +232,7 @@ func TestFactoryRoutesReadChecksEachRepositoryOnce(t *testing.T) {
 		return 503, nil, "{}"
 	})
 	w := identityRequest(h, "GET", "/v1/routes", "", token, nil)
-	if w.Code != 200 || checks != 1 || strings.Contains(w.Body.String(), "acme/unknown") {
+	if w.Code != 200 || checks != 0 || strings.Contains(w.Body.String(), "acme/unknown") {
 		t.Fatalf("routes: HTTP %d, %d checks, %s", w.Code, checks, w.Body)
 	}
 }

@@ -1,10 +1,12 @@
 package serve_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // A REPOSITORY SAYS HOW ITS NEW JOB BRANCHES START. The operator sets the
@@ -23,11 +25,15 @@ func TestTheRepoSaysHowItsJobBranchesStart(t *testing.T) {
 		return out
 	}
 
-	w := verbRequest(f.h, "PUT", "/v1/repos/acme/web/branch-prefix", `{"prefix":"FX"}`)
-	checkJSON(t, w, 200)
-	if body := w.Body.String(); !strings.Contains(body, `"prefix":"fx/"`) || !strings.Contains(body, `"repo":"acme/web"`) {
-		t.Fatalf("answer %s", body)
+	setPrefix := func(body, want string) {
+		t.Helper()
+		w := verbRequest(f.h, "PUT", "/v1/repos/acme/web/branch-prefix", body)
+		var got api.RepoBranchPrefixSet
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Repo != "acme/web" || got.Prefix != want {
+			t.Fatalf("setting prefix %q returned %d %s", want, w.Code, w.Body)
+		}
 	}
+	setPrefix(`{"prefix":"FX"}`, "fx/")
 	if got := prefixes(); got["acme/web"] != "fx/" || got["acme/api"] != "" {
 		t.Fatalf("queue prefixes %v", got)
 	}
@@ -38,7 +44,7 @@ func TestTheRepoSaysHowItsJobBranchesStart(t *testing.T) {
 		t.Fatalf("a refused prefix changed it: %v", got)
 	}
 
-	checkJSON(t, verbRequest(f.h, "PUT", "/v1/repos/acme/web/branch-prefix", `{"prefix":""}`), 200)
+	setPrefix(`{"prefix":""}`, "")
 	if got := prefixes(); got["acme/web"] != "" {
 		t.Fatalf("cleared prefix still %q", got["acme/web"])
 	}

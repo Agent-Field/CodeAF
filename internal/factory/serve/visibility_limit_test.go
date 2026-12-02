@@ -13,6 +13,10 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
+// Repository facts can probe visibility. Repository issues are passive and
+// use visibility that is already known.
+const visibilityFactsPath = "/v1/repos/acme/api/facts"
+
 func visibilityLimitFloor(t *testing.T) (*Handler, string, *time.Time) {
 	t.Helper()
 	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"reader": {"acme/api": true}})
@@ -43,7 +47,7 @@ func checkVisibilityRetry(t *testing.T, h *Handler, w *httptest.ResponseRecorder
 func TestARateLimitedVisibilityCheckAnswersRetryNotMissing(t *testing.T) {
 	for _, limit := range []string{"403 remaining", "429 retry seconds", "403 retry date", "403 no reset"} {
 		for _, route := range []struct{ name, method, path, body string }{
-			{"issues", "GET", "/v1/repos/acme/api/issues", ""},
+			{"facts", "GET", visibilityFactsPath, ""},
 			{"power", "PUT", "/v1/repos/acme/api", `{"on":false}`},
 			{"create", "POST", "/v1/jobs", `{"repo":"acme/api","title":"retry"}`},
 			{"search", "GET", "/v1/issues?repo=acme/api", ""},
@@ -121,12 +125,15 @@ func TestARateLimitedVisibilityCheckIsNotCached(t *testing.T) {
 					return 500, http.Header{}, `{}`
 				}
 			})
-			checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), reset)
+			checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), reset)
 			if probes != 1 || issues != 0 {
 				t.Fatalf("limited read: probes=%d issues=%d", probes, issues)
 			}
 			*clock = reset.Add(time.Second)
 			for range 2 {
+				if w := identityRequest(h, "GET", visibilityFactsPath, "", token, nil); w.Code != 200 {
+					t.Fatalf("visibility recovery = %d %s", w.Code, w.Body)
+				}
 				readRepoIssuesAnswer(t, h, token, "")
 			}
 			if probes != 2 || issues != 2 {
@@ -151,7 +158,7 @@ func TestVisibilityDenialsStillReadAsMissing(t *testing.T) {
 				return status, http.Header{}, `{}`
 			})
 			for range 2 {
-				w := identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil)
+				w := identityRequest(h, "GET", visibilityFactsPath, "", token, nil)
 				var got struct{ Error string }
 				if w.Code != 404 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Error != "repository not found" {
 					t.Fatalf("denied read = %d %s", w.Code, w.Body)
@@ -161,7 +168,7 @@ func TestVisibilityDenialsStillReadAsMissing(t *testing.T) {
 				t.Fatalf("cached denial asked GitHub %d times", probes)
 			}
 			*clock = clock.Add(repoVisibilityTTL)
-			identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil)
+			identityRequest(h, "GET", visibilityFactsPath, "", token, nil)
 			if probes != 2 {
 				t.Fatalf("expired denial did not ask GitHub again: %d", probes)
 			}
@@ -188,7 +195,7 @@ func TestVisibilityTransientAndSignInFailuresKeepTheirAnswers(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody}, nil
 			})}
 			for range 2 {
-				w := identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil)
+				w := identityRequest(h, "GET", visibilityFactsPath, "", token, nil)
 				var got struct{ Error, Reason string }
 				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 					t.Fatal(err)
@@ -272,9 +279,9 @@ func TestARateLimitedVisibilityCheckWaitsForRetryAt(t *testing.T) {
 			return 500, http.Header{}, `{}`
 		}
 	})
-	checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), retry)
+	checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), retry)
 	*clock = clock.Add(30 * time.Second)
-	checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), retry)
+	checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), retry)
 	if queue := queueAs(t, h, token, false); len(queue.Jobs) != 0 || len(queue.Repos) != 0 {
 		t.Fatalf("limited queue exposed jobs or repositories: %+v", queue)
 	}
@@ -287,6 +294,9 @@ func TestARateLimitedVisibilityCheckWaitsForRetryAt(t *testing.T) {
 	limited = false
 	*clock = retry
 	for range 2 {
+		if w := identityRequest(h, "GET", visibilityFactsPath, "", token, nil); w.Code != 200 {
+			t.Fatalf("visibility recovery = %d %s", w.Code, w.Body)
+		}
 		readRepoIssuesAnswer(t, h, token, "")
 	}
 	if probes != 2 {
@@ -305,14 +315,14 @@ func TestAFarRateLimitRetryIsCheckedAgainAfterTheVisibilityTTL(t *testing.T) {
 		return 403, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(reset.Unix(), 10)}}, `{}`
 	})
 	start := *clock
-	checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), reset)
+	checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), reset)
 	*clock = start.Add(repoVisibilityTTL - time.Second)
-	checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), reset)
+	checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), reset)
 	if probes != 1 {
 		t.Fatalf("inside the visibility TTL GitHub was asked %d times, want 1", probes)
 	}
 	*clock = start.Add(repoVisibilityTTL)
-	checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), reset)
+	checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), reset)
 	if probes != 2 {
 		t.Fatalf("after the visibility TTL GitHub was asked %d times, want 2", probes)
 	}

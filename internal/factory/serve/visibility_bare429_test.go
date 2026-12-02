@@ -14,7 +14,7 @@ import (
 // repository entry point, before issue reads, job creation or repo changes.
 func TestBare429VisibilityAnswersRetryNotMissing(t *testing.T) {
 	for _, route := range []struct{ name, method, path, body string }{
-		{"issues", "GET", "/v1/repos/acme/api/issues", ""},
+		{"facts", "GET", visibilityFactsPath, ""},
 		{"power off", "PUT", "/v1/repos/acme/api", `{"on":false}`},
 		{"power on", "PUT", "/v1/repos/acme/api", `{"on":true}`},
 		{"create", "POST", "/v1/jobs", `{"repo":"acme/api","title":"retry"}`},
@@ -73,13 +73,16 @@ func TestBare429VisibilityIsNotCached(t *testing.T) {
 	})
 	retry := clock.Add(time.Minute)
 	for range 2 {
-		checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), retry)
+		checkVisibilityRetry(t, h, identityRequest(h, "GET", visibilityFactsPath, "", token, nil), retry)
 	}
 	if probes != 1 || issues != 0 {
 		t.Fatalf("limited read: probes=%d issues=%d", probes, issues)
 	}
 	*clock = retry
 	for range 2 {
+		if w := identityRequest(h, "GET", visibilityFactsPath, "", token, nil); w.Code != 200 {
+			t.Fatalf("visibility recovery = %d %s", w.Code, w.Body)
+		}
 		readRepoIssuesAnswer(t, h, token, "")
 	}
 	if probes != 2 || issues != 2 {
@@ -152,13 +155,17 @@ func TestSecondaryRateLimitRetriesAfterItsHintNotThePrimaryReset(t *testing.T) {
 			t.Run(tc.name+"/"+step, func(t *testing.T) {
 				h, token, clock := visibilityLimitFloor(t)
 				*clock = now
+				path := visibilityFactsPath
 				if step == "issues" {
 					// Cache the visibility grant first, so only the issues request is limited.
 					repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) { return 200, http.Header{}, `[]` })
-					readRepoIssuesAnswer(t, h, token, "")
+					if w := identityRequest(h, "GET", visibilityFactsPath, "", token, nil); w.Code != 200 {
+						t.Fatalf("prime visibility = %d %s", w.Code, w.Body)
+					}
+					path = "/v1/repos/acme/api/issues"
 				}
 				repoIssuesGitHub(h, func(*http.Request) (int, http.Header, string) { return tc.status, tc.header, `{}` })
-				checkVisibilityRetry(t, h, identityRequest(h, "GET", "/v1/repos/acme/api/issues", "", token, nil), tc.want)
+				checkVisibilityRetry(t, h, identityRequest(h, "GET", path, "", token, nil), tc.want)
 			})
 		}
 	}

@@ -29,6 +29,7 @@ func TestAfiPermissionDefaultIsInheritedByProjectsWithoutTheirOwn(t *testing.T) 
 	if got.Mode != "never" || !got.Inherited || got.Rev != 0 || got.Effective {
 		t.Fatalf("a project without its own choice = %+v", got)
 	}
+	got = api.AfiPermission{}
 	o.do(t, "abir", "GET", project(ws.ID), -1, nil, 200, &got)
 	if got.Mode != "do_it" || got.Inherited {
 		t.Fatalf("another person followed Mia's default: %+v", got)

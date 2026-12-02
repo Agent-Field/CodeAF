@@ -12,7 +12,7 @@ import (
 // hold when the job is taken, and read beside job.runner. A worker that never
 // said its slot (an older one) leaves it out rather than guessing.
 func TestJobNamesTheRunnerSlotThatHoldsIt(t *testing.T) {
-	f := workerSetup(t)
+	f := workerSetupAs(t, "sam")
 	job := f.add(t, "sam")
 	var third api.WorkerAttached
 	f.request(t, "POST", "/v1/workers/attach", "", api.WorkerAttach{Name: "build-02", Machine: "build-02", Handle: "sam", Slots: 4, Slot: 3}, 201, &third)

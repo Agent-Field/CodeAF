@@ -18,8 +18,9 @@ func TestWorkstreamReviewOnIsADay(t *testing.T) {
 		t.Fatalf("review_on = %q", got.ReviewOn)
 	}
 	o.do(t, "mia", "PATCH", path, got.Rev, map[string]any{"review_on": "next tuesday"}, 422, nil)
-	o.do(t, "mia", "PATCH", path, got.Rev, map[string]any{"review_on": ""}, 200, &got)
-	if got.ReviewOn != "" {
-		t.Fatalf("cleared review_on = %q", got.ReviewOn)
+	var cleared api.Workstream
+	o.do(t, "mia", "PATCH", path, got.Rev, map[string]any{"review_on": ""}, 200, &cleared)
+	if cleared.ReviewOn != "" {
+		t.Fatalf("cleared review_on = %q", cleared.ReviewOn)
 	}
 }

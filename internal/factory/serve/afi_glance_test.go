@@ -94,7 +94,7 @@ func TestAfiGlanceListsDidntFinishAndWordsTheDay(t *testing.T) {
 	if len(g.NeedsYouBy) != 2 || g.NeedsYouBy[0] != (api.AfiGlanceWorkstreamCount{Workstream: "launch", Count: 2}) || g.NeedsYouBy[1].Workstream != "billing" {
 		t.Fatalf("needs_you_by = %+v", g.NeedsYouBy)
 	}
-	if g.Day.Load != api.AfiDayLoadSteady || g.Day.Track != api.AfiDayMostlyOnTrack {
+	if g.Day.Load != api.AfiDayLoadLight || g.Day.Track != api.AfiDayMostlyOnTrack {
 		t.Fatalf("day = %+v", g.Day)
 	}
 	empty := afiGlanceOf("abir", now, loc, nil, nil)
