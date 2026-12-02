@@ -245,6 +245,9 @@ func TestGuardCompoundRerunClearsMeasuredFailure(t *testing.T) {
 }
 
 func TestGuardOwedAbsoluteMeasuredCommand(t *testing.T) {
+	// The inherited receipt specifies an empty build context. A worker's
+	// ambient flags must not turn the portable rerun into a different check.
+	t.Setenv("GOFLAGS", "")
 	root, file, run := staleGuardFixture(t)
 	at, err := verification.SnapshotAt(root)
 	if err != nil {
