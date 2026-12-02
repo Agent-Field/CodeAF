@@ -874,6 +874,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.library` | `in.FactoryRef` | `FactoryLibrary` |
 | `factory.library_preview` | `in.FactoryLibraryPreviewParams` | `FactoryLibraryPreview` |
 | `factory.library_set` | `in.FactoryLibrarySetParams` | `FactoryLibrary` |
+| `factory.library_step_rename` | `in.FactoryLibraryStepRenameParams` | `FactoryLibrary` |
 | `factory.me` | `in.FactoryRef` | `FactoryMe` |
 | `factory.people` | `in.FactoryRef` | `People` |
 | `factory.policy_get` | `in.FactoryPolicyGetParams` | `Policy` |
@@ -2830,6 +2831,19 @@ as `factory.pipeline_preview` (only the verbs that touch `pipeline:` and
 library (`base_text` `""` is an empty one) and answers `{factory, text,
 changed, steps, structure?}`, `text` being exactly what `library_set` would
 keep. It writes nothing and asks the factory nothing.
+
+Under hello `factory.library_step_rename`, `factory.library_step_rename
+{factory, name, to, expect: {version}}` renames one library step and saves the
+library in the same call. Its definition (with its words and `who`) and every
+library pipeline that runs it take the new name. A step the library defines is
+renamed even when no pipeline runs it yet. The new name is checked as every new
+step name is, under the same `rename_step` checks: spelled as a step, a stage
+the runner can run, not a step the library already has, and neither `approve`
+nor proof, from or into. A refusal answers as `factory.library_preview`'s does.
+The save is `factory.library_set`'s: only the operator may write (`forbidden`),
+and an `expect` that is not the kept version is `stale` with nothing written. It
+answers the saved `FactoryLibrary`. A job that already started keeps the stage
+names it started with.
 
 A JOB'S PIPELINE NAME RESOLVES IN ONE ORDER, for `factory.job_start
 {pipeline}`, `factory.job_create {pipeline}`, a routing rule's

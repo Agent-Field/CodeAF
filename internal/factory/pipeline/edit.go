@@ -485,6 +485,12 @@ func sortedKinds(f File) []string {
 // a changed answer is the whole file the pull request creates. Only "" means
 // that; a base of blanks is a blank file, and is refused as it always was.
 func ApplyEdits(base string, ops []EditOp) (Edited, error) {
+	return applyEdits(base, ops, false)
+}
+
+// applyEdits is [ApplyEdits]; library says the base is a pipeline library,
+// whose step definitions stand on their own ([editState.library]).
+func applyEdits(base string, ops []EditOp, library bool) (Edited, error) {
 	f, bad := baseFile(base)
 	if bad != nil {
 		return Edited{}, refuseEdit(EditBaseInvalid, -1, "%s", bad.problems[0])
@@ -512,6 +518,7 @@ func ApplyEdits(base string, ops []EditOp) (Edited, error) {
 		return Edited{}, bad
 	}
 	st := newEditState(f)
+	st.library = library
 	for i, op := range checked {
 		if bad := st.apply(i, op); bad != nil {
 			return Edited{}, bad
@@ -528,6 +535,9 @@ func ApplyEdits(base string, ops []EditOp) (Edited, error) {
 // what the edits have already named, so a second edit of the same thing is
 // refused rather than silently winning.
 type editState struct {
+	// library is a pipeline library's edit: a step it defines is its own even
+	// when no pipeline of it runs the step yet, so rename_step renames it.
+	library    bool
 	base       File
 	out        File
 	inPipeline map[string]bool

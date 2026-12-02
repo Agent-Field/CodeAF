@@ -315,7 +315,7 @@ func LibraryEdited(base string, ops []EditOp) (Edited, error) {
 			return Edited{}, refuseEdit(EditBaseInvalid, -1, "%s", refused)
 		}
 	}
-	ed, err := ApplyEdits(base, ops)
+	ed, err := applyEdits(base, ops, true)
 	if err != nil {
 		return ed, err
 	}
