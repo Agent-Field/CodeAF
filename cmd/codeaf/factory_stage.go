@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/teams"
@@ -166,6 +167,15 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if err := executor.StoreFenceEnforceable(cfg.Fence); err != nil {
 		return nil, err
 	}
+	// EVERY PROCESS THE STEP STARTS ENDS WITH IT ([stageConversation.Close]):
+	// its commands carry the step's marker, which a dev server keeps however
+	// it detaches (`npm run dev &`, nohup, setsid).
+	marker := processgroup.NewMarker()
+	seat := cfg.Seat
+	if seat == nil {
+		seat = executor.Host
+	}
+	cfg.Seat = executor.WithEnvironment(seat, []string{processgroup.StepMarkerEnv + "=" + marker})
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
 	if spec.Item.Stream != nil {
@@ -260,6 +270,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	}
 	c := &stageConversation{
 		agent:                agent,
+		marker:               marker,
 		budget:               budget,
 		file:                 cfg.SessionFile,
 		dir:                  where,
@@ -428,8 +439,11 @@ var stageSettle = unattendedRunSettleTick
 
 // stageConversation is one open stage conversation.
 type stageConversation struct {
-	budget               *stageBudget
-	agent                *session.Agent
+	budget *stageBudget
+	agent  *session.Agent
+	// marker is in the environment of every process the step starts
+	// ([processgroup.StepMarkerEnv]); Close reaps by it.
+	marker               string
 	file                 string
 	dir                  string
 	captions             chan string
@@ -791,6 +805,7 @@ func (c *stageConversation) Close() {
 	c.agent.Interrupt()
 	_ = c.agent.Close()
 	c.followers.Wait()
+	processgroup.ReapMarked(processgroup.StepMarkerEnv, c.marker)
 }
 
 // closeOnce answers true the first time it is asked, and false after.
