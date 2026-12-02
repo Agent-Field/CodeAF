@@ -286,15 +286,22 @@ func applyPageOverrides(pages []Page, overrides map[string]pageOverride, hold ho
 			}
 		}
 		page.Backlinks = append(backlinks, incoming[page.ID]...)
-		page.Revision = ""
-		raw, err := json.Marshal(page)
-		if err != nil {
+		if err := setPageRevision(page); err != nil {
 			return nil, err
 		}
-		page.Revision = hash(string(raw))
 	}
 
 	return kept, nil
+}
+
+func setPageRevision(page *Page) error {
+	page.Revision = ""
+	raw, err := json.Marshal(page)
+	if err != nil {
+		return err
+	}
+	page.Revision = hash(string(raw))
+	return nil
 }
 
 var wikiLiteral = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`+[^`]*`+|https?://\\S+|!?\\[[^\\]]*\\]\\([^)]*\\)")
