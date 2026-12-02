@@ -135,6 +135,7 @@ var Lost = map[string]string{
 	"Stage.OldGate":                "read into approve steps on load and never in memory",
 	"Stage.OldGateWhen":            "read into approve steps on load and never in memory",
 	"Phase.RoundCosts":             "worker admission carries the complete round table; readers get only its sum as step.cost",
+	"Phase.RoundModelCosts":        "worker admission carries the complete table so a revived step keeps adding to it; readers do not get it yet",
 	"Phase.RetryModel":             "worker admission carries the approved model for a quoted execution",
 	"Phase.Carry":                  "the runner's own inbox for a resumed step; no surface reads it",
 	"Phase.Result":                 "a reader's job carries Files, Output (step result), Spent (step cost), Tests and Model; the rest is the runner's revival state, which only the worker's pull carries (WorkerJob)",
@@ -1572,6 +1573,7 @@ func toPhase(s Step) factory.Phase {
 		p.Started = *s.StartedAt
 	}
 	p.RoundCosts = maps.Clone(s.RoundCosts)
+	p.RoundModelCosts = factory.CloneRoundModelCosts(s.RoundModelCosts)
 	p.Failure = failureItem(s.Failure)
 	p.Rounds = roundsItem(s.Rounds)
 	return p

@@ -339,12 +339,18 @@ const (
 type Phase struct {
 	// RoundCosts holds cumulative dollars for every logical round in this run.
 	RoundCosts map[int]float64 `json:",omitempty"`
-	Name       string
-	Kind       StageKind
-	State      PhaseState
-	SkipReason string `json:",omitempty"`
-	Note       string
-	Round      int
+	// RoundModelCosts is each round's dollars by the model that answered the
+	// priced call ([Phase.AddRoundModelSpend]), cumulative like RoundCosts. A
+	// round's models can sum to less than its receipt: spend whose answering
+	// model is not known is in the receipt only. Absent on a step recorded
+	// before it was kept.
+	RoundModelCosts map[int]map[string]float64 `json:",omitempty"`
+	Name            string
+	Kind            StageKind
+	State           PhaseState
+	SkipReason      string `json:",omitempty"`
+	Note            string
+	Round           int
 	// RoundLimit is the effective limit, including explicit user extensions.
 	// Persist it before a round starts so reopening cannot revoke that grant.
 	RoundLimit int `json:",omitempty"`

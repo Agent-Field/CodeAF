@@ -240,7 +240,7 @@ func stepsMoved(prev, cur []factory.Phase) []factory.StageReport {
 		if ph.Kind == factory.StageGate && ph.State != factory.PhaseSkipped {
 			continue
 		}
-		step := factory.StageReport{RoundCosts: maps.Clone(ph.RoundCosts), Name: ph.Name, Chat: ph.Chat, SkipReason: ph.SkipReason, State: ph.State, Round: ph.Round, RoundLimit: ph.RoundLimit, Verification: ph.Verification, Started: ph.Started, Copies: ph.Copies, Checks: ph.Checks}
+		step := factory.StageReport{RoundCosts: maps.Clone(ph.RoundCosts), RoundModelCosts: factory.CloneRoundModelCosts(ph.RoundModelCosts), Name: ph.Name, Chat: ph.Chat, SkipReason: ph.SkipReason, State: ph.State, Round: ph.Round, RoundLimit: ph.RoundLimit, Verification: ph.Verification, Started: ph.Started, Copies: ph.Copies, Checks: ph.Checks}
 		if ph.State != factory.PhaseSkipped && ph.Result != nil && (!seen || !reflect.DeepEqual(old.Result, ph.Result)) {
 			res := *ph.Result
 			res.Edit = nil

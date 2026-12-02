@@ -547,6 +547,11 @@ type Job struct {
 	// factory reads finished rounds' step conversations in a worker's report
 	// ([factory.StepConversation]) and keeps them per job, step and round.
 	StepConversations bool `json:"step_conversations,omitempty"`
+	// RoundModelCosts advertises, on worker admission only, that this factory
+	// reads a step's round_model_costs in a worker's report
+	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes
+	// reports strictly and refuses the whole one that carries them.
+	RoundModelCosts bool `json:"round_model_costs,omitempty"`
 	// RerunFrom lists the scopes this factory's step rerun takes
 	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
 	// factory older than the scopes lists none and takes no `from`.
@@ -1202,6 +1207,9 @@ type Step struct {
 	SkipReason string `json:"skip_reason,omitempty"`
 	// RoundCosts is carried only on worker admission; readers retain one Cost.
 	RoundCosts map[int]float64 `json:"round_costs,omitempty"`
+	// RoundModelCosts is carried only on worker admission, so a runner that
+	// revives the step keeps adding to it ([factory.Phase.RoundModelCosts]).
+	RoundModelCosts map[int]map[string]float64 `json:"round_model_costs,omitempty"`
 	// Files is the plan answer. An explicit empty list stays (it means unknown,
 	// and prose can't fill it in). With no list the field is left out, as an
 	// older factory refuses unknown fields.

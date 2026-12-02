@@ -85,6 +85,7 @@ func (b *stageBudget) book(usd float64, memory bool, model string, calls, input,
 				ph := &it.Stream.Phases[i]
 				if ph.Name == b.stage && b.stage != "" {
 					ph.RecordRoundSpend(b.round, ph.RoundCosts[b.round]+usd)
+					ph.AddRoundModelSpend(b.round, model, usd)
 					break
 				}
 			}
