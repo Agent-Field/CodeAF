@@ -956,6 +956,10 @@ type RoundLine struct {
 	// another round: an approve step answered no, or a failing check. Absent
 	// when nothing sent the try back, or on a try recorded before it was kept.
 	SentBackBy string `json:"sent_back_by,omitempty"`
+	// Tests is the counts this try's check command reported (hello
+	// factory.round_tests): command, passed, failed and skipped. Absent when
+	// it reported none, and on tries recorded before it was kept.
+	Tests *factory.TestCounts `json:"tests,omitempty"`
 }
 
 // Can is which verbs this caller may use on this job. It follows the

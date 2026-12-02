@@ -155,6 +155,9 @@ type RoundLine struct {
 	// Absent on a try nothing sent back, and on tries recorded before it was
 	// kept, which a surface never guesses.
 	SentBackBy string `json:",omitempty"`
+	// Tests is the counts this try's check command reported ([TestCounts]),
+	// absent when it reported none and on tries recorded before it was kept.
+	Tests *TestCounts `json:",omitempty"`
 }
 
 // MarkSentBack records that the step named by sent ph's try round back for
@@ -675,6 +678,10 @@ func NoteRound(ph *Phase, cap int, line RoundLine) {
 			// line that does not say it does not unsay it.
 			if old := ph.Rounds[i]; line.SentBackBy == "" && old.Round == line.Round {
 				line.SentBackBy = old.SentBackBy
+			}
+			// And so are the try's test counts.
+			if old := ph.Rounds[i]; line.Tests == nil && old.Round == line.Round {
+				line.Tests = old.Tests
 			}
 			ph.Rounds[i] = line
 			replaced = true

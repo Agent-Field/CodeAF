@@ -775,7 +775,7 @@ func foldResult(it *factory.Item, st factory.Stage, i int, res factory.StageResu
 	word, reason := factory.TryResult(st, res)
 	factory.NoteRound(ph, factory.RoundLinesMost, factory.RoundLine{
 		Rejected: !factory.Met(st, res) && res.ExecutionBlocked == "", Round: round, Summary: factory.RoundSummary(kept), At: now, Started: ph.Started, Chat: res.Chat,
-		Result: word, Reason: reason,
+		Result: word, Reason: reason, Tests: cloneTests(kept.Tests),
 	})
 	it.Stream.Findings = res.Findings
 	sheet := makesSheet(st)
@@ -1191,4 +1191,14 @@ func reportedAgentFieldRun(it *factory.Item, old *factory.AgentFieldRun, reporte
 		loopSay(it, now, "said", "the AgentField control plane did not take the answer: "+f.Words)
 	}
 	return &run
+}
+
+// cloneTests is a copy of t, nil for none, so a round line never shares the
+// result's counts.
+func cloneTests(t *factory.TestCounts) *factory.TestCounts {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
 }

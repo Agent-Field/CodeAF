@@ -3429,6 +3429,15 @@ and on tries recorded before the factory kept it; never infer it from
 pulled job (`round_sent_back_by`), so an older factory still gets the report
 it reads.
 
+Under hello `factory.round_tests`, a line in `steps[].rounds[]` also carries
+`tests: {command?, passed?, failed?, skipped?}`: the counts that try's check
+command reported, so each round shows its own ("unit 162 · integration 38 (2
+rounds)"). It is absent when the try's command named no individual outcomes
+and on tries recorded before the factory kept it; never parse it out of
+`summary`. The step's `tests` in the job's change stays the latest try's. The
+factory keeps it from the result it folds; a worker's report never carries it.
+A fanned-out step's copies carry no counts of their own yet.
+
 This corrects outcomes carried by the existing `factory.job` and
 `factory.queue` replies; method parameters, hello features and error codes
 are unchanged. Round numbering and limits are unchanged: an explicit rerun
