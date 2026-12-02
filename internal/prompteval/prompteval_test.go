@@ -3,27 +3,69 @@ package prompteval
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
+
+const evalTestModel = "test/model"
 
 func fakeClient(t *testing.T, answers ...string) *Client {
 	t.Helper()
-	c := &Client{Label: "fake", Out: t.TempDir(), N: 2, Par: 2, budget: 1, models: map[string]bool{}}
+	c := &Client{Label: "fake", Out: t.TempDir(), N: 2, Par: 2, model: evalTestModel, budget: 1, models: map[string]bool{}}
 	i := 0
 	c.post = func(_ context.Context, body []byte) ([]byte, int, error) {
 		var req map[string]any
-		if err := json.Unmarshal(body, &req); err != nil || req["model"] != Model {
-			t.Fatalf("request must name %s: %s", Model, body)
+		if err := json.Unmarshal(body, &req); err != nil || req["model"] != evalTestModel {
+			t.Fatalf("request must name %s: %s", evalTestModel, body)
 		}
 		a := answers[i%len(answers)]
 		i++
-		res, _ := json.Marshal(map[string]any{"model": Model, "provider": "Fake", "usage": map[string]any{"cost": 0.001, "prompt_tokens": 10, "completion_tokens": 5}, "choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": a}}}})
+		res, _ := json.Marshal(map[string]any{"model": evalTestModel, "provider": "Fake", "usage": map[string]any{"cost": 0.001, "prompt_tokens": 10, "completion_tokens": 5}, "choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": a}}}})
 		return res, 200, nil
 	}
 	return c
+}
+
+func TestEvalRecordsTheAnswerFromTheProviderFunnel(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer eval-test-key" {
+			t.Errorf("provider request has unexpected authorization")
+		}
+		var req struct {
+			Model string `json:"model"`
+			Tools []any  `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != evalTestModel || len(req.Tools) != 1 {
+			t.Errorf("provider request = %+v, %v", req, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"answer","model":"test/model","provider":"Baidu","usage":{"cost":0.001,"prompt_tokens":10,"completion_tokens":5},"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"tool-1","type":"function","function":{"name":"read_note","arguments":"{}"}}]}}]}`)
+	}))
+	defer upstream.Close()
+	funnel, err := provider.NewClient(provider.Config{APIKey: "eval-test-key", BaseURL: upstream.URL, Model: evalTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := fakeClient(t)
+	c.post = openEvalPost(t, evalTestModel, evalCompleter{funnel})
+	answer, err := c.Chat(t.Context(), "tool", Request{
+		Messages: []Message{{Role: "user", Content: "Read the note"}},
+		Tools:    []Tool{{Name: "read_note", Parameters: map[string]any{"type": "object"}}},
+	})
+	if err != nil || len(answer.ToolCalls) != 1 || answer.ToolCalls[0].Function.Name != "read_note" {
+		t.Fatalf("answer = %+v, %v", answer, err)
+	}
+	ledger, err := os.ReadFile(filepath.Join(c.Out, "ledger.jsonl"))
+	if err != nil || !strings.Contains(string(ledger), `"cost":0.001`) || !strings.Contains(string(ledger), `"provider":"Baidu"`) {
+		t.Fatalf("ledger = %s, %v", ledger, err)
+	}
 }
 
 func TestRunRecordsEveryCallAndSummarizes(t *testing.T) {
@@ -43,7 +85,7 @@ func TestRunRecordsEveryCallAndSummarizes(t *testing.T) {
 	if n := strings.Count(string(ledger), "\n"); n != 4 { // 2 runs + 2 judge calls
 		t.Fatalf("ledger lines = %d, want 4", n)
 	}
-	if !strings.Contains(string(ledger), `"model":"`+Model+`"`) || !strings.Contains(string(ledger), `"cost":0.001`) {
+	if !strings.Contains(string(ledger), `"model":"`+evalTestModel+`"`) || !strings.Contains(string(ledger), `"cost":0.001`) {
 		t.Fatalf("ledger misses model or cost: %s", ledger)
 	}
 	md, _ := os.ReadFile(filepath.Join(c.Out, "summary.md"))
