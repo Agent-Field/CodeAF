@@ -164,10 +164,85 @@ type WorkstreamOrderNew struct {
 	WordsBy string `json:"words_by,omitempty"`
 }
 
-// WorkstreamOrderPatch is what may change on an order.
+// WorkstreamOrderPatch is what may change on an order: on, trust, or its
+// words and schedule (Title, Does, When, Zone, BudgetPerRunUSD), one kind of
+// change per write.
 type WorkstreamOrderPatch struct {
 	On    *bool                 `json:"on,omitempty"`
 	Trust *WorkstreamOrderTrust `json:"trust,omitempty"`
+	// The edit: any of these, each left as it is when absent. When is
+	// "every …" as on a new order; a zero budget clears what one run may
+	// spend.
+	Title           *string  `json:"title,omitempty"`
+	Does            *string  `json:"does,omitempty"`
+	When            *string  `json:"when,omitempty"`
+	Zone            *string  `json:"zone,omitempty"`
+	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
+	// WordsBy, on an edit of Title or Does, only ever lowers trust in the new
+	// words (WorkstreamOrderNew.WordsBy).
+	WordsBy string `json:"words_by,omitempty"`
+}
+
+// Edits says the patch changes the order's words or schedule.
+func (p WorkstreamOrderPatch) Edits() bool {
+	return p.Title != nil || p.Does != nil || p.When != nil || p.Zone != nil || p.BudgetPerRunUSD != nil
+}
+
+// EditsWords says the patch changes what the order says (its title or brief).
+func (p WorkstreamOrderPatch) EditsWords() bool { return p.Title != nil || p.Does != nil }
+
+// Edited is o with p's words and schedule, checked as a new order is. Its
+// next run is the new schedule's next after now while it is on, so a moved
+// schedule never runs a slot late. wordsBy, when the words change, is who
+// wrote them (WordsAuthor).
+func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time.Time) (WorkstreamOrder, error) {
+	in := WorkstreamOrderNew{Title: o.Title, When: "every " + o.Every, Zone: o.Zone, Does: o.Does, BudgetPerRunUSD: o.BudgetPerRunUSD}
+	if p.Title != nil {
+		in.Title = *p.Title
+	}
+	if p.Does != nil {
+		in.Does = *p.Does
+		if p.Title == nil && strings.TrimSpace(o.Title) == orderTitleOf(o.Does) {
+			in.Title = "" // a title taken from the brief follows it
+		}
+	}
+	if p.When != nil {
+		in.When = *p.When
+	}
+	if p.Zone != nil {
+		in.Zone = *p.Zone
+	}
+	if p.BudgetPerRunUSD != nil {
+		in.BudgetPerRunUSD = *p.BudgetPerRunUSD
+	}
+	if t := strings.TrimSpace(in.Title); utf8.RuneCountInString(t) > workstreamOrderTitleMost {
+		return WorkstreamOrder{}, taskInvalidf("a standing order's title is at most %d characters", workstreamOrderTitleMost)
+	}
+	off := false
+	made, err := NewWorkstreamOrder(o.WS, o.ID, WorkstreamOrderNew{Title: in.Title, When: in.When, Zone: in.Zone, Does: in.Does, On: &off, BudgetPerRunUSD: in.BudgetPerRunUSD}, o.CreatedBy, now)
+	if err != nil {
+		return WorkstreamOrder{}, err
+	}
+	out := o
+	out.Title, out.Does, out.Every, out.Zone, out.BudgetPerRunUSD = made.Title, made.Does, made.Every, made.Zone, made.BudgetPerRunUSD
+	if p.EditsWords() && (made.Title != o.Title || made.Does != o.Does) {
+		out.WordsBy = wordsBy
+	}
+	out.Next = ""
+	if out.On {
+		out.Next = stampOrZero(out.NextAfter(now))
+	}
+	out.Rev, out.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return out, nil
+}
+
+// RanNow counts one run of o made at a person's word, outside its schedule:
+// the run's number names its task, and the next scheduled run stays where it
+// was.
+func (o WorkstreamOrder) RanNow(now time.Time) WorkstreamOrder {
+	o.Runs++
+	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return o
 }
 
 // NewWorkstreamOrder checks in and makes the order it describes, switched on

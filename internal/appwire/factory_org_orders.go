@@ -22,6 +22,15 @@ import (
 //	factory.org_orders.change            OrgOrderTrustParams -> OrgOrder   PATCH  /v1/workstreams/{id}/orders/{oid}  If-Match: rev
 //	orders.events                       OrgOrderParams       -> OrgOrderEvents GET /v1/workstreams/{id}/orders/{oid}/events
 //	factory.org_workstream_order_delete  OrgOrderParams       -> Empty      DELETE /v1/workstreams/{id}/orders/{oid}
+//	factory.org_workstream_order_run     OrgOrderRunParams    -> OrgTask    POST   /v1/workstreams/{id}/orders/{oid}/run  If-Match: rev
+//
+// Under org_order_edit, create takes `on` (false makes a copy that is kept
+// switched off, in one write) and update takes the order's words and
+// schedule (title, does, when, zone, budget_per_run_usd) in place of `on`.
+// Under org_order_run_now, run makes one run now at the rev the person read,
+// so the per-run budget they were shown (budget_per_run_usd, the order's
+// trust) is the one the run keeps: it waits on "Run … now?" unless "Start
+// without asking" covers that budget. The next scheduled run does not move.
 //
 // The list says whether the server runs them (`runs`); a desk offers "Add a
 // standing order…" only where it does. Each run is a task of the workstream,
@@ -34,6 +43,18 @@ const FeatureOrgWorkstreamOrders = "org_workstream_orders"
 // FeatureOrgOrderTrust advertises the order trust methods. The remote list's
 // trust_overrides field indicates support on the selected organization.
 const FeatureOrgOrderTrust = "org_order_trust"
+
+// FeatureOrgOrderEdit advertises create's `on` and update's edit fields.
+const FeatureOrgOrderEdit = "org_order_edit"
+
+// FeatureOrgOrderRunNow advertises factory.org_workstream_order_run.
+const FeatureOrgOrderRunNow = "org_order_run_now"
+
+// OrgOrderRunParams names the order and the rev its per-run budget was read at.
+type OrgOrderRunParams struct {
+	OrgOrderParams
+	Rev int `json:"rev"`
+}
 
 // OrgOrdersParams names a workstream.
 type OrgOrdersParams struct {
@@ -61,15 +82,29 @@ type OrgOrderCreateParams struct {
 	// WordsBy is "afi" when the desk's Afi wrote what the order does: it
 	// only ever lowers trust in those words (OrgTaskCreateParams.WordsBy).
 	WordsBy string `json:"words_by,omitempty"`
+	// On false keeps the new order switched off (a reviewed copy that does
+	// not run). Absent, it is on.
+	On *bool `json:"on,omitempty"`
 }
 
-// OrgOrderUpdateParams switches an order on or off, at the rev it was read.
+// OrgOrderUpdateParams switches an order on or off, or edits its words and
+// schedule, at the rev it was read: on, or any of the edit fields, not both.
 type OrgOrderUpdateParams struct {
 	OrgConn
-	WS  string `json:"ws"`
-	ID  string `json:"id"`
-	Rev int    `json:"rev"`
-	On  *bool  `json:"on"`
+	WS              string   `json:"ws"`
+	ID              string   `json:"id"`
+	Rev             int      `json:"rev"`
+	On              *bool    `json:"on"`
+	Title           *string  `json:"title,omitempty"`
+	Does            *string  `json:"does,omitempty"`
+	When            *string  `json:"when,omitempty"`
+	Zone            *string  `json:"zone,omitempty"`
+	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
+	WordsBy         string   `json:"words_by,omitempty"`
+}
+
+func (p OrgOrderUpdateParams) edits() bool {
+	return p.Title != nil || p.Does != nil || p.When != nil || p.Zone != nil || p.BudgetPerRunUSD != nil
 }
 
 // OrgOrderTrustParams changes approval policy at the revision last read.
@@ -113,6 +148,7 @@ func withFactoryOrgOrdersFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(withFeature(hello, FeatureOrgWorkstreamOrders), FeatureOrgOrderTrust)
+		hello = withFeature(withFeature(hello, FeatureOrgOrderEdit), FeatureOrgOrderRunNow)
 	}
 	return hello
 }
@@ -163,7 +199,8 @@ func init() {
 			Does            string  `json:"does"`
 			BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
 			WordsBy         string  `json:"words_by,omitempty"`
-		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy)}}, nil
+			On              *bool   `json:"on,omitempty"`
+		}{strings.TrimSpace(p.Title), when, strings.TrimSpace(p.Zone), does, p.BudgetPerRunUSD, strings.TrimSpace(p.WordsBy), p.On}}, nil
 	})
 	methods["factory.org_workstream_order_update"] = orgMethod[OrgOrderUpdateParams, OrgOrder]("factory.org_workstream_order_update", func(p OrgOrderUpdateParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)
@@ -174,10 +211,31 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		if p.On == nil {
-			return OrgRequest{}, Errorf(CodeBadParams, "on says whether it runs")
+		switch {
+		case p.On != nil && p.edits():
+			return OrgRequest{}, Errorf(CodeBadParams, "switch an order or edit it, not both in one write")
+		case p.On != nil:
+			return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]bool{"on": *p.On}, IfMatch: rev}, nil
+		case !p.edits():
+			return OrgRequest{}, Errorf(CodeBadParams, "on says whether it runs, or name what changes")
+		case p.Does != nil && (strings.TrimSpace(*p.Does) == "" || len(*p.Does) > orderTextMost):
+			return OrgRequest{}, Errorf(CodeBadParams, "what a standing order does is 1 to %d characters", orderTextMost)
+		case p.BudgetPerRunUSD != nil && *p.BudgetPerRunUSD < 0:
+			return OrgRequest{}, Errorf(CodeBadParams, "a budget per run is above zero")
 		}
-		return OrgRequest{Method: http.MethodPatch, Path: path, Body: map[string]bool{"on": *p.On}, IfMatch: rev}, nil
+		return OrgRequest{Method: http.MethodPatch, Path: path, IfMatch: rev, Body: api.WorkstreamOrderPatch{Title: p.Title, Does: p.Does,
+			When: p.When, Zone: p.Zone, BudgetPerRunUSD: p.BudgetPerRunUSD, WordsBy: strings.TrimSpace(p.WordsBy)}}, nil
+	})
+	methods["factory.org_workstream_order_run"] = orgMethod[OrgOrderRunParams, OrgTask]("factory.org_workstream_order_run", func(p OrgOrderRunParams) (OrgRequest, error) {
+		path, err := orgOrderPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		rev, err := orgRev(p.Rev, false)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/run", IfMatch: rev}, nil
 	})
 	methods["factory.org_workstream_order_delete"] = orgMethod[OrgOrderParams, Empty]("factory.org_workstream_order_delete", func(p OrgOrderParams) (OrgRequest, error) {
 		path, err := orgOrderPath(p.WS, p.ID)

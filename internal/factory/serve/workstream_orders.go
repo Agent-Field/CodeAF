@@ -22,8 +22,10 @@ import (
 //
 //	GET    /v1/workstreams/{id}/orders          everyone who sees the workstream
 //	POST   /v1/workstreams/{id}/orders          the person who looks after it
-//	PATCH  /v1/workstreams/{id}/orders/{oid}    the same: {"on": bool} or {"trust": rung}, If-Match: rev
+//	PATCH  /v1/workstreams/{id}/orders/{oid}    the same: {"on": bool}, {"trust": rung} or an edit
+//	                                             (title, does, when, zone, budget_per_run_usd), If-Match: rev
 //	DELETE /v1/workstreams/{id}/orders/{oid}    the same
+//	POST   /v1/workstreams/{id}/orders/{oid}/run the same, If-Match: rev -> the run's task (201)
 //
 // THE LIST SAYS WHETHER THIS SERVER RUNS THEM (`runs`). Orders run as the
 // workstream's agent here, so a server that cannot run Afi (no runner, no
@@ -66,6 +68,7 @@ func (h *Handler) workstreamOrderRoutes() {
 	h.route("/v1/workstreams/{id}/orders", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamOrders, http.MethodPost: h.createWorkstreamOrder})
 	h.route("/v1/workstreams/{id}/orders/{oid}", map[string]http.HandlerFunc{http.MethodPatch: h.patchWorkstreamOrder, http.MethodDelete: h.deleteWorkstreamOrder})
 	h.route("/v1/workstreams/{id}/orders/{oid}/events", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamOrderEvents})
+	h.route("/v1/workstreams/{id}/orders/{oid}/run", map[string]http.HandlerFunc{http.MethodPost: h.runWorkstreamOrderNow})
 }
 
 // orderView is one order as a client reads it: the order, and its schedule
@@ -211,8 +214,20 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if (body.On == nil) == (body.Trust == nil) {
-		h.fail(w, http.StatusUnprocessableEntity, "change either on or trust")
+	kinds := 0
+	for _, set := range []bool{body.On != nil, body.Trust != nil, body.Edits()} {
+		if set {
+			kinds++
+		}
+	}
+	if kinds != 1 {
+		h.fail(w, http.StatusUnprocessableEntity, "change one of on, trust, or the order's words and schedule")
+		return
+	}
+	if _, fromAgent := agentCallOf(r); fromAgent && body.Edits() {
+		// An agent drafts a paused order (createWorkstreamOrder); it never
+		// rewrites one that may already run without asking.
+		h.fail(w, http.StatusForbidden, "only a person edits a standing order")
 		return
 	}
 	if body.Trust != nil && !body.Trust.Valid() {
@@ -236,6 +251,13 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.On != nil {
 			out = cur.Switch(*body.On, now)
+			return ow.Put(out, cur.Rev)
+		}
+		if body.Edits() {
+			out, err = cur.Edited(body, factory.WordsAuthor(wordsKind(r), body.WordsBy), now)
+			if err != nil {
+				return err
+			}
 			return ow.Put(out, cur.Rev)
 		}
 		out = cur
@@ -281,6 +303,9 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if out.Rev != rev {
 		verb := "changed standing order trust"
+		if body.Edits() {
+			verb = "edited standing order"
+		}
 		if body.On != nil {
 			verb = "switched off standing order"
 			if out.On {
@@ -289,11 +314,57 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		h.recordWorkstream(r, ws.ID, verb, out.ID)
 		h.publishWorkstreamPart(ws, api.PartOrders, out.ID, h.orgActor(r), out.Rev, false)
-		if body.On != nil {
+		if body.On != nil || body.Edits() {
 			h.scheduleOrderTimer()
 		}
 	}
 	h.write(w, http.StatusOK, orderView(out, rules, now))
+}
+
+// runWorkstreamOrderNow makes one run of an order at its steward's word, at
+// the rev they read (so the per-run budget they were shown is the one the
+// run keeps). It is the scheduled run's own path: the run waits on its
+// owner's "Run … now?" unless "Start without asking" covers what one run may
+// spend, and the order's next scheduled run does not move. An order switched
+// off can still be run once this way.
+func (h *Handler) runWorkstreamOrderNow(w http.ResponseWriter, r *http.Request) {
+	ws, _, ok := h.orderSteward(w, r)
+	if !ok {
+		return
+	}
+	if _, fromAgent := agentCallOf(r); fromAgent {
+		h.fail(w, http.StatusForbidden, "only a person runs a standing order now")
+		return
+	}
+	if !h.serverAgentServed() {
+		h.fail(w, http.StatusConflict, errOrdersNotRun.Error())
+		return
+	}
+	rev, ok := h.ifMatch(w, r)
+	if !ok {
+		return
+	}
+	now := h.clock()
+	var took factory.WorkstreamOrder
+	err := h.config.Store.EditWorkstreamOrders(func(ow store.OrderWrite) error {
+		cur, err := ow.Order(ws.ID, r.PathValue("oid"))
+		if err != nil {
+			return err
+		}
+		if cur.Rev != rev {
+			return store.ErrWorkstreamOrderChanged
+		}
+		took = cur.RanNow(now)
+		return ow.Put(took, cur.Rev)
+	})
+	if h.orderRefused(w, err) {
+		return
+	}
+	made, err := h.makeOrderRun(ws, took, now)
+	if h.taskRefused(w, err) {
+		return
+	}
+	h.write(w, http.StatusCreated, taskForClient(r, nameTask(h.personNames(), made)))
 }
 
 func (h *Handler) deleteWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
@@ -325,7 +396,7 @@ func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, errAfiOrderPromotion):
 		h.fail(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errOrdersFull):
+	case errors.Is(err, errOrdersFull), errors.As(err, new(factory.TaskInvalid)):
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		h.failed(w, err)
@@ -421,9 +492,21 @@ func (h *Handler) runOrder(o factory.WorkstreamOrder, now time.Time) {
 	if err != nil || !found || ws.ArchivedAt != nil {
 		return
 	}
+	_, _ = h.makeOrderRun(ws, took, now)
+}
+
+// errOrderNotAllowed is a run the project's team resource policy keeps out.
+var errOrderNotAllowed = factory.TaskRefused("this project's rules do not let this standing order run")
+
+// makeOrderRun makes took's counted run a task in ws: waiting on its owner's
+// Go, or started at once when "Start without asking" covers it.
+func (h *Handler) makeOrderRun(ws factory.OrgWorkstream, took factory.WorkstreamOrder, now time.Time) (factory.WorkstreamTask, error) {
 	policy, err := h.projectTeamResourcePolicy(ws)
-	if err != nil || !policy.Allows("orders", took.ID) {
-		return
+	if err != nil {
+		return factory.WorkstreamTask{}, err
+	}
+	if !policy.Allows("orders", took.ID) {
+		return factory.WorkstreamTask{}, errOrderNotAllowed
 	}
 	starter := factory.NormalizeHandle(took.CreatedBy.ID)
 	alone := took.StartsAlone(ws.RulesOrDefault())
@@ -461,11 +544,12 @@ func (h *Handler) runOrder(o factory.WorkstreamOrder, now time.Time) {
 		if alone {
 			h.stopTaskTurn(ws.ID, made.ID)
 		}
-		return
+		return factory.WorkstreamTask{}, err
 	}
 	h.recordAs(context.Background(), starter, record.WorkstreamChanged, "standing order ran", orgObjectWorkstream+ws.ID, took.Title)
 	h.publishTasks(ws, starter, made)
 	h.publishWorkstreamPart(ws, api.PartOrders, took.ID, starter, took.Rev, false)
+	return made, nil
 }
 
 // orderTaskOf is the task one run of o adds: Came from the order, done by

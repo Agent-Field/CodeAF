@@ -737,6 +737,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_orders.change` | `in.OrgOrderTrustParams` | `json.RawMessage` |
 | `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
+| `factory.org_workstream_order_run` | `in.OrgOrderRunParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_invites` | `in.OrgConn` | `json.RawMessage` |
@@ -1899,6 +1900,21 @@ current workstream rules) and optional `trust_override` (steward selection).
 Asks first and earning require an Ask. Trusted still requires the existing
 start-without-asking spend rule. Pending Asks still belong to their task owners.
 A change relays part `orders`.
+
+ORGANIZATION ORDER EDIT AND RUN NOW (hello `org_order_edit`, `org_order_run_now`).
+`_order_create` takes `on: false` to make the order switched off in one write (a
+reviewed copy that never runs until switched on). `_order_update {ws, id, rev, …}`
+takes either `on` or an edit of `title`, `does`, `when` ("every …"), `zone` and
+`budget_per_run_usd` (0 clears it), never both; the edit is checked as a new
+order is, keeps `on`, moves `next` to the new schedule, and sets `words_by` when
+the words change. Only a person (not an agent call) edits. `factory.org_workstream_order_run
+{connection, ws, id, rev}` `POST /v1/workstreams/{ws}/orders/{id}/run` with
+`If-Match: rev` makes one run now at the rev whose `budget_per_run_usd` and `trust`
+the person was shown (412 when the order changed since): the run is the same ONE
+task a scheduled run makes, waits on `order:<run>` "Run … now?" unless
+start-without-asking covers the budget, counts in `runs`, and leaves `next` where it
+was. It works on an order switched off. Steward only; 409 where the server cannot
+run Afi; 403 when the project's team resource policy keeps the order out.
 
 `orders.events {connection, ws, id}` reads `GET /v1/workstreams/{ws}/orders/{id}/events`
 with workstream read access. It returns `{events: [{kind: "trust_changed",
