@@ -36,8 +36,12 @@ func readOnlyAutomationBrief(ctx context.Context, item automation.Automation, no
 		return "", errors.New("the approved Personal project's task list is unavailable")
 	}
 	var brief strings.Builder
-	brief.WriteString(strings.TrimSpace(item.Action.Do))
-	brief.WriteString("\n\nThese are current recorded task states with known timestamps. There is no prior brief baseline in this snapshot. Summarize the latest recorded states and distinguish them from new changes. Times are already in the viewer’s time zone. Keep the supplied local time wording.\n\nRecorded task facts for this project:\n")
+	instruction := strings.TrimSpace(item.Action.Do)
+	if instruction == automation.MorningBriefStarter {
+		instruction = "Write my morning brief for this project. Cover completed work and anything waiting for me. Leave the project unchanged."
+	}
+	brief.WriteString(instruction)
+	brief.WriteString("\n\nWrite the brief from the current task snapshot below. Summarize what is finished, what is up next, and what needs the viewer’s attention. Describe recorded states without inferring changes between briefs. Times are already in the viewer’s time zone. Keep the supplied local time wording.\n\nRecorded task facts for this project:\n")
 	if facts == "" {
 		brief.WriteString("The Personal project's task list is empty. Do not claim that no other work happened.")
 	} else {

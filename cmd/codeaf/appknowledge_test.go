@@ -16,6 +16,8 @@ func TestLibraryReadsTheTerminalVaultAndProtectsHumanEdits(t *testing.T) {
 	profile := t.TempDir()
 	v := knowledge.Open(profile)
 	fixture := `{"relations":[],"sources":{"s":{"id":"s","session":"chat","text":"Use port 8443","role":"user","ts":"2026-11-01T12:00:00Z"}},"claims":[{"id":"claim","text":"Use port 8443","scope":"codeaf","kind":"fact","status":"active","evidence":[{"source":"s","quote":"Use port 8443"}]}],"notes":[{"id":"relay","title":"Relay","kind":"subject","scope":"codeaf","folder":["codeaf","Engine"],"claims":["claim"],"sections":[{"heading":"Ports","paragraphs":[{"text":"Use port 8443","claims":["claim"],"evidence":[{"source":"s","quote":"Use port 8443"}],"inline_links":[]}]}],"links":[]}]}`
+	longSummary := strings.Repeat("界", 241)
+	fixture = strings.Replace(fixture, `"text":"Use port 8443","claims":`, `"text":"`+longSummary+`","claims":`, 1)
 	if e := knowledgefixture.Write(filepath.Join(v.Directory(), "knowledge.sqlite"), []byte(fixture), 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -23,6 +25,9 @@ func TestLibraryReadsTheTerminalVaultAndProtectsHumanEdits(t *testing.T) {
 	snapshot, e := b.KnowledgeSnapshot()
 	if e != nil || len(snapshot.Pages) != 1 || snapshot.Pages[0].ID != "relay" {
 		t.Fatalf("snapshot identity: %v, %v", snapshot.Pages, e)
+	}
+	if want := strings.Repeat("界", 239) + "…"; snapshot.Pages[0].Summary != want {
+		t.Fatalf("clipped summary must end with an ellipsis, got %q", snapshot.Pages[0].Summary)
 	}
 	page, e := b.KnowledgeRead("relay")
 	if e != nil || page.Sources["s"].Session != "chat" || len(page.ClaimDetails) != 1 {
