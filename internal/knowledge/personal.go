@@ -71,6 +71,9 @@ func readCollections(db libraryReader, pages []Page) ([]Collection, error) {
 	defer rows.Close()
 	byID := map[string]Collection{}
 	for _, p := range pages {
+		if p.Kind == "map" {
+			continue
+		}
 		if id := pageCollection(p); id != "" && len(p.Folder) > 0 {
 			if _, ok := byID[id]; !ok {
 				byID[id] = Collection{ID: id, Title: p.Folder[0]}
