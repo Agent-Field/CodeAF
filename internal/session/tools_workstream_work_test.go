@@ -247,6 +247,12 @@ func TestTaskUpdateCarriesAPersonalViewersReversibleEdits(t *testing.T) {
 	if string(raw.Properties["done_by"]) != WorkstreamDoneBySchema {
 		t.Errorf("ws_task_update's done_by is %s, not the one doer grammar", raw.Properties["done_by"])
 	}
+	// ONE DOER WORD WITH THE DESK'S PICKER (t-7csv): a saved role and the Factory in a repo are agents until Start.
+	for _, word := range []string{"agent:role:<id>", "agent:factory:<owner/name>"} {
+		if !strings.Contains(WorkstreamDoneBySchema, word) {
+			t.Errorf("the doer word does not offer %s", word)
+		}
+	}
 	if !strings.Contains(string(raw.Properties["after"]), "same group") {
 		t.Errorf("ws_task_update has no after to reorder a task within its group: %s", raw.Properties["after"])
 	}

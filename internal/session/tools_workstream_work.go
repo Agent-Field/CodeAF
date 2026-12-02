@@ -164,12 +164,12 @@ const WorkstreamWordsRule = "- Talk in the words the person sees. Name a task by
 // "this_chat" and a bare "person" (the owner) still parse, for old prompts,
 // and are not offered.
 const WorkstreamDoneBySchema = `{"type":"string","pattern":"^(afi|this_chat|factory|person|person:.+|agent:.+)$",` +
-	`"description":"Who does the work: \"afi\" (you, the default), \"person:<id>\" (that person ticks it when done; an owner.id from ws_tasks), \"agent:<id>\" (one of the workstream's agents), or \"factory\" (a Factory job, started in the Factory). A review or sign-off is done by the reviewer, never by the owner."}`
+	`"description":"Who does the work: \"afi\" (you, the default), \"person:<id>\" (that person ticks it when done; an owner.id from ws_tasks), \"agent:<id>\" (one of the workstream's agents or crews), \"agent:role:<id>\" (a saved role) or \"agent:factory:<owner/name>\" (the Factory in that repo), each from ws_tasks' doers and kept until Start, or \"factory\" (a Factory job, started in the Factory). A review or sign-off is done by the reviewer, never by the owner."}`
 
 var workstreamWorkTools = []WorkstreamWorkTool{
 	{Name: WSTasksTool, Category: "read",
 		Description: "List the workstream's tasks, or read one whole with its activity and comments (set task). " +
-			"Read it before you say who is doing what or what waits on someone, and before you make a task: if one already covers the work, point the person to it instead of starting a duplicate.",
+			"The list also names everyone who can do a task here (doers). Read it before you say who is doing what or what waits on someone, and before you make a task: if one already covers the work, point the person to it instead of starting a duplicate.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"task":{"type":"string","description":"One task's id, to read it whole with its activity and comments."},` +
 			`"state":{"type":"string","enum":["up_next","running","needs","done","failed","interrupted","stopped","no_report"],"description":"Only tasks in this state."},` +
