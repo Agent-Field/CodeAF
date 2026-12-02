@@ -197,6 +197,7 @@ func (h *Handler) latestApproval(ctx context.Context, id int) (handle, eventID, 
 }
 
 type refusalBody struct {
+	UnshownClaims []string    `json:"unshown_claims,omitempty"`
 	Factory       api.Factory `json:"factory"`
 	Error         string      `json:"error"`
 	Reason        string      `json:"reason,omitempty"`
@@ -220,6 +221,17 @@ type refusalBody struct {
 
 func (h *Handler) refuse(w http.ResponseWriter, status int, words, reason, by string, at *time.Time, nowState string) {
 	h.writeRefusal(w, status, refusalBody{Error: words, Reason: reason, By: by, At: at, NowState: nowState})
+}
+
+func (h *Handler) refuseApproval(w http.ResponseWriter, err error, state string) {
+	body := refusalBody{Error: err.Error(), Reason: "conflict", NowState: state}
+	var claims *run.UnshownClaimsError
+	if errors.As(err, &claims) {
+		for _, claim := range claims.Claims {
+			body.UnshownClaims = append(body.UnshownClaims, claim.Text)
+		}
+	}
+	h.writeRefusal(w, http.StatusConflict, body)
 }
 
 func (h *Handler) writeRefusal(w http.ResponseWriter, status int, body refusalBody) {

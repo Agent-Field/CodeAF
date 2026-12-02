@@ -371,6 +371,7 @@ type FactoryJobActed struct {
 // account of who and what the refusal is about. It holds handles, states,
 // commit ids and times, never a credential.
 type FactoryRefusal struct {
+	UnshownClaims []string `json:"unshown_claims,omitempty"`
 	// Reason is the factory's word: stale, not_job_person, not_allowed,
 	// conflict, already_answered, changed_since_opened or factory_too_old.
 	Reason string `json:"reason,omitempty"`

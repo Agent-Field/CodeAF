@@ -3235,14 +3235,23 @@ func ApprovalRefused(it *factory.Item, edited bool) error {
 	}
 	// A failing finding the person overrode is theirs to have passed
 	// (factory's override.go); every other one still refuses.
-	bad := len(factory.FailingFindings(*it))
-	if bad == 1 {
-		return fmt.Errorf("%s has a claim not shown", it.Ref())
-	}
-	if bad > 1 {
-		return fmt.Errorf("%s has %d claims not shown", it.Ref(), bad)
+	if findings := factory.FailingFindings(*it); len(findings) > 0 {
+		return &UnshownClaimsError{ref: it.Ref(), Claims: findings}
 	}
 	return nil
+}
+
+// UnshownClaimsError names the findings preventing proof approval.
+type UnshownClaimsError struct {
+	ref    string
+	Claims []factory.CheckOverride
+}
+
+func (e *UnshownClaimsError) Error() string {
+	if len(e.Claims) == 1 {
+		return fmt.Sprintf("%s has a claim not shown", e.ref)
+	}
+	return fmt.Sprintf("%s has %d claims not shown", e.ref, len(e.Claims))
 }
 
 // approveStored is the proof gate's own check and mark, on the stored item: a

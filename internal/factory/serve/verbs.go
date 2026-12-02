@@ -567,7 +567,7 @@ func (h *Handler) commitApproval(w http.ResponseWriter, r *http.Request, it fact
 			return
 		}
 		if err := run.ApprovalRefused(&it, body.Edited); err != nil {
-			h.refuse(w, http.StatusConflict, err.Error(), "conflict", "", nil, h.withVersion(api.FromItem(it)).State)
+			h.refuseApproval(w, err, h.withVersion(api.FromItem(it)).State)
 			return
 		}
 		// A PUBLISH THAT FAILED KEEPS THE APPROVAL ALREADY RECORDED. Retry
