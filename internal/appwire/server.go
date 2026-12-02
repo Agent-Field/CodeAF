@@ -901,10 +901,7 @@ var methods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
-		for i := range crews {
-			crews[i].Members = nonNil(crews[i].Members)
-		}
-		return &CrewsResult{nonNil(crews)}, nil
+		return crewsResult(crews), nil
 	}),
 }
 
@@ -958,6 +955,9 @@ type (
 	}
 	CrewsResult struct {
 		Crews []Crew `json:"crews"`
+		// Agents is how many agents the listed crews hold now, each counted
+		// once even when it is in several of them.
+		Agents *int `json:"agents,omitempty"`
 	}
 )
 

@@ -113,6 +113,10 @@ type OrgCrew struct {
 	// everyone who may read the crew, never what they say. Absent when the
 	// conversation cannot be found.
 	Messages *int `json:"messages,omitempty"`
+	// LastActivityAt is when the crew last did anything (RFC 3339): its
+	// conversation's latest entry, or when it started when nothing has been
+	// said since. Absent when neither is known.
+	LastActivityAt string `json:"last_activity_at,omitempty"`
 }
 
 // OrgCrewProject names a project a crew works in.
@@ -124,4 +128,7 @@ type OrgCrewProject struct {
 // OrgCrewList is GET /v1/crews.
 type OrgCrewList struct {
 	Crews []OrgCrew `json:"crews"`
+	// Agents is how many agents the listed crews hold: each crew is its
+	// agent and the helper it brought, and neither is in another crew.
+	Agents *int `json:"agents,omitempty"`
 }

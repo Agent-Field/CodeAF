@@ -8,11 +8,11 @@ import (
 
 // ── AN ORGANIZATION'S CREWS (factory/serve org_crews.go) ───────────────────
 //
-//	factory.org_crews  OrgConn            -> {crews[]}  GET /v1/crews
-//	factory.org_crew   OrgCrewParams      -> the crew   GET /v1/crews/{crew}
+//	factory.org_crews  OrgConn            -> {crews[], agents}  GET /v1/crews
+//	factory.org_crew   OrgCrewParams      -> the crew           GET /v1/crews/{crew}
 //
 // A crew is {id, name, owner, owner_name?, started_by, started_at?,
-// projects[{id, name}], chat? (its person only), mine?}. The organization's
+// last_activity_at?, projects[{id, name}], chat? (its person only), mine?}. The organization's
 // server answers only the crews the caller could already know: their own, the
 // organization's list, and crews in projects they see. The crew's
 // conversation is read through its chat resource with that resource's rules.

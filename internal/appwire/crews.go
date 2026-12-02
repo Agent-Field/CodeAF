@@ -130,6 +130,10 @@ type Crew struct {
 	MadeAt         *time.Time `json:"made_at,omitempty"`
 	State          string     `json:"state"`
 	IdleSince      *time.Time `json:"idle_since,omitempty"`
+	// LastActivityAt is when the crew last did anything: the latest of a line
+	// on its log, a current member's conversation changing, and when it was
+	// made. Absent when none of these is known.
+	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	// ArchivedAt is when a closed crew was put away; absent otherwise. The
 	// crew's state stays closed: archived is closed and listed only when asked.
@@ -772,10 +776,7 @@ var crewMethods = map[string]method{
 		if err != nil {
 			return nil, err
 		}
-		for i := range crews {
-			crews[i].Members = nonNil(crews[i].Members)
-		}
-		return &CrewsResult{nonNil(crews)}, nil
+		return crewsResult(crews), nil
 	}),
 	"crews.archive": crewCall("crews.archive", func(c Crewer, p crewID) (*crewResult, error) {
 		if err := needID("crews.archive", p.ID); err != nil {
@@ -970,3 +971,19 @@ type (
 		Role Role `json:"role"`
 	}
 )
+
+// crewsResult is crews as a list answers them, with how many agents they hold
+// now, each counted once even when it is in several crews.
+func crewsResult(crews []Crew) *CrewsResult {
+	seen := map[string]bool{}
+	for i := range crews {
+		crews[i].Members = nonNil(crews[i].Members)
+		for _, m := range crews[i].Members {
+			if m.Agent != "" {
+				seen[m.Agent] = true
+			}
+		}
+	}
+	n := len(seen)
+	return &CrewsResult{Crews: nonNil(crews), Agents: &n}
+}

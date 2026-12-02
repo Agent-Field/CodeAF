@@ -1600,10 +1600,17 @@ their agents go to the heir.
 
 An engine whose hello carries `org_crews` serves an organization's crews to an
 organization window. `factory.org_crews` `GET /v1/crews` answers `{crews: [{id, name,
-owner, owner_name?, started_by, started_at?, projects: [{id, name}], chat?, mine?}]}` and
-`factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them, which also carries
-`messages?`: how many messages (the person's and the agent's) its conversation holds, a
-count to everyone who may read the crew and never what they say. A crew is an agent whose
+owner, owner_name?, started_by, started_at?, last_activity_at?, projects: [{id, name}],
+chat?, mine?}], agents}` and `factory.org_crew {crew}` `GET /v1/crews/{crew}` one of them,
+which also carries `messages?`: how many messages (the person's and the agent's) its
+conversation holds, a count to everyone who may read the crew and never what they say.
+`last_activity_at` is when the crew last did anything: its conversation's latest entry,
+or `started_at` when nothing has been said since. `agents` is how many agents the listed
+crews hold: each crew is its agent and the helper it brought, and neither is in another
+crew. A local `crews.list` and `crews.archived` likewise answer `agents`, each member
+counted once even when it is in several crews, and each local crew carries
+`last_activity_at?`: the latest of a line on its log, a current member's conversation
+changing, and when it was made. A crew is an agent whose
 person brought helpers into its chat (`factory.org_workstream_chat_crew`); `started_by`
 is that person and `started_at` when the chat became a crew (absent for a crew made
 before the server recorded it). Each answer holds only the crews the caller could already

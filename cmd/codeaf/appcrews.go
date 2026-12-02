@@ -548,7 +548,29 @@ func (b *appBackend) crewView(read appCrewRead, t teamstore.Team) appwire.Crew {
 	if view.State == appwire.CrewIdle || view.State == appwire.CrewNeedsYou {
 		view.IdleSince = b.crewIdleSince(view.Members)
 	}
+	view.LastActivityAt = b.crewLastActivity(t, view.Members)
 	return view
+}
+
+// crewLastActivity is when a crew last did anything: the latest of the last
+// line on its log, a current member's conversation changing, and when it was
+// made. Nil when none of these is known.
+func (b *appBackend) crewLastActivity(t teamstore.Team, members []appwire.CrewMember) *time.Time {
+	last := t.Made
+	if tail, err := teamstore.ReadTraffic(b.crewProfile(), t.ID, "", 1); err == nil && len(tail) > 0 && tail[len(tail)-1].At.After(last) {
+		last = tail[len(tail)-1].At
+	}
+	b.locked(func() {
+		for _, m := range members {
+			if a := b.agents[m.Agent]; a != nil && a.view.UpdatedAt.After(last) {
+				last = a.view.UpdatedAt
+			}
+		}
+	})
+	if last.IsZero() {
+		return nil
+	}
+	return &last
 }
 
 // crewIdleSince is the instant since which no member of a crew has run: the

@@ -66,10 +66,18 @@ func (h *Handler) listOrgCrews(w http.ResponseWriter, r *http.Request) {
 	nameOf := h.personNames()
 	out := api.OrgCrewList{Crews: []api.OrgCrew{}}
 	for _, a := range agents {
-		if crew, seen := h.crewWire(v, a, all, nameOf); seen {
-			out.Crews = append(out.Crews, crew)
+		crew, seen := h.crewWire(v, a, all, nameOf)
+		if !seen {
+			continue
 		}
+		if _, crew.LastActivityAt, err = h.crewConversation(a); h.failed(w, err) {
+			return
+		}
+		out.Crews = append(out.Crews, crew)
 	}
+	// Each crew is its agent and the helper it brought; neither is in another.
+	agentsHeld := 2 * len(out.Crews)
+	out.Agents = &agentsHeld
 	slices.SortFunc(out.Crews, func(a, b api.OrgCrew) int {
 		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
 			return c
@@ -97,39 +105,51 @@ func (h *Handler) getOrgCrew(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "There is no such crew here.")
 		return
 	}
-	crew.Messages, err = h.crewMessages(agents[r.PathValue("crew")])
+	crew.Messages, crew.LastActivityAt, err = h.crewConversation(agents[r.PathValue("crew")])
 	if h.failed(w, err) {
 		return
 	}
 	h.write(w, http.StatusOK, crew)
 }
 
-// crewMessages counts the person's and the agent's messages in a's chat, nil
-// when the chat cannot be found. It reads the chat where its resource says it
-// is, under the same lock a transcript read takes.
-func (h *Handler) crewMessages(a factory.OrgAgent) (*int, error) {
+// crewConversation is how many messages (the person's and the agent's) a's
+// chat holds, nil when the chat cannot be found, and when the crew last did
+// anything (RFC 3339): the chat's latest entry, or when the crew started when
+// nothing has been said since; empty when neither is known. It reads the chat
+// where its resource says it is, under the same lock a transcript read takes.
+func (h *Handler) crewConversation(a factory.OrgAgent) (*int, string, error) {
+	last := a.CrewStartedAt
+	at := func() string {
+		if last.IsZero() {
+			return ""
+		}
+		return last.UTC().Format(time.RFC3339Nano)
+	}
 	if a.OriginChat == "" {
-		return nil, nil
+		return nil, at(), nil
 	}
 	row, found, err := h.config.Store.Resource(chatKind, a.OriginChat)
 	if err != nil || !found || !chatLocationValid(row) || !safeWorkstreamFolder(row.Parent.ID) {
-		return nil, err
+		return nil, at(), err
 	}
 	seat := agentSeat{row.Parent.ID, row.Owner.ID, row.ID}
 	h.agentDesk.mu.Lock()
 	defer h.agentDesk.mu.Unlock()
 	if !h.chatExists(seat) {
-		return nil, nil
+		return nil, at(), nil
 	}
 	_, _, entries, err := h.agentTranscript(seat, false)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	n := 0
 	for _, e := range entries {
 		if e.Kind == api.AgentEntryPerson || e.Kind == api.AgentEntryAgent {
 			n++
 		}
+		if t, err := time.Parse(time.RFC3339Nano, e.At); err == nil && t.After(last) {
+			last = t
+		}
 	}
-	return &n, nil
+	return &n, at(), nil
 }
