@@ -5953,3 +5953,12 @@ and an absent field means unknown.
   is never offered the direct road. Opening any other chat is refused.
   Removing the share ends that chat's view. Shares count for nothing while
   remote control is off. Removing the computer forgets its shares.
+- `org.teams.limit`: `org.teams.limit {factory, team}` answers `{team,
+  week_usd?, revision, start, spent_usd, can_edit}`, readable by the team's
+  members and the operator. The week is the UTC week from Monday, and
+  `spent_usd` is that week's spend posted to projects the team owns. With
+  `set: true, revision`, the operator sets `week_usd` (positive) or clears
+  it by leaving it out. Server route: `GET|PUT /v1/teams/{id}/limit`
+  (If-Match revision). Wherever a project's budget stops a run, the owning
+  team's limit stops it too, once the week's team spend plus the run reaches
+  the limit.
