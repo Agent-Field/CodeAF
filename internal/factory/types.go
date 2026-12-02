@@ -339,12 +339,18 @@ const (
 type Phase struct {
 	// RoundCosts holds cumulative dollars for every logical round in this run.
 	RoundCosts map[int]float64 `json:",omitempty"`
-	Name       string
-	Kind       StageKind
-	State      PhaseState
-	SkipReason string `json:",omitempty"`
-	Note       string
-	Round      int
+	// RoundModelCosts is each round's dollars by the model that answered the
+	// priced call ([Phase.AddRoundModelSpend]), cumulative like RoundCosts. A
+	// round's models can sum to less than its receipt: spend whose answering
+	// model is not known is in the receipt only. Absent on a step recorded
+	// before it was kept.
+	RoundModelCosts map[int]map[string]float64 `json:",omitempty"`
+	Name            string
+	Kind            StageKind
+	State           PhaseState
+	SkipReason      string `json:",omitempty"`
+	Note            string
+	Round           int
 	// RoundLimit is the effective limit, including explicit user extensions.
 	// Persist it before a round starts so reopening cannot revoke that grant.
 	RoundLimit int `json:",omitempty"`
@@ -812,6 +818,11 @@ type Item struct {
 	Author  string
 	Tier    Tier
 	Origin  Origin
+	// AuthorAccount is the author's outside account as the source verified
+	// the sender, "<provider>:<account>" (slack:T061EG9R6:U061F7AUR), so a
+	// member's confirmed [IdentityLink] can name them. Empty for every other
+	// job and for a job filed before the factory recorded it.
+	AuthorAccount string `json:",omitempty"`
 	// SourceRef is the item's own key on a source that is not the forge it is
 	// published to, such as `jira:ENG-142` or `inbox:sentry/8812`. It is how a
 	// second delivery of the same outside item finds the job it already made,

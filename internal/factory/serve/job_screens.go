@@ -146,6 +146,7 @@ func (h *Handler) readStepEdits(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) stepEditsReply(w http.ResponseWriter, r *http.Request, it factory.Item, lines []string) {
 	jobs := []api.Job{h.withVersion(api.FromItem(it))}
 	h.modelsIn(jobs, []factory.Item{it})
+	h.authorHandlesIn(jobs, []factory.Item{it})
 	if _, _, err := h.applyPresence(jobs); h.failed(w, err) {
 		return
 	}

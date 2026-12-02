@@ -32,3 +32,24 @@ func TestSlackMessageWithALinkCodeIsProofAndFilesNoJob(t *testing.T) {
 		t.Fatalf("a generic event proved an account: %+v", got.Proof)
 	}
 }
+
+// A SLACK JOB KEEPS THE ACCOUNT SLACK VERIFIED, so a confirmed link can name
+// its member; the display author stays Slack's own. No sender can set it: a
+// generic event naming an account files a job without one.
+func TestSlackEntryKeepsTheVerifiedAccountAndAGenericOneCannotClaimIt(t *testing.T) {
+	got, err := Translate(Meta{Source: "slack", EventType: "app_mention"}, fixture(t, "slack_app_mention.json"), "")
+	if err != nil || got.File == nil {
+		t.Fatalf("translation = %+v, %v", got, err)
+	}
+	if got.File.Author != "U061F7AUR" || got.File.AuthorAccount != "slack:T061EG9R6:U061F7AUR" {
+		t.Fatalf("author = %q, account = %q", got.File.Author, got.File.AuthorAccount)
+	}
+	generic := json.RawMessage(`{"title":"Fix the ledger","author":"U061F7AUR","author_account":"slack:T061EG9R6:U061F7AUR"}`)
+	forged, err := Translate(Meta{Source: "generic_bearer"}, generic, "")
+	if err != nil || forged.File == nil {
+		t.Fatalf("translation = %+v, %v", forged, err)
+	}
+	if forged.File.AuthorAccount != "" {
+		t.Fatalf("a generic event claimed an account: %q", forged.File.AuthorAccount)
+	}
+}

@@ -54,6 +54,12 @@ const FeatureFactoryMergeRules = "factory.merge_rules"
 // the factory began recording it. No price rides on it.
 const FeatureFactoryJobRunnerTime = "factory.job_runner_time"
 
+// FeatureFactoryJobAuthorHandle is announced when a job filed from an outside
+// source carries author_handle: the member whose confirmed link to the
+// author's verified account (org.identity_links) names them. desk.author
+// stays the source's own; absent when no confirmed link names the author.
+const FeatureFactoryJobAuthorHandle = "factory.job_author_handle"
+
 func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); ok {
 		hello = withFeature(hello, FeatureFactoryJobSource)
@@ -64,6 +70,7 @@ func withFactoryJobFactsFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureFactoryJobRunnerTime)
 		hello = withFeature(hello, FeatureFactoryJobRunnerSlot)
 		hello = withFeature(hello, FeatureFactoryMergeRules)
+		hello = withFeature(hello, FeatureFactoryJobAuthorHandle)
 	}
 	return hello
 }

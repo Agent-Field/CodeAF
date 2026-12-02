@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -113,5 +114,24 @@ func (h *Handler) revokeIdentityLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.failed(w, err) {
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// authorHandlesIn names the member behind each job's outside author whose
+// link to that account is confirmed. The links are read once per answer,
+// and only when a job has an account to look up. A job is read by those who
+// may read it already; the handle adds only who, among its members, said it.
+func (h *Handler) authorHandlesIn(jobs []api.Job, items []factory.Item) {
+	if h.config.Store == nil || !slices.ContainsFunc(items, func(it factory.Item) bool { return it.AuthorAccount != "" }) {
+		return
+	}
+	linked, err := h.config.Store.IdentityLinkedAccounts()
+	if err != nil || len(linked) == 0 {
+		return
+	}
+	for i := range jobs {
+		if i < len(items) && items[i].AuthorAccount != "" {
+			jobs[i].AuthorHandle = linked[items[i].AuthorAccount]
+		}
 	}
 }

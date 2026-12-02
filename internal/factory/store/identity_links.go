@@ -273,3 +273,31 @@ func (st *Store) RevokeIdentityLink(handle, id string) error {
 		return nil
 	})
 }
+
+// IdentityLinkedAccounts is every confirmed link as "<provider>:<account>" to
+// its member's handle: what names the member behind a job's
+// [factory.Item.AuthorAccount]. A link only proven, or revoked, names nobody.
+func (st *Store) IdentityLinkedAccounts() (map[string]string, error) {
+	linked := map[string]string{}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return linked, err
+	}
+	var found int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='identity_links'").Scan(&found); err != nil || found == 0 {
+		return linked, err
+	}
+	rows, err := db.Query("SELECT provider, account, handle FROM identity_links WHERE state=? AND account<>''", factory.IdentityLinkLinked)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var provider, account, handle string
+		if err := rows.Scan(&provider, &account, &handle); err != nil {
+			return nil, err
+		}
+		linked[provider+":"+account] = handle
+	}
+	return linked, rows.Err()
+}

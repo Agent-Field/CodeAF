@@ -547,6 +547,11 @@ type Job struct {
 	// factory reads finished rounds' step conversations in a worker's report
 	// ([factory.StepConversation]) and keeps them per job, step and round.
 	StepConversations bool `json:"step_conversations,omitempty"`
+	// RoundModelCosts advertises, on worker admission only, that this factory
+	// reads a step's round_model_costs in a worker's report
+	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes
+	// reports strictly and refuses the whole one that carries them.
+	RoundModelCosts bool `json:"round_model_costs,omitempty"`
 	// RerunFrom lists the scopes this factory's step rerun takes
 	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
 	// factory older than the scopes lists none and takes no `from`.
@@ -684,6 +689,12 @@ type Job struct {
 	// with why: what a job no rule started says instead of nothing.
 	// Hello word `factory.job_source`.
 	Source *factory.JobSourceFacts `json:"source,omitempty"`
+	// AuthorHandle is the member behind an outside author ([factory.Item.AuthorAccount])
+	// whose link to that account they confirmed ([factory.IdentityLink]),
+	// read from the links at each answer, so a revoked link stops naming
+	// them. desk.author stays the source's own. Absent when no confirmed link
+	// names the author. Hello word `factory.job_author_handle`.
+	AuthorHandle string `json:"author_handle,omitempty"`
 	// Origin is the AgentField node and reasoner that run the job and the
 	// trigger that filed it ([factory.JobOriginOf]); absent for every other
 	// job. Labels is the source's labels as a reader filters on them, with
@@ -987,6 +998,18 @@ type RoundLine struct {
 	// failure's file:line. At most factory.TestCasesMost, failures first;
 	// tests gives the whole totals. Absent when the output named none.
 	Cases []factory.TestCase `json:"cases,omitempty"`
+	// ModelCosts is what each answering model cost in this try (hello
+	// factory.round_model_costs), dearest first. The models can sum to less
+	// than the try's cost: spend whose answering model is not known is in the
+	// step's cost only. Absent on tries recorded before it was kept. A
+	// worker's report never carries it.
+	ModelCosts []RoundModelCost `json:"model_costs,omitempty"`
+}
+
+// RoundModelCost is one answering model's dollars in one try.
+type RoundModelCost struct {
+	Model string  `json:"model"`
+	USD   float64 `json:"usd"`
 }
 
 // Can is which verbs this caller may use on this job. It follows the
@@ -1196,6 +1219,9 @@ type Step struct {
 	SkipReason string `json:"skip_reason,omitempty"`
 	// RoundCosts is carried only on worker admission; readers retain one Cost.
 	RoundCosts map[int]float64 `json:"round_costs,omitempty"`
+	// RoundModelCosts is carried only on worker admission, so a runner that
+	// revives the step keeps adding to it ([factory.Phase.RoundModelCosts]).
+	RoundModelCosts map[int]map[string]float64 `json:"round_model_costs,omitempty"`
 	// Files is the plan answer. An explicit empty list stays (it means unknown,
 	// and prose can't fill it in). With no list the field is left out, as an
 	// older factory refuses unknown fields.

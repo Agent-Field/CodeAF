@@ -578,6 +578,9 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		return fmt.Errorf("step round must not be negative")
 	}
 	ph := &it.Stream.Phases[i]
+	if err := applyRoundModelCosts(ph, step.RoundModelCosts); err != nil {
+		return err
+	}
 	if step.RoundCosts != nil {
 		if err := applyRoundCosts(it, ph, step.RoundCosts); err != nil {
 			return err
@@ -715,6 +718,9 @@ func ApplyReportAccounting(it *factory.Item, report factory.RunReport) error {
 	for _, step := range report.Stages {
 		i := phaseIndex(it, step.Name)
 		if i >= 0 && len(step.RoundCosts) != 0 {
+			if err := applyRoundModelCosts(&it.Stream.Phases[i], step.RoundModelCosts); err != nil {
+				return err
+			}
 			if err := applyRoundCosts(it, &it.Stream.Phases[i], step.RoundCosts); err != nil {
 				return err
 			}
@@ -739,6 +745,35 @@ func applyRoundCosts(it *factory.Item, ph *factory.Phase, costs map[int]float64)
 		ph.RoundCosts[round] = max(ph.RoundCosts[round], spent)
 	}
 	addCost(it, max(0, ph.StepCost()-before))
+	return nil
+}
+
+// applyRoundModelCosts keeps a worker's cumulative round costs by answering
+// model on the step ([factory.Phase.RoundModelCosts]), the larger of each
+// receipt, so a repeated report never books a model twice. They name the
+// models only: the dollars are booked once, through the round table. A row
+// that is not a named model's finite, nonnegative cost in a positive round
+// refuses the report before anything is kept.
+func applyRoundModelCosts(ph *factory.Phase, costs map[int]map[string]float64) error {
+	for round, models := range costs {
+		for model, spent := range models {
+			if round < 1 || strings.TrimSpace(model) == "" || math.IsNaN(spent) || math.IsInf(spent, 0) || spent < 0 {
+				return fmt.Errorf("round model cost must name a model in a positive round with finite nonnegative dollars")
+			}
+		}
+	}
+	for round, models := range costs {
+		for model, spent := range models {
+			if ph.RoundModelCosts == nil {
+				ph.RoundModelCosts = make(map[int]map[string]float64)
+			}
+			if ph.RoundModelCosts[round] == nil {
+				ph.RoundModelCosts[round] = make(map[string]float64)
+			}
+			model = strings.TrimSpace(model)
+			ph.RoundModelCosts[round][model] = max(ph.RoundModelCosts[round][model], spent)
+		}
+	}
 	return nil
 }
 

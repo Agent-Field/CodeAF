@@ -163,15 +163,19 @@ type WorkerMerge struct {
 // StepReport carries the last round's full result without exposing Go names.
 // rounds is every finished try. failure is set when this step errored.
 type StepReport struct {
-	SkipReason   string                    `json:"skip_reason,omitempty"`
-	RoundCosts   map[int]float64           `json:"round_costs,omitempty"`
-	RoundLimit   int                       `json:"round_limit,omitempty"`
-	Verification *factory.StepVerification `json:"verification,omitempty"`
-	Chat         string                    `json:"chat,omitempty"`
-	Name         string                    `json:"name"`
-	Model        string                    `json:"model,omitempty"`
-	State        string                    `json:"state,omitempty"`
-	Round        int                       `json:"round,omitempty"`
+	SkipReason string          `json:"skip_reason,omitempty"`
+	RoundCosts map[int]float64 `json:"round_costs,omitempty"`
+	// RoundModelCosts is each round's dollars by answering model
+	// ([factory.Phase.RoundModelCosts]), sent only to a factory that admits
+	// them ([ReportAdmits.RoundModelCosts]).
+	RoundModelCosts map[int]map[string]float64 `json:"round_model_costs,omitempty"`
+	RoundLimit      int                        `json:"round_limit,omitempty"`
+	Verification    *factory.StepVerification  `json:"verification,omitempty"`
+	Chat            string                     `json:"chat,omitempty"`
+	Name            string                     `json:"name"`
+	Model           string                     `json:"model,omitempty"`
+	State           string                     `json:"state,omitempty"`
+	Round           int                        `json:"round,omitempty"`
 	// StartedAt is when the step's latest round began on the worker; absent
 	// leaves the factory's as it is.
 	StartedAt *time.Time  `json:"started_at,omitempty"`
@@ -246,6 +250,7 @@ func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
 	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
+	j.RoundModelCosts = true
 	// The scopes are a reader's; a runner never reruns a step itself.
 	j.RerunFrom = nil
 	for i := range j.Context {
@@ -272,6 +277,7 @@ func WorkerJob(it factory.Item) Job {
 		}
 		if k < len(it.Stream.Phases) {
 			j.Steps[i].RoundCosts = maps.Clone(it.Stream.Phases[k].RoundCosts)
+			j.Steps[i].RoundModelCosts = factory.CloneRoundModelCosts(it.Stream.Phases[k].RoundModelCosts)
 			j.Steps[i].RetryModel = it.Stream.Phases[k].RetryModel
 			if r := it.Stream.Phases[k].Result; r != nil && it.Stream.Phases[k].State != factory.PhaseSkipped {
 				j.Steps[i].Report = stepResultWire(*r)
@@ -301,7 +307,7 @@ func ToWorkerReport(r WorkerReport) factory.RunReport {
 		out.Pipeline = &factory.PipelineChange{Stages: stages, Phases: stream.Phases}
 	}
 	for _, s := range r.Steps {
-		stage := factory.StageReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: factory.PhaseState(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, Failure: failureItem(s.Failure), Rounds: roundsItem(s.Rounds), Copies: s.Copies, Checks: s.Checks}
+		stage := factory.StageReport{RoundCosts: maps.Clone(s.RoundCosts), RoundModelCosts: factory.CloneRoundModelCosts(s.RoundModelCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: factory.PhaseState(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, Failure: failureItem(s.Failure), Rounds: roundsItem(s.Rounds), Copies: s.Copies, Checks: s.Checks}
 		if s.StartedAt != nil {
 			stage.Started = *s.StartedAt
 		}
@@ -349,11 +355,14 @@ type ReportAdmits struct {
 	// StepConversations is [Job.StepConversations]: finished rounds' step
 	// conversations.
 	StepConversations bool
+	// RoundModelCosts is [Job.RoundModelCosts]: a step's round costs by
+	// answering model.
+	RoundModelCosts bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -384,6 +393,9 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		if res := s.Result; res != nil {
 			step.Result = stepResultWire(*res)
 			step.Model = res.Model
+		}
+		if acceptsTables && admit.RoundModelCosts {
+			step.RoundModelCosts = factory.CloneRoundModelCosts(s.RoundModelCosts)
 		}
 		if !acceptsTables {
 			// Keep the established body for strict older factories.
