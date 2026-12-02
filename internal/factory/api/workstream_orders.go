@@ -77,3 +77,18 @@ type TeamOrderRuns struct {
 	Orders []WorkstreamOrder `json:"orders"`
 	Runs   []TeamOrderRun    `json:"runs"`
 }
+
+// TeamStatusSend is POST /v1/workstreams/{id}/tasks/{tid}/send_to_team: the
+// reviewed draft of a standing order's done run, as the person approved it.
+type TeamStatusSend struct {
+	Text string `json:"text"`
+}
+
+// TeamStatusSent says which members of the owning team the draft reached as
+// an Inbox item (a direct message that mentions them) and which already had
+// it from an earlier send of the same run.
+type TeamStatusSent struct {
+	Team        string   `json:"team"`
+	SentTo      []string `json:"sent_to"`
+	AlreadySent []string `json:"already_sent"`
+}

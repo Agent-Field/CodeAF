@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
@@ -268,4 +270,34 @@ func TestATeamLeadSetsTheirOwnTeamsIntakeOnly(t *testing.T) {
 	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", op, api.TeamIntake{Workstream: ws.ID}, 200, nil)
 	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", op, map[string]string{"lead": ""}, 200, nil)
 	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{}, 403, nil)
+}
+
+// A TEAM WHOSE INTAKE REVIEWS HOLDS EACH REQUEST on an Ask to its lead.
+func TestATeamThatReviewsHoldsEachRequestForItsLead(t *testing.T) {
+	f, _, raj := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &team)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "priya"}, 200, nil)
+	var ws api.Workstream
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 200, &ws)
+	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, map[string]any{"workstream": ws.ID, "review": true}, 200, &team)
+	if team.Intake == nil || !team.Intake.Review {
+		t.Fatalf("intake: %+v", team.Intake)
+	}
+	var sent api.RequestSent
+	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 201, &sent)
+	tasks, err := f.h.config.Store.WorkstreamTasks(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tasks, func(x factory.WorkstreamTask) bool { return x.ID == sent.ID })
+	if i < 0 {
+		t.Fatalf("no task %s", sent.ID)
+	}
+	asks := factory.OpenAsks(tasks[i])
+	if tasks[i].State != factory.TaskNeeds || len(asks) != 1 || !factory.IsTeamReviewAsk(asks[0]) || asks[0].Decider.ID != "priya" {
+		t.Fatalf("held request = %+v", tasks[i])
+	}
 }

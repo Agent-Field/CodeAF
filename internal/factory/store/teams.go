@@ -45,6 +45,9 @@ type Team struct {
 type TeamIntake struct {
 	Workstream string `json:"workstream"`
 	Receiver   string `json:"receiver,omitempty"`
+	// Review holds every request for the team's lead (else its receiver) to
+	// take or turn down before work on it starts.
+	Review bool `json:"review,omitempty"`
 }
 
 // LetGo takes handle out of the team, and out of leading it or receiving its

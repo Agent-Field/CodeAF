@@ -112,6 +112,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgChatDayCap)
 		hello = withFeature(hello, FeatureOrgChatNewSkills)
 		hello = withFeature(hello, api.FeatureChatLiveTool)
+		hello = withFeature(hello, api.FeatureChatMessageFiles)
 	}
 	return hello
 }

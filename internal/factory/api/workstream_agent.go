@@ -112,6 +112,8 @@ type AgentEntry struct {
 	Took int `json:"took,omitempty"`
 	// Tasks are the ids of the tasks an added note made, in order.
 	Tasks []string `json:"tasks,omitempty"`
+	// Files are the files a person's line was sent with.
+	Files []AgentFileRef `json:"files,omitempty"`
 }
 
 // AgentState is what the agent is doing: For is whose message it is
@@ -208,6 +210,11 @@ type AgentMessageNew struct {
 	// held to the quoted USD. On the estimate itself Approval is absent.
 	Model    string `json:"model,omitempty"`
 	Approval string `json:"approval,omitempty"`
+	// Files are ids of this workstream's files the sender can read, sent with
+	// the message (hello chat_message_files): the person's line keeps them
+	// and the agent's turn is told their names and ids. At most
+	// AgentMessageFilesMost; no folders, nothing deleted.
+	Files []string `json:"files,omitempty"`
 }
 
 // FeatureAgentMessageEstimate advertises POST .../agent/messages/estimate and
@@ -230,6 +237,20 @@ type AgentMessageEstimate struct {
 	Basis     string    `json:"basis"`
 	Approval  string    `json:"approval"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AgentMessageFilesMost is how many files one message carries.
+const AgentMessageFilesMost = 10
+
+// FeatureChatMessageFiles is the hello word of a server whose agent messages
+// take files.
+const FeatureChatMessageFiles = "chat_message_files"
+
+// AgentFileRef is one file a person's line carried: its id and its name when
+// it was sent.
+type AgentFileRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type AfiPlanningQuoteRequest struct {

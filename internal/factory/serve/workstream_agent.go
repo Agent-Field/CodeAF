@@ -606,6 +606,14 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "talking to this workstream's agent needs a signed-in person")
 		return
 	}
+	files, ok := h.messageFiles(w, ws, v, body.Files)
+	if !ok {
+		return
+	}
+	if len(files) > 0 && (body.PlanningApproved || body.PlanningQuoteID != "") {
+		h.fail(w, http.StatusUnprocessableEntity, "a planning message carries no files")
+		return
+	}
 	persona, err := h.chatPersona(ws, agentSeat{ws.ID, asker, chat})
 	if err == nil && h.crewSpendRefused(w, h.checkCrewMonthlyCap(crewForPersona(persona), 0)) {
 		return
@@ -630,7 +638,7 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		err = h.startQuotedAfiPlanning(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.PlanningQuoteID)
 	} else {
-		err = h.startAgentTurn(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards)
+		err = h.startAgentTurnApproved(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.Cards, nil, nil, nil, files)
 	}
 	switch {
 	case errors.Is(err, store.ErrAfiPlanningQuote), errors.Is(err, errCommentApproval):
@@ -673,10 +681,10 @@ func (h *Handler) startAgentTurn(ws factory.OrgWorkstream, v wsViewer, asker, ch
 }
 
 func (h *Handler) startAgentTurnWith(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error) error {
-	return h.startAgentTurnApproved(ws, v, asker, chat, text, tz, cards, quote, before, nil)
+	return h.startAgentTurnApproved(ws, v, asker, chat, text, tz, cards, quote, before, nil, nil)
 }
 
-func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error, planning *store.AfiPlanningQuote) error {
+func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, asker, chat, text, tz string, cards bool, quote *provider.QuoteBudget, before func(*AgentPersona) error, planning *store.AfiPlanningQuote, files []api.AgentFileRef) error {
 	now := h.clock().UTC()
 	tid, err := cell.NewID(now)
 	if err != nil {
@@ -760,7 +768,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	d.wg.Add(1)
 	d.mu.Unlock()
 
-	h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryPerson, By: asker, Text: text, Turn: turn})
+	h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryPerson, By: asker, Text: text, Turn: turn, Files: files})
 	if chat != "" {
 		h.chatTouched(seat, text)
 	}
@@ -778,7 +786,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	} else {
 		model = h.chatModel(seat)
 	}
-	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
+	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: withAttachedFiles(text, files), Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {

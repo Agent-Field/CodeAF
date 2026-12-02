@@ -200,6 +200,9 @@ type OrgWorkstreamAgentSendParams struct {
 	// chat (hello org_agent_message_estimate).
 	Model    string `json:"model,omitempty"`
 	Approval string `json:"approval,omitempty"`
+	// Files are ids of the workstream's files sent with the message (hello
+	// chat_message_files), at most api.AgentMessageFilesMost.
+	Files []string `json:"files,omitempty"`
 }
 
 // FactoryOrgWorkstreamAgent is one agent event on the connection it came
@@ -312,6 +315,20 @@ func init() {
 		}
 		if err := orgAgentPriced(body, p.Model, p.Approval, p.PlanningApproved || p.PlanningQuoteID != ""); err != nil {
 			return OrgRequest{}, err
+		}
+		if len(p.Files) > api.AgentMessageFilesMost {
+			return OrgRequest{}, Errorf(CodeBadParams, "a message carries at most %d files", api.AgentMessageFilesMost)
+		}
+		if len(p.Files) > 0 {
+			files := make([]string, 0, len(p.Files))
+			for _, f := range p.Files {
+				id, err := orgSegment("files", f)
+				if err != nil {
+					return OrgRequest{}, err
+				}
+				files = append(files, id)
+			}
+			body["files"] = files
 		}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/agent/messages", Body: body}, nil
 	}), agent)

@@ -139,7 +139,7 @@ func (h *Handler) startQuotedAfiPlanning(ws factory.OrgWorkstream, v wsViewer, a
 	if err != nil {
 		return err
 	}
-	if err := h.startAgentTurnApproved(ws, v, asker, chat, text, tz, false, nil, nil, &q); err != nil {
+	if err := h.startAgentTurnApproved(ws, v, asker, chat, text, tz, false, nil, nil, &q, nil); err != nil {
 		// The seat may have changed while the reservation was written. No
 		// provider attempt was dispatched, so settle the reservation at zero.
 		_ = h.config.Store.SettleAfiPlanning(q, 0)
