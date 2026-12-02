@@ -70,6 +70,9 @@ func withRoleLibraryFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(RoleBuilder); ok {
 		h = withFeature(h, FeatureRoleBuild)
 	}
+	if _, ok := e.(SkillDrafter); ok {
+		h = withFeature(h, FeatureSkillsDraft)
+	}
 	return h
 }
 

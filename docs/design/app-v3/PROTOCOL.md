@@ -5916,3 +5916,14 @@ and an absent field means unknown.
   `cap_spent_usd` while the cap holds. A capped build that stops reads
   `phase: "failed"` with an error naming the cap. The cap ends when the build
   finishes, and a `knowledge.build` without a cap clears it.
+- `skills.draft`: `skills.draft.estimate {chat?, brief?, model?}` prices one
+  model request that drafts a SKILL.md from one of the person's chats (their
+  words and the agent's answers, newest 24000 bytes, no tool output) and/or a
+  brief. It answers the `roles.build.estimate` shape: `{id, model,
+  input_tokens, max_output_tokens, estimated_usd?, expires_at?}`.
+  `skills.draft {estimate, approve: true}` spends that estimate once, on the
+  same route at no higher price, within the day's limit. It answers
+  `{draft: {name, description, markdown}, model, served_model?, usage}`. The
+  draft is unsaved; `skills.create` saves it. A blank skill needs no model:
+  `skills.create` with the person's own name, description and markdown. An
+  estimate drafts only its own kind: a role estimate cannot draft a skill.
