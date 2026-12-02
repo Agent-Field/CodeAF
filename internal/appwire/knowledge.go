@@ -33,6 +33,10 @@ type KnowledgeHead struct {
 	// Links counts the page's outgoing links to other pages (hello
 	// knowledge.heads_links): the Pages table's "🔗 2 · Conflict".
 	Links int `json:"links"`
+	// LearnedAt is the newest moment a chat said something this page was
+	// learned from (hello knowledge.learned_at), for "learned 40m ago" on a
+	// pending change; absent when nothing was learned into it.
+	LearnedAt string `json:"learned_at,omitempty"`
 }
 type KnowledgeBuild struct {
 	// NextRunAt is the current worker timer, when learning is enabled.
@@ -160,6 +164,9 @@ const FeatureKnowledgeLastConfirmed = "knowledge.last_confirmed_at"
 // build.finished_at.
 const FeatureKnowledgeHeadsLinks = "knowledge.heads_links"
 
+// FeatureKnowledgeLearnedAt advertises learned_at on snapshot heads.
+const FeatureKnowledgeLearnedAt = "knowledge.learned_at"
+
 // FeatureKnowledgeSourceTitles advertises sources[].title on knowledge.read.
 const FeatureKnowledgeSourceTitles = "knowledge.source_titles"
 
@@ -186,6 +193,7 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
 		h = withFeature(h, FeatureKnowledgeHeadsLinks)
+		h = withFeature(h, FeatureKnowledgeLearnedAt)
 		h = withFeature(h, FeatureKnowledgeSourceTitles)
 		return withFeature(withFeature(withFeature(h, FeatureKnowledge), FeatureKnowledgeCaptureFile), FeatureKnowledgeKeepAlways)
 	}
