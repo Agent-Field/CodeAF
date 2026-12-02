@@ -85,6 +85,14 @@ type connectStatus struct {
 	// Blank is the label for the one thing a browser service has to ask before
 	// it knows where to open. Empty is the ordinary browser trip.
 	Blank string
+	// Allowances are the named reads a key proved at connect time, each
+	// "read" or "refused" (internal/connect/key_allowance.go).
+	Allowances map[string]string
+}
+
+// allows reports whether this key proved the named read.
+func (c connectStatus) allows(name string) bool {
+	return c.keyed() && c.Allowances[name] == connect.AllowanceRead
 }
 
 // keyed reports whether this account is one the person connects with a key.
@@ -184,6 +192,8 @@ func asConnectStatus(status connect.Status) connectStatus {
 		Auth:      status.Auth,
 		Address:   status.Address,
 		Blank:     status.Blank,
+
+		Allowances: status.Allowances,
 	}
 }
 

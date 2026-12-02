@@ -473,7 +473,13 @@ func (a *Agent) familyTools(service connectStatus) []bare.Tool {
 		}
 	}
 	if service.keyed() {
-		return []bare.Tool{a.serviceRequestTool(service)}
+		tools := []bare.Tool{a.serviceRequestTool(service)}
+		// A read the key PROVED arms its own read-only tool beside the raw
+		// call. Unproved, it is not on the belt (key_allowance.go).
+		if strings.EqualFold(service.ID, "stripe") && service.allows(connect.AllowanceInvoices) {
+			tools = append(tools, a.stripeListInvoicesTool(service))
+		}
+		return tools
 	}
 	return nil
 }
