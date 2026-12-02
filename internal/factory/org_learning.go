@@ -37,12 +37,15 @@ type OrgLearning struct {
 }
 
 // Bounds of one organization learning run. Each call reads at most
-// OrgLearnChunkBytes of admitted inputs and writes at most OrgLearnMaxTokens;
-// a run makes at most OrgLearnMaxCalls calls.
+// OrgLearnChunkBytes of admitted inputs, beside at most
+// OrgLearnInstructionBytes of instructions and the Library's existing pages,
+// and writes at most OrgLearnMaxTokens; a run makes at most OrgLearnMaxCalls
+// calls. A quote prices every call at the full chunk and instructions.
 const (
-	OrgLearnChunkBytes = 12000
-	OrgLearnMaxTokens  = 2048
-	OrgLearnMaxCalls   = 50
+	OrgLearnChunkBytes       = 12000
+	OrgLearnInstructionBytes = 4096
+	OrgLearnMaxTokens        = 2048
+	OrgLearnMaxCalls         = 50
 )
 
 // OrgLearningQuote is the priced estimate the operator approves before a run
