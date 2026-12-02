@@ -58,6 +58,10 @@ type KnowledgeSnapshot struct {
 }
 type KnowledgeRevision struct {
 	Revision string `json:"revision"`
+	// Accepted answers a knowledge.edit that asked for accept: the edited
+	// revision was accepted in the same call. Hello feature
+	// knowledge.edit_accept.
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 // KnowledgeCapture keeps words in the Library. Its first form is a passage
@@ -117,6 +121,12 @@ type KnowledgeMutation struct {
 	ID       string `json:"id"`
 	Revision string `json:"revision"`
 	Markdown string `json:"markdown"`
+	// Accept, on knowledge.edit only, accepts the learned page AT THE
+	// REVISION THE EDIT WROTE, so nothing that lands between the two is
+	// accepted unseen. The edit is saved first; if the acceptance is refused
+	// (the page changed again, or it holds an unresolved conflict) the call
+	// fails and the edit stays.
+	Accept bool `json:"accept,omitempty"`
 }
 type KnowledgeRename struct {
 	ID       string `json:"id"`
@@ -163,6 +173,10 @@ type knowledgeFileSearch interface {
 // finished_at, when the last build ended.
 const FeatureKnowledgeBuildFinishedAt = "knowledge.build_finished_at"
 
+// FeatureKnowledgeEditAccept names an engine whose knowledge.edit takes
+// accept.
+const FeatureKnowledgeEditAccept = "knowledge.edit_accept"
+
 func withKnowledgeFeature(h Hello, e Engine) Hello {
 	if _, ok := e.(scopedKnowledgeRecall); ok {
 		h = withFeature(h, FeatureKnowledgeRecallEstimate)
@@ -175,6 +189,9 @@ func withKnowledgeFeature(h Hello, e Engine) Hello {
 	}
 	if _, ok := e.(KnowledgePersonal); ok {
 		h = withFeature(h, FeatureKnowledgePersonal)
+		if _, lib := e.(KnowledgeLibrary); lib {
+			h = withFeature(h, FeatureKnowledgeEditAccept)
+		}
 	}
 	if _, ok := e.(KnowledgeLibrary); ok {
 		h = withFeature(h, FeatureKnowledgeLastConfirmed)
@@ -280,8 +297,22 @@ func init() {
 		if p.Revision == "" {
 			return nil, Errorf(CodeBadParams, "A page revision is required")
 		}
+		if p.Accept {
+			if _, ok := l.(KnowledgePersonal); !ok {
+				return nil, Errorf(CodeUnknownMethod, "this engine cannot accept a Library page")
+			}
+		}
 		r, e := l.KnowledgeEdit(p)
-		return &r, e
+		if e != nil || !p.Accept {
+			return &r, e
+		}
+		_, e = l.(KnowledgePersonal).KnowledgeReview(knowledge.ReviewRequest{Decision: knowledge.ReviewAccepted,
+			Pages: []knowledge.ReviewTarget{{ID: p.ID, Revision: r.Revision}}})
+		if e != nil {
+			return nil, e
+		}
+		r.Accepted = true
+		return &r, nil
 	})
 	methods["knowledge.rename"] = libraryCall(func(l KnowledgeLibrary, p KnowledgeRename) (*KnowledgeRevision, error) {
 		if e := needID("knowledge.rename", p.ID); e != nil {
