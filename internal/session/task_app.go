@@ -58,6 +58,11 @@ type AppTaskView struct {
 	// FinishedAt is when the work ended, as the record kept it; the zero time is
 	// unknown.
 	FinishedAt time.Time
+	// Timeline is every life a graph node moved into, oldest first
+	// (task_timeline.go); nil for a row that kept none.
+	Timeline []TaskTimelineEvent
+	// timelinePath is where Timeline is read from, for the one-task read.
+	timelinePath string
 	// RoutingState and Crew are the task's models in brief (taskrouting.go):
 	// the published decision, never a settings read.
 	RoutingState string
@@ -353,7 +358,9 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 			view.Files = append([]string{}, node.wrote...)
 		}
 		journal := node.journal
+		timeline := graph.store.timelinePath(node.id)
 		graph.mu.Unlock()
+		view.timelinePath = timeline
 		view.WorkLog = appTaskWorkLog(view.WorkLog, journal)
 		appTaskSteps(&view, live, journal)
 		ids[view.ID] = true
@@ -369,6 +376,9 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 	}
 	for _, row := range rows {
 		if row.ID == id {
+			if row.timelinePath != "" {
+				row.Timeline = ReadTaskTimeline(row.timelinePath)
+			}
 			// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
 			// whole-log read (task_app_program.go).
 			if page, source, ok := a.planTaskPageFor(id, false); ok {

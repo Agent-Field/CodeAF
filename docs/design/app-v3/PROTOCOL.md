@@ -3853,6 +3853,15 @@ default, which asks first. `trust` `earning` is never set by an edit.
 | `roles.build.estimate` | `{brief, model?}` | `{model, provider?, input_tokens, max_output_tokens, estimated_usd?, id?, expires_at?}` |
 | `roles.build` | `{estimate, approve: true}` | `{draft: {name, instructions}, model, served_model?, usage}` |
 
+Under hello `tasks.timeline`, a `tasks.get` page carries `timeline: [{phase, at, round?,
+rounds?, text?}]`, oldest first: every life the task moved into, kept on disk beside
+its pulse so a page opened later still has it. `working` is its worker starting (and
+coming back after a check or round), `sizing` the planner's read of whether to divide
+it, `checking` the checker's look, `repairing` a repair round (`round` of `rounds`,
+`text` the check's finding in a person's words). The rounds a board counts are the
+`repairing` entries; "waiting for your call" is the task's own `your_call` state.
+Absent for a task that kept none (older rows, plan-store rows).
+
 Under hello `tasks.runs_on`, a task row (tasks.list, tasks.get, task events) carries
 `runs_on: {name, here?}`: the computer that took the task elsewhere (its executor's
 name), else the paired computer it was placed on, else this engine's own computer

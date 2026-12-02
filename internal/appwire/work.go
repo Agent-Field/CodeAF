@@ -108,6 +108,24 @@ type TaskPage struct {
 	// a task (program.go). Absent is not "no program was run": an engine that
 	// predates the field leaves it out too.
 	Program *TaskProgram `json:"program,omitempty"`
+	// Timeline is every life the task moved into, oldest first (hello
+	// tasks.timeline): working (its worker started or came back), sizing (the
+	// planner's read of how to divide it), checking (the checker's look) and
+	// repairing (round of rounds, with the check's finding). Absent for a task
+	// that kept none.
+	Timeline []TaskTimelineEntry `json:"timeline,omitempty"`
+}
+
+// FeatureTasksTimeline says tasks.get pages carry timeline.
+const FeatureTasksTimeline = "tasks.timeline"
+
+// TaskTimelineEntry is one move on a task's timeline.
+type TaskTimelineEntry struct {
+	Phase  string    `json:"phase" enum:"working,sizing,checking,repairing"`
+	At     time.Time `json:"at"`
+	Round  int       `json:"round,omitempty"`
+	Rounds int       `json:"rounds,omitempty"`
+	Text   string    `json:"text,omitempty"`
 }
 
 // Quick is one quick task: work done where the person is, which can be undone.
