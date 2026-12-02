@@ -442,6 +442,13 @@ func WithBashOutput(ctx context.Context, output io.Writer) context.Context {
 	return context.WithValue(ctx, bashOutputKey{}, output)
 }
 
+// WithoutBashOutput is a context whose shell calls mirror nothing, whatever
+// writer a caller further out set: a call nested in another must not write
+// into the row of the call around it.
+func WithoutBashOutput(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bashOutputKey{}, nil)
+}
+
 // RunBash runs the ordinary non-interactive shell and mirrors its raw output to
 // a caller-owned writer as it arrives. The runner retains its normal bounds,
 // cancellation, process isolation and spill handling.

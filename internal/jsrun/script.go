@@ -273,10 +273,16 @@ func (s *script) tool(name string) func(goja.FunctionCall) goja.Value {
 	}
 }
 
+// NotCallableFromScript is the one sentence a script reads when it reaches for
+// a tool it cannot call, naming the tools it can.
+func NotCallableFromScript(name string, callable []string) string {
+	return fmt.Sprintf("%s cannot be called from a script; a script can call %s", name, strings.Join(callable, ", "))
+}
+
 // refuse is the door of a tool the script can see but not call. It rejects
 // before anything is booked, so the refusal spends no call.
 func (s *script) refuse(name string, callable []string) func(goja.FunctionCall) goja.Value {
-	why := fmt.Sprintf("%s cannot be called from a script; a script can call %s", name, strings.Join(callable, ", "))
+	why := NotCallableFromScript(name, callable)
 	return func(goja.FunctionCall) goja.Value {
 		promise, _, reject := s.vm.NewPromise()
 		_ = reject(s.error(why))

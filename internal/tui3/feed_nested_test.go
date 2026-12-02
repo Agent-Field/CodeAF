@@ -192,3 +192,18 @@ func TestAScriptsBeginDoesNotTakeTheModelsAnnouncedRow(t *testing.T) {
 		t.Errorf("bash rows: %d queued for the model, %d nested; want 1 and 1", model, nested)
 	}
 }
+
+// A SCRIPT'S CALL NEVER TIMES THE MODEL'S OWN ROW. A surface that missed the
+// nested begin has no row with the call's id, and a row with no call id is
+// matched by name; the model's bash is not the script's bash.
+func TestAScriptsFinishDoesNotTimeTheModelsRow(t *testing.T) {
+	f := &feed{live: -1, think: -1}
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "bash", Args: `{"command":"go test ./..."}`})
+	f.ingest(session.Event{Kind: session.EventToolBegin, Tool: "script", CallID: "s"})
+	f.ingest(session.Event{Kind: session.EventToolFinished, Tool: "bash", CallID: "s-script-1", Parent: "s", Args: `{"command":"ls…"}`, Took: 3 * time.Second})
+	for _, e := range f.entries {
+		if e.kind == entryTool && e.tool == "bash" && !e.nested && e.ran > 0 {
+			t.Errorf("the model's own bash took the script call's time: %v", e.ran)
+		}
+	}
+}

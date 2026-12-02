@@ -103,10 +103,18 @@ func scriptDescriptionFor(callable []string) string {
 // describeScript tells the script tool on a finished belt which of
 // [scriptCallable] that belt carries, so a model is never told it can reach a
 // tool it does not have.
+//
+// A BELT WITH NO BASH CARRIES NO SCRIPT. The description, its example and the
+// worker's page all send files and commands through tools.bash; on a machine
+// where bash could not be found every such script would be refused, so the
+// tool comes off rather than teach a road that is not there.
 func describeScript(tools []bare.Tool) []bare.Tool {
 	at := slices.IndexFunc(tools, func(tool bare.Tool) bool { return tool.Name == ScriptToolName })
 	if at < 0 {
 		return tools
+	}
+	if !slices.ContainsFunc(tools, func(tool bare.Tool) bool { return tool.Name == "bash" }) {
+		return slices.Delete(tools, at, at+1)
 	}
 	var callable []string
 	for _, tool := range tools {
@@ -202,8 +210,8 @@ func (a *Agent) scriptNames() (callable, refused []string) {
 // level; the names a script can reach are the belt's own ([Agent.scriptNames])
 // that [scriptCallable] allows, and this check stands behind that split.
 func (a *Agent) scriptCall(ctx context.Context, ep *episode, hub *eventHub, parent, id, name string, args map[string]any) (any, error) {
-	if !slices.Contains(scriptCallable, name) {
-		return nil, fmt.Errorf("%s cannot be called from a script; a script can call %s", name, strings.Join(scriptCallable, ", "))
+	if callable, _ := a.scriptNames(); !slices.Contains(callable, name) {
+		return nil, errors.New(jsrun.NotCallableFromScript(name, callable))
 	}
 	body, err := json.Marshal(args)
 	if err != nil {
@@ -270,9 +278,13 @@ func scriptReport(result jsrun.ScriptResult, took time.Duration) (string, bool) 
 	// right after this: it is copied once here and not once per join.
 	var text strings.Builder
 	text.Grow(len(result.Output) + len(closing) + 160)
-	fmt.Fprintf(&text, "script %s in %s", ending, took.Round(time.Millisecond))
-	// A script that called nothing says nothing about calls: a zero reading
-	// renders as nothing.
+	// A ZERO READING RENDERS AS NOTHING: a script quicker than the millisecond
+	// the time is rounded to says no time, and one that called nothing says
+	// nothing about calls.
+	fmt.Fprintf(&text, "script %s", ending)
+	if took = took.Round(time.Millisecond); took > 0 {
+		fmt.Fprintf(&text, " in %s", took)
+	}
 	if result.Calls > 0 {
 		fmt.Fprintf(&text, " after %d call%s", result.Calls, plural(result.Calls))
 	}

@@ -3693,7 +3693,9 @@ These hold for a task's script and a conversation's alike.
 Start codeaf with `CODEAF_CHAT_SCRIPT=on` to put the same `script` tool on the
 conversation's own tools, as a separate experiment from `CODEAF_TASK_SCRIPT`.
 Any other value, or none, leaves it off. It changes nothing for tasks: each
-switch arms one side only.
+switch arms one side only. A conversation the chat starts for you, such as one
+to clarify a question, does not carry it, and neither side carries `script`
+where codeaf could not find `bash`.
 
 The chat's script follows the same rules as a task's (see "Script tool rules
 and limits"). Each call it makes goes through the approval rules, so a call that

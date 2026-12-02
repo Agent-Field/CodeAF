@@ -61,7 +61,7 @@ func New(config Config) (*Agent, error) {
 	config.Model, _ = roles.SplitEffort(config.Model)
 	// THE CHAT'S SCRIPT SWITCH IS READ HERE AND NOWHERE ELSE, so only a
 	// session built through this door can carry it: a child built inside a
-	// session goes through [Agent.newChildAgent] and never reads it.
+	// session goes through [Agent.newChildAgent], which clears it.
 	config.chatScript = chatScriptAsked()
 	// AND THE REQUEST ROAD IS THE CALLER'S WHEN IT SAID ONE. A caller that has
 	// already resolved its provider — the bash-belt worker seat, handed this
@@ -95,6 +95,10 @@ func New(config Config) (*Agent, error) {
 // parent's account-keyed pool and resolve their own model before their first
 // request, rather than inheriting whichever adapter the parent last used.
 func (a *Agent) newChildAgent(config Config) (*Agent, error) {
+	// THE CHAT'S SCRIPT SWITCH STAYS WITH THE SESSION [New] READ IT FOR. A child
+	// built from a copy of its parent's config would otherwise carry it along,
+	// and the experiment is the conversation's own belt and no other.
+	config.chatScript = false
 	config.ClientTools = nil
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {

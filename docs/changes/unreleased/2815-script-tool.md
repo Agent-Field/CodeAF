@@ -37,6 +37,8 @@ indented under it. A script call a provider sends with no id is given one before
 it runs, so its calls still hang under it. A worker repeating the same script
 with the same findings is stopped as one repeating the same command is; the
 script's running time no longer makes each repeat look new.
+A conversation the chat starts, such as a clarification, does not carry the
+script tool, and no belt carries it where `bash` could not be found.
 
 A script is one step: it counts once against a task's step limit and in the
 step count the worker and the task's room show. The plan writes its `bash`

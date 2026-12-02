@@ -975,7 +975,9 @@ func (f *feed) finishTool(ev session.Event) {
 	fallback := -1
 	for i := range f.entries {
 		e := &f.entries[i]
-		if e.kind != entryTool || !e.status.live() || e.ran > 0 || e.tool != ev.Tool {
+		// A script's call never times the model's own row, or the reverse, as
+		// [claimRunning] keeps them apart.
+		if e.kind != entryTool || !e.status.live() || e.ran > 0 || e.tool != ev.Tool || e.nested != ev.FromScript() {
 			continue
 		}
 		if ev.CallID != "" && e.callID != "" {

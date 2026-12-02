@@ -4016,6 +4016,11 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		callCtx := withCallID(ctx, call.ID)
 		if hub != nil && (a.config.LiveToolOutput || a.liveOutputWanted.Load() > 0) {
 			callCtx = bare.WithBashOutput(callCtx, &shellOutput{hub: hub, id: call.ID, parent: scriptParentFrom(ctx), tool: call.Function.Name, bytes: liveToolOutputBytes, lines: liveToolOutputLines})
+		} else if nested {
+			// A SCRIPT'S CALL NEVER WRITES INTO ITS SCRIPT'S ROW. The script's
+			// own writer rides on this context when live output was wanted as
+			// it began; wanted no longer, the nested call mirrors nothing.
+			callCtx = bare.WithoutBashOutput(callCtx)
 		}
 		// THE CALL-LOCAL MARK a handler's argument refusal sets (toolrejection.go):
 		// planted here so it lives and dies with this one call.

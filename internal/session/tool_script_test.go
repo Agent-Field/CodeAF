@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -8,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/approval"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	procexec "github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/jsrun"
 )
 
 // scriptWorkerConfig is a bash-belt worker with the script switch on.
@@ -255,7 +258,65 @@ await tools.bash({command: "true"});
 func TestScriptThatCallsNothingShowsNoCallCount(t *testing.T) {
 	agent, _ := newTestAgent(t, &scriptedCompleter{}, scriptWorkerConfig(t))
 	result := runScriptCall(t, agent, `return 1 + 1`)
-	if first, _, _ := strings.Cut(result.text, "\n"); strings.Contains(first, "call") || !strings.HasPrefix(first, "script finished in ") {
+	if first, _, _ := strings.Cut(result.text, "\n"); strings.Contains(first, "call") || strings.Contains(first, " 0s") || !strings.HasPrefix(first, "script finished") {
 		t.Errorf("status line = %q", first)
+	}
+}
+
+// AND A SCRIPT QUICKER THAN THE MILLISECOND THE TIME IS ROUNDED TO SAYS NO
+// TIME, rather than "in 0s".
+func TestScriptReportLeavesOutAZeroDuration(t *testing.T) {
+	text, _ := scriptReport(jsrun.ScriptResult{Output: "2"}, 200*time.Microsecond)
+	if first, _, _ := strings.Cut(text, "\n"); first != "script finished" {
+		t.Errorf("status line = %q, want %q", first, "script finished")
+	}
+}
+
+// A BELT WITH NO BASH CARRIES NO SCRIPT: everything the tool teaches goes
+// through tools.bash.
+func TestABeltWithoutBashCarriesNoScript(t *testing.T) {
+	belt := describeScript([]bare.Tool{{Name: "read"}, {Name: ScriptToolName}, {Name: "grep"}})
+	for _, tool := range belt {
+		if tool.Name == ScriptToolName {
+			t.Fatal("a belt with no bash kept the script tool")
+		}
+	}
+	if len(belt) != 2 {
+		t.Errorf("belt = %d tools, want the other two kept", len(belt))
+	}
+}
+
+// THE CHAT'S SCRIPT SWITCH STAYS WITH THE CHAT. A child built from a copy of
+// the conversation's config, as a clarification conversation is, does not
+// carry the tool.
+func TestAChildOfAScriptChatCarriesNoScript(t *testing.T) {
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) { config.chatScript = true })
+	if !beltNameSet(agent.beltTools())[ScriptToolName] {
+		t.Fatal("the chat itself does not carry script")
+	}
+	cfg := agent.config
+	cfg.SessionFile = ""
+	child, err := agent.newChildAgent(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Close() })
+	if beltNameSet(child.beltTools())[ScriptToolName] {
+		t.Error("a child of the chat carries script")
+	}
+}
+
+// A SCRIPT'S BASH NEVER WRITES INTO THE WRITER ITS SCRIPT WAS HANDED. Live
+// output was wanted when the script began and is not when its bash runs.
+func TestAScriptsBashDoesNotWriteIntoItsScriptsOutput(t *testing.T) {
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, scriptWorkerConfig(t))
+	var outer bytes.Buffer
+	body, _ := json.Marshal(map[string]string{"source": `await tools.bash({command: "echo nested-output"})`})
+	agent.runTools(bare.WithBashOutput(context.Background(), &outer), []ai.ToolCall{{
+		ID: "call-1", Type: "function",
+		Function: ai.ToolCallFunction{Name: ScriptToolName, Arguments: string(body)},
+	}}, newEventHub())
+	if strings.Contains(outer.String(), "nested-output") {
+		t.Errorf("the nested command wrote into the script's writer: %q", outer.String())
 	}
 }
