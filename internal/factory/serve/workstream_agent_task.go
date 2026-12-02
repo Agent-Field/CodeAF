@@ -42,6 +42,9 @@ var errTaskBusy = errors.New("this task is already being worked on")
 // runner, or no model key from the operator.
 var errTaskNoRunner = errors.New("this organization's server cannot run Afi: it has no model key")
 
+// errAgentPaused is the refusal while the project's agent is paused.
+var errAgentPaused = errors.New("this project's agent is paused: resume it to start new work")
+
 // NoRunnerAnsweredLine is the thread's line when an answer to Afi's question
 // lands on a server that cannot run Afi: the answer is kept, the task waits.
 const NoRunnerAnsweredLine = "Answer kept · Afi carries on once this organization has a model key"
@@ -92,6 +95,9 @@ func (h *Handler) startTaskRun(ws factory.OrgWorkstream, task factory.Workstream
 func (h *Handler) startTaskRunTyped(ws factory.OrgWorkstream, task factory.WorkstreamTask, starter, words, typed string, resumes int, answered bool) error {
 	if !h.serverAgentServed() {
 		return errTaskNoRunner
+	}
+	if ws.AgentPause != nil {
+		return errAgentPaused
 	}
 	starter = factory.NormalizeHandle(starter)
 	if starter == "" {
@@ -159,6 +165,9 @@ func (h *Handler) admitTaskRunAfter(run pendingRun, predecessor int) error {
 func (h *Handler) launchTaskRetry(run pendingRun) error {
 	if !h.serverAgentServed() {
 		return errTaskNoRunner
+	}
+	if run.ws.AgentPause != nil {
+		return errAgentPaused
 	}
 	d := &h.agentDesk
 	d.mu.Lock()
@@ -462,7 +471,7 @@ func (h *Handler) resumeTaskRun(ws factory.OrgWorkstream, t factory.WorkstreamTa
 	}
 	// A server with no runner was never running Afi here (the same answer a
 	// Start gets), so only an unexpected refusal is worth a line in the log.
-	if err := h.startTaskRunTyped(ws, cur, starter, words, typed, 0, true); err != nil && !errors.Is(err, errTaskBusy) && !errors.Is(err, errTaskNoRunner) {
+	if err := h.startTaskRunTyped(ws, cur, starter, words, typed, 0, true); err != nil && !errors.Is(err, errTaskBusy) && !errors.Is(err, errTaskNoRunner) && !errors.Is(err, errAgentPaused) {
 		log.Printf("factory: workstream %s: task %s was answered but Afi could not go on: %v", ws.ID, t.ID, err)
 	}
 }

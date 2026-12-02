@@ -22,6 +22,10 @@ import (
 type OrgWorkstream struct {
 	FactoryProofRecipients []string        `json:"factory_proof_recipients,omitempty"`
 	AgentReadScope         *AgentReadScope `json:"agent_read_scope,omitempty"`
+	// AgentPause, when set, holds the project agent's future work: no task
+	// run, agent turn or order run starts until it is resumed. Work already
+	// running goes on (Stop ends it).
+	AgentPause *AgentPause `json:"agent_pause,omitempty"`
 	TaskHeadings           []string        `json:"task_headings,omitempty"`
 	// Glyph and Color are the project's saved mark choices, when set.
 	Glyph string          `json:"glyph,omitempty"`
@@ -166,4 +170,10 @@ func (w *OrgWorkstream) FoldShares() {
 	if w.Shares == nil {
 		w.Shares = []Share{}
 	}
+}
+
+// AgentPause is who paused a project's agent and when.
+type AgentPause struct {
+	By PersonRef `json:"by"`
+	At string    `json:"at"`
 }

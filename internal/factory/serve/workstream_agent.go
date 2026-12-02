@@ -467,6 +467,8 @@ func (h *Handler) agentCannot(ws factory.OrgWorkstream, v wsViewer, chat string)
 	switch {
 	case ws.ArchivedAt != nil:
 		return false, workstreamArchivedWords
+	case ws.AgentPause != nil:
+		return false, "This project's agent is paused. Resume it in People and rules to start new work."
 	case !serverAlways && h.agentRunner() != factory.AgentRunnerServer:
 		return false, "This organization runs its workstreams' agents on the laptop of whoever drives them."
 	case h.orgModelKey() == "":

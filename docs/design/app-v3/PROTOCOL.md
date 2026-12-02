@@ -738,6 +738,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `orders.events` | `in.OrgOrderParams` | `api.WorkstreamOrderEvents` |
 | `factory.org_workstream_order_delete` | `in.OrgOrderParams` | `Empty` |
 | `factory.org_workstream_order_run` | `in.OrgOrderRunParams` | `json.RawMessage` |
+| `project.agent_pause` | `in.projectAgentPauseParams` | `api.ProjectAgentPause` |
 | `factory.org_workstream_decision_withdraw` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_workstream_decision_replace` | `in.OrgDecisionParams` | `json.RawMessage` |
 | `factory.org_invites` | `in.OrgConn` | `json.RawMessage` |
@@ -1915,6 +1916,15 @@ task a scheduled run makes, waits on `order:<run>` "Run … now?" unless
 start-without-asking covers the budget, counts in `runs`, and leaves `next` where it
 was. It works on an order switched off. Steward only; 409 where the server cannot
 run Afi; 403 when the project's team resource policy keeps the order out.
+
+PROJECT AGENT PAUSE (hello `project_agent_pause`). `project.agent_pause {connection,
+id}` reads `GET /v1/workstreams/{id}/agent-pause` -> `{rev, paused, pause?: {by:
+{id, name}, at}}`; with `rev` and `paused` it writes `PUT` with `If-Match: rev`
+(steward only, never an agent). The workstream also carries `agent_pause`. While
+paused, no task run (Start, Go on an Ask, retry), agent turn (the agent read says
+why it cannot) or standing-order run starts by itself: an order's run waits on
+"Run … now?" and its Go is refused (409) until resumed. Work already running goes
+on; Stop ends it. A change relays part `workstream`.
 
 ORGANIZATION ORDER CI TRIGGER (hello `org_order_ci_trigger`; the selected server's
 `factory.org_workstream_orders` says `ci_triggers: true` where it can watch CI, i.e. it

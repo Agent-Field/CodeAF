@@ -524,7 +524,9 @@ func (h *Handler) makeOrderRun(ws factory.OrgWorkstream, took factory.Workstream
 		return factory.WorkstreamTask{}, errOrderNotAllowed
 	}
 	starter := factory.NormalizeHandle(took.CreatedBy.ID)
-	alone := took.StartsAlone(ws.RulesOrDefault())
+	// A paused project agent starts nothing by itself: the run waits on its
+	// owner's Go, which is refused until the agent is resumed.
+	alone := took.StartsAlone(ws.RulesOrDefault()) && ws.AgentPause == nil
 	var made factory.WorkstreamTask
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		kept, err := tw.Tasks(ws.ID)
