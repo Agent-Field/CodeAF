@@ -342,6 +342,11 @@ type Repo struct {
 	// last turned it on, and when. Absent on a repository turned on before
 	// the factory kept it. Hello word `factory.repo_keeper`.
 	Keeper *factory.RepoKeep `json:"keeper,omitempty"`
+	// BranchPrefix is how every new job branch on the repository starts
+	// ("fx/"), as the operator set it (PUT /v1/repos/{owner}/{repo}/branch-prefix).
+	// Absent is the factory's default: the person's handle or factory/.
+	// Feature repo_branch_prefix.
+	BranchPrefix string `json:"branch_prefix,omitempty"`
 	// NeedsWorkstream says the caller reads this repository only through the
 	// organization, so a job on it is made in a workstream they can edit: the
 	// desk's New job sheet offers a Workstream field for it (Factory film D22).

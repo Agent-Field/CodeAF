@@ -445,6 +445,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/repos/{owner}/{repo}/dryrun", h.dryrun)
 	h.read("/v1/repos/{owner}/{repo}/estimate", h.estimateNew)
 	h.read("/v1/repos/{owner}/{repo}/facts", h.repoFacts)
+	h.route("/v1/repos/{owner}/{repo}/branch-prefix", map[string]http.HandlerFunc{http.MethodPut: h.setRepoBranchPrefix})
 	h.read("/v1/github", h.github)
 	h.route("/v1/github/grant", map[string]http.HandlerFunc{http.MethodPut: h.grantGitHub})
 	h.route("/v1/github/poll", map[string]http.HandlerFunc{http.MethodPost: h.pollGitHub})
@@ -939,6 +940,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	h.repoCheckouts(r.Context(), q.Repos)
 	h.repoKeepers(q.Repos)
+	h.repoBranchPrefixes(q.Repos)
 	summarize := h.summaries(r)
 	for _, job := range q.Jobs {
 		if job.HeldBy != nil {

@@ -3858,6 +3858,23 @@ keeps one for: the handle of the operator who last turned the repository on
 (`factory.repo_set` with `on: true`, or a whole list that added it), and when.
 It is absent on a repository turned on before the factory kept it.
 
+An engine whose hello carries the feature `factory.repo_branch_prefix` answers
+`factory.queue` with `branch_prefix` on each of `repos[]` whose operator set
+one: how every new job branch on the repository starts (`"fx/"`, so a job's
+branch is `fx/12-fix-login` instead of `<person>/12-fix-login` or
+`factory/12-fix-login`). It is absent for the default and on an attached
+factory older than the field (whose features lack `repo_branch_prefix`). The
+same engine serves `factory.repo_branch_prefix_set {factory, repo, prefix}`,
+carried once to `PUT /v1/repos/{owner}/{repo}/branch-prefix` and answered
+`{repo, prefix}` as the factory kept it. `prefix` is required: one segment of
+lower-case letters, digits and dashes, at most 32, not starting or ending with
+a dash, with or without its slash (answered with it); `""` takes the repository
+back to the default. Anything else is `bad_params` before it is sent; a
+narrower rule than git's own on purpose, because a restarted worker finds a
+job's branch again only under such a prefix. Only the factory's operator may
+set it (403 otherwise), and the repository must be one they can see (404). A
+job that already has a branch keeps it.
+
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,
 path?, pattern?, from?, to?, job?}`: one read-only look at the factory's own
