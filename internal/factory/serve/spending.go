@@ -33,15 +33,29 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, err) {
 			return
 		}
-		if len(saved.RepoDailyCapsUSD) > 0 && !h.isOperator(r) {
-			if allow, filter := h.repoAccess(r, slices.Collect(maps.Keys(saved.RepoDailyCapsUSD))); filter {
+		named := slices.Concat(slices.Collect(maps.Keys(saved.RepoDailyCapsUSD)), slices.Collect(maps.Keys(saved.RepoModels)), slices.Collect(maps.Keys(saved.RepoDailyAlertPct)))
+		if len(named) > 0 && !h.isOperator(r) {
+			if allow, filter := h.repoAccess(r, named); filter {
 				maps.DeleteFunc(saved.RepoDailyCapsUSD, func(repo string, _ float64) bool { return !allow[repo] })
+				maps.DeleteFunc(saved.RepoModels, func(repo string, _ string) bool { return !allow[repo] })
+				maps.DeleteFunc(saved.RepoDailyAlertPct, func(repo string, _ int) bool { return !allow[repo] })
 			}
 			if h.authFailed(w, r) {
 				return
 			}
 		}
-		h.write(w, 200, saved)
+		view := api.SpendingView{Spending: saved}
+		if len(saved.RepoDailyCapsUSD) > 0 {
+			daily, _, err := h.periodSpent()
+			if h.failed(w, err) {
+				return
+			}
+			view.RepoDailySpentUSD = map[string]float64{}
+			for repo := range saved.RepoDailyCapsUSD {
+				view.RepoDailySpentUSD[repo] = daily[repo]
+			}
+		}
+		h.write(w, 200, view)
 		return
 	}
 	if !h.requireOperator(w, r) {

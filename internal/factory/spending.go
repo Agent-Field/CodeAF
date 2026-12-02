@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -39,6 +40,23 @@ type Spending struct {
 	// RepoModels names a repository's own default model, used in place of
 	// DefaultModel for that repository's jobs ([Spending.ModelFor]).
 	RepoModels map[string]string `json:"repo_models,omitempty"`
+	// RepoDailyAlertPct is when to tell a person about a repository's daily
+	// cap: the percent of RepoDailyCapsUSD (1 to 99) its spending today has
+	// reached. It does nothing for a repository without a cap.
+	RepoDailyAlertPct map[string]int `json:"repo_daily_alert_pct,omitempty"`
+}
+
+// Alerting are the repositories whose spending today (spent, by lowercase
+// owner/repo) has reached their alert percent of their daily cap, sorted.
+func (s Spending) Alerting(spent map[string]float64) []string {
+	out := []string{}
+	for repo, pct := range s.RepoDailyAlertPct {
+		if cap, ok := s.RepoDailyCapsUSD[repo]; ok && cap > 0 && spent[repo] >= cap*float64(pct)/100 {
+			out = append(out, repo)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ModelFor is the default model a job on repo starts with: the repository's
@@ -78,6 +96,14 @@ func (s Spending) Check() error {
 	if !ModelID(s.DefaultModel) {
 		return ErrModelID
 	}
+	if len(s.RepoDailyAlertPct) > 100 {
+		return fmt.Errorf("repo_daily_alert_pct allows up to 100 repositories")
+	}
+	for repo, pct := range s.RepoDailyAlertPct {
+		if len(repo) > 140 || repo != strings.ToLower(strings.TrimSpace(repo)) || !RepoName(repo) || pct < 1 || pct > 99 {
+			return fmt.Errorf("repo_daily_alert_pct needs lowercase owner/repo keys and percents from 1 to 99")
+		}
+	}
 	if len(s.RepoModels) > 100 {
 		return fmt.Errorf("repo_models allows up to 100 repositories")
 	}
@@ -96,7 +122,7 @@ func validPeriodCap(v float64) bool { return finite(v) && v >= 0 && v <= BudgetM
 
 // SamePeriodCaps compares the optional aggregate spending limits.
 func (s Spending) SamePeriodCaps(o Spending) bool {
-	return sameFigure(s.WeeklyLimitUSD, o.WeeklyLimitUSD) && maps.Equal(s.RepoDailyCapsUSD, o.RepoDailyCapsUSD)
+	return sameFigure(s.WeeklyLimitUSD, o.WeeklyLimitUSD) && maps.Equal(s.RepoDailyCapsUSD, o.RepoDailyCapsUSD) && maps.Equal(s.RepoDailyAlertPct, o.RepoDailyAlertPct)
 }
 
 // Same says two readings keep the same values.

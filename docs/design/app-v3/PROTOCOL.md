@@ -5810,3 +5810,15 @@ calendar event IDs and times for the current day in the configured timezone.
   `default_model` for that repository's jobs when they start. A set replaces the
   map, and null clears it. Every value must be a model id. The operator-only
   rule and `expect` apply as they do for `default_model`.
+  A set checks every value against `models.list` as it checks the default.
+  A non-operator's read keeps only the repositories that the reader may see,
+  as it does for caps.
+- Hello `factory.repo_daily_alert` adds `repo_daily_alert_pct` (lowercase
+  owner/repo to a whole percent, 1 to 99) to the spending read and set. A set
+  replaces the map, null clears it, and it is compared under `expect` with the
+  period caps. The read also carries `repo_daily_spent_usd`, which is today's
+  UTC job spend for each capped repository that the reader may see. It also
+  carries `repo_daily_alerting`, which lists the capped repositories whose
+  spend has reached their percent of the cap. The factory pushes no
+  notification. A client tells the person when a repository appears in
+  `repo_daily_alerting`. A percent for a repository without a cap does nothing.

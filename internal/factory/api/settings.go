@@ -51,12 +51,21 @@ type SpendingPatch struct {
 	DefaultModel     *string         `json:"default_model,omitempty"`
 	// RepoModels replaces the per-repository models; null clears them.
 	RepoModels json.RawMessage `json:"repo_models,omitempty"`
-	Expect     *Spending       `json:"expect,omitempty"`
+	// RepoDailyAlertPct replaces the alert percents; null clears them.
+	RepoDailyAlertPct json.RawMessage `json:"repo_daily_alert_pct,omitempty"`
+	Expect            *Spending       `json:"expect,omitempty"`
+}
+
+// SpendingView is GET /v1/spending: the kept settings and, for each capped
+// repository the reader may see, what its jobs have spent today (UTC).
+type SpendingView struct {
+	Spending
+	RepoDailySpentUSD map[string]float64 `json:"repo_daily_spent_usd,omitempty"`
 }
 
 // Empty says the patch changes nothing.
 func (p SpendingPatch) Empty() bool {
-	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && len(p.RepoModels) == 0 && !p.ChangesPeriodCaps()
+	return len(p.DefaultBudgetUSD) == 0 && len(p.AutoStartMaxUSD) == 0 && p.DefaultModel == nil && len(p.RepoModels) == 0 && len(p.RepoDailyAlertPct) == 0 && !p.ChangesPeriodCaps()
 }
 
 // ChangesPeriodCaps reports whether a patch replaces either period limit.
@@ -101,6 +110,13 @@ func (p SpendingPatch) Apply(cur factory.Spending) (factory.Spending, error) {
 		for repo, model := range models {
 			cur.RepoModels[repo] = strings.TrimSpace(model)
 		}
+	}
+	if len(p.RepoDailyAlertPct) > 0 {
+		var pcts map[string]int
+		if err := json.Unmarshal(p.RepoDailyAlertPct, &pcts); err != nil {
+			return cur, errors.New("repo_daily_alert_pct must be an object of whole percents, or null")
+		}
+		cur.RepoDailyAlertPct = pcts
 	}
 	return cur, nil
 }

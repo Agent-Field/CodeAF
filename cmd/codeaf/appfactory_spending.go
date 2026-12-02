@@ -21,6 +21,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 var _ appwire.FactorySpendingKeeper = (*appBackend)(nil)
@@ -28,14 +29,14 @@ var _ appwire.FactorySpendingKeeper = (*appBackend)(nil)
 const appFactorySpendingRoute = "/v1/spending"
 
 func (b *appBackend) FactorySpending(ctx context.Context, id string) (appwire.FactorySpending, error) {
-	var saved factory.Spending
+	var saved api.SpendingView
 	if err := b.factoryHub().read(ctx, id, appFactorySpendingRoute, appFactorySmall, &saved); err != nil {
 		return appwire.FactorySpending{}, err
 	}
 	if saved.Check() != nil {
 		return appwire.FactorySpending{}, appwire.Errorf(appwire.CodeEngine, "the factory sent spending settings this app cannot read")
 	}
-	return appwire.FactorySpendingOf(id, saved), nil
+	return appwire.FactorySpendingViewOf(id, saved), nil
 }
 
 func (b *appBackend) FactorySpendingSet(ctx context.Context, p appwire.FactorySpendingSet) (appwire.FactorySpending, error) {
@@ -46,6 +47,25 @@ func (b *appBackend) FactorySpendingSet(ctx context.Context, p appwire.FactorySp
 			return none, err
 		}
 		p.Patch.DefaultModel = &offered
+	}
+	// EACH REPOSITORY'S MODEL is one this app offers now, as the default is.
+	if raw := strings.TrimSpace(string(p.Patch.RepoModels)); raw != "" && raw != "null" {
+		var models map[string]string
+		if err := json.Unmarshal(p.Patch.RepoModels, &models); err != nil {
+			return none, appwire.Errorf(appwire.CodeBadParams, "repo_models must be an object of model ids, or null")
+		}
+		for repo, model := range models {
+			offered, err := b.offeredModel(model)
+			if err != nil {
+				return none, err
+			}
+			models[repo] = offered
+		}
+		kept, err := json.Marshal(models)
+		if err != nil {
+			return none, err
+		}
+		p.Patch.RepoModels = kept
 	}
 	h := b.factoryHub()
 	release, err := h.claimAdmin(p.Factory)

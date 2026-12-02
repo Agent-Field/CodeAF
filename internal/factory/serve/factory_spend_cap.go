@@ -22,9 +22,28 @@ func (h *Handler) factoryPeriodGate(policy factory.Spending) (func(string) error
 	if len(policy.RepoDailyCapsUSD) == 0 && policy.WeeklyLimitUSD == nil {
 		return allow, nil
 	}
-	items, err := h.config.Store.ListReadOnly()
+	daily, weekly, err := h.periodSpent()
 	if err != nil {
 		return nil, err
+	}
+	return func(repo string) error {
+		if policy.WeeklyLimitUSD != nil && weekly >= *policy.WeeklyLimitUSD {
+			return errFactoryWeeklyLimit
+		}
+		repo = strings.ToLower(repo)
+		if cap, limited := policy.RepoDailyCapsUSD[repo]; limited && daily[repo] >= cap {
+			return errRepoDailyLimit
+		}
+		return nil
+	}, nil
+}
+
+// periodSpent is recorded job spend for today by lowercase repository and for
+// this week, both UTC, by the spending report's placement rule.
+func (h *Handler) periodSpent() (map[string]float64, float64, error) {
+	items, err := h.config.Store.ListReadOnly()
+	if err != nil {
+		return nil, 0, err
 	}
 	now := h.clock().UTC()
 	year, month, day := now.Date()
@@ -42,16 +61,7 @@ func (h *Handler) factoryPeriodGate(policy factory.Spending) (func(string) error
 			daily[strings.ToLower(factory.RepoOf(item))] += usd
 		}
 	}
-	return func(repo string) error {
-		if policy.WeeklyLimitUSD != nil && weekly >= *policy.WeeklyLimitUSD {
-			return errFactoryWeeklyLimit
-		}
-		repo = strings.ToLower(repo)
-		if cap, limited := policy.RepoDailyCapsUSD[repo]; limited && daily[repo] >= cap {
-			return errRepoDailyLimit
-		}
-		return nil
-	}, nil
+	return daily, weekly, nil
 }
 
 func (h *Handler) factoryPeriodRefused(w http.ResponseWriter, repo string) bool {

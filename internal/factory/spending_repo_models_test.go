@@ -17,3 +17,17 @@ func TestSpendingModelForPrefersTheRepositorysOwn(t *testing.T) {
 		t.Fatal("an empty repository model was kept")
 	}
 }
+
+func TestSpendingAlertingNamesCappedReposPastTheirPercent(t *testing.T) {
+	s := Spending{
+		RepoDailyCapsUSD:  map[string]float64{"acme/api": 10, "acme/web": 10},
+		RepoDailyAlertPct: map[string]int{"acme/api": 80, "acme/web": 80, "acme/docs": 50},
+	}
+	got := s.Alerting(map[string]float64{"acme/api": 8, "acme/web": 7.9, "acme/docs": 100})
+	if len(got) != 1 || got[0] != "acme/api" {
+		t.Fatalf("Alerting = %v, want only acme/api (docs has no cap)", got)
+	}
+	if err := (Spending{RepoDailyAlertPct: map[string]int{"acme/api": 100}}).Check(); err == nil {
+		t.Fatal("a 100 percent alert was kept")
+	}
+}
