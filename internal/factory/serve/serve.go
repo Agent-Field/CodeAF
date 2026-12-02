@@ -799,6 +799,20 @@ func (h *Handler) read(pattern string, handler http.HandlerFunc) {
 	h.route(pattern, map[string]http.HandlerFunc{http.MethodGet: handler})
 }
 
+// routeMethod registers a method in the mux when two path patterns overlap.
+func (h *Handler) routeMethod(method, pattern string, handler http.HandlerFunc) {
+	h.mux.HandleFunc(method+" "+pattern, withRouteCaller(pattern, handler))
+}
+
+func withRouteCaller(pattern string, handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ctx := githubcalls.WithCaller(r.Context(), r.Method+" "+pattern); ctx != r.Context() {
+			r = r.WithContext(ctx)
+		}
+		handler(w, r)
+	}
+}
+
 // route checks methods inside the mux so its automatic HTML errors never
 // replace the JSON response or omit the factory's identity.
 func (h *Handler) route(pattern string, methods map[string]http.HandlerFunc) {
@@ -809,10 +823,7 @@ func (h *Handler) route(pattern string, methods map[string]http.HandlerFunc) {
 	sort.Strings(allowed)
 	h.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if handler := methods[r.Method]; handler != nil {
-			if ctx := githubcalls.WithCaller(r.Context(), r.Method+" "+pattern); ctx != r.Context() {
-				r = r.WithContext(ctx)
-			}
-			handler(w, r)
+			withRouteCaller(pattern, handler)(w, r)
 			return
 		}
 		w.Header().Set("Allow", strings.Join(allowed, ", "))
