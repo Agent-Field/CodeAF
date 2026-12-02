@@ -32,6 +32,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/runners/presence", map[string]http.HandlerFunc{http.MethodPost: h.runnerPresence})
 	h.read("/v1/runner/self", h.runnerSelf)
 	h.route("/v1/runners/{runner}", map[string]http.HandlerFunc{http.MethodPut: h.runnerSettings})
+	h.route("/v1/org/runners/{runner}", map[string]http.HandlerFunc{http.MethodPut: h.runnerOrg})
 	h.route("/v1/runners/leases/{lease}/heartbeat", map[string]http.HandlerFunc{http.MethodPost: h.heartbeatWorker})
 	h.route("/v1/runners/leases/{lease}/report", map[string]http.HandlerFunc{http.MethodPost: h.reportWorker})
 	h.route("/v1/runners/leases/{lease}/done", map[string]http.HandlerFunc{http.MethodPost: h.doneWorker})
@@ -85,6 +86,9 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 			got = &api.Runner{ID: row.Worker.Machine, Name: row.Name, Owner: ownerShown(owners, row.Worker.Handle), Kind: row.Kind, Slots: row.Slots, LiveCapacity: live[row.Worker.Machine], State: api.RunnerIdle, Checkouts: []api.Checkout{}, Jobs: []int{}, LastSeen: row.Last}
 			if got.Kind == "" {
 				got.Kind = api.RunnerCI
+			}
+			if row.Org {
+				got.OrgOwned, got.OrgName = true, h.factory.Name
 			}
 			if got.Slots <= 0 {
 				got.Slots = api.DefaultRunnerSlots

@@ -410,6 +410,8 @@ A runner runs only its owner's jobs, with its owner's keys; keys are shown by na
 
 The desk's **Register this computer** action uses your current Factory sign-in. It requires a Factory that can bind runners to that sign-in. Revoking the session blocks new jobs. If a previous sign-in's runner is still stopping, retry after it stops.
 
+In an organization's factory the operator can make one of their own runners **the organization's**: the Computers list then says it is owned by the organization ("owned by Acme") and still names who enrolled it, and it stays the organization's when it joins again. Nothing else changes: it runs the same jobs, with the same sign-in and keys, and the same people see it. Nobody but the operator can do this.
+
 ### a runner's model provider — needs a model provider, provider base URL is required
 
 A joined runner runs every step with the model provider of its own codeaf home: the same service, base URL and key `codeaf chat` on that home would use, from the shell (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `CODEAF_BASE_URL`) or from the home's saved key and connected services. Nothing is entered again at `runner join`; `--model` and `--one-model` only choose the model. A home with no provider configured joins and shows on the factory's runner list as **needs a model provider** (state `needs_provider`), and the factory leases it no step, so queued jobs wait for a runner that can run them instead of failing with "provider base URL is required".

@@ -350,6 +350,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryReposManageFeature(hello, engine)
 	hello = withFactoryReposRefreshFeature(hello, engine)
 	hello = withFactoryRunnerManageFeature(hello, engine)
+	hello = withFactoryRunnerOrgFeature(hello, engine)
 	hello = withFactoryRulesFeature(hello, engine)
 	hello = withFactoryRoutesFeature(hello, engine)
 	hello = withFactoryAISearchFeature(hello, engine)

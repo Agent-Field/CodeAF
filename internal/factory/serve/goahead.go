@@ -41,6 +41,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	if h.folderDoor() {
 		out.Features = append(out.Features, factory.FeatureLocalFolder)
 	}
+	if h.mode() == api.FactoryTeam {
+		out.Features = append(out.Features, api.FeatureOrgRunners)
+	}
 	if h.config.WorkstreamAgent != nil && h.config.WorkstreamAgentModel != nil {
 		out.Features = append(out.Features, api.FeatureWorkstreamAgentModel)
 	}

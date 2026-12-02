@@ -76,6 +76,12 @@ type Runner struct {
 	// Reason is the sentence a state that blocks work is shown with
 	// ([RunnerNeedReason]); empty for every other state.
 	Reason string `json:"reason,omitempty"`
+
+	// OrgOwned is a runner its operator made the organization's
+	// ([FeatureOrgRunners]); Owner still names who enrolled it. OrgName is
+	// the organization's name, absent when the factory has none.
+	OrgOwned bool   `json:"org_owned,omitempty"`
+	OrgName  string `json:"org_name,omitempty"`
 }
 
 // RunnerActiveSlot identifies a worker without exposing its credential.

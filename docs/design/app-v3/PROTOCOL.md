@@ -917,6 +917,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.routes_set` | `in.FactoryRoutesSetParams` | `FactoryRoutes` |
 | `factory.routes_test` | `in.FactoryRoutesTestParams` | `FactoryRoutesTried` |
 | `factory.runner_slots` | `in.FactoryRunnerSlotsParams` | `FactoryRunnerSlotsDone` |
+| `factory.runner_org` | `in.FactoryRunnerOrgParams` | `FactoryRunnerOrgDone` |
 | `factory.runners` | `in.FactoryRef` | `Runners` |
 | `factory.runner_register` | `in.FactoryRef` | `FactoryRunnerRegistration` |
 | `factory.scout` | `in.FactoryScoutParams` | `ScoutLook` |
@@ -3193,6 +3194,19 @@ Queue-level optional fields are computed before search:
   repository has a saved run start. Absence leaves prior run history unknown.
   `setup_claim {login, claimed_at}` is the saved team operator claim,
   available in a whole-floor view.
+
+ORGANIZATION RUNNERS (engine hello `factory.runner_org`, factory feature
+`org_runners`, team factories only). `factory.runner_org {factory, runner, org}`
+sends `PUT /v1/org/runners/{runner} {org}` once: the operator makes one of their
+own runners the organization's (`org: true`) or theirs again (`false`). Anyone
+else is `forbidden`; a runner the caller does not own is `not_found`; an
+unconfirmed outcome is `uncertain`. The answer repeats `{factory, runner, org}`.
+`factory.runners` then carries `runners[].org_owned: true` and `org_name` (the
+factory's name, absent when it has none) on that runner; `owner` still names who
+enrolled it. A new attach of the same person's same computer keeps it. It
+changes whose name the roster shows and nothing else: the runner takes the same
+jobs (its person's, and unassigned work in repositories it consented to), runs
+as the same sign-in, and is listed to the same people.
 
 `factory.runners {factory}` may carry `runners[].active_slots[] {id, job}`
 for visible jobs held by the caller's own runner slots. `id` is the recorded

@@ -95,6 +95,9 @@ type registeredWorker struct {
 	Version string
 	Last    time.Time
 	Worker  lease.Worker
+	// Org is a runner its operator made the organization's (runnerOrg); a
+	// new attach of the same person's same computer keeps it.
+	Org bool
 	// ParentSession is a hash. Legacy and CLI registrations can omit it.
 	ParentSession string `json:"parent_session,omitempty"`
 	// persistedLast is the heartbeat last saved to disk.
@@ -372,10 +375,10 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	if saved := h.workers.machineSlotsLocked(h.mode(), worker); saved > 0 {
 		body.Slots, worker.Slots = saved, saved
 	}
-	newRunner := true
+	newRunner, org := true, false
 	for _, row := range h.workers.credentials {
 		if row.Worker.Handle == worker.Handle && row.Worker.Machine == worker.Machine {
-			newRunner = false
+			newRunner, org = false, row.Org
 			if body.Checkouts == nil {
 				body.Checkouts = row.Checkouts
 			}
@@ -384,7 +387,7 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	h.workers.credentials[sha256.Sum256([]byte(credential))] = registeredWorker{
 		Name: body.Name, OS: strings.TrimSpace(body.OS), Version: strings.TrimSpace(body.CodeafVersion),
-		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs),
+		Last: h.workers.now(), Attached: h.workers.now(), Worker: worker, ParentSession: parent, Kind: body.Kind, Slots: body.Slots, LiveCapacity: body.LiveCapacity, Checkouts: body.Checkouts, Needs: strings.TrimSpace(body.Needs), Org: org,
 	}
 	h.workers.forgetQuietLocked(worker, held, h.runnerOfflineAfter())
 	err = h.workers.saveRegistry()
