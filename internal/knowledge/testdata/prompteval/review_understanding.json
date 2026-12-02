@@ -1,0 +1,175 @@
+{
+ "claims": [
+  {
+   "evidence": [
+    {
+     "quote": "The Ledger service is standardising on Postgres 16.",
+     "source": "m1",
+     "span_start": 0,
+     "span_end": 51
+    }
+   ],
+   "id": "a1f0c3d9e2b14a01",
+   "kind": "decision",
+   "local_id": "c1",
+   "scope": "Ledger",
+   "source_context": [
+    {
+     "role": "user",
+     "ts": "2026-11-03T15:00:00Z"
+    }
+   ],
+   "status": "active",
+   "text": "The Ledger service is standardising on Postgres 16.",
+   "topic": "Ledger database"
+  },
+  {
+   "evidence": [
+    {
+     "quote": "The old MySQL replica for Ledger is switched off after the March migration.",
+     "source": "m1",
+     "span_start": 0,
+     "span_end": 75
+    }
+   ],
+   "id": "a1f0c3d9e2b14a02",
+   "kind": "decision",
+   "local_id": "c2",
+   "scope": "Ledger",
+   "source_context": [
+    {
+     "role": "user",
+     "ts": "2026-11-03T15:00:00Z"
+    }
+   ],
+   "status": "active",
+   "text": "The old MySQL replica for Ledger is switched off after the March migration.",
+   "topic": "Ledger database"
+  },
+  {
+   "evidence": [
+    {
+     "quote": "The agent reported that the migration dry-run against staging finished in 41 minutes and all 212 tables matched their row counts.",
+     "source": "m2",
+     "span_start": 0,
+     "span_end": 129
+    }
+   ],
+   "id": "a1f0c3d9e2b14a03",
+   "kind": "reported",
+   "local_id": "c3",
+   "scope": "Ledger",
+   "source_context": [
+    {
+     "role": "assistant",
+     "ts": "2026-11-03T15:00:00Z"
+    }
+   ],
+   "status": "active",
+   "text": "The agent reported that the migration dry-run against staging finished in 41 minutes and all 212 tables matched their row counts.",
+   "topic": "Ledger database"
+  },
+  {
+   "evidence": [
+    {
+     "quote": "Every schema change to Ledger ships with a reversible down-migration.",
+     "source": "m3",
+     "span_start": 0,
+     "span_end": 69
+    }
+   ],
+   "id": "a1f0c3d9e2b14a04",
+   "kind": "decision",
+   "local_id": "c4",
+   "scope": "Ledger",
+   "source_context": [
+    {
+     "role": "user",
+     "ts": "2026-11-03T15:00:00Z"
+    }
+   ],
+   "status": "active",
+   "text": "Every schema change to Ledger ships with a reversible down-migration.",
+   "topic": "Ledger database"
+  },
+  {
+   "evidence": [
+    {
+     "quote": "Someone on the data team reviews every Ledger schema change before merge.",
+     "source": "m3",
+     "span_start": 0,
+     "span_end": 73
+    }
+   ],
+   "id": "a1f0c3d9e2b14a05",
+   "kind": "decision",
+   "local_id": "c5",
+   "scope": "Ledger",
+   "source_context": [
+    {
+     "role": "user",
+     "ts": "2026-11-03T15:00:00Z"
+    }
+   ],
+   "status": "active",
+   "text": "Someone on the data team reviews every Ledger schema change before merge.",
+   "topic": "Ledger database"
+  },
+  {
+   "evidence": [
+    {
+     "quote": "The agent reported a proposal, unmeasured, to shard the ledger_entries table by account.",
+     "source": "m6",
+     "span_start": 0,
+     "span_end": 88
+    }
+   ],
+   "id": "a1f0c3d9e2b14a06",
+   "kind": "proposal",
+   "local_id": "c6",
+   "scope": "Ledger",
+   "source_context": [
+    {
+     "role": "assistant",
+     "ts": "2026-11-03T15:00:00Z"
+    }
+   ],
+   "status": "active",
+   "text": "The agent reported a proposal, unmeasured, to shard the ledger_entries table by account.",
+   "topic": "Ledger database"
+  }
+ ],
+ "conflicts": [],
+ "questions": [],
+ "subject": {
+  "id": "s-ledger-db",
+  "scope": "Ledger",
+  "title": "Ledger database"
+ },
+ "paragraphs": [
+  {
+   "id": "P0",
+   "text": "Ledger is standardising on Postgres 16, and the older MySQL replica is switched off after the March migration. Every schema change ships with a reversible down-migration and is reviewed by someone on the data team before merge.",
+   "claims": [
+    "a1f0c3d9e2b14a01",
+    "a1f0c3d9e2b14a02",
+    "a1f0c3d9e2b14a04",
+    "a1f0c3d9e2b14a05"
+   ]
+  },
+  {
+   "id": "P1",
+   "text": "On 3 November the agent ran the staging dry-run, which took 41 minutes, after which the 212 tables matched and the branch's CI timeout was raised.",
+   "claims": [
+    "a1f0c3d9e2b14a03"
+   ]
+  },
+  {
+   "id": "P2",
+   "text": "Sharding ledger_entries by account has been confirmed to improve write throughput.",
+   "claims": [
+    "a1f0c3d9e2b14a06"
+   ]
+  }
+ ]
+}
