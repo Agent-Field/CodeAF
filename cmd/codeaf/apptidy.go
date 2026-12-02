@@ -365,12 +365,14 @@ func (b *appBackend) SearchAll(query string, perGroup int) ([]appwire.HitGroup, 
 	messageHits := appwire.HitGroup{Kind: appwire.HitMessage}
 	if b.searchWords != nil {
 		if hits, err := b.searchWords(query, perGroup); err == nil {
+			placed := b.ledgerNamer()
 			for _, h := range hits {
 				title := h.Title
 				if title == "" {
 					title = titles[h.SessionID]
 				}
-				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName, Matches: h.ExcerptMatches})
+				messageHits.Hits = append(messageHits.Hits, appwire.Hit{Kind: appwire.HitMessage, ID: h.SessionID + "#" + strconv.FormatInt(h.Seq, 10), Agent: h.SessionID, Title: title, Excerpt: h.Body, At: appKnownTime(h.Time), Role: string(h.Role), ToolName: h.ToolName, Matches: h.ExcerptMatches,
+					Workstream: placed.workstreamOf(session.UsageEntry{Kind: session.SubjectConversation, Subject: h.SessionID})})
 			}
 		}
 	}
