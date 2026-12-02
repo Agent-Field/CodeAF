@@ -519,6 +519,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.mySpaceRoutes()
 	h.afiRoutes()
 	h.orgAgentRoutes()
+	h.orgAgentAskRoutes()
 	h.orgLibraryRoutes()
 	h.orgLearningRoutes()
 	h.accessAskRoutes()

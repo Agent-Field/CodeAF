@@ -64,8 +64,11 @@ type chatMeta struct {
 	// DayCapUSD is the most the chat may spend in one UTC day, set when it
 	// was made ([chatAtDayCap]); nil is no cap of its own.
 	DayCapUSD *float64 `json:"day_cap_usd,omitempty"`
-	CreatedAt string   `json:"created_at"`
-	UpdatedAt string   `json:"updated_at"`
+	// Place is "<kind>:<id>" for a chat an ask from outside the organization
+	// made (org_agent_ask.go): later asks from there go into it.
+	Place     string `json:"place,omitempty"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 func (h *Handler) chatRoutes() {

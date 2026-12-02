@@ -609,6 +609,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.messages.start`, `org.messages.send` | `{connection, recipient, text, revision, mentions?}` | `{revision, message}` |
 | `org.messages.read` | `{connection, recipient, cursor?}` | `{peer, revision, messages, next_cursor?}` |
 | `org.messages.mentions` | `{connection, cursor?}` | `{notifications: [{cursor, message_id, sender}], next_cursor?}` |
+| `org.agents.reachable` | `{connection}` | `{agents: OrgAgent[]}`: the organization's agents the caller may chat with from their space (hello `org.agents.ask`) |
+| `org.agents.ask` | `{connection, agent, text, place: {kind: "canvas", id, name, frame?, node?}, tz?}` | `{workstream, chat, turn, agent: {id, name}}` (hello `org.agents.ask`) |
 | `links.policy` | `{connection}` | `{external_link_previews, external_link_previews_rev}` |
 | `links.policy.set` | `{connection, external_link_previews, external_link_previews_rev}` | `{external_link_previews, external_link_previews_rev}` (operator only) |
 | `links.unfurl` | `{connection, url, consent_site}` | `{resolved_url, provider_key, title, description, metadata: {site}}` |
@@ -1135,6 +1137,26 @@ caller, ranked by query match and capped at 50. In a direct conversation pass
 with `org.messages.send` (or `org.messages.start` for the first message).
 A committed direct message produces one mention notification for its
 recipient, including when the handle occurs multiple times.
+
+A canvas on the person's own computer reaches one of the organization's
+agents with `org.agents.ask` (`POST /v1/agents/{id}/ask`), as the signed-in
+person. The message goes into the person's own chat with that agent in their
+space, one chat per agent and place, made on the first ask and titled with the
+place's name; the agent reads a first line naming the canvas, frame and node
+before the person's words. The answer arrives in that chat
+(`factory.org_workstream_agent` events and reads with the returned
+`workstream` and `chat`). Every rule of a chat in the space applies: only a
+signed-in member asks, never an agent or a bot; the agent must be the
+caller's own or on the organization's list, as the space's team policy
+allows, and any other is answered 404 like one that does not exist; spend
+is posted to the space under the person and stops at its monthly limit, the
+chat's daily cap, a crew's cap and the organization's monthly cap (409 with
+the pane's sentence, or 402). An ask while the chat still answers the last
+one is 409 `busy`. The ask is an ordinary message; a priced message is
+quoted with `factory.org_workstream_agent_send_estimate` and sent with
+`factory.org_workstream_agent_send` on the returned workstream and chat.
+`org.agents.reachable` (`GET /v1/agents/reachable`) lists exactly the agents
+an ask would accept.
 
 An organization starts with external link previews disabled. An operator can
 enable them for the organization in `links.policy.set`. Send the revision returned by the last read. A stale revision returns a conflict, and each accepted policy write advances it. Every `links.unfurl`

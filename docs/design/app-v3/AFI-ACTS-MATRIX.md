@@ -98,8 +98,8 @@ Afi's live context reads a connected local Factory through the same queue interf
 | Resume | factoryJobAct(resume) | Job-action RPC | work_factory resume (approval because work can continue spending) | A |
 | Cancel/retry | factoryJobAct(stop/close/step_rerun/run_again) | Job-action RPCs | work_factory cancel / retry (approval) | A |
 | Approve gate or publish | factoryJobAct / factoryJobPublishAnyway | job-action RPCs / factory.job_publish_anyway | work_factory approve / publish_anyway (Desk approval; live verification follows factory-p2) | A |
-| Edit pipeline or triggers | factoryPipelineCopySet / factoryRoutesSet / factoryAgentFieldAddTrigger | factory pipeline edit RPCs / factory.routes_set / factory.agentfield_add_trigger | work_factory_setup set_pipeline (Factory copy), set_routes and add_trigger (approval); NONE for PR edits, copy clearing or toggling/removing triggers | A for execution changes |
-| Edit rules or runners | factoryRulesSet / orgAgentRunnerSet | factory.rules_set / org runner RPC | work_factory_setup set_rules (three lists), set_runner_org and set_agent_runner (approval); NONE for remaining step policy fields or runner slots | A |
+| Edit pipeline or triggers | factoryPipelineCopySet / factoryPipelineCopyClear / factoryPipelinePr / factoryRoutesSet / factoryAgentFieldAddTrigger | factory pipeline edit RPCs / factory.pipeline_copy_clear / factory.pipeline_pr / factory.routes_set / factory.agentfield_add_trigger | work_factory_setup set_pipeline (Factory copy), open_pipeline_pr (open one, or add a commit to an open one with `pr`), clear_pipeline, set_routes (which changes and removes routing rules) and add_trigger (approval); NONE for toggling or removing an AgentField trigger, which the engine has no wire for | A for execution changes |
+| Edit rules or runners | factoryRulesSet / factoryRunnerSlots / orgAgentRunnerSet | factory.rules_set / factory.runner_slots / org runner RPC | work_factory_setup set_rules (three lists, plan changes, automatic starts, approvers, passes, automatic merges, and budget handling), set_runner_org, set_runner_slots (signed-in machine owner), and set_agent_runner (approval) | A |
 
 ## Org
 

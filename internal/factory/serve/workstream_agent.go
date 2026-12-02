@@ -615,65 +615,79 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !v.canWrite(ws) {
-		h.fail(w, http.StatusForbidden, "only its owner and those it is shared with for edit can talk to this workstream's agent")
-		return
-	}
-	if h.config.WorkstreamAgent == nil {
-		h.fail(w, http.StatusNotFound, "this organization's server does not run agents")
-		return
-	}
-	var body api.AgentMessageNew
-	if !h.decode(w, r, &body, false) {
-		return
-	}
-	chat, ok := h.chatOf(w, ws, h.orgActor(r), body.Chat)
+	asker, chat, ok := h.sendAgentMessage(w, r, ws, v, nil)
 	if !ok {
 		return
 	}
+	h.write(w, http.StatusAccepted, h.agentWire(ws, v, asker, chat, 0))
+}
+
+// sendAgentMessage is one person's message to ws's agent, in Afi's
+// conversation or one of their own chats, with every check a message meets.
+// body nil reads it from r once the caller may talk here. It writes the
+// refusal and answers ok false; on ok the turn has started.
+func (h *Handler) sendAgentMessage(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, v wsViewer, sent *api.AgentMessageNew) (asker, chat string, ok bool) {
+	if !v.canWrite(ws) {
+		h.fail(w, http.StatusForbidden, "only its owner and those it is shared with for edit can talk to this workstream's agent")
+		return "", "", false
+	}
+	if h.config.WorkstreamAgent == nil {
+		h.fail(w, http.StatusNotFound, "this organization's server does not run agents")
+		return "", "", false
+	}
+	var body api.AgentMessageNew
+	if sent != nil {
+		body = *sent
+	} else if !h.decode(w, r, &body, false) {
+		return "", "", false
+	}
+	chat, ok = h.chatOf(w, ws, h.orgActor(r), body.Chat)
+	if !ok {
+		return "", "", false
+	}
 	if can, cannot := h.agentCannot(ws, v, chat); !can {
 		h.fail(w, http.StatusConflict, cannot)
-		return
+		return "", "", false
 	}
 	text := strings.TrimSpace(body.Text)
 	if text == "" || len(text) > api.AgentMessageMost {
 		h.fail(w, http.StatusUnprocessableEntity, "a message is 1 to 16384 bytes of words")
-		return
+		return "", "", false
 	}
-	asker := h.orgActor(r)
+	asker = h.orgActor(r)
 	if asker == "" {
 		h.fail(w, http.StatusForbidden, "talking to this workstream's agent needs a signed-in person")
-		return
+		return "", "", false
 	}
 	files, ok := h.messageFiles(w, ws, v, body.Files)
 	if !ok {
-		return
+		return "", "", false
 	}
 	if len(files) > 0 && (body.PlanningApproved || body.PlanningQuoteID != "") {
 		h.fail(w, http.StatusUnprocessableEntity, "a planning message carries no files")
-		return
+		return "", "", false
 	}
 	persona, err := h.chatPersona(ws, agentSeat{ws.ID, asker, chat})
 	if err == nil && h.crewSpendRefused(w, h.checkCrewMonthlyCap(crewForPersona(persona), 0)) {
-		return
+		return "", "", false
 	}
 	if body.Approval != "" || body.Model != "" {
 		if body.Approval == "" {
 			h.fail(w, http.StatusConflict, errCommentApproval.Error())
-			return
+			return "", "", false
 		}
 		var priced bool
 		if priced, err = h.startPricedAgentMessage(w, r, ws, v, body); !priced {
-			return
+			return "", "", false
 		}
 	} else if body.PlanningApproved || body.PlanningQuoteID != "" {
 		if _, agent := agentCallOf(r); agent || v.Agent != nil {
 			h.fail(w, http.StatusForbidden, "A planning turn needs a signed-in editor")
-			return
+			return "", "", false
 		}
 		if !body.PlanningApproved || body.PlanningQuoteID == "" || body.Cards || h.config.AfiPlanningEstimate == nil {
 			h.fail(w, http.StatusConflict, store.ErrAfiPlanningQuote.Error())
-			return
+			return "", "", false
 		}
 		err = h.startQuotedAfiPlanning(ws, v, asker, chat, text, strings.TrimSpace(body.TZ), body.PlanningQuoteID)
 	} else {
@@ -682,34 +696,34 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrAfiPlanningQuote), errors.Is(err, errCommentApproval):
 		h.fail(w, http.StatusConflict, err.Error())
-		return
+		return "", "", false
 	case errors.Is(err, store.ErrTaskStale), errors.Is(err, store.ErrTaskGone):
 		h.taskRefused(w, err)
-		return
+		return "", "", false
 	case errors.Is(err, errOrgMonthlyCap), errors.Is(err, errSummaryWorkstreamCap), errors.Is(err, errProjectMonthlyCap):
 		h.fail(w, http.StatusPaymentRequired, err.Error())
-		return
+		return "", "", false
 	}
 	if h.afiSpendPolicyRefused(w, err) {
-		return
+		return "", "", false
 	}
 	if errors.Is(err, errChatNotHere) {
 		h.fail(w, http.StatusNotFound, errChatNotHere.Error())
-		return
+		return "", "", false
 	}
 	var gone chatAgentGone
 	if errors.As(err, &gone) {
 		h.fail(w, http.StatusConflict, gone.Error())
-		return
+		return "", "", false
 	}
 	if errors.Is(err, errAgentBusy) {
 		h.write(w, http.StatusConflict, map[string]string{"error": "the agent is still answering your last message; wait for it, or stop it", "reason": "busy", "by": asker})
-		return
+		return "", "", false
 	}
 	if h.failed(w, err) {
-		return
+		return "", "", false
 	}
-	h.write(w, http.StatusAccepted, h.agentWire(ws, v, asker, chat, 0))
+	return asker, chat, true
 }
 
 // startAgentTurn claims asker's conversation with ws's agent for one message
