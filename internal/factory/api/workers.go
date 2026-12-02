@@ -143,6 +143,10 @@ type WorkerReport struct {
 	// a report, sent only to a factory that admits them
 	// ([ReportAdmits.StepConversations]).
 	StepConversations []factory.StepConversation `json:"step_conversations,omitempty"`
+	// StepMessages says which step messages the runner gave to their step's
+	// conversation and which it could not ([factory.StepMessageReceipt]),
+	// sent only to a factory that admits them ([ReportAdmits.StepMessages]).
+	StepMessages []factory.StepMessageReceipt `json:"step_messages,omitempty"`
 	// AgentField is a run_on job's AgentField run as the runner recorded it.
 	AgentField *factory.AgentFieldRun `json:"agentfield,omitempty"`
 	// AgentFieldSteps are the runs behind the job's agentfield steps, by step.
@@ -250,6 +254,7 @@ func WorkerJob(it factory.Item) Job {
 	j := FromItem(it)
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
 	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
+	j.StepMessages = true
 	j.RoundModelCosts = true
 	// The scopes are a reader's; a runner never reruns a step itself.
 	j.RerunFrom = nil
@@ -301,7 +306,7 @@ type WorkerDone struct {
 
 // ToWorkerReport is the single vocabulary boundary for worker writes.
 func ToWorkerReport(r WorkerReport) factory.RunReport {
-	out := factory.RunReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps, Conversations: r.StepConversations}
+	out := factory.RunReport{ModelQuote: r.ModelQuote, FollowUp: r.FollowUp, HeadCommit: r.HeadCommit, Publishing: r.Publishing, Change: r.Change, ChangeBase: r.ChangeBase, Thread: r.Thread, Delivered: r.Delivered, Cost: r.Cost, Claims: mapList(r.Claims, toClaim), Talk: r.Talk, Notes: r.Notes, Publish: r.Publish, CommentURL: r.CommentURL, Room: r.Room, Models: r.Models, AgentField: r.AgentField, AgentFieldSteps: r.AgentFieldSteps, Conversations: r.StepConversations, StepMessages: r.StepMessages}
 	if r.Pipeline != nil {
 		stages, stream := unsteps(Job{Steps: r.Pipeline, Desk: &JobDesk{Run: &Run{}}})
 		out.Pipeline = &factory.PipelineChange{Stages: stages, Phases: stream.Phases}
@@ -355,6 +360,8 @@ type ReportAdmits struct {
 	// StepConversations is [Job.StepConversations]: finished rounds' step
 	// conversations.
 	StepConversations bool
+	// StepMessages is [Job.StepMessages]: receipts for step messages.
+	StepMessages bool
 	// RoundModelCosts is [Job.RoundModelCosts]: a step's round costs by
 	// answering model.
 	RoundModelCosts bool
@@ -362,7 +369,7 @@ type ReportAdmits struct {
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -418,6 +425,9 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 	}
 	if admit.StepConversations && len(r.Conversations) > 0 {
 		out.StepConversations = r.Conversations
+	}
+	if admit.StepMessages && len(r.StepMessages) > 0 {
+		out.StepMessages = r.StepMessages
 	}
 	if !admit.TestCases {
 		// Keep the established result body for strict older factories.
@@ -520,6 +530,8 @@ type WorkerSignal struct {
 	Execution string `json:"execution,omitempty"`
 	Decision  string `json:"decision,omitempty"`
 	By        string `json:"by,omitempty"`
+	// Step is the step a step_message signal is for ([factory.StepMessage]).
+	Step string `json:"step,omitempty"`
 }
 
 type WorkerLease struct {

@@ -110,6 +110,7 @@ type loopCtl struct {
 	cause           context.CancelCauseFunc
 	spending        sync.WaitGroup
 	steer           chan string
+	stepMessages    chan StepMessageRequest // made on first use, never buffered ([floorLoop.stepMessagesOf])
 	modelSelections chan ModelSelection
 	modelMu         sync.Mutex
 	answers         chan loopAnswer
@@ -2067,6 +2068,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		Rules:           JobRules(lp.r.opts.Recipe, it),
 		dirErr:          dirErr,
 		Steer:           c.steer,
+		StepMessages:    lp.stepMessagesOf(c),
 		ModelSelections: c.modelSelections,
 		Log: func(line string) {
 			tone := "thought"

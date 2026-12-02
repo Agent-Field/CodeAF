@@ -310,6 +310,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withOnboardSearchFeatures(hello, engine)
 	hello = withFactoryJobChatsFeature(hello, engine)
 	hello = withFactoryJobStepConversationFeature(hello, engine)
+	hello = withFactoryJobStepMessageFeature(hello, engine)
 	hello = withFactoryAgentFieldRunFeature(hello, engine)
 	hello = withFactoryAgentFieldReasonersFeature(hello, engine)
 	hello = withFactoryJobAnswerFeature(hello, engine)

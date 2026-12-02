@@ -805,7 +805,7 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 func wireSignals(in []lease.Signal) []api.WorkerSignal {
 	out := make([]api.WorkerSignal, len(in))
 	for i, s := range in {
-		out[i] = api.WorkerSignal{Delivery: s.Delivery, PublishAnyway: s.PublishAnyway, Automatic: s.Automatic, Budget: s.Budget, ID: s.ID, Verb: s.Verb, Yes: s.Yes, Words: s.Words, Execution: s.Execution, Decision: s.Decision, By: s.By}
+		out[i] = api.WorkerSignal{Delivery: s.Delivery, PublishAnyway: s.PublishAnyway, Automatic: s.Automatic, Budget: s.Budget, ID: s.ID, Verb: s.Verb, Yes: s.Yes, Words: s.Words, Execution: s.Execution, Decision: s.Decision, By: s.By, Step: s.Step}
 	}
 	return out
 }
@@ -932,6 +932,10 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 		if refused == nil {
 			// A refused round's results are not kept, nor is its talk.
 			conversations = ranStepRounds(*it, report.Conversations)
+		}
+		// Whether the step heard a person's message is a fact either way.
+		if err := factory.SettleStepMessages(it, report.StepMessages); err != nil {
+			return err
 		}
 		if digest != "" {
 			// Advance earlier acknowledgments with ordinary deltas too. Recovery

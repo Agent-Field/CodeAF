@@ -8,6 +8,8 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // A FINISHED ROUND'S CONVERSATION IS OWED ONLY TO A FACTORY THAT ADMITS IT, at
@@ -53,5 +55,39 @@ func TestOwedConversationsAreBoundedAdmittedAndSentOnce(t *testing.T) {
 	held := &job{admits: api.ReportAdmits{StepConversations: true}, threadOnly: true}
 	if got, _, _ := held.owedConversations(cur); got != nil {
 		t.Fatalf("a thread-only lease is owed conversations: %+v", got)
+	}
+}
+
+// A STEP MESSAGE THE RUNNER WAS HANDED BECOMES A RECEIPT ONCE, sent only to a
+// factory that admits it and forgotten when acknowledged. A job this runner
+// does not run says the step was not running.
+func TestStepMessageReceiptsAreKeptOnceAndSettled(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := run.New(run.Options{Store: st})
+	j := &job{id: 1, o: Options{Runner: runner, Mirror: st}, admits: api.ReportAdmits{StepMessages: true}}
+	if err := j.stepMessage("m1", "write", "use the new loader"); err != nil {
+		t.Fatal(err)
+	}
+	got := j.owedStepReceipts()
+	if len(got) != 1 || got[0].ID != "m1" || got[0].State != factory.StepMessageUndelivered || got[0].Why == "" {
+		t.Fatalf("receipt: %+v", got)
+	}
+	// Handed again before the report landed: still one receipt.
+	if err := j.stepMessage("m1", "write", "use the new loader"); err != nil || len(j.owedStepReceipts()) != 1 {
+		t.Fatalf("a second hand-over: %v %+v", err, j.owedStepReceipts())
+	}
+	j.settleStepReceipts([]string{"m1"})
+	if len(j.owedStepReceipts()) != 0 {
+		t.Fatal("an acknowledged receipt is still owed")
+	}
+	if err := j.stepMessage("m1", "write", "use the new loader"); err != nil || len(j.owedStepReceipts()) != 0 {
+		t.Fatal("a settled message was handed to the runner again")
+	}
+	older := &job{id: 1, o: Options{Runner: runner, Mirror: st}}
+	if err := older.stepMessage("m2", "write", "hi"); err != nil || len(older.owedStepReceipts()) != 0 {
+		t.Fatal("an older factory's job kept a receipt")
 	}
 }

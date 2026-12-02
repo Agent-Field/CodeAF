@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,4 +56,71 @@ func (j *job) owedConversations(cur factory.Item) (out []factory.StepConversatio
 		}
 	}
 	return out, keys, false
+}
+
+// ── A PERSON'S MESSAGE TO A RUNNING STEP ─────────────────────────────────
+//
+// The factory hands a step message on every beat until a report settles it
+// (lease.SignalStepMessage). The runner gives it to the step's running
+// conversation or says the step is not running; either is kept as a receipt
+// ([factory.StepMessageReceipt]) and sent in the next report to a factory
+// that admits them, then forgotten once that report is acknowledged. A
+// message this lease already has a receipt for is never handed twice.
+
+// stepNotRunningWhy is a receipt's reason for a message whose step was not
+// running when the runner was handed it.
+const stepNotRunningWhy = "the step was not running when its runner was handed the message"
+
+// stepMessage carries one step message signal through the runner. It answers
+// an error only when the message should be handed again on a later beat.
+func (j *job) stepMessage(id, step, words string) error {
+	j.mu.Lock()
+	_, held := j.stepReceipts[id]
+	settled := j.stepSettled[id]
+	j.mu.Unlock()
+	if held || settled || id == "" || !j.admits.StepMessages || j.threadOnly {
+		// A thread-only lease runs no step; the factory closes the message
+		// when the step's round ends.
+		return nil
+	}
+	receipt := factory.StepMessageReceipt{ID: id, State: factory.StepMessageDelivered}
+	switch err := j.o.Runner.StepMessage(j.id, step, words); {
+	case err == nil:
+	case errors.Is(err, factory.ErrStepNotRunning):
+		receipt.State, receipt.Why = factory.StepMessageUndelivered, stepNotRunningWhy
+	default:
+		return err
+	}
+	j.mu.Lock()
+	if j.stepReceipts == nil {
+		j.stepReceipts = map[string]factory.StepMessageReceipt{}
+	}
+	j.stepReceipts[id] = receipt
+	j.mu.Unlock()
+	return nil
+}
+
+// owedStepReceipts is every receipt not yet acknowledged, in a stable order.
+func (j *job) owedStepReceipts() []factory.StepMessageReceipt {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make([]factory.StepMessageReceipt, 0, len(j.stepReceipts))
+	for _, r := range j.stepReceipts {
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b factory.StepMessageReceipt) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// settleStepReceipts forgets the receipts an acknowledged report carried.
+func (j *job) settleStepReceipts(ids []string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, id := range ids {
+		delete(j.stepReceipts, id)
+		if j.stepSettled == nil {
+			j.stepSettled = map[string]bool{}
+		}
+		j.stepSettled[id] = true
+	}
 }

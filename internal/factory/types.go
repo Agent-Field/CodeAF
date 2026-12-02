@@ -1076,6 +1076,9 @@ type Item struct {
 	// conversation. AnsweredQuestions keeps asks after the open gate clears.
 	Thread            []Message  `json:",omitempty"`
 	AnsweredQuestions []Question `json:",omitempty"`
+	// StepMessages are a person's messages to the job's running steps
+	// ([StepMessage]), kept until the step's runner hears them.
+	StepMessages []StepMessage `json:",omitempty"`
 	// Heard is the instant of the last thing the person typed into Talk that
 	// the runner has taken: as the brief before a run (into Notes), as the
 	// steer during one, or as the answer to a question it asked. Zero is

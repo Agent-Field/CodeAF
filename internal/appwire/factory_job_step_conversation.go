@@ -47,6 +47,10 @@ type FactoryJobStepConversation struct {
 	Cut     int                 `json:"cut,omitempty"`
 	Cursor  int                 `json:"cursor"`
 	Next    int                 `json:"next,omitempty"`
+	// Messages are the messages people sent this step while it ran, with
+	// whether its runner heard each, under hello factory.job_step_message;
+	// absent when none was sent.
+	Messages []factory.StepMessage `json:"messages,omitempty"`
 }
 
 // FactoryJobStepConversationReader is the engine's half of

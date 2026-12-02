@@ -813,6 +813,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_brief_write` | `in.FactoryJobBriefWriteParams` | `FactoryJobBriefWritten` |
 | `factory.job_chats` | `in.FactoryJobChatsParams` | `FactoryJobChats` |
 | `factory.job_step_conversation` | `in.FactoryJobStepConversationParams` | `FactoryJobStepConversation` |
+| `factory.job_step_message` | `in.FactoryJobStepMessageParams` | `FactoryJobStepMessageSent` |
 | `factory.agentfield_run` | `in.FactoryAgentFieldRunParams` | `FactoryAgentFieldRun` |
 | `factory.agentfield_reasoners` | `in.FactoryAgentFieldReasonersParams` | `FactoryAgentFieldReasoners` |
 | `factory.foreman_open` | `in.FactoryRef` | `FactoryForeman` |
@@ -5677,6 +5678,27 @@ is `not_found`. A missing step, a job below 1, or a negative round or cursor is
 `bad_params`; an engine that does not serve it answers `unknown_method`.
 `factory.job_chats` still opens the step's live chat on the machine that ran
 it.
+
+Under hello `factory.job_step_message`, `factory.job_step_message {factory,
+job, step, text}` is the step composer for a job on any attached factory. It
+answers `{factory, job, step, id}`. The factory keeps the message on the job
+as pending and hands it to the runner holding the job on its next heartbeat
+(signal `step_message` with `id`, `step`, `words`, `by`); that runner gives it
+to the step's running conversation, where it then appears as a line put to
+the step. The runner's report says `step_messages: [{id, state, why?}]` with
+`state` `delivered` or `undelivered`, sent only to a factory that admits it on
+the pulled job (`step_messages`). A message still pending when its round ends
+is closed `undelivered` with `why`; a late `delivered` receipt still wins. The
+factory takes a message only for the step running now: any other step is
+`conflict`. Who may send is who may reply to the job's manager (its person, an
+editor of its workstream, the operator), under the job's chat rule; a job
+waits on at most 8 messages at once, and text is at most 16 KiB. Empty text,
+a missing step or a job below 1 is `bad_params`. Under the same hello,
+`factory.job_step_conversation` also answers `messages: [{id, step, round,
+from, text, at, state, why?}]`, every message sent to that step, oldest
+first; a step with messages but no kept round answers `round: 0`, `rounds:
+[]` and no entries rather than `not_found`. Dropping a job, or bringing it
+back fresh, forgets its step messages.
 
 ## The factory's own manager (`factory.foreman_open`)
 

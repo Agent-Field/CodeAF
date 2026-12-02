@@ -48,6 +48,7 @@ func (h *Handler) verbs() {
 	h.postJob("release", true, h.release)
 	h.postJob("prioritize", s.Mark != nil, h.prioritize)
 	h.postJob("reply", h.config.Store != nil || s.Say != nil, h.reply)
+	h.postJob(StepMessageVerb, h.config.Store != nil, h.stepMessage)
 	h.route("/v1/jobs", map[string]http.HandlerFunc{http.MethodPost: h.newJob})
 	h.route(api.ChatHandoffQuotePath, map[string]http.HandlerFunc{http.MethodPost: h.newJob})
 	h.read("/v1/jobs/create-status", h.jobCreateStatus)
