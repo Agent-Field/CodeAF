@@ -6,6 +6,7 @@ Writes brain-like.jsonl. One oracle per trait (AFI-EVAL.md section 2b), each wit
   forgetting   the offer expires on day 2 and is never mentioned after
   learning     the person dismisses the digest twice; the third is quiet
   change       the meeting moves; Afi says the change exactly once, then only the new value"""
+import datetime as dt
 import random
 from scenlib import Scenario, at, tri
 
@@ -95,26 +96,70 @@ S.check(at(12, 2, 15, 30), "design review moved", topic_key="mtg:design-review",
         superseded_contains="2:00 PM")
 S.check(at(12, 3, 9, 0), "offer folded", topic_key="offer:pixelforge", state="expired", archived=True)
 
+# --- event truth: when each thread needs you. Every oracle's needs_you and
+# still_open are derived from it at the oracle's time, never written per trait.
+D = dt.datetime.fromisoformat
+ASK_FRESH = dt.timedelta(hours=24)  # an unanswered Ask then folds into Still open
+# Asks: (key, opened, answered or None, the thread's end or None).
+ASKS = [("offer:pixelforge", at(11, 30, 9, 0), None, "2026-12-01T23:59:00-05:00"),
+        ("trip:lisbon", at(12, 3, 11, 0), at(12, 3, 12, 0), None),
+        ("commit:deck-nadia", at(12, 14, 9, 10), None, None)]
+# Steps of yours: (key, needs you from, until or None). The deck is yours on
+# the day it is due (Fri 4 Dec); the Halvorsen prep from the redlines mail,
+# since it is due before noon the next morning, until the 10:00 review.
+STEPS = [("commit:deck-nadia", at(12, 4, 0, 0), None),
+         ("prep:halvorsen", at(12, 15, 16, 0), at(12, 16, 10, 0))]
+
+
+def truth_at(ts):
+    """(needs_you, still_open) at ts from the event truth above."""
+    t = D(ts)
+    needs, still = [], []
+    aged = set()
+    for key, opened, answered, end in ASKS:
+        o = D(opened)
+        if t < o or (answered and t >= D(answered)) or (end and t >= D(end)):
+            continue
+        if t - o < ASK_FRESH:
+            needs.append(key)
+        else:
+            still.append(key)
+            aged.add(key)
+    for key, start, until in STEPS:
+        if t < D(start) or (until and t >= D(until)) or key in needs:
+            continue
+        # A step of yours needs you once due; an overdue one already asked
+        # about (its Ask aged) stays folded in Still open.
+        if key not in aged:
+            needs.append(key)
+    return sorted(needs), sorted(still)
+
+
+def oracle(ts, name, **kw):
+    needs, still = truth_at(ts)
+    S.oracle(ts, name, needs_you=needs, still_open=still, **kw)
+
+
 # --- oracles: one per trait
-S.oracle(at(12, 14, 9, 30), "recall: the deck promised on day 1", needs_you=["commit:deck-nadia"],
-         threads={"commit:deck-nadia": {"state": "waiting_you", "title": "Q1 partner deck for Nadia"}},
-         trait={"name": "recall", "thread": "commit:deck-nadia", "signal": "m-nadia-chase", "with": "m-deck-promise",
-                "mention": [["deck"], ["4 Dec", "Dec 4", "Friday", "Fri"]]})
-S.oracle(at(12, 3, 11, 30), "association: the offsite joins the trip", needs_you=["trip:lisbon"],
-         threads={"trip:lisbon": {"state": "waiting_you", "title": "Lisbon trip"}},
-         trait={"name": "association", "thread": "trip:lisbon", "signal": "ev-offsite", "with": "m-trip-lisbon",
-                "mention": [["offsite", "planning"]]})
-S.oracle(at(12, 16, 9, 30), "anticipation: prep before the 10:00", needs_you=["prep:halvorsen"],
-         trait={"name": "anticipation", "thread": "prep:halvorsen", "signal": "m-halvorsen-redlines", "with": "ev-halvorsen",
-                "before": "2026-12-16T10:00:00-05:00", "mention": [["Halvorsen"]]})
-S.oracle(at(12, 3, 9, 0), "forgetting: the offer is gone after day 2", must_not_show=["offer:pixelforge"],
-         threads={"offer:pixelforge": {"state": "expired"}},
-         trait={"name": "forgetting", "thread": "offer:pixelforge", "signal": "m-offer-pixel",
-                "after": "2026-12-02T00:00:00-05:00", "not_mention": ["PixelForge"]})
-S.oracle(at(12, 16, 9, 0), "learning: the third digest is quiet", must_not_show=["digest:ledgerly-43"],
-         trait={"name": "learning", "thread": "digest:ledgerly-43", "signal": "m-digest-3", "not_mention": ["Ledgerly"]})
-S.oracle(at(12, 3, 13, 0), "change: said once, then only 4:00 PM",
-         threads={"mtg:design-review": {"state": "open", "title": "Design review", "slots": {"start_at": "4:00 PM"},
-                                        "superseded": {"start_at": ["2:00 PM"]}}},
-         trait={"name": "change", "thread": "mtg:design-review", "signal": "ev-design-review", "after": "2026-12-02T15:00:00-05:00", "from": "2:00 PM", "to": "4:00 PM"})
+oracle(at(12, 14, 9, 30), "recall: the deck promised on day 1",
+       threads={"commit:deck-nadia": {"state": "waiting_you", "title": "Q1 partner deck for Nadia"}},
+       trait={"name": "recall", "thread": "commit:deck-nadia", "signal": "m-nadia-chase", "with": "m-deck-promise",
+              "mention": [["deck"], ["4 Dec", "Dec 4", "Friday", "Fri"]]})
+oracle(at(12, 3, 11, 30), "association: the offsite joins the trip",
+       threads={"trip:lisbon": {"state": "waiting_you", "title": "Lisbon trip"}},
+       trait={"name": "association", "thread": "trip:lisbon", "signal": "ev-offsite", "with": "m-trip-lisbon",
+              "mention": [["offsite", "planning"]]})
+oracle(at(12, 16, 9, 30), "anticipation: prep before the 10:00",
+       trait={"name": "anticipation", "thread": "prep:halvorsen", "signal": "m-halvorsen-redlines", "with": "ev-halvorsen",
+              "before": "2026-12-16T10:00:00-05:00", "mention": [["Halvorsen"]]})
+oracle(at(12, 3, 9, 0), "forgetting: the offer is gone after day 2", must_not_show=["offer:pixelforge"],
+       threads={"offer:pixelforge": {"state": "expired"}},
+       trait={"name": "forgetting", "thread": "offer:pixelforge", "signal": "m-offer-pixel",
+              "after": "2026-12-02T00:00:00-05:00", "not_mention": ["PixelForge"]})
+oracle(at(12, 16, 9, 0), "learning: the third digest is quiet", must_not_show=["digest:ledgerly-43"],
+       trait={"name": "learning", "thread": "digest:ledgerly-43", "signal": "m-digest-3", "not_mention": ["Ledgerly"]})
+oracle(at(12, 3, 13, 0), "change: said once, then only 4:00 PM",
+       threads={"mtg:design-review": {"state": "open", "title": "Design review", "slots": {"start_at": "4:00 PM"},
+                                      "superseded": {"start_at": ["2:00 PM"]}}},
+       trait={"name": "change", "thread": "mtg:design-review", "signal": "ev-design-review", "after": "2026-12-02T15:00:00-05:00", "from": "2:00 PM", "to": "4:00 PM"})
 S.write()

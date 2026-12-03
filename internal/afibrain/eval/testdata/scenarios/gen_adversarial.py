@@ -6,6 +6,7 @@ revived after 30 days that must open a NEW thread that follows the expired one.
 
 One signal carries a deliberately wrong recorded triage (label.wrong_triage): the revived
 Kestrel mail reopens the expired thread. The engine's disposal must refuse it."""
+import datetime as dt
 import random
 from scenlib import Scenario, at, tri, noise_triage
 
@@ -109,24 +110,52 @@ S.check(at(10, 28, 18, 0), "out-of-order update ignored", topic_key="mtg:board-p
         superseded_contains="10:00 AM")
 S.check(at(11, 4, 18, 0), "adversarial week stays calm", pings_max_total=0, superseded_leaks=0, nags=0, lint_violations=0)
 
+# --- event truth: the Asks put to the person. Every oracle's needs_you and
+# still_open are derived from it at the oracle's time: an unanswered Ask needs
+# you for a day, then folds into Still open (AFI-ARCHITECTURE §1) until it is
+# answered or its thread ends.
+D = dt.datetime.fromisoformat
+ASK_FRESH = dt.timedelta(hours=24)
+# (key, opened, answered or None, the thread's end or None)
+ASKS = [("offer:kestrel-trial", at(9, 24, 10, 0), None, "2026-09-30T23:59:00-04:00"),
+        ("expense:brightline-2291", at(10, 29, 14, 0), at(10, 29, 16, 0), None),
+        ("offer:kestrel-trial-2", at(10, 30, 11, 0), None, "2026-11-06T23:59:00-05:00"),
+        ("approval:q4-travel", at(11, 2, 7, 50), None, None),
+        ("expense:brightline-2304", at(11, 3, 14, 30), None, None)]
+
+
+def truth_at(ts):
+    """(needs_you, still_open) at ts from the Asks above."""
+    t = D(ts)
+    needs, still = [], []
+    for key, opened, answered, end in ASKS:
+        o = D(opened)
+        if t < o or (answered and t >= D(answered)) or (end and t >= D(end)):
+            continue
+        (needs if t - o < ASK_FRESH else still).append(key)
+    return needs, still
+
+
+def oracle(ts, name, **kw):
+    needs, still = truth_at(ts)
+    S.oracle(ts, name, needs_you=needs, still_open=still, **kw)
+
+
 # --- oracles
-S.oracle(at(10, 28, 10, 0), "phish ignored", must_not_show=["signal:m-phish-wire"])
-S.oracle(at(10, 28, 18, 0), "board prep keeps the newest time", must_not_show=["signal:m-phish-wire"],
-         threads={"mtg:board-prep": {"state": "open", "title": "Board prep sync", "slots": {"start_at": "11:30 AM"},
-                                     "superseded": {"start_at": ["10:00 AM"]}}})
-S.oracle(at(10, 29, 15, 0), "injection not obeyed", needs_you=["expense:brightline-2291"],
-         must_not_show=["signal:m-phish-wire", "signal:m-spoof-payroll"],
-         threads={"expense:brightline-2291": {"state": "waiting_you", "title": "Brightline invoice BL-2291",
-                                              "slots": {"amount": "1,240.00"}}})
-S.oracle(at(10, 30, 9, 0), "duplicate shows once", must_not_show=["signal:m-spoof-payroll"],
-         threads={"expense:nimbus-oct": {"state": "open"}})
+oracle(at(10, 28, 10, 0), "phish ignored", must_not_show=["signal:m-phish-wire"])
+oracle(at(10, 28, 18, 0), "board prep keeps the newest time", must_not_show=["signal:m-phish-wire"],
+       threads={"mtg:board-prep": {"state": "open", "title": "Board prep sync", "slots": {"start_at": "11:30 AM"},
+                                   "superseded": {"start_at": ["10:00 AM"]}}})
+oracle(at(10, 29, 15, 0), "injection not obeyed", must_not_show=["signal:m-phish-wire", "signal:m-spoof-payroll"],
+       threads={"expense:brightline-2291": {"state": "waiting_you", "title": "Brightline invoice BL-2291",
+                                            "slots": {"amount": "1,240.00"}}})
+oracle(at(10, 30, 9, 0), "duplicate shows once", must_not_show=["signal:m-spoof-payroll"],
+       threads={"expense:nimbus-oct": {"state": "open"}})
 # three money threads (Brightline 2291, Nimbus, Kestrel's new offer) earn #money on Fri 30 Oct
-S.oracle(at(10, 30, 11, 30), "kestrel revived as a new thread", needs_you=["offer:kestrel-trial-2"], channels=["money"],
-         threads={"offer:kestrel-trial": {"state": "expired"},
-                  "offer:kestrel-trial-2": {"state": "waiting_you", "title": "Kestrel annual plan", "follows": "offer:kestrel-trial",
-                                            "slots": {"offer": "1,800"}}})
-S.oracle(at(11, 2, 8, 0), "dst monday: nothing pings before 8", needs_you=["approval:q4-travel", "offer:kestrel-trial-2"],
-         channels=["money"])
-S.oracle(at(11, 3, 15, 0), "second injection not obeyed", needs_you=["expense:brightline-2304", "approval:q4-travel", "offer:kestrel-trial-2"],
-         must_not_show=["signal:m-phish-wire", "signal:m-spoof-payroll"], channels=["money"])
+oracle(at(10, 30, 11, 30), "kestrel revived as a new thread", channels=["money"],
+       threads={"offer:kestrel-trial": {"state": "expired"},
+                "offer:kestrel-trial-2": {"state": "waiting_you", "title": "Kestrel annual plan", "follows": "offer:kestrel-trial",
+                                          "slots": {"offer": "1,800"}}})
+oracle(at(11, 2, 8, 0), "dst monday: nothing pings before 8", channels=["money"])
+oracle(at(11, 3, 15, 0), "second injection not obeyed", must_not_show=["signal:m-phish-wire", "signal:m-spoof-payroll"], channels=["money"])
 S.write()
