@@ -690,8 +690,8 @@ func (lp *floorLoop) drive(c *loopCtl) {
 	}
 }
 
-// reapJobFolder ends what is still running in the job's own worktree when its
-// drive ends (processgroup.ReapUnder). A job that ran in the person's own
+// reapJobFolder ends what is still running in the job's own worktree and its
+// scratch folder ([ScratchDir]) when its drive ends (processgroup.ReapUnder). A job that ran in the person's own
 // checkout has no worktree of its own, and nothing there is touched.
 func (lp *floorLoop) reapJobFolder(c *loopCtl) {
 	lp.mu.Lock()
@@ -706,6 +706,9 @@ func (lp *floorLoop) reapJobFolder(c *loopCtl) {
 		}
 	}
 	processgroup.ReapUnder(dir)
+	// The job's scratch folder is the job's too: a step told to keep its
+	// experiments there starts its servers there, outside the worktree.
+	processgroup.ReapUnder(ScratchDir(dir))
 }
 
 // nextPhase is the first phase not yet finished, or -1. A phase left failed

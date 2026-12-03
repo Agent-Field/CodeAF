@@ -30,8 +30,13 @@ func TestAJobThatEndsLeavesNoProcessInItsFolder(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not on this machine")
 	}
-	for _, ending := range []string{"done", "cancel"} {
-		t.Run(ending, func(t *testing.T) {
+	// A step's scratch folder (ScratchDir) is the job's too: job 15 on the
+	// factory-rel live check had Plan start `python3 -m http.server 5911`
+	// there, outside the worktree, with only the agent's run marker.
+	t.Setenv("TMPDIR", t.TempDir())
+	for _, c := range []struct{ ending, where string }{{"done", "worktree"}, {"cancel", "worktree"}, {"done", "scratch"}, {"cancel", "scratch"}} {
+		ending, where := c.ending, c.where
+		t.Run(ending+"/"+where, func(t *testing.T) {
 			st, err := store.Open(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -48,7 +53,15 @@ func TestAJobThatEndsLeavesNoProcessInItsFolder(t *testing.T) {
 				Store:   st,
 				Workdir: func(factory.Item) (string, error) { return work, nil },
 				Exec: map[factory.StageKind]Executor{factory.StageChat: ExecutorFunc(func(ctx context.Context, job Job) (factory.StageResult, error) {
-					started <- startEscapingServers(job.Dir, pids)
+					dir := job.Dir
+					if where == "scratch" {
+						dir = ScratchDir(job.Dir)
+						if err := os.MkdirAll(dir, 0o700); err != nil {
+							started <- err
+							return factory.StageResult{}, err
+						}
+					}
+					started <- startEscapingServers(dir, pids)
 					if ending == "cancel" {
 						<-ctx.Done()
 						return factory.StageResult{}, ctx.Err()
@@ -86,7 +99,7 @@ func TestAJobThatEndsLeavesNoProcessInItsFolder(t *testing.T) {
 			for _, pid := range running {
 				if !gone(pid, 3*time.Second) {
 					out, _ := exec.Command("ps", "-o", "pid=,command=", "-p", strconv.Itoa(pid)).Output()
-					t.Errorf("after %s, %s is still running", ending, strings.TrimSpace(string(out)))
+					t.Errorf("after %s, %s left in the job's %s is still running", ending, strings.TrimSpace(string(out)), where)
 				}
 			}
 		})
