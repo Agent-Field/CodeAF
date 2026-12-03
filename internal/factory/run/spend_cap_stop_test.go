@@ -72,3 +72,35 @@ func TestNoAtAnOrganizationCapStopsTheJob(t *testing.T) {
 		t.Fatalf("a stopped job still asks %q", it.Question)
 	}
 }
+
+// A job run whole by an AgentField reasoner (run_on) pauses at such a cap the
+// same way, and a yes starts its run again.
+func TestARunOnJobPausesAtAnOrganizationCap(t *testing.T) {
+	var runs atomic.Int32
+	g := newRig(t, nil, func(o *Options) {
+		o.Remote = func(ctx context.Context, job int) error {
+			if runs.Add(1) == 1 {
+				return factory.SpendCapStop{Limit: "org", Words: "The organization has reached its monthly Factory cap of $9.00, so Factory jobs are paused. An admin can raise the cap in the organization's policy."}
+			}
+			return nil
+		}
+	})
+	id, err := g.st.Add(context.Background(), factory.Item{Title: "run on", Cap: 5, RunOn: "swe-planner.build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.Launch(id); err != nil {
+		t.Fatal(err)
+	}
+	it := g.asked(id, "The organization has reached its monthly Factory cap of $9.00, so Factory jobs are paused. An admin can raise the cap in the organization's policy."+factory.SpendCapAsk)
+	if it.QKind != factory.QKindSpendCap {
+		t.Fatalf("kind %q", it.QKind)
+	}
+	if err := g.r.Answer(id, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	g.waitState(id, factory.StateShipped)
+	if runs.Load() != 2 {
+		t.Fatalf("runs %d", runs.Load())
+	}
+}
