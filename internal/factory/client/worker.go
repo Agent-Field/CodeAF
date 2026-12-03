@@ -102,6 +102,10 @@ func (w *WorkerClient) Attach(ctx context.Context, body api.WorkerAttach) (api.W
 		extra.Set(api.WorkerCoresHeader, strconv.Itoa(body.Cores))
 		body.Cores = 0
 	}
+	if body.Slot != 0 {
+		extra.Set(api.WorkerSlotHeader, strconv.Itoa(body.Slot))
+		body.Slot = 0
+	}
 	_, err := w.sendWith(ctx, http.MethodPost, "/v1/workers/attach", w.token, extra, body, &out)
 	if err == nil {
 		w.credential = out.Credential

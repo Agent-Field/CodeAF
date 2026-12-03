@@ -285,8 +285,9 @@ registrations that have been silent past the runner timeout and hold no job,
 so the list of registrations does not grow without end.
 
 Each slot says which one it is when it attaches, and a job names the slot that
-holds it beside its computer ("Runs on build-02 · slot 3"). A job held by an
-older codeaf that does not say its slot names the computer alone.
+holds it beside its computer ("Runs on build-02 · slot 3"). The job names the
+computer alone when the worker or the factory predates slot reporting. The
+worker can still attach to an older factory.
 
 Idle Follow PR monitoring uses the factory's background GitHub poll, with no
 execution slot or model turn. New actionable review feedback, failing CI or a

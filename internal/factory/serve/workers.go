@@ -368,7 +368,12 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("model is one line of at most %d bytes", api.MaxRunnerModel))
 		return
 	}
-	if body.Slot < 0 || body.Slot > api.MaxRunnerSlots {
+	// Earlier workers and direct callers can still send the slot in the body.
+	var slotErr error
+	if raw := r.Header.Get(api.WorkerSlotHeader); body.Slot == 0 && raw != "" {
+		body.Slot, slotErr = strconv.Atoi(raw)
+	}
+	if slotErr != nil || body.Slot < 0 || body.Slot > api.MaxRunnerSlots {
 		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("slot is one of the runner's slots, 1 to %d", api.MaxRunnerSlots))
 		return
 	}

@@ -39,5 +39,9 @@ that cannot read its capacity; a restart alone does not change that, since an
 older binary stays at its fixed 2. It needs a compatible update or
 configuration, and no screen may promise a raise after a restart.
 
+The slot number also travels in an attach header, `X-Codeaf-Worker-Slot`, so an
+older factory can still accept the first POST. Current factories continue to
+read `slot` in the attach body from callers that already send it.
+
 Not in this change: pause, remove, joining another machine, and any app wire verb
 or control for slots.

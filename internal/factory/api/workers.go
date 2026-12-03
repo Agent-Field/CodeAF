@@ -17,6 +17,10 @@ const LiveCapacityHeader = "X-Codeaf-Live-Capacity"
 // in a header so a factory that predates it ignores it.
 const WorkerCoresHeader = "X-Codeaf-Worker-Cores"
 
+// WorkerSlotHeader lets a worker identify its slot without sending an
+// unknown JSON field to a factory that predates slot reporting.
+const WorkerSlotHeader = "X-Codeaf-Worker-Slot"
+
 // LiveCapacityHeaderValue is the only value that attests; anything else is silence.
 const LiveCapacityHeaderValue = "1"
 

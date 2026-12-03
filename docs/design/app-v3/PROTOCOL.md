@@ -3866,8 +3866,10 @@ that is not one line of at most 200 bytes is refused at attach (422).
 Under hello `factory.job_runner_slot` (the factory says `job_runner_slot`), a job
 read (`factory.job`, and jobs in `factory.queue`) carries `runner_slot` beside
 `runner`: which slot of that computer holds the job, one-based ("Runs on build-02 ·
-slot 3"). A worker says its slot in `POST /v1/workers/attach` as `slot` (1 to
-100; 0 or absent says nothing, more is 422), and the hold it takes records it.
+slot 3"). Workers send their slot in the `X-Codeaf-Worker-Slot` header on
+`POST /v1/workers/attach` so older factories can still accept the attach.
+The endpoint also accepts the existing `slot` JSON field. Either form takes
+1 to 100 (0 or absent says nothing, more is 422). The hold records the slot.
 `runner_slot` is shown and withheld exactly with `runner`; it is absent for a job
 held by a worker that never said, and for an AgentField job, which has no runner
 slot here.
