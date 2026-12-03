@@ -2,14 +2,14 @@ package store
 
 // proposals.go remembers every channel Afi proposed ("Start #money for these
 // 3 threads?"), so a name is proposed at most once and a "no" is never asked
-// again. The table is added by ensureProposals (migrate_run.go).
+// again. The table is added by ensureRun (migrate_run.go).
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
@@ -42,7 +42,7 @@ type ChannelProposal struct {
 // AddProposal records a proposal; a name already proposed in the scope is
 // refused with ErrProposed.
 func (s *Store) AddProposal(ctx context.Context, p ChannelProposal) error {
-	if err := s.ensureProposals(ctx); err != nil {
+	if err := s.ensureRun(ctx); err != nil {
 		return err
 	}
 	p.Name = ab.ChannelName(p.Name)
@@ -59,7 +59,7 @@ func (s *Store) AddProposal(ctx context.Context, p ChannelProposal) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO channel_proposals(scope, name, ask_id, anchor_id, thread_ids, status, proposed_at, settled_at)
  VALUES (?,?,?,?,?,?,?,?)`, string(p.Scope), p.Name, p.AskID, p.AnchorID, string(ids), p.Status, ms(s.tpNow(ctx)), msp(p.SettledAt))
-		if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		if tpIsUniqueErr(err) {
 			return ErrProposed
 		}
 		return err
@@ -68,7 +68,7 @@ func (s *Store) AddProposal(ctx context.Context, p ChannelProposal) error {
 
 // Proposals lists the scope's channel proposals, oldest first.
 func (s *Store) Proposals(ctx context.Context, scope ab.Scope) ([]ChannelProposal, error) {
-	if err := s.ensureProposals(ctx); err != nil {
+	if err := s.ensureRun(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT scope, name, ask_id, anchor_id, thread_ids, status, proposed_at, settled_at
@@ -94,21 +94,42 @@ func (s *Store) Proposals(ctx context.Context, scope ab.Scope) ([]ChannelProposa
 	return out, rows.Err()
 }
 
-// SettleProposal moves a pending proposal to its outcome. A proposal that is
-// no longer pending is left alone and reports ErrStale.
+// SetProposalAsk records the Ask that carries a pending proposal.
+func (s *Store) SetProposalAsk(ctx context.Context, scope ab.Scope, name, askID, anchorID string) error {
+	return s.updateProposal(ctx, scope, name, `ask_id = ?, anchor_id = ?`, askID, anchorID)
+}
+
+// SettleProposal moves a pending proposal to its outcome (accepted,
+// declined or closed). An unknown proposal, or one in another scope, is
+// ErrNotFound; one no longer pending is ErrStale.
 func (s *Store) SettleProposal(ctx context.Context, scope ab.Scope, name, status string) error {
-	if err := s.ensureProposals(ctx); err != nil {
+	switch status {
+	case ProposalAccepted, ProposalDeclined, ProposalClosed:
+	default:
+		return fmt.Errorf("afibrain: unknown proposal outcome %q", status)
+	}
+	return s.updateProposal(ctx, scope, name, `status = ?, settled_at = ?`, status, ms(s.tpNow(ctx)))
+}
+
+// updateProposal sets columns on a pending proposal in scope.
+func (s *Store) updateProposal(ctx context.Context, scope ab.Scope, name, set string, args ...any) error {
+	if err := s.ensureRun(ctx); err != nil {
 		return err
 	}
+	name = ab.ChannelName(name)
 	return s.write(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE channel_proposals SET status = ?, settled_at = ? WHERE scope = ? AND name = ? AND status = ?`,
-			status, ms(s.tpNow(ctx)), string(scope), ab.ChannelName(name), ProposalPending)
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT status FROM channel_proposals WHERE scope = ? AND name = ?`, string(scope), name).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		if status != ProposalPending {
 			return ErrStale
 		}
-		return nil
+		_, err = tx.ExecContext(ctx, `UPDATE channel_proposals SET `+set+` WHERE scope = ? AND name = ?`, append(args, string(scope), name)...)
+		return err
 	})
 }

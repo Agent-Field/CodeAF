@@ -25,9 +25,9 @@ const declineOption = "Not now"
 // unplaced threads (open threads with no channel, from the last 30 days).
 //
 // A proposal is asked once, as a channel_create Ask anchored on the most
-// recent of its threads: there is no home Topic, and a system "afi" Topic
-// would show up as a phantom thread in every list, while the newest thread
-// is one the person recognizes and is moved by the answer. Every proposed
+// recent of its threads (anchorOf): there is no home Topic, and a system
+// "afi" Topic would show up as a phantom thread in every list, while the
+// newest thread is one the person recognizes and is moved by the answer. Every proposed
 // name is remembered (store.ChannelProposal) and never proposed again;
 // a "no" is remembered for that area. When channel_create is trusted the
 // channel is made at once. When the earned name is an existing channel
@@ -42,13 +42,13 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		return err
 	}
 	var unplaced []channels.UnplacedThread
-	created := map[string]time.Time{}
+	byID := map[string]ab.Topic{}
 	for _, t := range open {
 		if t.Channel != "" {
 			continue
 		}
 		unplaced = append(unplaced, channels.UnplacedThread{ID: t.ID, Kind: t.Kind, Area: ab.KindArea[t.Kind], At: t.CreatedAt})
-		created[t.ID] = t.CreatedAt
+		byID[t.ID] = t
 	}
 	if len(unplaced) < ab.ChannelEarnAfter {
 		return nil
@@ -72,11 +72,16 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	var proposed []string
+	// Every name asked about and not accepted competes no more: a "no" (or a
+	// question still open) is never asked again. An accepted name is a
+	// channel, so Earn moves its area's threads there (Existing).
+	var declined []string
 	for _, pr := range props {
-		proposed = append(proposed, pr.Name)
+		if pr.Status != store.ProposalAccepted {
+			declined = append(declined, pr.Name)
+		}
 	}
-	prop := channels.Earn(unplaced, p.chans, last, proposed, now)
+	prop := channels.Earn(unplaced, p.chans, last, declined, now)
 	if prop == nil {
 		return nil
 	}
@@ -88,22 +93,18 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if trust.Level == automation.TrustTrusted {
-		if err := p.makeChannel(ctx, prop.Name, prop.ThreadIDs); err != nil {
+		err := st.AddProposal(ctx, store.ChannelProposal{Scope: p.scope, Name: prop.Name, ThreadIDs: prop.ThreadIDs,
+			Status: store.ProposalAccepted, SettledAt: &now})
+		if errors.Is(err, store.ErrProposed) {
+			return nil // made once already (and since renamed or removed): not again
+		}
+		if err != nil {
 			return err
 		}
-		return st.AddProposal(ctx, store.ChannelProposal{Scope: p.scope, Name: prop.Name, ThreadIDs: prop.ThreadIDs,
-			Status: store.ProposalAccepted, SettledAt: &now})
+		return p.makeChannel(ctx, prop.Name, prop.ThreadIDs)
 	}
-	anchor := prop.ThreadIDs[0]
-	for _, id := range prop.ThreadIDs {
-		if created[id].After(created[anchor]) {
-			anchor = id
-		}
-	}
-	t, err := st.GetTopic(ctx, p.scope, anchor)
-	if err != nil {
-		return err
-	}
+	t := anchorOf(prop.ThreadIDs, byID)
+	anchor := t.ID
 	yes := "Start #" + prop.Name
 	q := fmt.Sprintf("%d %s threads have no channel yet. Shall I start #%s for these?", len(prop.ThreadIDs), prop.Name, prop.Name)
 	asked, err := p.askedChannels(ctx, props)
@@ -113,13 +114,21 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 	if !speakable(q, voice.ProseContext{Asked: asked}) {
 		return nil // it would read as asking again; a name is proposed once
 	}
+	// The name is recorded before the question is asked: if anything fails
+	// in between, the name stays proposed and is never asked twice.
+	err = st.AddProposal(ctx, store.ChannelProposal{Scope: p.scope, Name: prop.Name, ThreadIDs: prop.ThreadIDs})
+	if errors.Is(err, store.ErrProposed) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	ask, err := st.OpenAsk(ctx, p.scope, t.Rev, store.Ask{TopicID: anchor, Kind: AskChannelCreate, Question: q,
 		Options: []string{yes, declineOption}, Recommended: yes, ActionType: channels.ActionChannelCreate})
 	if err != nil {
 		return err
 	}
-	if err := st.AddProposal(ctx, store.ChannelProposal{Scope: p.scope, Name: prop.Name, AskID: ask.ID, AnchorID: anchor,
-		ThreadIDs: prop.ThreadIDs}); err != nil {
+	if err := st.SetProposalAsk(ctx, p.scope, prop.Name, ask.ID, anchor); err != nil {
 		return err
 	}
 	if p.backfill {
@@ -164,11 +173,13 @@ func (p *pass) settle(ctx context.Context, now time.Time) error {
 			continue
 		}
 		ask, err := st.GetAsk(ctx, p.scope, pr.AskID)
-		if err != nil {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		status := ""
 		switch {
+		case err != nil: // the Ask went with its thread
+			status = store.ProposalClosed
 		case ask.AnsweredAt != nil && accepts(ask):
 			if err := p.makeChannel(ctx, pr.Name, pr.ThreadIDs); err != nil {
 				return err
@@ -186,6 +197,27 @@ func (p *pass) settle(ctx context.Context, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// anchorOf picks the thread a proposal's question lives on: the most recent
+// thread Afi is not waiting on someone else for (asking flips its state to
+// waiting on you until answered), else the most recent thread.
+func anchorOf(ids []string, byID map[string]ab.Topic) ab.Topic {
+	var best, any ab.Topic
+	for _, id := range ids {
+		t := byID[id]
+		if any.ID == "" || t.CreatedAt.After(any.CreatedAt) {
+			any = t
+		}
+		free := t.State != ab.StateWaitingOthers && t.State != ab.StateScheduled
+		if free && (best.ID == "" || t.CreatedAt.After(best.CreatedAt)) {
+			best = t
+		}
+	}
+	if best.ID != "" {
+		return best
+	}
+	return any
 }
 
 // accepts reports a yes: the first option, or a plain "yes".

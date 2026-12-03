@@ -5,14 +5,14 @@ import (
 	"sync"
 )
 
-// proposalsReady remembers which open stores already have the
+// runReady remembers which open stores already have the
 // channel_proposals table this area adds on top of schema.go.
-var proposalsReady sync.Map // *Store → struct{}
+var runReady sync.Map // *Store → struct{}
 
-// ensureProposals creates channel_proposals once per store: every channel
+// ensureRun creates channel_proposals once per store: every channel
 // Afi proposed, one row per (scope, name), so a name is proposed only once.
-func (s *Store) ensureProposals(ctx context.Context) error {
-	if _, ok := proposalsReady.Load(s); ok {
+func (s *Store) ensureRun(ctx context.Context) error {
+	if _, ok := runReady.Load(s); ok {
 		return nil
 	}
 	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS channel_proposals (
@@ -29,6 +29,6 @@ func (s *Store) ensureProposals(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	proposalsReady.Store(s, struct{}{})
+	runReady.Store(s, struct{}{})
 	return nil
 }

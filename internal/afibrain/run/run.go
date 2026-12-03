@@ -121,7 +121,7 @@ func (r *Runner) Step(ctx context.Context, scope ab.Scope, now time.Time) (wire.
 		if err := r.poll(ctx, scope, src); err != nil {
 			return res, err
 		}
-		queue, err := r.d.Store.UntriagedSignals(ctx, scope, src.Name(), now.Add(-RetryWindow))
+		queue, err := r.d.Store.UntriagedSignals(ctx, scope, src.Name(), now.Add(-RetryWindow), 0)
 		if err != nil {
 			return res, err
 		}

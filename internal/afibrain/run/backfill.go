@@ -2,7 +2,6 @@ package run
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -25,6 +24,10 @@ type HistorySource interface {
 	ab.Source
 	History(ctx context.Context, since time.Time) (signals []ab.Signal, next string, err error)
 }
+
+// BackfillStale is how long an unfinished backfill row blocks another run;
+// after it, the run is taken for crashed and resumed.
+const BackfillStale = 30 * time.Minute
 
 // quoteMargin is the prompt bytes a quote adds per signal for the candidate
 // topics the real call will carry.
@@ -57,26 +60,27 @@ func (r *Runner) Backfill(ctx context.Context, scope ab.Scope, source string, da
 		return wire.Backfill{}, fmt.Errorf("afibrain: no source %q", source)
 	}
 	st := r.d.Store
-	row, err := st.GetBackfill(ctx, scope, src.Name())
+	row, claimed, err := st.ClaimBackfill(ctx, scope, src.Name(), now)
 	switch {
-	case err == nil && row.FinishedAt != nil:
+	case err != nil:
+		return wire.Backfill{}, err
+	case row.FinishedAt != nil:
 		return backfillView(row), nil
-	case err != nil && !errors.Is(err, store.ErrNotFound):
-		return wire.Backfill{}, err
+	case !claimed && now.Sub(row.StartedAt) < BackfillStale:
+		return backfillView(row), nil // another run is at it
 	}
-	row = store.BackfillRow{Scope: scope, Source: src.Name(), StartedAt: now}
-	if err := st.PutBackfill(ctx, row); err != nil {
-		return wire.Backfill{}, err
-	}
+	// A claimed row starts fresh; a stale unfinished one (a crash) resumes
+	// with what is left of its budget, and the triaged signals stay done.
 	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 	if err := r.history(ctx, scope, src, since); err != nil {
 		return wire.Backfill{}, err
 	}
-	queue, err := st.UntriagedSignals(ctx, scope, src.Name(), time.Time{})
+	queue, err := st.UntriagedSignals(ctx, scope, src.Name(), time.Time{}, -1)
 	if err != nil {
 		return wire.Backfill{}, err
 	}
-	budget := &fixedBudget{capUSD: r.d.BackfillUSD}
+	spentBefore, signalsBefore := row.SpendUSD, row.Signals
+	budget := &fixedBudget{capUSD: max(0, r.d.BackfillUSD-spentBefore)}
 	p := r.pass(scope, now, budget, true)
 	var kept []ab.Signal
 	for _, sig := range queue {
@@ -97,14 +101,23 @@ func (r *Runner) Backfill(ctx context.Context, scope ab.Scope, source string, da
 		}
 		kept = append(kept, sig)
 	}
-	covered, cutoff := quote(kept, r.d.BackfillUSD)
+	covered, cutoff := quote(kept, budget.capUSD)
 	for _, sig := range kept[:len(kept)-covered] {
 		if err := r.mark(ctx, scope, sig.ID, markSkipped, "backfill_budget"); err != nil {
 			return wire.Backfill{}, err
 		}
 	}
 	for _, sig := range kept[len(kept)-covered:] {
+		// The clock rules run as of each signal, so a thread that had expired
+		// by then is not matched again.
+		if _, err := r.d.Topics.Sweep(store.WithAt(ctx, sig.OccurredAt), scope, sig.OccurredAt); err != nil {
+			return wire.Backfill{}, err
+		}
 		if err := p.triage(ctx, sig, now); err != nil {
+			return wire.Backfill{}, err
+		}
+		row.Signals, row.SpendUSD = signalsBefore+p.res.Signals, spentBefore+budget.Spent()
+		if err := st.PutBackfill(ctx, row); err != nil { // progress, for LastBackfill and a resume
 			return wire.Backfill{}, err
 		}
 		if p.over { // the quote was short: stop, and never leave history for Step
@@ -123,7 +136,7 @@ func (r *Runner) Backfill(ctx context.Context, scope ab.Scope, source string, da
 	if err := p.closingRows(at, now); err != nil {
 		return wire.Backfill{}, err
 	}
-	row.Signals, row.SpendUSD = p.res.Signals, budget.Spent()
+	row.Signals, row.SpendUSD = signalsBefore+p.res.Signals, spentBefore+budget.Spent()
 	row.DaysCovered = days
 	if covered < len(kept) && cutoff != nil {
 		row.DaysCovered = int(math.Ceil(now.Sub(*cutoff).Hours() / 24))

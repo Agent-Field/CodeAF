@@ -21,10 +21,17 @@ const maxUntriaged = 500
 // UntriagedSignals lists the scope's signals from source that have no triage
 // mark yet, oldest first: new ones, and ones an earlier step left for later
 // (the budget was spent). since bounds how old a signal may be ("" source
-// means every source; a zero since means no bound).
-func (s *Store) UntriagedSignals(ctx context.Context, scope ab.Scope, source string, since time.Time) ([]ab.Signal, error) {
+// means every source; a zero since means no bound). limit caps the list; 0
+// means maxUntriaged, a negative limit means no cap (a backfill window).
+func (s *Store) UntriagedSignals(ctx context.Context, scope ab.Scope, source string, since time.Time, limit int) ([]ab.Signal, error) {
 	if !scope.Valid() {
-		return nil, nil
+		return nil, ab.ErrScopeWall
+	}
+	switch {
+	case limit == 0:
+		limit = maxUntriaged
+	case limit < 0:
+		limit = -1 // SQLite: no limit
 	}
 	q := `SELECT ` + signalColumns + ` FROM signals WHERE scope = ? AND triage = '' AND occurred_at >= ?`
 	args := []any{string(scope), ms(since)}
@@ -32,7 +39,7 @@ func (s *Store) UntriagedSignals(ctx context.Context, scope ab.Scope, source str
 		q += ` AND source = ?`
 		args = append(args, source)
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY occurred_at, received_at, id LIMIT ?`, append(args, maxUntriaged)...)
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY occurred_at, received_at, id LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +119,32 @@ func (s *Store) GetBackfill(ctx context.Context, scope ab.Scope, source string) 
 func (s *Store) LatestBackfill(ctx context.Context, scope ab.Scope) (BackfillRow, error) {
 	return scanBackfill(s.db.QueryRowContext(ctx, `SELECT scope, source, started_at, finished_at, days_covered, signals, spend_usd
  FROM backfills WHERE scope = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`, string(scope)))
+}
+
+// ClaimBackfill starts a source's backfill row unless one exists. It reports
+// the existing row and claimed=false when it does (done, or another run or
+// a crashed one started it), so two calls never both run from scratch.
+func (s *Store) ClaimBackfill(ctx context.Context, scope ab.Scope, source string, at time.Time) (BackfillRow, bool, error) {
+	source = strings.TrimSpace(source)
+	if !scope.Valid() || source == "" {
+		return BackfillRow{}, false, errors.New("afibrain: a backfill needs a scope and a source")
+	}
+	var claimed bool
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO backfills(scope, source, started_at) VALUES (?,?,?) ON CONFLICT(scope, source) DO NOTHING`,
+			string(scope), source, ms(at))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		claimed = n == 1
+		return err
+	})
+	if err != nil {
+		return BackfillRow{}, false, err
+	}
+	row, err := s.GetBackfill(ctx, scope, source)
+	return row, claimed, err
 }
 
 // PutBackfill writes a backfill's progress (insert or replace).

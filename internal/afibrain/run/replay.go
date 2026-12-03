@@ -185,7 +185,7 @@ type Metrics struct {
 	SpendUSD      float64 `json:"spendUsd"`
 	// SupersededLeaks counts home rows whose lead-in repeats a superseded value.
 	SupersededLeaks int `json:"supersededLeaks"`
-	// LintViolations counts lead-ins voice.LintReply refuses.
+	// LintViolations counts lead-ins voice.LintProse (update register) refuses.
 	LintViolations int `json:"lintViolations"`
 	// Nags counts home rows for a thread whose facts and open asks had not
 	// changed since its previous row.

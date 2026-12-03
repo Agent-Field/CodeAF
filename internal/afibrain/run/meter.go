@@ -29,6 +29,9 @@ func (b dayBudget) Reserve(ctx context.Context, scope ab.Scope, usd float64) (fu
 		return nil, err
 	}
 	return func(actual float64) {
+		// triage.Budget's release has no error path. A failed settle leaves
+		// the reservation (an estimate at list price, never below the actual
+		// cost) on the day, which errs on the side of spending less.
 		_ = b.st.SettleSpend(context.WithoutCancel(ctx), scope, b.day, actual-usd)
 	}, nil
 }
@@ -36,7 +39,8 @@ func (b dayBudget) Reserve(ctx context.Context, scope ab.Scope, usd float64) (fu
 // fixedBudget is a whole-run budget (the backfill's), held in memory and
 // written to the backfills row as it goes.
 type fixedBudget struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// capUSD is what is left of the backfill's budget when this run started.
 	capUSD float64
 	spent  float64
 }

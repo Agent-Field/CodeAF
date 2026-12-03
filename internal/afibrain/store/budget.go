@@ -61,6 +61,9 @@ func (s *Store) SettleSpend(ctx context.Context, scope ab.Scope, day string, del
 
 // SpendOn is the day's model spend in scope.
 func (s *Store) SpendOn(ctx context.Context, scope ab.Scope, day string) (float64, error) {
+	if !scope.Valid() {
+		return 0, ab.ErrScopeWall
+	}
 	var v float64
 	err := s.db.QueryRowContext(ctx, `SELECT spend_usd FROM budget WHERE day = ? AND scope = ?`, day, string(scope)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -90,6 +93,9 @@ func (s *Store) TakePing(ctx context.Context, scope ab.Scope, day string, max in
 
 // PingsOn is how many pings the day has taken in scope.
 func (s *Store) PingsOn(ctx context.Context, scope ab.Scope, day string) (int, error) {
+	if !scope.Valid() {
+		return 0, ab.ErrScopeWall
+	}
 	var v int
 	err := s.db.QueryRowContext(ctx, `SELECT pings FROM budget WHERE day = ? AND scope = ?`, day, string(scope)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {

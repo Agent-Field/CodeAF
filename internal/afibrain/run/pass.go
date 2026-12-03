@@ -28,6 +28,10 @@ const (
 	ActionThreadMove = "thread_move"
 )
 
+// groupMoving is the home chat's "Moving" group (wire.HomeItem.Group:
+// needs_you | moving | fyi); wire names only the needs-you one.
+const groupMoving = "moving"
+
 // Discusser is an optional HomeWriter extension: whether a thread was
 // discussed in the home chat (quoted, or Afi answered about it).
 type Discusser interface {
@@ -38,6 +42,7 @@ type Discusser interface {
 type pass struct {
 	r        *Runner
 	scope    ab.Scope
+	now      time.Time
 	budget   triage.Budget
 	backfill bool
 	over     bool
@@ -50,7 +55,7 @@ type pass struct {
 }
 
 func (r *Runner) pass(scope ab.Scope, now time.Time, b triage.Budget, backfill bool) *pass {
-	return &pass{r: r, scope: scope, budget: b, backfill: backfill, touched: map[string]time.Time{}}
+	return &pass{r: r, scope: scope, now: now, budget: b, backfill: backfill, touched: map[string]time.Time{}}
 }
 
 // signal runs one untriaged signal through rules, triage, placement, apply
@@ -95,9 +100,23 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if d.Noise || d.FYI {
 		return r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), "")
 	}
-	prev, err := p.prevState(ctx, d, sig)
+	target, err := p.target(ctx, d, sig)
 	if err != nil {
 		return err
+	}
+	var prev ab.TopicState
+	if target != nil {
+		prev = target.State
+		// Never ask the person a question already put to them on this thread.
+		if d.Question != "" {
+			pc, err := proseContext(ctx, r.d.Store, p.scope, target.ID)
+			if err != nil {
+				return err
+			}
+			if !speakable(d.Question, pc) {
+				d.Question, d.Options, d.Recommended = "", nil, ""
+			}
+		}
 	}
 	place, err := p.place(ctx, d, sig)
 	if err != nil {
@@ -175,16 +194,18 @@ func (p *pass) posts(ctx context.Context, a topics.Applied) error {
 	return nil
 }
 
-// prevState is the state of the open Topic the proposal will land on, or "".
-func (p *pass) prevState(ctx context.Context, d triage.Disposed, sig ab.Signal) (ab.TopicState, error) {
+// target is the open thread the proposal will land on (as topics.Apply
+// resolves it: the proven match, else the open thread with the key), or nil
+// for a new one.
+func (p *pass) target(ctx context.Context, d triage.Disposed, sig ab.Signal) (*ab.Topic, error) {
 	st := p.r.d.Store
 	if d.Topic.Match != "" {
 		t, err := st.GetTopic(ctx, p.scope, d.Topic.Match)
 		if err == nil && t.State.Open() && t.Class == ab.ClassCase {
-			return t.State, nil
+			return &t, nil
 		}
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return "", err
+			return nil, err
 		}
 	}
 	key := strings.TrimSpace(d.Topic.Key)
@@ -193,9 +214,12 @@ func (p *pass) prevState(ctx context.Context, d triage.Disposed, sig ab.Signal) 
 	}
 	t, err := st.FindOpenByKey(ctx, p.scope, key)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
+		return nil, nil
 	}
-	return t.State, err
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 // candidates offers the open threads most likely to be this signal's: the
@@ -268,7 +292,7 @@ func (p *pass) loadChannels(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	since := p.r.d.Now().Add(-ab.ChannelEarnWindow)
+	since := p.now.Add(-ab.ChannelEarnWindow)
 	p.chans = p.chans[:0]
 	for _, c := range cols {
 		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{}}
@@ -366,7 +390,7 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	}
 	group := wire.GroupNeedsYou
 	if !change.NeedsYouNow && t.State != ab.StateWaitingYou {
-		group = "moving"
+		group = groupMoving
 	}
 	if _, err := r.d.Home.PostThreadRow(ctx, p.scope, t.ID, lead, group, now); err != nil {
 		return err
