@@ -29,11 +29,16 @@ type AppTaskCheckRun struct {
 // they finished. A run check's outcome is its exits (all zero passed); a
 // reading check's is its status. Nothing here is a model's claim about exits.
 func appTaskChecks(all []*plandb.Task, root string) []AppTaskCheck {
+	return appTaskChecksIn(newPlanIndex(all), root)
+}
+
+// appTaskChecksIn is [appTaskChecks] over an index a listing already built.
+func appTaskChecksIn(tree *planIndex, root string) []AppTaskCheck {
 	if root == "" {
 		return nil
 	}
 	var out []AppTaskCheck
-	for _, t := range runTasks(all, root) {
+	for _, t := range tree.run(root) {
 		if t.Role != plandb.RoleCheck {
 			continue
 		}
