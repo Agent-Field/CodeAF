@@ -254,8 +254,11 @@ func (a *Agent) backgroundBash(inner bare.Tool) bare.Tool {
 				// instant, with nothing to promote and no timeout to promote at.
 				// A STEP'S COMMAND HAS A HARD LIMIT: no promotion door, so the
 				// timer kills the group and the call says it timed out.
-				if limit := a.config.CommandLimitSeconds; limit > 0 {
-					return inner.Execute(ctx, withTimeoutCeiling(args, float64(limit)))
+				// The bound that holds is the lower of the limit and the bash
+				// ceiling, as [Agent.foregroundSentence] tells the model, and its
+				// timed-out line names that bound.
+				if limit := min(a.config.CommandLimitSeconds, BashCeilingSeconds); limit > 0 {
+					return inner.Execute(bare.WithCommandLimit(ctx, limit), withTimeoutCeiling(args, float64(limit)))
 				}
 				return inner.Execute(a.promotable(ctx), withTimeoutLaw(args))
 			}

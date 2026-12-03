@@ -314,6 +314,21 @@ sign-ins such as `~/.ssh`, or use docker. A blocked command reads `codeaf blocke
 `"jail.allow"` in the repository's `.codeaf/config.json` allows more. "What an unattended run may
 touch" has the whole list.
 
+## a step's command that hangs — Timed out after 10 min, the factory command limit
+
+Every foreground command a step runs has a hard limit: `factory.command_timeout_seconds`,
+shown in settings as the factory command limit, default 600 seconds. A hung command, such as a
+headless browser taking a screenshot that never answers, is stopped there. codeaf sends SIGTERM
+to the command and everything it started, waits one second, then sends SIGKILL. That includes a
+child that left the command's process group (`setsid`, a re-parented daemon, a browser's
+launcher), on Linux and macOS.
+
+The call's first line is `Timed out after 10 min` (the limit in minutes, or `Timed out after N s`
+for a limit that is not whole minutes). It is the first line of that call's result in the step's
+conversation. The step goes on: it can try again with a smaller budget or report the claim as not
+shown. A model's own shorter timeout ends the command with `Command timed out after N seconds`.
+A command started with `background:true` has no such limit and ends with the step.
+
 ## what the manager hears — the progress lines in the item's chat
 
 The run reports into the item's chat (its manager, opened with `T`) one line per event, written
