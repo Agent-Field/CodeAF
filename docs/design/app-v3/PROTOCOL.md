@@ -2886,7 +2886,11 @@ by plain name. It is the desk's Afi drawing an organization window's canvases on
 server rather than the laptop, through the same checks as the server's own agent: only that
 workstream's canvases, view to read and edit to change, `new --title T` made in its Files;
 `look`, `render`, `export`, `trash`, `members`, `--root`, `--out`, `--worker` and `--wait`
-are refused. `doc-reply ID THREAD --text T` answers a comment in its own thread and asks
+are refused. A read answers the caller's own view of the canvas: `show`, `marks` and
+`asset list` leave out a picture try its author has neither shared nor used, the comments
+on it and its picture, for everyone but that author, and `marks --unread` does not mark
+read a comment the caller is not shown. A file in `files` needs a plain name, and a
+failure that is the server's own answers one fixed sentence (HTTP 500), never a path. `doc-reply ID THREAD --text T` answers a comment in its own thread and asks
 what the caller's own reply asks: the comment permission on the canvas, not edit, and a
 thread the caller can read (a comment on a picture try its author has not shared is that
 author's alone). The reply is written as the agent, the canvas is not marked as changed,

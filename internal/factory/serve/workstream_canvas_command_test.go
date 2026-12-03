@@ -245,3 +245,97 @@ func TestTheCanvasCommandRouteNamesNoServerPath(t *testing.T) {
 		t.Fatalf("a canvas program that cannot run answered %d %q", code, words)
 	}
 }
+
+// THE CANVAS COMMAND DOOR READS AS THE PERSON IT ANSWERS. The command runs as
+// the agent and canvas-core's command line knows no viewer, so `marks` and
+// `show` answered everything: a comment on a picture try its author had not
+// shared, and the try itself, reached another person's Afi. The door now keeps
+// only what canvas-core's viewer-scoped requests show that person. The try's
+// author still reads all of it, and `marks --unread` uses up no comment the
+// person is not shown.
+func TestTheCanvasDoorReadsAsThePersonItAnswers(t *testing.T) {
+	o := canvasOrg(t)
+	o.h.workstreamCanvasCommandRoutes()
+	run := func(who, ws string, status int, args ...string) string {
+		t.Helper()
+		data, _ := json.Marshal(api.CanvasCommand{Args: args})
+		w := o.raw(t, who, "POST", "/v1/workstreams/"+ws+"/canvas/command", json.RawMessage(data))
+		if w.Code != status {
+			t.Fatalf("%s ran %v: %d %s, want %d", who, args, w.Code, w.Body, status)
+		}
+		if status != 200 {
+			return errorOf(t, w.Body.Bytes())
+		}
+		var out api.CanvasCommandAnswer
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Output
+	}
+	pantry := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"}).ID
+	shares := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+pantry+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	var cards struct{ ID string }
+	if err := json.Unmarshal([]byte(run("santosh", pantry, 200, "new", "--title", "Hero pictures")), &cards); err != nil || cards.ID == "" {
+		t.Fatal("no canvas was made")
+	}
+	path := "/v1/canvases/" + cards.ID
+	const frame, draft = "f_picture000001", "v_picture000001"
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 256, 256))); err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(imageData.Bytes()))
+	r := httptest.NewRequest("PUT", path+"/assets/"+sha+"?name=draft.png", bytes.NewReader(imageData.Bytes()))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	r.Header.Set("Content-Type", "image/png")
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	// santosh's picture try, which he has neither shared nor used, a comment on it, and one on the frame.
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(
+		`{"t":"put","id":"`+frame+`","type":"frame","props":{"kind":"picture","name":"Hero","w":256,"h":256}}`,
+		`{"t":"put","id":"`+draft+`","parent":"`+frame+`","type":"version","props":{"asset":"`+sha+`","recipe":{"how":"generate","prompt":"draft recipe","model":"image-model"},"state":"offered","ai":true}}`,
+	), 200, nil)
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "node": draft, "text": "Too dark for the launch?"}, 201, nil)
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "text": "Ready for review"}, 201, nil)
+
+	for _, args := range [][]string{{"marks", cards.ID}} {
+		theirs := run("abir", pantry, 200, args...)
+		if strings.Contains(theirs, "Too dark for the launch?") || !strings.Contains(theirs, "Ready for review") {
+			t.Fatalf("another person's Afi ran %v and read %s", args, theirs)
+		}
+		if own := run("santosh", pantry, 200, args...); !strings.Contains(own, "Too dark for the launch?") || !strings.Contains(own, "Ready for review") {
+			t.Fatalf("the try's author ran %v and read %s", args, own)
+		}
+	}
+	shown := run("abir", pantry, 200, "show", cards.ID)
+	if strings.Contains(shown, draft) || strings.Contains(shown, "draft recipe") || !strings.Contains(shown, frame) {
+		t.Fatalf("another person's Afi was shown the unshared try: %s", shown)
+	}
+	if own := run("santosh", pantry, 200, "show", cards.ID); !strings.Contains(own, draft) {
+		t.Fatalf("the try's author is not shown their own try: %s", own)
+	}
+	if listed := run("abir", pantry, 200, "asset", "list", cards.ID); strings.Contains(listed, sha) {
+		t.Fatalf("another person's Afi was listed the try's picture: %s", listed)
+	}
+	if listed := run("santosh", pantry, 200, "asset", "list", cards.ID); !strings.Contains(listed, sha) {
+		t.Fatalf("the try's author is not listed their own picture: %s", listed)
+	}
+	// `marks --unread` takes what is unread and marks it read. Another person's
+	// Afi is answered the unread comments it is shown, and does not use up the
+	// one it is not: the try's author still reads it as unread afterwards.
+	if unread := run("abir", pantry, 200, "marks", cards.ID, "--unread"); strings.Contains(unread, "Too dark for the launch?") || !strings.Contains(unread, "Ready for review") {
+		t.Fatalf("another person's Afi took the unread comments and read %s", unread)
+	}
+	if unread := run("santosh", pantry, 200, "marks", cards.ID, "--unread"); !strings.Contains(unread, "Too dark for the launch?") {
+		t.Fatalf("the comment on the try was used up by someone who was never shown it: %s", unread)
+	}
+	// Taken by its own reader, it is read: the flag's own behaviour where nothing is hidden.
+	if unread := run("santosh", pantry, 200, "marks", cards.ID, "--unread"); strings.Contains(unread, "Too dark for the launch?") {
+		t.Fatalf("a comment its reader took is still unread: %s", unread)
+	}
+}

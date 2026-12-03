@@ -44,6 +44,13 @@ import (
 //     failure of the server's own (a folder it could not make, a program that
 //     did not run) is said in one fixed sentence, never in the system's words,
 //     which name the server's paths.
+//   - A READ IS THE PERSON'S OWN VIEW. The command runs as the agent, and
+//     canvas-core's command line knows no viewer, so what `show`, `marks` and
+//     `asset list` answer is cut here to what canvas-core's viewer-scoped
+//     requests show the person being answered (canvasViewerScope): a picture
+//     try its author has neither shared nor used, and what is said under it,
+//     reach nobody else's agent, and `marks --unread` never uses up a comment
+//     the person is not shown.
 
 // canvasAgentVerbs are the commands the agent may run, and where each names
 // its canvas: 1 for `show ID`, 2 for `frame add ID`. "new" and "list" name
@@ -134,6 +141,22 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 			return "", err
 		}
 	}
+	// `marks --unread` takes the unread comments and marks every one of them
+	// read. When some are not this person's to see, taking them would use up
+	// comments their own reader has not been told: the command is run without
+	// the flag instead, and the unread ones the person is shown are answered,
+	// still unread.
+	unreadKept := false
+	if verb == "marks" && slices.Contains(args, "--unread") {
+		hidden, err := d.canvasMarksHidden(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		if hidden {
+			args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--unread" })
+			unreadKept = true
+		}
+	}
 	dir, done, err := d.canvasCallDir(c.ID, call.Files)
 	if err != nil {
 		return "", err
@@ -142,6 +165,11 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 	raw, err := d.h.config.Canvas.Command(ctx, c.ID, args, dir, []byte(call.Input))
 	if err != nil {
 		return "", canvasAgentError(err)
+	}
+	if read {
+		if raw, err = d.canvasViewerScope(ctx, c, args, raw, unreadKept); err != nil {
+			return "", err
+		}
 	}
 	if f, ok := d.canvasFileOf(ws, c.ID); ok {
 		if read {
@@ -194,6 +222,149 @@ func (d *agentDoor) canvasReply(ctx context.Context, c factory.OrgCanvas, args [
 	}
 	d.h.publishCanvas(ctx, api.EventCanvasChanged, nil, c, factory.NormalizeHandle(d.asker))
 	return string(canvasAgentAnswer(raw)), nil
+}
+
+// canvasViewerScope cuts a read command's answer to what the person being
+// answered is shown. Which nodes, comments and assets that is stays
+// canvas-core's to say: its viewer-scoped requests are asked as the person,
+// and the command's answer keeps only what they name.
+//
+//   - `show`: a node the person's snapshot leaves out (and a sheet preview or
+//     a problem that names it) is taken out of the answer.
+//   - `marks`: only the marks viewer_marks lists for the person are kept.
+//   - `asset list`: only the assets canvas-core lists for the person are kept.
+//
+// A scope that cannot be read answers nothing rather than everything.
+// unreadOnly keeps, of a marks answer, the marks not yet read.
+func (d *agentDoor) canvasViewerScope(ctx context.Context, c factory.OrgCanvas, args []string, raw json.RawMessage, unreadOnly bool) (json.RawMessage, error) {
+	viewer := canvasActor(d.viewer())
+	keepByKey := func(key string, kept map[string]bool) (json.RawMessage, error) {
+		var rows []map[string]any
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return nil, errCanvasDoorFailed
+		}
+		rows = slices.DeleteFunc(rows, func(row map[string]any) bool {
+			id, _ := row[key].(string)
+			if read, _ := row["read"].(bool); unreadOnly && read {
+				return true
+			}
+			return !kept[id]
+		})
+		return json.Marshal(nonNil(rows))
+	}
+	switch {
+	case args[0] == "marks":
+		shown, _, err := d.canvasMarksShown(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		return keepByKey("id", shown)
+	case args[0] == "asset" && len(args) > 1 && args[1] == "list":
+		var listed []struct {
+			Sha string `json:"sha"`
+		}
+		if err := d.h.rpc(ctx, c.ID, map[string]any{"cmd": "assets", "viewer": viewer}, &listed); err != nil {
+			return nil, canvasAgentError(err)
+		}
+		shown := map[string]bool{}
+		for _, a := range listed {
+			shown[a.Sha] = true
+		}
+		return keepByKey("sha", shown)
+	case args[0] == "show":
+		type nodes struct {
+			Nodes []struct {
+				ID string `json:"id"`
+			} `json:"nodes"`
+		}
+		var all, mine nodes
+		if err := d.h.rpc(ctx, c.ID, map[string]any{"cmd": "snapshot"}, &all); err != nil {
+			return nil, canvasAgentError(err)
+		}
+		if err := d.h.rpc(ctx, c.ID, map[string]any{"cmd": "viewer_snapshot", "viewer": viewer}, &mine); err != nil {
+			return nil, canvasAgentError(err)
+		}
+		hidden := map[string]bool{}
+		for _, n := range all.Nodes {
+			hidden[n.ID] = true
+		}
+		for _, n := range mine.Nodes {
+			delete(hidden, n.ID)
+		}
+		if len(hidden) == 0 {
+			return raw, nil
+		}
+		var answer any
+		if err := json.Unmarshal(raw, &answer); err != nil {
+			return nil, errCanvasDoorFailed
+		}
+		return json.Marshal(withoutCanvasNodes(answer, hidden))
+	}
+	return raw, nil
+}
+
+// canvasMarksShown is the ids of the marks on c that the person being
+// answered is shown (canvas-core's viewer_marks), and how many marks c holds
+// in all.
+func (d *agentDoor) canvasMarksShown(ctx context.Context, c factory.OrgCanvas) (shown map[string]bool, all int, err error) {
+	var seen, every struct {
+		Marks []canvasMark `json:"marks"`
+	}
+	if err := d.h.rpc(ctx, c.ID, map[string]any{"cmd": "viewer_marks", "viewer": canvasActor(d.viewer())}, &seen); err != nil {
+		return nil, 0, canvasAgentError(err)
+	}
+	if err := d.h.rpc(ctx, c.ID, map[string]any{"cmd": "marks"}, &every); err != nil {
+		return nil, 0, canvasAgentError(err)
+	}
+	shown = map[string]bool{}
+	for _, m := range seen.Marks {
+		shown[m.ID] = true
+	}
+	return shown, len(every.Marks), nil
+}
+
+// canvasMarksHidden says some mark on c is not the person's to see.
+func (d *agentDoor) canvasMarksHidden(ctx context.Context, c factory.OrgCanvas) (bool, error) {
+	shown, all, err := d.canvasMarksShown(ctx, c)
+	return len(shown) < all, err
+}
+
+// withoutCanvasNodes is a command's answer without the nodes in hidden: an
+// object that is one of them (its "id", or the "node" it is about), a map
+// entry keyed by one, and a bare id in a list are all taken out, at any depth.
+// The answer's own top level is never dropped.
+func withoutCanvasNodes(v any, hidden map[string]bool) any {
+	names := func(x any) bool {
+		switch t := x.(type) {
+		case string:
+			return hidden[t]
+		case map[string]any:
+			id, _ := t["id"].(string)
+			node, _ := t["node"].(string)
+			return hidden[id] || hidden[node]
+		}
+		return false
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		for key, value := range t {
+			if hidden[key] || names(value) {
+				delete(t, key)
+				continue
+			}
+			t[key] = withoutCanvasNodes(value, hidden)
+		}
+		return t
+	case []any:
+		kept := make([]any, 0, len(t))
+		for _, value := range t {
+			if !names(value) {
+				kept = append(kept, withoutCanvasNodes(value, hidden))
+			}
+		}
+		return kept
+	}
+	return v
 }
 
 // agentCanvas is canvas id when it is one of this workstream's that the
