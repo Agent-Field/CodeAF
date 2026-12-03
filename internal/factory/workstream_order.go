@@ -102,7 +102,7 @@ type OrderTrigger struct {
 func (t OrderTrigger) Check(budgetPerRunUSD float64) (OrderTrigger, error) {
 	t.Kind, t.Repo = strings.TrimSpace(t.Kind), strings.Trim(strings.TrimSpace(t.Repo), "/")
 	if t.Kind != OrderTriggerCIFailed {
-		return t, TaskInvalid(`a standing order's trigger is "ci_failed"`)
+		return t, TaskInvalid(`an automation's trigger is "ci_failed"`)
 	}
 	owner, name, ok := strings.Cut(t.Repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
@@ -286,7 +286,7 @@ func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time
 		in.BudgetPerRunUSD = *p.BudgetPerRunUSD
 	}
 	if t := strings.TrimSpace(in.Title); utf8.RuneCountInString(t) > workstreamOrderTitleMost {
-		return WorkstreamOrder{}, taskInvalidf("a standing order's title is at most %d characters", workstreamOrderTitleMost)
+		return WorkstreamOrder{}, taskInvalidf("an automation's title is at most %d characters", workstreamOrderTitleMost)
 	}
 	off := false
 	made, err := NewWorkstreamOrder(o.WS, o.ID, WorkstreamOrderNew{Title: in.Title, When: in.When, Zone: in.Zone, Does: in.Does, On: &off, BudgetPerRunUSD: in.BudgetPerRunUSD, Trigger: in.Trigger}, o.CreatedBy, now)
@@ -325,9 +325,9 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	does := strings.TrimSpace(in.Does)
 	switch {
 	case does == "":
-		return WorkstreamOrder{}, TaskInvalid("a standing order needs something to do")
+		return WorkstreamOrder{}, TaskInvalid("an automation needs something to do")
 	case utf8.RuneCountInString(does) > workstreamOrderDoesMost:
-		return WorkstreamOrder{}, taskInvalidf("what a standing order does is at most %d characters", workstreamOrderDoesMost)
+		return WorkstreamOrder{}, taskInvalidf("what an automation does is at most %d characters", workstreamOrderDoesMost)
 	case in.BudgetPerRunUSD < 0:
 		return WorkstreamOrder{}, TaskInvalid("a budget per run is above zero")
 	}
@@ -351,7 +351,7 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 		every, ok = strings.CutPrefix(strings.TrimSpace(in.When), "every ")
 		every = strings.TrimSpace(every)
 		if !ok || every == "" {
-			return WorkstreamOrder{}, TaskInvalid(`a standing order repeats: its when is "every …"`)
+			return WorkstreamOrder{}, TaskInvalid(`an automation repeats: its when is "every …"`)
 		}
 		s := automation.Schedule{Every: every, Zone: zone}
 		if err := s.Validate(); err != nil {

@@ -110,9 +110,9 @@ func init() {
 		p.Does, p.Workstream, p.When = strings.TrimSpace(p.Does), strings.TrimSpace(p.Workstream), strings.TrimSpace(p.When)
 		switch {
 		case p.Does == "":
-			return nil, Errorf(CodeBadParams, "a standing order needs something to do")
+			return nil, Errorf(CodeBadParams, "an automation needs something to do")
 		case len(p.Does) > orderTextMost:
-			return nil, Errorf(CodeBadParams, "what a standing order does is at most %d characters", orderTextMost)
+			return nil, Errorf(CodeBadParams, "what an automation does is at most %d characters", orderTextMost)
 		case p.Workstream == "" || len(p.Workstream) > 200 || strings.ContainsAny(p.Workstream, "\r\n\t"):
 			return nil, Errorf(CodeBadParams, "workstream is a workstream's id")
 		case p.BudgetPerRunUSD != nil && *p.BudgetPerRunUSD <= 0:

@@ -697,22 +697,22 @@ The five-second limit ends with the handshake; joined replies can run longer.
 A joined conversation keeps the rules of the window that opened it, because
 they are how it behaves for everyone: a proposed task's clock, a choice's
 clock, moving a running reply to a task, naming, and saving proposed reminders
-as standing orders follow the terminal. One thing changes while the app is
+as automations follow the terminal. One thing changes while the app is
 joined: a command's output streams as it arrives, in the app and in the
 terminal's row for that command. The app still says the agent is working
 whenever a turn runs, whoever started it.
 
-## Standing orders in the desktop app — agree to a reminder or routine before it runs, and how it earns trust
+## Automations in the desktop app — agree to an automation before it runs, and how it earns trust
 
 In the desktop app, a reminder or a piece of scheduled work an agent proposes
 is saved as proposed the moment its card appears, and NOTHING RUNS until you
-agree: Save on the card, or Ratify in the orders list, makes it active; Don't
+agree: Save on the card, or Ratify in Automations, makes it active; Don't
 save or Not now takes it away; a card left unanswered keeps it proposed. These
 are the same automations `/automations` lists in the terminal.
 
 Scheduled work proposed this way asks before each run: when it comes due it
 waits for your answer: Go, "Go, and stop asking", Skip this one or Not right
-(showing its budget per run). Only one run of an order waits for you at a time: a time that
+(showing its budget per run). Only one run of an automation waits for you at a time: a time that
 comes while one is waiting is passed over, and a run that would wait beside it
 is folded into it ("folded into the run already waiting for you"), so you are
 never asked about the same work twice and a Go runs it once. A Go given hours
@@ -720,7 +720,7 @@ late works on how things stand when you give it, not when the run came due: the
 work starts then, and a watch with work looks then. Five Go's make it trusted,
 and it runs alone after that; one Not right puts it back to asking first. Run
 now counts as a Go. Reminders and watches that only look never ask. Pause keeps
-the trust; Stop ends it for good and keeps its history. Each order says where
+the trust; Stop ends it for good and keeps its history. Each automation says where
 its results go: this chat, the crew, everywhere, or not here.
 
 The app keeps the clock running while it is open. Nothing runs while it is

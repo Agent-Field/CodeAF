@@ -122,7 +122,7 @@ func (a *Agent) workstreamTool() bare.Tool {
 	team, teamed := a.config.Workstream.(TeamWorkDoor)
 	teamed = teamed && team.TeamWorkAvailable()
 	if teamed {
-		description += " In a standing order's run for a team, ask team_work reads the projects the team owns or is shared on that the order's maker may see, and their tasks. It is read-only."
+		description += " In an automation's run for a team, ask team_work reads the projects the team owns or is shared on that the automation's maker may see, and their tasks. It is read-only."
 		schema = strings.Replace(schema, `"enum":[`, `"enum":["team_work",`, 1)
 	}
 	return bare.Tool{
@@ -154,7 +154,7 @@ func (a *Agent) workstreamTool() bare.Tool {
 				return text, false, nil
 			case "team_work":
 				if !teamed {
-					return "Team work is available only to a standing order's run in a team's project.", true, nil
+					return "Team work is available only to an automation's run in a team's project.", true, nil
 				}
 				text, err := team.TeamWork(ctx)
 				if err != nil {

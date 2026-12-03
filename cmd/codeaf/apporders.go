@@ -71,11 +71,11 @@ func appOrdersStore() (open appOrderStore, close func()) {
 // ordersOf is the store, or the refusal that says there is none.
 func (b *appBackend) ordersOf() (*automation.Store, error) {
 	if b.orderStore == nil {
-		return nil, appwire.Errorf(appwire.CodeEngine, "standing orders are off")
+		return nil, appwire.Errorf(appwire.CodeEngine, "automations are off")
 	}
 	store := b.orderStore()
 	if store == nil {
-		return nil, appwire.Errorf(appwire.CodeEngine, "standing orders are off")
+		return nil, appwire.Errorf(appwire.CodeEngine, "automations are off")
 	}
 	return store, nil
 }
@@ -93,7 +93,7 @@ func orderError(err error) error {
 		return appwire.Errorf(appwire.CodeConflict, "%s", err)
 	}
 	if errors.Is(err, automation.ErrNotFound) {
-		return appwire.Errorf(appwire.CodeNotFound, "there is no such order")
+		return appwire.Errorf(appwire.CodeNotFound, "there is no such automation")
 	}
 	return appwire.Errorf(appwire.CodeBadParams, "%s", err.Error())
 }
@@ -405,7 +405,7 @@ func orderRunFeedback(store *automation.Store, id string, edits appwire.OrderEdi
 	}
 	run, err := store.Run(*edits.Run)
 	if err != nil || run.AutomationID != id {
-		return appwire.Errorf(appwire.CodeNotFound, "that run is not this order's")
+		return appwire.Errorf(appwire.CodeNotFound, "that run belongs to a different automation")
 	}
 	if run.Phase != automation.PhaseOver || run.Outcome == "" || run.Outcome == automation.OutcomeSkipped {
 		return appwire.Errorf(appwire.CodeBadParams, "that run has no reviewable result")
@@ -519,7 +519,7 @@ func (b *appBackend) SetOrderState(id, state string) (appwire.Order, error) {
 	case appwire.OrderActive:
 		_, err = store.SetStatus(id, automation.StatusActive)
 	default:
-		err = fmt.Errorf("an order cannot be put %s", state)
+		err = fmt.Errorf("an automation cannot be put %s", state)
 	}
 	if err != nil {
 		return appwire.Order{}, orderError(err)
@@ -575,11 +575,11 @@ func (b *appBackend) OrderVerdict(id string, run int64, verdict string) (appwire
 			}
 		}
 		if run == 0 {
-			return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "no run of this order is waiting for you")
+			return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "no run of this automation is waiting for you")
 		}
 	}
 	if r, err := store.Run(run); err != nil || r.AutomationID != id {
-		return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "that run is not this order's")
+		return appwire.Order{}, appwire.Errorf(appwire.CodeNotFound, "that run belongs to a different automation")
 	}
 	if _, err := store.Answer(run, automation.Reply(verdict)); err != nil {
 		return appwire.Order{}, orderError(err)

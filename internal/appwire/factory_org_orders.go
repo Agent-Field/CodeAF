@@ -250,13 +250,13 @@ func init() {
 		does, when := strings.TrimSpace(p.Does), strings.TrimSpace(p.When)
 		switch {
 		case does == "":
-			return OrgRequest{}, Errorf(CodeBadParams, "a standing order needs something to do")
+			return OrgRequest{}, Errorf(CodeBadParams, "an automation needs something to do")
 		case len(does) > orderTextMost:
-			return OrgRequest{}, Errorf(CodeBadParams, "what a standing order does is at most %d characters", orderTextMost)
+			return OrgRequest{}, Errorf(CodeBadParams, "what an automation does is at most %d characters", orderTextMost)
 		case when == "" && p.Trigger == nil:
-			return OrgRequest{}, Errorf(CodeBadParams, "a standing order needs a when or a trigger")
+			return OrgRequest{}, Errorf(CodeBadParams, "an automation needs a time or a trigger")
 		case when != "" && p.Trigger != nil:
-			return OrgRequest{}, Errorf(CodeBadParams, "a standing order runs on a when or a trigger, not both")
+			return OrgRequest{}, Errorf(CodeBadParams, "an automation can use either a time or a trigger")
 		case p.BudgetPerRunUSD < 0:
 			return OrgRequest{}, Errorf(CodeBadParams, "a budget per run is above zero")
 		}
@@ -295,7 +295,7 @@ func init() {
 		if p.edits() {
 			switch {
 			case p.Does != nil && (strings.TrimSpace(*p.Does) == "" || len(*p.Does) > orderTextMost):
-				return OrgRequest{}, Errorf(CodeBadParams, "what a standing order does is 1 to %d characters", orderTextMost)
+				return OrgRequest{}, Errorf(CodeBadParams, "what an automation does is 1 to %d characters", orderTextMost)
 			case p.BudgetPerRunUSD != nil && *p.BudgetPerRunUSD < 0:
 				return OrgRequest{}, Errorf(CodeBadParams, "a budget per run is above zero")
 			}

@@ -19,7 +19,7 @@ func (d *agentDoor) TeamWorkAvailable() bool { return d.team != "" && d.maker !=
 // keep the original door's id.
 func (d *agentDoor) TeamWork(ctx context.Context) (string, error) {
 	if !d.TeamWorkAvailable() {
-		return "", errors.New("team work is available only to a standing order's run in a team's project")
+		return "", errors.New("team work is available only to an automation's run in a team's project")
 	}
 	if _, err := d.Workstream(ctx); err != nil {
 		return "", err

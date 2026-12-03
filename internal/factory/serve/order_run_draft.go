@@ -40,7 +40,7 @@ func (h *Handler) orderRunDraft(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
-		h.fail(w, http.StatusNotFound, "standing order not found")
+		h.fail(w, http.StatusNotFound, "automation not found")
 		return
 	}
 	tasks, err := h.readTasks(r, ws)

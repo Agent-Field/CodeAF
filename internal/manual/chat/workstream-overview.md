@@ -30,5 +30,5 @@ refresh the project before saving again.
 ## What archiving a project would stop
 
 The organization archive preview can name the project agent and enabled
-standing orders. Archiving prevents new turns and scheduled runs for the project.
+automations. Archiving prevents new turns and scheduled runs for the project.
 Opening the preview leaves the agent and orders alone.

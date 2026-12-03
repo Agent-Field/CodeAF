@@ -39,11 +39,11 @@ CREATE TABLE IF NOT EXISTS workstream_order_trust_events (
 `
 
 // ErrWorkstreamOrderGone is an order not kept in the workstream named.
-var ErrWorkstreamOrderGone = errors.New("standing order not found")
+var ErrWorkstreamOrderGone = errors.New("automation not found")
 
 // ErrWorkstreamOrderChanged is a write made over an order changed since it
 // was read.
-var ErrWorkstreamOrderChanged = errors.New("the standing order changed since it was read")
+var ErrWorkstreamOrderChanged = errors.New("the automation changed since it was read")
 
 // WorkstreamOrders are ws's orders, oldest first.
 func (st *Store) WorkstreamOrders(ws string) ([]factory.WorkstreamOrder, error) {
