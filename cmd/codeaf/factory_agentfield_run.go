@@ -2403,10 +2403,10 @@ const factoryGitAccessField = "git_access"
 
 type factoryGitAccessKey struct{}
 
-// withGitAccess is ctx carrying the job's doors for the step's node, when this is
-// the server runner and the step holds the job's own access.
+// withGitAccess is ctx carrying the job's doors for the step's node, when this
+// is the server runner and the step's grant gave the job's own git access.
 func (r *afRemote) withGitAccess(ctx context.Context, it factory.Item) context.Context {
-	token := factoryModelAccess(ctx)
+	token, _ := ctx.Value(factoryJobGitAccessKey{}).(string)
 	if r == nil || r.door == nil || token == "" {
 		return ctx
 	}

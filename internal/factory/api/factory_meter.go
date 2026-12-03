@@ -60,9 +60,13 @@ type FactoryModelGrant struct {
 
 // FactoryModelAccess is a grant's answer: the job's own model access.
 type FactoryModelAccess struct {
-	Job       int     `json:"job"`
-	ModelURL  string  `json:"model_url"`
-	Token     string  `json:"token"`
+	Job      int    `json:"job"`
+	ModelURL string `json:"model_url"`
+	Token    string `json:"token"`
+	// GitToken is the job's own git access (cfg_…): it opens the job's git
+	// and GitHub API doors ([FactoryGitPath], [FactoryGitHubPath]) while the
+	// server runner holds the job, and no model call. Token opens no door.
+	GitToken  string  `json:"git_token,omitempty"`
 	ExpiresAt string  `json:"expires_at"`
 	BudgetUSD float64 `json:"budget_usd,omitempty"`
 }

@@ -1775,7 +1775,9 @@ def hosted_p2_after():
 # not driven here: it needs a terminal, which this container does not have, so smoke.sh hands it to the Go test
 # internal/e2e/org_relay_e2e_test.go when SMOKE_RELAY_LIVE=1.
 RELAY = (os.environ.get('RELAY_URL') or os.environ.get('CODEAF_ORG_RELAY_URL') or 'http://relay:8788').rstrip('/')
-RELAY_HOMES = Path(os.environ.get('SMOKE_RELAY_HOMES', '/tmp/smoke-relay'))
+# On the data volume, beside the other smoke state: the after-a-restart probe reads them again, and `up -d` may recreate the
+# container, which takes its /tmp with it.
+RELAY_HOMES = Path(os.environ.get('SMOKE_RELAY_HOMES', '/data/smoke-relay'))
 RELAY_NAMES = {'desk': 'desktop', 'lap': 'laptop'}
 
 

@@ -162,8 +162,9 @@ registers with its own Factory service access, so it has a service identity of i
   access. Git and GitHub go through the job's two doors on the server, which call GitHub with that member's GitHub
   access (the access they stored on the server, or else their GitHub sign-in), for the job's own repository only, and
   only while the server runner holds the job. The git door, `/v1/factory/git/{job}/github.com/{owner}/{repo}.git/...`,
-  carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user` and the job's own
-  repository's REST API (`repos/{owner}/{repo}/...`); GraphQL and every other repository are refused. The runner holds
+  carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user`, reads of the job's
+  own repository's REST API (`repos/{owner}/{repo}/...`), and writes to its pull requests and issues only; GraphQL,
+  every other repository and every other write are refused. The runner holds
   no GitHub token: its clones, fetches, pushes and pull request calls for a job all go through that job's doors with
   the runner's service access.
 - **Each door call is recorded.** The job, the member who started it, the repository, the door, the method, the kind
@@ -171,7 +172,7 @@ registers with its own Factory service access, so it has a service identity of i
   own access) and when. `GET /v1/factory/git-audit[?job=N]` returns them: every record for an admin, a member's own
   jobs' for that member.
 - **SWE-AF and PR-AF nodes.** A node whose reasoner declares a `git_access` input field is handed the job's doors and
-  the job's own access (`cfj_...`) with each step, so its git and GitHub calls go as the member too
+  a job git access (`cfg_...`, minted with the step's model grant and opening no model call) with each step, so its git and GitHub calls go as the member too
   ([the contract](design/factory-git-access-contract.md)). The pinned SWE-AF and PR-AF do not declare it yet, so they
   still clone and push with the stack's `GH_TOKEN`.
 - **No GitHub access.** The job is not failed. It waits in Needs you and asks the member who started it. They answer

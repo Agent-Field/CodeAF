@@ -82,9 +82,10 @@ func (d *doorRig) upstream() []string {
 	return append([]string(nil), d.seen...)
 }
 
-// jobAccess registers the held job's model grant for swe-af and answers the
-// job's own access (cfj_…) the runner hands the step's node.
-func (d *doorRig) jobAccess(t *testing.T, job int) string {
+// jobAccess registers the held job's model grant for swe-af and answers what
+// the runner hands the step's node: the job's model access (cfj_…) and its git
+// access (cfg_…).
+func (d *doorRig) jobAccess(t *testing.T, job int) api.FactoryModelAccess {
 	t.Helper()
 	data, _ := json.Marshal(api.FactoryModelGrant{Job: job, Repo: "acme/api", StartedBy: "abir", Services: []string{"swe-af", FactoryRunner}})
 	r := httptest.NewRequest(http.MethodPost, api.FactoryModelAccessPath, strings.NewReader(string(data)))
@@ -96,7 +97,7 @@ func (d *doorRig) jobAccess(t *testing.T, job int) string {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &access) != nil || access.Token == "" {
 		t.Fatalf("grant = %d %s", w.Code, w.Body)
 	}
-	return access.Token
+	return access
 }
 
 // EVERY CALL THROUGH A JOB'S GIT DOOR IS RECORDED: the job, its starter, the
@@ -143,11 +144,26 @@ func TestTheJobGitDoorKeepsAnAuditOfEachCallForAdminsAndTheStarter(t *testing.T)
 	}
 }
 
-// THE JOB'S OWN ACCESS OPENS THAT JOB'S DOOR, the step's node's way in:
-// another job's door and a job the runner no longer holds stay shut to it.
-func TestAJobsOwnAccessOpensItsOwnDoorOnly(t *testing.T) {
+// THE JOB'S OWN GIT ACCESS OPENS THAT JOB'S DOOR, the step's node's way in:
+// another job's door stays shut to it, the job's model access opens no door,
+// and the git access makes no model call.
+func TestAJobsOwnGitAccessOpensItsOwnDoorOnly(t *testing.T) {
 	d := newDoorRig(t)
-	access := d.jobAccess(t, d.held)
+	grant := d.jobAccess(t, d.held)
+	access := grant.GitToken
+	if !strings.HasPrefix(access, "cfg_") {
+		t.Fatalf("the grant's git access = %q", access)
+	}
+	if code := d.call("GET", d.gitURL(d.held, "acme/api", "info/refs?service=git-upload-pack"), grant.Token); code != http.StatusUnauthorized {
+		t.Fatalf("the job's model access at its git door = %d", code)
+	}
+	model := httptest.NewRequest(http.MethodPost, api.FactoryModelPath+"/chat/completions", strings.NewReader(`{}`))
+	model.Header.Set("Authorization", "Bearer "+access)
+	mw := httptest.NewRecorder()
+	d.h.ServeHTTP(mw, model)
+	if mw.Code != http.StatusUnauthorized {
+		t.Fatalf("the job's git access at the model door = %d", mw.Code)
+	}
 	if code := d.call("GET", d.gitURL(d.held, "acme/api", "info/refs?service=git-upload-pack"), access); code != 200 {
 		t.Fatalf("the job's own access = %d", code)
 	}
@@ -190,6 +206,10 @@ func TestTheJobGitHubAPIDoorOpensUserAndTheJobsRepositoryOnly(t *testing.T) {
 		{"GET", "/repos/acme/secret/pulls", http.StatusForbidden},
 		{"DELETE", "/repos/acme/api/git/refs/heads/main", http.StatusNotFound},
 		{"GET", "/user/repos", http.StatusNotFound},
+		{"PUT", "/repos/acme/api/collaborators/outsider", http.StatusNotFound},
+		{"POST", "/repos/acme/api/transfer", http.StatusNotFound},
+		{"PATCH", "/repos/acme/api", http.StatusNotFound},
+		{"POST", "/repos/acme/api/hooks", http.StatusNotFound},
 		{"POST", "/user", http.StatusNotFound},
 	} {
 		if code := d.call(refused.method, base+refused.path, testRunnerToken); code != refused.code {
@@ -206,7 +226,9 @@ func TestTheJobGitHubAPIDoorOpensUserAndTheJobsRepositoryOnly(t *testing.T) {
 	for _, c := range all.Calls {
 		classes = append(classes, c.Door+" "+c.Method+" "+c.Class+" "+strconv.Itoa(c.Status))
 	}
-	want := "api GET user 200|api GET repo 200|api POST pulls 200|api PATCH pulls/:n 200|api GET commits/:sha/check-runs 200|api GET pulls 403"
+	want := "api GET user 200|api GET repo 200|api POST pulls 200|api PATCH pulls/:n 200|api GET commits/:sha/check-runs 200|" +
+		"api POST refused 404|api GET pulls 403|api DELETE refused 404|api GET refused 404|" +
+		"api PUT refused 404|api POST refused 404|api PATCH refused 404|api POST refused 404|api POST refused 404"
 	if strings.Join(classes, "|") != want {
 		t.Fatalf("the starter reads %q\nwant %q", strings.Join(classes, "|"), want)
 	}

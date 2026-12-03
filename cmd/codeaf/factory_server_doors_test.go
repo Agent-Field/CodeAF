@@ -84,18 +84,20 @@ func TestTheServerRunnerRefusesToPublishAsSomeoneElse(t *testing.T) {
 }
 
 // A STEP'S NODE THAT DECLARES git_access IS HANDED THE JOB'S DOORS and the
-// job's own access, never a GitHub token; a node that does not declare it, or
+// job's own git access (cfg_…), never a GitHub token or its model access; a node that does not declare it, or
 // a job that is not the server runner's, is handed nothing.
 func TestAServerRunnerStepHandsItsNodeTheJobsDoorsWhenItAsks(t *testing.T) {
 	it := factory.Item{ID: 7, Repo: "acme/api", Starter: "abir"}
 	r := &afRemote{door: &factoryrun.GitDoor{Base: "http://codeaf:8787", Access: "cfs_runner"}}
-	ctx := r.withGitAccess(context.WithValue(context.Background(), factoryModelAccessKey{}, "cfj_job7"), it)
+	opened := context.WithValue(context.Background(), factoryModelAccessKey{}, "cfj_job7")
+	opened = context.WithValue(opened, factoryJobGitAccessKey{}, "cfg_job7")
+	ctx := r.withGitAccess(opened, it)
 
 	input := map[string]any{}
 	afGiveAccess(ctx, map[string]string{"git_access": "object", "model_access": "string"}, input)
 	got, ok := input["git_access"].(api.FactoryGitAccess)
 	want := api.FactoryGitAccess{GitURL: "http://codeaf:8787/v1/factory/git/7/github.com/", APIURL: "http://codeaf:8787/v1/factory/github/7",
-		Username: "x-access-token", Password: "cfj_job7", Repo: "acme/api"}
+		Username: "x-access-token", Password: "cfg_job7", Repo: "acme/api"}
 	if !ok || got != want {
 		t.Fatalf("git_access = %#v\nwant %#v", input["git_access"], want)
 	}
@@ -105,7 +107,7 @@ func TestAServerRunnerStepHandsItsNodeTheJobsDoorsWhenItAsks(t *testing.T) {
 	if _, given := undeclared["git_access"]; given {
 		t.Fatal("a node that did not declare git_access was handed it")
 	}
-	local := (&afRemote{}).withGitAccess(context.WithValue(context.Background(), factoryModelAccessKey{}, "cfj_job7"), it)
+	local := (&afRemote{}).withGitAccess(opened, it)
 	notOurs := map[string]any{}
 	afGiveAccess(local, map[string]string{"git_access": "object"}, notOurs)
 	if _, given := notOurs["git_access"]; given {

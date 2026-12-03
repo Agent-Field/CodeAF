@@ -40,20 +40,24 @@ CREATE INDEX IF NOT EXISTS factory_grant_tokens_job ON factory_grant_tokens (job
 `
 
 // SaveFactoryGrant keeps a job's grant, registered or registered again, and
-// the hash of the access just minted for it. Registering again opens a capped
+// the hashes of the accesses just minted for it. Registering again opens a capped
 // grant and keeps the job's earlier accesses.
-func (st *Store) SaveFactoryGrant(row FactoryGrantRow, tokenHash string) error {
+func (st *Store) SaveFactoryGrant(row FactoryGrantRow, tokenHashes ...string) error {
 	return st.wsTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO factory_grants (job, body, expires, capped, lim) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (job) DO UPDATE SET body = excluded.body, expires = excluded.expires, capped = excluded.capped, lim = excluded.lim`,
 			row.Job, row.Grant, row.Expires, row.Capped, row.Limit); err != nil {
 			return err
 		}
-		if tokenHash == "" {
-			return nil
+		for _, tokenHash := range tokenHashes {
+			if tokenHash == "" {
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO factory_grant_tokens (hash, job) VALUES (?, ?) ON CONFLICT DO NOTHING`, tokenHash, row.Job); err != nil {
+				return err
+			}
 		}
-		_, err := tx.Exec(`INSERT INTO factory_grant_tokens (hash, job) VALUES (?, ?) ON CONFLICT DO NOTHING`, tokenHash, row.Job)
-		return err
+		return nil
 	})
 }
 

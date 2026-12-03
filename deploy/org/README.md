@@ -218,22 +218,11 @@ has to pair it. When it registers it also starts its AgentField node.
 - **It takes every member's job.** A job any member starts waits in the organization's queue, and the server runner
   takes it. A person's own runner, joined with `codeaf runner join`, still takes only that person's jobs, plus unassigned
   work in repositories they said yes to. Unassigned work with nobody behind it is never the server runner's.
-- **Each job runs as the member who started it.** Model calls go through the Factory model door with the job's own
-  access. Git and GitHub go through the job's two doors on the server, which call GitHub with that member's GitHub
-  access (the access they stored on the server, or else their GitHub sign-in), for the job's own repository only, and
-  only while the server runner holds the job. The git door, `/v1/factory/git/{job}/github.com/{owner}/{repo}.git/...`,
-  carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user` and the job's own
-  repository's REST API (`repos/{owner}/{repo}/...`); GraphQL and every other repository are refused. The runner holds
-  no GitHub token: its clones, fetches, pushes and pull request calls for a job all go through that job's doors with
-  the runner's service access.
-- **Each door call is recorded.** The job, the member who started it, the repository, the door, the method, the kind
-  of call (fetch, push, or the API path's shape such as `pulls/:n`), its status, who called (the runner or the job's
-  own access) and when. `GET /v1/factory/git-audit[?job=N]` returns them: every record for an admin, a member's own
-  jobs' for that member.
-- **SWE-AF and PR-AF nodes.** A node whose reasoner declares a `git_access` input field is handed the job's doors and
-  the job's own access (`cfj_...`) with each step, so its git and GitHub calls go as the member too
-  ([the contract](../../docs/design/factory-git-access-contract.md)). The pinned SWE-AF and PR-AF do not declare it yet, so they
-  still clone and push with the stack's `GH_TOKEN`.
+- **Each job runs as the member who started it.** Its model calls go through the Factory model door with the job's own
+  access (below). Its git and GitHub calls go through the job's git door and GitHub API door on the server, with that
+  member's own GitHub access, for the job's own repository only, and each call is recorded for admins and that member.
+  The runner holds no GitHub token. The pinned SWE-AF and PR-AF nodes still use the stack's `GH_TOKEN` until they accept
+  the job's doors. [docs/organizations.md](../../docs/organizations.md#where-factory-jobs-run) has the details.
 - **A member with no GitHub access is asked, not failed.** Their job waits in Needs you with "This job runs as you on the
   organization's server, and you have no GitHub access there yet." Only they can answer. A yes once they have signed in
   with GitHub or added their access sends the job back to the queue; a no stops it.

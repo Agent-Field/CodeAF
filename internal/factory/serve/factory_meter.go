@@ -59,6 +59,11 @@ const (
 	FactoryRunner = "runner"
 
 	factoryJobTokenPrefix = "cfj_"
+	// factoryGitTokenPrefix is a job's own git access, minted with its model
+	// access: it opens the job's git doors and no model call. Its kept hash is
+	// marked factoryGitHashMark so a restart knows which kind it was.
+	factoryGitTokenPrefix = "cfg_"
+	factoryGitHashMark    = "git:"
 	// factoryGrantTTL is how long a grant lives without being registered
 	// again; the runner registers each step as it dispatches it.
 	factoryGrantTTL       = 24 * time.Hour
@@ -89,7 +94,7 @@ const (
 // refused rather than honoured. ./setup.sh writes them as cfs_ and 64 hex
 // characters; a platform's secret generator may write the hex alone.
 func FactoryServiceAccessShape(token string) bool {
-	return len(token) >= 32 && !strings.HasPrefix(token, factoryJobTokenPrefix) && !strings.HasPrefix(strings.ToLower(token), "sk-") &&
+	return len(token) >= 32 && !strings.HasPrefix(token, factoryJobTokenPrefix) && !strings.HasPrefix(token, factoryGitTokenPrefix) && !strings.HasPrefix(strings.ToLower(token), "sk-") &&
 		strings.IndexFunc(token, func(r rune) bool { return r < 0x21 || r > 0x7e }) < 0
 }
 
@@ -128,6 +133,7 @@ type factoryMeterState struct {
 	mu       sync.Mutex
 	grants   map[int]*factoryGrant
 	tokens   map[string]int    // sha256 of a job access to its job
+	gitToks  map[string]int    // sha256 of a job's git access to its job
 	services map[string]string // sha256 of a service access to its name
 	models   map[string]*factoryModel
 	// held is the quotes of the calls still out, by the limit they count
@@ -183,7 +189,7 @@ func (h *Handler) factoryMeterRoutes() {
 		return
 	}
 	own := *fc
-	own.state = &factoryMeterState{grants: map[int]*factoryGrant{}, tokens: map[string]int{}, services: map[string]string{},
+	own.state = &factoryMeterState{grants: map[int]*factoryGrant{}, tokens: map[string]int{}, gitToks: map[string]int{}, services: map[string]string{},
 		models: map[string]*factoryModel{}, held: map[string]float64{}, proxy: http.DefaultTransport.(*http.Transport).Clone()}
 	for name, token := range fc.Services {
 		if name = strings.TrimSpace(name); name != "" && FactoryServiceAccessShape(token) {
@@ -268,6 +274,21 @@ func (st *factoryMeterState) who(token string, now time.Time) (service string, j
 		return "", job, true
 	}
 	return "", 0, false
+}
+
+// gitJob is the job a git access (cfg_…) opens the doors of, while its grant
+// lives.
+func (st *factoryMeterState) gitJob(token string, now time.Time) (int, bool) {
+	if !strings.HasPrefix(token, factoryGitTokenPrefix) {
+		return 0, false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	job, ok := st.gitToks[bearerHash(token)]
+	if g := st.grants[job]; !ok || g == nil || !now.Before(g.expires) {
+		return 0, false
+	}
+	return job, true
 }
 
 // runnerJob is the job a runner call names in [provider.FactoryJobHeader]: 0
@@ -688,6 +709,10 @@ func (st *factoryMeterState) load(now time.Time) {
 		}
 		st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires, capped: row.Capped, limit: row.Limit}
 		for _, hash := range row.Tokens {
+			if git, ok := strings.CutPrefix(hash, factoryGitHashMark); ok {
+				st.gitToks[git] = g.Job
+				continue
+			}
 			st.tokens[hash] = g.Job
 		}
 	}
@@ -896,6 +921,10 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 		return api.FactoryModelAccess{}, err
 	}
 	token := factoryJobTokenPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
+	if _, err := rand.Read(raw[:]); err != nil {
+		return api.FactoryModelAccess{}, err
+	}
+	gitToken := factoryGitTokenPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
 	expires := now.Add(factoryGrantTTL)
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -908,18 +937,19 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 	if st.keep != nil {
 		body, _ := json.Marshal(g)
 		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body),
-			Expires: expires.UTC().Format(time.RFC3339Nano)}, bearerHash(token)); err != nil {
+			Expires: expires.UTC().Format(time.RFC3339Nano)}, bearerHash(token), factoryGitHashMark+bearerHash(gitToken)); err != nil {
 			return api.FactoryModelAccess{}, err
 		}
 	}
 	st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires}
 	st.tokens[bearerHash(token)] = g.Job
+	st.gitToks[bearerHash(gitToken)] = g.Job
 	for job, row := range st.grants {
 		if !now.Before(row.expires) {
 			st.dropLocked(job)
 		}
 	}
-	return api.FactoryModelAccess{Job: g.Job, Token: token, ExpiresAt: expires.UTC().Format(time.RFC3339), BudgetUSD: g.BudgetUSD}, nil
+	return api.FactoryModelAccess{Job: g.Job, Token: token, GitToken: gitToken, ExpiresAt: expires.UTC().Format(time.RFC3339), BudgetUSD: g.BudgetUSD}, nil
 }
 
 func (st *factoryMeterState) end(job int) {
@@ -935,6 +965,11 @@ func (st *factoryMeterState) dropLocked(job int) {
 		}
 	}
 	delete(st.grants, job)
+	for hash, owner := range st.gitToks {
+		if owner == job {
+			delete(st.gitToks, hash)
+		}
+	}
 	for hash, owner := range st.tokens {
 		if owner == job {
 			delete(st.tokens, hash)

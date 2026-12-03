@@ -164,8 +164,9 @@ func (h *Handler) jobGitPath(r *http.Request) bool {
 }
 
 // jobDoorCaller is who opens a job's door: the server runner with its service
-// access (by "runner"), or the step's node with the job's own access (by
-// "job"), which opens that one job's door and no other. ok is false for
+// access (by "runner"), or the step's node with the job's own git access
+// (cfg_…, by "job"), which opens that one job's door and no other. The job's
+// model access (cfj_…) opens no door. ok is false for
 // anyone else.
 func (h *Handler) jobDoorCaller(r *http.Request, job int) (by string, ok bool) {
 	password := ""
@@ -178,10 +179,10 @@ func (h *Handler) jobDoorCaller(r *http.Request, job int) (by string, ok bool) {
 		return FactoryRunner, true
 	}
 	fc := h.config.FactoryMeter
-	if fc == nil || fc.state == nil || !strings.HasPrefix(password, factoryJobTokenPrefix) {
+	if fc == nil || fc.state == nil {
 		return "", false
 	}
-	_, owner, live := fc.state.who(password, h.clock())
+	owner, live := fc.state.gitJob(password, h.clock())
 	return "job", live && owner == job
 }
 
@@ -197,6 +198,11 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		return "", false
 	}
 	call.By = by
+	if h.config.Store != nil {
+		if it, err := h.config.Store.Get(job); err == nil {
+			call.StartedBy = factory.NormalizeHandle(it.Person())
+		}
+	}
 	if h.workers == nil || h.workers.desk == nil || h.config.Store == nil {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
 		return "", false
@@ -219,7 +225,6 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
 		return "", false
 	}
-	call.StartedBy = factory.NormalizeHandle(it.Person())
 	// ONE JOB OPENS ITS OWN REPOSITORY, never every one its starter's
 	// access reaches.
 	if repo != "" && !strings.EqualFold(repo, factory.RepoOf(it)) {
@@ -250,12 +255,7 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 	job, err := strconv.Atoi(jobPart)
 	request, valid := parseGitRequest(r, rest)
 	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
-		if _, ok := h.jobDoorCaller(r, job); !ok {
-			w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
-			http.Error(w, jobGitSignIn, http.StatusUnauthorized)
-			return
-		}
-		http.Error(w, gitNoSuchPlace, http.StatusNotFound)
+		h.refuseJobDoor(w, r, job, api.FactoryDoorGit, gitNoSuchPlace)
 		return
 	}
 	call := &api.FactoryGitCall{Job: job, Repo: request.repo, Door: api.FactoryDoorGit, Method: r.Method, Class: gitCallClass(request.service)}

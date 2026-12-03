@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/gitpolicy"
 )
@@ -70,14 +71,10 @@ type GitDoor struct {
 	Access string
 }
 
-// gitDoorPath is the job git door's path on the organization server
-// (internal/factory/api's FactoryGitPath).
-const gitDoorPath = "/v1/factory/git/"
-
 // JobDoorURL is the address that stands in for https://github.com/ for job's
 // git: {base}/v1/factory/git/{job}/github.com/.
 func JobDoorURL(base string, job int) string {
-	return strings.TrimRight(base, "/") + gitDoorPath + strconv.Itoa(job) + "/github.com/"
+	return strings.TrimRight(base, "/") + api.FactoryGitPath + strconv.Itoa(job) + "/github.com/"
 }
 
 // ForJob is g bound to the job it works for.
@@ -134,7 +131,7 @@ func (g ExecGit) env() []string {
 		"GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=url."+door+".insteadOf",
 		"GIT_CONFIG_VALUE_0=https://github.com/",
-		"GIT_CONFIG_KEY_1=http."+strings.TrimRight(g.Door.Base, "/")+gitDoorPath+strconv.Itoa(g.job)+"/.extraheader",
+		"GIT_CONFIG_KEY_1=http."+strings.TrimSuffix(door, "github.com/")+".extraheader",
 		"GIT_CONFIG_VALUE_1=AUTHORIZATION: basic "+basic)
 }
 
@@ -163,14 +160,7 @@ func gitEnv(token func() string) []string {
 	if tok == "" {
 		return os.Environ()
 	}
-	var out []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
-			continue
-		}
-		out = append(out, kv)
-	}
+	out := withoutGitConfig(os.Environ())
 	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
 	return append(out,
 		"GIT_CONFIG_COUNT=1",

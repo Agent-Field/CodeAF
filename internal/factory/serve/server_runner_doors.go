@@ -25,8 +25,8 @@ import (
 //
 // Beside its git door, a job the server runner holds has a GitHub API door,
 // /v1/factory/github/{job}/…, for the calls a job makes to publish: who the
-// access belongs to (user) and its own repository's REST API
-// (repos/{owner}/{repo}/…). It answers with the GitHub access of the member
+// access belongs to (user), reading its own repository's REST API
+// (repos/{owner}/{repo}/…), and writing its pull requests and issues. It answers with the GitHub access of the member
 // who started the job, like the git door. GraphQL and every other repository
 // are refused: a GraphQL query cannot be held to one repository here.
 //
@@ -86,8 +86,38 @@ func (h *Handler) jobAuditPath() string {
 	return ""
 }
 
-// auditJobDoor records one door call once it has answered.
+// refuseJobDoor answers a door call whose address the door does not open:
+// 401 to a caller who is not the runner or the job's own access, else 404,
+// recorded against the job as refused, so a job that asks for more than the
+// door opens leaves a trace.
+func (h *Handler) refuseJobDoor(w http.ResponseWriter, r *http.Request, job int, door, words string) {
+	by, ok := h.jobDoorCaller(r, job)
+	if !ok {
+		w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
+		http.Error(w, jobGitSignIn, http.StatusUnauthorized)
+		return
+	}
+	if job <= 0 {
+		http.Error(w, words, http.StatusNotFound)
+		return
+	}
+	call := &api.FactoryGitCall{Job: job, Door: door, Method: r.Method, Class: "refused", By: by}
+	if h.config.Store != nil {
+		if it, err := h.config.Store.Get(job); err == nil {
+			call.StartedBy, call.Repo = factory.NormalizeHandle(it.Person()), factory.RepoOf(it)
+		}
+	}
+	rec := &doorStatus{ResponseWriter: w}
+	defer h.auditJobDoor(call, rec)
+	http.Error(rec, words, http.StatusNotFound)
+}
+
+// auditJobDoor records one door call once it has answered. A caller who
+// proved nothing is not recorded: anyone could fill the record so.
 func (h *Handler) auditJobDoor(call *api.FactoryGitCall, rec *doorStatus) {
+	if call.By == "" {
+		return
+	}
 	call.Status = rec.status
 	if call.Status == 0 {
 		call.Status = http.StatusOK
@@ -177,12 +207,7 @@ func (h *Handler) jobGitHub(w http.ResponseWriter, r *http.Request) {
 	job, err := strconv.Atoi(jobPart)
 	repo, class, valid := parseJobAPIRequest(r, rest)
 	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
-		if _, ok := h.jobDoorCaller(r, job); !ok {
-			w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
-			http.Error(w, jobGitSignIn, http.StatusUnauthorized)
-			return
-		}
-		http.Error(w, jobAPIOnly, http.StatusNotFound)
+		h.refuseJobDoor(w, r, job, api.FactoryDoorAPI, jobAPIOnly)
 		return
 	}
 	call := &api.FactoryGitCall{Job: job, Repo: repo, Door: api.FactoryDoorAPI, Method: r.Method, Class: class}
@@ -238,6 +263,13 @@ func (h *Handler) jobGitHub(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
+	// jobAPIReads are the parts of its repository a job may read; "" is the
+	// repository itself.
+	jobAPIReads = map[string]bool{"": true, "pulls": true, "issues": true, "commits": true, "actions": true, "check-suites": true,
+		"check-runs": true, "statuses": true, "contents": true, "branches": true, "collaborators": true, "rules": true, "compare": true}
+	// jobAPIWrites are the parts a job may write: its pull requests and
+	// issues (comments, labels, reviews, a merge it was cleared for).
+	jobAPIWrites = map[string]bool{"pulls": true, "issues": true}
 	jobAPINumber = regexp.MustCompile(`^[0-9]+$`)
 	jobAPISHA    = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 )
@@ -261,6 +293,16 @@ func parseJobAPIRequest(r *http.Request, rest string) (repo, class string, ok bo
 	}
 	parts := strings.Split(rest, "/")
 	if len(parts) < 3 || parts[0] != "repos" || !gitName.MatchString(parts[1]) || !gitName.MatchString(parts[2]) {
+		return "", "", false
+	}
+	// ONLY WHAT A JOB DOES TO PUBLISH: reading its repository, and writing
+	// its pull requests and issues. A repository's settings, collaborators,
+	// hooks, keys, protection and ownership are never a job's to change.
+	area := ""
+	if len(parts) > 3 {
+		area = parts[3]
+	}
+	if r.Method == http.MethodGet && !jobAPIReads[area] || r.Method != http.MethodGet && !jobAPIWrites[area] {
 		return "", "", false
 	}
 	shape := []string{}

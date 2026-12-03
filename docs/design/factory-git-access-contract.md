@@ -26,7 +26,7 @@ organization's server runner, the engine fills it in on every call:
     "git_url":  "http://codeaf:8787/v1/factory/git/42/github.com/",
     "api_url":  "http://codeaf:8787/v1/factory/github/42",
     "username": "x-access-token",
-    "password": "cfj_…",
+    "password": "cfg_…",
     "repo":     "acme/api"
   }
 }
@@ -34,10 +34,11 @@ organization's server runner, the engine fills it in on every call:
 
 - `git_url` stands in for `https://github.com/`.
 - `api_url` stands in for `https://api.github.com`.
-- `password` is the job's own access, the same `cfj_…` value sent in
-  `model_access`. It is not a GitHub token, it opens this one job's doors
-  only, and it stops working when the step's grant ends or the server runner
-  no longer holds the job.
+- `password` is the job's own git access (`cfg_…`), minted with the step's
+  grant beside its model access (`cfj_…`, sent in `model_access`). It is not
+  a GitHub token and makes no model call; the model access opens no door. It
+  opens this one job's doors only, and stops working when the step's grant
+  ends or the server runner no longer holds the job.
 - `repo` is the job's repository, the only one the doors open.
 
 The field is absent when the step does not run on the server runner, for
@@ -62,10 +63,13 @@ as it does today.
    password to the clone's `.git/config`, a credential helper's store or any
    file.
 2. **GitHub API.** Use `api_url` as the API base, with
-   `Authorization: Bearer <password>`. The door allows `GET /user` and the
-   REST API under `repos/<repo>/…` with GET, POST, PATCH and PUT. It refuses
-   GraphQL, other repositories and DELETE. A call that needs GraphQL must
-   fall back to REST, or be left out on this path.
+   `Authorization: Bearer <password>`. The door allows `GET /user`, reading
+   `repos/<repo>` and its pulls, issues, commits, actions, check-suites,
+   check-runs, statuses, contents, branches, collaborators, rules and compare,
+   and writing (POST, PATCH, PUT) only under `repos/<repo>/pulls` and
+   `repos/<repo>/issues`. It refuses GraphQL, other repositories, DELETE and
+   every other write (settings, collaborators, hooks, keys, transfer). A call
+   that needs GraphQL must fall back to REST, or be left out on this path.
 3. **No shared token.** Do not read `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth`
    for the job while `git_access` is present, and do not fall back to them
    when a door refuses. A refusal is the job's answer: the member has no
