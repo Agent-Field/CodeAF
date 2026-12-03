@@ -5850,6 +5850,16 @@ the step was said (the same meter as `agents.budget.get`'s `engine.spent_usd`,
 which can be ahead of the saved `Agent.spent_usd`); zero or unknown readings and
 history rows omit it, and absence means the engine did not say.
 
+`turn.tool` carries `label`, the step in a person's words in the tense of
+`phase` and `ok`: while the call runs (`phase: "begin"`) it is the running
+words ("Checking Gmail", "Drafting an automation"); once it ended with `ok:
+true` the past ("Checked Gmail"); once it ended otherwise the failure
+("Couldn't check Gmail"). A connector's own tool is said by the connector's
+display name ("Checked Notion"), and a tool with no words of its own is said
+generically ("Working on a step", "Finished a step", "A step didn't finish"),
+never by its id. Draw `label` as the step's line instead of naming the tool;
+absence means an engine that does not say it.
+
 Hello feature `turn.usage` advertises optional `turn.done.usage`, with
 `input_tokens`, `output_tokens` and `cost_usd`. The figures sum the usage
 reported by completed stretches of that live turn. A figure with no reading

@@ -1193,12 +1193,17 @@ type (
 		Text  string `json:"text"`
 	}
 	TurnTool struct {
-		RunID   string `json:"run_id,omitempty"`
-		Agent   string `json:"agent"`
-		Turn    uint64 `json:"turn"`
-		Call    string `json:"call"`
-		Name    string `json:"name"`
-		Title   string `json:"title,omitempty"`
+		RunID string `json:"run_id,omitempty"`
+		Agent string `json:"agent"`
+		Turn  uint64 `json:"turn"`
+		Call  string `json:"call"`
+		Name  string `json:"name"`
+		Title string `json:"title,omitempty"`
+		// Label is the step in a person's words, in the tense of Phase and
+		// OK: "Checking Gmail" while it runs, "Checked Gmail" once it ended
+		// well, "Couldn't check Gmail" once it did not. It never names a tool
+		// by its id; absent from an engine that does not say it.
+		Label   string `json:"label,omitempty"`
 		Detail  string `json:"detail,omitempty"`
 		Phase   string `json:"phase"`
 		OK      *bool  `json:"ok,omitempty"`
