@@ -90,6 +90,9 @@ type Charge struct {
 	// so a bank can set the provider's bill beside it and see a call that cost
 	// more than it was quoted.
 	Quote float64
+	// GenerationID is the provider's own receipt id for the answer, empty when
+	// the provider gave none.
+	GenerationID string
 }
 
 // Config is one run's API.
@@ -890,6 +893,7 @@ func (s *Server) charge(bill *tally, billed provider.Billed, late bool) {
 		s.config.Bank(Charge{
 			Model: strings.TrimSpace(billed.Model), TokensIn: billed.PromptTokens, TokensOut: billed.CompletionTokens,
 			Cached: billed.CachedTokens, CostUSD: billed.Cost, Spent: spent, Late: late, Quote: bill.quote,
+			GenerationID: billed.GenerationID,
 		})
 	}
 }
