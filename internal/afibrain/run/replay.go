@@ -207,6 +207,16 @@ type ReplayOptions struct {
 	// Eval, when set, is filled with the run's snapshots for the eval
 	// package (eval.Run): checkpoints, pings, acts, asks, spend and speech.
 	Eval *eval.Run
+	// Live, when set, triages every kept signal on a real model (layer B):
+	// its answers go to disposal raw, as the host's live triage sends them
+	// (no recorded key is translated), and no cassette or recorded answer
+	// is read. Rates is then ignored; Live prices its own calls.
+	Live triage.Completer
+	// LiveExport, with Live, is a file the fixture is written to with each
+	// signal's recorded triage replaced by the live model's answer (a match
+	// naming an open topic's id rewritten to that topic's key, which a
+	// recorded replay translates back): the live run, replayable offline.
+	LiveExport string
 }
 
 // Check is one evaluated fixture check.
@@ -328,7 +338,11 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 
 	svc := topics.New(st)
 	rates := opts.Rates
-	if rates == (triage.Rates{}) {
+	if opts.Live != nil {
+		if rates, err = triage.RatesOf(ctx, opts.Live); err != nil {
+			return m, fmt.Errorf("afibrain: replay: %w", err)
+		}
+	} else if rates == (triage.Rates{}) {
 		rates = triage.Recorded()
 	} else if !rates.Known() {
 		return m, fmt.Errorf("afibrain: replay: %w", triage.ErrUnpriced)
@@ -336,8 +350,14 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	b := newReplayBrain(st, clock, opts.Loc, rates.Model)
 	h := &replay{st: st, svc: svc, b: b, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{},
 		home: &replayHome{st: st, writer: b, last: map[string]rowState{}}}
-	inner, closeFn, err := replayCompleter(st, lines, cassette, opts.Real, rates, &h.m.RulesLeaks)
-	if err != nil {
+	var inner triage.Completer
+	closeFn := func() {}
+	var tap *leakCounter
+	if opts.Live != nil {
+		tap = liveCompleter(st, lines, opts.Live, &h.m.RulesLeaks)
+		tap.fixture = path
+		inner = tap
+	} else if inner, closeFn, err = replayCompleter(st, lines, cassette, opts.Real, rates, &h.m.RulesLeaks); err != nil {
 		return m, err
 	}
 	defer closeFn()
@@ -353,7 +373,11 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 		h.rec = newEvalRec(opts.Eval, st, b, opts.Loc, lines, capUSD)
 		inner = modelOf{inner: inner, rec: h.rec}
 	}
-	r := New(Deps{Store: st, Topics: svc, Sources: sources, Completer: &keyMatch{st: st, inner: inner},
+	var comp triage.Completer = &keyMatch{st: st, inner: inner}
+	if opts.Live != nil {
+		comp = inner // a live model saw this run's ids
+	}
+	r := New(Deps{Store: st, Topics: svc, Sources: sources, Completer: comp,
 		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: capUSD,
 		Ping: func(ctx context.Context, _ ab.Scope, threadID, leadIn string) error {
 			if h.rec != nil {
@@ -393,6 +417,9 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 		}
 	}
 	m, err = h.finish(ctx)
+	if err == nil && tap != nil && opts.LiveExport != "" {
+		err = tap.export(opts.LiveExport)
+	}
 	if err != nil || h.rec == nil {
 		return m, err
 	}
@@ -671,6 +698,112 @@ func replayCompleter(st *store.Store, lines []Line, cassette string, real triage
 		}
 	}
 	return f, noop, nil
+}
+
+// liveCompleter is a live model's triage, counting a call for a signal the
+// fixture labels rules_drop as a leak (the rules should have dropped it).
+func liveCompleter(st *store.Store, lines []Line, live triage.Completer, leaks *int) *leakCounter {
+	drop := map[string]bool{}
+	for _, l := range lines {
+		if l.T == LineSignal && l.Label.RulesDrop {
+			drop[l.Signal.Source+"\x00"+l.Signal.ExternalID+"\x00"+l.Signal.Version] = true
+		}
+	}
+	return &leakCounter{st: st, inner: live, drop: drop, leaks: leaks, answers: map[string]json.RawMessage{}}
+}
+
+type leakCounter struct {
+	st    *store.Store
+	inner triage.Completer
+	drop  map[string]bool
+	mu    sync.Mutex
+	leaks *int
+	// answers are the live answers by signal (source, external id,
+	// version), a match id rewritten to its topic's key.
+	answers map[string]json.RawMessage
+	fixture string // the fixture's path, for export
+}
+
+func (l *leakCounter) Rates(ctx context.Context) (triage.Rates, error) { return l.inner.Rates(ctx) }
+
+func (l *leakCounter) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
+	if sig, err := l.st.GetSignal(ctx, replayScope, req.Key); err == nil && l.drop[sig.Source+"\x00"+sig.ExternalID+"\x00"+sig.Version] {
+		l.mu.Lock()
+		*l.leaks++
+		l.mu.Unlock()
+	}
+	raw, u, err := l.inner.Complete(ctx, req)
+	if err == nil {
+		l.keep(ctx, req.Key, raw)
+	}
+	return raw, u, err
+}
+
+// keep records a live answer for export, while the topic it names by id
+// still reads as it did when the model saw it.
+func (l *leakCounter) keep(ctx context.Context, sigID string, raw []byte) {
+	sig, err := l.st.GetSignal(ctx, replayScope, sigID)
+	if err != nil {
+		return
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil {
+		return // unreadable: triage asks again, and that answer is kept
+	}
+	if tp, _ := obj["topic"].(map[string]any); tp != nil {
+		if id, _ := tp["match"].(string); id != "" {
+			if t, err := l.st.GetTopic(ctx, replayScope, id); err == nil {
+				tp["match"] = t.Key
+			}
+		}
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	l.answers[sig.Source+"\x00"+sig.ExternalID+"\x00"+sig.Version] = out
+	l.mu.Unlock()
+}
+
+// export writes the fixture with each signal's triage the live answer (none
+// for a signal the model was never asked about).
+func (l *leakCounter) export(path string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	src, err := os.ReadFile(l.fixture)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	for _, raw := range strings.Split(string(src), "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+			return err
+		}
+		var head struct {
+			T      string     `json:"t"`
+			Signal *ab.Signal `json:"signal"`
+		}
+		_ = json.Unmarshal([]byte(raw), &head)
+		if head.T == LineSignal && head.Signal != nil {
+			if ans, ok := l.answers[head.Signal.Source+"\x00"+head.Signal.ExternalID+"\x00"+head.Signal.Version]; ok {
+				obj["triage"] = ans
+			} else {
+				obj["triage"] = json.RawMessage("null")
+			}
+		}
+		out, err := json.Marshal(obj)
+		if err != nil {
+			return err
+		}
+		b.Write(out)
+		b.WriteByte('\n')
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
 // pricedAt is a replayed completer reserved at the replay's rates.

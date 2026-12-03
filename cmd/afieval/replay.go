@@ -33,7 +33,8 @@ func replayRun(ctx context.Context, sc *eval.Scenario, opts RunOptions) (eval.Ru
 	}
 	var r eval.Run
 	cassette := strings.TrimSuffix(opts.Path, ".jsonl") + ".cassette.jsonl"
-	_, err := afirun.RunReplay(ctx, opts.Path, cassette, afirun.ReplayOptions{Loc: sc.Loc(), CapUSD: sc.Meta.CapUSD, Rates: opts.Rates, Eval: &r})
+	_, err := afirun.RunReplay(ctx, opts.Path, cassette, afirun.ReplayOptions{Loc: sc.Loc(), CapUSD: sc.Meta.CapUSD, Rates: opts.Rates, Eval: &r,
+		Live: opts.LiveTriage, LiveExport: opts.LiveExport})
 	return r, err
 }
 

@@ -236,9 +236,15 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 		d.Facts = append(d.Facts, fact)
 	}
-	if r.Commitment != nil && strings.TrimSpace(r.Commitment.What) != "" {
-		d.Commitment = &Promise{By: strings.TrimSpace(r.Commitment.By), To: strings.TrimSpace(r.Commitment.To),
-			What: strings.TrimSpace(r.Commitment.What), Due: when(r.Commitment.Due)}
+	if c := r.Commitment; c != nil && strings.TrimSpace(c.What) != "" {
+		p := Promise{By: strings.TrimSpace(c.By), To: strings.TrimSpace(c.To), What: strings.TrimSpace(c.What), Due: when(c.Due)}
+		if p.By != "" && p.To != "" {
+			d.Commitment = &p
+		} else {
+			// The ledger keeps a promise by someone to someone; half of
+			// one is dropped here, never a failed write later.
+			d.Notes = append(d.Notes, fmt.Sprintf("commitment %q names no one who owes it or no one it is owed to; dropped", p.What))
+		}
 	}
 	if r.Question != nil {
 		d.Question = oneLine(*r.Question)

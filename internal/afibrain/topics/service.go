@@ -145,7 +145,13 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 		out.Topic = t
 		return out, nil
 	}
+	slots := ab.Default.Kind(t.Kind)
 	for _, f := range u.Facts {
+		if !slots.HasSlot(f.Slot) {
+			// Triaged as another kind than the thread it landed on: the
+			// thread keeps its own kind's slots.
+			continue
+		}
 		if f.Signal == "" {
 			f.Signal = u.SignalID
 		}
