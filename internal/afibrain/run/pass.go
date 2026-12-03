@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -322,8 +323,33 @@ func (p *pass) place(ctx context.Context, d triage.Disposed, sig ab.Signal) (cha
 	if err := p.loadChannels(ctx); err != nil {
 		return channels.Placement{}, err
 	}
-	info := channels.ThreadInfo{Kind: d.Kind, Title: d.Topic.Title, Actors: actorAddresses(sig.Actors), Area: ab.KindArea[d.Kind]}
+	info := channels.ThreadInfo{Kind: d.Kind, Title: d.Topic.Title, Actors: actorAddresses(sig.Actors), Area: area(d.Topic.Channel, d.Kind)}
 	return channels.Place(info, p.chans, p.moves, ""), nil
+}
+
+// area is a thread's area: triage's proposed starter name, else its kind's
+// default area ("" for a generic thread triage gave none).
+func area(proposed string, kind ab.Kind) string {
+	if a := ab.ChannelName(proposed); ab.IsStarter(a) {
+		return a
+	}
+	return ab.KindArea[kind]
+}
+
+// threadArea is the area triage last proposed for a thread's signals, else
+// its kind's default area.
+func (p *pass) threadArea(ctx context.Context, t ab.Topic) (string, error) {
+	raws, err := p.r.d.Store.ThreadTriages(ctx, p.scope, t.ID)
+	if err != nil {
+		return "", err
+	}
+	for i := len(raws) - 1; i >= 0; i-- {
+		var d triage.Disposed
+		if json.Unmarshal(raws[i], &d) == nil && d.Topic.Channel != "" {
+			return area(d.Topic.Channel, t.Kind), nil
+		}
+	}
+	return ab.KindArea[t.Kind], nil
 }
 
 // loadChannels reads the channels with their recent kinds and actors, and

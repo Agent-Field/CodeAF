@@ -72,6 +72,7 @@ Rules:
 - kind: the best fit below, "` + KindFYI + `" if it is worth knowing but no case, "` + KindNoise + `" if it is not worth a line.
 - facts: only the slots listed for the chosen kind. One value per slot, short.
 - topic.match: the id of an open topic this signal updates, only if it is clearly the same case; otherwise null. topic.key: a stable id for the case (booking ref, thread, event, vendor+offer).
+- topic.channel: the case's area, one word from: ` + strings.Join(ab.StarterChannels, ", ") + `. Omit it when none fits.
 - needs_you: true only if the person must decide or do something. question: one short line, or null.
 - importance: 0 low, 1 normal, 2 high, 3 critical. deadline/expires: RFC3339 or null.
 - watch_ids: ids of watches this signal matches; empty if none.
