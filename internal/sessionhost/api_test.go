@@ -216,6 +216,7 @@ func TestC4_UidModeNeedsExplicitRequire(t *testing.T) {
 func TestC10_OtherPersonGetsTheSameAnswerAsNoSuchSession(t *testing.T) {
 	cfg := testConfig(t)
 	s, launcher, _ := testSupervisor(t, cfg, healthyReport())
+	empty := request(s, "GET", "/v1/sessions", cfg.Secret, "bob", "")
 	createChat(t, s, " Alice ", chatA)
 	for _, tc := range []struct{ method, suffix string }{
 		{"GET", ""}, {"POST", "/stop"}, {"DELETE", ""}, {"GET", "/wire"},
@@ -231,7 +232,12 @@ func TestC10_OtherPersonGetsTheSameAnswerAsNoSuchSession(t *testing.T) {
 		t.Fatal("another person triggered a helper")
 	}
 	w := request(s, "GET", "/v1/sessions", cfg.Secret, "bob", "")
-	if w.Code != 200 || w.Body.String() != "{\"sessions\":[]}\n" {
+	var listed struct {
+		Sessions []chatStatus `json:"sessions"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listed) != nil ||
+		listed.Sessions == nil || len(listed.Sessions) != 0 ||
+		w.Code != empty.Code || !bytes.Equal(w.Body.Bytes(), empty.Body.Bytes()) {
 		t.Fatalf("another person saw a session: %d %s", w.Code, w.Body)
 	}
 }
