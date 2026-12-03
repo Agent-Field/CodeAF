@@ -129,3 +129,29 @@ func TestAnActFindsItsThreadThroughItsCasesSignals(t *testing.T) {
 		t.Fatalf("asks %+v %v; want the rebook question answered", asks, err)
 	}
 }
+
+// A channel act that finds nothing to act on is reported like any other
+// act, never a silent no-op: a rename of a channel never earned, a move into
+// one, and a yes to a proposal never made.
+func TestAChannelActThatFindsNothingIsReported(t *testing.T) {
+	fixture := slice + `{"t": "user", "at": "2026-11-29T12:05:00-05:00", "act": "rename_channel", "channel": "nowhere", "value": "elsewhere"}
+{"t": "user", "at": "2026-11-29T12:06:00-05:00", "act": "move_thread", "topic_key": "booking:QXZ7KP", "value": "nowhere"}
+{"t": "user", "at": "2026-11-29T12:07:00-05:00", "act": "accept_channel", "value": "nowhere"}
+`
+	path := filepath.Join(t.TempDir(), "acts.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir(), Rates: testRates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Unplayed) != 3 {
+		t.Fatalf("unplayed %v, want the rename, the move and the yes", m.Unplayed)
+	}
+	for i, act := range []string{"rename_channel", "move_thread", "accept_channel"} {
+		if !strings.Contains(m.Unplayed[i], act) {
+			t.Fatalf("unplayed[%d] = %q, want %s", i, m.Unplayed[i], act)
+		}
+	}
+}

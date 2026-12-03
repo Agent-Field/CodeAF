@@ -683,11 +683,11 @@ func (h *replay) dismiss(ctx context.Context, l Line) error {
 }
 
 // renameChannel renames the channel the line names through the brain's own
-// act. No such channel (never earned, or declined) is a no-op.
+// act. No such channel (never earned, or declined) is ErrActUnplayed.
 func (h *replay) renameChannel(ctx context.Context, l Line) error {
 	c, err := h.st.FindChannelByName(ctx, replayScope, channelWord(l.Channel))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return unplayed(l, "no channel #"+channelWord(l.Channel))
 	}
 	if err != nil {
 		return err
@@ -698,7 +698,7 @@ func (h *replay) renameChannel(ctx context.Context, l Line) error {
 
 // moveThread moves the open thread with the line's key into the channel
 // named by Value, through the brain's own act. Nothing open, or no such
-// channel, is a no-op.
+// channel, is ErrActUnplayed.
 func (h *replay) moveThread(ctx context.Context, l Line) error {
 	t, err := h.openThread(ctx, l)
 	if err != nil {
@@ -706,7 +706,7 @@ func (h *replay) moveThread(ctx context.Context, l Line) error {
 	}
 	c, err := h.st.FindChannelByName(ctx, replayScope, channelWord(l.Value))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return unplayed(l, "no channel #"+channelWord(l.Value))
 	}
 	if err != nil {
 		return err
@@ -716,7 +716,8 @@ func (h *replay) moveThread(ctx context.Context, l Line) error {
 }
 
 // acceptChannel answers yes to the pending proposal of the channel the line
-// names; the next step makes the channel. Nothing pending is a no-op.
+// names; the next step makes the channel. Nothing pending is
+// ErrActUnplayed.
 func (h *replay) acceptChannel(ctx context.Context, l Line) error {
 	props, err := h.st.Proposals(ctx, replayScope)
 	if err != nil {
@@ -729,13 +730,13 @@ func (h *replay) acceptChannel(ctx context.Context, l Line) error {
 		}
 		a, err := h.st.GetAsk(ctx, replayScope, p.AskID)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil
+			return unplayed(l, "the proposal for #"+want+" has no question")
 		}
 		if err != nil {
 			return err
 		}
 		if !a.Open() {
-			return nil
+			return unplayed(l, "the proposal for #"+want+" was already answered")
 		}
 		yes := "yes"
 		if len(a.Options) > 0 {
@@ -744,7 +745,7 @@ func (h *replay) acceptChannel(ctx context.Context, l Line) error {
 		_, err = h.b.AskAnswer(ctx, replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: yes})
 		return err
 	}
-	return nil
+	return unplayed(l, "no pending proposal for #"+want)
 }
 
 // Replay is a fixture's sources and triage answers, wired the way RunReplay
