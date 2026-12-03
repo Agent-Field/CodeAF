@@ -271,14 +271,14 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 	}
 	if d.Question != "" && len(d.Options) == 0 {
 		// An Ask is a question with ready answers. A question with none
-		// is not one, and needs_you that rested only on it goes too.
+		// is not one, and the needs_you it came with goes too: the
+		// thread's own step, promise and deadline stay, and bring it to
+		// Needs you when they fall due.
 		d.Notes = append(d.Notes, fmt.Sprintf("question %q has no options; cleared", d.Question))
 		d.Question, d.Recommended = "", ""
-		mine := d.Next.Owner == ab.OwnerMe || d.Deadline != nil ||
-			d.Commitment != nil && strings.EqualFold(d.Commitment.By, ab.OwnerMe)
-		if d.NeedsYou && !mine {
+		if d.NeedsYou {
 			d.NeedsYou = false
-			d.Notes = append(d.Notes, "needs_you rested only on that question; cleared")
+			d.Notes = append(d.Notes, "needs_you came with that question; cleared")
 		}
 	}
 	if r.Close != nil {
@@ -337,12 +337,37 @@ func matchProof(id, key string, sig ab.Signal, candidates []Candidate) string {
 		if sig.ThreadKey != "" && slices.Contains(c.ThreadKeys, sig.ThreadKey) {
 			return ""
 		}
-		if Overlap(c.Title, sig.Subject) >= MatchOverlap {
+		if distinctOverlap(c, sig.Subject, candidates) >= MatchOverlap {
 			return ""
 		}
 		return "key, thread and title do not agree"
 	}
 	return "not an open topic offered"
+}
+
+// distinctOverlap is Overlap counted on the words of c's title that no other
+// offered candidate's title has: a word every open case shares ("quote")
+// tells none of them apart, so it proves no match.
+func distinctOverlap(c Candidate, subject string, candidates []Candidate) float64 {
+	t, s := words(c.Title), words(subject)
+	for _, o := range candidates {
+		if o.ID == c.ID {
+			continue
+		}
+		for w := range words(o.Title) {
+			delete(t, w)
+		}
+	}
+	if len(t) == 0 {
+		return 0
+	}
+	hit := 0
+	for w := range t {
+		if s[w] {
+			hit++
+		}
+	}
+	return float64(hit) / float64(len(t))
 }
 
 // Overlap is the share of the title's words that appear in the subject.
