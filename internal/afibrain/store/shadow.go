@@ -1,6 +1,8 @@
 package store
 
 import (
+	"time"
+
 	"context"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
@@ -32,4 +34,10 @@ func (s *Store) WouldPingsOn(ctx context.Context, scope ab.Scope, day string) (i
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM shadow_pings WHERE scope = ? AND day = ?`, string(scope), day).Scan(&n)
 	return n, err
+}
+
+// AtOf is the "as of" time WithAt put on ctx, if any.
+func AtOf(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(tpAtKey{}).(time.Time)
+	return at, ok
 }
