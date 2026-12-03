@@ -430,14 +430,24 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 	if err != nil {
 		return wire.AskAnswered{}, err
 	}
-	if t.State.Open() {
+	// A home-chat question (a channel proposal) is not its anchor thread's:
+	// answering it leaves the thread as it was.
+	if t.State.Open() && !store.HomeAsk(a.Kind) {
 		next := t.Next
 		if _, no := answerVerdict(p.Answer, a.Recommended); !no {
 			if h, ok := handoff(p.Answer); ok {
 				next = ab.Next{Step: handoffStep(p.Answer), Owner: h}
 			}
 		}
-		if want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now()); want != t.State || next != t.Next {
+		want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now())
+		// The chosen answer finishes the case (triage named it among the
+		// answers that close it) and nothing else waits on you: you
+		// resolved it (AFI-ARCHITECTURE §1, "resolve (you or a resolving
+		// signal)").
+		if t.NeedsYou == 0 && closes(a, p.Answer) {
+			want = ab.StateResolved
+		}
+		if want != t.State || next != t.Next {
 			if _, err := b.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
 				x.State, x.Next = want, next
 				return nil
@@ -448,4 +458,16 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 	}
 	row, err := b.threadRow(ctx, scope, t.ID)
 	return wire.AskAnswered{Thread: row}, err
+}
+
+// closes reports whether answer is one of the Ask's options that finish its
+// case.
+func closes(a store.Ask, answer string) bool {
+	answer = strings.TrimSpace(answer)
+	for _, o := range a.ClosesOn {
+		if strings.EqualFold(strings.TrimSpace(o), answer) {
+			return true
+		}
+	}
+	return false
 }

@@ -190,20 +190,20 @@ func tpFill(ctx context.Context, q tpQuerier, t *ab.Topic, allFacts bool) error 
 	if t.Channel != "" {
 		t.Collections = []string{t.Channel}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id, closed_at FROM asks WHERE topic_id = ? AND scope = ? ORDER BY opened_at, id`, t.ID, string(t.Scope))
+	rows, err := q.QueryContext(ctx, `SELECT id, closed_at, kind FROM asks WHERE topic_id = ? AND scope = ? ORDER BY opened_at, id`, t.ID, string(t.Scope))
 	t.Asks, t.NeedsYou = nil, 0
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var id string
+		var id, kind string
 		var closed int64
-		if err := rows.Scan(&id, &closed); err != nil {
+		if err := rows.Scan(&id, &closed, &kind); err != nil {
 			rows.Close()
 			return err
 		}
 		t.Asks = append(t.Asks, id)
-		if closed == 0 {
+		if closed == 0 && !HomeAsk(kind) {
 			t.NeedsYou++
 		}
 	}
@@ -548,7 +548,9 @@ func (s *Store) mutateTopic(ctx context.Context, scope ab.Scope, id string, expe
 					c := now
 					t.ClosedAt = &c
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE asks SET closed_at = ? WHERE topic_id = ? AND scope = ? AND closed_at = 0`, ms(now), t.ID, string(t.Scope)); err != nil {
+				// The thread's questions close with it; a home-chat question
+				// anchored on it (HomeAsk) stays for the person to answer.
+				if _, err := tx.ExecContext(ctx, `UPDATE asks SET closed_at = ? WHERE topic_id = ? AND scope = ? AND closed_at = 0 AND kind != ?`, ms(now), t.ID, string(t.Scope), AskChannelCreate); err != nil {
 					return err
 				}
 			}

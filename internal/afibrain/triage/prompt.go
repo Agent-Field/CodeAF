@@ -73,7 +73,7 @@ Rules:
 - facts: only the slots listed for the chosen kind. One value per slot, short.
 - topic.match: the id of an open topic this signal updates, only if it is clearly the same case; otherwise null. topic.key: a stable id for the case (booking ref, thread, event, vendor+offer).
 - topic.channel: the case's area, one word from: ` + strings.Join(ab.StarterChannels, ", ") + `. Omit it when none fits.
-- needs_you: true only if the person must decide or do something. question: one short line, or null.
+- needs_you: true only if the person must decide or do something. question: one short line, or null. A question needs 2 to 4 short options the person could pick as the answer, and recommended set to one of them; if you cannot name the answers, it is not a question to ask. closes_on: the options that, once chosen, finish the case with nothing left to do (it is paid, filed, declined or decided); [] when every answer leads to more work.
 - importance: 0 low, 1 normal, 2 high, 3 critical. deadline/expires: RFC3339 or null.
 - watch_ids: ids of watches this signal matches; empty if none.
 - reopen: true only if the signal contradicts a resolved outcome.

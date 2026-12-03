@@ -55,6 +55,7 @@ type Triage struct {
 	Question    *string    `json:"question,omitempty"`
 	Options     []string   `json:"options,omitempty"`
 	Recommended string     `json:"recommended,omitempty"`
+	ClosesOn    []string   `json:"closes_on,omitempty"`
 	Reopen      bool       `json:"reopen,omitempty"`
 	Next        *TriNext   `json:"next,omitempty"`
 	Close       *string    `json:"close,omitempty"`

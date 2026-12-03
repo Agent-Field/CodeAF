@@ -507,3 +507,45 @@ func TestNegatedAnswersOldPostsAndValuesThatCameBack(t *testing.T) {
 		t.Fatalf("offer slot %+v", got)
 	}
 }
+
+// An answer that leaves nothing for anyone to do ends the thread: no open
+// question, no next step and nothing scheduled. A thread with a step left
+// (Afi's, someone's, or a time) stays open.
+func TestAnAnswerThatClosesTheCaseResolvesTheThread(t *testing.T) {
+	w := newWorld(t)
+	exp := w.apply(t, topics.Update{Key: "expense:ride-9", Kind: ab.KindExpense, Title: "Ride receipt", NeedsYou: true,
+		Question: "Expense the US$18.40 ride?", Options: []string{"Expense it", "Personal"}, Recommended: "Expense it",
+		ClosesOn: []string{"Expense it", "Personal"}})
+	v, _ := w.b.Thread(ctx, personal, exp.ID)
+	got, err := w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: v.Asks[0].ID, Answer: "Expense it"})
+	if err != nil || got.Thread.State != string(ab.StateResolved) {
+		t.Fatalf("an answer that closes the case kept the thread %q: %v", got.Thread.State, err)
+	}
+	// An answer that starts more work leaves the thread open, even with no
+	// next step written down yet.
+	cand := w.apply(t, topics.Update{Key: "cand:odile-k", Kind: ab.KindGeneric, Title: "Odile K., staff engineer", NeedsYou: true,
+		Question: "Set up a first call with Odile?", Options: []string{"Yes, Tue afternoon", "Pass"}, Recommended: "Yes, Tue afternoon",
+		ClosesOn: []string{"Pass"}})
+	v, _ = w.b.Thread(ctx, personal, cand.ID)
+	got, err = w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: v.Asks[0].ID, Answer: "Yes, Tue afternoon"})
+	if err != nil || !ab.TopicState(got.Thread.State).Open() {
+		t.Fatalf("an answer that starts more work closed the thread: %q %v", got.Thread.State, err)
+	}
+}
+
+// A channel proposal is the home chat's question, anchored on a thread: its
+// answer leaves the thread as it was, even a thread with no next step.
+func TestAnsweringAChannelProposalLeavesItsAnchorAlone(t *testing.T) {
+	w := newWorld(t)
+	th := w.apply(t, topics.Update{Key: "fyi:offsite", Kind: ab.KindGeneric, Title: "Offsite notes",
+		Facts: []store.FactInput{{Slot: "status", Value: "notes shared"}}})
+	ask, err := w.st.OpenAsk(ctx, personal, th.Rev, store.Ask{TopicID: th.ID, Kind: store.AskChannelCreate,
+		Question: "3 events threads have no channel yet. Start #events?", Options: []string{"Start #events", "Not now"}, Recommended: "Start #events"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: ask.ID, Answer: "Start #events"})
+	if err != nil || got.Thread.State != string(th.State) {
+		t.Fatalf("answering the proposal moved its anchor from %s to %q: %v", th.State, got.Thread.State, err)
+	}
+}

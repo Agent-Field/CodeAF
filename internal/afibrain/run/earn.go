@@ -15,8 +15,12 @@ import (
 	"github.com/Agent-Field/codeaf/internal/automation"
 )
 
-// AskChannelCreate is the Ask kind of a channel proposal.
-const AskChannelCreate = "channel_create"
+// AskChannelCreate is the Ask kind of a channel proposal, a home-chat
+// question (store.HomeAsk).
+const AskChannelCreate = store.AskChannelCreate
+
+// channelKeyPrefix keys an earned channel by the area it was earned for.
+const channelKeyPrefix = "channel:"
 
 // declineOption is the proposal's "no" option.
 const declineOption = "Not now"
@@ -54,6 +58,9 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		if t.Channel != "" {
 			continue
 		}
+		if t.State.Open() && t.ExpiresAt != nil && !t.ExpiresAt.After(now) {
+			continue // expired already, though the sweep at the end of the step moves it
+		}
 		a, err := p.threadArea(ctx, t)
 		if err != nil {
 			return err
@@ -61,8 +68,8 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		unplaced = append(unplaced, channels.UnplacedThread{ID: t.ID, Kind: t.Kind, Area: a, At: t.CreatedAt})
 		byID[t.ID] = t
 	}
-	if len(unplaced) < ab.ChannelEarnAfter {
-		return nil
+	if len(unplaced) == 0 {
+		return nil // an area's channel takes even one late thread (Earn)
 	}
 	p.loaded = false
 	if err := p.loadChannels(ctx); err != nil {
@@ -82,6 +89,19 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 	props, err := st.Proposals(ctx, p.scope)
 	if err != nil {
 		return err
+	}
+	// A proposal is how Afi opens a channel: the one new channel a week is
+	// counted from when it was asked, whatever the answer (or none yet) and
+	// however late the yes came. Channels from before proposals were
+	// recorded count from when they were made.
+	var askedAt *time.Time
+	for _, pr := range props {
+		if at := pr.ProposedAt; !at.IsZero() && (askedAt == nil || at.After(*askedAt)) {
+			askedAt = &at
+		}
+	}
+	if askedAt != nil {
+		last = askedAt
 	}
 	// Every name asked about and not accepted competes no more: a "no" (or a
 	// question still open) is never asked again. An accepted name is a
@@ -248,7 +268,7 @@ func accepts(a store.Ask) bool {
 func (p *pass) makeChannel(ctx context.Context, name string, threadIDs []string) error {
 	st := p.r.d.Store
 	c, err := st.CreateTopic(ctx, ab.Topic{Scope: p.scope, Kind: ab.KindGeneric, Class: ab.ClassCollection,
-		Key: "channel:" + name, Title: name, Origin: ab.OriginAuto})
+		Key: channelKeyPrefix + name, Title: name, Origin: ab.OriginAuto})
 	if errors.Is(err, store.ErrChannelNameTaken) {
 		c, err = st.FindChannelByName(ctx, p.scope, name)
 	}

@@ -170,7 +170,10 @@ func traitPasses(ix *index, tr Trait) bool {
 	case TraitChange:
 		announces, olds := 0, 0
 		for _, s := range said {
-			if s.At.Before(since) {
+			// The change is this thread's: its own updates and the
+			// thread-less briefs and replies speak for it, another thread's
+			// update does not.
+			if s.At.Before(since) || s.ThreadID != "" && s.ThreadID != tid || tr.Until != nil && !s.At.Before(*tr.Until) {
 				continue
 			}
 			hasFrom, hasTo := hasTerm(s.Text, tr.From), hasTerm(s.Text, tr.To)

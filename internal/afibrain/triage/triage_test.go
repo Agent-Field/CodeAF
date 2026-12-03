@@ -327,3 +327,66 @@ func TestEstimateIsAtTheSuppliedRates(t *testing.T) {
 		t.Fatalf("a recording is priced %v (%v) on %q, want free and named recorded", got, err, Recorded().Model)
 	}
 }
+
+func TestAQuestionWithoutAnswersIsNotAnAsk(t *testing.T) {
+	d := run(t, `{"kind":"travel","needs_you":true,"question":"Anything to do here?","options":[],"facts":[],"confidence":0.8}`,
+		cancelMail(), nil, nil)
+	if d.Question != "" || d.NeedsYou {
+		t.Fatalf("a question with no options stayed an ask: q=%q needs_you=%v", d.Question, d.NeedsYou)
+	}
+	if len(d.Notes) == 0 {
+		t.Fatalf("clearing the question left no note")
+	}
+	// The thread's own step, promise and deadline stay: the engine brings it
+	// to Needs you when they fall due, not this empty question.
+	d = run(t, `{"kind":"commitment","needs_you":true,"question":"Anything to do here?","next":{"step":"send the deck","owner":"me"},
+	  "commitment":{"by":"me","to":"@dana","what":"send the deck","due":"2026-12-05T17:00:00Z"},"facts":[],"confidence":0.8}`,
+		cancelMail(), nil, nil)
+	if d.Question != "" || d.NeedsYou || d.Next.Owner != ab.OwnerMe || d.Commitment == nil {
+		t.Fatalf("an empty question on your own promise: q=%q needs_you=%v next=%+v promise=%+v", d.Question, d.NeedsYou, d.Next, d.Commitment)
+	}
+	d = run(t, `{"kind":"travel","needs_you":true,"question":"Rebook on the later train?","options":["Yes","No"],"facts":[],"confidence":0.8}`,
+		cancelMail(), nil, nil)
+	if d.Question == "" || !d.NeedsYou {
+		t.Fatalf("a real ask was cleared: q=%q needs_you=%v", d.Question, d.NeedsYou)
+	}
+}
+
+// A title word every open case shares tells none of them apart, so it is no
+// proof that a signal belongs to one of them.
+func TestASharedTitleWordProvesNoMatch(t *testing.T) {
+	a := Candidate{ID: "top_a", Key: "quote:tallowmere-1", Title: "Tallowmere quote", Kind: ab.KindOpportunity}
+	b := Candidate{ID: "top_b", Key: "quote:owlbrook-2", Title: "Owlbrook quote", Kind: ab.KindOpportunity}
+	sig := ab.Signal{ID: "gmail:m-9:1", Source: ab.SourceGmail, ThreadKey: "m-9", Subject: "Re: Quote for 75 support hours", Body: "Approved."}
+	answer := `{"kind":"opportunity","topic":{"key":"quote:owlbrook-2","title":"Owlbrook quote","match":"top_a"},"facts":[],"confidence":0.9}`
+	if d := run(t, answer, sig, []Candidate{a, b}, nil); d.Topic.Match != "" {
+		t.Fatalf("a shared word proved a match: %q (notes %v)", d.Topic.Match, d.Notes)
+	}
+	// A word only that case has still proves it.
+	sig.Subject = "Re: Tallowmere quote"
+	if d := run(t, answer, sig, []Candidate{a, b}, nil); d.Topic.Match != "top_a" {
+		t.Fatalf("a distinguishing word did not prove the match: %q (notes %v)", d.Topic.Match, d.Notes)
+	}
+	// With one open case, its title words tell it apart.
+	sig.Subject = "Re: Quote for 75 support hours"
+	if d := run(t, answer, sig, []Candidate{a}, nil); d.Topic.Match != "top_a" {
+		t.Fatalf("the only open case lost its match: %q (notes %v)", d.Topic.Match, d.Notes)
+	}
+}
+
+// closes_on names the answers that finish the case once chosen; only real
+// options are kept, and a question without it leads to more work.
+func TestDisposeKeepsTheAnswersThatCloseTheCase(t *testing.T) {
+	d := run(t, `{"kind":"expense","needs_you":true,"question":"Expense the US$18.40 ride?","options":["Expense it","Personal"],
+	  "closes_on":["Expense it","Personal","Maybe"],"facts":[],"confidence":0.8}`, cancelMail(), nil, nil)
+	if len(d.ClosesOn) != 2 || d.ClosesOn[0] != "Expense it" || d.ClosesOn[1] != "Personal" {
+		t.Fatalf("closes on %v", d.ClosesOn)
+	}
+	d = run(t, `{"kind":"expense","needs_you":true,"question":"Anything?","closes_on":["Yes"],"facts":[],"confidence":0.8}`, cancelMail(), nil, nil)
+	if len(d.ClosesOn) != 0 {
+		t.Fatalf("a cleared question kept closing answers %v", d.ClosesOn)
+	}
+	if s := systemPrompt(ab.Default); !strings.Contains(s, "closes_on") {
+		t.Fatal("the prompt does not ask for closes_on")
+	}
+}

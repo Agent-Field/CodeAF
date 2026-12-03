@@ -51,6 +51,10 @@ func TestLintProseKeepsTheHardRules(t *testing.T) {
 		{"a different handle is a different question", "", Update, "Ask @sam to pick up Kai?", ProseContext{Asked: []string{"Ask @dana to pick up Kai?"}}},
 		{"the same invoice asked again is a re-ask", "P2", Update, "Should I pay Brightline invoice BL-2291 now?", ProseContext{Asked: []string{"Pay Brightline invoice BL-2291 (US$1,240.00)?"}}},
 		{"the same person asked again is a re-ask", "P2", Update, "Should I set up a first call with Priya?", ProseContext{Asked: []string{"Set up a first call with Priya?"}}},
+		{"a person's initial does not end the question", "", Update, "Interview Tove R. this week?", ProseContext{Asked: []string{"Interview Odile M. this week?"}}},
+		{"a different document at the same time is a different question", "", Update, "Read the agenda before 11:00 AM?", ProseContext{Asked: []string{"Read the pre-read before 11:00 AM?"}}},
+		{"a different thing to bring is a different question", "", Update, "Bring the permit form on Friday?", ProseContext{Asked: []string{"Bring the gym kit on Friday?"}}},
+		{"rewording the action is still a re-ask", "P2", Update, "Want me to answer Odile about the lease?", ProseContext{Asked: []string{"Reply to Odile about the lease?"}}},
 		{"no saying the same thing twice", "P3", Brief, "The refund is with Air Canada. Nothing else moved. The refund is with Air Canada.", ProseContext{}},
 	}
 	for _, c := range cases {

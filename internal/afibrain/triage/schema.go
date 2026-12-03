@@ -34,9 +34,12 @@ type Result struct {
 	Question    *string        `json:"question"`
 	Options     []string       `json:"options"`
 	Recommended string         `json:"recommended"`
-	WatchIDs    []string       `json:"watch_ids"`
-	Reopen      bool           `json:"reopen"`
-	Next        *ResultNext    `json:"next"`
+	// ClosesOn names the options that finish the case once chosen
+	// (absent in older cassettes: every answer leads to more work).
+	ClosesOn []string    `json:"closes_on"`
+	WatchIDs []string    `json:"watch_ids"`
+	Reopen   bool        `json:"reopen"`
+	Next     *ResultNext `json:"next"`
 	// Close proposes closing the thread: "resolved" or null (absent in
 	// older cassettes); CloseReason says why in a few words.
 	Close       *string `json:"close"`
@@ -133,8 +136,10 @@ func Schema(reg *ab.Registry) json.RawMessage {
 			"question":    nullableStr,
 			"options":     map[string]any{"type": "array", "items": str, "maxItems": MaxOptions},
 			"recommended": str,
-			"watch_ids":   map[string]any{"type": "array", "items": str},
-			"reopen":      map[string]any{"type": "boolean"},
+			"closes_on": map[string]any{"type": "array", "items": str, "maxItems": MaxOptions,
+				"description": "the options that, once chosen, finish the case with nothing left to do; [] when every answer leads to more work"},
+			"watch_ids": map[string]any{"type": "array", "items": str},
+			"reopen":    map[string]any{"type": "boolean"},
 			"next": map[string]any{
 				"type":                 []string{"object", "null"},
 				"additionalProperties": false,

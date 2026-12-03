@@ -116,3 +116,18 @@ func TestDeriveState(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAskKeepsTheAnswersThatCloseItsCase(t *testing.T) {
+	ctx := context.Background()
+	s, _ := clockTest(t)
+	tp := newTrip(t, s, ab.ScopePersonal, "booking:QX8")
+	ask, err := s.OpenAsk(ctx, ab.ScopePersonal, tp.Rev, Ask{TopicID: tp.ID, Question: "Expense the ride?",
+		Options: []string{"Expense it", "Personal"}, ClosesOn: []string{"Expense it"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetAsk(ctx, ab.ScopePersonal, ask.ID)
+	if err != nil || len(got.ClosesOn) != 1 || got.ClosesOn[0] != "Expense it" {
+		t.Fatalf("closes on %v %v", got.ClosesOn, err)
+	}
+}
