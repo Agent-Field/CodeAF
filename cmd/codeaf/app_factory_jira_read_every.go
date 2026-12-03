@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory/jira"
 )
@@ -10,9 +12,7 @@ import (
 // while that poll runs.
 func (h *appFactoryHost) jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	out := jiraWireStatus(id, st)
-	h.loopMu.Lock()
-	running, every := h.jira.stop != nil, h.jira.every
-	h.loopMu.Unlock()
+	running, every := h.jiraPollState()
 	if !running {
 		return out
 	}
@@ -21,4 +21,13 @@ func (h *appFactoryHost) jiraWireStatus(id string, st jira.Status) appwire.Facto
 	}
 	out.ReadEverySeconds = int(every.Seconds())
 	return out
+}
+
+// jiraPollState says whether this host's own Jira poll runs and how often it
+// reads. The lock is released from a defer so a panic a guard absorbs cannot
+// leave the loop lock held.
+func (h *appFactoryHost) jiraPollState() (running bool, every time.Duration) {
+	h.loopMu.Lock()
+	defer h.loopMu.Unlock()
+	return h.jira.stop != nil, h.jira.every
 }

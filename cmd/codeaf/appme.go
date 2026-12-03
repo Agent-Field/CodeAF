@@ -35,13 +35,9 @@ func (b *appBackend) Me() (appwire.Me, error) {
 		profile = config.ProfileDir()
 	}
 	now := time.Now()
-	appMeCache.Lock()
-	if appMeCache.profile == profile && !appMeCache.at.IsZero() && now.Sub(appMeCache.at) < appMeFresh {
-		me := appMeCache.me
-		appMeCache.Unlock()
+	if me, fresh := appMeCached(profile, now); fresh {
 		return me, nil
 	}
-	appMeCache.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	link, err := appGitHubLink(ctx, profile)
@@ -52,8 +48,25 @@ func (b *appBackend) Me() (appwire.Me, error) {
 	if me.Handle != "" {
 		me.Via = link.Via
 	}
-	appMeCache.Lock()
-	appMeCache.profile, appMeCache.at, appMeCache.me = profile, now, me
-	appMeCache.Unlock()
+	appMeKeep(profile, now, me)
 	return me, nil
+}
+
+// appMeCached is the kept me.get answer for profile, and whether it still
+// stands at now. The lock is released from a defer so a panic a guard absorbs
+// cannot leave the cache locked.
+func appMeCached(profile string, now time.Time) (appwire.Me, bool) {
+	appMeCache.Lock()
+	defer appMeCache.Unlock()
+	if appMeCache.profile == profile && !appMeCache.at.IsZero() && now.Sub(appMeCache.at) < appMeFresh {
+		return appMeCache.me, true
+	}
+	return appwire.Me{}, false
+}
+
+// appMeKeep remembers me as profile's answer as of now.
+func appMeKeep(profile string, now time.Time, me appwire.Me) {
+	appMeCache.Lock()
+	defer appMeCache.Unlock()
+	appMeCache.profile, appMeCache.at, appMeCache.me = profile, now, me
 }

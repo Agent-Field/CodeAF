@@ -182,22 +182,30 @@ func turnQuoteUsed(id string) bool {
 	return got != nil && got.used
 }
 
+// takeTurnQuote marks the quote kept for clientID used and says which one it
+// was and whether it had already been used. The lock is released from a defer
+// so a panic a guard absorbs cannot leave the quotes locked.
+func takeTurnQuote(clientID string) (got *appTurnQuote, used bool) {
+	appTurnQuotes.Lock()
+	defer appTurnQuotes.Unlock()
+	got = appTurnQuotes.held[clientID]
+	used = got != nil && got.used
+	if got != nil && !used {
+		got.used = true
+		appTurnQuotes.used = append(appTurnQuotes.used, clientID)
+		if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
+			delete(appTurnQuotes.held, appTurnQuotes.used[0])
+			appTurnQuotes.used = appTurnQuotes.used[1:]
+		}
+	}
+	return got, used
+}
+
 // appTurnQuoteContext binds a held turn quote to the submit with its id,
 // else defers to first (a new chat's first-turn quote).
 func appTurnQuoteContext(first func(context.Context, string) (context.Context, error)) func(context.Context, string) (context.Context, error) {
 	return func(ctx context.Context, clientID string) (context.Context, error) {
-		appTurnQuotes.Lock()
-		got := appTurnQuotes.held[clientID]
-		used := got != nil && got.used
-		if got != nil && !used {
-			got.used = true
-			appTurnQuotes.used = append(appTurnQuotes.used, clientID)
-			if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
-				delete(appTurnQuotes.held, appTurnQuotes.used[0])
-				appTurnQuotes.used = appTurnQuotes.used[1:]
-			}
-		}
-		appTurnQuotes.Unlock()
+		got, used := takeTurnQuote(clientID)
 		switch {
 		case used:
 			return nil, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
