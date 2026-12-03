@@ -113,12 +113,52 @@ func Ensure() (string, error) {
 
 // extract is Ensure's one-time body: find the carried bytes, then put them
 // where the state root keeps them.
+//
+// THE STEADY STATE NEVER HOLDS THE ARCHIVE IN MEMORY. The name the file lives
+// under is stamped with a hash of the embedded archive, and it used to be
+// computed from a copy of those six megabytes made on every start of every
+// codeaf process that asked for furrow (the desktop engine and its clock both
+// do, to answer what moving chats needs): a six-megabyte heap allocation that
+// raised the process's collector target for as long as it lived, and the
+// embedded pages read in on top of it. The hash is now streamed from the
+// embedded file in small pieces, which gives the same twelve digits and so the
+// same file name, and the bytes are copied out only when that file is not there
+// yet and has to be written.
 func extract() (string, error) {
-	archive, err := staged.ReadFile(stagedName())
+	name := stagedName()
+	stamp, err := stagedStamp(name)
 	if err != nil {
 		return "", ErrNotEmbedded
 	}
-	return extractInto(home.Join("bin"), Version(), archive)
+	dir, version := home.Join("bin"), Version()
+	if path := installName(dir, version, stamp); installed(path) {
+		return path, nil
+	}
+	archive, err := staged.ReadFile(name)
+	if err != nil {
+		return "", ErrNotEmbedded
+	}
+	return extractInto(dir, version, archive)
+}
+
+// stagedStamp is [stamp] of the embedded archive at name, read through the file
+// rather than into a slice.
+func stagedStamp(name string) (string, error) {
+	file, err := staged.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	return streamStamp(file)
+}
+
+// streamStamp is [stamp] of everything r yields, without holding it.
+func streamStamp(r io.Reader) (string, error) {
+	hash := sha256.New()
+	if _, err := io.Copy(hash, r); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil))[:stampLength], nil
 }
 
 // extractInto is the part with the laws in it, and it takes its directory and
@@ -193,7 +233,12 @@ func installed(path string) bool {
 // furrow-<version>-<stamp>. The stamp is hashed from the embedded archive
 // bytes, which Ensure reads once per process, never from the extracted file.
 func installPath(dir, version string, archive []byte) string {
-	return filepath.Join(dir, "furrow-"+version+"-"+stamp(archive)+executableSuffix())
+	return installName(dir, version, stamp(archive))
+}
+
+// installName is installPath for a stamp already in hand.
+func installName(dir, version, stamp string) string {
+	return filepath.Join(dir, "furrow-"+version+"-"+stamp+executableSuffix())
 }
 
 // stamp is the first twelve hex digits of the archive's sha256: enough that two
