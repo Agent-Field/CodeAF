@@ -204,13 +204,14 @@ func (c *Client) settle(ctx context.Context, model string, response *ai.Response
 	}
 	result := Reconciled{
 		Tag:    callTag(ctx),
-		Billed: Billed{Node: callNode(ctx), Model: model, Billing: c.answeredBilling(traces...)},
+		Billed: Billed{Node: callNode(ctx), Model: model, Requested: model, Billing: c.answeredBilling(traces...)},
 		Reason: strings.TrimSpace(reason),
 		Hedged: hedgeLaneFrom(ctx) != "",
 	}
 	if response != nil {
 		result.Ref = canonicalGenerationID(response.ID)
 		result.GenerationID = result.Ref
+		result.Model = servedModelOr(response.Model, model)
 	}
 	// Retain measured interim usage if the final receipt cannot be recovered.
 	// The fallback and final receipt use the same sink, so only one can be banked.
@@ -403,6 +404,7 @@ func (c *Client) reconcile(work receiptWork) {
 			billed.GenerationID = result.Ref
 			billed.Node = result.Node
 			billed.Model = result.Model
+			billed.Requested = result.Requested
 			// The road is the attempt's, captured when the receipt was owed;
 			// the receipt document says nothing about it.
 			billed.Billing = result.Billing
