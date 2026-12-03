@@ -377,14 +377,14 @@ func TestAppOrderRunAnsweredHereLeavesWithItsReceipt(t *testing.T) {
 	if resolved.By != appwire.ClosedByApp || !strings.HasPrefix(resolved.Receipt, "Answered · you · ") {
 		t.Fatalf("a run answered here resolved as %+v", resolved)
 	}
-	if _, left := appOrderAnswered.Load(run.ID); left {
+	if _, left := backend.orderAnswers.Load(run.ID); left {
 		t.Fatal("the closed run's mark was left in the map")
 	}
 	// Refused outright, with no answer before it: no mark is left behind.
 	if _, err := backend.answerOrderAsk(id, appwire.VerdictGo); err == nil {
 		t.Fatal("a run no longer asking took an answer")
 	}
-	if _, left := appOrderAnswered.Load(run.ID); left {
+	if _, left := backend.orderAnswers.Load(run.ID); left {
 		t.Fatal("a refused answer left its mark in the map")
 	}
 }

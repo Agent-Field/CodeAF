@@ -614,12 +614,12 @@ func (b *appBackend) answerOrderAsk(askID, option string) (bool, error) {
 	// then sits in the map for good. A refused answer puts back what it found:
 	// a second press before the poll is refused, and the first press's mark
 	// must stay.
-	was, marked := appOrderAnswered.Swap(run, option)
+	was, marked := b.orderAnswers.Swap(run, option)
 	if _, err := b.OrderVerdict(r.AutomationID, run, option); err != nil {
 		if marked {
-			appOrderAnswered.CompareAndSwap(run, option, was)
+			b.orderAnswers.CompareAndSwap(run, option, was)
 		} else {
-			appOrderAnswered.CompareAndDelete(run, option)
+			b.orderAnswers.CompareAndDelete(run, option)
 		}
 		return true, err
 	}
@@ -637,10 +637,6 @@ func appValidateOrderAnswer(id, option string) error {
 // TakesOrderAlways says this engine takes the verdict always, "Go, and stop
 // asking" ([appwire.FeatureOrdersAlways]).
 func (b *appBackend) TakesOrderAlways() {}
-
-// appOrderAnswered is the runs this app answered, with the option, so the
-// ask's closing says it was answered here.
-var appOrderAnswered sync.Map
 
 // appOrderAskID is a run's ask id. A RUN, NOT AN ORDER: an order asks once per
 // run, a run's number is never used twice in the store, and an answer is to
@@ -741,7 +737,7 @@ func (b *appBackend) sayOrderAsksFrom(store *automation.Store, open map[int64]ap
 		delete(open, id)
 		closed := appwire.AskClosed{Agent: ask.Agent, ID: ask.ID, By: appwire.ClosedByElsewhere, At: now}
 		answeredElsewhere := false
-		if option, ok := appOrderAnswered.LoadAndDelete(id); ok {
+		if option, ok := b.orderAnswers.LoadAndDelete(id); ok {
 			closed.By, closed.Option = appwire.ClosedByApp, option.(string)
 		} else if option, ok := appOrderAnsweredElsewhere(store, id); ok {
 			closed.Option, answeredElsewhere = option, true

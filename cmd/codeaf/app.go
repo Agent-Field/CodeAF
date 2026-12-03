@@ -783,6 +783,8 @@ type appBackend struct {
 	// orderStore is the automations store standing orders are kept in
 	// (apporders.go); nil is standing orders off.
 	orderStore appOrderStore
+	// orderAnswers records which run verdicts were given in this backend.
+	orderAnswers sync.Map
 	// stopPhases puts the engine's phase news back the way it was, and
 	// stopProgress the factory runner's progress news (appfactory_progress.go).
 	stopPhases   func()

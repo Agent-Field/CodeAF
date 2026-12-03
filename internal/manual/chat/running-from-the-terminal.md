@@ -744,6 +744,8 @@ waiting for your Go at that moment it starts at once and its question goes away,
 because nobody is left being asked about an order that no longer asks. Trusting
 costs no Go: the count of Go's stays where it was. A paused order keeps its
 waiting run waiting until you answer it.
+When you answer **Go, and stop asking** elsewhere, the Inbox closes that
+run's question with a receipt that says "Went ahead, and stopped asking".
 
 To undo it, set the order's trust back to asks first, or say Not right on a run:
 it asks before every run again and counts its Go's from nothing. A reminder, or
