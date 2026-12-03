@@ -68,7 +68,15 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 		if clock == nil {
 			clock = time.Now
 		}
-		rp, err := afirun.OpenReplay(d.Store, d.ReplayPath, d.CassettePath, clock)
+		// The recorded answers are booked at the host route's price when it
+		// has one, so a replay's spend reads like the real brain's would.
+		rates := triage.Recorded()
+		if p, ok := d.Completer.(afiPricer); ok {
+			if r, err := p.triageRates(context.Background()); err == nil {
+				rates = r
+			}
+		}
+		rp, err := afirun.OpenReplay(d.Store, d.ReplayPath, d.CassettePath, clock, rates)
 		if err != nil {
 			log.Printf("afi brain: replay: the fixture could not be read")
 			return nil, nil
