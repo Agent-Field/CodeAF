@@ -50,6 +50,11 @@ const (
 	RoleInsightViews        = "insight_views"
 	RoleInsightFactoryRead  = "insight_factory_read"
 	RoleInsightFactoryScout = "insight_factory_scout"
+	// RoleAfi is Afi's brain: the calls that read what arrives for the
+	// person. settings.models.set takes pins.afi as the other errand pins,
+	// and refuses a model with no published price, because every brain call
+	// is priced before it is sent. Auto never picks it.
+	RoleAfi = "afi"
 
 	// WarnPinNotAllowed is a role pinned to a model the allowed models no
 	// longer admit: the pin is kept, and the role runs on Auto until the
@@ -390,6 +395,9 @@ type TaskModelPinsWire struct {
 	InsightViews        *ModelRef `json:"insight_views,omitempty" nullable:"true"`
 	InsightFactoryRead  *ModelRef `json:"insight_factory_read,omitempty" nullable:"true"`
 	InsightFactoryScout *ModelRef `json:"insight_factory_scout,omitempty" nullable:"true"`
+	// Afi is Afi's brain ([RoleAfi]); a model with no published price is
+	// refused, and null gives the role back to its ladder.
+	Afi *ModelRef `json:"afi,omitempty" nullable:"true"`
 }
 
 // TaskModelsResult is settings.models.get's and settings.models.set's answer.
@@ -556,12 +564,12 @@ func decodeTaskModelsPatch(raw json.RawMessage) (TaskModelsPatch, error) {
 		case "pins":
 			var pins map[string]json.RawMessage
 			if json.Unmarshal(value, &pins) != nil || pins == nil {
-				return patch, Errorf(CodeBadParams, "pins is {worker?, planner?, checker?, auxiliary?, %s? …}", strings.Join(InsightRoleKeys, "?, "))
+				return patch, Errorf(CodeBadParams, "pins is {worker?, planner?, checker?, auxiliary?, afi?, %s? …}", strings.Join(InsightRoleKeys, "?, "))
 			}
 			patch.Pins = map[string]*ModelRef{}
 			for role, pin := range pins {
-				if !taskModelRole(role) && role != RoleAuxiliary && !slices.Contains(InsightRoleKeys, role) {
-					return patch, Errorf(CodeBadParams, "pins: %q is not a role · worker, planner, checker, auxiliary or %s", role, strings.Join(InsightRoleKeys, ", "))
+				if !taskModelRole(role) && role != RoleAuxiliary && role != RoleAfi && !slices.Contains(InsightRoleKeys, role) {
+					return patch, Errorf(CodeBadParams, "pins: %q is not a role · worker, planner, checker, auxiliary, afi or %s", role, strings.Join(InsightRoleKeys, ", "))
 				}
 				if string(pin) == "null" {
 					patch.Pins[role] = nil

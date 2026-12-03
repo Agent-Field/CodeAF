@@ -311,7 +311,7 @@ func (b *appBackend) SetTaskModels(p appwire.TaskModelsPatch) (appwire.TaskModel
 	if p.Pins != nil {
 		change.Pins = map[crewroute.Seat]*config.CrewPin{}
 		for role, ref := range p.Pins {
-			if slices.Contains(appwire.InsightRoleKeys, role) {
+			if slices.Contains(appwire.InsightRoleKeys, role) || role == appwire.RoleAfi {
 				if change.RolePins == nil {
 					change.RolePins = map[roles.Role]*config.CrewPin{}
 				}

@@ -42,6 +42,12 @@ func afiModelFor(settings config.Config) (string, error) {
 	return factoryRoleModel(settings, roles.RoleAfi)
 }
 
+// afiPinned says the role pins row binds the afi role to a model.
+func afiPinned(profileDir string) bool {
+	pins, err := config.ParseModelRoles(config.ModelRolesAt(profileDir))
+	return err == nil && strings.TrimSpace(pins[string(roles.RoleAfi)]) != ""
+}
+
 // afiModelNow is the model the brain's next call resolves to, read from the
 // settings file alone (no provider, no price), for afi.brain.status; "" when
 // it can't be read.
