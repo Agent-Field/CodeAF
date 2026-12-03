@@ -127,6 +127,18 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 			d.Notes = append(d.Notes, "matched by its identifying "+kinds.Identity(d.Kind))
 		}
 	}
+	if d.Filed {
+		// §14.8: a record is filed only when nothing shows a decision on
+		// it is pending; kept open, it asks nothing new.
+		why, err := memory.DecisionPending(ctx, r.d.Store, p.scope, d.Kind)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			d.Close, d.CloseReason, d.Filed = "", "", false
+			d.Notes = append(d.Notes, "kept open: "+why)
+		}
+	}
 	target, err := p.target(ctx, d, sig)
 	if err != nil {
 		return err
