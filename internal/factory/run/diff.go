@@ -280,7 +280,7 @@ func claimsMoved(prev, cur []factory.Claim) []factory.Claim {
 	for _, cl := range cur {
 		held := false
 		for _, p := range prev {
-			if p == cl {
+			if p.Same(cl) {
 				held = true
 				break
 			}

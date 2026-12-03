@@ -720,7 +720,7 @@ func CarriedHolds(it Item, cl Claim) bool {
 		}
 		cwd := a.Checks[k].Cwd
 		for _, later := range it.Stream.Phases[j+1:] {
-			if later.Name != c.By || later.Round != c.ByRound || later.Result == nil || !slices.Contains(later.Result.Claims, cl) {
+			if later.Name != c.By || later.Round != c.ByRound || later.Result == nil || !slices.ContainsFunc(later.Result.Claims, cl.Same) {
 				continue
 			}
 			if slices.ContainsFunc(checkReceipts(later.Result.Notes), func(r checkReceipt) bool {
