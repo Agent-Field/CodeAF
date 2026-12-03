@@ -1,9 +1,13 @@
 package run
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/brain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
 // refundJSON is the Dot week's refund, as the cassette records it: the next
@@ -26,5 +30,52 @@ func TestStepCarriesTheModelsNextStep(t *testing.T) {
 	}
 	if ts[0].Next.Owner != "@aircanada" || ts[0].Next.Step != "Air Canada confirms the refund" || ts[0].State != ab.StateWaitingOthers {
 		t.Fatalf("refund next %+v state %s, want waiting on @aircanada", ts[0].Next, ts[0].State)
+	}
+}
+
+// travelJSON is a travel thread keyed by the subject's first word.
+func travelJSON(key, title string) string {
+	return `{"kind":"travel","needs_you":false,"noise":false,"importance":1,"topic":{"key":"` + key + `","title":"` + title + `","match":null},"facts":[],"confidence":0.9}`
+}
+
+// A MOVE THE PERSON MADE IN THE DESK IS THE MOVE THE RUNNER FOLLOWS: the
+// brain records it and placement reads it back, by the sender's address
+// even when the mail names them "Name <address>".
+func TestStepPlacesByTheMoveThePersonMade(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	b := brain.New(brain.Deps{Store: g.st, Now: func() time.Time { return g.now }})
+	flights, err := g.st.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Class: ab.ClassCollection,
+		Key: "channel:flights", Title: "flights", Origin: ab.OriginAuto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// #travel is the area's channel, so only the learned move can send the
+	// next booking to #flights.
+	if _, err := g.st.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Class: ab.ClassCollection,
+		Key: "channel:travel", Title: "travel", Origin: ab.OriginAuto}); err != nil {
+		t.Fatal(err)
+	}
+	g.model.answers["Booking AAA111"] = travelJSON("booking:AAA111", "Boston trip")
+	g.model.answers["Booking BBB222"] = travelJSON("booking:BBB222", "Denver trip")
+	first := mail("m-aaa", "Booking AAA111", "Your trip.", nil, t0)
+	first.Actors = []string{"Air Canada <info@aircanada.example>"}
+	g.src.push(first)
+	g.step()
+	ts := g.openThreads()
+	if len(ts) != 1 {
+		t.Fatalf("threads = %+v", ts)
+	}
+	if _, err := b.ThreadAct(ctx, ab.ScopePersonal, wire.ThreadActParams{ID: ts[0].ID, Rev: ts[0].Rev, Act: "move", Channel: flights.ID}); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(time.Hour)
+	second := mail("m-bbb", "Booking BBB222", "Another trip.", nil, g.now)
+	second.Actors = []string{"AIR CANADA <Info@AirCanada.example>"}
+	g.src.push(second)
+	g.step()
+	got, err := g.st.FindOpenByKey(ctx, ab.ScopePersonal, "booking:BBB222")
+	if err != nil || got.Channel != flights.ID {
+		t.Fatalf("second booking lives in %q (%v), want #flights by the learned move", got.Channel, err)
 	}
 }

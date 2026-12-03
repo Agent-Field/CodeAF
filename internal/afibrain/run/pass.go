@@ -25,7 +25,7 @@ const (
 	// ActionThreadMove is the person moving a thread to a channel. Its
 	// policies' Match holds "kind", "channel" and "actor" or "domain"; they
 	// are the learned moves placement follows.
-	ActionThreadMove = "thread_move"
+	ActionThreadMove = channels.ActionThreadMove
 )
 
 // groupMoving is the home chat's "Moving" group (wire.HomeItem.Group:
@@ -316,16 +316,8 @@ func (p *pass) loadChannels(ctx context.Context) error {
 		}
 		p.chans = append(p.chans, info)
 	}
-	pols, err := st.PoliciesFor(ctx, p.scope, ActionThreadMove)
-	if err != nil {
+	if p.moves, err = channels.LearnedMoves(ctx, st, p.scope); err != nil {
 		return err
-	}
-	p.moves = p.moves[:0]
-	for _, pol := range pols {
-		m := channels.LearnedMove{Kind: ab.Kind(pol.Match["kind"]), Actor: pol.Match["actor"], Domain: pol.Match["domain"], ChannelID: pol.Match["channel"]}
-		if m.ChannelID != "" && m.Kind != "" {
-			p.moves = append(p.moves, m)
-		}
 	}
 	p.loaded = true
 	return nil
@@ -335,12 +327,8 @@ func (p *pass) loadChannels(ctx context.Context) error {
 func actorAddresses(actors []string) []string {
 	out := make([]string, 0, len(actors))
 	for _, a := range actors {
-		a = strings.TrimSpace(a)
-		if i := strings.LastIndex(a, "<"); i >= 0 {
-			a = strings.TrimSuffix(strings.TrimSpace(a[i+1:]), ">")
-		}
-		if a != "" {
-			out = append(out, strings.ToLower(a))
+		if a = channels.ActorAddress(a); a != "" {
+			out = append(out, a)
 		}
 	}
 	return out
