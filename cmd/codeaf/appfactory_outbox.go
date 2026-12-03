@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
 
@@ -112,7 +113,7 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 	}
 	if !o.started {
 		o.started = true
-		go o.loop()
+		guard.Go("app/factory outbox", o.loop)
 	}
 	return item, nil
 }
@@ -122,16 +123,30 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 func (o *appFactoryOutbox) resume(items []appwire.FactoryOutboxItem) {
 	for _, it := range items {
 		if it.State == "waiting" {
-			o.mu.Lock()
-			start := !o.started
-			o.started = true
-			o.mu.Unlock()
-			if start {
-				go o.loop()
+			if o.claimLoop() {
+				guard.Go("app/factory outbox", o.loop)
 			}
 			return
 		}
 	}
+}
+
+// claimLoop says whether the caller is the one to start the sending loop, and
+// marks it started. The lock is released from a defer so a panic a guard
+// absorbs cannot leave the outbox locked.
+func (o *appFactoryOutbox) claimLoop() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	start := !o.started
+	o.started = true
+	return start
+}
+
+// releaseLoop marks the sending loop as ended, so the next reply starts it again.
+func (o *appFactoryOutbox) releaseLoop() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.started = false
 }
 
 func (o *appFactoryOutbox) read() ([]appwire.FactoryOutboxItem, error) {
@@ -177,9 +192,7 @@ func (o *appFactoryOutbox) loop() {
 			return
 		}
 		if waiting := o.flush(context.Background()); !waiting {
-			o.mu.Lock()
-			o.started = false
-			o.mu.Unlock()
+			o.releaseLoop()
 			return
 		}
 	}
