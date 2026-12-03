@@ -71,6 +71,12 @@ func TestInsertSignalRedactsAndCapsBody(t *testing.T) {
 	if len(got.Body) > ab.MaxSignalBody {
 		t.Fatalf("body %d bytes, cap %d", len(got.Body), ab.MaxSignalBody)
 	}
+	withHeader := mailSignal("m2h", "1")
+	withHeader.Headers = map[string]string{"List-Unsubscribe": "<https://shop.example/u?token=Zx9Q8w7E6r5T4y3U>"}
+	h, _, err := s.InsertSignal(ctx, withHeader)
+	if err != nil || strings.Contains(h.Headers["List-Unsubscribe"], "Zx9Q8w7E6r5T4y3U") || h.Headers["List-Unsubscribe"] == "" {
+		t.Fatalf("header kept a token: %v %v", h.Headers, err)
+	}
 	read, err := s.GetSignal(ctx, ab.ScopePersonal, got.ID)
 	if err != nil || read.Body != got.Body {
 		t.Fatalf("stored body differs: err=%v", err)
@@ -191,12 +197,20 @@ func TestIngestBatchRefusesAnotherScopeOrSource(t *testing.T) {
 	if _, err := s.IngestBatch(ctx, ab.ScopePersonal, ab.SourceGmail, []ab.Signal{foreign}, "x"); !errors.Is(err, ab.ErrScopeWall) {
 		t.Fatalf("a signal from another space joined the batch: %v", err)
 	}
+	padded := mailSignal("c3", "1")
+	padded.Source = " gmail "
+	if _, err := s.IngestBatch(ctx, ab.ScopePersonal, " gmail ", []ab.Signal{padded}, "y"); err != nil {
+		t.Fatalf("padded source name: %v", err)
+	}
+	if c, _ := s.Cursor(ctx, ab.SourceGmail, ab.ScopePersonal); c != "y" {
+		t.Fatalf("cursor stored under an untrimmed source: %q", c)
+	}
 	cal := mailSignal("c2", "1")
 	cal.Source = ab.SourceCalendar
 	if _, err := s.IngestBatch(ctx, ab.ScopePersonal, ab.SourceGmail, []ab.Signal{cal}, "x"); err == nil {
 		t.Fatal("a calendar signal joined a gmail batch")
 	}
-	if c, _ := s.Cursor(ctx, ab.SourceGmail, ab.ScopePersonal); c != "" {
+	if c, _ := s.Cursor(ctx, ab.SourceGmail, ab.ScopePersonal); c != "y" {
 		t.Fatalf("cursor moved to %q", c)
 	}
 }

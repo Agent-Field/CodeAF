@@ -53,7 +53,7 @@ func (s *Store) insertSignal(ctx context.Context, tx *sql.Tx, sig ab.Signal) (ab
 		return ab.Signal{}, false, errors.New("afibrain: a signal needs a source and an external id")
 	}
 	idem := storedIdem(sig.Scope, sig)
-	existing, err := scanSignal(tx.QueryRowContext(ctx, `SELECT `+signalColumns+` FROM signals WHERE idem_key = ?`, idem))
+	existing, err := scanSignal(tx.QueryRowContext(ctx, `SELECT `+signalColumns+` FROM signals WHERE idem_key = ? AND scope = ?`, idem, string(sig.Scope)))
 	switch {
 	case err == nil:
 		return existing, false, nil
@@ -70,6 +70,13 @@ func (s *Store) insertSignal(ctx context.Context, tx *sql.Tx, sig ab.Signal) (ab
 	sig.OccurredAt, sig.ReceivedAt = fromMS(ms(sig.OccurredAt)), fromMS(ms(sig.ReceivedAt))
 	sig.Body = capBytes(Redact(sig.Body), ab.MaxSignalBody)
 	sig.Subject = Redact(sig.Subject)
+	if len(sig.Headers) > 0 {
+		headers := make(map[string]string, len(sig.Headers))
+		for k, v := range sig.Headers {
+			headers[k] = Redact(v)
+		}
+		sig.Headers = headers
+	}
 	actors, links, headers, err := signalJSON(sig)
 	if err != nil {
 		return ab.Signal{}, false, err
@@ -196,7 +203,7 @@ func (s *Store) SignalsByThread(ctx context.Context, scope ab.Scope, threadKey s
 // Cursor is a source's stored poll cursor in a scope, or "".
 func (s *Store) Cursor(ctx context.Context, source string, scope ab.Scope) (string, error) {
 	var c string
-	err := s.db.QueryRowContext(ctx, `SELECT cursor FROM cursors WHERE source = ? AND scope = ?`, source, string(scope)).Scan(&c)
+	err := s.db.QueryRowContext(ctx, `SELECT cursor FROM cursors WHERE source = ? AND scope = ?`, strings.TrimSpace(source), string(scope)).Scan(&c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -210,7 +217,8 @@ func (s *Store) SetCursor(ctx context.Context, source string, scope ab.Scope, cu
 }
 
 func (s *Store) setCursor(ctx context.Context, tx *sql.Tx, source string, scope ab.Scope, cursor string) error {
-	if !scope.Valid() || strings.TrimSpace(source) == "" {
+	source = strings.TrimSpace(source)
+	if !scope.Valid() || source == "" {
 		return errors.New("afibrain: a cursor needs a source and a scope")
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO cursors (source, scope, cursor, updated_at) VALUES (?,?,?,?)
@@ -226,8 +234,9 @@ func (s *Store) setCursor(ctx context.Context, tx *sql.Tx, source string, scope 
 // source, refuses the whole batch. It returns the newly inserted signals
 // (replays are skipped).
 func (s *Store) IngestBatch(ctx context.Context, scope ab.Scope, source string, signals []ab.Signal, nextCursor string) ([]ab.Signal, error) {
-	if !scope.Valid() {
-		return nil, errors.New("afibrain: a batch needs a scope")
+	source = strings.TrimSpace(source)
+	if !scope.Valid() || source == "" {
+		return nil, errors.New("afibrain: a batch needs a scope and a source")
 	}
 	var fresh []ab.Signal
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -236,7 +245,7 @@ func (s *Store) IngestBatch(ctx context.Context, scope ab.Scope, source string, 
 			if sig.Scope != "" && sig.Scope != scope {
 				return ab.ErrScopeWall
 			}
-			if sig.Source == "" {
+			if sig.Source = strings.TrimSpace(sig.Source); sig.Source == "" {
 				sig.Source = source
 			}
 			if sig.Source != source {
