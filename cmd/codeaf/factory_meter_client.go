@@ -178,7 +178,27 @@ func (c *factoryMeterClient) settle(items *store.Store, job int) error {
 	case state.State != api.FactoryGrantCapped:
 		return nil
 	case state.Limit == api.FactoryLimitRepo || state.Limit == api.FactoryLimitTeam || state.Limit == api.FactoryLimitOrg:
-		return factory.SpendCapStop{Limit: state.Limit, Words: state.Words}
+		return factory.SpendCapStop{Limit: state.Limit, Words: state.Words, QuoteUSD: state.QuoteUSD}
 	}
 	return errors.New(state.Words)
+}
+
+// capClear asks the door whether the repo, team and organization caps now
+// leave room for the quote a cap refused: the zero stop when they do, else
+// the cap still in the way. Nil (no door) is always clear.
+func (c *factoryMeterClient) capClear(ctx context.Context, it factory.Item, stop factory.SpendCapStop) (factory.SpendCapStop, error) {
+	if c == nil {
+		return factory.SpendCapStop{}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var state api.FactoryModelGrantState
+	check := api.FactoryCapCheck{Grant: factoryMeterGrant(it, "", ""), QuoteUSD: stop.QuoteUSD}
+	if err := c.do(ctx, http.MethodPost, api.FactoryCapCheckPath, check, &state); err != nil {
+		return factory.SpendCapStop{}, err
+	}
+	if state.State != api.FactoryGrantCapped {
+		return factory.SpendCapStop{}, nil
+	}
+	return factory.SpendCapStop{Limit: state.Limit, Words: state.Words, QuoteUSD: stop.QuoteUSD}, nil
 }

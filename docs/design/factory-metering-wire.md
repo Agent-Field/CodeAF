@@ -151,8 +151,12 @@ raise the budget or stop the job (`needs you`). When a repo, team or
 organization cap is the limit, the job pauses too: it asks the person who
 started it (`needs you`, a spending limit, question kind `spend_cap`) with the
 cap's sentence and "Carry on once the cap is raised, or stop?". Yes runs the
-step again, quoted against the cap as it then stands; no stops the job. Auto
-never answers it.
+step again only when the caps now leave room for the quote the door refused;
+while a cap is still in the way the job stays paused and asks again with that
+cap's sentence; no stops the job. Auto
+never answers it. The job's `needs_you` carries it as its `question`, kind
+`spend_cap`, options `yes` and `no`, with its own `id`; only the job's person
+may answer it.
 
 ## Runner routes (not for the desk)
 
@@ -167,6 +171,12 @@ use a sign-in.
 - `GET /v1/factory/model-access/{job}` returns
   `{"job","state":"open"|"capped","words","limit","spent_usd","node_spent_usd","budget_usd"}`.
 - `DELETE /v1/factory/model-access/{job}` ends the grant.
+- `POST /v1/factory/model-access/check` asks, before a yes at a cap runs the
+  step again, whether the repo, team and organization caps leave room for a
+  quote: body `{"grant": {…}, "quote_usd"}`, answer
+  `{"job","state":"open"|"capped","words","limit","quote_usd"}`. The job's own
+  budget is not part of it. The grant state's `quote_usd` is the quote of the
+  call the door refused when it capped the grant.
 
 The server keeps each grant in the Factory store with its expiry, whether a
 limit capped it, and the hashes of the job accesses minted for it (never the

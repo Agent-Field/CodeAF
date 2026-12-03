@@ -329,6 +329,13 @@ func needsYou(it factory.Item) *NeedsYou {
 	if asked == factory.NeedsQuestion || asked == factory.NeedsOutOfAttempts || asked == factory.NeedsRunnerOffline {
 		ny.Question = needsQuestion(it)
 	}
+	// A REPO, TEAM OR ORGANIZATION MONTHLY CAP IS A REAL QUESTION, kind
+	// spend_cap, answered yes or no by the job's person only: the desk answers
+	// its own id, not the bare q<number> of whichever question is open.
+	if it.QKind == factory.QKindSpendCap {
+		ny.Question = needsQuestion(it)
+		ny.Question.Kind = factory.QKindSpendCap
+	}
 	switch asked {
 	case factory.NeedsApprovePlan:
 		ny.BackTo, _ = factory.PlanSendsBack(it)

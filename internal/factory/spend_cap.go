@@ -12,10 +12,16 @@ const SpendCapAsk = " · Carry on once the cap is raised, or stop?"
 
 // SpendCapStop is a step the organization's model door stopped at a repo, team
 // or organization monthly cap. Limit is the cap's kind (repo, team or org) and
-// Words the door's sentence naming it. The floor pauses the job and asks
-// rather than failing the step.
+// Words the door's sentence naming it. QuoteUSD is the quote of the call the
+// door refused (0 when a billed call passed the cap): a yes runs the step
+// again only once the caps leave room for it. The floor pauses the job and
+// asks rather than failing the step.
 type SpendCapStop struct {
 	Limit, Words string
+	QuoteUSD     float64
 }
+
+// SpendCapStill is the line a yes gets while a cap is still in the way.
+const SpendCapStill = "Still paused: "
 
 func (e SpendCapStop) Error() string { return e.Words }
