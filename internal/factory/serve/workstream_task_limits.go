@@ -230,6 +230,11 @@ func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPau
 // isLimitAsk is whether ask is a pause's.
 func isLimitAsk(ask factory.TaskAsk) bool { return strings.HasPrefix(ask.ID, limitAskPrefix) }
 
+// isProjectCapAsk is whether ask is a pause at the project's monthly limit.
+func isProjectCapAsk(ask factory.TaskAsk) bool {
+	return strings.HasPrefix(ask.ID, limitAskPrefix+pauseProjectMonthlyBudget+"_")
+}
+
 // keepGoingWords is what Afi is told when a person answers Keep going.
 func keepGoingWords(t factory.WorkstreamTask, ask factory.TaskAsk, who, text string) string {
 	// An answer in their own words (Tell it…) is what Afi carries on with;

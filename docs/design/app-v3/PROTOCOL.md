@@ -1715,7 +1715,8 @@ receipts have no `split`.
 Hello `project_at_cap_choice` adds an optional `at_cap_behavior` to a
 project's `limits.scope_set`: `pause` (stop new paid work, the default),
 `ask` (paid work stops until someone who can change the project answers
-Keep going on its limit Ask, which lets it go on until the month ends) or
+Keep going on its limit Ask, or sends `approve_past_limit: true` with the
+cap, which lets it go on until the month ends) or
 `continue` (paid work goes on; the project's spending change is pushed once
 a month when it passes the limit, and the receipt reads `at_limit`). The
 project receipt's `at_cap_behavior` is the saved choice, and

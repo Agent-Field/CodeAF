@@ -928,7 +928,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// A project that asks its owner at its monthly limit: Keep going from
 	// someone who can change it lets paid work go on this month.
-	if limit && body.Option == limitKeepGoing && strings.HasPrefix(asked.ID, limitAskPrefix+pauseProjectMonthlyBudget+"_") {
+	if limit && body.Option == limitKeepGoing && isProjectCapAsk(asked) {
 		if h.failed(w, h.approvePastLimit(r, ws, v)) {
 			return
 		}

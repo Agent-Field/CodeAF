@@ -8,6 +8,9 @@ type ScopeLimitPut struct {
 	// AtCapBehavior is a project's choice at its limit (pause, ask or
 	// continue); absent keeps it. The organization and a crew always pause.
 	AtCapBehavior *string `json:"at_cap_behavior,omitempty"`
+	// ApprovePastLimit is a project that asks at its limit told Keep going
+	// by someone who can change it: paid work goes on until the month ends.
+	ApprovePastLimit bool `json:"approve_past_limit,omitempty"`
 }
 
 // ScopeLimit reports current UTC calendar-month spending policy.

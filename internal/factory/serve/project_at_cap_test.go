@@ -10,7 +10,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
-// AT 100% (D2-P11): a project's monthly limit says what happens when it is
+// At 100% (D2-P11): a project's monthly limit says what happens when it is
 // reached. Stop new paid work stays the default; Ask the owner first pauses
 // until someone who can change the project says Keep going, which lets paid
 // work past the limit for the rest of that month; Keep going and tell me
@@ -97,6 +97,24 @@ func TestProjectAtCapChoiceStopsAsksOrKeepsGoing(t *testing.T) {
 	o.do(t, "santosh", "GET", path+"/limits", -1, nil, 200, &limit)
 	if !limit.PastLimitApproved {
 		t.Fatalf("receipt does not say the owner let it go on: %+v", limit)
+	}
+
+	// Next month asks again; the owner may say Keep going from the limit
+	// itself, for a chat or a job that has no task to ask on.
+	reset, err := time.Parse(time.RFC3339, limit.ResetAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.now = reset
+	o.do(t, "santosh", "POST", path+"/spend", -1, map[string]any{"usd": 0.12}, 200, nil)
+	if ok, _ := canTalk(); ok {
+		t.Fatal("last month's Keep going carried into this month")
+	}
+	o.do(t, "santosh", "GET", path+"/limits", -1, nil, 200, &limit)
+	approve := map[string]any{"month": limit.Month, "limit_usd": 0.10, "approve_past_limit": true}
+	o.do(t, "abir", "PUT", path+"/limits", limit.Rev, approve, 200, &limit)
+	if ok, _ := canTalk(); !ok || !limit.PastLimitApproved {
+		t.Fatalf("the owner's Keep going on the limit = %+v", limit)
 	}
 
 }

@@ -126,10 +126,11 @@ func (ws OrgWorkstream) AtCapChoice() string {
 	return ws.AtCapBehavior
 }
 
-// ValidAtCap is whether choice is one of the three.
-func ValidAtCap(choice string) bool {
-	return choice == AtCapPause || choice == AtCapAsk || choice == AtCapContinue
-}
+// AtCapChoices are the three, in the order they are offered.
+var AtCapChoices = []string{AtCapPause, AtCapAsk, AtCapContinue}
+
+// ValidAtCap is whether choice is one of AtCapChoices.
+func ValidAtCap(choice string) bool { return slices.Contains(AtCapChoices, choice) }
 
 // OrgWorkstreams are every organization workstream, by id.
 type OrgWorkstreams map[string]OrgWorkstream

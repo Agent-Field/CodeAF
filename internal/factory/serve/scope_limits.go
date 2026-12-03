@@ -5,12 +5,16 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
+
+// scopeMonth is how a UTC calendar month is written ("2026-12").
+const scopeMonth = "2006-01"
 
 var errProjectMonthlyCap = errors.New("This project has reached its monthly spending cap.")
 
@@ -32,6 +36,7 @@ func (h *Handler) readScopeLimitWrite(w http.ResponseWriter, r *http.Request, no
 		LimitUSD        json.RawMessage `json:"limit_usd"`
 		AlertThresholds *[]int          `json:"alert_thresholds"`
 		AtCapBehavior   *string         `json:"at_cap_behavior"`
+		ApprovePast     bool            `json:"approve_past_limit"`
 	}
 	if !h.decode(w, r, &body, false) {
 		return change, 0, false
@@ -41,7 +46,7 @@ func (h *Handler) readScopeLimitWrite(w http.ResponseWriter, r *http.Request, no
 		if !ok {
 			return change, 0, false
 		}
-		if body.Month != now.Format("2006-01") {
+		if body.Month != now.Format(scopeMonth) {
 			h.fail(w, http.StatusPreconditionFailed, "read the cap for the current UTC month")
 			return change, 0, false
 		}
@@ -65,17 +70,28 @@ func (h *Handler) readScopeLimitWrite(w http.ResponseWriter, r *http.Request, no
 		}
 	}
 	if body.AtCapBehavior != nil && (!guarded || !factory.ValidAtCap(*body.AtCapBehavior)) {
-		h.fail(w, http.StatusUnprocessableEntity, "at_cap_behavior must be pause, ask or continue, on a revisioned cap")
+		h.fail(w, http.StatusUnprocessableEntity, "at_cap_behavior must be one of "+strings.Join(factory.AtCapChoices, ", ")+", on a revisioned cap")
 		return change, 0, false
 	}
 	change.LimitUSD = roundedScopeLimit(change.LimitUSD)
 	change.AlertThresholds = body.AlertThresholds
 	change.AtCapBehavior = body.AtCapBehavior
+	change.ApprovePastLimit = body.ApprovePast
 	return change, rev, true
 }
 
+// projectOnlyRefused refuses, on the organization's or a crew's limit, the
+// fields only a project's limit keeps.
+func (h *Handler) projectOnlyRefused(w http.ResponseWriter, change api.ScopeLimitPut) bool {
+	if change.AtCapBehavior == nil && !change.ApprovePastLimit {
+		return false
+	}
+	h.fail(w, http.StatusUnprocessableEntity, "at_cap_behavior and approve_past_limit are a project's")
+	return true
+}
+
 func (h *Handler) scopeMonthOK(w http.ResponseWriter, r *http.Request, now time.Time) bool {
-	if month := r.URL.Query().Get("month"); month != "" && month != now.Format("2006-01") {
+	if month := r.URL.Query().Get("month"); month != "" && month != now.Format(scopeMonth) {
 		h.fail(w, http.StatusUnprocessableEntity, "only the current UTC month is available")
 		return false
 	}
@@ -97,6 +113,14 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		choice := ws.AtCapChoice()
+		if change.AtCapBehavior != nil {
+			choice = *change.AtCapBehavior
+		}
+		if change.ApprovePastLimit && choice != factory.AtCapAsk {
+			h.fail(w, http.StatusUnprocessableEntity, "approve_past_limit is for a project that asks at its limit")
+			return
+		}
 		_, saved, err := h.editPart(ws.ID, viewer, func(cur *factory.OrgWorkstream, _ factory.OrgWorkstreams) (bool, error) {
 			if cur.Rev != rev {
 				return false, errWorkstreamStale
@@ -107,6 +131,9 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 			}
 			if change.AtCapBehavior != nil {
 				cur.AtCapBehavior = *change.AtCapBehavior
+			}
+			if change.ApprovePastLimit {
+				cur.PastLimitApprovedMonth = now.Format(scopeMonth)
 			}
 			return true, nil
 		})
@@ -200,7 +227,7 @@ func (h *Handler) checkProjectMonthlyCap(id string, pending float64) error {
 		h.tellPastLimit(ws, now)
 		return nil
 	case factory.AtCapAsk:
-		if ws.PastLimitApprovedMonth == now.Format("2006-01") {
+		if ws.PastLimitApprovedMonth == now.Format(scopeMonth) {
 			return nil
 		}
 		return errProjectMonthlyCapAsk
@@ -212,7 +239,7 @@ func (h *Handler) checkProjectMonthlyCap(id string, pending float64) error {
 // that its paid work went on past its monthly limit: the project's spending
 // changes, so a desk reading its receipt shows it past the limit.
 func (h *Handler) tellPastLimit(ws factory.OrgWorkstream, now time.Time) {
-	if _, told := h.pastLimitTold.LoadOrStore(ws.ID+"/"+now.Format("2006-01"), true); told {
+	if _, told := h.pastLimitTold.LoadOrStore(ws.ID+"/"+now.Format(scopeMonth), true); told {
 		return
 	}
 	_ = h.publishWorkstreamPart(ws, api.PartSpend, "", "", ws.Rev, false)
@@ -225,7 +252,7 @@ func (h *Handler) approvePastLimit(r *http.Request, ws factory.OrgWorkstream, v 
 	if ws.AtCapChoice() != factory.AtCapAsk || v.Agent != nil || isBotCall(r) || !v.canWrite(ws) {
 		return nil
 	}
-	month := h.clock().UTC().Format("2006-01")
+	month := h.clock().UTC().Format(scopeMonth)
 	_, saved, err := h.editPart(ws.ID, v, func(cur *factory.OrgWorkstream, _ factory.OrgWorkstreams) (bool, error) {
 		if cur.AtCapChoice() != factory.AtCapAsk || cur.PastLimitApprovedMonth == month {
 			return false, nil

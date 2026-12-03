@@ -330,6 +330,7 @@ On an organization’s server, a standard Afi task run is **paused with a questi
 
 - **Spending:** past the task's cap, the question reads "Afi has spent $0.61 on this · keep going?". The cap is the workstream's **Start without asking** amount when one is set, and **$0.50** otherwise.
 - **The workstream's budget**, once it is spent. This is checked before the run spends anything and every few seconds while it runs; raise the budget first, or Afi pauses again.
+- **The project's monthly limit**, as its **At 100%** choice says. **Stop new paid work** (the default) pauses the run; Keep going checks the limit again, so raise it first. **Ask the owner first** pauses it too ("This project asks its owner at its monthly limit…"), and Keep going from someone who can change the project lets paid work go on until the month ends; they can also say Keep going from the project's monthly budget in People and rules, which covers chats and Factory jobs. **Keep going and tell me** never pauses; the project's spending shows it past the limit.
 - **Steps:** at 60 tool calls.
 - **Time:** at 15 minutes.
 
