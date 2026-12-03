@@ -216,3 +216,23 @@ func TestWithAtBackdatesCreatedAndFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestUserFactWithoutValidFromStillWins(t *testing.T) {
+	ctx := context.Background()
+	s, now := clockTest(t)
+	tp := newTrip(t, s, ab.ScopePersonal, "booking:QX7")
+	u, err := s.SetFact(ctx, ab.ScopePersonal, tp.ID, tp.Rev, FactInput{Slot: "return", Value: "UA902", Origin: ab.OriginUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := now.Add(-48 * time.Hour)
+	kept, err := s.SetFact(ctx, ab.ScopePersonal, tp.ID, u.Rev, FactInput{Slot: "return", Value: "AC342", ValidFrom: &older})
+	if err != nil || kept.Changed || !kept.KeptUser {
+		t.Fatalf("an older inferred fact beat the person's: %+v %v", kept, err)
+	}
+	newer := now.Add(time.Hour)
+	won, err := s.SetFact(ctx, ab.ScopePersonal, tp.ID, u.Rev, FactInput{Slot: "return", Value: "DL40", ValidFrom: &newer})
+	if err != nil || !won.Changed {
+		t.Fatalf("a fact valid after the person said it must win: %+v %v", won, err)
+	}
+}

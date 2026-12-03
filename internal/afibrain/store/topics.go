@@ -463,7 +463,8 @@ func (s *Store) ListTopics(ctx context.Context, scope ab.Scope, f ListFilter) ([
 // created) is fixed, and derived parts (facts, members, asks, post counters,
 // fact/seen revisions) are owned by their own methods, so fn's edits to them
 // are dropped; a thread's channel moves only through AddMember and
-// RemoveMember, and a channel's name is fixed. A state change goes through afibrain.Transition and is logged;
+// RemoveMember. Renaming a channel (its Title) renames its unique name
+// (ErrChannelNameTaken when taken). A state change goes through afibrain.Transition and is logged;
 // entering a terminal state sets ClosedAt and closes the Topic's open Asks
 // silently. ArchivedAt follows afibrain.ArchiveAt and is never set by fn.
 // Reopening a resolved Topic is ReopenTopic's job.
@@ -507,9 +508,13 @@ func (s *Store) mutateTopic(ctx context.Context, scope ab.Scope, id string, expe
 			return err
 		}
 		if t.ID != old.ID || t.Scope != old.Scope || t.Owner != old.Owner || t.Kind != old.Kind ||
-			t.Class != old.Class || t.Key != old.Key || !t.CreatedAt.Equal(old.CreatedAt) ||
-			(t.Class == ab.ClassCollection && t.Title != old.Title) {
+			t.Class != old.Class || t.Key != old.Key || !t.CreatedAt.Equal(old.CreatedAt) {
 			return errors.New("afibrain: a topic's identity cannot change")
+		}
+		if t.Class == ab.ClassCollection && t.Title != old.Title {
+			if err := tpRenameChannel(ctx, tx, &t); err != nil {
+				return err
+			}
 		}
 		t.Facts, t.Collections, t.Asks, t.NeedsYou = old.Facts, old.Collections, old.Asks, old.NeedsYou
 		t.LastPostSeq, t.LastPostAt, t.FactRev, t.SeenSeq = old.LastPostSeq, old.LastPostAt, old.FactRev, old.SeenSeq
@@ -565,9 +570,33 @@ func (s *Store) mutateTopic(ctx context.Context, scope ab.Scope, id string, expe
 	return s.GetTopic(ctx, scope, id)
 }
 
+// tpRenameChannel renames a channel: its title becomes its new unique name.
+func tpRenameChannel(ctx context.Context, q tpQuerier, t *ab.Topic) error {
+	name := ab.ChannelName(t.Title)
+	if name == "" {
+		return fmt.Errorf("afibrain: a channel name is one lowercase word, not %q", t.Title)
+	}
+	t.Title = name
+	_, err := q.ExecContext(ctx, `UPDATE topics SET name = ? WHERE id = ? AND scope = ?`, name, t.ID, string(t.Scope))
+	return tpUniqueErr(err)
+}
+
 // fromPerson reports whether a fact came from the person (typed, or their
 // answer to an Ask), which outranks what Afi inferred.
 func fromPerson(origin string) bool { return origin == ab.OriginUser || origin == ab.OriginAnswer }
+
+// validAfter reports whether a proposed fact became true after an existing
+// one did. A fact without ValidFrom counts as true from when Afi recorded it.
+func validAfter(in FactInput, old ab.Fact) bool {
+	if in.ValidFrom == nil {
+		return false
+	}
+	since := old.RecordedAt
+	if old.ValidFrom != nil {
+		since = *old.ValidFrom
+	}
+	return in.ValidFrom.After(since)
+}
 
 // SetFact puts a value in one of the Topic's slots under the Topic's expected
 // revision.
@@ -580,8 +609,9 @@ func fromPerson(origin string) bool { return origin == ab.OriginUser || origin =
 //     recomposed from current facts only.
 //   - The person wins: a fact the person gave (origin user or answer) is
 //     superseded only by another fact from the person, or by one whose
-//     ValidFrom is later than the person's (the world moved on since they said
-//     it). Otherwise the person's value is kept (KeptUser, Changed false).
+//     ValidFrom is later than the person's (their ValidFrom, else when they
+//     said it): the world moved on since. Otherwise the person's value is
+//     kept (KeptUser, Changed false).
 func (s *Store) SetFact(ctx context.Context, scope ab.Scope, topicID string, expectedRev int64, in FactInput) (SetFactResult, error) {
 	in.Slot, in.Value = strings.TrimSpace(in.Slot), strings.TrimSpace(in.Value)
 	if in.Value == "" {
@@ -624,8 +654,7 @@ func (s *Store) SetFact(ctx context.Context, scope ab.Scope, topicID string, exp
 			out.Fact = *old
 			return nil
 		}
-		if old != nil && fromPerson(old.Origin) && !fromPerson(in.Origin) &&
-			!(in.ValidFrom != nil && (old.ValidFrom == nil || in.ValidFrom.After(*old.ValidFrom))) {
+		if old != nil && fromPerson(old.Origin) && !fromPerson(in.Origin) && !validAfter(in, *old) {
 			out.Fact, out.KeptUser = *old, true
 			return nil
 		}

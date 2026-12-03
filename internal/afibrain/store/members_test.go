@@ -123,3 +123,23 @@ func TestAThreadLivesInOneChannel(t *testing.T) {
 		t.Fatalf("removed thread still placed in %s", got.Channel)
 	}
 }
+
+func TestRenameAChannel(t *testing.T) {
+	ctx := context.Background()
+	s, _ := clockTest(t)
+	travel := newCollection(t, s, ab.ScopePersonal, "travel")
+	newCollection(t, s, ab.ScopePersonal, "money")
+	got, err := s.UpdateTopic(ctx, ab.ScopePersonal, travel.ID, travel.Rev, func(x *ab.Topic) error { x.Title = "#Trips"; return nil })
+	if err != nil || got.Title != "trips" {
+		t.Fatalf("rename %+v %v", got, err)
+	}
+	if c, err := s.FindChannelByName(ctx, ab.ScopePersonal, "trips"); err != nil || c.ID != travel.ID {
+		t.Fatalf("renamed channel not found by name: %v", err)
+	}
+	if _, err := s.UpdateTopic(ctx, ab.ScopePersonal, travel.ID, got.Rev, func(x *ab.Topic) error { x.Title = "money"; return nil }); !errors.Is(err, ErrChannelNameTaken) {
+		t.Fatalf("rename onto a taken name: %v", err)
+	}
+	if _, err := s.UpdateTopic(ctx, ab.ScopePersonal, travel.ID, got.Rev, func(x *ab.Topic) error { x.Title = "two words"; return nil }); err == nil {
+		t.Fatal("a channel name must stay one word")
+	}
+}
