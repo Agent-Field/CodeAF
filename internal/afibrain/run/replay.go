@@ -34,6 +34,16 @@ const (
 	LineCheck  = "check"
 )
 
+// Scripted user acts.
+const (
+	// ActAnswer answers the open question on the topic_key's thread.
+	ActAnswer = "answer"
+	// ActAnswerAsk answers the oldest open Ask of ask_kind (any kind when
+	// empty), on the topic_key's thread when one is named:
+	// {"t":"user","act":"answer_ask","ask_kind":"channel_create","value":"yes"}.
+	ActAnswerAsk = "answer_ask"
+)
+
 // Label is a signal's ground truth in the fixture.
 type Label struct {
 	TopicKey     string `json:"topic_key"`
@@ -59,6 +69,7 @@ type Line struct {
 	// user
 	Act      string `json:"act,omitempty"`
 	TopicKey string `json:"topic_key,omitempty"`
+	AskKind  string `json:"ask_kind,omitempty"`
 	Value    string `json:"value,omitempty"`
 	// check
 	Name   string         `json:"name,omitempty"`
@@ -163,6 +174,10 @@ type ReplayOptions struct {
 	Real triage.Completer
 	// CapUSD is the daily budget (default DefaultCapUSD).
 	CapUSD float64
+	// ExtraLines are played as if they were in the fixture (at their own
+	// time, after the fixture's lines at the same time): a gate can script
+	// an act the fixture predates without editing it.
+	ExtraLines []Line
 }
 
 // Check is one evaluated fixture check.
@@ -253,6 +268,10 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	lines, err := LoadLines(path)
 	if err != nil {
 		return m, err
+	}
+	if len(opts.ExtraLines) > 0 {
+		lines = append(lines, opts.ExtraLines...)
+		sort.SliceStable(lines, func(i, j int) bool { return lines[i].At.Before(lines[j].At) })
 	}
 	if opts.Loc == nil {
 		if opts.Loc, err = time.LoadLocation("America/Toronto"); err != nil {
@@ -346,10 +365,15 @@ func (h *replay) step(ctx context.Context, r *Runner, now time.Time) error {
 	return nil
 }
 
-// user plays a scripted act: answer the thread's open question.
+// user plays a scripted act: answer the thread's open question, or answer
+// an open Ask by its kind.
 func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
-	if l.Act != "answer" {
-		return nil // dismiss, undo and seen are the Brain's acts; v1 scripts only answer
+	switch l.Act {
+	case ActAnswer:
+	case ActAnswerAsk:
+		return h.answerAsk(ctx, l, now)
+	default:
+		return nil // dismiss, undo and seen are the Brain's acts; scripts only answer
 	}
 	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
 	if errors.Is(err, store.ErrNotFound) {
@@ -364,6 +388,35 @@ func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	}
 	for _, a := range asks {
 		if a.Open() && a.Kind != AskChannelCreate {
+			_, err := h.st.AnswerAsk(store.WithAt(ctx, now), replayScope, a.ID, l.Value)
+			return err
+		}
+	}
+	return nil
+}
+
+// answerAsk answers the oldest open Ask of the line's kind, on its thread
+// when it names one. Nothing open is a no-op, as for answer.
+func (h *replay) answerAsk(ctx context.Context, l Line, now time.Time) error {
+	var asks []store.Ask
+	var err error
+	if l.TopicKey != "" {
+		t, ferr := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
+		if errors.Is(ferr, store.ErrNotFound) {
+			return nil
+		}
+		if ferr != nil {
+			return ferr
+		}
+		asks, err = h.st.AsksOf(ctx, replayScope, t.ID)
+	} else {
+		asks, err = h.st.OpenAsks(ctx, replayScope)
+	}
+	if err != nil {
+		return err
+	}
+	for _, a := range asks {
+		if a.Open() && (l.AskKind == "" || a.Kind == l.AskKind) {
 			_, err := h.st.AnswerAsk(store.WithAt(ctx, now), replayScope, a.ID, l.Value)
 			return err
 		}
