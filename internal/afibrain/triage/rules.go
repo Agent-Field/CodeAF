@@ -94,6 +94,12 @@ func mailRules(sig ab.Signal) RuleVerdict {
 	if kind, ok := keepWord(sig.Subject); ok {
 		return RuleVerdict{Reason: ReasonKept, Kind: kind}
 	}
+	// A bot that says it charged an amount sent a receipt, whatever its
+	// subject says ("Your trip with Uber"): money is never dropped. Bulk
+	// and list mail stay dropped; a price in an offer is not a charge.
+	if drop == ReasonBot && charge.MatchString(sig.Body) {
+		return RuleVerdict{Reason: ReasonKept, Kind: ab.KindExpense}
+	}
 	if drop == "" {
 		return RuleVerdict{}
 	}
@@ -113,6 +119,9 @@ func keepWord(subject string) (ab.Kind, bool) {
 	}
 	return kind, found
 }
+
+// charge is a charged amount: "charged" and a currency amount.
+var charge = regexp.MustCompile(`(?is)\bcharged\b.*(?:[A-Z]{0,3}\$|€|£)\s?\d|(?:[A-Z]{0,3}\$|€|£)\s?\d.*\bcharged\b`)
 
 var links = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
 
