@@ -20,12 +20,13 @@ var factoryMeterServices = []struct{ name, setting string }{
 }
 
 // factoryMeterSettings reads the Factory's model door from the server's
-// environment. It is off (nil) until the operator gives the Factory services
-// their accesses. The key it calls the provider with is the server's own:
-// CODEAF_FACTORY_MODEL_KEY, else the server's OPENROUTER_API_KEY, else the
-// organization's key saved in Settings (resolved per call by the door). No
-// error repeats a value.
-func factoryMeterSettings(get func(string) string, profileDir string) (*serve.FactoryMeterConfig, error) {
+// environment: get reads the server's own CODEAF_ settings (env.Get), and
+// providerKey is the server's OPENROUTER_API_KEY, which is not one of them. It
+// is off (nil) until the operator gives the Factory services their accesses.
+// The key it calls the provider with is the server's own:
+// CODEAF_FACTORY_MODEL_KEY, else providerKey, else the organization's key saved
+// in Settings (resolved per call by the door). No error repeats a value.
+func factoryMeterSettings(get func(string) string, providerKey, profileDir string) (*serve.FactoryMeterConfig, error) {
 	services := map[string]string{}
 	for _, s := range factoryMeterServices {
 		token := strings.TrimSpace(get(s.setting))
@@ -47,7 +48,7 @@ func factoryMeterSettings(get func(string) string, profileDir string) (*serve.Fa
 		Services:    services,
 	}
 	if cfg.UpstreamKey == "" {
-		cfg.UpstreamKey = strings.TrimSpace(get("OPENROUTER_API_KEY"))
+		cfg.UpstreamKey = strings.TrimSpace(providerKey)
 	}
 	if profileDir != "" {
 		cfg.CompleterFor = hostedCompleterFor(profileDir)

@@ -314,7 +314,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	// operator gave the Factory services their accesses (factory_meter_settings.go).
 	var factoryMeter *serve.FactoryMeterConfig
 	if servedBy == "factory" && !host.appHosted {
-		if factoryMeter, err = factoryMeterSettings(env.Get, home.Dir()); err != nil {
+		if factoryMeter, err = factoryMeterSettings(env.Get, os.Getenv(config.APIKeyEnv), home.Dir()); err != nil {
 			return nil, err
 		}
 	}

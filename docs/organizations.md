@@ -46,7 +46,7 @@ Two readers:
 
 | Piece | What it does |
 | --- | --- |
-| organization server | `codeaf factory serve` in team mode. Signs people in, keeps the access rules, mints each chat's model access, meters spend, and adds a person's own GitHub access to a chat's git. |
+| organization server | `codeaf factory serve` in team mode. Signs people in, keeps the access rules, mints each chat's model access, meters spend, holds the only provider key, meters every Factory model call through its Factory model door, and adds a person's own GitHub access to a chat's git. |
 | sessionhost | The machine hosted chats run on. Gives every chat its own Linux user and folder and fences its commands. Optional: only with hosted chats on. |
 | AgentField control plane | Routes factory work to the nodes. |
 | relay | The organization's own relay, `codeaf relay`: where members' computers pair, see each other, Move chats and open each other's chats live, so none of that needs the public one. It keeps each member's list of computers and no chat content. `codeaf pair --org <url>` pairs through it; an explicit `CODEAF_SYNC_URL` or `--via` still wins. |
@@ -149,6 +149,51 @@ The organization's policy (`GET` and `PUT /v1/org/policy`; only the operator cha
   hosted: the way to work on your own computer is the Personal account.
 - `max_session_cost_usd`: what one hosted chat may spend before its model calls are refused. Zero keeps
   `CODEAF_HOSTED_SESSION_CAP_USD` (five dollars). The monthly limit every person's spend is held to is set by the operator in Settings (twenty dollars by default).
+
+## Factory spend
+
+The factory runner, SWE-AF and PR-AF hold no provider key. Each one holds a Factory model access of its own, which
+`./setup.sh` creates. They reach their model through the organization server's **Factory model door** at
+`/v1/factory/model`. The server holds the real key, makes each call and records it in the **Factory ledger**.
+
+- **Separate from chat spend.** The Factory ledger is never part of anyone's My space, any chat's total or any chat
+  limit. Chat spend is never part of a job's budget.
+- **Attributed.** Each call records its job, step, repo, role (worker, planner or checker), model and service, plus the
+  @handle of the person who started the job and the job's team.
+  - Before a step goes to its node, the runner opens the job's model access at the door. The node's calls are then the
+    job's.
+  - If two jobs run on the same node at once, a node call cannot tell which job it belongs to. It is recorded under no
+    job and held to the smallest budget either job has left.
+- **Billed cost.** A call is recorded at what the provider billed: `usage.cost` in the reply, or OpenRouter's generation
+  receipt when a stream was cut. The door's quote is kept beside it, and a call that cost more than its quote is flagged.
+- **Budgets act before the call.** Each call is quoted against the smallest room left among four limits:
+  - the job's budget;
+  - the repo's monthly cap;
+  - the team's monthly cap;
+  - the organization's monthly Factory cap.
+
+  A call that would go past one of them is refused with a sentence that names the limit. Nothing is spent on it.
+  - When the job's budget is the limit, the job pauses and asks the person who started it to raise the budget or stop.
+  - When a repo, team or organization cap is the limit, the step ends with that cap's sentence.
+
+The caps are set in the policy's `factory` section. All of them are optional, and zero means no limit:
+
+- `job_budget_usd`: the budget for a job that has none of its own;
+- `monthly_cap_usd`: the organization's cap;
+- `repo_monthly_cap_usd`: caps per repo, keyed by `owner/name`;
+- `team_monthly_cap_usd`: caps per team, keyed by name.
+
+To read Factory spend:
+
+- `GET /v1/factory/spend?by=job|repo|person|team&window=month|30d`: spend for each group.
+- `GET /v1/factory/spend/jobs/{job}`: one job's quotes against what the provider billed.
+- `GET /v1/factory/spend/top`: the biggest spenders.
+
+The operator reads all of it. Everyone else reads only the jobs they started.
+[docs/design/factory-metering-wire.md](design/factory-metering-wire.md) has the fields.
+
+A solo factory, with no organization server, still calls its provider with its own key. That is the only Factory that
+does.
 
 The same policy holds the roles, whether new chats start private (the default for chats and hosted chats), who may share,
 who may move a chat (`chats.move_by`: `owner`, the default, or `manage`), who approves a tool call in a shared chat
@@ -352,10 +397,13 @@ It answers with an `access_token` the same way.
 - A hosted chat's sandbox has `python3`, `git`, `curl` and `openssh-client`, and no `pip`, `pytest`, `go`, `node`, `make` or
   `gcc`; a chat's user is not root and cannot install them. A project that needs more than the standard library cannot run its
   tests in a hosted chat today, and there is no setting that changes it.
-- SWE-AF, PR-AF and the runner call the model provider directly with their own copy of the key, not through the organization's model
-  door. Their spend is not in the spend table, in anyone's My space, or in any chat's or person's limit, and those limits do
-  not stop them. In one production-style run a factory job's own view said it cost `0.00027` while OpenRouter billed about $0.56 for
-  it. Put a credit limit on the key at the provider.
+- Factory spend goes through the Factory model door ("Factory spend" above).
+  - A node call made while two jobs run on the same node at once is recorded under no job. It is still held to the
+    smallest budget either job has left. Exact attribution in that case needs SWE-AF and PR-AF to forward a job's own access.
+  - The server does not save job grants. After a restart, the runner opens them again at its next step. A node call made
+    between the two is recorded under no job.
+  - A job's page shows the nodes' spend in its lifetime total (`lifetime_cost`), not in the current run's `cost`.
+  - Calls in flight together on different jobs can go past a shared repo or team cap by about their quotes.
 - GitHub sign-in and invitation mail are optional and untested in the stack; a username and password is the default way in.
 - One replica of each service; no high availability.
 
