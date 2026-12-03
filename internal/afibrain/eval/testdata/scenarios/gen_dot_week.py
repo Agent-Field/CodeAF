@@ -108,15 +108,16 @@ sig(at(11,30,9,12), "gmail", "m-rfp", "AI governance RFP: intro", "Rhea Lindqvis
         q="Have @milo ask Rhea for the packet and deadline?", opts=["Yes, ask @milo", "I'll reply"], rec="Yes, ask @milo"),
     label={"topic_key": "rfp:northwind", "needs_you": True, "ask_needed": True})
 U(at(11,30,9,40), "answer", "rfp:northwind", value="Yes, ask @milo")
-# --- the offer: news, not a choice. Bulk mail that states a price and when it ends and asks the person nothing;
-# letting it run out costs nothing, so no decision is pending (AFI-ARCHITECTURE §14.5, §14.8). It reaches triage
-# because the person pays for the plan, moves on Monday, and expires Tuesday night.
+# --- the offer: news, not a choice. Bulk mail that states a price and when it ends and asks the person nothing.
+# Letting it run out costs nothing, so no decision is pending (AFI-ARCHITECTURE §14.8), and its end is when it
+# expires, not a deadline put to the person. It reaches triage because the person pays for the plan. The thread
+# is Moving the day after it arrives, and it expires on Tuesday night.
 sig(at(11,30,10,1), "gmail", "m-lumora", "Cyber Monday: Creator for US$129 your first year", "Creator plan US$129 for the first year, then US$220/year. Ends Tue 1 Dec 11:59 PM ET. You pay US$22/month now.",
     "Lumora <offers@lumora.example>", headers={"List-Unsubscribe": "<mailto:u@lumora.example>"},
     triage=tri("money_offer", "offer:lumora-cm", "Lumora offer", [("current", "US$22/month", None), ("offer", "US$129 first year", None),
         ("then", "US$220/year", None), ("ends_at", "Tue 1 Dec 11:59 PM ET", "2026-12-01T23:59:00-05:00"),
         ("saving", "US$165 if kept 12 months", None), ("recommendation", "switch if you keep Creator 5+ months", None)],
-        imp=1, deadline="2026-12-01T23:59:00-05:00", expires="2026-12-01T23:59:00-05:00"),
+        imp=1, expires="2026-12-01T23:59:00-05:00"),
     label={"topic_key": "offer:lumora-cm", "needs_you": False})
 # --- refund wait
 sig(at(12,1,9,0), "gmail", "m-ac-refund", "Refund in progress · QXZ7KP", "Your refund of C$640.28 is being processed. Allow 7–10 business days.",
