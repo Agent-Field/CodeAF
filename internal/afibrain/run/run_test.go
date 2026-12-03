@@ -266,8 +266,14 @@ func TestStepPingsAtMostThreeADayAndNeverInQuietHours(t *testing.T) {
 	if res.Pings != 3 || len(g.pings) != 3 {
 		t.Fatalf("pings = %d (%v), want 3 of 5 same-day disruptions", res.Pings, g.pings)
 	}
-	if res.HomeItems != 5 {
-		t.Fatalf("home rows = %d, want all 5 (they need you)", res.HomeItems)
+	rows := 0
+	for _, it := range g.home.rows {
+		if !strings.HasPrefix(it.LeadIn, "Start #") { // five travel threads also earn #travel
+			rows++
+		}
+	}
+	if rows != 5 {
+		t.Fatalf("home rows = %d (%+v), want all 5 (they need you)", rows, g.home.rows)
 	}
 	n, err := g.r.PingsToday(context.Background(), ab.ScopePersonal, g.now)
 	if err != nil || n != 3 {
@@ -308,5 +314,113 @@ func TestStepBelowPlacementThresholdLivesInHomeOnly(t *testing.T) {
 	}
 	if got := byKey["rfp:acme"].Channel; got != "" {
 		t.Fatalf("rfp channel = %q, want home chat only", got)
+	}
+}
+
+// channelAsks lists every channel_create Ask in the scope.
+func (g *rig) channelAsks() []store.Ask {
+	g.t.Helper()
+	var out []store.Ask
+	all, err := g.st.ListTopics(context.Background(), ab.ScopePersonal, store.ListFilter{Class: ab.ClassCase, IncludeArchived: true})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	for _, th := range all {
+		asks, err := g.st.AsksOf(context.Background(), ab.ScopePersonal, th.ID)
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		for _, a := range asks {
+			if a.Kind == AskChannelCreate {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+func (g *rig) receipts(names ...string) {
+	for i, n := range names {
+		g.model.answers[n+" receipt"] = receiptJSON(n)
+		g.src.push(mail("m-"+n, "Your "+n+" receipt", "Paid.", nil, g.now.Add(time.Duration(i)*time.Minute)))
+	}
+}
+
+func TestEarnProposesOnceAndNeverAgainAfterNo(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	g.receipts("Stripe", "AWS", "Figma")
+	g.step()
+	asks := g.channelAsks()
+	if len(asks) != 1 || !strings.Contains(asks[0].Question, "#money") || asks[0].ActionType != "channel_create" {
+		t.Fatalf("channel asks = %+v, want one #money proposal", asks)
+	}
+	anchor, err := g.st.GetTopic(ctx, ab.ScopePersonal, asks[0].TopicID)
+	if err != nil || anchor.Key != "expense:figma" {
+		t.Fatalf("anchor = %+v %v, want the most recent thread", anchor.Key, err)
+	}
+	g.now = g.now.Add(time.Hour)
+	g.step()
+	if n := len(g.channelAsks()); n != 1 {
+		t.Fatalf("re-proposed while pending: %d asks", n)
+	}
+	if _, err := g.st.AnswerAsk(ctx, ab.ScopePersonal, asks[0].ID, "Not now"); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(8 * 24 * time.Hour)
+	g.receipts("Notion")
+	g.step()
+	if n := len(g.channelAsks()); n != 1 {
+		t.Fatalf("a declined name was proposed again: %d asks", n)
+	}
+	if _, err := g.st.FindChannelByName(ctx, ab.ScopePersonal, "money"); err == nil {
+		t.Fatal("a declined channel was made")
+	}
+}
+
+func TestEarnYesMakesTheChannelAndMovesTheThreads(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	g.receipts("Stripe", "AWS", "Figma")
+	g.step()
+	asks := g.channelAsks()
+	if len(asks) != 1 {
+		t.Fatalf("channel asks = %d", len(asks))
+	}
+	if _, err := g.st.AnswerAsk(ctx, ab.ScopePersonal, asks[0].ID, asks[0].Options[0]); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(time.Minute)
+	g.step()
+	money, err := g.st.FindChannelByName(ctx, ab.ScopePersonal, "money")
+	if err != nil || money.Origin != ab.OriginAuto {
+		t.Fatalf("money channel = %+v %v", money, err)
+	}
+	for _, th := range g.openThreads() {
+		if th.Channel != money.ID {
+			t.Fatalf("%s lives in %q, want #money", th.Key, th.Channel)
+		}
+	}
+}
+
+func TestEarnTrustedMakesTheChannelWithoutAsking(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	if _, err := g.st.RecordApproval(ctx, ab.ScopePersonal, "channel_create", true); err != nil {
+		t.Fatal(err)
+	}
+	g.receipts("Stripe", "AWS", "Figma")
+	g.step()
+	if n := len(g.channelAsks()); n != 0 {
+		t.Fatalf("trusted channel_create still asked: %d", n)
+	}
+	money, err := g.st.FindChannelByName(ctx, ab.ScopePersonal, "money")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range g.openThreads() {
+		if th.Channel != money.ID {
+			t.Fatalf("%s lives in %q, want #money", th.Key, th.Channel)
+		}
 	}
 }
