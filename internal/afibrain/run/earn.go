@@ -115,8 +115,7 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if p.backfill {
-		p.touched[anchor] = true
-		return nil
+		return nil // the backfill's closing rows include the anchor when it is recent
 	}
 	if _, err := p.r.d.Home.PostThreadRow(ctx, p.scope, anchor, q, wire.GroupNeedsYou, now); err != nil {
 		return err

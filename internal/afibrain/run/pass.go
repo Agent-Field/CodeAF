@@ -42,26 +42,33 @@ type pass struct {
 	backfill bool
 	over     bool
 	res      wire.StepResult
-	touched  map[string]bool
-	chans    []channels.ChannelInfo
-	moves    []channels.LearnedMove
-	loaded   bool
+	// touched is every thread a signal landed on, with that signal's time.
+	touched map[string]time.Time
+	chans   []channels.ChannelInfo
+	moves   []channels.LearnedMove
+	loaded  bool
 }
 
 func (r *Runner) pass(scope ab.Scope, now time.Time, b triage.Budget, backfill bool) *pass {
-	return &pass{r: r, scope: scope, budget: b, backfill: backfill, touched: map[string]bool{}}
+	return &pass{r: r, scope: scope, budget: b, backfill: backfill, touched: map[string]time.Time{}}
 }
 
 // signal runs one untriaged signal through rules, triage, placement, apply
 // and (outside a backfill) the home gate. now is the step's time; a
 // backfill applies at the signal's own time instead.
 func (p *pass) signal(ctx context.Context, sig ab.Signal, now time.Time) error {
-	r := p.r
 	p.res.Signals++
 	if v := triage.Rules(sig); v.Drop {
 		p.res.Dropped++
-		return r.mark(ctx, p.scope, sig.ID, markDropped, v.Reason)
+		return p.r.mark(ctx, p.scope, sig.ID, markDropped, v.Reason)
 	}
+	return p.triage(ctx, sig, now)
+}
+
+// triage runs one kept signal through triage, placement, apply and (outside
+// a backfill) the home gate.
+func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
+	r := p.r
 	if p.over {
 		return nil // left untriaged: a later step retries it
 	}
@@ -117,7 +124,9 @@ func (p *pass) signal(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if err := p.posts(store.WithAt(ctx, at), applied); err != nil {
 		return err
 	}
-	p.touched[t.ID] = true
+	if at.After(p.touched[t.ID]) {
+		p.touched[t.ID] = at
+	}
 	if p.backfill {
 		return nil
 	}

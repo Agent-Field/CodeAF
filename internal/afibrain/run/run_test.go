@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -422,5 +423,118 @@ func TestEarnTrustedMakesTheChannelWithoutAsking(t *testing.T) {
 		if th.Channel != money.ID {
 			t.Fatalf("%s lives in %q, want #money", th.Key, th.Channel)
 		}
+	}
+}
+
+func TestBackfillIsAsOfSilentAndRunsOnce(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	old := g.now.Add(-8 * 24 * time.Hour)
+	recent := g.now.Add(-20 * time.Hour)
+	g.model.answers["Uber trip"] = uberJSON
+	g.model.answers["booking B1 "] = cancelJSON(1)
+	g.model.answers["Stripe receipt"] = receiptJSON("Stripe")
+	g.src.push(
+		mail("m-news", "The Batch: issue 9", "Links.", map[string]string{"List-Unsubscribe": "<mailto:u@x.test>"}, old),
+		mail("m-uber", "Your Sunday morning Uber trip", "Total C$23.40.", nil, old.Add(time.Hour)),
+		mail("m-stripe", "Your Stripe receipt", "US$49.00", nil, old.Add(2*time.Hour)),
+		mail("m-cancel-1", "Your booking B1 has been cancelled", "Refund pending.", nil, recent),
+		mail("m-ancient", "Your booking B9 has been cancelled", "Long ago.", nil, g.now.Add(-40*24*time.Hour)),
+	)
+	b, err := g.r.Backfill(ctx, ab.ScopePersonal, ab.SourceGmail, 30, g.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.Done || b.Signals != 4 || b.DaysCovered != 30 || b.SpendUSD <= 0 {
+		t.Fatalf("backfill = %+v", b)
+	}
+	if len(g.pings) != 0 {
+		t.Fatalf("backfill pinged: %v", g.pings)
+	}
+	byKey := map[string]ab.Topic{}
+	for _, th := range g.openThreads() {
+		byKey[th.Key] = th
+	}
+	uber := byKey["expense:uber-1129"]
+	if !uber.CreatedAt.Equal(old.Add(time.Hour).UTC()) {
+		t.Fatalf("uber thread created %v, want as of its mail %v", uber.CreatedAt, old.Add(time.Hour).UTC())
+	}
+	if f, ok := uber.CurrentFact("amount"); !ok || !f.RecordedAt.Equal(old.Add(time.Hour).UTC()) {
+		t.Fatalf("fact recorded %v, want as of its mail", f.RecordedAt)
+	}
+	if len(byKey) != 3 {
+		t.Fatalf("threads = %v, want uber, stripe and the recent trip (not the 40-day-old one)", byKey)
+	}
+	// Only the still-open, needs-you thread from the last 3 days gets one row.
+	if g.home.count() != 1 || g.home.rows[0].ThreadID != byKey["booking:B1"].ID {
+		t.Fatalf("home rows = %+v, want one for the recent trip", g.home.rows)
+	}
+	last, err := g.r.LastBackfill(ctx, ab.ScopePersonal)
+	if err != nil || last == nil || *last != b {
+		t.Fatalf("last backfill = %+v %v, want %+v", last, err, b)
+	}
+	calls := len(g.model.calls)
+	again, err := g.r.Backfill(ctx, ab.ScopePersonal, ab.SourceGmail, 30, g.now.Add(time.Hour))
+	if err != nil || again != b || len(g.model.calls) != calls {
+		t.Fatalf("second backfill = %+v %v (calls %d → %d), want the stored result", again, err, calls, len(g.model.calls))
+	}
+	// Nothing is left for Step to triage, and Step never pings the history.
+	g.now = g.now.Add(time.Minute)
+	if res := g.step(); res.Triaged != 0 || res.Pings != 0 {
+		t.Fatalf("step after backfill = %+v", res)
+	}
+}
+
+func TestScopeWall(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	org := ab.OrgScope("acme")
+	g.model.answers["Uber trip"] = uberJSON
+	g.src.push(mail("m-uber", "Your Sunday morning Uber trip", "Total C$23.40.", nil, t0))
+	g.step()
+	mine := g.openThreads()[0]
+	if _, err := g.r.Backfill(ctx, ab.ScopePersonal, ab.SourceGmail, 30, g.now); err != nil {
+		t.Fatal(err)
+	}
+
+	// An org signal whose model answer names the personal thread.
+	orgSrc := &fakeSource{name: ab.SourceGmail}
+	orgHome := &fakeHome{}
+	or := New(Deps{Store: g.st, Topics: topics.New(g.st), Sources: []ab.Source{orgSrc}, Completer: g.model, Home: orgHome,
+		Now: func() time.Time { return g.now }, Loc: toronto})
+	g.model.answers["Team Uber"] = strings.Replace(uberJSON, `"match":null`, `"match":"`+mine.ID+`"`, 1)
+	orgSrc.push(mail("m-org-uber", "Team Uber trip", "Total C$23.40.", nil, t0))
+	if _, err := or.Step(ctx, org, g.now); err != nil {
+		t.Fatal(err)
+	}
+	after, err := g.st.GetTopic(ctx, ab.ScopePersonal, mine.ID)
+	if err != nil || after.Rev != mine.Rev {
+		t.Fatalf("an org signal changed the personal thread: rev %d → %d (%v)", mine.Rev, after.Rev, err)
+	}
+	if _, err := g.st.GetTopic(ctx, org, mine.ID); err == nil {
+		t.Fatal("the personal thread reads in the org scope")
+	}
+	orgThreads, _ := g.st.ListTopics(ctx, org, store.ListFilter{Class: ab.ClassCase})
+	if len(orgThreads) != 1 || orgThreads[0].ID == mine.ID {
+		t.Fatalf("org threads = %+v", orgThreads)
+	}
+	for _, it := range orgHome.rows {
+		if it.ThreadID == mine.ID {
+			t.Fatal("the org home chat got a personal thread")
+		}
+	}
+
+	// The meter reads only the asked scope.
+	if b, err := or.LastBackfill(ctx, org); err != nil || b != nil {
+		t.Fatalf("org backfill = %+v %v, want none", b, err)
+	}
+	personal, _ := g.r.SpentToday(ctx, ab.ScopePersonal, g.now)
+	orgSpent, _ := or.SpentToday(ctx, org, g.now)
+	// One triage each at 0.0002: neither scope sees the other's spend.
+	if personal < 0.00019 || personal > 0.00021 || orgSpent < 0.00019 || orgSpent > 0.00021 {
+		t.Fatalf("spend personal %v org %v", personal, orgSpent)
+	}
+	if _, err := g.r.Step(ctx, ab.Scope("nobody"), g.now); !errors.Is(err, ab.ErrScopeWall) {
+		t.Fatalf("invalid scope step: %v", err)
 	}
 }
