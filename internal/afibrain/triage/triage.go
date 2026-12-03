@@ -291,9 +291,12 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
 		}
 	}
+	// A choice put to the person (§14.8(c)) keeps a record from being
+	// filed, even when the question itself is cleared below.
+	choice := d.Question != "" && len(d.Options) >= MinOptions
 	if d.Question != "" && !d.NeedsYou {
 		d.Notes = append(d.Notes, fmt.Sprintf("question %q came with needs_you false; cleared", d.Question))
-		d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
+		d.DropQuestion()
 	}
 	if d.Question != "" && len(d.Options) < MinOptions {
 		// An Ask is a choice between ready answers. A question with none,
@@ -305,7 +308,7 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			why = "has one answer, not a choice"
 		}
 		d.Notes = append(d.Notes, fmt.Sprintf("question %q %s; cleared", d.Question, why))
-		d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
+		d.DropQuestion()
 		if d.NeedsYou {
 			d.NeedsYou = false
 			d.Notes = append(d.Notes, "needs_you came with that question; cleared")
@@ -320,7 +323,7 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("close %q is not resolved; cleared", c))
 		}
 	}
-	if d.Close == "" && finishedRecord(d) {
+	if d.Close == "" && !choice && finishedRecord(d) {
 		d.Close, d.CloseReason, d.Filed = CloseResolved, "a record; nothing asked of anyone", true
 		d.Notes = append(d.Notes, "a "+string(d.Kind)+" record that asks nothing is filed")
 	}
@@ -337,6 +340,20 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 	}
 	return d
+}
+
+// DropQuestion clears the question and everything that belongs to it.
+func (d *Disposed) DropQuestion() {
+	d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
+}
+
+// KeepOpen undoes the engine's own filing (Filed) and notes why.
+func (d *Disposed) KeepOpen(why string) {
+	if !d.Filed {
+		return
+	}
+	d.Close, d.CloseReason, d.Filed = "", "", false
+	d.Notes = append(d.Notes, "kept open: "+why)
 }
 
 // finishedRecord is a signal of a kind with record slots (kinds.Record),

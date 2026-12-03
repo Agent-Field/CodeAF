@@ -135,8 +135,7 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 			return err
 		}
 		if why != "" {
-			d.Close, d.CloseReason, d.Filed = "", "", false
-			d.Notes = append(d.Notes, "kept open: "+why)
+			d.KeepOpen(why)
 		}
 	}
 	target, err := p.target(ctx, d, sig)
@@ -153,7 +152,7 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 				return err
 			}
 			if !speakable(d.Question, pc) {
-				d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
+				d.DropQuestion()
 			}
 		}
 	}

@@ -118,8 +118,9 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 // flagged reports a thread whose latest triage said it needs you, now that
 // its deadline or dated step of yours is within the lookahead
 // (store.FlagBacked): the flag waited for that evidence, and comes due now.
-// A thread that was asked a question carries its need in the Ask: once the
-// Ask is answered, the flag that came with it is spent.
+// A thread that was asked a question carries its need in the Ask: an open
+// Ask already holds it in waiting on you, and an answered one spent the
+// flag that came with it.
 func (s *Service) flagged(ctx context.Context, scope ab.Scope, t ab.Topic, now time.Time) (bool, error) {
 	if !store.FlagBacked(t.Kind, t.DeadlineAt, t.Next, now) {
 		return false, nil

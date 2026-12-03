@@ -25,21 +25,3 @@ func Overdue(next ab.Next, now time.Time) bool {
 	y, m, d := now.Date()
 	return next.DueAt.Before(time.Date(y, m, d, 0, 0, 0, 0, now.Location()))
 }
-
-// DueNow reports a step of yours that needs you now: yours (YourStep), and
-// dated on or before the Lookahead. An undated step ("attend the call") is
-// not due today: nothing typed says when it falls due.
-func DueNow(kind ab.Kind, next ab.Next, now time.Time) bool {
-	return YourStep(kind, next) && next.DueAt != nil && !next.DueAt.After(Lookahead(kind, now))
-}
-
-// FlagBacked reports typed evidence for triage's needs_you as of now: a
-// deadline, or a dated step of yours (an appointment's prep included), on
-// or before the Lookahead. needs_you with neither never needs you.
-func FlagBacked(kind ab.Kind, deadline *time.Time, next ab.Next, now time.Time) bool {
-	by := Lookahead(kind, now)
-	if deadline != nil && !deadline.After(by) {
-		return true
-	}
-	return next.Owner == ab.OwnerMe && next.DueAt != nil && !next.DueAt.After(by)
-}

@@ -4,9 +4,8 @@ package memory
 // would file (a charge that asks nothing) stays open only when typed
 // evidence shows a decision on it is pending. Triage keeps the sender's
 // own choice (a question with options is never filed); this reads a stated
-// policy. With neither, it is filed. The person's history of answering on
-// that kind of item is not read: on the held-out weeks it kept records
-// open that their oracles file.
+// policy. With neither, it is filed. The person's past answers on that
+// kind of item are not read as a pending decision.
 
 import (
 	"context"
