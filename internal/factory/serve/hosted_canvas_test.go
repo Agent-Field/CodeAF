@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -20,10 +19,7 @@ import (
 )
 
 func TestHostedCanvasUsesEveryReadersAccess(t *testing.T) {
-	bin := os.Getenv(canvasrpc.BinEnv)
-	if bin == "" {
-		t.Skip("set CODEAF_CANVAS_BIN to exercise hosted canvases with canvas-core")
-	}
+	bin := canvasProgram(t)
 	rig := newHostedRig(t)
 	rig.cfg.Canvas = canvasrpc.New(bin, rig.st.CanvasRoot())
 	rig.configure(t, func(*HostedConfig) {})

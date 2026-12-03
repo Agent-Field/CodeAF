@@ -9,38 +9,44 @@ import (
 	"image"
 	"image/png"
 	"net/http/httptest"
-	"os/exec"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/canvasrpc"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
 )
 
-// canvasOrg is the org scene with canvases kept by the real `canvas` program.
+// canvasProgram is canvas-core's `canvas` program for a test that needs the
+// real one, found the way the server finds its own (canvasrpc.Find): the one
+// CODEAF_CANVAS_BIN names, else `canvas` beside the running binary, else
+// `canvas` on PATH. Every test that needs the program asks here, so they all
+// run wherever one is available and skip together where none is.
 //
-// The program is canvas-core's, built from the desk repository
-// (crates/canvas): `cargo build --release -p canvas-core --bin canvas`, then
-// CODEAF_CANVAS_BIN=<that binary>. Without one these tests are skipped and
-// say so: canvas behaviour is canvas-core's, and a fake of it here would test
-// nothing but the fake.
+// The program is built from the desk repository (crates/canvas):
+// `cargo build --release -p canvas-core --bin canvas`. Without one these tests
+// are skipped and say so: what canvas-core decides is canvas-core's, and a
+// fake of it would test nothing but the fake. What the server itself decides
+// around it (who a command is run for, what an answer is cut to, how a
+// refusal is carried, what is recorded) is tested without it, against the
+// scripted stand-in (canvas_scripted_test.go).
+func canvasProgram(t *testing.T) string {
+	t.Helper()
+	bin := canvasrpc.Find()
+	if bin == "" {
+		t.Skipf("no canvas program: set %s to canvas-core's `canvas` (desk repo crates/canvas), or put it on PATH", canvasrpc.BinEnv)
+	}
+	return bin
+}
+
+// canvasOrg is the org scene with canvases kept by the real `canvas` program.
 func canvasOrg(t *testing.T) *wsOrg {
 	t.Helper()
-	bin := env.Get(canvasrpc.BinEnv)
-	if bin == "" {
-		if p, err := exec.LookPath("canvas"); err == nil {
-			bin = p
-		}
-	}
-	if bin == "" {
-		t.Skipf("no canvas program: set %s to canvas-core's `canvas` (desk repo crates/canvas)", canvasrpc.BinEnv)
-	}
+	bin := canvasProgram(t)
 	o := newWSOrg(t)
 	o.h.config.Canvas = canvasrpc.New(bin, o.st.CanvasRoot())
 	o.h.canvasRoutes()
