@@ -39,6 +39,44 @@ const (
 	heapGCMax    = 400
 )
 
+// A START-UP LEAVES THE HEAP WITH MORE THAN THE PROCESS WILL EVER NEED AGAIN
+// UNTIL SOMEBODY DOES SOMETHING. Opening the stores, checking the furrow engine
+// and decoding the model list allocate several times the heap that survives
+// them, and the collector's target waits for a multiple of the live heap before
+// it runs again, so a process that then sits waiting for a person (the
+// desktop's engine, the clock that runs automations) stays at its start-up
+// high-water mark. [heapSettleAfter] seconds in, one look is taken, and when at
+// least [heapSettleFloor] is held beyond what is live it is handed back once.
+// The trimmer above would never do it: its floor is built for a burst of work,
+// not for the shape every start has.
+const (
+	heapSettleAfter = 3 * time.Second
+	heapSettleFloor = 8 << 20
+)
+
+// settleHeap takes the one look the comment above describes, when settle
+// delivers. A closed ctx ends it unlooked. It starts no ticker, so a process
+// that has nothing else to do stays quiet.
+func settleHeap(ctx context.Context, settle <-chan time.Time, read func() heapReading, free func()) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-settle:
+	}
+	if read().excess() >= heapSettleFloor {
+		free()
+	}
+}
+
+// startHeapSettle runs [settleHeap] on the runtime's own account of the heap.
+func startHeapSettle(ctx context.Context) {
+	timer := time.NewTimer(heapSettleAfter)
+	guard.Go("heap/settle", func() {
+		defer timer.Stop()
+		settleHeap(ctx, timer.C, readHeap, debug.FreeOSMemory)
+	})
+}
+
 // heapGCPercent is the collector percent that lets a heap of live bytes build
 // about heapHeadroom of garbage before it is collected.
 func heapGCPercent(live uint64) int {

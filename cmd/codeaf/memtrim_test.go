@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -91,5 +92,68 @@ func TestHeapGovernorKeepsTheHeadroomNearlyConstant(t *testing.T) {
 	tr.step()
 	if len(set) != 2 || set[1] != 16 {
 		t.Fatalf("percent set %v, want a second setting of 16", set)
+	}
+}
+
+// A START-UP'S GARBAGE IS HANDED BACK ONCE, AFTER THE START-UP, AND ONLY WHEN
+// THERE IS ENOUGH OF IT TO MATTER. The look is taken when the settle moment
+// arrives and not before: nothing is read while the process is still opening
+// its stores, and a process that ends first never collects at all.
+func TestSettleHeapGivesBackAStartUpsGarbageOnceAndOnlyWhenItIsLarge(t *testing.T) {
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name       string
+		live, held uint64
+		wantFrees  int
+	}{
+		{"a start that left a lot behind", 6, 40, 1},
+		{"exactly the floor", 6, 6 + heapSettleFloor/mib, 1},
+		{"a little over live is not worth a collection", 6, 6 + heapSettleFloor/mib - 1, 0},
+		{"a heap with nothing to give back", 30, 30, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settle := make(chan time.Time)
+			reads, frees := 0, 0
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				settleHeap(t.Context(), settle, func() heapReading {
+					reads++
+					return heapReading{Live: tc.live * mib, Held: tc.held * mib}
+				}, func() { frees++ })
+			}()
+			select {
+			case <-done:
+				t.Fatal("the settle look was taken before its moment")
+			default:
+			}
+			settle <- time.Time{}
+			<-done
+			if reads != 1 || frees != tc.wantFrees {
+				t.Fatalf("read %d times and freed %d times, want 1 read and %d frees", reads, frees, tc.wantFrees)
+			}
+		})
+	}
+}
+
+func TestSettleHeapDoesNothingWhenTheProcessEndsFirst(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	settleHeap(ctx, make(chan time.Time), func() heapReading {
+		t.Error("read the heap after the process was leaving")
+		return heapReading{}
+	}, func() { t.Error("collected after the process was leaving") })
+}
+
+// THE SETTLE MOMENT IS A FEW SECONDS, NOT A TICK. It has to come after the
+// start-up burst and well before anyone has noticed the process is large, and
+// the floor has to be under the trimmer's, which is built for work and not for
+// starts.
+func TestTheSettleMomentFollowsTheStartUpAndTheFloorIsBelowTheTrimmers(t *testing.T) {
+	if heapSettleAfter < time.Second || heapSettleAfter > 10*time.Second {
+		t.Fatalf("settle after %v: outside the seconds that follow a start", heapSettleAfter)
+	}
+	if heapSettleFloor >= heapTrimFloor {
+		t.Fatalf("settle floor %d is not under the trimmer's %d", heapSettleFloor, heapTrimFloor)
 	}
 }
