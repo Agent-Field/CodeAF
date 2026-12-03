@@ -211,11 +211,16 @@ func TestCanvasRolesAndPrivacy(t *testing.T) {
 }
 
 // A COMMENT THREAD ON A CANVAS IS THE DESK'S SHAPES (canvas_comments.go): a
-// reply names its thread with {"doc":"reply","thread"}, a thread is resolved
-// by {"doc":"resolved","thread"}, by anyone who may add a mark and with no
-// words of their own. A comment and a reply are news to the canvas's other
-// readers, under the thread's first comment; a resolution and a request to
-// write are not.
+// reply names its thread with {"doc":"reply","thread"}, and a thread is
+// resolved by {"doc":"resolved","thread"} with no words of its own. A comment
+// and a reply are news to the canvas's other readers, under the thread's
+// first comment; a resolution and a request to write are not.
+//
+// canvas-core holds the thread's rules and the server says them in its words:
+// who may only comment resolves the threads they started and nobody else's
+// (whoever can change the canvas resolves any), a resolved thread takes no
+// more replies, and who wrote a mark is the signed-in caller whatever the
+// request's shape claims.
 func TestCanvasCommentThreadActivity(t *testing.T) {
 	o := canvasOrg(t)
 	var cv map[string]any
@@ -226,7 +231,8 @@ func TestCanvasCommentThreadActivity(t *testing.T) {
 	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"put","id":"f_launch00000a","type":"frame","props":{"kind":"board","name":"One"}}`), 200, nil)
 
 	var root, reply struct{ ID string }
-	o.do(t, "mia", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 8, "y": 10}, "text": "Please adjust the color."}, 201, &root)
+	// mia's pin claims to be santosh's: the server writes her over the claim.
+	o.do(t, "mia", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 8, "y": 10, "by": "person:santosh"}, "text": "Please adjust the color."}, 201, &root)
 	post := func(who string, shape map[string]string, words string, status int, out any) {
 		t.Helper()
 		o.do(t, who, "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": shape, "text": words}, status, out)
@@ -262,15 +268,6 @@ func TestCanvasCommentThreadActivity(t *testing.T) {
 	checkNotice("santosh", "comment", root.ID, "Please adjust the color.")
 	checkNotice("mia", "reply", reply.ID, "I will take a look.")
 
-	// Resolving is anyone's who may add a mark, the thread's author or not,
-	// with no comment of their own; a request to write is an ask to an agent.
-	// Neither is news.
-	post("santosh", map[string]string{"doc": "resolved", "thread": root.ID}, "", 201, nil)
-	post("santosh", map[string]string{"doc": "pending"}, "Write the summary", 201, nil)
-	if got := notices("mia"); len(got) != 1 {
-		t.Fatalf("a resolution or a request to write was told as news: %+v", got)
-	}
-
 	// The desk writes a reply as an op beside its other changes: the same news.
 	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"mark","id":"m_reply00000b","frame":"`+frame+`","shape":{"doc":"reply","thread":"`+root.ID+`"},"text":"Done: it is teal now."}`), 200, nil)
 	got := notices("mia")
@@ -278,15 +275,59 @@ func TestCanvasCommentThreadActivity(t *testing.T) {
 		t.Fatalf("a reply written as an op: %+v", got)
 	}
 
-	// Who wrote each mark stays with it, on a comment and on a reply.
+	// Someone who may only comment resolves the threads they started. mia did
+	// not start santosh's: she is refused in canvas-core's words, and it stays open.
+	refused := func(who, method, route string, body any, status int, words string) {
+		t.Helper()
+		w := o.raw(t, who, method, route, body)
+		if said := errorOf(t, w.Body.Bytes()); w.Code != status || said != words {
+			t.Fatalf("%s %s %s = %d %q, want %d %q", who, method, route, w.Code, said, status, words)
+		}
+	}
+	var other struct{ ID string }
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 40, "y": 10}, "text": "Is the logo final?"}, 201, &other)
+	refused("mia", "POST", path+"/marks", map[string]any{"frame": frame, "shape": map[string]string{"doc": "resolved", "thread": other.ID}, "text": ""},
+		403, "Only whoever started this thread, or someone who can change the canvas, can resolve it.")
+
+	// Her own thread she resolves, with no comment of her own, and whoever can
+	// change the canvas resolves any; a request to write is an ask to an
+	// agent. None of it is news.
+	told, toldOwner := len(notices("mia")), len(notices("santosh"))
+	post("mia", map[string]string{"doc": "resolved", "thread": root.ID}, "", 201, nil)
+	post("santosh", map[string]string{"doc": "pending"}, "Write the summary", 201, nil)
+	if got := notices("mia"); len(got) != told {
+		t.Fatalf("a resolution or a request to write was told as news: %+v", got)
+	}
+
+	// A RESOLVED THREAD TAKES NO MORE REPLIES. The refusal is canvas-core's and
+	// is answered in its words through both doors a person's reply comes by;
+	// a reply that was not kept is told to nobody.
+	const resolved = "This comment thread is resolved."
+	refused("mia", "POST", path+"/marks", map[string]any{"frame": frame, "shape": map[string]string{"doc": "reply", "thread": root.ID}, "text": "One more thing."}, 409, resolved)
+	refused("santosh", "POST", path+"/ops", ops(`{"t":"mark","id":"m_reply00000c","frame":"`+frame+`","shape":{"doc":"reply","thread":"`+root.ID+`"},"text":"Too late."}`), 409, resolved)
+	if got := notices("mia"); len(got) != told {
+		t.Fatalf("a reply to a resolved thread was told as news: %+v", got)
+	}
+	if got := notices("santosh"); len(got) != toldOwner {
+		t.Fatalf("a refused reply reached the thread's other reader: %+v", got)
+	}
+
+	// Who wrote each mark stays with it, on a comment and on a reply, and is
+	// the person who sent it: the writer mia's pin claimed is not believed.
 	var kept struct {
 		Marks []canvasMark `json:"marks"`
 	}
 	o.do(t, "mia", "GET", path+"/marks", -1, nil, 200, &kept)
 	threads := canvasThreads(kept.Marks)
-	if len(threads) != 1 || threads[0].ID != root.ID || threads[0].By != "person:mia" || !threads[0].Resolved || threads[0].Resolution != "" ||
-		len(threads[0].Replies) != 2 || threads[0].Replies[0].By != "person:santosh" || threads[0].Replies[1].Text != "Done: it is teal now." {
-		t.Fatalf("the thread as the server reads it: %+v", threads)
+	if len(threads) != 2 || threads[0].ID != root.ID || threads[0].By != "person:mia" || !threads[0].Resolved || threads[0].Resolution != "" ||
+		len(threads[0].Replies) != 2 || threads[0].Replies[0].By != "person:santosh" || threads[0].Replies[1].Text != "Done: it is teal now." ||
+		threads[1].ID != other.ID || threads[1].By != "person:santosh" || threads[1].Resolved {
+		t.Fatalf("the threads as the server reads them: %+v", threads)
+	}
+	for _, m := range kept.Marks {
+		if m.ID == root.ID && (m.By != "person:mia" || strings.Contains(string(m.Shape), "santosh")) {
+			t.Fatalf("the pin kept the writer its sender claimed: by %q, shape %s", m.By, m.Shape)
+		}
 	}
 	feed, err := o.st.ActivityFeed("abir", 0, "")
 	if err != nil || len(feed.Notices) != 0 {

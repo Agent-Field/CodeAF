@@ -28,7 +28,10 @@ import (
 // (whoever can change the canvas resolves any thread; someone who may only
 // comment resolves the threads they started), which it can only do because
 // the server tells it when the caller may only comment (canvasMarkRequest in
-// canvases.go). Who wrote each mark is kept by
+// canvases.go). A resolved thread takes no more replies: that refusal is
+// canvas-core's too, and every door a reply comes by (the marks route, a mark
+// op, the agent's doc-reply) answers it in canvas-core's words and tells
+// nobody of a reply that was not kept. Who wrote each mark is kept by
 // canvas-core and said to it by this server from the caller it authenticated,
 // never read from the request (ownCanvasMarkAuthor in canvases.go).
 

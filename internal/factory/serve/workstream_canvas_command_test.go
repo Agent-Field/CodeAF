@@ -205,6 +205,21 @@ func TestPersonsAfiAnswersACommentOnAnOrganizationCanvas(t *testing.T) {
 	if feed, err := o.st.ActivityFeed("abir", 0, ""); err != nil || len(feed.Notices) != 2 {
 		t.Fatalf("abir was told %+v, %v, want the first comment and its reply and nothing of the private try", feed.Notices, err)
 	}
+
+	// A RESOLVED THREAD TAKES NO MORE REPLIES, an agent's included. The refusal
+	// is canvas-core's, and Afi is told it in canvas-core's words, so it can
+	// say why it did not answer; nobody is told of a reply that was not kept.
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]string{"doc": "resolved", "thread": root.ID}, "text": ""}, 201, nil)
+	toldBefore, err := o.st.ActivityFeed("santosh", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, words := call("abir", pantry, "doc-reply", cards.ID, root.ID, "--text", "One more thing."); code != 422 || words != "This comment thread is resolved." {
+		t.Fatalf("Afi's reply to a resolved thread = %d %q, want 422 in canvas-core's words", code, words)
+	}
+	if toldAfter, err := o.st.ActivityFeed("santosh", 0, ""); err != nil || len(toldAfter.Notices) != len(toldBefore.Notices) {
+		t.Fatalf("a reply that was refused was told as news: %+v, %v", toldAfter.Notices, err)
+	}
 }
 
 // THE CANVAS COMMAND ROUTE NEVER ANSWERS THE SYSTEM'S OWN WORDS. A file with
