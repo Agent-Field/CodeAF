@@ -46,6 +46,39 @@ type appAskContexts struct {
 	running map[string]chan struct{}
 }
 
+// claim returns the kept summary for key, or the channel of the write already
+// running for it, or neither, in which case the caller now runs the write and
+// owes finish.
+func (c *appAskContexts) claim(key string) (factory.AfiAskContext, bool, chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kept, ok := c.kept[key]; ok {
+		return kept, true, nil
+	}
+	if wait, busy := c.running[key]; busy {
+		return factory.AfiAskContext{}, false, wait
+	}
+	if c.running == nil {
+		c.running = map[string]chan struct{}{}
+	}
+	c.running[key] = make(chan struct{})
+	return factory.AfiAskContext{}, false, nil
+}
+
+// finish keeps a written summary and releases everyone waiting on key.
+func (c *appAskContexts) finish(key string, out *factory.AfiAskContext, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil {
+		if c.kept == nil {
+			c.kept = map[string]factory.AfiAskContext{}
+		}
+		c.kept[key] = *out
+	}
+	close(c.running[key])
+	delete(c.running, key)
+}
+
 // appAskContextOption is one answer the summary must describe.
 type appAskContextOption struct {
 	Label   string
@@ -81,35 +114,18 @@ func (b *appBackend) AskContext(p appwire.AskContextParams) (*factory.AfiAskCont
 	key := agent + "\x00" + askID
 	c := &b.askContexts
 	for {
-		c.mu.Lock()
-		if kept, ok := c.kept[key]; ok {
-			c.mu.Unlock()
+		kept, ok, wait := c.claim(key)
+		if ok {
 			kept.Cached, kept.CostUSD = true, 0
 			return &kept, nil
 		}
-		wait, busy := c.running[key]
-		if !busy {
-			if c.running == nil {
-				c.running = map[string]chan struct{}{}
-			}
-			c.running[key] = make(chan struct{})
-			c.mu.Unlock()
+		if wait == nil {
 			break
 		}
-		c.mu.Unlock()
 		<-wait
 	}
 	out, err := b.writeAskContext(askID, in, sources)
-	c.mu.Lock()
-	if err == nil {
-		if c.kept == nil {
-			c.kept = map[string]factory.AfiAskContext{}
-		}
-		c.kept[key] = *out
-	}
-	close(c.running[key])
-	delete(c.running, key)
-	c.mu.Unlock()
+	c.finish(key, out, err)
 	return out, err
 }
 

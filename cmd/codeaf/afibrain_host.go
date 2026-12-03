@@ -380,9 +380,11 @@ func (h *afiHost) Close() {
 		h.closed.Store(true)
 		h.cancel()
 		<-h.started
-		h.mu.Lock()
-		stop := h.stopClock
-		h.mu.Unlock()
+		stop := func() func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.stopClock
+		}()
 		if stop != nil {
 			stop()
 		}
@@ -403,10 +405,13 @@ func (h *afiHost) onClose(fn func()) {
 
 // runClosers runs the registered closers, last first, once.
 func (h *afiHost) runClosers() {
-	h.mu.Lock()
-	fns := h.closers
-	h.closers = nil
-	h.mu.Unlock()
+	fns := func() []func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		fns := h.closers
+		h.closers = nil
+		return fns
+	}()
 	for i := len(fns) - 1; i >= 0; i-- {
 		fns[i]()
 	}

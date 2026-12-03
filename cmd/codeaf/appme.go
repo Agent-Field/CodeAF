@@ -25,6 +25,23 @@ var appMeCache struct {
 	me      appwire.Me
 }
 
+// appMeCached is the held answer for profile while it is still fresh at now.
+func appMeCached(profile string, now time.Time) (appwire.Me, bool) {
+	appMeCache.Lock()
+	defer appMeCache.Unlock()
+	if appMeCache.profile == profile && !appMeCache.at.IsZero() && now.Sub(appMeCache.at) < appMeFresh {
+		return appMeCache.me, true
+	}
+	return appwire.Me{}, false
+}
+
+// appMeKeep holds a fresh answer for profile.
+func appMeKeep(profile string, now time.Time, me appwire.Me) {
+	appMeCache.Lock()
+	defer appMeCache.Unlock()
+	appMeCache.profile, appMeCache.at, appMeCache.me = profile, now, me
+}
+
 // Me is who this computer reaches GitHub as: the same token, found the same
 // way, as the local factory reads GitHub with, so a Personal window names its
 // own sources by the handle a factory would. No token is an empty answer; a
@@ -35,13 +52,9 @@ func (b *appBackend) Me() (appwire.Me, error) {
 		profile = config.ProfileDir()
 	}
 	now := time.Now()
-	appMeCache.Lock()
-	if appMeCache.profile == profile && !appMeCache.at.IsZero() && now.Sub(appMeCache.at) < appMeFresh {
-		me := appMeCache.me
-		appMeCache.Unlock()
+	if me, ok := appMeCached(profile, now); ok {
 		return me, nil
 	}
-	appMeCache.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	link, err := appGitHubLink(ctx, profile)
@@ -52,8 +65,6 @@ func (b *appBackend) Me() (appwire.Me, error) {
 	if me.Handle != "" {
 		me.Via = link.Via
 	}
-	appMeCache.Lock()
-	appMeCache.profile, appMeCache.at, appMeCache.me = profile, now, me
-	appMeCache.Unlock()
+	appMeKeep(profile, now, me)
 	return me, nil
 }

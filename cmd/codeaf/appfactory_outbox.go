@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
 
@@ -112,7 +113,7 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 	}
 	if !o.started {
 		o.started = true
-		go o.loop()
+		guard.Go("app/factory-outbox", o.loop)
 	}
 	return item, nil
 }
@@ -123,11 +124,10 @@ func (o *appFactoryOutbox) resume(items []appwire.FactoryOutboxItem) {
 	for _, it := range items {
 		if it.State == "waiting" {
 			o.mu.Lock()
-			start := !o.started
-			o.started = true
-			o.mu.Unlock()
-			if start {
-				go o.loop()
+			defer o.mu.Unlock()
+			if !o.started {
+				o.started = true
+				guard.Go("app/factory-outbox", o.loop)
 			}
 			return
 		}
@@ -177,12 +177,17 @@ func (o *appFactoryOutbox) loop() {
 			return
 		}
 		if waiting := o.flush(context.Background()); !waiting {
-			o.mu.Lock()
-			o.started = false
-			o.mu.Unlock()
+			o.stop()
 			return
 		}
 	}
+}
+
+// stop marks the send loop finished, so the next waiting reply starts one.
+func (o *appFactoryOutbox) stop() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.started = false
 }
 
 // flush tries each waiting reply once, oldest first, and stops at the first

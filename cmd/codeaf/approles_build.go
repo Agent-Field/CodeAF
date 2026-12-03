@@ -26,6 +26,7 @@ const roleBuildPrompt = "You draft a reusable agent role from the person's brief
 	"Answer only one JSON object: {\"name\": a short name for the job, at most five words, \"instructions\": the role's instructions}. " +
 	"Write the instructions to the agent, in the second person, under 250 words: what it does, how it works, what it never does, and how it checks its result before reporting. " +
 	"Keep the brief's own names and limits; leave out the model, spending limit, permissions and folder, which the person sets elsewhere."
+
 // draftAnswerRoom is the answer a draft is priced and sent with: room for a
 // thinking model to think and then write the whole draft (N3: a 1,024 cap cut
 // the JSON and the person saw "Couldn't draft the role"). It is money the
