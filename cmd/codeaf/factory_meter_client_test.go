@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/agentfield"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 )
@@ -49,6 +50,14 @@ func meteredStep(t *testing.T, door *fakeDoor, result string) (factory.Item, err
 
 func meteredStepCapped(t *testing.T, door *fakeDoor, result string, cap float64) (factory.Item, error) {
 	t.Helper()
+	after, _, err := meteredStepOn(t, door, result, cap, nil)
+	return after, err
+}
+
+// meteredStepOn runs a metered step on a control plane whose nodes are nodes
+// (nil: the fake's own), and answers what was dispatched.
+func meteredStepOn(t *testing.T, door *fakeDoor, result string, cap float64, nodes []agentfield.NodeReasoners) (factory.Item, []map[string]any, error) {
+	t.Helper()
 	appDayProfile(t)
 	prev := afRemoteEvery
 	afRemoteEvery = 10 * time.Millisecond
@@ -62,14 +71,35 @@ func meteredStepCapped(t *testing.T, door *fakeDoor, result string, cap float64)
 	})
 	it, _ = st.Get(it.ID)
 	cp := &afFakeCP{tree: afNode("exec-root", "build_issue", "succeeded", "2026-11-07T12:00:00Z", "2026-11-07T12:00:05Z"),
-		result: json.RawMessage(result)}
+		result: json.RawMessage(result), nodes: nodes}
 	meter := newFactoryMeterClient(func(k string) string {
 		return map[string]string{"CODEAF_FACTORY_METER_URL": srv.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
 	})
 	r := &afRemote{items: st, floor: st, meter: meter, conn: func() (afClient, string, bool) { return cp, "workaf-node", true }}
 	_, err := r.Step(context.Background(), factoryrun.Job{Item: it, Stage: stage})
 	after, _ := st.Get(it.ID)
-	return after, err
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return after, cp.dispatched, err
+}
+
+// THE STEP'S NODE CARRIES ITS JOB'S OWN ACCESS. A reasoner that declares
+// model_access is handed the job's access (cfj_…) with the step, so its model
+// calls are booked to this job even while another job runs on the same node.
+// A reasoner that does not declare it is sent no access.
+func TestAMeteredStepHandsItsNodeTheJobsAccess(t *testing.T) {
+	declares := []agentfield.NodeReasoners{{ID: "swe-planner", HealthStatus: "active", Reasoners: []agentfield.Reasoner{{ID: "build_issue",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"title":{"type":"string"},"model_access":{"type":"string"}},"required":["title"]}`)}}}}
+	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantOpen}}
+	_, sent, err := meteredStepOn(t, door, `{"success":true,"summary":"done"}`, 2, declares)
+	if err != nil || len(sent) != 1 || sent[0]["model_access"] != "cfj_x" {
+		t.Fatalf("dispatched %v, err %v", sent, err)
+	}
+	door = &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantOpen}}
+	_, sent, err = meteredStepOn(t, door, `{"success":true,"summary":"done"}`, 2, nil)
+	if err != nil || len(sent) != 1 || sent[0]["model_access"] != nil {
+		t.Fatalf("a node that does not declare model_access was sent %v, err %v", sent, err)
+	}
 }
 
 // BEFORE A STEP GOES TO ITS NODE THE RUNNER OPENS THE JOB'S MODEL ACCESS, so

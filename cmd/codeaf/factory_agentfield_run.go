@@ -251,7 +251,8 @@ func (r *afRemote) Run(ctx context.Context, job int) (err error) {
 	if !ok {
 		return errors.New(factoryrun.NoRemoteWords)
 	}
-	if err := r.meter.open(ctx, it, "run", strings.TrimSpace(it.RunOn)); err != nil {
+	ctx, err = r.meter.open(ctx, it, "run", strings.TrimSpace(it.RunOn))
+	if err != nil {
 		return err
 	}
 	defer func() {
@@ -265,6 +266,9 @@ func (r *afRemote) Run(ctx context.Context, job int) (err error) {
 			return provider.ErrQuoteUnsupported
 		}
 		input := map[string]any{"job": it.ID, "title": it.Title, "body": it.Body, "event": afJobEvent(it)}
+		if factoryModelAccess(ctx) != "" {
+			input = afTypedInput(ctx, client, strings.TrimSpace(it.RunOn), input)
+		}
 		fresh, err := r.dispatch(ctx, client, node, strings.TrimSpace(it.RunOn), input)
 		if err != nil {
 			return err
@@ -298,7 +302,8 @@ func (r *afRemote) Step(ctx context.Context, job factoryrun.Job) (factory.StageR
 	if err != nil {
 		return factory.StageResult{}, err
 	}
-	if err := r.meter.open(ctx, it, job.Stage.Name, target); err != nil {
+	ctx, err = r.meter.open(ctx, it, job.Stage.Name, target)
+	if err != nil {
 		return factory.StageResult{}, err
 	}
 	res, err := r.step(ctx, job)
@@ -2352,6 +2357,11 @@ func afTypedInput(ctx context.Context, client afClient, target string, input map
 			if r.ID == reasoner {
 				for _, f := range afSchemaFields(r.InputSchema) {
 					types[f.Name] = f.Type
+				}
+				// A reasoner that declares the field is handed its job's
+				// own access, so its model calls are the job's.
+				if token := factoryModelAccess(ctx); token != "" && types[factoryModelAccessField] != "" {
+					input[factoryModelAccessField] = token
 				}
 			}
 		}

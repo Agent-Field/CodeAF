@@ -43,8 +43,9 @@ Query:
 
 Rows come biggest spender first. `key` is the job number as text, the repo
 (`owner/name`), the person's handle or the team's name. An empty key means a
-call with nothing to attribute it to. For example, a SWE-AF call made while two
-jobs were live on SWE-AF goes to no job.
+call with nothing to attribute it to. For example, a call SWE-AF made with its
+service access while two jobs were live on SWE-AF goes to no job. A node that
+carries its job's own access (below) is never in that case.
 
 ```json
 {
@@ -171,6 +172,13 @@ The server keeps each grant in the Factory store with its expiry, whether a
 limit capped it, and the hashes of the job accesses minted for it (never the
 accesses). A step that is running when the server restarts keeps its job's
 access. Ending the grant deletes it.
+
+The runner hands each step's node its job's own access with the step: a
+reasoner that declares a string input field `model_access` gets the `cfj_…` in
+it. A node that calls the door with that access books every call to that job,
+as the node's service, even while other jobs run on the same node. A reasoner
+that does not declare the field is sent no access and calls with its service
+access, attributed as above.
 
 The model address is `/v1/factory/model`. An OpenAI-style client adds
 `/chat/completions`. It accepts a job's own access (`cfj_…`) or a service

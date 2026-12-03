@@ -57,3 +57,29 @@ func TestACappedGrantStaysCappedAcrossARestart(t *testing.T) {
 		t.Fatalf("capped grant after a restart = %d %s", w.Code, w.Body)
 	}
 }
+
+// A NODE THAT CARRIES ITS JOB'S OWN ACCESS IS BOOKED TO THAT JOB AS ITSELF. Two
+// jobs live on SWE-AF at once each book their own node's calls, as SWE-AF's,
+// so the runner copies them into each job as what its node spent.
+func TestTwoJobsOnOneNodeEachBookTheirOwnCalls(t *testing.T) {
+	rg := newFactoryRig(t)
+	a := rg.grant(t, api.FactoryModelGrant{Job: 41, Step: "build", Role: "worker", Repo: "acme/api", StartedBy: "abir",
+		Services: []string{"swe-af", FactoryRunner}, BudgetUSD: 1})
+	b := rg.grant(t, api.FactoryModelGrant{Job: 42, Step: "build", Role: "worker", Repo: "acme/web", StartedBy: "mia",
+		Services: []string{"swe-af", FactoryRunner}, BudgetUSD: 1})
+	for _, token := range []string{a.Token, b.Token, b.Token} {
+		if w := rg.call(token, 10); w.Code != http.StatusOK {
+			t.Fatalf("node call = %d %s", w.Code, w.Body)
+		}
+	}
+	for job, want := range map[int]int{41: 1, 42: 2} {
+		calls, _ := rg.st.FactoryJobCalls(job)
+		if len(calls) != want || calls[0].Service != "swe-af" {
+			t.Fatalf("job %d's calls = %+v", job, calls)
+		}
+		w := rg.send(testRunnerToken, http.MethodGet, api.FactoryModelAccessPath+"/"+itoa(job), nil)
+		if !strings.Contains(w.Body.String(), `"node_spent_usd":`+map[int]string{41: "0.01", 42: "0.02"}[job]) {
+			t.Fatalf("job %d's grant = %s", job, w.Body)
+		}
+	}
+}

@@ -41,7 +41,8 @@ import (
 // Two credentials open the door:
 //
 //   - a job's own access (cfj_…), minted here when the runner registers the
-//     job's grant, which attributes each call exactly;
+//     job's grant and forwarded by the runner to the step's node, which
+//     attributes each call exactly, as that node's;
 //   - a service access (cfs_… from ./setup.sh), one per Factory service, for SWE-AF and PR-AF:
 //     pinned programs that read one key from their environment and cannot carry
 //     a job's. Their calls are attributed to the one live grant that names the
@@ -266,6 +267,12 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 	attr.service = service
 	if job > 0 {
 		attr.grant = st.grants[job].FactoryModelGrant
+		// A job's own access is carried by the node the step went to: its
+		// calls are that node's, which the runner copies into the job as what
+		// its node spent.
+		if i := slices.IndexFunc(attr.grant.Services, func(s string) bool { return s != "" && s != FactoryRunner }); i >= 0 {
+			attr.service = attr.grant.Services[i]
+		}
 		return attr, []api.FactoryModelGrant{attr.grant}
 	}
 	for _, g := range st.grants {

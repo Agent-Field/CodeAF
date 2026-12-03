@@ -138,7 +138,7 @@ func TestFactoryJobCallIsMeteredIntoTheFactoryLedgerOnly(t *testing.T) {
 	}
 	c := calls[0]
 	if c.Step != "build" || c.Role != "worker" || c.Repo != "acme/api" || c.StartedBy != "abir" || c.Team != "Platform" ||
-		c.Model == "" || c.CostUSD != 0.01 || c.QuoteUSD != 0.01 || c.Service != FactoryRunner {
+		c.Model == "" || c.CostUSD != 0.01 || c.QuoteUSD != 0.01 || c.Service != "swe-af" {
 		t.Fatalf("ledger row = %+v", c)
 	}
 	if by, _ := rg.st.WorkstreamSpendSince("2000-01-01T00:00:00Z"); len(by) != 0 {
