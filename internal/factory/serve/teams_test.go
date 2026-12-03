@@ -187,9 +187,10 @@ func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
 	if team.Lead != "priya" {
 		t.Fatalf("lead: %+v", team)
 	}
-	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &team)
-	if team.Lead != "" {
-		t.Fatalf("removing the lead must clear it: %+v", team)
+	var left api.Team // fresh: an empty lead is left out of the reply
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &left)
+	if left.Lead != "" {
+		t.Fatalf("removing the lead must clear it: %+v", left)
 	}
 }
 
@@ -200,7 +201,7 @@ func TestATeamTakesRequestsIntoAWorkstreamItOwns(t *testing.T) {
 	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Support"}, 200, &team)
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
 	var ws api.Workstream
-	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 200, &ws)
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 201, &ws)
 
 	f.request(t, "POST", "/v1/teams/"+team.ID+"/requests", raj, map[string]string{"title": "Refund"}, 409, nil)
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", priya, api.TeamIntake{Workstream: ws.ID}, 403, nil)
@@ -215,9 +216,10 @@ func TestATeamTakesRequestsIntoAWorkstreamItOwns(t *testing.T) {
 	if sent.WS != ws.ID || sent.Owner.ID != "priya" {
 		t.Fatalf("sent: %+v", sent)
 	}
-	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &team)
-	if team.Intake == nil || team.Intake.Receiver != "" {
-		t.Fatalf("receiver must leave with the member: %+v", team.Intake)
+	var left api.Team // fresh: an empty receiver is left out of the reply
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &left)
+	if left.Intake == nil || left.Intake.Receiver != "" {
+		t.Fatalf("receiver must leave with the member: %+v", left.Intake)
 	}
 }
 
@@ -235,8 +237,8 @@ func TestATeamLeadSetsTheirOwnTeamsIntakeOnly(t *testing.T) {
 	}
 	f.request(t, "PUT", "/v1/teams/"+support.ID+"/lead", op, map[string]string{"lead": "priya"}, 200, nil)
 	var ws, salesWS api.Workstream
-	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": support.ID}}, 200, &ws)
-	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Sales queue", "owner": map[string]string{"kind": "team", "id": sales.ID}}, 200, &salesWS)
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": support.ID}}, 201, &ws)
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Sales queue", "owner": map[string]string{"kind": "team", "id": sales.ID}}, 201, &salesWS)
 
 	// The lead sets their own team's intake, with its rules.
 	f.request(t, "PUT", "/v1/teams/"+support.ID+"/intake", priya, api.TeamIntake{Workstream: salesWS.ID}, 422, nil)
@@ -281,7 +283,7 @@ func TestATeamThatReviewsHoldsEachRequestForItsLead(t *testing.T) {
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, nil)
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/lead", op, map[string]string{"lead": "priya"}, 200, nil)
 	var ws api.Workstream
-	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 200, &ws)
+	f.request(t, "POST", "/v1/workstreams", op, map[string]any{"name": "Support queue", "owner": map[string]string{"kind": "team", "id": team.ID}}, 201, &ws)
 	f.request(t, "PUT", "/v1/teams/"+team.ID+"/intake", op, map[string]any{"workstream": ws.ID, "review": true}, 200, &team)
 	if team.Intake == nil || !team.Intake.Review {
 		t.Fatalf("intake: %+v", team.Intake)
