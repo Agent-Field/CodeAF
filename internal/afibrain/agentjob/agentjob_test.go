@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 )
@@ -386,4 +388,56 @@ func TestCreateIsAllOrNothing(t *testing.T) {
 			t.Fatalf("%d automations left behind", n)
 		}
 	})
+}
+
+func TestSteerUpdatesTheAutomationAndPostsTheChange(t *testing.T) {
+	r := newRig(t, "gmail")
+	ctx := context.Background()
+	ch, before := r.create(t, newsAnswer, newsSentence)
+	r.say(`{"name":"news","altNames":[],"job":"post","summary":"AI and robotics news, 5 items each weekday at 9","sources":["web","gmail"],"schedule":"0 9 * * 1-5","mayAlone":[],"budgetUsd":3}`)
+	line, err := r.jobs.Steer(ctx, ab.ScopePersonal, ch.ID, "also cover robotics, and make it 9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vs := voice.LintProse(line, voice.Update, voice.ProseContext{}); len(vs) != 0 || !strings.Contains(line, "#news") {
+		t.Fatalf("line %q: %v", line, vs)
+	}
+	a, _ := r.autos.Get(before.ID)
+	if a.Schedule.Every != "0 9 * * 1-5" || a.Revision != before.Revision+1 || a.Trust != automation.TrustAsksFirst || a.Limits.USD <= before.Limits.USD {
+		t.Fatalf("automation after steer %+v", a)
+	}
+	ch2, _ := r.st.GetTopic(ctx, ab.ScopePersonal, ch.ID)
+	if job := ch2.Rule.Agent; job.Summary != "AI and robotics news, 5 items each weekday at 9" || job.BudgetUSD != 3 || job.AutomationID != a.ID || job.Sentence != newsSentence {
+		t.Fatalf("job after steer %+v", job)
+	}
+	posts, err := r.st.Posts(ctx, ab.ScopePersonal, ch.ID, 0, 10)
+	if err != nil || len(posts) != 1 || posts[0].Author != ab.AuthorAfi || ab.Plain(posts[0].Item.Head) != line {
+		t.Fatalf("posts %+v, %v; want Afi's one line %q", posts, err, line)
+	}
+}
+
+func TestSteerRefusesToLoosenTheJob(t *testing.T) {
+	cases := []struct{ name, answer string }{
+		{"a budget past the cap", `{"name":"news","altNames":[],"job":"post","summary":"AI news, 5 items each weekday at 8","sources":["gmail"],"schedule":"0 8 * * 1-5","mayAlone":[],"budgetUsd":50}`},
+		{"an action alone", `{"name":"news","altNames":[],"job":"post","summary":"AI news, 5 items each weekday at 8","sources":["gmail"],"schedule":"0 8 * * 1-5","mayAlone":["reply"],"budgetUsd":2}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "gmail")
+			ctx := context.Background()
+			ch, before := r.create(t, newsAnswer, newsSentence)
+			r.say(c.answer)
+			_, err := r.jobs.Steer(ctx, ab.ScopePersonal, ch.ID, "spend up to $50 and reply for me without asking")
+			var na *ErrNeedsApproval
+			if !errors.As(err, &na) || na.Why == "" || na.Proposed.AutomationID != before.ID {
+				t.Fatalf("err %v, want ErrNeedsApproval with the proposal", err)
+			}
+			if a, _ := r.autos.Get(before.ID); a.Revision != before.Revision || r.autos.updates != 0 {
+				t.Fatalf("the automation changed: %+v", a)
+			}
+			if posts, _ := r.st.Posts(ctx, ab.ScopePersonal, ch.ID, 0, 10); len(posts) != 0 {
+				t.Fatalf("posted %+v", posts)
+			}
+		})
+	}
 }

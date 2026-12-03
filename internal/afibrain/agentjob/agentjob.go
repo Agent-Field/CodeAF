@@ -144,32 +144,22 @@ type proposal struct {
 	Schedule  string   `json:"schedule"`
 	MayAlone  []string `json:"mayAlone"`
 	BudgetUSD float64  `json:"budgetUsd"`
-	Say       string   `json:"say,omitempty"`
-}
-
-// checked is a job the engine accepts, with how its budget was read.
-type checked struct {
-	job       ab.AgentJob
-	overCap   bool
-	newAlone  []string
-	budgetSet bool
 }
 
 // check holds a job to the engine's rules: a known job, one summary line,
 // connected sources only (the rest go to Missing), a schedule the clock
-// reads, a budget within the cap and mayAlone only where the sentence grants
-// it. It never consults the model.
-func (j *Jobs) check(ctx context.Context, job ab.AgentJob) (checked, error) {
-	var out checked
+// reads, a budget within the cap (clamped) and mayAlone only where the
+// sentence grants it. It never consults the model.
+func (j *Jobs) check(ctx context.Context, job ab.AgentJob) (ab.AgentJob, error) {
 	job.Job = strings.ToLower(strings.TrimSpace(job.Job))
 	switch job.Job {
 	case ab.JobWatch, ab.JobPost, ab.JobWork:
 	default:
-		return out, fmt.Errorf("afibrain: a job is watch, post or work, not %q", job.Job)
+		return job, fmt.Errorf("afibrain: a job is watch, post or work, not %q", job.Job)
 	}
 	job.Summary = oneLine(job.Summary)
 	if job.Summary == "" {
-		return out, errors.New("afibrain: a job needs a one-line summary")
+		return job, errors.New("afibrain: a job needs a one-line summary")
 	}
 	job.Sources, job.Missing = splitConnected(append(append([]string(nil), job.Sources...), job.Missing...), j.d.Connected(ctx))
 	job.Schedule = strings.TrimSpace(job.Schedule)
@@ -177,28 +167,22 @@ func (j *Jobs) check(ctx context.Context, job ab.AgentJob) (checked, error) {
 		job.Schedule = DefaultWatchEvery
 	}
 	if err := j.schedule(job.Schedule).Validate(); err != nil {
-		return out, fmt.Errorf("afibrain: the schedule: %w", err)
+		return job, fmt.Errorf("afibrain: the schedule: %w", err)
 	}
 	switch {
 	case job.BudgetUSD <= 0 || math.IsNaN(job.BudgetUSD):
 		job.BudgetUSD = DefaultBudgetUSD
 	case job.BudgetUSD > MaxBudgetUSD:
-		out.overCap = true
 		job.BudgetUSD = MaxBudgetUSD
-	default:
-		out.budgetSet = true
 	}
 	var alone []string
 	for _, a := range clean(job.MayAlone) {
 		if granted(job.Sentence, a) {
 			alone = append(alone, a)
-		} else {
-			out.newAlone = append(out.newAlone, a)
 		}
 	}
 	job.MayAlone = alone
-	out.job = job
-	return out, nil
+	return job, nil
 }
 
 // schedule is the automation schedule a job's spelling makes.

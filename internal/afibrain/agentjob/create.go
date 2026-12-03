@@ -34,7 +34,7 @@ func (j *Jobs) Create(ctx context.Context, scope ab.Scope, d wire.Draft) (string
 	if d.Sentence == "" {
 		return "", "", errors.New("afibrain: a channel needs the sentence it was drafted from")
 	}
-	c, err := j.check(ctx, d.AgentJob)
+	job, err := j.check(ctx, d.AgentJob)
 	if err != nil {
 		return "", "", err
 	}
@@ -42,7 +42,6 @@ func (j *Jobs) Create(ctx context.Context, scope ab.Scope, d wire.Draft) (string
 	if err != nil {
 		return "", "", err
 	}
-	job := c.job
 	job.AutomationID = newAutomationID()
 	a, err := j.automation(job, name, automation.Automation{
 		ID: job.AutomationID, Words: job.Sentence, Workspace: j.d.Workspace,
