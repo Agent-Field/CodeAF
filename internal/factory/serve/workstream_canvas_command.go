@@ -1,7 +1,11 @@
 package serve
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -72,10 +76,32 @@ func (h *Handler) postCanvasCommand(w http.ResponseWriter, r *http.Request) {
 	door := &agentDoor{h: h, id: ws.ID, asker: asker, operator: v.Operator, space: ws.Space}
 	out, err := door.Canvas(r.Context(), session.CanvasCall{Args: args, Input: body.Input, Files: body.Files})
 	if err != nil {
-		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+		// 500 for a failure that is the server's own, 422 for a command the
+		// door or canvas-core refused.
+		words, status := canvasCommandWords(err), http.StatusUnprocessableEntity
+		if words == errCanvasDoorFailed.Error() {
+			status = http.StatusInternalServerError
+		}
+		h.fail(w, status, words)
 		return
 	}
 	h.write(w, http.StatusOK, api.CanvasCommandAnswer{Output: out})
+}
+
+// canvasCommandWords is what the route says of a refused command: the door's
+// and canvas-core's own sentences, which say what to fix. A system error that
+// reached here some other way (a file, a process, the store) is answered in
+// the one fixed sentence, because its words name the server's paths.
+func canvasCommandWords(err error) string {
+	var path *fs.PathError
+	var link *os.LinkError
+	var call *os.SyscallError
+	var run *exec.Error
+	var exit *exec.ExitError
+	if errors.As(err, &path) || errors.As(err, &link) || errors.As(err, &call) || errors.As(err, &run) || errors.As(err, &exit) {
+		return canvasDoorFailed(err).Error()
+	}
+	return err.Error()
 }
 
 // canvasCallMost is the most one command may carry, as session's ws_canvas.

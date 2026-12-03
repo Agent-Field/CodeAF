@@ -8,11 +8,13 @@ import (
 	"image"
 	"image/png"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/canvasrpc"
 )
 
 // A PERSON'S AFI DRAWS IN THE ORGANIZATION (owner's video, 2026-11-26: Afi in
@@ -202,5 +204,44 @@ func TestPersonsAfiAnswersACommentOnAnOrganizationCanvas(t *testing.T) {
 	}
 	if feed, err := o.st.ActivityFeed("abir", 0, ""); err != nil || len(feed.Notices) != 2 {
 		t.Fatalf("abir was told %+v, %v, want the first comment and its reply and nothing of the private try", feed.Notices, err)
+	}
+}
+
+// THE CANVAS COMMAND ROUTE NEVER ANSWERS THE SYSTEM'S OWN WORDS. A file with
+// no name made the write fail and the body carried the server's canvas folder;
+// a canvas program that could not run carried its path. A nameless file is
+// refused by name, and a failure of the server's own is one fixed sentence.
+func TestTheCanvasCommandRouteNamesNoServerPath(t *testing.T) {
+	o := newWSOrg(t)
+	root := o.st.CanvasRoot()
+	o.h.config.Canvas = canvasrpc.New(filepath.Join(t.TempDir(), "no-such-canvas-program"), root)
+	o.h.workstreamCanvasCommandRoutes()
+	pantry := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"}).ID
+	const id = "cv_abcdefghijkl"
+	if _, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all[id] = factory.OrgCanvas{ID: id, Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"}, Workstream: pantry, CreatedBy: "santosh", CreatedAt: o.h.clock()}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(body api.CanvasCommand) (int, string) {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		w := o.raw(t, "santosh", "POST", "/v1/workstreams/"+pantry+"/canvas/command", json.RawMessage(data))
+		for _, leak := range []string{root, canvasrpc.New("", root).Root, "no-such-canvas-program", "/work/", ".calls"} {
+			if leak != "" && strings.Contains(w.Body.String(), leak) {
+				t.Fatalf("the answer to %v names %q: %s", body.Args, leak, w.Body)
+			}
+		}
+		return w.Code, errorOf(t, w.Body.Bytes())
+	}
+	for _, name := range []string{"", " ", ".", "..", "/"} {
+		if code, words := call(api.CanvasCommand{Args: []string{"show", id}, Files: map[string]string{name: "x"}}); code != 422 || !strings.Contains(words, "needs a plain name") {
+			t.Fatalf("a file named %q answered %d %q", name, code, words)
+		}
+	}
+	// The canvas program cannot be run: the server's own failure, in the one sentence.
+	if code, words := call(api.CanvasCommand{Args: []string{"show", id}}); code != 500 || words != errCanvasDoorFailed.Error() {
+		t.Fatalf("a canvas program that cannot run answered %d %q", code, words)
 	}
 }

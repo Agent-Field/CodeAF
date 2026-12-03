@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -39,7 +40,10 @@ import (
 //     changed it.
 //   - NOTHING ON THE SERVER'S DISK IS REACHABLE. A command reads only the
 //     files the call carried, written into a folder of its own; a verb that
-//     writes a file out, reaches another canvas, or waits is refused.
+//     writes a file out, reaches another canvas, or waits is refused. A
+//     failure of the server's own (a folder it could not make, a program that
+//     did not run) is said in one fixed sentence, never in the system's words,
+//     which name the server's paths.
 
 // canvasAgentVerbs are the commands the agent may run, and where each names
 // its canvas: 1 for `show ID`, 2 for `frame add ID`. "new" and "list" name
@@ -242,7 +246,7 @@ func (d *agentDoor) joinCanvas(ctx context.Context, id string) error {
 	}
 	work := canvasWorkDir(d.h.config.Canvas.Root, id)
 	if err := os.MkdirAll(work, 0o700); err != nil {
-		return err
+		return canvasDoorFailed(err)
 	}
 	_, err := d.h.config.Canvas.Command(ctx, id, []string{"members", "add", id, "cwd:" + work, "--role", "edit", "--kind", "agent", "--name", "Afi"}, work, nil)
 	if err == nil {
@@ -350,6 +354,13 @@ func (d *agentDoor) canvasFileOf(ws factory.OrgWorkstream, id string) (factory.W
 // carry: --html, --csv and `asset add`'s FILE name one of call's files (or
 // stdin, for --html).
 func canvasAgentFiles(args []string, files map[string]string) error {
+	for name := range files {
+		// A file is written under its last name in a folder of its own, so a
+		// name with no last part (empty, a dot, a slash) names no file.
+		if base := filepath.Base(name); strings.TrimSpace(name) == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+			return errors.New("each of the call's files needs a plain name, such as page.html")
+		}
+	}
 	named := func(name string, stdinOK bool) error {
 		if stdinOK && name == "-" {
 			return nil
@@ -386,24 +397,37 @@ func canvasAgentFiles(args []string, files map[string]string) error {
 func (d *agentDoor) canvasCallDir(id string, files map[string]string) (string, func(), error) {
 	base := filepath.Join(canvasWorkDir(d.h.config.Canvas.Root, id), ".calls")
 	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", nil, err
+		return "", nil, canvasDoorFailed(err)
 	}
 	dir, err := os.MkdirTemp(base, "agent-*")
 	if err != nil {
-		return "", nil, err
+		return "", nil, canvasDoorFailed(err)
 	}
 	done := func() { _ = os.RemoveAll(dir) }
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(dir, filepath.Base(name)), []byte(text), 0o600); err != nil {
 			done()
-			return "", nil, err
+			return "", nil, canvasDoorFailed(err)
 		}
 	}
 	return dir, done, nil
 }
 
+// errCanvasDoorFailed is all that is said of a failure that is the server's
+// own: the system's words for it name the server's folders, and those are
+// nobody's to read through this door.
+var errCanvasDoorFailed = errors.New("the canvas command could not be run on the organization's server; try again")
+
+// canvasDoorFailed keeps err for the operator's log and answers the one sentence.
+func canvasDoorFailed(err error) error {
+	slog.Error("a canvas command failed on the server", "error", err)
+	return errCanvasDoorFailed
+}
+
 // canvasAgentError is canvas-core's refusal in its own words, which say what
-// to fix; anything else is said plainly.
+// to fix. Anything else (the program missing, killed or out of time, an
+// answer that is not JSON) is the server's own failure and is said in the one
+// fixed sentence.
 func canvasAgentError(err error) error {
 	if err == nil {
 		return nil
@@ -412,7 +436,10 @@ func canvasAgentError(err error) error {
 	if errors.As(err, &refused) {
 		return errors.New(refused.Message)
 	}
-	return err
+	if errors.Is(err, errCanvasDoorFailed) {
+		return err
+	}
+	return canvasDoorFailed(err)
 }
 
 // canvasAgentAnswer is the command's answer without what only a laptop can
