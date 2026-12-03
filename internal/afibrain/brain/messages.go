@@ -89,11 +89,23 @@ type convPrompt struct {
 	earlier []store.Message
 	quote   *wire.Quote
 	memory  []string
+	// threads is a channel's threads, one line each; nil outside a channel.
+	threads []string
 }
 
 func (p convPrompt) render(message string) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "Conversation: %s\n", p.where)
+	if p.threads != nil {
+		if len(p.threads) == 0 {
+			fmt.Fprintf(&s, "Threads in %s: none yet. Only these are what %s holds; never name others.\n", p.where, p.where)
+		} else {
+			fmt.Fprintf(&s, "Threads in %s (Only these are what it holds; never name others):\n", p.where)
+			for _, t := range p.threads {
+				fmt.Fprintf(&s, "- %s\n", t)
+			}
+		}
+	}
 	if p.root != nil && p.root.Text != "" {
 		fmt.Fprintf(&s, "Thread started by %s: %s\n", authorName(p.root.Author), p.root.Text)
 	}
@@ -147,6 +159,49 @@ func (b *Brain) answerIn(ctx context.Context, scope ab.Scope, conv string, p con
 	p.memory = mem
 	user := p.render(message)
 	return b.complete(ctx, cassetteKey("message", conv, user), systemMessages, user, voice.ProseContext{}, generalFallback), nil
+}
+
+// channelThreads is one line per thread in the channel ("Title (needs you): fact"),
+// at most convThreads of them in the channel page's order; nil for the home chat.
+func (b *Brain) channelThreads(ctx context.Context, scope ab.Scope, ch *ab.Topic) ([]string, error) {
+	if ch == nil {
+		return nil, nil
+	}
+	v, err := b.Channel(ctx, scope, ch.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, r := range v.Threads {
+		if len(out) == convThreads {
+			break
+		}
+		line := r.Title
+		if r.DotWord != "" {
+			line += " (" + r.DotWord + ")"
+		}
+		if fact := segmentWords(r.Fact); fact != "" {
+			line += ": " + fact
+		}
+		out = append(out, line)
+	}
+	return out, nil
+}
+
+// convThreads caps the channel threads an answer sees.
+const convThreads = 12
+
+func segmentWords(segs []ab.Segment) string {
+	var s strings.Builder
+	for _, g := range segs {
+		switch {
+		case g.Text != "":
+			s.WriteString(g.Text)
+		case g.Ref != nil:
+			s.WriteString(g.Ref.Value)
+		}
+	}
+	return strings.TrimSpace(s.String())
 }
 
 func lastN(ms []store.Message, n int) []store.Message {
@@ -223,7 +278,11 @@ func (b *Brain) ChannelPost(ctx context.Context, scope ab.Scope, p wire.ChannelP
 	if err != nil {
 		return nil, err
 	}
-	answer, err := b.answerIn(ctx, scope, conv, convPrompt{where: where(&c), earlier: recent, quote: p.Quote}, text)
+	threads, err := b.channelThreads(ctx, scope, &c)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := b.answerIn(ctx, scope, conv, convPrompt{where: where(&c), earlier: recent, quote: p.Quote, threads: threads}, text)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +356,11 @@ func (b *Brain) MessageReply(ctx context.Context, scope ab.Scope, p wire.Message
 	if root.Author != ab.AuthorAfi && !mentionsAfi.MatchString(text) {
 		return out, nil
 	}
-	answer, err := b.answerIn(ctx, scope, p.Conv, convPrompt{where: where(ch), root: &root, earlier: lastN(earlier, convEarlier), quote: p.Quote}, text)
+	threads, err := b.channelThreads(ctx, scope, ch)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := b.answerIn(ctx, scope, p.Conv, convPrompt{where: where(ch), root: &root, earlier: lastN(earlier, convEarlier), quote: p.Quote, threads: threads}, text)
 	if err != nil {
 		return nil, err
 	}
