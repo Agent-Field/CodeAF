@@ -344,7 +344,9 @@ func (j *Jobs) sources(ctx context.Context, job ab.AgentJob) (sources, missing [
 }
 
 // splitConnected keeps the connected sources and lists the rest as missing.
+// Both lists are non-nil so they cross the wire as [] rather than null.
 func splitConnected(want, connected []string) (sources, missing []string) {
+	sources, missing = []string{}, []string{}
 	have := map[string]bool{}
 	for _, c := range connected {
 		have[strings.ToLower(strings.TrimSpace(c))] = true
