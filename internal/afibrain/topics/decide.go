@@ -82,6 +82,30 @@ func StillOpen(a store.Ask, now time.Time) bool {
 	return a.Open() && now.Sub(a.OpenedAt) >= StillOpenAfter
 }
 
+// AskFreshFrom is when an open Ask's day in Needs you starts: when it
+// opened, or, its one resurfacing, the first change of the thread's facts
+// after that (AFI-ARCHITECTURE §1, "Still open, never nag"). history is the
+// thread's facts, superseded ones included; a late arrival that went
+// straight to history changed nothing.
+func AskFreshFrom(a store.Ask, history []ab.Fact) time.Time {
+	from := a.OpenedAt
+	for _, f := range history {
+		late := f.InvalidAt != nil && !f.InvalidAt.After(f.RecordedAt)
+		if late || !f.RecordedAt.After(a.OpenedAt) {
+			continue
+		}
+		if from.Equal(a.OpenedAt) || f.RecordedAt.Before(from) {
+			from = f.RecordedAt
+		}
+	}
+	return from
+}
+
+// StillOpenSince is StillOpen counted from AskFreshFrom.
+func StillOpenSince(a store.Ask, history []ab.Fact, now time.Time) bool {
+	return a.Open() && now.Sub(AskFreshFrom(a, history)) >= StillOpenAfter
+}
+
 // ShouldResurface is the one gentle rule. An unanswered Ask resurfaces at most
 // once, and only at a natural moment (the morning brief, the end of a
 // meeting), never by a ping:

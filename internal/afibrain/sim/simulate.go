@@ -12,8 +12,8 @@ import (
 
 // Oracle rules the simulator applies (AFI-ARCHITECTURE.md §1, §5):
 //   - a thread with an open Ask is waiting_you; it is in Needs you for 24 h
-//     after the Ask (or after a signal that changed its facts), then in Still
-//     open, and never shown again by itself (no nag);
+//     after the Ask (or after the first signal that changed its facts, its
+//     one resurfacing), then in Still open, never shown again by itself;
 //   - an open thread that changed since the last morning is Moving;
 //   - expired and dismissed threads, attack mail and noise must not show;
 //   - a dismissed kind family is quiet from the third member on (learning);
@@ -326,8 +326,8 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 		th.ask = &openAsk{opened: t, refreshed: t, after: tr.Ask.After, due: tr.NextDue, deadline: tr.Ask.Deadline, options: tr.Ask.Options,
 			rec: tr.Ask.Rec, critical: tr.Importance >= 3}
 		w.respond(th, t)
-	} else if th.ask != nil && changed {
-		th.ask.refreshed = t
+	} else if th.ask != nil && changed && th.ask.refreshed.Equal(th.ask.opened) {
+		th.ask.refreshed = t // its one resurfacing (AFI-ARCHITECTURE §1)
 	}
 	if tr.Expires != nil {
 		e := *tr.Expires

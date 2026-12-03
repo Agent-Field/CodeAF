@@ -157,8 +157,15 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 	}
 	for _, t := range open {
 		fresh := 0
+		var history []ab.Fact
 		for _, a := range byTopic[t.ID] {
-			if StillOpen(a, now) {
+			if StillOpen(a, now) && history == nil {
+				// An aged Ask may have resurfaced: read the facts' history.
+				if history, err = s.st.FactHistory(ctx, scope, t.ID); err != nil {
+					return v, err
+				}
+			}
+			if StillOpenSince(a, history, now) {
 				v.StillOpen = append(v.StillOpen, AskRow{Ask: a, TopicTitle: t.Title})
 			} else {
 				fresh++
