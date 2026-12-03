@@ -187,7 +187,7 @@ Each stop, delete or start clears what the chat's Linux user left in `/tmp`, `/d
 
 Both are done through the organization's server by its owner, or by someone who holds the `manage` permission on the chat (the `full` role). Anyone else who can see the chat reads `Only this chat's owner, or someone it is shared with in full, can stop or delete it.`, and anyone who cannot reads `There is no such chat.` Neither affects another chat.
 
-## file a hosted coding chat in a project — show it in the project's chat list without changing who can open it
+## put a hosted coding chat in a project — list it with the project's chats without changing who can reach it
 
 A hosted chat (a coding chat) can be filed under one project, so it shows in that project's chat list next to its project chats. Filing is a link, not a move: the chat keeps its own sandbox, its own sharing and its own access. It still cannot read the project's docs or tasks, and the project's members do not gain any access to it. The project's list shows it only to people the chat itself lets view it: its owner and those it is shared with. A member who can see the project but not the chat does not see it there, and is not told it exists.
 
