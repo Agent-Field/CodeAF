@@ -61,7 +61,11 @@ func (h *Handler) hostedStartItem(id, owner string) Item {
 	return h.resourceItem(row, factory.OrgWorkstream{})
 }
 
-// Hosted sessions are person-owned and can have one workstream for placement.
+// hostedRegistration says a registry row is a hosted chat's: person-owned,
+// with a hosted id. The project it is filed in is a link kept beside the
+// registry (hosted_project.go), so its row has no parent; a workstream parent
+// an earlier build wrote is still a hosted chat until the server adopts it
+// (adoptHostedPlacements), and nothing reads that parent.
 func hostedRegistration(row store.Resource) bool {
 	return (row.Parent == (acl.Resource{}) || row.Parent.Kind == ItemWorkstream && safeWorkstreamFolder(row.Parent.ID)) && row.Owner.Kind == "person" && row.Owner.ID != "" && hostedIDForm.MatchString(row.ID)
 }
@@ -76,10 +80,9 @@ func hostedResourceRow(id, owner string, creator acl.Principal, visibility strin
 	}
 }
 
-func (h *Handler) registerHostedChat(v Viewer, id string, parent Ref) (store.Resource, error) {
+func (h *Handler) registerHostedChat(v Viewer, id string) (store.Resource, error) {
 	p := v.acc.rules()
 	row := hostedResourceRow(id, v.Handle, accessPrincipal(v), p.Visibility(store.SessionKind), h.clock())
-	row.Parent = parent
 	var grant *acl.Grant
 	if row.Visibility == acl.Org {
 		grant = orgDefaultGrant(p, row.Resource, row.CreatedAt)
@@ -266,6 +269,7 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 		return own, nil, false
 	}
 	byID := make(map[string]store.Resource, len(registered))
+	links := h.hostedProjectLinks()
 	var others []accessResource
 	for _, row := range registered {
 		byID[row.ID] = row
@@ -291,7 +295,7 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 			continue
 		}
 		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) && h.mayReadHostedCanvasInputs(v, row.ID) {
-			kept = append(kept, hostedWithVerbs(raw, hostedVerbsOn(v, item), h.visibleHostedWorkstream(v, item.Parent)))
+			kept = append(kept, hostedWithVerbs(raw, hostedVerbsOn(v, item), h.visibleHostedProject(v, links[row.ID])))
 		}
 	}
 	own.Sessions, _ = json.Marshal(kept)
@@ -300,6 +304,7 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 
 func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Viewer, others []accessResource) ([]hostedSharedRow, bool) {
 	v.acc.prefetchResources(others)
+	links := h.hostedProjectLinks()
 	owners := map[string]map[string]hostedSharedRow{}
 	for _, res := range others {
 		if !can(v, res.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, res.ref.ID) {
@@ -307,7 +312,7 @@ func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Vie
 		}
 		row := hostedMetadata(v, res.item)
 		if row.Access == "shared" {
-			row.Workstream = h.visibleHostedWorkstream(v, res.item.Parent)
+			row.Workstream = h.visibleHostedProject(v, links[res.ref.ID])
 		}
 		if owners[row.Owner] == nil {
 			owners[row.Owner] = map[string]hostedSharedRow{}

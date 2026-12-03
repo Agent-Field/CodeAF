@@ -2047,7 +2047,7 @@ its own methods and answers `conflict` naming them.
 
 | Request or event | Server behavior |
 | --- | --- |
-| `factory.org_move {kind, id, to}` → `POST /v1/resources/{kind}/{id}/move` | Moves a canvas or a chat. It needs `manage` on the item and `edit` on the destination. An unseen destination is `not_found`. Spaces, workstreams and sessions stay where they are and return `conflict`. |
+| `factory.org_move {kind, id, to}` → `POST /v1/resources/{kind}/{id}/move` | Moves a canvas or a chat. It needs `manage` on the item and `edit` on the destination. An unseen destination is `not_found`. Spaces, workstreams and sessions stay where they are and return `conflict`, except a hosted chat (kind `session`, id `hs_…`): for one, the move files it in project `to` exactly as `factory.org_hosted_file` does, and answers the chat with that project as its `parent`. |
 | Canvas move | Answers `{resource, dropped}`. The canvas's own grants appear in `dropped` when the destination is private. |
 | Chat move | Only the chat's owner can move it. A chat that is answering or an archived destination returns `conflict`. The chat retains its owner and moves its conversation folder. Moving into My space drops its own grants and leaves it only in the owner's chat list. A shared workstream's chat list still shows its title, owner, state and last activity. |
 | Chat move answer | Adds `agent_usable` to `{resource, dropped}` and includes `agent_words` when the named agent is unavailable in the destination. The conversation stays readable and future spending goes to the destination. |
@@ -8108,6 +8108,23 @@ plus managing the chat (403 for a viewer); a bot cannot file. The project's
 chat list then carries `coding: [{id, title, owner, owner_name?, state?,
 last_activity?}]`, only the coding chats the caller may view under each chat's
 own access, absent when there are none. Deleting the chat drops its link.
+
+The link is the one record of the project a hosted chat is in, and every door
+reads and writes it. `agents.create {org, workstream}` (`POST
+/v1/hosted/sessions?workstream=`) starts a chat
+already filed, asking of the project what filing asks before anything is made;
+`factory.org_move {kind: "session", id: "hs_…", to}` files one under the same
+rule as `factory.org_hosted_file`, with the same refusals. After any of the
+three, `factory.org_hosted_project`, `hosted.workstream` on the chat's
+`agents.hosted_list` row (own or shared), `parent` on `factory.org_resource
+{kind: "session"}` and the project's `coding` rows all name the same project,
+each only to a reader who holds a view of the chat itself and can see the
+project. Only `factory.org_hosted_file {project: ""}` takes a chat out; a move
+always names where to. The chat's registry row never takes the project as a
+parent, so nothing of the chat changes with it: its audience and shares, its
+conversation and files, the Git identity it pushes with and the monthly limit
+its spending counts against stay its owner's, and a project removed for good
+leaves the chats filed in it in place, filed nowhere.
 
 Task archive (hello `workstream_task_archive`, W02).
 `factory.org_workstream_task_update {ws, id, rev, archived: true|false}` archives

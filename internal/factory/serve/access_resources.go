@@ -27,8 +27,12 @@ const (
 // decider reads), the Item of the space it sits in, its reference, a label and,
 // for a registered resource, who created it and when.
 type accessResource struct {
-	item      Item
-	parent    *Item
+	item   Item
+	parent *Item
+	// project is the project a hosted chat is filed in, when it is in one.
+	// It is a link kept beside the registry (hosted_project.go), never the
+	// chat's parent: nothing about who may reach the chat is read from it.
+	project   *Item
 	ref       Ref
 	label     string
 	createdBy *acl.Principal
@@ -111,8 +115,11 @@ func (h *Handler) canvasResource(c factory.OrgCanvas, ws factory.OrgWorkstream, 
 func (h *Handler) resourceItem(row store.Resource, parent factory.OrgWorkstream) Item {
 	it := Item{Kind: row.Kind, ID: row.ID, Parent: row.Parent, Visibility: row.Visibility, registered: true,
 		Owner: factory.WorkstreamOwner{Kind: row.Owner.Kind, ID: row.Owner.ID}, Private: row.Visibility == acl.Private}
-	// A hosted session has its own audience. Its workstream is placement only.
+	// A hosted session has its own audience, and the project it is filed in is
+	// a link kept beside the registry (hosted_project.go). A parent an earlier
+	// build left on its row is not read.
 	if hostedSessionItem(it) {
+		it.Parent = Ref{}
 		return it
 	}
 	if parent.ID != "" && !parent.Private {
@@ -133,6 +140,29 @@ func (h *Handler) registeredResource(row store.Resource, parent factory.OrgWorks
 	if parent.ID != "" {
 		item := workstreamItem(parent)
 		res.parent = &item
+	}
+	return res
+}
+
+// hostedResource is a hosted chat's registry row seen as a resource, with the
+// project it is filed in (links, the one record of it) beside it. known are
+// the workstreams when the caller already read them all; nil reads the one.
+func (h *Handler) hostedResource(row store.Resource, links map[string]string, known factory.OrgWorkstreams) accessResource {
+	res := h.registeredResource(row, factory.OrgWorkstream{})
+	project := links[row.ID]
+	if project == "" {
+		return res
+	}
+	ws, found := known[project]
+	if known == nil {
+		var err error
+		if ws, found, err = h.config.Store.Workstream(project); err != nil {
+			found = false
+		}
+	}
+	if found {
+		item := workstreamItem(ws)
+		res.project = &item
 	}
 	return res
 }
@@ -172,6 +202,9 @@ func (h *Handler) lookupAccessResource(kind, id string) (accessResource, bool, e
 		if err != nil || !ok {
 			return accessResource{}, false, err
 		}
+		if hostedRegistration(row) {
+			return h.hostedResource(row, h.hostedProjectLinks(), nil), true, nil
+		}
 		var parent factory.OrgWorkstream
 		if row.Parent.ID != "" {
 			parent, _, err = st.Workstream(row.Parent.ID)
@@ -209,6 +242,7 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 		return nil, err
 	}
 	canvasRows := make(map[string]store.Resource)
+	var links map[string]string
 	for _, row := range rows {
 		switch row.Kind {
 		case ItemCanvas:
@@ -216,6 +250,13 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 		case ItemWorkstream, "space":
 			// The workstream document supplies its own current relationships.
 		default:
+			if hostedRegistration(row) {
+				if links == nil {
+					links = h.hostedProjectLinks()
+				}
+				out = append(out, h.hostedResource(row, links, workstreams))
+				continue
+			}
 			out = append(out, h.registeredResource(row, workstreams[row.Parent.ID]))
 		}
 	}
@@ -273,8 +314,15 @@ func accessResourceWire(res accessResource, v Viewer) api.OrgResource {
 	}
 	// A shared child must not identify a private parent the caller cannot see.
 	parentVisible := res.parent != nil && can(v, *res.parent, acl.VerbView)
-	if it.Parent.ID != "" && (parentVisible || !hostedSessionItem(it) && (res.parent == nil || !res.parent.Private)) {
+	if it.Parent.ID != "" && (parentVisible || res.parent == nil || !res.parent.Private) {
 		out.Parent = &it.Parent
+	}
+	// A hosted chat names the project it is filed in to whoever holds a view
+	// of the chat itself and can see the project. An operator's metadata
+	// access to the chat does not count: where a chat is filed says what it is
+	// about, like its title.
+	if res.project != nil && can(v, *res.project, acl.VerbView) && can(hostedWithoutOperator(v), it, acl.VerbView) {
+		out.Parent = &Ref{Kind: ItemWorkstream, ID: res.project.ID}
 	}
 	return out
 }

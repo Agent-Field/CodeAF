@@ -4108,6 +4108,8 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"where do I get the sign-in token for codeaf chat --org", "organization-hosted-sessions"},
 		{"how do I sign in again to my organization from the command line", "organization-hosted-sessions"},
 		{"can I try an organization on one machine without a domain name", "organization-start"},
+		// A hosted chat's project is one fact, however it was filed.
+		{"can I start a hosted chat in a project or move it to another project", "organization-hosted-sessions"},
 	}
 	for _, ask := range asked {
 		found := Chat().Search(ask.question, DefaultResults)

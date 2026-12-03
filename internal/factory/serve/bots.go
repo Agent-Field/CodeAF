@@ -88,6 +88,14 @@ func botRouteRefusal(r *http.Request) string {
 	if rest, ok := strings.CutPrefix(path, "/v1/hosted/sessions/"); ok && r.Method != http.MethodGet && strings.HasSuffix(rest, "/project") {
 		return botRouteRefused
 	}
+	// Starting a chat already filed in a project, and moving one to a project
+	// through the resource route, are the same act by other doors.
+	if path == "/v1/hosted/sessions" && r.Method == http.MethodPost && strings.TrimSpace(r.URL.Query().Get("workstream")) != "" {
+		return botRouteRefused
+	}
+	if rest, ok := strings.CutPrefix(path, "/v1/resources/session/"); ok && r.Method != http.MethodGet && strings.HasSuffix(rest, "/move") {
+		return botRouteRefused
+	}
 	// A new root workstream and a canvas import have no item permission check.
 	if (path == "/v1/workstreams" && r.Method != http.MethodGet) || path == "/v1/canvases/import" {
 		return botRouteRefused

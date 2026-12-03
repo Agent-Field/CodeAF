@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"net/http"
@@ -21,6 +22,24 @@ import (
 // its registry row as it was (no parent, hostedRegistration), so who may view,
 // steer or delete it, its shares and its sandbox are exactly what they were.
 // The project's chat list shows it only to those the chat itself lets view it.
+//
+// THE LINK IS THE ONE RECORD OF WHICH PROJECT A HOSTED CHAT IS IN
+// (store.HostedProjects). Every door that says or changes it reads and writes
+// that record and nothing else:
+//
+//	POST /v1/hosted/sessions/{id}/project      files it, "" takes it out   (fileHostedChat)
+//	POST /v1/resources/session/{id}/move       files it                    (fileHostedChat)
+//	POST /v1/hosted/sessions?workstream=<id>   starts it filed             (hostedCreate)
+//	GET  /v1/hosted/sessions/{id}/project      reads it
+//	GET  /v1/hosted/sessions                   each row's workstream
+//	GET  /v1/resources/session/{id}            parent
+//	GET  /v1/workstreams/{id}/chats            coding
+//
+// so a chat filed through one is filed for all of them. The registry row never
+// holds the project: a registry parent is what a workstream's removal deletes
+// and what a canvas or a project chat takes its audience from, and a hosted
+// chat must do neither. A row an earlier build gave a parent is turned into a
+// link when the server starts (adoptHostedPlacements).
 //
 // Filing asks what starting a project chat there asks (createAgentChat: a
 // signed-in person, an agent only when the policy lets agents create, the
@@ -73,17 +92,7 @@ func (h *Handler) hostedProjectRead(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	project := links[id]
-	if project != "" {
-		ws, found, err := h.config.Store.Workstream(project)
-		if h.failed(w, err) {
-			return
-		}
-		if !found || !v.canSee(ws) {
-			project = ""
-		}
-	}
-	h.write(w, http.StatusOK, api.HostedChatProject{ID: id, Project: project})
+	h.write(w, http.StatusOK, api.HostedChatProject{ID: id, Project: h.visibleHostedProject(v, links[id])})
 }
 
 // hostedProjectFile is POST /v1/hosted/sessions/{id}/project {"project": "<ws id>"}:
@@ -111,7 +120,6 @@ func (h *Handler) hostedProjectFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := strings.TrimSpace(*body.Project)
-	st := h.config.Store
 	hs := h.config.Hosted.state
 	// Deleting the chat takes the write lock, so no link outlives its chat.
 	hs.registry.RLock()
@@ -124,47 +132,153 @@ func (h *Handler) hostedProjectFile(w http.ResponseWriter, r *http.Request) {
 		hostedNoSuchChatWrite(w)
 		return
 	}
-	if !can(hostedWithoutOperator(v), chat.item, acl.VerbManage) {
-		h.fail(w, http.StatusForbidden, hostedFileManage)
+	if _, err := h.fileHostedChat(r, v, chat.item, id, project); h.hostedFileFailed(w, err) {
 		return
-	}
-	if project != "" {
-		ws, found, err := st.Workstream(project)
-		if h.failed(w, err) {
-			return
-		}
-		if !found || !v.canSee(ws) {
-			h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
-			return
-		}
-		if ws.Space {
-			h.fail(w, http.StatusUnprocessableEntity, hostedFileSpace)
-			return
-		}
-		if !v.canWrite(ws) {
-			h.fail(w, http.StatusForbidden, hostedFileNoEdit)
-			return
-		}
-		if ws.ArchivedAt != nil {
-			h.fail(w, http.StatusConflict, workstreamArchivedWords)
-			return
-		}
-	}
-	before, err := st.SetHostedProject(id, project)
-	if h.failed(w, err) {
-		return
-	}
-	if before != project {
-		verb := hostedFiledVerb
-		if project == "" {
-			verb = hostedUnfiledVerb
-		}
-		// The record names the chat and never its title or the project, so
-		// it says no more than the chat's own row does to those who read it.
-		h.recordOrg(r, record.ResourceAccessChanged, verb, orgObjectResource+store.SessionKind+"/"+id, "")
-		h.publishAccessEvent(Ref{Kind: store.SessionKind, ID: id}, v.Handle, v.acc.audienceOf(chat.item))
 	}
 	h.write(w, http.StatusOK, api.HostedChatProject{ID: id, Project: project})
+}
+
+// hostedFileRefusal is a filing refused in plain words. It never names a
+// project the caller cannot see.
+type hostedFileRefusal struct {
+	status int
+	words  string
+}
+
+func (e hostedFileRefusal) Error() string { return e.words }
+
+func (h *Handler) hostedFileFailed(w http.ResponseWriter, err error) bool {
+	var refusal hostedFileRefusal
+	if errors.As(err, &refusal) {
+		h.fail(w, refusal.status, refusal.words)
+		return true
+	}
+	return h.failed(w, err)
+}
+
+// hostedProjectTarget is project as somewhere v may file a chat: a project v
+// can see and edit that is not archived. A person's own space is not one.
+func (h *Handler) hostedProjectTarget(v Viewer, project string) (factory.OrgWorkstream, error) {
+	ws, found, err := h.config.Store.Workstream(project)
+	switch {
+	case err != nil:
+		return ws, err
+	case !found || !v.canSee(ws):
+		return ws, hostedFileRefusal{http.StatusNotFound, errWorkstreamGone.Error()}
+	case ws.Space:
+		return ws, hostedFileRefusal{http.StatusUnprocessableEntity, hostedFileSpace}
+	case !v.canWrite(ws):
+		return ws, hostedFileRefusal{http.StatusForbidden, hostedFileNoEdit}
+	case ws.ArchivedAt != nil:
+		return ws, hostedFileRefusal{http.StatusConflict, workstreamArchivedWords}
+	}
+	return ws, nil
+}
+
+// fileHostedChat is the one door a hosted chat's project changes through,
+// whichever route asked: it files chat id in project, or takes it out of any
+// with "". The caller holds the registry's lock (a delete takes the write
+// lock, so no link outlives its chat) and has shown that v may view the chat.
+//
+// Managing the chat is asked of the caller's own access to it: an operator's
+// metadata access does not file someone else's chat. ONLY THE LINK CHANGES:
+// the chat's registry row, its grants, its computer, its Git identity and the
+// space its spending counts in are not read or written here.
+func (h *Handler) fileHostedChat(r *http.Request, v Viewer, chat Item, id, project string) (factory.OrgWorkstream, error) {
+	var ws factory.OrgWorkstream
+	if !can(hostedWithoutOperator(v), chat, acl.VerbManage) {
+		return ws, hostedFileRefusal{http.StatusForbidden, hostedFileManage}
+	}
+	if project != "" {
+		var err error
+		if ws, err = h.hostedProjectTarget(v, project); err != nil {
+			return ws, err
+		}
+	}
+	before, err := h.config.Store.SetHostedProject(id, project)
+	if err != nil {
+		return ws, err
+	}
+	if before != project {
+		h.recordHostedFiled(r, id, project)
+		h.publishAccessEvent(Ref{Kind: store.SessionKind, ID: id}, v.Handle, v.acc.audienceOf(chat))
+	}
+	return ws, nil
+}
+
+// recordHostedFiled writes a chat's new project in the organization's
+// record. The record names the chat and never its title or the project, so
+// it says no more than the chat's own row does to those who read it.
+func (h *Handler) recordHostedFiled(r *http.Request, id, project string) {
+	verb := hostedFiledVerb
+	if project == "" {
+		verb = hostedUnfiledVerb
+	}
+	h.recordOrg(r, record.ResourceAccessChanged, verb, orgObjectResource+store.SessionKind+"/"+id, "")
+}
+
+// hostedProjectLinks are the projects hosted chats are filed in, by chat. A
+// record that cannot be read lists nothing and is logged: where a chat is
+// filed is never a reason to refuse a list or a read of the chat itself.
+func (h *Handler) hostedProjectLinks() map[string]string {
+	if h.config.Store == nil {
+		return nil
+	}
+	links, err := h.config.Store.HostedProjects()
+	if err != nil {
+		log.Printf("hosted chats: the projects hosted chats are filed in could not be read: %v", err)
+		return nil
+	}
+	return links
+}
+
+// visibleHostedProject is project when it is still there and v can see it,
+// else "": a chat's row never names a project its reader cannot open.
+func (h *Handler) visibleHostedProject(v Viewer, project string) string {
+	if project == "" {
+		return ""
+	}
+	ws, found, err := h.config.Store.Workstream(project)
+	if err == nil && found && v.canSee(ws) {
+		return ws.ID
+	}
+	return ""
+}
+
+// adoptHostedPlacements turns a hosted chat's registry parent, which an
+// earlier build wrote to place it in a project, into the link, and clears the
+// parent. A chat that already has a link keeps it. Until a row is adopted it
+// is still a hosted chat (hostedRegistration) and nothing reads its parent.
+func (h *Handler) adoptHostedPlacements() {
+	st := h.config.Store
+	if st == nil {
+		return
+	}
+	rows, err := st.Resources(store.SessionKind)
+	if err != nil {
+		log.Printf("hosted chats: older project placements could not be read: %v", err)
+		return
+	}
+	links := h.hostedProjectLinks()
+	for _, row := range rows {
+		if row.Parent == (acl.Resource{}) || !hostedRegistration(row) {
+			continue
+		}
+		project := row.Parent.ID
+		err := st.WithResourceMove(func(move store.ResourceMove) error {
+			if links[row.ID] == "" {
+				if _, err := st.SetHostedProject(row.ID, project); err != nil {
+					return err
+				}
+			}
+			row.Parent = acl.Resource{}
+			_, err := move.MoveResource(row, false)
+			return err
+		})
+		if err != nil {
+			log.Printf("hosted chats: the project placement of chat %s could not be turned into a link: %v", row.ID, err)
+		}
+	}
 }
 
 // dropHostedProject forgets the project a deleted chat was filed in. The

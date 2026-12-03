@@ -510,17 +510,21 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := h.config.Store
-	var parent Ref
-	if id := strings.TrimSpace(r.URL.Query().Get("workstream")); id != "" {
+	// A CHAT STARTED IN A PROJECT IS A CHAT FILED THERE. ?workstream= asks
+	// what filing asks (hostedProjectTarget) before anything is made, and
+	// writes the one record a filing writes (hosted_project.go), so the chat
+	// never exists unfiled and every reader finds it where it was started.
+	project := strings.TrimSpace(r.URL.Query().Get("workstream"))
+	if project != "" {
 		if st == nil {
-			h.fail(w, http.StatusServiceUnavailable, "Workstream sessions are unavailable.")
+			h.fail(w, http.StatusServiceUnavailable, "This server keeps no projects, so a chat cannot start in one.")
 			return
 		}
-		ws, ok := h.hostedDestination(w, v, id)
-		if !ok {
+		ws, err := h.hostedProjectTarget(v, project)
+		if h.hostedFileFailed(w, err) {
 			return
 		}
-		parent = workstreamResource(ws).ref
+		project = ws.ID
 	}
 	person := v.Handle
 	hs := h.config.Hosted.state
@@ -549,11 +553,21 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	if st != nil {
 		hs.registry.Lock()
 		defer hs.registry.Unlock()
-		row, err = h.registerHostedChat(v, id, parent)
+		row, err = h.registerHostedChat(v, id)
 		if err != nil {
 			hs.bearers.revokeToken(id, token)
 			h.accessFailed(w, err)
 			return
+		}
+		if project != "" {
+			if _, err := st.SetHostedProject(id, project); err != nil {
+				hs.bearers.revokeToken(id, token)
+				if err := st.DeleteResource(row.Kind, row.ID); err != nil {
+					log.Printf("hosted chats: a failed registration could not be removed: %v", err)
+				}
+				h.failed(w, err)
+				return
+			}
 		}
 	}
 	fields := hs.credentialFields(token)
@@ -571,6 +585,9 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 			if err := st.DeleteResource(row.Kind, row.ID); err != nil {
 				log.Printf("hosted chats: a failed registration could not be removed: %v", err)
 			}
+			if project != "" {
+				h.dropHostedProject(id)
+			}
 		}
 		if !h.hostedFailed(w, status, err) {
 			hostedRelay(w, status, header, data)
@@ -583,7 +600,10 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
 		// The person who made the chat learns their verbs on it from this answer, as a list row
 		// tells them for every other chat, so no client has to work them out from a role table.
-		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item), h.visibleHostedWorkstream(v, item.Parent)), '\n')
+		if project != "" {
+			h.recordHostedFiled(r, id, project)
+		}
+		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item), project), '\n')
 	}
 	hostedRelay(w, status, header, answer)
 }

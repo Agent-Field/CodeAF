@@ -55,7 +55,7 @@ func (h *Handler) moveAccessResource(w http.ResponseWriter, r *http.Request) {
 		return
 	case store.SessionKind:
 		if hostedSessionItem(res.item) {
-			h.placeHostedSession(w, r, res.ref.ID, to)
+			h.placeHostedSession(w, r, v, res.ref.ID, to)
 			return
 		}
 		h.fail(w, http.StatusConflict, "a "+res.item.Kind+" cannot be moved yet; start a new one where you want it")

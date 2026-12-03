@@ -186,7 +186,9 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	readers := h.hostedCanvasReaders(row)
-	preferred := map[string]bool{row.Parent.ID: row.Parent.ID != ""}
+	// The canvases of the project the chat is filed in come first.
+	filed := h.hostedProjectLinks()[row.ID]
+	preferred := map[string]bool{filed: filed != ""}
 	if scope := strings.TrimSpace(r.URL.Query().Get("workstream")); scope != "" {
 		workstreams, err := h.config.Store.Workstreams()
 		if h.failed(w, err) {

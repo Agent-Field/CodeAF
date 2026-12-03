@@ -525,6 +525,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.botRoutes()
 	h.reconcileChatFolders()
 	h.backfillChats()
+	h.adoptHostedPlacements()
 	h.backfillSessions()
 	h.startGrantSweep()
 	h.mySpaceRoutes()
