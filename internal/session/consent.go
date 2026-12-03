@@ -294,7 +294,11 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	//     `git status` into silent permission for `rm -rf /var/tmp/x`. The same
 	//     holds for calls that act in the person's name, where the memo was
 	//     recorded before the message was written.
-	if decision.ProfileReadError == "" && !approval.AlwaysAsks(call.Function.Name, json.RawMessage(call.Function.Arguments)) {
+	//   - A CHANGE OF WHO MAY REACH SOMETHING (internal/approval's access.go).
+	//     A yes to `bash` or to `team_add` once is not a yes to every grant
+	//     after it; the person sees each one.
+	_, changesAccess := approval.ChangesAccess(call.Function.Name, json.RawMessage(call.Function.Arguments))
+	if decision.ProfileReadError == "" && !changesAccess && !approval.AlwaysAsks(call.Function.Name, json.RawMessage(call.Function.Arguments)) {
 		if remembered, known := a.rememberedConsent(call.Function.Name); known {
 			if remembered {
 				return toolResult{}, true
@@ -313,7 +317,7 @@ func (a *Agent) approve(ctx context.Context, hub *eventHub, call ai.ToolCall) (t
 	// refusal, which is the whole point of having said so in advance; with it off
 	// — the default — this line does nothing and a headless run refuses exactly as
 	// it always did.
-	if decision.ProfileReadError == "" && a.guardianAllows(ctx, hub, call, decision) {
+	if decision.ProfileReadError == "" && !changesAccess && a.guardianAllows(ctx, hub, call, decision) {
 		return toolResult{}, true
 	}
 

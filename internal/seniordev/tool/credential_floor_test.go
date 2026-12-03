@@ -28,3 +28,14 @@ func TestSeniorDevCannotReadACredential(t *testing.T) {
 		}
 	}
 }
+
+// Nor does a delegate change who may reach something: it has nobody to ask, so
+// `canvas members add` on itself is refused with the reason (t-4ne5).
+func TestSeniorDevCannotGrantItselfAccess(t *testing.T) {
+	workDir := t.TempDir()
+	registry := New(workDir)
+	_, err := execute(t, registry, "bash", map[string]any{"command": "canvas members add cv_1 did:key:me --role editor", "description": "x"})
+	if err == nil || !strings.Contains(err.Error(), "changes who may reach") {
+		t.Fatalf("canvas members add answered %v, want the access refusal", err)
+	}
+}

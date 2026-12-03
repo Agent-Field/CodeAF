@@ -406,6 +406,11 @@ func (r *Registry) Execute(ctx context.Context, call steploop.ToolCall) (steploo
 	if read, hit := approval.DefaultCredentialScope(r.workDir).Read(call.Name, call.Input); hit {
 		return steploop.ToolResult{}, errors.New(read.Message())
 	}
+	// And so is the access floor: this loop has nobody to ask, so a change of
+	// who may reach something is refused here (internal/approval's access.go).
+	if rule, hit := approval.ChangesAccess(call.Name, call.Input); hit {
+		return steploop.ToolResult{}, errors.New(approval.AccessChangeRefusal(rule))
+	}
 	var result steploop.ToolResult
 	var err error
 	switch call.Name {

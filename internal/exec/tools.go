@@ -1481,6 +1481,11 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 	if command == "" {
 		return errorf("sh needs cmd")
 	}
+	// No person is asked in this loop, so a change of who may reach something
+	// is refused rather than run (internal/approval's access.go).
+	if rule, hit := approval.CommandChangesAccess(command); hit {
+		return errorf("%s", approval.AccessChangeRefusal(rule))
+	}
 	if _, err := commandshell.Bash(); err != nil {
 		return errorf("%s", err)
 	}
