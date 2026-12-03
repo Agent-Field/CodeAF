@@ -228,6 +228,11 @@ type (
 		Channel string `json:"channel,omitempty"`
 		Seq     int64  `json:"seq,omitempty"`
 	}
+	ChannelApproveParams struct {
+		ID        string `json:"id"`
+		PendingID string `json:"pendingId"`
+		Approve   bool   `json:"approve"`
+	}
 	AskAnswerParams struct {
 		AskID  string `json:"askId"`
 		Answer string `json:"answer"`
@@ -259,6 +264,10 @@ type Brain interface {
 	ChannelDraft(ctx context.Context, scope ab.Scope, sentence string) (Draft, error)
 	ChannelCreate(ctx context.Context, scope ab.Scope, d Draft) (ChannelRow, string, error)
 	ChannelSteer(ctx context.Context, scope ab.Scope, id, text string) (ChannelRow, string, error)
+	// ChannelApprove answers a steer that waits for the person (a
+	// NeedsApprovalError): yes applies it and answers the change line, no
+	// settles it and answers "".
+	ChannelApprove(ctx context.Context, scope ab.Scope, p ChannelApproveParams) (ChannelRow, string, error)
 
 	Threads(ctx context.Context, scope ab.Scope, p ThreadsListParams) ([]ThreadRow, error)
 	Thread(ctx context.Context, scope ab.Scope, id string) (ThreadView, error)
@@ -287,8 +296,41 @@ type AgentJobs interface {
 	Create(ctx context.Context, scope ab.Scope, d Draft) (channelID, automationID string, err error)
 	// Steer applies a message to the Automation and returns the one-line change.
 	Steer(ctx context.Context, scope ab.Scope, channelID, text string) (change string, err error)
+	// Approve answers a pending change a steer left (approve false is "not
+	// now"): yes applies it, posts the change and answers its line.
+	Approve(ctx context.Context, scope ab.Scope, channelID, pendingID string, approve bool) (change string, err error)
 	// Header reads the agent header for a channel.
 	Header(ctx context.Context, scope ab.Scope, channelID string) (*AgentHeader, error)
+}
+
+// ApprovalNeeded is the typed account of a steer that waits for the
+// person's yes: the pending change to answer with afi.channel.approve, why it
+// waits, the whole job it proposes, and the question to ask.
+type ApprovalNeeded struct {
+	PendingID string      `json:"pendingId"`
+	Why       string      `json:"why"`
+	Proposed  ab.AgentJob `json:"proposed"`
+	Change    string      `json:"change"`
+}
+
+// NeedsApprovalError is a refusal that waits for the person's yes.
+type NeedsApprovalError interface {
+	error
+	NeedsApproval() ApprovalNeeded
+}
+
+// NameTaken is the typed account of a channel name already in use, with free
+// one-word names to offer instead.
+type NameTaken struct {
+	Taken       string   `json:"taken"`
+	Suggestions []string `json:"suggestions"`
+}
+
+// NameTakenError is a refusal of a channel name; ok is false when the name
+// is refused for its shape rather than taken.
+type NameTakenError interface {
+	error
+	NameTaken() (NameTaken, bool)
 }
 
 // Completer is the brain's model seam for replies, drafting and rundowns.

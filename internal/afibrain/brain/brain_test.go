@@ -42,9 +42,10 @@ func (f *fakeCompleter) Text(_ context.Context, req wire.TextRequest) (string, f
 
 // fakeAgents makes agent channels as plain collections.
 type fakeAgents struct {
-	st      *store.Store
-	drafted []string
-	change  string
+	st       *store.Store
+	drafted  []string
+	change   string
+	approved []string
 }
 
 func (f *fakeAgents) Draft(_ context.Context, _ ab.Scope, sentence string) (wire.Draft, error) {
@@ -68,6 +69,14 @@ func (f *fakeAgents) Steer(context.Context, ab.Scope, string, string) (string, e
 		return f.change, nil
 	}
 	return "Now also covers robotics.", nil
+}
+
+func (f *fakeAgents) Approve(_ context.Context, _ ab.Scope, _, pendingID string, approve bool) (string, error) {
+	f.approved = append(f.approved, pendingID)
+	if !approve {
+		return "", nil
+	}
+	return "I've updated #ainews: its budget is $5 a month.", nil
 }
 
 func (f *fakeAgents) Header(context.Context, ab.Scope, string) (*wire.AgentHeader, error) {
