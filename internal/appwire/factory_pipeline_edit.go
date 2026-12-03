@@ -958,6 +958,9 @@ func pipelinePreviewMethod(name string) method {
 		if err := checkAdaptKindServed(e, p.Edits); err != nil {
 			return nil, err
 		}
+		if err := checkModelServed(e, p.Edits); err != nil {
+			return nil, err
+		}
 		ctx, cancel := factoryCall()
 		defer cancel()
 		out, err := ed.FactoryPipelinePreview(ctx, p)
@@ -1125,6 +1128,20 @@ func checkAdaptKindServed(e Engine, edits []FactoryPipelineEdit) error {
 	for i, edit := range edits {
 		if edit.Op == PipelineEditSetAdapt && edit.Pipeline != "" {
 			return Errorf(CodeBadParams, "edit %d: this engine sets one adapt word for the whole file, not one per pipeline", i)
+		}
+	}
+	return nil
+}
+
+// checkModelServed refuses model, on any op, to an editor that has not said it
+// previews a chat step's model (factory.pipeline_edit_model).
+func checkModelServed(e Engine, edits []FactoryPipelineEdit) error {
+	if _, ok := e.(FactoryPipelineModelEditor); ok {
+		return nil
+	}
+	for i, edit := range edits {
+		if edit.Model != nil {
+			return Errorf(CodeBadParams, "edit %d: this engine does not set a step's model", i)
 		}
 	}
 	return nil
