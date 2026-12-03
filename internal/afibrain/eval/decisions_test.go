@@ -97,7 +97,7 @@ func TestMustNotShowAndCalm(t *testing.T) {
 }
 
 func TestGateThresholds(t *testing.T) {
-	ok := Scores{NeedsYouPrecision: 0.85, NeedsYouRecall: 0.9, PingPrecision: 0.9, ClusterF1: 0.9, StateAccuracy: 0.9,
+	ok := Scores{NeedsYouPrecision: 0.85, NeedsYouRecall: 0.9, StillOpenRecall: 0.9, PingPrecision: 0.9, ClusterF1: 0.9, StateAccuracy: 0.9,
 		DotAccuracy: 1, ChannelAccuracy: 1, PlacementAccuracy: 0.85, Calm: 1, TimeToSurface: map[string]int{"a": 1}, TTSMax: 1,
 		Traits: map[string]bool{"recall": true}}
 	if pass, why := Gate(ok, nil); !pass {
@@ -106,6 +106,7 @@ func TestGateThresholds(t *testing.T) {
 	cases := map[string]func(*Scores){
 		"needs-you precision": func(s *Scores) { s.NeedsYouPrecision = 0.84 },
 		"needs-you recall":    func(s *Scores) { s.NeedsYouRecall = 0.89 },
+		"still-open recall":   func(s *Scores) { s.StillOpenRecall = 0.89 },
 		"ping precision":      func(s *Scores) { s.PingPrecision = 0.89 },
 		"clustering F1":       func(s *Scores) { s.ClusterF1 = 0.89 },
 		"state accuracy":      func(s *Scores) { s.StateAccuracy = 0.89 },
@@ -217,4 +218,25 @@ func TestBrainTraitsFailWhenTheBrainForgetsOrNags(t *testing.T) {
 
 func brief(seq int64, at, text string) wire.HomeItem {
 	return wire.HomeItem{Seq: seq, At: ts(at), Type: wire.HomeRundown, Author: "afi", Text: text}
+}
+
+// Still open is scored on its own: an aged Ask the oracle puts in Still open
+// must be folded there, not shown in Needs you or missing.
+func TestStillOpenRecallIsScoredSeparately(t *testing.T) {
+	r := cleanRun(t)
+	r.Scenario.Oracles[1].StillOpen = []string{"trip"}
+	s := Decisions(r)
+	if !near(s.StillOpenRecall, 0) || strings.Join(s.Checkpoints[1].StillOpenMissed, ",") != "trip" {
+		t.Fatalf("an aged Ask not in Still open: recall %.2f missed %v", s.StillOpenRecall, s.Checkpoints[1].StillOpenMissed)
+	}
+	if ok, why := Gate(s, nil); ok || !strings.Contains(strings.Join(why, ";"), "still-open recall") {
+		t.Fatalf("gate passed a missed Still open row: %v", why)
+	}
+	r.Checkpoints[1].Today.StillOpen = []wire.ThreadRow{row("t1", ab.T("Trip"))}
+	if s = Decisions(r); !near(s.StillOpenRecall, 1) {
+		t.Fatalf("Still open shown: recall %.2f", s.StillOpenRecall)
+	}
+	if s := Decisions(cleanRun(t)); !near(s.StillOpenRecall, 1) {
+		t.Fatalf("no Still open wanted: recall %.2f, want 1", s.StillOpenRecall)
+	}
 }

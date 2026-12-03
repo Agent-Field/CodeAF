@@ -167,6 +167,8 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 		switch {
 		case fresh > 0 || mine:
 			v.NeedsYou = append(v.NeedsYou, t)
+		case aged:
+			// folded once, in Still open; never listed again in Moving
 		case t.Unread() && (t.State != ab.StateActive || Fresh(t, now)):
 			v.Moving = append(v.Moving, t)
 		case Stale(t, now):

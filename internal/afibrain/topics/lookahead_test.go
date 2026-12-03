@@ -148,3 +148,25 @@ func TestAnOfferAcrossTheDSTChangeKeepsItsExpiry(t *testing.T) {
 		t.Fatalf("the 69-hour-old Ask is not in Still open: %+v", today.StillOpen)
 	}
 }
+
+// A thread whose only open business is an aged Ask is folded in Still open,
+// not listed again in Moving because it has an unread post.
+func TestAnAgedAskFoldsIntoStillOpenNotMoving(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	me := ab.ScopePersonal
+	r.now = time.Date(2026, 10, 30, 11, 0, 0, 0, toronto)
+	a := r.apply(me, Update{Key: "offer:kestrel", Kind: ab.KindMoneyOffer, Title: "Kestrel annual plan", At: r.now,
+		Question: "Take the annual plan?"})
+	if _, err := r.st.AppendPost(ctx, me, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostNew}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(70 * time.Hour)
+	today, _ := r.svc.Today(ctx, me, r.now)
+	if has(ids(today.Moving), a.Topic.ID) || has(ids(today.NeedsYou), a.Topic.ID) {
+		t.Fatalf("an aged Ask's thread is listed again: needs you %v moving %v", ids(today.NeedsYou), ids(today.Moving))
+	}
+	if len(today.StillOpen) != 1 || today.StillOpen[0].Ask.TopicID != a.Topic.ID {
+		t.Fatalf("not in Still open: %+v", today.StillOpen)
+	}
+}

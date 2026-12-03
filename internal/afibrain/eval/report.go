@@ -154,6 +154,7 @@ func Report(runs []Run, judge ...JudgeRun) string {
 	metrics := []metric{
 		{"needs-you precision", val(func(s Scores) float64 { return s.NeedsYouPrecision }), true, fmt.Sprintf("≥ %.2f", GateNeedsYouPrecision)},
 		{"needs-you recall", val(func(s Scores) float64 { return s.NeedsYouRecall }), true, fmt.Sprintf("≥ %.2f", GateNeedsYouRecall)},
+		{"still-open recall", val(func(s Scores) float64 { return s.StillOpenRecall }), true, fmt.Sprintf("≥ %.2f", GateNeedsYouRecall)},
 		{"ping precision", val(func(s Scores) float64 { return s.PingPrecision }), true, fmt.Sprintf("≥ %.2f", GatePingPrecision)},
 		{"clustering F1", val(func(s Scores) float64 { return s.ClusterF1 }), true, fmt.Sprintf("≥ %.2f", GateClusterF1)},
 		{"state accuracy", val(func(s Scores) float64 { return s.StateAccuracy }), true, fmt.Sprintf("≥ %.2f", GateState)},
@@ -258,6 +259,9 @@ func Report(runs []Run, judge ...JudgeRun) string {
 			}
 			for _, k := range cs.Extra {
 				lines = append(lines, fmt.Sprintf("%s: needs-you row not wanted: %s%s", cs.Name, k, sigs(k)))
+			}
+			for _, k := range cs.StillOpenMissed {
+				lines = append(lines, fmt.Sprintf("%s: not in Still open: %s%s", cs.Name, k, sigs(k)))
 			}
 			for _, k := range cs.Shown {
 				lines = append(lines, fmt.Sprintf("%s: shown but must not be: %s%s", cs.Name, k, sigs(k)))
