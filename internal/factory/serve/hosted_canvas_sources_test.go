@@ -1,9 +1,12 @@
 package serve
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -84,4 +87,87 @@ func TestADeletedCanvasSourceNoLongerClosesAHostedChat(t *testing.T) {
 		t.Fatal("a chat with an unshared source is still on the reader's list")
 	}
 	opens("santosh", http.StatusOK, "the owner still views every source")
+}
+
+// A SESSION'S CANVAS SEARCH IS BOUNDED AND HOLDS NO LOCK. Each canvas looked at
+// is one call to canvas-core, so a query that matches nothing used to walk
+// every canvas in the organization, all of it under the chats' registry lock:
+// a delete waiting for that lock then held every other hosted list, read and
+// wire open behind it. The search looks at hostedCanvasSearchVisits canvases
+// at most and says "more", and the lock is free while it runs.
+func TestAHostedCanvasSearchIsBoundedAndHoldsNoRegistryLock(t *testing.T) {
+	rig := newHostedRig(t)
+	canvas := newScriptedCanvas(t, rig.st.CanvasRoot(), map[string]string{"summary": `{"title":"Launch cards","outline":[]}`})
+	rig.cfg.Canvas = canvas.side
+	rig.configure(t, func(*HostedConfig) {})
+	const extra = 30
+	if _, err := rig.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		for i := range hostedCanvasSearchVisits + extra {
+			id := fmt.Sprintf("cv_%024x", i+1)
+			all[id] = factory.OrgCanvas{ID: id, Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"}, CreatedBy: "santosh", CreatedAt: rig.h.clock().Add(time.Duration(i) * time.Second)}
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chat := rig.create(t, "santosh")
+	token, err := rig.h.config.Hosted.state.bearers.mint(chat, "santosh", rig.h.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := func(query string) (int, struct {
+		Canvases []hostedCanvasSummary
+		More     bool
+	}) {
+		var out struct {
+			Canvases []hostedCanvasSummary
+			More     bool
+		}
+		w := rig.send("", http.MethodGet, hostedCanvasPath+"?query="+query, nil, map[string]string{"Authorization": "Bearer " + token})
+		if w.Code == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return w.Code, out
+	}
+
+	// A query that matches nothing stops at the bound and says there is more.
+	code, out := search("nothing-is-named-this")
+	if code != http.StatusOK || len(out.Canvases) != 0 || !out.More {
+		t.Fatalf("an unmatched search = %d %+v, want no canvases and more", code, out)
+	}
+	if n := len(canvas.asked("summary")); n != hostedCanvasSearchVisits {
+		t.Fatalf("an unmatched search asked canvas-core %d times, want %d", n, hostedCanvasSearchVisits)
+	}
+	// A search that fills its answer first is not cut short by the bound.
+	if code, out = search("launch"); code != http.StatusOK || len(out.Canvases) != hostedCanvasSearchLimit || out.More {
+		t.Fatalf("a matched search = %d, %d canvases, more %v", code, len(out.Canvases), out.More)
+	}
+
+	// While canvas-core is answering, the registry lock is free for a delete.
+	before := len(canvas.asked("summary"))
+	release := canvas.hold()
+	defer release()
+	done := make(chan int, 1)
+	go func() {
+		code, _ := search("launch")
+		done <- code
+	}()
+	deadline := time.Now().Add(20 * time.Second)
+	for len(canvas.asked("summary")) == before {
+		if time.Now().After(deadline) {
+			t.Fatal("the search never reached canvas-core")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	registry := &rig.h.config.Hosted.state.registry
+	if !registry.TryLock() {
+		t.Fatal("the chats' registry lock is held while a search waits for canvas-core")
+	}
+	registry.Unlock()
+	release()
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("the held search answered %d", code)
+	}
 }

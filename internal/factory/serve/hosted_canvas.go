@@ -14,6 +14,13 @@ import (
 
 const hostedCanvasPath = "/v1/hosted/canvases"
 const hostedCanvasSearchLimit = 20
+
+// hostedCanvasSearchVisits is the most canvases one search asks canvas-core
+// about. A title lives in canvas-core, so each canvas looked at is one call to
+// it; without a bound, a query that matches nothing walked every canvas in the
+// organization. The filed project's canvases and then the newest come first,
+// and the answer says "more" when the bound stopped the search.
+const hostedCanvasSearchVisits = 100
 const hostedCanvasDetailLimit = 256 << 10
 
 var hostedCanvasFrame = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -99,26 +106,8 @@ func (h *Handler) hostedCanvasRequest(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "Canvas access is unavailable in this session.")
 		return
 	}
-	hs.registry.RLock()
-	defer hs.registry.RUnlock()
-	row, found, err := h.config.Store.Resource(store.SessionKind, bearerRow.session)
-	if h.failed(w, err) {
-		return
-	}
-	if !found || !hostedRegistration(row) || row.Owner.ID != bearerRow.person {
-		hostedNoSuchChatWrite(w)
-		return
-	}
-	chat := h.resourceItem(row, factory.OrgWorkstream{})
-	owner := h.viewerOf(row.Owner.ID)
-	if !can(owner, chat, acl.VerbView) {
-		hostedNoSuchChatWrite(w)
-		return
-	}
-	// Asker attribution is an additional restriction. Authorization comes
-	// from the whole audience, independently of which window queued a turn.
-	if asker := hs.askerOf(row.ID); asker != "" && !can(h.viewerOf(asker), chat, acl.VerbView) {
-		hostedNoSuchChatWrite(w)
+	row, ok := h.hostedCanvasSession(w, bearerRow.session, bearerRow.person)
+	if !ok {
 		return
 	}
 	params := r.URL.Query()
@@ -158,6 +147,42 @@ func (h *Handler) hostedCanvasRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.readHostedCanvas(w, r, row, c, summary)
+}
+
+// hostedCanvasSession is the registered chat a session bearer speaks for, when
+// its owner (and the person whose turn is running) may still view it. It has
+// already answered when ok is false.
+//
+// THE CHATS' REGISTRY LOCK IS HELD FOR THIS READ ONLY, never across a search or
+// a canvas read: those ask canvas-core many times, a delete waits for the
+// write lock, and a waiting writer holds every other hosted list, read and
+// wire open behind it. keepHostedCanvasInputs reads the row again under the
+// lock before it records a source, so a chat deleted meanwhile gets none.
+func (h *Handler) hostedCanvasSession(w http.ResponseWriter, session, person string) (store.Resource, bool) {
+	hs := h.config.Hosted.state
+	hs.registry.RLock()
+	defer hs.registry.RUnlock()
+	row, found, err := h.config.Store.Resource(store.SessionKind, session)
+	if h.failed(w, err) {
+		return row, false
+	}
+	if !found || !hostedRegistration(row) || row.Owner.ID != person {
+		hostedNoSuchChatWrite(w)
+		return row, false
+	}
+	chat := h.resourceItem(row, factory.OrgWorkstream{})
+	owner := h.viewerOf(row.Owner.ID)
+	if !can(owner, chat, acl.VerbView) {
+		hostedNoSuchChatWrite(w)
+		return row, false
+	}
+	// Asker attribution is an additional restriction. Authorization comes
+	// from the whole audience, independently of which window queued a turn.
+	if asker := hs.askerOf(row.ID); asker != "" && !can(h.viewerOf(asker), chat, acl.VerbView) {
+		hostedNoSuchChatWrite(w)
+		return row, false
+	}
+	return row, true
 }
 
 func (h *Handler) hostedCanvasMissing(w http.ResponseWriter) {
@@ -224,10 +249,20 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
 	matches := []hostedCanvasSummary{}
 	var used []factory.OrgCanvas
+	visited, more := 0, false
 	for _, c := range canvases {
+		if r.Context().Err() != nil {
+			// Whoever asked has gone; nothing more is read for them.
+			return
+		}
 		if !h.hostedCanvasReadable(readers, c) {
 			continue
 		}
+		if visited == hostedCanvasSearchVisits {
+			more = true
+			break
+		}
+		visited++
 		summary, err := h.hostedCanvasSummary(r, c)
 		if err != nil || summary.Trashed != "" {
 			continue
@@ -244,7 +279,13 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 		}
 	}
 	if h.keepHostedCanvasInputs(w, row, used) {
-		h.write(w, http.StatusOK, map[string]any{"canvases": matches})
+		answer := map[string]any{"canvases": matches}
+		if more {
+			// Not every canvas was looked at: a narrower search (a
+			// workstream, a canvas link) reaches the rest.
+			answer["more"] = true
+		}
+		h.write(w, http.StatusOK, answer)
 	}
 }
 
@@ -339,6 +380,18 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 	ids := make([]string, len(canvases))
 	for i, c := range canvases {
 		ids[i] = c.ID
+	}
+	// The registry lock was let go for the read (hostedCanvasSession). It is
+	// taken again here so a chat deleted meanwhile is not given a source row
+	// after its own were removed.
+	hs := h.config.Hosted.state
+	hs.registry.RLock()
+	defer hs.registry.RUnlock()
+	if current, found, err := h.config.Store.Resource(store.SessionKind, row.ID); h.failed(w, err) {
+		return false
+	} else if !found || !hostedRegistration(current) || current.Owner.ID != row.Owner.ID {
+		hostedNoSuchChatWrite(w)
+		return false
 	}
 	if h.failed(w, h.config.Store.KeepSessionCanvases(row.ID, ids)) {
 		return false
