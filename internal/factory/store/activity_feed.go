@@ -19,9 +19,69 @@ CREATE TABLE IF NOT EXISTS activity_feed (
 	seen INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (person, id)
 );
-CREATE INDEX IF NOT EXISTS activity_feed_order ON activity_feed (person, at DESC, id DESC);`
+CREATE INDEX IF NOT EXISTS activity_feed_order ON activity_feed (person, at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS activity_feed_age ON activity_feed (at);`
 
 const ActivityPageSize = 200
+
+// ActivityKeepFor is how long a notice stays in a person's history. The
+// history is news, not the record: the task, the Ask or the comment a notice
+// points at is kept where it lives, and what still needs someone is read from
+// there. Past this age a notice is forgotten, read or not, for everyone
+// ([Store.PruneActivity]), so the table holds a season and not every year.
+const ActivityKeepFor = 90 * 24 * time.Hour
+
+// PruneActivity forgets every notice dated before the given moment, whoever
+// it was for, and answers how many it forgot. The caller names the moment
+// because the clock is the caller's. Nothing to forget costs one indexed read
+// and no write.
+func (st *Store) PruneActivity(before time.Time) (int64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	var one int
+	err = db.QueryRow(`SELECT 1 FROM activity_feed WHERE at < ? LIMIT 1`, before.UnixMilli()).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var forgotten int64
+	err = st.wsTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM activity_feed WHERE at < ?`, before.UnixMilli())
+		if err != nil {
+			return err
+		}
+		forgotten, err = res.RowsAffected()
+		return err
+	})
+	return forgotten, err
+}
+
+// ActivityKept is the id of every notice person's history holds, so a reader
+// that worked out what is news writes only what is not kept yet.
+func (st *Store) ActivityKept(person string) (map[string]bool, error) {
+	kept := map[string]bool{}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return kept, err
+	}
+	rows, err := db.Query(`SELECT id FROM activity_feed WHERE person = ?`, person)
+	if err != nil {
+		return kept, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return kept, err
+		}
+		kept[id] = true
+	}
+	return kept, rows.Err()
+}
 
 func (st *Store) ActivityUpdate(person string, update factory.ActivityUpdate) error {
 	return st.wsTx(func(tx *sql.Tx) error {

@@ -43,10 +43,25 @@ func (h *Handler) activityFeed(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	before, _ := strconv.ParseInt(query.Get("before"), 10, 64)
 	if query.Get("before_id") == "" {
-		notices, err := h.taskActivity(r, v, all)
+		// THE FIRST PAGE BRINGS THE HISTORY UP TO DATE, AND ONLY WRITES WHAT
+		// CHANGED. Notices past store.ActivityKeepFor are forgotten, the
+		// reader's work is walked for news no write recorded (a Factory job's
+		// task is never written, so its news is found only here), and of that
+		// only what the history does not hold yet is kept. A reader with no
+		// news costs reads and no write.
+		floor := h.clock().Add(-store.ActivityKeepFor)
+		if _, err := h.config.Store.PruneActivity(floor); h.failed(w, err) {
+			return
+		}
+		notices, err := h.taskActivity(r, v, all, floor)
 		if h.failed(w, err) {
 			return
 		}
+		kept, err := h.config.Store.ActivityKept(v.Handle)
+		if h.failed(w, err) {
+			return
+		}
+		notices = slices.DeleteFunc(notices, func(n factory.ActivityNotice) bool { return kept[n.ID] })
 		if len(notices) > 0 && h.failed(w, h.config.Store.ActivityUpdate(v.Handle, factory.ActivityUpdate{Notices: notices})) {
 			return
 		}
@@ -121,21 +136,34 @@ func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWork
 	}
 }
 
-func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstreams) ([]factory.ActivityNotice, error) {
+// taskActivity is what is news to v across the workstreams they can see, none
+// of it dated before floor. ITS COST IS THE WORKSTREAMS, NOT THE TASKS: the
+// jobs are read once for every workstream, and each workstream's tasks and the
+// comments, posts and results on them are one read each, however many tasks
+// it holds.
+func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstreams, floor time.Time) ([]factory.ActivityNotice, error) {
 	var rows []factory.ActivityNotice
+	jobs, err := h.jobsByWorkstream(r)
+	if err != nil {
+		return nil, err
+	}
 	for _, ws := range all {
 		if ws.Space || !v.canSee(ws) {
 			continue
 		}
-		tasks, err := h.readTasks(r, ws)
+		tasks, err := h.readTasksWith(ws, jobs[ws.ID])
 		if err != nil {
 			return nil, err
 		}
 		h.fillRead(ws, tasks)
+		news, err := h.config.Store.WorkstreamTaskEventsOfKind(ws.ID, factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventMade)
+		if err != nil {
+			return nil, err
+		}
 		for _, t := range tasks {
 			notice := func(id, title, who, detail, at, sub string) {
 				when, err := time.Parse(time.RFC3339Nano, at)
-				if err != nil {
+				if err != nil || when.Before(floor) {
 					return
 				}
 				source := ws.Name
@@ -177,11 +205,7 @@ func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstr
 					notice("run-done/"+t.DoneAt, "Result ready", t.DoneBy.Name, t.Title, t.DoneAt, "")
 				}
 			}
-			events, err := h.config.Store.WorkstreamTaskEvents(ws.ID, t.ID)
-			if err != nil {
-				return nil, err
-			}
-			for _, e := range events {
+			for _, e := range news[t.ID] {
 				switch e.Kind {
 				case factory.TaskEventComment, factory.TaskEventPosted:
 					if e.By.ID != v.Handle && (slices.Contains(e.Mentions, v.Handle) || t.Owner.ID == v.Handle) {

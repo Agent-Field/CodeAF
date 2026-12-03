@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -144,6 +145,38 @@ func (st *Store) LatestWorkstreamTaskEvents(ws string) (map[string]factory.Works
 		events[event.Task] = event
 	}
 	return events, rows.Err()
+}
+
+// WorkstreamTaskEventsOfKind is every event of the named kinds in ws's
+// threads, by task and oldest first, in one read: for a reader that walks
+// every task of a workstream and wants only some of what was said.
+func (st *Store) WorkstreamTaskEventsOfKind(ws string, kinds ...string) (map[string][]factory.WorkstreamTaskEvent, error) {
+	out := map[string][]factory.WorkstreamTaskEvent{}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil || len(kinds) == 0 {
+		return out, err
+	}
+	args := []any{ws}
+	for _, kind := range kinds {
+		args = append(args, kind)
+	}
+	rows, err := db.Query(`SELECT doc FROM task_events WHERE ws = ? AND json_extract(doc, '$.kind') IN (?`+strings.Repeat(`, ?`, len(kinds)-1)+`) ORDER BY seq`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var e factory.WorkstreamTaskEvent
+		if err := json.Unmarshal([]byte(doc), &e); err != nil {
+			return nil, err
+		}
+		out[e.Task] = append(out[e.Task], e)
+	}
+	return out, rows.Err()
 }
 
 func eventsIn(q rowQuerier, ws, task string) ([]factory.WorkstreamTaskEvent, error) {

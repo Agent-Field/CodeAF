@@ -2,9 +2,15 @@ package serve
 
 import (
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 func TestActivityHistoryIsPersonalAndReadStatusPersists(t *testing.T) {
@@ -34,5 +40,122 @@ func TestActivityHistoryIsPersonalAndReadStatusPersists(t *testing.T) {
 	org.do(t, "mia", http.MethodGet, "/v1/profile/activity", -1, nil, 200, &feed)
 	if len(feed.Notices) != 0 {
 		t.Fatalf("another account saw the notification: %+v", feed)
+	}
+}
+
+// THE FIRST PAGE BRINGS THE HISTORY UP TO DATE WITHOUT WRITING IT AGAIN. News
+// on a kept task is written when it happens; news on a Factory job's task is
+// found by the read, once. Reading again changes nothing: the same notices,
+// and a read mark stays.
+func TestActivityFirstPageFindsNewsOnceAndKeepsReadMarks(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	ws := strings.TrimPrefix(path, "/v1/workstreams/")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var said, onJob api.WorkstreamTaskEvent
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{"text": "Is the date final?"}, 201, &said)
+	it, err := o.st.Create(factory.Item{Repo: "acme/api", Title: "Fix import", State: factory.StateRunning, Assignee: "santosh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := "job:" + strconv.Itoa(it.ID)
+	o.do(t, "santosh", "PUT", path+"/jobs/"+strconv.Itoa(it.ID), -1, nil, 200, nil)
+	o.do(t, "abir", "POST", path+"/tasks/"+job+"/comment", -1, map[string]string{"text": "The import still drops photos."}, 201, &onJob)
+	if kept, err := o.st.ActivityKept("santosh"); err != nil || !kept["task/"+made.ID+"/event/"+said.ID] || kept["task/"+job+"/event/"+onJob.ID] {
+		t.Fatalf("before a read the history holds the kept task's comment alone: %v %v", kept, err)
+	}
+
+	read := func() map[string]factory.ActivityNotice {
+		t.Helper()
+		var feed factory.ActivityFeed
+		o.do(t, "santosh", http.MethodGet, "/v1/profile/activity", -1, nil, 200, &feed)
+		out := map[string]factory.ActivityNotice{}
+		for _, n := range feed.Notices {
+			if _, twice := out[n.ID]; twice {
+				t.Fatalf("notice %s is listed twice", n.ID)
+			}
+			out[n.ID] = n
+		}
+		return out
+	}
+	first := read()
+	onTask, onJobTask := first["task/"+made.ID+"/event/"+said.ID], first["task/"+job+"/event/"+onJob.ID]
+	if onTask.Title != "New comment on Draft notes" || onTask.Preview != "Is the date final?" || onTask.Target != (factory.ActivityTarget{Kind: "task", WS: ws, Object: made.ID, Sub: said.ID}) {
+		t.Fatalf("the comment on a kept task: %+v in %+v", onTask, first)
+	}
+	if onJobTask.Title != "New comment on Fix import" || onJobTask.Preview != "The import still drops photos." || onJobTask.Target.Object != job {
+		t.Fatalf("the comment on a job's task: %+v in %+v", onJobTask, first)
+	}
+	o.do(t, "santosh", http.MethodPost, "/v1/profile/activity", -1, factory.ActivityUpdate{Read: onJobTask.ID}, 204, nil)
+	again := read()
+	if len(again) != len(first) || !again[onJobTask.ID].Read || again[onTask.ID].Read {
+		t.Fatalf("a second read changed the history: %+v then %+v", first, again)
+	}
+}
+
+// A NOTICE IS KEPT FOR store.ActivityKeepFor AND THEN FORGOTTEN, read or not
+// and whoever it was for, when anyone next opens their history. The read that
+// walks a person's work does not bring an old notice back.
+func TestActivityPastItsKeepIsForgottenAndNotFoundAgain(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var said api.WorkstreamTaskEvent
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{"text": "Is the date final?"}, 201, &said)
+	commented := "task/" + made.ID + "/event/" + said.ID
+	seeded := func(id string, age time.Duration) factory.ActivityNotice {
+		return factory.ActivityNotice{ID: id, At: o.now.Add(-age).UnixMilli(), Title: "Kept", Target: factory.ActivityTarget{Kind: "task", WS: "gone", Object: "example"}}
+	}
+	day := 24 * time.Hour
+	for _, person := range []string{"santosh", "mia"} {
+		if err := o.st.ActivityUpdate(person, factory.ActivityUpdate{Notices: []factory.ActivityNotice{
+			seeded("old", store.ActivityKeepFor+day), seeded("recent", store.ActivityKeepFor-day),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(who string) []string {
+		t.Helper()
+		var feed factory.ActivityFeed
+		o.do(t, who, http.MethodGet, "/v1/profile/activity", -1, nil, 200, &feed)
+		var out []string
+		for _, n := range feed.Notices {
+			out = append(out, n.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []string{"recent", commented}
+	slices.Sort(want)
+	if got := ids("santosh"); !slices.Equal(got, want) {
+		t.Fatalf("santosh's history is %v, want %v", got, want)
+	}
+	// One person's read forgot the old notice for everyone.
+	if kept, err := o.st.ActivityKept("mia"); err != nil || kept["old"] || !kept["recent"] {
+		t.Fatalf("mia's history after santosh read: %v %v", kept, err)
+	}
+
+	// A comment older than the keep is still in its task's thread, and the
+	// walk over santosh's tasks still finds it there: it is not written back
+	// into a history that forgot it.
+	ws := strings.TrimPrefix(path, "/v1/workstreams/")
+	if _, err := o.st.PruneActivity(o.now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	said.At = o.now.Add(-store.ActivityKeepFor - day).Format(time.RFC3339Nano)
+	if err := o.st.EditWorkstreamTasks(func(w store.TaskWrite) error { return w.Replace(ws, said) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids("santosh"); len(got) != 0 {
+		t.Fatalf("a comment past the keep was found again: %v", got)
+	}
+	if kept, err := o.st.ActivityKept("santosh"); err != nil || len(kept) != 0 {
+		t.Fatalf("the read wrote an old notice back: %v %v", kept, err)
+	}
+	// The same comment inside the keep is found, so the walk was looking.
+	said.At = o.now.Add(-store.ActivityKeepFor + day).Format(time.RFC3339Nano)
+	if err := o.st.EditWorkstreamTasks(func(w store.TaskWrite) error { return w.Replace(ws, said) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids("santosh"); !slices.Equal(got, []string{commented}) {
+		t.Fatalf("a comment inside the keep was not found by the walk: %v", got)
 	}
 }
