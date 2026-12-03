@@ -54,7 +54,7 @@ const (
 	planNeedsChange    = "Invalid arguments: plan_edit needs at least one of add, skip or on."
 )
 
-const stageResultDescription = "This IS one stage of a factory item. Follow its brief; independent parts may go to tasks. Report this step's result. Successful done ends the step immediately; use final false for an intermediate report. Findings count unresolved problems; until clean needs zero. Claims need evidence in their stated medium. Nothing is posted anywhere."
+const stageResultDescription = "This IS one factory item stage: follow its brief (independent parts may go to tasks), then report. done ends the step; final false is an interim report. findings counts unresolved problems; until clean needs zero. Each claim needs evidence in its medium. Nothing is posted."
 const planEditDescription = "Propose stage changes: add sentences, skip or on named stages. Nothing changes by calling this: the runner applies it within the recipe's bounds; proof and a person's gate are never skipped. It never posts anywhere."
 
 func stageResultSchemaJSON(plan, repair bool) string {
@@ -71,29 +71,29 @@ func stageResultSchemaJSON(plan, repair bool) string {
 	return `{"type":"object","properties":{` +
 		`"final":{"type":"boolean","description":"Defaults to done; false keeps working."},` +
 		`"done":{"type":"boolean","description":"Ask completed."},` +
-		`"findings":{"type":"integer","minimum":0,"description":"Unresolved problems."},` +
+		`"findings":{"type":"integer","minimum":0},` +
 		`"claims":{"type":"array","items":{"type":"object","properties":{` +
 		`"text":{"type":"string"},"ok":{"type":"boolean"},"evidence":{"type":"string"},` +
 		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."},` +
-		`"check":{"type":"array","items":{"type":"string"},"description":"The exact command, word for word, of the check this claim's evidence ran."},` +
-		`"cannot_show":{"type":"string","description":"Only with ok false, when this environment cannot show the claim at all (e.g. it needs hardware this computer lacks): why. When the brief names a headless browser, show a visual or frame-rate claim with it instead. The person is asked; no retry."},` +
+		`"check":{"type":"array","items":{"type":"string"},"description":"Exact command of the check this evidence ran."},` +
+		`"cannot_show":{"type":"string","description":"With ok false only: why this environment can never show it (e.g. missing hardware). Show a visual or frame-rate claim with the brief's headless browser instead. Asks the person; no retry."},` +
 		stageClaimFilesField() +
-		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true, each with its evidence."},` +
+		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true."},` +
 		ownField +
-		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for the stages after this one."},` +
+		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for later stages."},` +
 		repairField +
-		`"output":{"type":"string","description":"What changed and what was verified; omit guessed test totals."}` +
+		`"output":{"type":"string","description":"What changed and was verified; no guessed test totals."}` +
 		`},"required":` + required + `,"additionalProperties":false}`
 }
 
 const stageRepairField = `"repair":{"type":"object","properties":{"decision":{"type":"string","enum":["fixed","no_change","needs_repair","needs_you"]},"reason":{"type":"string"},"readiness":{"type":"object","properties":{"head":{"type":"string"},"diff_reviewed":{"type":"boolean"},"description_matches":{"type":"boolean"},"feedback_addressed":{"type":"boolean"},"no_unfinished_work":{"type":"boolean"}},"required":["head","diff_reviewed","description_matches","feedback_addressed","no_unfinished_work"],"additionalProperties":false}},"required":["decision","reason"],"additionalProperties":false,"description":"Follow PR outcome; dependencies and new files are allowed."},`
 
-const stagePublishSummaryField = `"publish_summary":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":600},"description":"Final PR-ready change bullets; accurate names and complete sentences."},`
+const stagePublishSummaryField = `"publish_summary":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":600},"description":"Final PR-ready change bullets in full sentences, names exact."},`
 
 // stageClaimFilesField is a claim's own files: what its evidence produced,
 // which the factory keeps with the job for the person to open.
 func stageClaimFilesField() string {
-	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.ClaimFilesMost) + `,"items":{"type":"string"},"description":"Files this evidence produced (screenshot, log, recording), each up to ` + factory.ClaimFileMostWords + `: checkout-relative, or absolute in the scratch folder. A screenshot claim lists its screenshot."}`
+	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.ClaimFilesMost) + `,"items":{"type":"string"},"description":"Files the evidence made (screenshot, log, recording), each up to ` + factory.ClaimFileMostWords + `, checkout-relative or in scratch. List every screenshot."}`
 }
 
 func stageFilesField() string {
@@ -102,10 +102,10 @@ func stageFilesField() string {
 
 func planEditSchemaJSON() string {
 	return `{"type":"object","properties":{` +
-		`"add":{"type":"array","items":{"type":"string"},"description":"Stage sentences to add, each naming its step before a colon, e.g. \"after review, auth: read it for auth holes\"."},` +
+		`"add":{"type":"array","items":{"type":"string"},"description":"Stage sentences to add, step before a colon, e.g. \"after review, auth: read it for auth holes\"."},` +
 		`"skip":{"type":"array","items":{"type":"string"},"description":"Stage names to switch off."},` +
 		`"on":{"type":"array","items":{"type":"string"},"description":"Stage names to switch on."},` +
-		`"why":{"type":"string","description":"One sentence saying why."}` +
+		`"why":{"type":"string","description":"Why, in one sentence."}` +
 		`},"additionalProperties":false}`
 }
 
