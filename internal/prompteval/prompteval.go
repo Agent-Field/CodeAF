@@ -29,6 +29,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 
+	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -38,6 +39,10 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Reasoning is the working an assistant message came with, carried back on
+	// the next request of a tool loop so the model continues it rather than
+	// starting over; nil for every other message.
+	Reasoning *provider.MessageReasoning `json:"-"`
 }
 
 // ToolCall is one function call the model asked for.
@@ -108,7 +113,10 @@ func Open(t *testing.T) *Client {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	client, err := provider.NewClient(provider.Config{APIKey: key, BaseURL: openRouterBase, Model: model})
+	// The eval's key reaches the provider the way every account does, through
+	// internal/config's one door, here with no profile rows of its own.
+	sources := config.ResolveSources(t.TempDir(), key, config.DefaultBaseURL)
+	client, err := provider.NewClient(config.ClientConfigFor(sources, model))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,9 +125,9 @@ func Open(t *testing.T) *Client {
 	return c
 }
 
-// openRouterBase is the service the eval's key belongs to. The call itself goes through internal/provider's funnel,
-// like every other model call, so its lane, watch and record are the engine's own.
-const openRouterBase = "https://openrouter.ai/api/v1"
+// providerOrder pins the router's machines the eval measures on, so before and after runs answer from the same ones
+// (fallbacks stay allowed, as the desk's eval allows them).
+var providerOrder = []string{"Baidu", "DeepInfra", "Wafer"}
 
 // Chat sends one request and returns the model's message. tag names the call on the ledger.
 func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, error) {
@@ -163,9 +171,13 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	if r.Reasoning != "" {
 		ctx = provider.WithConfiguredReasoningEffort(ctx, provider.Effort(r.Reasoning))
 	}
+	ctx = provider.WithProviderOrder(ctx, providerOrder, true)
+	ctx = provider.WithMessageReasoning(ctx, reasoningOf(r.Messages))
 	// The answering provider rides the billing fact the funnel stamps on each attempt.
 	var answeredBy string
 	ctx = provider.WithBilling(ctx, func(b provider.Billed) { answeredBy = b.Billing.Provider })
+	var heard reasoningHeard
+	ctx = provider.WithStreamObserver(ctx, heard.write)
 	res, err := c.complete(ctx, toAI(r.Messages), options...)
 	if err != nil {
 		return Message{}, fmt.Errorf("model call failed: %w", err)
@@ -187,7 +199,62 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	c.models[res.Model] = true
 	c.appendLocked("ledger.jsonl", map[string]any{"tag": tag, "model": res.Model, "provider": answeredBy, "cost": cost, "in": in, "out": out})
 	c.mu.Unlock()
-	return fromAI(res.Choices[0].Message), nil
+	m := fromAI(res.Choices[0].Message)
+	m.Reasoning = heard.snapshot(res.Model)
+	return m, nil
+}
+
+// reasoningOf is the reasoning sidecar aligned with msgs, or nil when none carries any.
+func reasoningOf(msgs []Message) []provider.MessageReasoning {
+	var out []provider.MessageReasoning
+	for i, m := range msgs {
+		if m.Reasoning == nil {
+			continue
+		}
+		if out == nil {
+			out = make([]provider.MessageReasoning, len(msgs))
+		}
+		out[i] = *m.Reasoning
+	}
+	return out
+}
+
+// reasoningHeard gathers one answer's streamed reasoning the way a session does: the field it arrived on, its text,
+// and its details assembled once at the end ([provider.AssembleReasoningDetails]). Working fenced in the answer is
+// not a continuation and is left out; an answer the provider replaced or failed voids what came before it.
+type reasoningHeard struct {
+	mu sync.Mutex
+	r  provider.MessageReasoning
+}
+
+func (h *reasoningHeard) write(event provider.StreamEvent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch event.Kind {
+	case provider.StreamReplaced, provider.StreamFailed:
+		h.r = provider.MessageReasoning{}
+	case provider.StreamReasoning:
+		if event.FromAnswer {
+			return
+		}
+		if h.r.Field == "" {
+			h.r.Field = event.ReasoningField
+		}
+		h.r.Text += event.Delta
+		h.r.Details = provider.JoinReasoningDetails(h.r.Details, event.ReasoningDetails)
+	}
+}
+
+func (h *reasoningHeard) snapshot(model string) *provider.MessageReasoning {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.r.Text == "" && len(h.r.Details) == 0 {
+		return nil
+	}
+	kept := h.r
+	kept.Details = provider.AssembleReasoningDetails(kept.Details)
+	kept.Model = model
+	return &kept
 }
 
 // asObject turns a tool's parameter schema, written as any JSON-shaped value, into the object the wire carries.
@@ -621,7 +688,7 @@ func (c *Client) Loop(ctx context.Context, tag string, msgs []Message, tools []T
 		if err != nil {
 			return o, err
 		}
-		msgs = append(msgs, Message{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
+		msgs = append(msgs, Message{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls, Reasoning: m.Reasoning})
 		if s := strings.TrimSpace(m.Content); s != "" {
 			said = append(said, s)
 		}

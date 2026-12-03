@@ -2,12 +2,15 @@ package prompteval
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // testModel is an invented model id.
@@ -95,7 +98,8 @@ func TestLiveSmoke(t *testing.T) {
 func TestLoopCarriesToolCallsThroughTheFunnel(t *testing.T) {
 	c := fakeClient(t, "x")
 	var seen [][]ai.Message
-	c.complete = func(_ context.Context, msgs []ai.Message, options ...ai.Option) (*ai.Response, error) {
+	var carried []provider.MessageReasoning
+	c.complete = func(ctx context.Context, msgs []ai.Message, options ...ai.Option) (*ai.Response, error) {
 		var req ai.Request
 		for _, o := range options {
 			if err := o(&req); err != nil {
@@ -108,6 +112,11 @@ func TestLoopCarriesToolCallsThroughTheFunnel(t *testing.T) {
 		seen = append(seen, msgs)
 		cost := 0.001
 		reply := ai.Message{Role: "assistant", Content: []ai.ContentPart{{Type: "text", Text: "done"}}}
+		if len(seen) == 1 {
+			provider.EmitReasoning(ctx, "reasoning", "think", json.RawMessage(`[{"type":"reasoning.text","text":"think"}]`))
+		} else {
+			carried = provider.MessageReasoningFrom(ctx)
+		}
 		if len(seen) == 1 {
 			reply = ai.Message{Role: "assistant", ToolCalls: []ai.ToolCall{{ID: "c1", Type: "function", Function: ai.ToolCallFunction{Name: "look", Arguments: `{"q":"a"}`}}}}
 		}
@@ -126,5 +135,9 @@ func TestLoopCarriesToolCallsThroughTheFunnel(t *testing.T) {
 	asked, answered := seen[1][1], seen[1][2]
 	if len(asked.ToolCalls) != 1 || asked.ToolCalls[0].ID != "c1" || answered.Role != "tool" || answered.ToolCallID != "c1" || answered.Content[0].Text != "seen a" {
 		t.Fatalf("assistant/tool turns = %+v / %+v", asked, answered)
+	}
+	// The tool turn's working goes back beside the assistant message it came with.
+	if len(carried) != 3 || carried[1].Field != "reasoning" || carried[1].Text != "think" || !strings.Contains(string(carried[1].Details), `"think"`) || carried[1].Model != testModel {
+		t.Fatalf("carried reasoning = %+v", carried)
 	}
 }
