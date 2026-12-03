@@ -92,7 +92,7 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000"}, afiNoGoogle)
 	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
 	o.Loc, o.Completer = toronto, model
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}
@@ -151,7 +151,7 @@ func TestAfiWiredHostLiveReplayTriagesThroughTheHostCompleter(t *testing.T) {
 	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000", afiReplayLiveEnv: "1"}, afiNoGoogle)
 	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
 	o.Loc, o.Completer = toronto, model
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}
@@ -180,7 +180,7 @@ func TestAfiWiredHostReplayPlaysTheFixturesUserActs(t *testing.T) {
 	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000"}, afiNoGoogle)
 	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
 	o.Loc, o.Completer = toronto, &wireModel{answer: "ok"}
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}

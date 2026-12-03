@@ -150,16 +150,7 @@ func routeFixedCrew(profileDir string, ask CrewAsk, one CrewPin) (crewroute.Deci
 	// an account it last saw refuse, because another model is there if it
 	// refuses again; one-model mode has no other model, so a route known to be
 	// signed out, out of credit or resting refuses the task with the one fix.
-	health := crewHealthAt(profileDir)
-	if why, ok := crewPinReachable(providers, route, health); !ok {
-		refusal := &crewroute.NoEligibleError{Seat: crewroute.Worker, Mode: crewroute.ModeOne, Action: health.actionFor(route, "choose another one model")}
-		refusal.Reject(route.Model, route.Provider, why)
-		return crewroute.Decision{}, refusal
-	}
 	pins := map[crewroute.Seat]crewroute.Pin{}
-	for _, seat := range crewroute.Seats {
-		pins[seat] = route
-	}
 	for seat, pin := range ask.Pins {
 		pins[seat] = resolveCrewPin(pin, providers)
 	}
@@ -167,6 +158,25 @@ func routeFixedCrew(profileDir string, ask CrewAsk, one CrewPin) (crewroute.Deci
 		if send = strings.TrimSpace(send); send != "" {
 			pins[seat] = resolveCrewPin(CrewPin{Model: send}, providers)
 		}
+	}
+	// Only a seat the task did not name sits on the one model, so only then
+	// can the one model's route refuse the task.
+	var onOne []crewroute.Seat
+	for _, seat := range crewroute.Seats {
+		if _, named := pins[seat]; !named {
+			onOne = append(onOne, seat)
+		}
+	}
+	if len(onOne) > 0 {
+		health := crewHealthAt(profileDir)
+		if why, ok := crewPinReachable(providers, route, health); !ok {
+			refusal := &crewroute.NoEligibleError{Seat: onOne[0], Mode: crewroute.ModeOne, Action: health.actionFor(route, "choose another one model")}
+			refusal.Reject(route.Model, route.Provider, why)
+			return crewroute.Decision{}, refusal
+		}
+	}
+	for _, seat := range onOne {
+		pins[seat] = route
 	}
 	reading := crewroute.Classify(ask.Task)
 	// The figures of the one model — its quality and estimate for the line —

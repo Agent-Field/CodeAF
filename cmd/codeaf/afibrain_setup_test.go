@@ -25,7 +25,7 @@ func afiSetupHost(t *testing.T, backend *appBackend, env map[string]string, goog
 	o := afiTestOptions(t, env, afiNoGoogle)
 	o.ModelNow = afiModelNow
 	o.Setup = func(ctx context.Context) []wire.SetupStep { return afiSetupSteps(ctx, google) }
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}

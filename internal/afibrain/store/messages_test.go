@@ -13,13 +13,13 @@ func TestMessagesThreadLineCountsRepliesNewestPeopleFirst(t *testing.T) {
 	ctx := context.Background()
 	s, now := clockTest(t)
 	const conv = "channel:c1"
-	root, err := s.PostMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "afi", Text: "Your flight moved to 6 pm."})
+	root, err := s.AppendMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "afi", Text: "Your flight moved to 6 pm."})
 	if err != nil || root.ID == "" || root.ID[:2] != "m_" || !root.At.Equal(*now) {
 		t.Fatalf("root %+v %v", root, err)
 	}
 	for i, who := range []string{"me", "@dana", "me", "@raj"} {
 		*now = now.Add(time.Minute)
-		if _, err := s.PostMessage(ctx, ab.ScopePersonal, Message{Conv: conv, ParentID: root.ID, Author: who, Text: "reply"}); err != nil {
+		if _, err := s.AppendMessage(ctx, ab.ScopePersonal, Message{Conv: conv, ParentID: root.ID, Author: who, Text: "reply"}); err != nil {
 			t.Fatalf("reply %d: %v", i, err)
 		}
 	}
@@ -57,7 +57,7 @@ func TestMessagesChannelPagesOldestFirstBeforeAt(t *testing.T) {
 	var at []time.Time
 	for _, text := range []string{"one", "two", "three", "four"} {
 		*now = now.Add(time.Minute)
-		m, err := s.PostMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "me", Text: text})
+		m, err := s.AppendMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "me", Text: text})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,8 +77,8 @@ func TestMessagesEditAndDeleteAreYoursOnlyAndKeepThePlace(t *testing.T) {
 	ctx := context.Background()
 	s, now := clockTest(t)
 	const conv = "channel:c1"
-	mine, _ := s.PostMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "me", Text: "first"})
-	afi, _ := s.PostMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "afi", Text: "answer"})
+	mine, _ := s.AppendMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "me", Text: "first"})
+	afi, _ := s.AppendMessage(ctx, ab.ScopePersonal, Message{Conv: conv, Author: "afi", Text: "answer"})
 	*now = now.Add(time.Minute)
 	edited, err := s.EditMessage(ctx, ab.ScopePersonal, conv, mine.ID, "me", "first, fixed")
 	if err != nil || edited.Text != "first, fixed" || edited.EditedAt == nil || !edited.EditedAt.Equal(*now) {
@@ -159,7 +159,7 @@ func TestMessagesQuoteOfAHomeMessageIsItsMeta(t *testing.T) {
 	if meta["client:abc"].Reactions == nil {
 		t.Fatal("reactions is an empty list, not null")
 	}
-	reply, _ := s.PostMessage(ctx, ab.ScopePersonal, Message{Conv: "home", ParentID: "entry-7", Author: "me", Text: "why?", Quote: &q})
+	reply, _ := s.AppendMessage(ctx, ab.ScopePersonal, Message{Conv: "home", ParentID: "entry-7", Author: "me", Text: "why?", Quote: &q})
 	meta, _ = s.MessagesMeta(ctx, ab.ScopePersonal, "home", []string{reply.ID})
 	if meta[reply.ID].Quote == nil || meta[reply.ID].Quote.Text != "flight" {
 		t.Fatalf("an engine-held message's quote %+v", meta[reply.ID])

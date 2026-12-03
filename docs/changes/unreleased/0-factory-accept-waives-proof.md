@@ -1,6 +1,6 @@
 ---
 kind: fixed
-title: Accept as is on an unproven proof waives its claims and the job moves on, with no Prove repair rounds
+title: Accept as is on an unproven proof waives its claims and the job moves on without Prove repairs
 pr: 0
 surface: [factory, app]
 invalidates:

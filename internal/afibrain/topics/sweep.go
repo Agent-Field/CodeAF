@@ -25,7 +25,7 @@ type SweepResult struct {
 // Sweep runs the clock rules as of now, silently: open threads past their
 // expiry become expired (their Asks close with them); a scheduled step of
 // yours that comes due moves its thread to waiting_you; terminal threads past
-// afibrain.ArchiveAt are archived; unanswered Asks older than StillOpenAfter
+// afibrain.ArchiveAt are archived; unanswered Asks older than StillWaitingAfter
 // move into "Still open" once. No message is sent.
 func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (SweepResult, error) {
 	var out SweepResult
@@ -123,7 +123,7 @@ type TodayView struct {
 	// (what moved today). Older news folds into the "for your info" count,
 	// whatever the thread waits on, so a quiet day stays quiet.
 	Moving []ab.Topic `json:"moving"`
-	// StillOpen: unanswered Asks older than StillOpenAfter, folded.
+	// StillOpen: unanswered Asks older than StillWaitingAfter, folded.
 	StillOpen []AskRow `json:"stillOpen"`
 	// FoldedToday counts threads closed in the last day (not pinned).
 	FoldedToday int `json:"foldedToday"`

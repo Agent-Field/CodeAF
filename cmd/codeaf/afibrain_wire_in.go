@@ -155,9 +155,11 @@ func wireAfiAgents(d AfiDeps) wire.AgentJobs {
 	if d.OnClose != nil {
 		d.OnClose(func() {
 			stop()
-			mu.Lock()
-			closed = true
-			mu.Unlock()
+			func() {
+				mu.Lock()
+				defer mu.Unlock()
+				closed = true
+			}()
 			inFlight.Wait()
 		})
 	}
@@ -202,7 +204,14 @@ type afiReplayActs struct {
 }
 
 func (a *afiReplayActs) Step(ctx context.Context, scope ab.Scope, now time.Time) (wire.StepResult, error) {
+	a.playDue(ctx, now)
+	return a.Runner.Step(ctx, scope, now)
+}
+
+// playDue plays the scripted acts due by now, in order.
+func (a *afiReplayActs) playDue(ctx context.Context, now time.Time) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	for len(a.users) > 0 && !a.users[0].At.After(now) {
 		if err := afirun.PlayUser(ctx, a.st, a.b, a.lines, a.users[0]); errors.Is(err, afirun.ErrActUnplayed) {
 			log.Printf("afi brain: replay: a scripted act found nothing to act on")
@@ -211,8 +220,6 @@ func (a *afiReplayActs) Step(ctx context.Context, scope ab.Scope, now time.Time)
 		}
 		a.users = a.users[1:]
 	}
-	a.mu.Unlock()
-	return a.Runner.Step(ctx, scope, now)
 }
 
 // afiShadowRunner writes the finished day's counts on the first step of a

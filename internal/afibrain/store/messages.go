@@ -171,9 +171,9 @@ func (s *Store) messagesIn(ctx context.Context, scope ab.Scope) error {
 	return s.ensureMessages(ctx)
 }
 
-// PostMessage keeps one message. Its id ("m_…") and time are minted here;
+// AppendMessage keeps one message. Its id ("m_…") and time are minted here;
 // the parent is not checked (a home thread's root is the desk's).
-func (s *Store) PostMessage(ctx context.Context, scope ab.Scope, m Message) (Message, error) {
+func (s *Store) AppendMessage(ctx context.Context, scope ab.Scope, m Message) (Message, error) {
 	if err := s.messagesIn(ctx, scope); err != nil {
 		return Message{}, err
 	}

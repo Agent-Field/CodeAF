@@ -26,6 +26,7 @@ const roleBuildPrompt = "You draft a reusable agent role from the person's brief
 	"Answer only one JSON object: {\"name\": a short name for the job, at most five words, \"instructions\": the role's instructions}. " +
 	"Write the instructions to the agent, in the second person, under 250 words: what it does, how it works, what it never does, and how it checks its result before reporting. " +
 	"Keep the brief's own names and limits; leave out the model, spending limit, permissions and folder, which the person sets elsewhere."
+
 // draftAnswerRoom is the answer a draft is priced and sent with: room for a
 // thinking model to think and then write the whole draft (N3: a 1,024 cap cut
 // the JSON and the person saw "Couldn't draft the role"). It is money the
@@ -227,7 +228,7 @@ func (b *appBackend) RoleBuild(p appwire.RoleBuildApproval) (appwire.RoleBuildRe
 	if b.isClosing() {
 		return appwire.RoleBuildResult{}, appwire.Errorf(appwire.CodeClosed, "codeaf is shutting down")
 	}
-	response, model, usd, err := b.runDraft(p.Estimate, "role", "role draft")
+	response, model, usd, err := b.spendDraftQuote(p.Estimate, "role", "role draft")
 	if err != nil {
 		return appwire.RoleBuildResult{}, err
 	}
@@ -248,9 +249,9 @@ func (b *appBackend) RoleBuild(p appwire.RoleBuildApproval) (appwire.RoleBuildRe
 	return out, nil
 }
 
-// runDraft spends the approved quote id on its one request: the same route,
+// spendDraftQuote spends the approved quote id on its one request: the same route,
 // no higher price, before expiry, within the day's limit.
-func (b *appBackend) runDraft(id, kind, what string) (*ai.Response, string, float64, error) {
+func (b *appBackend) spendDraftQuote(id, kind, what string) (*ai.Response, string, float64, error) {
 	quote, ok := b.roleBuild.take(id)
 	if !ok || quote.kind != kind || !b.now().Before(quote.expires) {
 		return nil, "", 0, appwire.Errorf(appwire.CodeConflict, "get a fresh %s estimate", what)

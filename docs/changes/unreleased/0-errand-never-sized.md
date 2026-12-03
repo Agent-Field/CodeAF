@@ -1,6 +1,6 @@
 ---
 kind: changed
-title: Errands are never sized; long answers are continued, broken JSON repaired, and only a stall ends a call
+title: Errands are never sized; long answers continue, broken JSON is repaired, only a stall ends a call
 pr: 0
 surface: [engine]
 invalidates:

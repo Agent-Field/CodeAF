@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
@@ -104,7 +105,7 @@ func SeatEnvironment(seat Seat) []string {
 // marked tree would otherwise own every process that tree holds.
 func AgentMarkers(ctx context.Context) []string {
 	owned := processgroup.OwnershipMarkers(SeatEnvironment(For(ctx)))
-	if run := os.Getenv(processgroup.RunMarkerEnv); run != "" {
+	if run := env.Get(processgroup.RunMarkerEnv); run != "" {
 		owned = append(owned, processgroup.RunMarkerEnv+"="+run)
 	}
 	return owned

@@ -274,7 +274,7 @@ func (b *Brain) ChannelPost(ctx context.Context, scope ab.Scope, p wire.ChannelP
 	if err != nil {
 		return nil, err
 	}
-	mine, err := b.st.PostMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorMe, Text: text, Quote: p.Quote})
+	mine, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorMe, Text: text, Quote: p.Quote})
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +286,7 @@ func (b *Brain) ChannelPost(ctx context.Context, scope ab.Scope, p wire.ChannelP
 	if err != nil {
 		return nil, err
 	}
-	afi, err := b.st.PostMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorAfi, Text: answer})
+	afi, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorAfi, Text: answer})
 	if err != nil {
 		return nil, err
 	}
@@ -341,14 +341,14 @@ func (b *Brain) MessageReply(ctx context.Context, scope ab.Scope, p wire.Message
 	if err != nil {
 		return nil, err
 	}
-	mine, err := b.st.PostMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorMe,
+	mine, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorMe,
 		Text: text, Quote: p.Quote, AlsoSent: p.AlsoSend})
 	if err != nil {
 		return nil, err
 	}
 	if p.AlsoSend && ch != nil {
 		q := &wire.Quote{MessageID: p.ParentID, Text: snip(root.Text, quoteSnipRune), Author: root.Author}
-		if _, err := b.st.PostMessage(ctx, scope, store.Message{Conv: p.Conv, Author: ab.AuthorMe, Text: text, Quote: q}); err != nil {
+		if _, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, Author: ab.AuthorMe, Text: text, Quote: q}); err != nil {
 			return nil, err
 		}
 	}
@@ -364,7 +364,7 @@ func (b *Brain) MessageReply(ctx context.Context, scope ab.Scope, p wire.Message
 	if err != nil {
 		return nil, err
 	}
-	afi, err := b.st.PostMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorAfi, Text: answer})
+	afi, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: p.Conv, ParentID: p.ParentID, Author: ab.AuthorAfi, Text: answer})
 	if err != nil {
 		return nil, err
 	}
@@ -489,12 +489,12 @@ func (b *Brain) ChannelSteered(ctx context.Context, scope ab.Scope, channelID, t
 	}
 	conv := wire.ConvChannelPrefix + c.ID
 	if text = strings.TrimSpace(text); text != "" {
-		if _, err := b.st.PostMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorMe, Text: text}); err != nil {
+		if _, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorMe, Text: text}); err != nil {
 			return err
 		}
 	}
 	if change = strings.TrimSpace(change); change != "" {
-		if _, err := b.st.PostMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorAfi, Text: change}); err != nil {
+		if _, err := b.st.AppendMessage(ctx, scope, store.Message{Conv: conv, Author: ab.AuthorAfi, Text: change}); err != nil {
 			return err
 		}
 	}
