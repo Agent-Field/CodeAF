@@ -140,7 +140,7 @@ func TestFactoryPipelinePreviewParamsAreStrictAndBounded(t *testing.T) {
 		"no verb":            editGoodPreview(`[{"name":"write","prompt":"x"}]`),
 		"unknown edit field": editGoodPreview(`[{"op":"set_budget","value":3,"model":"x"}]`),
 		"effort":             editGoodPreview(`[{"op":"set_step","name":"write","effort":"high"}]`),
-		"model":              editGoodPreview(`[{"op":"set_step","name":"write","model":"gpt"}]`),
+		"malformed model":    editGoodPreview(`[{"op":"set_step","name":"write","model":"two words"}]`),
 		"only_if":            editGoodPreview(`[{"op":"set_step","name":"write","only_if":"x"}]`),
 		"position":           editGoodPreview(`[{"op":"set_step","name":"write","after":"plan"}]`),
 		"step budget":        editGoodPreview(`[{"op":"set_step","name":"write","budget":2}]`),
@@ -199,7 +199,7 @@ func TestFactoryPipelinePreviewGoodParamsArePassedOnceAndExactly(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{
 		"factory": " f ", "repo": " Acme/api ", "base_sha": " " + upper + " ", "base_text": base,
 		"edits": []map[string]any{
-			{"op": "set_step", "name": "write", "prompt": "  keep my spaces  ", "until": "", "max": 4},
+			{"op": "set_step", "name": "write", "prompt": "  keep my spaces  ", "until": "", "max": 4, "model": "openai/gpt-5"},
 			{"op": "set_budget", "value": 2.5},
 		},
 	})
@@ -212,7 +212,8 @@ func TestFactoryPipelinePreviewGoodParamsArePassedOnceAndExactly(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	e0 := got.Edits[0]
-	if e0.Op != "set_step" || e0.Name != "write" || e0.Prompt == nil || *e0.Prompt != "  keep my spaces  " || e0.Until == nil || *e0.Until != "" || e0.Max == nil || *e0.Max != 4 || e0.Value != nil {
+	if e0.Op != "set_step" || e0.Name != "write" || e0.Prompt == nil || *e0.Prompt != "  keep my spaces  " || e0.Until == nil || *e0.Until != "" ||
+		e0.Max == nil || *e0.Max != 4 || e0.Model == nil || *e0.Model != "openai/gpt-5" || e0.Value != nil {
 		t.Fatalf("edits are forwarded exactly: %+v", e0)
 	}
 	if e1 := got.Edits[1]; e1.Op != "set_budget" || e1.Value == nil || *e1.Value != 2.5 || e1.Name != "" || e1.Prompt != nil {
@@ -260,18 +261,17 @@ func TestFactoryPipelineEditPassesTheEnginesErrorAndAsksOnce(t *testing.T) {
 	}
 }
 
-// THE FIELDS ARE EXACTLY THOSE DOCUMENTED, nothing about models, efforts, only_if,
-// positions or reviewers is on the wire, and the schema names both methods and
-// the capability.
+// The schema names both methods and their capabilities, with exactly the
+// documented fields so clients can distinguish edits from unsupported inputs.
 func TestFactoryPipelineEditSchemaIsTheDocumentedFieldsAndNothingElse(t *testing.T) {
 	for ty, want := range map[reflect.Type][]string{
 		reflect.TypeFor[FactoryPipelineSourceParams](): {"factory", "repo", "ref"},
 		reflect.TypeFor[FactoryPipelineSource](): {"factory", "repo", "path", "default_branch", "base_sha", "ref", "pr", "can_push", "archived", "runtime_fields", "state", "editable", "text", "problems",
 			"default_budget", "budget_in_file", "pipelines", "steps", "fixed", "rules", "ask_first", "never", "adapt", "labels", "max_size", "max_cost",
 			"adapt_kinds", "factory_copy", "copy_version", "can"},
-		reflect.TypeFor[FactoryPipelineEdit]():          {"op", "name", "pipeline", "after", "kind", "input", "prompt", "label", "until", "max", "when", "effort", "fanout", "value", "list", "lines", "adapt", "fixed", "max_size", "max_cost", "who", "pass", "to", "steps", "from"},
+		reflect.TypeFor[FactoryPipelineEdit]():          {"op", "name", "pipeline", "after", "kind", "input", "prompt", "label", "until", "max", "when", "effort", "model", "fanout", "value", "list", "lines", "adapt", "fixed", "max_size", "max_cost", "who", "path", "pass", "to", "steps", "from"},
 		reflect.TypeFor[FactoryPipelinePreviewParams](): {"factory", "repo", "base_sha", "base_text", "edits"},
-		reflect.TypeFor[FactoryPipelineStepValues]():    {"label", "prompt", "until", "max", "when", "effort", "fanout"},
+		reflect.TypeFor[FactoryPipelineStepValues]():    {"label", "prompt", "until", "max", "when", "effort", "model", "fanout"},
 		reflect.TypeFor[FactoryPipelineStepChange]():    {"name", "fields", "before", "after"},
 		reflect.TypeFor[FactoryPipelineBudgetChange]():  {"before", "after"},
 		reflect.TypeFor[FactoryPipelinePreview]():       {"factory", "repo", "base_sha", "path", "text", "changed", "format_rewritten", "comments_dropped", "steps", "budget", "structure", "lists", "settings"},

@@ -30,7 +30,7 @@ func TestC6SyncFeaturesAndMethodsAreOptional(t *testing.T) {
 	}
 	e := &syncEngine{}
 	hello := withSyncFeatures(withSyncFeatures(Hello{}, e), e)
-	if !slices.Equal(hello.Features, []string{FeatureSyncStatus, FeatureChatsLocation}) {
+	if !slices.Equal(hello.Features, []string{FeatureSyncStatus, FeatureSyncStorageBytes, FeatureChatsLocation}) {
 		t.Fatalf("features = %v", hello.Features)
 	}
 	r, err := methods["sync.get"].call(e, json.RawMessage(`{}`))

@@ -25,7 +25,7 @@ func TestOrgChatNewCarriesItsModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := e.req.Body.(map[string]string)
+	body, _ := e.req.Body.(map[string]any)
 	if body["model"] != "deepseek/deepseek-v4.1-flash" {
 		t.Fatalf("body = %#v", e.req.Body)
 	}
