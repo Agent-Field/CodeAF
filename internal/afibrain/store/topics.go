@@ -54,7 +54,10 @@ type SetFactResult struct {
 	Changed    bool
 	// KeptUser is set when the person's own value was kept over the proposal.
 	KeptUser bool
-	Rev      int64
+	// Late is set when the proposal was true before the current value (an
+	// older version delivered out of order): it went to history only.
+	Late bool
+	Rev  int64
 }
 
 // OpenStates and TerminalStates are the Topic states by kind, the one list
@@ -585,6 +588,12 @@ func tpRenameChannel(ctx context.Context, q tpQuerier, t *ab.Topic) error {
 // answer to an Ask), which outranks what Afi inferred.
 func fromPerson(origin string) bool { return origin == ab.OriginUser || origin == ab.OriginAnswer }
 
+// validBefore reports whether a proposed fact became true before the current
+// one did (both with a ValidFrom): an older value delivered late.
+func validBefore(in FactInput, cur ab.Fact) bool {
+	return in.ValidFrom != nil && cur.ValidFrom != nil && in.ValidFrom.Before(*cur.ValidFrom)
+}
+
 // validAfter reports whether a proposed fact became true after an existing
 // one did. A fact without ValidFrom counts as true from when Afi recorded it.
 func validAfter(in FactInput, old ab.Fact) bool {
@@ -612,6 +621,9 @@ func validAfter(in FactInput, old ab.Fact) bool {
 //     ValidFrom is later than the person's (their ValidFrom, else when they
 //     said it): the world moved on since. Otherwise the person's value is
 //     kept (KeptUser, Changed false).
+//   - Bi-temporal: a value whose ValidFrom is before the current value's
+//     (an older version delivered late) never wins. It is recorded in
+//     history only, superseded by the current value (Late, Changed false).
 func (s *Store) SetFact(ctx context.Context, scope ab.Scope, topicID string, expectedRev int64, in FactInput) (SetFactResult, error) {
 	in.Slot, in.Value = strings.TrimSpace(in.Slot), strings.TrimSpace(in.Value)
 	if in.Value == "" {
@@ -662,6 +674,20 @@ func (s *Store) SetFact(ctx context.Context, scope ab.Scope, topicID string, exp
 		nf := ab.Fact{ID: tpNewID("fa_"), Scope: scope, TopicID: topicID, Slot: in.Slot, Value: in.Value,
 			ValidFrom: in.ValidFrom, ValidTo: in.ValidTo, RecordedAt: now, Confidence: in.Confidence,
 			SourceSignal: in.Signal, Origin: in.Origin}
+		if old != nil && validBefore(in, *old) {
+			// A late arrival: it was true before the current value, so it goes
+			// straight to history, superseded by the value that replaced it.
+			nf.InvalidAt, nf.SupersededBy = &now, old.ID
+			if _, err := tx.ExecContext(ctx, `INSERT INTO facts(id, scope, topic_id, slot, value, valid_from, valid_to,
+ recorded_at, confidence, source_signal, origin, invalid_at, superseded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				nf.ID, string(scope), topicID, nf.Slot, nf.Value, msp(nf.ValidFrom), msp(nf.ValidTo), ms(now),
+				nf.Confidence, nf.SourceSignal, nf.Origin, ms(now), old.ID); err != nil {
+				return err
+			}
+			out.Fact, out.Late = nf, true
+			return tpEvent(ctx, tx, topicID, now, ab.TopicEvent{Kind: ab.EventFactSet, Slot: in.Slot, To: nf.Value,
+				Signal: in.Signal, Note: "late: older than the current value"})
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO facts(id, scope, topic_id, slot, value, valid_from, valid_to,
  recorded_at, confidence, source_signal, origin) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 			nf.ID, string(scope), topicID, nf.Slot, nf.Value, msp(nf.ValidFrom), msp(nf.ValidTo), ms(now),

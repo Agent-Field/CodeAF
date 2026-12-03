@@ -127,6 +127,13 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		return err
 	}
 	up := update(d, sig, place.ChannelID, at)
+	switch newer, err := r.d.Store.NewerVersion(ctx, p.scope, sig); {
+	case err == nil:
+		staleVersion(&up, newer)
+		d.Notes = append(d.Notes, "older version "+sig.Version+" after "+newer.Version+": its facts go to history")
+	case !errors.Is(err, store.ErrNotFound):
+		return err
+	}
 	applied, err := r.d.Topics.Apply(ctx, p.scope, up)
 	if errors.Is(err, store.ErrStale) {
 		applied, err = r.d.Topics.Apply(ctx, p.scope, up)
@@ -175,6 +182,19 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 			Confidence: f.Confidence, Signal: sig.ID, Origin: ab.OriginInferred})
 	}
 	return u
+}
+
+// staleVersion dates an out-of-order version's facts before the newer
+// version Afi already holds, so they land in history and never supersede it
+// (bi-temporal: what was true earlier never replaces what is true now).
+func staleVersion(u *topics.Update, newer ab.Signal) {
+	before := newer.OccurredAt.Add(-time.Millisecond)
+	for i := range u.Facts {
+		if vf := u.Facts[i].ValidFrom; vf == nil || vf.After(before) {
+			b := before
+			u.Facts[i].ValidFrom = &b
+		}
+	}
 }
 
 // posts writes the thread's stream: one "new" post when it opened, else one
