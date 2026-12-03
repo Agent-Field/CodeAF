@@ -41,6 +41,60 @@ type CollectRule struct {
 	Watch        string `json:"watch,omitempty"`
 	Notify       Notify `json:"notify,omitempty"`
 	AutomationID string `json:"automationId,omitempty"`
+	// Post makes a "yours" collection post a digest on a schedule.
+	Post *PostRule `json:"post,omitempty"`
+}
+
+// PostRule is a scheduled post Automation: "AI news every weekday at 8, 5 items".
+type PostRule struct {
+	Schedule string `json:"schedule"` // the Automations schedule spelling
+	Prompt   string `json:"prompt"`
+	Count    int    `json:"count,omitempty"`
+}
+
+// Collection origins.
+const (
+	OriginAuto  = "auto"
+	OriginYours = "yours"
+)
+
+// AutoCollectAfter is how many cases of one kind (within AutoCollectWindow)
+// make Afi open a standing collection for that kind.
+const (
+	AutoCollectAfter  = 3
+	AutoCollectWindow = 30 * 24 * time.Hour
+	QuietAfter        = 7 * 24 * time.Hour
+)
+
+// Post authors and kinds: a Topic's stream (the channel page).
+const (
+	AuthorAfi = "afi"
+	AuthorMe  = "me"
+
+	PostNew     = "new"
+	PostDelta   = "delta"
+	PostDigest  = "digest"
+	PostAsk     = "ask"
+	PostResult  = "result"
+	PostMessage = "message"
+)
+
+// Post is one entry in a Topic's stream. Afi's posts carry a linted Item.
+type Post struct {
+	Seq     int64     `json:"seq"`
+	TopicID string    `json:"topicId"`
+	At      time.Time `json:"at"`
+	Author  string    `json:"author"`
+	Kind    string    `json:"kind"`
+	Item    Item      `json:"item"`
+}
+
+// Unread reports whether the Topic has a post the person hasn't seen.
+func (t Topic) Unread() bool { return t.LastPostSeq > t.SeenSeq }
+
+// Quiet reports whether the Topic has had no post for QuietAfter.
+func (t Topic) Quiet(now time.Time) bool {
+	return t.LastPostAt == nil || now.Sub(*t.LastPostAt) >= QuietAfter
 }
 
 // Member reasons.
@@ -132,6 +186,20 @@ type Topic struct {
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// ChatID is the Afi conversation held inside this Topic.
 	ChatID string `json:"chatId,omitempty"`
+	// StartedFrom is the conversation this Topic was spun off from.
+	StartedFrom string `json:"startedFrom,omitempty"`
+	// Origin of a collection: auto (born after the 3rd case of a kind) or
+	// yours (a watch or post Automation). Empty for cases.
+	Origin string `json:"origin,omitempty"`
+	// SeenSeq is the last post the person has seen; LastPostSeq/LastPostAt
+	// make it unread, quiet (no post for QuietAfter) or fresh.
+	SeenSeq     int64      `json:"seenSeq"`
+	LastPostSeq int64      `json:"lastPostSeq"`
+	LastPostAt  *time.Time `json:"lastPostAt,omitempty"`
+	// Muted hides the badge and never pings.
+	Muted bool `json:"muted,omitempty"`
+	// NeedsYou counts open Asks on the Topic (the gold count).
+	NeedsYou int `json:"needsYou"`
 	// ShownRev is the fact revision the person last saw; deltas are computed
 	// against it so Afi never recaps.
 	ShownRev  int64     `json:"shownRev"`

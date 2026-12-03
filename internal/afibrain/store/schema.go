@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS topics (
   closed_at   INTEGER NOT NULL DEFAULT 0,
   archived_at INTEGER NOT NULL DEFAULT 0,
   chat_id     TEXT NOT NULL DEFAULT '',
+  started_from TEXT NOT NULL DEFAULT '',
+  origin      TEXT NOT NULL DEFAULT '',
+  seen_seq    INTEGER NOT NULL DEFAULT 0,
+  muted       INTEGER NOT NULL DEFAULT 0,
   shown_rev   INTEGER NOT NULL DEFAULT 0,
   fact_rev    INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL,
@@ -99,6 +103,16 @@ CREATE TABLE IF NOT EXISTS topic_events (
   note     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS topic_events_topic ON topic_events(topic_id, seq);
+
+CREATE TABLE IF NOT EXISTS topic_posts (
+  seq      INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  at       INTEGER NOT NULL,
+  author   TEXT NOT NULL,
+  kind     TEXT NOT NULL,
+  item     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS topic_posts_topic ON topic_posts(topic_id, seq);
 
 CREATE TABLE IF NOT EXISTS asks (
   id            TEXT PRIMARY KEY,
