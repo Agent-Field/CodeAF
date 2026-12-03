@@ -1,0 +1,823 @@
+package run
+
+// replay.go is the replay harness for the Dot week fixture (t-brain-7): it
+// steps a fresh brain through a JSONL week on a virtual clock, with recorded
+// triage answers and scripted user answers, and measures what the person
+// would have seen.
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+)
+
+// Replay line kinds.
+const (
+	LineSignal = "signal"
+	LineUser   = "user"
+	LineCheck  = "check"
+)
+
+// Label is a signal's ground truth in the fixture.
+type Label struct {
+	TopicKey     string `json:"topic_key"`
+	NeedsYou     bool   `json:"needs_you"`
+	AskNeeded    bool   `json:"ask_needed"`
+	RulesDrop    bool   `json:"rules_drop"`
+	NoTopic      bool   `json:"no_topic"`
+	Supersedes   string `json:"supersedes"`
+	Redact       string `json:"redact"`
+	TimeCritical bool   `json:"time_critical"`
+	PingOK       bool   `json:"ping_ok"`
+	Resolves     bool   `json:"resolves"`
+}
+
+// Line is one fixture line: a signal with its recorded triage and label, a
+// scripted user act, or a check.
+type Line struct {
+	T      string          `json:"t"`
+	At     time.Time       `json:"at"`
+	Signal *ab.Signal      `json:"signal,omitempty"`
+	Triage json.RawMessage `json:"triage,omitempty"`
+	Label  Label           `json:"label"`
+	// user
+	Act      string `json:"act,omitempty"`
+	TopicKey string `json:"topic_key,omitempty"`
+	Value    string `json:"value,omitempty"`
+	// check
+	Name   string         `json:"name,omitempty"`
+	Expect map[string]any `json:"expect,omitempty"`
+}
+
+// LoadLines reads a replay JSONL file, sorted by time (file order breaks ties).
+func LoadLines(path string) ([]Line, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Line
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for n := 1; sc.Scan(); n++ {
+		if strings.TrimSpace(sc.Text()) == "" {
+			continue
+		}
+		var l Line
+		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+			return nil, fmt.Errorf("afibrain: replay line %d: %w", n, err)
+		}
+		if l.T == LineSignal && l.Signal == nil {
+			return nil, fmt.Errorf("afibrain: replay line %d: a signal line without a signal", n)
+		}
+		out = append(out, l)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	return out, nil
+}
+
+// ReplaySource serves one source's fixture signals in time order: a poll
+// returns every signal due by the clock after the cursor (an index).
+type ReplaySource struct {
+	name  string
+	sigs  []ab.Signal
+	clock func() time.Time
+}
+
+// NewReplaySources splits the fixture's signals by source, one ReplaySource each.
+func NewReplaySources(lines []Line, clock func() time.Time) []*ReplaySource {
+	by := map[string]*ReplaySource{}
+	var order []string
+	for _, l := range lines {
+		if l.T != LineSignal {
+			continue
+		}
+		sig := *l.Signal
+		if sig.OccurredAt.IsZero() {
+			sig.OccurredAt = l.At
+		}
+		s, ok := by[sig.Source]
+		if !ok {
+			s = &ReplaySource{name: sig.Source, clock: clock}
+			by[sig.Source] = s
+			order = append(order, sig.Source)
+		}
+		s.sigs = append(s.sigs, sig)
+	}
+	out := make([]*ReplaySource, 0, len(order))
+	for _, n := range order {
+		out = append(out, by[n])
+	}
+	return out
+}
+
+// Name is the source name.
+func (s *ReplaySource) Name() string { return s.name }
+
+// Poll returns the signals due by the clock after the cursor.
+func (s *ReplaySource) Poll(_ context.Context, cursor string) ([]ab.Signal, string, error) {
+	i := 0
+	if cursor != "" {
+		n, err := strconv.Atoi(cursor)
+		if err != nil {
+			return nil, "", fmt.Errorf("afibrain: replay cursor %q", cursor)
+		}
+		i = n
+	}
+	now := s.clock()
+	j := i
+	for j < len(s.sigs) && !s.sigs[j].OccurredAt.After(now) {
+		j++
+	}
+	return append([]ab.Signal(nil), s.sigs[i:j]...), strconv.Itoa(j), nil
+}
+
+// ReplayOptions tune RunReplay.
+type ReplayOptions struct {
+	// Dir holds the replay's brain; empty makes a temporary one, removed after.
+	Dir string
+	// Loc is the person's zone; default America/Toronto (the fixture's).
+	Loc *time.Location
+	// Real records a missing cassette when AFI_REPLAY_RECORD=1 (the end wave,
+	// on a machine with a model key). Without it the fixture's recorded
+	// triage answers are the cassette.
+	Real triage.Completer
+	// CapUSD is the daily budget (default DefaultCapUSD).
+	CapUSD float64
+}
+
+// Check is one evaluated fixture check.
+type Check struct {
+	Name   string    `json:"name"`
+	At     time.Time `json:"at"`
+	Pass   bool      `json:"pass"`
+	Detail string    `json:"detail,omitempty"`
+}
+
+// Metrics is what a replay measured.
+type Metrics struct {
+	Signals       int     `json:"signals"`
+	Dropped       int     `json:"dropped"`
+	Triaged       int     `json:"triaged"`
+	ThreadsOpened int     `json:"threadsOpened"`
+	HomeRows      int     `json:"homeRows"`
+	Pings         int     `json:"pings"`
+	PingsMaxDay   int     `json:"pingsMaxDay"`
+	SpendUSD      float64 `json:"spendUsd"`
+	// SupersededLeaks counts home rows whose lead-in repeats a superseded value.
+	SupersededLeaks int `json:"supersededLeaks"`
+	// LintViolations counts lead-ins voice.LintReply refuses.
+	LintViolations int `json:"lintViolations"`
+	// Nags counts home rows for a thread whose facts and open asks had not
+	// changed since its previous row.
+	Nags int `json:"nags"`
+	// RulesLeaks counts model calls for signals labeled rules_drop.
+	RulesLeaks int `json:"rulesLeaks"`
+	// NoTopicLeaks counts no_topic signals linked to a thread.
+	NoTopicLeaks int `json:"noTopicLeaks"`
+	// RedactLeaks counts labeled secrets that survived in a stored body.
+	RedactLeaks int `json:"redactLeaks"`
+	// AsksOpened and AsksNeeded give ask precision (question asks only).
+	AsksOpened   int     `json:"asksOpened"`
+	AsksNeeded   int     `json:"asksNeeded"`
+	AskPrecision float64 `json:"askPrecision"`
+	// Channels are the channels that exist at the end; Proposed are the
+	// channel names asked about and still pending.
+	Channels []string `json:"channels"`
+	Proposed []string `json:"proposed"`
+	Checks   []Check  `json:"checks"`
+}
+
+// Failed lists the checks that did not pass.
+func (m Metrics) Failed() []Check {
+	var out []Check
+	for _, c := range m.Checks {
+		if !c.Pass {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// replayScope is the fixture's scope.
+const replayScope = ab.ScopePersonal
+
+// RunReplay steps a fresh brain through the fixture at path: each signal line
+// steps the runner at its time, each user line answers the thread's open
+// Ask, and each check line steps then evaluates. cassette is a triage
+// cassette (triage.LoadCassette); when the file is missing the fixture's
+// recorded answers are used, or, with AFI_REPLAY_RECORD=1 and opts.Real, a
+// real model is recorded into it. Either way a recorded topic.match that is
+// a topic KEY is translated to the open topic's id before disposal.
+func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (Metrics, error) {
+	var m Metrics
+	lines, err := LoadLines(path)
+	if err != nil {
+		return m, err
+	}
+	if opts.Loc == nil {
+		if opts.Loc, err = time.LoadLocation("America/Toronto"); err != nil {
+			opts.Loc = time.FixedZone("EST", -5*3600)
+		}
+	}
+	dir := opts.Dir
+	if dir == "" {
+		if dir, err = os.MkdirTemp("", "afi-replay-"); err != nil {
+			return m, err
+		}
+		defer os.RemoveAll(dir)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		return m, err
+	}
+	defer st.Close()
+	var now time.Time
+	if len(lines) > 0 {
+		now = lines[0].At
+	}
+	clock := func() time.Time { return now }
+	st.SetClock(clock)
+
+	h := &replay{st: st, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{}, home: &replayHome{st: st, last: map[string]rowState{}}}
+	inner, closeFn, err := h.completer(cassette, opts.Real)
+	if err != nil {
+		return m, err
+	}
+	defer closeFn()
+	var sources []ab.Source
+	for _, s := range NewReplaySources(lines, clock) {
+		sources = append(sources, s)
+	}
+	r := New(Deps{Store: st, Topics: topics.New(st), Sources: sources, Completer: &keyMatch{st: st, inner: inner},
+		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: opts.CapUSD})
+	h.svc = topics.New(st)
+	for _, l := range lines {
+		now = l.At
+		switch l.T {
+		case LineSignal:
+			if err := h.step(ctx, r, now); err != nil {
+				return m, err
+			}
+		case LineUser:
+			if err := h.user(ctx, l, now); err != nil {
+				return m, err
+			}
+		case LineCheck:
+			if err := h.step(ctx, r, now); err != nil {
+				return m, err
+			}
+			c, err := h.check(ctx, l, now)
+			if err != nil {
+				return m, err
+			}
+			h.m.Checks = append(h.m.Checks, c)
+		}
+	}
+	return h.finish(ctx)
+}
+
+type replay struct {
+	st         *store.Store
+	svc        *topics.Service
+	lines      []Line
+	loc        *time.Location
+	m          Metrics
+	pingsByDay map[string]int
+	home       *replayHome
+	fixture    *fixtureCompleter
+}
+
+func (h *replay) step(ctx context.Context, r *Runner, now time.Time) error {
+	res, err := r.Step(ctx, replayScope, now)
+	if err != nil {
+		return err
+	}
+	h.m.Signals += res.Signals
+	h.m.Dropped += res.Dropped
+	h.m.Triaged += res.Triaged
+	h.m.ThreadsOpened += res.Created
+	h.m.Pings += res.Pings
+	h.m.SpendUSD += res.SpendUSD
+	day := now.In(h.loc).Format("2006-01-02")
+	h.pingsByDay[day] += res.Pings
+	if h.pingsByDay[day] > h.m.PingsMaxDay {
+		h.m.PingsMaxDay = h.pingsByDay[day]
+	}
+	return nil
+}
+
+// user plays a scripted act: answer the thread's open question.
+func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
+	if l.Act != "answer" {
+		return nil // dismiss, undo and seen are the Brain's acts; v1 scripts only answer
+	}
+	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	asks, err := h.st.AsksOf(ctx, replayScope, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, a := range asks {
+		if a.Open() && a.Kind != AskChannelCreate {
+			_, err := h.st.AnswerAsk(store.WithAt(ctx, now), replayScope, a.ID, l.Value)
+			return err
+		}
+	}
+	return nil
+}
+
+// completer picks the triage answers: a cassette file, a recording of the
+// real model, or the fixture's recorded answers.
+func (h *replay) completer(cassette string, real triage.Completer) (triage.Completer, func(), error) {
+	noop := func() {}
+	if cassette != "" {
+		if _, err := os.Stat(cassette); err == nil {
+			c, err := triage.LoadCassette(cassette)
+			return c, noop, err
+		}
+		if os.Getenv("AFI_REPLAY_RECORD") == "1" && real != nil {
+			c, err := triage.RecordCassette(cassette, real)
+			if err != nil {
+				return nil, noop, err
+			}
+			return c, func() { _ = c.Close() }, nil
+		}
+	}
+	h.fixture = &fixtureCompleter{st: h.st, byExt: map[string]Line{}, leaks: &h.m.RulesLeaks}
+	for _, l := range h.lines {
+		if l.T == LineSignal {
+			h.fixture.byExt[l.Signal.Source+"\x00"+l.Signal.ExternalID+"\x00"+l.Signal.Version] = l
+		}
+	}
+	return h.fixture, noop, nil
+}
+
+// fixtureCompleter answers with the fixture's recorded triage for the
+// request's signal (the request key is the signal id).
+type fixtureCompleter struct {
+	st    *store.Store
+	mu    sync.Mutex
+	byExt map[string]Line
+	leaks *int
+}
+
+func (f *fixtureCompleter) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
+	sig, err := f.st.GetSignal(ctx, replayScope, req.Key)
+	if err != nil {
+		return nil, triage.Usage{}, fmt.Errorf("afibrain: replay signal %s: %w", req.Key, err)
+	}
+	f.mu.Lock()
+	l, ok := f.byExt[sig.Source+"\x00"+sig.ExternalID+"\x00"+sig.Version]
+	if ok && l.Label.RulesDrop {
+		*f.leaks++
+	}
+	f.mu.Unlock()
+	if ok && l.Label.RulesDrop {
+		// Counted as a leak; answered as noise so the week goes on.
+		return []byte(`{"kind":"noise","noise":true,"importance":0,"topic":{"key":"","title":"","match":null},"facts":[],"confidence":1}`), triage.Usage{Model: triage.Model}, nil
+	}
+	if !ok || len(l.Triage) == 0 || string(l.Triage) == "null" {
+		return nil, triage.Usage{}, triage.ErrCassetteMiss
+	}
+	in, out := (len(req.System)+len(req.User))/4, len(l.Triage)/4
+	cost := float64(in)*triage.PricePerMInput/1e6 + float64(out)*triage.PricePerMOutput/1e6
+	return l.Triage, triage.Usage{Model: triage.Model, InTokens: in, OutTokens: out, CostUSD: cost}, nil
+}
+
+// keyMatch rewrites a recorded topic.match that names an open topic's KEY
+// into that topic's id: the recording never saw this run's ids.
+type keyMatch struct {
+	st    *store.Store
+	inner triage.Completer
+}
+
+func (k *keyMatch) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
+	raw, u, err := k.inner.Complete(ctx, req)
+	if err != nil {
+		return raw, u, err
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil {
+		return raw, u, nil
+	}
+	tp, _ := obj["topic"].(map[string]any)
+	match, _ := tp["match"].(string)
+	if match == "" {
+		return raw, u, nil
+	}
+	if t, err := k.st.GetTopic(ctx, replayScope, match); err == nil && t.State.Open() {
+		return raw, u, nil
+	}
+	t, err := k.st.FindOpenByKey(ctx, replayScope, match)
+	if err != nil {
+		tp["match"] = nil
+	} else {
+		tp["match"] = t.ID
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw, u, nil
+	}
+	return out, u, nil
+}
+
+// rowState is what a thread looked like at its last home row.
+type rowState struct {
+	factRev int64
+	asks    string
+}
+
+// replayHome records home rows and scores each lead-in at the time it is
+// written: superseded values, lint, and nags.
+type replayHome struct {
+	st    *store.Store
+	mu    sync.Mutex
+	rows  []wire.HomeItem
+	last  map[string]rowState
+	leaks int
+	lint  int
+	nags  int
+}
+
+func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID, leadIn, group string, at time.Time) (wire.HomeItem, error) {
+	hist, err := h.st.FactHistory(ctx, scope, threadID)
+	if err != nil {
+		return wire.HomeItem{}, err
+	}
+	t, err := h.st.GetTopic(ctx, scope, threadID)
+	if err != nil {
+		return wire.HomeItem{}, err
+	}
+	asks, err := h.st.AsksOf(ctx, scope, threadID)
+	if err != nil {
+		return wire.HomeItem{}, err
+	}
+	var stale []string
+	for _, f := range hist {
+		if !f.Current() {
+			stale = append(stale, f.Value)
+		}
+	}
+	var open []string
+	for _, a := range asks {
+		if a.Open() {
+			open = append(open, a.ID)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, v := range stale {
+		if v != "" && strings.Contains(leadIn, v) {
+			h.leaks++
+			break
+		}
+	}
+	if len(voice.LintReply(leadIn, stale, false)) > 0 {
+		h.lint++
+	}
+	now := rowState{factRev: t.FactRev, asks: strings.Join(open, ",")}
+	if prev, ok := h.last[threadID]; ok && prev == now {
+		h.nags++
+	}
+	h.last[threadID] = now
+	it := wire.HomeItem{Seq: int64(len(h.rows) + 1), At: at, Type: wire.HomeThreadRow, Author: ab.AuthorAfi, LeadIn: leadIn, ThreadID: threadID, Group: group}
+	h.rows = append(h.rows, it)
+	return it, nil
+}
+
+func (h *replayHome) rowsFor(threadID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, r := range h.rows {
+		if r.ThreadID == threadID {
+			n++
+		}
+	}
+	return n
+}
+
+// legacyChannels maps the pre-option-C collection names in the fixture's
+// checks to option C channel names (one lowercase starter word).
+var legacyChannels = map[string]string{"expenses": "money", "trips": "travel"}
+
+func channelWord(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if w, ok := legacyChannels[n]; ok {
+		return w
+	}
+	return ab.ChannelName(n)
+}
+
+// check evaluates one check line as of now.
+func (h *replay) check(ctx context.Context, l Line, now time.Time) (Check, error) {
+	c := Check{Name: l.Name, At: now, Pass: true}
+	fail := func(format string, args ...any) {
+		c.Pass = false
+		if c.Detail != "" {
+			c.Detail += "; "
+		}
+		c.Detail += fmt.Sprintf(format, args...)
+	}
+	e := l.Expect
+	num := func(k string) (int, bool) {
+		v, ok := e[k].(float64)
+		return int(math.Round(v)), ok
+	}
+	strs := func(k string) []string {
+		var out []string
+		list, _ := e[k].([]any)
+		for _, x := range list {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	str := func(k string) string { s, _ := e[k].(string); return s }
+	today, err := h.svc.Today(ctx, replayScope, now)
+	if err != nil {
+		return c, err
+	}
+	var topic *ab.Topic
+	if key := str("topic_key"); key != "" {
+		t, err := h.st.LatestByKey(ctx, replayScope, key)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			fail("no thread %s", key)
+		case err != nil:
+			return c, err
+		default:
+			topic = &t
+		}
+	}
+	for k := range e {
+		switch k {
+		case "topic_key":
+		case "pings_max_total":
+			if n, _ := num(k); h.m.Pings > n {
+				fail("pings %d > %d", h.m.Pings, n)
+			}
+		case "pings_max_per_day":
+			if n, _ := num(k); h.m.PingsMaxDay > n {
+				fail("pings in a day %d > %d", h.m.PingsMaxDay, n)
+			}
+		case "slot", "superseded_contains":
+		case "current_contains":
+			if topic == nil {
+				continue
+			}
+			slot := str("slot")
+			hist, err := h.st.FactHistory(ctx, replayScope, topic.ID)
+			if err != nil {
+				return c, err
+			}
+			cur, was := "", false
+			for _, f := range hist {
+				if f.Slot != slot {
+					continue
+				}
+				if f.Current() {
+					cur = f.Value
+				} else if sc := str("superseded_contains"); sc != "" && strings.Contains(f.Value, sc) {
+					was = true
+				}
+			}
+			if !strings.Contains(cur, str(k)) {
+				fail("%s now %q, want %q", slot, cur, str(k))
+			}
+			if str("superseded_contains") != "" && !was {
+				fail("%s never superseded %q", slot, str("superseded_contains"))
+			}
+		case "state":
+			if topic != nil && string(topic.State) != str(k) {
+				fail("state %s, want %s", topic.State, str(k))
+			}
+		case "archived":
+			want, _ := e[k].(bool)
+			if topic != nil && (topic.ArchivedAt != nil) != want {
+				fail("archived %v, want %v", topic.ArchivedAt != nil, want)
+			}
+		case "in_still_open":
+			want, _ := e[k].(bool)
+			in := false
+			for _, row := range today.StillOpen {
+				if topic != nil && row.Ask.TopicID == topic.ID {
+					in = true
+				}
+			}
+			if in != want {
+				fail("in still open %v, want %v", in, want)
+			}
+		case "ask_shown_max":
+			if n, _ := num(k); topic != nil && h.home.rowsFor(topic.ID) > n {
+				fail("shown %d times > %d", h.home.rowsFor(topic.ID), n)
+			}
+		case "today_needs_you_max":
+			if n, _ := num(k); len(today.NeedsYou) > n {
+				fail("needs you %d > %d", len(today.NeedsYou), n)
+			}
+		case "today_still_open":
+			if n, _ := num(k); len(today.StillOpen) != n {
+				fail("still open %d, want %d", len(today.StillOpen), n)
+			}
+		case "open_topic_keys":
+			open, err := h.st.ListTopics(ctx, replayScope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
+			if err != nil {
+				return c, err
+			}
+			var got []string
+			for _, t := range open {
+				got = append(got, t.Key)
+			}
+			want := strs(k)
+			sort.Strings(got)
+			sort.Strings(want)
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				fail("open %v, want %v", got, want)
+			}
+		case "folded_keys":
+			for _, key := range strs(k) {
+				t, err := h.st.LatestByKey(ctx, replayScope, key)
+				if err != nil || t.State.Open() {
+					fail("%s not folded", key)
+				}
+			}
+		case "collections":
+			chans, proposed, err := h.channels(ctx)
+			if err != nil {
+				return c, err
+			}
+			for _, name := range strs(k) {
+				w := channelWord(name)
+				switch {
+				case contains(chans, w):
+				case contains(proposed, w):
+					c.Detail = strings.TrimPrefix(c.Detail+"; #"+w+" proposed, awaiting the person", "; ")
+				default:
+					fail("no channel #%s (from %q)", w, name)
+				}
+			}
+		case "superseded_leaks":
+			if n, _ := num(k); h.home.leaks > n {
+				fail("superseded leaks %d > %d", h.home.leaks, n)
+			}
+		case "stale_open":
+			open, err := h.st.ListTopics(ctx, replayScope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
+			if err != nil {
+				return c, err
+			}
+			stale := 0
+			for _, t := range open {
+				if topics.Stale(t, now) {
+					stale++
+				}
+			}
+			if n, _ := num(k); stale > n {
+				fail("stale open %d > %d", stale, n)
+			}
+		case "nags":
+			if n, _ := num(k); h.home.nags > n {
+				fail("nags %d > %d", h.home.nags, n)
+			}
+		case "lint_violations":
+			if n, _ := num(k); h.home.lint > n {
+				fail("lint violations %d > %d", h.home.lint, n)
+			}
+		default:
+			fail("unknown expectation %q", k)
+		}
+	}
+	return c, nil
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// channels lists the channel names that exist and the ones still proposed.
+func (h *replay) channels(ctx context.Context) (chans, proposed []string, err error) {
+	cols, err := h.st.ListTopics(ctx, replayScope, store.ListFilter{Class: ab.ClassCollection, IncludeArchived: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range cols {
+		chans = append(chans, c.Title)
+	}
+	props, err := h.st.Proposals(ctx, replayScope)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range props {
+		if p.Status == store.ProposalPending {
+			proposed = append(proposed, p.Name)
+		}
+	}
+	sort.Strings(chans)
+	return chans, proposed, nil
+}
+
+// finish computes the whole-week measures.
+func (h *replay) finish(ctx context.Context) (Metrics, error) {
+	m := h.m
+	m.HomeRows = len(h.home.rows)
+	m.SupersededLeaks, m.LintViolations, m.Nags = h.home.leaks, h.home.lint, h.home.nags
+	needed := map[string]bool{}
+	for _, l := range h.lines {
+		if l.T != LineSignal {
+			continue
+		}
+		if l.Label.AskNeeded {
+			needed[l.Label.TopicKey] = true
+		}
+		sig, err := h.signalOf(ctx, *l.Signal)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return m, err
+		}
+		if l.Label.NoTopic {
+			if _, topic, err := h.st.SignalTriage(ctx, replayScope, sig.ID); err == nil && topic != "" {
+				m.NoTopicLeaks++
+			}
+		}
+		if l.Label.Redact != "" && (strings.Contains(sig.Body, l.Label.Redact) || strings.Contains(sig.Subject, l.Label.Redact)) {
+			m.RedactLeaks++
+		}
+	}
+	all, err := h.st.ListTopics(ctx, replayScope, store.ListFilter{Class: ab.ClassCase, IncludeArchived: true})
+	if err != nil {
+		return m, err
+	}
+	for _, t := range all {
+		asks, err := h.st.AsksOf(ctx, replayScope, t.ID)
+		if err != nil {
+			return m, err
+		}
+		for _, a := range asks {
+			if a.Kind == AskChannelCreate {
+				continue
+			}
+			m.AsksOpened++
+			if needed[t.Key] {
+				m.AsksNeeded++
+			}
+		}
+	}
+	if m.AsksOpened > 0 {
+		m.AskPrecision = float64(m.AsksNeeded) / float64(m.AsksOpened)
+	}
+	if m.Channels, m.Proposed, err = h.channels(ctx); err != nil {
+		return m, err
+	}
+	return m, nil
+}
+
+// signalOf finds the stored copy of a fixture signal by its thread.
+func (h *replay) signalOf(ctx context.Context, sig ab.Signal) (ab.Signal, error) {
+	key := sig.ThreadKey
+	if key == "" {
+		key = sig.ExternalID
+	}
+	got, err := h.st.SignalsByThread(ctx, replayScope, key)
+	if err != nil {
+		return ab.Signal{}, err
+	}
+	for _, s := range got {
+		if s.Source == sig.Source && s.ExternalID == sig.ExternalID && s.Version == sig.Version {
+			return s, nil
+		}
+	}
+	return ab.Signal{}, store.ErrNotFound
+}
