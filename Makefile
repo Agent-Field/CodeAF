@@ -145,6 +145,15 @@ TEST_SKIP := $(if $(KNOWN_RED),-skip '^($(KNOWN_RED))$$')
 # Lower it only from a new uncached measurement, never from an expected
 # optimization.
 TEST_TIMEOUT := 15m
+# internal/session AND cmd/codeaf, AND THE CANARY THAT RUNS SESSION, GET TWENTY. The
+# state root is process-wide (internal/home.Dir), so every internal/session test
+# that moves HOME, CODEAF_HOME or another switch runs alone: about 410 seconds
+# of the package is serial by construction, and on a loaded box the whole
+# package has measured past 800 seconds unsharded. internal/calllog's canary
+# runs internal/session whole as a child (canary_test.go), so it carries the
+# same limit. Lower it only from a new uncached measurement.
+LONG_TEST_TIMEOUT := 20m
+LONG_PKGS := internal/session cmd/codeaf internal/calllog
 TEST_FLAGS ?=
 PKGS ?= ./...
 SHARDS ?= $(shell count=$$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1); if ! test "$$count" -ge 1 2>/dev/null; then count=1; elif test "$$count" -gt 8; then count=8; fi; echo "$$count")
@@ -181,24 +190,35 @@ test: furrow
 		done; \
 		return 1; \
 	}; \
-	has_heavy=; \
+	is_long() { \
+		for long in $(LONG_PKGS); do \
+			if test "$$1" = "$$module/$$long"; then return 0; fi; \
+		done; \
+		return 1; \
+	}; \
+	has_long=; \
 	for package in $$packages; do \
-		if is_heavy "$$package"; then has_heavy=yes; fi; \
+		if is_long "$$package"; then has_long=yes; fi; \
 	done; \
-	if test -z "$$has_heavy"; then \
+	if test -z "$$has_long"; then \
 		exec go test -timeout $(TEST_TIMEOUT) $(TEST_FLAGS) $(TEST_SKIP) $(PKGS); \
 	fi; \
-	nonheavy=; \
+	short=; long=; \
 	for package in $$packages; do \
-		if ! is_heavy "$$package"; then nonheavy="$$nonheavy $$package"; fi; \
+		if is_heavy "$$package"; then continue; fi; \
+		if is_long "$$package"; then long="$$long $$package"; else short="$$short $$package"; fi; \
 	done; \
 	status=0; \
-	if test -n "$$nonheavy"; then \
-		$(TREE_LOCK) go test -timeout $(TEST_TIMEOUT) $(FRESH_FLAG) $(TEST_FLAGS) $(TEST_SKIP) $$nonheavy || status=1; \
+	if test -n "$$short"; then \
+		$(TREE_LOCK) go test -timeout $(TEST_TIMEOUT) $(FRESH_FLAG) $(TEST_FLAGS) $(TEST_SKIP) $$short || status=1; \
+	fi; \
+	if test -n "$$long"; then \
+		$(TREE_LOCK) go test -timeout $(LONG_TEST_TIMEOUT) $(FRESH_FLAG) $(TEST_FLAGS) $(TEST_SKIP) $$long || status=1; \
 	fi; \
 	for package in $$packages; do \
 		if is_heavy "$$package"; then \
-			SHARDS='$(SHARDS)' $(SUITE_LOCK) ./scripts/shard-test.sh -timeout $(TEST_TIMEOUT) $(TEST_FLAGS) $(TEST_SKIP) "$$package" || status=1; \
+			limit=$(TEST_TIMEOUT); if is_long "$$package"; then limit=$(LONG_TEST_TIMEOUT); fi; \
+			SHARDS='$(SHARDS)' $(SUITE_LOCK) ./scripts/shard-test.sh -timeout "$$limit" $(TEST_FLAGS) $(TEST_SKIP) "$$package" || status=1; \
 		fi; \
 	done; \
 	exit "$$status"
