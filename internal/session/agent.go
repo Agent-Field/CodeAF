@@ -3181,7 +3181,7 @@ func (a *Agent) Close() (saveErr error) {
 		default:
 			// A capture seat must see the stopped worker's final transcript.
 			// Other seats keep their existing deferred journal close.
-			if _, saves := a.config.seat().(procexec.Drainer); !saves {
+			if !procexec.Captures(a.config.seat()) {
 				a.finishCloseWhenStopped()
 				return nil
 			}
@@ -5608,16 +5608,14 @@ func (s *eventStream) pump() {
 // from this display shape even though the journal keeps it for model continuity;
 // nothing about the wire itself is shown to the person.
 type DisplayEntry struct {
-	// RefKey is the fingerprint of the transcript message this entry was told
-	// from, on that message's first entry only: the key its store row was
-	// posted under ([MessageRefKey]).
-	RefKey string
+	// DisplayExtras holds the facts most entries never carry, behind one
+	// pointer so an entry without them costs eight bytes for all of them
+	// (TestMediaAttemptCostsDisplayEntryNoBytes). It is EMBEDDED so the JSON
+	// a remote surface reads keeps every field at the top level; nil is none,
+	// and the accessors below read it nil-safely.
+	*DisplayExtras
 	// RunID is the immutable producing turn, absent on legacy records.
 	RunID string
-	// ThinkingMS is how long the model thought before an assistant message,
-	// in milliseconds, as its journal line keeps it; zero where it did not
-	// think or the line predates the reading.
-	ThinkingMS int64
 	// Role is "user" | "assistant" | "tool" | "note" | "aside".
 	//
 	// "note" is a system-injected marker a surface draws as a rule of its own — a
@@ -5636,8 +5634,6 @@ type DisplayEntry struct {
 	// Pass is a compaction pass a READER placed in a listing it built from a
 	// [Record] ([Record.Passes]); this package's own shaping never sets it.
 	Pass *CompactionFact
-	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
-	CompletionTasks []TaskReplyTag
 	// RoutineCompletion is a delivery receipt whose full result belongs to
 	// its task or process. It is retained as data rather than another chat row.
 	RoutineCompletion bool
@@ -5813,6 +5809,86 @@ type DisplayEntry struct {
 	// and the zero time when the record never said (entrytime.go). A tool entry
 	// carries its call's message's instant.
 	At time.Time
+}
+
+// DisplayExtras is what an entry carries only now and then. Read it through
+// [DisplayEntry]'s accessors; write it through the setters, which allocate it
+// only for a value that is set.
+type DisplayExtras struct {
+	// RefKey is the fingerprint of the transcript message this entry was told
+	// from, on that message's first entry only: the key its store row was
+	// posted under ([MessageRefKey]).
+	RefKey string
+	// ThinkingMS is how long the model thought before an assistant message,
+	// in milliseconds, as its journal line keeps it; zero where it did not
+	// think or the line predates the reading.
+	ThinkingMS int64
+	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
+	CompletionTasks []TaskReplyTag
+}
+
+// newDisplayExtras is the extras a told entry starts with, nil when it has none.
+func newDisplayExtras(thinkingMS int64, completionTasks []TaskReplyTag) *DisplayExtras {
+	if thinkingMS == 0 && completionTasks == nil {
+		return nil
+	}
+	return &DisplayExtras{ThinkingMS: thinkingMS, CompletionTasks: completionTasks}
+}
+
+// RefKey is [DisplayExtras.RefKey], "" when the entry carries none.
+func (e DisplayEntry) RefKey() string {
+	if e.DisplayExtras == nil {
+		return ""
+	}
+	return e.DisplayExtras.RefKey
+}
+
+// ThinkingMS is [DisplayExtras.ThinkingMS], zero when the entry carries none.
+func (e DisplayEntry) ThinkingMS() int64 {
+	if e.DisplayExtras == nil {
+		return 0
+	}
+	return e.DisplayExtras.ThinkingMS
+}
+
+// CompletionTasks is [DisplayExtras.CompletionTasks], nil when the entry carries none.
+func (e DisplayEntry) CompletionTasks() []TaskReplyTag {
+	if e.DisplayExtras == nil {
+		return nil
+	}
+	return e.DisplayExtras.CompletionTasks
+}
+
+// extras is the entry's extras, allocated on first write.
+func (e *DisplayEntry) extras() *DisplayExtras {
+	if e.DisplayExtras == nil {
+		e.DisplayExtras = &DisplayExtras{}
+	}
+	return e.DisplayExtras
+}
+
+// SetRefKey sets [DisplayExtras.RefKey]; "" on an entry with none leaves it none.
+func (e *DisplayEntry) SetRefKey(key string) {
+	if key == "" && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().RefKey = key
+}
+
+// SetThinkingMS sets [DisplayExtras.ThinkingMS]; zero on an entry with none leaves it none.
+func (e *DisplayEntry) SetThinkingMS(ms int64) {
+	if ms == 0 && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().ThinkingMS = ms
+}
+
+// SetCompletionTasks sets [DisplayExtras.CompletionTasks]; nil on an entry with none leaves it none.
+func (e *DisplayEntry) SetCompletionTasks(tasks []TaskReplyTag) {
+	if tasks == nil && e.DisplayExtras == nil {
+		return
+	}
+	e.extras().CompletionTasks = tasks
 }
 
 // PersonMark is what a person's message carried beyond the words a reading
@@ -5999,7 +6075,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 	refFrom, refKey := 0, ""
 	stampRef := func() {
 		if refKey != "" && len(entries) > refFrom {
-			entries[refFrom].RefKey = refKey
+			entries[refFrom].SetRefKey(refKey)
 		}
 		refKey = ""
 	}
@@ -6079,7 +6155,7 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 			Role:              role,
 			RunID:             run,
 			RoutineCompletion: routineCompletion,
-			CompletionTasks:   completionTaskTags(journal, msg, routineCompletion, presentation),
+			DisplayExtras:     newDisplayExtras(journal.thought(msg), completionTaskTags(journal, msg, routineCompletion, presentation)),
 			Answer:            role == "assistant" && !interrupted && (len(msg.ToolCalls) == 0 || update),
 			Addressed:         role == "aside" && attention || role == "assistant" && (update || interrupted && explicitlyHuman),
 			Interrupted:       interrupted,
@@ -6095,7 +6171,6 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 			Team:            team,
 			ForModel:        forModel,
 			At:              journal.written(msg),
-			ThinkingMS:      journal.thought(msg),
 			FactoryProgress: progress,
 		})
 		// A STEP LINE'S MARK GOES BESIDE THE ENTRY, never on it: nearly no

@@ -83,7 +83,7 @@ func addStartupIndexes(out map[string]string, bases ...string) {
 }
 
 func graphStartupTables() map[string]string {
-	out := startupTables("events", "nodes", "edges", "messages", "commands", "sessions", "agent_questions", "usage", "usage_turns", "transcript", "surprises", "task_budgets", "role_bindings", "self_receipts", "self_inquiry_lines", "services", "facts", "question_practices", "scope_aliases", "retrospective_watermark", "resident_watermarks", "meta_parameters")
+	out := startupTables("events", "nodes", "edges", "messages", "commands", "sessions", "agent_questions", "usage", "usage_turns", "transcript", "surprises", "task_budgets", "role_bindings", "self_receipts", "self_inquiry_lines", "services", "facts", "question_practices", "scope_aliases", "retrospective_watermark", "resident_watermarks", "meta_parameters", "message_refs")
 	for name, predicate := range workRows {
 		out[name] = predicate
 	}
@@ -119,7 +119,7 @@ func automationStartup(path string) (bool, error) {
 func knowledgeStartup(path string) (bool, error) {
 	out := startupTables("state", "events", "publications", "receipts", "collections", "overrides", "pages", "history_errors", "cursors", "proposals", "source_windows", "claim_keys", "proposal_sources", "watch_terms", "watches", "wakes")
 	// Vault.runPass records a job with nothing in it: unbuilt while memory is off,
-	// waiting once it is on. No other state document, error, source, or
+	// waiting once it is on, with the time that empty pass finished (70a489d909). No other state document, error, source, or
 	// person-edited configuration is startup.
 	out["state"] = `NOT coalesce(json_valid(payload) AND (
  (key='config' AND json_extract(payload,'$.enabled')=1 AND json_extract(payload,'$.schema')=1
@@ -127,7 +127,7 @@ func knowledgeStartup(path string) (bool, error) {
  OR (key='job' AND json_extract(payload,'$.phase')='waiting'
  AND json_extract(payload,'$.backfill')=0 AND json_extract(payload,'$.sources')=0
  AND json_extract(payload,'$.problems')=0 AND json_extract(payload,'$.error')=''
- AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('backfill','chats','error','imported','inventory_hash','phase','problems','sources')))
+ AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('backfill','chats','error','finished_at','imported','inventory_hash','phase','problems','sources')))
  OR (key='job' AND json_extract(payload,'$.phase')='unbuilt'
  AND json_extract(payload,'$.chats')=0 AND json_extract(payload,'$.problems')=0 AND json_extract(payload,'$.error')=''
  AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('chats','error','inventory_hash','phase','problems')))), 0)`

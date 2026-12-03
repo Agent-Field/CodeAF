@@ -13,7 +13,7 @@ import (
 func TestAppEntriesCarryAnAnswersThinkingTime(t *testing.T) {
 	items := []session.DisplayEntry{
 		{Role: "user", Text: "run the suite"},
-		{Role: "assistant", Text: "the suite is green", Answer: true, ThinkingMS: 14000},
+		{Role: "assistant", Text: "the suite is green", Answer: true, DisplayExtras: &session.DisplayExtras{ThinkingMS: 14000}},
 		{Role: "user", Text: "and again"},
 		{Role: "assistant", Text: "still green", Answer: true},
 	}

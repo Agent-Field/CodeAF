@@ -46,7 +46,7 @@ func TestThinkingTimeIsKeptOnTheAnswerAcrossAReopen(t *testing.T) {
 		thought := map[string]int64{}
 		for _, e := range entries {
 			if e.Role == "assistant" {
-				thought[e.Text] = e.ThinkingMS
+				thought[e.Text] = e.ThinkingMS()
 			}
 		}
 		if got, ok := thought["the suite is green"]; !ok || got != 14000 {

@@ -33,6 +33,7 @@ func (s environmentSeat) NoteModelCall(call ModelCall)    { NoteModelCall(s.Seat
 func (s environmentSeat) Interrupted() Interrupted        { return InterruptedOn(s.Seat) }
 func (s environmentSeat) Settle(ctx context.Context)      { Settle(ctx, s.Seat) }
 func (s environmentSeat) Drain(ctx context.Context) error { return Drain(ctx, s.Seat) }
+func (s environmentSeat) capturesBeneath() bool           { return Captures(s.Seat) }
 
 // CheckWork keeps the ownership gate beneath answering user admission.
 func (s environmentSeat) CheckWork() error { return CheckWork(s.Seat) }

@@ -255,7 +255,9 @@ func declaredEventKinds(t *testing.T) []string {
 	if end < 0 {
 		t.Fatal("the engine's event const block has no end")
 	}
-	line := regexp.MustCompile(`(?m)^\tEvent[A-Za-z]+ ?(?:EventKind = iota)?$`)
+	// gofmt aligns a typed iota line with its neighbours, so the gap before
+	// "EventKind = iota" is any run of spaces (1a59cb2e0e's EventChatStart).
+	line := regexp.MustCompile(`(?m)^\tEvent[A-Za-z]+(?: +EventKind = iota)?$`)
 	var out []string
 	for _, m := range line.FindAllString(body[start-len("\tEventTextDelta EventKind = iota")+len("\t"):start+end], -1) {
 		out = append(out, strings.Fields(m)[0])

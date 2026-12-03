@@ -54,7 +54,7 @@ const (
 	planNeedsChange    = "Invalid arguments: plan_edit needs at least one of add, skip or on."
 )
 
-const stageResultDescription = "This IS one factory item stage: follow its brief (independent parts may go to tasks), then report. done ends the step; final false is an interim report. findings counts unresolved problems; until clean needs zero. Each claim needs evidence in its medium. Nothing is posted."
+const stageResultDescription = "This IS one stage of a factory item: follow its brief (independent parts may go to tasks). Successful done ends the step immediately; use final false for an intermediate report. findings: unresolved problems; until clean needs zero. Claims need evidence in their medium. Nothing is posted anywhere."
 const planEditDescription = "Propose stage changes: add sentences, skip or on named stages. Nothing changes by calling this: the runner applies it within the recipe's bounds; proof and a person's gate are never skipped. It never posts anywhere."
 
 func stageResultSchemaJSON(plan, repair bool) string {
@@ -75,8 +75,8 @@ func stageResultSchemaJSON(plan, repair bool) string {
 		`"claims":{"type":"array","items":{"type":"object","properties":{` +
 		`"text":{"type":"string"},"ok":{"type":"boolean"},"evidence":{"type":"string"},` +
 		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."},` +
-		`"check":{"type":"array","items":{"type":"string"},"description":"Exact command of the check this evidence ran."},` +
-		`"cannot_show":{"type":"string","description":"With ok false only: why this environment can never show it (e.g. missing hardware). Show a visual or frame-rate claim with the brief's headless browser instead. Asks the person; no retry."},` +
+		`"check":{"type":"array","items":{"type":"string"},"description":"Exact command this evidence ran."},` +
+		`"cannot_show":{"type":"string","description":"With ok false only: why this environment can never show it (e.g. missing hardware). A visual or frame-rate claim uses the brief's headless browser. Asks the person; no retry."},` +
 		stageClaimFilesField() +
 		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true."},` +
 		ownField +
@@ -97,7 +97,7 @@ func stageClaimFilesField() string {
 }
 
 func stageFilesField() string {
-	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.PlanFilesMost) + `,"items":{"type":"string","maxLength":` + strconv.Itoa(factory.PlanPathMost) + `},"description":"Every repo-relative file to touch or add; no folders or globs."},`
+	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.PlanFilesMost) + `,"items":{"type":"string","maxLength":` + strconv.Itoa(factory.PlanPathMost) + `},"description":"Repo-relative files to touch or add; no folders or globs."},`
 }
 
 func planEditSchemaJSON() string {

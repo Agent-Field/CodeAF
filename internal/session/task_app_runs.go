@@ -180,7 +180,7 @@ func (a *Agent) appRunDetail(view *AppTaskView, key string, read *planTaskRead) 
 			continue
 		}
 		appRunStoreEnding(view, store, task)
-		view.Checks = appTaskChecks(store.Tasks(), key)
+		view.Checks = appTaskChecksIn(read.treeOf(store), key)
 		if view.State == "running" && task.Status == plandb.StatusReady {
 			row := PlanTaskRow{Status: string(task.Status)}
 			a.markPlanMachineHold(&row, store.Path(), task.ID == store.RootID())
