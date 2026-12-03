@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // ── THE SPENDING TAB, AND EVERY DOOR ONTO IT ────────────────────────────────
@@ -53,7 +54,17 @@ func TestTheSpendingTabIsTheSevenRowsAndNothingElse(t *testing.T) {
 	a.dayCost, a.dayCosted = 3.42, true
 	a.sheet.today = a.todayReading()
 	a.sheet.build()
-	want := []string{spendTodayWord, "daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task", "per automation"}
+	want := []string{spendTodayWord}
+	// The shortfall rows read process-wide counters another test in this binary
+	// may already have moved; when they are nonzero the tab draws them under the
+	// day, and they are tested on their own in onefigure_test.go.
+	if session.UsageDrops() > 0 {
+		want = append(want, spendUnwrittenWord)
+	}
+	if session.UnbilledCalls() > 0 {
+		want = append(want, spendUnbilledWord)
+	}
+	want = append(want, "daily spending limit", "per-chat spending limit", "ask before a plan costs more than", "per task", "per automation")
 	if got := spendingRows(a); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("the Spending tab reads\n  %v\nwant\n  %v", got, want)
 	}
