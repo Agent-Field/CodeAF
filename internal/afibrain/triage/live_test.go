@@ -23,23 +23,32 @@ func TestAPromiseWithoutWhoOrToWhomIsDropped(t *testing.T) {
 	}
 }
 
-// An expense paid with a card that asks nothing of anyone, and has no next
-// step, no deadline and no question, is filed: it is done, never left
-// waiting. A paid expense that asks something stays open.
-func TestAPaidExpenseThatAsksNothingIsFiled(t *testing.T) {
+// An expense whose amount is known and that asks nothing of anyone (no
+// question, no next step, no deadline, no promise) is a record: it is filed,
+// never left waiting, whether or not the mail names the card. One that asks
+// something, or that is still to pay by a date, stays open.
+func TestAnExpenseThatAsksNothingIsFiled(t *testing.T) {
 	paid := `{"kind":"expense","needs_you":false,"importance":0,"topic":{"key":"k","title":"Tram pass €30","match":null},
 "facts":[{"slot":"merchant","value":"City Tram","confidence":0.9},{"slot":"amount","value":"€30.00","confidence":0.9},{"slot":"card","value":"card ending 0007","confidence":0.9}],"confidence":0.9}`
 	d := run(t, paid, cancelMail(), nil, nil)
-	if d.Close != CloseResolved {
-		t.Fatalf("close %q, notes %v; want the paid expense filed", d.Close, d.Notes)
+	if d.Close != CloseResolved || !d.Filed {
+		t.Fatalf("close %q filed %v, notes %v; want the paid expense filed", d.Close, d.Filed, d.Notes)
+	}
+	noCard := strings.Replace(paid, `,{"slot":"card","value":"card ending 0007","confidence":0.9}`, ``, 1)
+	if d := run(t, noCard, cancelMail(), nil, nil); d.Close != CloseResolved {
+		t.Fatalf("a charge that names no card was left open: %+v", d)
 	}
 	asking := strings.Replace(paid, `"needs_you":false,`, `"needs_you":true,"question":"Business or personal?","options":["Business","Personal"],`, 1)
-	if d := run(t, asking, cancelMail(), nil, nil); d.Close != "" {
+	if d := run(t, asking, cancelMail(), nil, nil); d.Close != "" || d.Filed {
 		t.Fatalf("an expense with a question was filed: %+v", d)
 	}
-	unpaid := strings.Replace(paid, `,{"slot":"card","value":"card ending 0007","confidence":0.9}`, ``, 1)
-	if d := run(t, unpaid, cancelMail(), nil, nil); d.Close != "" {
-		t.Fatalf("an expense not yet paid was filed: %+v", d)
+	due := strings.Replace(noCard, `"importance":0,`, `"importance":0,"deadline":"2026-12-10T17:00:00Z",`, 1)
+	if d := run(t, due, cancelMail(), nil, nil); d.Close != "" {
+		t.Fatalf("an expense still to pay by a date was filed: %+v", d)
+	}
+	noAmount := strings.Replace(noCard, `,{"slot":"amount","value":"€30.00","confidence":0.9}`, ``, 1)
+	if d := run(t, noAmount, cancelMail(), nil, nil); d.Close != "" {
+		t.Fatalf("an expense with no amount was filed: %+v", d)
 	}
 }
 

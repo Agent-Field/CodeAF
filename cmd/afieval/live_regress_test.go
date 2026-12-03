@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
@@ -20,7 +21,9 @@ import (
 //     finds the case it acts on, whatever the model keyed it;
 //   - the sales week: needs you comes from typed evidence only, so a step
 //     of yours the model left undated ("sign the NDA", "join the sync") or
-//     its needs_you with nothing behind it never fills Needs you.
+//     its needs_you with nothing behind it never fills Needs you;
+//   - the traveler's receipts: a charge with its amount that asks nothing is
+//     filed, though the mail never names the card.
 func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 	rates := triage.Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}
 	replay := func(t *testing.T, name string) eval.Run {
@@ -61,6 +64,16 @@ func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 				switch k {
 				case "sign:nda-3", "sign:data-processing-addendum-2", "mtg:planning-sync-5":
 					t.Errorf("%s: %s in Needs you with no Ask, dated step or deadline today", cp.Name, k)
+				}
+			}
+		}
+	})
+	t.Run("traveler-receipts.jsonl", func(t *testing.T) {
+		s := eval.Decisions(replay(t, "traveler-receipts.jsonl"))
+		for _, cp := range s.Checkpoints {
+			for _, m := range cp.StateMiss {
+				if strings.HasPrefix(m, "expense:uber-2 ") {
+					t.Errorf("%s: %s; a receipt that asks nothing is filed", cp.Name, m)
 				}
 			}
 		}

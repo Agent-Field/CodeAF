@@ -12,7 +12,7 @@ import (
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	// The built-in kinds must be registered before a prompt names them.
-	_ "github.com/Agent-Field/codeaf/internal/afibrain/kinds"
+	"github.com/Agent-Field/codeaf/internal/afibrain/kinds"
 )
 
 // ErrUnreadable is a model answer that was not one JSON object twice in a row.
@@ -109,9 +109,13 @@ type Disposed struct {
 	// that still waits on you).
 	Close       string
 	CloseReason string
-	Confidence  float64
-	Dropped     []Fact
-	Notes       []string
+	// Filed is the engine's own close: a record of its kind that asks
+	// nothing (kinds.Record). The runner keeps it open when a decision on
+	// it is pending.
+	Filed      bool
+	Confidence float64
+	Dropped    []Fact
+	Notes      []string
 }
 
 // MaxOptions caps an Ask's options; MinOptions is the fewest that make a
@@ -311,9 +315,9 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("close %q is not resolved; cleared", c))
 		}
 	}
-	if d.Close == "" && paidAndDone(d) {
-		d.Close, d.CloseReason = CloseResolved, "paid; nothing asked of anyone"
-		d.Notes = append(d.Notes, "a paid expense that asks nothing is filed")
+	if d.Close == "" && finishedRecord(d) {
+		d.Close, d.CloseReason, d.Filed = CloseResolved, "a record; nothing asked of anyone", true
+		d.Notes = append(d.Notes, "a "+string(d.Kind)+" record that asks nothing is filed")
 	}
 	known := map[string]bool{}
 	for _, w := range watches {
@@ -330,18 +334,25 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 	return d
 }
 
-// paidAndDone is an expense with the card it was paid with that asks nothing
-// of anyone: no question, no needs-you, no next step and no deadline. It is
-// done the moment it arrives, so it is filed, never left waiting.
-func paidAndDone(d Disposed) bool {
-	if d.Kind != ab.KindExpense || d.NeedsYou || d.Question != "" || d.Next != (ab.Next{}) || d.Deadline != nil || d.Commitment != nil {
+// finishedRecord is a signal of a kind with record slots (kinds.Record),
+// all of them filled, that asks nothing of anyone: no question, no
+// needs-you, no next step, no deadline and no promise. It is done the
+// moment it arrives, so it is filed, never left waiting.
+func finishedRecord(d Disposed) bool {
+	slots := kinds.Record(d.Kind)
+	if len(slots) == 0 || d.NeedsYou || d.Question != "" || d.Next != (ab.Next{}) || d.Deadline != nil || d.Commitment != nil {
 		return false
 	}
 	has := map[string]bool{}
 	for _, f := range d.Facts {
 		has[f.Slot] = true
 	}
-	return has["card"] && has["amount"]
+	for _, s := range slots {
+		if !has[s] {
+			return false
+		}
+	}
+	return true
 }
 
 // nextOwner normalizes a next step's owner: "me", "afi", or "@handle"

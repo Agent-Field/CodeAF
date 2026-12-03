@@ -84,6 +84,14 @@ var identity = map[ab.Kind]string{ab.KindTravel: "booking"}
 // Identity is the kind's identifying slot, "" when the kind has none.
 func Identity(k ab.Kind) string { return identity[k] }
 
+// record is, per kind, the slots that make a signal of it a finished
+// record once they are filled and it asks nothing of anyone: a charge
+// with its amount has happened. A kind not listed has no such signal.
+var record = map[ab.Kind][]string{ab.KindExpense: {"amount"}}
+
+// Record is the kind's record slots, nil when the kind has none.
+func Record(k ab.Kind) []string { return record[k] }
+
 // timeSlots are the slots whose value is the time the fact stops
 // mattering: an offer's end, a meeting's start, a departure.
 // A value there that names an absolute time dates the fact (its ValidTo)
