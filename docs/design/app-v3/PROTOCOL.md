@@ -270,7 +270,7 @@ or transfers a file selected on this computer. The action is `list`, `upload`,
 `preview` answers a picture as `image` and `image_type`; `save` and `archive` write
 the file, or a ZIP of the folder, to `local_path`.
 
-Four more hello words name what a hosted chat takes beyond a message, each said only
+Five more hello words name what a hosted chat takes beyond a message, each said only
 by an engine that has that door:
 
 | Hello word | What it adds on a hosted chat |
@@ -279,6 +279,7 @@ by an engine that has that door:
 | `agents.hosted.queue` | `agents.send` with a `client_id` while the chat's turn runs is kept and sent when the turn ends; `queue.changed` lists what waits, and the entry that follows carries the same `client_id`. `agents.queue` and its edits stay refused on a hosted chat. |
 | `agents.hosted.models` | `hosting.models` and `hosting.default_model` in `agents.hosted_list`, `model` on `agents.create` with `org`, and `agents.set_model`, which takes a model in `hosting.models` from the chat's owner while they hold `run`. |
 | `agents.hosted.delete` | `agents.delete` deletes the chat on its server, for whoever the server lets. |
+| `agents.hosted.project` | `workstream` on `agents.create` with `org` starts the chat already filed in that project, and `hosted.workstream` on a row of `agents.hosted_list` is the project the chat is filed in, when the reader can see it. It is the record `factory.org_hosted_project` reads (hello `org_coding_chat_project`). |
 
 These words say what this engine can ask. The organization's server and the computer
 a chat runs on may be older: `hosting` then carries no `models`, and an attachment or
@@ -8115,7 +8116,7 @@ own access, absent when there are none. Deleting the chat drops its link.
 
 The link is the one record of the project a hosted chat is in, and every door
 reads and writes it. `agents.create {org, workstream}` (`POST
-/v1/hosted/sessions?workstream=`) starts a chat
+/v1/hosted/sessions?workstream=`, hello `agents.hosted.project`) starts a chat
 already filed, asking of the project what filing asks before anything is made;
 `factory.org_move {kind: "session", id: "hs_…", to}` files one under the same
 rule as `factory.org_hosted_file`, with the same refusals. After any of the
@@ -8128,9 +8129,11 @@ always names where to. The chat's registry row never takes the project as a
 parent, so nothing of the chat changes with it: its audience and shares, its
 conversation and files, the Git identity it pushes with and the monthly limit
 its spending counts against stay its owner's, and a project removed for good
-leaves the chats filed in it in place, filed nowhere.
+leaves the chats filed in it in place, filed nowhere. An organization's server
+that keeps the record lists `org_coding_chat_project` in `GET /v1/features`.
 
-Who pays for a chat (hello `org_chat_payer`). `factory.org_chat_payer {project?, coding?,
+Who pays for a chat (hello `org_chat_payer`, and the same word in the
+organization's `GET /v1/features`). `factory.org_chat_payer {project?, coding?,
 chat?}` (`GET /v1/me/chat-payer`) answers, before anyone types, `{kind:
 "project"|"coding", model?, key: "org"|"own", limit?: {of: "you"|"project",
 limit_usd, spent_usd, month, at_limit}, cannot?, admins}`. A project chat

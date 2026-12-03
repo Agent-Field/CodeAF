@@ -145,7 +145,7 @@ func (link *appHostedLink) wireError(err error) error {
 // behind a running turn (sendHostedLocked), the organization's models
 // (setHostedModel) and delete (deleteHostedAgent).
 func (b *appBackend) HostedChatDoors() []string {
-	return []string{appwire.FeatureHostedAttachments, appwire.FeatureHostedQueue, appwire.FeatureHostedModels, appwire.FeatureHostedDelete}
+	return []string{appwire.FeatureHostedAttachments, appwire.FeatureHostedQueue, appwire.FeatureHostedModels, appwire.FeatureHostedDelete, appwire.FeatureHostedProject}
 }
 
 func (b *appBackend) RefuseHostedAction(org string) error {

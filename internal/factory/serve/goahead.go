@@ -65,7 +65,11 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	// organization's (api/org_features.go), and a canvas command line needs
 	// canvas-core beside the store.
 	if h.spacesServed() {
-		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance)
+		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		// A chat is filed in a project only where chats run on this server.
+		if h.config.Hosted != nil && h.config.Hosted.state != nil {
+			out.Features = append(out.Features, api.FeatureOrgCodingChatProject)
+		}
 	}
 	if h.CanvasesServed() {
 		out.Features = append(out.Features, api.FeatureOrgCanvasCommand)

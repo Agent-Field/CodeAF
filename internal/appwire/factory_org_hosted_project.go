@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── A CODING CHAT FILED IN A PROJECT ───────────────────────────────────────
@@ -19,9 +21,17 @@ import (
 //	factory.org_hosted_file     OrgHostedFileParams  -> {id, project}  POST /v1/hosted/sessions/{id}/project
 //
 // An engine that serves them says "org_coding_chat_project" in hello.
+//
+// THE LINK IS THE ONE RECORD OF A HOSTED CHAT'S PROJECT. agents.create with
+// org and workstream starts a chat already filed (hello agents.hosted.project),
+// factory.org_move with kind session files one, and each agents.hosted_list
+// row's hosted.workstream reads the same record, so every door agrees after
+// any of them.
 
 // FeatureOrgCodingChatProject is the hello word, exactly as the desk reads it.
-const FeatureOrgCodingChatProject = "org_coding_chat_project"
+// An organization's server that answers the routes lists the same word in GET
+// /v1/features (api/org_features.go).
+const FeatureOrgCodingChatProject = api.FeatureOrgCodingChatProject
 
 // OrgHostedChatParams names a coding chat.
 type OrgHostedChatParams struct {

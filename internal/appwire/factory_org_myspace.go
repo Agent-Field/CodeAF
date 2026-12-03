@@ -37,8 +37,9 @@ import (
 const FeatureOrgMySpace = "org_myspace"
 
 // FeatureOrgChatPayer: factory.org_chat_payer answers who pays for a chat
-// before the person types (api.ChatPayer).
-const FeatureOrgChatPayer = "org_chat_payer"
+// before the person types (api.ChatPayer). An organization's server that
+// answers the route lists the same word in GET /v1/features.
+const FeatureOrgChatPayer = api.FeatureOrgChatPayer
 
 // OrgChatPayerParams names the chat whose payer is asked for: a project chat
 // in Project, or in the caller's own space when Project is "", or a coding

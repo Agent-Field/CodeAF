@@ -35,10 +35,16 @@ const (
 	// FeatureHostedDelete is agents.delete on a hosted chat: the chat is
 	// deleted on its server, for whoever the server lets.
 	FeatureHostedDelete = "agents.hosted.delete"
+	// FeatureHostedProject is a hosted chat started in a project: workstream
+	// on agents.create with org files the new chat there in the same call,
+	// and hosted.workstream on each agents.hosted_list row is the project the
+	// chat is filed in. It is the record factory.org_hosted_project reads and
+	// factory.org_hosted_file changes (FeatureOrgCodingChatProject).
+	FeatureHostedProject = "agents.hosted.project"
 )
 
 // hostedDoorWords are the words a [HostedChatDoors] engine may say.
-var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete}
+var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete, FeatureHostedProject}
 
 // HostedChatDoors is an engine whose hosted chats take more than a message:
 // it names which of the hosted words above its doors serve.

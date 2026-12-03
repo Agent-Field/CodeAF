@@ -21,4 +21,15 @@ const (
 	// workstream: POST /v1/workstreams/{id}/canvas/command
 	// (factory.org_canvas_command).
 	FeatureOrgCanvasCommand = "org_canvas_command"
+	// FeatureOrgChatPayer is who pays for a chat before anyone types: GET
+	// /v1/me/chat-payer (factory.org_chat_payer).
+	FeatureOrgChatPayer = "org_chat_payer"
+	// FeatureOrgCodingChatProject is the project a chat on the organization's
+	// server is filed in: GET and POST /v1/hosted/sessions/{id}/project
+	// (factory.org_hosted_project, factory.org_hosted_file) and the coding
+	// rows of a project's chat list. A server that lists it keeps that
+	// project as one record: a chat started with ?workstream= or moved with
+	// POST /v1/resources/session/{id}/move is filed the same way, and every
+	// hosted list row's workstream reads it.
+	FeatureOrgCodingChatProject = "org_coding_chat_project"
 )
