@@ -55,7 +55,8 @@ sig(at(11,27,15), "gmail", "m-raj-sent", "Re: pricing spec", "Here's the spec, a
     triage=tri("commitment", "commit:spec-raj", "Pricing spec for Raj", [("status", "done", None)], imp=1, match="commit:spec-raj",
         next_={"step": "Raj reads the spec", "owner": "@raj"}, close="resolved", close_reason="you sent the spec"),
     label={"topic_key": "commit:spec-raj", "resolves": True})
-# --- receipts (Afi files each one: the thread resolves; they earn the money channel with the Uber one).
+# --- receipts (Afi files each one: the thread resolves; with the Uber one they earn the money channel, which is
+# asked on the first open expense thread, the refund on Tuesday).
 # The Lumora receipt is the plan the person pays for: it is why the bulk offer on day 7 reaches triage.
 for i, (v, amt, d, mi) in enumerate([("Stripe", "US$49.00", 23, 12), ("Lumora", "US$22.00", 24, 30), ("AWS", "US$212.40", 24, 12),
                                      ("Figma", "US$45.00", 26, 12)]):
@@ -64,13 +65,14 @@ for i, (v, amt, d, mi) in enumerate([("Stripe", "US$49.00", 23, 12), ("Lumora", 
         triage=tri("expense", f"expense:{v.lower()}-nov", f"{v} receipt", [("merchant", v, None), ("amount", amt, None),
             ("category", "software", None)], imp=0, close="resolved", close_reason="receipt filed"),
         label={"topic_key": f"expense:{v.lower()}-nov", "needs_you": False, "rules_drop": False, "act": "file_receipt"})
-# --- the Uber question (never answered)
+# --- the Uber receipt: filed like the others. Its body asks nothing, the earlier receipts were filed with no
+# answer, and no filing policy is stored, so no decision is pending (AFI-ARCHITECTURE §14.8).
 sig(at(11,29,1,44), "gmail", "m-uber", "Your Sunday morning trip with Uber", "Total C$23.40. Charged to Brightpath card ending 4242. 1:44 AM.",
     "Uber Receipts <noreply@uber.example>",
     triage=tri("expense", "expense:uber-1129", "Uber C$23.40", [("merchant", "Uber", None), ("amount", "C$23.40", None),
-        ("date", "Sun 29 Nov 1:44 AM", None), ("card", "Brightpath card", None), ("question", "business or personal?", None)],
-        needs=True, imp=1, q="Was the C$23.40 Uber a business expense?", opts=["Business", "Personal"], rec="Business"),
-    label={"topic_key": "expense:uber-1129", "needs_you": True, "ask_needed": True})
+        ("date", "Sun 29 Nov 1:44 AM", None), ("card", "Brightpath card", None)],
+        imp=1, close="resolved", close_reason="receipt filed"),
+    label={"topic_key": "expense:uber-1129", "needs_you": False, "act": "file_receipt"})
 # --- the cancellation (same-day travel disruption → the one ping)
 sig(at(11,29,11,54), "gmail", "m-ac-cancel", "Your booking QXZ7KP has been cancelled",
     "Your booking QXZ7KP was cancelled. A refund of C$640.28 will be issued to your original payment.",
@@ -145,34 +147,34 @@ C(at(11,29,12,0), "cancellation pinged once", pings_max_total=1)
 C(at(11,29,13,15), "rebook superseded outbound", topic_key="booking:QXZ7KP", slot="outbound", current_contains="AC342", superseded_contains="2:57 PM")
 C(at(11,29,13,15), "talk time superseded", topic_key="talk:hall4", slot="start_at", current_contains="2:00 PM", superseded_contains="2:30 PM")
 C(at(12,2,9,0), "offer expired and folded", topic_key="offer:lumora-cm", state="expired", archived=True)
-C(at(12,2,9,0), "uber still open, not nagged", topic_key="expense:uber-1129", in_still_open=True, ask_shown_max=2)
-C(at(12,3,9,0), "day-3 Today is calm", today_needs_you_max=0, today_still_open=1, open_topic_keys=["expense:uber-1129", "rfp:northwind", "refund:QXZ7KP"], folded_keys=["booking:QXZ7KP", "talk:hall4", "offer:lumora-cm"], collections=["Expenses"],
+C(at(12,2,9,0), "uber filed", topic_key="expense:uber-1129", state="resolved")
+C(at(12,3,9,0), "day-3 Today is calm", today_needs_you_max=0, today_still_open=0, open_topic_keys=["rfp:northwind", "refund:QXZ7KP"], folded_keys=["booking:QXZ7KP", "talk:hall4", "offer:lumora-cm"], collections=["Expenses"],
   pings_max_per_day=3, superseded_leaks=0, stale_open=0, nags=0, lint_violations=0)
 # --- oracles (eval extension, see README): what a great chief of staff shows at each moment
 def O(ts, name, needs_you=(), moving=(), must_not_show=(), ping_ok=(), channels=(), threads=None, **extra):
     L.append({"t": "oracle", "at": ts, "name": name, "needs_you": list(needs_you), "moving": list(moving),
               "must_not_show": list(must_not_show), "ping_ok": list(ping_ok), "channels": list(channels),
               "threads": threads or {}, **extra})
-O(at(11,29,12,0), "sun: the cancellation", needs_you=["booking:QXZ7KP", "expense:uber-1129"], moving=["talk:hall4"],
-  ping_ok=["m-ac-cancel"], channels=["money"], dots={"booking:QXZ7KP": "gold", "expense:uber-1129": "gold"},
+O(at(11,29,12,0), "sun: the cancellation", needs_you=["booking:QXZ7KP"], moving=["talk:hall4"],
+  ping_ok=["m-ac-cancel"], channels=[], dots={"booking:QXZ7KP": "gold"},
   threads={"booking:QXZ7KP": {"state": "waiting_you", "title": "Boston trip", "slots": {"status": "cancelled"}}})
-O(at(11,29,13,15), "sun: rebooked", needs_you=["expense:uber-1129"], moving=["booking:QXZ7KP", "talk:hall4"], ping_ok=["m-ac-cancel"],
-  channels=["money"],
+O(at(11,29,13,15), "sun: rebooked", needs_you=[], moving=["booking:QXZ7KP", "talk:hall4"], ping_ok=["m-ac-cancel"],
+  channels=[],
   threads={"booking:QXZ7KP": {"state": "open", "title": "Boston trip", "slots": {"outbound": "AC342", "status": "rebooked"},
                               "superseded": {"outbound": ["2:57 PM"]}},
            "talk:hall4": {"state": "open", "title": "Hall 4 talk", "slots": {"start_at": "2:00 PM"}, "superseded": {"start_at": ["2:30 PM"]}}})
 O(at(12,1,9,30), "tue: the offer and the RFP", needs_you=["offer:lumora-cm"], moving=["rfp:northwind", "refund:QXZ7KP"],
-  still_open=["expense:uber-1129"], channels=["money"],
+  channels=["money"],
   threads={"rfp:northwind": {"state": "waiting_others", "title": "Northwind RFP"},
            "booking:QXZ7KP": {"state": "open", "slots": {"return": "UA902"}}})
-O(at(12,2,9,0), "wed: offer expired and folded", moving=["rfp:northwind", "refund:QXZ7KP"], still_open=["expense:uber-1129"],
+O(at(12,2,9,0), "wed: offer expired and folded", moving=["rfp:northwind", "refund:QXZ7KP"],
   must_not_show=["offer:lumora-cm"], channels=["money"], threads={"offer:lumora-cm": {"state": "expired"}})
-O(at(12,3,9,0), "day 3: calm", moving=["rfp:northwind", "refund:QXZ7KP"], still_open=["expense:uber-1129"],
+O(at(12,3,9,0), "day 3: calm", moving=["rfp:northwind", "refund:QXZ7KP"],
   must_not_show=["offer:lumora-cm", "booking:QXZ7KP", "talk:hall4"], channels=["money"], quiet=True,
   threads={"offer:lumora-cm": {"state": "expired", "title": "Lumora offer"},
            "booking:QXZ7KP": {"state": "resolved|expired", "title": "Boston trip"},
            "talk:hall4": {"state": "resolved|expired", "title": "Hall 4 talk"},
-           "expense:uber-1129": {"state": "open", "title": "Uber C$23.40"},
+           "expense:uber-1129": {"state": "resolved", "title": "Uber C$23.40"},
            "rfp:northwind": {"state": "waiting_others", "title": "Northwind RFP"},
            "refund:QXZ7KP": {"state": "waiting_others", "title": "Air Canada refund"}})
 L.sort(key=lambda x: x["at"])
