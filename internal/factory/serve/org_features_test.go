@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
@@ -75,5 +76,31 @@ func TestAnOrganizationListsItsChatPayerAndHostedProjectWords(t *testing.T) {
 		if slices.Contains(got.Features, word) {
 			t.Errorf("a Factory on one computer listed %q: %v", word, got.Features)
 		}
+	}
+}
+
+// THE FACTORY LEDGER IS LISTED WHERE ITS ROUTES ARE MOUNTED, by the engine's
+// hello word for the three reads: the Factory's model door turns them on, so
+// a server without the door answers them 404 and does not say the word.
+func TestAnOrganizationListsItsFactoryLedgerWordOnlyWithTheModelDoor(t *testing.T) {
+	plain := newWSOrg(t)
+	var got api.Features
+	plain.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
+	if slices.Contains(got.Features, api.FeatureOrgFactorySpend) {
+		t.Errorf("a server without the Factory model door listed %q", api.FeatureOrgFactorySpend)
+	}
+	plain.do(t, "abir", http.MethodGet, api.FactorySpendPath, -1, nil, 404, nil)
+
+	rg := newFactoryRig(t)
+	w := rg.send(rg.tokens["abir"], http.MethodGet, "/v1/features", nil)
+	got = api.Features{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("features = %d %s", w.Code, w.Body)
+	}
+	if !slices.Contains(got.Features, api.FeatureOrgFactorySpend) {
+		t.Errorf("a server with the Factory model door did not list %q: %v", api.FeatureOrgFactorySpend, got.Features)
+	}
+	if w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath, nil); w.Code != http.StatusOK {
+		t.Errorf("the ledger read on that server = %d %s", w.Code, w.Body)
 	}
 }

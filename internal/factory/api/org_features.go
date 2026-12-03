@@ -38,4 +38,10 @@ const (
 	// POST /v1/resources/session/{id}/move is filed the same way, and every
 	// hosted list row's workstream reads it.
 	FeatureOrgCodingChatProject = "org_coding_chat_project"
+	// FeatureOrgFactorySpend is the organization's Factory ledger: GET
+	// /v1/factory/spend, /spend/jobs/{job} and /spend/top
+	// (factory.org_factory_spend, factory.org_factory_spend_job,
+	// factory.org_factory_spend_top). A server lists it only where the
+	// Factory's model door is on, because the routes exist nowhere else.
+	FeatureOrgFactorySpend = "org_factory_spend"
 )

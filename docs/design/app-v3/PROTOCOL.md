@@ -1753,6 +1753,12 @@ default job; `window` month|30d, default month), `factory.org_factory_spend_job 
 `GET /v1/factory/spend/top`. Each answer is the server's, passed through whole with its
 lists never null. They go with the signed-in person's own access: admins read `scope`
 `all`, anyone else `mine`, and someone else's job answers 404 "That job has no Factory spend."
+"Admins" here are the organization's administrators by the one rule for every read of
+organization-wide spend, stated with `factory.spend_by_repo` below. The routes exist only
+where the organization's server runs the Factory's model door, so that server says
+`org_factory_spend` in its own `GET /v1/features` (`factory.features`) there, and a window
+offers the ledger on a connection when hello and that list both say the word; a server
+without the door answers the three reads `not_found`.
 
 An engine whose hello carries `org_readiness` serves `factory.org_readiness
 {connection}`: `GET /v1/org/readiness`, the operator's one read of what the
@@ -3022,8 +3028,8 @@ and `badge_hue`.
 
 Both the engine hello and an organization's feature list (`factory.features`, `GET
 /v1/features`) advertise `org_activity`, `org_profile_appearance`,
-`org_canvas_command`, `org_canvas_reply`, `org_chat_payer` and
-`org_coding_chat_project`, each when it serves those methods and routes. A client offers one
+`org_canvas_command`, `org_canvas_reply`, `org_chat_payer`,
+`org_coding_chat_project` and `org_factory_spend`, each when it serves those methods and routes. A client offers one
 on a connection when both say the word, because an engine may be attached to an older
 server.
 
@@ -3551,7 +3557,8 @@ an administrator (`role: "admin"` on their row of `factory.people`). It covers
 `factory.spend_by_repo` and `factory.spend_by_model` in an organization,
 `factory.org_myspace_totals`, everyone's rows of `factory.org_spend_ledger`,
 `week_spent_usd`, the reads of `factory.org_monthly_cap` and of the organization's
-limits, and scope `all` of the Factory meter's reads (`GET /v1/factory/spend`,
+limits, and scope `all` of the Factory meter's reads (`factory.org_factory_spend`,
+`factory.org_factory_spend_top`, `factory.org_factory_spend_job`: `GET /v1/factory/spend`,
 `/spend/top`, `/spend/jobs/{job}`). Anyone else is answered `forbidden` with
 `only the organization's administrators read what the whole organization spends`,
 which names no repository, folder, person or amount, or is answered only their own
