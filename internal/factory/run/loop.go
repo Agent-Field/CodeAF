@@ -634,7 +634,8 @@ func (lp *floorLoop) drive(c *loopCtl) {
 	// EVERY PROCESS THE JOB STARTED ENDS WITH THIS DRIVE, however it ends:
 	// Done, a person's Stop, a cancel, a failure. The job marker ends what
 	// carries it; the job's own worktree ends what was started there without
-	// one (t-r4vq). Deferred last, so it runs first, before the bench is free.
+	// one (t-r4vq). Deferred first, so it runs after the marker sweep and
+	// before the bench is free.
 	defer lp.reapJobFolder(c)
 	defer processgroup.ReapMarked(processgroup.JobMarkerEnv, c.processMarker)
 	if c.reverify {

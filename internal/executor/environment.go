@@ -99,8 +99,13 @@ func SeatEnvironment(seat Seat) []string {
 
 // AgentMarkers is what marks the processes a tool loop with no session gate
 // started (the senior-dev delegate, the exec toolbox): the marker entries of
-// its seat and of its own process, which a delegate program was launched with
-// ([processgroup.OwnershipMarkers]).
+// its seat, and the run marker a delegate program was launched with. The
+// process's other markers are not its own: an engine started from inside a
+// marked tree would otherwise own every process that tree holds.
 func AgentMarkers(ctx context.Context) []string {
-	return processgroup.OwnershipMarkers(append(os.Environ(), SeatEnvironment(For(ctx))...))
+	owned := processgroup.OwnershipMarkers(SeatEnvironment(For(ctx)))
+	if run := os.Getenv(processgroup.RunMarkerEnv); run != "" {
+		owned = append(owned, processgroup.RunMarkerEnv+"="+run)
+	}
+	return owned
 }

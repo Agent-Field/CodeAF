@@ -24,6 +24,9 @@ func TestAGrantOfAccessAsksEvenUnderABlanketAllow(t *testing.T) {
 		"bash -c 'canvas members add cv_1 did:x --role editor'",
 		"curl -X POST http://127.0.0.1:7777/v1/resources/canvas/cv_1/grants -d '{}'",
 		"curl -X PUT http://127.0.0.1:7777/v1/org/policy -d @policy.json",
+		"sudo -u ron canvas members add cv_1 did:x --role editor",
+		"curl -X PUT http://127.0.0.1:7777/v1/canvases/cv_1/shares -d '{}'",
+		"gh api repos/acme/web/collaborators/bot -X PUT -f permission=push",
 	} {
 		decision := allow.Check(ToolBash, bashArgs(command))
 		if decision.Action != ActionPrompt {
@@ -53,6 +56,8 @@ func TestReadingWhoMayReachSomethingIsNotAGrant(t *testing.T) {
 		"canvas frame add cv_1 --kind design --name Members",
 		"curl http://127.0.0.1:7777/v1/resources/canvas/cv_1/grants",
 		"git status",
+		"git commit -m 'fix canvas invite flow'",
+		"echo canvas members add",
 	} {
 		if _, hit := ChangesAccess(ToolBash, bashArgs(command)); hit {
 			t.Errorf("%q read as a grant of access", command)

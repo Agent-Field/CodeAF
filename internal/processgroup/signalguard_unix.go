@@ -13,7 +13,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/approval"
 )
 
-func signalRefusal(command string, owned []string, depth int) string {
+func signalRefusal(command string, owned []string) string {
 	var table *processTable
 	load := func() *processTable {
 		if table == nil {
@@ -21,11 +21,9 @@ func signalRefusal(command string, owned []string, depth int) string {
 		}
 		return table
 	}
-	for _, words := range approval.CommandWords(command) {
-		words = withoutPrefixes(words)
-		if len(words) == 0 {
-			continue
-		}
+	// Each command past sudo, env, nice, timeout, xargs and the like, and the
+	// program a shell is handed by -c (approval.SimpleCommandWords).
+	for _, words := range approval.SimpleCommandWords(command) {
 		var why string
 		switch path.Base(words[0]) {
 		case "kill":
@@ -38,51 +36,8 @@ func signalRefusal(command string, owned []string, depth int) string {
 		if why != "" {
 			return why
 		}
-		if depth < 3 {
-			for _, word := range words[1:] {
-				if strings.ContainsAny(word, " \t\n;|&") {
-					if why := signalRefusal(word, owned, depth+1); why != "" {
-						return why
-					}
-				}
-			}
-		}
 	}
 	return ""
-}
-
-// withoutPrefixes drops what runs a command rather than being it: sudo, env
-// and its assignments, nohup, exec, command, builtin, timeout and its length.
-func withoutPrefixes(words []string) []string {
-	for len(words) > 0 {
-		switch path.Base(words[0]) {
-		case "sudo", "doas", "nohup", "exec", "command", "builtin", "setsid", "nice":
-			words = words[1:]
-			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
-				words = words[1:]
-			}
-		case "env":
-			words = words[1:]
-			for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
-				words = words[1:]
-			}
-		case "timeout":
-			words = words[1:]
-			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
-				words = words[1:]
-			}
-			if len(words) > 0 {
-				words = words[1:]
-			}
-		default:
-			if strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "=") {
-				words = words[1:]
-				continue
-			}
-			return words
-		}
-	}
-	return words
 }
 
 // killRefusal reads `kill [-s SIG | -n NUM | -SIG | -NUM] [--] target…`.
@@ -145,7 +100,7 @@ func isNumber(word string) bool {
 // process they would match is not the agent's.
 func matchRefusal(words []string, owned []string, load func() *processTable, pkill bool) string {
 	full, exact, fold, regex := false, !pkill, false, pkill
-	valued := map[string]bool{"-s": true, "--signal": true, "-u": true, "-U": true, "-g": true, "-G": true, "-P": true, "-t": true, "--parent": true, "--session": true, "--euid": true, "--uid": true, "--pgroup": true, "--group": true, "--terminal": true, "--ns": true, "--nslist": true, "-o": !pkill, "-y": !pkill, "--older-than": true, "--younger-than": true}
+	valued := map[string]bool{"-s": true, "--signal": true, "-u": true, "-U": true, "-g": true, "-G": true, "-P": true, "-t": true, "--parent": true, "--session": true, "--euid": true, "--uid": true, "--pgroup": true, "--group": true, "--terminal": true, "--ns": true, "--nslist": true, "-o": !pkill, "-y": !pkill, "--older-than": true, "--younger-than": true, "-F": pkill, "--pidfile": true}
 	var patterns []string
 	for i := 1; i < len(words); i++ {
 		arg := words[i]
@@ -160,6 +115,8 @@ func matchRefusal(words []string, owned []string, load func() *processTable, pki
 			fold = pkill || arg == "-I"
 		case arg == "-r" || arg == "--regexp":
 			regex = true
+		case strings.HasPrefix(arg, "--"):
+			// Another long option.
 		case strings.HasPrefix(arg, "-") && len(arg) > 1:
 			for _, flag := range arg[1:] {
 				switch flag {

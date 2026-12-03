@@ -296,7 +296,7 @@ func (p Policy) checkBash(command string, base Decision) Decision {
 			return Decision{Action: ActionPrompt, Rule: fmt.Sprintf(criticalCommandRulePrefix+"%q", hit)}
 		}
 		// And so is a change of who may reach something (access.go).
-		if rule, ok := commandChangesAccess(command); ok {
+		if rule, ok := CommandChangesAccess(command); ok {
 			return Decision{Action: ActionPrompt, Rule: rule}
 		}
 	}

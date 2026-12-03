@@ -3,7 +3,6 @@ package approval
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 )
@@ -53,7 +52,7 @@ func AccessChangingTools() []string {
 
 // accessPaths are the engine and organization routes that change access when
 // called with anything but a read.
-var accessPaths = []string{"/grants", "/v1/org/policy", "/members", "/invites"}
+var accessPaths = []string{"/grants", "/v1/org/policy", "/members", "/invites", "/shares", "/conversation-shares", "/access/", "/collaborators"}
 
 // ChangesAccess reports whether a call changes who may reach something, with
 // the rule to show for it.
@@ -69,7 +68,7 @@ func ChangesAccess(tool string, args json.RawMessage) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return commandChangesAccess(command)
+	return CommandChangesAccess(command)
 }
 
 // CommandChangesAccess is [ChangesAccess] for a shell command line, for the
@@ -77,7 +76,41 @@ func ChangesAccess(tool string, args json.RawMessage) (string, bool) {
 // senior-dev delegate, the exec toolbox). They have nobody to ask, so a hit is
 // a refusal there.
 func CommandChangesAccess(command string) (string, bool) {
-	return commandChangesAccess(command)
+	for _, words := range SimpleCommandWords(command) {
+		if what, ok := wordsChangeAccess(words); ok {
+			return accessChangeRulePrefix + what, true
+		}
+	}
+	return "", false
+}
+
+// SimpleCommandWords is each command a line runs, past what only introduces
+// one (sudo, env and its assignments, nice, timeout, xargs, nohup …), with the
+// program a shell is handed by `-c` read as lines of its own. Quotes are
+// stripped and nothing is expanded ([CommandWords]).
+func SimpleCommandWords(command string) [][]string {
+	return simpleCommandWords(command, 0)
+}
+
+func simpleCommandWords(command string, depth int) [][]string {
+	var out [][]string
+	for _, words := range commandWords(command, false) {
+		words = unwrap(words, map[string]string{}, CredentialScope{})
+		if len(words) == 0 {
+			continue
+		}
+		out = append(out, words)
+		if depth >= 3 || !shells[commandBase(words[0])] {
+			continue
+		}
+		for i := 1; i+1 < len(words); i++ {
+			if flag := words[i]; strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "--") && strings.Contains(flag, "c") {
+				out = append(out, simpleCommandWords(words[i+1], depth+1)...)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // AccessChangeRefusal is the words such a runtime refuses with.
@@ -85,49 +118,14 @@ func AccessChangeRefusal(rule string) string {
 	return "Refused: this command " + rule + ", and an agent may not change who can reach something without a person's yes. Nobody here can give it; tell the person what access you need and why, and let them make the change."
 }
 
-// AccessChangeRule reports whether a decision's rule is this floor's.
-func AccessChangeRule(rule string) bool {
-	return strings.HasPrefix(strings.TrimSpace(rule), accessChangeRulePrefix)
-}
-
-// commandChangesAccess reads every simple command of a line, and the text of
-// any quoted word that is itself a command line (`bash -c '…'`, `ssh host '…'`).
-func commandChangesAccess(command string) (string, bool) {
-	return commandChangesAccessDepth(command, 0)
-}
-
-func commandChangesAccessDepth(command string, depth int) (string, bool) {
-	for _, words := range commandWords(command, false) {
-		if what, ok := wordsChangeAccess(words); ok {
-			return accessChangeRulePrefix + what, true
-		}
-		if depth >= 3 {
-			continue
-		}
-		for _, word := range words {
-			if strings.ContainsAny(word, " \t\n;|&") {
-				if rule, ok := commandChangesAccessDepth(word, depth+1); ok {
-					return rule, true
-				}
-			}
-		}
-	}
-	return "", false
-}
-
-// wordsChangeAccess is one simple command read for a change of access.
+// wordsChangeAccess is one simple command, already past its wrappers, read
+// for a change of access.
 func wordsChangeAccess(words []string) (string, bool) {
-	for i, word := range words {
-		switch path.Base(word) {
-		case "canvas":
-			if what, ok := canvasChangesAccess(words[i+1:]); ok {
-				return what, true
-			}
-		case "curl", "wget", "http", "https", "xh":
-			if what, ok := requestChangesAccess(words[i+1:]); ok {
-				return what, true
-			}
-		}
+	switch commandBase(words[0]) {
+	case "canvas":
+		return canvasChangesAccess(words[1:])
+	case "curl", "wget", "http", "https", "xh", "gh":
+		return requestChangesAccess(commandBase(words[0]), words[1:])
 	}
 	return "", false
 }
@@ -161,7 +159,7 @@ func canvasChangesAccess(args []string) (string, bool) {
 
 // requestChangesAccess is an HTTP client call that writes to an access route.
 // A plain read of who holds a role is not a change.
-func requestChangesAccess(args []string) (string, bool) {
+func requestChangesAccess(client string, args []string) (string, bool) {
 	route, writes := "", false
 	for i, arg := range args {
 		lower := strings.ToLower(arg)
@@ -177,6 +175,9 @@ func requestChangesAccess(args []string) (string, bool) {
 		case strings.HasPrefix(lower, "--method="):
 			writes = writes || !readMethod(arg[len("--method="):])
 		case arg == "-d" || arg == "-F" || arg == "-T" || strings.HasPrefix(lower, "--data") || lower == "--json" || lower == "--form" || lower == "--upload-file" || strings.HasPrefix(lower, "--post-"):
+			writes = true
+		case client == "gh" && (arg == "-f" || lower == "--field" || lower == "--raw-field" || lower == "--input"):
+			// gh api sends fields as a POST unless told otherwise.
 			writes = true
 		case arg == "POST" || arg == "PUT" || arg == "PATCH" || arg == "DELETE":
 			// httpie and xh name the method as a word.

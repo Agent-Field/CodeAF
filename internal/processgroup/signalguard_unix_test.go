@@ -44,6 +44,11 @@ func TestAnAgentMaySignalOnlyProcessesItStarted(t *testing.T) {
 		"pkill -f 'sleep 301.25'",
 		"pkill -9 -f sleep",
 		"killall sleep",
+		"nice -n 10 kill " + f,
+		"sudo -u root kill " + f,
+		"timeout -s KILL 5 kill " + f,
+		"time kill " + f,
+		"echo " + f + " | xargs kill -9 " + f,
 	}
 	for _, command := range refused {
 		why := SignalRefusal(command, owned)

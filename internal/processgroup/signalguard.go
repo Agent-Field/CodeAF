@@ -21,8 +21,9 @@ import "strings"
 //
 // WHAT IS READ IS WHAT IS WRITTEN. A pid named in the command, a negative
 // process group, `-1` (every process the user may signal), and the name or
-// pattern pkill and killall match are resolved against the running table. A
-// pid the command only computes (`kill $PID`, `kill $(cat pid)`, `… | xargs
+// pattern pkill and killall match are resolved against the running table,
+// past sudo, env, nice, timeout, xargs and a shell's -c. A pid the command
+// only computes (`kill $PID`, `kill $(cat pid)`, `… | xargs
 // kill`) cannot be known before the command runs and is not judged here.
 //
 // A PERSON'S OWN COMMAND IS NOT READ. Only the agent's road through a tool
@@ -35,7 +36,9 @@ const AgentRunEnv = "CODEAF_AGENT_RUN"
 
 // ownershipMarkers are the environment names whose entries say which agent
 // started a process.
-var ownershipMarkers = []string{AgentRunEnv, StepMarkerEnv, JobMarkerEnv, RunMarkerEnv, "CODEAF_AGENT_DID"}
+// A conversation's DID is not one: it outlives the run, and a process the same
+// conversation started a day ago in another engine is not this run's.
+var ownershipMarkers = []string{AgentRunEnv, StepMarkerEnv, JobMarkerEnv, RunMarkerEnv}
 
 // OwnershipMarkers is the entries of environment that mark an agent's
 // processes: the ones [SignalRefusal] counts as the agent's own.
@@ -59,5 +62,5 @@ func OwnershipMarkers(environment []string) []string {
 // start, and answers why it may not run; "" when it may. owned are the
 // agent's marker entries ([OwnershipMarkers]).
 func SignalRefusal(command string, owned []string) string {
-	return signalRefusal(command, owned, 0)
+	return signalRefusal(command, owned)
 }
