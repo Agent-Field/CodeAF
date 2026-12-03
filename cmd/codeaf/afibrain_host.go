@@ -139,9 +139,12 @@ type afiHostOptions struct {
 	Now       func() time.Time
 	Loc       *time.Location
 	Model     string
-	Every     time.Duration
-	Jitter    func() time.Duration
-	Logf      func(format string, args ...any)
+	// ModelNow is the model the brain's calls resolve to right now; when set,
+	// it names the model at start and afi.brain.status reads it live.
+	ModelNow func() string
+	Every    time.Duration
+	Jitter   func() time.Duration
+	Logf     func(format string, args ...any)
 }
 
 // afiHost is a running brain.
@@ -160,6 +163,8 @@ type afiHost struct {
 	// closers are what the factories registered (AfiDeps.OnClose), run
 	// after the clock stops, last first.
 	closers []func()
+	// modelNow is afiHostOptions.ModelNow.
+	modelNow func() string
 }
 
 // afiOff reads the off switch.
@@ -221,7 +226,10 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	// One clock for the whole brain: a replay's virtual time reaches the
 	// store's own writes (asks, posts, the home chat) as well as the steps.
 	st.SetClock(o.Now)
-	h := &afiHost{store: st, started: make(chan struct{})}
+	h := &afiHost{store: st, started: make(chan struct{}), modelNow: o.ModelNow}
+	if o.ModelNow != nil {
+		o.Model = o.ModelNow()
+	}
 	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD,
 		Root: o.Root, Shadow: afiShadow(o.Getenv), OnClose: h.onClose}
 	if replay != "" {
@@ -320,7 +328,28 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 	if h == nil || h.closed.Load() || h.brain == nil {
 		return nil, false
 	}
+	if h.modelNow != nil {
+		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow}, true
+	}
 	return h.brain, true
+}
+
+// afiLiveStatusBrain is the brain with afi.brain.status naming the model its calls
+// resolve to when asked, so a binding changed since start shows at once.
+type afiLiveStatusBrain struct {
+	wire.Brain
+	now func() string
+}
+
+func (l afiLiveStatusBrain) Status(ctx context.Context, scope ab.Scope) (wire.Status, error) {
+	s, err := l.Brain.Status(ctx, scope)
+	if err != nil {
+		return s, err
+	}
+	if model := l.now(); model != "" {
+		s.Model = model
+	}
+	return s, nil
 }
 
 // Close stops the clock, waiting for a step in hand, and closes the store.
@@ -372,9 +401,10 @@ func (b *appBackend) AfiBrain() (wire.Brain, bool) {
 // startAfiBrain starts the brain before the protocol says hello, and answers
 // what stops it.
 func (b *appBackend) startAfiBrain() (stop func()) {
-	// The model named at start is the configured default, read from the
-	// settings file alone; the Completer resolves the live route, pins
-	// included, on every call, off the app's first screen.
+	// The model status names is the one the brain's calls resolve to (the
+	// afi role's binding, else the configured default), read from the
+	// settings file alone; the Completer resolves the live route, with its
+	// price, on every call, off the app's first screen.
 	h, err := openAfiHost(afiHostOptions{
 		Root:      afiRoot(),
 		Google:    b.afiGoogle,
@@ -382,7 +412,7 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 		Completer: b.afiCompleterFor(),
 		Now:       b.now,
 		Loc:       time.Local,
-		Model:     appDefaultModel(),
+		ModelNow:  afiModelNow,
 	})
 	if err != nil {
 		log.Printf("afi brain: off: the store could not open")

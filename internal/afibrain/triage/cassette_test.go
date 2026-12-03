@@ -38,7 +38,7 @@ func TestCassetteRecordsThenReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, u, err := play.Complete(context.Background(), a)
-	if err != nil || string(got) != string(rawA) || u.Model != Model || u.OutTokens != 100 {
+	if err != nil || string(got) != string(rawA) || u.Model != testRates.Model || u.OutTokens != 100 || u.CostUSD != 0.0001 {
 		t.Fatalf("replay a: %s %+v %v", got, u, err)
 	}
 	// By signal id when the user content moved (a prompt tweak).
@@ -55,6 +55,31 @@ func TestCassetteRecordsThenReplays(t *testing.T) {
 	}
 	if len(real.calls) != 2 {
 		t.Fatalf("replay called the real model: %d calls", len(real.calls))
+	}
+	// Recording is priced at the real completer's rates; a replay calls no
+	// model, so it is priced as a recording.
+	if r, err := rec.Rates(context.Background()); err != nil || r != testRates {
+		t.Fatalf("recording rates %+v, %v", r, err)
+	}
+	if r, err := play.Rates(context.Background()); err != nil || r != Recorded() {
+		t.Fatalf("replay rates %+v, %v", r, err)
+	}
+}
+
+// A line that names no model replays as "recorded", never as a model the
+// build picks.
+func TestACassetteLineWithoutAModelReplaysAsRecorded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.jsonl")
+	if err := os.WriteFile(path, []byte(`{"key":"sig_a","user_sha":"x","raw":"{}","in":10,"out":2}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	play, err := LoadCassette(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, u, err := play.Complete(context.Background(), StructuredRequest{Key: "sig_a", User: "moved"})
+	if err != nil || u.Model != RecordedModel || u.CostUSD != 0 {
+		t.Fatalf("usage %+v, %v", u, err)
 	}
 }
 

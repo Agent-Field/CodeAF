@@ -1335,7 +1335,8 @@ Calls you did not type and no task asked for run in the background: the title a
 conversation gives itself, the reflex pass after every turn (the running summary and what to
 remember), task and job names, the step captions, the router that asks whether a message
 should have been a task and its second look (`routerconfirm`), suggested replies, the safety
-gate, the page AI, and the compiler that builds your Library. **Every one of them runs on the
+gate, the page AI, Afi's reading of what arrives for you (`afi`), and the compiler that
+builds your Library. **Every one of them runs on the
 model you chose** — the one `/model` and the desktop's model setting name — and, on an
 organization's server, on the model the organization chose. codeaf ships no model of its own
 for any of them, so picking one model means paying for one model.
@@ -1347,7 +1348,8 @@ You can still make them cheaper on purpose:
 
 - **small work** and **reflex** in `/settings` → Models (or Small jobs in the desktop's Task
   Models) point those calls at a model you name. Both ship empty.
-- A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call.
+- A role's own pin (`models.roles`, e.g. `title:vendor/model`) moves that one call;
+  `afi:vendor/model` moves every call Afi's brain makes, and the brain's status names it.
 - **knowledge** (`knowledge.model`) moves the Library compiler.
 
 What does **not** move them: the crew's worker, checker and planner. Those rows belong to
