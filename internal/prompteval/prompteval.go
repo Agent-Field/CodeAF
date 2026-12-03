@@ -15,13 +15,10 @@
 package prompteval
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,18 +26,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
-)
 
-var provider = map[string]any{"order": []string{"Baidu", "DeepInfra", "Wafer"}, "allow_fallbacks": true}
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+
+	"github.com/Agent-Field/codeaf/internal/provider"
+)
 
 // Message is one chat message in the OpenAI-compatible shape OpenRouter speaks.
 type Message struct {
-	Role             string          `json:"role"`
-	Content          string          `json:"content"`
-	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
-	ToolCallID       string          `json:"tool_call_id,omitempty"`
-	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 
 // ToolCall is one function call the model asked for.
@@ -77,14 +74,13 @@ type Request struct {
 // Client calls the model and records every call on the ledger.
 type Client struct {
 	// Model is the one model this eval runs, for every role including the judge (owner rule), from AFI_PE_MODEL.
-	Model  string
-	Label  string
-	Out    string
-	N      int
-	Par    int
-	key    string
-	budget float64
-	post   func(ctx context.Context, body []byte) ([]byte, int, error)
+	Model    string
+	Label    string
+	Out      string
+	N        int
+	Par      int
+	budget   float64
+	complete func(ctx context.Context, messages []ai.Message, options ...ai.Option) (*ai.Response, error)
 
 	mu     sync.Mutex
 	spent  float64
@@ -112,26 +108,18 @@ func Open(t *testing.T) *Client {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c := &Client{Model: model, Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), key: key, budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
-	c.post = c.httpPost
+	client, err := provider.NewClient(provider.Config{APIKey: key, BaseURL: openRouterBase, Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{Model: model, Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
+	c.complete = client.CompleteWithMessages
 	return c
 }
 
-func (c *Client) httpPost(ctx context.Context, body []byte) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer res.Body.Close()
-	b, err := io.ReadAll(res.Body)
-	return b, res.StatusCode, err
-}
+// openRouterBase is the service the eval's key belongs to. The call itself goes through internal/provider's funnel,
+// like every other model call, so its lane, watch and record are the engine's own.
+const openRouterBase = "https://openrouter.ai/api/v1"
 
 // Chat sends one request and returns the model's message. tag names the call on the ledger.
 func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, error) {
@@ -144,75 +132,111 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	if strings.TrimSpace(c.Model) == "" {
 		return Message{}, errors.New("prompteval: no model is configured (AFI_PE_MODEL)")
 	}
-	body := map[string]any{"model": c.Model, "provider": provider, "usage": map[string]any{"include": true}, "messages": r.Messages}
+	var options []ai.Option
 	if r.MaxTokens > 0 {
-		body["max_tokens"] = r.MaxTokens
+		options = append(options, ai.WithMaxTokens(r.MaxTokens))
 	}
 	if len(r.Tools) > 0 {
-		tools := make([]map[string]any, 0, len(r.Tools))
+		tools := make([]ai.ToolDefinition, 0, len(r.Tools))
 		for _, t := range r.Tools {
-			tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Parameters}})
+			params, err := asObject(t.Parameters)
+			if err != nil {
+				return Message{}, fmt.Errorf("tool %s parameters: %w", t.Name, err)
+			}
+			tools = append(tools, ai.ToolDefinition{Type: "function", Function: ai.ToolFunction{Name: t.Name, Description: t.Description, Parameters: params}})
 		}
-		body["tools"] = tools
+		options = append(options, ai.WithTools(tools))
 	}
 	switch {
 	case r.JSONSchema != nil:
-		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "schema": r.JSONSchema}}
+		schema, err := json.Marshal(r.JSONSchema)
+		if err != nil {
+			return Message{}, err
+		}
+		options = append(options, ai.WithSchema(json.RawMessage(schema)))
 	case r.JSONObject:
-		body["response_format"] = map[string]any{"type": "json_object"}
-	}
-	if r.Reasoning != "" {
-		body["reasoning"] = map[string]any{"effort": r.Reasoning}
+		options = append(options, ai.WithJSONMode())
 	}
 	if r.Temperature != nil {
-		body["temperature"] = *r.Temperature
+		options = append(options, ai.WithTemperature(*r.Temperature))
 	}
-	raw, err := json.Marshal(body)
+	if r.Reasoning != "" {
+		ctx = provider.WithConfiguredReasoningEffort(ctx, provider.Effort(r.Reasoning))
+	}
+	// The answering provider rides the billing fact the funnel stamps on each attempt.
+	var answeredBy string
+	ctx = provider.WithBilling(ctx, func(b provider.Billed) { answeredBy = b.Billing.Provider })
+	res, err := c.complete(ctx, toAI(r.Messages), options...)
 	if err != nil {
-		return Message{}, err
+		return Message{}, fmt.Errorf("model call failed: %w", err)
 	}
-	var last error
-	for attempt := 1; attempt <= 3; attempt++ {
-		b, status, err := c.post(ctx, raw)
-		var j struct {
-			Model    string `json:"model"`
-			Provider string `json:"provider"`
-			Usage    struct {
-				Cost             float64 `json:"cost"`
-				PromptTokens     int     `json:"prompt_tokens"`
-				CompletionTokens int     `json:"completion_tokens"`
-			} `json:"usage"`
-			Choices []struct {
-				Message Message `json:"message"`
-			} `json:"choices"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if err == nil {
-			_ = json.Unmarshal(b, &j)
-		}
-		if err != nil || status != http.StatusOK || len(j.Choices) == 0 {
-			last = err
-			if last == nil {
-				msg := ""
-				if j.Error != nil {
-					msg = j.Error.Message
-				}
-				last = fmt.Errorf("model call failed: %d %s", status, msg)
-			}
-			time.Sleep(time.Duration(attempt) * 2 * time.Second)
-			continue
-		}
-		c.mu.Lock()
-		c.spent += j.Usage.Cost
-		c.calls++
-		c.models[j.Model] = true
-		c.appendLocked("ledger.jsonl", map[string]any{"tag": tag, "model": j.Model, "provider": j.Provider, "cost": j.Usage.Cost, "in": j.Usage.PromptTokens, "out": j.Usage.CompletionTokens})
-		c.mu.Unlock()
-		return j.Choices[0].Message, nil
+	if res == nil || len(res.Choices) == 0 {
+		return Message{}, errors.New("model call failed: no answer")
 	}
-	return Message{}, last
+	var cost float64
+	var in, out int
+	if u := res.Usage; u != nil {
+		in, out = u.PromptTokens, u.CompletionTokens
+		if u.Cost != nil {
+			cost = *u.Cost
+		}
+	}
+	c.mu.Lock()
+	c.spent += cost
+	c.calls++
+	c.models[res.Model] = true
+	c.appendLocked("ledger.jsonl", map[string]any{"tag": tag, "model": res.Model, "provider": answeredBy, "cost": cost, "in": in, "out": out})
+	c.mu.Unlock()
+	return fromAI(res.Choices[0].Message), nil
+}
+
+// asObject turns a tool's parameter schema, written as any JSON-shaped value, into the object the wire carries.
+func asObject(v any) (map[string]any, error) {
+	if v == nil {
+		return map[string]any{"type": "object"}, nil
+	}
+	if m, ok := v.(map[string]any); ok {
+		return m, nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	return m, json.Unmarshal(raw, &m)
+}
+
+func toAI(msgs []Message) []ai.Message {
+	out := make([]ai.Message, 0, len(msgs))
+	for _, m := range msgs {
+		a := ai.Message{Role: m.Role, ToolCallID: m.ToolCallID}
+		if m.Content != "" || len(m.ToolCalls) == 0 {
+			a.Content = []ai.ContentPart{{Type: "text", Text: m.Content}}
+		}
+		for _, tc := range m.ToolCalls {
+			a.ToolCalls = append(a.ToolCalls, ai.ToolCall{ID: tc.ID, Type: "function", Function: ai.ToolCallFunction{Name: tc.Function.Name, Arguments: tc.Function.Arguments}})
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func fromAI(a ai.Message) Message {
+	m := Message{Role: a.Role, ToolCallID: a.ToolCallID}
+	var text []string
+	for _, part := range a.Content {
+		if part.Type == "" || part.Type == "text" {
+			text = append(text, part.Text)
+		}
+	}
+	m.Content = strings.Join(text, "")
+	for _, tc := range a.ToolCalls {
+		var call ToolCall
+		call.ID, call.Type = tc.ID, tc.Type
+		call.Function.Name, call.Function.Arguments = tc.Function.Name, tc.Function.Arguments
+		m.ToolCalls = append(m.ToolCalls, call)
+	}
+	return m
 }
 
 func (c *Client) appendLocked(name string, v any) {
@@ -597,7 +621,7 @@ func (c *Client) Loop(ctx context.Context, tag string, msgs []Message, tools []T
 		if err != nil {
 			return o, err
 		}
-		msgs = append(msgs, Message{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls, ReasoningDetails: m.ReasoningDetails})
+		msgs = append(msgs, Message{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
 		if s := strings.TrimSpace(m.Content); s != "" {
 			said = append(said, s)
 		}
