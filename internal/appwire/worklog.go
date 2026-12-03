@@ -66,6 +66,18 @@ type ToolFacts struct {
 	// Handoff is what a team_post call delivered, read from the call's own
 	// answer, and absent on every other call and one still running.
 	Handoff *Handoff `json:"handoff,omitempty"`
+	// Canvases are the canvases a command wrote, read from the canvas tool's
+	// own answer to each write (the seq it stored and the canvas's link) in
+	// the command's output: what a run changed outside the repository's files.
+	// Only on a run that ended well; absent on every other call.
+	Canvases []CanvasWrite `json:"canvases,omitempty"`
+}
+
+// CanvasWrite is one canvas a command changed, and the frame (a sheet, a doc,
+// a board) when the write named one.
+type CanvasWrite struct {
+	Canvas string `json:"canvas"`
+	Frame  string `json:"frame,omitempty"`
 }
 
 // Handoff is one team_post as facts: the crew log it was written to, who it

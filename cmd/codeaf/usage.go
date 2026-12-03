@@ -541,7 +541,7 @@ func commandWords() []string {
 // ([commandWords]).
 var knownCommands = []string{
 	"chat", "resume", "pair", "serve", "devbox", "devices", "cluster", "org", "task", "do", "plan", "revise", "run", "exec",
-	"show", "models", "pool", "notebook", "collections", "competence", "services", "patch",
+	"show", "models", "pool", "notebook", "collections", "competence", "services", "browser", "patch",
 	"doc", "web", "image",
 	"doctor",
 	"logs", "cache", "rebuild", "why", "manual", "version", "help",

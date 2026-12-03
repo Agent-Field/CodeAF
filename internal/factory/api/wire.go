@@ -1397,6 +1397,9 @@ type StepPassed struct {
 	// than passing its rule; by is who accepted it (hello
 	// factory.step_passed_any).
 	Accepted bool `json:"accepted,omitempty"`
+	// Waived is, on a step taken as it stands, the claims it had not shown:
+	// a proof accepted as is waives them ([factory.StepAcceptance.Waived]).
+	Waived []string `json:"waived,omitempty"`
 }
 
 // Claim is one row of a proof sheet.

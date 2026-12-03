@@ -59,9 +59,25 @@ func RepoOffWords(repo string) string { return repo + " " + RepoOffRefusal }
 // empty one turns every repository off. The zero RepoSwitch is a floor with no
 // list.
 type RepoSwitch struct {
-	kept bool
-	on   map[string]bool
+	kept    bool
+	on      map[string]bool
+	removed map[string]bool
 }
+
+// WithRemoved is the switch with the repositories a person removed from the
+// factory ([RepoSwitch.Removed]). A removed repository is off like any other;
+// what differs is that its finished jobs stay on the queue as history.
+func (s RepoSwitch) WithRemoved(removed []string) RepoSwitch {
+	s.removed = make(map[string]bool, len(removed))
+	for _, name := range removed {
+		s.removed[repoKey(name)] = true
+	}
+	return s
+}
+
+// Removed says repo was removed from the factory and has not been connected
+// since. It is never on the watched list, so it is always [RepoSwitch.Off].
+func (s RepoSwitch) Removed(repo string) bool { return s.Off(repo) && s.removed[repoKey(repo)] }
 
 // NewRepoSwitch is the switch for a watched list; kept says the floor keeps
 // one at all, even an empty one.

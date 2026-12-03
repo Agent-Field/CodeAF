@@ -10,3 +10,6 @@ type MarkedTree struct{}
 
 func CaptureMarked(string, string) *MarkedTree { return &MarkedTree{} }
 func (*MarkedTree) Reap() int                  { return 0 }
+
+// ReapUnder has nothing to do on Windows, for ReapMarked's reason.
+func ReapUnder(string) int { return 0 }

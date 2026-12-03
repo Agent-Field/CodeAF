@@ -257,6 +257,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	}
 	hello = withInboxDismissFeature(hello, engine)
 	hello = withTaskModelsAuxiliaryFeature(hello, engine)
+	hello = withTaskModelsDefaultFeature(hello, engine)
 	hello = withMemorySettingsFeature(hello, engine)
 	hello = withManualMemoryNotesFeature(hello, engine)
 	hello = withAfiTopicsFeature(hello, engine)
@@ -298,6 +299,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withFactoryJobStartedByFeature(hello, engine)
 	hello = withFactoryRepoKeeperFeature(hello, engine)
 	hello = withFactoryRepoBranchPrefixFeature(hello, engine)
+	hello = withFactoryRepoRemoveFeature(hello, engine)
 	hello = withFactoryStepCheckResultsFeature(hello, engine)
 	hello = withOrgReadinessFeature(hello, engine)
 	hello = withFactoryCheckRunTimesFeature(hello, engine)

@@ -76,6 +76,12 @@ func markPreMutation(r *http.Request) bool {
 		if ok && rest != "" && !strings.Contains(rest, "/") {
 			return true
 		}
+		// One repository removed from the factory: exactly /v1/repos/{owner}/{repo}.
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/repos/"); ok {
+			if owner, repo, two := strings.Cut(rest, "/"); two && owner != "" && repo != "" && !strings.Contains(repo, "/") {
+				return true
+			}
+		}
 		rest, ok = strings.CutPrefix(r.URL.Path, "/v1/me/sessions/")
 		return ok && rest != "" && rest != "signout-others" && !strings.Contains(rest, "/")
 	}

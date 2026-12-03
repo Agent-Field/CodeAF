@@ -51,7 +51,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/access/links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeAccessLink})
 	h.read("/v1/activity", h.audit)
 	h.read("/v1/sources/{name}/log", h.sourceLog)
-	h.route("/v1/repos/{owner}/{repo}", map[string]http.HandlerFunc{http.MethodPut: h.repoPower})
+	h.route("/v1/repos/{owner}/{repo}", map[string]http.HandlerFunc{http.MethodPut: h.repoPower, http.MethodDelete: h.repoRemove})
 }
 
 // runnerList is the CALLER's own machines and nobody else's. A teammate's

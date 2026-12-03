@@ -296,3 +296,31 @@ func HasEnv(pid int, entry string) bool {
 	}
 	return false
 }
+
+// pidVnodePathInfo is PROC_PIDVNODEPATHINFO: struct proc_vnodepathinfo, whose
+// first member is the current directory's vnode_info_path — a 152-byte
+// vnode_info, then the path in MAXPATHLEN bytes.
+const (
+	pidVnodePathInfo     = 9
+	vnodeInfoSize        = 152
+	maxPathLen           = 1024
+	vnodePathInfoSize    = 2 * (vnodeInfoSize + maxPathLen)
+	vnodePathInfoCwdPath = vnodeInfoSize
+)
+
+// Cwd is pid's current directory, or "" when it cannot be read.
+func Cwd(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	var buf [vnodePathInfoSize]byte
+	n, err := procInfo(callPIDInfo, pid, pidVnodePathInfo, 0, buf[:])
+	if err != nil || n != vnodePathInfoSize {
+		return ""
+	}
+	raw := buf[vnodePathInfoCwdPath : vnodePathInfoCwdPath+maxPathLen]
+	if end := bytes.IndexByte(raw, 0); end >= 0 {
+		raw = raw[:end]
+	}
+	return string(raw)
+}

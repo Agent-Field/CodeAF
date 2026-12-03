@@ -196,7 +196,9 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 	// worker that holds the job finishes the step, and its report keeps this
 	// record ([factory.KeepAcceptance]) but never writes one.
 	if qkind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, answer) == factory.ChoiceAccept && ph.Kind != factory.StageGate {
-		factory.AcceptStep(ph, factory.StuckReason(question), factory.AcceptedByOf(answer), now)
+		by := factory.AcceptedByOf(answer)
+		factory.AcceptStep(ph, factory.StuckReason(question), by, now)
+		nameAccepter(it, ph, by)
 	}
 	// Who was passing it is spent by any answer to the approval.
 	it.Passing = nil
@@ -537,9 +539,18 @@ func AcceptRefusal() error { return errors.New(sayNotAcceptable) }
 // as it stands, with what was accepted kept on its result
 // ([factory.AcceptStep]). It answers the line said about it. The held runner
 // makes the same write on its own copy (loop.go's accept).
+// nameAccepter names the person on their own accept: the job's person, whose
+// answer this is ([factory.Item.Person]), on either path an accept is recorded.
+func nameAccepter(it *factory.Item, ph *factory.Phase, by string) {
+	if by == factory.AcceptedByOwner && ph.Accepted != nil {
+		ph.Accepted.Handle = it.Person()
+	}
+}
+
 func acceptStored(it *factory.Item, i int, why, by string, now time.Time) string {
 	ph := &it.Stream.Phases[i]
 	what := factory.AcceptStep(ph, why, by, now)
+	nameAccepter(it, ph, by)
 	setPhaseState(ph, factory.PhaseDone, now)
 	ph.Left = 0
 	ph.Note = acceptedNote(what)
