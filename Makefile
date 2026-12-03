@@ -145,15 +145,18 @@ TEST_SKIP := $(if $(KNOWN_RED),-skip '^($(KNOWN_RED))$$')
 # Lower it only from a new uncached measurement, never from an expected
 # optimization.
 TEST_TIMEOUT := 15m
-# internal/session AND cmd/codeaf, AND THE CANARY THAT RUNS SESSION, GET TWENTY. The
+# internal/session, cmd/codeaf, factory/serve AND THE SESSION CANARY GET THIRTY. The
 # state root is process-wide (internal/home.Dir), so every internal/session test
 # that moves HOME, CODEAF_HOME or another switch runs alone: about 410 seconds
 # of the package is serial by construction, and on a loaded box the whole
 # package has measured past 800 seconds unsharded. internal/calllog's canary
 # runs internal/session whole as a child (canary_test.go), so it carries the
-# same limit. Lower it only from a new uncached measurement.
-LONG_TEST_TIMEOUT := 20m
-LONG_PKGS := internal/session cmd/codeaf internal/calllog
+# same limit. cmd/codeaf (about 1,280 seconds for 4,230 tests) and
+# internal/factory/serve (about 1,590 seconds, presence-expiry waits by design)
+# measured past twenty minutes on a loaded box, so the limit is thirty. Lower it
+# only from a new uncached measurement.
+LONG_TEST_TIMEOUT := 30m
+LONG_PKGS := internal/session cmd/codeaf internal/calllog internal/factory/serve
 TEST_FLAGS ?=
 PKGS ?= ./...
 SHARDS ?= $(shell count=$$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1); if ! test "$$count" -ge 1 2>/dev/null; then count=1; elif test "$$count" -gt 8; then count=8; fi; echo "$$count")
