@@ -79,6 +79,9 @@ func DotWithAsk(t ab.Topic, working bool, askOpenedAt *time.Time, now time.Time)
 	if working {
 		return DotWorking, "Afi is working"
 	}
+	if t.State == ab.StateScheduled && t.Next.Owner == ab.OwnerMe {
+		return DotBlue, "scheduled" // your own flight or talk, still to come
+	}
 	if t.State == ab.StateWaitingOthers || t.State == ab.StateScheduled {
 		return DotBlue, "waiting on " + waitingOn(t.Next.Owner)
 	}
@@ -140,6 +143,10 @@ var refPatterns = []struct {
 	{ab.RefBooking, regexp.MustCompile(`\b[A-Z0-9]{6}\b`)},
 	{ab.RefHandle, regexp.MustCompile(`@\w+`)},
 }
+
+// Segments renders one line of text as segments, with money, times,
+// flights, booking codes and handles made Refs (an Ask's question on a row).
+func Segments(s string) []ab.Segment { return segments(s) }
 
 // segments renders one line of text as segments, with money, times,
 // flights, booking codes and handles made Refs.

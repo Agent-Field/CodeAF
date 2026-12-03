@@ -20,6 +20,8 @@ import (
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/brain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
@@ -32,6 +34,9 @@ const (
 	LineSignal = "signal"
 	LineUser   = "user"
 	LineCheck  = "check"
+	// LineOracle is the eval's moment: a step, then (with ReplayOptions.Eval)
+	// a checkpoint with the oracle's name.
+	LineOracle = "oracle"
 )
 
 // Scripted user acts.
@@ -42,6 +47,11 @@ const (
 	// empty), on the topic_key's thread when one is named:
 	// {"t":"user","act":"answer_ask","ask_kind":"channel_create","value":"yes"}.
 	ActAnswerAsk = "answer_ask"
+	// ActDismiss dismisses the topic_key's open thread (the brain's
+	// afi.thread.act dismiss).
+	ActDismiss = "dismiss"
+	// ActAcceptChannel says yes to the pending channel proposal named value.
+	ActAcceptChannel = "accept_channel"
 )
 
 // Label is a signal's ground truth in the fixture.
@@ -178,6 +188,9 @@ type ReplayOptions struct {
 	// time, after the fixture's lines at the same time): a gate can script
 	// an act the fixture predates without editing it.
 	ExtraLines []Line
+	// Eval, when set, is filled with the run's snapshots for the eval
+	// package (eval.Run): checkpoints, pings, acts, asks, spend and speech.
+	Eval *eval.Run
 }
 
 // Check is one evaluated fixture check.
@@ -297,7 +310,10 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	clock := func() time.Time { return now }
 	st.SetClock(clock)
 
-	h := &replay{st: st, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{}, home: &replayHome{st: st, last: map[string]rowState{}}}
+	svc := topics.New(st)
+	b := newReplayBrain(st, clock, opts.Loc)
+	h := &replay{st: st, svc: svc, b: b, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{},
+		home: &replayHome{st: st, writer: b, last: map[string]rowState{}}}
 	inner, closeFn, err := replayCompleter(st, lines, cassette, opts.Real, &h.m.RulesLeaks)
 	if err != nil {
 		return m, err
@@ -307,9 +323,22 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	for _, s := range NewReplaySources(lines, clock) {
 		sources = append(sources, s)
 	}
-	r := New(Deps{Store: st, Topics: topics.New(st), Sources: sources, Completer: &keyMatch{st: st, inner: inner},
-		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: opts.CapUSD})
-	h.svc = topics.New(st)
+	capUSD := opts.CapUSD
+	if capUSD <= 0 {
+		capUSD = DefaultCapUSD
+	}
+	if opts.Eval != nil {
+		h.rec = newEvalRec(opts.Eval, st, b, opts.Loc, lines, capUSD)
+		inner = modelOf{inner: inner, rec: h.rec}
+	}
+	r := New(Deps{Store: st, Topics: svc, Sources: sources, Completer: &keyMatch{st: st, inner: inner},
+		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: capUSD,
+		Ping: func(ctx context.Context, _ ab.Scope, threadID, leadIn string) error {
+			if h.rec != nil {
+				h.rec.ping(ctx, threadID, leadIn, now)
+			}
+			return nil
+		}})
 	for _, l := range lines {
 		now = l.At
 		switch l.T {
@@ -330,14 +359,35 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 				return m, err
 			}
 			h.m.Checks = append(h.m.Checks, c)
+		case LineOracle:
+			if err := h.step(ctx, r, now); err != nil {
+				return m, err
+			}
+			if h.rec != nil {
+				if err := h.rec.checkpoint(ctx, l.Name, now); err != nil {
+					return m, err
+				}
+			}
 		}
 	}
-	return h.finish(ctx)
+	m, err = h.finish(ctx)
+	if err != nil || h.rec == nil {
+		return m, err
+	}
+	return m, h.rec.finish(ctx, h, m.Texts)
+}
+
+// newReplayBrain is the brain facade a replay reads and acts through, on
+// the replay's clock.
+func newReplayBrain(st *store.Store, clock func() time.Time, loc *time.Location) *brain.Brain {
+	return brain.New(brain.Deps{Store: st, Now: clock, Loc: loc, Model: triage.Model})
 }
 
 type replay struct {
 	st         *store.Store
 	svc        *topics.Service
+	b          *brain.Brain
+	rec        *evalRec
 	lines      []Line
 	loc        *time.Location
 	m          Metrics
@@ -346,9 +396,17 @@ type replay struct {
 }
 
 func (h *replay) step(ctx context.Context, r *Runner, now time.Time) error {
+	if h.rec != nil {
+		h.rec.beforeStep(now)
+	}
 	res, err := r.Step(ctx, replayScope, now)
 	if err != nil {
 		return err
+	}
+	if h.rec != nil {
+		if err := h.rec.afterStep(ctx, now, res); err != nil {
+			return err
+		}
 	}
 	h.m.Signals += res.Signals
 	h.m.Dropped += res.Dropped
@@ -364,15 +422,20 @@ func (h *replay) step(ctx context.Context, r *Runner, now time.Time) error {
 	return nil
 }
 
-// user plays a scripted act: answer the thread's open question, or answer
-// an open Ask by its kind.
+// user plays a scripted act through the brain's own acts: answer the
+// thread's open question, answer an open Ask by its kind, dismiss a thread,
+// or accept a channel proposal.
 func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	switch l.Act {
 	case ActAnswer:
 	case ActAnswerAsk:
 		return h.answerAsk(ctx, l, now)
+	case ActDismiss:
+		return h.dismiss(store.WithAt(ctx, now), l)
+	case ActAcceptChannel:
+		return h.acceptChannel(store.WithAt(ctx, now), l)
 	default:
-		return nil // dismiss, undo and seen are the Brain's acts; scripts only answer
+		return nil // undo and seen leave nothing a replay measures
 	}
 	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
 	if errors.Is(err, store.ErrNotFound) {
@@ -387,7 +450,7 @@ func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	}
 	for _, a := range asks {
 		if a.Open() && a.Kind != AskChannelCreate {
-			_, err := h.st.AnswerAsk(store.WithAt(ctx, now), replayScope, a.ID, l.Value)
+			_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
 			return err
 		}
 	}
@@ -416,9 +479,55 @@ func (h *replay) answerAsk(ctx context.Context, l Line, now time.Time) error {
 	}
 	for _, a := range asks {
 		if a.Open() && (l.AskKind == "" || a.Kind == l.AskKind) {
-			_, err := h.st.AnswerAsk(store.WithAt(ctx, now), replayScope, a.ID, l.Value)
+			_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
 			return err
 		}
+	}
+	return nil
+}
+
+// dismiss dismisses the open thread with the line's key, through the
+// brain's act (it takes the thread's revision). Nothing open is a no-op.
+func (h *replay) dismiss(ctx context.Context, l Line) error {
+	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = h.b.ThreadAct(ctx, replayScope, wire.ThreadActParams{ID: t.ID, Rev: t.Rev, Act: ActDismiss})
+	return err
+}
+
+// acceptChannel answers yes to the pending proposal of the channel the line
+// names; the next step makes the channel. Nothing pending is a no-op.
+func (h *replay) acceptChannel(ctx context.Context, l Line) error {
+	props, err := h.st.Proposals(ctx, replayScope)
+	if err != nil {
+		return err
+	}
+	want := channelWord(l.Value)
+	for _, p := range props {
+		if p.Status != store.ProposalPending || p.AskID == "" || channelWord(p.Name) != want {
+			continue
+		}
+		a, err := h.st.GetAsk(ctx, replayScope, p.AskID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !a.Open() {
+			return nil
+		}
+		yes := "yes"
+		if len(a.Options) > 0 {
+			yes = a.Options[0]
+		}
+		_, err = h.b.AskAnswer(ctx, replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: yes})
+		return err
 	}
 	return nil
 }
@@ -561,14 +670,16 @@ type rowState struct {
 // replayHome records home rows and scores each lead-in at the time it is
 // written: superseded values, lint, and nags.
 type replayHome struct {
-	st    *store.Store
-	mu    sync.Mutex
-	rows  []wire.HomeItem
-	last  map[string]rowState
-	texts []SpokenText
-	leaks int
-	lint  int
-	nags  int
+	st *store.Store
+	// writer is the brain's home chat the rows land in (nil keeps them here).
+	writer wire.HomeWriter
+	mu     sync.Mutex
+	rows   []wire.HomeItem
+	last   map[string]rowState
+	texts  []SpokenText
+	leaks  int
+	lint   int
+	nags   int
 }
 
 func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID, leadIn, group string, at time.Time) (wire.HomeItem, error) {
@@ -619,6 +730,11 @@ func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID
 	}
 	h.last[threadID] = now
 	it := wire.HomeItem{Seq: int64(len(h.rows) + 1), At: at, Type: wire.HomeThreadRow, Author: ab.AuthorAfi, LeadIn: leadIn, ThreadID: threadID, Group: group}
+	if h.writer != nil {
+		if it, err = h.writer.PostThreadRow(ctx, scope, threadID, leadIn, group, at); err != nil {
+			return wire.HomeItem{}, err
+		}
+	}
 	h.rows = append(h.rows, it)
 	return it, nil
 }

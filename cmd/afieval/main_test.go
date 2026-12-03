@@ -76,3 +76,30 @@ func TestLiveNeedsTheJudgeCompleterAndTheJudgeModelFlag(t *testing.T) {
 		t.Fatalf("the default judge model is amazon/ergo-1.0, got %q", asked)
 	}
 }
+
+// The wired runner replays a scenario on its recorded triage (no model
+// call) and the Dot week passes the gate, as the replay gate does.
+func TestTheWiredRunnerPassesTheDotWeekOnTheCassette(t *testing.T) {
+	RunFunc = replayRun
+	defer func() { RunFunc = nil }()
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	code := run([]string{"-scenario", scenario, "-out", dir}, &out, &errb)
+	md, _ := os.ReadFile(filepath.Join(dir, "report.md"))
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q\n%s", code, errb.String(), md)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "runs.json"))
+	var b eval.Bundle
+	if err != nil || json.Unmarshal(raw, &b) != nil || len(b.Runs) != 1 || b.Runs[0].Model != "deepseek/deepseek-v4.1-flash" {
+		t.Fatalf("runs.json: %v", err)
+	}
+}
+
+// A bare scenario name is found among the eval package's scenarios.
+func TestABareScenarioNameIsFound(t *testing.T) {
+	got := scenarioPath("dot-week", "../../internal/afibrain/eval/testdata/scenarios")
+	if _, err := os.Stat(got); err != nil {
+		t.Fatalf("dot-week resolved to %q: %v", got, err)
+	}
+}

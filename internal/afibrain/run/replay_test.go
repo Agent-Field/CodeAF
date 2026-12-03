@@ -63,9 +63,9 @@ func TestReplaySlice(t *testing.T) {
 // triage cassette (default: dot-week.cassette.jsonl beside the fixture; when
 // missing, the fixture's recorded answers are the cassette).
 //
-// The fixture predates the channel_create Ask (option C asks before it
-// makes #money), so the gate scripts the person's yes on Wednesday evening
-// through ExtraLines; day 3 then has #money and Still open holds only Uber.
+// Option C asks before it makes #money; the fixture's person says yes on
+// Wednesday evening (accept_channel), so day 3 has #money and Still open
+// holds only Uber.
 func TestDotWeekGate(t *testing.T) {
 	if os.Getenv("AFI_REPLAY_GATE") != "1" {
 		t.Skip("end-wave gate: set AFI_REPLAY_GATE=1 (AFI_REPLAY_FIXTURE overrides the eval scenario)")
@@ -82,8 +82,7 @@ func TestDotWeekGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	yes := Line{T: LineUser, At: time.Date(2026, 12, 2, 18, 0, 0, 0, toronto), Act: ActAnswerAsk, AskKind: AskChannelCreate, Value: "yes"}
-	m, err := RunReplay(context.Background(), path, cassette, ReplayOptions{Dir: t.TempDir(), Loc: toronto, ExtraLines: []Line{yes}})
+	m, err := RunReplay(context.Background(), path, cassette, ReplayOptions{Dir: t.TempDir(), Loc: toronto})
 	if err != nil {
 		t.Fatal(err)
 	}

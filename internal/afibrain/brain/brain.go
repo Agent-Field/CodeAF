@@ -166,7 +166,7 @@ func (k *rowKit) row(t ab.Topic) wire.ThreadRow {
 	}
 	var question []ab.Segment
 	if a, ok := k.asks[t.ID]; ok {
-		question = []ab.Segment{ab.T(a.Question)}
+		question = home.Segments(a.Question)
 	}
 	r := wire.ThreadRow{ID: t.ID, Rev: t.Rev, Title: t.Title, Kind: t.Kind, State: string(t.State), Dot: dot,
 		Working: w, DeskGroup: home.DeskGroup(t, w), DotWord: word, Fact: home.FactWithAsk(t, question),

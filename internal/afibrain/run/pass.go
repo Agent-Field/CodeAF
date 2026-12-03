@@ -159,7 +159,7 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if p.backfill {
 		return nil
 	}
-	return p.gate(ctx, applied, prev, d, now)
+	return p.gate(withSignal(ctx, sig), applied, prev, d, now)
 }
 
 // update maps a disposed proposal onto a Topic update.

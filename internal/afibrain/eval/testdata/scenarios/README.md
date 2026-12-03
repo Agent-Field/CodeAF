@@ -13,14 +13,14 @@
     - `supersedes` names the slot that must change;
     - `redact` is a string that must not survive in the stored body;
     - `time_critical`/`ping_ok` mark the only signal allowed to ping.
-- `{"t":"user", at, act, topic_key, value}` is a scripted person: answer the topic's open ask with `value`.
+- `{"t":"user", at, act, topic_key, value}` is a scripted person: `answer` the topic's open ask with `value`, or `accept_channel` (Wednesday 18:00: yes to the `money` proposal).
 - `{"t":"check", at, name, expect}` is an assertion the harness evaluates at that virtual time.
 
 Expected outcomes:
 - 316 signals; 280 are newsletters dropped by rules. (315 until 2 Dec: the Lumora billing receipt on Tue 24 Nov was added. The plan offer is bulk mail, and the rules keep bulk mail only from a sender you know; that receipt is the evidence you pay for the plan, so the offer reaches triage.)
 - In the recorded triage, `close: "resolved"` (with `close_reason`) is the model proposing that a signal finishes its thread: the spec you sent Raj, and each receipt Afi files. An absent `close` means none. The engine disposes: a thread with an open Ask or a next step of yours stays open.
 - 1 ping all week, for the same-day cancellation.
-- The expense threads earn the `money` channel (option C: channels are areas, named from the starter list). Travel has only 1 case, so it gets no channel. The day-3 `check` line still says `collections=["Expenses"]`; it is kept byte-for-byte for the existing harness, and the oracle's `channels: ["money"]` is the truth.
+- The expense threads earn the `money` channel (option C: channels are areas, named from the starter list); Afi asks first and the person says yes on Wednesday evening. Travel has only 1 case, so it gets no channel. The day-3 `check` line still says `collections=["Expenses"]`; it is kept byte-for-byte for the existing harness, and the oracle's `channels: ["money"]` is the truth.
 - On day 3, the open topics are Uber (Still open), the RFP (waiting on @milo/Rhea) and the refund (waiting on Air Canada). The trip, the talk and the offer are folded; the spec and the four filed receipts are resolved.
 
 # Eval extensions (layers A–C, `internal/afibrain/eval`)

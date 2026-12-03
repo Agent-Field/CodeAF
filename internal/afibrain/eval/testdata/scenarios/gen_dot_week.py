@@ -121,6 +121,8 @@ sig(at(12,1,9,0), "gmail", "m-ac-refund", "Refund in progress · QXZ7KP", "Your 
     triage=tri("expense", "refund:QXZ7KP", "Air Canada refund", [("merchant", "Air Canada", None), ("amount", "C$640.28 refund", None),
         ("question", "processing, 7–10 business days", None)], imp=1, next_={"step": "Air Canada confirms the refund", "owner": "@aircanada"}),
     label={"topic_key": "refund:QXZ7KP", "needs_you": False})
+# --- Wednesday evening the person says yes to Afi's #money proposal (option C asks before it makes a channel)
+U(at(12,2,18,0), "accept_channel", "", value="money")
 # --- FYI mail (no topic) and a code (redacted, noise)
 for i in range(18):
     d = 24 + i % 7

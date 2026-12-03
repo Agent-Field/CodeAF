@@ -176,7 +176,7 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 			x.Importance = imp
 		}
 		x.Sources = mergeLinks(x.Sources, u.Links)
-		x.State = store.DeriveState(u.NeedsYou || x.NeedsYou > 0, x.Next, now)
+		x.State = store.DeriveState(x.Kind, u.NeedsYou || x.NeedsYou > 0, x.Next, now)
 		if u.Resolve {
 			if why := waitsOnYou(*x); why != "" {
 				out.CloseRefused = why
@@ -208,7 +208,7 @@ func waitsOnYou(t ab.Topic) string {
 	case t.NeedsYou > 0:
 		return "an open ask waits on you"
 	case t.Next.Owner == ab.OwnerMe:
-		return "the next step is yours"
+		return "the next step is yours" // an appointment too: it has not happened yet
 	}
 	return ""
 }
