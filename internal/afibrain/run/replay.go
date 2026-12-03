@@ -192,6 +192,14 @@ type ReplayOptions struct {
 	Real triage.Completer
 	// CapUSD is the daily budget (default DefaultCapUSD).
 	CapUSD float64
+	// Rates is the triage price the replay books spend at: the fixture's
+	// recorded answers cost their token estimate at Rates and report
+	// Rates.Model, and a cassette's replay is reserved at Rates (its answers
+	// keep the model and cost each line recorded). Zero rates replay as a
+	// recording: model "recorded", nothing spent. A recording of the real
+	// model is priced at Real's rates. The caller supplies them (afieval's
+	// flags); the build names no model or price.
+	Rates triage.Rates
 	// ExtraLines are played as if they were in the fixture (at their own
 	// time, after the fixture's lines at the same time): a gate can script
 	// an act the fixture predates without editing it.
@@ -319,10 +327,16 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	st.SetClock(clock)
 
 	svc := topics.New(st)
-	b := newReplayBrain(st, clock, opts.Loc)
+	rates := opts.Rates
+	if rates == (triage.Rates{}) {
+		rates = triage.Recorded()
+	} else if !rates.Known() {
+		return m, fmt.Errorf("afibrain: replay: %w", triage.ErrUnpriced)
+	}
+	b := newReplayBrain(st, clock, opts.Loc, rates.Model)
 	h := &replay{st: st, svc: svc, b: b, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{},
 		home: &replayHome{st: st, writer: b, last: map[string]rowState{}}}
-	inner, closeFn, err := replayCompleter(st, lines, cassette, opts.Real, &h.m.RulesLeaks)
+	inner, closeFn, err := replayCompleter(st, lines, cassette, opts.Real, rates, &h.m.RulesLeaks)
 	if err != nil {
 		return m, err
 	}
@@ -386,9 +400,9 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 }
 
 // newReplayBrain is the brain facade a replay reads and acts through, on
-// the replay's clock.
-func newReplayBrain(st *store.Store, clock func() time.Time, loc *time.Location) *brain.Brain {
-	return brain.New(brain.Deps{Store: st, Now: clock, Loc: loc, Model: triage.Model})
+// the replay's clock; model is what its Status names.
+func newReplayBrain(st *store.Store, clock func() time.Time, loc *time.Location, model string) *brain.Brain {
+	return brain.New(brain.Deps{Store: st, Now: clock, Loc: loc, Model: model})
 }
 
 type replay struct {
@@ -605,14 +619,15 @@ type Replay struct {
 
 // OpenReplay reads the fixture at path and wires its sources on clock and
 // its triage answers on st: the cassette when that file exists, else the
-// fixture's recorded answers (RunReplay's rules, without recording).
+// fixture's recorded answers (RunReplay's rules, without recording), priced
+// as a recording (model "recorded", nothing spent).
 func OpenReplay(st *store.Store, path, cassette string, clock func() time.Time) (Replay, error) {
 	lines, err := LoadLines(path)
 	if err != nil {
 		return Replay{}, err
 	}
 	var leaks int
-	comp, closeFn, err := replayCompleter(st, lines, cassette, nil, &leaks)
+	comp, closeFn, err := replayCompleter(st, lines, cassette, nil, triage.Recorded(), &leaks)
 	if err != nil {
 		return Replay{}, err
 	}
@@ -623,15 +638,19 @@ func OpenReplay(st *store.Store, path, cassette string, clock func() time.Time) 
 	return Replay{Lines: lines, Sources: sources, Completer: &keyMatch{st: st, inner: comp}, Close: closeFn}, nil
 }
 
-// replayCompleter picks the triage answers: a cassette file, a recording of
-// the real model, or the fixture's recorded answers (leaks counts model
-// calls for signals the rules must drop).
-func replayCompleter(st *store.Store, lines []Line, cassette string, real triage.Completer, leaks *int) (triage.Completer, func(), error) {
+// replayCompleter picks the triage answers: a cassette file (reserved at
+// rates), a recording of the real model (at its own rates), or the
+// fixture's recorded answers at rates (leaks counts model calls for signals
+// the rules must drop). rates is known: triage.Recorded() or the caller's.
+func replayCompleter(st *store.Store, lines []Line, cassette string, real triage.Completer, rates triage.Rates, leaks *int) (triage.Completer, func(), error) {
 	noop := func() {}
 	if cassette != "" {
 		if _, err := os.Stat(cassette); err == nil {
 			c, err := triage.LoadCassette(cassette)
-			return c, noop, err
+			if err != nil {
+				return nil, noop, err
+			}
+			return pricedAt{Completer: c, rates: rates}, noop, nil
 		}
 		if os.Getenv("AFI_REPLAY_RECORD") == "1" && real != nil {
 			c, err := triage.RecordCassette(cassette, real)
@@ -641,7 +660,7 @@ func replayCompleter(st *store.Store, lines []Line, cassette string, real triage
 			return c, func() { _ = c.Close() }, nil
 		}
 	}
-	f := &fixtureCompleter{st: st, byExt: map[string]Line{}, leaks: leaks}
+	f := &fixtureCompleter{st: st, byExt: map[string]Line{}, leaks: leaks, rates: rates}
 	for _, l := range lines {
 		if l.T == LineSignal {
 			f.byExt[l.Signal.Source+"\x00"+l.Signal.ExternalID+"\x00"+l.Signal.Version] = l
@@ -650,14 +669,26 @@ func replayCompleter(st *store.Store, lines []Line, cassette string, real triage
 	return f, noop, nil
 }
 
+// pricedAt is a replayed completer reserved at the replay's rates.
+type pricedAt struct {
+	triage.Completer
+	rates triage.Rates
+}
+
+func (p pricedAt) Rates(context.Context) (triage.Rates, error) { return p.rates, nil }
+
 // fixtureCompleter answers with the fixture's recorded triage for the
-// request's signal (the request key is the signal id).
+// request's signal (the request key is the signal id), each answer costing
+// its token estimate at rates.
 type fixtureCompleter struct {
 	st    *store.Store
 	mu    sync.Mutex
 	byExt map[string]Line
 	leaks *int
+	rates triage.Rates
 }
+
+func (f *fixtureCompleter) Rates(context.Context) (triage.Rates, error) { return f.rates, nil }
 
 func (f *fixtureCompleter) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
 	sig, err := f.st.GetSignal(ctx, replayScope, req.Key)
@@ -672,14 +703,13 @@ func (f *fixtureCompleter) Complete(ctx context.Context, req triage.StructuredRe
 	f.mu.Unlock()
 	if ok && l.Label.RulesDrop {
 		// Counted as a leak; answered as noise so the week goes on.
-		return []byte(`{"kind":"noise","noise":true,"importance":0,"topic":{"key":"","title":"","match":null},"facts":[],"confidence":1}`), triage.Usage{Model: triage.Model}, nil
+		return []byte(`{"kind":"noise","noise":true,"importance":0,"topic":{"key":"","title":"","match":null},"facts":[],"confidence":1}`), triage.Usage{Model: f.rates.Model}, nil
 	}
 	if !ok || len(l.Triage) == 0 || string(l.Triage) == "null" {
 		return nil, triage.Usage{}, triage.ErrCassetteMiss
 	}
 	in, out := (len(req.System)+len(req.User))/4, len(l.Triage)/4
-	cost := float64(in)*triage.PricePerMInput/1e6 + float64(out)*triage.PricePerMOutput/1e6
-	return l.Triage, triage.Usage{Model: triage.Model, InTokens: in, OutTokens: out, CostUSD: cost}, nil
+	return l.Triage, triage.Usage{Model: f.rates.Model, InTokens: in, OutTokens: out, CostUSD: f.rates.Cost(in, out)}, nil
 }
 
 // keyMatch rewrites a recorded topic.match that names an open topic's KEY
@@ -688,6 +718,8 @@ type keyMatch struct {
 	st    *store.Store
 	inner triage.Completer
 }
+
+func (k *keyMatch) Rates(ctx context.Context) (triage.Rates, error) { return k.inner.Rates(ctx) }
 
 func (k *keyMatch) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
 	raw, u, err := k.inner.Complete(ctx, req)

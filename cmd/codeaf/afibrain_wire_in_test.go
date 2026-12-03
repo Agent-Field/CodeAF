@@ -14,6 +14,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/brain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
@@ -39,6 +40,11 @@ func (m *wireModel) Text(_ context.Context, req wire.TextRequest) (string, float
 	defer m.mu.Unlock()
 	m.reqs = append(m.reqs, req)
 	return m.answer, 0.0003, nil
+}
+
+// triageRates prices the fake's calls at an invented model's rates.
+func (m *wireModel) triageRates(context.Context) (triage.Rates, error) {
+	return triage.Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}, nil
 }
 
 func (m *wireModel) calls() []wire.TextRequest {

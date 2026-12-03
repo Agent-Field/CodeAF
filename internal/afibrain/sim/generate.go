@@ -45,6 +45,9 @@ type Options struct {
 	EventScale float64
 	// Bodies fills subject, body and from-name; nil keeps the templates.
 	Bodies BodyWriter
+	// BodyModel is the model Bodies writes prose on, supplied by the
+	// caller; required with Bodies (ErrNoBodyModel).
+	BodyModel string
 	// Name overrides the scenario name.
 	Name string
 }
@@ -73,6 +76,9 @@ func Generate(o Options) (*Scenario, error) {
 	p, err := PersonaByID(o.Persona)
 	if err != nil {
 		return nil, err
+	}
+	if o.Bodies != nil && strings.TrimSpace(o.BodyModel) == "" {
+		return nil, ErrNoBodyModel
 	}
 	if o.Days <= 0 {
 		o.Days = HorizonWeek
@@ -118,7 +124,7 @@ func Generate(o Options) (*Scenario, error) {
 	g.end = time.Date(g.start.Year(), g.start.Month(), g.start.Day()+o.Days, 0, 0, 0, 0, home)
 	g.play()
 	if o.Bodies != nil {
-		if err := fillBodies(g, o.Bodies); err != nil {
+		if err := fillBodies(g, o.Bodies, o.BodyModel); err != nil {
 			return nil, err
 		}
 	}

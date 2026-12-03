@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 )
 
 // RunScore is one run's scores, violations and gate.
@@ -86,6 +88,9 @@ func Report(runs []Run, judge ...JudgeRun) string {
 	p("- Scenario: `%s`, %d signals, %d oracles, %d simulated days\n", b.Scenario, len(sc.Signals), len(sc.Oracles), sc.Days())
 	p("- Runs: %d, %s\n", len(runs), mode)
 	p("- Afi model (recorded from responses): %s\n", codeList(sortedKeys(models)))
+	if models[triage.RecordedModel] {
+		p("- Afi spend: unpriced (recorded answers with no rates; afieval's -afi-model and its prices price them), so the spend cap is not tested\n")
+	}
 	if len(judge) > 0 {
 		js := judge[0].Setup
 		served := map[string]int{}
@@ -102,8 +107,11 @@ func Report(runs []Run, judge ...JudgeRun) string {
 		}
 		p("- Judge: model `%s`, temperature %g, seed %d, %s and %s A/B order, a separate judge prompt (never Afi's), never shown the oracle\n",
 			js.Model, js.Temperature, js.Seed, yes(js.Blinded, "blinded"), yes(js.Shuffled, "shuffled"))
-		if js.Model != JudgeModel {
-			p("- **Warning:** the judge model is not the owner's `%s`; another judge needs the owner's explicit yes\n", JudgeModel)
+		switch {
+		case js.ApprovedModel == "":
+			p("- **Warning:** no owner-approved judge was configured; this judge needs the owner's explicit yes\n")
+		case js.Model != js.ApprovedModel:
+			p("- **Warning:** the judge model is not the owner's `%s`; another judge needs the owner's explicit yes\n", js.ApprovedModel)
 		}
 		p("- Judge served model per call: %s\n", strings.Join(sv, ", "))
 		p("- Judge pricing: $%g/M input, $%g/M output; judge spend US$%.4f (separate from Afi's)\n", js.InputPerMUSD, js.OutputPerMUSD, cost)

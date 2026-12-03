@@ -1,8 +1,8 @@
 // Package triage turns a signal into a disposed proposal: a free rules filter
-// first, then one flash-model call with a JSON schema whose answer the engine
-// checks before anything uses it (unknown kinds, foreign slots, unproven topic
-// matches and unknown watches are cleared). The model proposes; the engine
-// disposes.
+// first, then one model call (the route's model, priced at its rates) with a
+// JSON schema whose answer the engine checks before anything uses it
+// (unknown kinds, foreign slots, unproven topic matches and unknown watches
+// are cleared). The model proposes; the engine disposes.
 package triage
 
 import (

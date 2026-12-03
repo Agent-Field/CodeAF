@@ -58,12 +58,26 @@ func itoa(n int) string {
 	return s
 }
 
-// fakeModel answers by the first subject fragment found in the prompt.
+// testRates is an invented model at invented prices.
+var testRates = triage.Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}
+
+// fakeModel answers by the first subject fragment found in the prompt. It
+// is priced at testRates unless unpriced.
 type fakeModel struct {
-	mu      sync.Mutex
-	answers map[string]string
-	cost    float64
-	calls   []string
+	mu       sync.Mutex
+	answers  map[string]string
+	cost     float64
+	calls    []string
+	unpriced bool
+}
+
+func (m *fakeModel) Rates(context.Context) (triage.Rates, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.unpriced {
+		return triage.Rates{}, nil
+	}
+	return testRates, nil
 }
 
 func (m *fakeModel) Complete(_ context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
@@ -79,11 +93,11 @@ func (m *fakeModel) Complete(_ context.Context, req triage.StructuredRequest) ([
 	for frag, raw := range m.answers {
 		if strings.Contains(subject, frag) {
 			m.calls = append(m.calls, frag)
-			return []byte(raw), triage.Usage{Model: triage.Model, CostUSD: m.cost}, nil
+			return []byte(raw), triage.Usage{Model: testRates.Model, CostUSD: m.cost}, nil
 		}
 	}
 	m.calls = append(m.calls, "?")
-	return []byte(`{"kind":"fyi","confidence":0.9,"topic":{"key":"","title":"","match":null},"facts":[]}`), triage.Usage{Model: triage.Model, CostUSD: m.cost}, nil
+	return []byte(`{"kind":"fyi","confidence":0.9,"topic":{"key":"","title":"","match":null},"facts":[]}`), triage.Usage{Model: testRates.Model, CostUSD: m.cost}, nil
 }
 
 // fakeHome records the home rows the runner writes.
@@ -486,6 +500,32 @@ func TestBackfillIsAsOfSilentAndRunsOnce(t *testing.T) {
 	g.now = g.now.Add(time.Minute)
 	if res := g.step(); res.Triaged != 0 || res.Pings != 0 {
 		t.Fatalf("step after backfill = %+v", res)
+	}
+}
+
+// AN UNPRICED MODEL IS NEVER CALLED: a step leaves the signal untriaged
+// for a later step, and a backfill refuses before it claims or fetches.
+func TestAnUnpricedModelIsRefusedNotEstimatedAsFree(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	g.model.unpriced = true
+	g.model.answers["Uber trip"] = uberJSON
+	g.src.push(mail("m-uber", "Your Sunday morning Uber trip", "Total C$23.40.", nil, t0))
+	if res := g.step(); res.Triaged != 0 || res.SpendUSD != 0 || len(g.model.calls) != 0 {
+		t.Fatalf("unpriced step = %+v, calls %v", res, g.model.calls)
+	}
+	if _, err := g.r.Backfill(ctx, ab.ScopePersonal, ab.SourceGmail, 30, g.now); !errors.Is(err, triage.ErrUnpriced) {
+		t.Fatalf("unpriced backfill: %v", err)
+	}
+	if last, err := g.r.LastBackfill(ctx, ab.ScopePersonal); err != nil || last != nil {
+		t.Fatalf("an unpriced backfill claimed a row: %+v %v", last, err)
+	}
+	g.model.mu.Lock()
+	g.model.unpriced = false
+	g.model.mu.Unlock()
+	g.now = g.now.Add(time.Minute)
+	if res := g.step(); res.Triaged != 1 {
+		t.Fatalf("once priced, the kept signal is triaged: %+v", res)
 	}
 }
 

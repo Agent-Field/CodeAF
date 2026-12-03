@@ -6,9 +6,10 @@
 // spend model calls:
 //
 //	set -a; . ~/.config/secrets/.env.keys; set +a
-//	AFI_PE=1 AFI_PE_LABEL=titles-before go test ./internal/session -run '^TestPromptEval' -count=1 -timeout 30m
+//	AFI_PE=1 AFI_PE_MODEL=<vendor/model> AFI_PE_LABEL=titles-before go test ./internal/session -run '^TestPromptEval' -count=1 -timeout 30m
 //
-// Env: OPENROUTER_API_KEY (read, never written), AFI_PE_LABEL (output folder, default "run"), AFI_PE_OUT (default
+// Env: AFI_PE_MODEL (required: the one model the eval runs, for every role including the judge; the build names
+// none), OPENROUTER_API_KEY (read, never written), AFI_PE_LABEL (output folder, default "run"), AFI_PE_OUT (default
 // ~/work/live-proof-shots/afi-prompts/eval2), AFI_PE_N (runs per scenario, default 3), AFI_PE_BUDGET (USD per test,
 // default 0.5), AFI_PE_PAR (parallel runs, default 6). Every call's model, provider and cost go to ledger.jsonl.
 package prompteval
@@ -17,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,9 +31,6 @@ import (
 	"testing"
 	"time"
 )
-
-// Model is the one model this eval runs, for every role including the judge (owner rule).
-const Model = "deepseek/deepseek-v4.1-flash"
 
 var provider = map[string]any{"order": []string{"Baidu", "DeepInfra", "Wafer"}, "allow_fallbacks": true}
 
@@ -77,6 +76,8 @@ type Request struct {
 
 // Client calls the model and records every call on the ledger.
 type Client struct {
+	// Model is the one model this eval runs, for every role including the judge (owner rule), from AFI_PE_MODEL.
+	Model  string
 	Label  string
 	Out    string
 	N      int
@@ -101,13 +102,17 @@ func Open(t *testing.T) *Client {
 	if key == "" {
 		t.Skip("OPENROUTER_API_KEY is not set")
 	}
+	model := strings.TrimSpace(os.Getenv("AFI_PE_MODEL"))
+	if model == "" {
+		t.Fatal("set AFI_PE_MODEL to the model the prompt eval runs; there is no default")
+	}
 	home, _ := os.UserHomeDir()
 	label := envOr("AFI_PE_LABEL", "run")
 	out := filepath.Join(envOr("AFI_PE_OUT", filepath.Join(home, "work/live-proof-shots/afi-prompts/eval2")), label)
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c := &Client{Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), key: key, budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
+	c := &Client{Model: model, Label: label, Out: out, N: envInt("AFI_PE_N", 3), Par: envInt("AFI_PE_PAR", 6), key: key, budget: envFloat("AFI_PE_BUDGET", 0.5), models: map[string]bool{}}
 	c.post = c.httpPost
 	return c
 }
@@ -136,7 +141,10 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	if over {
 		return Message{}, fmt.Errorf("budget of $%.2f reached", c.budget)
 	}
-	body := map[string]any{"model": Model, "provider": provider, "usage": map[string]any{"include": true}, "messages": r.Messages}
+	if strings.TrimSpace(c.Model) == "" {
+		return Message{}, errors.New("prompteval: no model is configured (AFI_PE_MODEL)")
+	}
+	body := map[string]any{"model": c.Model, "provider": provider, "usage": map[string]any{"include": true}, "messages": r.Messages}
 	if r.MaxTokens > 0 {
 		body["max_tokens"] = r.MaxTokens
 	}
