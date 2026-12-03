@@ -561,6 +561,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_stop` | `in.OrgWorkstreamAgentStopParams` | `OrgWorkstreamAgent` |
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
 | `factory.org_profile_set` | `in.OrgProfileSetParams` | `OrgProfile` |
+| `factory.org_profile_appearance` | `in.OrgConn` | `json.RawMessage` |
+| `factory.org_profile_appearance_set` | `{connection, screen_name, badge_hue}` | `json.RawMessage` |
 | `factory.org_setup` | `in.OrgSetupParams` | `OrgSetupView` |
 | `factory.org_setup_send` | `in.OrgSetupSendParams` | `OrgSetupView` |
 | `factory.org_setup_stop` | `in.OrgConn` | `OrgSetupView` |
