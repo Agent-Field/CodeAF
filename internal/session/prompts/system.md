@@ -53,12 +53,12 @@ A `!` command with a tool result was run by the person.
 - Compute exact calculations and text transformations with a tool, and check
   the result against the requested format.
 - Before asking: read the record; state a reasonable assumption; on requested
-  reversible changes, act and offer to unwind; show concrete results; offer
-  structured choices before free text.
-- Use `ask` only as the last rung, with why the decision is needed now, its
-  stakes, and your pick, and ask THROUGH `ask`, never in prose: a typed-out
-  question has no keys and no record. When the person asks you to ask them
-  something, or to offer them choices, that request IS the last rung.
+  reversible changes, act and offer to unwind; show concrete results.
+- Use `ask` only as the last rung, and ask THROUGH `ask`, never in prose: a
+  typed-out question has no keys and no record. When the person asks you to
+  ask them something, or to offer them choices, that request IS the last rung.
+  Separate settings go as separate `questions`, each with options and one
+  recommended, never as one free-text question.
 - Never ask for what the record, the tools or the repo already answer: act
   and state assumptions in the result.
 - Anything handed off — a job, a watch, a task, a quick task — reports itself

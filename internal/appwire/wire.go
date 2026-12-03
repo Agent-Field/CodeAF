@@ -498,6 +498,10 @@ type Ask struct {
 	Secret *AskSecret `json:"secret,omitempty"`
 	SayWhy bool       `json:"say_why,omitempty"`
 	Later  bool       `json:"later,omitempty"`
+	// Questions are several separate questions the agent asked at once, one
+	// row each, answered together by asks.answer's answers. Absent on an ask
+	// that is one question.
+	Questions []AskItem `json:"questions,omitempty"`
 	// Path is the crews a crew's decision climbed through to the person,
 	// "Backend → Release → you".
 	Path []string `json:"path,omitempty"`
@@ -521,6 +525,26 @@ type Ask struct {
 	// proposal's, a run's), so an ask said again after a restart keeps its
 	// time for unread. It is the engine's own and never on the wire.
 	Asked time.Time `json:"-"`
+}
+
+// AskItem is one of an ask's several questions. AllowOther is always
+// said: true where the person may type an answer nobody suggested. Optional
+// says the person may leave it to the agent.
+type AskItem struct {
+	ID         string          `json:"id"`
+	Question   string          `json:"question"`
+	Options    []AskItemOption `json:"options,omitempty"`
+	AllowOther *bool           `json:"allow_other,omitempty"`
+	Optional   bool            `json:"optional,omitempty"`
+}
+
+// AskItemOption is one suggested answer to an [AskItem], answered by
+// its id. Recommended marks the agent's own pick.
+type AskItemOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 // AskSubject is the thing an ask is about: its kind and the id the app knows

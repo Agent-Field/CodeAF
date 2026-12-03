@@ -360,6 +360,7 @@ func (h *Handler) summarizeAfiAsk(r *http.Request, v Viewer, id string, input af
 	if cache := state.AskContexts[input.Key]; cache.Revision == revision && !cache.Context.GeneratedAt.IsZero() {
 		out = cache.Context
 		out.AskID, out.Cached, out.CostUSD = id, true, 0
+		out.Line = factory.AfiAskLine(out.Line, out.Why)
 		out.Since, out.SinceKnown = input.Since, input.SinceKnown
 		return out, nil
 	}
@@ -408,6 +409,7 @@ func (h *Handler) summarizeAfiAsk(r *http.Request, v Viewer, id string, input af
 		if cache.Revision == revision && !cache.Context.GeneratedAt.IsZero() {
 			out = cache.Context
 			out.AskID, out.Cached, out.CostUSD = id, true, 0
+			out.Line = factory.AfiAskLine(out.Line, out.Why)
 			out.Since, out.SinceKnown = input.Since, input.SinceKnown
 			return errAskContextCached
 		}
@@ -509,34 +511,9 @@ func (h *Handler) checkAfiAskCurrent(r *http.Request, v Viewer, id string, old a
 }
 
 func decodeAfiAskSummary(raw string, options []factory.TaskAskOption, out *factory.AfiAskContext) bool {
-	var summary struct {
-		Happened []string
-		Why      string
-		Outcomes []factory.AfiAskOutcome
+	labels := make([]string, len(options))
+	for i, option := range options {
+		labels[i] = option.Label
 	}
-	if json.Unmarshal([]byte(raw), &summary) != nil || len(summary.Happened) < 2 || len(summary.Happened) > 4 ||
-		strings.TrimSpace(summary.Why) == "" || len(summary.Outcomes) != len(options) {
-		return false
-	}
-	short := func(text string) bool {
-		n := len(strings.Fields(text))
-		return n > 0 && n <= 20
-	}
-	for _, bullet := range summary.Happened {
-		if !short(bullet) {
-			return false
-		}
-	}
-	for i, outcome := range summary.Outcomes {
-		if outcome.Answer != options[i].Label || len(outcome.Effects) == 0 || len(outcome.Effects) > 4 {
-			return false
-		}
-		for _, effect := range outcome.Effects {
-			if !short(effect) {
-				return false
-			}
-		}
-	}
-	out.Happened, out.Why, out.Outcomes = summary.Happened, summary.Why, append([]factory.AfiAskOutcome{}, summary.Outcomes...)
-	return true
+	return factory.DecodeAfiAskSummary(raw, labels, out)
 }

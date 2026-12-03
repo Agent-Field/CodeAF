@@ -762,6 +762,9 @@ type Question struct {
 	// engine would drop (taskpresence.go's law about the presence file's
 	// options, which is the same law one layer up).
 	Options []AnswerOption `json:"options,omitempty"`
+	// Questions are several separate questions asked at once, each with its
+	// own suggested answers (ask_questions.go). Empty on a single question.
+	Questions []AskItem `json:"questions,omitempty"`
 	// Input is what a person may give besides a pick.
 	Input InputShape `json:"input,omitzero"`
 	// Pick is the asker's own answer, or nil where it genuinely has none.
@@ -947,8 +950,11 @@ func (q Question) Check(records []DecisionRecord) error {
 		// the schema's word for a list of things to fill in is right there.
 		// The refusal names the move rather than making it, per the header.
 		return errQuestionChecklistWithoutOptions
-	case q.Ask.needsOptions() && len(q.Options) < 2:
+	case q.Ask.needsOptions() && len(q.Options) < 2 && len(q.Questions) == 0:
 		return errQuestionTooFewOptions
+	}
+	if err := checkAskItems(q.Questions); err != nil {
+		return err
 	}
 	for at, option := range q.Options {
 		if strings.TrimSpace(option.Label) == "" {
@@ -1396,6 +1402,12 @@ func decisionRecordOf(q Question, answer Answer) DecisionRecord {
 	for _, key := range picked {
 		if option, ok := q.Option(key); ok && strings.TrimSpace(option.Label) != "" {
 			labels = append(labels, option.Label)
+		}
+	}
+	// Several questions are recorded one label each, as the asker read them.
+	for _, item := range q.Questions {
+		if value, ok := answer.Answers[item.ID]; ok {
+			labels = append(labels, item.ID+": "+value)
 		}
 	}
 	at := answer.At
