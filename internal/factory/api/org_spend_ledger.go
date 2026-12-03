@@ -2,9 +2,9 @@ package api
 
 // OrgSpendLedger is GET /v1/org/spend/ledger?month=YYYY-MM: the
 // organization's spending for one UTC calendar month, row by row, with its
-// totals by person and by job. The operator and the organization's
-// administrators read everyone's rows (Everyone); anyone else reads only
-// their own. A row from a person's own space names neither its project nor
+// totals by person and by job. The operator reads everyone's rows
+// (Everyone), as only the operator reads what each person's space spends;
+// anyone else reads only their own. A row from a person's own space names neither its project nor
 // its chat: what a space holds stays its person's.
 type OrgSpendLedger struct {
 	Month    string  `json:"month"`
@@ -20,6 +20,13 @@ type OrgSpendLedger struct {
 
 // OrgSpendRowsMost is the most rows one ledger read answers.
 const OrgSpendRowsMost = 500
+
+// The kinds of an [OrgSpendRow].
+const (
+	OrgSpendKindAgent = "agent"
+	OrgSpendKindChat  = "chat"
+	OrgSpendKindJob   = "job"
+)
 
 // OrgSpendRow is one charge. Kind is "agent" (a project agent's turn),
 // "chat" (any other receipt a project or space kept) or "job" (a Factory

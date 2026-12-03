@@ -1006,7 +1006,7 @@ func (h *Handler) postAgentSpend(run AgentTurn, usd float64) {
 	if run.Quote == nil {
 		usd = min(usd, spendOneMostUSD)
 	}
-	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: chatSpendKey(run.Chat), Key: "agent:" + run.Turn}
+	s := store.Spend{At: h.clock().UTC().Format(time.RFC3339Nano), By: run.Asker, USD: usd, Crew: run.CrewID, Chat: chatSpendKey(run.Chat), Key: store.AgentReceiptKey + run.Turn}
 	if _, err := h.config.Store.AddSpend(run.Workstream, s); err != nil {
 		slog.Error("could not post workstream agent spend", "turn", run.Turn, "actual_usd", usd, "error", err)
 		return

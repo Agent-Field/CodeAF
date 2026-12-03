@@ -1746,9 +1746,9 @@ removes a person, their space goes to the heir as one private workstream named
 job?, title?}], more?, people: [{person, name?, usd}], jobs: [{job, title?,
 person?, usd}]}`. `kind` is `agent` (a project agent's turn), `chat` (any other
 receipt) or `job` (a Factory job's spend, in the month its ledger places it,
-under the person whose start it ran on). The operator and administrators read
-everyone's rows (`everyone: true`); anyone else only their own. A row from a
-person's space names neither project nor chat; a job the reader cannot see has
+under the person whose start it ran on). The operator reads everyone's rows
+(`everyone: true`); anyone else, administrators too, only their own. A row from a
+person's space names neither project, chat nor job; a job the reader cannot see has
 no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
 conversation, without steps, notes or proposed cards.

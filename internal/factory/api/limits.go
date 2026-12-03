@@ -28,3 +28,6 @@ type ScopeSpendSplit struct {
 	ChatsUSD float64 `json:"chats_usd"`
 	JobsUSD  float64 `json:"jobs_usd"`
 }
+
+// Total is the month the split adds up to.
+func (s ScopeSpendSplit) Total() float64 { return s.AgentUSD + s.ChatsUSD + s.JobsUSD }

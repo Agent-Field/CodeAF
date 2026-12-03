@@ -912,8 +912,12 @@ func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
 	return usd, err
 }
 
+// AgentReceiptKey is the key a project agent's turn posts its receipt
+// under: AgentReceiptKey + the turn's id.
+const AgentReceiptKey = "agent:"
+
 // ProjectMonthAgentSpend is the part of [Store.ProjectMonthSpend] the
-// project agent's own turns posted (their key is "agent:<turn>").
+// project agent's own turns posted (keyed [AgentReceiptKey]).
 func (st *Store) ProjectMonthAgentSpend(id string, now time.Time) (float64, error) {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
@@ -922,8 +926,8 @@ func (st *Store) ProjectMonthAgentSpend(id string, now time.Time) (float64, erro
 	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var usd float64
-	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND key LIKE 'agent:%' AND at >= ? AND at < ?`,
-		id, start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND key LIKE ? AND at >= ? AND at < ?`,
+		id, AgentReceiptKey+"%", start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
 	return usd, err
 }
 

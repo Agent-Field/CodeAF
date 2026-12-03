@@ -8,11 +8,13 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // orgSpendLedger is GET /v1/org/spend/ledger (D2-S03): the month's spending
-// in the organization by person and by job. The operator and named
-// administrators read everyone's rows; anyone else only their own. It reads
+// in the organization by person and by job. The operator reads everyone's
+// rows (as only the operator reads what each person's space spends, see
+// mySpaceTotals); anyone else, administrators too, only their own. It reads
 // the same receipts the monthly caps count, and each Factory job's spend in
 // the month its ledger places it.
 func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
@@ -30,9 +32,6 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 	}
 	end := start.AddDate(0, 1, 0)
 	everyone := h.isOperator(r)
-	if !everyone {
-		_, everyone = h.roleAdministrator(r)
-	}
 	me := ""
 	if !everyone {
 		who, err := h.callerHandle(r)
@@ -69,13 +68,13 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		if !mine(person) {
 			continue
 		}
-		row := api.OrgSpendRow{At: s.At, Person: person, Kind: "chat", USD: s.USD, Job: s.Job}
-		if strings.HasPrefix(s.Key, "agent:") {
-			row.Kind = "agent"
+		row := api.OrgSpendRow{At: s.At, Person: person, Kind: api.OrgSpendKindChat, USD: s.USD}
+		if strings.HasPrefix(s.Key, store.AgentReceiptKey) {
+			row.Kind = api.OrgSpendKindAgent
 		}
-		// A person's space is theirs: its rows say neither the space nor the chat.
+		// A person's space is theirs: its rows say neither the space, the chat nor the job.
 		if ws, ok := all[s.WS]; ok && !ws.Space {
-			row.Project, row.Chat = ws.ID, s.Chat
+			row.Project, row.Chat, row.Job = ws.ID, s.Chat, s.Job
 		}
 		rows = append(rows, row)
 	}
@@ -85,19 +84,25 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		if !in || !mine(person) {
 			continue
 		}
-		rows = append(rows, api.OrgSpendRow{At: factory.SpentAt(it).UTC().Format(time.RFC3339Nano), Person: person, Kind: "job",
+		rows = append(rows, api.OrgSpendRow{At: factory.SpentAt(it).UTC().Format(time.RFC3339Nano), Person: person, Kind: api.OrgSpendKindJob,
 			USD: usd, Job: it.ID, Title: titles[it.ID], Project: projectOf[it.ID]})
 	}
 	out := api.OrgSpendLedger{Month: start.Format("2006-01"), Everyone: everyone, People: []api.OrgSpendPerson{}, Jobs: []api.OrgSpendJob{}}
 	people, jobs := map[string]float64{}, map[int]*api.OrgSpendJob{}
 	for _, row := range rows {
 		out.SpentUSD += row.USD
-		people[row.Person] += row.USD
+		if row.Person != "" {
+			people[row.Person] += row.USD
+		}
 		if row.Job > 0 {
 			job := jobs[row.Job]
 			if job == nil {
-				job = &api.OrgSpendJob{Job: row.Job, Title: titles[row.Job], Person: row.Person}
+				job = &api.OrgSpendJob{Job: row.Job, Title: titles[row.Job]}
 				jobs[row.Job] = job
+			}
+			// The job's own spend says whose start it ran on; a chat about it does not.
+			if row.Kind == api.OrgSpendKindJob {
+				job.Person = row.Person
 			}
 			job.USD += row.USD
 		}
@@ -106,7 +111,7 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 	nameOf := h.personNames()
 	for person, usd := range people {
 		p := api.OrgSpendPerson{Person: person, USD: roundCents(usd)}
-		if name := nameOf(person); person != "" && name != person {
+		if name := nameOf(person); name != person {
 			p.Name = name
 		}
 		out.People = append(out.People, p)

@@ -13,8 +13,8 @@ import (
 //	factory.org_spend_ledger {connection, month?} -> OrgSpendLedger
 //	  GET /v1/org/spend/ledger?month=YYYY-MM
 //
-// The operator and the organization's administrators read every person's
-// rows; anyone else reads only their own (everyone: false). A row from a
+// The operator reads every person's rows; anyone else, administrators too,
+// reads only their own (everyone: false). A row from a
 // person's own space names neither its project nor its chat.
 
 // FeatureOrgSpendLedger is the hello word for factory.org_spend_ledger.

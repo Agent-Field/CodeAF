@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -101,15 +102,16 @@ func (h *Handler) projectScopeLimit(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	spent := split.AgentUSD + split.ChatsUSD + split.JobsUSD
-	receipt := scopeLimitReceipt(now, ws.Rev, ws.MonthlyLimitUSD, spent, ws.MonthlyAlertThresholds)
-	receipt.Split = &api.ScopeSpendSplit{AgentUSD: roundCents(split.AgentUSD), ChatsUSD: roundCents(split.ChatsUSD), JobsUSD: roundCents(split.JobsUSD)}
+	// The parts are rounded first, so the receipt's spent_usd is exactly their sum.
+	shown := api.ScopeSpendSplit{AgentUSD: roundCents(split.AgentUSD), ChatsUSD: roundCents(split.ChatsUSD), JobsUSD: roundCents(split.JobsUSD)}
+	receipt := scopeLimitReceipt(now, ws.Rev, ws.MonthlyLimitUSD, shown.Total(), ws.MonthlyAlertThresholds)
+	receipt.Split = &shown
 	h.write(w, http.StatusOK, receipt)
 }
 
 func (h *Handler) projectMonthlySpend(ws factory.OrgWorkstream, now time.Time) (float64, error) {
 	split, err := h.projectMonthlySplit(ws, now)
-	return split.AgentUSD + split.ChatsUSD + split.JobsUSD, err
+	return split.Total(), err
 }
 
 // projectMonthlySplit is the project's month as its agent's turns, its
@@ -126,7 +128,7 @@ func (h *Handler) projectMonthlySplit(ws factory.OrgWorkstream, now time.Time) (
 	if err != nil {
 		return split, err
 	}
-	split.AgentUSD, split.ChatsUSD = agent, receipts-agent
+	split.AgentUSD, split.ChatsUSD = agent, math.Max(0, receipts-agent)
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
 	for _, id := range ws.Jobs {
