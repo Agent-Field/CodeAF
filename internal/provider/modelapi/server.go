@@ -84,6 +84,12 @@ type Charge struct {
 	// Late says the charge is a receipt the provider fetched after its call had
 	// already returned — a stream cut before its usage block.
 	Late bool
+	// Quote is the estimate the call was admitted on: its whole input priced
+	// as input and its output allowance priced as output, from the catalog's
+	// published price. Zero when the model has no published price. It is kept
+	// so a bank can set the provider's bill beside it and see a call that cost
+	// more than it was quoted.
+	Quote float64
 }
 
 // Config is one run's API.
@@ -537,6 +543,9 @@ func (s *Server) open(request *call, thread, served, model string) (*record, flo
 	defer s.mu.Unlock()
 	ceiling := s.config.Ceiling
 	reserve := 0.0
+	if quote, known := s.estimate(request, model); known {
+		request.quote = quote
+	}
 	if ceiling > 0 {
 		var known bool
 		reserve, known = s.estimate(request, model)
@@ -726,7 +735,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 	ctx, stop := s.callContext(r.Context())
 	defer stop()
 	out := &reply{w: w, stream: request.stream, id: "gen-" + mustMint(12), created: time.Now().Unix()}
-	bill := &tally{}
+	bill := &tally{quote: request.quote}
 	catch := &catcher{}
 	slot := &provider.ServedEndpoint{}
 	response, err := s.complete(ctx, out, request, model, bill, catch, slot, entry, hold)
@@ -880,7 +889,7 @@ func (s *Server) charge(bill *tally, billed provider.Billed, late bool) {
 	if s.config.Bank != nil {
 		s.config.Bank(Charge{
 			Model: strings.TrimSpace(billed.Model), TokensIn: billed.PromptTokens, TokensOut: billed.CompletionTokens,
-			Cached: billed.CachedTokens, CostUSD: billed.Cost, Spent: spent, Late: late,
+			Cached: billed.CachedTokens, CostUSD: billed.Cost, Spent: spent, Late: late, Quote: bill.quote,
 		})
 	}
 }
@@ -1014,6 +1023,9 @@ type tally struct {
 	cost      float64
 	billed    bool
 	lastModel string
+	// quote is the call's admission estimate (Charge.Quote); set once before
+	// the call goes out and only read after.
+	quote float64
 }
 
 func (t *tally) add(billed provider.Billed) {
