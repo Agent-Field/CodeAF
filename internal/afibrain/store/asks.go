@@ -53,13 +53,13 @@ type Ask struct {
 func (a Ask) Open() bool { return a.ClosedAt == nil && a.AnsweredAt == nil }
 
 // DeriveState is the open state a Topic of kind should be in: waiting on
-// you when an Ask is open or the next step is yours (YourStep) and due within
-// the Lookahead; waiting on others when an @handle owes the next step;
+// you when an Ask is open or the next step is yours and dated within the
+// Lookahead (DueNow); waiting on others when an @handle owes the next step;
 // scheduled when the next step is due later and nobody owes anything now
 // (a step of yours due on a later day included); otherwise active.
 func DeriveState(kind ab.Kind, needsYou bool, next ab.Next, now time.Time) ab.TopicState {
 	switch {
-	case needsYou || YourStep(kind, next) && !Later(kind, next, now):
+	case needsYou || DueNow(kind, next, now):
 		return ab.StateWaitingYou
 	case strings.HasPrefix(next.Owner, "@"):
 		return ab.StateWaitingOthers

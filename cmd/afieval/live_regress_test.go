@@ -17,7 +17,10 @@ import (
 //     quiet hours end, with a rebooking after them, waits (the person's own
 //     quiet hours, and quiet hours that break only when waiting is too late);
 //   - the Dot week: the cancellation pings once and every scripted act
-//     finds the case it acts on, whatever the model keyed it.
+//     finds the case it acts on, whatever the model keyed it;
+//   - the sales week: needs you comes from typed evidence only, so a step
+//     of yours the model left undated ("sign the NDA", "join the sync") or
+//     its needs_you with nothing behind it never fills Needs you.
 func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 	rates := triage.Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}
 	replay := func(t *testing.T, name string) eval.Run {
@@ -49,6 +52,17 @@ func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 		}
 		if len(r.Unplayed) != 0 {
 			t.Errorf("unplayed acts %v", r.Unplayed)
+		}
+	})
+	t.Run("sales-typed-needs.jsonl", func(t *testing.T) {
+		s := eval.Decisions(replay(t, "sales-typed-needs.jsonl"))
+		for _, cp := range s.Checkpoints {
+			for _, k := range cp.Extra {
+				switch k {
+				case "sign:nda-3", "sign:data-processing-addendum-2", "mtg:planning-sync-5":
+					t.Errorf("%s: %s in Needs you with no Ask, dated step or deadline today", cp.Name, k)
+				}
+			}
 		}
 	})
 }

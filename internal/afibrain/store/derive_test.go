@@ -11,7 +11,8 @@ import (
 // talk): until then the thread is scheduled, and after it nothing waits on
 // you either. A step you
 // owe by a time (send the spec) waits on you from its day; before that it is
-// scheduled.
+// scheduled. An undated step of yours is not due today: nothing typed says
+// it needs you now (AFI-ARCHITECTURE §1).
 func TestDeriveStateSchedulesYourAppointments(t *testing.T) {
 	now := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
 	later := now.Add(5 * 24 * time.Hour)
@@ -27,7 +28,8 @@ func TestDeriveStateSchedulesYourAppointments(t *testing.T) {
 		{"your flight later", ab.KindTravel, false, fly, ab.StateScheduled},
 		{"your talk later", ab.KindMeetingPrep, false, fly, ab.StateScheduled},
 		{"your flight with an open ask", ab.KindTravel, true, fly, ab.StateWaitingYou},
-		{"your flight, time unknown", ab.KindTravel, false, ab.Next{Step: "Fly", Owner: ab.OwnerMe}, ab.StateWaitingYou},
+		{"your flight, time unknown", ab.KindTravel, false, ab.Next{Step: "Fly", Owner: ab.OwnerMe}, ab.StateActive},
+		{"a step you owe, undated", ab.KindCommitment, false, ab.Next{Step: "Send the spec", Owner: ab.OwnerMe}, ab.StateActive},
 		{"a commitment you owe on a later day", ab.KindCommitment, false, fly, ab.StateScheduled},
 		{"a commitment you owe today", ab.KindCommitment, false, ab.Next{Step: "Send the spec", Owner: ab.OwnerMe, DueAt: &tonight}, ab.StateWaitingYou},
 		{"a commitment you owe later with an open ask", ab.KindCommitment, true, fly, ab.StateWaitingYou},

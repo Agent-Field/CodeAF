@@ -311,8 +311,9 @@ func TestTodayKeepsYourNextStepWhenItsAskAged(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t)
 	me := ab.ScopePersonal
+	due := r.now.Add(32 * time.Hour) // the day the Ask has aged by
 	a := r.apply(me, Update{Key: "commit:deck", Kind: ab.KindCommitment, Title: "Send the deck",
-		Next: ab.Next{Step: "send the deck", Owner: ab.OwnerMe}, Question: "Use the Q3 version?"})
+		Next: ab.Next{Step: "send the deck", Owner: ab.OwnerMe, DueAt: &due}, Question: "Use the Q3 version?"})
 	r.advance(30 * time.Hour)
 	today, err := r.svc.Today(ctx, me, r.now)
 	if err != nil || !has(ids(today.NeedsYou), a.Topic.ID) || len(today.StillOpen) != 1 {

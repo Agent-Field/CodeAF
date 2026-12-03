@@ -114,8 +114,12 @@ type Disposed struct {
 	Notes       []string
 }
 
-// MaxOptions caps an Ask's options.
-const MaxOptions = 4
+// MaxOptions caps an Ask's options; MinOptions is the fewest that make a
+// choice.
+const (
+	MaxOptions = 4
+	MinOptions = 2
+)
 
 // MatchOverlap is the title/subject token overlap that alone proves a match.
 const MatchOverlap = 0.5
@@ -282,13 +286,17 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
 		}
 	}
-	if d.Question != "" && len(d.Options) == 0 {
-		// An Ask is a question with ready answers. A question with none
-		// is not one, and the needs_you it came with goes too: the
-		// thread's own step, promise and deadline stay, and bring it to
-		// Needs you when they fall due.
-		d.Notes = append(d.Notes, fmt.Sprintf("question %q has no options; cleared", d.Question))
-		d.Question, d.Recommended, d.ClosesOn = "", "", nil
+	if d.Question != "" && len(d.Options) < MinOptions {
+		// An Ask is a choice between ready answers. A question with none,
+		// or with one, is not one, and the needs_you it came with goes
+		// too: the thread's own step, promise and deadline stay, and
+		// bring it to Needs you when they fall due.
+		why := "has no options"
+		if len(d.Options) == 1 {
+			why = "has one answer, not a choice"
+		}
+		d.Notes = append(d.Notes, fmt.Sprintf("question %q %s; cleared", d.Question, why))
+		d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
 		if d.NeedsYou {
 			d.NeedsYou = false
 			d.Notes = append(d.Notes, "needs_you came with that question; cleared")
