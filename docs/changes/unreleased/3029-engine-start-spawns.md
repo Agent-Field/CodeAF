@@ -1,13 +1,12 @@
 ---
 kind: changed
-title: codeaf app starts fewer processes before it says hello and gives its start-up memory back
+title: codeaf reuses the managed furrow capability answer and trims free heap pages after startup
 pr: 3029
 surface: [app, engine]
 invalidates:
-  - "Was true: every codeaf process on a home (the app's engine, the clock, each window's engine) asked the furrow engine eleven questions as eleven process starts, one after another, before it could say whether chats can be moved, and read the whole embedded furrow archive into memory just to find the installed engine. Is true now: a yes is remembered beside the engine under its path, size, modification time and the questions asked (a no is never remembered), a start that has to ask runs the eleven questions at once with the same verdict, and the installed engine is found by streaming the archive's hash, so the engine file keeps the name it always had."
-  - "Was true: the app's engine and the clock held the heap their start-up had grown to for as long as they waited for a person, which was the high-water mark of opening the stores and decoding the model list. Is true now: three seconds after start, once, each hands back what it holds beyond its live heap when that is at least 8 MiB; no ticker runs, and nothing a person can see changes."
+  - "Was true: every process that checked whether furrow could move chats asked up to eleven help questions, and finding the installed engine copied the embedded archive into memory to hash it. Is true now: a successful answer for the managed engine can be reused from a marker beside it at CODEAF_HOME/bin/cells-<stamp>.ok. The app checks while building hello. The clock also checks when it opens the memory store and decides whether to attach the cell ledger. Chat startup and commands that need cell capabilities can also ask. Configured engines are probed once per process. A marker miss uses the original sequential questions and five-second deadline. A short wait delay bounds pipe draining when a help command leaves its output open in a descendant. The archive hash is streamed, preserving the installed filename."
+  - "Was true: the runtime could hold free startup heap pages while the app and clock waited for work. Is true now: three seconds after the app writes hello or the clock finishes startup, each checks once and makes a best-effort release if the runtime still holds at least 8 MiB of free heap pages. Teardown cancels the one-shot timer."
 ---
 
-`scripts/engine-startup-probe.py` measures a start (time to hello, resident memory
-split into anonymous and file-backed, idle CPU, children, goroutines) against a
-throwaway home, so a change to either can be compared on one command.
+`scripts/engine-startup-probe.py` measures time to hello, resident memory,
+idle CPU and child processes using throwaway homes.
