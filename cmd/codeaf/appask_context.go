@@ -18,7 +18,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
-	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -168,7 +167,7 @@ func (b *appBackend) writeAskContext(askID string, in appAskContextInput, source
 // the quote and recorded in this computer's AI spend under afi_ask_context
 // ([factoryQuotedReply]).
 func appAskContextComplete(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error) {
-	ctx = provider.WithConfiguredReasoningEffort(ctx, provider.EffortOff)
+	ctx = afiAskContextEffort(ctx)
 	price.Prompt = max(price.Prompt, price.Input)
 	return factoryQuotedReply(ctx, key, model, "afi_ask_context", appAskContextSystem, input, factory.AfiAskContextMaxTokens, price,
 		func(req *ai.Request) error {
