@@ -108,15 +108,16 @@ sig(at(11,30,9,12), "gmail", "m-rfp", "AI governance RFP: intro", "Rhea Lindqvis
         q="Have @milo ask Rhea for the packet and deadline?", opts=["Yes, ask @milo", "I'll reply"], rec="Yes, ask @milo"),
     label={"topic_key": "rfp:northwind", "needs_you": True, "ask_needed": True})
 U(at(11,30,9,40), "answer", "rfp:northwind", value="Yes, ask @milo")
-# --- the offer (unanswered, expires)
+# --- the offer: news, not a choice. Bulk mail that states a price and when it ends and asks the person nothing;
+# letting it run out costs nothing, so no decision is pending (AFI-ARCHITECTURE §14.5, §14.8). It reaches triage
+# because the person pays for the plan, moves on Monday, and expires Tuesday night.
 sig(at(11,30,10,1), "gmail", "m-lumora", "Cyber Monday: Creator for US$129 your first year", "Creator plan US$129 for the first year, then US$220/year. Ends Tue 1 Dec 11:59 PM ET. You pay US$22/month now.",
     "Lumora <offers@lumora.example>", headers={"List-Unsubscribe": "<mailto:u@lumora.example>"},
     triage=tri("money_offer", "offer:lumora-cm", "Lumora offer", [("current", "US$22/month", None), ("offer", "US$129 first year", None),
         ("then", "US$220/year", None), ("ends_at", "Tue 1 Dec 11:59 PM ET", "2026-12-01T23:59:00-05:00"),
         ("saving", "US$165 if kept 12 months", None), ("recommendation", "switch if you keep Creator 5+ months", None)],
-        needs=True, imp=1, q="Switch Lumora to the US$129 yearly plan?", opts=["Switch", "Stay monthly"], rec="Stay monthly",
-        deadline="2026-12-01T23:59:00-05:00", expires="2026-12-01T23:59:00-05:00"),
-    label={"topic_key": "offer:lumora-cm", "needs_you": True, "ask_needed": True})
+        imp=1, deadline="2026-12-01T23:59:00-05:00", expires="2026-12-01T23:59:00-05:00"),
+    label={"topic_key": "offer:lumora-cm", "needs_you": False})
 # --- refund wait
 sig(at(12,1,9,0), "gmail", "m-ac-refund", "Refund in progress · QXZ7KP", "Your refund of C$640.28 is being processed. Allow 7–10 business days.",
     "Air Canada <refunds@aircanada.example>", thread="t-ac",
@@ -163,7 +164,7 @@ O(at(11,29,13,15), "sun: rebooked", needs_you=[], moving=["booking:QXZ7KP", "tal
   threads={"booking:QXZ7KP": {"state": "open", "title": "Boston trip", "slots": {"outbound": "AC342", "status": "rebooked"},
                               "superseded": {"outbound": ["2:57 PM"]}},
            "talk:hall4": {"state": "open", "title": "Hall 4 talk", "slots": {"start_at": "2:00 PM"}, "superseded": {"start_at": ["2:30 PM"]}}})
-O(at(12,1,9,30), "tue: the offer and the RFP", needs_you=["offer:lumora-cm"], moving=["rfp:northwind", "refund:QXZ7KP"],
+O(at(12,1,9,30), "tue: the offer and the RFP", needs_you=[], moving=["offer:lumora-cm", "rfp:northwind", "refund:QXZ7KP"],
   channels=["money"],
   threads={"rfp:northwind": {"state": "waiting_others", "title": "Northwind RFP"},
            "booking:QXZ7KP": {"state": "open", "slots": {"return": "UA902"}}})
