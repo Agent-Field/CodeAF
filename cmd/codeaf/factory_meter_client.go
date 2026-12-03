@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -121,12 +122,14 @@ func (c *factoryMeterClient) open(ctx context.Context, it factory.Item, step, ta
 }
 
 // settle copies what the nodes spent on the job into its books and ends the
-// grant. It answers the sentence of the limit that capped the job, empty when
-// none did. It runs on its own context: a step that was stopped still owes its
+// grant. It answers the limit that capped the job, nil when none did: the job's
+// own budget as its sentence, which the job's budget stop asks about, and a
+// repo, team or organization cap as a [factory.SpendCapStop], which the floor
+// pauses the job and asks about. It runs on its own context: a step that was stopped still owes its
 // books the money its nodes spent.
-func (c *factoryMeterClient) settle(items *store.Store, job int) string {
+func (c *factoryMeterClient) settle(items *store.Store, job int) error {
 	if c == nil {
-		return ""
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -134,7 +137,7 @@ func (c *factoryMeterClient) settle(items *store.Store, job int) string {
 	grant := fmt.Sprintf("%s/%d", api.FactoryModelAccessPath, job)
 	if err := c.do(ctx, http.MethodGet, grant, nil, &state); err != nil {
 		log.Printf("factory meter: job %d: could not read what its nodes spent: %v", job, err)
-		return ""
+		return nil
 	}
 	if items != nil {
 		if err := items.Update(job, func(it *factory.Item) error {
@@ -152,8 +155,11 @@ func (c *factoryMeterClient) settle(items *store.Store, job int) string {
 	if err := c.do(ctx, http.MethodDelete, grant, nil, nil); err != nil {
 		log.Printf("factory meter: job %d: could not end its model access: %v", job, err)
 	}
-	if state.State == api.FactoryGrantCapped {
-		return state.Words
+	switch {
+	case state.State != api.FactoryGrantCapped:
+		return nil
+	case state.Limit == api.FactoryLimitRepo || state.Limit == api.FactoryLimitTeam || state.Limit == api.FactoryLimitOrg:
+		return factory.SpendCapStop{Limit: state.Limit, Words: state.Words}
 	}
-	return ""
+	return errors.New(state.Words)
 }

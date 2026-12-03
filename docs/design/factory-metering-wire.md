@@ -147,7 +147,11 @@ The team and organization refusals follow the same pattern.
 When the job's own budget is the limit, the runner copies the node spend into
 the job. The job's existing budget stop then asks the person who started it to
 raise the budget or stop the job (`needs you`). When a repo, team or
-organization cap is the limit, the step ends with that cap's sentence.
+organization cap is the limit, the job pauses too: it asks the person who
+started it (`needs you`, a spending limit, question kind `spend_cap`) with the
+cap's sentence and "Carry on once the cap is raised, or stop?". Yes runs the
+step again, quoted against the cap as it then stands; no stops the job. Auto
+never answers it.
 
 ## Runner routes (not for the desk)
 
@@ -162,6 +166,11 @@ use a sign-in.
 - `GET /v1/factory/model-access/{job}` returns
   `{"job","state":"open"|"capped","words","limit","spent_usd","node_spent_usd","budget_usd"}`.
 - `DELETE /v1/factory/model-access/{job}` ends the grant.
+
+The server keeps each grant in the Factory store with its expiry, whether a
+limit capped it, and the hashes of the job accesses minted for it (never the
+accesses). A step that is running when the server restarts keeps its job's
+access. Ending the grant deletes it.
 
 The model address is `/v1/factory/model`. An OpenAI-style client adds
 `/chat/completions`. It accepts a job's own access (`cfj_…`) or a service

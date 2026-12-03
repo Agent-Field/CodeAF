@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,13 +97,16 @@ func TestAMeteredStepRegistersItsGrantAndBooksWhatItsNodeSpent(t *testing.T) {
 	}
 }
 
-// A run the door stopped at a cap ends its step with the cap's own sentence.
+// A run the door stopped at a repo, team or organization cap hands the floor a
+// cap stop with the cap's own sentence, so the job pauses and asks rather than
+// failing its step.
 func TestAStepTheDoorCappedSaysWhichLimit(t *testing.T) {
 	words := "The repository acme/api has reached its monthly Factory cap of $5.00, so its jobs are paused."
-	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Words: words, NodeSpentUSD: 5}}
+	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Limit: api.FactoryLimitRepo, Words: words, NodeSpentUSD: 5}}
 	_, err := meteredStep(t, door, `{"success":false,"summary":"model refused: 402"}`)
-	if err == nil || !strings.Contains(err.Error(), "monthly Factory cap of $5.00") {
-		t.Fatalf("err = %v", err)
+	var stop factory.SpendCapStop
+	if !errors.As(err, &stop) || stop.Limit != api.FactoryLimitRepo || !strings.Contains(stop.Words, "monthly Factory cap of $5.00") {
+		t.Fatalf("err = %#v", err)
 	}
 }
 

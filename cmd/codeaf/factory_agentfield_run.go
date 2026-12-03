@@ -255,8 +255,8 @@ func (r *afRemote) Run(ctx context.Context, job int) (err error) {
 		return err
 	}
 	defer func() {
-		if capped := r.meter.settle(r.items, job); capped != "" && err != nil {
-			err = errors.New(capped)
+		if capped := r.meter.settle(r.items, job); capped != nil && err != nil {
+			err = capped
 		}
 	}()
 	run := it.AgentField
@@ -302,8 +302,8 @@ func (r *afRemote) Step(ctx context.Context, job factoryrun.Job) (factory.StageR
 		return factory.StageResult{}, err
 	}
 	res, err := r.step(ctx, job)
-	if capped := r.meter.settle(r.items, it.ID); capped != "" && err != nil {
-		err = errors.New(capped)
+	if capped := r.meter.settle(r.items, it.ID); capped != nil && err != nil {
+		err = capped
 	}
 	return res, err
 }
