@@ -19,14 +19,15 @@ func receiptLine(merchant, at string) string {
 
 // THE SCRIPTED PERSON CAN ANSWER THE CHANNEL QUESTION: an answer_ask line
 // (here injected through ExtraLines, as the gate does) answers the open
-// channel_create Ask, and the next step makes the channel, so the question
-// no longer sits in Still open.
+// channel_create Ask, and the next step makes the channel. The question is
+// the home chat's (store.HomeAsk): it never becomes a Today row of the
+// thread it is anchored on, aged or not.
 func TestReplayScriptedPersonAnswersTheChannelAsk(t *testing.T) {
 	fixture := strings.Join([]string{
 		receiptLine("Stripe", "2026-11-23T09:12:00-05:00"),
 		receiptLine("AWS", "2026-11-24T09:12:00-05:00"),
 		receiptLine("Figma", "2026-11-26T09:12:00-05:00"),
-		`{"t":"check","at":"2026-11-28T09:00:00-05:00","name":"proposed and aged","expect":{"today_still_open":1}}`,
+		`{"t":"check","at":"2026-11-28T09:00:00-05:00","name":"proposed and aged, not a thread row","expect":{"today_still_open":0}}`,
 		`{"t":"check","at":"2026-11-28T19:00:00-05:00","name":"money made, nothing still open","expect":{"collections":["Expenses"],"today_still_open":0}}`,
 	}, "\n") + "\n"
 	path := filepath.Join(t.TempDir(), "receipts.jsonl")
@@ -70,5 +71,40 @@ func TestReplaySkipsLineKindsItDoesNotKnow(t *testing.T) {
 	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir()})
 	if err != nil || m.Signals != 1 || m.ThreadsOpened != 1 {
 		t.Fatalf("replay %+v %v", m, err)
+	}
+}
+
+// threadLine is a synthetic signal opening a thread of a kind, with its
+// recorded triage.
+func threadLine(kind, name, at string) string {
+	key := kind + ":" + strings.ToLower(name)
+	return fmt.Sprintf(`{"t":"signal","at":%q,"signal":{"source":"gmail","externalId":"m-%s","version":"1","occurredAt":%q,"threadKey":"m-%s","actors":["Ops <ops@%s.example>"],"subject":"%s","body":"%s.","headers":{}},"triage":{"kind":%q,"needs_you":false,"noise":false,"importance":1,"topic":{"key":%q,"title":"%s","match":null},"facts":[{"slot":"status","value":"open","confidence":0.9}],"question":null,"options":[],"recommended":null,"watch_ids":[],"reopen":false,"next":null,"confidence":0.9},"label":{"topic_key":%q}}`,
+		at, name, at, name, strings.ToLower(name), name, name, kind, key, name, key)
+}
+
+// ONE NEW CHANNEL A WEEK COUNTS THE QUESTIONS: a proposal is how Afi opens a
+// channel, so while one is unanswered (or after a "no") no second area is
+// proposed within ChannelEarnEvery.
+func TestAtMostOneChannelProposalAWeek(t *testing.T) {
+	fixture := strings.Join([]string{
+		receiptLine("Stripe", "2026-11-23T09:12:00-05:00"),
+		receiptLine("AWS", "2026-11-23T10:12:00-05:00"),
+		receiptLine("Figma", "2026-11-23T11:12:00-05:00"),
+		threadLine("incident", "Queue", "2026-11-24T09:00:00-05:00"),
+		threadLine("incident", "Search", "2026-11-24T10:00:00-05:00"),
+		threadLine("incident", "Billing", "2026-11-24T11:00:00-05:00"),
+		threadLine("incident", "Ingest", "2026-11-25T11:00:00-05:00"),
+	}, "\n") + "\n"
+	path := filepath.Join(t.TempDir(), "two-areas.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toronto, _ := time.LoadLocation("America/Toronto")
+	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir(), Loc: toronto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Proposed) != 1 {
+		t.Fatalf("proposed %v in two days, want one", m.Proposed)
 	}
 }

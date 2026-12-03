@@ -148,7 +148,10 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 	byTopic := map[string][]store.Ask{}
 	for _, a := range asks {
 		if store.HomeAsk(a.Kind) {
-			continue // the home chat's question, not the thread's
+			// The home chat's question, not its anchor thread's: Today's
+			// rows are threads, so it shows in neither Needs you nor Still
+			// open; it waits in the home chat, where it was asked.
+			continue
 		}
 		byTopic[a.TopicID] = append(byTopic[a.TopicID], a)
 	}

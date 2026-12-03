@@ -12,7 +12,8 @@ import (
 // A channel proposal is a question in the home chat (AFI-ARCHITECTURE §1,
 // "Earning a channel"). It is anchored on a thread the person recognizes,
 // but it is not that thread's question: the thread keeps its own state and
-// stays out of Needs you, before and after the answer.
+// stays out of Needs you and Still open (Today's rows are threads), before
+// and after the answer. The question waits in the home chat.
 func TestAChannelProposalDoesNotMakeItsAnchorNeedYou(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t)
@@ -35,8 +36,8 @@ func TestAChannelProposalDoesNotMakeItsAnchorNeedYou(t *testing.T) {
 		t.Fatalf("the anchor is in Needs you: %v %v", ids(today.NeedsYou), err)
 	}
 	r.advance(30 * time.Hour)
-	if today, _ = r.svc.Today(ctx, me, r.now); len(today.StillOpen) != 0 {
-		t.Fatalf("a home question folded into the thread's Still open: %+v", today.StillOpen)
+	if today, _ = r.svc.Today(ctx, me, r.now); len(today.StillOpen) != 0 || has(ids(today.NeedsYou), a.Topic.ID) {
+		t.Fatalf("an aged proposal became a row of its anchor: %+v %v", today.StillOpen, ids(today.NeedsYou))
 	}
 	if _, err := r.st.AnswerAsk(ctx, me, ask.ID, "Start #events"); err != nil {
 		t.Fatal(err)

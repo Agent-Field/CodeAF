@@ -84,6 +84,13 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	// A proposal is how Afi opens a channel: asking counts toward the one
+	// new channel a week, whatever the answer (or none yet).
+	for _, pr := range props {
+		if at := pr.ProposedAt; !at.IsZero() && (last == nil || at.After(*last)) {
+			last = &at
+		}
+	}
 	// Every name asked about and not accepted competes no more: a "no" (or a
 	// question still open) is never asked again. An accepted name is a
 	// channel, so Earn moves its area's threads there (Existing).
