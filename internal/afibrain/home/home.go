@@ -235,15 +235,7 @@ func NewRow(t ab.Topic, working bool, now time.Time) RowInput {
 		Changed: t.FactRev > t.ShownRev, Superseded: superseded(t)}
 }
 
-func superseded(t ab.Topic) []string {
-	var out []string
-	for _, f := range t.Facts {
-		if !f.Current() && strings.TrimSpace(f.Value) != "" {
-			out = append(out, f.Value)
-		}
-	}
-	return out
-}
+func superseded(t ab.Topic) []string { return voice.StaleValues(t.Facts) }
 
 // Group sorts rows into Needs you (red and gold: red first, then by
 // deadline, undated last), Moving (blue, working, and gray rows that changed
@@ -359,7 +351,7 @@ func title(s string, stale []string) string {
 const MaxRundownWords = 60
 
 // Rundown is the short spoken "What's new?" summary from current titles
-// only: "2 need you: Boston trip, Uber expense. 1 moving: Northwind RFP.
+// only: "2 need you: Boston trip, taxi expense. 1 moving: Northwind RFP.
 // 3 for your info." Each group names at most three threads and counts the
 // rest; a title that would repeat a superseded value is counted, not named.
 func Rundown(rows []RowInput) string {

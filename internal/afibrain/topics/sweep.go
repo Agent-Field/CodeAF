@@ -119,9 +119,9 @@ type TodayView struct {
 	// NeedsYou: threads waiting on the person with an Ask not yet aged (or a
 	// next step that is theirs), best first.
 	NeedsYou []ab.Topic `json:"needsYou"`
-	// Moving: open threads with an unread post. An fyi thread (active:
-	// nobody owes a step) is Moving only while that news is Fresh; after that
-	// it folds into the "for your info" count, so a quiet day stays quiet.
+	// Moving: open threads with an unread post from the last MovingWindow
+	// (what moved today). Older news folds into the "for your info" count,
+	// whatever the thread waits on, so a quiet day stays quiet.
 	Moving []ab.Topic `json:"moving"`
 	// StillOpen: unanswered Asks older than StillOpenAfter, folded.
 	StillOpen []AskRow `json:"stillOpen"`
@@ -147,12 +147,25 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 	}
 	byTopic := map[string][]store.Ask{}
 	for _, a := range asks {
+		if store.HomeAsk(a.Kind) {
+			// The home chat's question, not its anchor thread's: Today's
+			// rows are threads, so it shows in neither Needs you nor Still
+			// open; it waits in the home chat, where it was asked.
+			continue
+		}
 		byTopic[a.TopicID] = append(byTopic[a.TopicID], a)
 	}
 	for _, t := range open {
 		fresh := 0
+		var history []ab.Fact
 		for _, a := range byTopic[t.ID] {
-			if StillOpen(a, now) {
+			if StillOpen(a, now) && history == nil {
+				// An aged Ask may have resurfaced: read the facts' history.
+				if history, err = s.st.FactHistory(ctx, scope, t.ID); err != nil {
+					return v, err
+				}
+			}
+			if StillOpenSince(a, history, now) {
 				v.StillOpen = append(v.StillOpen, AskRow{Ask: a, TopicTitle: t.Title})
 			} else {
 				fresh++
@@ -169,7 +182,7 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 			v.NeedsYou = append(v.NeedsYou, t)
 		case aged:
 			// folded once, in Still open; never listed again in Moving
-		case t.Unread() && (t.State != ab.StateActive || Fresh(t, now)):
+		case t.Unread() && Fresh(t, now):
 			v.Moving = append(v.Moving, t)
 		case Stale(t, now):
 			v.Quiet++

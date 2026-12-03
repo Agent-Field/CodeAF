@@ -121,7 +121,7 @@ func mailRules(sig ab.Signal) RuleVerdict {
 		return RuleVerdict{Reason: ReasonKept, Kind: kind}
 	}
 	// A bot that says it charged an amount sent a receipt, whatever its
-	// subject says ("Your trip with Uber"): money is never dropped. Bulk
+	// subject says ("Your Sunday ride"): money is never dropped. Bulk
 	// and list mail stay dropped; a price in an offer is not a charge.
 	if drop == ReasonBot && charge.MatchString(sig.Body) {
 		return RuleVerdict{Reason: ReasonKept, Kind: ab.KindExpense}

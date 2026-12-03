@@ -22,7 +22,7 @@ const (
 const MaxSignalBody = 8 << 10
 
 // Link is a named pointer to where a signal or fact came from. Label names
-// what it is ("Air Canada cancellation mail"), never "here" or a bare URL.
+// what it is ("the airline's cancellation mail"), never "here" or a bare URL.
 type Link struct {
 	Label  string `json:"label"`
 	Target string `json:"target"`

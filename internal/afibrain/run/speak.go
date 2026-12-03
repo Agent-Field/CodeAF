@@ -28,11 +28,7 @@ func proseContext(ctx context.Context, st *store.Store, scope ab.Scope, topicID 
 	if err != nil {
 		return pc, err
 	}
-	for _, f := range hist {
-		if !f.Current() && f.Value != "" {
-			pc.Superseded = append(pc.Superseded, f.Value)
-		}
-	}
+	pc.Superseded = voice.StaleValues(hist)
 	asks, err := st.AsksOf(ctx, scope, topicID)
 	if err != nil {
 		return pc, err
@@ -68,7 +64,7 @@ func (p *pass) leadIn(ctx context.Context, t ab.Topic, change home.Change, sigID
 }
 
 // recall names the open promise a later signal on the thread connects to,
-// with its due date ("You promised @nadia the Q1 partner deck by Fri 4 Dec;
+// with its due date ("You promised @odile the Q1 partner deck by Fri 4 Dec;
 // it needs you now:"). "" when the thread holds no open promise from another
 // signal.
 func (p *pass) recall(ctx context.Context, t ab.Topic, change home.Change, sigID string) (string, error) {

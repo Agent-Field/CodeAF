@@ -44,13 +44,15 @@ type Update struct {
 	Question    string
 	Options     []string
 	Recommended string
-	ActionType  string
-	Deadline    *time.Time
-	Expires     *time.Time
-	Importance  ab.Importance
-	Next        ab.Next
-	SignalID    string
-	Links       []ab.Link
+	// ClosesOn are the Options that finish the case once chosen.
+	ClosesOn   []string
+	ActionType string
+	Deadline   *time.Time
+	Expires    *time.Time
+	Importance ab.Importance
+	Next       ab.Next
+	SignalID   string
+	Links      []ab.Link
 	// Reopen lets a contradicting signal reopen a RESOLVED Topic with the same
 	// key; otherwise a new Topic follows it.
 	Reopen bool
@@ -82,6 +84,8 @@ type Applied struct {
 	// why a proposed close was refused ("" when none was).
 	Resolved     bool   `json:"resolved,omitempty"`
 	CloseRefused string `json:"closeRefused,omitempty"`
+	// Joined: the update landed on a resolved case and left it resolved.
+	Joined bool `json:"joined,omitempty"`
 }
 
 // Apply puts one update on the right Topic:
@@ -89,8 +93,9 @@ type Applied struct {
 //  1. MatchID, if it exists, is open, is a thread and is in scope;
 //  2. else the open Topic with the key;
 //  3. else a resolved Topic with the key is reopened when Update.Reopen says
-//     so; otherwise a new Topic is created, following the latest terminal one
-//     with that key.
+//     so, and otherwise joined (Applied.Joined: it stays resolved and nothing
+//     else changes); else a new Topic is created, following the latest
+//     terminal (expired or dismissed) one with that key.
 //
 // Then each fact is set (a new value supersedes the old one), the question
 // opens an Ask unless the same one is already open, the next step, deadline,
@@ -126,6 +131,20 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 	if err != nil {
 		return Applied{}, err
 	}
+	if out.Joined {
+		// The case is over: the signal is linked as one of its sources;
+		// its facts, question and next step change nothing the person sees.
+		if len(u.Links) > 0 {
+			if t, err = s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
+				x.Sources = mergeLinks(x.Sources, u.Links)
+				return nil
+			}); err != nil {
+				return Applied{}, err
+			}
+		}
+		out.Topic = t
+		return out, nil
+	}
 	for _, f := range u.Facts {
 		if f.Signal == "" {
 			f.Signal = u.SignalID
@@ -142,6 +161,9 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 			}
 			out.Changes = append(out.Changes, c)
 		}
+	}
+	if t, err = s.settleAsks(ctx, scope, t, out.Changes, now); err != nil {
+		return Applied{}, err
 	}
 	if q := strings.TrimSpace(u.Question); q != "" {
 		ask, err := s.openAskOnce(ctx, scope, t, u, q)
@@ -183,7 +205,13 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 		flagged := u.NeedsYou && !(store.Later(x.Kind, x.Next, now) && store.YourStep(x.Kind, x.Next))
 		x.State = store.DeriveState(x.Kind, flagged || x.NeedsYou > 0, x.Next, now)
 		if u.Resolve {
-			if why := waitsOnYou(*x); why != "" {
+			// A resolving signal that moves the facts on settles the
+			// questions asked before it: the situation ended without you.
+			why := waitsOnYou(*x)
+			if len(out.Changes) > 0 && out.AskOpened == nil && !store.YourStep(x.Kind, x.Next) {
+				why = ""
+			}
+			if why != "" {
 				out.CloseRefused = why
 			} else {
 				x.State, out.Resolved = ab.StateResolved, true
@@ -204,6 +232,36 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 	}
 	out.Topic = t
 	return out, nil
+}
+
+// settleAsks closes the thread's open questions whose recommended choice
+// this update's new facts made true (store.ChoiceCameTrue): events answered
+// them. It returns the thread at its new revision.
+func (s *Service) settleAsks(ctx context.Context, scope ab.Scope, t ab.Topic, changes []Change, now time.Time) (ab.Topic, error) {
+	if len(changes) == 0 {
+		return t, nil
+	}
+	var values []string
+	for _, c := range changes {
+		values = append(values, c.To)
+	}
+	asks, err := s.st.AsksOf(ctx, scope, t.ID)
+	if err != nil {
+		return t, err
+	}
+	for _, a := range asks {
+		if !a.Open() || store.HomeAsk(a.Kind) || !a.OpenedAt.Before(now) || !store.ChoiceCameTrue(a.Recommended, values) {
+			continue
+		}
+		cur, err := s.st.GetTopic(ctx, scope, t.ID)
+		if err != nil {
+			return t, err
+		}
+		if t, err = s.st.SettleAsk(ctx, scope, cur.Rev, a.ID, "settled: "+a.Recommended); err != nil {
+			return t, err
+		}
+	}
+	return t, nil
 }
 
 // waitsOnYou says why a thread can't be resolved by a signal: an open Ask,
@@ -263,6 +321,13 @@ func (s *Service) resolve(ctx context.Context, scope ab.Scope, key string, u Upd
 			}
 			out.Reopened = true
 			return t, nil
+		case err == nil && last.State == ab.StateResolved && last.Class == ab.ClassCase && !(u.NeedsYou && u.Question != "" && len(u.Options) > 0):
+			// Later news on a finished case joins it and leaves it
+			// resolved: only a contradicting signal (Reopen) reopens it.
+			// A new question with its answers is new work, so it opens a
+			// follow-up below.
+			out.Joined = true
+			return last, nil
 		case err == nil:
 			follows = last.ID
 		case !errors.Is(err, store.ErrNotFound):
@@ -302,7 +367,7 @@ func (s *Service) openAskOnce(ctx context.Context, scope ab.Scope, t ab.Topic, u
 		deadline = t.DeadlineAt
 	}
 	a, err := s.st.OpenAsk(ctx, scope, t.Rev, store.Ask{TopicID: t.ID, Question: q, Options: u.Options,
-		Recommended: u.Recommended, ActionType: u.ActionType, DeadlineAt: deadline})
+		Recommended: u.Recommended, ClosesOn: u.ClosesOn, ActionType: u.ActionType, DeadlineAt: deadline})
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/home"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
@@ -252,20 +253,4 @@ func (b *Brain) threadRow(ctx context.Context, scope ab.Scope, id string) (wire.
 
 // supersededValues are the values a thread no longer holds: every value in
 // its history that is not a current value (A → B → A keeps A speakable).
-func supersededValues(history []ab.Fact) []string {
-	cur := map[string]bool{}
-	for _, f := range history {
-		if f.Current() {
-			cur[f.Value] = true
-		}
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, f := range history {
-		if !f.Current() && !cur[f.Value] && !seen[f.Value] && strings.TrimSpace(f.Value) != "" {
-			seen[f.Value] = true
-			out = append(out, f.Value)
-		}
-	}
-	return out
-}
+func supersededValues(history []ab.Fact) []string { return voice.StaleValues(history) }

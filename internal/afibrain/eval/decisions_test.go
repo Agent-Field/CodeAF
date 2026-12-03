@@ -240,3 +240,38 @@ func TestStillOpenRecallIsScoredSeparately(t *testing.T) {
 		t.Fatalf("no Still open wanted: recall %.2f, want 1", s.StillOpenRecall)
 	}
 }
+
+// A change on another thread to the same time is that thread's change: it
+// neither repeats this thread's announcement nor says its old value.
+func TestTheChangeTraitReadsOnlyItsOwnThread(t *testing.T) {
+	r := brainRun(t)
+	r.Checkpoints[1].Home = append(r.Checkpoints[1].Home,
+		home(9, "2026-12-03T09:00:00-05:00", "deck", "Changed: the vendor call moved from 2:00 PM to 4:00 PM."))
+	if got := BrainTraits(r); !got[TraitChange] {
+		t.Fatalf("another thread's change counted against this one: %v", got)
+	}
+}
+
+func home(seq int64, at, thread, lead string) wire.HomeItem {
+	return wire.HomeItem{Seq: seq, At: ts(at), Type: wire.HomeThreadRow, Author: "afi", ThreadID: thread, LeadIn: lead}
+}
+
+// When the slot changes again, the first change is over: the next change
+// line names its value as the from side and that is not a second announcement.
+func TestTheChangeTraitEndsWhenTheSlotChangesAgain(t *testing.T) {
+	r := brainRun(t)
+	r.Checkpoints[1].Home = append(r.Checkpoints[1].Home,
+		home(9, "2026-12-03T09:00:00-05:00", "review", "Changed: the design review moved from 4:00 PM to 5:30 PM."))
+	if got := BrainTraits(r); got[TraitChange] {
+		t.Fatalf("without an end, a later change line re-announces 4:00 PM: %v", got)
+	}
+	for i := range r.Scenario.Oracles {
+		if tr := r.Scenario.Oracles[i].Trait; tr != nil && tr.Name == TraitChange {
+			until := ts("2026-12-03T09:00:00-05:00")
+			tr.Until = &until
+		}
+	}
+	if got := BrainTraits(r); !got[TraitChange] {
+		t.Fatalf("the change after the slot changed again is the next change: %v", got)
+	}
+}
