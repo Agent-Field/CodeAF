@@ -2870,7 +2870,10 @@ are refused. `doc-reply ID THREAD --text T` answers a comment in its own thread 
 what the caller's own reply asks: the comment permission on the canvas, not edit, and a
 thread the caller can read (a comment on a picture try its author has not shared is that
 author's alone). The reply is written as the agent, the canvas is not marked as changed,
-and its other readers' `factory.org_activity` is told `New Canvas reply`.
+and its other readers' `factory.org_activity` is told `New Canvas reply`. The verb has
+its own word, `org_canvas_reply`, in hello and in the organization's `GET /v1/features`
+(where canvas-core runs): a client sends `doc-reply` only when both say it, and an
+older server refuses the verb as not available on the organization's server.
 
 The event `factory.org_changed` `{connection, kind, id}` says a team or workstream
 changed on an organization's server, so a window showing that organization reads it
@@ -2970,8 +2973,9 @@ hue is one the server offers. Each person the server lists then carries `screen_
 and `badge_hue`.
 
 Both the engine hello and an organization's feature list (`factory.features`, `GET
-/v1/features`) advertise `org_activity`, `org_profile_appearance` and
-`org_canvas_command`, each when it serves those methods and routes. A client offers one
+/v1/features`) advertise `org_activity`, `org_profile_appearance`,
+`org_canvas_command`, `org_canvas_reply`, `org_chat_payer` and
+`org_coding_chat_project`, each when it serves those methods and routes. A client offers one
 on a connection when both say the word, because an engine may be attached to an older
 server.
 

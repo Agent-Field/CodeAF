@@ -46,6 +46,14 @@ const FeatureOrgWorkstreamCanvases = "org_workstream_canvases"
 // A server that answers the route lists the same word in GET /v1/features.
 const FeatureOrgCanvasCommand = api.FeatureOrgCanvasCommand
 
+// FeatureOrgCanvasReply is the hello word for `doc-reply` through
+// factory.org_canvas_command: Afi answers a comment on an organization
+// canvas in the comment's own thread. The engine only carries the command
+// line, so the word says this engine knows the verb is worth sending; the
+// organization's server says the same word in GET /v1/features when its door
+// takes it, and an older server refuses the verb as not available.
+const FeatureOrgCanvasReply = api.FeatureOrgCanvasReply
+
 // orgCanvasAnswerMost is the most one canvas answer may be: a whole canvas's
 // snapshot or op log, or one asset, is larger than a workstream.
 const orgCanvasAnswerMost = 64 << 20
@@ -256,6 +264,7 @@ func withFactoryOrgCanvasFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgCanvasWriter)
 		hello = withFeature(hello, FeatureOrgWorkstreamCanvases)
 		hello = withFeature(hello, FeatureOrgCanvasCommand)
+		hello = withFeature(hello, FeatureOrgCanvasReply)
 	}
 	return hello
 }

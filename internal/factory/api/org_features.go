@@ -21,6 +21,12 @@ const (
 	// workstream: POST /v1/workstreams/{id}/canvas/command
 	// (factory.org_canvas_command).
 	FeatureOrgCanvasCommand = "org_canvas_command"
+	// FeatureOrgCanvasReply says that canvas command line takes `doc-reply
+	// ID THREAD --text T`: an agent answers a comment on an organization
+	// canvas in the comment's own thread, with the comment permission. A
+	// server without the word refuses the verb, so a client offers the reply
+	// only when hello and the organization's list both say it.
+	FeatureOrgCanvasReply = "org_canvas_reply"
 	// FeatureOrgChatPayer is who pays for a chat before anyone types: GET
 	// /v1/me/chat-payer (factory.org_chat_payer).
 	FeatureOrgChatPayer = "org_chat_payer"

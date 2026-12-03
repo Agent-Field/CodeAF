@@ -72,7 +72,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if h.CanvasesServed() {
-		out.Features = append(out.Features, api.FeatureOrgCanvasCommand)
+		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply)
 	}
 	h.write(w, http.StatusOK, out)
 }
