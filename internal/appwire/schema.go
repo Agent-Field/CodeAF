@@ -110,7 +110,7 @@ func (g *schemaGen) of(t reflect.Type) map[string]any {
 		if t.Name() == "" {
 			return g.object(t)
 		}
-		name := t.Name()
+		name := schemaName(t)
 		if g.params {
 			name = "in." + name
 		}
@@ -121,6 +121,21 @@ func (g *schemaGen) of(t reflect.Type) map[string]any {
 		return map[string]any{"$ref": "#/$defs/" + name}
 	}
 	return map[string]any{}
+}
+
+// afiBrainPackages is where the Afi brain's shapes live. They reuse short
+// names the wire already has (Ref, Status, Today, Draft), and two packages
+// inside the brain share one (afibrain.Ref and its wire's Ref), so each is
+// defined under its package path: afibrain.Ref, afibrain.wire.Ref.
+const afiBrainPackages = "github.com/Agent-Field/codeaf/internal/afibrain"
+
+// schemaName is a named struct's definition name under $defs.
+func schemaName(t reflect.Type) string {
+	pkg := t.PkgPath()
+	if pkg == afiBrainPackages || strings.HasPrefix(pkg, afiBrainPackages+"/") {
+		return strings.ReplaceAll(strings.TrimPrefix(pkg, "github.com/Agent-Field/codeaf/internal/"), "/", ".") + "." + t.Name()
+	}
+	return t.Name()
 }
 
 // object is a struct's schema: its fields as encoding/json writes them.
