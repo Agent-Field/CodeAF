@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
 const scenario = "../../internal/afibrain/eval/testdata/scenarios/dot-week.jsonl"
@@ -61,9 +62,15 @@ func TestLiveNeedsTheJudgeCompleterAndTheJudgeModelFlag(t *testing.T) {
 	if code := run([]string{"-scenario", scenario, "-live", "-out", t.TempDir()}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "JudgeCompleter") {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
+	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { return nil, nil }
+	defer func() { JudgeCompleter = nil }()
+	if code := run([]string{"-scenario", scenario, "-live", "-out", t.TempDir()}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "BaselineCompleter") {
+		t.Fatalf("live needs the baseline for the 80%% gate: code %d, stderr %q", code, errb.String())
+	}
+	BaselineCompleter = func() (wire.Completer, error) { return nil, nil }
+	defer func() { BaselineCompleter = nil }()
 	var asked string
 	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { asked = model; return nil, os.ErrInvalid }
-	defer func() { JudgeCompleter = nil }()
 	run([]string{"-scenario", scenario, "-live", "-out", t.TempDir()}, &out, &errb)
 	if asked != "amazon/ergo-1.0" {
 		t.Fatalf("the default judge model is amazon/ergo-1.0, got %q", asked)

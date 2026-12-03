@@ -170,7 +170,7 @@ func brainRun(t *testing.T) Run {
 		cp("learning: the third digest is quiet"), cp("anticipation: prep before the 10:00")}
 	cps[0].Home = []wire.HomeItem{home(1, "2026-11-30T09:05:00-05:00", "pixel", "PixelForge's annual offer ends tomorrow; I'd stay monthly."),
 		home(2, "2026-12-02T15:05:00-05:00", "review", "Changed: the design review moved from 2:00 PM to 4:00 PM.")}
-	cps[1].Home = []wire.HomeItem{brief(3, "2026-12-03T08:00:00-05:00", "Design review is at 4:00 PM in Studio B.")}
+	cps[1].Home = []wire.HomeItem{brief(3, "2026-12-03T08:00:00-05:00", "Design review is now at 4:00 PM in Studio B.")}
 	cps[2].Home = []wire.HomeItem{home(4, "2026-12-03T11:05:00-05:00", "trip", "Your planning offsite on Thu 10 Dec clashes with Lisbon. Join remotely?")}
 	cps[3].Home = []wire.HomeItem{home(5, "2026-12-14T09:12:00-05:00", "deck", "Nadia is asking for the Q1 deck you promised for Fri 4 Dec. Send it today?")}
 	cps[5].Home = []wire.HomeItem{home(6, "2026-12-15T16:02:00-05:00", "prep", "Halvorsen sent redlines to review before Wednesday's 10:00 AM.")}

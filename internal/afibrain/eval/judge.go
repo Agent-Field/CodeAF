@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
@@ -50,7 +51,8 @@ type JudgeRequest struct {
 
 // JudgeCompleter is the judge's model seam. Unlike wire.Completer it returns
 // the model id the provider says served the call, so every call is verified.
-// costUSD is the call's price (see JudgeCost).
+// costUSD is the call's price: the adapter computes it from the response's
+// token usage with JudgeCost, so the judge's spend line uses the listed rates.
 type JudgeCompleter interface {
 	Judge(ctx context.Context, req JudgeRequest) (text, servedModel string, costUSD float64, err error)
 }
@@ -258,16 +260,16 @@ func (j *Judge) Pairwise(ctx context.Context, signals []Signal, afiView, baselin
 	if len(signals) > 0 {
 		pre = "Messages so far:\n" + RenderSignals(signals) + "\n\n"
 	}
-	return j.ab(ctx, PairBaseline, pairwiseSystem, pre, afiView, baselineView, 0)
+	return j.compare(ctx, PairBaseline, pairwiseSystem, pre, afiView, baselineView, 0)
 }
 
 // PairwiseTone compares Afi's message with a template variant (terse or
 // verbose) of the same facts, blinded and shuffled.
 func (j *Judge) PairwiseTone(ctx context.Context, kind string, afiText, variant string, at time.Time) (PairwiseResult, error) {
-	return j.ab(ctx, kind, toneABSystem, "", afiText, variant, at.Unix())
+	return j.compare(ctx, kind, toneABSystem, "", afiText, variant, at.Unix())
 }
 
-func (j *Judge) ab(ctx context.Context, kind, system, pre, afi, other string, salt int64) (PairwiseResult, error) {
+func (j *Judge) compare(ctx context.Context, kind, system, pre, afi, other string, salt int64) (PairwiseResult, error) {
 	if j.rng == nil {
 		j.rng = rand.New(rand.NewSource(j.Seed))
 	}
@@ -296,7 +298,8 @@ func (j *Judge) ab(ctx context.Context, kind, system, pre, afi, other string, sa
 }
 
 // Baseline is the plain "summarize my inbox" answer for the same signals, on
-// Afi's own model through its Completer (deepseek/deepseek-v4.1-flash).
+// Afi's own model through its Completer (deepseek/deepseek-v4.1-flash). A
+// wire.Completer prices and reserves each call before it runs.
 func Baseline(ctx context.Context, c wire.Completer, signals []Signal) (string, float64, error) {
 	return c.Text(ctx, wire.TextRequest{Key: "baseline", System: BaselineSystem, User: RenderSignals(signals), MaxTokens: 600})
 }
@@ -526,7 +529,7 @@ func views(rows []wire.ThreadRow) []ThreadRowView {
 	out := make([]ThreadRowView, 0, len(rows))
 	for _, r := range rows {
 		line := r.Title
-		if f := plain(r.Fact); f != "" {
+		if f := ab.Plain(r.Fact); f != "" {
 			line += " — " + f
 		}
 		if r.Channel != nil && r.Channel.Name != "" {
@@ -651,17 +654,17 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 			return finish(err)
 		}
 		pr, err := j.Pairwise(ctx, sigs, RenderView(cp), summary)
-		jr.Pairwise = append(jr.Pairwise, pr)
 		if err != nil {
 			return finish(err)
 		}
+		jr.Pairwise = append(jr.Pairwise, pr)
 	}
 	for _, s := range prose(r) {
 		tone, err := j.JudgeTone(ctx, s.Spoken)
-		jr.Tone = append(jr.Tone, tone)
 		if err != nil {
 			return finish(err)
 		}
+		jr.Tone = append(jr.Tone, tone)
 		cp := checkpointFor(r, s)
 		ids := []string{s.ThreadID}
 		if s.ThreadID == "" {
@@ -676,10 +679,10 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 				continue
 			}
 			pr, err := j.PairwiseTone(ctx, v.kind, s.Text, v.text, s.At)
-			jr.Pairwise = append(jr.Pairwise, pr)
 			if err != nil {
 				return finish(err)
 			}
+			jr.Pairwise = append(jr.Pairwise, pr)
 		}
 	}
 	return finish(nil)

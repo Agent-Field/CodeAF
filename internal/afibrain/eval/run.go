@@ -284,8 +284,6 @@ func register(name string) voice.Register {
 	return voice.Reply
 }
 
-func plain(segs []ab.Segment) string { return ab.Plain(segs) }
-
 // openState reports whether a state is open.
 func openState(s string) bool {
 	switch s {

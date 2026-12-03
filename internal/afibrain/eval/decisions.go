@@ -305,8 +305,8 @@ func Gate(s Scores, vs []Violation) (bool, []string) {
 	if s.ChannelAccuracy < 1 || len(s.Invented) > 0 {
 		fail("channels %.2f, invented %v", s.ChannelAccuracy, s.Invented)
 	}
-	for sid, n := range s.TimeToSurface {
-		if n < 0 {
+	for _, sid := range sortedKeys(s.TimeToSurface) {
+		if n := s.TimeToSurface[sid]; n < 0 {
 			fail("time-to-surface: %s never surfaced", sid)
 		}
 	}

@@ -299,23 +299,21 @@ func (sc *Scenario) PingOK() map[string]bool {
 	return out
 }
 
-// Days is the number of local calendar days the scenario spans.
+// Days is the number of simulated days: distinct local dates that have a
+// signal or an oracle (a scenario may jump weeks between scenes).
 func (sc *Scenario) Days() int {
-	if len(sc.Signals) == 0 {
+	loc := sc.Loc()
+	days := map[string]bool{}
+	for _, s := range sc.Signals {
+		days[s.At.In(loc).Format("2006-01-02")] = true
+	}
+	for _, o := range sc.Oracles {
+		days[o.At.In(loc).Format("2006-01-02")] = true
+	}
+	if len(days) == 0 {
 		return 1
 	}
-	first, last := sc.Signals[0].At, sc.Signals[len(sc.Signals)-1].At
-	for _, o := range sc.Oracles {
-		if o.At.After(last) {
-			last = o.At
-		}
-	}
-	loc := sc.Loc()
-	a := first.In(loc)
-	b := last.In(loc)
-	da := time.Date(a.Year(), a.Month(), a.Day(), 12, 0, 0, 0, time.UTC)
-	db := time.Date(b.Year(), b.Month(), b.Day(), 12, 0, 0, 0, time.UTC)
-	return int(db.Sub(da).Hours()/24) + 1
+	return len(days)
 }
 
 // Validate checks the format: every signal has thread_truth, duplicates and
@@ -324,6 +322,11 @@ func (sc *Scenario) Days() int {
 func (sc *Scenario) Validate() error {
 	var errs []string
 	bad := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
+	if sc.Meta.TZ != "" {
+		if _, err := time.LoadLocation(sc.Meta.TZ); err != nil {
+			bad("meta tz %q: %v", sc.Meta.TZ, err)
+		}
+	}
 	truth := map[string]string{}
 	seen := map[string]ab.Signal{}
 	for _, s := range sc.Signals {

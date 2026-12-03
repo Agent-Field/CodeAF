@@ -42,8 +42,8 @@ var RunFunc func(ctx context.Context, sc *eval.Scenario, opts RunOptions) (eval.
 // returned). nil until the integrator sets it.
 var JudgeCompleter func(model string) (eval.JudgeCompleter, error)
 
-// BaselineCompleter builds the baseline's completer on Afi's model. nil skips
-// the baseline comparison.
+// BaselineCompleter builds the baseline's completer on Afi's model; -live
+// needs it, since the gate requires Afi to beat the baseline.
 var BaselineCompleter func() (wire.Completer, error)
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -84,15 +84,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "afieval: -live needs the judge (JudgeCompleter is nil); nothing was run.")
 			return 2
 		}
+		if BaselineCompleter == nil {
+			fmt.Fprintln(stderr, "afieval: -live needs the baseline on Afi's model (BaselineCompleter is nil) for the 80% gate; nothing was run.")
+			return 2
+		}
 		if judge, err = JudgeCompleter(*judgeModel); err != nil {
 			fmt.Fprintln(stderr, "afieval: judge:", err)
 			return 2
 		}
-		if BaselineCompleter != nil {
-			if base, err = BaselineCompleter(); err != nil {
-				fmt.Fprintln(stderr, "afieval: baseline:", err)
-				return 2
-			}
+		if base, err = BaselineCompleter(); err != nil {
+			fmt.Fprintln(stderr, "afieval: baseline:", err)
+			return 2
 		}
 	}
 	dir := *out

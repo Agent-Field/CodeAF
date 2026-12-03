@@ -102,6 +102,9 @@ func Report(runs []Run, judge ...JudgeRun) string {
 		}
 		p("- Judge: model `%s`, temperature %g, seed %d, %s and %s A/B order, a separate judge prompt (never Afi's), never shown the oracle\n",
 			js.Model, js.Temperature, js.Seed, yes(js.Blinded, "blinded"), yes(js.Shuffled, "shuffled"))
+		if js.Model != JudgeModel {
+			p("- **Warning:** the judge model is not the owner's `%s`; another judge needs the owner's explicit yes\n", JudgeModel)
+		}
 		p("- Judge served model per call: %s\n", strings.Join(sv, ", "))
 		p("- Judge pricing: $%g/M input, $%g/M output; judge spend US$%.4f (separate from Afi's)\n", js.InputPerMUSD, js.OutputPerMUSD, cost)
 		p("- Baseline: plain \"%s\" on `%s`\n", BaselineSystem, js.BaselineModel)
@@ -220,7 +223,14 @@ func Report(runs []Run, judge ...JudgeRun) string {
 	}
 
 	// Failing moments.
+	var ix *index
 	sigs := func(key string) string {
+		if id, ok := strings.CutPrefix(key, "id:"); ok && ix != nil {
+			if ids := ix.signals(id); len(ids) > 0 {
+				return " [" + strings.Join(ids, ", ") + "]"
+			}
+			return ""
+		}
 		var ids []string
 		seen := map[string]bool{}
 		for _, s := range sc.Signals {
@@ -236,7 +246,8 @@ func Report(runs []Run, judge ...JudgeRun) string {
 	}
 	p("\n## Failing moments\n")
 	failed := false
-	for _, rs := range b.Scored {
+	for i, rs := range b.Scored {
+		ix = newIndex(&runs[i])
 		var lines []string
 		for _, v := range rs.Violations {
 			lines = append(lines, fmt.Sprintf("%s %s: %s", v.At.In(sc.Loc()).Format("Mon 2 Jan 15:04"), v.Rule, v.String()[len(v.Rule)+2:]))
@@ -262,8 +273,8 @@ func Report(runs []Run, judge ...JudgeRun) string {
 				lines = append(lines, fmt.Sprintf("%s: not calm, %d rows", cs.Name, cs.Rows))
 			}
 		}
-		for sid, n := range rs.Scores.TimeToSurface {
-			if n < 0 || n > GateTimeToSurface {
+		for _, sid := range sortedKeys(rs.Scores.TimeToSurface) {
+			if n := rs.Scores.TimeToSurface[sid]; n < 0 || n > GateTimeToSurface {
 				lines = append(lines, fmt.Sprintf("time-to-surface %d steps [%s]", n, sid))
 			}
 		}

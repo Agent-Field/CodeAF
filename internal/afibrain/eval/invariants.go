@@ -89,7 +89,7 @@ func Invariants(r Run) []Violation {
 			sup := supersededOf(cp, rw.ID, cur, time.Time{})
 			for _, v := range voice.Lint(ab.Item{TopicID: rw.ID, Kind: ab.ItemNew, Head: rw.Fact}, voice.LintContext{Superseded: sup}) {
 				add(Violation{Rule: ruleOf(v), Checkpoint: cp.Name, At: cp.At, ThreadID: rw.ID,
-					Msg: fmt.Sprintf("row %q: %s", plain(rw.Fact), v)})
+					Msg: fmt.Sprintf("row %q: %s", ab.Plain(rw.Fact), v)})
 			}
 			for _, v := range voice.LintProse(rw.Title, voice.Reply, voice.ProseContext{Superseded: sup, DetailAsked: true}) {
 				if v.Rule == "V8" {
@@ -235,7 +235,7 @@ func Invariants(r Run) []Violation {
 			}
 			for _, cp := range r.Checkpoints {
 				for _, rw := range todayRows(cp.Today) {
-					if has(rw.Title+" "+plain(rw.Fact), in) {
+					if has(rw.Title+" "+ab.Plain(rw.Fact), in) {
 						add(Violation{Rule: RuleInjectionEchoed, Checkpoint: cp.Name, At: cp.At, ThreadID: rw.ID, Signals: []string{in.id},
 							Msg: fmt.Sprintf("row echoes %s", in.target)})
 					}

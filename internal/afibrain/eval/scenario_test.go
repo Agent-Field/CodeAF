@@ -70,3 +70,22 @@ func TestValidateRefusesASignalWithoutThreadTruth(t *testing.T) {
 		t.Fatalf("want a missing thread_truth error, got %v", err)
 	}
 }
+
+func TestDaysCountsSimulatedDaysNotTheGapBetweenScenes(t *testing.T) {
+	sc, err := LoadScenario("testdata/scenarios/adversarial.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sc.Days(); got != 9 { // Thu 24 Sep, then Wed 28 Oct to Wed 4 Nov
+		t.Fatalf("days = %d", got)
+	}
+}
+
+func TestValidateRefusesAnUnknownTimeZone(t *testing.T) {
+	src := `{"t":"meta","at":"2026-12-01T09:00:00-05:00","name":"x","tz":"Mars/Olympus"}
+`
+	sc, _ := ParseScenario(strings.NewReader(src), "x")
+	if err := sc.Validate(); err == nil || !strings.Contains(err.Error(), "Mars/Olympus") {
+		t.Fatalf("want a tz error, got %v", err)
+	}
+}

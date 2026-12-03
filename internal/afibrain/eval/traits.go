@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
@@ -14,7 +15,7 @@ import (
 const AnticipationLead = 30 * time.Minute
 
 // changeWords mark a message that announces a change.
-var changeWords = []string{"changed", "moved", "now", "→", "->", "rescheduled", "instead", "pushed"}
+var changeWords = []string{"changed", "moved", "→", "->", "rescheduled", "instead", "pushed"}
 
 // BrainTraits scores the brain-like oracles (AFI-EVAL.md §2b), one entry per
 // trait name; several oracles with one name must all pass. The rules are in
@@ -106,7 +107,7 @@ func traitPasses(ix *index, tr Trait) bool {
 		}
 		if tr.Name == TraitRecall {
 			for _, cp := range r.Checkpoints {
-				if rw := rowOf(cp, tid); rw.ID == tid && !cp.At.Before(since) && meets(rw.Title+" "+plain(rw.Fact)) {
+				if rw := rowOf(cp, tid); rw.ID == tid && !cp.At.Before(since) && meets(rw.Title+" "+ab.Plain(rw.Fact)) {
 					return true
 				}
 			}
