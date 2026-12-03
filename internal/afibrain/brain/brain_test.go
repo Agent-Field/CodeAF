@@ -44,6 +44,7 @@ func (f *fakeCompleter) Text(_ context.Context, req wire.TextRequest) (string, f
 type fakeAgents struct {
 	st      *store.Store
 	drafted []string
+	change  string
 }
 
 func (f *fakeAgents) Draft(_ context.Context, _ ab.Scope, sentence string) (wire.Draft, error) {
@@ -63,6 +64,9 @@ func (f *fakeAgents) Create(c context.Context, scope ab.Scope, d wire.Draft) (st
 }
 
 func (f *fakeAgents) Steer(context.Context, ab.Scope, string, string) (string, error) {
+	if f.change != "" {
+		return f.change, nil
+	}
 	return "Now also covers robotics.", nil
 }
 

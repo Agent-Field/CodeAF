@@ -15,8 +15,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
-// Deps are what the facade reads and calls. Store and Topics are required;
-// any other may be nil and the calls that need it degrade: Status without a
+// Deps are what the facade reads and calls. Store is required; a nil Topics
+// is made over Store, so the host's AfiDeps fill it field for field
+// (Store, Completer, Agents, Now, Loc, Model). Any other may be nil and the calls that need it degrade: Status without a
 // Meter reports zeros, the agent channel calls return ErrNoAgents, and a
 // reply without a Completer says Afi can't answer right now.
 type Deps struct {
@@ -60,6 +61,9 @@ var ErrNoAgents = errors.New("afibrain: agent channels aren't available here")
 func New(d Deps) *Brain {
 	b := &Brain{st: d.Store, topics: d.Topics, agents: d.Agents, meter: d.Meter, comp: d.Completer,
 		now: d.Now, loc: d.Loc, model: d.Model}
+	if b.topics == nil {
+		b.topics = topics.New(d.Store)
+	}
 	if b.now == nil {
 		b.now = d.Store.Now
 	}

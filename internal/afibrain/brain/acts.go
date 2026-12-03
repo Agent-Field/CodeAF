@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
@@ -180,7 +182,7 @@ func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text strin
 	if err != nil {
 		return wire.ChannelRow{}, "", err
 	}
-	if change = strings.TrimSpace(change); change != "" {
+	if change = updateLine(change); change != "" {
 		if _, err := b.st.AppendPost(ctx, scope, ab.Post{TopicID: c.ID, Author: ab.AuthorAfi, Kind: ab.PostResult,
 			Item: ab.Item{TopicID: c.ID, Kind: ab.ItemResult, Head: []ab.Segment{ab.T(change)}}}); err != nil {
 			return wire.ChannelRow{}, "", err
@@ -189,6 +191,26 @@ func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text strin
 	row, err := b.channelRowByID(ctx, scope, c.ID)
 	return row, change, err
 }
+
+// updateLine keeps a steer change line an Update (voice.LintProse): at most
+// voice.MaxUpdateSentences sentences.
+func updateLine(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if len(voice.LintProse(text, voice.Update, voice.ProseContext{})) == 0 {
+		return text
+	}
+	var out []string
+	for _, m := range sentenceRe.FindAllString(text, -1) {
+		if len(out) == voice.MaxUpdateSentences {
+			break
+		}
+		out = append(out, strings.TrimSpace(m))
+	}
+	return strings.Join(out, " ")
+}
+
+// sentenceRe is one sentence: up to an end mark followed by space or the end.
+var sentenceRe = regexp.MustCompile(`.+?(?:[.!?]+(?:\s+|$)|$)`)
 
 // ThreadAct is afi.thread.act. Every act takes the thread's expected
 // revision. Resolve and dismiss go through the state machine; move takes a

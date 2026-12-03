@@ -28,11 +28,20 @@ const (
 	generalFallback = "Afi can't answer that well right now."
 )
 
-const systemThread = `You are Afi, a personal assistant. Answer the person's message about one thread in plain conversational text, at most 120 words, conclusion first.
+// The voice is a chief of staff's: natural first-person prose with a point
+// of view, warm but brief.
+const voiceRules = `Speak like a trusted chief of staff: natural first-person prose, warm but brief.
+Lead with what matters. Say what you did and what you need from them. Give your view ("I'd take UA902; want me to book it?").
+No recaps of facts they already know, no filler, no read receipts, at most 120 words.
+Never repeat a superseded value, and never re-ask a question already put to them.`
+
+const systemThread = `You are Afi, answering the person about one thread.
+` + voiceRules + `
 Use only the current facts, open asks, recent posts and memory given. Values listed under "Was" are superseded: they are no longer true, so never state or repeat them.
 If something is not in the context, say it is unverified instead of guessing.`
 
-const systemGeneral = `You are Afi, a personal assistant. Answer the person's message in plain conversational text, at most 120 words, conclusion first.
+const systemGeneral = `You are Afi, the person's assistant.
+` + voiceRules + `
 Use only what you are given about them. If something is not known, say so instead of guessing.`
 
 // SlotValue is one current fact of a thread.
@@ -57,6 +66,9 @@ type ContextPack struct {
 	Asks     []string            `json:"asks,omitempty"`
 	Posts    []string            `json:"posts,omitempty"`
 	Memory   []string            `json:"memory,omitempty"`
+	// Asked are every question already put to the person on the thread,
+	// open or answered: a reply never re-asks one.
+	Asked []string `json:"asked,omitempty"`
 }
 
 // Superseded lists every value under Was: the reply lint refuses them.
@@ -166,6 +178,7 @@ func (b *Brain) threadPack(ctx context.Context, scope ab.Scope, t ab.Topic, mess
 		return p, err
 	}
 	for _, a := range asks {
+		p.Asked = append(p.Asked, a.Question)
 		if a.Open() {
 			p.Asks = append(p.Asks, a.Question)
 		}
@@ -195,7 +208,8 @@ func postLine(it ab.Item) string {
 
 // threadFallback is the plain line from current facts used when the model's
 // answer fails the reply lint twice: "Boston trip: needs you. Now: …".
-func threadFallback(t ab.Topic, superseded []string) string {
+func threadFallback(t ab.Topic, pc voice.ProseContext) string {
+	ok := func(line string) bool { return len(voice.LintProse(line, voice.Reply, pc)) == 0 }
 	head := ab.Plain(voice.Fallback(t).Head)
 	line := head
 	if s := ab.Plain(store.ComposeStatus(t)); s != "" {
@@ -205,20 +219,20 @@ func threadFallback(t ab.Topic, superseded []string) string {
 		line += ". Next: " + s
 	}
 	line += "."
-	if len(voice.LintReply(line, superseded, false)) == 0 {
+	if ok(line) {
 		return line
 	}
-	if line = head + "."; len(voice.LintReply(line, superseded, false)) == 0 {
+	if line = head + "."; ok(line) {
 		return line
 	}
 	return UnavailableLine
 }
 
 // complete asks the Completer once, and once more naming the broken rule
-// when the answer fails voice.LintReply; a second failure (or a model
-// error) gives the fallback line. Spend is the Completer's: it is quoted
-// and reserved before it runs.
-func (b *Brain) complete(ctx context.Context, key, system, user string, superseded []string, fallback string) string {
+// when the answer fails the Reply prose gate (voice.LintProse); a second
+// failure (or a model error) gives the fallback line. Spend is the
+// Completer's: it is quoted and reserved before it runs.
+func (b *Brain) complete(ctx context.Context, key, system, user string, pc voice.ProseContext, fallback string) string {
 	if b.comp == nil {
 		return UnavailableLine
 	}
@@ -229,7 +243,7 @@ func (b *Brain) complete(ctx context.Context, key, system, user string, supersed
 			return fallback
 		}
 		text = strings.TrimSpace(text)
-		vs := voice.LintReply(text, superseded, false)
+		vs := voice.LintProse(text, voice.Reply, pc)
 		if text != "" && len(vs) == 0 {
 			return text
 		}
@@ -260,9 +274,9 @@ func (b *Brain) answerThread(ctx context.Context, scope ab.Scope, t ab.Topic, me
 	if err != nil {
 		return "", err
 	}
-	sup := p.Superseded()
+	pc := voice.ProseContext{Superseded: p.Superseded(), Asked: p.Asked}
 	user := p.Prompt(message)
-	return b.complete(ctx, cassetteKey("reply", t.ID, user), systemThread, user, sup, threadFallback(t, sup)), nil
+	return b.complete(ctx, cassetteKey("reply", t.ID, user), systemThread, user, pc, threadFallback(t, pc)), nil
 }
 
 // answerGeneral composes Afi's answer in the home chat with memory only.
@@ -275,7 +289,7 @@ func (b *Brain) answerGeneral(ctx context.Context, scope ab.Scope, message strin
 		return "", err
 	}
 	user := ContextPack{Memory: mem}.Prompt(message)
-	return b.complete(ctx, cassetteKey("home", string(scope), user), systemGeneral, user, nil, generalFallback), nil
+	return b.complete(ctx, cassetteKey("home", string(scope), user), systemGeneral, user, voice.ProseContext{}, generalFallback), nil
 }
 
 // messagePost is one plain conversation post on a thread.

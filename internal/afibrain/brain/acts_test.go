@@ -420,3 +420,37 @@ func TestSetMeterAndSetAgentsBindLate(t *testing.T) {
 		t.Fatalf("draft after SetAgents %+v %v", d, err)
 	}
 }
+
+// The host's AfiDeps carry a Store but no Topic service; New makes one.
+func TestNewFromHostDepsWithoutTopics(t *testing.T) {
+	w := newWorld(t)
+	b := brain.New(brain.Deps{Store: w.st, Completer: w.comp, Now: w.deps().Now, Loc: time.UTC, Model: "flash"})
+	v, err := b.Today(ctx, personal)
+	if err != nil || len(v.NeedsYou) != 1 || v.NeedsYou[0].ID != w.trip.ID {
+		t.Fatalf("today without Deps.Topics %+v %v", v, err)
+	}
+}
+
+// Afi talks like a chief of staff: a reply never re-asks a question already
+// put to the person (P2), and a steer post is an update of at most two
+// sentences.
+func TestReplyNeverReAsksAndSteerPostsAShortUpdate(t *testing.T) {
+	w := newWorld(t)
+	w.comp.replies = []string{"UA902 is your return. Rebook on the new return?", "I'd rebook on UA902 now; I can do it."}
+	posts, err := w.b.ThreadReply(ctx, personal, w.trip.ID, "what now?")
+	if err != nil || ab.Plain(posts[1].Item.Head) != "I'd rebook on UA902 now; I can do it." {
+		t.Fatalf("reply %+v %v", posts, err)
+	}
+	if len(w.comp.reqs) != 2 || !strings.Contains(w.comp.reqs[1].User, "P2") {
+		t.Fatalf("re-ask was not retried: %d requests", len(w.comp.reqs))
+	}
+	w.agents.change = "I added robotics. I dropped crypto. I moved it to 9 am."
+	row, change, err := w.b.ChannelSteer(ctx, personal, w.news.ID, "robotics, no crypto, 9am")
+	if err != nil || change != "I added robotics. I dropped crypto." {
+		t.Fatalf("steer change %q %v", change, err)
+	}
+	posts, _ = w.st.Posts(ctx, personal, row.ID, 0, 0)
+	if len(posts) != 1 || ab.Plain(posts[0].Item.Head) != change {
+		t.Fatalf("steer post %+v", posts)
+	}
+}

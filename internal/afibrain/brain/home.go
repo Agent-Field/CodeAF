@@ -173,7 +173,7 @@ func (b *Brain) WhatsNew(ctx context.Context, scope ab.Scope) ([]wire.HomeItem, 
 		r.Dot, _ = k.homeDot(t)
 		rows = append(rows, r)
 	}
-	text := home.Rundown(rows)
+	text := briefLine(rows)
 	rundown, err := b.st.AppendHomeItem(ctx, scope, chat.ID, store.HomeItem{Type: wire.HomeRundown, Author: ab.AuthorAfi, Text: text})
 	if err != nil {
 		return nil, err
@@ -203,6 +203,21 @@ func (b *Brain) WhatsNew(ctx context.Context, scope ab.Scope) ([]wire.HomeItem, 
 		return nil, err
 	}
 	return out, nil
+}
+
+// briefLine is the rundown, checked as a Brief (voice.LintProse); if it
+// ever fails, the counts alone are said.
+func briefLine(rows []home.RowInput) string {
+	text := home.Rundown(rows)
+	var stale []string
+	for _, r := range rows {
+		stale = append(stale, r.Superseded...)
+	}
+	if len(voice.LintProse(text, voice.Brief, voice.ProseContext{Superseded: stale})) == 0 {
+		return text
+	}
+	needs, moving, fyi := home.Group(rows)
+	return fmt.Sprintf("%d need you, %d moving, %d for your info.", len(needs), len(moving), fyi)
 }
 
 // PostThreadRow re-anchors a thread's live row in the home chat: an earlier
