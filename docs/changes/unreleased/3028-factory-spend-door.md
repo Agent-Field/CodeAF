@@ -1,7 +1,7 @@
 ---
 kind: added
 title: The app reads the Factory ledger, and a monthly cap asks a real question
-pr: 0
+pr: 3028
 surface: [engine]
 invalidates: []
 ---
