@@ -129,6 +129,9 @@ type afRemote struct {
 	// news tells the app a step's transcript grew.
 	news func(file string)
 	now  func() time.Time
+	// meter is the organization's Factory model door, nil for a solo factory
+	// (factory_meter_client.go).
+	meter *factoryMeterClient
 
 	mu        sync.Mutex
 	files     map[string]*afMirror // by execution id
@@ -239,7 +242,7 @@ func (r *afRemote) clock() time.Time {
 }
 
 // Run is Options.Remote.
-func (r *afRemote) Run(ctx context.Context, job int) error {
+func (r *afRemote) Run(ctx context.Context, job int) (err error) {
 	it, err := r.items.Get(job)
 	if err != nil {
 		return err
@@ -248,6 +251,14 @@ func (r *afRemote) Run(ctx context.Context, job int) error {
 	if !ok {
 		return errors.New(factoryrun.NoRemoteWords)
 	}
+	if err := r.meter.open(ctx, it, "run", strings.TrimSpace(it.RunOn)); err != nil {
+		return err
+	}
+	defer func() {
+		if capped := r.meter.settle(r.items, job); capped != "" && err != nil {
+			err = errors.New(capped)
+		}
+	}()
 	run := it.AgentField
 	if run == nil || run.ExecutionID == "" {
 		if it.ModelQuote != nil {
@@ -272,7 +283,32 @@ func (r *afRemote) Run(ctx context.Context, job int) error {
 // step, and ends when the run does — done when it succeeded, the run's own
 // words when it failed. A run this step already started and that has not
 // ended (a restart, a lease taken again) is followed, never started twice.
+//
+// In an organization the step first opens the job's model access at the
+// organization's model door, so what the node spends is the job's and is held
+// to its budget, and after the run books what the node spent into the job and
+// ends the access. A run the door stopped at a limit ends with that limit's
+// own sentence.
 func (r *afRemote) Step(ctx context.Context, job factoryrun.Job) (factory.StageResult, error) {
+	if r.meter == nil {
+		return r.step(ctx, job)
+	}
+	target, _ := factory.AgentFieldTargetWord(firstNonEmpty(job.Stage.Target, job.Stage.Ask))
+	it, err := r.items.Get(job.Item.ID)
+	if err != nil {
+		return factory.StageResult{}, err
+	}
+	if err := r.meter.open(ctx, it, job.Stage.Name, target); err != nil {
+		return factory.StageResult{}, err
+	}
+	res, err := r.step(ctx, job)
+	if capped := r.meter.settle(r.items, it.ID); capped != "" && err != nil {
+		err = errors.New(capped)
+	}
+	return res, err
+}
+
+func (r *afRemote) step(ctx context.Context, job factoryrun.Job) (factory.StageResult, error) {
 	st := job.Stage
 	target, err := factory.AgentFieldTargetWord(firstNonEmpty(st.Target, st.Ask))
 	if err != nil {

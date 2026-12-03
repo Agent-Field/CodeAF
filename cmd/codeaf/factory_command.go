@@ -310,7 +310,16 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			}
 		}
 	}
+	// The Factory's model door is the organization server's too: on when the
+	// operator gave the Factory services their accesses (factory_meter_settings.go).
+	var factoryMeter *serve.FactoryMeterConfig
+	if servedBy == "factory" && !host.appHosted {
+		if factoryMeter, err = factoryMeterSettings(env.Get, os.Getenv(config.APIKeyEnv), home.Dir()); err != nil {
+			return nil, err
+		}
+	}
 	handlerConfig := serve.Config{
+		FactoryMeter:  factoryMeter,
 		GitHubToken:   jobWrites.Token,
 		LoopbackTrust: host.LoopbackTrust,
 
