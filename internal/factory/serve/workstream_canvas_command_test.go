@@ -346,8 +346,27 @@ func TestTheCanvasDoorReadsAsThePersonItAnswers(t *testing.T) {
 	if unread := run("abir", pantry, 200, "marks", cards.ID, "--unread"); strings.Contains(unread, "Too dark for the launch?") || !strings.Contains(unread, "Ready for review") {
 		t.Fatalf("another person's Afi took the unread comments and read %s", unread)
 	}
+	// What the server handed over is handed over once: asked again and again,
+	// another person's Afi is not given the same comment to answer each time.
+	for range 2 {
+		if again := run("abir", pantry, 200, "marks", cards.ID, "--unread"); strings.Contains(again, "Ready for review") || strings.Contains(again, "Too dark for the launch?") {
+			t.Fatalf("the door handed the same unread comment over again: %s", again)
+		}
+	}
+	if all := run("abir", pantry, 200, "marks", cards.ID); !strings.Contains(all, "Ready for review") {
+		t.Fatalf("a comment that was handed over left the canvas's marks: %s", all)
+	}
+	// A comment written since is unread, and is handed over once too.
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "text": "One more note"}, 201, nil)
+	if next := run("abir", pantry, 200, "marks", cards.ID, "--unread"); !strings.Contains(next, "One more note") || strings.Contains(next, "Ready for review") {
+		t.Fatalf("after a new comment the door handed over %s, want the new one alone", next)
+	}
+	// The try's author takes the rest: the comment on the try, which nobody
+	// else could use up, and nothing the server had already handed over.
 	if unread := run("santosh", pantry, 200, "marks", cards.ID, "--unread"); !strings.Contains(unread, "Too dark for the launch?") {
 		t.Fatalf("the comment on the try was used up by someone who was never shown it: %s", unread)
+	} else if strings.Contains(unread, "Ready for review") || strings.Contains(unread, "One more note") {
+		t.Fatalf("a comment already handed over was handed over again: %s", unread)
 	}
 	// Taken by its own reader, it is read: the flag's own behaviour where nothing is hidden.
 	if unread := run("santosh", pantry, 200, "marks", cards.ID, "--unread"); strings.Contains(unread, "Too dark for the launch?") {

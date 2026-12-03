@@ -27,18 +27,46 @@ type scriptedCanvas struct {
 // request is answered {}. While the hold file exists a request waits.
 func newScriptedCanvas(t *testing.T, root string, answers map[string]string) *scriptedCanvas {
 	t.Helper()
+	var cases []scriptedCase
+	for cmd, answer := range answers {
+		cases = append(cases, scriptedCase{has: []string{`"cmd":"` + cmd + `"`}, answer: answer})
+	}
+	return newScriptedCanvasCases(t, root, cases)
+}
+
+// scriptedCase answers a request that holds every string of has, in that
+// order. The first case that fits answers, so a narrower one goes first.
+type scriptedCase struct {
+	has    []string
+	answer string
+}
+
+// newScriptedCanvasCases is a stand-in that also answers the `canvas` command
+// line, which the organization's agent door runs (canvasrpc.CommandAs). An rpc
+// request is matched as it was sent. A command line is matched, and kept in
+// the log, as {"cmd":"cli","argv":"<the words after canvas>","viewer":"<who it
+// was run for>"}, so a test can say what `marks ID` answers and read whether a
+// flag reached the program.
+func newScriptedCanvasCases(t *testing.T, root string, answers []scriptedCase) *scriptedCanvas {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in canvas program is a shell script")
 	}
 	dir := t.TempDir()
 	var cases strings.Builder
-	for cmd, answer := range answers {
-		if strings.ContainsAny(cmd+answer, "'") {
-			t.Fatalf("a scripted answer may not hold a single quote: %s", cmd)
+	for _, c := range answers {
+		if strings.ContainsAny(strings.Join(c.has, "")+c.answer, "'") {
+			t.Fatalf("a scripted answer may not hold a single quote: %v", c.has)
 		}
-		cases.WriteString("  *'\"cmd\":\"" + cmd + "\"'*) printf '%s' '" + answer + "' ;;\n")
+		cases.WriteString("  *")
+		for _, part := range c.has {
+			cases.WriteString("'" + part + "'*")
+		}
+		cases.WriteString(") printf '%s' '" + c.answer + "' ;;\n")
 	}
-	script := "#!/bin/sh\nreq=$(cat)\nprintf '%s\\n' \"$req\" >> '" + filepath.Join(dir, "log") + "'\n" +
+	script := "#!/bin/sh\nreq=$(cat)\n" +
+		"if [ \"$1\" != rpc ]; then shift 2; req=\"{\\\"cmd\\\":\\\"cli\\\",\\\"argv\\\":\\\"$*\\\",\\\"viewer\\\":\\\"$" + canvasrpc.ViewerEnv + "\\\"}\"; fi\n" +
+		"printf '%s\\n' \"$req\" >> '" + filepath.Join(dir, "log") + "'\n" +
 		"while [ -e '" + filepath.Join(dir, "hold") + "' ]; do sleep 0.02; done\n" +
 		"case \"$req\" in\n" + cases.String() + "  *) printf '{}' ;;\nesac\n"
 	bin := filepath.Join(dir, "canvas")

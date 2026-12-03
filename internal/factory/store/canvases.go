@@ -17,6 +17,10 @@ const CanvasesFile = "factory-canvases.json"
 
 const canvasesSchema = `CREATE TABLE IF NOT EXISTS canvas_index (
 	singleton INTEGER PRIMARY KEY CHECK (singleton = 1), doc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS canvas_marks_handed (
+	canvas_id TEXT NOT NULL, mark_id TEXT NOT NULL,
+	PRIMARY KEY (canvas_id, mark_id)
 );`
 
 func (st *Store) CanvasRoot() string {
@@ -117,8 +121,10 @@ func (st *Store) EditCanvases(edit func(factory.OrgCanvases) (bool, error)) (fac
 			// A canvas that is gone is no session's source any more: a row
 			// left here would name something nobody can be given access to.
 			if !kept {
-				if _, err := tx.Exec(`DELETE FROM session_canvases WHERE canvas_id = ?`, id); err != nil {
-					return err
+				for _, q := range []string{`DELETE FROM session_canvases WHERE canvas_id = ?`, `DELETE FROM canvas_marks_handed WHERE canvas_id = ?`} {
+					if _, err := tx.Exec(q, id); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -140,4 +146,66 @@ func (st *Store) RegisterCanvas(c factory.OrgCanvas, row Resource, grant *acl.Gr
 		all[c.ID] = c
 		return putCanvases(tx, all)
 	})
+}
+
+// ── comments handed to the organization's agent ──
+//
+// canvas-core keeps one "read" mark per comment, set when `canvas marks ID
+// --unread` hands the unread comments over. On an organization's canvas that
+// command cannot be run for someone who is not shown every comment: it would
+// mark read the ones they were never handed. Those people's agents are handed
+// the unread comments they are shown by the server instead, and
+// canvas_marks_handed is the server's record of which, so each is handed over
+// once here as it is by canvas-core. A row is dropped when canvas-core itself
+// hands the comment over (it is read there from then on), and with its canvas.
+
+// TakeCanvasMarks records that the marks of a canvas were handed over, and
+// answers the ones that had not been handed over before, in the order given.
+// Two callers that take the same mark at once are answered it once between them.
+func (st *Store) TakeCanvasMarks(canvas string, marks []string) ([]string, error) {
+	var fresh []string
+	err := st.wsTx(func(tx *sql.Tx) error {
+		fresh = fresh[:0]
+		for _, id := range marks {
+			res, err := tx.Exec(`INSERT OR IGNORE INTO canvas_marks_handed (canvas_id, mark_id) VALUES (?, ?)`, canvas, id)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n > 0 {
+				fresh = append(fresh, id)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return fresh, nil
+}
+
+// ForgetCanvasMarks drops the record of the marks of a canvas, and answers the
+// ones that had been handed over.
+func (st *Store) ForgetCanvasMarks(canvas string, marks []string) ([]string, error) {
+	var handed []string
+	err := st.wsTx(func(tx *sql.Tx) error {
+		handed = handed[:0]
+		for _, id := range marks {
+			res, err := tx.Exec(`DELETE FROM canvas_marks_handed WHERE canvas_id = ? AND mark_id = ?`, canvas, id)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n > 0 {
+				handed = append(handed, id)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return handed, nil
 }

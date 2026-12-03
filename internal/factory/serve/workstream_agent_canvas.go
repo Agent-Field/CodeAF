@@ -51,6 +51,14 @@ import (
 //     try its author has neither shared nor used, and what is said under it,
 //     reach nobody else's agent, and `marks --unread` never uses up a comment
 //     the person is not shown.
+//   - AN UNREAD COMMENT IS HANDED OVER ONCE, AND ONLY FROM WHAT THE PERSON IS
+//     SHOWN. `marks --unread` hands the unread comments over and marks them
+//     read, in canvas-core, all of them at once. Where some comment is hidden
+//     from the person that cannot be run, so the server hands over the unread
+//     ones they are shown and keeps its own record of which
+//     (store.TakeCanvasMarks): the next `--unread` no longer answers them,
+//     and the hidden ones stay unread for whoever is shown them
+//     (canvasUnreadOnce).
 
 // canvasAgentVerbs are the commands the agent may run, and where each names
 // its canvas: 1 for `show ID`, 2 for `frame add ID`. "new" and "list" name
@@ -144,10 +152,12 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 	// `marks --unread` takes the unread comments and marks every one of them
 	// read. When some are not this person's to see, taking them would use up
 	// comments their own reader has not been told: the command is run without
-	// the flag instead, and the unread ones the person is shown are answered,
-	// still unread.
+	// the flag instead, and the unread ones the person is shown are answered.
+	// canvas-core still holds those as unread, so the server remembers that
+	// it handed them over (canvasUnreadOnce).
+	unread := verb == "marks" && slices.Contains(args, "--unread")
 	unreadKept := false
-	if verb == "marks" && slices.Contains(args, "--unread") {
+	if unread {
 		hidden, err := d.canvasMarksHidden(ctx, c)
 		if err != nil {
 			return "", err
@@ -171,6 +181,11 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 	}
 	if read {
 		if raw, err = d.canvasViewerScope(ctx, c, args, raw, unreadKept); err != nil {
+			return "", err
+		}
+	}
+	if unread {
+		if raw, err = d.canvasUnreadOnce(c, raw, unreadKept); err != nil {
 			return "", err
 		}
 	}
@@ -304,6 +319,66 @@ func (d *agentDoor) canvasViewerScope(ctx context.Context, c factory.OrgCanvas, 
 		return json.Marshal(withoutCanvasNodes(answer, hidden))
 	}
 	return raw, nil
+}
+
+// canvasUnreadOnce makes `marks --unread` hand each comment over once on a
+// canvas where canvas-core could not be asked to: raw is the unread comments
+// the person is shown.
+//
+// UNREAD IS COUNTED AND CLEARED OVER WHAT THE PERSON IS SHOWN, NEVER MORE.
+// byServer says the command ran without the flag because some comment is
+// hidden from the person, so canvas-core marked nothing read. Answering its
+// unread comments as they stand handed the same ones over on every call: an
+// agent that answers what it is handed replied to one comment turn after
+// turn, until the author of the hidden comment happened to take theirs. The
+// server now records what it hands over and answers only what it had not, so
+// the person's own comments are cleared for them and the hidden ones are left
+// unread for whoever is shown them.
+//
+// Where nothing is hidden canvas-core handed the comments over itself and
+// holds them read from here on. One the server had already handed to somebody
+// is left out of that answer, so no comment is handed over twice, and the
+// server's record of it is dropped: canvas-core's is now the same.
+func (d *agentDoor) canvasUnreadOnce(c factory.OrgCanvas, raw json.RawMessage, byServer bool) (json.RawMessage, error) {
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, errCanvasDoorFailed
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if id, _ := row["id"].(string); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return raw, nil
+	}
+	st := d.h.config.Store
+	var handedBefore map[string]bool
+	if byServer {
+		fresh, err := st.TakeCanvasMarks(c.ID, ids)
+		if err != nil {
+			return nil, canvasDoorFailed(err)
+		}
+		handedBefore = map[string]bool{}
+		for _, id := range ids {
+			handedBefore[id] = !slices.Contains(fresh, id)
+		}
+	} else {
+		handed, err := st.ForgetCanvasMarks(c.ID, ids)
+		if err != nil {
+			return nil, canvasDoorFailed(err)
+		}
+		handedBefore = map[string]bool{}
+		for _, id := range handed {
+			handedBefore[id] = true
+		}
+	}
+	rows = slices.DeleteFunc(rows, func(row map[string]any) bool {
+		id, _ := row["id"].(string)
+		return handedBefore[id]
+	})
+	return json.Marshal(nonNil(rows))
 }
 
 // canvasMarksShown is the ids of the marks on c that the person being
