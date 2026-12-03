@@ -2080,7 +2080,19 @@ An engine whose hello carries `org_access` serves an organization's access polic
 grants on its things. `factory.org_resource {kind, id}` `GET /v1/resources/{kind}/{id}` (hello
 `org_resource`, said beside `org_access` by an engine that has the method) answers one
 resource with the caller's own `my_role` and `my_verbs`; one the caller may not view is
-`not_found`. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
+`not_found`. A hosted chat that read a canvas the caller may not view is `not_found` too, on
+the record, its grants, its people and the resource list, with one exception: its owner, and
+whoever holds manage on it, still manage it. For them the record and the list row carry
+`unavailable: "source_unavailable"` with no `label` and no project as `parent`; the grants and
+the people are listed, a grant can be removed, the chat can be taken out of its project
+(`"project": ""`) and deleted. Everything that reads what the chat holds or shares it further
+(`GET /v1/hosted/sessions/{id}`, its wire and its project, a new grant or its preview, a move
+or a filing into a project, a mention, a shared copy) answers them HTTP 403 with
+`reason: "source_unavailable"` and one sentence that names the kind of thing they can no
+longer open, never which one: `This chat read a canvas you can no longer open, so its
+conversation and files are closed to you. Ask for access to that canvas to open the chat again.
+You can still see and remove who the chat is shared with, or delete it.` The chat is on no chat
+list while that holds. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
 member: `{rev, roles: [{name, verbs}], owner_role, org_role, defaults: {<kind>: {visibility}},
 sharing: {who}, operator: {role, sees_private, may_govern}, agents: {may_create, may_share,
 may_grant, default_scope, scopes?}, chats?: {move_by?, approvals_by?, wake_by?}}` (`chats` is present only when set, and

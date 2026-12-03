@@ -26,7 +26,9 @@ import (
 // NOT GENERIC YET: A page or file keeps the workstream file move route
 // because that route offers Undo. Task sessions stay put.
 func (h *Handler) moveAccessResource(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	// A hosted chat's one filing door (fileHostedChat) says what someone the
+	// source rule closes it to may do, so both routes answer alike.
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}

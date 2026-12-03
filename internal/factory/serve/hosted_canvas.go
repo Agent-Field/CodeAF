@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -503,6 +505,58 @@ func (s *hostedCanvasSources) mayRead(v Viewer, session, owner string) bool {
 // the resource list) ask it, so they answer what the chat's own doors do.
 func (s *hostedCanvasSources) hides(v Viewer, res accessResource) bool {
 	return res.ref.Kind == store.SessionKind && hostedIDForm.MatchString(res.ref.ID) && !s.mayRead(v, res.ref.ID, res.item.Owner.ID)
+}
+
+// ── READING A CHAT IS NOT MANAGING IT ──────────────────────────────────────
+//
+// THE SOURCE RULE PROTECTS WHAT A CHAT HOLDS: its conversation, its files,
+// its title and where it is filed, and what it read. Whoever cannot open
+// every source is refused all of that, the chat's own owner included.
+//
+// WHO THE CHAT IS SHARED WITH IS NOT ITS CONTENT. The chat's owner, and
+// whoever holds manage on it (managesHostedChat), can always
+//
+//   - read its record, which says its owner, its visibility and their own
+//     role, marked [api.ReasonSourceUnavailable] and without a label,
+//   - list its grants and the people who reach it,
+//   - remove a grant, and
+//   - delete it (hostedEnd, which never asked the source rule).
+//
+// A chat keeps running on its owner's sandbox, Git identity and spend, so an
+// owner who lost a source must still be able to take it back from the people
+// it is shared with. Nothing on those routes is read from the chat itself.
+//
+// EVERYTHING ELSE STAYS CLOSED TO THEM AND SAYS WHY: opening the chat, its
+// wire, its project, and any route that would share it further or copy it out
+// (a new grant, a preview of one, a move, a mention, a shared copy) answer 403
+// with hostedSourceClosed and the reason [api.ReasonSourceUnavailable]. The
+// sentence names the kind of thing they can no longer open, never which one.
+// To anyone who does not hold the chat this way it is still no chat at all.
+
+// hostedSourceClosed is what a chat's owner or manager is told on a door the
+// source rule keeps closed to them.
+const hostedSourceClosed = "This chat read a canvas you can no longer open, so its conversation and files are closed to you. " +
+	"Ask for access to that canvas to open the chat again. You can still see and remove who the chat is shared with, or delete it."
+
+// errHostedSourceClosed is hostedSourceClosed as an error, for a door that
+// decides before it answers (fileHostedChat).
+var errHostedSourceClosed = errors.New(hostedSourceClosed)
+
+// managesHostedChat is whether v holds the chat itself: its owner, or someone
+// who holds manage on it. The operator's role is counted as the policy gives
+// it; governing the organization's sharing alone is not holding the chat.
+func managesHostedChat(v Viewer, chat Item) bool {
+	return v.Handle != "" && (v.owns(chat) || can(v, chat, acl.VerbManage))
+}
+
+// hostedSourceRefused answers a chat's door for someone the source rule
+// refuses: why, to whoever holds the chat; no such chat, to anyone else.
+func (h *Handler) hostedSourceRefused(w http.ResponseWriter, v Viewer, chat Item) {
+	if managesHostedChat(v, chat) {
+		h.refuse(w, http.StatusForbidden, hostedSourceClosed, api.ReasonSourceUnavailable, "", nil, "")
+		return
+	}
+	hostedNoSuchChatWrite(w)
 }
 
 func (s *hostedCanvasSources) of(session string) hostedSessionSources {

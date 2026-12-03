@@ -18,7 +18,7 @@ import (
 // grants the policy wrote for itself (source "policy"). A private resource
 // lists only its owner, and, once grants on itself have opened it, those grants.
 func (h *Handler) listAccessGrants(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
@@ -178,7 +178,7 @@ func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
 // removeAccessGrant removes a stored grant. A legacy share is not one: the old
 // share route still owns those, and the refusal names it. NOT GENERIC YET.
 func (h *Handler) removeAccessGrant(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}

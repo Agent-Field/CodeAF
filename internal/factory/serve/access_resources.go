@@ -37,6 +37,9 @@ type accessResource struct {
 	label     string
 	createdBy *acl.Principal
 	createdAt *time.Time
+	// sourceClosed says the resource is a hosted chat whose content the source
+	// rule closes to the reader, who manages it all the same (hosted_canvas.go).
+	sourceClosed bool
 	// added says when each of its own shares was added and by whom, when the
 	// item kept it ("person:<handle>" keys; a workstream's PeopleAdded), so
 	// its history covers shares, not only grants (C2).
@@ -274,8 +277,31 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 
 // findAccessResource resolves the path's resource for a viewer who may view
 // it. Anyone who may not gets 404, never 403, so an id is not a way to learn
-// what exists. Every route under /v1/resources/{kind}/{id} comes through here.
+// what exists. Every route under /v1/resources/{kind}/{id} comes through here
+// or through findAccessResourceToManage.
+//
+// A hosted chat that read a canvas this viewer may not view is no chat to them
+// on its own doors (hosted_canvas.go), so it is no resource here. Its owner or
+// manager is told why instead, because this door would share the chat further
+// or reach what it holds; the routes that only manage who it is shared with
+// ask findAccessResourceToManage.
 func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (accessResource, Viewer, bool) {
+	res, v, ok := h.findAccessResourceToManage(w, r)
+	if ok && res.sourceClosed {
+		h.refuse(w, http.StatusForbidden, hostedSourceClosed, api.ReasonSourceUnavailable, "", nil, "")
+		return accessResource{}, v, false
+	}
+	return res, v, ok
+}
+
+// findAccessResourceToManage is findAccessResource for the routes that read a
+// resource's record or change who it is shared with downward: the record, its
+// grants, its people, the removal of a grant, and the move (whose one filing
+// door decides for a hosted chat). A hosted chat's owner or
+// manager reaches these even when the source rule closes the chat's content to
+// them (READING A CHAT IS NOT MANAGING IT, hosted_canvas.go); the resource then
+// says sourceClosed and carries no label.
+func (h *Handler) findAccessResourceToManage(w http.ResponseWriter, r *http.Request) (accessResource, Viewer, bool) {
 	v, ok := h.accessViewer(w, r)
 	if !ok {
 		return accessResource{}, v, false
@@ -284,11 +310,16 @@ func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (ac
 	if h.failed(w, err) {
 		return accessResource{}, v, false
 	}
-	// A hosted chat that read a canvas this viewer may not view is no chat to
-	// them on its own doors (hosted_canvas.go), so it is no resource here.
-	if !found || !can(v, res.item, acl.VerbView) || h.hostedCanvasSources().hides(v, res) {
+	if !found || !can(v, res.item, acl.VerbView) {
 		h.fail(w, http.StatusNotFound, "resource not found")
 		return accessResource{}, v, false
+	}
+	if h.hostedCanvasSources().hides(v, res) {
+		if !managesHostedChat(v, res.item) {
+			h.fail(w, http.StatusNotFound, "resource not found")
+			return accessResource{}, v, false
+		}
+		res.sourceClosed, res.label = true, ""
 	}
 	return res, v, true
 }
@@ -308,6 +339,9 @@ func accessResourceWire(res accessResource, v Viewer) api.OrgResource {
 	out := api.OrgResource{ResourceRef: res.ref, Label: res.label, Owner: owner,
 		Visibility: visibility, MyRole: p.RoleOf(v.caller(), data, now), MyVerbs: p.Verbs(v.caller(), data, now).List(),
 	}
+	if res.sourceClosed {
+		out.Unavailable = api.ReasonSourceUnavailable
+	}
 	if res.createdBy != nil && res.createdBy.ID != "" {
 		out.CreatedBy = res.createdBy
 	}
@@ -323,14 +357,14 @@ func accessResourceWire(res accessResource, v Viewer) api.OrgResource {
 	// of the chat itself and can see the project. An operator's metadata
 	// access to the chat does not count: where a chat is filed says what it is
 	// about, like its title.
-	if res.project != nil && can(v, *res.project, acl.VerbView) && can(hostedWithoutOperator(v), it, acl.VerbView) {
+	if res.project != nil && !res.sourceClosed && can(v, *res.project, acl.VerbView) && can(hostedWithoutOperator(v), it, acl.VerbView) {
 		out.Parent = &Ref{Kind: ItemWorkstream, ID: res.project.ID}
 	}
 	return out
 }
 
 func (h *Handler) getAccessResource(w http.ResponseWriter, r *http.Request) {
-	if res, v, ok := h.findAccessResource(w, r); ok {
+	if res, v, ok := h.findAccessResourceToManage(w, r); ok {
 		h.write(w, http.StatusOK, accessResourceWire(res, v))
 	}
 }
@@ -357,9 +391,17 @@ func (h *Handler) listAccessResources(w http.ResponseWriter, r *http.Request) {
 	// One read of the canvas index answers the source rule for every chat listed.
 	sources := h.hostedCanvasSources()
 	for _, res := range resources {
-		if can(v, res.item, acl.VerbView) && !sources.hides(v, res) {
-			out.Resources = append(out.Resources, accessResourceWire(res, v))
+		if !can(v, res.item, acl.VerbView) {
+			continue
 		}
+		if sources.hides(v, res) {
+			// Its owner or manager still finds it here, to manage it.
+			if !managesHostedChat(v, res.item) {
+				continue
+			}
+			res.sourceClosed, res.label = true, ""
+		}
+		out.Resources = append(out.Resources, accessResourceWire(res, v))
 	}
 	h.write(w, http.StatusOK, out)
 }

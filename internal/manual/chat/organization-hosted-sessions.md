@@ -9,6 +9,18 @@ A session reads a canvas as everyone who can view the session would. It lists an
 
 The organization checks Canvas access for everyone who can view the session. A source canvas is one the session read: the canvas, one of its frames, or an asset saved from it. A canvas that only appeared by name in a search's results is not a source. People who lose access to a source canvas or join the session later need access to that canvas before they can open the session. That holds for the session's owner too, counting every way they can open the canvas: an operator who still opens it as the operator keeps their own session, though that role opens nobody else's. A source canvas that was deleted asks nothing of anyone: the session stays open to the people it is shared with. A canvas whose project was removed for good is not deleted: it is still its owner's canvas, and people need access to that canvas itself. A session started from a task can bring its linked canvases along in the unsent draft.
 
+## I cannot open my own hosted chat because it read a canvas I can no longer open — what I can still do with it
+
+A session opens only for someone who can open every canvas it read, and that holds for its owner. If a canvas your session read is taken away from you, opening the session answers:
+
+`This chat read a canvas you can no longer open, so its conversation and files are closed to you. Ask for access to that canvas to open the chat again. You can still see and remove who the chat is shared with, or delete it.`
+
+The sentence says a canvas is the reason and never which one. While it holds, the session's conversation, files, title and project are closed to you, and it is on no list of chats. You also cannot share it with anyone new, file it in a project or share a copy of it.
+
+It is still your session, running with your GitHub identity, your files and your spending limits, so you keep control of who else is in it. You, and anyone who holds full on it, can still see who it is shared with, remove any of those people, take it out of its project, stop it and delete it. Ask whoever owns the canvas to share it with you again, and the session opens as before.
+
+Someone the session was only shared with, who cannot open one of its canvases, is told `There is no such chat.`
+
 ## where does my chat run when I use --org — on the organization's server, not on your computer
 
 `codeaf chat --org https://your-organization` opens a chat that runs on a machine the organization keeps, and shows it in your terminal. The folder it works in, its files, its shell, git and every command it runs are there, not on your computer. Your computer only shows the screen and sends what you type.

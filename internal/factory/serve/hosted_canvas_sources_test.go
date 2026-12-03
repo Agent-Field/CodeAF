@@ -665,13 +665,140 @@ func TestTheOwnerIsNotLockedOutOfTheirChatByASourceTheyCanOpen(t *testing.T) {
 	}
 	// Someone else's chat does not open by the operator's role, source included.
 	opens("owner", theirs, http.StatusNotFound, "the operator views the source only as the operator")
-	// An owner who cannot open the source is refused, as before.
-	opens("santosh", theirs, http.StatusNotFound, "the owner lost the source")
+	// An owner who cannot open the source is still refused what the chat
+	// holds, and is told why (403) rather than that there is no such chat.
+	opens("santosh", theirs, http.StatusForbidden, "the owner lost the source")
 
 	// A private canvas is not the operator's to open: their own chat is closed to them too.
 	keep(true)
 	if mayOpenSource("owner") {
 		t.Fatal("the scene needs a private canvas the operator cannot open")
 	}
-	opens("owner", own, http.StatusNotFound, "the owner cannot open the source")
+	opens("owner", own, http.StatusForbidden, "the owner cannot open the source")
+}
+
+// READING A CHAT IS NOT MANAGING IT. The source rule protects what a chat
+// holds: its conversation, its files, what it read. Someone who cannot open
+// every source is refused all of that, the chat's own owner included. Who the
+// chat is shared with is not its content. Its owner, and whoever holds manage
+// on it, can always read its record, list and remove its grants, and delete
+// it. With the rule on every resource route, an owner who lost a source was
+// answered "resource not found" on their own chat's grants while the people
+// it was shared with kept opening and steering it on the owner's sandbox and
+// spend. On the doors that stay closed, they are told why: which kind of
+// thing they can no longer open, never which one.
+func TestAChatsOwnerWhoLostASourceStillManagesWhoItIsSharedWith(t *testing.T) {
+	rig := newHostedRig(t)
+	const source = "cv_0123456789abcdef01234567"
+	share := func(who string) factory.Share { return factory.Share{Kind: "person", ID: who, Role: "view"} }
+	keep := func(shares ...factory.Share) {
+		t.Helper()
+		keepCanvasRecord(t, rig, factory.OrgCanvas{ID: source, Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shares, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	}
+	keep(share("santosh"), share("mia"))
+	project := rig.wsOrg.create(t, "santosh", api.WorkstreamNew{Name: "Checkout"})
+	chat := rig.create(t, "santosh")
+	rig.host.setTitle(chat, "Fix the cart total")
+	if err := rig.st.KeepSessionCanvases(chat, []string{source}); err != nil {
+		t.Fatal(err)
+	}
+	rig.do(t, "santosh", http.MethodPost, hostedSessionsPath+"/"+chat+"/project", -1, map[string]string{"project": project.ID}, http.StatusOK, nil)
+	toMia := hostedGrant(t, rig, "santosh", chat, "mia", "edit")
+	// The operator's account is given full on the chat as a person. The canvas
+	// was never shared with it, so it holds manage on a chat it cannot open.
+	hostedGrant(t, rig, "santosh", chat, "owner", "full")
+	// abir takes the canvas from santosh alone: mia still opens and steers his chat.
+	keep(share("mia"))
+	resource := "/v1/resources/session/" + chat
+	told := func(who, method, path string, body any, status int) string {
+		t.Helper()
+		w := rig.send(who, method, path, body, nil)
+		if w.Code != status {
+			t.Fatalf("%s %s %s: %d %s, want %d", who, method, path, w.Code, w.Body, status)
+		}
+		// No answer about a chat the reader cannot open says which canvas or what the chat is about.
+		if who != "mia" && (strings.Contains(w.Body.String(), source) || strings.Contains(w.Body.String(), "Fix the cart total")) {
+			t.Fatalf("%s %s %s names the source or the chat's title: %s", who, method, path, w.Body)
+		}
+		return w.Body.String()
+	}
+	closed := func(body, door string) {
+		t.Helper()
+		var refusal struct{ Error, Reason string }
+		if err := json.Unmarshal([]byte(body), &refusal); err != nil || refusal.Error != hostedSourceClosed || refusal.Reason != api.ReasonSourceUnavailable {
+			t.Fatalf("%s told the chat's owner %s, want the one sentence that says why and reason %q", door, body, api.ReasonSourceUnavailable)
+		}
+	}
+	if code := rig.send("mia", http.MethodGet, hostedSessionsPath+"/"+chat, nil, nil).Code; code != http.StatusOK {
+		t.Fatalf("the scene needs a reader who still opens the chat: %d", code)
+	}
+
+	// What the chat holds stays closed to its owner, and each door says why.
+	closed(told("santosh", http.MethodGet, hostedSessionsPath+"/"+chat, nil, http.StatusForbidden), "the chat's read")
+	closed(told("santosh", http.MethodGet, hostedSessionsPath+"/"+chat+"/project", nil, http.StatusForbidden), "the project read")
+	if list := told("santosh", http.MethodGet, hostedSessionsPath, nil, http.StatusOK); strings.Contains(list, chat) {
+		t.Fatalf("the chat list, which carries titles, lists a chat its owner cannot open: %s", list)
+	}
+	// Sharing it further, filing it or copying it out is not managing it downward.
+	closed(told("santosh", http.MethodPost, resource+"/grants", personGrant("abir", "view"), http.StatusForbidden), "adding a grant")
+	closed(told("santosh", http.MethodPost, resource+"/grants/preview", personGrant("abir", "view"), http.StatusForbidden), "previewing a grant")
+	other := rig.wsOrg.create(t, "santosh", api.WorkstreamNew{Name: "Billing"})
+	closed(told("santosh", http.MethodPost, resource+"/move", map[string]string{"to": other.ID}, http.StatusForbidden), "moving it")
+	closed(told("santosh", http.MethodPost, hostedSessionsPath+"/"+chat+"/project", map[string]string{"project": other.ID}, http.StatusForbidden), "filing it")
+	closed(told("santosh", http.MethodPost, resource+"/conversation-shares", map[string]any{}, http.StatusForbidden), "sharing a copy")
+	closed(told("santosh", http.MethodPost, resource+"/mentions", map[string]any{}, http.StatusForbidden), "mentioning someone in it")
+
+	// Its record, its grants and its people are his to read.
+	var record api.OrgResource
+	if err := json.Unmarshal([]byte(told("santosh", http.MethodGet, resource, nil, http.StatusOK)), &record); err != nil ||
+		record.Unavailable != api.ReasonSourceUnavailable || record.Label != "" || record.Parent != nil || record.Owner.ID != "santosh" {
+		t.Fatalf("the owner's record of the chat = %+v (%v), want it marked %q with no label and no project", record, err, api.ReasonSourceUnavailable)
+	}
+	if grants := told("santosh", http.MethodGet, resource+"/grants", nil, http.StatusOK); !strings.Contains(grants, toMia.ID) {
+		t.Fatalf("the owner's list of grants leaves out mia's: %s", grants)
+	}
+	if people := told("santosh", http.MethodGet, resource+"/people", nil, http.StatusOK); !strings.Contains(people, "mia") {
+		t.Fatalf("the owner's list of people leaves out mia: %s", people)
+	}
+	var listed api.ResourceList
+	if err := json.Unmarshal([]byte(told("santosh", http.MethodGet, "/v1/resources?kind=session", nil, http.StatusOK)), &listed); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range listed.Resources {
+		if row.ID == chat {
+			found = row.Unavailable == api.ReasonSourceUnavailable && row.Label == ""
+		}
+	}
+	if !found {
+		t.Fatalf("the resource list does not carry the owner's chat marked %q: %+v", api.ReasonSourceUnavailable, listed.Resources)
+	}
+	// A reader who opens the chat reads a plain record.
+	var plain api.OrgResource
+	if err := json.Unmarshal([]byte(told("mia", http.MethodGet, resource, nil, http.StatusOK)), &plain); err != nil || plain.Unavailable != "" {
+		t.Fatalf("a reader who opens the chat reads the record %+v (%v)", plain, err)
+	}
+
+	// Someone who holds manage on the chat and cannot open the source is in the owner's place.
+	closed(told("owner", http.MethodGet, hostedSessionsPath+"/"+chat, nil, http.StatusForbidden), "the chat's read, for a manager")
+	if grants := told("owner", http.MethodGet, resource+"/grants", nil, http.StatusOK); !strings.Contains(grants, toMia.ID) {
+		t.Fatalf("a manager's list of grants leaves out mia's: %s", grants)
+	}
+
+	// He takes the chat out of its project (the project's people no longer
+	// find it there), takes it back from mia, and then deletes it.
+	told("santosh", http.MethodPost, hostedSessionsPath+"/"+chat+"/project", map[string]string{"project": ""}, http.StatusOK)
+	if links, err := rig.st.HostedProjects(); err != nil || links[chat] != "" {
+		t.Fatalf("the chat is still filed in %q (%v)", links[chat], err)
+	}
+	told("santosh", http.MethodDelete, resource+"/grants/"+toMia.ID, nil, http.StatusNoContent)
+	if code := rig.send("mia", http.MethodGet, hostedSessionsPath+"/"+chat, nil, nil).Code; code != http.StatusNotFound {
+		t.Fatalf("after the owner removed her grant mia opening the chat answered %d, want 404", code)
+	}
+	if w := rig.send("santosh", http.MethodDelete, hostedSessionsPath+"/"+chat, nil, nil); w.Code >= 300 {
+		t.Fatalf("the owner deleting the chat answered %d %s", w.Code, w.Body)
+	}
+	if _, kept, err := rig.st.Resource(store.SessionKind, chat); err != nil || kept {
+		t.Fatalf("the chat is still registered after its owner deleted it: %v %v", kept, err)
+	}
 }

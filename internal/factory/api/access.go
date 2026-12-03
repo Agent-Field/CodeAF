@@ -23,7 +23,20 @@ type OrgResource struct {
 	MyVerbs    []string         `json:"my_verbs"`
 	CreatedBy  *AccessPrincipal `json:"created_by,omitempty"`
 	CreatedAt  *time.Time       `json:"created_at,omitempty"`
+	// Unavailable is [ReasonSourceUnavailable] on a hosted chat whose record
+	// the reader may manage and whose content is closed to them. Absent
+	// otherwise.
+	Unavailable string `json:"unavailable,omitempty"`
 }
+
+// ReasonSourceUnavailable is the reason on the 403 that refuses a hosted
+// chat's owner, or someone who holds manage on it, what the chat holds (its
+// conversation, files and project) or sharing it further, because the chat
+// read something they can no longer open. The error says which kind of thing,
+// never which one. They can still read the chat's record, list and remove its
+// grants and delete it. Anyone else who cannot open a source is answered as if
+// the chat did not exist.
+const ReasonSourceUnavailable = "source_unavailable"
 
 type ResourceList struct {
 	Resources []OrgResource `json:"resources"`

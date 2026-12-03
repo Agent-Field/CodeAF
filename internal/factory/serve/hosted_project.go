@@ -86,8 +86,12 @@ func (h *Handler) hostedProjectRead(w http.ResponseWriter, r *http.Request) {
 	// what it is about, like its title, so it travels only with a view of it.
 	// A chat that read a canvas this reader may not view is no chat to them
 	// on any door (hosted_canvas.go), this one included.
-	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) {
 		hostedNoSuchChatWrite(w)
+		return
+	}
+	if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
+		h.hostedSourceRefused(w, v, chat.item)
 		return
 	}
 	links, err := h.config.Store.HostedProjects()
@@ -151,6 +155,10 @@ func (e hostedFileRefusal) Error() string { return e.words }
 
 func (h *Handler) hostedFileFailed(w http.ResponseWriter, err error) bool {
 	var refusal hostedFileRefusal
+	if errors.Is(err, errHostedSourceClosed) {
+		h.refuse(w, http.StatusForbidden, hostedSourceClosed, api.ReasonSourceUnavailable, "", nil, "")
+		return true
+	}
 	if errors.As(err, &refusal) {
 		h.fail(w, refusal.status, refusal.words)
 		return true
@@ -190,6 +198,13 @@ func (h *Handler) fileHostedChat(r *http.Request, v Viewer, chat Item, id, proje
 	var ws factory.OrgWorkstream
 	if !can(hostedWithoutOperator(v), chat, acl.VerbManage) {
 		return ws, hostedFileRefusal{http.StatusForbidden, hostedFileManage}
+	}
+	// Filing a chat shows it to the project's people, which is sharing it
+	// further: someone the source rule closes the chat to may take it out of a
+	// project and may not put it in one (READING A CHAT IS NOT MANAGING IT,
+	// hosted_canvas.go).
+	if project != "" && !h.mayReadHostedCanvasInputs(v, id, chat.Owner.ID) {
+		return ws, errHostedSourceClosed
 	}
 	if project != "" {
 		var err error
