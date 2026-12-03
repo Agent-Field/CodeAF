@@ -242,6 +242,18 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
 		}
 	}
+	if d.Question != "" && len(d.Options) == 0 {
+		// An Ask is a question with ready answers. A question with none
+		// is not one, and needs_you that rested only on it goes too.
+		d.Notes = append(d.Notes, fmt.Sprintf("question %q has no options; cleared", d.Question))
+		d.Question, d.Recommended = "", ""
+		mine := d.Next.Owner == ab.OwnerMe || d.Deadline != nil ||
+			d.Commitment != nil && strings.EqualFold(d.Commitment.By, ab.OwnerMe)
+		if d.NeedsYou && !mine {
+			d.NeedsYou = false
+			d.Notes = append(d.Notes, "needs_you rested only on that question; cleared")
+		}
+	}
 	if r.Close != nil {
 		switch c := strings.ToLower(strings.TrimSpace(*r.Close)); c {
 		case CloseResolved:

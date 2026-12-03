@@ -273,3 +273,24 @@ func TestEstimate(t *testing.T) {
 		t.Fatalf("one triage call = %v, want about $0.000143", per)
 	}
 }
+
+func TestAQuestionWithoutAnswersIsNotAnAsk(t *testing.T) {
+	d := run(t, `{"kind":"travel","needs_you":true,"question":"Anything to do here?","options":[],"facts":[],"confidence":0.8}`,
+		cancelMail(), nil, nil)
+	if d.Question != "" || d.NeedsYou {
+		t.Fatalf("a question with no options stayed an ask: q=%q needs_you=%v", d.Question, d.NeedsYou)
+	}
+	if len(d.Notes) == 0 {
+		t.Fatalf("clearing the question left no note")
+	}
+	d = run(t, `{"kind":"travel","needs_you":true,"question":"Anything to do here?","next":{"step":"call the desk","owner":"me"},"facts":[],"confidence":0.8}`,
+		cancelMail(), nil, nil)
+	if d.Question != "" || !d.NeedsYou {
+		t.Fatalf("a step of yours still needs you: q=%q needs_you=%v", d.Question, d.NeedsYou)
+	}
+	d = run(t, `{"kind":"travel","needs_you":true,"question":"Rebook on the later train?","options":["Yes","No"],"facts":[],"confidence":0.8}`,
+		cancelMail(), nil, nil)
+	if d.Question == "" || !d.NeedsYou {
+		t.Fatalf("a real ask was cleared: q=%q needs_you=%v", d.Question, d.NeedsYou)
+	}
+}
