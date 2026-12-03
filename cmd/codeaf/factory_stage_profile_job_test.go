@@ -21,6 +21,7 @@ import (
 )
 
 func TestUnreadableStageJobKeepsConfigReason(t *testing.T) {
+	needWholeFence(t)
 	testUnreadableStageJobKeepsConfigReason(t, false)
 }
 

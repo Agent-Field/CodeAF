@@ -202,6 +202,7 @@ func TestFactoryCommandStepRetryAfterOutOfAttempts(t *testing.T) {
 // waiting at the gate. Write must call its model before lease recovery, and
 // the replacement must ask for approval again without reporting a Stop.
 func TestFactoryStepRerunFromApproveGate(t *testing.T) {
+	needWholeFence(t)
 	for _, slots := range []string{"", "2", "1"} {
 		name := slots
 		if name == "" {
