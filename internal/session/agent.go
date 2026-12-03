@@ -3181,7 +3181,7 @@ func (a *Agent) Close() (saveErr error) {
 		default:
 			// A capture seat must see the stopped worker's final transcript.
 			// Other seats keep their existing deferred journal close.
-			if _, saves := a.config.seat().(procexec.Drainer); !saves {
+			if !procexec.Captures(a.config.seat()) {
 				a.finishCloseWhenStopped()
 				return nil
 			}
