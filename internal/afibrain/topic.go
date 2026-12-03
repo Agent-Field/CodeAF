@@ -43,6 +43,30 @@ type CollectRule struct {
 	AutomationID string `json:"automationId,omitempty"`
 	// Post makes a "yours" collection post a digest on a schedule.
 	Post *PostRule `json:"post,omitempty"`
+	// Agent is set on an agent channel ("+ New channel"): the drafted job.
+	Agent *AgentJob `json:"agent,omitempty"`
+}
+
+// Agent channel jobs.
+const (
+	JobWatch = "watch"
+	JobPost  = "post"
+	JobWork  = "work"
+)
+
+// AgentJob is what an agent channel does; it is a real Automation underneath
+// (trust ladder, budget, run history). The channel header shows
+// Job · Sources · Next run · Trust · Spend from it.
+type AgentJob struct {
+	Sentence     string   `json:"sentence"` // what you asked for, verbatim
+	Job          string   `json:"job"`      // watch | post | work
+	Summary      string   `json:"summary"`  // one line: "AI news, 5 items"
+	Sources      []string `json:"sources"`  // connected sources only
+	Missing      []string `json:"missing,omitempty"`
+	Schedule     string   `json:"schedule,omitempty"`
+	MayAlone     []string `json:"mayAlone,omitempty"` // action types it may do without asking
+	BudgetUSD    float64  `json:"budgetUsd"`          // monthly
+	AutomationID string   `json:"automationId,omitempty"`
 }
 
 // PostRule is a scheduled post Automation: "AI news every weekday at 8, 5 items".
@@ -52,18 +76,27 @@ type PostRule struct {
 	Count    int    `json:"count,omitempty"`
 }
 
-// Collection origins.
+// Collection (channel) origins: auto (earned from threads) or agent (made
+// with "+ New channel": a real Automation that works inside the channel).
 const (
 	OriginAuto  = "auto"
-	OriginYours = "yours"
+	OriginAgent = "agent"
+	OriginYours = OriginAgent
 )
 
-// AutoCollectAfter is how many cases of one kind (within AutoCollectWindow)
-// make Afi open a standing collection for that kind.
+// Channel rules (owner, option C): a channel is earned by ChannelEarnAfter
+// unplaced threads sharing an area within ChannelEarnWindow; Afi opens at
+// most one a ChannelEarnEvery and keeps at most MaxAutoChannels. A channel
+// with no post for QuietAfter folds into "N quiet".
 const (
-	AutoCollectAfter  = 3
-	AutoCollectWindow = 30 * 24 * time.Hour
-	QuietAfter        = 7 * 24 * time.Hour
+	ChannelEarnAfter  = 3
+	ChannelEarnWindow = 30 * 24 * time.Hour
+	ChannelEarnEvery  = 7 * 24 * time.Hour
+	MaxAutoChannels   = 8
+	QuietAfter        = 30 * 24 * time.Hour
+	// Deprecated names kept for the first wave's code.
+	AutoCollectAfter  = ChannelEarnAfter
+	AutoCollectWindow = ChannelEarnWindow
 )
 
 // Post authors and kinds: a Topic's stream (the channel page).
@@ -178,7 +211,10 @@ type Topic struct {
 	Pinned bool `json:"pinned,omitempty"`
 	// Rule is a collection's membership rule; nil for a case.
 	Rule *CollectRule `json:"rule,omitempty"`
-	// Collections are the Pinned Topics this case belongs to (many-to-many).
+	// Channel is the one collection a thread (case) lives in; "" means it
+	// lives only in the home chat, which is the catch-all.
+	Channel string `json:"channel,omitempty"`
+	// Collections is kept for reads of the member table; a case has at most one.
 	Collections []string `json:"collections,omitempty"`
 	// ClosedAt is when the Topic entered a terminal state.
 	ClosedAt *time.Time `json:"closedAt,omitempty"`

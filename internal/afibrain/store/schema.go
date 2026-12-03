@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS topics (
   archived_at INTEGER NOT NULL DEFAULT 0,
   chat_id     TEXT NOT NULL DEFAULT '',
   started_from TEXT NOT NULL DEFAULT '',
+  channel     TEXT NOT NULL DEFAULT '',
+  name        TEXT NOT NULL DEFAULT '',
   origin      TEXT NOT NULL DEFAULT '',
   seen_seq    INTEGER NOT NULL DEFAULT 0,
   muted       INTEGER NOT NULL DEFAULT 0,
@@ -77,6 +79,9 @@ CREATE TABLE IF NOT EXISTS topics (
   rev         INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS topics_scope_state ON topics(scope, state, archived_at);
+CREATE INDEX IF NOT EXISTS topics_channel ON topics(scope, channel);
+-- Channel names (collections) are unique per scope.
+CREATE UNIQUE INDEX IF NOT EXISTS topics_channel_name ON topics(scope, name) WHERE class = 'collection' AND name <> '';
 -- One OPEN case per (scope, key); a terminal topic's key may be reused by a
 -- new topic that "follows" it.
 CREATE UNIQUE INDEX IF NOT EXISTS topics_open_key ON topics(scope, key)
@@ -113,6 +118,46 @@ CREATE TABLE IF NOT EXISTS topic_posts (
   item     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS topic_posts_topic ON topic_posts(topic_id, seq);
+
+CREATE TABLE IF NOT EXISTS home_chats (
+  id         TEXT PRIMARY KEY,
+  scope      TEXT NOT NULL,
+  owner      TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE (scope, owner)
+);
+
+CREATE TABLE IF NOT EXISTS home_items (
+  seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id         TEXT NOT NULL REFERENCES home_chats(id) ON DELETE CASCADE,
+  at              INTEGER NOT NULL,
+  type            TEXT NOT NULL,
+  author          TEXT NOT NULL DEFAULT '',
+  text            TEXT NOT NULL DEFAULT '',
+  lead_in         TEXT NOT NULL DEFAULT '',
+  topic_id        TEXT NOT NULL DEFAULT '',
+  quoted_topic_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS home_items_chat ON home_items(chat_id, seq);
+
+CREATE TABLE IF NOT EXISTS live_cards (
+  chat_id  TEXT NOT NULL REFERENCES home_chats(id) ON DELETE CASCADE,
+  topic_id TEXT NOT NULL,
+  item_seq INTEGER NOT NULL,
+  discussed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_id, topic_id)
+);
+
+CREATE TABLE IF NOT EXISTS backfills (
+  scope       TEXT NOT NULL,
+  source      TEXT NOT NULL,
+  started_at  INTEGER NOT NULL,
+  finished_at INTEGER NOT NULL DEFAULT 0,
+  days_covered INTEGER NOT NULL DEFAULT 0,
+  signals     INTEGER NOT NULL DEFAULT 0,
+  spend_usd   REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (scope, source)
+);
 
 CREATE TABLE IF NOT EXISTS asks (
   id            TEXT PRIMARY KEY,
