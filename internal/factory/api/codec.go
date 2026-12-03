@@ -1034,8 +1034,11 @@ func fromClaim(c factory.Claim) Claim {
 		carried := c.Carried
 		out.Carried = &carried
 	}
-	if c.Evidence != "" || c.Medium != "" {
+	if c.Evidence != "" || c.Medium != "" || len(c.Files) > 0 {
 		out.Evidence = &Evidence{Kind: c.Medium, Ref: c.Evidence}
+		for _, f := range c.Files {
+			out.Evidence.Files = append(out.Evidence.Files, EvidenceFile{ID: f.ID, Name: f.Name, Media: f.Media, Size: f.Size, Width: f.Width, Height: f.Height})
+		}
 	}
 	return out
 }
@@ -1047,6 +1050,9 @@ func toClaim(c Claim) factory.Claim {
 	}
 	if c.Evidence != nil {
 		out.Medium, out.Evidence = c.Evidence.Kind, c.Evidence.Ref
+		for _, f := range c.Evidence.Files {
+			out.Files = append(out.Files, factory.ClaimFile{ID: f.ID, Name: f.Name, Media: f.Media, Size: f.Size, Width: f.Width, Height: f.Height})
+		}
 	}
 	return out
 }

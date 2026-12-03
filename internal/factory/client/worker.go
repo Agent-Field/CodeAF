@@ -366,6 +366,42 @@ func (w *WorkerClient) sendWith(ctx context.Context, method, path, bearer string
 	return resp.StatusCode, json.Unmarshal(raw, out)
 }
 
+// PutClaimFile hands the factory one claim file's bytes for the lease's job,
+// named by their sha256 ([factory.ClaimFile.ID]). It is sent before the report
+// that names the file, which a factory keeps only with bytes it holds.
+func (w *WorkerClient) PutClaimFile(ctx context.Context, lease, id string, data []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.base+leasePath(lease, "claim-files/"+url.PathEscape(id)), bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Accept", "application/json")
+	if w.credential != "" {
+		req.Header.Set("Authorization", "Bearer "+w.credential)
+	}
+	resp, err := w.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return ErrNotAttached
+	case resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:
+		if resp.Header.Get(api.LeaseWithdrawnHeader) == "1" {
+			return ErrLeaseWithdrawn
+		}
+		if resp.Header.Get(api.LeaseStoppedHeader) == "1" {
+			return ErrLeaseStopped
+		}
+		return ErrLeaseGone
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		return refusal(sentence(raw), resp.StatusCode)
+	}
+	return nil
+}
+
 // Recover reconciles one retained report under the server's durable receipt.
 // It is independent of a stale lease's report URL; the server checks ownership,
 // current round and head before accepting any saved work or spending.

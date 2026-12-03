@@ -53,3 +53,18 @@ func (b *appBackend) FactoryJobStepMessage(ctx context.Context, p appwire.Factor
 	}
 	return appwire.FactoryJobStepMessageSent{Factory: p.Factory, Job: out.Job, Step: out.Step, ID: out.ID}, nil
 }
+
+var _ appwire.FactoryClaimFileReader = (*appBackend)(nil)
+
+// FactoryClaimFile reads one file a job's claims name, with its bytes, from
+// the factory that keeps the job, through the same credentialed read as the
+// job itself, so the factory's own rule on who may see the job decides. It
+// writes nothing.
+func (b *appBackend) FactoryClaimFile(ctx context.Context, p appwire.FactoryClaimFileParams) (appwire.FactoryClaimFile, error) {
+	var out api.ClaimFileData
+	path := "/v1/jobs/" + strconv.Itoa(p.Job) + "/files/" + url.PathEscape(p.File)
+	if err := b.factoryHub().read(ctx, p.Factory, path, api.ClaimFileReadMaxBytes, &out); err != nil {
+		return appwire.FactoryClaimFile{}, err
+	}
+	return appwire.FactoryClaimFile{Name: out.Name, Media: out.Media, Size: out.Size, Data: out.Data}, nil
+}

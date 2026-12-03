@@ -76,7 +76,8 @@ func stageResultSchemaJSON(plan, repair bool) string {
 		`"text":{"type":"string"},"ok":{"type":"boolean"},"evidence":{"type":"string"},` +
 		`"medium":{"type":"string","description":"test, screenshot, transcript, benchmark or policy."},` +
 		`"check":{"type":"array","items":{"type":"string"},"description":"The exact command, word for word, of the check this claim's evidence ran."},` +
-		`"cannot_show":{"type":"string","description":"Only with ok false, when this environment cannot show the claim at all (e.g. it needs hardware this computer lacks): why. When the brief names a headless browser, show a visual or frame-rate claim with it instead. The person is asked; no retry."}` +
+		`"cannot_show":{"type":"string","description":"Only with ok false, when this environment cannot show the claim at all (e.g. it needs hardware this computer lacks): why. When the brief names a headless browser, show a visual or frame-rate claim with it instead. The person is asked; no retry."},` +
+		stageClaimFilesField() +
 		`},"required":["text","ok","evidence"],"additionalProperties":false},"description":"What is now true, each with its evidence."},` +
 		ownField +
 		`"notes":{"type":"array","items":{"type":"string"},"description":"Sentences for the stages after this one."},` +
@@ -88,6 +89,12 @@ func stageResultSchemaJSON(plan, repair bool) string {
 const stageRepairField = `"repair":{"type":"object","properties":{"decision":{"type":"string","enum":["fixed","no_change","needs_repair","needs_you"]},"reason":{"type":"string"},"readiness":{"type":"object","properties":{"head":{"type":"string"},"diff_reviewed":{"type":"boolean"},"description_matches":{"type":"boolean"},"feedback_addressed":{"type":"boolean"},"no_unfinished_work":{"type":"boolean"}},"required":["head","diff_reviewed","description_matches","feedback_addressed","no_unfinished_work"],"additionalProperties":false}},"required":["decision","reason"],"additionalProperties":false,"description":"Follow PR outcome; dependencies and new files are allowed."},`
 
 const stagePublishSummaryField = `"publish_summary":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":600},"description":"Final PR-ready change bullets; accurate names and complete sentences."},`
+
+// stageClaimFilesField is a claim's own files: what its evidence produced,
+// which the factory keeps with the job for the person to open.
+func stageClaimFilesField() string {
+	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.ClaimFilesMost) + `,"items":{"type":"string"},"description":"Files this evidence produced (screenshot, log, recording), each up to ` + factory.ClaimFileMostWords + `: checkout-relative, or absolute in the scratch folder. A screenshot claim lists its screenshot."}`
+}
 
 func stageFilesField() string {
 	return `"files":{"type":"array","maxItems":` + strconv.Itoa(factory.PlanFilesMost) + `,"items":{"type":"string","maxLength":` + strconv.Itoa(factory.PlanPathMost) + `},"description":"Every repo-relative file to touch or add; no folders or globs."},`
@@ -132,6 +139,9 @@ type stageClaim struct {
 	Check []string `json:"check"`
 	// CannotShow is why this environment cannot show an unshown claim at all.
 	CannotShow string `json:"cannot_show"`
+	// Files are paths to the files the claim's evidence produced, read by the
+	// door ([factory.ReadClaimFile]).
+	Files []string `json:"files"`
 }
 
 // stageResultArgs is `stage_result`'s arguments. Done is a pointer so a call
@@ -193,6 +203,7 @@ func parseStageResult(args json.RawMessage) (factory.StageResult, string) {
 			Evidence: strings.TrimSpace(c.Evidence),
 			Medium:   strings.ToLower(oneLine(c.Medium)),
 			Check:    factory.CheckCommand(cleanCheck(c.Check)),
+			Files:    claimFileSources(c.Files),
 		})
 		if !c.OK {
 			result.Claims[len(result.Claims)-1].CannotShow = oneLine(c.CannotShow)
@@ -464,6 +475,18 @@ func cleanCheck(args []string) []string {
 			return nil
 		}
 		out = append(out, a)
+	}
+	return out
+}
+
+// claimFileSources is the paths a claim named, trimmed, for the door to read;
+// nil for none.
+func claimFileSources(paths []string) []factory.ClaimFile {
+	var out []factory.ClaimFile
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, factory.ClaimFile{Source: p})
+		}
 	}
 	return out
 }

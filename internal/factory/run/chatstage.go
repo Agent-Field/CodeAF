@@ -276,6 +276,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 	makeScratch(job.Dir)
 	door := newStageDoor()
 	door.ask, door.stage = job.Ask, job.Stage
+	door.areas, door.keep = []string{job.Dir, ScratchDir(job.Dir)}, job.KeepClaimFile
 	if f := job.Item.FollowUp; f != nil && f.Kind == "readiness" && f.Readiness != nil {
 		door.readinessHead = f.Readiness.Head
 	} else if p := job.Item.PullRequest; factory.IsCIRepairStage(job.Stage) && p != nil && p.FeedbackTracked {
@@ -922,7 +923,8 @@ func untilSays(job Job) string {
 	case factory.UntilClean:
 		return "findings counts only what is still wrong once this round's own fixes are in: a problem you found and fixed is not a finding, and " + stageLabel(job.Stage) + " is clean at zero."
 	case factory.UntilProven:
-		return "every claim needs its evidence, what shows it (the command and its result, the file, the screenshot): a claim with none is not proven."
+		return "every claim needs its evidence, what shows it (the command and its result, the file, the screenshot): a claim with none is not proven. " +
+			"A claim shown by a screenshot, log or recording lists that file in its files."
 	}
 	return ""
 }
@@ -1079,6 +1081,10 @@ type stageDoor struct {
 	feedbackHead  string
 	// ask is the round's road to the manager (Job.Ask), nil for none.
 	ask func(ctx context.Context, q factory.Asked) (string, error)
+	// areas are the step's own folders, its checkout first, that a claim's
+	// files are read from; keep keeps their bytes with the job (Job.KeepClaimFile).
+	areas []string
+	keep  func(id string, data []byte) error
 }
 
 // errNobodyToAsk is a question from a round that has no road to the manager.
@@ -1132,6 +1138,10 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 	}
 	r := result
 	r.Claims = append([]factory.Claim(nil), result.Claims...)
+	if err := d.keepClaimFiles(r.Claims); err != nil {
+		d.RejectReport()
+		return err
+	}
 	for i := range r.Claims {
 		// ONLY THE FACTORY CARRIES A CLAIM AS ACCEPTED ([factory.CarryAccepted]).
 		if r.Claims[i].Medium == factory.MediumAccepted {
@@ -1153,6 +1163,50 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 	defer d.mu.Unlock()
 	d.report = &r
 	d.reports++
+	return nil
+}
+
+// keepClaimFiles reads every file the claims name from the step's own
+// folders and keeps its bytes with the job, describing each in place. A
+// file that cannot be handed over refuses the whole report, before any byte
+// is kept, with what to put right.
+func (d *stageDoor) keepClaimFiles(claims []factory.Claim) error {
+	type read struct {
+		claim, file int
+		described   factory.ClaimFile
+		data        []byte
+	}
+	var reads []read
+	for i, c := range claims {
+		if len(c.Files) == 0 {
+			continue
+		}
+		if len(c.Files) > factory.ClaimFilesMost {
+			return fmt.Errorf("the claim %q names %d files; a claim carries at most %d files", c.Text, len(c.Files), factory.ClaimFilesMost)
+		}
+		if d.keep == nil {
+			return errors.New("this runner keeps no files for claims; leave out files and say in evidence where the file is")
+		}
+		for j, f := range c.Files {
+			described, data, err := factory.ReadClaimFile(d.areas, f.Source)
+			if err != nil {
+				return err
+			}
+			reads = append(reads, read{i, j, described, data})
+		}
+	}
+	for _, r := range reads {
+		if err := d.keep(r.described.ID, r.data); err != nil {
+			return fmt.Errorf("%s could not be kept with the job: %v", r.described.Name, err)
+		}
+	}
+	for i := range claims {
+		// A copy, so the step's own slice is never written through.
+		claims[i].Files = slices.Clone(claims[i].Files)
+	}
+	for _, r := range reads {
+		claims[r.claim].Files[r.file] = r.described
+	}
 	return nil
 }
 

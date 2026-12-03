@@ -197,6 +197,11 @@ func unreported(ctx context.Context, conv Conversation, job Job, brief string, w
 		made, err := inf.Infer(ctx, inferAsk(brief, inf.LastWords(), checkoutChange(job.Dir, job.Item.ChangeBase)))
 		if err == nil {
 			made.Inferred, made.Reports = true, 0
+			// A report made for the step names no files: none of its paths
+			// was read through the door ([stageDoor.keepClaimFiles]).
+			for i := range made.Claims {
+				made.Claims[i].Files = nil
+			}
 			return made, stageInferred
 		}
 		why = "no report could be made for it: " + oneLine(err.Error())

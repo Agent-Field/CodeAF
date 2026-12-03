@@ -937,6 +937,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_chats` | `in.FactoryJobChatsParams` | `FactoryJobChats` |
 | `factory.job_step_conversation` | `in.FactoryJobStepConversationParams` | `FactoryJobStepConversation` |
 | `factory.job_step_message` | `in.FactoryJobStepMessageParams` | `FactoryJobStepMessageSent` |
+| `factory.claim_file` | `in.FactoryClaimFileParams` | `FactoryClaimFile` |
 | `factory.agentfield_run` | `in.FactoryAgentFieldRunParams` | `FactoryAgentFieldRun` |
 | `factory.agentfield_reasoners` | `in.FactoryAgentFieldReasonersParams` | `FactoryAgentFieldReasoners` |
 | `factory.foreman_open` | `in.FactoryRef` | `FactoryForeman` |
@@ -6468,6 +6469,24 @@ from, text, at, state, why?}]`, every message sent to that step, oldest
 first; a step with messages but no kept round answers `round: 0`, `rounds:
 []` and no entries rather than `not_found`. Dropping a job, or bringing it
 back fresh, forgets its step messages.
+
+Under hello `factory.claim_files`, a claim's `evidence` (on `factory.job`'s
+`claims[]` and in a step's report) may carry `files: [{id, name, media, size,
+width?, height?}]`: the files the claim's evidence produced, such as a proof
+step's screenshot or a log. `id` is the sha256 of the bytes in hex, `name` the
+file's base name, `media` the MIME type sniffed from the bytes (never the
+extension), `size` in bytes, and `width` and `height` an image's, from its
+header, absent when unknown. A claim carries at most 6 files of at most 8 MB
+each. `factory.claim_file {factory, job, file}` reads one by its `id` and
+answers `{name, media, size, data}`, `data` being the bytes in base64. It is
+carried to the factory's `GET /v1/jobs/{id}/files/{file}` under the job read's
+own rule. Only a file that job's claims name is answered; any other id, and a
+job the caller may not see, is `not_found`. A file id that is not 64 hex
+characters, or a job below 1, is `bad_params`. Every file listed opens: a
+runner hands each file's bytes to the factory before the report that names it
+(`PUT /v1/workers/leases/{lease}/claim-files/{id}`), wherever the runner is,
+and a file the factory never received is left off the claim. Dropping a job
+deletes its claims' files.
 
 ## The factory's own manager (`factory.foreman_open`)
 
