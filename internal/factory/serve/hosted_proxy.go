@@ -473,7 +473,7 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if !can(v, chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id) {
+		if !can(v, chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
 			hostedNoSuchChatWrite(w)
 			return
 		}
@@ -707,7 +707,7 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if !h.mayReadHostedCanvasInputs(v, id) {
+		if !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
 			hostedNoSuchChatWrite(w)
 			return
 		}

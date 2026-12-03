@@ -416,10 +416,11 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 }
 
 // mayReadHostedCanvasInputs is whether v may view every canvas the session
-// read from, for a door that asks about one chat and one reader. A door that
-// asks about several of either makes one hostedCanvasSources and asks it.
-func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
-	return h.hostedCanvasSources().mayRead(v, session)
+// read from, for a door that asks about one chat and one reader; owner is the
+// chat's owner. A door that asks about several of either makes one
+// hostedCanvasSources and asks it.
+func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session, owner string) bool {
+	return h.hostedCanvasSources().mayRead(v, session, owner)
 }
 
 // hostedCanvasSources answers the canvas-source rule for any number of chats
@@ -444,6 +445,11 @@ func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
 //     be given back.
 //   - A canvas that still exists and was unshared keeps refusing, and so does
 //     a source, or a source's project, that cannot be read from the store.
+//   - THE CHAT'S OWNER IS ASKED AS THEMSELVES. A hosted chat opens to nobody
+//     by the operator's role alone, so everyone else is asked without it. The
+//     owner holds the chat by owning it, and is asked with every right they
+//     have: an operator's own chat is not closed to them over a canvas they
+//     can open. An owner who cannot open a source is refused like anyone.
 type hostedCanvasSources struct {
 	h        *Handler
 	read     bool
@@ -473,13 +479,15 @@ func (h *Handler) hostedCanvasSources() *hostedCanvasSources {
 	return &hostedCanvasSources{h: h, projects: map[string]hostedSourceProject{}, items: map[string]*Item{}, sessions: map[string]hostedSessionSources{}}
 }
 
-// mayRead is whether v may view every source of the session.
-func (s *hostedCanvasSources) mayRead(v Viewer, session string) bool {
+// mayRead is whether v may view every source of the session that owner owns.
+func (s *hostedCanvasSources) mayRead(v Viewer, session, owner string) bool {
 	sources := s.of(session)
 	if !sources.ok {
 		return false
 	}
-	v = hostedWithoutOperator(v)
+	if v.Handle == "" || v.Handle != owner {
+		v = hostedWithoutOperator(v)
+	}
 	return !slices.ContainsFunc(sources.items, func(it Item) bool { return !can(v, it, acl.VerbView) })
 }
 
@@ -487,7 +495,7 @@ func (s *hostedCanvasSources) mayRead(v Viewer, session string) bool {
 // routes that speak of a chat as a resource (its record, grants, people and
 // the resource list) ask it, so they answer what the chat's own doors do.
 func (s *hostedCanvasSources) hides(v Viewer, res accessResource) bool {
-	return res.ref.Kind == store.SessionKind && hostedIDForm.MatchString(res.ref.ID) && !s.mayRead(v, res.ref.ID)
+	return res.ref.Kind == store.SessionKind && hostedIDForm.MatchString(res.ref.ID) && !s.mayRead(v, res.ref.ID, res.item.Owner.ID)
 }
 
 func (s *hostedCanvasSources) of(session string) hostedSessionSources {

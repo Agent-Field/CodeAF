@@ -34,7 +34,7 @@ func (h *Handler) readAfiHostedAsk(r *http.Request, v Viewer, id string) (afiAsk
 	}
 	// A session that read a canvas opens only to someone who may still view
 	// that canvas, here as on its wire and its list row.
-	if !h.mayReadHostedCanvasInputs(v, chatID) {
+	if !h.mayReadHostedCanvasInputs(v, chatID, row.Owner.ID) {
 		return afiAskInput{}, errAskContextHidden
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)

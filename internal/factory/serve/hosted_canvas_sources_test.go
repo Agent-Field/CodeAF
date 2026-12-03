@@ -588,3 +588,83 @@ func TestAHostedCanvasSearchRecordsNoSourceAndAReadDoes(t *testing.T) {
 		t.Fatalf("a search answered a canvas not everyone in the session may view: %s", body)
 	}
 }
+
+// THE CHAT'S OWNER IS NEVER LOCKED OUT BY A SOURCE THEY THEMSELVES CAN OPEN.
+// A hosted chat opens to nobody by the operator's role alone, so the source
+// rule is asked without that role. Asked that way of the chat's own owner, it
+// closed an operator's own chat over a canvas they can open: one that was
+// shared with them when the chat read it, was unshared since, and that they
+// still open as the operator. The owner is asked as themselves, with every
+// right they hold. A source the owner really cannot open keeps refusing them,
+// and so does anyone else's chat for an operator who views its source only as
+// the operator.
+func TestTheOwnerIsNotLockedOutOfTheirChatByASourceTheyCanOpen(t *testing.T) {
+	rig := newHostedRig(t)
+	const source = "cv_0123456789abcdef01234567"
+	keep := func(private bool, shares ...factory.Share) {
+		t.Helper()
+		keepCanvasRecord(t, rig, factory.OrgCanvas{ID: source, Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shares, Private: private, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	}
+	share := func(who string) factory.Share { return factory.Share{Kind: "person", ID: who, Role: "view"} }
+	opens := func(who, chat string, status int, why string) {
+		t.Helper()
+		if w := rig.send(who, http.MethodGet, "/v1/hosted/sessions/"+chat, nil, nil); w.Code != status {
+			t.Fatalf("%s: %s opening the chat answered %d %s, want %d", why, who, w.Code, w.Body, status)
+		}
+	}
+	mayOpenSource := func(who string) bool {
+		t.Helper()
+		return rig.send(who, http.MethodGet, "/v1/resources/canvas/"+source, nil, nil).Code == http.StatusOK
+	}
+	listed := func(who, chat string) bool {
+		t.Helper()
+		w := rig.send(who, http.MethodGet, "/v1/hosted/sessions", nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s listing chats: %d %s", who, w.Code, w.Body)
+		}
+		var out struct {
+			Sessions []struct{ ID string } `json:"sessions"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range out.Sessions {
+			if row.ID == chat {
+				return true
+			}
+		}
+		return false
+	}
+	// The canvas is shared with the operator and with santosh when their chats read it.
+	keep(false, share("owner"), share("santosh"))
+	own := rig.create(t, "owner")
+	theirs := rig.create(t, "santosh")
+	hostedGrant(t, rig, "santosh", theirs, "owner", "view")
+	for _, chat := range []string{own, theirs} {
+		if err := rig.st.KeepSessionCanvases(chat, []string{source}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opens("owner", own, http.StatusOK, "the source is shared with the chat's owner")
+
+	// Unshared from both. The operator still opens the canvas, as the operator.
+	keep(false)
+	if !mayOpenSource("owner") || mayOpenSource("santosh") {
+		t.Fatalf("the scene needs a canvas the operator opens (%v) and santosh does not (%v)", mayOpenSource("owner"), mayOpenSource("santosh"))
+	}
+	opens("owner", own, http.StatusOK, "the owner can still open the source")
+	if !listed("owner", own) {
+		t.Fatal("the owner's list leaves out a chat whose source its owner can open")
+	}
+	// Someone else's chat does not open by the operator's role, source included.
+	opens("owner", theirs, http.StatusNotFound, "the operator views the source only as the operator")
+	// An owner who cannot open the source is refused, as before.
+	opens("santosh", theirs, http.StatusNotFound, "the owner lost the source")
+
+	// A private canvas is not the operator's to open: their own chat is closed to them too.
+	keep(true)
+	if mayOpenSource("owner") {
+		t.Fatal("the scene needs a private canvas the operator cannot open")
+	}
+	opens("owner", own, http.StatusNotFound, "the owner cannot open the source")
+}

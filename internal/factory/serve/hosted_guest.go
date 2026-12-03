@@ -600,7 +600,7 @@ func (h *Handler) refreshHostedGuest(r *http.Request, id, owner, asker string) h
 		v.Agent.Only = botScopeVerbs(v.acc.rules(), bot.Scope)
 	}
 	row, found, err := st.Resource(store.SessionKind, id)
-	if err != nil || !found || row.Owner.ID != owner || !hostedRegistration(row) || !h.mayReadHostedCanvasInputs(v, id) {
+	if err != nil || !found || row.Owner.ID != owner || !hostedRegistration(row) || !h.mayReadHostedCanvasInputs(v, id, owner) {
 		return hostedGuestRights{}
 	}
 	return hostedGuestRightsOf(v, h.resourceItem(row, factory.OrgWorkstream{}))

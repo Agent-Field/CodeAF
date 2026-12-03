@@ -297,7 +297,7 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 		if !hostedRegistration(row) || row.Owner.ID != v.Handle {
 			continue
 		}
-		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) && sources.mayRead(v, row.ID) {
+		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) && sources.mayRead(v, row.ID, row.Owner.ID) {
 			kept = append(kept, hostedWithVerbs(raw, hostedVerbsOn(v, item), h.visibleHostedProject(v, links[row.ID])))
 		}
 	}
@@ -310,7 +310,7 @@ func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Vie
 	links := h.hostedProjectLinks()
 	owners := map[string]map[string]hostedSharedRow{}
 	for _, res := range others {
-		if !can(v, res.item, acl.VerbView) || !sources.mayRead(v, res.ref.ID) {
+		if !can(v, res.item, acl.VerbView) || !sources.mayRead(v, res.ref.ID, res.item.Owner.ID) {
 			continue
 		}
 		row := hostedMetadata(v, res.item)

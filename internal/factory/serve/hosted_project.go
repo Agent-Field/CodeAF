@@ -86,7 +86,7 @@ func (h *Handler) hostedProjectRead(w http.ResponseWriter, r *http.Request) {
 	// what it is about, like its title, so it travels only with a view of it.
 	// A chat that read a canvas this reader may not view is no chat to them
 	// on any door (hosted_canvas.go), this one included.
-	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id) {
+	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id, chat.owner) {
 		hostedNoSuchChatWrite(w)
 		return
 	}
@@ -322,6 +322,9 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	if len(filed) == 0 {
 		return nil
 	}
+	// The chat is asked for without the operator's role. The source rule is
+	// handed the caller as they are: it asks a chat's owner as themselves.
+	caller := v
 	v = hostedWithoutOperator(v)
 	v.acc.prefetchResources(filed)
 	nameOf := h.personNames()
@@ -331,7 +334,7 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	for _, res := range filed {
 		// The row carries the chat's title, so it follows every rule the
 		// chat's own list does: a view of the chat and of each canvas it read.
-		if !can(v, res.item, acl.VerbView) || !sources.mayRead(v, res.ref.ID) {
+		if !can(v, res.item, acl.VerbView) || !sources.mayRead(caller, res.ref.ID, res.item.Owner.ID) {
 			continue
 		}
 		owner := res.item.Owner.ID
