@@ -508,6 +508,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.presenceRoutes()
 	h.docRoutes()
 	h.orgKeyRoutes()
+	h.orgScopeRoutes()
 	h.agentRoutes()
 	// Settles the task runs a restart cut off, and those that went quiet.
 	h.startTaskSweep()
