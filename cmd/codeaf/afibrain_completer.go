@@ -34,12 +34,12 @@ func init() {
 	roles.Register(roles.RoleAfi, roles.TierLow, "Afi's reading of what arrives for you")
 }
 
-// afiModelFor is the model the brain's calls go to under settings: the afi
-// role's binding in models.roles when there is one, else the ladder every
-// background seat follows (a small-work row the person wrote, then their
-// model); one-model mode holds.
+// afiModelFor is the model the brain's calls go to under settings: the one
+// model when there is one, else the afi role's binding in models.roles, else
+// the ladder every background seat follows (a small-work row the person
+// wrote, then their model).
 func afiModelFor(settings config.Config) (string, error) {
-	return roleBuildRoute(settings, profileRoleModel(settings, roles.RoleAfi))
+	return factoryRoleModel(settings, roles.RoleAfi)
 }
 
 // afiModelNow is the model the brain's next call resolves to, read from the

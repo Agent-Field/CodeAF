@@ -329,19 +329,19 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 		return nil, false
 	}
 	if h.modelNow != nil {
-		return afiLiveModel{Brain: h.brain, now: h.modelNow}, true
+		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow}, true
 	}
 	return h.brain, true
 }
 
-// afiLiveModel is the brain with afi.brain.status naming the model its calls
+// afiLiveStatusBrain is the brain with afi.brain.status naming the model its calls
 // resolve to when asked, so a binding changed since start shows at once.
-type afiLiveModel struct {
+type afiLiveStatusBrain struct {
 	wire.Brain
 	now func() string
 }
 
-func (l afiLiveModel) Status(ctx context.Context, scope ab.Scope) (wire.Status, error) {
+func (l afiLiveStatusBrain) Status(ctx context.Context, scope ab.Scope) (wire.Status, error) {
 	s, err := l.Brain.Status(ctx, scope)
 	if err != nil {
 		return s, err

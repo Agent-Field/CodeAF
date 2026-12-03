@@ -90,6 +90,23 @@ func TestAfiBrainRouteFollowsItsRolePin(t *testing.T) {
 	if r, err = route(context.Background()); err != nil || r.Client.Model != "vendor/talker" {
 		t.Fatalf("after the pin is cleared the brain routes to %q, %v", r.Client.Model, err)
 	}
+
+	// Like every background seat, an unpinned brain takes a small-work row
+	// the person wrote; its own pin still outranks that row.
+	small, found := config.NewSettings(config.SettingsOptions{ProfileDir: profile}).Row(config.KeyTierLowModel)
+	if !found {
+		t.Fatalf("no settings row %q", config.KeyTierLowModel)
+	}
+	if err := small.Apply("vendor/brain"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = route(context.Background()); err != nil || r.Client.Model != "vendor/brain" {
+		t.Fatalf("with a small-work row the brain routes to %q, %v", r.Client.Model, err)
+	}
+	afiPin(t, profile, "afi:vendor/talker")
+	if r, err = route(context.Background()); err != nil || r.Client.Model != "vendor/talker" {
+		t.Fatalf("a pin under a small-work row routes to %q, %v", r.Client.Model, err)
+	}
 }
 
 // A PIN NEVER BUYS A WAY PAST THE PRICE CHECK: a bound model with no
