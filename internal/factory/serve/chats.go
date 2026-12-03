@@ -395,6 +395,10 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string) (store.Resource, error) {
+	return h.keepChat(v, ws, person, title, agent, nil)
+}
+
+func (h *Handler) keepChat(v Viewer, ws factory.OrgWorkstream, person, title, agent string, seed []api.AgentEntry) (store.Resource, error) {
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if err != nil {
@@ -417,6 +421,9 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 		Owner: acl.Subject{Kind: "person", ID: person}, CreatedBy: accessPrincipal(v), Label: title,
 		Visibility: policy.Visibility("chat"), CreatedAt: now}
 	row.CreatedBy.ID = firstNonEmpty(row.CreatedBy.ID, person)
+	if len(seed) != 0 {
+		row.Visibility = acl.Private
+	}
 	var grant *acl.Grant
 	if row.Visibility == acl.Org {
 		grant = orgDefaultGrant(policy, row.Resource, now)
@@ -426,7 +433,22 @@ func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title,
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		return writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, CreatedAt: at, UpdatedAt: at})
+		if err := writeChatMeta(dir, chatMeta{Title: title, Agent: agent, DefaultSkills: defaults, CreatedAt: at, UpdatedAt: at}); err != nil {
+			return err
+		}
+		if len(seed) == 0 {
+			return nil
+		}
+		var lines []byte
+		for i, entry := range seed {
+			entry.Seq, entry.At = i+1, at
+			raw, err := json.Marshal(entry)
+			if err != nil {
+				return err
+			}
+			lines = append(append(lines, raw...), '\n')
+		}
+		return writeFileAtomic(filepath.Join(dir, agentEntriesFile), lines)
 	})
 	if err != nil && wrote {
 		_ = os.RemoveAll(dir)

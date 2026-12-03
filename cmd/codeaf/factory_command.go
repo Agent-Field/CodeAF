@@ -333,6 +333,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		AfiBriefModel:         func() string { return factoryWorkstreamAgentModel(st, config.Load, home.Dir()) },
 		AfiBriefPrice:         factoryAfiPrice(home.Dir()),
 		AfiBriefRun:           factoryAfiComplete,
+		AfiAskContextRun:      factoryAfiAskContext,
 		FollowSummaryEstimate: factoryFollowSummaryEstimate(home.Dir()),
 		FollowSummary: func(ctx context.Context, key, model, text string, ceiling float64) (string, string, float64, error) {
 			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)

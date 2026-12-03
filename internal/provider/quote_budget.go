@@ -89,8 +89,8 @@ func QuotedPromptTokenBound(messages []ai.Message) (int, error) {
 	return count, nil
 }
 
-func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messages []ai.Message, maxOutput int) (*ai.Response, error) {
-	request, err := c.newRequest(messages, []ai.Option{ai.WithMaxTokens(maxOutput)})
+func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messages []ai.Message, maxOutput int, options ...ai.Option) (*ai.Response, error) {
+	request, err := c.newRequest(messages, append(options, ai.WithMaxTokens(maxOutput)))
 	if err != nil {
 		return nil, err
 	}

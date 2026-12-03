@@ -19,6 +19,8 @@ var (
 
 func (h *Handler) afiRoutes() {
 	h.afiConnectionRoutes()
+	h.route("/v1/afi/asks/{id}/context", map[string]http.HandlerFunc{http.MethodGet: h.afiAskContext})
+	h.route("/v1/afi/asks/{id}/thread", map[string]http.HandlerFunc{http.MethodPost: h.afiAskThread})
 	h.route("/v1/afi/brief/quote", map[string]http.HandlerFunc{http.MethodPost: h.afiBriefQuote})
 	h.route("/v1/afi/brief/configure", map[string]http.HandlerFunc{http.MethodPut: h.afiBriefConfigure})
 	h.route("/v1/afi/brief", map[string]http.HandlerFunc{http.MethodGet: h.afiBriefGet})

@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	FeatureAfiAskContext        = "ask-context"
 	FeatureAfiBrief             = "afi_brief"
 	FeatureAfiToday             = "afi_today"
 	FeatureAfiTodayCapture      = "afi_today_capture"
@@ -101,7 +102,20 @@ func afiReadRequest(path, space string, query url.Values) OrgRequest {
 	return OrgRequest{Method: http.MethodGet, Path: "/v1/afi/" + path + "?" + query.Encode()}
 }
 
+type afiAskParams struct {
+	OrgConn
+	AskID string `json:"askId"`
+}
+
 func init() {
+	methods["afi.asks.context"] = typed(func(e Engine, p afiAskParams) (*factory.AfiAskContext, error) {
+		req := OrgRequest{Method: http.MethodGet, Path: "/v1/afi/asks/" + url.PathEscape(p.AskID) + "/context"}
+		return afiOrgCall[factory.AfiAskContext](e, "afi.asks.context", p.OrgConn, req)
+	})
+	methods["afi.asks.thread"] = typed(func(e Engine, p afiAskParams) (*factory.AfiAskThread, error) {
+		req := OrgRequest{Method: http.MethodPost, Path: "/v1/afi/asks/" + url.PathEscape(p.AskID) + "/thread"}
+		return afiOrgCall[factory.AfiAskThread](e, "afi.asks.thread", p.OrgConn, req)
+	})
 	methods["afi.brief.quote"] = typed(func(e Engine, p afiQuoteParams) (*factory.AfiBriefQuote, error) {
 		req, err := afiWriteRequest(http.MethodPost, "brief/quote", p.Rev, p.AfiBriefSettings)
 		if err != nil {

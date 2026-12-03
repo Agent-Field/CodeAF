@@ -75,6 +75,7 @@ type AgentTurn struct {
 	// Turn names this message; Asker is the handle of who sent it.
 	Turn, Asker string
 	Text        string
+	AskContext  string
 	// Model overrides the configured model for this turn only.
 	Model       string
 	SpendCapUSD float64
@@ -715,6 +716,14 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	// What the person wrote in this conversation, this message last: the
 	// only words its web_fetch may follow an address in.
 	leash := []string{}
+	var askContext string
+	if chat != "" && ws.Space && len(entries) >= 2 && entries[0].Seq == 1 && entries[1].Seq == 2 &&
+		entries[1].Kind == api.AgentEntryAgent && entries[1].Turn == "" {
+		if seed, ok := strings.CutPrefix(entries[1].Text, afiAskSeedPrefix); ok {
+			askContext = entries[0].Text + "\n" + seed
+			entries = entries[2:]
+		}
+	}
 	for _, e := range entries {
 		if e.Kind == api.AgentEntryPerson {
 			leash = append(leash, e.Text)
@@ -745,7 +754,7 @@ func (h *Handler) startAgentTurnApproved(ws factory.OrgWorkstream, v wsViewer, a
 	} else if planning != nil {
 		model = planning.Model
 	}
-	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
+	run := AgentTurn{CrewID: crewForPersona(persona), Workstream: ws.ID, Name: ws.Name, Turn: turn, Asker: asker, Text: text, AskContext: askContext, Model: model, Quote: quote, Planning: planning, LeashWords: leash, Now: now, TZ: tz, About: h.orgAbout(), Chat: chat, Space: ws.Space, Agent: persona, Skills: orgSkills,
 		Key: h.orgModelKey(), Dir: filepath.Join(h.agentDir(seat), "agent"), Door: h.withLibrary(door), Library: h.spacesServed(),
 		CheckSpend: func(usd float64) error {
 			if ws.Space {

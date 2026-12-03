@@ -31,3 +31,14 @@ The Work rail nests children under their parent. “Archived · N” sits below 
 ## Find an archived workstream again — Archived list, Bring back
 
 In an organization the archive is kept on its server, so “Archived · N” and the Archived list survive a refresh or a restart and include what someone else archived, limited to workstreams you belong to. Each row in the Archived list has **Bring back**, which returns it to the Work list for everyone; opening the row and choosing Bring back in More does the same. No other list (Work, the Inbox, search pickers, requests) shows an archived workstream. An engine older than this lists only what this computer archived.
+
+## Catch me up on an Ask
+
+Catch me up gives you a private Afi summary of the question, why it is waiting
+for you, what each answer would do, and links to the work Afi used. It works
+on open workstream Asks, Factory gates and supported permissions and questions
+in your hosted chats. The summary uses a small OpenRouter call under your
+active Afi quote and daily cap. Opening the same Ask again reuses its
+summary while the source context stays the same. Open a private Afi thread
+to ask a follow-up. Reading a summary or opening the thread leaves the Ask
+waiting for your answer.
