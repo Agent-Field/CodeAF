@@ -1,0 +1,168 @@
+package topics
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+)
+
+// FoldedWindow is how far back "Folded today" counts closed threads.
+const FoldedWindow = 24 * time.Hour
+
+var (
+	openStates     = []ab.TopicState{ab.StateActive, ab.StateWaitingYou, ab.StateWaitingOthers, ab.StateScheduled}
+	terminalStates = []ab.TopicState{ab.StateResolved, ab.StateExpired, ab.StateDismissed}
+)
+
+// SweepResult lists what one sweep changed, by Topic or Ask id.
+type SweepResult struct {
+	Expired  []string `json:"expired,omitempty"`
+	Archived []string `json:"archived,omitempty"`
+	// Aged are Asks that newly moved into "Still open".
+	Aged []string `json:"aged,omitempty"`
+}
+
+// Sweep runs the clock rules as of now, silently: open threads past their
+// expiry become expired (their Asks close with them); terminal threads past
+// afibrain.ArchiveAt are archived; unanswered Asks older than StillOpenAfter
+// move into "Still open" once. No message is sent.
+func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (SweepResult, error) {
+	var out SweepResult
+	if !scope.Valid() {
+		return out, ab.ErrScopeWall
+	}
+	ctx = store.WithAt(ctx, now)
+	open, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: openStates})
+	if err != nil {
+		return out, err
+	}
+	for _, t := range open {
+		if t.ExpiresAt == nil || t.ExpiresAt.After(now) {
+			continue
+		}
+		got, err := s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
+			x.State = ab.StateExpired
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
+		out.Expired = append(out.Expired, t.ID)
+		if got.ArchivedAt != nil {
+			out.Archived = append(out.Archived, t.ID)
+		}
+	}
+	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: terminalStates})
+	if err != nil {
+		return out, err
+	}
+	for _, t := range closed {
+		at := ab.ArchiveAt(t)
+		if t.ArchivedAt != nil || at == nil || at.After(now) {
+			continue
+		}
+		got, err := s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(*ab.Topic) error { return nil })
+		if err != nil {
+			return out, err
+		}
+		if got.ArchivedAt != nil {
+			out.Archived = append(out.Archived, t.ID)
+		}
+	}
+	asks, err := s.st.OpenAsks(ctx, scope)
+	if err != nil {
+		return out, err
+	}
+	for _, a := range asks {
+		if !StillOpen(a, now) {
+			continue
+		}
+		fresh, err := s.st.MarkAged(ctx, scope, a.ID)
+		if err != nil {
+			return out, err
+		}
+		if fresh {
+			out.Aged = append(out.Aged, a.ID)
+		}
+	}
+	return out, nil
+}
+
+// AskRow is one folded "Still open" row.
+type AskRow struct {
+	Ask        store.Ask `json:"ask"`
+	TopicTitle string    `json:"topicTitle"`
+}
+
+// TodayView is Today's sections. Channels (collections) are never listed.
+type TodayView struct {
+	// NeedsYou: threads waiting on the person with an Ask not yet aged (or a
+	// next step that is theirs), best first.
+	NeedsYou []ab.Topic `json:"needsYou"`
+	// Moving: open threads with news since the person last looked.
+	Moving []ab.Topic `json:"moving"`
+	// StillOpen: unanswered Asks older than StillOpenAfter, folded.
+	StillOpen []AskRow `json:"stillOpen"`
+	// FoldedToday counts threads closed in the last day (not pinned).
+	FoldedToday int `json:"foldedToday"`
+	// Quiet counts the other open threads with nothing new for QuietAfter.
+	Quiet int `json:"quiet"`
+}
+
+// Today builds the Today view as of now.
+func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (TodayView, error) {
+	var v TodayView
+	if !scope.Valid() {
+		return v, ab.ErrScopeWall
+	}
+	open, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: openStates})
+	if err != nil {
+		return v, err
+	}
+	asks, err := s.st.OpenAsks(ctx, scope)
+	if err != nil {
+		return v, err
+	}
+	byTopic := map[string][]store.Ask{}
+	for _, a := range asks {
+		byTopic[a.TopicID] = append(byTopic[a.TopicID], a)
+	}
+	for _, t := range open {
+		fresh := 0
+		for _, a := range byTopic[t.ID] {
+			if StillOpen(a, now) {
+				v.StillOpen = append(v.StillOpen, AskRow{Ask: a, TopicTitle: t.Title})
+			} else {
+				fresh++
+			}
+		}
+		mine := t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0
+		switch {
+		case fresh > 0 || mine:
+			v.NeedsYou = append(v.NeedsYou, t)
+		case ChangedSinceSeen(t):
+			v.Moving = append(v.Moving, t)
+		case Stale(t, now):
+			v.Quiet++
+		}
+	}
+	rank := func(ts []ab.Topic) {
+		sort.SliceStable(ts, func(i, j int) bool { return Rank(ts[i], now) > Rank(ts[j], now) })
+	}
+	rank(v.NeedsYou)
+	rank(v.Moving)
+	sort.SliceStable(v.StillOpen, func(i, j int) bool { return v.StillOpen[i].Ask.OpenedAt.Before(v.StillOpen[j].Ask.OpenedAt) })
+	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: terminalStates, IncludeArchived: true})
+	if err != nil {
+		return v, err
+	}
+	for _, t := range closed {
+		if !t.Pinned && t.ClosedAt != nil && !t.ClosedAt.After(now) && now.Sub(*t.ClosedAt) < FoldedWindow {
+			v.FoldedToday++
+		}
+	}
+	return v, nil
+}
