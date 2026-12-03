@@ -116,6 +116,14 @@ func automationStartup(path string) (bool, error) {
 	return databaseWork(path, out, false)
 }
 
+// afiBrainStartup is the brain's database as the app's start leaves it: every
+// table empty. Any row, or a table this list does not know, is work.
+func afiBrainStartup(path string) (bool, error) {
+	return databaseWork(path, startupTables("signals", "cursors", "topics", "topic_members", "topic_events", "topic_posts",
+		"home_chats", "home_items", "live_cards", "backfills", "asks", "facts", "commitments", "policies", "trust",
+		"suppressions", "budget"), false)
+}
+
 func knowledgeStartup(path string) (bool, error) {
 	out := startupTables("state", "events", "publications", "receipts", "collections", "overrides", "pages", "history_errors", "cursors", "proposals", "source_windows", "claim_keys", "proposal_sources", "watch_terms", "watches", "wakes")
 	// Vault.runPass records a job with nothing in it: unbuilt while memory is off,

@@ -94,6 +94,11 @@ var startupRules = rules{
 			"*":           within(rules{"budget.json": never, "budget.lock": never}),
 		}),
 		"projects": within(rules{"*": within(rules{"*": withinSession})}),
+		// The app opens personal Afi's brain at every start; until Afi has
+		// noted, asked or decided something, its tables are empty.
+		"afibrain": within(rules{
+			"afi-brain.db": afiBrainStartup, "afi-brain.db-wal": never, "afi-brain.db-shm": never,
+		}),
 	}),
 }
 
