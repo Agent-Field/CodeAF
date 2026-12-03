@@ -7,3 +7,7 @@ package processgroup
 func ownProcesses() []int { return nil }
 
 func processCommand(int) (string, string) { return "", "" }
+
+func processCwd(int) string { return "" }
+
+func processTTY(int) (int64, bool) { return 0, false }

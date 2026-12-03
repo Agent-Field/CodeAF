@@ -35,3 +35,18 @@ func processCommand(pid int) (string, string) {
 	}
 	return path.Base(argv[0]), strings.Join(argv, " ")
 }
+
+// processCwd is pid's current directory, or "".
+func processCwd(pid int) string { return darwinproc.Cwd(pid) }
+
+// processTTY is pid's controlling terminal, 0 for none (the kernel's NODEV).
+func processTTY(pid int) (int64, bool) {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0, false
+	}
+	if info.Eproc.Tdev == -1 {
+		return 0, true
+	}
+	return int64(info.Eproc.Tdev), true
+}

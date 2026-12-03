@@ -103,9 +103,12 @@ type floorLoop struct {
 // loopCtl is one item's controls, reached by the doors.
 type loopCtl struct {
 	processMarker string
-	id            int
-	ctx           context.Context
-	cancel        context.CancelFunc
+	// workDir is the job's own worktree once a round ran in it, read under
+	// the loop's lock; it is never the person's checkout.
+	workDir string
+	id      int
+	ctx     context.Context
+	cancel  context.CancelFunc
 	// cause cancels ctx with why; a person's Stop cancels it with
 	// [factory.ErrPersonStopped] first ([StoppedHere]), and every other end
 	// (a withdrawn lease, the engine closing) with none.
@@ -628,6 +631,11 @@ func (lp *floorLoop) drive(c *loopCtl) {
 		return
 	}
 	c.processMarker = processgroup.NewMarker()
+	// EVERY PROCESS THE JOB STARTED ENDS WITH THIS DRIVE, however it ends:
+	// Done, a person's Stop, a cancel, a failure. The job marker ends what
+	// carries it; the job's own worktree ends what was started there without
+	// one (t-r4vq). Deferred last, so it runs first, before the bench is free.
+	defer lp.reapJobFolder(c)
 	defer processgroup.ReapMarked(processgroup.JobMarkerEnv, c.processMarker)
 	if c.reverify {
 		lp.reverifyRun(c)
@@ -679,6 +687,24 @@ func (lp *floorLoop) drive(c *loopCtl) {
 			return
 		}
 	}
+}
+
+// reapJobFolder ends what is still running in the job's own worktree when its
+// drive ends (processgroup.ReapUnder). A job that ran in the person's own
+// checkout has no worktree of its own, and nothing there is touched.
+func (lp *floorLoop) reapJobFolder(c *loopCtl) {
+	lp.mu.Lock()
+	dir := c.workDir
+	lp.mu.Unlock()
+	if dir == "" {
+		return
+	}
+	if lp.r.opts.RepoDir != nil {
+		if it, err := lp.r.opts.Store.Get(c.id); err == nil && samePath(lp.r.opts.RepoDir(it.Repo)) == samePath(dir) {
+			return
+		}
+	}
+	processgroup.ReapUnder(dir)
 }
 
 // nextPhase is the first phase not yet finished, or -1. A phase left failed
@@ -2083,6 +2109,11 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 	var dirErr error
 	if kindOf(st) != factory.StageAgentField {
 		dir, dirErr = lp.jobDir(it)
+	}
+	if dirErr == nil && dir != "" && lp.r.opts.Workdir != nil {
+		lp.mu.Lock()
+		c.workDir = dir
+		lp.mu.Unlock()
 	}
 	if dirErr == nil {
 		it = lp.settleRules(c, it)
