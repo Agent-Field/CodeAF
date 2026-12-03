@@ -308,6 +308,8 @@ When the GitHub rate limit for a team factory's token is spent, `codeaf factory 
 
 The operator access link of a fresh team factory is printed at once: it is not named for any GitHub login, so it never waits on GitHub's limit (see "claim the organization with a password"). A GitHub read whose limit resets more than ninety seconds later is not retried in a loop; the factory's next poll after the reset reads it.
 
+Reading a repository's issues checks your GitHub access. If that check hits a limit, the Factory answers `GitHub's rate limit is spent; retry after the reset` and gives the retry time. Routing counts include only jobs you can read.
+
 ## join an organization — an invite link, joining a factory, where Factory settings went in the desktop app
 
 A person joins an **organization**, never Factory on its own. An organization is one server (`codeaf factory serve`), and joining it brings what it holds at once: its workstreams, canvases, teams and Factory's jobs and pipelines, and the chats shared with you (a chat is private to its owner until it is shared). There is no separate step to connect or join Factory; in an organization, Factory is just there, as one of its places.

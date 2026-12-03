@@ -134,7 +134,7 @@ func (h *Handler) workerRoutes() {
 		svc.err = svc.loadRegistry()
 	}
 	h.workers = svc
-	h.markPassiveReadWithCredential(http.MethodGet, api.RunnerSessionPath, h.runnerSessionCredential)
+	h.markPassiveReadWith(http.MethodGet, api.RunnerSessionPath, passiveReadPolicy{resolve: h.runnerSessionCredential})
 	h.read(api.RunnerSessionPath, h.runnerSession)
 	h.route("/v1/workers/attach", map[string]http.HandlerFunc{http.MethodPost: h.attachWorker})
 	h.read("/v1/workers/pull", h.pullWorker)

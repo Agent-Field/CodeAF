@@ -14,11 +14,17 @@ type passiveRoute struct{ method, pattern string }
 type passiveReadKey struct{}
 type passiveCredential func(*http.Request) (accessSession, bool)
 
+type passiveReadPolicy struct {
+	resolve passiveCredential
+	// Repository issues and routing counts still need current GitHub visibility.
+	probeRepos bool
+}
+
 // passiveRead is a request's saved-floor projection. It shares one
 // credential and caller resolution with the normal authorization checks.
 type passiveRead struct {
 	handler *Handler
-	resolve passiveCredential
+	passiveReadPolicy
 
 	credentialOnce sync.Once
 	session        accessSession
@@ -33,21 +39,24 @@ type passiveRead struct {
 // Register it when mounting the route. The handler must use the projection
 // for job and lease facts and still enforce the normal visibility checks.
 func (h *Handler) markPassiveRead(method, pattern string) {
-	h.markPassiveReadWithCredential(method, pattern, h.resolveCredential)
+	h.markPassiveReadWith(method, pattern, passiveReadPolicy{})
 }
 
-func (h *Handler) markPassiveReadWithCredential(method, pattern string, resolve passiveCredential) {
-	if h.passiveReads == nil {
-		h.passiveReads = map[passiveRoute]passiveCredential{}
+func (h *Handler) markPassiveReadWith(method, pattern string, policy passiveReadPolicy) {
+	if policy.resolve == nil {
+		policy.resolve = h.resolveCredential
 	}
-	h.passiveReads[passiveRoute{method, pattern}] = resolve
+	if h.passiveReads == nil {
+		h.passiveReads = map[passiveRoute]passiveReadPolicy{}
+	}
+	h.passiveReads[passiveRoute{method, pattern}] = policy
 }
 
 func (h *Handler) bindPassiveRead(r *http.Request) *http.Request {
 	if len(h.passiveReads) != 0 {
 		_, pattern := h.mux.Handler(r)
-		if resolve, passive := h.passiveReads[passiveRoute{r.Method, pattern}]; passive {
-			return r.WithContext(context.WithValue(r.Context(), passiveReadKey{}, &passiveRead{handler: h, resolve: resolve}))
+		if policy, passive := h.passiveReads[passiveRoute{r.Method, pattern}]; passive {
+			return r.WithContext(context.WithValue(r.Context(), passiveReadKey{}, &passiveRead{handler: h, passiveReadPolicy: policy}))
 		}
 	}
 	return r
