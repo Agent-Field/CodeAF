@@ -24,10 +24,8 @@ import (
 // Urgency windows.
 const (
 	// UrgentWithin: a thread that needs you and is due within this is red.
+	// A passed deadline is gold, never red (AFI-ARCHITECTURE §14.6).
 	UrgentWithin = 2 * time.Hour
-	// StuckAfter: a thread that needs you, whose Ask has been open this long
-	// and whose deadline has passed, is red.
-	StuckAfter = 72 * time.Hour
 )
 
 // Dots: a thread row's urgency.
@@ -53,24 +51,13 @@ const (
 //   - working "Afi is working": Afi is working on it;
 //   - blue "waiting on @x": waiting_others or scheduled (x is Next.Owner);
 //   - gray "for your info": anything else, terminal states included.
-//
-// Dot cannot see when an Ask opened, so a stuck thread needs DotWithAsk.
 func Dot(t ab.Topic, working bool, now time.Time) (dot string, word string) {
-	return DotWithAsk(t, working, nil, now)
-}
-
-// DotWithAsk is Dot when the caller knows when the oldest open Ask opened.
-// A thread is also red when it is stuck: it needs you, its Ask has been open
-// longer than StuckAfter and its deadline has passed.
-func DotWithAsk(t ab.Topic, working bool, askOpenedAt *time.Time, now time.Time) (dot string, word string) {
 	if !t.State.Open() {
 		return DotGray, "for your info"
 	}
 	if t.State == ab.StateWaitingYou {
 		if d := t.DeadlineAt; d != nil {
-			soon := !d.Before(now) && d.Sub(now) <= UrgentWithin
-			stuck := d.Before(now) && askOpenedAt != nil && now.Sub(*askOpenedAt) > StuckAfter
-			if soon || stuck {
+			if !d.Before(now) && d.Sub(now) <= UrgentWithin {
 				return DotRed, "urgent"
 			}
 		}

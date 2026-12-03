@@ -98,7 +98,7 @@ type AfiDeps struct {
 	// Orders is the backend's Automation store (agent channels run on
 	// it); nil turns agent channels off.
 	Orders *automation.Store
-	// Connected lists the connected sources by name ("gmail", "calendar").
+	// Connected lists the connected sources by id (ab.SourceGmail, ab.SourceCalendar).
 	Connected func(context.Context) []string
 	// OnClose registers what the host's Close must stop (a listener, a
 	// cassette), in order.

@@ -55,7 +55,7 @@ func TestItScoresEachRunAndWritesTheReportAndRunsJSON(t *testing.T) {
 }
 
 // liveFlags are a -live run's required flags, on invented models.
-var liveFlags = []string{"-live", "-judge-model", "vendor/judge-a", "-judge-in-per-m", "1", "-judge-out-per-m", "3", "-afi-model", "vendor/model-a"}
+var liveFlags = []string{"-live", "-judge-model", "vendor/judge-a", "-judge-in-per-m", "1", "-judge-out-per-m", "3", "-afi-model", "vendor/model-a", "-afi-in-per-m", "0.05", "-afi-out-per-m", "0.5"}
 
 func TestLiveNeedsItsModelsTheirPricesAndTheCompleters(t *testing.T) {
 	RunFunc = func(context.Context, *eval.Scenario, RunOptions) (eval.Run, error) { return eval.Run{}, nil }
@@ -138,5 +138,36 @@ func TestABareScenarioNameIsFound(t *testing.T) {
 	got := scenarioPath("dot-week", "../../internal/afibrain/eval/testdata/scenarios")
 	if _, err := os.Stat(got); err != nil {
 		t.Fatalf("dot-week resolved to %q: %v", got, err)
+	}
+}
+
+// A cassette replay is deterministic: with -runs 2 a run that differs from
+// the first beyond its minted ids fails the gate and says which.
+func TestACassetteReplayThatDivergesFailsAndSaysWhich(t *testing.T) {
+	RunFunc = func(_ context.Context, sc *eval.Scenario, opts RunOptions) (eval.Run, error) {
+		return eval.Run{Model: "vendor/model-a", SpendUSD: float64(opts.Index)}, nil
+	}
+	defer func() { RunFunc = nil }()
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	code := run([]string{"-scenario", scenario, "-runs", "2", "-out", dir}, &out, &errb)
+	md, _ := os.ReadFile(filepath.Join(dir, "report.md"))
+	if code != 1 || !strings.Contains(errb.String(), "not deterministic") || !strings.Contains(string(md), "not deterministic") {
+		t.Fatalf("code %d, stderr %q\n%s", code, errb.String(), md)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "runs.json"))
+	var b eval.Bundle
+	if json.Unmarshal(raw, &b) != nil || b.Gate || len(b.Diverged) != 1 || b.Diverged[0] != 1 {
+		t.Fatalf("runs.json gate %v diverged %v", b.Gate, b.Diverged)
+	}
+}
+
+// The wired runner replays the dot week twice to the same result.
+func TestTheWiredRunnerReplaysTheDotWeekDeterministically(t *testing.T) {
+	RunFunc = replayRun
+	defer func() { RunFunc = nil }()
+	var out, errb bytes.Buffer
+	if code := run([]string{"-scenario", scenario, "-runs", "2", "-out", t.TempDir()}, &out, &errb); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
 }

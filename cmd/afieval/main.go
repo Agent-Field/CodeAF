@@ -100,6 +100,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afieval: no runner is wired (RunFunc is nil). The integrator sets RunFunc to run.RunReplay's adapter; nothing was run.")
 		return 2
 	}
+	// A missing model is named before its prices are checked.
+	if *live && *afiModel == "" {
+		fmt.Fprintln(stderr, "afieval: -live needs -afi-model, the model the baseline runs on")
+		return 2
+	}
 	var rates triage.Rates
 	if *afiModel != "" || *afiIn != 0 || *afiOut != 0 {
 		rates = triage.Rates{Model: *afiModel, InPerM: *afiIn, OutPerM: *afiOut}
@@ -114,10 +119,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *live {
 		if err := cfg.Validate(); err != nil {
 			fmt.Fprintln(stderr, "afieval: -live needs -judge-model, -judge-in-per-m and -judge-out-per-m:", err)
-			return 2
-		}
-		if *afiModel == "" {
-			fmt.Fprintln(stderr, "afieval: -live needs -afi-model, the model the baseline runs on")
 			return 2
 		}
 		if JudgeCompleter == nil {
@@ -180,6 +181,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	bundle := eval.Score(all, judged...)
 	report := eval.Report(all, judged...)
+	if !*live {
+		// The cassette is recorded triage: every replay must match the first.
+		if bundle.Diverged = eval.Diverged(bundle); len(bundle.Diverged) > 0 {
+			bundle.Gate = false
+			why := fmt.Sprintf("the replay is not deterministic: run(s) %v differ from run 0", bundle.Diverged)
+			report = fmt.Sprintf("> **FAIL:** %s\n\n", why) + report
+			fmt.Fprintln(stderr, "afieval:", why)
+		}
+	}
 	if stop != nil {
 		report = fmt.Sprintf("> **Stopped:** %v\n\n", stop) + report
 	}
