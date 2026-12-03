@@ -26,6 +26,7 @@ import (
 // fixed or a reporter exits nonzero after passing tests. No live provider or
 // GitHub write is needed to exercise those exact product doors.
 func TestFactoryVerificationThroughTheRealStageConversation(t *testing.T) {
+	needWholeFence(t)
 	for _, tc := range []struct {
 		name, check     string
 		done            bool
