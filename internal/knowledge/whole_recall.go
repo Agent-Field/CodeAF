@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// WholeLibraryPageMost bounds the pages a recall over a whole Library reads,
-// the same as a recall over chosen pages.
-const WholeLibraryPageMost = 8
+// RecallPageMost bounds the pages one recall reads: the pages a person
+// chooses, or those a whole-Library recall chooses for them.
+const RecallPageMost = 8
 
 // RecallCandidate is one page a whole-Library recall may read.
 type RecallCandidate struct {
@@ -29,8 +29,8 @@ var recallStopWords = map[string]bool{
 // ties go to the newer page). A page no word meets is left out.
 func RankRecallPages(question string, pages []RecallCandidate) []RecallCandidate {
 	terms := []string{}
-	for _, term := range boundedQuestionTerms(question) {
-		if !recallStopWords[term] {
+	for _, term := range questionTerms(question) {
+		if !recallStopWords[term] && len(terms) < 12 {
 			terms = append(terms, term)
 		}
 	}

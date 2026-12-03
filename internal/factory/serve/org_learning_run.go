@@ -533,12 +533,8 @@ func (h *Handler) writeLearnedPages(text string, from []string) (int, error) {
 				all[id] = factory.OrgLibraryPage{ID: id, Title: title, By: factory.OrgLearnedBy, CreatedAt: now, Learned: true, Held: true}
 			}
 			p := all[id]
-			p.Body, p.UpdatedAt = body, now
-			for _, record := range from {
-				if len(p.LearnedFrom) < factory.OrgLearnedFromMost && !slices.Contains(p.LearnedFrom, record) {
-					p.LearnedFrom = append(p.LearnedFrom, record)
-				}
-			}
+			// The words are this call's, so what they were read from is too.
+			p.Body, p.UpdatedAt, p.LearnedFrom = body, now, slices.Clone(from)
 			all[id] = p
 			written++
 		}
@@ -555,10 +551,11 @@ func orgLearnReadFrom(chunk string) []string {
 	var out []string
 	for _, line := range strings.Split(chunk, "\n") {
 		heading, ok := strings.CutPrefix(line, "## ")
+		heading = strings.TrimSpace(heading)
 		if !ok || !strings.Contains(heading, " / ") || slices.Contains(out, heading) {
 			continue
 		}
-		out = append(out, strings.TrimSpace(heading))
+		out = append(out, heading)
 		if len(out) == factory.OrgLearnedFromMost {
 			break
 		}

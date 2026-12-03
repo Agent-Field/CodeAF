@@ -60,7 +60,7 @@ func checkRecall(p *RecallRequest, space string) error {
 	p.Question = strings.TrimSpace(p.Question)
 	// An organization's Library is asked whole when no pages are chosen.
 	whole := space == "organization" && len(p.Scope.Pages) == 0
-	if p.Question == "" || len(p.Question) > 4000 || p.Scope.Space != space || len(p.Scope.Pages) == 0 && !whole || len(p.Scope.Pages) > 8 {
+	if p.Question == "" || len(p.Question) > 4000 || p.Scope.Space != space || len(p.Scope.Pages) == 0 && !whole || len(p.Scope.Pages) > knowledge.RecallPageMost {
 		return Errorf(CodeBadParams, "choose one to eight pages in the named Library and enter a question under 4000 bytes")
 	}
 	seen := map[string]bool{}

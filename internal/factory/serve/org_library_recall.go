@@ -35,7 +35,7 @@ func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallReques
 	if len(p.Scope.Pages) == 0 {
 		return h.orgWholeRecallInput(w, p)
 	}
-	if p.Scope.Space != "organization" || len(p.Scope.Pages) > 8 ||
+	if p.Scope.Space != "organization" || len(p.Scope.Pages) > knowledge.RecallPageMost ||
 		strings.TrimSpace(p.Question) == "" || len(p.Question) > 4000 {
 		h.fail(w, http.StatusUnprocessableEntity, "choose one to eight organization Library pages and enter a question under 4000 bytes")
 		return nil, nil, false
@@ -76,7 +76,7 @@ func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallReques
 
 // orgWholeRecallInput is a recall over the whole published Library (D2-L01):
 // the pages whose words best meet the question, at most
-// [knowledge.WholeLibraryPageMost] of them within the payload bound. A held
+// [knowledge.RecallPageMost] of them within the payload bound. A held
 // learned page is never among them. The choice is the same for the same
 // question and Library, so an approved estimate still matches its answer.
 func (h *Handler) orgWholeRecallInput(w http.ResponseWriter, p knowledge.RecallRequest) ([]knowledge.RecallSection, []byte, bool) {
@@ -96,7 +96,7 @@ func (h *Handler) orgWholeRecallInput(w http.ResponseWriter, p knowledge.RecallR
 	var raw []byte
 	read := 0
 	for _, page := range knowledge.RankRecallPages(p.Question, candidates) {
-		if read == knowledge.WholeLibraryPageMost {
+		if read == knowledge.RecallPageMost {
 			break
 		}
 		more := append(slices.Clone(sections), knowledge.OrgRecallSections(page.ID, page.Body)...)
