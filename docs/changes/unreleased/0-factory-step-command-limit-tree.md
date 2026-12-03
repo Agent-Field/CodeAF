@@ -1,6 +1,6 @@
 ---
 kind: fixed
-title: A Factory step's timed-out command ends every process it started and its result leads with Timed out after N min
+title: A Factory step's timed-out command ends every process it started and says Timed out after N min
 pr: 0
 surface: [factory, engine]
 invalidates:
