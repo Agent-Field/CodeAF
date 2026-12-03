@@ -219,6 +219,10 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	cfg.Interactive = false
 	cfg.Unattended = true
 	cfg.Budget = session.Budget{Wall: factoryStageWall}
+	// EVERY COMMAND OF A STEP HAS A HARD LIMIT (t-8zrj): a hung command is
+	// killed and the step reads that it timed out, never kept running as a
+	// job the step waits on while it shows "working".
+	cfg.CommandLimitSeconds = config.FactoryCommandTimeoutAt(m.profileDir)
 	cfg.AskConsent = false
 	cfg.Factory, cfg.Recipe, cfg.FactoryItem, cfg.Floor = nil, nil, nil, nil
 	// AND NO STAGE SHAPES THE RUN: `factory_run` is the manager's.
