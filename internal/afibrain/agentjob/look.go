@@ -34,9 +34,6 @@ type lookArgs struct {
 	Keywords []string `json:"keywords,omitempty"`
 }
 
-// sourceAliases are the job's spelling of a source and the signal log's.
-var sourceAliases = map[string]string{"calendar": ab.SourceCalendar, "google calendar": ab.SourceCalendar, "mail": ab.SourceGmail, "email": ab.SourceGmail}
-
 // LookSignals is the afi.signals look (automation.LookFunc) of an agent
 // watch: the signals the brain already ingested in the personal scope, from
 // the job's sources, since the watch's last look (its Memo), or since its
@@ -60,15 +57,7 @@ func (j *Jobs) LookSignals(ctx context.Context, a automation.Automation) (automa
 	if args.Channel != "" && args.Channel != ch.Key {
 		return automation.Sight{}, fmt.Errorf("afibrain: the look names another channel")
 	}
-	var sources []string
-	for _, s := range clean(args.Sources) {
-		if alias, ok := sourceAliases[s]; ok {
-			s = alias
-		}
-		if !slices.Contains(sources, s) {
-			sources = append(sources, s)
-		}
-	}
+	sources := sourceIDsOf(args.Sources)
 	since := lookSince(a)
 	sigs, err := j.d.Store.SignalsSince(ctx, ab.ScopePersonal, sources, since, 0)
 	if err != nil {

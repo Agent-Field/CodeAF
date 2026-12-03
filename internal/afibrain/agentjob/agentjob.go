@@ -77,7 +77,8 @@ type Deps struct {
 	Store       *store.Store
 	Automations Automations
 	Completer   wire.Completer
-	// Connected lists the connected sources by name ("gmail", "calendar").
+	// Connected lists the connected sources by id (ab.SourceGmail,
+	// ab.SourceCalendar), the ids the draft schema enumerates.
 	Connected func(ctx context.Context) []string
 	Now       func() time.Time
 	// Workspace is where the Automation runs: the person's home.
@@ -343,15 +344,16 @@ func (j *Jobs) sources(ctx context.Context, job ab.AgentJob) (sources, missing [
 	return splitConnected(append(append([]string(nil), job.Sources...), job.Missing...), j.d.Connected(ctx))
 }
 
-// splitConnected keeps the connected sources and lists the rest as missing.
-// Both lists are non-nil so they cross the wire as [] rather than null.
+// splitConnected keeps the connected sources and lists the rest as missing,
+// both sides read as source ids (sourceID). Both lists are non-nil so they
+// cross the wire as [] rather than null.
 func splitConnected(want, connected []string) (sources, missing []string) {
 	sources, missing = []string{}, []string{}
 	have := map[string]bool{}
-	for _, c := range connected {
-		have[strings.ToLower(strings.TrimSpace(c))] = true
+	for _, c := range sourceIDsOf(connected) {
+		have[c] = true
 	}
-	for _, s := range clean(want) {
+	for _, s := range sourceIDsOf(want) {
 		if have[s] {
 			sources = append(sources, s)
 		} else {
