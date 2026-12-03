@@ -727,6 +727,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
+| `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
 | `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
@@ -1739,7 +1740,16 @@ people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing i
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
 removes a person, their space goes to the heir as one private workstream named
-"<handle>'s space". Hello `org_chat_message_count` adds `message_count` to each
+"<handle>'s space". Hello `org_spend_ledger`: `factory.org_spend_ledger {month?}`
+`GET /v1/org/spend/ledger?month=YYYY-MM` answers the UTC month's spending as
+`{month, everyone, spent_usd, rows: [{at, person, kind, usd, project?, chat?,
+job?, title?}], more?, people: [{person, name?, usd}], jobs: [{job, title?,
+person?, usd}]}`. `kind` is `agent` (a project agent's turn), `chat` (any other
+receipt) or `job` (a Factory job's spend, in the month its ledger places it,
+under the person whose start it ran on). The operator and administrators read
+everyone's rows (`everyone: true`); anyone else only their own. A row from a
+person's space names neither project nor chat; a job the reader cannot see has
+no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
 conversation, without steps, notes or proposed cards.
 `factory.org_workstream_chats {id}` `GET .../chats` lists the

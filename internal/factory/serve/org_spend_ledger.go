@@ -1,0 +1,173 @@
+package serve
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// orgSpendLedger is GET /v1/org/spend/ledger (D2-S03): the month's spending
+// in the organization by person and by job. The operator and named
+// administrators read everyone's rows; anyone else only their own. It reads
+// the same receipts the monthly caps count, and each Factory job's spend in
+// the month its ledger places it.
+func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
+	if !h.requireVerb(w, h.spacesServed()) {
+		return
+	}
+	start := time.Date(h.clock().UTC().Year(), h.clock().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	if month := r.URL.Query().Get("month"); month != "" {
+		at, err := time.Parse("2006-01", month)
+		if err != nil {
+			h.fail(w, http.StatusUnprocessableEntity, "month must be YYYY-MM")
+			return
+		}
+		start = at.UTC()
+	}
+	end := start.AddDate(0, 1, 0)
+	everyone := h.isOperator(r)
+	if !everyone {
+		_, everyone = h.roleAdministrator(r)
+	}
+	me := ""
+	if !everyone {
+		who, err := h.callerHandle(r)
+		if me = factory.NormalizeHandle(who); err != nil || me == "" {
+			h.fail(w, http.StatusForbidden, "sign in to read your spending")
+			return
+		}
+	}
+	mine := func(person string) bool { return everyone || person == me }
+	all, err := h.config.Store.Workstreams()
+	if h.failed(w, err) {
+		return
+	}
+	receipts, err := h.config.Store.SpendRows(start.Format("2006-01"), end.Format("2006-01"))
+	if h.failed(w, err) {
+		return
+	}
+	saved, err := h.config.Store.ListSaved()
+	if h.failed(w, err) {
+		return
+	}
+	projectOf := map[int]string{}
+	for _, ws := range all {
+		if !ws.Space {
+			for _, job := range ws.Jobs {
+				projectOf[job] = ws.ID
+			}
+		}
+	}
+	titles := h.visibleJobTitles(r)
+	rows := []api.OrgSpendRow{}
+	for _, s := range receipts {
+		person := factory.NormalizeHandle(s.By)
+		if !mine(person) {
+			continue
+		}
+		row := api.OrgSpendRow{At: s.At, Person: person, Kind: "chat", USD: s.USD, Job: s.Job}
+		if strings.HasPrefix(s.Key, "agent:") {
+			row.Kind = "agent"
+		}
+		// A person's space is theirs: its rows say neither the space nor the chat.
+		if ws, ok := all[s.WS]; ok && !ws.Space {
+			row.Project, row.Chat = ws.ID, s.Chat
+		}
+		rows = append(rows, row)
+	}
+	for _, it := range saved {
+		usd, in := factory.SpentIn(it, start, end)
+		person := jobPerson(it)
+		if !in || !mine(person) {
+			continue
+		}
+		rows = append(rows, api.OrgSpendRow{At: factory.SpentAt(it).UTC().Format(time.RFC3339Nano), Person: person, Kind: "job",
+			USD: usd, Job: it.ID, Title: titles[it.ID], Project: projectOf[it.ID]})
+	}
+	out := api.OrgSpendLedger{Month: start.Format("2006-01"), Everyone: everyone, People: []api.OrgSpendPerson{}, Jobs: []api.OrgSpendJob{}}
+	people, jobs := map[string]float64{}, map[int]*api.OrgSpendJob{}
+	for _, row := range rows {
+		out.SpentUSD += row.USD
+		people[row.Person] += row.USD
+		if row.Job > 0 {
+			job := jobs[row.Job]
+			if job == nil {
+				job = &api.OrgSpendJob{Job: row.Job, Title: titles[row.Job], Person: row.Person}
+				jobs[row.Job] = job
+			}
+			job.USD += row.USD
+		}
+	}
+	out.SpentUSD = roundCents(out.SpentUSD)
+	nameOf := h.personNames()
+	for person, usd := range people {
+		p := api.OrgSpendPerson{Person: person, USD: roundCents(usd)}
+		if name := nameOf(person); person != "" && name != person {
+			p.Name = name
+		}
+		out.People = append(out.People, p)
+	}
+	slices.SortFunc(out.People, func(a, b api.OrgSpendPerson) int { return mostFirst(a.USD, b.USD, a.Person, b.Person) })
+	for _, job := range jobs {
+		job.USD = roundCents(job.USD)
+		out.Jobs = append(out.Jobs, *job)
+	}
+	slices.SortFunc(out.Jobs, func(a, b api.OrgSpendJob) int {
+		if a.USD == b.USD {
+			return a.Job - b.Job
+		}
+		return mostFirst(a.USD, b.USD, "", "")
+	})
+	slices.SortStableFunc(rows, func(a, b api.OrgSpendRow) int { return strings.Compare(b.At, a.At) })
+	if len(rows) > api.OrgSpendRowsMost {
+		out.More = len(rows) - api.OrgSpendRowsMost
+		rows = rows[:api.OrgSpendRowsMost]
+	}
+	out.Rows = rows
+	h.write(w, http.StatusOK, out)
+}
+
+func mostFirst(a, b float64, ka, kb string) int {
+	switch {
+	case a > b:
+		return -1
+	case a < b:
+		return 1
+	}
+	return strings.Compare(ka, kb)
+}
+
+// jobPerson is whose word a job's spend was made on: its latest start's
+// person, else who started, took or was assigned it. Author is never it.
+func jobPerson(it factory.Item) string {
+	if it.StartedBy != nil && it.StartedBy.By != "" {
+		return factory.NormalizeHandle(it.StartedBy.By)
+	}
+	for _, who := range []string{it.Starter, it.Taker, it.Assignee} {
+		if who != "" {
+			return factory.NormalizeHandle(who)
+		}
+	}
+	return ""
+}
+
+// visibleJobTitles are the titles of the jobs the caller may read, by id.
+func (h *Handler) visibleJobTitles(r *http.Request) map[int]string {
+	titles := map[int]string{}
+	if h.seam.Load == nil {
+		return titles
+	}
+	snap, err := h.seam.Load()
+	if err != nil {
+		return titles
+	}
+	snap, _, _ = h.forViewer(r, snap)
+	for _, it := range snap.Items {
+		titles[it.ID] = it.Title
+	}
+	return titles
+}

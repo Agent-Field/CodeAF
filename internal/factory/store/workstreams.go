@@ -927,6 +927,35 @@ func (st *Store) ProjectMonthAgentSpend(id string, now time.Time) (float64, erro
 	return usd, err
 }
 
+// SpendRow is one kept receipt and the workstream it was kept against.
+type SpendRow struct {
+	WS string
+	Spend
+}
+
+// SpendRows are every receipt kept from from up to to (RFC 3339 prefixes,
+// compared as kept: every post is written in UTC), oldest first.
+func (st *Store) SpendRows(from, to string) ([]SpendRow, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT ws, at, by, usd, job, chat, key, crew FROM spend WHERE at >= ? AND at < ? ORDER BY at`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SpendRow
+	for rows.Next() {
+		var r SpendRow
+		if err := rows.Scan(&r.WS, &r.At, &r.By, &r.USD, &r.Job, &r.Chat, &r.Key, &r.Crew); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // CrewMonthSpend uses the crew fixed on the receipt when the turn ran.
 func (st *Store) CrewMonthSpend(id string, now time.Time) (float64, error) {
 	db, err := st.wsDB(false)
