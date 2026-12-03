@@ -105,9 +105,21 @@ org_relay_url_after_domain() {
 }
 row 'make-template 7: codeaf is told the relay address after the relay has its domain' org_relay_url_after_domain
 template_excludes_smoke_switches() {
-  ! grep -Eq -- '--variables (RUNNER_SELFTEST|SMOKE_FIXTURE_REPO|SWE_SMOKE_FIXTURE_REPO|CODEAF_BASE_URL|STUB_DELAY|STUB_COST_USD|GITSTUB_TOKEN)=' "$plan"
+  # CODEAF_BASE_URL's one allowed value is the organization server's Factory model door; every other value is the stub's.
+  ! grep -Eo -- "--variables '?(RUNNER_SELFTEST|SMOKE_FIXTURE_REPO|SWE_SMOKE_FIXTURE_REPO|CODEAF_BASE_URL|STUB_DELAY|STUB_COST_USD|GITSTUB_TOKEN)=[^ ]*" "$plan" |
+    grep -vxF -- "--variables 'CODEAF_BASE_URL=http://\${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model'" | grep -q .
 }
 row 'make-template 5: no smoke-only switches enter the plan' template_excludes_smoke_switches
+factory_services_hold_no_provider_key() {
+  local service
+  for service in runner swe-af pr-af; do
+    line=$(grep -E "^\+ railway add --service $service " "$plan") || return 1
+    [[ $line == *"CODEAF_BASE_URL=http://\${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model"* ]] || return 1
+    [[ $line != *'codeaf.OPENROUTER_API_KEY'* && $line != *'CODEAF_HOSTED_MODEL_KEY'* ]] || return 1
+    [[ $line == *"OPENROUTER_API_KEY=\${{codeaf.CODEAF_FACTORY_"*"_MODEL_TOKEN}}"* ]] || return 1
+  done
+}
+row 'make-template 5: the runner and the nodes hold a Factory model access and no provider key' factory_services_hold_no_provider_key
 
 # --apply against a stub of the Railway CLI (5.7x) that records every call's arguments, one line per call with each argument
 # in brackets, and refuses what that CLI refuses: `volume add --service` is an unknown option, `volume --service <name>` panics

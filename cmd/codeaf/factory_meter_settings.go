@@ -32,8 +32,8 @@ func factoryMeterSettings(get func(string) string, profileDir string) (*serve.Fa
 		if token == "" {
 			continue
 		}
-		if !strings.HasPrefix(token, "cfs_") || len(token) < 24 || strings.ContainsAny(token, " \t\r\n") {
-			return nil, errors.New(s.setting + " must be a Factory service access (cfs_ and at least 20 more characters, made by ./setup.sh), never a provider key")
+		if !serve.FactoryServiceAccessShape(token) {
+			return nil, errors.New(s.setting + " must be a Factory service access (at least 32 characters with no space, made by ./setup.sh), never a provider key")
 		}
 		services[s.name] = token
 	}

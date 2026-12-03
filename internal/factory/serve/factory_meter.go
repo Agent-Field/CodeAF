@@ -40,7 +40,7 @@ import (
 //
 //   - a job's own access (cfj_…), minted here when the runner registers the
 //     job's grant, which attributes each call exactly;
-//   - a service access (cfs_…), one per Factory service, for SWE-AF and PR-AF:
+//   - a service access (cfs_… from ./setup.sh), one per Factory service, for SWE-AF and PR-AF:
 //     pinned programs that read one key from their environment and cannot carry
 //     a job's. Their calls are attributed to the one live grant that names the
 //     service. With several live at once the call is booked to no job and is
@@ -54,8 +54,7 @@ const (
 	// may register a job's grant.
 	FactoryRunner = "runner"
 
-	factoryJobTokenPrefix     = "cfj_"
-	factoryServiceTokenPrefix = "cfs_"
+	factoryJobTokenPrefix = "cfj_"
 	// factoryGrantTTL is how long a grant lives without being registered
 	// again; the runner registers each step as it dispatches it.
 	factoryGrantTTL       = 24 * time.Hour
@@ -74,6 +73,16 @@ const (
 	factoryTeamWords = "The team %s has reached its monthly Factory cap of %s, so its jobs are paused. An admin can raise the cap in the organization's policy."
 	factoryOrgWords  = "The organization has reached its monthly Factory cap of %s, so Factory jobs are paused. An admin can raise the cap in the organization's policy."
 )
+
+// FactoryServiceAccessShape says token can be a Factory service's access: at
+// least 32 printable characters with no space, and neither a job's access nor
+// shaped like a provider key (sk-…), so a key pasted where an access belongs is
+// refused rather than honoured. ./setup.sh writes them as cfs_ and 64 hex
+// characters; a platform's secret generator may write the hex alone.
+func FactoryServiceAccessShape(token string) bool {
+	return len(token) >= 32 && !strings.HasPrefix(token, factoryJobTokenPrefix) && !strings.HasPrefix(strings.ToLower(token), "sk-") &&
+		strings.IndexFunc(token, func(r rune) bool { return r < 0x21 || r > 0x7e }) < 0
+}
 
 // FactoryMeterConfig turns the Factory's model door on. Nil, the default,
 // registers nothing and changes no path's answer.
@@ -149,7 +158,7 @@ func (h *Handler) factoryMeterRoutes() {
 	own.state = &factoryMeterState{grants: map[int]*factoryGrant{}, tokens: map[string]int{}, services: map[string]string{},
 		models: map[string]*factoryModel{}, proxy: http.DefaultTransport.(*http.Transport).Clone()}
 	for name, token := range fc.Services {
-		if name = strings.TrimSpace(name); name != "" && strings.HasPrefix(token, factoryServiceTokenPrefix) && len(token) >= 24 {
+		if name = strings.TrimSpace(name); name != "" && FactoryServiceAccessShape(token) {
 			own.state.services[bearerHash(token)] = name
 		}
 	}
@@ -209,7 +218,7 @@ func (st *factoryMeterState) who(token string, now time.Time) (service string, j
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	switch {
-	case strings.HasPrefix(token, factoryServiceTokenPrefix):
+	case FactoryServiceAccessShape(token):
 		service, ok = st.services[hash]
 		return service, 0, ok
 	case strings.HasPrefix(token, factoryJobTokenPrefix):
