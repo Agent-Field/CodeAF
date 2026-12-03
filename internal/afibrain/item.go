@@ -58,7 +58,8 @@ const (
 )
 
 // Item is one line Afi says. Head is the conclusion; Detail sits behind a
-// disclosure. Composer output is always Items, never prose.
+// disclosure. Typed rows (thread rows, the aside) are Items; the brief,
+// updates and replies are prose (voice.LintProse).
 type Item struct {
 	TopicID string    `json:"topicId,omitempty"`
 	Kind    string    `json:"kind"`

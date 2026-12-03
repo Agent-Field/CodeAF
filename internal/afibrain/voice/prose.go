@@ -1,0 +1,179 @@
+package voice
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+)
+
+// Register is the kind of prose Afi is speaking. Afi talks like a chief of
+// staff: a morning brief, short timely updates, answers when asked. Prose is
+// natural: first person, connective words and a point of view ("I'd take
+// AC342") are welcome. Only typed rows (thread rows, the aside) stay terse,
+// and those go through Lint.
+type Register int
+
+const (
+	// Brief is the morning brief: at most MaxBriefWords before its folds.
+	Brief Register = iota
+	// Update is a timely update or a post in a thread: at most
+	// MaxUpdateSentences sentences.
+	Update
+	// Reply answers the person: at most MaxReplyWords unless they asked for
+	// detail.
+	Reply
+)
+
+// Prose limits.
+const (
+	MaxBriefWords      = 120
+	MaxUpdateSentences = 2
+)
+
+// ProseContext is what the conversation around a message already holds.
+type ProseContext struct {
+	// Superseded are values that are no longer true (V8). Saying the change
+	// once ("Changed: A → B") is allowed.
+	Superseded []string
+	// Asked are questions already put to the person, open or answered (P2).
+	Asked []string
+	// DetailAsked lifts the reply length limit.
+	DetailAsked bool
+}
+
+// Phrases a chief of staff never says: read receipts, nags and filler.
+var proseBanned = []string{
+	"let me know once you've read",
+	"let me know when you've read",
+	"please confirm you've read",
+	"please confirm you read",
+	"just checking in",
+	"just following up",
+	"as i mentioned",
+	"i hope this",
+	"i wanted to let you know",
+	"urgent:",
+}
+
+var sentenceEnd = regexp.MustCompile(`[.!?]+(?:\s+|$)`)
+
+// LintProse checks a message Afi speaks. The hard rules only:
+//   - V2 no read receipts, nags or filler;
+//   - V8 no superseded fact, except as the from side of a change;
+//   - P1 no wall of text (brief ≤ 120 words, update ≤ 2 sentences, reply ≤ 120 words);
+//   - P2 no re-asking a question already put to the person;
+//   - P3 no saying the same sentence twice.
+func LintProse(text string, reg Register, ctx ProseContext) []Violation {
+	var vs []Violation
+	add := func(rule, f string, a ...any) { vs = append(vs, Violation{rule, fmt.Sprintf(f, a...)}) }
+	low := normalize(text)
+	for _, b := range proseBanned {
+		if strings.Contains(low, b) {
+			add("V2", "banned phrase %q", b)
+		}
+	}
+	for _, v := range ctx.Superseded {
+		if repeats(text, v, ab.Item{Kind: ab.ItemDelta, From: v}) {
+			add("V8", "%q is superseded", v)
+		}
+	}
+	sents := sentences(text)
+	switch reg {
+	case Brief:
+		if n := countWords(text); n > MaxBriefWords {
+			add("P1", "brief has %d words, max %d before folds", n, MaxBriefWords)
+		}
+	case Update:
+		if n := len(sents); n > MaxUpdateSentences {
+			add("P1", "update has %d sentences, max %d", n, MaxUpdateSentences)
+		}
+	case Reply:
+		if n := countWords(text); n > MaxReplyWords && !ctx.DetailAsked {
+			add("P1", "reply has %d words, max %d", n, MaxReplyWords)
+		}
+	}
+	for _, s := range sents {
+		if !strings.HasSuffix(strings.TrimSpace(s), "?") {
+			continue
+		}
+		for _, q := range ctx.Asked {
+			if sameQuestion(s, q) {
+				add("P2", "re-asks %q", strings.TrimSpace(q))
+				break
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range sents {
+		k := strings.Join(wordRe.FindAllString(normalize(s), -1), " ")
+		if countWords(k) < 4 {
+			continue
+		}
+		if seen[k] {
+			add("P3", "says %q twice", strings.TrimSpace(s))
+		}
+		seen[k] = true
+	}
+	return vs
+}
+
+// sentences splits prose into sentences, keeping the end mark. A clock time
+// or a decimal ("6:05", "1.5") never ends a sentence: the mark must be
+// followed by space or the end.
+func sentences(text string) []string {
+	var out []string
+	rest := strings.TrimSpace(text)
+	for rest != "" {
+		loc := sentenceEnd.FindStringIndex(rest)
+		if loc == nil {
+			out = append(out, rest)
+			break
+		}
+		end := loc[1]
+		s := strings.TrimSpace(rest[:end])
+		if s != "" {
+			out = append(out, s)
+		}
+		rest = strings.TrimSpace(rest[end:])
+	}
+	return out
+}
+
+var questionFiller = map[string]bool{
+	"should": true, "shall": true, "want": true, "me": true, "can": true, "could": true, "would": true,
+	"do": true, "does": true, "please": true, "for": true, "on": true, "in": true, "under": true,
+	"with": true, "your": true, "my": true, "now": true, "still": true,
+}
+
+// sameQuestion reports whether two questions ask the same thing: their
+// content words overlap by at least three quarters of the shorter one.
+func sameQuestion(a, b string) bool {
+	wa, wb := content(a), content(b)
+	if len(wa) == 0 || len(wb) == 0 {
+		return false
+	}
+	n := 0
+	for w := range wa {
+		if wb[w] {
+			n++
+		}
+	}
+	short := len(wa)
+	if len(wb) < short {
+		short = len(wb)
+	}
+	return float64(n) >= 0.75*float64(short)
+}
+
+func content(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range wordRe.FindAllString(normalize(s), -1) {
+		if stopwords[w] || questionFiller[w] {
+			continue
+		}
+		out[strings.TrimSuffix(w, "s")] = true
+	}
+	return out
+}
