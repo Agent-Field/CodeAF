@@ -43,12 +43,19 @@ type OrgLibraryPage struct {
 	// and no agent reads it. ReviewedBy accepted it.
 	Learned bool `json:"learned,omitempty"`
 	Held    bool `json:"held,omitempty"`
+	// LearnedFrom names the records the learning call that wrote it read,
+	// by their headings ("<project> / <chat or job>", "Drive / <file>"), at
+	// most OrgLearnedFromMost.
+	LearnedFrom []string `json:"learned_from,omitempty"`
 	// ReviewedBy and ReviewedAt also say who last marked the words reviewed
 	// (the operator accepting a learned page, or a changeable person marking
 	// it); a change to the words clears them.
 	ReviewedBy string     `json:"reviewed_by,omitempty"`
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 }
+
+// OrgLearnedFromMost bounds the records a learned page names.
+const OrgLearnedFromMost = 8
 
 // OrgLearnedBy is the By of a page learning wrote.
 const OrgLearnedBy = "learning"

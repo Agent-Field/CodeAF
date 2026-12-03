@@ -11,6 +11,11 @@ import (
 const FeatureKnowledgeRecallEstimate = "knowledge.recall_estimate"
 const FeatureOrgKnowledgeRecall = "org.library.recall"
 
+// FeatureOrgKnowledgeRecallWhole: org.library.recall_estimate and
+// org.library.recall take no chosen pages as the whole Library; the
+// organization's server reads the published pages that meet the question.
+const FeatureOrgKnowledgeRecallWhole = "org.library.recall_whole"
+
 // FeatureKnowledgeRecallRead names an engine whose recall answers (Personal
 // and organization) carry read: the pages and sections actually sent.
 const FeatureKnowledgeRecallRead = "knowledge.recall_read"
@@ -53,7 +58,9 @@ type scopedKnowledgeRecall interface {
 
 func checkRecall(p *RecallRequest, space string) error {
 	p.Question = strings.TrimSpace(p.Question)
-	if p.Question == "" || len(p.Question) > 4000 || p.Scope.Space != space || len(p.Scope.Pages) == 0 || len(p.Scope.Pages) > 8 {
+	// An organization's Library is asked whole when no pages are chosen.
+	whole := space == "organization" && len(p.Scope.Pages) == 0
+	if p.Question == "" || len(p.Question) > 4000 || p.Scope.Space != space || len(p.Scope.Pages) == 0 && !whole || len(p.Scope.Pages) > 8 {
 		return Errorf(CodeBadParams, "choose one to eight pages in the named Library and enter a question under 4000 bytes")
 	}
 	seen := map[string]bool{}

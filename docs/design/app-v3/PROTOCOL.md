@@ -6725,6 +6725,20 @@ file's name), and each conflict adds `sides: [{claim, text, value?}]` in
 `claims` order, where `value` is the few words where two accounts differ
 ("72 hours" and "24 hours"), absent when they differ in more than that.
 
+Hello feature `org.library.recall_whole`: `org.library.recall_estimate` and
+`org.library.recall` take `pages:[]` as the whole Library. The organization's
+server reads the published pages whose title or words best meet the question,
+at most eight within the payload bound, never a learned page still waiting for
+review; the same question over the same Library chooses the same pages, so the
+approved estimate binds the answer. `read` names the pages chosen. A question
+no page's words meet is refused (422) before any estimate.
+
+A learned organization Library page (`learned: true`) carries
+`learned_from: [string]` to the operator only: the headings of the records the
+learning call that wrote it read ("<project> / <chat or job>", "Drive /
+<file>"), at most eight. Learning never rewrites a published page, so a page
+waiting in Review is always new.
+
 `org.library.questions` lists the organization's shared questions newest
 first, at most `limit` (1 to 50, default 50) after `before` (the last page's
 `next`). `total` is how many match, `today` how many were asked today in

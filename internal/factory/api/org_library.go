@@ -52,10 +52,13 @@ type OrgLibraryPage struct {
 	// (Learned) waits in Review (ReviewPending) until the operator accepts
 	// it; only the operator sees it meanwhile. The fields are the Personal
 	// Library's, said here so the desk reads one shape.
-	Learned              bool `json:"learned,omitempty"`
-	HasConflict          bool `json:"has_conflict"`
-	ReviewPending        bool `json:"review_pending"`
-	NeedsEditorialUpdate bool `json:"needs_editorial_update"`
+	Learned bool `json:"learned,omitempty"`
+	// LearnedFrom names, to the operator only, the records learning read when
+	// it wrote the page ("<project> / <chat or job>", "Drive / <file>").
+	LearnedFrom          []string `json:"learned_from,omitempty"`
+	HasConflict          bool     `json:"has_conflict"`
+	ReviewPending        bool     `json:"review_pending"`
+	NeedsEditorialUpdate bool     `json:"needs_editorial_update"`
 	// Collection is Folder's first name, said alone for a reader that
 	// files by collection only; ReviewedBy and ReviewedAt are who last
 	// marked its words reviewed (hello org.library.folders).

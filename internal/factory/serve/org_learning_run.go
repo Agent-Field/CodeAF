@@ -466,7 +466,7 @@ func (h *Handler) runOrgLearning(ctx context.Context, q factory.OrgLearningQuote
 			stop("model_error")
 			return
 		}
-		written, err := h.writeLearnedPages(text)
+		written, err := h.writeLearnedPages(text, orgLearnReadFrom(chunk))
 		if err != nil {
 			slog.Error("could not keep learned pages", "error", err)
 		}
@@ -491,7 +491,7 @@ func (h *Handler) saveOrgLearningRun(run factory.OrgLearningRun) {
 // A held learned page of the same title is rewritten rather than repeated; a
 // published page is never touched, and an answer under a published page's
 // title is not kept, since accepting it would put the page in twice.
-func (h *Handler) writeLearnedPages(text string) (int, error) {
+func (h *Handler) writeLearnedPages(text string, from []string) (int, error) {
 	text = strings.TrimSpace(text)
 	text = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(text, "```json"), "```"), "```")
 	var answer struct {
@@ -534,12 +534,36 @@ func (h *Handler) writeLearnedPages(text string) (int, error) {
 			}
 			p := all[id]
 			p.Body, p.UpdatedAt = body, now
+			for _, record := range from {
+				if len(p.LearnedFrom) < factory.OrgLearnedFromMost && !slices.Contains(p.LearnedFrom, record) {
+					p.LearnedFrom = append(p.LearnedFrom, record)
+				}
+			}
 			all[id] = p
 			written++
 		}
 		return nil
 	})
 	return written, err
+}
+
+// orgLearnReadFrom names the records one chunk holds by the headings
+// orgLearningChunks gives them ("## <project> / <chat or job>", "## Drive /
+// <file>"), in order, at most [factory.OrgLearnedFromMost]. A chat line is
+// always "<name>: …", so only a record starts a line with "## ".
+func orgLearnReadFrom(chunk string) []string {
+	var out []string
+	for _, line := range strings.Split(chunk, "\n") {
+		heading, ok := strings.CutPrefix(line, "## ")
+		if !ok || !strings.Contains(heading, " / ") || slices.Contains(out, heading) {
+			continue
+		}
+		out = append(out, strings.TrimSpace(heading))
+		if len(out) == factory.OrgLearnedFromMost {
+			break
+		}
+	}
+	return out
 }
 
 // orgLearningStateWire adds the pending quote and latest run for the operator.
