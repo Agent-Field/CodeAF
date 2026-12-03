@@ -180,6 +180,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	bundle := eval.Score(all, judged...)
 	report := eval.Report(all, judged...)
+	if !*live {
+		// The cassette is recorded triage: every replay must match the first.
+		if bundle.Diverged = eval.Diverged(bundle); len(bundle.Diverged) > 0 {
+			bundle.Gate = false
+			why := fmt.Sprintf("the replay is not deterministic: run(s) %v differ from run 0", bundle.Diverged)
+			report = fmt.Sprintf("> **FAIL:** %s\n\n", why) + report
+			fmt.Fprintln(stderr, "afieval:", why)
+		}
+	}
 	if stop != nil {
 		report = fmt.Sprintf("> **Stopped:** %v\n\n", stop) + report
 	}

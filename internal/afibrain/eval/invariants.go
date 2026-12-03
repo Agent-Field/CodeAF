@@ -99,7 +99,8 @@ func Invariants(r Run) []Violation {
 			}
 		}
 		// Stale open threads.
-		for id, th := range cp.Threads {
+		for _, id := range threadOrder(cp) {
+			th := cp.Threads[id]
 			if th.ExpiresAt != nil && cp.At.After(*th.ExpiresAt) && openState(th.State) {
 				add(Violation{Rule: RuleStaleOpen, Checkpoint: cp.Name, At: cp.At, ThreadID: id,
 					Msg: fmt.Sprintf("%q is %s past its expiry %s", nameOf(th), th.State, th.ExpiresAt.In(ix.loc).Format("Mon 2 Jan 15:04"))})
@@ -127,7 +128,7 @@ func Invariants(r Run) []Violation {
 			if s.ThreadID != "" {
 				sup = supersededOf(cp, s.ThreadID, cur, s.At)
 			} else {
-				for id := range cp.Threads {
+				for _, id := range threadOrder(cp) {
 					sup = append(sup, supersededOf(cp, id, cur, s.At)...)
 				}
 			}
@@ -257,6 +258,20 @@ func ruleOf(v voice.Violation) string {
 		return RuleSupersededLeak
 	}
 	return RuleVoice
+}
+
+// threadOrder lists a checkpoint's thread ids by engine key (then id), so
+// what is reported never follows the random order of a map or of minted ids.
+func threadOrder(cp Checkpoint) []string {
+	ids := make([]string, 0, len(cp.Threads))
+	for id := range cp.Threads {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		a, b := cp.Threads[ids[i]].Key, cp.Threads[ids[j]].Key
+		return a < b || a == b && ids[i] < ids[j]
+	})
+	return ids
 }
 
 func nameOf(th ThreadSnap) string {

@@ -157,13 +157,40 @@ func newIndex(r *Run) *index {
 		}
 	}
 	for t, ids := range ix.byTruth {
-		sort.Slice(ids, func(i, j int) bool {
-			a, b := len(ix.sigOf[ids[i]]), len(ix.sigOf[ids[j]])
-			return a > b || a == b && ids[i] < ids[j]
-		})
+		sort.Slice(ids, func(i, j int) bool { return ix.carriesBefore(ids[i], ids[j]) })
 		ix.byTruth[t] = ids
 	}
 	return ix
+}
+
+// carriesBefore orders two engine threads that carry one truth key: more
+// signals first, then the one the case reached first (its earliest ingested
+// signal, then its first signal id). Engine ids are minted at random per
+// run, so they never break a tie: the same run scores the same every time.
+func (ix *index) carriesBefore(a, b string) bool {
+	sa, sb := ix.sigOf[a], ix.sigOf[b]
+	if len(sa) != len(sb) {
+		return len(sa) > len(sb)
+	}
+	if fa, fb := ix.firstStep(sa), ix.firstStep(sb); fa != fb {
+		return fa < fb
+	}
+	if len(sa) > 0 && sa[0] != sb[0] {
+		return sa[0] < sb[0]
+	}
+	return a < b
+}
+
+// firstStep is the earliest step at which any of sigs was ingested; a run
+// that records no steps reads as 0 for all, leaving the signal ids to decide.
+func (ix *index) firstStep(sigs []string) int {
+	first := 0
+	for i, s := range sigs {
+		if st := ix.run.SignalStep[s]; i == 0 || st < first {
+			first = st
+		}
+	}
+	return first
 }
 
 // id resolves an engine key (or id) to an engine id.
