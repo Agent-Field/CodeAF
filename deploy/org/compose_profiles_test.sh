@@ -5,6 +5,7 @@
 set -eu
 cd "$(dirname "$0")"
 export AGENTFIELD_API_KEY=offline-test
+export CODEAF_FACTORY_RUNNER_MODEL_TOKEN=offline-runner-access CODEAF_FACTORY_SWEAF_MODEL_TOKEN=offline-sweaf-access CODEAF_FACTORY_PRAF_MODEL_TOKEN=offline-praf-access
 DC="${COMPOSE:-docker compose}"
 
 services() {

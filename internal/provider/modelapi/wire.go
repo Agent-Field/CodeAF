@@ -77,15 +77,17 @@ type messageExtras struct {
 // written from.
 type call struct {
 	inputBytes int
-	outputCap  int
-	asked      string
-	thread     string
-	cacheKey   string
-	stream     bool
-	messages   []ai.Message
-	reasoning  []provider.MessageReasoning
-	options    []ai.Option
-	depth      depth
+	// quote is the call's admission estimate, set by the server before the call goes out.
+	quote     float64
+	outputCap int
+	asked     string
+	thread    string
+	cacheKey  string
+	stream    bool
+	messages  []ai.Message
+	reasoning []provider.MessageReasoning
+	options   []ai.Option
+	depth     depth
 }
 
 // depth is how hard the program asked its model to think, in codeaf's own

@@ -1,0 +1,85 @@
+package store
+
+import (
+	"math"
+	"testing"
+)
+
+// The Factory ledger is its own table: a Factory call never shows in the chat
+// spend table, and a chat charge never shows in the Factory ledger.
+func TestFactoryLedgerIsSeparateFromChatSpend(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddSpend("ws_a", Spend{At: "2026-12-01T10:00:00Z", By: "abir", USD: 1, Chat: "hosted:one", Key: "chat-1"}); err != nil {
+		t.Fatal(err)
+	}
+	call := FactoryCall{At: "2026-12-01T10:00:01Z", Job: 7, Step: "build", Repo: "acme/api", Role: "worker",
+		Model: "deepseek/deepseek-v4.1-flash", StartedBy: "abir", Team: "core", QuoteUSD: 0.02, CostUSD: 0.5,
+		GenerationID: "gen-1", Key: "fc-1"}
+	for range 2 { // the same key twice is kept once
+		if err := st.AddFactoryCall(call); err != nil {
+			t.Fatal(err)
+		}
+	}
+	by, err := st.WorkstreamSpendSince("2026-12-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if by["ws_a"] != 1 || len(by) != 1 {
+		t.Fatalf("chat spend = %v, want only the chat's dollar", by)
+	}
+	job, err := st.FactoryJobSpend(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Calls != 1 || math.Abs(job.USD-0.5) > 1e-12 || math.Abs(job.QuoteUSD-0.02) > 1e-12 || job.OverQuote != 1 {
+		t.Fatalf("job 7 = %+v, want one call of $0.50 against a $0.02 quote, flagged", job)
+	}
+}
+
+func TestFactoryTotalsRollUp(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []FactoryCall{
+		{At: "2026-11-20T00:00:00Z", Job: 1, Repo: "acme/api", StartedBy: "abir", Team: "core", CostUSD: 4},
+		{At: "2026-12-01T00:00:00Z", Job: 1, Repo: "acme/api", StartedBy: "abir", Team: "core", CostUSD: 1, QuoteUSD: 2},
+		{At: "2026-12-02T00:00:00Z", Job: 2, Repo: "acme/web", StartedBy: "bea", Team: "core", CostUSD: 3, QuoteUSD: 1},
+		{At: "2026-12-02T00:00:00Z", Job: 3, Repo: "acme/web", StartedBy: "bea", Team: "", CostUSD: 0.5},
+	} {
+		c.Key = string(rune('a' + i))
+		if err := st.AddFactoryCall(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := func(by FactoryGroup, startedBy string) map[string]FactoryTotal {
+		rows, err := st.FactoryTotals("2026-12-01T00:00:00Z", by, startedBy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]FactoryTotal{}
+		for _, r := range rows {
+			out[r.Key] = r
+		}
+		return out
+	}
+	if repos := got(FactoryByRepo, ""); repos["acme/api"].USD != 1 || repos["acme/web"].USD != 3.5 {
+		t.Fatalf("by repo = %+v", repos)
+	}
+	if teams := got(FactoryByTeam, ""); teams["core"].USD != 4 || teams[""].USD != 0.5 {
+		t.Fatalf("by team = %+v", teams)
+	}
+	if people := got(FactoryByPerson, "bea"); len(people) != 1 || people["bea"].USD != 3.5 || people["bea"].OverQuote != 1 {
+		t.Fatalf("bea's own = %+v", people)
+	}
+	rows, _ := st.FactoryTotals("2026-12-01T00:00:00Z", FactoryByJob, "")
+	if len(rows) != 3 || rows[0].Key != "2" {
+		t.Fatalf("by job = %+v, want job 2 first (the top spender)", rows)
+	}
+	if spent, err := st.FactorySpendSince("2026-12-01T00:00:00Z", FactoryByRepo, "acme/web"); err != nil || spent != 3.5 {
+		t.Fatalf("acme/web this month = %g, %v", spent, err)
+	}
+}

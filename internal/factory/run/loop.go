@@ -1384,6 +1384,16 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			c.cancel()
 			return false
 		}
+		var capStop factory.SpendCapStop
+		if errors.As(err, &capStop) {
+			// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as its
+			// own budget does: yes runs the round again once the cap is
+			// raised, no stops the job.
+			if !lp.askSpendCap(c, i, capStop) {
+				return false
+			}
+			continue
+		}
 		if err != nil {
 			// A step that errored is a failure, not a question. The job stops,
 			// AND WHAT THE STEP REPORTED BEFORE IT FAILED STAYS ON IT: its
@@ -3817,12 +3827,69 @@ func (lp *floorLoop) shipAgentField(c *loopCtl) {
 	lp.emit(c.id, "", EventLanded, "done")
 }
 
+// askSpendCap asks the job's person about a repo, team or organization cap
+// that paused it, and answers true when the step should run again. A YES RUNS
+// IT AGAIN ONLY WHEN THE CAP NOW ALLOWS THE REFUSED QUOTE: while a cap is still
+// in the way the job stays paused and asks again with that cap's sentence. No
+// stops the job.
+func (lp *floorLoop) askSpendCap(c *loopCtl, i int, stop factory.SpendCapStop) bool {
+	said := ""
+	for {
+		a, ok := lp.ask(c, i, factory.QKindSpendCap, factory.QKindSpendCap, stop.Words+factory.SpendCapAsk, factory.PhaseWaiting, "", said)
+		if !ok {
+			return false
+		}
+		if !factory.IsContinue(a.yes, a.words) {
+			lp.stop(c)
+			return false
+		}
+		capClear := lp.r.opts.SpendCapClear
+		if capClear == nil {
+			return true
+		}
+		// The answered question leaves needs_you while the door is asked, so
+		// a re-ask is a new wait with its own question id, even in the same
+		// words, and a second answer to the first is not taken for it.
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return false
+		}
+		still, err := capClear(c.ctx, c.id, stop)
+		if err != nil || still.Words == "" {
+			return true
+		}
+		stop, said = still, factory.SpendCapStill+still.Words
+	}
+}
+
 func (lp *floorLoop) driveRemote(c *loopCtl) {
 	if lp.r.opts.Remote == nil {
 		lp.failStop(c, "agentfield", errors.New(NoRemoteWords))
 		return
 	}
 	err := lp.r.opts.Remote(c.ctx, c.id)
+	for {
+		var capStop factory.SpendCapStop
+		if c.ctx.Err() != nil || !errors.As(err, &capStop) {
+			break
+		}
+		// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as at a
+		// step: yes starts its run again, no stops the job.
+		if !lp.askSpendCap(c, -1, capStop) {
+			return
+		}
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return
+		}
+		err = lp.r.opts.Remote(c.ctx, c.id)
+	}
 	if c.ctx.Err() != nil {
 		return
 	}

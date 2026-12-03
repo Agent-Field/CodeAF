@@ -209,6 +209,7 @@ type Policy struct {
 	Agents    Agents                 `json:"agents"`
 	Hosting   Hosting                `json:"hosting,omitzero"`
 	Chats     Chats                  `json:"chats,omitzero"`
+	Factory   FactoryLimits          `json:"factory,omitzero"`
 }
 
 // legacyRoles are the four names old shares and clients already use, so a
@@ -341,6 +342,9 @@ func (p Policy) Validate(prev Policy, inUse func(role string) bool) error {
 	default:
 		return invalid("who may start a chat that is not running must be view (anyone who can see it), run (anyone who may send messages in it) or owner (only its owner)")
 	}
+	if err := p.Factory.check(); err != nil {
+		return err
+	}
 	if cost := p.Hosting.MaxSessionCostUSD; math.IsNaN(cost) || cost < 0 || cost > 1_000_000 {
 		return invalid("hosting chat cost must be between 0 and 1,000,000 dollars")
 	}
@@ -360,4 +364,58 @@ func (p Policy) Role(name string) (Role, bool) {
 		}
 	}
 	return Role{}, false
+}
+
+// FactoryLimits are the organization's optional limits on what Factory jobs
+// spend on models through the server's model door. They are separate from the
+// chat limits (Hosting, My space) on purpose: the two meters never share money.
+// Zero means no limit.
+type FactoryLimits struct {
+	// JobBudgetUSD is the budget of a job that names none of its own.
+	JobBudgetUSD float64 `json:"job_budget_usd,omitempty"`
+	// MonthlyCapUSD caps all Factory spend in a calendar month (UTC).
+	MonthlyCapUSD float64 `json:"monthly_cap_usd,omitempty"`
+	// RepoMonthlyCapUSD and TeamMonthlyCapUSD cap one repo's or one team's
+	// Factory spend in a calendar month (UTC), by name, case aside.
+	RepoMonthlyCapUSD map[string]float64 `json:"repo_monthly_cap_usd,omitempty"`
+	TeamMonthlyCapUSD map[string]float64 `json:"team_monthly_cap_usd,omitempty"`
+}
+
+// RepoCap is repo's monthly Factory cap, zero for none.
+func (f FactoryLimits) RepoCap(repo string) float64 { return capFor(f.RepoMonthlyCapUSD, repo) }
+
+// TeamCap is team's monthly Factory cap, zero for none.
+func (f FactoryLimits) TeamCap(team string) float64 { return capFor(f.TeamMonthlyCapUSD, team) }
+
+func capFor(caps map[string]float64, name string) float64 {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0
+	}
+	for key, usd := range caps {
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			return usd
+		}
+	}
+	return 0
+}
+
+// check refuses a limit that is not a number of dollars from 0 to 1,000,000,
+// and a cap that names no repo or team.
+func (f FactoryLimits) check() error {
+	sane := func(usd float64) bool { return !math.IsNaN(usd) && usd >= 0 && usd <= 1_000_000 }
+	if !sane(f.JobBudgetUSD) || !sane(f.MonthlyCapUSD) {
+		return invalid("factory budgets and caps must be between 0 and 1,000,000 dollars")
+	}
+	for what, caps := range map[string]map[string]float64{"repo": f.RepoMonthlyCapUSD, "team": f.TeamMonthlyCapUSD} {
+		for name, usd := range caps {
+			if strings.TrimSpace(name) == "" {
+				return invalid("a factory %s cap must name its %s", what, what)
+			}
+			if !sane(usd) {
+				return invalid("factory budgets and caps must be between 0 and 1,000,000 dollars")
+			}
+		}
+	}
+	return nil
 }

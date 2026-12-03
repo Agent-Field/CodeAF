@@ -313,6 +313,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withFactoryRepoRemoveFeature(hello, engine)
 	hello = withFactoryStepCheckResultsFeature(hello, engine)
 	hello = withOrgReadinessFeature(hello, engine)
+	hello = withFactoryOrgSpendFeature(hello, engine)
 	hello = withFactoryCheckRunTimesFeature(hello, engine)
 	hello = withFactoryPRForgeTitleFeature(hello, engine)
 	hello = withFactoryStepWholeFeature(hello, engine)

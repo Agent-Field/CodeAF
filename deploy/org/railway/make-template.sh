@@ -59,6 +59,10 @@ SECRETISH='(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)'
 # Smoke-test switches: never in a template.
 SMOKE_ONLY='^(RUNNER_SELFTEST|SMOKE_FIXTURE_REPO|SWE_SMOKE_FIXTURE_REPO|CODEAF_BASE_URL|STUB_DELAY|STUB_COST_USD|GITSTUB_TOKEN)$'
 KEY64='${{secret(64, "abcdef0123456789")}}'   # openssl rand -hex 32: a new value for every deploy
+# A Factory service's access to the organization server's Factory model door: what the runner, SWE-AF and PR-AF hold in place of a
+# provider key (README.md "Factory spend"). A new value for every deploy, never a key.
+ACCESS='${{secret(64, "abcdef0123456789")}}'
+FACTORY_DOOR='http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model'
 
 calls=0
 # quote ARG: ARG as one shell word, in single quotes when it needs them, so a dry run reads as the command it stands for.
@@ -110,6 +114,11 @@ volume_add() {
 # check_var NAME VALUE: refuses anything that would put a real value, or a smoke-test switch, in the template.
 check_var() {
   local name="$1" value="$2"
+  # CODEAF_BASE_URL's one production value is the organization server's own Factory model door, which the runner and the
+  # nodes reach their model through. Any other value (the scripted stub, a provider) is still a smoke-test switch.
+  if [ "$name" = CODEAF_BASE_URL ] && [ "$value" = "$FACTORY_DOOR" ]; then
+    return 0
+  fi
   if printf '%s' "$name" | grep -Eq "$SMOKE_ONLY"; then
     echo "refusing smoke-only variable $name" >&2; exit 3
   fi
@@ -184,6 +193,9 @@ service codeaf "$CODEAF_IMAGE" \
   "CODEAF_HOSTED_SECRET=$KEY64" \
   'CODEAF_HOSTED_MODEL_URL=http://${{RAILWAY_PRIVATE_DOMAIN}}:8787/v1/model' \
   'CODEAF_HOSTED_MODEL_KEY=${{OPENROUTER_API_KEY}}' \
+  "CODEAF_FACTORY_RUNNER_MODEL_TOKEN=$ACCESS" \
+  "CODEAF_FACTORY_SWEAF_MODEL_TOKEN=$ACCESS" \
+  "CODEAF_FACTORY_PRAF_MODEL_TOKEN=$ACCESS" \
   OPENROUTER_API_KEY= \
   GH_TOKEN=
 volume_add codeaf /data
@@ -235,7 +247,10 @@ service runner "$CODEAF_IMAGE" \
   'AGENTFIELD_URL=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080' \
   'AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}' \
   "ORG_MODEL=$MODEL" \
-  'OPENROUTER_API_KEY=${{codeaf.OPENROUTER_API_KEY}}' \
+  'OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_RUNNER_MODEL_TOKEN}}' \
+  'CODEAF_FACTORY_RUNNER_MODEL_TOKEN=${{codeaf.CODEAF_FACTORY_RUNNER_MODEL_TOKEN}}' \
+  'CODEAF_FACTORY_METER_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787' \
+  "CODEAF_BASE_URL=$FACTORY_DOOR" \
   'GH_TOKEN=${{codeaf.GH_TOKEN}}'
 volume_add runner /data
 
@@ -248,7 +263,8 @@ service swe-af "$SWE_AF_IMAGE" \
   SWE_FENCE=off \
   SWE_PRO_ENGINE=0 \
   SWE_DEFAULT_MODEL=openrouter/deepseek/deepseek-v4-flash-0731 \
-  'OPENROUTER_API_KEY=${{codeaf.OPENROUTER_API_KEY}}' \
+  'OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_SWEAF_MODEL_TOKEN}}' \
+  "CODEAF_BASE_URL=$FACTORY_DOOR" \
   'GH_TOKEN=${{codeaf.GH_TOKEN}}'
 volume_add swe-af /workspaces
 
@@ -259,7 +275,8 @@ service pr-af "$PR_AF_IMAGE" \
   'AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}' \
   'AGENT_CALLBACK_URL=http://${{RAILWAY_PRIVATE_DOMAIN}}:8007' \
   PR_AF_MODEL=deepseek/deepseek-v4-flash-0731 \
-  'OPENROUTER_API_KEY=${{codeaf.OPENROUTER_API_KEY}}' \
+  'OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_PRAF_MODEL_TOKEN}}' \
+  "CODEAF_BASE_URL=$FACTORY_DOOR" \
   'GH_TOKEN=${{codeaf.GH_TOKEN}}'
 volume_add pr-af /workspaces
 
