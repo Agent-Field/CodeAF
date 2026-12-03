@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -158,6 +159,7 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 	unread := verb == "marks" && slices.Contains(args, "--unread")
 	unreadKept := false
 	if unread {
+		defer d.h.canvasUnreadTurn(c.ID)()
 		hidden, err := d.canvasMarksHidden(ctx, c)
 		if err != nil {
 			return "", err
@@ -319,6 +321,22 @@ func (d *agentDoor) canvasViewerScope(ctx context.Context, c factory.OrgCanvas, 
 		return json.Marshal(withoutCanvasNodes(answer, hidden))
 	}
 	return raw, nil
+}
+
+// canvasUnreadTurn takes canvas id's hand-over turn and answers what gives it
+// back. ONE HAND-OVER AT A TIME ON A CANVAS: `marks --unread` reads what is
+// unread, has canvas-core or the server hand it over, and records it, in
+// several steps. Two doors doing that at once could each be handed the same
+// comment: the server's taker read it as unread, the other door had
+// canvas-core hand it over and found no record of it yet, and the first then
+// recorded it and answered it too. The turn is held from before the first
+// read until the record is written, so the second door reads what the first
+// left. A read that hands nothing over takes no turn.
+func (h *Handler) canvasUnreadTurn(id string) (done func()) {
+	turn, _ := h.canvasUnreadTurns.LoadOrStore(id, &sync.Mutex{})
+	mu := turn.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 // canvasUnreadOnce makes `marks --unread` hand each comment over once on a

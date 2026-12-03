@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -179,6 +180,51 @@ func TestMarksUnreadThroughTheDoorHandsACommentOverOnce(t *testing.T) {
 	// canvas-core holds both as read now, so the server's own record is dropped.
 	if left, err := d.st.ForgetCanvasMarks(d.id, []string{doorFrameMark, doorTryMark}); err != nil || len(left) != 0 {
 		t.Fatalf("the server still records %v as handed over (%v)", left, err)
+	}
+}
+
+// ONE HAND-OVER AT A TIME ON A CANVAS. Two agents asking for a canvas's unread
+// comments at once could both be handed the same one: the server's taker
+// (some comment is hidden from its person) read the comment as unread, the
+// other door then had canvas-core hand it over and found no record of it, and
+// the first recorded it and answered it too. `marks --unread` through the
+// door now takes the canvas's hand-over turn from before it reads until it has
+// recorded what it handed over, so a second door starts only when the first
+// is done and finds its record. A plain read takes no turn.
+func TestTheDoorTakesACanvasesUnreadCommentsOneCallAtATime(t *testing.T) {
+	d := newScriptedDoor(t)
+	take := func(who string) chan string {
+		out := make(chan string, 1)
+		go func() {
+			data, _ := json.Marshal(api.CanvasCommand{Args: []string{"marks", d.id, "--unread"}})
+			out <- d.raw(t, who, "POST", "/v1/workstreams/"+d.ws+"/canvas/command", json.RawMessage(data)).Body.String()
+		}()
+		return out
+	}
+	// Another hand-over on this canvas is under way: the test holds its turn.
+	done := d.h.canvasUnreadTurn(d.id)
+	waiting := take("santosh")
+	time.Sleep(300 * time.Millisecond)
+	if n := len(d.canvas.asked("")); n != 0 {
+		done()
+		t.Fatalf("a door asked canvas-core %d times for the unread comments while another hand-over on the canvas was not finished", n)
+	}
+	// A plain read of the marks, and a hand-over on another canvas, do not wait.
+	if all := d.reads(t, "santosh", "marks", d.id); !strings.Contains(all, "Ready for review") {
+		done()
+		t.Fatalf("a plain read of the marks waited for, or lost, the hand-over: %s", all)
+	}
+	other := d.h.canvasUnreadTurn("cv_mnopqrstuvwx")
+	other()
+	// The other hand-over gave the frame's comment to somebody and recorded it.
+	if _, err := d.st.TakeCanvasMarks(d.id, []string{doorFrameMark}); err != nil {
+		done()
+		t.Fatal(err)
+	}
+	done()
+	own := <-waiting
+	if strings.Contains(own, "Ready for review") || !strings.Contains(own, "Too dark for the launch?") {
+		t.Fatalf("the door that waited was handed %s, want the comment on the try alone: the other was handed over while it waited", own)
 	}
 }
 

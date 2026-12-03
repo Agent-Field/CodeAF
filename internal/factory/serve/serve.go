@@ -341,6 +341,9 @@ type Handler struct {
 	// pastLimitTold is each project and month already told it went past its
 	// monthly limit (scope_limits.go tellPastLimit).
 	pastLimitTold sync.Map
+	// canvasUnreadTurns is one lock for each canvas whose unread comments the
+	// agent door has handed over (workstream_agent_canvas.go canvasUnreadTurn).
+	canvasUnreadTurns sync.Map
 	// uploadWords holds each upload's words for a Files search, by the
 	// sha256 its bytes are kept under (workstream_files_search.go).
 	uploadWords uploadWordCache
