@@ -122,8 +122,8 @@ const MatchOverlap = 0.5
 // answer. It prices the call first at the completer's rates: when the price
 // is unknown it returns ErrUnpriced, and when the budget refuses,
 // ErrOverBudget, both without calling the model, and the caller degrades to
-// rules-only. An
-// answer that is not JSON is asked for once more, then ErrUnreadable.
+// rules-only. An answer that is not JSON is asked for once more, then
+// ErrUnreadable.
 func Triage(ctx context.Context, c Completer, b Budget, sig ab.Signal, candidates []Candidate, watches []Watch) (Disposed, Usage, error) {
 	if len(candidates) > MaxCandidates {
 		candidates = candidates[:MaxCandidates] // a match may only name a topic the model saw

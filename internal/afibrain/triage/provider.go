@@ -12,8 +12,8 @@ import (
 
 // ProviderCompleter is a direct Completer: one quoted OpenRouter call on
 // Price.Model, priced at Price, with a json_schema response format. Whoever
-// builds it supplies the model and its rates; an unknown price refuses. The call goes through the
-// provider's quote check (price-capped route, no fallbacks, a prompt priced
+// builds it supplies the model and its rates; an unknown price refuses. The
+// call goes through the provider's quote check (price-capped route, no fallbacks, a prompt priced
 // before it is sent, the charge confirmed after), so a reply without a
 // confirmed cost is an error. Config comes from the host's settings; its key
 // is never logged, printed or put in a prompt.

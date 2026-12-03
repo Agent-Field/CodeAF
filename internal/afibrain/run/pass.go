@@ -47,8 +47,10 @@ type pass struct {
 	now      time.Time
 	budget   triage.Budget
 	backfill bool
-	over     bool
-	res      wire.StepResult
+	// over stops triage for the rest of the pass: the budget refused, or
+	// the model's price is unknown. Untriaged signals wait for a later step.
+	over bool
+	res  wire.StepResult
 	// touched is every thread a signal landed on, with that signal's time.
 	touched map[string]time.Time
 	chans   []channels.ChannelInfo

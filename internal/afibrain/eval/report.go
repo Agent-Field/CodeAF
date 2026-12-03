@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 )
 
 // RunScore is one run's scores, violations and gate.
@@ -86,6 +88,9 @@ func Report(runs []Run, judge ...JudgeRun) string {
 	p("- Scenario: `%s`, %d signals, %d oracles, %d simulated days\n", b.Scenario, len(sc.Signals), len(sc.Oracles), sc.Days())
 	p("- Runs: %d, %s\n", len(runs), mode)
 	p("- Afi model (recorded from responses): %s\n", codeList(sortedKeys(models)))
+	if models[triage.RecordedModel] {
+		p("- Afi spend: unpriced (recorded answers with no rates; afieval's -afi-model and its prices price them), so the spend cap is not tested\n")
+	}
 	if len(judge) > 0 {
 		js := judge[0].Setup
 		served := map[string]int{}

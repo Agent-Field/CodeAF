@@ -104,7 +104,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *afiModel != "" || *afiIn != 0 || *afiOut != 0 {
 		rates = triage.Rates{Model: *afiModel, InPerM: *afiIn, OutPerM: *afiOut}
 		if !rates.Known() {
-			fmt.Fprintln(stderr, "afieval: -afi-model needs its prices (-afi-in-per-m, -afi-out-per-m above 0); an unknown price is never counted as free")
+			fmt.Fprintln(stderr, "afieval: -afi-model needs its prices (-afi-out-per-m above 0, -afi-in-per-m at least 0); an unknown price is never counted as free")
 			return 2
 		}
 	}
