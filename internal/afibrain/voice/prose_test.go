@@ -55,6 +55,9 @@ func TestLintProseKeepsTheHardRules(t *testing.T) {
 		{"a different document at the same time is a different question", "", Update, "Read the agenda before 11:00 AM?", ProseContext{Asked: []string{"Read the pre-read before 11:00 AM?"}}},
 		{"a different thing to bring is a different question", "", Update, "Bring the permit form on Friday?", ProseContext{Asked: []string{"Bring the gym kit on Friday?"}}},
 		{"rewording the action is still a re-ask", "P2", Update, "Want me to answer Odile about the lease?", ProseContext{Asked: []string{"Reply to Odile about the lease?"}}},
+		{"the folder is the project, never the workspace", "V2", Update, "I put the draft in your workspace.", ProseContext{}},
+		{"nor the workspaces", "V2", Update, "Both workspaces have the file now.", ProseContext{}},
+		{"Google Workspace is a product's name", "", Update, "Your Google Workspace calendar is connected.", ProseContext{}},
 		{"no saying the same thing twice", "P3", Brief, "The refund is with Air Canada. Nothing else moved. The refund is with Air Canada.", ProseContext{}},
 	}
 	for _, c := range cases {

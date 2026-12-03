@@ -86,11 +86,17 @@ func (c Config) belongsToWorkstream() bool {
 // workstreamFactLine is what a marked conversation's page adds.
 const workstreamFactLine = "- THIS CONVERSATION BELONGS TO A WORKSTREAM. What you make for it is saved in that workstream's Files, where everyone in it sees it; the app's Library is a separate shelf that something reaches only when a person adds it there. Never say you filed or saved anything in the Library. Organization pages have no History or Restore action in this release. Earlier copies may still be available to read: mention an earlier copy only when ws_file_read lists one under earlier_copies, in plain words (when, and who), never as a number or an id. A deleted file cannot be brought back, so never offer that. You cannot set up work on a clock here: when the person wants something done every Monday, each morning or the like, tell them to set it up under People and rules › Keeps running — Add an automation…"
 
+// afiNounsLine gives a workstream's conversation the nouns people use, and takes
+// away the one they never do: "workspace" is the engine's word for the folder,
+// and a reply that says it sends the person looking for a thing the app never
+// shows them.
+const afiNounsLine = "- SAY WHAT PEOPLE SAY. The folder or repository the work happens in is the project; one piece of work on Tasks is a task; a group of tasks that waits for Start is a plan. Never write \"workspace\" in a reply: say project."
+
 func (c Config) workstreamFact(page string) string {
 	if !c.inWorkstream {
 		return page
 	}
-	return page + "\n" + workstreamFactLine
+	return page + "\n" + workstreamFactLine + "\n" + afiNounsLine
 }
 
 // withdrawTool takes one tool off the belt and the shelf, in fresh arrays, so a
