@@ -137,6 +137,9 @@ func TestAfiShadowSetupListsPricedCandidatesWhenNothingResolves(t *testing.T) {
 	if err := config.WriteChatModel(config.ProfileDir(), "z-ai/glm-next"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := appwire.Call(backend, "settings.models.set", json.RawMessage(`{"mode":"auto"}`)); err != nil {
+		t.Fatal(err)
+	}
 	afiSetupHost(t, backend, map[string]string{afiShadowEnv: "1"}, true)
 	status := afiWireStatus(t, backend)
 	if len(status.Setup) != 1 || status.Setup[0].Kind != wire.SetupModelPin {
@@ -156,6 +159,34 @@ func TestAfiShadowSetupListsPricedCandidatesWhenNothingResolves(t *testing.T) {
 		if i > 0 && c.InPerM+c.OutPerM < step.Candidates[i-1].InPerM+step.Candidates[i-1].OutPerM {
 			t.Fatalf("candidates out of price order: %+v", step.Candidates)
 		}
+	}
+	// Picking one is the same write, and the brain then runs there.
+	pick := step.Candidates[0]
+	pin, _ := json.Marshal(map[string]any{"pins": map[string]any{"afi": map[string]string{"id": pick.ID, "provider": pick.Provider}}})
+	if _, err := appwire.Call(backend, "settings.models.set", pin); err != nil {
+		t.Fatalf("the candidate's pin: %v", err)
+	}
+	if got := afiModelNow(); got != pick.ID {
+		t.Fatalf("the brain resolves to %q, want the candidate pinned", got)
+	}
+}
+
+// ONE MODEL IS ONE MODEL AT EVERY RUNG, the brain included, so where it
+// governs (chosen, or the default's one model a pin write sets down) a pin
+// would not move the brain: an unpriced one model lists no candidates, and
+// the step only says a priced model is needed.
+func TestAfiShadowSetupListsNoCandidatesAOneModelWouldOverrule(t *testing.T) {
+	backend, _ := taskModelsBackend(t)
+	if err := config.WriteChatModel(config.ProfileDir(), "z-ai/glm-next"); err != nil {
+		t.Fatal(err)
+	}
+	afiSetupHost(t, backend, map[string]string{afiShadowEnv: "1"}, true)
+	status := afiWireStatus(t, backend)
+	if len(status.Setup) != 1 || status.Setup[0].Kind != wire.SetupModelPin {
+		t.Fatalf("setup %+v, want the model pin step", status.Setup)
+	}
+	if step := status.Setup[0]; step.Recommended != nil || len(step.Candidates) != 0 {
+		t.Fatalf("step %+v, want neither a recommendation nor candidates under one model", step)
 	}
 }
 

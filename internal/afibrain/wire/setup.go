@@ -7,7 +7,7 @@ package wire
 //   - SetupModelPin: the afi role has no pin of its own. Recommended is the
 //     model the role resolves to unpinned, when that model is priced and
 //     reachable; otherwise Candidates are the priced, reachable models,
-//     cheapest first. The answer is the Models board's own write
+//     cheapest first, unless one model answers every rung (then neither). The answer is the Models board's own write
 //     (settings.models.set pins.afi), with that write's checks.
 //   - SetupGoogle: no Google account is connected, so the brain reads no
 //     mail or calendar. The answer is the app's own Google connect.

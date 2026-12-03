@@ -8,6 +8,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -21,8 +22,10 @@ import (
 //     model, a small-work row the person wrote, then their model; roles.Resolve),
 //     when the task models list it priced, reachable and allowed. Its name and
 //     price are that row's, which is the catalog's. Otherwise the step lists the
-//     priced, reachable, allowed models, cheapest first. No model is named here:
-//     every id comes from the person's settings or the catalog.
+//     priced, reachable, allowed models, cheapest first, unless one model
+//     governs every rung (then a pin would not move the brain, and the step
+//     lists none: the person changes the one model in Models). No model is
+//     named here: every id comes from the person's settings or the catalog.
 //   - a Google connection, when none is connected.
 //
 // The answers are the app's own writes: settings.models.set pins.afi (which
@@ -62,14 +65,28 @@ func afiModelPinStep(ctx context.Context) (wire.SetupStep, bool) {
 			return step, true
 		}
 	}
-	step.Candidates = afiCandidates(rows)
+	if !afiOneModelGoverns(settings.ProfileDir) {
+		step.Candidates = afiCandidates(rows)
+	}
 	return step, true
+}
+
+// afiOneModelGoverns says one model answers every rung, the brain's too
+// (v3SettleOneModel): the person chose one model, or nobody chose how tasks
+// get models and a pin write would set the default's one model down. A pin to
+// another model would not move the brain then, so none is offered.
+func afiOneModelGoverns(profileDir string) bool {
+	if config.TaskModelsModeAt(profileDir) == crewroute.ModeOne {
+		return true
+	}
+	_, onDefault := config.TaskModelsDefaultAt(profileDir)
+	return onDefault
 }
 
 // afiPinnable is a row the afi role may be pinned to: reachable, allowed,
 // and priced (every brain call is quoted before it is sent).
 func afiPinnable(row config.TaskModelRow) bool {
-	return row.Available && row.Allowed && row.Price != nil && row.Price.OutPerM > 0 && row.Price.InPerM >= 0
+	return row.Available && row.Allowed && row.Price != nil && row.Price.OutPerM > 0
 }
 
 // afiChoiceFor is model's pinnable row. A floating alias is read through the

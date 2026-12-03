@@ -79,7 +79,10 @@ candidates?}`. `model_pin` means the `afi` role has no pin of its own:
 resolves to unpinned (the one model, a small-work row the person wrote, then
 their model), named and priced as the task models list it, when it is priced,
 reachable and allowed; otherwise `candidates` lists up to five such models,
-cheapest first. The answer is `settings.models.set` with `pins.afi`, which
+cheapest first, unless one model answers every rung (one-model mode, or a
+profile whose task models nobody chose, which a pin write sets down to the
+default's one model): a pin would not move the brain then, so the step carries
+neither and the person changes the model in Models. The answer is `settings.models.set` with `pins.afi`, which
 refuses a model with no published price (`bad_params`) because every brain
 call is priced before it is sent. `google` means no Google account is
 connected; the answer is the app's Google connect.
