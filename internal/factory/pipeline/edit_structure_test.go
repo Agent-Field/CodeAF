@@ -367,7 +367,7 @@ func TestStructuralRefusalRefusesTheWholeList(t *testing.T) {
 func TestStructureOnABaseWithAnUnknownKeyIsBaseInvalid(t *testing.T) {
 	base := editBase + "loops:\n  - [write, test]\n"
 	wantCode(t, refusal(t, base, add("issue", "lint", "write", "x")), EditBaseInvalid, -1)
-	base = strings.Replace(editBase, "    max: 3\n", "    max: 3\n    model: gpt\n", 1)
+	base = strings.Replace(editBase, "    max: 3\n", "    max: 3\n    flavor: gpt\n", 1)
 	wantCode(t, refusal(t, base, move("issue", "test", "plan")), EditBaseInvalid, -1)
 }
 
