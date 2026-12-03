@@ -528,12 +528,13 @@ func sameStamp(info os.FileInfo, stamp recordStamp) bool {
 
 // recordReserve is what a journal of size bytes is expected to cost once read.
 // The record keeps the display text of each line, capped, plus a fixed shape
-// of 328 bytes per entry on 64-bit hosts. Short journal lines can expand
-// beyond four times the file, before their strings and nested metadata are
-// counted. Reserve five times the file plus room for small records. This is
-// still an estimate: a record that comes out larger is read but not kept.
+// of 312 bytes per entry on 64-bit hosts, and every told message also carries
+// its RefKey behind a 48-byte DisplayExtras. A chat of short messages expands
+// to about seven times the file once those are counted. Reserve six times the
+// file plus room for small records. This is still an estimate: a record that
+// comes out larger is read but not kept.
 func recordReserve(size int64) int64 {
-	return 5*size + 64<<10
+	return 6*size + 64<<10
 }
 
 // recordVectors is what a copy of a record costs: its own slices, with the

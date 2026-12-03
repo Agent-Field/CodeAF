@@ -2,6 +2,7 @@ package run_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,22 +13,27 @@ import (
 )
 
 func TestBenchRechecksTeamPolicyWhenQueueDrains(t *testing.T) {
-	type launch func(int) error
+	// bench is a runner as this test drives it: it launches jobs and says
+	// which it still holds.
+	type bench interface {
+		Launch(int) error
+		Running(int) bool
+	}
 	type execute func(context.Context, int) (factory.StageResult, error)
-	runners := map[string]func(*store.Store, execute) launch{
-		"current": func(st *store.Store, exec execute) launch {
+	runners := map[string]func(*store.Store, execute) bench{
+		"current": func(st *store.Store, exec execute) bench {
 			return run.New(run.Options{Store: st, Benches: 1, Exec: map[factory.StageKind]run.Executor{
 				factory.StageChat: run.ExecutorFunc(func(ctx context.Context, job run.Job) (factory.StageResult, error) {
 					return exec(ctx, job.Item.ID)
 				}),
-			}}).Launch
+			}})
 		},
-		"legacy": func(st *store.Store, exec execute) launch {
+		"legacy": func(st *store.Store, exec execute) bench {
 			return legacy.New(legacy.Options{Store: st, Benches: 1, Exec: map[factory.StageKind]legacy.Executor{
 				factory.StageChat: legacy.ExecutorFunc(func(ctx context.Context, job legacy.Job) (factory.StageResult, error) {
 					return exec(ctx, job.Item.ID)
 				}),
-			}}).Launch
+			}})
 		},
 	}
 	for name, runner := range runners {
@@ -64,12 +70,23 @@ func TestBenchRechecksTeamPolicyWhenQueueDrains(t *testing.T) {
 					close(unblock)
 				}
 			}()
-			start := runner(st, func(ctx context.Context, id int) (factory.StageResult, error) {
+			r := runner(st, func(ctx context.Context, id int) (factory.StageResult, error) {
 				calls <- id
 				if id == jobs[0] {
 					<-unblock
 				}
 				return factory.StageResult{Done: true}, nil
+			})
+			// THE TEST ENDS WITH ITS BENCH. Job 2 is still on it, and job 0 still
+			// saving its end, when job 2 reaches the executor; the store is in
+			// this test's folder, so every job is waited out before it goes.
+			t.Cleanup(func() {
+				for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					if !slices.ContainsFunc(jobs, r.Running) {
+						return
+					}
+				}
+				t.Error("a job was still running when the test ended")
 			})
 			next := func() int {
 				t.Helper()
@@ -82,7 +99,7 @@ func TestBenchRechecksTeamPolicyWhenQueueDrains(t *testing.T) {
 				}
 			}
 			for i, id := range jobs {
-				if err := start(id); err != nil {
+				if err := r.Launch(id); err != nil {
 					t.Fatal(err)
 				}
 				if i == 0 && next() != id {

@@ -2828,6 +2828,11 @@ type Config struct {
 	// unsupported pin leaves the operation unavailable instead of substituting.
 	// Unpinned media keeps its existing discovery behavior.
 	OneModel bool
+	// DefaultPinned says OneModel comes from a saved default model or
+	// CODEAF_MODEL rather than the `--one-model` flag. The text calls still
+	// ride the conversation's model, but a fallback the person names for this
+	// conversation is theirs to use ([Agent.fallbackRefused]).
+	DefaultPinned bool
 
 	// Budget bounds automatic continuation in a fixed headless run. For an
 	// interactive conversation it bounds new turn admission independently of

@@ -2899,7 +2899,7 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string) (string, bool) {
 	if pair, ok := requestConversationModels(ctx); ok {
 		fallback := strings.TrimSpace(pair.Fallback)
-		if a.config.OneModel || fallback == "" || fallback == origin || len(hopped) > 0 {
+		if a.fallbackRefused() || fallback == "" || fallback == origin || len(hopped) > 0 {
 			return "", false
 		}
 		return fallback, true
