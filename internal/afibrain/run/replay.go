@@ -591,7 +591,12 @@ func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID
 		}
 	}
 	for _, a := range asks {
-		asked = append(asked, a.Question)
+		// A question asked before this row is one the row must not ask
+		// again; the Ask this very row carries (opened as it is written)
+		// is the row's own question.
+		if a.OpenedAt.Before(at) {
+			asked = append(asked, a.Question)
+		}
 		if a.Open() {
 			open = append(open, a.ID)
 		}

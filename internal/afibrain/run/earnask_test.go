@@ -42,6 +42,11 @@ func TestReplayScriptedPersonAnswersTheChannelAsk(t *testing.T) {
 	if bad := m.Failed(); len(bad) > 0 {
 		t.Fatalf("failed checks: %+v", bad)
 	}
+	// The proposal's home row speaks the question it just asked: that is
+	// asking, not asking again.
+	if m.LintViolations != 0 {
+		t.Fatalf("lint violations %d, want 0", m.LintViolations)
+	}
 	if len(m.Channels) != 1 || m.Channels[0] != "money" || len(m.Proposed) != 0 {
 		t.Fatalf("channels %v proposed %v, want #money made", m.Channels, m.Proposed)
 	}
