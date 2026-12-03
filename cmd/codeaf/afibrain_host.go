@@ -47,7 +47,8 @@ import (
 // CODEAF_AFI_REPLAY=<jsonl> with CODEAF_AFI_CASSETTE=<file> replaces the live
 // sources: the host builds none, hands both paths to the runner factory in
 // AfiDeps, and runs the fixture's own virtual clock (afibrain_replayclock.go,
-// CODEAF_AFI_REPLAY_SPEED virtual seconds a second). With
+// CODEAF_AFI_REPLAY_SPEED virtual seconds a second), and plays the
+// fixture's user lines through the brain before the next step. With
 // CODEAF_AFI_REPLAY_LIVE=1 the replay's triage goes through the host's
 // quoted Completer (a real model, real spend) instead of the cassette or
 // the fixture's recorded answers.

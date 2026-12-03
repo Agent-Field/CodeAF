@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/brain"
 	_ "github.com/Agent-Field/codeaf/internal/afibrain/kinds" // the built-in kinds join afibrain.Default
 	afirun "github.com/Agent-Field/codeaf/internal/afibrain/run"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
@@ -61,6 +62,7 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 	if d.Completer != nil {
 		deps.Completer = afiTriage{c: d.Completer}
 	}
+	var users []afirun.Line // the fixture's scripted acts, in replay
 	if d.ReplayPath != "" {
 		clock := d.Now
 		if clock == nil {
@@ -75,6 +77,11 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 			d.OnClose(rp.Close) // the cassette stays open while the runner steps
 		}
 		deps.Sources = rp.Sources
+		for _, l := range rp.Lines {
+			if l.T == afirun.LineUser {
+				users = append(users, l)
+			}
+		}
 		if !d.ReplayLive || deps.Completer == nil {
 			deps.Completer = rp.Completer
 		}
@@ -86,8 +93,12 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 		deps.Ping = afirun.WouldPing(d.Store, d.Loc)
 	}
 	r := afirun.New(deps)
-	if b, ok := hw.(*brain.Brain); ok {
+	b, _ := hw.(*brain.Brain)
+	if b != nil {
 		b.SetMeter(r)
+	}
+	if len(users) > 0 && b != nil {
+		return &afiReplayActs{Runner: r, st: d.Store, b: b, users: users}, r
 	}
 	if d.Shadow && d.Root != "" {
 		return &afiShadowRunner{Runner: r, path: filepath.Join(d.Root, afiShadowLog), loc: d.Loc}, r
@@ -141,6 +152,30 @@ type afiTriage struct{ c wire.Completer }
 func (a afiTriage) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
 	text, cost, err := a.c.Text(ctx, wire.TextRequest{Key: req.Key, System: req.System, User: req.User, Schema: req.Schema, MaxTokens: req.MaxTokens})
 	return []byte(text), triage.Usage{CostUSD: cost}, err
+}
+
+// afiReplayActs plays the replay fixture's user lines (answers, dismissals,
+// a channel accepted) through the brain before the first step at or after
+// each line's time, as run.RunReplay does between its steps.
+type afiReplayActs struct {
+	*afirun.Runner
+	st    *store.Store
+	b     *brain.Brain
+	users []afirun.Line // in fixture order; played ones are dropped
+
+	mu sync.Mutex
+}
+
+func (a *afiReplayActs) Step(ctx context.Context, scope ab.Scope, now time.Time) (wire.StepResult, error) {
+	a.mu.Lock()
+	for len(a.users) > 0 && !a.users[0].At.After(now) {
+		if err := afirun.PlayUser(ctx, a.st, a.b, a.users[0]); err != nil {
+			log.Printf("afi brain: replay: a scripted act could not be played")
+		}
+		a.users = a.users[1:]
+	}
+	a.mu.Unlock()
+	return a.Runner.Step(ctx, scope, now)
 }
 
 // afiShadowRunner writes the finished day's counts on the first step of a
