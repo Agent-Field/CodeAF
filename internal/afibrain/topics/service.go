@@ -44,13 +44,15 @@ type Update struct {
 	Question    string
 	Options     []string
 	Recommended string
-	ActionType  string
-	Deadline    *time.Time
-	Expires     *time.Time
-	Importance  ab.Importance
-	Next        ab.Next
-	SignalID    string
-	Links       []ab.Link
+	// ClosesOn are the Options that finish the case once chosen.
+	ClosesOn   []string
+	ActionType string
+	Deadline   *time.Time
+	Expires    *time.Time
+	Importance ab.Importance
+	Next       ab.Next
+	SignalID   string
+	Links      []ab.Link
 	// Reopen lets a contradicting signal reopen a RESOLVED Topic with the same
 	// key; otherwise a new Topic follows it.
 	Reopen bool
@@ -365,7 +367,7 @@ func (s *Service) openAskOnce(ctx context.Context, scope ab.Scope, t ab.Topic, u
 		deadline = t.DeadlineAt
 	}
 	a, err := s.st.OpenAsk(ctx, scope, t.Rev, store.Ask{TopicID: t.ID, Question: q, Options: u.Options,
-		Recommended: u.Recommended, ActionType: u.ActionType, DeadlineAt: deadline})
+		Recommended: u.Recommended, ClosesOn: u.ClosesOn, ActionType: u.ActionType, DeadlineAt: deadline})
 	if err != nil {
 		return nil, err
 	}

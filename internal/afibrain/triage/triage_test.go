@@ -373,3 +373,20 @@ func TestASharedTitleWordProvesNoMatch(t *testing.T) {
 		t.Fatalf("the only open case lost its match: %q (notes %v)", d.Topic.Match, d.Notes)
 	}
 }
+
+// closes_on names the answers that finish the case once chosen; only real
+// options are kept, and a question without it leads to more work.
+func TestDisposeKeepsTheAnswersThatCloseTheCase(t *testing.T) {
+	d := run(t, `{"kind":"expense","needs_you":true,"question":"Expense the US$18.40 ride?","options":["Expense it","Personal"],
+	  "closes_on":["Expense it","Personal","Maybe"],"facts":[],"confidence":0.8}`, cancelMail(), nil, nil)
+	if len(d.ClosesOn) != 2 || d.ClosesOn[0] != "Expense it" || d.ClosesOn[1] != "Personal" {
+		t.Fatalf("closes on %v", d.ClosesOn)
+	}
+	d = run(t, `{"kind":"expense","needs_you":true,"question":"Anything?","closes_on":["Yes"],"facts":[],"confidence":0.8}`, cancelMail(), nil, nil)
+	if len(d.ClosesOn) != 0 {
+		t.Fatalf("a cleared question kept closing answers %v", d.ClosesOn)
+	}
+	if s := systemPrompt(ab.Default); !strings.Contains(s, "closes_on") {
+		t.Fatal("the prompt does not ask for closes_on")
+	}
+}

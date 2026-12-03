@@ -124,7 +124,7 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 				return err
 			}
 			if !speakable(d.Question, pc) {
-				d.Question, d.Options, d.Recommended = "", nil, ""
+				d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
 			}
 		}
 	}
@@ -201,7 +201,7 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topics.Update {
 	u := topics.Update{Key: d.Topic.Key, ThreadKey: sig.ThreadKey, Title: d.Topic.Title, Kind: d.Kind,
 		MatchID: d.Topic.Match, Channel: channel, NeedsYou: d.NeedsYou, Question: d.Question, Options: d.Options,
-		Recommended: d.Recommended, Deadline: d.Deadline, Expires: d.Expires, Importance: d.Importance,
+		Recommended: d.Recommended, ClosesOn: d.ClosesOn, Deadline: d.Deadline, Expires: d.Expires, Importance: d.Importance,
 		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, Next: d.Next, Resolve: d.Close == triage.CloseResolved, At: at}
 	from := sig.OccurredAt
 	for _, f := range d.Facts {

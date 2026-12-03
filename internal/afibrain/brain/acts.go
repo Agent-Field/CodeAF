@@ -440,9 +440,11 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 			}
 		}
 		want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now())
-		// The answer left nothing for anyone to do: no open question, no
-		// next step, nothing scheduled. The case is over.
-		if t.NeedsYou == 0 && next == (ab.Next{}) {
+		// The chosen answer finishes the case (triage named it among the
+		// answers that close it) and nothing else waits on you: you
+		// resolved it (AFI-ARCHITECTURE §1, "resolve (you or a resolving
+		// signal)").
+		if t.NeedsYou == 0 && closes(a, p.Answer) {
 			want = ab.StateResolved
 		}
 		if want != t.State || next != t.Next {
@@ -456,4 +458,16 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 	}
 	row, err := b.threadRow(ctx, scope, t.ID)
 	return wire.AskAnswered{Thread: row}, err
+}
+
+// closes reports whether answer is one of the Ask's options that finish its
+// case.
+func closes(a store.Ask, answer string) bool {
+	answer = strings.TrimSpace(answer)
+	for _, o := range a.ClosesOn {
+		if strings.EqualFold(strings.TrimSpace(o), answer) {
+			return true
+		}
+	}
+	return false
 }

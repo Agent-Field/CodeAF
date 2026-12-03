@@ -97,8 +97,10 @@ type Disposed struct {
 	Question    string
 	Options     []string
 	Recommended string
-	WatchIDs    []string
-	Reopen      bool
+	// ClosesOn are the Options that finish the case once chosen.
+	ClosesOn []string
+	WatchIDs []string
+	Reopen   bool
 	// Next is the thread's next step; its Owner is "me", "afi" or an
 	// "@handle", else the whole step is cleared.
 	Next ab.Next
@@ -253,6 +255,11 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("recommended %q is not an option; cleared", rec))
 		}
 	}
+	for _, o := range r.ClosesOn {
+		if o = oneLine(o); slices.Contains(d.Options, o) && !slices.Contains(d.ClosesOn, o) {
+			d.ClosesOn = append(d.ClosesOn, o)
+		}
+	}
 	if r.Topic.Match != nil {
 		if id := strings.TrimSpace(*r.Topic.Match); id != "" {
 			if why := matchProof(id, d.Topic.Key, sig, candidates); why == "" {
@@ -275,7 +282,7 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		// thread's own step, promise and deadline stay, and bring it to
 		// Needs you when they fall due.
 		d.Notes = append(d.Notes, fmt.Sprintf("question %q has no options; cleared", d.Question))
-		d.Question, d.Recommended = "", ""
+		d.Question, d.Recommended, d.ClosesOn = "", "", nil
 		if d.NeedsYou {
 			d.NeedsYou = false
 			d.Notes = append(d.Notes, "needs_you came with that question; cleared")

@@ -28,13 +28,15 @@ func HomeAsk(kind string) bool { return kind == AskChannelCreate }
 // ages into "Still open" (AgedAt) and may resurface at most once
 // (ResurfacedAt). Answering closes it; so does its Topic closing.
 type Ask struct {
-	ID           string     `json:"id"`
-	TopicID      string     `json:"topicId"`
-	Scope        ab.Scope   `json:"scope"`
-	Kind         string     `json:"kind"`
-	Question     string     `json:"question"`
-	Options      []string   `json:"options,omitempty"`
-	Recommended  string     `json:"recommended,omitempty"`
+	ID          string   `json:"id"`
+	TopicID     string   `json:"topicId"`
+	Scope       ab.Scope `json:"scope"`
+	Kind        string   `json:"kind"`
+	Question    string   `json:"question"`
+	Options     []string `json:"options,omitempty"`
+	Recommended string   `json:"recommended,omitempty"`
+	// ClosesOn are the options that finish the case once chosen.
+	ClosesOn     []string   `json:"closesOn,omitempty"`
 	ActionType   string     `json:"actionType,omitempty"`
 	DeadlineAt   *time.Time `json:"deadlineAt,omitempty"`
 	OpenedAt     time.Time  `json:"openedAt"`
@@ -81,14 +83,14 @@ func YourStep(kind ab.Kind, next ab.Next) bool {
 }
 
 const askCols = `id, topic_id, scope, kind, question, options, recommended, action_type, deadline_at, opened_at,
- shown_count, last_shown_at, resurfaced_at, aged_at, answered_at, answer, closed_at`
+ shown_count, last_shown_at, resurfaced_at, aged_at, answered_at, answer, closed_at, closes_on`
 
 func scanAsk(r tpScanner) (Ask, error) {
 	var a Ask
-	var scope, options string
+	var scope, options, closesOn string
 	var deadline, opened, shown, resurfaced, aged, answered, closed int64
 	err := r.Scan(&a.ID, &a.TopicID, &scope, &a.Kind, &a.Question, &options, &a.Recommended, &a.ActionType,
-		&deadline, &opened, &a.ShownCount, &shown, &resurfaced, &aged, &answered, &a.Answer, &closed)
+		&deadline, &opened, &a.ShownCount, &shown, &resurfaced, &aged, &answered, &a.Answer, &closed, &closesOn)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -98,6 +100,11 @@ func scanAsk(r tpScanner) (Ask, error) {
 	a.Scope = ab.Scope(scope)
 	a.DeadlineAt, a.OpenedAt, a.LastShownAt = fromMSP(deadline), fromMS(opened), fromMSP(shown)
 	a.ResurfacedAt, a.AgedAt, a.AnsweredAt, a.ClosedAt = fromMSP(resurfaced), fromMSP(aged), fromMSP(answered), fromMSP(closed)
+	if closesOn != "" {
+		if err := tpUnjson(closesOn, &a.ClosesOn); err != nil {
+			return a, err
+		}
+	}
 	return a, tpUnjson(options, &a.Options)
 }
 
@@ -152,10 +159,14 @@ func (s *Store) OpenAsk(ctx context.Context, scope ab.Scope, expectedRev int64, 
 		now := s.tpNow(ctx)
 		a.ID, a.Scope, a.OpenedAt = tpNewID("ak_"), scope, now
 		a.ShownCount, a.LastShownAt, a.ResurfacedAt, a.AgedAt, a.AnsweredAt, a.Answer, a.ClosedAt = 0, nil, nil, nil, nil, "", nil
+		closesOn := ""
+		if len(a.ClosesOn) > 0 {
+			closesOn = tpJSON(a.ClosesOn)
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO asks(id, topic_id, scope, kind, question, options, recommended,
- action_type, deadline_at, opened_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+ action_type, deadline_at, opened_at, closes_on) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 			a.ID, a.TopicID, string(scope), a.Kind, a.Question, tpJSON(a.Options), a.Recommended, a.ActionType,
-			msp(a.DeadlineAt), ms(now)); err != nil {
+			msp(a.DeadlineAt), ms(now), closesOn); err != nil {
 			return err
 		}
 		if err := tpEvent(ctx, tx, t.ID, now, ab.TopicEvent{Kind: ab.EventAskOpened, Note: a.ID}); err != nil {
