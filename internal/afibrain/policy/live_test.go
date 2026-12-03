@@ -12,6 +12,7 @@ import (
 // Quiet hours break only for a critical move that cannot wait for them to
 // end: one whose deadline comes after quiet hours end waits for the morning,
 // one with no deadline or a deadline inside the night does not.
+// AFI-ARCHITECTURE §14.7 (owner, 3 Dec): approved as built.
 func TestQuietHoursBreakOnlyWhenWaitingIsTooLate(t *testing.T) {
 	night := at(3, 5, 0)
 	c := day(night, automation.TrustTrusted)
