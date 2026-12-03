@@ -135,6 +135,9 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		return err
 	}
 	t := applied.Topic
+	if applied.CloseRefused != "" {
+		d.Notes = append(d.Notes, "close kept open: "+applied.CloseRefused)
+	}
 	if err := r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID); err != nil {
 		return err
 	}
@@ -145,6 +148,9 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		p.res.Updated++
 	}
 	if err := p.posts(store.WithAt(ctx, at), applied); err != nil {
+		return err
+	}
+	if err := p.filed(store.WithAt(ctx, at), applied); err != nil {
 		return err
 	}
 	if at.After(p.touched[t.ID]) {
@@ -161,7 +167,7 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 	u := topics.Update{Key: d.Topic.Key, ThreadKey: sig.ThreadKey, Title: d.Topic.Title, Kind: d.Kind,
 		MatchID: d.Topic.Match, Channel: channel, NeedsYou: d.NeedsYou, Question: d.Question, Options: d.Options,
 		Recommended: d.Recommended, Deadline: d.Deadline, Expires: d.Expires, Importance: d.Importance,
-		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, Next: d.Next, At: at}
+		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, Next: d.Next, Resolve: d.Close == triage.CloseResolved, At: at}
 	from := sig.OccurredAt
 	for _, f := range d.Facts {
 		v := from
@@ -196,6 +202,21 @@ func (p *pass) posts(ctx context.Context, a topics.Applied) error {
 		}
 	}
 	return nil
+}
+
+// filed writes the Result of an expense Afi resolved (it filed the
+// receipt): the thread folds with its receipt chip in Handled.
+func (p *pass) filed(ctx context.Context, a topics.Applied) error {
+	if !a.Resolved || a.Topic.Kind != ab.KindExpense {
+		return nil
+	}
+	line := "Filed the receipt."
+	if title := strings.TrimSpace(a.Topic.Title); strings.Contains(strings.ToLower(title), "receipt") {
+		line = "Filed the " + title + "."
+	}
+	_, err := p.r.d.Store.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostResult,
+		Item: ab.Item{TopicID: a.Topic.ID, Kind: ab.ItemResult, Head: []ab.Segment{ab.T(line)}}})
+	return err
 }
 
 // target is the open thread the proposal will land on (as topics.Apply

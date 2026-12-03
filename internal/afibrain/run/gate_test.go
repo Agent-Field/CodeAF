@@ -1,10 +1,14 @@
 package run
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 )
 
 const offerJSON = `{"kind":"money_offer","needs_you":true,"noise":false,"importance":1,"deadline":"2026-12-01T23:59:00-05:00","expires":"2026-12-01T23:59:00-05:00",
@@ -41,5 +45,63 @@ func TestStepKeepsABulkOfferFromAProductYouPayFor(t *testing.T) {
 	}
 	if !got {
 		t.Fatalf("the offer on a product you pay for opened no thread; model calls %v", payer.model.calls)
+	}
+}
+
+func filedReceiptJSON(name string) string {
+	return `{"kind":"expense","needs_you":false,"noise":false,"importance":0,"topic":{"key":"expense:` + strings.ToLower(name) + `","title":"` + name + ` receipt","match":null},
+"facts":[{"slot":"merchant","value":"` + name + `","confidence":0.9}],"close":"resolved","close_reason":"receipt filed","confidence":0.9}`
+}
+
+// Afi files a receipt: the thread resolves with a Result and folds. Filed
+// receipts are still money history, so three of them earn #money, asked on
+// an open money thread once there is one.
+func TestStepFilesReceiptsAndStillEarnsTheChannel(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	for i, n := range []string{"Stripe", "AWS", "Figma"} {
+		g.model.answers[n+" receipt"] = filedReceiptJSON(n)
+		g.src.push(mail("m-"+n, "Your "+n+" receipt", "Paid.", nil, g.now.Add(time.Duration(i)*time.Minute)))
+	}
+	g.step()
+	if n := len(g.openThreads()); n != 0 {
+		t.Fatalf("%d filed receipts are still open", n)
+	}
+	all, err := g.st.ListTopics(ctx, ab.ScopePersonal, store.ListFilter{Class: ab.ClassCase, IncludeArchived: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range all {
+		posts, err := g.st.Posts(ctx, ab.ScopePersonal, th.ID, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result string
+		for _, p := range posts {
+			if p.Kind == ab.PostResult {
+				result = ab.Plain(p.Item.Head)
+			}
+		}
+		if th.State != ab.StateResolved || result == "" {
+			t.Fatalf("%s: state %s, result %q; want resolved with a Result", th.Key, th.State, result)
+		}
+		if vs := voice.LintProse(result, voice.Update, voice.ProseContext{}); len(vs) > 0 {
+			t.Fatalf("result %q fails the prose lint: %v", result, vs)
+		}
+	}
+	if n := len(g.channelAsks()); n != 0 {
+		t.Fatalf("a proposal was asked with no open thread to carry it: %d", n)
+	}
+	g.now = g.now.Add(time.Hour)
+	g.model.answers["Uber trip"] = uberJSON
+	g.src.push(mail("m-uber", "Your Sunday morning Uber trip", "Total C$23.40.", nil, g.now))
+	g.step()
+	asks := g.channelAsks()
+	if len(asks) != 1 || !strings.Contains(asks[0].Question, "#money") {
+		t.Fatalf("channel asks = %+v, want one #money proposal", asks)
+	}
+	anchor, err := g.st.GetTopic(ctx, ab.ScopePersonal, asks[0].TopicID)
+	if err != nil || anchor.Key != "expense:uber-1129" {
+		t.Fatalf("anchor %q (%v), want the open Uber thread", anchor.Key, err)
 	}
 }

@@ -9,6 +9,9 @@ import (
 // SchemaName names the structured-output schema on the wire.
 const SchemaName = "afi_triage"
 
+// CloseResolved is the one close a triage answer may propose.
+const CloseResolved = "resolved"
+
 // Kinds the model may answer besides the registered Topic kinds.
 const (
 	KindFYI   = "fyi"
@@ -33,7 +36,11 @@ type Result struct {
 	WatchIDs    []string       `json:"watch_ids"`
 	Reopen      bool           `json:"reopen"`
 	Next        *ResultNext    `json:"next"`
-	Confidence  float64        `json:"confidence"`
+	// Close proposes closing the thread: "resolved" or null (absent in
+	// older cassettes); CloseReason says why in a few words.
+	Close       *string `json:"close"`
+	CloseReason string  `json:"close_reason"`
+	Confidence  float64 `json:"confidence"`
 }
 
 // ResultNext is the thread's next step and whose it is: "me" (the person),
@@ -131,7 +138,10 @@ func Schema(reg *ab.Registry) json.RawMessage {
 					"dueAt": nullableTime,
 				},
 			},
-			"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+			"close": map[string]any{"type": []string{"string", "null"}, "enum": []any{CloseResolved, nil},
+				"description": `"resolved" when this signal finishes the thread (the work is done, the receipt is filed), else null`},
+			"close_reason": map[string]any{"type": "string", "description": "why it is done, a few words"},
+			"confidence":   map[string]any{"type": "number", "minimum": 0, "maximum": 1},
 		},
 	}
 	raw, err := json.Marshal(schema)

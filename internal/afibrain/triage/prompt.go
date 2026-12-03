@@ -76,6 +76,7 @@ Rules:
 - importance: 0 low, 1 normal, 2 high, 3 critical. deadline/expires: RFC3339 or null.
 - watch_ids: ids of watches this signal matches; empty if none.
 - reopen: true only if the signal contradicts a resolved outcome.
+- close: "resolved" only if this signal finishes the case (the work was sent or done, a receipt was paid and filed); otherwise null. close_reason: why, a few words.
 
 Kinds and their slots:
 `)

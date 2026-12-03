@@ -54,6 +54,10 @@ type Update struct {
 	// Reopen lets a contradicting signal reopen a RESOLVED Topic with the same
 	// key; otherwise a new Topic follows it.
 	Reopen bool
+	// Resolve is a proposal that this signal finishes the thread. Apply
+	// resolves it only when nothing waits on you: no open Ask and a next
+	// step that isn't yours. Otherwise it stays open and Applied says why.
+	Resolve bool
 	// At is when the signal happened; history backfill replays the last 30
 	// days with it. Zero means the store clock.
 	At time.Time
@@ -74,6 +78,10 @@ type Applied struct {
 	Reopened  bool       `json:"reopened"`
 	Changes   []Change   `json:"changes,omitempty"`
 	AskOpened *store.Ask `json:"askOpened,omitempty"`
+	// Resolved: the update's Resolve closed the thread. CloseRefused says
+	// why a proposed close was refused ("" when none was).
+	Resolved     bool   `json:"resolved,omitempty"`
+	CloseRefused string `json:"closeRefused,omitempty"`
 }
 
 // Apply puts one update on the right Topic:
@@ -169,6 +177,13 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 		}
 		x.Sources = mergeLinks(x.Sources, u.Links)
 		x.State = store.DeriveState(u.NeedsYou || x.NeedsYou > 0, x.Next, now)
+		if u.Resolve {
+			if why := waitsOnYou(*x); why != "" {
+				out.CloseRefused = why
+			} else {
+				x.State, out.Resolved = ab.StateResolved, true
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -184,6 +199,18 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 	}
 	out.Topic = t
 	return out, nil
+}
+
+// waitsOnYou says why a thread can't be resolved by a signal: an open Ask,
+// or a next step of yours. "" when nothing waits on you.
+func waitsOnYou(t ab.Topic) string {
+	switch {
+	case t.NeedsYou > 0:
+		return "an open ask waits on you"
+	case t.Next.Owner == ab.OwnerMe:
+		return "the next step is yours"
+	}
+	return ""
 }
 
 // channel resolves Update.Channel (an id, else a name) to a channel id.
