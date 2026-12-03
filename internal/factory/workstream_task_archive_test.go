@@ -7,7 +7,11 @@ import "testing"
 func TestAFinishedTaskIsArchivedAndRestoredByItsOwner(t *testing.T) {
 	owner := TaskActor{Handle: "lena", Edit: true}
 	by := TaskEventBy{Kind: TaskByPerson, ID: "lena", Name: "Lena"}
-	task := WorkstreamTask{ID: "tk_1", Title: "Ship it", State: TaskDone, Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "lena"}}
+	task := WorkstreamTask{
+		ID: "tk_1", Title: "Ship it", State: TaskDone,
+		Owner:  TaskOwner{Kind: TaskOwnerPerson, ID: "lena"},
+		DoneBy: TaskDoneBy{Kind: TaskByPerson, ID: "lena"},
+	}
 	yes, no := true, false
 
 	ch, err := ApplyPatch(task, TaskPatch{Archived: &yes}, owner, by, nil, taskIDs(), taskNow)
