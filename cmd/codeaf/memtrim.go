@@ -39,42 +39,49 @@ const (
 	heapGCMax    = 400
 )
 
-// A START-UP LEAVES THE HEAP WITH MORE THAN THE PROCESS WILL EVER NEED AGAIN
-// UNTIL SOMEBODY DOES SOMETHING. Opening the stores, checking the furrow engine
-// and decoding the model list allocate several times the heap that survives
-// them, and the collector's target waits for a multiple of the live heap before
-// it runs again, so a process that then sits waiting for a person (the
-// desktop's engine, the clock that runs automations) stays at its start-up
-// high-water mark. [heapSettleAfter] seconds in, one look is taken, and when at
-// least [heapSettleFloor] is held beyond what is live it is handed back once.
-// The trimmer above would never do it: its floor is built for a burst of work,
-// not for the shape every start has.
+// Opening the stores and decoding the model list can leave free pages on the
+// heap while the process waits for work. A few seconds after readiness, look
+// once and make a best-effort release if enough free pages are still backed by
+// memory. The periodic trimmer's floor is sized for much larger bursts.
 const (
 	heapSettleAfter = 3 * time.Second
 	heapSettleFloor = 8 << 20
 )
 
-// settleHeap takes the one look the comment above describes, when settle
-// delivers. A closed ctx ends it unlooked. It starts no ticker, so a process
-// that has nothing else to do stays quiet.
-func settleHeap(ctx context.Context, settle <-chan time.Time, read func() heapReading, free func()) {
+func settleHeap(ctx context.Context, settle <-chan time.Time, readFree func() uint64, free func()) {
 	select {
 	case <-ctx.Done():
 		return
 	case <-settle:
 	}
-	if read().excess() >= heapSettleFloor {
+	// An expired timer and cancellation can both be ready. Check again after
+	// the sample too, since taking it can overlap teardown.
+	if ctx.Err() != nil {
+		return
+	}
+	if readFree() >= heapSettleFloor && ctx.Err() == nil {
 		free()
 	}
 }
 
-// startHeapSettle runs [settleHeap] on the runtime's own account of the heap.
 func startHeapSettle(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	timer := time.NewTimer(heapSettleAfter)
 	guard.Go("heap/settle", func() {
 		defer timer.Stop()
-		settleHeap(ctx, timer.C, readHeap, debug.FreeOSMemory)
+		settleHeap(ctx, timer.C, readFreeHeap, debug.FreeOSMemory)
 	})
+}
+
+func readFreeHeap() uint64 {
+	samples := [1]metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return samples[0].Value.Uint64()
 }
 
 // heapGCPercent is the collector percent that lets a heap of live bytes build

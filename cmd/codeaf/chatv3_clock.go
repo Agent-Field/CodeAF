@@ -303,11 +303,13 @@ func runClock(args []string) error {
 	defer cancel()
 	ctx, retire := retireWhenReplaced(ctx, store, logf)
 	defer retire()
-	// The clock waits for a window to be open for hours; what its start-up
-	// left in the heap is handed back once (memtrim.go).
-	startHeapSettle(ctx)
 	stopMemoryMaintenance := startClockMemoryMaintenance(ctx, proc.Memory, logf)
 	defer stopMemoryMaintenance()
+	// Wait for the clock to hold the store and finish recovery before starting
+	// the one-shot timer. Cancel it before closing the process and stores.
+	settleCtx, stopSettle := context.WithCancel(ctx)
+	defer stopSettle()
+	clock.OnReady = func() { startHeapSettle(settleCtx) }
 	err = clock.Run(ctx)
 	if errors.Is(err, automation.ErrHeld) {
 		return nil

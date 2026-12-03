@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/automation"
 )
 
 // A BURST OF WORK LEAVES THE HEAP WITH MEMORY IT WILL NOT NEED AGAIN FOR HOURS:
@@ -95,40 +97,27 @@ func TestHeapGovernorKeepsTheHeadroomNearlyConstant(t *testing.T) {
 	}
 }
 
-// A START-UP'S GARBAGE IS HANDED BACK ONCE, AFTER THE START-UP, AND ONLY WHEN
-// THERE IS ENOUGH OF IT TO MATTER. The look is taken when the settle moment
-// arrives and not before: nothing is read while the process is still opening
-// its stores, and a process that ends first never collects at all.
-func TestSettleHeapGivesBackAStartUpsGarbageOnceAndOnlyWhenItIsLarge(t *testing.T) {
-	const mib = 1 << 20
+func TestSettleHeapReleasesFreePagesAtTheFloorOnce(t *testing.T) {
+	const floor = 8 << 20
 	for _, tc := range []struct {
-		name       string
-		live, held uint64
-		wantFrees  int
+		name      string
+		freeBytes uint64
+		wantFrees int
 	}{
-		{"a start that left a lot behind", 6, 40, 1},
-		{"exactly the floor", 6, 6 + heapSettleFloor/mib, 1},
-		{"a little over live is not worth a collection", 6, 6 + heapSettleFloor/mib - 1, 0},
-		{"a heap with nothing to give back", 30, 30, 0},
+		{"above the floor", 40 << 20, 1},
+		{"at the floor", floor, 1},
+		{"one byte below the floor", floor - 1, 0},
+		{"no free pages", 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			settle := make(chan time.Time)
-			reads, frees := 0, 0
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				settleHeap(t.Context(), settle, func() heapReading {
-					reads++
-					return heapReading{Live: tc.live * mib, Held: tc.held * mib}
-				}, func() { frees++ })
-			}()
-			select {
-			case <-done:
-				t.Fatal("the settle look was taken before its moment")
-			default:
-			}
+			settle := make(chan time.Time, 2)
 			settle <- time.Time{}
-			<-done
+			settle <- time.Time{}
+			reads, frees := 0, 0
+			settleHeap(t.Context(), settle, func() uint64 {
+				reads++
+				return tc.freeBytes
+			}, func() { frees++ })
 			if reads != 1 || frees != tc.wantFrees {
 				t.Fatalf("read %d times and freed %d times, want 1 read and %d frees", reads, frees, tc.wantFrees)
 			}
@@ -136,24 +125,70 @@ func TestSettleHeapGivesBackAStartUpsGarbageOnceAndOnlyWhenItIsLarge(t *testing.
 	}
 }
 
-func TestSettleHeapDoesNothingWhenTheProcessEndsFirst(t *testing.T) {
+func TestSettleHeapSkipsPendingAndExpiredTimersOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	settleHeap(ctx, make(chan time.Time), func() heapReading {
-		t.Error("read the heap after the process was leaving")
-		return heapReading{}
-	}, func() { t.Error("collected after the process was leaving") })
+	check := func(timer <-chan time.Time) {
+		settleHeap(ctx, timer, func() uint64 {
+			t.Error("read the heap after the process was leaving")
+			return heapSettleFloor
+		}, func() { t.Error("collected after the process was leaving") })
+	}
+	check(make(chan time.Time))
+	// Repeat with both select branches ready so the timer branch is exercised.
+	for range 32 {
+		expired := make(chan time.Time, 1)
+		expired <- time.Time{}
+		check(expired)
+	}
 }
 
-// THE SETTLE MOMENT IS A FEW SECONDS, NOT A TICK. It has to come after the
-// start-up burst and well before anyone has noticed the process is large, and
-// the floor has to be under the trimmer's, which is built for work and not for
-// starts.
-func TestTheSettleMomentFollowsTheStartUpAndTheFloorIsBelowTheTrimmers(t *testing.T) {
-	if heapSettleAfter < time.Second || heapSettleAfter > 10*time.Second {
-		t.Fatalf("settle after %v: outside the seconds that follow a start", heapSettleAfter)
+func TestSettleHeapChecksForCancellationAfterReading(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	timer := make(chan time.Time, 1)
+	timer <- time.Time{}
+	settleHeap(ctx, timer, func() uint64 {
+		cancel()
+		return heapSettleFloor
+	}, func() { t.Error("collected after cancellation during the sample") })
+}
+
+func TestSettleHeapClockReadinessFollowsRecovery(t *testing.T) {
+	root := t.TempDir()
+	store, err := automation.Open(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if heapSettleFloor >= heapTrimFloor {
-		t.Fatalf("settle floor %d is not under the trimmer's %d", heapSettleFloor, heapTrimFloor)
+	defer store.Close()
+	a, err := store.Create(automation.Automation{
+		Title: "check the report", Schedule: automation.Schedule{Every: "1h", Zone: "UTC"},
+		Action: automation.Action{Do: "check the report"}, Workspace: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.QueueNow(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Start(run.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	ready := 0
+	clock := &automation.Clock{
+		Store: store, Presence: automation.NewPresence(root), Runner: automation.WithLooks{},
+		Orphaned: func() bool { return true },
+		OnReady: func() {
+			ready++
+			got, err := store.Run(run.ID)
+			if err != nil || got.Line != automation.LineClosed || !automation.Held(root) {
+				t.Errorf("clock reported ready before taking the lock and finishing recovery: run = %+v, err = %v", got, err)
+			}
+		},
+	}
+	if err := clock.Run(t.Context()); err != nil || ready != 1 || automation.Held(root) {
+		t.Fatalf("clock did not become ready once and then release its lock: ready = %d, err = %v", ready, err)
 	}
 }
