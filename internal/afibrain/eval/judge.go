@@ -553,8 +553,9 @@ func RenderSignals(sigs []Signal) string {
 // under its lead-in, once per case (the latest card). A card whose case has
 // ended leaves the chat like any ended case leaves the lists of open work, a
 // stub ("moved down") is not drawn, and a card whose lead-in said the case
-// needs you shows the case as it is now when it no longer does, without the
-// stale lead-in. Your own messages are left out.
+// needs you keeps that lead-in only while the case is in Needs you: once it
+// was answered, or its question aged into Still open, the card shows the
+// case as it is now. Your own messages are left out.
 func RenderView(cp Checkpoint) string {
 	var b strings.Builder
 	group := func(name string, rows []wire.ThreadRow) {
@@ -602,6 +603,10 @@ const maxChatLines = 5
 func chatLines(cp Checkpoint) []string {
 	items := append([]wire.HomeItem{}, cp.Home...)
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Seq < items[j].Seq })
+	needsYou := map[string]bool{}
+	for _, r := range cp.Today.NeedsYou {
+		needsYou[r.ID] = true
+	}
 	latest := map[string]int64{}
 	for _, h := range items {
 		if h.Type == wire.HomeThreadRow && h.ThreadID != "" {
@@ -620,13 +625,15 @@ func chatLines(cp Checkpoint) []string {
 			continue
 		}
 		r, ok := cp.Rows[h.ThreadID]
+		// A card for a forgotten case, an older card of a case drawn again
+		// further down, and a card of an ended case are not on the screen.
 		if !ok || latest[h.ThreadID] != h.Seq || !ab.TopicState(r.State).Open() {
-			continue // a dead reference, an older card or an ended case
+			continue
 		}
 		line := rowLine(r)
 		lead := strings.TrimSpace(h.LeadIn)
-		if h.Group == wire.GroupNeedsYou && !rowNeedsYou(r) {
-			lead = ""
+		if h.Group == wire.GroupNeedsYou && !needsYou[r.ID] {
+			lead = "" // said "needs you"; the lists no longer say so
 		}
 		if lead != "" {
 			line = lead + " " + line
@@ -650,9 +657,6 @@ func openRows(rows []wire.ThreadRow) []wire.ThreadRow {
 	return out
 }
 
-// rowNeedsYou is the desk's reading of a row: red and gold need you.
-func rowNeedsYou(r wire.ThreadRow) bool { return r.Dot == "red" || r.Dot == "gold" }
-
 // rowLine is one thread row as drawn: title, fact, channel, deadline and
 // the state word.
 func rowLine(r wire.ThreadRow) string {
@@ -666,10 +670,20 @@ func rowLine(r wire.ThreadRow) string {
 	if r.Deadline != nil && r.Deadline.Label != "" {
 		line += " · " + r.Deadline.Label
 	}
-	if r.DotWord != "" {
-		line += " · " + r.DotWord
+	if w := stateWord(r); w != "" {
+		line += " · " + w
 	}
 	return line
+}
+
+// stateWord is the row's state as the person reads it. A case the assistant
+// is working on reads "in progress": its hover word names the assistant, and
+// the judge stays blind to which side is the assistant's.
+func stateWord(r wire.ThreadRow) string {
+	if r.Working {
+		return "in progress"
+	}
+	return r.DotWord
 }
 
 // --- tone variants (templates from snapshot facts; no model)

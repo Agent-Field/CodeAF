@@ -48,3 +48,51 @@ Channels proposed, waiting for your answer: #money
 		t.Fatalf("RenderView:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// A card that said "needs you" speaks for the screen only while its case is
+// in Needs you: once its question has aged into Still open, the card shows
+// the case without the lead-in, so the chat never contradicts the lists.
+func TestRenderViewDropsANeedsYouLeadInOnceTheCaseIsStillOpen(t *testing.T) {
+	form := wire.ThreadRow{ID: "t1", Title: "Permission form", State: "waiting_you", Dot: wire.DotGold, DotWord: "needs you",
+		Fact: []ab.Segment{{Text: "Sign and return?"}}}
+	cp := Checkpoint{
+		Today: wire.Today{StillOpen: []wire.ThreadRow{form}},
+		Rows:  map[string]wire.ThreadRow{"t1": form},
+		Home: []wire.HomeItem{{Seq: 1, Type: wire.HomeThreadRow, Author: "afi", LeadIn: "Permission form needs you:", ThreadID: "t1",
+			Group: wire.GroupNeedsYou}},
+	}
+	want := `Needs you:
+  (none)
+Moving:
+  (none)
+Still open (1):
+  - Permission form — Sign and return? · needs you
+Latest in the chat:
+  - Permission form — Sign and return? · needs you
+`
+	if got := RenderView(cp); got != want {
+		t.Fatalf("RenderView:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The judge is blind to which side is Afi: a case Afi is working on reads as
+// in progress, never by Afi's name.
+func TestRenderViewNeverNamesTheAssistant(t *testing.T) {
+	quote := wire.ThreadRow{ID: "t1", Title: "Kit quote", State: "active", Dot: wire.DotBlue, Working: true, DotWord: "Afi is working",
+		Fact: []ab.Segment{{Text: "drafting the quote"}}}
+	cp := Checkpoint{
+		Today: wire.Today{Moving: []wire.ThreadRow{quote}},
+		Rows:  map[string]wire.ThreadRow{"t1": quote},
+		Home:  []wire.HomeItem{{Seq: 1, Type: wire.HomeThreadRow, Author: "afi", LeadIn: "Update on Kit quote:", ThreadID: "t1", Group: "moving"}},
+	}
+	want := `Needs you:
+  (none)
+Moving:
+  - Kit quote — drafting the quote · in progress
+Latest in the chat:
+  - Update on Kit quote: Kit quote — drafting the quote · in progress
+`
+	if got := RenderView(cp); got != want {
+		t.Fatalf("RenderView:\n%s\nwant:\n%s", got, want)
+	}
+}
