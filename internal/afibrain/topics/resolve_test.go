@@ -34,6 +34,12 @@ func TestApplyResolvesOnlyAThreadThatNoLongerWaitsOnYou(t *testing.T) {
 		t.Fatalf("a thread with an open Ask was closed: %+v", asked)
 	}
 
+	trip := r.apply(me, Update{Key: "booking:B1", Kind: ab.KindTravel, Title: "Boston trip", Resolve: true,
+		Next: ab.Next{Step: "Fly", Owner: ab.OwnerMe, DueAt: &r.now}})
+	if trip.Topic.State != ab.StateResolved {
+		t.Fatalf("a trip whose flight is an appointment stayed %s", trip.Topic.State)
+	}
+
 	receipt := r.apply(me, Update{Key: "expense:stripe", Kind: ab.KindExpense, Title: "Stripe receipt", Resolve: true,
 		Facts: []store.FactInput{{Slot: "amount", Value: "US$49.00"}}})
 	if !receipt.Created || receipt.Topic.State != ab.StateResolved {

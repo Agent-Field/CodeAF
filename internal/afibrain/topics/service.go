@@ -207,8 +207,8 @@ func waitsOnYou(t ab.Topic) string {
 	switch {
 	case t.NeedsYou > 0:
 		return "an open ask waits on you"
-	case t.Next.Owner == ab.OwnerMe:
-		return "the next step is yours" // an appointment too: it has not happened yet
+	case store.YourStep(t.Kind, t.Next):
+		return "the next step is yours"
 	}
 	return ""
 }

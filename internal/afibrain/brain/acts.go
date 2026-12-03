@@ -7,6 +7,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
@@ -342,7 +344,7 @@ func answerVerdict(answer, recommended string) (yes, no bool) {
 var handleRe = regexp.MustCompile(`(?:^|[^\w@])(@[A-Za-z0-9._-]+)`)
 
 // handoff is the one @handle an answer hands the next step to ("Yes, ask
-// @milo"); none, or more than one, hands nothing on.
+// @milo"); none, or more than one, hands nothing on. A no never does.
 func handoff(answer string) (string, bool) {
 	found := map[string]bool{}
 	var h string
@@ -368,7 +370,8 @@ func handoffStep(answer string) string {
 	if s == "" {
 		return strings.TrimSpace(answer)
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 func isWordByte(c byte) bool {
@@ -413,8 +416,10 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 	}
 	if t.State.Open() {
 		next := t.Next
-		if h, ok := handoff(p.Answer); ok {
-			next = ab.Next{Step: handoffStep(p.Answer), Owner: h}
+		if _, no := answerVerdict(p.Answer, a.Recommended); !no {
+			if h, ok := handoff(p.Answer); ok {
+				next = ab.Next{Step: handoffStep(p.Answer), Owner: h}
+			}
 		}
 		if want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now()); want != t.State || next != t.Next {
 			if _, err := b.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {

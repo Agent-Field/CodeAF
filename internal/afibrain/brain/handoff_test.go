@@ -23,7 +23,20 @@ func TestAnAnswerThatHandsTheStepOnWaitsOnThatPerson(t *testing.T) {
 		t.Fatalf("answered %+v %v, want waiting on @milo", got.Thread, err)
 	}
 	th, err := w.st.GetTopic(ctx, personal, rfp.ID)
-	if err != nil || th.Next.Owner != "@milo" || th.Next.Step == "" {
+	if err != nil || th.Next.Owner != "@milo" || th.Next.Step != "Ask @milo" {
 		t.Fatalf("next %+v %v", th.Next, err)
+	}
+
+	again := w.apply(t, topics.Update{Key: "rfp:kestrel", Kind: ab.KindOpportunity, Title: "Kestrel RFP", NeedsYou: true,
+		Question: "Have @milo ask Rhea?", Options: []string{"Yes, ask @milo", "No"}, Recommended: "Yes, ask @milo"})
+	v, err = w.b.Thread(ctx, personal, again.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: v.Asks[0].ID, Answer: "No, don't ask @milo"}); err != nil {
+		t.Fatal(err)
+	}
+	if th, _ := w.st.GetTopic(ctx, personal, again.ID); th.Next.Owner == "@milo" {
+		t.Fatalf("a no handed the step to @milo: %+v", th.Next)
 	}
 }

@@ -96,8 +96,8 @@ func newAfiReplayClock(times []time.Time, speed float64, real func() time.Time) 
 		}
 	}
 	c := &afiReplayClock{times: uniq, speed: speed, real: real, sleep: afiSleep, realBase: real()}
-	if len(times) > 0 {
-		c.start, c.end = times[0], times[len(times)-1]
+	if len(uniq) > 0 {
+		c.start, c.end = uniq[0], uniq[len(uniq)-1]
 	}
 	return c
 }

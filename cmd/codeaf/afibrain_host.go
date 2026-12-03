@@ -192,7 +192,8 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 		o.Logf = log.Printf
 	}
 	var replayClock *afiReplayClock
-	if replay := strings.TrimSpace(o.Getenv(afiReplayEnv)); replay != "" {
+	replay := strings.TrimSpace(o.Getenv(afiReplayEnv))
+	if replay != "" {
 		// The fixture's clock replaces the wall's for the store, the brain
 		// and the runner. A fixture that can't be read keeps the wall clock;
 		// the runner factory reports it.
@@ -211,7 +212,7 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	h := &afiHost{store: st, started: make(chan struct{})}
 	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD,
 		Root: o.Root, Shadow: afiShadow(o.Getenv), OnClose: h.onClose}
-	if replay := strings.TrimSpace(o.Getenv(afiReplayEnv)); replay != "" {
+	if replay != "" {
 		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
 		deps.Replay = replayClock != nil
 	}

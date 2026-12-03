@@ -33,6 +33,16 @@ func TestStepKeepsABulkOfferFromAProductYouPayFor(t *testing.T) {
 		t.Fatalf("a stranger's bulk offer: step %+v, model calls %v; want dropped for free", res, stranger.model.calls)
 	}
 
+	// Bot mail the rules drop is not a relationship.
+	lister := newRig(t)
+	lister.model.answers["Cyber Monday"] = offerJSON
+	bot := mail("m-usage", "Your weekly usage", "You used 40 minutes.", nil, t0.Add(-48*time.Hour))
+	bot.Actors = []string{"Northwind <noreply@northwind.example>"}
+	lister.src.push(bot, offer("m-offer", t0))
+	if res := lister.step(); res.Dropped != 2 || len(lister.model.calls) != 0 {
+		t.Fatalf("after bot mail only: step %+v, model calls %v; want the offer dropped", res, lister.model.calls)
+	}
+
 	payer := newRig(t)
 	payer.model.answers["Cyber Monday"] = offerJSON
 	receipt := mail("m-receipt", "Your Northwind receipt", "Pro plan US$22.00. Paid with card ending 4242.", map[string]string{"Precedence": "bulk"}, t0.Add(-48*time.Hour))
@@ -91,6 +101,18 @@ func TestStepFilesReceiptsAndStillEarnsTheChannel(t *testing.T) {
 	}
 	if n := len(g.channelAsks()); n != 0 {
 		t.Fatalf("a proposal was asked with no open thread to carry it: %d", n)
+	}
+	// An expense closed by mail that is no receipt files nothing.
+	g.model.answers["report approved"] = `{"kind":"expense","importance":0,"topic":{"key":"expense:trip-report","title":"Trip expense report","match":null},
+"facts":[],"close":"resolved","close_reason":"approved","confidence":0.9}`
+	g.src.push(mail("m-report", "Your expense report approved", "Approved by finance.", nil, g.now.Add(5*time.Minute)))
+	g.step()
+	report, err := g.st.LatestByKey(ctx, ab.ScopePersonal, "expense:trip-report")
+	if err != nil || report.State != ab.StateResolved {
+		t.Fatalf("report %+v %v", report.State, err)
+	}
+	if posts, _ := g.st.Posts(ctx, ab.ScopePersonal, report.ID, 0, 0); len(posts) > 0 && posts[len(posts)-1].Kind == ab.PostResult {
+		t.Fatal("a closed expense report got a filed-receipt Result")
 	}
 	g.now = g.now.Add(time.Hour)
 	g.model.answers["Uber trip"] = uberJSON

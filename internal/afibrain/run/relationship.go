@@ -2,9 +2,8 @@ package run
 
 import (
 	"context"
-	"strings"
-
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 )
@@ -25,8 +24,9 @@ func (r *Runner) rules(ctx context.Context, scope ab.Scope, sig ab.Signal) (tria
 }
 
 // relationship is what you have with the sender's domain, from the mail
-// before this one: Known when the domain mailed you outside a list or you
-// wrote to it, Paying when it sent you a receipt.
+// before this one: Known when the domain mailed you outside a list and the
+// rules kept it (a person, an account or billing mail; not bot chatter or
+// promotions) or you wrote to it, Paying when it sent you a receipt.
 func (r *Runner) relationship(ctx context.Context, scope ab.Scope, sig ab.Signal) (triage.Relationship, error) {
 	var rel triage.Relationship
 	if len(sig.Actors) == 0 {
@@ -47,7 +47,7 @@ func (r *Runner) relationship(ctx context.Context, scope ab.Scope, sig ab.Signal
 		switch {
 		case store.AddressDomain(p.Actors[0]) == domain:
 			rel.Paying = rel.Paying || triage.IsReceipt(p)
-			rel.Known = rel.Known || !triage.IsBulk(p)
+			rel.Known = rel.Known || !triage.IsBulk(p) && !triage.Rules(p).Drop
 		case fromYou(p):
 			rel.Known = true // you wrote to the domain
 		}
@@ -57,10 +57,7 @@ func (r *Runner) relationship(ctx context.Context, scope ab.Scope, sig ab.Signal
 
 // fromYou reports mail you sent: its sender is the mailbox's owner.
 func fromYou(sig ab.Signal) bool {
-	from := strings.ToLower(strings.TrimSpace(sig.Actors[0]))
-	if i := strings.LastIndex(from, "<"); i >= 0 {
-		from = strings.TrimSuffix(from[i+1:], ">")
-	}
-	owner := strings.ToLower(strings.TrimSpace(sig.Owner))
+	from := channels.ActorAddress(sig.Actors[0])
+	owner := channels.ActorAddress(sig.Owner)
 	return from == "me" || owner != "" && from == owner
 }

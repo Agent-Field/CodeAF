@@ -17,7 +17,7 @@ import (
 // days old when it is first seen), and time stops at the last line.
 func TestAfiReplayClockStepsAtEachFixtureTime(t *testing.T) {
 	t0 := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	times := []time.Time{t0, t0.Add(time.Hour), t0.Add(time.Hour), t0.Add(25 * time.Hour)}
+	times := []time.Time{t0.Add(time.Hour), t0, t0.Add(25 * time.Hour), t0.Add(time.Hour)} // out of order, with a repeat
 	real := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	var slept []time.Duration
 	c := newAfiReplayClock(times, 3600, func() time.Time { return real })

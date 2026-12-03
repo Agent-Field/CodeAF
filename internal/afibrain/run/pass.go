@@ -150,7 +150,7 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if err := p.posts(store.WithAt(ctx, at), applied); err != nil {
 		return err
 	}
-	if err := p.filed(store.WithAt(ctx, at), applied); err != nil {
+	if err := p.filed(store.WithAt(ctx, at), applied, sig); err != nil {
 		return err
 	}
 	if at.After(p.touched[t.ID]) {
@@ -204,10 +204,10 @@ func (p *pass) posts(ctx context.Context, a topics.Applied) error {
 	return nil
 }
 
-// filed writes the Result of an expense Afi resolved (it filed the
-// receipt): the thread folds with its receipt chip in Handled.
-func (p *pass) filed(ctx context.Context, a topics.Applied) error {
-	if !a.Resolved || a.Topic.Kind != ab.KindExpense {
+// filed writes the Result of an expense a receipt resolved (Afi filed it):
+// the thread folds with its receipt chip in Handled.
+func (p *pass) filed(ctx context.Context, a topics.Applied, sig ab.Signal) error {
+	if !a.Resolved || a.Topic.Kind != ab.KindExpense || !triage.IsReceipt(sig) {
 		return nil
 	}
 	line := "Filed the receipt."
