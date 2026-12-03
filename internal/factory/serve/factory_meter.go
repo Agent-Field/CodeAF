@@ -41,7 +41,8 @@ import (
 // Two credentials open the door:
 //
 //   - a job's own access (cfj_…), minted here when the runner registers the
-//     job's grant, which attributes each call exactly;
+//     job's grant and forwarded by the runner to the step's node, which
+//     attributes each call exactly, as that node's;
 //   - a service access (cfs_… from ./setup.sh), one per Factory service, for SWE-AF and PR-AF:
 //     pinned programs that read one key from their environment and cannot carry
 //     a job's. Their calls are attributed to the one live grant that names the
@@ -134,6 +135,9 @@ type factoryMeterState struct {
 	closed   bool
 	upstream *url.URL
 	proxy    *http.Transport
+	// keep is the Factory store grants are kept in, so a job's access
+	// outlives a restart; nil keeps them in memory alone.
+	keep *store.Store
 }
 
 // factoryModel is the metered model server of one attribution (a job, or a
@@ -186,6 +190,8 @@ func (h *Handler) factoryMeterRoutes() {
 	if u, err := url.Parse(strings.TrimRight(fc.Upstream, "/")); err == nil && u.Host != "" {
 		own.state.upstream = u
 	}
+	own.state.keep = h.config.Store
+	own.state.load(h.clock())
 	h.config.FactoryMeter = &own
 	h.read(api.FactorySpendPath, h.factorySpend)
 	h.read(api.FactorySpendPath+"/jobs/{job}", h.factoryJobSpend)
@@ -261,6 +267,12 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 	attr.service = service
 	if job > 0 {
 		attr.grant = st.grants[job].FactoryModelGrant
+		// A job's own access is carried by the node the step went to: its
+		// calls are that node's, which the runner copies into the job as what
+		// its node spent.
+		if i := slices.IndexFunc(attr.grant.Services, func(s string) bool { return s != "" && s != FactoryRunner }); i >= 0 {
+			attr.service = attr.grant.Services[i]
+		}
 		return attr, []api.FactoryModelGrant{attr.grant}
 	}
 	for _, g := range st.grants {
@@ -592,7 +604,41 @@ func (h *Handler) factoryCapped(grants []api.FactoryModelGrant, limit factoryLim
 	defer st.mu.Unlock()
 	for _, g := range grants {
 		if row := st.grants[g.Job]; row != nil {
+			if row.capped == limit.words && row.limit == limit.kind {
+				continue
+			}
 			row.capped, row.limit = limit.words, limit.kind
+			if st.keep != nil {
+				if err := st.keep.CapFactoryGrant(g.Job, limit.words, limit.kind); err != nil {
+					log.Printf("factory model: job %d: could not keep why it was capped", g.Job)
+				}
+			}
+		}
+	}
+}
+
+// load reads back the grants kept before a restart; an expired one is ended.
+func (st *factoryMeterState) load(now time.Time) {
+	if st.keep == nil {
+		return
+	}
+	rows, err := st.keep.FactoryGrants()
+	if err != nil {
+		log.Print("factory model: could not read the kept grants")
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, row := range rows {
+		var g api.FactoryModelGrant
+		expires, terr := time.Parse(time.RFC3339Nano, row.Expires)
+		if json.Unmarshal([]byte(row.Grant), &g) != nil || terr != nil || g.Job != row.Job || !now.Before(expires) {
+			st.dropLocked(row.Job)
+			continue
+		}
+		st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires, capped: row.Capped, limit: row.Limit}
+		for _, hash := range row.Tokens {
+			st.tokens[hash] = g.Job
 		}
 	}
 }
@@ -768,6 +814,13 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 	expires := now.Add(factoryGrantTTL)
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.keep != nil {
+		body, _ := json.Marshal(g)
+		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body),
+			Expires: expires.UTC().Format(time.RFC3339Nano)}, bearerHash(token)); err != nil {
+			return api.FactoryModelAccess{}, err
+		}
+	}
 	st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires}
 	st.tokens[bearerHash(token)] = g.Job
 	for job, row := range st.grants {
@@ -785,6 +838,11 @@ func (st *factoryMeterState) end(job int) {
 }
 
 func (st *factoryMeterState) dropLocked(job int) {
+	if st.keep != nil {
+		if err := st.keep.DropFactoryGrant(job); err != nil {
+			log.Printf("factory model: job %d: could not end its kept grant", job)
+		}
+	}
 	delete(st.grants, job)
 	for hash, owner := range st.tokens {
 		if owner == job {
