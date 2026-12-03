@@ -100,6 +100,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	judgeAt := fs.String("judge-at", "all", "with -live: the checkpoints the rubric judges: all, or extra (those where Needs you holds a row the oracle does not expect)")
 	pairwiseMax := fs.Int("judge-pairwise-max", 0, "with -live: compare at most this many moments per run with the baseline, spread evenly (0: every checkpoint)")
 	toneMax := fs.Int("judge-tone-max", 0, "with -live: judge the tone of at most this many messages per run, spread evenly (0: every message)")
+	pairwiseOnly := fs.Bool("judge-pairwise-only", false, "with -live: compare Afi with the baseline only; no checkpoint rubric, no tone")
 	spendCap := fs.Float64("spend-cap", 0, "with -live: USD cap on the judge's and the baseline's calls together for this invocation (0: none)")
 	liveCap := fs.Float64("live-cap", 0.5, "with -live-triage: USD cap on live triage calls for this invocation (0: none)")
 	if err := fs.Parse(args); err != nil {
@@ -244,6 +245,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		j.ToneMax = *toneMax
 		j.ThinkTokens = *thinkTokens
 		j.PairwiseMax = *pairwiseMax
+		j.PairwiseOnly = *pairwiseOnly
 		if *judgeAt == "extra" {
 			j.Only = map[string]bool{}
 			for _, cp := range eval.Decisions(r).Checkpoints {

@@ -137,9 +137,12 @@ type Judge struct {
 	// PairwiseMax compares at most this many moments with the baseline,
 	// spread evenly over the oracle checkpoints (0: every one).
 	PairwiseMax int
-	Calls       []JudgeCall
-	rng         *rand.Rand
-	spent       float64
+	// PairwiseOnly compares Afi with the baseline and judges nothing else:
+	// no checkpoint rubric, no tone and no terse or verbose comparison.
+	PairwiseOnly bool
+	Calls        []JudgeCall
+	rng          *rand.Rand
+	spent        float64
 }
 
 // NewJudge is a judge on cfg's model with a seeded shuffle. A config with
@@ -794,7 +797,7 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 	for i, o := range present {
 		cp := byName[o.Name]
 		sigs := soFar(cp.At)
-		if j.Only == nil || j.Only[o.Name] {
+		if !j.PairwiseOnly && (j.Only == nil || j.Only[o.Name]) {
 			res, err := j.JudgeCheckpoint(ctx, sigs, cp)
 			switch {
 			case skipped(err):
@@ -823,6 +826,9 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 	}
 	msgs := prose(r)
 	jr.Spoken = len(msgs)
+	if j.PairwiseOnly {
+		return finish(nil)
+	}
 	toned := evenly(len(msgs), j.ToneMax)
 	for i, s := range msgs {
 		if !toned[i] {

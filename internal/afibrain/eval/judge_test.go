@@ -408,3 +408,30 @@ func TestAJudgeWithoutItsModelOrPriceIsRefused(t *testing.T) {
 }
 
 var _ = ab.T
+
+// PairwiseOnly re-judges Afi against the baseline and nothing else: no
+// checkpoint rubric, no tone, no terse or verbose comparison.
+func TestPairwiseOnlyComparesWithTheBaselineAndNothingElse(t *testing.T) {
+	calls := map[string]int{}
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		kind := strings.SplitN(req.Key, ":", 2)[0]
+		calls[kind]++
+		if kind == "pairwise" {
+			return `{"winner":"A","why":"x"}`
+		}
+		return checkpointAnswer(req)
+	}}
+	j := mustJudge(t, f, 9)
+	j.PairwiseOnly = true
+	r := cleanRun(t)
+	jr, err := RunJudge(context.Background(), j, &fakeBase{text: "summary"}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls["pairwise"] != len(r.Scenario.Oracles) || len(calls) != 1 || len(jr.Checkpoints) != 0 || len(jr.Tone) != 0 {
+		t.Fatalf("calls %v, checkpoints %d, tone %d; want only %d baseline comparisons", calls, len(jr.Checkpoints), len(jr.Tone), len(r.Scenario.Oracles))
+	}
+	if _, n := WinRate(jr.Pairwise, PairBaseline); n != len(jr.Pairwise) {
+		t.Fatalf("pairwise %+v: every comparison is with the baseline", jr.Pairwise)
+	}
+}
