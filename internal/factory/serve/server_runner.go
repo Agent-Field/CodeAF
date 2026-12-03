@@ -160,33 +160,51 @@ const (
 )
 
 func (h *Handler) jobGitPath(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, api.FactoryGitPath)
+	return strings.HasPrefix(r.URL.Path, api.FactoryGitPath) || strings.HasPrefix(r.URL.Path, api.FactoryGitHubPath)
 }
 
-// jobGit is the server runner's git door for one job it holds: the git host
-// is called with the GitHub access of the member who started the job.
-func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
-	_, password, basic := r.BasicAuth()
-	if !basic || !h.runnerServiceAccess(password) {
+// jobDoorCaller is who opens a job's door: the server runner with its service
+// access (by "runner"), or the step's node with the job's own access (by
+// "job"), which opens that one job's door and no other. ok is false for
+// anyone else.
+func (h *Handler) jobDoorCaller(r *http.Request, job int) (by string, ok bool) {
+	password := ""
+	if _, p, basic := r.BasicAuth(); basic {
+		password = p
+	} else {
+		password = bearer(r)
+	}
+	if h.runnerServiceAccess(password) {
+		return FactoryRunner, true
+	}
+	fc := h.config.FactoryMeter
+	if fc == nil || fc.state == nil || !strings.HasPrefix(password, factoryJobTokenPrefix) {
+		return "", false
+	}
+	_, owner, live := fc.state.who(password, h.clock())
+	return "job", live && owner == job
+}
+
+// jobDoorOpen answers the job a door call names once it may go through: its
+// caller is the runner or the job's own access, the server runner holds the
+// job now, and repo is the job's own. Otherwise it has answered w. The key is
+// the GitHub access of the member who started the job.
+func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, repo string, call *api.FactoryGitCall) (key string, ok bool) {
+	by, ok := h.jobDoorCaller(r, job)
+	if !ok {
 		w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
 		http.Error(w, jobGitSignIn, http.StatusUnauthorized)
-		return
+		return "", false
 	}
-	jobPart, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, api.FactoryGitPath), "/")
-	job, err := strconv.Atoi(jobPart)
-	request, valid := parseGitRequest(r, rest)
-	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
-		http.Error(w, gitNoSuchPlace, http.StatusNotFound)
-		return
-	}
+	call.By = by
 	if h.workers == nil || h.workers.desk == nil || h.config.Store == nil {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
-		return
+		return "", false
 	}
 	held, err := h.workers.desk.Live()
 	if err != nil {
 		http.Error(w, jobGitNotHeld, http.StatusServiceUnavailable)
-		return
+		return "", false
 	}
 	holds := false
 	for _, l := range held {
@@ -194,26 +212,57 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 	}
 	if !holds {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
-		return
+		return "", false
 	}
 	it, err := h.config.Store.Get(job)
 	if err != nil {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
-		return
+		return "", false
 	}
+	call.StartedBy = factory.NormalizeHandle(it.Person())
 	// ONE JOB OPENS ITS OWN REPOSITORY, never every one its starter's
 	// access reaches.
-	if !strings.EqualFold(request.repo, factory.RepoOf(it)) {
+	if repo != "" && !strings.EqualFold(repo, factory.RepoOf(it)) {
 		http.Error(w, jobGitOtherRepo, http.StatusForbidden)
-		return
+		return "", false
 	}
-	key, err := h.memberGitHub(it.Person())
+	key, err = h.memberGitHub(it.Person())
 	if err != nil {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
-		return
+		return "", false
 	}
 	if key == "" {
 		http.Error(w, jobGitNoAccess, http.StatusForbidden)
+		return "", false
+	}
+	return key, true
+}
+
+// jobGit is a job's git door: the git host is called with the GitHub access
+// of the member who started the job the server runner holds. Every call that
+// names a job is recorded ([api.FactoryGitAuditPath]).
+func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, api.FactoryGitHubPath) {
+		h.jobGitHub(w, r)
+		return
+	}
+	jobPart, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, api.FactoryGitPath), "/")
+	job, err := strconv.Atoi(jobPart)
+	request, valid := parseGitRequest(r, rest)
+	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
+		if _, ok := h.jobDoorCaller(r, job); !ok {
+			w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
+			http.Error(w, jobGitSignIn, http.StatusUnauthorized)
+			return
+		}
+		http.Error(w, gitNoSuchPlace, http.StatusNotFound)
+		return
+	}
+	call := &api.FactoryGitCall{Job: job, Repo: request.repo, Door: api.FactoryDoorGit, Method: r.Method, Class: gitCallClass(request.service)}
+	rec := &doorStatus{ResponseWriter: w}
+	defer h.auditJobDoor(call, rec)
+	key, ok := h.jobDoorOpen(rec, r, job, request.repo, call)
+	if !ok {
 		return
 	}
 	var target *url.URL
@@ -224,10 +273,18 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if target == nil {
-		http.Error(w, gitHostDenied, http.StatusForbidden)
+		http.Error(rec, gitHostDenied, http.StatusForbidden)
 		return
 	}
-	proxyGit(w, r, target, request, key, h.runnerGitTransport(), func() {})
+	proxyGit(rec, r, target, request, key, h.runnerGitTransport(), func() {})
+}
+
+// gitCallClass is a git call's kind: a fetch or a push.
+func gitCallClass(service string) string {
+	if service == "git-receive-pack" {
+		return "push"
+	}
+	return "fetch"
 }
 
 // errGitHubAskStale leaves a job that is no longer queued, or already asks,

@@ -51,6 +51,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/agentfield"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -119,6 +120,10 @@ func (p afPlace) recorded(it factory.Item) *factory.AgentFieldRun {
 // afRemote runs RunOn jobs for one runner.
 type afRemote struct {
 	items *store.Store // the runner's jobs
+	// door is the job doors of the organization's server runner, nil on any
+	// other runner: a step's node that declares git_access is handed its
+	// job's doors ([afRemote.withGitAccess]).
+	door *factoryrun.GitDoor
 	// floor is the factory a step's conversation is owned by, and whose
 	// `chats/<job>` folder each step's conversation works in
 	// ([factoryJobFolder]): the step runs on its node, never here.
@@ -255,6 +260,7 @@ func (r *afRemote) Run(ctx context.Context, job int) (err error) {
 	if err != nil {
 		return err
 	}
+	ctx = r.withGitAccess(ctx, it)
 	defer func() {
 		if capped := r.meter.settle(r.items, job); capped != nil && err != nil {
 			err = capped
@@ -310,6 +316,7 @@ func (r *afRemote) Step(ctx context.Context, job factoryrun.Job) (factory.StageR
 	if err != nil {
 		return factory.StageResult{}, err
 	}
+	ctx = r.withGitAccess(ctx, it)
 	res, err := r.step(ctx, job)
 	if capped := r.meter.settle(r.items, it.ID); capped != nil && err != nil {
 		err = capped
@@ -2376,12 +2383,40 @@ func afHandAccess(ctx context.Context, client afClient, target string, input map
 	}
 }
 
-// afGiveAccess puts the job's own access in the model_access field when the
-// reasoner's field types declare it.
+// afGiveAccess puts the job's own access in the model_access field, and its
+// doors in the git_access field, when the reasoner's field types declare them.
 func afGiveAccess(ctx context.Context, types map[string]string, input map[string]any) {
 	if token := factoryModelAccess(ctx); token != "" && types[factoryModelAccessField] != "" {
 		input[factoryModelAccessField] = token
 	}
+	if access, ok := ctx.Value(factoryGitAccessKey{}).(api.FactoryGitAccess); ok && types[factoryGitAccessField] != "" {
+		input[factoryGitAccessField] = access
+	}
+}
+
+// factoryGitAccessField is the input field a reasoner declares to be handed
+// its job's doors ([api.FactoryGitAccess]) on the organization's server
+// runner: its clone, fetch, push and GitHub API calls then go as the member
+// who started the job, through the organization server, with the job's own
+// access, and never with a shared GitHub token.
+const factoryGitAccessField = "git_access"
+
+type factoryGitAccessKey struct{}
+
+// withGitAccess is ctx carrying the job's doors for the step's node, when this is
+// the server runner and the step holds the job's own access.
+func (r *afRemote) withGitAccess(ctx context.Context, it factory.Item) context.Context {
+	token := factoryModelAccess(ctx)
+	if r == nil || r.door == nil || token == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, factoryGitAccessKey{}, api.FactoryGitAccess{
+		GitURL:   factoryrun.JobDoorURL(r.door.Base, it.ID),
+		APIURL:   factoryServerAPIURL(r.door.Base, it.ID),
+		Username: "x-access-token",
+		Password: token,
+		Repo:     factory.RepoOf(it),
+	})
 }
 
 // afTypedInput is input with each value in the type the reasoner's input

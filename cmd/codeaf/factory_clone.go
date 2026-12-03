@@ -60,6 +60,12 @@ func factoryCloneFolder(root, full string) string {
 // token answers the token to clone with, "" for none (a public repository
 // still clones).
 func factoryCloneDoor(st *store.Store, token func(context.Context) string) func(ctx context.Context, repo string) (string, error) {
+	return factoryCloneDoorVia(st, token, nil)
+}
+
+// factoryCloneDoorVia is [factoryCloneDoor] cloning with via when it is set:
+// the server runner's git bound to the job that asks for the clone.
+func factoryCloneDoorVia(st *store.Store, token func(context.Context) string, via factoryrun.Git) func(ctx context.Context, repo string) (string, error) {
 	return func(ctx context.Context, repo string) (string, error) {
 		full, err := factoryCloneName(st, repo)
 		if err != nil {
@@ -97,14 +103,22 @@ func factoryCloneDoor(st *store.Store, token func(context.Context) string) func(
 			return "", fmt.Errorf("could not clone %s · %v", full, err)
 		}
 		tok := ""
-		if token != nil {
-			tok = strings.TrimSpace(token(ctx))
+		var out []byte
+		if via != nil {
+			// THE SERVER RUNNER CLONES THROUGH THE JOB'S GIT DOOR, never with
+			// a token of this machine's.
+			text, cerr := via.Run(filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			out, err = []byte(text), cerr
+		} else {
+			if token != nil {
+				tok = strings.TrimSpace(token(ctx))
+			}
+			cmd, cerr := factoryCloneCommand(ctx, full, dir, tok)
+			if cerr != nil {
+				return "", cerr
+			}
+			out, err = cmd.CombinedOutput()
 		}
-		cmd, err := factoryCloneCommand(ctx, full, dir, tok)
-		if err != nil {
-			return "", err
-		}
-		out, err := cmd.CombinedOutput()
 		if err != nil {
 			// A HALF-MADE CLONE IS TAKEN AWAY, so the next ask starts clean
 			// rather than finding a folder in the way. The folder was empty
@@ -281,7 +295,19 @@ func factoryCheckouts(seam factory.Seam, st *store.Store, dirs func(repo string)
 // door's own sentence (could not clone acme/api · repository not found), so
 // the job says what went wrong and can be run again.
 func factoryRunWorkdir(floor *store.Store, dirs func(repo string) string, workdirs *factoryrun.Workdirs, token func(context.Context) string) func(factory.Item) (string, error) {
-	clone := factoryCloneDoor(floor, token)
+	return factoryRunWorkdirVia(floor, dirs, workdirs, token, nil)
+}
+
+// factoryRunWorkdirVia is [factoryRunWorkdir] on the organization's server
+// runner when door is set: a repository is cloned through the git door of
+// the job that needs it.
+func factoryRunWorkdirVia(floor *store.Store, dirs func(repo string) string, workdirs *factoryrun.Workdirs, token func(context.Context) string, door *factoryrun.GitDoor) func(factory.Item) (string, error) {
+	clone := func(ctx context.Context, it factory.Item) (string, error) {
+		if door == nil {
+			return factoryCloneDoor(floor, token)(ctx, it.Repo)
+		}
+		return factoryCloneDoorVia(floor, nil, factoryrun.JobGit(factoryrun.ExecGit{Door: door}, it))(ctx, it.Repo)
+	}
 	return func(it factory.Item) (string, error) {
 		checkout := dirs(it.Repo)
 		if checkout == "" && factory.IsFolderRepo(it.Repo) {
@@ -292,7 +318,7 @@ func factoryRunWorkdir(floor *store.Store, dirs func(repo string) string, workdi
 				workdirs.Log(it, "cloning "+full+"…")
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), factoryCloneWait)
-			dir, err := clone(ctx, it.Repo)
+			dir, err := clone(ctx, it)
 			cancel()
 			if err != nil {
 				return "", err

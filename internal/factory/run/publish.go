@@ -385,10 +385,7 @@ func (r *Runner) publish(ctx context.Context, it factory.Item, trailer string) (
 	if err != nil {
 		return published{}, publish.Wrap(err, "worktree")
 	}
-	git := r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := r.gitFor(it)
 	// COMMIT-BOUND CONSENT NEVER COMMITS NEW WORK. The proof gate already
 	// committed the reviewed work; a dirty or moved worktree needs approval again.
 	if it.HeadCommit != "" {
@@ -689,10 +686,7 @@ func (r *Runner) publishPreview(it factory.Item) string {
 	if err != nil {
 		return ""
 	}
-	git := r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := r.gitFor(it)
 	mode, _ := publishMode(git, dir)
 	return mode
 }

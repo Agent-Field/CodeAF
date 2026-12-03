@@ -50,10 +50,7 @@ func (lp *floorLoop) completedPublishedRepair(captured factory.Item, res factory
 	if err != nil {
 		return res
 	}
-	git := lp.r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := lp.r.gitFor(current)
 	head, err := git.Run(dir, "rev-parse", "HEAD")
 	if err != nil || strings.TrimSpace(head) != p.HeadSHA {
 		return res
@@ -118,7 +115,7 @@ func (lp *floorLoop) baseSyncAction(c *loopCtl, it factory.Item, st factory.Stag
 			// recorded base; review 4).
 			synced, again := base, baseNamed(*current, base)
 			if prior := next.BaseSyncSHA; prior != "" && prior != base {
-				if _, e := lp.r.opts.Git.Run(dir, "merge-base", "--is-ancestor", base, prior); e == nil {
+				if _, e := lp.r.gitFor(*current).Run(dir, "merge-base", "--is-ancestor", base, prior); e == nil {
 					synced, again = prior, true
 				}
 			}
@@ -189,10 +186,7 @@ func (lp *floorLoop) checkCIScope(it factory.Item) error {
 	if err != nil {
 		return err
 	}
-	git := lp.r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := lp.r.gitFor(it)
 	if _, err := git.Run(dir, "merge-base", "--is-ancestor", f.HeadSHA, "HEAD"); err != nil {
 		return errors.New("The local branch no longer descends from the PR head being repaired.")
 	}
@@ -259,10 +253,7 @@ func (lp *floorLoop) reconcilePR(it factory.Item, dir string) error {
 	if it.FollowUp == nil || it.PullRequest == nil {
 		return nil
 	}
-	git := lp.r.opts.Git
-	if git == nil {
-		git = ExecGit{}
-	}
+	git := lp.r.gitFor(it)
 	if _, err := git.Run(dir, "remote", "get-url", "origin"); err != nil {
 		return nil
 	}
@@ -301,10 +292,7 @@ func (lp *floorLoop) finishReadiness(c *loopCtl, i int, res factory.StageResult)
 			dir, e := lp.r.opts.Workdir(it)
 			err = e
 			if err == nil {
-				g := lp.r.opts.Git
-				if g == nil {
-					g = ExecGit{}
-				}
+				g := lp.r.gitFor(it)
 				head, e := g.Run(dir, "rev-parse", "HEAD")
 				err = e
 				if err == nil && strings.TrimSpace(head) != it.FollowUp.Readiness.Head {

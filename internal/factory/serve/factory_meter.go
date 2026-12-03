@@ -199,6 +199,7 @@ func (h *Handler) factoryMeterRoutes() {
 	h.read(api.FactorySpendPath, h.factorySpend)
 	h.read(api.FactorySpendPath+"/jobs/{job}", h.factoryJobSpend)
 	h.read(api.FactorySpendPath+"/top", h.factoryTopSpend)
+	h.read(api.FactoryGitAuditPath, h.readJobDoorAudit)
 }
 
 // factoryMeterPath says a request is for the door or its grants, which prove

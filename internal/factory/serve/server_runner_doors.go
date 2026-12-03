@@ -1,0 +1,283 @@
+package serve
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// ── A JOB'S GITHUB API DOOR AND THE DOORS' RECORD ──────────────────────────
+//
+// Beside its git door, a job the server runner holds has a GitHub API door,
+// /v1/factory/github/{job}/…, for the calls a job makes to publish: who the
+// access belongs to (user) and its own repository's REST API
+// (repos/{owner}/{repo}/…). It answers with the GitHub access of the member
+// who started the job, like the git door. GraphQL and every other repository
+// are refused: a GraphQL query cannot be held to one repository here.
+//
+// EVERY CALL THROUGH EITHER DOOR THAT NAMES A JOB IS RECORDED, refused ones
+// too: the job, its starter, the repository, the door, the method, the kind of
+// call, its status, who called and when. An admin reads every record, the
+// member who started a job that job's ([api.FactoryGitAuditPath]).
+
+const (
+	jobAuditLimit    = 500
+	jobAPIRequestCap = 16 << 20
+	jobAPIOnly       = "A job's GitHub API door opens user and its own repository's REST API only."
+)
+
+// runnerGitHubAPIHook replaces the GitHub API the job's API door calls, in
+// tests.
+var runnerGitHubAPIHook string
+
+func (h *Handler) runnerGitHubAPI() *url.URL {
+	base := "https://api.github.com"
+	if runnerGitHubAPIHook != "" {
+		base = runnerGitHubAPIHook
+	}
+	u, _ := url.Parse(base)
+	return u
+}
+
+// doorStatus remembers the status a door call answered with.
+type doorStatus struct {
+	http.ResponseWriter
+	status int
+}
+
+func (d *doorStatus) WriteHeader(code int) {
+	if d.status == 0 {
+		d.status = code
+	}
+	d.ResponseWriter.WriteHeader(code)
+}
+
+func (d *doorStatus) Write(b []byte) (int, error) {
+	if d.status == 0 {
+		d.status = http.StatusOK
+	}
+	return d.ResponseWriter.Write(b)
+}
+
+// Unwrap lets the git proxy flush through the recorder.
+func (d *doorStatus) Unwrap() http.ResponseWriter { return d.ResponseWriter }
+
+var jobAuditMu sync.Mutex
+
+func (h *Handler) jobAuditPath() string {
+	if root := h.eventRoot(); root != "" {
+		return filepath.Join(root, "factory-git-audit.jsonl")
+	}
+	return ""
+}
+
+// auditJobDoor records one door call once it has answered.
+func (h *Handler) auditJobDoor(call *api.FactoryGitCall, rec *doorStatus) {
+	call.Status = rec.status
+	if call.Status == 0 {
+		call.Status = http.StatusOK
+	}
+	call.At = h.clock().UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
+	file := h.jobAuditPath()
+	if file == "" {
+		return
+	}
+	data, err := json.Marshal(call)
+	if err != nil {
+		return
+	}
+	jobAuditMu.Lock()
+	defer jobAuditMu.Unlock()
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		log.Print("factory git audit: a door call could not be recorded")
+	}
+}
+
+// readJobDoorAudit is GET /v1/factory/git-audit[?job=N]: every record for an
+// admin, the reader's own jobs' for anyone else, the latest 500, oldest first.
+func (h *Handler) readJobDoorAudit(w http.ResponseWriter, r *http.Request) {
+	handle, admin, ok := h.factoryViewer(w, r)
+	if !ok {
+		return
+	}
+	job := 0
+	if q := strings.TrimSpace(r.URL.Query().Get("job")); q != "" {
+		n, err := strconv.Atoi(q)
+		if err != nil || n <= 0 {
+			h.fail(w, http.StatusBadRequest, "job is a job number.")
+			return
+		}
+		job = n
+	}
+	calls, err := jobAuditFor(h.jobAuditPath(), func(c api.FactoryGitCall) bool {
+		return (job == 0 || c.Job == job) && (admin || c.StartedBy != "" && c.StartedBy == handle)
+	})
+	if err != nil {
+		h.fail(w, http.StatusInternalServerError, "The server could not read the job doors' record.")
+		return
+	}
+	h.write(w, http.StatusOK, api.FactoryGitCalls{Calls: calls})
+}
+
+func jobAuditFor(file string, keep func(api.FactoryGitCall) bool) ([]api.FactoryGitCall, error) {
+	calls := []api.FactoryGitCall{}
+	if file == "" {
+		return calls, nil
+	}
+	jobAuditMu.Lock()
+	defer jobAuditMu.Unlock()
+	f, err := os.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return calls, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	scan := bufio.NewScanner(f)
+	for scan.Scan() {
+		var c api.FactoryGitCall
+		if json.Unmarshal(scan.Bytes(), &c) != nil || !keep(c) {
+			continue
+		}
+		calls = append(calls, c)
+		if len(calls) > 2*jobAuditLimit {
+			calls = append(calls[:0], calls[len(calls)-jobAuditLimit:]...)
+		}
+	}
+	if len(calls) > jobAuditLimit {
+		calls = calls[len(calls)-jobAuditLimit:]
+	}
+	return calls, scan.Err()
+}
+
+// jobGitHub is a job's GitHub API door.
+func (h *Handler) jobGitHub(w http.ResponseWriter, r *http.Request) {
+	jobPart, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, api.FactoryGitHubPath), "/")
+	job, err := strconv.Atoi(jobPart)
+	repo, class, valid := parseJobAPIRequest(r, rest)
+	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
+		if _, ok := h.jobDoorCaller(r, job); !ok {
+			w.Header().Set("WWW-Authenticate", `Basic realm="codeaf"`)
+			http.Error(w, jobGitSignIn, http.StatusUnauthorized)
+			return
+		}
+		http.Error(w, jobAPIOnly, http.StatusNotFound)
+		return
+	}
+	call := &api.FactoryGitCall{Job: job, Repo: repo, Door: api.FactoryDoorAPI, Method: r.Method, Class: class}
+	rec := &doorStatus{ResponseWriter: w}
+	defer h.auditJobDoor(call, rec)
+	key, ok := h.jobDoorOpen(rec, r, job, repo, call)
+	if !ok {
+		return
+	}
+	if repo == "" {
+		if it, err := h.config.Store.Get(job); err == nil {
+			call.Repo = factory.RepoOf(it)
+		}
+	}
+	if r.ContentLength > jobAPIRequestCap {
+		http.Error(rec, gitTooLarge, http.StatusRequestEntityTooLarge)
+		return
+	}
+	r.Body = http.MaxBytesReader(rec, r.Body, jobAPIRequestCap)
+	target := h.runnerGitHubAPI()
+	target.Path = strings.TrimRight(target.Path, "/") + "/" + rest
+	target.RawPath = ""
+	target.RawQuery = r.URL.RawQuery
+	(&httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL = target
+			pr.Out.Host = ""
+			allowed := make(http.Header)
+			for _, name := range []string{"Accept", "Accept-Encoding", "Content-Type", "Content-Length", "User-Agent", "If-None-Match", "X-GitHub-Api-Version"} {
+				if values := pr.Out.Header.Values(name); len(values) > 0 {
+					allowed[http.CanonicalHeaderKey(name)] = values
+				}
+			}
+			pr.Out.Header = allowed
+			pr.Out.Trailer = nil
+			pr.Out.Header.Set("Authorization", "Bearer "+key)
+		},
+		Transport: h.runnerGitTransport(),
+		ErrorLog:  log.New(io.Discard, "", 0),
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, gitNotAnswering, http.StatusBadGateway)
+		},
+		ModifyResponse: func(res *http.Response) error {
+			// A redirect would leave the door; the job asks again where it
+			// points, through the door.
+			if res.StatusCode >= 300 && res.StatusCode < 400 && res.StatusCode != http.StatusNotModified {
+				return errors.New("upstream redirected")
+			}
+			res.Header.Del("Set-Cookie")
+			return nil
+		},
+	}).ServeHTTP(rec, r)
+}
+
+var (
+	jobAPINumber = regexp.MustCompile(`^[0-9]+$`)
+	jobAPISHA    = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+)
+
+// parseJobAPIRequest reads user or repos/{owner}/{repo}[/…] and answers the
+// repository it names ("" for user) and the call's class: its path's shape
+// after the repository, numbers as :n and commits as :sha, at most three
+// parts.
+func parseJobAPIRequest(r *http.Request, rest string) (repo, class string, ok bool) {
+	switch r.Method {
+	case http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut:
+	default:
+		return "", "", false
+	}
+	if rest == "" || strings.ContainsAny(rest, "\\\x00") || strings.Contains(rest, "..") ||
+		strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") || path.Clean("/"+rest) != "/"+rest {
+		return "", "", false
+	}
+	if rest == "user" {
+		return "", "user", r.Method == http.MethodGet
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 3 || parts[0] != "repos" || !gitName.MatchString(parts[1]) || !gitName.MatchString(parts[2]) {
+		return "", "", false
+	}
+	shape := []string{}
+	for _, p := range parts[3:] {
+		switch {
+		case jobAPINumber.MatchString(p):
+			p = ":n"
+		case jobAPISHA.MatchString(p):
+			p = ":sha"
+		}
+		if len(shape) < 3 {
+			shape = append(shape, p)
+		}
+	}
+	class = strings.Join(shape, "/")
+	if class == "" {
+		class = "repo"
+	}
+	return parts[1] + "/" + parts[2], class, true
+}

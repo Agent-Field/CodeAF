@@ -179,12 +179,12 @@ func setFactoryProcess(change func()) {
 // is handed no ledger: what a round spent goes on the item (its spend, its
 // cap, today's rail) and nowhere else.
 func buildFactoryRunner(items, floor *store.Store, workspace, profileDir string, maker factoryrun.ConversationMaker, turns *shapeTurns) *factoryrun.Runner {
-	return buildFactoryRunnerWith(items, floor, workspace, profileDir, maker, turns, nil, nil, nil, nil)
+	return buildFactoryRunnerWith(items, floor, workspace, profileDir, maker, turns, nil, nil, nil, nil, nil)
 }
 
 // buildFactoryRunnerWith is [buildFactoryRunner] with the run a job filed
 // with run_on is handed to (factory_agentfield_run.go); nil refuses one.
-func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir string, maker factoryrun.ConversationMaker, turns *shapeTurns, remote func(context.Context, int) error, step factoryrun.Executor, answer func(context.Context, int, factory.AgentFieldDecision) error, capClear func(context.Context, int, factory.SpendCapStop) (factory.SpendCapStop, error)) *factoryrun.Runner {
+func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir string, maker factoryrun.ConversationMaker, turns *shapeTurns, remote func(context.Context, int) error, step factoryrun.Executor, answer func(context.Context, int, factory.AgentFieldDecision) error, capClear func(context.Context, int, factory.SpendCapStop) (factory.SpendCapStop, error), door *factoryrun.GitDoor) *factoryrun.Runner {
 	dirs := factoryRepoDirs(floor, workspace)
 	// EVERY BOUND ON A JOB IS THE FILE IT WAS DECIDED ON at its first start:
 	// the factory's copy it carries, else main's file here
@@ -208,6 +208,15 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 		t, _ := factorygithub.TokenAt(ctx, profileDir)
 		return t
 	}}
+	publisher := factoryPublisher(profileDir)
+	var postPublisher func(context.Context, factory.Item) (factoryrun.PublishTarget, error)
+	if door != nil {
+		// THE ORGANIZATION'S SERVER RUNNER HOLDS NO GITHUB TOKEN: each job's
+		// git and GitHub calls go through that job's doors, as its starter.
+		pushGit = factoryrun.ExecGit{Door: door}
+		publisher = factoryServerPublisher(door)
+		postPublisher = publisher
+	}
 	// The worktrees fetch the remote's default branch before a new job's
 	// branch is cut, over the same token: a clone the factory made has no
 	// credential of its own.
@@ -221,10 +230,11 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 			factory.StageChat:  factoryChatStage(items, profileDir, factoryrun.NewChatExecutor(maker)),
 			factory.StageCheck: factoryrun.NewCheckExecutor(factoryrun.CheckOptions{}),
 			factory.StagePost: factoryrun.NewPostExecutorWith(factoryrun.PostOptions{
-				Record: history,
-				Source: source,
-				Policy: func(it factory.Item) []string { return recipe(it).Policy },
-				Push:   factoryrun.GitPush(pushGit),
+				Record:    history,
+				Source:    source,
+				Policy:    func(it factory.Item) []string { return recipe(it).Policy },
+				Push:      factoryrun.GitPush(pushGit),
+				Publisher: postPublisher,
 			}),
 			// A GATE IS A PERSON, and the loop answers it before it would look
 			// for an executor, so there is none to give.
@@ -240,13 +250,13 @@ func buildFactoryRunnerWith(items, floor *store.Store, workspace, profileDir str
 		// AND A REPOSITORY WITH NO CHECKOUT HERE IS CLONED FIRST, into this
 		// machine's factory folder, over the token the push uses
 		// (factory_clone.go).
-		Workdir: factoryRunWorkdir(floor, dirs, workdirs, factoryTokenOf(profileDir)),
+		Workdir: factoryRunWorkdirVia(floor, dirs, workdirs, factoryTokenOf(profileDir), door),
 		Recipe:  recipe,
 		RulesAfterClone: func(ctx context.Context, it factory.Item) (pipeline.File, error) {
 			return factoryJobRead(ctx, floor, it, dirs(it.Repo))
 		},
 		Source:    source,
-		Publisher: factoryPublisher(profileDir),
+		Publisher: publisher,
 		// APPROVING PUBLISHES (internal/factory/run's publish.go): the job's
 		// worktree is committed with git, its branch pushed as the person,
 		// and the pull request opened through source.
