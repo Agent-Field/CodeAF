@@ -70,6 +70,10 @@ func newWakingTeamFixture(t *testing.T) teamFixture {
 func makeTeamFixture(t *testing.T, managed, wakes bool) teamFixture {
 	t.Helper()
 	root := t.TempDir()
+	// The rouse queue is the process's. Registered after the home and before
+	// any agent, this runs after the agents close and before the home is
+	// removed, so no owed wake is still being tried inside it.
+	t.Cleanup(forgetRouses)
 	fixture := teamFixture{profile: filepath.Join(root, "profile")}
 	for _, name := range []string{"manager", "web", "parser"} {
 		dir := filepath.Join(root, "sessions", name)

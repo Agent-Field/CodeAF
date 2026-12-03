@@ -362,6 +362,27 @@ func TestReservedJournalRefusesCompetitorUntilResumedAgentOpens(t *testing.T) {
 	t.Cleanup(func() { _ = stage.Close() })
 }
 
+// waitHandoffClosing waits until the handoff has stopped the view's admission.
+// The owed write is deferred and may start on its own before the handoff runs,
+// so reaching it says nothing about whether the handoff has begun; asserting
+// a refusal before then raced the handoff and admitted the turn under load.
+func waitHandoffClosing(t *testing.T, view *Agent) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view.mu.Lock()
+		closing := view.journalClosing
+		view.mu.Unlock()
+		if closing {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the handoff never stopped the view's admission")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestJournalHandoffRefusesExistingViewTurnWhileClosing(t *testing.T) {
 	path := seededTalk(t)
 	view, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.SessionFile = path })
@@ -388,6 +409,7 @@ func TestJournalHandoffRefusesExistingViewTurnWhileClosing(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("handoff did not reach the pending journal write")
 	}
+	waitHandoffClosing(t, view)
 	if _, err := view.Submit(t.Context(), "a turn from the existing window"); err == nil {
 		t.Error("existing window admitted a turn during the handoff")
 	}
@@ -427,6 +449,7 @@ func TestJournalHandoffRefusesManualCompactionWhileClosing(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("handoff did not reach the pending journal write")
 	}
+	waitHandoffClosing(t, view)
 	for _, test := range []struct {
 		name string
 		run  func(context.Context) error
