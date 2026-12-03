@@ -274,7 +274,7 @@ func (h *Handler) allAccessResources(kind string) ([]accessResource, error) {
 
 // findAccessResource resolves the path's resource for a viewer who may view
 // it. Anyone who may not gets 404, never 403, so an id is not a way to learn
-// what exists.
+// what exists. Every route under /v1/resources/{kind}/{id} comes through here.
 func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (accessResource, Viewer, bool) {
 	v, ok := h.accessViewer(w, r)
 	if !ok {
@@ -284,7 +284,9 @@ func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (ac
 	if h.failed(w, err) {
 		return accessResource{}, v, false
 	}
-	if !found || !can(v, res.item, acl.VerbView) {
+	// A hosted chat that read a canvas this viewer may not view is no chat to
+	// them on its own doors (hosted_canvas.go), so it is no resource here.
+	if !found || !can(v, res.item, acl.VerbView) || h.hostedCanvasSources().hides(v, res) {
 		h.fail(w, http.StatusNotFound, "resource not found")
 		return accessResource{}, v, false
 	}
@@ -352,8 +354,10 @@ func (h *Handler) listAccessResources(w http.ResponseWriter, r *http.Request) {
 	}
 	v.acc.prefetchResources(resources)
 	out := api.ResourceList{Resources: []api.OrgResource{}}
+	// One read of the canvas index answers the source rule for every chat listed.
+	sources := h.hostedCanvasSources()
 	for _, res := range resources {
-		if can(v, res.item, acl.VerbView) {
+		if can(v, res.item, acl.VerbView) && !sources.hides(v, res) {
 			out.Resources = append(out.Resources, accessResourceWire(res, v))
 		}
 	}

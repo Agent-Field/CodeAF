@@ -479,6 +479,13 @@ func (s *hostedCanvasSources) mayRead(v Viewer, session string) bool {
 	return !slices.ContainsFunc(sources.items, func(it Item) bool { return !can(v, it, acl.VerbView) })
 }
 
+// hides is whether res is a hosted chat that the source rule closes to v. The
+// routes that speak of a chat as a resource (its record, grants, people and
+// the resource list) ask it, so they answer what the chat's own doors do.
+func (s *hostedCanvasSources) hides(v Viewer, res accessResource) bool {
+	return res.ref.Kind == store.SessionKind && hostedIDForm.MatchString(res.ref.ID) && !s.mayRead(v, res.ref.ID)
+}
+
 func (s *hostedCanvasSources) of(session string) hostedSessionSources {
 	if known, ok := s.sessions[session]; ok {
 		return known

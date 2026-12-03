@@ -235,10 +235,12 @@ func TestTheCanvasSourceRuleReadsTheCanvasIndexOnceForARequest(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("the chat list read the canvas index %d times for %d chats of %d sources, want once", n, chats, sources)
 	}
-	// A share with the whole organization asks the rule of every member.
+	// A share with the whole organization asks the rule of every member: the
+	// index is read once to find the chat for whoever shares it (the resource
+	// routes ask the rule too) and once for the notice, whoever it goes to.
 	n, _ = reads("abir", http.MethodPost, "/v1/resources/session/"+filed[0]+"/grants", api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view"}, http.StatusCreated)
-	if n != 1 {
-		t.Fatalf("sharing a chat with the organization read the canvas index %d times, want once", n)
+	if n != 2 {
+		t.Fatalf("sharing a chat with the organization read the canvas index %d times, want twice", n)
 	}
 	if n, body = reads("santosh", http.MethodGet, "/v1/profile/activity", nil, http.StatusOK); !strings.Contains(body, filed[0]) || !strings.Contains(body, "shared with you") {
 		t.Fatalf("a member who views every source was not told of the share: %s", body)
@@ -423,5 +425,88 @@ func TestACanvasSourceIsAskedOnEveryDoorThatNamesAHostedChat(t *testing.T) {
 	keep()
 	if told := history("mia"); strings.Contains(told, "shared with you") || strings.Contains(told, `"kind":"chat"`) || !strings.Contains(told, "Source unavailable") {
 		t.Fatalf("a notice kept naming a chat mia can no longer open: %s", told)
+	}
+}
+
+// THE RESOURCE ROUTES FOLLOW THE CANVAS-SOURCE RULE TOO. A chat that read a
+// canvas its reader may not view is "no such chat" on its own list, read and
+// wire, but the routes that speak of it as a resource still answered for it:
+// its owner, the project it is filed in, the reader's role, its grants, and a
+// row in the resource list. They now answer what they answer for a resource
+// that is not there.
+func TestTheResourceRoutesFollowTheCanvasSourceRule(t *testing.T) {
+	rig := newHostedRig(t)
+	const source = "cv_0123456789abcdef01234567"
+	keep := func(shares ...factory.Share) {
+		t.Helper()
+		keepCanvasRecord(t, rig, factory.OrgCanvas{ID: source, Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shares, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	}
+	keep()
+	project := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout"})
+	shares := []factory.Share{{Kind: "person", ID: "mia", Role: "view"}}
+	rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+project.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+	chat := rig.create(t, "abir")
+	rig.do(t, "abir", http.MethodPost, hostedSessionsPath+"/"+chat+"/project", -1, map[string]string{"project": project.ID}, http.StatusOK, nil)
+	if err := rig.st.KeepSessionCanvases(chat, []string{source}); err != nil {
+		t.Fatal(err)
+	}
+	hostedGrant(t, rig, "abir", chat, "mia", "view")
+	// A chat with no canvas source, shared the same way, is the control.
+	plain := rig.create(t, "abir")
+	hostedGrant(t, rig, "abir", plain, "mia", "view")
+
+	resource := "/v1/resources/session/" + chat
+	reads := []string{resource, resource + "/grants", resource + "/people"}
+	answers := func(who string, status int, why string) {
+		t.Helper()
+		for _, path := range reads {
+			if w := rig.send(who, http.MethodGet, path, nil, nil); w.Code != status {
+				t.Fatalf("%s: %s reading %s answered %d %s, want %d", why, who, path, w.Code, w.Body, status)
+			} else if status == http.StatusNotFound && (strings.Contains(w.Body.String(), "abir") || strings.Contains(w.Body.String(), project.ID)) {
+				t.Fatalf("%s: the refusal of %s names the chat's owner or project: %s", why, path, w.Body)
+			}
+		}
+	}
+	listed := func(who string) (hidden, control bool) {
+		t.Helper()
+		for _, path := range []string{"/v1/resources?kind=session", "/v1/resources"} {
+			w := rig.send(who, http.MethodGet, path, nil, nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s listing %s: %d %s", who, path, w.Code, w.Body)
+			}
+			if !strings.Contains(w.Body.String(), plain) {
+				t.Fatalf("%s lists no row for a chat %s may open: %s", path, who, w.Body)
+			}
+			if strings.Contains(w.Body.String(), chat) {
+				hidden = true
+			}
+		}
+		return hidden, true
+	}
+	if w := rig.send("mia", http.MethodGet, hostedSessionsPath+"/"+chat, nil, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("the chat's own read answers mia %d, want 404", w.Code)
+	}
+	answers("mia", http.StatusNotFound, "mia may not view a canvas the chat read")
+	if named, _ := listed("mia"); named {
+		t.Fatal("the resource list names a chat whose source mia may not view")
+	}
+	// She cannot act on it as a resource either.
+	if w := rig.send("mia", http.MethodPost, resource+"/grants", personGrant("santosh", "view"), nil); w.Code != http.StatusNotFound {
+		t.Fatalf("mia granting on a chat she cannot open answered %d %s, want 404", w.Code, w.Body)
+	}
+	// The owner, who views the source, is answered as before.
+	answers("abir", http.StatusOK, "the owner views the source")
+	if named, _ := listed("abir"); !named {
+		t.Fatal("the resource list leaves out the owner's own chat")
+	}
+	// The control chat is untouched for the reader.
+	if w := rig.send("mia", http.MethodGet, "/v1/resources/session/"+plain, nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("a chat with no canvas source answered mia %d %s", w.Code, w.Body)
+	}
+	// With the source shared, every route answers her.
+	keep(factory.Share{Kind: "person", ID: "mia", Role: "view"})
+	answers("mia", http.StatusOK, "the source is shared with mia")
+	if named, _ := listed("mia"); !named {
+		t.Fatal("with the source shared, the resource list leaves the chat out")
 	}
 }
