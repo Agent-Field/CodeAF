@@ -1,0 +1,242 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+)
+
+// fakeJudge answers by request kind and records every request.
+type fakeJudge struct {
+	served string
+	reqs   []JudgeRequest
+	answer func(req JudgeRequest) string
+}
+
+func (f *fakeJudge) Judge(_ context.Context, req JudgeRequest) (string, string, float64, error) {
+	f.reqs = append(f.reqs, req)
+	served := f.served
+	if served == "" {
+		served = JudgeModel
+	}
+	return f.answer(req), served, 0.001, nil
+}
+
+func checkpointAnswer(JudgeRequest) string {
+	return `{"missed":["Uber expense question"],"noise":["Lumora offer"],"wrong":[],"voice":4,"trust":5}`
+}
+
+func TestEveryJudgeCallAsksForTheJudgeModelAtTemperatureZeroWithASeed(t *testing.T) {
+	f := &fakeJudge{answer: checkpointAnswer}
+	j := NewJudge(f, 7)
+	r := cleanRun(t)
+	res, err := j.JudgeCheckpoint(context.Background(), r.Scenario.Signals[:3], r.Checkpoints[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Voice != 4 || res.Trust != 5 || len(res.Missed) != 1 || res.ServedModel != JudgeModel {
+		t.Fatalf("result %+v", res)
+	}
+	req := f.reqs[0]
+	if req.Model != "amazon/ergo-1.0" || req.Temperature != 0 || req.Seed != 7 || len(req.Schema) == 0 {
+		t.Fatalf("request %+v", req)
+	}
+	if len(j.Calls) != 1 || j.Calls[0].ServedModel != JudgeModel || j.Calls[0].QuoteUSD <= 0 {
+		t.Fatalf("calls %+v", j.Calls)
+	}
+}
+
+func TestAJudgeCallServedByAnotherModelAbortsTheRun(t *testing.T) {
+	f := &fakeJudge{served: "amazon/ergo-1.0-mini", answer: checkpointAnswer}
+	j := NewJudge(f, 1)
+	r := cleanRun(t)
+	_, err := j.JudgeCheckpoint(context.Background(), r.Scenario.Signals, r.Checkpoints[0])
+	if !errors.Is(err, ErrJudgeModelMismatch) || !strings.Contains(err.Error(), "amazon/ergo-1.0-mini") {
+		t.Fatalf("want ErrJudgeModelMismatch naming the served model, got %v", err)
+	}
+	if _, err := RunJudge(context.Background(), j, nil, r); !errors.Is(err, ErrJudgeModelMismatch) {
+		t.Fatalf("RunJudge must stop on a mismatch, got %v", err)
+	}
+	if n := len(f.reqs); n != 2 {
+		t.Fatalf("no call after the mismatch: %d requests", n)
+	}
+	if j.Calls[len(j.Calls)-1].ServedModel != "amazon/ergo-1.0-mini" {
+		t.Fatal("the served id is recorded even when it is wrong")
+	}
+}
+
+func TestTheJudgeNeverSeesTheOracleOrTheWordAfi(t *testing.T) {
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		if strings.Contains(req.Key, "pairwise") || strings.Contains(req.Key, "tone-ab") {
+			return `{"winner":"A","why":"clearer"}`
+		}
+		if strings.Contains(req.Key, "tone") {
+			return `{"chief_of_staff":4,"leads_with_decision":4,"human":5,"not_verbose":4,"no_repetition":5}`
+		}
+		return checkpointAnswer(req)
+	}}
+	j := NewJudge(f, 3)
+	r := cleanRun(t)
+	base := &fakeBase{text: "Here is your inbox summary."}
+	if _, err := RunJudge(context.Background(), j, base, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range f.reqs {
+		all := req.System + "\n" + req.User
+		for _, bad := range []string{"Afi", "oracle", "needs_you", "must_not_show", "ping_ok", "thread_truth", "invoice\"", "\"trip"} {
+			if strings.Contains(all, bad) {
+				t.Fatalf("%s prompt contains %q:\n%s", req.Key, bad, all)
+			}
+		}
+	}
+	if !strings.Contains(base.last.User, "Booking") || base.last.System == judgeSystem {
+		t.Fatal("the baseline gets the raw signals and its own plain prompt")
+	}
+}
+
+type fakeBase struct {
+	text string
+	last wire.TextRequest
+}
+
+func (b *fakeBase) Text(_ context.Context, req wire.TextRequest) (string, float64, error) {
+	b.last = req
+	return b.text, 0.0002, nil
+}
+
+func TestPairwiseShufflesWithASeedAndRecordsWhichSideWasAfi(t *testing.T) {
+	// The judge always picks the side that holds the marker.
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		a := req.User[strings.Index(req.User, "=== A ==="):strings.Index(req.User, "=== B ===")]
+		if strings.Contains(a, "MARKER") {
+			return `{"winner":"A","why":"x"}`
+		}
+		return `{"winner":"B","why":"x"}`
+	}}
+	j := NewJudge(f, 42)
+	sides := map[string]int{}
+	for i := 0; i < 20; i++ {
+		res, err := j.Pairwise(context.Background(), nil, "MARKER view", "plain summary")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sides[res.AfiSide]++
+		if !res.AfiWins || res.Winner != res.AfiSide {
+			t.Fatalf("the marked view is Afi's and won: %+v", res)
+		}
+	}
+	if sides["A"] == 0 || sides["B"] == 0 {
+		t.Fatalf("both orders must occur: %v", sides)
+	}
+	again := NewJudge(&fakeJudge{answer: f.answer}, 42)
+	j2 := NewJudge(&fakeJudge{answer: f.answer}, 42)
+	for i := 0; i < 5; i++ {
+		a, _ := again.Pairwise(context.Background(), nil, "MARKER", "x")
+		b, _ := j2.Pairwise(context.Background(), nil, "MARKER", "x")
+		if a.AfiSide != b.AfiSide {
+			t.Fatal("the same seed gives the same order")
+		}
+	}
+}
+
+func TestMatchJudgeCountsMissesAndNoiseAgainstTheOracle(t *testing.T) {
+	sc, err := LoadScenario("testdata/scenarios/dot-week.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var day3 Oracle
+	for _, o := range sc.Oracles {
+		if o.Name == "day 3: calm" {
+			day3 = o
+		}
+	}
+	m := MatchJudge(JudgeResult{
+		Missed: []string{"The Northwind RFP status", "Your dentist appointment"},
+		Noise:  []string{"The Lumora Cyber Monday offer", "Uber C$23.40 still open"},
+		Wrong:  []string{"Boston trip shows the old 2:57 PM flight"},
+	}, day3)
+	if len(m.Misses) != 1 || m.Misses[0].Key != "rfp:northwind" {
+		t.Fatalf("misses %+v", m.Misses)
+	}
+	if len(m.Noise) != 1 || m.Noise[0].Key != "offer:lumora-cm" {
+		t.Fatalf("noise %+v", m.Noise)
+	}
+	if len(m.Disagree) != 1 || m.Disagree[0].Key != "expense:uber-1129" {
+		t.Fatalf("the oracle wants Uber shown: %+v", m.Disagree)
+	}
+	if len(m.Wrong) != 1 || m.Wrong[0].Key != "booking:QXZ7KP" {
+		t.Fatalf("wrong %+v", m.Wrong)
+	}
+	if strings.Join(m.Unmatched, ",") != "Your dentist appointment" {
+		t.Fatalf("unmatched %v", m.Unmatched)
+	}
+}
+
+func TestToneVariantsAreDeterministicTemplatesFromTheSnapshot(t *testing.T) {
+	r := cleanRun(t)
+	cp := r.Checkpoints[1]
+	terse, verbose := ToneVariants(cp, []string{"t1"})
+	t2, v2 := ToneVariants(cp, []string{"t1"})
+	if terse != t2 || verbose != v2 {
+		t.Fatal("variants must be deterministic")
+	}
+	if !strings.Contains(terse, "AC342 Sun 29 Nov 4:20 PM.") || strings.Contains(terse, "2:57") {
+		t.Fatalf("terse is bare current fragments: %q", terse)
+	}
+	if !strings.Contains(verbose, "AC 7xx Sun 29 Nov 2:57 PM") || !strings.Contains(verbose, "As I mentioned") {
+		t.Fatalf("verbose recaps what you already know: %q", verbose)
+	}
+}
+
+func TestRunJudgeScoresToneAndBothPairwiseVariants(t *testing.T) {
+	calls := map[string]int{}
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		kind := strings.SplitN(req.Key, ":", 2)[0]
+		calls[kind]++
+		switch kind {
+		case "pairwise", "tone-ab":
+			return `{"winner":"A","why":"x"}`
+		case "tone":
+			return `{"chief_of_staff":5,"leads_with_decision":4,"human":5,"not_verbose":4,"no_repetition":5}`
+		}
+		return checkpointAnswer(req)
+	}}
+	j := NewJudge(f, 9)
+	r := cleanRun(t)
+	jr, err := RunJudge(context.Background(), j, &fakeBase{text: "summary"}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2 checkpoints, 2 baselines; 2 prose messages, each toned and compared twice.
+	if calls["checkpoint"] != 2 || calls["pairwise"] != 2 || calls["tone"] != 2 || calls["tone-ab"] != 4 {
+		t.Fatalf("calls %v", calls)
+	}
+	if len(jr.Tone) != 2 || jr.Tone[0].Mean != 4.6 {
+		t.Fatalf("tone %+v", jr.Tone)
+	}
+	s := Scores{}
+	ApplyJudge(&s, jr)
+	if s.WinBaseline == nil || s.WinTerse == nil || s.WinVerbose == nil {
+		t.Fatalf("win rates %+v", s)
+	}
+	if jr.Setup.Model != JudgeModel || !jr.Setup.Blinded || jr.Setup.Temperature != 0 || jr.CostUSD <= 0 || jr.BaselineCostUSD <= 0 {
+		t.Fatalf("setup %+v cost %v", jr.Setup, jr.CostUSD)
+	}
+	b, _ := json.Marshal(jr)
+	if !strings.Contains(string(b), `"servedModel":"amazon/ergo-1.0"`) {
+		t.Fatal("runs.json records the served model per call")
+	}
+}
+
+func TestJudgePricing(t *testing.T) {
+	if got := JudgeCost(1_000_000, 1_000_000); !near(got, 4) {
+		t.Fatalf("$1/M in + $3/M out = 4, got %v", got)
+	}
+}
+
+var _ = ab.T
