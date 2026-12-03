@@ -118,7 +118,7 @@ func saveJobCreateAttempt(path string, attempt jobCreateAttempt) error {
 
 func (h *Handler) visibleCreateReceipt(w http.ResponseWriter, r *http.Request, job int) bool {
 	item, err := h.config.Store.Get(job)
-	if err != nil || !h.repoVisible(r, itemRepo(item)) || !h.jobVisible(r, item) {
+	if err != nil || !h.jobReadable(r, item) {
 		if !h.authFailed(w, r) {
 			h.fail(w, http.StatusNotFound, "job not found")
 		}

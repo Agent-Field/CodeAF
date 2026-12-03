@@ -249,7 +249,7 @@ func (h *Handler) readAfiJobAsk(r *http.Request, v Viewer, id string) (afiAskInp
 	if !factory.IsIssueJob(job) {
 		return afiAskInput{}, errAskContextMissing
 	}
-	if !h.repoVisible(r, itemRepo(job)) || !h.jobVisible(r, job) || factory.IsDismissed(job, v.Handle) {
+	if !h.jobReadable(r, job) || factory.IsDismissed(job, v.Handle) {
 		return afiAskInput{}, errAskContextHidden
 	}
 	ask := factory.JobTaskAsk(job)
