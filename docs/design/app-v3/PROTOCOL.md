@@ -2982,11 +2982,14 @@ notifications from `GET /v1/profile/activity`. The response has `notices` and `m
 page backward, send the last notification’s millisecond timestamp and ID together.
 `factory.org_activity_update` posts to the same route. `read` marks an ID as read
 while preserving its history. `notices` records newly observed, accessible sources
-for the same profile. Notification IDs make retries idempotent. The server keeps a
+for the same profile; a notice dated more than a day ahead of the server's clock is
+refused with the rest of its batch, because it would never age out. Notification IDs make
+retries idempotent. The server keeps a
 notice for 90 days: a first-page read forgets older ones for everyone, read or not,
 then looks through the reader's tasks for news no write recorded (a Factory job's task)
 and writes only what the history does not hold yet. Its cost follows the number of
-workstreams the reader can see, not their tasks.
+workstreams the reader can see, not their tasks, and of each workstream's threads it
+reads only what was said within those 90 days.
 
 `factory.org_profile_appearance` (hello `org_profile_appearance`) reads the signed-in
 person's own appearance from `GET /v1/profile/appearance`: `{handle, name, avatar_url?,

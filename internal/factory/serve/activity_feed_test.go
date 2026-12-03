@@ -41,6 +41,20 @@ func TestActivityHistoryIsPersonalAndReadStatusPersists(t *testing.T) {
 	if len(feed.Notices) != 0 {
 		t.Fatalf("another account saw the notification: %+v", feed)
 	}
+
+	// A notice a window posts is dated by that window. One dated past tomorrow
+	// would never age out of the history, so it is refused; today's is kept.
+	ws := org.create(t, "abir", api.WorkstreamNew{Name: "Launch"})
+	posted := func(at time.Time) factory.ActivityUpdate {
+		return factory.ActivityUpdate{Notices: []factory.ActivityNotice{{ID: "client/" + at.Format(time.RFC3339), At: at.UnixMilli(), Title: "From a window",
+			Target: factory.ActivityTarget{Kind: "workstream", WS: ws.ID}}}}
+	}
+	org.do(t, "abir", http.MethodPost, "/v1/profile/activity", -1, posted(org.h.clock().AddDate(1, 0, 0)), 422, nil)
+	org.do(t, "abir", http.MethodPost, "/v1/profile/activity", -1, posted(org.h.clock()), 204, nil)
+	org.do(t, "abir", http.MethodGet, "/v1/profile/activity", -1, nil, 200, &feed)
+	if len(feed.Notices) != 2 {
+		t.Fatalf("after one refused and one kept notice the history holds %d: %+v", len(feed.Notices), feed.Notices)
+	}
 }
 
 // THE FIRST PAGE BRINGS THE HISTORY UP TO DATE WITHOUT WRITING IT AGAIN. News

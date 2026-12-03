@@ -150,7 +150,14 @@ func (st *Store) LatestWorkstreamTaskEvents(ws string) (map[string]factory.Works
 // WorkstreamTaskEventsOfKind is every event of the named kinds in ws's
 // threads, by task and oldest first, in one read: for a reader that walks
 // every task of a workstream and wants only some of what was said.
-func (st *Store) WorkstreamTaskEventsOfKind(ws string, kinds ...string) (map[string][]factory.WorkstreamTaskEvent, error) {
+//
+// since keeps the read to what is recent: an event dated more than a day
+// before it is left in the database and never decoded, so a reader that wants
+// the last 90 days does not pay for every comment the workstream ever held.
+// The cut is by the day (an event's time is text, and text does not order
+// fractions of a second), so the caller still checks each event's own time. A
+// zero since reads everything.
+func (st *Store) WorkstreamTaskEventsOfKind(ws string, since time.Time, kinds ...string) (map[string][]factory.WorkstreamTaskEvent, error) {
 	out := map[string][]factory.WorkstreamTaskEvent{}
 	db, err := st.wsDB(false)
 	if err != nil || db == nil || len(kinds) == 0 {
@@ -160,7 +167,12 @@ func (st *Store) WorkstreamTaskEventsOfKind(ws string, kinds ...string) (map[str
 	for _, kind := range kinds {
 		args = append(args, kind)
 	}
-	rows, err := db.Query(`SELECT doc FROM task_events WHERE ws = ? AND json_extract(doc, '$.kind') IN (?`+strings.Repeat(`, ?`, len(kinds)-1)+`) ORDER BY seq`, args...)
+	recent := ""
+	if !since.IsZero() {
+		recent = ` AND json_extract(doc, '$.at') >= ?`
+		args = append(args, since.UTC().AddDate(0, 0, -1).Format("2006-01-02"))
+	}
+	rows, err := db.Query(`SELECT doc FROM task_events WHERE ws = ? AND json_extract(doc, '$.kind') IN (?`+strings.Repeat(`, ?`, len(kinds)-1)+`)`+recent+` ORDER BY seq`, args...)
 	if err != nil {
 		return nil, err
 	}

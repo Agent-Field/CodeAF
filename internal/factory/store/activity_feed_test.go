@@ -76,7 +76,7 @@ func TestWorkstreamTaskEventsOfKindReadsEveryThreadAtOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.WorkstreamTaskEventsOfKind("ws_a", factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventMade)
+	got, err := st.WorkstreamTaskEventsOfKind("ws_a", time.Time{}, factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventMade)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,40 @@ func TestWorkstreamTaskEventsOfKindReadsEveryThreadAtOnce(t *testing.T) {
 	if want := map[string][]string{"t1": {"e1", "e4"}, "t2": {"e2"}, "job:7": {"e5"}}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("read %v, want %v", ids, want)
 	}
-	if got, err := st.WorkstreamTaskEventsOfKind("ws_a"); err != nil || len(got) != 0 {
+	if got, err := st.WorkstreamTaskEventsOfKind("ws_a", time.Time{}); err != nil || len(got) != 0 {
 		t.Fatalf("no kinds asked for read %v: %v", got, err)
+	}
+}
+
+// A READ OF RECENT NEWS LEAVES THE OLD IN THE DATABASE. A workstream keeps
+// every comment it ever held; a reader that wants what is news since a day
+// asks for that, and an event dated more than a day before it is not read.
+// The cut is by the day, so an event within the day before still comes back
+// for the reader to judge by its own time.
+func TestWorkstreamTaskEventsOfKindReadsOnlyWhatIsRecent(t *testing.T) {
+	st := open(t)
+	at := func(id, when string) factory.WorkstreamTaskEvent {
+		return factory.WorkstreamTaskEvent{ID: id, Task: "t1", Kind: factory.TaskEventComment, Text: id, At: when}
+	}
+	if err := st.EditWorkstreamTasks(func(w TaskWrite) error {
+		return w.Append("ws_a",
+			at("long-ago", "2025-01-05T09:00:00Z"), at("two-days-before", "2026-11-18T23:59:59.5Z"),
+			at("the-day-before", "2026-11-19T00:00:00Z"), at("just-before", "2026-11-20T08:59:59.999Z"),
+			at("after", "2026-11-20T09:00:01Z"), at("undated", ""),
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Date(2026, time.November, 20, 9, 0, 0, 0, time.UTC)
+	got, err := st.WorkstreamTaskEventsOfKind("ws_a", since, factory.TaskEventComment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, e := range got["t1"] {
+		ids = append(ids, e.ID)
+	}
+	if want := []string{"the-day-before", "just-before", "after"}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("a read since %s answered %v, want %v", since.Format(time.RFC3339), ids, want)
 	}
 }

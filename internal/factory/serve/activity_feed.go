@@ -97,8 +97,12 @@ func (h *Handler) updateActivity(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	// A notice is dated by its sender. One dated past tomorrow would never
+	// age out of the history (store.ActivityKeepFor counts from its date) and
+	// would sit above everything real, so it is not kept.
+	latest := h.clock().Add(24 * time.Hour).UnixMilli()
 	for _, n := range update.Notices {
-		if n.ID == "" || len(n.ID) > 512 || n.At < 1 || n.Title == "" || len(n.Title) > 1024 ||
+		if n.ID == "" || len(n.ID) > 512 || n.At < 1 || n.At > latest || n.Title == "" || len(n.Title) > 1024 ||
 			len(n.Source) > 1024 || len(n.Preview) > 8192 || !h.activityVisible(r, v, all, n.Target) {
 			h.fail(w, http.StatusUnprocessableEntity, "The activity source could not be recorded.")
 			return
@@ -159,7 +163,7 @@ func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstr
 			return nil, err
 		}
 		h.fillRead(ws, tasks)
-		news, err := h.config.Store.WorkstreamTaskEventsOfKind(ws.ID, factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventMade)
+		news, err := h.config.Store.WorkstreamTaskEventsOfKind(ws.ID, floor, factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventMade)
 		if err != nil {
 			return nil, err
 		}
