@@ -82,6 +82,12 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 				users = append(users, l)
 			}
 		}
+		// A live replay triages through the host's model, raw: keyMatch
+		// only translates recorded keys, and a live model sees real ids.
+		// The cassette is not read then.
+		if d.ReplayLive && deps.Completer == nil {
+			log.Printf("afi brain: replay: live triage asked for, but no model is configured; using the recorded answers")
+		}
 		if !d.ReplayLive || deps.Completer == nil {
 			deps.Completer = rp.Completer
 		}
@@ -97,6 +103,8 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 	if b != nil {
 		b.SetMeter(r)
 	}
+	// Shadow mode is for the real sources: a replay with scripted acts
+	// plays them and writes no shadow.log, even with CODEAF_AFI_SHADOW=1.
 	if len(users) > 0 && b != nil {
 		return &afiReplayActs{Runner: r, st: d.Store, b: b, users: users}, r
 	}

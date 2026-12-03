@@ -132,7 +132,7 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	}
 }
 
-// A LIVE REPLAY (CODEAF_AFI_REPLAY_LIVE=1) plays the fixture's signals on its
+// A live replay (CODEAF_AFI_REPLAY_LIVE=1) plays the fixture's signals on its
 // own clock but triages them through the host's quoted Completer, so a real
 // model decides each line instead of the fixture's recorded answers.
 func TestAfiWiredHostLiveReplayTriagesThroughTheHostCompleter(t *testing.T) {
@@ -158,7 +158,7 @@ func TestAfiWiredHostLiveReplayTriagesThroughTheHostCompleter(t *testing.T) {
 	}
 }
 
-// THE HOST'S REPLAY PLAYS THE FIXTURE'S PERSON TOO: a user line (here the
+// The host's replay plays the fixture's person too: a user line (here the
 // answer to the rebooking question) is played through the brain's own acts
 // before the next step, as run.RunReplay plays it, so the week the engine
 // shows is the week the fixture scripts.
