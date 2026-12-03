@@ -135,7 +135,7 @@ func (h *Handler) hostedGuestWire(w http.ResponseWriter, r *http.Request, item I
 		p.fatal(words)
 		return
 	}
-	host, status := hs.dialGuestHost(ctx, item.ID, owner, hostedGuestLabel(v), h.hostedAuthor(v))
+	host, status := hs.dialGuestHost(ctx, item.ID, owner, hostedGuestLabel(v), hostedGuestLabel(v))
 	if host == nil {
 		switch status {
 		case http.StatusNotFound:
@@ -335,12 +335,8 @@ func hostedGuestRefusal(class string, verbs acl.VerbSet) string {
 	return ""
 }
 
-// hostedGuestLabel is the name every other window of a chat reads for a guest's window: "typing from santosh". It is
-// the person as this server knows them and never a word the guest's own computer chose, so a guest cannot appear to be
-// the owner or another member. A bot reads as its creator's bot, because that is whose rights it holds.
-//
-// An owner's window is named the same way. Its wire is a byte-for-byte proxy that reads no frame, so the name is asked
-// of the chats' host in two request headers instead (hostedWindowHeader), and the host puts it in the hello.
+// hostedAuthor is who a notice is from, in words a person reads: the name this server knows them by, and for a bot its
+// creator's name with "bot". It is never put on a chat's wire: a message's sender there is the handle (hostedGuestLabel).
 func (h *Handler) hostedAuthor(v Viewer) string {
 	name := strings.Join(strings.Fields(h.personNames()(v.Handle)), " ")
 	if v.Agent != nil {
@@ -349,6 +345,16 @@ func (h *Handler) hostedAuthor(v Viewer) string {
 	return name
 }
 
+// hostedGuestLabel is the name every other window of a chat reads for a guest's window: "typing from santosh". It is
+// the person as this server knows them and never a word the guest's own computer chose, so a guest cannot appear to be
+// the owner or another member. A bot reads as its creator's bot, because that is whose rights it holds.
+//
+// An owner's window is named the same way. Its wire is a byte-for-byte proxy that reads no frame, so the name is asked
+// of the chats' host in two request headers instead (hostedWindowHeader), and the host puts it in the hello.
+//
+// THE SENDER OF A MESSAGE IS THE SAME HANDLE (hostedAuthorHeader). The chat's record keeps it as each message's `from`,
+// and a client turns a handle into a name and a face itself, as it does everywhere else a person is shown. A display
+// name on the record would go stale when the person renames, and two members may share one.
 func hostedGuestLabel(v Viewer) string {
 	if v.Agent != nil {
 		return v.Handle + "'s bot"

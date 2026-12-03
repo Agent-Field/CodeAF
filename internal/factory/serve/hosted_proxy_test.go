@@ -502,7 +502,8 @@ func TestC10_ClientCannotSupplyIdentityHeaders(t *testing.T) {
 	rg := newHostedRig(t)
 	hostile := hostedClientHeaders()
 	hostile[hostedAuthorHeader] = "different person"
-	author := strings.Join(strings.Fields(rg.h.personNames()("santosh")), " ")
+	// A message's sender on the chat's record is the verified handle, never a display name.
+	const author = "santosh"
 	check := func(t *testing.T, what string, before int) {
 		t.Helper()
 		got := rg.host.requests()[before:]

@@ -727,7 +727,7 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 			// The proxy never reads a frame, so the chats' host is asked to name this window for the others: the person,
 			// whoever the window's own computer says it is. See hostedWindowHeader.
 			pr.Out.Header.Set(hostedWindowHeader, hostedGuestLabel(v))
-			pr.Out.Header.Set(hostedAuthorHeader, h.hostedAuthor(v))
+			pr.Out.Header.Set(hostedAuthorHeader, hostedGuestLabel(v))
 			if v.Agent == nil {
 				pr.Out.Header.Set(hostedWindowDeviceHeader, hostedWindowDeviceOwn)
 			}

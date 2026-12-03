@@ -20,7 +20,7 @@ var helloFields = map[string]bool{
 	"Surface": true, "Back": true, "Join": true, "New": true, "Watch": true,
 	// ClientID is a random per-window id for redial focus (#1553), not a credential.
 	"ClientID": true,
-	// OrgAuthor is the display label the authenticated session gateway stamps
+	// OrgAuthor is the member's handle the authenticated session gateway stamps
 	// for a hosted chat. It carries no service credential or address.
 	"OrgAuthor": true,
 	// Window says the connection is a person's window, so the far machine holds

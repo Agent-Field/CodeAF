@@ -197,6 +197,10 @@ func TestS5_AnOwnersWindowIsNamedByThePersonAndNotByWhatItSends(t *testing.T) {
 	if got := header.Get("X-Codeaf-Window-Device"); got != "own" {
 		t.Errorf("the owner's window was sent with device %q, want it kept as its own computer", got)
 	}
+	// A message typed there is recorded as from the same verified handle.
+	if got := header.Get(hostedAuthorHeader); got != "abir" {
+		t.Errorf("the owner's messages were to be recorded as from %q, want the handle %q", got, "abir")
+	}
 
 	bot := rg.contractBot(t, "abir", "Run bot", "edit")
 	header = hostedOwnerWire(t, rg, bot.Token, chat)
@@ -205,5 +209,8 @@ func TestS5_AnOwnersWindowIsNamedByThePersonAndNotByWhatItSends(t *testing.T) {
 	}
 	if got := header.Get("X-Codeaf-Window-Device"); got != "" {
 		t.Errorf("a bot's window was sent with device %q, and a bot has no computer", got)
+	}
+	if got := header.Get(hostedAuthorHeader); got != "abir's bot" {
+		t.Errorf("a bot's messages were to be recorded as from %q, want %q", got, "abir's bot")
 	}
 }
