@@ -1853,6 +1853,11 @@ A Personal job on a folder on this computer counts like any other, under the
 folder's own name (its last part), never its path. Two folders with the same
 name share one line.
 
+In an organization, spending by repository and by model is the admin's report.
+Another member who asks for it is refused, even one who can read every
+repository; they still see the cost on each job they can open. A Factory on
+your own computer keeps these reports as they were.
+
 App job and queue reads show only saved spending. Ledger tags and workspace
 paths can be shared by jobs from different factories, so ledger recovery is
 disabled. Older jobs show what their saved fields know. Earlier money recorded
