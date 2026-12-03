@@ -37,7 +37,8 @@ import (
 // repository that could set them could send a visitor's work to a model nobody
 // on that machine chose.
 const (
-	// KeyTaskModelsMode is `auto` or `one`; absent is auto for every reader
+	// KeyTaskModelsMode is `auto`, `one` or `default` (Use default,
+	// [TaskModelsModeDefault]); absent is auto for every reader
 	// but a task's admission, which runs the default ([TaskModelsDefaultAt]).
 	KeyTaskModelsMode = "models.tasks.mode"
 	// KeyTaskModelsOne is the one model, `model` or `model@provider`. It is
@@ -73,8 +74,10 @@ func TaskOneModelAt(profileDir string) (CrewPin, bool) {
 // One or Auto), when they set Auto up before choosing it was written down
 // ([taskModelsAutoSetUp]), or when no default model reads.
 func TaskModelsDefaultAt(profileDir string) (CrewPin, bool) {
-	if _, chosen := persistedValue(profileDir, KeyTaskModelsMode); chosen || taskModelsAutoSetUp(profileDir) {
-		return CrewPin{}, false
+	if !taskModelsUseDefault(profileDir) {
+		if _, chosen := persistedValue(profileDir, KeyTaskModelsMode); chosen || taskModelsAutoSetUp(profileDir) {
+			return CrewPin{}, false
+		}
 	}
 	model := talkModelAt(profileDir)
 	if model == "" {
@@ -85,6 +88,17 @@ func TaskModelsDefaultAt(profileDir string) (CrewPin, bool) {
 		return CrewPin{}, false
 	}
 	return pin, true
+}
+
+// TaskModelsModeDefault is the mode row's value once the person chose Use
+// default: every role follows the workspace default model, whatever Auto
+// holds set aside ([TaskModelsDefaultAt]).
+const TaskModelsModeDefault = "default"
+
+// taskModelsUseDefault says the person chose Use default.
+func taskModelsUseDefault(profileDir string) bool {
+	value, _ := persistedString(profileDir, KeyTaskModelsMode)
+	return strings.EqualFold(strings.TrimSpace(value), TaskModelsModeDefault)
 }
 
 // taskModelsAutoSetUp says the profile holds a choice Auto keeps and one

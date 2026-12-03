@@ -25,6 +25,11 @@ import (
 const (
 	TaskModelsAuto = "auto"
 	TaskModelsOne  = "one"
+	// TaskModelsDefault is settings.models.set's Use default: the chosen one
+	// model and Auto both dropped, every role on the workspace default model.
+	// A read never answers it as a mode: it reads as one model with
+	// follows_default ([FeatureTaskModelsDefault]).
+	TaskModelsDefault = "default"
 
 	RoleWorker  = "worker"
 	RolePlanner = "planner"
@@ -116,10 +121,14 @@ type TaskModels struct {
 	Mode     string `json:"mode" enum:"auto,one"`
 	// OneModel is the model one-model mode runs, kept while Auto is on so the
 	// choice comes back; null when none was ever chosen.
-	OneModel        *ModelRef            `json:"one_model"`
-	OneModelWarning *string              `json:"one_model_warning" enum:"provider_unavailable,pin_unknown"`
-	Roles           TaskModelRoles       `json:"roles"`
-	Providers       []TaskModelsProvider `json:"providers"`
+	OneModel        *ModelRef `json:"one_model"`
+	OneModelWarning *string   `json:"one_model_warning" enum:"provider_unavailable,pin_unknown"`
+	// FollowsDefault says one_model is the workspace default model, followed
+	// because nobody chose how tasks get models or the person chose Use
+	// default. Absent once they chose One or Auto.
+	FollowsDefault bool                 `json:"follows_default,omitempty"`
+	Roles          TaskModelRoles       `json:"roles"`
+	Providers      []TaskModelsProvider `json:"providers"`
 }
 
 // TaskModelRoles is the three roles, each by its exact key.
@@ -193,6 +202,18 @@ func withTaskModelsInsightFeature(h Hello, e Engine) Hello {
 		return h
 	}
 	return withFeature(h, FeatureTaskModelsInsight)
+}
+
+// FeatureTaskModelsDefault is the hello's word for an engine whose
+// settings.models.set takes mode "default" (Use default) and whose
+// settings.models.get says follows_default.
+const FeatureTaskModelsDefault = "settings.models.default"
+
+func withTaskModelsDefaultFeature(h Hello, e Engine) Hello {
+	if _, ok := e.(TaskModelsLister); !ok {
+		return h
+	}
+	return withFeature(h, FeatureTaskModelsDefault)
 }
 
 // FeatureTaskModelsAuxiliary is the hello's word for an engine whose
@@ -366,7 +387,7 @@ type TaskModelAllowed struct {
 // TaskModelsPatchWire is settings.models.set's params as they travel.
 type TaskModelsPatchWire struct {
 	Revision string             `json:"revision,omitempty"`
-	Mode     *string            `json:"mode,omitempty" enum:"auto,one"`
+	Mode     *string            `json:"mode,omitempty" enum:"auto,one,default"`
 	OneModel *ModelRef          `json:"one_model,omitempty"`
 	Pins     *TaskModelPinsWire `json:"pins,omitempty"`
 	Allowed  []TaskModelAllowed `json:"allowed,omitempty"`
@@ -539,8 +560,8 @@ func decodeTaskModelsPatch(raw json.RawMessage) (TaskModelsPatch, error) {
 			}
 		case "mode":
 			var mode string
-			if json.Unmarshal(value, &mode) != nil || (mode != TaskModelsAuto && mode != TaskModelsOne) {
-				return patch, Errorf(CodeBadParams, "mode is auto or one")
+			if json.Unmarshal(value, &mode) != nil || (mode != TaskModelsAuto && mode != TaskModelsOne && mode != TaskModelsDefault) {
+				return patch, Errorf(CodeBadParams, "mode is auto, one or default")
 			}
 			patch.Mode = &mode
 		case "one_model":
@@ -604,6 +625,9 @@ func decodeTaskModelsPatch(raw json.RawMessage) (TaskModelsPatch, error) {
 		default:
 			return patch, Errorf(CodeBadParams, "settings.models.set has no %s", name)
 		}
+	}
+	if patch.Mode != nil && *patch.Mode == TaskModelsDefault && patch.OneModel != nil {
+		return patch, Errorf(CodeBadParams, "mode default goes without one_model")
 	}
 	if patch.Mode == nil && patch.OneModel == nil && patch.Pins == nil && patch.Allowed == nil {
 		return patch, Errorf(CodeBadParams, "settings.models.set needs mode, one_model, pins or allowed")

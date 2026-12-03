@@ -25,7 +25,7 @@ func TestATaskModelsPatchIsCheckedBeforeTheEngineSeesIt(t *testing.T) {
 	}
 	for raw, want := range map[string]string{
 		`{}`:                         "needs mode",
-		`{"mode":"best"}`:            "mode is auto or one",
+		`{"mode":"best"}`:            "mode is auto, one or default",
 		`{"budget_usd":3}`:           "has no budget_usd",
 		`{"pins":{"crew":null}}`:     "not a role",
 		`{"one_model":null}`:         "one_model is",
@@ -197,5 +197,24 @@ func TestEveryInsightRoleHasALabel(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(TaskModelRole{}); strings.Contains(string(raw), "label") {
 		t.Fatalf("an unlabelled row sends a label: %s", raw)
+	}
+}
+
+// USE DEFAULT TRAVELS AS mode "default" (t-4c4l): alone, never with a one
+// model, and the hello says the engine takes it.
+func TestTaskModelsPatchCarriesUseDefault(t *testing.T) {
+	patch, err := decodeTaskModelsPatch(json.RawMessage(`{"mode":"default"}`))
+	if err != nil || patch.Mode == nil || *patch.Mode != TaskModelsDefault {
+		t.Fatalf("patch = %+v, %v", patch, err)
+	}
+	if _, err := decodeTaskModelsPatch(json.RawMessage(`{"mode":"default","one_model":{"id":"vendor/m"}}`)); err == nil {
+		t.Fatal("use default with a one model was accepted")
+	}
+	h := withTaskModelsDefaultFeature(Hello{}, &taskModelsEngine{})
+	if len(h.Features) != 1 || h.Features[0] != FeatureTaskModelsDefault {
+		t.Fatalf("features = %v", h.Features)
+	}
+	if h := withTaskModelsDefaultFeature(Hello{}, &sendEngine{}); len(h.Features) != 0 {
+		t.Fatalf("an engine without task models said %v", h.Features)
 	}
 }
