@@ -1801,5 +1801,5 @@ func acceptedPass(a factory.StepAcceptance) *StepPassed {
 	default:
 		return nil
 	}
-	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true}
+	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true, Waived: slices.Clone(a.Waived)}
 }

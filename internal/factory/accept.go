@@ -138,6 +138,9 @@ type StepAcceptance struct {
 	// Result is the digest of the result accepted ([acceptedResult]): a step
 	// whose result is replaced is not the step accepted.
 	Result string `json:",omitempty"`
+	// Waived is the claims the step had not shown when it was taken as it
+	// stands, word for word: a proof accepted as is waives them.
+	Waived []string `json:",omitempty"`
 }
 
 // AcceptedCheck is one failing check the owner accepted: its exact command
@@ -194,6 +197,11 @@ func AcceptStep(ph *Phase, why, by string, now time.Time) []string {
 	}
 	ph.Result.Notes = notes
 	rec.Result = acceptedResult(ph.Result)
+	for _, cl := range ph.Result.Claims {
+		if !ClaimShown(cl) && cl.Medium != "policy" && cl.Medium != MediumAccepted {
+			rec.Waived = append(rec.Waived, cl.Text)
+		}
+	}
 	ph.Accepted = rec
 	return accepted
 }
@@ -562,26 +570,34 @@ func findingAcceptedBy(it Item, kind string, cl Claim) string {
 		}
 		return ""
 	}
+	// THE LATEST STEP THAT REPORTS THE CLAIM NOT SHOWN IS ITS VERDICT. Write
+	// restating the brief's "keeps 60 fps" unshown before Proof ran is not a
+	// finding of its own once Proof has judged the same claim and been taken
+	// as it stands (t-dqld: the earlier report made every accepted proof read
+	// as a standing finding, and Auto ran Prove, Prove2, Prove3 on it). A step
+	// after the accepted one that reports it failing again, or the accepted
+	// step run again, is the verdict instead, and the claim stands.
 	key := ClaimKey(cl.Text)
-	by := ""
-	for _, ph := range it.Stream.Phases {
+	last := -1
+	for i, ph := range it.Stream.Phases {
 		if ph.Result == nil {
 			continue
 		}
-		for _, reported := range ph.Result.Claims {
-			if reported.OK || reported.Medium == "policy" || ClaimKey(reported.Text) != key {
-				continue
-			}
-			a := acceptanceOf(ph)
-			if a == nil || (a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
-				return ""
-			}
-			if by == "" || a.By == AcceptedByManager {
-				by = a.By
-			}
+		if slices.ContainsFunc(ph.Result.Claims, func(reported Claim) bool {
+			return !reported.OK && reported.Medium != "policy" && ClaimKey(reported.Text) == key
+		}) {
+			last = i
 		}
 	}
-	return by
+	if last < 0 {
+		return ""
+	}
+	ph := it.Stream.Phases[last]
+	a := acceptanceOf(ph)
+	if a == nil || (a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
+		return ""
+	}
+	return a.By
 }
 
 func acceptsUnshownProof(it Item, ph Phase) bool {

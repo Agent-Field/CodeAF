@@ -2335,6 +2335,15 @@ type Config struct {
 	// timeout-only posture for tests and callers that do not use the v3 door.
 	BashBackgroundAfterSeconds int
 
+	// CommandLimitSeconds is a hard bound on every foreground command, for a
+	// worker nobody watches (a Factory step, config.KeyFactoryCommandTimeout).
+	// Past it the command is KILLED with its process group and the call says
+	// it timed out: it is never kept running as a job, because a step that
+	// waits on a hung command (a headless browser that never answers) shows
+	// "working" for as long as the command hangs. A model's own timeout under
+	// it is honoured. 0 is no such bound.
+	CommandLimitSeconds int
+
 	// TaskRepairRounds is how many times a node whose work came back with gaps
 	// is handed back to a fresh worker in the SAME worktree before it lands as
 	// incomplete (task_audit.go, config.KeyTaskRepairRounds). 0 IS THE LOOP

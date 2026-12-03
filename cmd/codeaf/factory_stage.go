@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/headless"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/redact"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -179,6 +180,11 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if spec.ProcessMarker != "" {
 		env = append(env, processgroup.JobMarkerEnv+"="+spec.ProcessMarker)
 	}
+	// THE STEP'S OWN codeaf, for `"$CODEAF_CLI" browser` (browser.go): a
+	// desktop install keeps codeaf off the PATH.
+	if self, err := os.Executable(); err == nil {
+		env = append(env, stepCLIEnv+"="+self)
+	}
 	cfg.Seat = executor.WithEnvironment(seat, env)
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
@@ -219,6 +225,10 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	cfg.Interactive = false
 	cfg.Unattended = true
 	cfg.Budget = session.Budget{Wall: factoryStageWall}
+	// EVERY COMMAND OF A STEP HAS A HARD LIMIT (t-8zrj): a hung command is
+	// killed and the step reads that it timed out, never kept running as a
+	// job the step waits on while it shows "working".
+	cfg.CommandLimitSeconds = config.FactoryCommandTimeoutAt(m.profileDir)
 	cfg.AskConsent = false
 	cfg.Factory, cfg.Recipe, cfg.FactoryItem, cfg.Floor = nil, nil, nil, nil
 	// AND NO STAGE SHAPES THE RUN: `factory_run` is the manager's.
@@ -288,7 +298,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 		verification:         verification,
 		closing:              make(chan struct{}),
 	}
-	brief := spec.Brief + inheritFactoryChecks(spec, cfg.SessionFile, where)
+	brief := spec.Brief + inheritFactoryChecks(spec, cfg.SessionFile, where) + stepBrowserBrief(headless.Find)
 	if resumed {
 		// The model reads its brief again; the person's chat does not show
 		// the engine's resume prompt as a line they typed.

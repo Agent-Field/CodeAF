@@ -2351,6 +2351,12 @@ func (s *Settings) build() []Setting {
 			write: func(raw string) error { return writeProfileCount(dir, KeyBashBackgroundAfter, raw) },
 		},
 		Setting{
+			Key: KeyFactoryCommandTimeout, Category: CategorySafety, Kind: SettingCount,
+			Label: "factory command limit", Unit: "s", Hint: FactoryCommandTimeoutHint,
+			read:  func() string { return strconv.Itoa(FactoryCommandTimeoutAt(dir)) },
+			write: func(raw string) error { return writeProfileCount(dir, KeyFactoryCommandTimeout, raw) },
+		},
+		Setting{
 			Key: KeyRouting, Category: CategoryModels, Kind: SettingChoice,
 			Label: "routing", Choices: RoutingModes,
 			Hint: "one model id is served by many hosts, and they answer at very " +

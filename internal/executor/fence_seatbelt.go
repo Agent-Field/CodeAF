@@ -82,8 +82,23 @@ func fenceProfile(f *Fence) string {
 		parts = append(parts, clause("deny file-read* file-write*", literals(f.Sockets...)))
 	}
 	parts = append(parts, clause("deny mach-lookup", globalNames(keychainServices)))
+	parts = append(parts, headlessBrowser)
 	return strings.Join(parts, "\n") + "\n"
 }
+
+// headlessBrowser is what a headless Chrome or Chromium needs beyond the
+// runtime plumbing to start inside the fence (t-fif7: a step's proof could
+// never take a screenshot or measure fps). Its browser process registers one
+// Mach service of its own, `<bundle id>.MachPortRendezvousServer.<pid>`, and
+// hands its child processes their ports through it; without the registration
+// it aborts at launch. It reads its own children's process info. Both are
+// scoped: only that one service name, only processes in this same sandbox. No
+// file, network or other service rule changes: the browser writes only where
+// the step may (its profile goes in the step's own folders) and the
+// `codeaf browser` helper opens only files and localhost.
+const headlessBrowser = `(allow mach-register
+    (global-name-regex #"\.MachPortRendezvousServer\.[0-9]+$"))
+(allow process-info* (target same-sandbox))`
 
 func socketFilters(paths []string) string {
 	var b strings.Builder
