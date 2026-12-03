@@ -235,15 +235,7 @@ func NewRow(t ab.Topic, working bool, now time.Time) RowInput {
 		Changed: t.FactRev > t.ShownRev, Superseded: superseded(t)}
 }
 
-func superseded(t ab.Topic) []string {
-	var out []string
-	for _, f := range t.Facts {
-		if !f.Current() && strings.TrimSpace(f.Value) != "" {
-			out = append(out, f.Value)
-		}
-	}
-	return out
-}
+func superseded(t ab.Topic) []string { return voice.StaleValues(t.Facts) }
 
 // Group sorts rows into Needs you (red and gold: red first, then by
 // deadline, undated last), Moving (blue, working, and gray rows that changed

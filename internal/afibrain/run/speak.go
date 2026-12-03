@@ -28,11 +28,7 @@ func proseContext(ctx context.Context, st *store.Store, scope ab.Scope, topicID 
 	if err != nil {
 		return pc, err
 	}
-	for _, f := range hist {
-		if !f.Current() && f.Value != "" {
-			pc.Superseded = append(pc.Superseded, f.Value)
-		}
-	}
+	pc.Superseded = voice.StaleValues(hist)
 	asks, err := st.AsksOf(ctx, scope, topicID)
 	if err != nil {
 		return pc, err

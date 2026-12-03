@@ -230,3 +230,23 @@ func TestReAskingComparesOnlyWithinTheSameThread(t *testing.T) {
 		t.Fatalf("asking again on the same thread is a re-ask, got %v", Invariants(r))
 	}
 }
+
+// A part of an old value that the current value still says is not
+// superseded: "5xx at 29%" growing into "5xx at 29%, rollback ready" leaves
+// 29% true. A value the current one no longer says still leaks.
+func TestAValueTheCurrentValueStillSaysIsNotALeak(t *testing.T) {
+	r := cleanRun(t)
+	inv := r.Checkpoints[1].Threads["t2"]
+	inv.Slots = map[string]string{"status": "5xx at 29%, rollback ready"}
+	inv.Superseded = map[string][]string{"status": {"29%", "41%"}}
+	r.Checkpoints[1].Threads["t2"] = inv
+	r.Checkpoints[1].Home = append(r.Checkpoints[1].Home, wire.HomeItem{Seq: 3, At: ts("2026-11-29T15:45:00-05:00"),
+		Type: wire.HomeMessage, Author: "afi", Text: "Errors are at 29%, rollback ready.", ThreadID: "t2"})
+	if got := rules(Invariants(r))[RuleSupersededLeak]; got != 0 {
+		t.Fatalf("a value the current status still says is a leak: %v", Invariants(r))
+	}
+	r.Checkpoints[1].Home[len(r.Checkpoints[1].Home)-1].Text = "Errors are at 41%."
+	if got := rules(Invariants(r))[RuleSupersededLeak]; got != 1 {
+		t.Fatalf("the old 41%% is a leak: %v", Invariants(r))
+	}
+}
