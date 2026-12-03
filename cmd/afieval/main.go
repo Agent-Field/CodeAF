@@ -100,6 +100,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afieval: no runner is wired (RunFunc is nil). The integrator sets RunFunc to run.RunReplay's adapter; nothing was run.")
 		return 2
 	}
+	// A missing model is named before its prices are checked.
+	if *live && *afiModel == "" {
+		fmt.Fprintln(stderr, "afieval: -live needs -afi-model, the model the baseline runs on")
+		return 2
+	}
 	var rates triage.Rates
 	if *afiModel != "" || *afiIn != 0 || *afiOut != 0 {
 		rates = triage.Rates{Model: *afiModel, InPerM: *afiIn, OutPerM: *afiOut}
@@ -114,10 +119,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *live {
 		if err := cfg.Validate(); err != nil {
 			fmt.Fprintln(stderr, "afieval: -live needs -judge-model, -judge-in-per-m and -judge-out-per-m:", err)
-			return 2
-		}
-		if *afiModel == "" {
-			fmt.Fprintln(stderr, "afieval: -live needs -afi-model, the model the baseline runs on")
 			return 2
 		}
 		if JudgeCompleter == nil {

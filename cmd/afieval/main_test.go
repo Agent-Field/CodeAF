@@ -55,7 +55,7 @@ func TestItScoresEachRunAndWritesTheReportAndRunsJSON(t *testing.T) {
 }
 
 // liveFlags are a -live run's required flags, on invented models.
-var liveFlags = []string{"-live", "-judge-model", "vendor/judge-a", "-judge-in-per-m", "1", "-judge-out-per-m", "3", "-afi-model", "vendor/model-a"}
+var liveFlags = []string{"-live", "-judge-model", "vendor/judge-a", "-judge-in-per-m", "1", "-judge-out-per-m", "3", "-afi-model", "vendor/model-a", "-afi-in-per-m", "0.05", "-afi-out-per-m", "0.5"}
 
 func TestLiveNeedsItsModelsTheirPricesAndTheCompleters(t *testing.T) {
 	RunFunc = func(context.Context, *eval.Scenario, RunOptions) (eval.Run, error) { return eval.Run{}, nil }
