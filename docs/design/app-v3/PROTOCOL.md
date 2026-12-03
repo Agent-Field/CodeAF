@@ -6506,6 +6506,7 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.connect_local` | `in.PluginID` | `PluginKeyResult` |
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
+| `plugins.google_day` | `in.PluginsGoogleDayParams` | `GoogleDayData` |
 
 ### Key reads
 
