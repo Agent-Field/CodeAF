@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS topics (
   archived_at INTEGER NOT NULL DEFAULT 0,
   chat_id     TEXT NOT NULL DEFAULT '',
   started_from TEXT NOT NULL DEFAULT '',
+  channel     TEXT NOT NULL DEFAULT '',
+  name        TEXT NOT NULL DEFAULT '',
   origin      TEXT NOT NULL DEFAULT '',
   seen_seq    INTEGER NOT NULL DEFAULT 0,
   muted       INTEGER NOT NULL DEFAULT 0,
@@ -77,6 +79,9 @@ CREATE TABLE IF NOT EXISTS topics (
   rev         INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS topics_scope_state ON topics(scope, state, archived_at);
+CREATE INDEX IF NOT EXISTS topics_channel ON topics(scope, channel);
+-- Channel names (collections) are unique per scope.
+CREATE UNIQUE INDEX IF NOT EXISTS topics_channel_name ON topics(scope, name) WHERE class = 'collection' AND name <> '';
 -- One OPEN case per (scope, key); a terminal topic's key may be reused by a
 -- new topic that "follows" it.
 CREATE UNIQUE INDEX IF NOT EXISTS topics_open_key ON topics(scope, key)
