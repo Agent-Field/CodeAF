@@ -12,6 +12,7 @@ import (
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
+	"github.com/Agent-Field/codeaf/internal/afibrain/memory"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
@@ -241,6 +242,9 @@ func (b *Brain) ThreadAct(ctx context.Context, scope ab.Scope, p wire.ThreadActP
 			x.State = to
 			return nil
 		})
+		if err == nil && p.Act == "dismiss" {
+			err = b.learnDismissal(ctx, scope, t)
+		}
 	case "move":
 		err = b.moveThread(ctx, scope, t, strings.TrimSpace(p.Channel))
 	case "seen":
@@ -258,6 +262,18 @@ func (b *Brain) ThreadAct(ctx context.Context, scope ab.Scope, p wire.ThreadActP
 		return wire.ThreadRow{}, err
 	}
 	return b.threadRow(ctx, scope, t.ID)
+}
+
+// learnDismissal records the dismissal as procedural memory for the
+// thread's kind and first sender (memory.DismissPolicy); enough of them
+// quiet the next such thread (memory.Quiet).
+func (b *Brain) learnDismissal(ctx context.Context, scope ab.Scope, t ab.Topic) error {
+	actors, err := b.st.ThreadActors(ctx, scope, t.ID)
+	if err != nil || len(actors) == 0 {
+		return err
+	}
+	_, err = b.st.RecordPolicy(ctx, scope, memory.DismissPolicy(t.Kind, actors[0]))
+	return err
 }
 
 // moveThread places the thread by the person's hand and records the move

@@ -11,6 +11,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/home"
+	"github.com/Agent-Field/codeaf/internal/afibrain/memory"
 	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
@@ -146,6 +147,28 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if applied.CloseRefused != "" {
 		d.Notes = append(d.Notes, "close kept open: "+applied.CloseRefused)
 	}
+	if err := p.commitments(store.WithAt(ctx, at), d, sig, applied); err != nil {
+		return err
+	}
+	quiet := false
+	if applied.Created && learnable(d) {
+		if quiet, err = memory.Quieted(ctx, r.d.Store, p.scope, t.Kind, sig.Actors, at); err != nil {
+			return err
+		}
+	}
+	if quiet {
+		// You dismissed this kind from this sender enough to teach Afi: file
+		// it silently, folded, with no post and no home row.
+		if t, err = r.d.Store.UpdateTopic(store.WithAt(ctx, at), p.scope, t.ID, t.Rev, func(x *ab.Topic) error {
+			x.State = ab.StateDismissed
+			return nil
+		}); err != nil {
+			return err
+		}
+		d.Notes = append(d.Notes, "filed quietly: you dismissed this kind from this sender before")
+		p.res.Created++
+		return r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID)
+	}
 	if err := r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID); err != nil {
 		return err
 	}
@@ -183,6 +206,40 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 			Confidence: f.Confidence, Signal: sig.ID, Origin: ab.OriginInferred})
 	}
 	return u
+}
+
+// learnable reports whether a new thread may be filed quietly by a learned
+// dismissal: never one that needs you, asks, or matters.
+func learnable(d triage.Disposed) bool {
+	return !d.NeedsYou && d.Question == "" && d.Importance < ab.ImportanceHigh && d.Deadline == nil
+}
+
+// commitments keeps the ledger: a promise triage read is recorded on its
+// thread, and a thread the signal resolved closes its open promises.
+func (p *pass) commitments(ctx context.Context, d triage.Disposed, sig ab.Signal, a topics.Applied) error {
+	st := p.r.d.Store
+	if c := d.Commitment; c != nil {
+		if _, err := st.AddCommitment(ctx, p.scope, store.CommitmentInput{By: c.By, To: c.To, What: c.What, DueAt: c.Due,
+			Signal: sig.ID, TopicID: a.Topic.ID}); err != nil {
+			return err
+		}
+	}
+	if !a.Resolved {
+		return nil
+	}
+	open, err := st.OpenCommitments(ctx, p.scope, store.CommitmentFilter{})
+	if err != nil {
+		return err
+	}
+	for _, c := range open {
+		if c.TopicID != a.Topic.ID {
+			continue
+		}
+		if _, err := st.UpdateCommitment(ctx, p.scope, c.ID, c.Rev, store.CommitmentPatch{Status: store.CommitmentDone}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // staleVersion dates an out-of-order version's facts before the newer
@@ -448,7 +505,11 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	if !home.Enters(change, t, discussed, v.Outcome) {
 		return nil
 	}
-	lead, err := p.leadIn(ctx, t, change)
+	sigID := ""
+	if sig, ok := PingSignal(ctx); ok {
+		sigID = sig.ID
+	}
+	lead, err := p.leadIn(ctx, t, change, sigID)
 	if err != nil {
 		return err
 	}
