@@ -1784,6 +1784,11 @@ default job; `window` month|30d, default month), `factory.org_factory_spend_job 
 `GET /v1/factory/spend/top`. Each answer is the server's, passed through whole with its
 lists never null. They go with the signed-in person's own access: admins read `scope`
 `all`, anyone else `mine`, and someone else's job answers 404 "That job has no Factory spend."
+An administrator who is not the operator is named a repository only when they could open it
+or a job of their own ran in it: by repository (`by: "repo"`, and `repos` in the top spenders)
+the spend of the others is one row with `key: ""`, inside the same `usd`, and such a job's
+`repo` is absent. Totals, people, teams and jobs are whole, and the operator's answers name
+every repository.
 "Admins" here are the organization's administrators by the one rule for every read of
 organization-wide spend, stated with `factory.spend_by_repo` below. The routes exist only
 where the organization's server runs the Factory's model door, so that server says

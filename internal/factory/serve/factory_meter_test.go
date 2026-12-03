@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -326,5 +327,115 @@ func TestAnAdminReadsEveryonesFactorySpend(t *testing.T) {
 	w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"?by=person", nil)
 	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil || all.Scope != "all" || len(all.Rows) != 1 || all.Rows[0].Key != "mia" {
 		t.Fatalf("admin's spend = %d %s", w.Code, w.Body)
+	}
+}
+
+// A NAMED ADMINISTRATOR'S FACTORY SPEND NAMES ONLY THE REPOSITORIES THEY COULD
+// OPEN. Being named an administrator is reading what everyone spent, not a
+// way to learn which repositories exist: the report by repository says of a
+// job they cannot see only what it spent, in one unnamed line, and the month's
+// ledger names a project or chat only when they could open it. The Factory
+// ledger named every repository to them, by repository, among the biggest
+// spenders and on each job's page. It now follows the same rule. The
+// operator's answers are as they were, and so are every total, the people and
+// the teams.
+func TestANamedAdministratorsFactorySpendNamesOnlyRepositoriesTheyCouldOpen(t *testing.T) {
+	rg := newFactoryRig(t)
+	if _, err := rg.st.SetPersonRole("abir", "admin", "owner", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// acme/web is the organization's, so every member reads it. No other
+	// repository is anybody's to read with their own GitHub sign-in.
+	if err := rg.st.SetRepos([]string{"acme/web"}); err != nil {
+		t.Fatal(err)
+	}
+	rg.h.config.GitHubHTTPClient = (&fakeGitHub{t: t, repoStatus: http.StatusNotFound}).client()
+	for _, job := range []struct {
+		grant api.FactoryModelGrant
+		calls int
+	}{
+		{api.FactoryModelGrant{Job: 1, Repo: "acme/web", StartedBy: "mia", Team: "Growth"}, 1},
+		{api.FactoryModelGrant{Job: 2, Repo: "acme/payroll", StartedBy: "mia", Team: "Growth"}, 2},
+		{api.FactoryModelGrant{Job: 3, Repo: "acme/secret", StartedBy: "santosh", Team: "Platform"}, 3},
+		// The administrator's own job: their own row says everything.
+		{api.FactoryModelGrant{Job: 4, Repo: "acme/ledger", StartedBy: "abir", Team: "Platform"}, 1},
+	} {
+		access := rg.grant(t, job.grant)
+		for range job.calls {
+			if w := rg.call(access.Token, 100); w.Code != http.StatusOK {
+				t.Fatalf("job %d's call = %d %s", job.grant.Job, w.Code, w.Body)
+			}
+		}
+	}
+	read := func(who, path string, out any) string {
+		t.Helper()
+		w := rg.send(rg.tokens[who], http.MethodGet, api.FactorySpendPath+path, nil)
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("%s reading %s = %d %s", who, path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	keys := func(rows []api.FactorySpendRow) []string {
+		out := []string{}
+		for _, row := range rows {
+			out = append(out, row.Key)
+		}
+		return out
+	}
+	cents := func(usd float64) int { return int(usd*100 + 0.5) }
+
+	// The operator's view is as it was: every repository by name.
+	var whole api.FactorySpend
+	read("owner", "?by=repo", &whole)
+	if got := keys(whole.Rows); !reflect.DeepEqual(got, []string{"acme/secret", "acme/payroll", "acme/ledger", "acme/web"}) || cents(whole.USD) != 7 {
+		t.Fatalf("the operator's spend by repository = %v totalling %g", got, whole.USD)
+	}
+	var wholeJob api.FactoryJobSpend
+	if read("owner", "/jobs/2", &wholeJob); wholeJob.Repo != "acme/payroll" {
+		t.Fatalf("the operator's job page names %q, want its repository", wholeJob.Repo)
+	}
+
+	// The administrator: the same total, the repositories they could open by
+	// name, and everything else as one unnamed row.
+	var theirs api.FactorySpend
+	body := read("abir", "?by=repo", &theirs)
+	if strings.Contains(body, "payroll") || strings.Contains(body, "secret") {
+		t.Fatalf("the administrator's spend by repository names a repository they could not open: %s", body)
+	}
+	if got := keys(theirs.Rows); theirs.Scope != "all" || !reflect.DeepEqual(got, []string{"", "acme/ledger", "acme/web"}) || cents(theirs.USD) != cents(whole.USD) {
+		t.Fatalf("the administrator's spend by repository = %v totalling %g with scope %q", got, theirs.USD, theirs.Scope)
+	}
+	if rest := theirs.Rows[0]; cents(rest.USD) != 5 || rest.Calls != 5 {
+		t.Fatalf("the unnamed row = %+v, want the $0.05 and 5 calls of the two repositories", rest)
+	}
+	var top api.FactoryTopSpend
+	body = read("abir", "/top", &top)
+	if strings.Contains(body, "payroll") || strings.Contains(body, "secret") {
+		t.Fatalf("the administrator's biggest spenders name a repository they could not open: %s", body)
+	}
+	if got := keys(top.Repos); !reflect.DeepEqual(got, []string{"", "acme/ledger", "acme/web"}) {
+		t.Fatalf("the administrator's biggest repositories = %v", got)
+	}
+	if got := keys(top.People); !reflect.DeepEqual(got, []string{"mia", "santosh", "abir"}) || len(top.Jobs) != 4 || len(top.Teams) != 2 {
+		t.Fatalf("people, jobs and teams are the administrator's to read whole: %v, %d jobs, %d teams", got, len(top.Jobs), len(top.Teams))
+	}
+	// A job's page says who started it and what it cost, and its repository
+	// only when they could open it.
+	for job, repo := range map[int]string{1: "acme/web", 2: "", 3: "", 4: "acme/ledger"} {
+		var page api.FactoryJobSpend
+		body := read("abir", "/jobs/"+itoa(job), &page)
+		if page.Repo != repo || page.StartedBy == "" || len(page.Calls) == 0 || strings.Contains(body, "payroll") || strings.Contains(body, "secret") {
+			t.Fatalf("the administrator's page of job %d = %s, want repository %q", job, body, repo)
+		}
+	}
+	// By person it is everyone's, as before.
+	var people api.FactorySpend
+	if read("abir", "?by=person", &people); !reflect.DeepEqual(keys(people.Rows), []string{"mia", "santosh", "abir"}) {
+		t.Fatalf("the administrator's spend by person = %v", keys(people.Rows))
+	}
+	// A member's own jobs name their repository, readable to them or not.
+	var mine api.FactorySpend
+	if read("mia", "?by=repo", &mine); mine.Scope != "mine" || !reflect.DeepEqual(keys(mine.Rows), []string{"acme/payroll", "acme/web"}) {
+		t.Fatalf("a member's own spend by repository = %v with scope %q", keys(mine.Rows), mine.Scope)
 	}
 }

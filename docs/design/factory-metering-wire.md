@@ -32,6 +32,13 @@ operator and every member named an administrator. Everyone else sees only the jo
 Someone else's job comes back as 404 "That job has no Factory spend.", the same
 answer as a job with no spend.
 
+The operator's answers name every repository. A member named an administrator
+reads every total, person, team and job, but a repository is named to them only
+when they could open it or a job of their own ran in it. By repository
+(`by=repo`, and `repos` in the top spenders) the spend of every other
+repository is one row whose `key` is empty, inside the same `usd`; draw it as
+"Other repositories". On such a job's page `repo` is absent.
+
 All read routes need the normal sign-in (bearer or session).
 
 ## GET /v1/factory/spend

@@ -88,7 +88,9 @@ type FactoryCapCheck struct {
 	QuoteUSD float64           `json:"quote_usd"`
 }
 
-// FactorySpendRow is one group's Factory spend in a window.
+// FactorySpendRow is one group's Factory spend in a window. By repository, a
+// row with an empty Key is the spend of the repositories the reader is not
+// named: those a named administrator could not open, or jobs with none.
 type FactorySpendRow struct {
 	Key       string  `json:"key"`
 	USD       float64 `json:"usd"`
@@ -124,7 +126,8 @@ type FactoryCall struct {
 }
 
 // FactoryJobSpend is GET /v1/factory/spend/jobs/{job}: one job's quote
-// against what the provider billed, call by call.
+// against what the provider billed, call by call. Repo is absent when the
+// reader, a named administrator, could not open the job's repository.
 type FactoryJobSpend struct {
 	Job       int           `json:"job"`
 	Repo      string        `json:"repo,omitempty"`
