@@ -183,12 +183,13 @@ TREE_LOCK := $(if $(filter ./...,$(PKGS)),$(SUITE_LOCK))
 # and the pull request's touched legs reach it through scripts/touched-verdict.py,
 # which runs this target. It is the same fetch `build` depends on, so it fails
 # loudly offline and accepts FURROW_ARTIFACT exactly as a build does.
+# The recipe's shell functions share its variables: a loop variable named long or short would overwrite the
+# lists built below, so the loops use candidate. (A comment cannot go inside the recipe: its lines are one
+# shell line joined by backslashes, and a # there ends the whole script.)
 test: furrow
 	@set -u; \
 	module="$$(go list -m)" || exit 1; \
 	packages="$$(go list $(PKGS))" || exit 1; \
-	# Shell functions share the caller's variables: a loop variable named long or
-	# short would overwrite the lists built below, so the loops use candidate.
 	is_heavy() { \
 		for candidate in $(HEAVY_PKGS); do \
 			if test "$$1" = "$$module/$$candidate"; then return 0; fi; \
