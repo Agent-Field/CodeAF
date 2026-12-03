@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"os"
+	"os/user"
 	"strconv"
 	"strings"
 	"time"
@@ -234,6 +236,7 @@ func (b *appBackend) clientRunnerConfig(s *syncsetup.Sync, dir directory.Client,
 	book := pair.Permits()
 	return clientrun.Config{
 		Live: true,
+		Push: phonepush.FromEnvironment(),
 		Permit: func(client string) (bool, bool) {
 			return book.ForPhone(s.Identity.ID(), client)
 		},
@@ -241,6 +244,8 @@ func (b *appBackend) clientRunnerConfig(s *syncsetup.Sync, dir directory.Client,
 		Home:           s.Home,
 		Relay:          s.Relay,
 		Name:           name,
+		PersonName:     phonePersonName(),
+		ClientLabel:    b.lookupClientName,
 		Identity:       s.Identity.PublicKey(),
 		Signer:         appClientSigner{s.Identity, s.Device},
 		Directory:      wrapped,
@@ -252,6 +257,14 @@ func (b *appBackend) clientRunnerConfig(s *syncsetup.Sync, dir directory.Client,
 		LocalChats:     func() ([]string, bool) { return b.phoneLocalChats(s.Home) },
 		OnPausedChange: onPaused,
 	}
+}
+
+// Personal pairing names devices but has no separate account profile.
+func phonePersonName() string {
+	if current, err := user.Current(); err == nil && strings.TrimSpace(current.Name) != "" {
+		return current.Name
+	}
+	return "You"
 }
 
 // phoneLocalChats answers which chats this computer holds while it is the only

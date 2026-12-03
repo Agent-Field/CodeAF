@@ -232,7 +232,7 @@ func TestC10_MissingOrWrongSecretIsEmpty401(t *testing.T) {
 func TestC3_EngineEnvironmentIsExactlyTheAllowList(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Model = "example-model"
-	for _, name := range []string{"OPENROUTER_API_KEY", "GH_TOKEN", "CODEAF_SERVER_KEY", "CODEAF_SESSIONHOST_SECRET", "OPENAI_API_KEY", "TMPDIR"} {
+	for _, name := range []string{"OPENROUTER_API_KEY", "GH_TOKEN", "CODEAF_SERVER_KEY", "CODEAF_SESSIONHOST_SECRET", "OPENAI_API_KEY", "TMPDIR", "CODEAF_HOSTED_PHONE_DIR"} {
 		t.Setenv(name, "poisoned-supervisor-value")
 	}
 	launcher := newWireTestLauncher()
@@ -254,6 +254,7 @@ func TestC3_EngineEnvironmentIsExactlyTheAllowList(t *testing.T) {
 		"CODEAF_FENCE_REQUIRE": "1", "CODEAF_MODEL": "example-model",
 		// P1 item 0c adds exactly this one name: the ports a chat's commands may connect to.
 		"CODEAF_FENCE_CONNECT_PORTS": "22,80,443,9418",
+		"CODEAF_HOSTED_PHONE_DIR":    filepath.Join(cfg.Data, "phone", chatA),
 	}
 	env := launcher.environment(t)
 	got := make(map[string]string)
@@ -487,7 +488,8 @@ func TestP1_6_GitSettingsReachTheEngineWithoutOtherChanges(t *testing.T) {
 	}
 	conn := dialTestWire(t, s)
 	defer conn.CloseNow()
-	want := append(original, "CODEAF_HOSTED_GIT_URL=http://org.test/v1/hosted/git", "CODEAF_HOSTED_GIT_HOSTS=http://updated.test:8891")
+	want := append(original, "CODEAF_HOSTED_GIT_URL=http://org.test/v1/hosted/git", "CODEAF_HOSTED_GIT_HOSTS=http://updated.test:8891",
+		"CODEAF_HOSTED_PHONE_DIR="+filepath.Join(cfg.Data, "phone", chatA))
 	if got := launcher.environment(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("engine environment = %v, want %v", got, want)
 	}

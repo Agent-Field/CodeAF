@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"io"
 	"net"
 	"net/http"
@@ -311,6 +312,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		}
 	}
 	handlerConfig := serve.Config{
+		Push:          phonepush.FromEnvironment(),
 		GitHubToken:   jobWrites.Token,
 		LoopbackTrust: host.LoopbackTrust,
 

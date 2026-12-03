@@ -217,7 +217,7 @@ func RememberToolApproval(profileDir, tool, action string) error {
 	})
 }
 
-// replacePair swaps one entry's value and leaves the order alone. It is the
+// replacePair updates or removes one entry, leaving the order alone. It is the
 // rewriting path — a tool that already had a DIFFERENT answer — so it is the one
 // case where the row is rebuilt, and it is rebuilt in the order it was written.
 func replacePair(raw, name, value string) string {
@@ -231,7 +231,9 @@ func replacePair(raw, name, value string) string {
 			continue
 		}
 		if key, _, found := strings.Cut(entry, ":"); found && strings.TrimSpace(key) == name {
-			out = append(out, name+":"+value)
+			if value != "" {
+				out = append(out, name+":"+value)
+			}
 			continue
 		}
 		out = append(out, entry)
@@ -443,4 +445,62 @@ func SavedApprovalAnswers(profile string) (tools map[string]string, bash []BashR
 		}
 		return time.Time{}
 	}, nil
+}
+
+// RevokeSavedApproval removes the exact recorded always-allow answer from
+// the profile. Comparing its time under the same lock as the write prevents
+// an older phone view from removing a replacement or a manually edited rule.
+func RevokeSavedApproval(profile, key, name string, expected time.Time) (bool, error) {
+	revoked := false
+	err := editProfile(profile, key, func(held map[string]json.RawMessage) (profileChange, error) {
+		var times approvalAnswerTimes
+		if json.Unmarshal(held[approvalTimesKey], &times) != nil {
+			return profileChange{}, nil
+		}
+		answer := times[key][name]
+		if expected.IsZero() || answer.Action != string(approval.ActionAllow) || !answer.At.Equal(expected) {
+			return profileChange{}, nil
+		}
+		var raw string
+		if err := json.Unmarshal(held[key], &raw); err != nil {
+			return profileChange{}, err
+		}
+		var next string
+		switch key {
+		case KeyToolApprovals:
+			rules, err := ParseToolApprovals(raw)
+			if err != nil {
+				return profileChange{}, err
+			}
+			if rules[name] != answer.Action {
+				return profileChange{}, nil
+			}
+			next = replacePair(raw, name, "")
+		case KeyBashApprovals:
+			rules, err := ParseBashApprovals(raw)
+			if err != nil {
+				return profileChange{}, err
+			}
+			for i, rule := range rules {
+				if rule.Match != name {
+					continue
+				}
+				if rule.Action != answer.Action {
+					return profileChange{}, nil
+				}
+				next = FormatBashApprovals(append(rules[:i], rules[i+1:]...))
+				revoked = true
+				break
+			}
+			if !revoked {
+				return profileChange{}, nil
+			}
+		default:
+			return profileChange{}, nil
+		}
+		revoked = true
+		delete(times[key], name)
+		return encodeChange(map[string]any{key: next, approvalTimesKey: times})
+	})
+	return revoked && err == nil, err
 }

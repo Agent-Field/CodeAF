@@ -109,6 +109,9 @@ func (h *Handler) loopbackTrusted() bool {
 
 // credential gives explicit credentials precedence over an open loopback peer.
 func (h *Handler) credential(r *http.Request) (accessSession, bool) {
+	if session, ok := r.Context().Value(phonePushSession{}).(accessSession); ok {
+		return session, true
+	}
 	if read := passiveReadOf(r); read != nil {
 		read.credentialOnce.Do(func() { read.session, read.authenticated = read.resolve(r) })
 		return read.session, read.authenticated
@@ -157,6 +160,10 @@ func (h *Handler) liveSession(r *http.Request, credential string) (accessSession
 }
 
 func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, bool) {
+	return h.readSessionHash(r, key, true)
+}
+
+func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (accessSession, bool) {
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
 	if h.sessions.err != nil {
@@ -207,9 +214,11 @@ func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, b
 			}
 		}
 	}
-	if passive {
-		if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok {
-			state.hadSession = true
+	if passive || !visit {
+		if passive {
+			if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok {
+				state.hadSession = true
+			}
 		}
 		return session, true
 	}

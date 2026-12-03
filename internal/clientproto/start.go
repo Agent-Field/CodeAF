@@ -10,4 +10,5 @@ type Start struct {
 	Model     string `json:"model"`
 	Effort    string `json:"effort,omitempty"`
 	Quote     string `json:"quote,omitempty"`
+	Title     string `json:"title,omitempty"`
 }

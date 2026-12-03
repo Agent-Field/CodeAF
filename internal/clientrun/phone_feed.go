@@ -1,9 +1,12 @@
 package clientrun
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/clientproto"
@@ -16,6 +19,23 @@ func (r *Runner) personalFeed(c Client, listing directory.Listing, request clien
 	if strictJSON(request.Params, &p) != nil {
 		return nil, "bad_call"
 	}
+	rows, reason := r.personalPhoneRows(c, listing)
+	if reason != "" {
+		return nil, reason
+	}
+	method := "needs"
+	if request.Method == "phone.changes" {
+		method = "changes"
+	}
+	scope := fmt.Sprintf("%s/%d", c.ID, c.Ver)
+	page, err := r.phoneFeed.Read(scope, method, p, rows, r.cfg.Now())
+	if err != nil {
+		return nil, err.Error()
+	}
+	return page, ""
+}
+
+func (r *Runner) personalPhoneRows(c Client, listing directory.Listing) ([]phonefeed.Row, string) {
 	_, drive := r.permits(c.ID)
 	held := make(map[string]bool)
 	for _, id := range r.held(listing) {
@@ -68,6 +88,84 @@ func (r *Runner) personalFeed(c Client, listing directory.Listing, request clien
 		ref := phonefeed.Ref{Kind: "executor", ID: r.cfg.Signer.Cert().DeviceID()}
 		rows = append(rows, phonefeed.Row{ID: "spend:" + ref.ID, Revision: phonefeed.Revision(spend), Object: ref, Source: ref, Kind: "spend", USD: &spend.TodayUSD})
 	}
+	if slices.Contains(c.Methods, clientproto.MethodWork) {
+		if slices.Contains(c.Reads, "tasks.list") {
+			for id := range held {
+				tasks, err := r.cfg.Engine.ListTasks(id)
+				if err != nil && !isAppwireNotFound(err) {
+					return nil, "failed"
+				}
+				for _, task := range tasks {
+					if task.Agent != id || task.Dismissed {
+						continue
+					}
+					ref := phonefeed.Ref{Kind: "agent_task", ID: task.ID}
+					row := phonefeed.Row{ID: "task:" + task.ID, Kind: "task", Object: ref, Source: phonefeed.Ref{Kind: "chat", ID: id},
+						State: phoneTaskState(task), Title: phonefeed.DisplayText(task.Title, 240), At: task.UpdatedAt, USD: task.SpentUSD}
+					row.Revision = phonefeed.Revision(struct {
+						Row    phonefeed.Row
+						Line   string
+						Steps  *int
+						Paused bool
+					}{row, task.Line, task.Steps, task.Paused})
+					rows = append(rows, row)
+				}
+			}
+		}
+		if crews, ok := r.cfg.Engine.(appwire.Crewer); ok && slices.Contains(c.Reads, "agents.list") {
+			teams, err := crews.CrewList(true)
+			if err != nil {
+				return nil, "failed"
+			}
+			heldIDs := slices.Collect(maps.Keys(held))
+			for _, team := range teams {
+				if team.ArchivedAt != nil || !phoneCrewHeld(team, heldIDs) {
+					continue
+				}
+				ref := phonefeed.Ref{Kind: "crew", ID: team.ID}
+				row := phonefeed.Row{ID: "crew:" + team.ID, Kind: "crew", Object: ref, Source: ref,
+					State: team.State, Title: phonefeed.DisplayText(team.Name, 240)}
+				if team.IdleSince != nil {
+					row.At = *team.IdleSince
+				}
+				row.Revision = phonefeed.Revision(struct {
+					Row     phonefeed.Row
+					Members []appwire.CrewMember
+				}{row, team.Members})
+				rows = append(rows, row)
+			}
+		}
+	}
+	if f, ok := r.cfg.Engine.(PhoneFactory); ok && slices.Contains(c.Methods, clientproto.MethodWork) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if jobs, err := f.PhoneFactoryQueue(ctx); err == nil {
+			needs, err := f.PhoneFactoryNeeds(ctx)
+			if err != nil {
+				return nil, "failed"
+			}
+			for _, job := range jobs.Jobs {
+				if !job.Dismissed {
+					id := strconv.Itoa(job.ID)
+					ref := phonefeed.Ref{Kind: "factory_job", ID: id}
+					row := phonefeed.Row{ID: "job:" + id, Kind: "job", Object: ref, Source: ref, State: job.State,
+						Title: phonefeed.DisplayText(job.Title, 240), At: job.CreatedAt, USD: &job.LifetimeCost}
+					row.Revision = phonefeed.Revision(projectPhoneJob(job, false))
+					rows = append(rows, row)
+				}
+			}
+			for i := range needs {
+				if !drive || !slices.Contains(c.Methods, clientproto.MethodDecision) {
+					needs[i].Actions, needs[i].Choices, needs[i].ActionBlocks = nil, nil, nil
+				} else {
+					needs[i].Guards = []string{"face_id"}
+				}
+			}
+			rows = append(rows, needs...)
+		} else if !isAppwireNotFound(err) && phoneFactoryMissing(err) == nil {
+			return nil, "failed"
+		}
+	}
 	// Sources can change concurrently with collection. Prefer the active copy of
 	// a repeated decision until the next read can see the settled Inbox view.
 	unique := make(map[string]phonefeed.Row, len(rows))
@@ -76,16 +174,7 @@ func (r *Runner) personalFeed(c Client, listing directory.Listing, request clien
 			unique[row.ID] = row
 		}
 	}
-	method := "needs"
-	if request.Method == "phone.changes" {
-		method = "changes"
-	}
-	scope := fmt.Sprintf("%s/%d", c.ID, c.Ver)
-	page, err := r.phoneFeed.Read(scope, method, p, slices.Collect(maps.Values(unique)), r.cfg.Now())
-	if err != nil {
-		return nil, err.Error()
-	}
-	return page, ""
+	return slices.Collect(maps.Values(unique)), ""
 }
 
 func personalDecisionRevision(ask appwire.Ask) string {

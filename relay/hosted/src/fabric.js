@@ -370,7 +370,16 @@ export class Fabric {
         return; // the same statement again: a retry after a lost answer is safe
       }
     } else if (this.sql.exec('SELECT COUNT(*) AS n FROM fabric_enroll').one().n >= MAX_ENROLLMENTS) {
-      throw full();
+      // The directory tombstone still refuses this device after its slot is reused.
+      const revoked = this.sql.exec('SELECT device FROM fabric_enroll ORDER BY device').toArray()
+        .find(({ device }) => {
+          const record = this.dir.read('devices', device);
+          return record?.kind === 'client' && record.revoked === true;
+        });
+      if (!revoked) throw full();
+      this.sql.exec('UPDATE fabric_enroll SET device = ?, enroll = ? WHERE device = ?',
+        targetDevice, JSON.stringify(enrollment), revoked.device);
+      return;
     }
     this.sql.exec(
       'INSERT INTO fabric_enroll VALUES (?,?) ON CONFLICT(device) DO UPDATE SET enroll = excluded.enroll',
@@ -384,7 +393,7 @@ export class Fabric {
     return this.sql.exec('SELECT 1 FROM fabric_enroll WHERE device = ?', device).toArray().length > 0;
   }
 
-  /** listEnrollments is every stored enrollment, a revoked phone's included, in device order (routes.json enroll.list). */
+  /** listEnrollments returns every retained enrollment in device order (routes.json enroll.list). */
   listEnrollments({ caller, body }) {
     this.#requireFullCaller(caller);
     if (body.length !== 0) throw badRequest();

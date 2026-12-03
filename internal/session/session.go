@@ -1415,6 +1415,9 @@ type Config struct {
 	// JournalHandoff admits the assembly that reserved the transcript.
 	JournalHandoff *JournalHandoff
 
+	// HostedPhoneDir is the session host's private phone projection.
+	HostedPhoneDir string
+
 	// ConversationModels is the desktop conversation's explicit main/fallback pair.
 	// Nil retains the terminal's existing routing policy.
 	ConversationModels *ConversationModels

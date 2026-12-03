@@ -364,7 +364,7 @@ func raiseLocked(profileDir string, p Packet, prov Provenance) (Packet, error) {
 // own words. by is the handle of the manager of the team the packet waits on,
 // or [Person], who may decide any packet. A packet already decided is
 // [ErrDecided], and nothing is written.
-func decideLocked(profileDir, id, by, decision, reason string, prov Provenance) (Packet, error) {
+func decideLocked(profileDir, id, by, decision, reason string, prov Provenance, check func(Packet) error) (Packet, error) {
 	if strings.TrimSpace(decision) == "" {
 		return Packet{}, errors.New("teams: a decision needs an answer")
 	}
@@ -388,6 +388,11 @@ func decideLocked(profileDir, id, by, decision, reason string, prov Provenance) 
 		who, ok := mayDecide(f, p, by)
 		if !ok {
 			return ErrNotDecider
+		}
+		if check != nil {
+			if err := check(p); err != nil {
+				return err
+			}
 		}
 		out, e.By = p, who
 		return nil
@@ -1162,10 +1167,20 @@ func Decide(profileDir, id, by, decision, reason string) (Packet, error) {
 // writes, the ruling directives of a conflict included. A person's decision
 // through the interface is [Decide]: no model turn made it.
 func DecideFrom(profileDir, id, by, decision, reason string, prov Provenance) (Packet, error) {
+	return decide(profileDir, id, by, decision, reason, prov, nil)
+}
+
+// DecideChecked is Decide with a check of the current waiting packet under the
+// lifecycle and packet locks. If the check fails, no decision is written.
+func DecideChecked(profileDir, id, by, decision, reason string, check func(Packet) error) (Packet, error) {
+	return decide(profileDir, id, by, decision, reason, Provenance{}, check)
+}
+
+func decide(profileDir, id, by, decision, reason string, prov Provenance, check func(Packet) error) (Packet, error) {
 	var result Packet
 	err := withLock(profileDir, lockWait, func() error {
 		var err error
-		result, err = decideLocked(profileDir, id, by, decision, reason, prov)
+		result, err = decideLocked(profileDir, id, by, decision, reason, prov, check)
 		return err
 	})
 	return result, err

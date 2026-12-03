@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,7 +84,7 @@ func (l *Links) Open(peer string, in NewRequest) (Opened, error) {
 	if in.Class == clientproto.ClientLinkClass {
 		codeLen = clientproto.ClientLinkCodeLen
 	}
-	code, err := newCode(codeLen)
+	code, err := l.codeFor(in, codeLen)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -97,6 +98,39 @@ func (l *Links) Open(peer string, in NewRequest) (Opened, error) {
 	l.reqs[code] = &entry{rec: rec, peer: peer, until: rec.ExpiresAt, done: make(chan struct{})}
 	return o, nil
 }
+
+// codeFor is the code a new request is kept under: the invite's code when a
+// phone names one, which is refused when it is malformed or already in use, and
+// a fresh random code otherwise.
+func (l *Links) codeFor(in NewRequest, length int) (string, error) {
+	if in.Code == "" {
+		return newCode(length)
+	}
+	code := NormalizeCode(in.Code)
+	if in.Class != clientproto.ClientLinkClass || !validCode(code, length) {
+		return "", ErrBadRequest
+	}
+	if _, taken := l.reqs[code]; taken {
+		return "", ErrExists
+	}
+	return code, nil
+}
+
+func validCode(code string, length int) bool {
+	if len(code) != length {
+		return false
+	}
+	for _, c := range code {
+		if !strings.ContainsRune(codeAlphabet, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// NewClientCode is a fresh phone request code, for a computer that hands one
+// out in an invite before the phone asks.
+func NewClientCode() (string, error) { return newCode(clientproto.ClientLinkCodeLen) }
 
 // admitCreate applies the per-network and global limits to one create.
 func (l *Links) admitCreate(peer string, now int64) error {

@@ -204,6 +204,11 @@ func (r *Runner) tombstoneClientLocked(id string, dirVersion uint64) error {
 			return err
 		}
 	}
+	if r.phonePush != nil {
+		if err := r.phonePush.Revoke(id); err != nil {
+			r.logf("could not remove phone push registration: %v", err)
+		}
+	}
 	delete(r.enrolled, id)
 	delete(r.watching, id)
 	for key := range r.hashes {

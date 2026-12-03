@@ -483,3 +483,27 @@ func remoteControlFree(profile string) error {
 	}
 	return nil
 }
+
+func (b *appBackend) RevokePhoneStanding(id string, at time.Time) error {
+	kind, name, ok := strings.Cut(id, ":")
+	if !ok || name == "" {
+		return appwire.Errorf(appwire.CodeBadParams, "invalid rule ID")
+	}
+	var key string
+	switch kind {
+	case appwire.RuleTool:
+		key = config.KeyToolApprovals
+	case appwire.RuleBash:
+		key = config.KeyBashApprovals
+	default:
+		return appwire.Errorf(appwire.CodeBadParams, "invalid rule kind")
+	}
+	removed, err := config.RevokeSavedApproval(config.ProfileDir(), key, name, at)
+	if err != nil {
+		return appEngineError(err)
+	}
+	if !removed {
+		return appwire.Errorf(appwire.CodeConflict, "that saved allow changed")
+	}
+	return nil
+}

@@ -1,5 +1,6 @@
 # Exact production caller inventory. Exceptions are audit debt, not proof of missing charges.
 cmd/afieval/judge.go:providerText.Text:CompleteWithMessages	owner: afieval invocation spend cap (spend.admit quotes each call before it is sent; -spend-cap)
+cmd/codeaf/app_phone_aside.go:appBackend.AnswerPhoneAside:CompleteWithMessages	owner: factoryAIAccounting records the single quoted Personal phone aside, including billed failures
 cmd/codeaf/appknowledge_recall.go:appBackend.KnowledgeRecallApproved:CompleteWithMessages	owner: Personal Library spend ledger (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/approles_build.go:appBackend.spendDraftQuote:CompleteWithMessages	owner: role draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/carried.go:wireCompleter.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers

@@ -66,6 +66,9 @@ type NewRequest struct {
 	Platform   string `json:"platform"`
 	Class      string `json:"class,omitempty"`
 	Bind       string `json:"bind,omitempty"`
+	// Code is the request code a phone was handed in a computer's invite. Only a
+	// client request may name one; any other request gets a code from the relay.
+	Code string `json:"code,omitempty"`
 }
 
 // Opened answers a create. The caller builds the link from Code and its own key.

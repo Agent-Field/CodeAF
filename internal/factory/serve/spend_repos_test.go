@@ -74,6 +74,24 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDayForWhatTheCallerCanSee(t *test
 	for _, bad := range []string{"", "?from=2026-10-01", "?to=2026-10-31", "?from=2026-10-31&to=2026-10-01", "?from=2025-11-01&to=2026-11-02", "?from=10/01/2026&to=2026-10-31"} {
 		read("floor-secret", bad, 422)
 	}
+	for _, tc := range []struct {
+		token string
+		total float64
+	}{{"floor-secret", 3}, {priya, 0}} {
+		w := identityRequest(h, "GET", "/v1/phone/spend/today", "", tc.token, nil)
+		var today struct {
+			TodayUSD float64  `json:"today_usd"`
+			Currency string   `json:"currency"`
+			Day      string   `json:"day"`
+			Limit    string   `json:"limit"`
+			Cap      *float64 `json:"cap_usd"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &today) != nil ||
+			today.TodayUSD != tc.total || today.Currency != "USD" || today.Day != "2026-11-01" ||
+			today.Limit != "none" || today.Cap != nil {
+			t.Fatalf("phone daily spend: %d %s", w.Code, w.Body)
+		}
+	}
 	// A clock in the process's Local zone names the zone it was read from;
 	// a name nothing can resolve is left off rather than answered as "Local".
 	h.config.Now = func() time.Time { return time.Now().In(time.Local) }

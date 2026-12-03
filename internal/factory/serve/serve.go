@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/route"
+	"github.com/Agent-Field/codeaf/internal/phoneaside"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
+	"github.com/Agent-Field/codeaf/internal/phonepush"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -53,6 +55,8 @@ type JobFolders interface {
 type Config struct {
 	// OrgRecallModel resolves the configured organization model and text rates.
 	OrgRecallModel OrgRecallModel
+	Push           phonepush.Sender
+	PhoneAside     phoneaside.Model
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -275,7 +279,10 @@ type Handler struct {
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 
-	phoneFeed phonefeed.Feed
+	asideQuotes   phoneaside.Quotes
+	phoneFeed     phonefeed.Feed
+	phonePush     *phonepush.Store
+	stopPhonePush func()
 	// drivers holds each organization workstream's driver hand
 	// (workstream_driver.go).
 	drivers driverHands
@@ -452,9 +459,14 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/jobs/{id}/thread", h.thread)
 	h.read("/v1/jobs/{id}/steps/{step}/conversation", h.stepConversation)
 	h.read("/v1/events", h.events)
+	h.initPhonePush()
+	h.phoneHistoryRoutes()
+	h.phoneCatalogRoutes()
+	h.phoneAsideRoutes()
 	h.read("/v1/phone/needs", h.phoneSpace)
 	h.read("/v1/phone/changes", h.phoneSpace)
 	h.read("/v1/phone/receipt", h.phoneOrgReceipt)
+	h.read("/v1/phone/receipts", h.phoneOrgReceipts)
 	h.route("/v1/phone/decide", map[string]http.HandlerFunc{http.MethodPost: h.phoneOrgDecision})
 	h.read("/v1/job-events", h.jobEvents)
 	h.markPassiveRead(http.MethodGet, "/v1/setup/readiness")
@@ -563,6 +575,7 @@ func New(seam factory.Seam, config Config) *Handler {
 		h.watch = watchRoot(root)
 	}
 	h.machineEvents()
+	h.startPhonePush()
 	return h
 }
 
@@ -576,6 +589,9 @@ func (h *Handler) root(w http.ResponseWriter, r *http.Request) {
 // a change after Close is not delivered.
 func (h *Handler) Close() {
 	if h != nil {
+		if h.stopPhonePush != nil {
+			h.stopPhonePush()
+		}
 		h.closeHostedGuests()
 		h.closeHostedModels()
 		h.closeHostedRemovals()

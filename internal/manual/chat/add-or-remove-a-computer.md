@@ -227,7 +227,7 @@ To connect the codeaf phone app instead of another computer, open `/devices` (or
 After you open the setup link on your phone, the phone shows its own 10-character pairing link (`<code>.<key>`) and a four-digit check number. Paste that link into `/pair <link>` on your computer (or run `codeaf pair approve <link-or-token> [--check <n>]` in a terminal). The approval card says:
 
 - `A phone wants to connect.`
-- `It can start chats and answer on all your computers. It never gets your keys or your files.`
+- `With Watch it can read chats, outputs, Library pages and saved allows. With Type it can start work, answer and revoke saved allows.`
 - `Check number 4821. Approve only if the phone shows the same number.`
 
 Press `a` to approve once the four-digit check number matches your phone. When approval finishes, codeaf says:

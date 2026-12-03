@@ -47,6 +47,8 @@ const (
 	CodeUnreachable   = "unreachable"
 	CodeSignedOut     = "signed_out"
 	CodeGitHubExpired = "github_expired"
+	// CodeFactoryNotServing is a local refusal before a Factory write can be sent.
+	CodeFactoryNotServing = "factory_not_serving"
 	// CodeCycle refuses a collections.add that would make a collection hold
 	// itself, at any depth.
 	CodeCycle = "cycle"
