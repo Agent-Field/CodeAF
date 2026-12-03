@@ -469,6 +469,16 @@ func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	return nil
 }
 
+// PlayUser plays one fixture user line through the brain's own acts, at the
+// line's time, the way RunReplay plays it: the engine's own replay
+// (CODEAF_AFI_REPLAY) uses it so the scripted person acts there too.
+func PlayUser(ctx context.Context, st *store.Store, b *brain.Brain, l Line) error {
+	if l.T != LineUser || st == nil || b == nil {
+		return nil
+	}
+	return (&replay{st: st, b: b}).user(ctx, l, l.At)
+}
+
 // answerAsk answers the oldest open Ask of the line's kind, on its thread
 // when it names one. Nothing open is a no-op, as for answer.
 func (h *replay) answerAsk(ctx context.Context, l Line, now time.Time) error {

@@ -132,6 +132,72 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	}
 }
 
+// A live replay (CODEAF_AFI_REPLAY_LIVE=1) plays the fixture's signals on its
+// own clock but triages them through the host's quoted Completer, so a real
+// model decides each line instead of the fixture's recorded answers.
+func TestAfiWiredHostLiveReplayTriagesThroughTheHostCompleter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "slice.jsonl")
+	if err := os.WriteFile(path, []byte(afiSlice), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toronto := time.FixedZone("EST", -5*3600)
+	model := &wireModel{answer: cancelAnswer}
+	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000", afiReplayLiveEnv: "1"}, afiNoGoogle)
+	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
+	o.Loc, o.Completer = toronto, model
+	h, err := openAfiHost(o)
+	if err != nil || h == nil {
+		t.Fatalf("host %v err %v", h, err)
+	}
+	defer h.Close()
+	afiWaitFor(t, func() bool { return len(model.calls()) == 2 })
+	for _, c := range model.calls() {
+		if len(c.Schema) == 0 || !strings.Contains(c.User, "QXZ7KP") {
+			t.Fatalf("a replayed line was not triaged by the host's model: %+v", c)
+		}
+	}
+}
+
+// The host's replay plays the fixture's person too: a user line (here the
+// answer to the rebooking question) is played through the brain's own acts
+// before the next step, as run.RunReplay plays it, so the week the engine
+// shows is the week the fixture scripts.
+func TestAfiWiredHostReplayPlaysTheFixturesUserActs(t *testing.T) {
+	slice := afiSlice + `{"t":"user","at":"2026-11-29T12:15:00-05:00","act":"answer","topic_key":"booking:QXZ7KP","value":"Rebook AC342"}
+{"t":"check","at":"2026-11-29T13:15:00-05:00","name":"after the answer","expect":{}}
+`
+	path := filepath.Join(t.TempDir(), "slice.jsonl")
+	if err := os.WriteFile(path, []byte(slice), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toronto := time.FixedZone("EST", -5*3600)
+	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000"}, afiNoGoogle)
+	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
+	o.Loc, o.Completer = toronto, &wireModel{answer: "ok"}
+	h, err := openAfiHost(o)
+	if err != nil || h == nil {
+		t.Fatalf("host %v err %v", h, err)
+	}
+	defer h.Close()
+	ctx := context.Background()
+	afiWaitFor(t, func() bool {
+		topic, err := h.store.FindOpenByKey(ctx, ab.ScopePersonal, "booking:QXZ7KP")
+		if err != nil {
+			return false
+		}
+		asks, err := h.store.AsksOf(ctx, ab.ScopePersonal, topic.ID)
+		if err != nil || len(asks) == 0 {
+			return false
+		}
+		for _, a := range asks {
+			if a.Open() {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // cancelAnswer is a same-day cancellation's triage answer, as the host's
 // Completer would return it.
 const cancelAnswer = `{"kind":"travel","needs_you":true,"importance":3,"deadline":"2026-11-23T16:20:00-05:00","topic":{"key":"booking:B1","title":"Boston trip","match":null},
