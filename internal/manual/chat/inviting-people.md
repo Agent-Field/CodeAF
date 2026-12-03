@@ -103,7 +103,7 @@ destination needs the same audience. A preview expires after two minutes.
 
 ## link your Slack account to your handle — a one-time code you post from Slack
 
-You can link your own Slack account to your organization handle, so work that arrives from Slack can be told apart as yours. Nobody can claim an account by naming it: codeaf gives you a one-time code (`codeaf-link-` and ten letters) that lasts **30 minutes**. Post it from your Slack account in a channel the organization's Slack trigger hears. That message files no job; Slack's verified id for whoever posted it becomes the link's account. Check the account it shows, then confirm it.
+You can link your own Slack account to your organization handle, so work that arrives from Slack can be told apart as yours. Nobody can claim an account by naming it: codeaf gives you a one-time code (`codeaf-link-` and ten letters) that lasts **30 minutes**. Post it from your Slack account in a channel the organization's Slack trigger hears. That message files no job; the account id Slack itself reports for whoever posted it becomes the link's account. Check the account it shows, then confirm it.
 
 - A job filed from a Slack message you posted then names you by your handle, beside the Slack author. Revoking the link stops that at once; jobs filed before codeaf recorded the Slack account never name anyone.
 - Suggested teams and teammates can then show how many Slack threads two linked people both posted in and how many jobs one filed from Slack that the other worked on, counted only over jobs you can read.
