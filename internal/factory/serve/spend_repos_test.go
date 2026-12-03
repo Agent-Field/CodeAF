@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // A REPOSITORY'S SPEND IS PLACED ON THE DAY ITS RUN STARTED, in the factory's
@@ -175,4 +176,57 @@ func TestSignedInAdminControlsOrganizationSpending(t *testing.T) {
 	defaultBudget := map[string]float64{"default_budget_usd": 20}
 	org.do(t, "mia", http.MethodPatch, "/v1/spending", -1, defaultBudget, 403, nil)
 	org.do(t, "owner", http.MethodPatch, "/v1/spending", -1, defaultBudget, 200, nil)
+}
+
+// AN ADMINISTRATOR'S REPORTS TOTAL THE WHOLE ORGANIZATION, as the spend ledger
+// and the Factory meter do. The report by repository was still narrowed to the
+// repositories the administrator can read, so its total disagreed with theirs.
+// What a job they cannot see spent is now counted, unnamed, as other_usd over
+// other_jobs, and the report by model counts the same jobs.
+func TestAnAdministratorsSpendReportsTotalTheWholeOrganization(t *testing.T) {
+	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"priya": {"acme/api": true}})
+	priya := signViewer(t, h, g, clock, "priya")
+	// The organization keeps who its administrators are in its store.
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	if _, err := st.SetPersonRole("priya", roleAdmin, "owner", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.config.Now = func() time.Time { return time.Date(2026, time.November, 1, 9, 0, 0, 0, time.UTC) }
+	day := time.Date(2026, time.October, 3, 10, 0, 0, 0, time.UTC)
+	h.seam.Load = func() (factory.Snapshot, error) {
+		return factory.Snapshot{Repos: []factory.Repo{{Name: "acme/api"}, {Name: "acme/payroll"}}, Items: []factory.Item{
+			{ID: 1, Repo: "acme/api", State: factory.StateShipped, Stream: &factory.Stream{Started: day, Spent: .5}},
+			{ID: 2, Repo: "acme/payroll", State: factory.StateShipped, Stream: &factory.Stream{Started: day, Spent: .25}},
+		}}, nil
+	}
+	read := func(token, path string, out any) string {
+		t.Helper()
+		w := identityRequest(h, "GET", path+"?from=2026-10-01&to=2026-10-31", "", token, nil)
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	var whole, partial api.SpendByRepo
+	read("floor-secret", "/v1/spend/repos", &whole)
+	if len(whole.Repos) != 2 || whole.TotalUSD != .75 || whole.OtherUSD != 0 || whole.OtherJobs != 0 {
+		t.Fatalf("the operator's report = %+v, want both repositories and nothing unnamed", whole)
+	}
+	body := read(priya, "/v1/spend/repos", &partial)
+	want := []api.RepoSpend{{Repo: "acme/api", SpentUSD: .5, Jobs: 1}}
+	if !reflect.DeepEqual(partial.Repos, want) || partial.OtherUSD != .25 || partial.OtherJobs != 1 || partial.TotalUSD != whole.TotalUSD {
+		t.Fatalf("an administrator who reads one repository got %+v, want it named, the rest unnamed and the operator's total", partial)
+	}
+	if strings.Contains(body, "payroll") {
+		t.Fatalf("the report names a repository its reader cannot see: %s", body)
+	}
+	var models api.SpendByModel
+	read(priya, "/v1/spend/models", &models)
+	if models.UnknownUSD != whole.TotalUSD {
+		t.Fatalf("the administrator's report by model counts %g, want the whole organization's %g", models.UnknownUSD, whole.TotalUSD)
+	}
 }

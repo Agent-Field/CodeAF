@@ -19,6 +19,12 @@ import (
 // the queue's ([Handler.forViewer]); a repository that is off still counts,
 // because what it spent was spent. An organization reserves this report for its
 // administrators (spend_readers.go).
+//
+// AN ADMINISTRATOR'S TOTAL IS THE WHOLE ORGANIZATION'S, as the spend ledger's
+// and the Factory meter's are: one person never meets two answers about the
+// same money. Which repositories and jobs they may see is still the queue's
+// rule, so what a job they cannot see spent is counted without naming its
+// repository, as other_usd and other_jobs, and total_usd includes it.
 func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 	if h.mode() == api.FactoryTeam && !h.requireOrgSpendReader(w, r) {
 		return
@@ -37,16 +43,30 @@ func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	whole := snap.Items
 	snap, _, _ = h.forViewer(r, snap)
 	if h.authFailed(w, r) {
 		return
 	}
 	out := api.SpendByRepo{From: q.Get("from"), To: q.Get("to"), TimeZone: zoneName(zone, os.LookupEnv, os.Readlink), Repos: []api.RepoSpend{}}
 	index := map[string]int{}
-	for _, it := range snap.Items {
+	items, seen := snap.Items, map[int]bool{}
+	if h.mode() == api.FactoryTeam {
+		for _, it := range snap.Items {
+			seen[it.ID] = true
+		}
+		items = whole
+	}
+	for _, it := range items {
 		repo := spendRepo(it)
 		usd, in := factory.SpentIn(it, start, end)
 		if repo == "" || !in {
+			continue
+		}
+		if h.mode() == api.FactoryTeam && !seen[it.ID] {
+			out.OtherUSD += usd
+			out.OtherJobs++
+			out.TotalUSD += usd
 			continue
 		}
 		i, ok := index[repo]

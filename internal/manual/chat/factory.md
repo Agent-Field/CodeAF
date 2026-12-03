@@ -1862,7 +1862,7 @@ read every repository, and reads `only the organization's administrators read
 what the whole organization spends`. A member still sees the cost on each job
 they can open, the Factory spending of the jobs they started, and their own
 rows of the month. Being named an administrator lets someone read the
-spending; limits and caps are still set only by the operator. In the month's spending by person, a named administrator's row about someone else's work names its project or chat only when they could open it; otherwise it shows the person, the kind and the amount. The operator's rows name both. A Factory on your own computer keeps these reports as they were.
+spending; limits and caps are still set only by the operator. In the month's spending by person, a named administrator's row about someone else's work names its project or chat only when they could open it; otherwise it shows the person, the kind and the amount. The operator's rows name both. An administrator's spending by repository totals the whole organization too: what jobs they cannot see spent is one unnamed line, never a repository's name. A Factory on your own computer keeps these reports as they were.
 
 App job and queue reads show only saved spending. Ledger tags and workspace
 paths can be shared by jobs from different factories, so ledger recovery is

@@ -165,15 +165,21 @@ type JobDisplay struct {
 // counted, and only jobs with an owner/name repository or, in Personal, a
 // folder on this computer, which is named by its last part and never by its
 // path. Repos is sorted by
-// name and is [] when nothing was spent; total_usd is their sum.
+// name and is [] when nothing was spent; total_usd is their sum, plus
+// other_usd. In an organization the report is its administrators', and its
+// total is the whole organization's: what jobs the reader may not see spent is
+// counted in other_usd over other_jobs jobs, with no repository named. Both
+// are absent when the reader sees every job, and always in Personal.
 type SpendByRepo struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	// TimeZone is the IANA name of the zone the days are read in, such as
 	// "Europe/London". It is absent when the factory cannot name its zone.
-	TimeZone string      `json:"time_zone,omitempty"`
-	Repos    []RepoSpend `json:"repos"`
-	TotalUSD float64     `json:"total_usd"`
+	TimeZone  string      `json:"time_zone,omitempty"`
+	Repos     []RepoSpend `json:"repos"`
+	OtherUSD  float64     `json:"other_usd,omitempty"`
+	OtherJobs int         `json:"other_jobs,omitempty"`
+	TotalUSD  float64     `json:"total_usd"`
 }
 
 // RepoSpend is one repository's line: dollars spent and how many jobs spent it.

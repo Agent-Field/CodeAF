@@ -34,11 +34,17 @@ func (h *Handler) spendModels(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	// An organization's report counts every job, as its report by repository
+	// does (spend_repos.go): a model's name tells nobody what a job was.
+	items := snap.Items
 	snap, _, _ = h.forViewer(r, snap)
 	if h.authFailed(w, r) {
 		return
 	}
-	models, unknown := foldModelSpend(snap.Items, start, end)
+	if h.mode() != api.FactoryTeam {
+		items = snap.Items
+	}
+	models, unknown := foldModelSpend(items, start, end)
 	h.write(w, http.StatusOK, api.SpendByModel{
 		From: q.Get("from"), To: q.Get("to"), TimeZone: zoneName(zone, os.LookupEnv, os.Readlink),
 		Models: models, UnknownUSD: unknown,

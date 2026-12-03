@@ -3538,6 +3538,13 @@ person is an administrator from data it already has: their own row of
 reads that keep rows by person say it themselves (`everyone` on the ledger, `scope`
 on the Factory meter).
 
+In an organization those reports total the whole organization for every administrator,
+as the ledger and the Factory meter do. `factory.spend_by_repo` still names only the
+repositories and jobs its reader may see: what the other jobs spent is `other_usd` over
+`other_jobs` jobs, with no repository named, and is part of `total_usd`. Both are absent
+when the reader sees every job, and on a Personal factory. `factory.spend_by_model`
+counts the same jobs, so its costs and `unknown_usd` still add up to that `total_usd`.
+
 An engine whose hello carries `factory.pipeline_performance` serves
 `factory.pipeline_performance {factory, from, to}`: each pipeline's record over
 the same kind of range (the factory's own days, both inclusive, at most 366),
