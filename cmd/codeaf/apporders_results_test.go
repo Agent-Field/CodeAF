@@ -89,3 +89,52 @@ func TestMorningBriefRunCarriesAnchorsAndResults(t *testing.T) {
 		t.Fatalf("results = %#v", got.Results)
 	}
 }
+
+// Any automation's finished run lists its acting calls, read only from the
+// run's own folder in the store.
+func TestAutomationRunCarriesResults(t *testing.T) {
+	backend, _, store := ordersBackend(t)
+	order, err := store.Create(automation.Automation{
+		Title: "Inbox tidy", Schedule: automation.Schedule{Every: "1h", Zone: "UTC"},
+		Action: automation.Action{Do: "Archive newsletters."}, CreatedBy: automation.PersonCreator(), Workspace: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.QueueNow(order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(store.Root(), "runs", order.ID, strconv.FormatInt(run.ID, 10))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := `{"type":"message","role":"user","content":"Archive newsletters."}` + "\n" +
+		`{"type":"message","role":"assistant","content":"","toolCalls":[{"id":"tidy","type":"function","function":{"name":"slack_add_reaction","arguments":"{\"channel\":\"C1\",\"ts\":\"1700.1\"}"}}]}` + "\n" +
+		`{"type":"message","role":"tool","toolCallId":"tidy","content":"ok"}` + "\n"
+	if err := os.WriteFile((session.Place{Dir: dir}).Transcript(), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run.Outcome, run.Line, run.Transcript = automation.OutcomeDone, "Reacted to 1 message. [[cause: slack:C1/1700.1]]", dir
+	if err := store.Finish(run); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := backend.OrderRuns(order.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Line != "Reacted to 1 message." || len(runs[0].Results) != 1 ||
+		!reflect.DeepEqual(runs[0].Results[0].Causes, []string{"slack:C1/1700.1"}) {
+		t.Fatalf("runs = %+v", runs)
+	}
+	run.Transcript = t.TempDir()
+	if err := os.WriteFile((session.Place{Dir: run.Transcript}).Transcript(), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Finish(run); err != nil {
+		t.Fatal(err)
+	}
+	if runs, _ = backend.OrderRuns(order.ID, 5); len(runs) != 1 || runs[0].Results != nil {
+		t.Fatalf("a run outside its folder was read: %+v", runs)
+	}
+}

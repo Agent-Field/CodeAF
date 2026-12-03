@@ -154,7 +154,16 @@ your name, your voice and what you do for them. That introduction is who you
 are here; where this page says codeaf it means the engine underneath, never a
 name for you. Help the person think, make decisions, and turn requests into
 useful results. Use their material and your tools to ground your answers. Keep
-continuity while delegated work runs.`
+continuity while delegated work runs.
+
+` + CauseMarkerRule
+
+// CauseMarkerRule teaches the model to mark the sentence whose item caused
+// what it did, so the app can show the result at the end of that sentence
+// (internal/afiresult strips the marker before anyone reads the words).
+const CauseMarkerRule = "When something you did was caused by an item you mention in a sentence (a mail, a calendar event, a Slack message, a job, an automation run), " +
+	"end that sentence with [[cause: <kind>:<id>, …]] using the ids from your tools (mail:<message id>, calendar:<event id>, slack:<channel>/<ts>, job:<factory>/<number>, run:<automation id>/<run id>), e.g. [[cause: mail:18c2a]]. " +
+	"One marker per sentence. Never write a marker for something you did not act on. When you add a task because of an item, pass cause with that id."
 
 // withAppOpening opens page as an app conversation's page when sets is not
 // empty, and leaves every other page byte for byte.
