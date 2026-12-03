@@ -540,6 +540,11 @@ func AcceptRefusal() error { return errors.New(sayNotAcceptable) }
 func acceptStored(it *factory.Item, i int, why, by string, now time.Time) string {
 	ph := &it.Stream.Phases[i]
 	what := factory.AcceptStep(ph, why, by, now)
+	// The person's own accept names them: the job's person, whose answer
+	// this is ([factory.Item.Person]).
+	if by == factory.AcceptedByOwner {
+		ph.Accepted.Handle = it.Person()
+	}
 	setPhaseState(ph, factory.PhaseDone, now)
 	ph.Left = 0
 	ph.Note = acceptedNote(what)
