@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -103,7 +104,7 @@ func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWork
 		}
 		if id, job := factory.IsJobTask(target.Object); target.Kind == "task" && job {
 			item, err := h.config.Store.Get(id)
-			return err == nil && h.jobWorkstreamID(item) == ws.ID && h.repoVisible(r, itemRepo(item)) && h.jobVisible(r, item)
+			return err == nil && h.jobWorkstreamID(item) == ws.ID && h.jobReadable(r, item)
 		}
 		return true
 	case "canvas":
@@ -258,6 +259,30 @@ func (h *Handler) keepCanvasComments(c factory.OrgCanvas, v Viewer, marks []canv
 			Target:  factory.ActivityTarget{Kind: "canvas", Object: c.ID, Sub: thread},
 		})
 	}
+	if len(notices) == 0 {
+		return
+	}
+	// THE PEOPLE TOLD ARE THE PEOPLE WHO CAN READ THE COMMENT. A comment on a
+	// picture try its author has not shared or used is read by that author
+	// alone (canvas-core's viewer rule), so nobody else is told of it. What
+	// anyone but an author reads is the same, so one reading as nobody in
+	// particular answers for every recipient; a reading that fails tells nobody.
+	var readable struct {
+		Marks []struct {
+			ID string `json:"id"`
+		} `json:"marks"`
+	}
+	if err := h.rpc(context.Background(), c.ID, map[string]any{"cmd": "viewer_marks", "viewer": "notice:" + c.ID}, &readable); err != nil {
+		slog.Warn("could not read canvas comments for activity", "canvas", c.ID, "error", err)
+		return
+	}
+	notices = slices.DeleteFunc(notices, func(n factory.ActivityNotice) bool {
+		return !slices.ContainsFunc(readable.Marks, func(m struct {
+			ID string `json:"id"`
+		}) bool {
+			return m.ID == n.Target.Sub
+		})
+	})
 	if len(notices) == 0 {
 		return
 	}
