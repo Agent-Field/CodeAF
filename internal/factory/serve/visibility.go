@@ -217,10 +217,21 @@ func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) 
 	seen := map[string]bool{}
 	for _, key := range keys {
 		key = strings.ToLower(strings.TrimSpace(key))
-		if key == "" || strings.Count(key, "/") != 1 || seen[key] {
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
+		if key == "" {
+			// The operator can see inbox jobs that still need a repository.
+			// A job's workstream permissions still apply independently.
+			if !isTrial && h.isOperator(r) {
+				sight.allow[key] = true
+			}
+			continue
+		}
+		if strings.Count(key, "/") != 1 {
+			continue
+		}
 		own, known := false, true
 		if token != "" {
 			own, known = h.repoAllowed(r, token, key)
@@ -248,7 +259,7 @@ func (h *Handler) repoVisible(r *http.Request, name string) bool {
 	if !filter {
 		return true
 	}
-	return name != "" && allow[name]
+	return allow[name]
 }
 
 // repoAllowed is GitHub's answer for this token and key, kept for a while.
@@ -489,7 +500,7 @@ func anyAllowed(allow map[string]bool) bool {
 func coversFloor(s factory.Snapshot, allow map[string]bool) bool {
 	for _, it := range s.Items {
 		key := itemRepo(it)
-		if key == "" || !allow[key] {
+		if !allow[key] {
 			return false
 		}
 	}
@@ -543,7 +554,7 @@ func narrowView(s factory.Snapshot, allow map[string]bool) factory.Snapshot {
 	ids := map[int]bool{}
 	for _, it := range s.Items {
 		key := itemRepo(it)
-		if key == "" || !allow[key] {
+		if !allow[key] {
 			continue
 		}
 		items = append(items, it)
@@ -673,7 +684,7 @@ func (h *Handler) filterAudit(r *http.Request, events []record.Event) []record.E
 		if event.Job != 0 && hidden[event.Job] {
 			continue
 		}
-		if event.Job == 0 || !filter || allow[byID[event.Job]] {
+		if repo, exists := byID[event.Job]; event.Job == 0 || !filter || exists && allow[repo] {
 			out = append(out, event)
 		}
 	}
