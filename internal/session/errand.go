@@ -458,6 +458,10 @@ var errandStall = ErrandStall
 // errErrandStalled is the cause a stalled call is cancelled with.
 var errErrandStalled = errors.New("errand stalled")
 
+// errErrandAnswered is the cause an errand call's context ends with once the
+// call returned; nothing is waiting on it by then.
+var errErrandAnswered = errors.New("errand answered")
+
 // errandAttempt is one model call of the errand, its cost booked under the
 // caller's purpose and added to answer. A call that stalls is asked once more;
 // a second stall is the errand's deadline.
@@ -477,10 +481,11 @@ func (a *Agent) errandAttempt(ctx context.Context, ask ErrandAsk, pick errandPic
 // provider reports keeps it alive, and a stream still writing is never cut.
 func (a *Agent) errandCall(ctx context.Context, ask ErrandAsk, pick errandPick, messages []ai.Message, options []ai.Option, answer *ErrandAnswer) (*ai.Response, string, error, bool) {
 	callCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	// An errand is not a turn: its call ends by answering, and the cause says so.
+	defer cancel(errErrandAnswered)
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
-	callCtx = provider.WithCallProgress(callCtx, func(provider.CallProgress) { last.Store(time.Now().UnixNano()) })
+	callCtx = watchErrandProgress(callCtx, func() { last.Store(time.Now().UnixNano()) })
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
