@@ -7,7 +7,7 @@ Ask your session for a canvas by name or paste a WorkAF canvas link. The session
 
 A session reads a canvas as everyone who can view the session would. It lists and saves the assets the canvas shows. A picture try that its author has not shared or used stays out of the session, including for the author.
 
-The organization checks Canvas access for everyone who can view the session. People who lose access to a source canvas or join the session later need access to that canvas before they can open the session. A source canvas that was deleted asks nothing of anyone: the session stays open to the people it is shared with. A session started from a task can bring its linked canvases along in the unsent draft.
+The organization checks Canvas access for everyone who can view the session. People who lose access to a source canvas or join the session later need access to that canvas before they can open the session. A source canvas that was deleted, or whose project was removed for good, asks nothing of anyone: the session stays open to the people it is shared with. A session started from a task can bring its linked canvases along in the unsent draft.
 
 ## where does my chat run when I use --org — on the organization's server, not on your computer
 

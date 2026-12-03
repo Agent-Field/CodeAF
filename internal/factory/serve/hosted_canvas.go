@@ -413,9 +413,12 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 // mayReadHostedCanvasInputs is whether v may view every canvas the session
 // read from. A SOURCE THAT NO LONGER EXISTS ASKS NOTHING: a deleted canvas
 // cannot be shared again, so holding it against a reader would close the chat
-// to everyone for good, its owner included. A canvas that still exists and was
-// unshared keeps refusing, and so does a source that cannot be read from the
-// store.
+// to everyone for good, its owner included. A CANVAS WHOSE PROJECT WAS REMOVED
+// FOR GOOD ASKS NOTHING EITHER: a purge leaves the canvas its own record, but
+// the project's owner and shares, which is how its readers reached it, went
+// with the project and cannot be given back. A canvas that still exists and
+// was unshared keeps refusing, and so does a source, or a source's project,
+// that cannot be read from the store.
 func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
 	ids, err := h.config.Store.SessionCanvases(session)
 	if err != nil {
@@ -426,7 +429,19 @@ func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
 		if err != nil {
 			return false
 		}
-		if found && !can(hostedWithoutOperator(v), h.canvasItem(c), acl.VerbView) {
+		if !found {
+			continue
+		}
+		var project factory.OrgWorkstream
+		if c.Workstream != "" {
+			var kept bool
+			if project, kept, err = h.config.Store.Workstream(c.Workstream); err != nil {
+				return false
+			} else if !kept {
+				continue
+			}
+		}
+		if !can(hostedWithoutOperator(v), canvasItemIn(c, project), acl.VerbView) {
 			return false
 		}
 	}

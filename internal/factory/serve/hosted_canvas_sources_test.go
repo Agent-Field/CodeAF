@@ -90,6 +90,78 @@ func TestADeletedCanvasSourceNoLongerClosesAHostedChat(t *testing.T) {
 	opens("santosh", http.StatusOK, "the owner still views every source")
 }
 
+// A PURGED PROJECT'S CANVASES STOP BEING A REASON TO REFUSE. Removing a
+// project for good leaves its canvases their own records, without the
+// project's owner and shares that everyone reached them through. Held against
+// a reader, such a source closed the chat to the people it was shared with and
+// to its own owner, for good: the access they had cannot be given back. While
+// the project is there its canvas keeps asking, and so does a canvas that
+// still exists outside it.
+func TestAPurgedProjectsCanvasNoLongerClosesAHostedChat(t *testing.T) {
+	rig := newHostedRig(t)
+	const inProject, alone = "cv_0123456789abcdef01234567", "cv_89abcdef0123456701234567"
+	abir := factory.WorkstreamOwner{Kind: "person", ID: "abir"}
+	project := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout"})
+	share := func(people ...string) {
+		t.Helper()
+		shares := []factory.Share{}
+		for _, who := range people {
+			shares = append(shares, factory.Share{Kind: "person", ID: who, Role: "view"})
+		}
+		rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+project.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+	}
+	share("santosh", "mia")
+	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: inProject, Workstream: project.ID, Owner: abir, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	chat := rig.create(t, "santosh")
+	hostedGrant(t, rig, "santosh", chat, "mia", "view")
+	if err := rig.st.KeepSessionCanvases(chat, []string{inProject}); err != nil {
+		t.Fatal(err)
+	}
+	opens := func(who string, status int, why string) {
+		t.Helper()
+		if w := rig.send(who, http.MethodGet, "/v1/hosted/sessions/"+chat, nil, nil); w.Code != status {
+			t.Fatalf("%s: %s opening the chat answered %d %s, want %d", why, who, w.Code, w.Body, status)
+		}
+	}
+	listed := func(who string) bool {
+		t.Helper()
+		w := rig.send(who, http.MethodGet, "/v1/hosted/sessions", nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s listing chats: %d %s", who, w.Code, w.Body)
+		}
+		return strings.Contains(w.Body.String(), chat)
+	}
+	opens("santosh", http.StatusOK, "the project is shared with the chat's owner")
+	opens("mia", http.StatusOK, "the project is shared with the reader")
+
+	// While the project exists, its canvas asks: taken from mia, it closes the chat to her.
+	share("santosh")
+	opens("mia", http.StatusNotFound, "the project that holds the source was unshared")
+	opens("santosh", http.StatusOK, "the owner still views the source")
+	share("santosh", "mia")
+
+	rig.do(t, "owner", http.MethodDelete, "/v1/workstreams/"+project.ID+"?purge=1", -1, nil, http.StatusNoContent, nil)
+	if _, found, err := rig.st.Canvas(inProject); err != nil || !found {
+		t.Fatalf("the purge is expected to leave the canvas its own record: found %v, %v", found, err)
+	}
+	opens("santosh", http.StatusOK, "the source's project was removed for good")
+	opens("mia", http.StatusOK, "the source's project was removed for good")
+	if !listed("santosh") || !listed("mia") {
+		t.Fatal("a purged project's canvas took the chat off its readers' lists")
+	}
+
+	// A canvas that still exists, in no project, and is not shared with mia keeps refusing her.
+	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: alone, Owner: abir, Shares: []factory.Share{{Kind: "person", ID: "santosh", Role: "view"}}, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	if err := rig.st.KeepSessionCanvases(chat, []string{alone}); err != nil {
+		t.Fatal(err)
+	}
+	opens("mia", http.StatusNotFound, "a source that still exists is not shared with the reader")
+	if listed("mia") {
+		t.Fatal("a chat with an unshared source is still on the reader's list")
+	}
+	opens("santosh", http.StatusOK, "the owner still views every source that exists")
+}
+
 // A SESSION'S CANVAS SEARCH IS BOUNDED AND HOLDS NO LOCK. Each canvas looked at
 // is one call to canvas-core, so a query that matches nothing used to walk
 // every canvas in the organization, all of it under the chats' registry lock:
