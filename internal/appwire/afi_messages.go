@@ -70,9 +70,17 @@ type (
 	}
 )
 
+// withAfiMessagesFeature asks the question afiMessagesOf answers (a brain that
+// is on and serves messages) without building its refusal: the hello is made
+// for every connection and an engine without a brain would pay two allocations
+// for an error it throws away, which is what the hello allocation law counts.
 func withAfiMessagesFeature(h Hello, e Engine) Hello {
-	if _, err := afiMessagesOf(e, ""); err == nil {
-		return withFeature(h, afiwire.MessagesFeature)
+	if b, ok := e.(afiBrainBackend); ok {
+		if brain, on := b.AfiBrain(); on && brain != nil {
+			if _, serves := brain.(afiwire.Messages); serves {
+				return withFeature(h, afiwire.MessagesFeature)
+			}
+		}
 	}
 	return h
 }
