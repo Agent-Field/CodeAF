@@ -111,6 +111,8 @@ A link is good for 10 minutes and one approval. If it ran out, run `codeaf pair`
 ## I only opened codeaf and quit — can this computer pair without --replace
 
 Yes. Skipping setup and quitting an empty chat counts as starting codeaf, with either a pairing code or a link. Its empty transcript, draft, command history, inventory and empty working folder do not require `--replace`.
+Opening chat search with no posted messages or running Memory with no sources
+also leaves this computer ready to pair.
 
 Once you send a message, that chat belongs to this computer. With one such chat, pairing says `this computer already has 1 chat of its own, so nothing was changed.` The rest of the message explains `--replace`: local chats stay here but stop syncing, and shared memories and settings are cleared. Saved knowledge, automations, project work, chat memories and unknown local files keep their existing protection.
 

@@ -186,6 +186,9 @@ func TestL4Fix2FirstStartCanJoin(t *testing.T) {
 		{"titled session", func(t *testing.T, h string) {
 			startupSQL(t, h, "graph.db", `INSERT INTO sessions(id,title,created_at,last_active_at) VALUES('sent','My work','now','now')`)
 		}},
+		{"posted message reference", func(t *testing.T, h string) {
+			startupSQL(t, h, "graph.db", `INSERT INTO message_refs(seq,session_id,ref_key) VALUES(1,'sent','ref')`)
+		}},
 		{"unknown file", func(t *testing.T, h string) { startupFile(t, h, "my-work", "keep") }},
 		{"unknown catalog filename", func(t *testing.T, h string) { startupFile(t, h, "model-catalog-my-notes.json", "keep my work") }},
 		{"unknown graph table", func(t *testing.T, h string) { startupSQL(t, h, "graph.db", `CREATE TABLE future_work (data TEXT)`) }},
