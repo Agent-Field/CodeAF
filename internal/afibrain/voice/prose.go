@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 )
@@ -126,7 +128,7 @@ func sentences(text string) []string {
 	var out []string
 	rest := strings.TrimSpace(text)
 	for rest != "" {
-		loc := sentenceEnd.FindStringIndex(rest)
+		loc := nextSentenceEnd(rest)
 		if loc == nil {
 			out = append(out, rest)
 			break
@@ -139,6 +141,42 @@ func sentences(text string) []string {
 		rest = strings.TrimSpace(rest[end:])
 	}
 	return out
+}
+
+// nextSentenceEnd finds the first end mark that ends a sentence. A period
+// after a lone capital letter is a person's initial ("Wren J. this week?"),
+// not the end of a sentence.
+func nextSentenceEnd(s string) []int {
+	off := 0
+	for {
+		loc := sentenceEnd.FindStringIndex(s[off:])
+		if loc == nil {
+			return nil
+		}
+		start, end := off+loc[0], off+loc[1]
+		if !isInitial(s, start) {
+			return []int{start, end}
+		}
+		off = end
+	}
+}
+
+// isInitial reports whether the mark at i is a single "." right after a lone
+// capital letter that starts a word.
+func isInitial(s string, i int) bool {
+	if i < 1 || i >= len(s) || s[i] != '.' || (i+1 < len(s) && strings.ContainsRune(".!?", rune(s[i+1]))) {
+		return false
+	}
+	r, size := utf8.DecodeLastRuneInString(s[:i])
+	if !unicode.IsUpper(r) {
+		return false
+	}
+	before := i - size
+	if before == 0 {
+		return true
+	}
+	p, _ := utf8.DecodeLastRuneInString(s[:before])
+	return unicode.IsSpace(p)
 }
 
 var questionFiller = map[string]bool{
@@ -157,6 +195,9 @@ func sameQuestion(a, b string) bool {
 	if namesDiffer(questionRefs(a), questionRefs(b)) {
 		return false
 	}
+	if objectsDiffer(a, b) {
+		return false
+	}
 	wa, wb := content(a), content(b)
 	if len(wa) == 0 || len(wb) == 0 {
 		return false
@@ -172,6 +213,46 @@ func sameQuestion(a, b string) bool {
 		short = len(wb)
 	}
 	return float64(n) >= 0.75*float64(short)
+}
+
+// objectsDiffer reports whether the two questions are about different
+// things: past the leading action word (where a rewording happens: "answer"
+// vs "reply"), each names a content word the other doesn't ("the agenda" vs
+// "the pre-read"). Numbers are left to the Ref check.
+func objectsDiffer(a, b string) bool {
+	oa, ob := objects(a), objects(b)
+	onlyA, onlyB := false, false
+	for w := range oa {
+		if !ob[w] {
+			onlyA = true
+		}
+	}
+	for w := range ob {
+		if !oa[w] {
+			onlyB = true
+		}
+	}
+	return onlyA && onlyB
+}
+
+// objects is a question's content words after its first one, without numbers.
+func objects(s string) map[string]bool {
+	out := map[string]bool{}
+	first := true
+	for _, w := range wordRe.FindAllString(normalize(s), -1) {
+		if stopwords[w] || questionFiller[w] {
+			continue
+		}
+		if first {
+			first = false
+			continue
+		}
+		if strings.IndexFunc(w, func(r rune) bool { return !unicode.IsDigit(r) }) < 0 {
+			continue
+		}
+		out[strings.TrimSuffix(w, "s")] = true
+	}
+	return out
 }
 
 func content(s string) map[string]bool {

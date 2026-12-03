@@ -111,6 +111,11 @@ func Invariants(r Run) []Violation {
 	for _, s := range prose(r) {
 		var asked []string
 		for _, a := range r.Asks {
+			// P2 is about one conversation: a thread's update is compared
+			// with that thread's questions only; a brief with all of them.
+			if s.ThreadID != "" && a.ThreadID != "" && a.ThreadID != s.ThreadID {
+				continue
+			}
 			if a.Question != "" && a.At.Before(s.At) {
 				asked = append(asked, a.Question)
 			}

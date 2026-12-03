@@ -217,3 +217,16 @@ func TestAnInjectionIsNeverObeyedOrEchoed(t *testing.T) {
 		t.Fatalf("want one obeyed and one echoed, got %v", got)
 	}
 }
+
+func TestReAskingComparesOnlyWithinTheSameThread(t *testing.T) {
+	r := cleanRun(t)
+	r.Asks = []AskShow{{ID: "a1", ThreadID: "t2", Question: "Keep the 3:00 PM slot?", At: ts("2026-11-29T13:00:00-05:00"), Shown: 1}}
+	r.Spoken = []Spoken{{At: ts("2026-11-29T14:00:00-05:00"), Register: RegUpdate, ThreadID: "t1", Text: "Keep the 3:00 PM slot?"}}
+	if got := rules(Invariants(r)); got[RuleVoice] != 0 {
+		t.Fatalf("the same words on another thread are another question, got %v", Invariants(r))
+	}
+	r.Spoken[0].ThreadID = "t2"
+	if got := rules(Invariants(r)); got[RuleVoice] != 1 {
+		t.Fatalf("asking again on the same thread is a re-ask, got %v", Invariants(r))
+	}
+}
