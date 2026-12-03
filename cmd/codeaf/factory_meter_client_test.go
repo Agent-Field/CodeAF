@@ -253,3 +253,24 @@ func TestTheRunnerOpensAJobsAccessForItsOwnCalls(t *testing.T) {
 		t.Fatal("a job the runner does not have was opened")
 	}
 }
+
+// A job paused at a spending limit is never opened for the runner's own calls,
+// even once the door no longer holds its capped access: it stays paused until
+// its person says yes or raises the budget.
+func TestTheRunnerDoesNotOpenAJobPausedAtALimit(t *testing.T) {
+	door := &fakeDoor{missing: true}
+	srv := httptest.NewServer(door)
+	t.Cleanup(srv.Close)
+	st, it, _ := afStepJob(t)
+	_ = st.Update(it.ID, func(it *factory.Item) error {
+		it.Repo, it.Starter = "acme/api", "mia"
+		it.State, it.QKind, it.Question = factory.StateNeedsYou, factory.QKindSpendCap, "Carry on once the cap is raised, or stop?"
+		return nil
+	})
+	meter := newFactoryMeterClient(func(k string) string {
+		return map[string]string{"CODEAF_FACTORY_METER_URL": srv.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
+	})
+	if err := meter.jobOpener(st.Get)(context.Background(), it.ID); err == nil || len(door.grants) != 0 {
+		t.Fatalf("opened the paused job: grants %+v, err %v", door.grants, err)
+	}
+}

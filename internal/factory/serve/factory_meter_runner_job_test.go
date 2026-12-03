@@ -106,3 +106,26 @@ func TestTheProviderFindsTheDoorAtItsPath(t *testing.T) {
 		t.Fatalf("provider.FactoryModelDoorPath = %q, the door answers at %q", provider.FactoryModelDoorPath, api.FactoryModelPath)
 	}
 }
+
+// The runner opening a job's access for its own calls never narrows or
+// reopens access the door already holds: a step's stays the node's, and a
+// paused job stays paused.
+func TestARunnerOnlyGrantLeavesALiveGrantAsItIs(t *testing.T) {
+	rg := newFactoryRig(t)
+	access := rg.grant(t, api.FactoryModelGrant{Job: 44, Repo: "acme/api", StartedBy: "abir", BudgetUSD: 0.05,
+		Services: []string{"swe-af", FactoryRunner}})
+	rg.grant(t, api.FactoryModelGrant{Job: 44, Repo: "acme/api", StartedBy: "abir", Services: []string{FactoryRunner}})
+	if w := rg.call(access.Token, 1); w.Code != http.StatusOK {
+		t.Fatalf("node call = %d %s", w.Code, w.Body)
+	}
+	if calls, _ := rg.st.FactoryJobCalls(44); len(calls) != 1 || calls[0].Service != "swe-af" {
+		t.Fatalf("job 44's calls = %+v, want the node's", calls)
+	}
+	if w := rg.call(access.Token, 1000); w.Code != http.StatusPaymentRequired {
+		t.Fatalf("over-budget call = %d %s", w.Code, w.Body)
+	}
+	rg.grant(t, api.FactoryModelGrant{Job: 44, Repo: "acme/api", StartedBy: "abir", Services: []string{FactoryRunner}})
+	if w := rg.runnerCall(44, 1); w.Code != http.StatusPaymentRequired {
+		t.Fatalf("runner call after a runner-only grant on the paused job = %d %s", w.Code, w.Body)
+	}
+}

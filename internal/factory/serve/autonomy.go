@@ -3,15 +3,14 @@ package serve
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"strings"
-	"time"
-
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
+	"net/http"
+	"strings"
+	"time"
 )
 
 func (h *Handler) setAutonomy(w http.ResponseWriter, r *http.Request, it factory.Item, mode string) {

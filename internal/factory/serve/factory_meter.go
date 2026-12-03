@@ -300,6 +300,9 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 	attr.service = service
 	if job > 0 {
 		g := st.grants[job]
+		if g == nil { // ended since the credential was checked
+			return attr, nil, factoryModelEnded
+		}
 		attr.grant, capped = g.FactoryModelGrant, g.capped
 		// A job's own access is carried by the node the step went to: its
 		// calls are that node's, which the runner copies into the job as what
@@ -895,6 +898,12 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 	expires := now.Add(factoryGrantTTL)
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	// The runner opening a job for its own calls alone never narrows or
+	// reopens access the door holds: a step's stays its node's, and a capped
+	// job stays paused until a step registers it again.
+	if held := st.grants[g.Job]; held != nil && now.Before(held.expires) && slices.Equal(g.Services, []string{FactoryRunner}) {
+		return api.FactoryModelAccess{Job: g.Job, ExpiresAt: held.expires.UTC().Format(time.RFC3339), BudgetUSD: held.BudgetUSD}, nil
+	}
 	if st.keep != nil {
 		body, _ := json.Marshal(g)
 		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body),

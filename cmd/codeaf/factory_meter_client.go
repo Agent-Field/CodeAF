@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // factoryMeterClient is the runner's side of the organization's Factory model
@@ -179,6 +182,9 @@ func (c *factoryMeterClient) jobOpener(lookup func(int) (factory.Item, error)) f
 		if err != nil {
 			return fmt.Errorf("factory job %d is not this runner's: %w", job, err)
 		}
+		if it.State == factory.StateNeedsYou && factory.QuestionKind(it) == factory.NeedsSpendingLimit {
+			return fmt.Errorf("factory job %d is paused at a spending limit", job)
+		}
 		grant := factoryMeterGrant(it, "", "")
 		grant.Services = []string{serve.FactoryRunner}
 		if err := c.do(ctx, http.MethodPost, api.FactoryModelAccessPath, grant, &api.FactoryModelAccess{}); err != nil {
@@ -276,4 +282,61 @@ func (c *factoryMeterClient) capClear(ctx context.Context, it factory.Item, stop
 		return factory.SpendCapStop{}, nil
 	}
 	return factory.SpendCapStop{Limit: state.Limit, Words: state.Words, QuoteUSD: stop.QuoteUSD}, nil
+}
+
+// factoryJobOpeners is the one opener the process hands the provider
+// ([provider.SetFactoryJobOpener]) for every runner worker it runs at once:
+// each worker adds the jobs it can open while it runs, and a job is opened by
+// the first worker that has it.
+var factoryJobOpeners struct {
+	mu   sync.Mutex
+	next int
+	open map[int]func(context.Context, int) (bool, error)
+}
+
+// addFactoryJobOpener adds a worker's opener: has says whether the job is the
+// worker's. The answer removes it when the worker stops.
+func addFactoryJobOpener(has func(int) bool, open func(context.Context, int) error) func() {
+	o := &factoryJobOpeners
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.open == nil {
+		o.open = map[int]func(context.Context, int) (bool, error){}
+	}
+	o.next++
+	key := o.next
+	o.open[key] = func(ctx context.Context, job int) (bool, error) {
+		if !has(job) {
+			return false, nil
+		}
+		return true, open(ctx, job)
+	}
+	if len(o.open) == 1 {
+		provider.SetFactoryJobOpener(openFactoryJob)
+	}
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		delete(o.open, key)
+		if len(o.open) == 0 {
+			provider.SetFactoryJobOpener(nil)
+		}
+	}
+}
+
+func openFactoryJob(ctx context.Context, job int) error {
+	o := &factoryJobOpeners
+	o.mu.Lock()
+	keys := slices.Sorted(maps.Keys(o.open))
+	opens := make([]func(context.Context, int) (bool, error), 0, len(keys))
+	for _, k := range keys {
+		opens = append(opens, o.open[k])
+	}
+	o.mu.Unlock()
+	for _, open := range opens {
+		if mine, err := open(ctx, job); mine {
+			return err
+		}
+	}
+	return fmt.Errorf("factory job %d is not this runner's", job)
 }
