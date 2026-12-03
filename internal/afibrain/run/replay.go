@@ -298,7 +298,7 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	st.SetClock(clock)
 
 	h := &replay{st: st, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{}, home: &replayHome{st: st, last: map[string]rowState{}}}
-	inner, closeFn, err := h.completer(cassette, opts.Real)
+	inner, closeFn, err := replayCompleter(st, lines, cassette, opts.Real, &h.m.RulesLeaks)
 	if err != nil {
 		return m, err
 	}
@@ -343,7 +343,6 @@ type replay struct {
 	m          Metrics
 	pingsByDay map[string]int
 	home       *replayHome
-	fixture    *fixtureCompleter
 }
 
 func (h *replay) step(ctx context.Context, r *Runner, now time.Time) error {
@@ -424,9 +423,43 @@ func (h *replay) answerAsk(ctx context.Context, l Line, now time.Time) error {
 	return nil
 }
 
-// completer picks the triage answers: a cassette file, a recording of the
-// real model, or the fixture's recorded answers.
-func (h *replay) completer(cassette string, real triage.Completer) (triage.Completer, func(), error) {
+// Replay is a fixture's sources and triage answers, wired the way RunReplay
+// wires them, for a host that runs the clock itself (CODEAF_AFI_REPLAY).
+type Replay struct {
+	Lines   []Line
+	Sources []ab.Source
+	// Completer answers triage: the cassette, or the fixture's recorded
+	// answers, with a recorded topic.match KEY translated to the open
+	// topic's id. It never calls a model.
+	Completer triage.Completer
+	// Close releases the cassette.
+	Close func()
+}
+
+// OpenReplay reads the fixture at path and wires its sources on clock and
+// its triage answers on st: the cassette when that file exists, else the
+// fixture's recorded answers (RunReplay's rules, without recording).
+func OpenReplay(st *store.Store, path, cassette string, clock func() time.Time) (Replay, error) {
+	lines, err := LoadLines(path)
+	if err != nil {
+		return Replay{}, err
+	}
+	var leaks int
+	comp, closeFn, err := replayCompleter(st, lines, cassette, nil, &leaks)
+	if err != nil {
+		return Replay{}, err
+	}
+	var sources []ab.Source
+	for _, s := range NewReplaySources(lines, clock) {
+		sources = append(sources, s)
+	}
+	return Replay{Lines: lines, Sources: sources, Completer: &keyMatch{st: st, inner: comp}, Close: closeFn}, nil
+}
+
+// replayCompleter picks the triage answers: a cassette file, a recording of
+// the real model, or the fixture's recorded answers (leaks counts model
+// calls for signals the rules must drop).
+func replayCompleter(st *store.Store, lines []Line, cassette string, real triage.Completer, leaks *int) (triage.Completer, func(), error) {
 	noop := func() {}
 	if cassette != "" {
 		if _, err := os.Stat(cassette); err == nil {
@@ -441,13 +474,13 @@ func (h *replay) completer(cassette string, real triage.Completer) (triage.Compl
 			return c, func() { _ = c.Close() }, nil
 		}
 	}
-	h.fixture = &fixtureCompleter{st: h.st, byExt: map[string]Line{}, leaks: &h.m.RulesLeaks}
-	for _, l := range h.lines {
+	f := &fixtureCompleter{st: st, byExt: map[string]Line{}, leaks: leaks}
+	for _, l := range lines {
 		if l.T == LineSignal {
-			h.fixture.byExt[l.Signal.Source+"\x00"+l.Signal.ExternalID+"\x00"+l.Signal.Version] = l
+			f.byExt[l.Signal.Source+"\x00"+l.Signal.ExternalID+"\x00"+l.Signal.Version] = l
 		}
 	}
-	return h.fixture, noop, nil
+	return f, noop, nil
 }
 
 // fixtureCompleter answers with the fixture's recorded triage for the
