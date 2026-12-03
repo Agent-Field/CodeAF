@@ -20,6 +20,11 @@ func ordersBackend(t *testing.T) (*appBackend, *appRecorder, *automation.Store) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	// THE APP'S ANSWERS ARE KEPT PROCESS-WIDE BY RUN ID, and every test's store
+	// numbers its runs from 1: a run another test answered here and never
+	// closed would read as answered in this app.
+	appOrderAnswered.Clear()
+	t.Cleanup(appOrderAnswered.Clear)
 	rec := newAppRecorder()
 	backend := newFakeBackend(rec, nil)
 	t.Cleanup(func() { backend.Close() })
