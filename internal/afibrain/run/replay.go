@@ -52,6 +52,11 @@ const (
 	ActDismiss = "dismiss"
 	// ActAcceptChannel says yes to the pending channel proposal named value.
 	ActAcceptChannel = "accept_channel"
+	// ActRenameChannel renames the line's channel to Value (the person's
+	// name wins and is learned); ActMoveThread moves the topic_key's open
+	// thread into the channel named Value (the move is learned).
+	ActRenameChannel = "rename_channel"
+	ActMoveThread    = "move_thread"
 )
 
 // Label is a signal's ground truth in the fixture.
@@ -81,6 +86,9 @@ type Line struct {
 	TopicKey string `json:"topic_key,omitempty"`
 	AskKind  string `json:"ask_kind,omitempty"`
 	Value    string `json:"value,omitempty"`
+	// Channel is the channel a rename_channel line renames (Value is the
+	// new name).
+	Channel string `json:"channel,omitempty"`
 	// check
 	Name   string         `json:"name,omitempty"`
 	Expect map[string]any `json:"expect,omitempty"`
@@ -424,7 +432,7 @@ func (h *replay) step(ctx context.Context, r *Runner, now time.Time) error {
 
 // user plays a scripted act through the brain's own acts: answer the
 // thread's open question, answer an open Ask by its kind, dismiss a thread,
-// or accept a channel proposal.
+// accept a channel proposal, rename a channel, or move a thread.
 func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	switch l.Act {
 	case ActAnswer:
@@ -434,6 +442,10 @@ func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 		return h.dismiss(store.WithAt(ctx, now), l)
 	case ActAcceptChannel:
 		return h.acceptChannel(store.WithAt(ctx, now), l)
+	case ActRenameChannel:
+		return h.renameChannel(store.WithAt(ctx, now), l)
+	case ActMoveThread:
+		return h.moveThread(store.WithAt(ctx, now), l)
 	default:
 		return nil // undo and seen leave nothing a replay measures
 	}
@@ -497,6 +509,42 @@ func (h *replay) dismiss(ctx context.Context, l Line) error {
 		return err
 	}
 	_, err = h.b.ThreadAct(ctx, replayScope, wire.ThreadActParams{ID: t.ID, Rev: t.Rev, Act: ActDismiss})
+	return err
+}
+
+// renameChannel renames the channel the line names through the brain's own
+// act. No such channel (never earned, or declined) is a no-op.
+func (h *replay) renameChannel(ctx context.Context, l Line) error {
+	c, err := h.st.FindChannelByName(ctx, replayScope, channelWord(l.Channel))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = h.b.ChannelAct(ctx, replayScope, wire.ChannelActParams{ID: c.ID, Rev: c.Rev, Act: "rename", Name: l.Value})
+	return err
+}
+
+// moveThread moves the open thread with the line's key into the channel
+// named by Value, through the brain's own act. Nothing open, or no such
+// channel, is a no-op.
+func (h *replay) moveThread(ctx context.Context, l Line) error {
+	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, err := h.st.FindChannelByName(ctx, replayScope, channelWord(l.Value))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = h.b.ThreadAct(ctx, replayScope, wire.ThreadActParams{ID: t.ID, Rev: t.Rev, Act: "move", Channel: c.ID})
 	return err
 }
 

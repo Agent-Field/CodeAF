@@ -19,18 +19,25 @@ def at(m, d, h, mi=0, y=2026, fold=0):
 
 
 def tri(kind, key, title, facts, needs=False, imp=1, q=None, opts=None, rec=None, deadline=None, expires=None,
-        next_=None, commit=None, conf=0.9, reopen=False, match=None, channel=None):
+        next_=None, commit=None, conf=0.9, reopen=False, match=None, channel=None, close=None, close_reason=None):
     """A recorded triage answer (the cassette), shaped like gen_dot_week.tri.
     facts: (slot, value, valid_to or None). channel: the proposed channel name
-    (an extra field; engines that don't read it ignore it)."""
+    (an extra field; engines that don't read it ignore it). close: "resolved"
+    when the model proposes this signal finishes the thread (close_reason says
+    why); the engine disposes, so a thread that still waits on you stays open.
+    A signal that does your step hands the next step on (as the Dot week's
+    spec mail does), since a close never drops a step of yours."""
     topic = {"key": key, "title": title, "match": match}
     if channel:
         topic["channel"] = channel
-    return {"kind": kind, "needs_you": needs, "noise": False, "importance": imp, "deadline": deadline, "expires": expires,
-            "commitment": commit, "topic": topic,
-            "facts": [dict(slot=s, value=v, **({"valid_to": vt} if vt else {}), confidence=conf) for s, v, vt in facts],
-            "question": q, "options": opts or [], "recommended": rec, "watch_ids": [], "reopen": reopen,
-            "next": next_, "confidence": conf}
+    out = {"kind": kind, "needs_you": needs, "noise": False, "importance": imp, "deadline": deadline, "expires": expires,
+           "commitment": commit, "topic": topic,
+           "facts": [dict(slot=s, value=v, **({"valid_to": vt} if vt else {}), confidence=conf) for s, v, vt in facts],
+           "question": q, "options": opts or [], "recommended": rec, "watch_ids": [], "reopen": reopen,
+           "next": next_, "confidence": conf}
+    if close:
+        out["close"], out["close_reason"] = close, close_reason
+    return out
 
 
 def noise_triage():

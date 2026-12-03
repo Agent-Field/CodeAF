@@ -44,6 +44,15 @@ func boolWeight(b bool) float64 {
 	return 0
 }
 
+// MovingWindow is how long fyi news (a post on an active thread) stays in
+// Today's Moving.
+const MovingWindow = 24 * time.Hour
+
+// Fresh reports whether the Topic's latest post is within MovingWindow.
+func Fresh(t ab.Topic, now time.Time) bool {
+	return t.LastPostAt != nil && now.Sub(*t.LastPostAt) < MovingWindow
+}
+
 // NeedsYou reports whether the Topic waits on the person.
 func NeedsYou(t ab.Topic) bool { return t.State == ab.StateWaitingYou || t.NeedsYou > 0 }
 

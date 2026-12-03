@@ -35,13 +35,15 @@ type CheckpointScore struct {
 	Recall    float64   `json:"recall"`
 	Missed    []string  `json:"missed,omitempty"` // needs-you keys not shown
 	Extra     []string  `json:"extra,omitempty"`  // needs-you rows the oracle didn't want (truth key, or id:<id> for noise)
-	StateMiss []string  `json:"stateMiss,omitempty"`
-	DotMiss   []string  `json:"dotMiss,omitempty"`
-	Channels  []string  `json:"channels,omitempty"` // what existed or was proposed
-	ChannelOK *bool     `json:"channelOk,omitempty"`
-	PlaceMiss []string  `json:"placeMiss,omitempty"`
-	Rows      int       `json:"rows"`
-	Calm      *bool     `json:"calm,omitempty"`
+	// StillOpenMissed are still_open keys not folded into Today's Still open.
+	StillOpenMissed []string `json:"stillOpenMissed,omitempty"`
+	StateMiss       []string `json:"stateMiss,omitempty"`
+	DotMiss         []string `json:"dotMiss,omitempty"`
+	Channels        []string `json:"channels,omitempty"` // what existed or was proposed
+	ChannelOK       *bool    `json:"channelOk,omitempty"`
+	PlaceMiss       []string `json:"placeMiss,omitempty"`
+	Rows            int      `json:"rows"`
+	Calm            *bool    `json:"calm,omitempty"`
 }
 
 // Scores is one run against its scenario's oracles.
@@ -52,7 +54,10 @@ type Scores struct {
 
 	NeedsYouPrecision float64 `json:"needsYouPrecision"`
 	NeedsYouRecall    float64 `json:"needsYouRecall"`
-	MustNotShow       int     `json:"mustNotShow"`
+	// StillOpenRecall: still_open keys found in Today's Still open (1 when
+	// no oracle lists any), micro-averaged.
+	StillOpenRecall float64 `json:"stillOpenRecall"`
+	MustNotShow     int     `json:"mustNotShow"`
 
 	PingPrecision float64 `json:"pingPrecision"`
 	Pings         int     `json:"pings"`
@@ -94,6 +99,8 @@ type Scores struct {
 //     takes the majority thread_truth of its signals); a truth key counts once,
 //     so a duplicated thread is an extra row. Precision is 1 with no rows,
 //     recall 1 with nothing wanted; the run's figures are micro-averaged.
+//   - still open: each oracle's still_open keys must be in Today's Still
+//     open (an aged Ask folds there, never back in Needs you); recall only.
 //   - ping precision: pings of ping_ok signals over all pings (1 with none).
 //   - clustering: pairwise over every signal with a truth or a thread.
 //   - state: each oracle thread's state, slots, superseded values and follows.
@@ -117,6 +124,7 @@ func Decisions(r Run) Scores {
 			byName[cp.Name] = i
 		}
 	}
+	var soTP, soWant int
 	var tp, pred, want, stateOK, stateN, dotOK, dotN, chOK, chN, plOK, plN, calmOK, calmN int
 	invented := map[string]bool{}
 	for _, o := range sc.Oracles {
@@ -149,6 +157,21 @@ func Decisions(r Run) Scores {
 		}
 		cs.Precision, cs.Recall = ratio(cs.TP, len(cp.Today.NeedsYou)), ratio(cs.TP, len(o.NeedsYou))
 		tp, pred, want = tp+cs.TP, pred+len(cp.Today.NeedsYou), want+len(o.NeedsYou)
+		// still open
+		folded := map[string]bool{}
+		for _, rw := range cp.Today.StillOpen {
+			if k := ix.truth(rw.ID); k != "" {
+				folded[k] = true
+			}
+		}
+		for _, k := range o.StillOpen {
+			soWant++
+			if folded[k] {
+				soTP++
+			} else {
+				cs.StillOpenMissed = append(cs.StillOpenMissed, k)
+			}
+		}
 		// must not show
 		rows := todayRows(cp.Today)
 		cs.Rows = len(rows)
@@ -247,6 +270,7 @@ func Decisions(r Run) Scores {
 		s.Checkpoints = append(s.Checkpoints, cs)
 	}
 	s.NeedsYouPrecision, s.NeedsYouRecall = ratio(tp, pred), ratio(tp, want)
+	s.StillOpenRecall = ratio(soTP, soWant)
 	s.StateAccuracy, s.DotAccuracy = ratio(stateOK, stateN), ratio(dotOK, dotN)
 	s.ChannelAccuracy, s.PlacementAccuracy, s.Calm = ratio(chOK, chN), ratio(plOK, plN), ratio(calmOK, calmN)
 	s.Invented = sortedKeys(invented)
@@ -297,6 +321,7 @@ func Gate(s Scores, vs []Violation) (bool, []string) {
 	}
 	below("needs-you precision", s.NeedsYouPrecision, GateNeedsYouPrecision)
 	below("needs-you recall", s.NeedsYouRecall, GateNeedsYouRecall)
+	below("still-open recall", s.StillOpenRecall, GateNeedsYouRecall)
 	below("ping precision", s.PingPrecision, GatePingPrecision)
 	below("clustering F1", s.ClusterF1, GateClusterF1)
 	below("state accuracy", s.StateAccuracy, GateState)

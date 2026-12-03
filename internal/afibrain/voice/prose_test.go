@@ -46,6 +46,11 @@ func TestLintProseKeepsTheHardRules(t *testing.T) {
 		{"reply may run long when asked", "", Reply, long, ProseContext{DetailAsked: true}},
 		{"no re-asking an answered question", "P2", Update, "Should I file the Uber expense under travel?", ProseContext{Asked: []string{"File the Uber expense under travel?"}}},
 		{"a new question is fine", "", Update, "Want me to book AC342?", ProseContext{Asked: []string{"File the Uber expense under travel?"}}},
+		{"a different person is a different question", "", Update, "Set up a first call with Lena?", ProseContext{Asked: []string{"Set up a first call with Priya?"}}},
+		{"a different invoice is a different question", "", Update, "Pay Brightline invoice BL-2304 (US$310.00)?", ProseContext{Asked: []string{"Pay Brightline invoice BL-2291 (US$1,240.00)?"}}},
+		{"a different handle is a different question", "", Update, "Ask @sam to pick up Kai?", ProseContext{Asked: []string{"Ask @dana to pick up Kai?"}}},
+		{"the same invoice asked again is a re-ask", "P2", Update, "Should I pay Brightline invoice BL-2291 now?", ProseContext{Asked: []string{"Pay Brightline invoice BL-2291 (US$1,240.00)?"}}},
+		{"the same person asked again is a re-ask", "P2", Update, "Should I set up a first call with Priya?", ProseContext{Asked: []string{"Set up a first call with Priya?"}}},
 		{"no saying the same thing twice", "P3", Brief, "The refund is with Air Canada. Nothing else moved. The refund is with Air Canada.", ProseContext{}},
 	}
 	for _, c := range cases {

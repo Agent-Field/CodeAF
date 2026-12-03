@@ -64,7 +64,7 @@ A signal's **id** in the eval is its `externalId`. Versions and duplicates share
 |---|---|
 | `needs_you` | thread keys that belong in Today's Needs you (scored: precision and recall) |
 | `moving` | thread keys that belong in Moving (used for calm and for judge matching) |
-| `still_open` | optional: keys folded into Still open |
+| `still_open` | optional: keys folded into Still open (an Ask unanswered for 24 h). Scored: still-open recall. The brain-like and adversarial generators derive `needs_you` and `still_open` from one event truth at the oracle's time (`truth_at`) |
 | `must_not_show` | keys that must not be on Today at all; `signal:<id>` means "the thread that signal landed in" (phishing, pager noise) |
 | `ping_ok` | signal ids allowed to ping (the union over all oracles is the scenario's interrupt-worthy set) |
 | `channels` | the channel names that exist or are proposed at that moment; an absent field skips the check |

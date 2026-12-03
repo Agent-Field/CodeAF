@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"strings"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 )
@@ -65,6 +66,9 @@ type ResultTopic struct {
 	Key   string  `json:"key"`
 	Title string  `json:"title"`
 	Match *string `json:"match"`
+	// Channel is the case's one-word area from the starter channel names
+	// (hiring, health, customers…), optional.
+	Channel string `json:"channel,omitempty"`
 }
 
 // ResultFact is one proposed slot value.
@@ -110,6 +114,8 @@ func Schema(reg *ab.Registry) json.RawMessage {
 					"key":   str,
 					"title": map[string]any{"type": "string", "description": "noun phrase, at most 6 words"},
 					"match": map[string]any{"type": []string{"string", "null"}, "description": "id of an open topic this updates, or null"},
+					"channel": map[string]any{"type": "string",
+						"description": "the case's area, one word from: " + strings.Join(ab.StarterChannels, ", ") + "; omit when none fits"},
 				},
 			},
 			"facts": map[string]any{

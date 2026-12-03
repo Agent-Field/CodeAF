@@ -54,7 +54,11 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		if t.Channel != "" {
 			continue
 		}
-		unplaced = append(unplaced, channels.UnplacedThread{ID: t.ID, Kind: t.Kind, Area: ab.KindArea[t.Kind], At: t.CreatedAt})
+		a, err := p.threadArea(ctx, t)
+		if err != nil {
+			return err
+		}
+		unplaced = append(unplaced, channels.UnplacedThread{ID: t.ID, Kind: t.Kind, Area: a, At: t.CreatedAt})
 		byID[t.ID] = t
 	}
 	if len(unplaced) < ab.ChannelEarnAfter {

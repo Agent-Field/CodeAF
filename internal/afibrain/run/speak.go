@@ -43,12 +43,20 @@ func proseContext(ctx context.Context, st *store.Store, scope ab.Scope, topicID 
 	return pc, nil
 }
 
-// leadIn is home.LeadIn when it passes the lint, else a plain line that
-// names no value at all.
-func (p *pass) leadIn(ctx context.Context, t ab.Topic, change home.Change) (string, error) {
+// leadIn is the recall line when the signal connects to an open promise on
+// the thread, else home.LeadIn, when it passes the lint; else a plain line
+// that names no value at all.
+func (p *pass) leadIn(ctx context.Context, t ab.Topic, change home.Change, sigID string) (string, error) {
 	pc, err := proseContext(ctx, p.r.d.Store, p.scope, t.ID)
 	if err != nil {
 		return "", err
+	}
+	recall, err := p.recall(ctx, t, change, sigID)
+	if err != nil {
+		return "", err
+	}
+	if speakable(recall, pc) {
+		return recall, nil
 	}
 	if lead := home.LeadIn(t, change); speakable(lead, pc) {
 		return lead, nil
@@ -57,6 +65,47 @@ func (p *pass) leadIn(ctx context.Context, t ab.Topic, change home.Change) (stri
 		return "One of your threads needs you:", nil
 	}
 	return "An update on one of your threads:", nil
+}
+
+// recall names the open promise a later signal on the thread connects to,
+// with its due date ("You promised @nadia the Q1 partner deck by Fri 4 Dec;
+// it needs you now:"). "" when the thread holds no open promise from another
+// signal.
+func (p *pass) recall(ctx context.Context, t ab.Topic, change home.Change, sigID string) (string, error) {
+	open, err := p.r.d.Store.OpenCommitments(ctx, p.scope, store.CommitmentFilter{})
+	if err != nil {
+		return "", err
+	}
+	for _, c := range open {
+		if c.TopicID != t.ID || c.SourceSignal == sigID {
+			continue
+		}
+		var line string
+		switch {
+		case c.By == ab.OwnerMe:
+			line = "You promised " + who(c.To) + " " + c.What
+		case c.To == ab.OwnerMe:
+			line = who(c.By) + " promised you " + c.What
+		default:
+			continue
+		}
+		if c.DueAt != nil {
+			line += " by " + c.DueAt.In(p.r.d.Loc).Format("Mon 2 Jan")
+		}
+		if change.NeedsYouNow || t.State == ab.StateWaitingYou {
+			return line + "; it needs you now:", nil
+		}
+		return line + "; here's the latest:", nil
+	}
+	return "", nil
+}
+
+// who is a commitment party as spoken: a handle, else "you" for me.
+func who(ref string) string {
+	if ref == ab.OwnerMe {
+		return "you"
+	}
+	return ref
 }
 
 // postItem is the item Afi posts on a thread when its text passes the lint,

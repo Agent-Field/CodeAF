@@ -115,6 +115,7 @@ func (r *Runner) Step(ctx context.Context, scope ab.Scope, now time.Time) (wire.
 	if !scope.Valid() {
 		return res, ab.ErrScopeWall
 	}
+	now = now.In(r.d.Loc) // "today" and the step lookahead are the person's days
 	ctx = store.WithAt(ctx, now)
 	p := r.pass(scope, now, r.dayBudget(now), false)
 	for _, src := range r.d.Sources {

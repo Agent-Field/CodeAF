@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/home"
+	"github.com/Agent-Field/codeaf/internal/afibrain/memory"
 	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
@@ -127,6 +129,13 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		return err
 	}
 	up := update(d, sig, place.ChannelID, at)
+	switch newer, err := r.d.Store.NewerVersion(ctx, p.scope, sig); {
+	case err == nil:
+		staleVersion(&up, newer)
+		d.Notes = append(d.Notes, "older version "+sig.Version+" after "+newer.Version+": its facts go to history")
+	case !errors.Is(err, store.ErrNotFound):
+		return err
+	}
 	applied, err := r.d.Topics.Apply(ctx, p.scope, up)
 	if errors.Is(err, store.ErrStale) {
 		applied, err = r.d.Topics.Apply(ctx, p.scope, up)
@@ -137,6 +146,28 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	t := applied.Topic
 	if applied.CloseRefused != "" {
 		d.Notes = append(d.Notes, "close kept open: "+applied.CloseRefused)
+	}
+	if err := p.commitments(store.WithAt(ctx, at), d, sig, applied); err != nil {
+		return err
+	}
+	quiet := false
+	if applied.Created && learnable(d) {
+		if quiet, err = memory.Quieted(ctx, r.d.Store, p.scope, t.Kind, sig.Actors, at); err != nil {
+			return err
+		}
+	}
+	if quiet {
+		// You dismissed this kind from this sender enough to teach Afi: file
+		// it silently, folded, with no post and no home row.
+		if t, err = r.d.Store.UpdateTopic(store.WithAt(ctx, at), p.scope, t.ID, t.Rev, func(x *ab.Topic) error {
+			x.State = ab.StateDismissed
+			return nil
+		}); err != nil {
+			return err
+		}
+		d.Notes = append(d.Notes, "filed quietly: you dismissed this kind from this sender before")
+		p.res.Created++
+		return r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID)
 	}
 	if err := r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID); err != nil {
 		return err
@@ -175,6 +206,53 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 			Confidence: f.Confidence, Signal: sig.ID, Origin: ab.OriginInferred})
 	}
 	return u
+}
+
+// learnable reports whether a new thread may be filed quietly by a learned
+// dismissal: never one that needs you, asks, or matters.
+func learnable(d triage.Disposed) bool {
+	return !d.NeedsYou && d.Question == "" && d.Importance < ab.ImportanceHigh && d.Deadline == nil
+}
+
+// commitments keeps the ledger: a promise triage read is recorded on its
+// thread, and a thread the signal resolved closes its open promises.
+func (p *pass) commitments(ctx context.Context, d triage.Disposed, sig ab.Signal, a topics.Applied) error {
+	st := p.r.d.Store
+	if c := d.Commitment; c != nil {
+		if _, err := st.AddCommitment(ctx, p.scope, store.CommitmentInput{By: c.By, To: c.To, What: c.What, DueAt: c.Due,
+			Signal: sig.ID, TopicID: a.Topic.ID}); err != nil {
+			return err
+		}
+	}
+	if !a.Resolved {
+		return nil
+	}
+	open, err := st.OpenCommitments(ctx, p.scope, store.CommitmentFilter{})
+	if err != nil {
+		return err
+	}
+	for _, c := range open {
+		if c.TopicID != a.Topic.ID {
+			continue
+		}
+		if _, err := st.UpdateCommitment(ctx, p.scope, c.ID, c.Rev, store.CommitmentPatch{Status: store.CommitmentDone}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// staleVersion dates an out-of-order version's facts before the newer
+// version Afi already holds, so they land in history and never supersede it
+// (bi-temporal: what was true earlier never replaces what is true now).
+func staleVersion(u *topics.Update, newer ab.Signal) {
+	before := newer.OccurredAt.Add(-time.Millisecond)
+	for i := range u.Facts {
+		if vf := u.Facts[i].ValidFrom; vf == nil || vf.After(before) {
+			b := before
+			u.Facts[i].ValidFrom = &b
+		}
+	}
 }
 
 // posts writes the thread's stream: one "new" post when it opened, else one
@@ -302,8 +380,33 @@ func (p *pass) place(ctx context.Context, d triage.Disposed, sig ab.Signal) (cha
 	if err := p.loadChannels(ctx); err != nil {
 		return channels.Placement{}, err
 	}
-	info := channels.ThreadInfo{Kind: d.Kind, Title: d.Topic.Title, Actors: actorAddresses(sig.Actors), Area: ab.KindArea[d.Kind]}
+	info := channels.ThreadInfo{Kind: d.Kind, Title: d.Topic.Title, Actors: actorAddresses(sig.Actors), Area: area(d.Topic.Channel, d.Kind)}
 	return channels.Place(info, p.chans, p.moves, ""), nil
+}
+
+// area is a thread's area: triage's proposed starter name, else its kind's
+// default area ("" for a generic thread triage gave none).
+func area(proposed string, kind ab.Kind) string {
+	if a := ab.ChannelName(proposed); ab.IsStarter(a) {
+		return a
+	}
+	return ab.KindArea[kind]
+}
+
+// threadArea is the area triage last proposed for a thread's signals, else
+// its kind's default area.
+func (p *pass) threadArea(ctx context.Context, t ab.Topic) (string, error) {
+	raws, err := p.r.d.Store.ThreadTriages(ctx, p.scope, t.ID)
+	if err != nil {
+		return "", err
+	}
+	for i := len(raws) - 1; i >= 0; i-- {
+		var d triage.Disposed
+		if json.Unmarshal(raws[i], &d) == nil && d.Topic.Channel != "" {
+			return area(d.Topic.Channel, t.Kind), nil
+		}
+	}
+	return ab.KindArea[t.Kind], nil
 }
 
 // loadChannels reads the channels with their recent kinds and actors, and
@@ -402,7 +505,11 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	if !home.Enters(change, t, discussed, v.Outcome) {
 		return nil
 	}
-	lead, err := p.leadIn(ctx, t, change)
+	sigID := ""
+	if sig, ok := PingSignal(ctx); ok {
+		sigID = sig.ID
+	}
+	lead, err := p.leadIn(ctx, t, change, sigID)
 	if err != nil {
 		return err
 	}

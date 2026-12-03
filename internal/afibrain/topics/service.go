@@ -176,7 +176,12 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 			x.Importance = imp
 		}
 		x.Sources = mergeLinks(x.Sources, u.Links)
-		x.State = store.DeriveState(x.Kind, u.NeedsYou || x.NeedsYou > 0, x.Next, now)
+		// Triage's "needs you" waits for the step's moment like the step
+		// itself, when Sweep will bring it back then (a step of yours); an
+		// appointment's prep has nothing to bring it back, so it is never
+		// deferred. An open Ask always needs you.
+		flagged := u.NeedsYou && !(store.Later(x.Kind, x.Next, now) && store.YourStep(x.Kind, x.Next))
+		x.State = store.DeriveState(x.Kind, flagged || x.NeedsYou > 0, x.Next, now)
 		if u.Resolve {
 			if why := waitsOnYou(*x); why != "" {
 				out.CloseRefused = why

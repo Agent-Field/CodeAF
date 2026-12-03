@@ -223,7 +223,7 @@ func (p *pass) closingRows(ctx context.Context, now time.Time) error {
 		if !t.State.Open() || !topics.NeedsYou(t) {
 			continue
 		}
-		lead, err := p.leadIn(ctx, t, home.Change{NeedsYouNow: true})
+		lead, err := p.leadIn(ctx, t, home.Change{NeedsYouNow: true}, "")
 		if err != nil {
 			return err
 		}

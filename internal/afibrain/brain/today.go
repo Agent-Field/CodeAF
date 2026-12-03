@@ -22,7 +22,7 @@ func (b *Brain) Today(ctx context.Context, scope ab.Scope) (wire.Today, error) {
 	if err != nil {
 		return wire.Today{}, err
 	}
-	v, err := b.topics.Today(ctx, scope, k.now)
+	v, err := b.topics.Today(ctx, scope, k.now.In(k.loc))
 	if err != nil {
 		return wire.Today{}, err
 	}

@@ -50,6 +50,8 @@ type Promise struct {
 // TopicProposal is the disposed topic: Match is empty unless proven.
 type TopicProposal struct {
 	Key, Title, Match string
+	// Channel is the proposed area, a starter channel name, or "".
+	Channel string
 }
 
 // Fact is a disposed slot value.
@@ -174,6 +176,11 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		Reopen:     r.Reopen,
 		Confidence: clamp01(r.Confidence),
 		Topic:      TopicProposal{Key: strings.TrimSpace(r.Topic.Key), Title: oneLine(r.Topic.Title)},
+	}
+	if c := ab.ChannelName(r.Topic.Channel); ab.IsStarter(c) {
+		d.Topic.Channel = c
+	} else if strings.TrimSpace(r.Topic.Channel) != "" {
+		d.Notes = append(d.Notes, fmt.Sprintf("channel %q is not a starter area; cleared", r.Topic.Channel))
 	}
 	switch kind := ab.Kind(strings.TrimSpace(r.Kind)); {
 	case kind == KindNoise:
