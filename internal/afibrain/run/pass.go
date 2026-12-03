@@ -559,7 +559,7 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	}
 	inFocus := r.d.InFocus != nil && r.d.InFocus(now)
 	v := policy.Decide(policy.Proposal{TopicID: t.ID, ActionType: ActionThreadUpdate, Certainty: d.Confidence, Impact: impact,
-		Reversibility: ab.ReversibleEasy, TimeCritical: change.TimeCritical, DeadlineAt: t.DeadlineAt, Importance: t.Importance},
+		Reversibility: ab.ReversibleEasy, TimeCritical: change.TimeCritical, DeadlineAt: actBy(t, now), Importance: t.Importance},
 		policy.Context{Now: now, PingsToday: pings, QuietHours: r.d.QuietHours, Location: r.d.Loc, InFocusOrMeeting: inFocus,
 			Muted: t.Muted, Policies: rules, NaturalMoments: r.d.Moments})
 	if !home.Enters(change, t, discussed, v.Outcome) {
@@ -613,16 +613,34 @@ func (p *pass) rules(ctx context.Context) ([]policy.Rule, error) {
 	return out, nil
 }
 
+// actBy is when acting on the thread stops helping: its deadline, else the
+// earliest time still ahead among its dated time slots (a departure, a
+// start), whether or not the model named a deadline.
+func actBy(t ab.Topic, now time.Time) *time.Time {
+	if t.DeadlineAt != nil {
+		return t.DeadlineAt
+	}
+	var by *time.Time
+	for _, f := range t.Facts {
+		if f.Current() && f.ValidTo != nil && f.ValidTo.After(now) && kinds.TimeSlot(t.Kind, f.Slot) && (by == nil || f.ValidTo.Before(*by)) {
+			v := *f.ValidTo
+			by = &v
+		}
+	}
+	return by
+}
+
 // timeCritical: the deadline is within the ping window, or it is a same-day
 // travel disruption (a critical travel thread that needs you, due today).
 func timeCritical(t ab.Topic, now time.Time, loc *time.Location) bool {
-	if t.DeadlineAt == nil || !t.DeadlineAt.After(now) {
+	by := actBy(t, now)
+	if by == nil || !by.After(now) {
 		return false
 	}
-	if t.DeadlineAt.Sub(now) <= policy.PingWindow {
+	if by.Sub(now) <= policy.PingWindow {
 		return true
 	}
-	y1, m1, d1 := t.DeadlineAt.In(loc).Date()
+	y1, m1, d1 := by.In(loc).Date()
 	y2, m2, d2 := now.In(loc).Date()
 	sameDay := y1 == y2 && m1 == m2 && d1 == d2
 	return sameDay && t.Kind == ab.KindTravel && t.Importance >= ab.ImportanceCritical && topics.NeedsYou(t)

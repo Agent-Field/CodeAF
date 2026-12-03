@@ -26,3 +26,17 @@ func TestOneBookingIsOneCaseWhateverItsKeys(t *testing.T) {
 		t.Fatalf("status %+v", f)
 	}
 }
+
+// A start time is a deadline whether or not the model named one: a question
+// about a meeting that starts within the ping window pings, with no
+// deadline in the answer, because the meeting's start slot dates the case.
+func TestADatedStartIsTheDeadlineWhenTheModelNamesNone(t *testing.T) {
+	g := newRig(t)
+	g.model.answers["Room changed"] = `{"kind":"meeting_prep","importance":2,"needs_you":true,"topic":{"key":"review-q4","title":"Quarterly review","match":null},
+"facts":[{"slot":"start_at","value":"2026-11-23T13:00:00-05:00","confidence":0.9}],
+"question":"The review moved rooms and the deck is missing. Send it now?","options":["Send the deck","Present without it"],"confidence":0.9}`
+	g.src.push(mail("m-room", "Room changed for the review", "Deck missing; starts at 1 PM.", nil, g.now))
+	if res := g.step(); res.Pings != 1 {
+		t.Fatalf("step = %+v, want the start within the hour to ping", res)
+	}
+}
