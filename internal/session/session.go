@@ -2743,6 +2743,12 @@ type Config struct {
 	usageLedger string
 	receipts    *receiptTracker
 
+	// knowledgeClock is the capture watch's two intervals. Zero is the product's
+	// [knowledgeSafetyTick] and [knowledgeCatchUp]; no surface sets it. A test sets
+	// it on its own agent, so asking in milliseconds what the product decides in
+	// seconds touches no other test's watch.
+	knowledgeClock knowledgeClock
+
 	// rootSession is the CONVERSATION every dollar this agent spends belongs to,
 	// and it is empty in a conversation — where the agent's own journal already
 	// names it — and set on every agent built for a piece of work, however deep

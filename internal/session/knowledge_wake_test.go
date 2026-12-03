@@ -38,6 +38,16 @@ func TestKnowledgeCaptureFollowsTheChatsOwnWrites(t *testing.T) {
 	waitForKnowledgePending(t, vault, 2, time.Second)
 }
 
+// fastKnowledgeClock is the capture watch at a fifth of the product's
+// intervals, set on one agent's config; the ratios the idle tests assert hold.
+var fastKnowledgeClock = knowledgeClock{safety: knowledgeSafetyTick / 5, catchUp: knowledgeCatchUp / 5}
+
+// fastConsentChat is [consentChat] whose capture watch runs on [fastKnowledgeClock].
+func fastConsentChat(t *testing.T, profile string) *Agent {
+	t.Helper()
+	return consentChatWith(t, profile, func(c *Config) { c.knowledgeClock = fastKnowledgeClock })
+}
+
 func TestAnIdleChatsCaptureRunsOnlyTheSafetyTick(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		name := "capture off"
@@ -45,7 +55,7 @@ func TestAnIdleChatsCaptureRunsOnlyTheSafetyTick(t *testing.T) {
 			name = "capture on"
 		}
 		t.Run(name, func(t *testing.T) {
-			agent := consentChat(t, t.TempDir())
+			agent := fastConsentChat(t, t.TempDir())
 			path := agent.file.journalName()
 			var scans atomic.Int64
 			hook := func(scanned string) {
@@ -64,12 +74,16 @@ func TestAnIdleChatsCaptureRunsOnlyTheSafetyTick(t *testing.T) {
 			if enabled {
 				waitForKnowledgePending(t, agent.Knowledge(), 2, 2*time.Second)
 			}
-			// Let the completed turn's catch-up finish before measuring idle scans.
-			time.Sleep(2200 * time.Millisecond)
+			// Let the completed turn's catch-up finish before measuring idle scans:
+			// two trailing looks and a second of room for a loaded machine.
+			settle := 2*fastKnowledgeClock.catchUp + time.Second
+			time.Sleep(settle)
 			scans.Store(0)
-			time.Sleep(6 * time.Second)
+			// A window of one safety tick and a fifth: at most two ticks land in it.
+			window := fastKnowledgeClock.safety * 6 / 5
+			time.Sleep(window)
 			count := scans.Load()
-			t.Logf("idle chat (%s): %d scans in 6s", name, count)
+			t.Logf("idle chat (%s): %d scans in %s", name, count, window)
 			if count > 2 {
 				t.Fatalf("idle chat scanned %d times; want <= 2", count)
 			}
@@ -111,7 +125,7 @@ func TestKnowledgeCapturesAnotherWritersLinesWithinTheSafetyTick(t *testing.T) {
 // a desk. A look whose last read reached the end of a journal that has not
 // changed since finds nothing whatever consent says, so it reads nothing.
 func TestAnIdleChatsSafetyTickDoesNotReadAJournalThatHasNotMoved(t *testing.T) {
-	agent := consentChat(t, t.TempDir())
+	agent := fastConsentChat(t, t.TempDir())
 	path := agent.file.journalName()
 	var reads atomic.Int64
 	hook := func(read string) {
@@ -127,9 +141,9 @@ func TestAnIdleChatsSafetyTickDoesNotReadAJournalThatHasNotMoved(t *testing.T) {
 	collect(t, mustSubmit(t, agent, "Explain how the queue keeps work durable"))
 	waitForKnowledgePending(t, agent.Knowledge(), 2, 2*time.Second)
 	// Let the completed turn's catch-up finish before measuring idle reads.
-	time.Sleep(2200 * time.Millisecond)
+	time.Sleep(2*fastKnowledgeClock.catchUp + time.Second)
 	reads.Store(0)
-	time.Sleep(knowledgeSafetyTick + time.Second)
+	time.Sleep(fastKnowledgeClock.safety + time.Second)
 	if count := reads.Load(); count != 0 {
 		t.Fatalf("an idle chat read its unchanged journal %d times in a safety tick; want none", count)
 	}
