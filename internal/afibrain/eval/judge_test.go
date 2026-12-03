@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -37,6 +38,18 @@ func (f *fakeJudge) Judge(_ context.Context, req JudgeRequest) (string, string, 
 		served = testJudgeConfig.Model
 	}
 	return f.answer(req), served, 0.001, nil
+}
+
+// servedNone answers without naming the model that served it, and an
+// empty answer as the router does: ErrJudgeAnswer.
+type servedNone struct{ f *fakeJudge }
+
+func (s *servedNone) Judge(ctx context.Context, req JudgeRequest) (string, string, float64, error) {
+	text, _, cost, err := s.f.Judge(ctx, req)
+	if err == nil && text == "" {
+		err = fmt.Errorf("%w: empty answer", ErrJudgeAnswer)
+	}
+	return text, "", cost, err
 }
 
 func checkpointAnswer(JudgeRequest) string {
@@ -285,6 +298,11 @@ func TestAnUnusableAnswerIsSkippedAndRecorded(t *testing.T) {
 	bad := &fakeJudge{served: "vendor/other", answer: func(JudgeRequest) string { return "" }}
 	if _, err := RunJudge(context.Background(), mustJudge(t, bad, 9), nil, cleanRun(t)); !errors.Is(err, ErrJudgeModelMismatch) {
 		t.Fatalf("an unusable answer from another model: %v", err)
+	}
+	anon := &fakeJudge{answer: func(JudgeRequest) string { return "" }}
+	anonymous := mustJudge(t, &servedNone{anon}, 9)
+	if _, err := RunJudge(context.Background(), anonymous, nil, cleanRun(t)); !errors.Is(err, ErrJudgeModelMismatch) {
+		t.Fatalf("an unusable answer that names no model: %v", err)
 	}
 }
 

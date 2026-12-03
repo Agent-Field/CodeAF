@@ -223,6 +223,23 @@ func TestJudgeQuotePricesEveryCallAndMakesNone(t *testing.T) {
 	}
 }
 
+// A quote makes no paid call, so it refuses -live-triage (whose triage
+// calls are paid), and a quote that stops early is not a price: it fails.
+func TestAQuoteMakesNoPaidCallAndAPartialQuoteFails(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run(append([]string{"-scenario", scenario, "-out", t.TempDir(), "-judge-quote", "-live-triage"}, liveFlags...), &out, &errb); code != 2 {
+		t.Fatalf("quote with -live-triage: code %d stderr %q", code, errb.String())
+	}
+	RunFunc = replayRun
+	defer func() { RunFunc = nil }()
+	out.Reset()
+	errb.Reset()
+	code := run(append([]string{"-scenario", scenario, "-out", t.TempDir(), "-judge-quote", "-spend-cap", "0.0001"}, liveFlags...), &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), "spend cap") {
+		t.Fatalf("a quote stopped by the cap: code %d stdout %q stderr %q", code, out.String(), errb.String())
+	}
+}
+
 // -spend-cap stops the judge and the baseline before a call whose quote
 // would pass it: what was spent stays under the cap.
 func TestTheSpendCapStopsBeforeACallThatWouldPassIt(t *testing.T) {

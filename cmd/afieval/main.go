@@ -170,6 +170,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		switch {
+		case *quote && *liveTriage:
+			fmt.Fprintln(stderr, "afieval: -judge-quote makes no paid call, and -live-triage calls Afi's model; nothing was run.")
+			return 2
 		case *quote:
 			judge, base = quoteJudge{cfg: cfg}, quoteText{rates: rates}
 		case JudgeCompleter == nil:
@@ -286,7 +289,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if spent != nil {
 		q := Quote{JudgeModel: cfg.Model, JudgeCalls: spent.judgeCalls, JudgeUSD: spent.judgeUSD,
 			BaselineModel: rates.Model, BaselineCalls: spent.baselineCalls, BaselineUSD: spent.baselineUSD}
-		if *quote {
+		if *quote && stop == nil {
 			fmt.Fprintln(stdout, q.line())
 			if err := writeQuote(dir, q); err != nil {
 				fmt.Fprintln(stderr, "afieval:", err)

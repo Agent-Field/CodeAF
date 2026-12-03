@@ -144,11 +144,13 @@ func (j routerJudge) Judge(ctx context.Context, req eval.JudgeRequest) (string, 
 		return "", "", 0, j.scrub(err)
 	}
 	if resp.StatusCode >= 300 {
-		snippet := string(out)
+		// Scrub the whole body before cutting it, so a key the cut would
+		// split is still removed whole.
+		snippet := j.scrub(errors.New(string(out))).Error()
 		if len(snippet) > 400 {
 			snippet = snippet[:400]
 		}
-		return "", "", 0, j.scrub(fmt.Errorf("judge: HTTP %d: %s", resp.StatusCode, snippet))
+		return "", "", 0, fmt.Errorf("judge: HTTP %d: %s", resp.StatusCode, snippet)
 	}
 	var r struct {
 		Model   string `json:"model"`

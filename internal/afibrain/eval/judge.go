@@ -177,14 +177,16 @@ func (j *Judge) call(ctx context.Context, key, system, user string, schema json.
 	call := JudgeCall{Key: key, ServedModel: served, QuoteUSD: quote, CostUSD: cost}
 	j.spent += cost
 	j.Calls = append(j.Calls, call)
-	if served != "" && served != j.Model {
-		return call, fmt.Errorf("%w: %s asked for %s, served %q", ErrJudgeModelMismatch, key, j.Model, served)
-	}
-	if err != nil {
+	// An answer, usable or not, is verified: only a call that brought no
+	// answer at all (a transport or HTTP error) names no model.
+	if err != nil && !errors.Is(err, ErrJudgeAnswer) {
 		return call, err
 	}
 	if served != j.Model {
 		return call, fmt.Errorf("%w: %s asked for %s, served %q", ErrJudgeModelMismatch, key, j.Model, served)
+	}
+	if err != nil {
+		return call, err
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), out); err != nil {
 		return call, fmt.Errorf("%w: judge %s: %v", ErrJudgeAnswer, key, err)

@@ -435,7 +435,7 @@ func nextOwner(raw string) (string, bool) {
 		return o, true
 	}
 	h, ok := strings.CutPrefix(o, "@")
-	// A party named as written ("@Air Canada") is the same handle.
+	// A party named as written ("@Pine Street Dental") is the same handle.
 	h = strings.Join(strings.Fields(h), "-")
 	o = "@" + h
 	if !ok || h == "" || len(h) > 64 {
