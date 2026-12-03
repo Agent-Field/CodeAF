@@ -20,6 +20,12 @@ const StepMarkerEnv = "CODEAF_FACTORY_STEP"
 // JobMarkerEnv tags the processes of every step in one local drive.
 const JobMarkerEnv = "CODEAF_FACTORY_JOB"
 
+// CommandMarkerEnv tags the processes of one shell command run under a hard
+// limit (bare's WithCommandLimit), so the limit can end a child that left the
+// command's process group, as a browser launcher or a daemonizing script does,
+// and not only the group.
+const CommandMarkerEnv = "CODEAF_COMMAND"
+
 // NewMarker is a value no other step holds.
 func NewMarker() string {
 	var b [16]byte
