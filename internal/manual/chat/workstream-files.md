@@ -102,6 +102,8 @@ A resolved thread takes no more replies. A reply to one is refused with `This co
 
 A comment on a picture try that its author has neither shared nor used is that author's alone: nobody else reads it, is told of it or can reply to it.
 
+When Afi takes a canvas's unread comments it is given each one once. A comment hidden from the person it is answering stays unread for whoever is shown it, and one already given to Afi is not given again, whoever asks.
+
 ## New sheet Canvas follows the organization window
 
 Choosing Canvas in the New sheet follows the window you are in. In an organization window it makes a blank canvas on that organization's server and opens it there; it does not open a Personal draft on this laptop. Personal keeps its draft flow. To make a canvas inside a particular workstream, use that workstream's Files › New › Canvas.
