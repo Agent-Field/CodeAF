@@ -139,6 +139,14 @@ func TestDisposeAcceptsAMatchByThreadKeyOrTitle(t *testing.T) {
 	}
 }
 
+func TestMatchOnlyAmongTheCandidatesShown(t *testing.T) {
+	cands := []Candidate{{ID: "c1"}, {ID: "c2"}, {ID: "c3"}, {ID: "c4"}, {ID: "c5"}, trip()}
+	d := run(t, `{"kind":"travel","topic":{"key":"booking:QX7Z","title":"Boston trip","match":"top_trip"},"facts":[],"confidence":0.9}`, cancelMail(), cands, nil)
+	if d.Topic.Match != "" {
+		t.Fatalf("matched a topic the model was never shown: %+v", d.Topic)
+	}
+}
+
 func TestDisposeUnknownKindIsGeneric(t *testing.T) {
 	d := run(t, `{"kind":"horoscope","needs_you":false,"importance":-2,"facts":[{"slot":"status","value":"read","confidence":0.5},{"slot":"sign","value":"leo","confidence":0.5}],"confidence":-1}`,
 		cancelMail(), nil, nil)

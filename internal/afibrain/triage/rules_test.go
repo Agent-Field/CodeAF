@@ -26,6 +26,7 @@ func TestRules(t *testing.T) {
 		{"gmail promotions", mail("deals@shop.example", "48 hours only", "", map[string]string{HeaderGmailLabels: "INBOX,CATEGORY_PROMOTIONS"}), true, ReasonPromotions, ""},
 		{"gmail social", mail("notify@social.example", "You have a new follower", "", map[string]string{HeaderGmailLabels: "CATEGORY_SOCIAL"}), true, ReasonSocial, ""},
 		{"bot sender, no question", mail("noreply@github.example", "Build passed", "All checks passed.", nil), true, ReasonBot, ""},
+		{"bot sender with a link", mail("noreply@github.example", "Build passed", "See https://ci.example/run?id=9 for details.", nil), true, ReasonBot, ""},
 		{"bot sender asks", mail("no-reply@bank.example", "Confirm your address", "Is this still your address?", nil), false, "", ""},
 		{"person writes", mail("dana@client.example", "Call moved", "Can we do 2:00 instead?", nil), false, "", ""},
 		{"bulk flight cancellation is kept", mail("noreply@aircanada.example", "Your flight AC342 has been cancelled", "", map[string]string{HeaderListUnsubscribe: "<x>", HeaderPrecedence: "bulk"}), false, ReasonKept, ab.KindTravel},
@@ -37,6 +38,7 @@ func TestRules(t *testing.T) {
 		{"calendar self echo header", event(map[string]string{HeaderAfiSelf: "1"}), true, ReasonSelfEdit, ""},
 		{"own event, attendees unchanged", event(map[string]string{HeaderOrganizer: "me@example.test", HeaderAttendeesChanged: "false"}), true, ReasonSelfEdit, ""},
 		{"own event, attendees changed", event(map[string]string{HeaderOrganizer: "me@example.test", HeaderAttendeesChanged: "true"}), false, "", ""},
+		{"own event, change unknown", event(map[string]string{HeaderOrganizer: "me@example.test"}), false, "", ""},
 		{"someone else's event", event(map[string]string{HeaderOrganizer: "boss@example.test"}), false, "", ""},
 		{"chat is never filtered", ab.Signal{Source: ab.SourceWorkAFChat, Actors: []string{"noreply@x"}, Headers: map[string]string{HeaderPrecedence: "bulk"}}, false, "", ""},
 	}

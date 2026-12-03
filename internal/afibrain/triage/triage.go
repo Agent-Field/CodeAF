@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -83,6 +84,9 @@ type Disposed struct {
 	Notes       []string
 }
 
+// MaxOptions caps an Ask's options.
+const MaxOptions = 4
+
 // MatchOverlap is the title/subject token overlap that alone proves a match.
 const MatchOverlap = 0.5
 
@@ -91,6 +95,9 @@ const MatchOverlap = 0.5
 // without calling the model, and the caller degrades to rules-only. An
 // answer that is not JSON is asked for once more, then ErrUnreadable.
 func Triage(ctx context.Context, c Completer, b Budget, sig ab.Signal, candidates []Candidate, watches []Watch) (Disposed, Usage, error) {
+	if len(candidates) > MaxCandidates {
+		candidates = candidates[:MaxCandidates] // a match may only name a topic the model saw
+	}
 	req := BuildRequest(sig, candidates, watches)
 	var total Usage
 	for attempt := 0; attempt < 2; attempt++ {
@@ -193,12 +200,12 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		d.Question = oneLine(*r.Question)
 	}
 	for _, o := range r.Options {
-		if o = oneLine(o); o != "" && len(d.Options) < 4 {
+		if o = oneLine(o); o != "" && len(d.Options) < MaxOptions {
 			d.Options = append(d.Options, o)
 		}
 	}
 	if rec := oneLine(r.Recommended); rec != "" {
-		if contains(d.Options, rec) {
+		if slices.Contains(d.Options, rec) {
 			d.Recommended = rec
 		} else {
 			d.Notes = append(d.Notes, fmt.Sprintf("recommended %q is not an option; cleared", rec))
@@ -219,7 +226,7 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 	}
 	for _, id := range r.WatchIDs {
 		switch {
-		case known[id] && !contains(d.WatchIDs, id):
+		case known[id] && !slices.Contains(d.WatchIDs, id):
 			d.WatchIDs = append(d.WatchIDs, id)
 		case !known[id]:
 			d.Notes = append(d.Notes, fmt.Sprintf("watch %s is unknown; cleared", id))
@@ -237,7 +244,7 @@ func matchProof(id, key string, sig ab.Signal, candidates []Candidate) string {
 		if key != "" && c.Key == key {
 			return ""
 		}
-		if sig.ThreadKey != "" && contains(c.ThreadKeys, sig.ThreadKey) {
+		if sig.ThreadKey != "" && slices.Contains(c.ThreadKeys, sig.ThreadKey) {
 			return ""
 		}
 		if Overlap(c.Title, sig.Subject) >= MatchOverlap {
@@ -296,13 +303,4 @@ func clamp01(v float64) float64 {
 		return 1
 	}
 	return v
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }

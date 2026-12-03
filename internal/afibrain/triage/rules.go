@@ -6,6 +6,7 @@
 package triage
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -57,7 +58,8 @@ var botPrefixes = []string{"noreply", "no-reply", "no_reply", "donotreply", "do-
 
 // Rules is the free filter that runs before any model call. It drops bulk
 // and list mail, Gmail Promotions and Social, calendar echoes of your own
-// edits and bot chatter, but never a mail about travel, receipts, refunds,
+// edits (only when the host has stamped the attendee change as "false", see
+// NoteCalendarChange) and bot chatter, but never a mail about travel, receipts, refunds,
 // invoices or account security.
 func Rules(sig ab.Signal) RuleVerdict {
 	switch sig.Source {
@@ -68,7 +70,7 @@ func Rules(sig ab.Signal) RuleVerdict {
 			return RuleVerdict{Drop: true, Reason: ReasonSelfEdit}
 		}
 		org := strings.ToLower(header(sig, HeaderOrganizer))
-		if org != "" && org == strings.ToLower(strings.TrimSpace(sig.Owner)) && header(sig, HeaderAttendeesChanged) != "true" {
+		if org != "" && org == strings.ToLower(strings.TrimSpace(sig.Owner)) && header(sig, HeaderAttendeesChanged) == "false" {
 			return RuleVerdict{Drop: true, Reason: ReasonSelfEdit}
 		}
 	}
@@ -86,7 +88,7 @@ func mailRules(sig ab.Signal) RuleVerdict {
 		drop = ReasonPromotions
 	case strings.Contains(labels, "CATEGORY_SOCIAL"):
 		drop = ReasonSocial
-	case isBot(sig) && !strings.Contains(sig.Subject+sig.Body, "?"):
+	case isBot(sig) && !asks(sig):
 		drop = ReasonBot
 	}
 	if kind, ok := keepWord(sig.Subject); ok {
@@ -110,6 +112,13 @@ func keepWord(subject string) (ab.Kind, bool) {
 		}
 	}
 	return kind, found
+}
+
+var links = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
+
+// asks reports a question mark outside links: the bot is asking something.
+func asks(sig ab.Signal) bool {
+	return strings.Contains(links.ReplaceAllString(sig.Subject+"\n"+sig.Body, ""), "?")
 }
 
 func isBot(sig ab.Signal) bool {

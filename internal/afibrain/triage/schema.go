@@ -108,7 +108,7 @@ func Schema(reg *ab.Registry) json.RawMessage {
 				},
 			},
 			"question":    nullableStr,
-			"options":     map[string]any{"type": "array", "items": str, "maxItems": 4},
+			"options":     map[string]any{"type": "array", "items": str, "maxItems": MaxOptions},
 			"recommended": str,
 			"watch_ids":   map[string]any{"type": "array", "items": str},
 			"reopen":      map[string]any{"type": "boolean"},
