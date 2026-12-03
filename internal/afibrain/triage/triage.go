@@ -244,6 +244,7 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 		d.Facts = append(d.Facts, fact)
 	}
+	d.Topic.Title = recordTitle(d.Kind, d.Topic.Title, d.Facts)
 	if c := r.Commitment; c != nil && strings.TrimSpace(c.What) != "" {
 		p := Promise{By: strings.TrimSpace(c.By), To: strings.TrimSpace(c.To), What: strings.TrimSpace(c.What), Due: when(c.Due)}
 		if p.By != "" && p.To != "" {
@@ -353,6 +354,55 @@ func finishedRecord(d Disposed) bool {
 		}
 	}
 	return true
+}
+
+// recordTitle names a record's thing and figure (kinds.Naming) when the
+// model's title leaves them out: an empty title becomes "thing figure", a
+// title without the figure gains it. Any other title is kept.
+func recordTitle(kind ab.Kind, title string, facts []Fact) string {
+	thingSlot, figureSlot := kinds.Naming(kind)
+	if figureSlot == "" {
+		return title
+	}
+	var thing, figure string
+	for _, f := range facts {
+		switch f.Slot {
+		case thingSlot:
+			thing = f.Value
+		case figureSlot:
+			figure = f.Value
+		}
+	}
+	switch {
+	case figure == "" || hasFigure(title, figure):
+		return title
+	case title != "":
+		return title + " " + figure
+	case thing != "":
+		return thing + " " + figure
+	}
+	return title
+}
+
+// hasFigure says the title already holds the figure's whole part ("€30"
+// for "€30.00", "US$1,357" for "US$1,357.35").
+func hasFigure(title, figure string) bool {
+	whole, _, _ := strings.Cut(strings.ReplaceAll(figure, ",", ""), ".")
+	var digits strings.Builder
+	for _, r := range whole {
+		if unicode.IsDigit(r) {
+			digits.WriteRune(r)
+		}
+	}
+	if digits.Len() == 0 {
+		return true
+	}
+	for _, tok := range strings.FieldsFunc(strings.ReplaceAll(title, ",", ""), func(r rune) bool { return !unicode.IsDigit(r) }) {
+		if tok == digits.String() {
+			return true
+		}
+	}
+	return false
 }
 
 // nextOwner normalizes a next step's owner: "me", "afi", or "@handle"

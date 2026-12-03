@@ -92,6 +92,16 @@ var record = map[ab.Kind][]string{ab.KindExpense: {"amount"}}
 // Record is the kind's record slots, nil when the kind has none.
 func Record(k ab.Kind) []string { return record[k] }
 
+// naming is, per kind, the slot that names the thing a record is about
+// and the slot that holds its figure: a title names both.
+var naming = map[ab.Kind][2]string{ab.KindExpense: {"merchant", "amount"}}
+
+// Naming is the kind's thing and figure slots, "" when the kind has none.
+func Naming(k ab.Kind) (thing, figure string) {
+	n := naming[k]
+	return n[0], n[1]
+}
+
 // timeSlots are the slots whose value is the time the fact stops
 // mattering: an offer's end, a meeting's start, a departure.
 // A value there that names an absolute time dates the fact (its ValidTo)

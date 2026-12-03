@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +62,29 @@ func TestTheSignalDateIsShownInItsOwnZone(t *testing.T) {
 	req := BuildRequest(sig, nil, nil)
 	if !strings.Contains(req.User, "date: Sun 29 Nov 2026 11:54 AM (2026-11-29T11:54:00-05:00)") {
 		t.Fatalf("date line:\n%s", req.User)
+	}
+}
+
+// A record's title names the thing and its figure from its own slots when
+// the model's title leaves them out: an empty title becomes "merchant
+// amount", a title with no amount gains it, and a title that has both is
+// kept as the model wrote it.
+func TestARecordsTitleNamesTheThingAndItsAmount(t *testing.T) {
+	base := `{"kind":"expense","importance":0,"topic":{"key":"k","title":%q,"match":null},
+"facts":[{"slot":"merchant","value":"City Tram","confidence":0.9},{"slot":"amount","value":"€30.00","confidence":0.9}],"confidence":0.9}`
+	for _, c := range []struct{ title, want string }{
+		{"", "City Tram €30.00"},
+		{"Tram pass", "Tram pass €30.00"},
+		{"Tram pass €30", "Tram pass €30"},
+		{"City Tram €30.00 monthly pass", "City Tram €30.00 monthly pass"},
+	} {
+		d := run(t, fmt.Sprintf(base, c.title), cancelMail(), nil, nil)
+		if d.Topic.Title != c.want {
+			t.Errorf("title %q became %q, want %q", c.title, d.Topic.Title, c.want)
+		}
+	}
+	meeting := `{"kind":"meeting_prep","importance":0,"topic":{"key":"k","title":"Review","match":null},"facts":[],"confidence":0.9}`
+	if d := run(t, meeting, cancelMail(), nil, nil); d.Topic.Title != "Review" {
+		t.Errorf("a kind with no record slots had its title changed to %q", d.Topic.Title)
 	}
 }
