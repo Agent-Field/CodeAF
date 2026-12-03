@@ -89,8 +89,8 @@ func isLocal(host string) bool {
 }
 
 // launchArgs is the browser's command line: headless, its profile in the
-// step's folder, no first-run, no crash reporter, software rendering so it
-// needs no GPU, and every name but this computer's own unresolvable, so a
+// step's folder, no first-run, no crash reporter, software rendering and
+// compositing so it needs no GPU or IOSurface, and every name but this computer's own unresolvable, so a
 // page can reach only localhost. Chrome's own sandbox is off because the step
 // runs it inside the job's sandbox already, which a second one nested inside
 // cannot start under; Playwright launches it the same way.
@@ -104,6 +104,9 @@ func launchArgs(p Page) []string {
 		"--disable-background-networking", "--disable-component-update", "--disable-sync",
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
 		"--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+		// Composite in software: inside a step's sandbox on a Mac the GPU
+		// process cannot allocate an IOSurface, and a shot died there (t-fif7).
+		"--disable-gpu-compositing",
 		"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost",
 		fmt.Sprintf("--window-size=%d,%d", p.Width, p.Height),
 		"about:blank",
