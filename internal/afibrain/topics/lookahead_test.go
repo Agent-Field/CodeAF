@@ -83,3 +83,33 @@ func TestOverdueStepWithAnAgedAskStaysInStillOpen(t *testing.T) {
 		t.Fatalf("an overdue step with an aged Ask: needs you %v, still open %d", ids(today.NeedsYou), len(today.StillOpen))
 	}
 }
+
+// A quiet day stays quiet: an fyi thread (active, nobody owes anything) is
+// Moving only while its news is fresh; a thread in flight (waiting on
+// others) stays Moving while it is unread.
+func TestOldFyiNewsLeavesMoving(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	me := ab.ScopePersonal
+	r.now = time.Date(2026, 12, 10, 9, 0, 0, 0, toronto)
+	fyi := r.apply(me, Update{Key: "cand:lena", Kind: ab.KindGeneric, Title: "Lena K.", At: r.now})
+	flight := r.apply(me, Update{Key: "rfp:northwind", Kind: ab.KindGeneric, Title: "Northwind RFP", At: r.now,
+		Next: ab.Next{Step: "Rhea answers", Owner: "@rhea"}})
+	for _, id := range []string{fyi.Topic.ID, flight.Topic.ID} {
+		if _, err := r.st.AppendPost(ctx, me, ab.Post{TopicID: id, Author: ab.AuthorAfi, Kind: ab.PostNew}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	today, _ := r.svc.Today(ctx, me, r.now)
+	if !has(ids(today.Moving), fyi.Topic.ID) || !has(ids(today.Moving), flight.Topic.ID) {
+		t.Fatalf("fresh news is not Moving: %v", ids(today.Moving))
+	}
+	r.now = r.now.Add(2 * 24 * time.Hour)
+	today, _ = r.svc.Today(ctx, me, r.now)
+	if has(ids(today.Moving), fyi.Topic.ID) {
+		t.Fatal("two-day-old fyi news is still Moving on a quiet day")
+	}
+	if !has(ids(today.Moving), flight.Topic.ID) {
+		t.Fatal("a thread waiting on others left Moving while unread")
+	}
+}
