@@ -14,7 +14,7 @@ package store
 //     recorded nowhere.
 //   - FORGET IS REAL. [Store.ForgetFact] hard-deletes the whole chain and keeps
 //     only a sha256 suppression hash, so the same inference cannot re-teach it.
-//     Only the person's own word clears it.
+//     Only the person's own word (origin user) clears it.
 //   - MIGRATED NOTES ARE KEYED BY THEIR NOTE. Many notes share subject "you",
 //     predicate "note"; they supersede along migrated_from, never each other.
 
@@ -108,7 +108,7 @@ func (s *Store) AddFact(ctx context.Context, scope afibrain.Scope, in FactInput)
 	var out MemoryFact
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		hash := suppressionHash(scope, foldASCII(in.Subject), foldASCII(in.Predicate))
-		if err := checkSuppressed(tx, hash, in.Origin); err != nil {
+		if err := checkSuppressed(ctx, tx, hash, in.Origin); err != nil {
 			return err
 		}
 		cur, err := scanFact(tx.QueryRowContext(ctx, selectFact+`
@@ -171,7 +171,9 @@ func (s *Store) EditFact(ctx context.Context, scope afibrain.Scope, id, value st
 }
 
 // ForgetFact hard-deletes the fact and every row in its supersession chain and
-// stores a suppression hash so the same inference cannot re-teach it.
+// stores a suppression hash so the same inference cannot re-teach it. For a
+// (subject, predicate) fact every older value goes too, including one retired
+// without a successor; a migrated note's chain is keyed by its note.
 func (s *Store) ForgetFact(ctx context.Context, scope afibrain.Scope, id string) error {
 	if !scope.Valid() {
 		return afibrain.ErrScopeWall
@@ -189,14 +191,19 @@ func (s *Store) ForgetFact(ctx context.Context, scope afibrain.Scope, id string)
 		if err != nil {
 			return err
 		}
-		key := factSuppression(f)
-		for _, cid := range chain {
-			var from string
-			if err := tx.QueryRowContext(ctx, `SELECT migrated_from FROM facts WHERE id = ?`, cid).Scan(&from); err == nil && from != "" {
-				key = suppressionHash(scope, "\x00migrated", from)
+		from, err := chainMigratedFrom(ctx, tx, scope, chain)
+		if err != nil {
+			return err
+		}
+		doomed := chain
+		key := suppressionHash(scope, "\x00migrated", from)
+		if from == "" {
+			key = factSuppression(f)
+			if doomed, err = keyChains(ctx, tx, scope, f); err != nil {
+				return err
 			}
 		}
-		for _, cid := range chain {
+		for _, cid := range doomed {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM facts WHERE id = ? AND scope = ? AND topic_id = ''`, cid, string(scope)); err != nil {
 				return err
 			}
@@ -205,6 +212,66 @@ func (s *Store) ForgetFact(ctx context.Context, scope afibrain.Scope, id string)
 			ON CONFLICT(hash) DO UPDATE SET created_at = excluded.created_at`, key, string(scope), ms(now))
 		return err
 	})
+}
+
+// chainMigratedFrom is the note key a chain carries, or "".
+func chainMigratedFrom(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, chain []string) (string, error) {
+	for _, cid := range chain {
+		var from string
+		err := tx.QueryRowContext(ctx, `SELECT migrated_from FROM facts WHERE id = ? AND scope = ?`, cid, string(scope)).Scan(&from)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		if from != "" {
+			return from, nil
+		}
+	}
+	return "", nil
+}
+
+// keyChains is every row of every chain on f's (subject, predicate) that is
+// not a migrated note's.
+func keyChains(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, f MemoryFact) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM facts WHERE scope = ? AND topic_id = '' AND lower(subject) = ? AND lower(predicate) = ?`,
+		string(scope), foldASCII(f.Subject), foldASCII(f.Predicate))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		chain, err := factChain(ctx, tx, scope, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, cid := range chain {
+			seen[cid] = true
+		}
+		from, err := chainMigratedFrom(ctx, tx, scope, chain)
+		if err != nil {
+			return nil, err
+		}
+		if from == "" {
+			out = append(out, chain...)
+		}
+	}
+	return out, nil
 }
 
 // FactByID reads one semantic fact in scope.
@@ -307,7 +374,7 @@ func (s *Store) PutMigratedFact(ctx context.Context, scope afibrain.Scope, from 
 	now := s.now()
 	var out MemoryFact
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := checkSuppressed(tx, suppressionHash(scope, "\x00migrated", from), in.Origin); err != nil {
+		if err := checkSuppressed(ctx, tx, suppressionHash(scope, "\x00migrated", from), in.Origin); err != nil {
 			return err
 		}
 		cur, err := migratedHead(ctx, tx, scope, from)
@@ -441,7 +508,7 @@ func insertFact(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, in FactIn
 // unique index holds inside the write.
 func supersede(ctx context.Context, tx *sql.Tx, cur MemoryFact, in FactInput, now time.Time) (MemoryFact, error) {
 	if cur.MigratedFrom != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE facts SET migrated_from = '' WHERE id = ?`, cur.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE facts SET migrated_from = '' WHERE id = ? AND scope = ?`, cur.ID, string(cur.Scope)); err != nil {
 			return MemoryFact{}, err
 		}
 	}
@@ -449,15 +516,15 @@ func supersede(ctx context.Context, tx *sql.Tx, cur MemoryFact, in FactInput, no
 	if err != nil {
 		return MemoryFact{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE facts SET invalid_at = ?, superseded_by = ? WHERE id = ?`, ms(now), next.ID, cur.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE facts SET invalid_at = ?, superseded_by = ? WHERE id = ? AND scope = ?`, ms(now), next.ID, cur.ID, string(cur.Scope)); err != nil {
 		return MemoryFact{}, err
 	}
 	return next, nil
 }
 
 func reconfirm(ctx context.Context, tx *sql.Tx, cur MemoryFact, in FactInput, now time.Time) (MemoryFact, error) {
-	_, err := tx.ExecContext(ctx, `UPDATE facts SET confirmed_at = ?, confidence = max(confidence, ?), importance = max(importance, ?) WHERE id = ?`,
-		ms(now), in.Confidence, int(in.Importance), cur.ID)
+	_, err := tx.ExecContext(ctx, `UPDATE facts SET confirmed_at = ?, confidence = max(confidence, ?), importance = max(importance, ?) WHERE id = ? AND scope = ?`,
+		ms(now), in.Confidence, int(in.Importance), cur.ID, string(cur.Scope))
 	if err != nil {
 		return MemoryFact{}, err
 	}
@@ -500,14 +567,14 @@ func factChain(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, id string)
 	return out, nil
 }
 
-func checkSuppressed(tx *sql.Tx, hash, origin string) error {
-	if origin == afibrain.OriginUser || origin == afibrain.OriginAnswer {
+func checkSuppressed(ctx context.Context, tx *sql.Tx, hash, origin string) error {
+	if origin == afibrain.OriginUser {
 		// The person's own word clears a forget.
-		_, err := tx.Exec(`DELETE FROM suppressions WHERE hash = ?`, hash)
+		_, err := tx.ExecContext(ctx, `DELETE FROM suppressions WHERE hash = ?`, hash)
 		return err
 	}
 	var n int
-	if err := tx.QueryRow(`SELECT count(*) FROM suppressions WHERE hash = ?`, hash).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM suppressions WHERE hash = ?`, hash).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {

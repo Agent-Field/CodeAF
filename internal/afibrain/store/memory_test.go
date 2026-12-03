@@ -187,3 +187,23 @@ func TestCurrentFactsSkipTopicSlots(t *testing.T) {
 		t.Fatalf("slot fact read as semantic: %v", err)
 	}
 }
+
+// Forget also removes an older value that was retired rather than superseded
+// (no link to the current row).
+func TestForgetRemovesRetiredValues(t *testing.T) {
+	s := openTest(t)
+	old, _ := s.AddFact(memCtx, memScope, memInferred("@raj", "phone", "555-0100"))
+	if err := s.RetireFact(memCtx, memScope, old.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := s.AddFact(memCtx, memScope, memInferred("@raj", "phone", "555-0199"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetFact(memCtx, memScope, cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	if hist, _ := s.FactHistory(memCtx, memScope, "@raj", "phone"); len(hist) != 0 {
+		t.Fatalf("forget left %+v", hist)
+	}
+}

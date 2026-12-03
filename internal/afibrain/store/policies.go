@@ -113,7 +113,7 @@ func recordPolicy(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, p Polic
 			VALUES (?,?,?,?,?,?,?,1,?,?,?)`, id, string(scope), p.ActionType, match, p.Effect, p.Weight, p.Origin, ms(now), ms(now), string(seen)); err != nil {
 			return Policy{}, err
 		}
-		return scanPolicy(tx.QueryRowContext(ctx, selectPolicy+` WHERE id = ?`, id))
+		return scanPolicy(tx.QueryRowContext(ctx, selectPolicy+` WHERE id = ? AND scope = ?`, id, string(scope)))
 	}
 	if err != nil {
 		return Policy{}, err
@@ -130,11 +130,11 @@ func recordPolicy(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, p Polic
 		seen[i] = ms(t)
 	}
 	raw, _ := json.Marshal(seen)
-	if _, err := tx.ExecContext(ctx, `UPDATE policies SET effect = ?, origin = ?, weight = ?, count = ?, seen_at = ?, updated_at = ? WHERE id = ?`,
-		p.Effect, p.Origin, p.Weight, count, string(raw), ms(now), cur.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE policies SET effect = ?, origin = ?, weight = ?, count = ?, seen_at = ?, updated_at = ? WHERE id = ? AND scope = ?`,
+		p.Effect, p.Origin, p.Weight, count, string(raw), ms(now), cur.ID, string(scope)); err != nil {
 		return Policy{}, err
 	}
-	return scanPolicy(tx.QueryRowContext(ctx, selectPolicy+` WHERE id = ?`, cur.ID))
+	return scanPolicy(tx.QueryRowContext(ctx, selectPolicy+` WHERE id = ? AND scope = ?`, cur.ID, string(scope)))
 }
 
 // PoliciesFor lists the policies for one action type in scope.

@@ -36,7 +36,9 @@ func (s *Store) TrustOf(ctx context.Context, scope afibrain.Scope, actionType st
 }
 
 // RecordApproval is one go on an action type: always ("Go, and stop asking")
-// or the TrustAfter-th go makes it trusted, any other go makes it earning.
+// or the TrustAfter-th go makes it trusted, any other go makes it earning. A
+// go never lowers a trusted action type (a trusted automation never asks, so
+// no go reaches it there); only Demote does.
 func (s *Store) RecordApproval(ctx context.Context, scope afibrain.Scope, actionType string, always bool) (TrustLevel, error) {
 	actionType = strings.TrimSpace(actionType)
 	if !scope.Valid() {
@@ -54,7 +56,7 @@ func (s *Store) RecordApproval(ctx context.Context, scope afibrain.Scope, action
 		}
 		cur.Approved++
 		switch {
-		case always || cur.Approved >= automation.TrustAfter:
+		case always || cur.Approved >= automation.TrustAfter || cur.Level == automation.TrustTrusted:
 			cur.Level = automation.TrustTrusted
 		default:
 			cur.Level = automation.TrustEarning

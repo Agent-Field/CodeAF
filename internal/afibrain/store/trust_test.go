@@ -99,3 +99,16 @@ func TestTrustLadderMatchesAutomations(t *testing.T) {
 		t.Fatalf("levels %+v", all)
 	}
 }
+
+// A trusted action type stays trusted on a later go: in automations a trusted
+// order never asks again, so no go can lower it.
+func TestApprovalNeverLowersTrusted(t *testing.T) {
+	s := openTest(t)
+	if _, err := s.RecordApproval(memCtx, memScope, "file_receipt", true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.RecordApproval(memCtx, memScope, "file_receipt", false)
+	if err != nil || got.Level != automation.TrustTrusted || got.Approved != 2 {
+		t.Fatalf("after a later go %+v, %v", got, err)
+	}
+}

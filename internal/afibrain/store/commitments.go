@@ -99,7 +99,7 @@ func (s *Store) AddCommitment(ctx context.Context, scope afibrain.Scope, in Comm
 				continue
 			}
 			if in.DueAt != nil && (c.DueAt == nil || !c.DueAt.Equal(*in.DueAt)) {
-				if _, err := tx.ExecContext(ctx, `UPDATE commitments SET due_at = ?, updated_at = ?, rev = rev + 1 WHERE id = ?`, msp(in.DueAt), ms(now), c.ID); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE commitments SET due_at = ?, updated_at = ?, rev = rev + 1 WHERE id = ? AND scope = ?`, msp(in.DueAt), ms(now), c.ID, string(scope)); err != nil {
 					return err
 				}
 			}
