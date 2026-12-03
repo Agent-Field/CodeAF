@@ -38,7 +38,9 @@ const quoteMargin = 1500
 //
 //  1. Fetch the history and ingest it (scope stamped here).
 //  2. Run the free rules filter.
-//  3. Quote the rest newest first against the backfill budget; what the
+//  3. Quote the rest newest first, at the completer's rates, against the
+//     backfill budget (an unknown price refuses the whole backfill before
+//     anything is claimed or fetched); what the
 //     budget cannot cover is marked skipped, never made up, and the result
 //     records how many days were covered.
 //  4. Triage and apply the covered signals oldest first, each at its own
@@ -58,6 +60,13 @@ func (r *Runner) Backfill(ctx context.Context, scope ab.Scope, source string, da
 	src := r.source(source)
 	if src == nil {
 		return wire.Backfill{}, fmt.Errorf("afibrain: no source %q", source)
+	}
+	if r.d.Completer == nil {
+		return wire.Backfill{}, fmt.Errorf("afibrain: backfill: %w", triage.ErrUnpriced)
+	}
+	rates, err := triage.RatesOf(ctx, r.d.Completer)
+	if err != nil {
+		return wire.Backfill{}, fmt.Errorf("afibrain: backfill: %w", err)
 	}
 	st := r.d.Store
 	row, claimed, err := st.ClaimBackfill(ctx, scope, src.Name(), now)
@@ -105,7 +114,7 @@ func (r *Runner) Backfill(ctx context.Context, scope ab.Scope, source string, da
 		}
 		kept = append(kept, sig)
 	}
-	covered, cutoff := quote(kept, budget.capUSD)
+	covered, cutoff := quote(kept, budget.capUSD, rates)
 	for _, sig := range kept[:len(kept)-covered] {
 		if err := r.mark(ctx, scope, sig.ID, markSkipped, "backfill_budget"); err != nil {
 			return wire.Backfill{}, err
@@ -187,14 +196,15 @@ func (r *Runner) history(ctx context.Context, scope ab.Scope, src ab.Source, sin
 	return err
 }
 
-// quote prices the kept signals newest first at list price and returns how
-// many of the newest the budget covers, and the oldest covered signal's time
-// when it does not cover them all.
-func quote(kept []ab.Signal, budgetUSD float64) (int, *time.Time) {
+// quote prices the kept signals newest first at rates (known: the caller
+// read them with triage.RatesOf) and returns how many of the newest the
+// budget covers, and the oldest covered signal's time when it does not cover
+// them all.
+func quote(kept []ab.Signal, budgetUSD float64, rates triage.Rates) (int, *time.Time) {
 	total := 0.0
 	for i := len(kept) - 1; i >= 0; i-- {
 		req := triage.BuildRequest(kept[i], nil, nil)
-		total += triage.Estimate(triage.PromptBound(req)+quoteMargin, triage.MaxOutputTokens)
+		total += rates.Cost(triage.PromptBound(req)+quoteMargin, triage.MaxOutputTokens)
 		if total > budgetUSD {
 			if i == len(kept)-1 {
 				return 0, &kept[i].OccurredAt

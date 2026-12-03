@@ -90,7 +90,9 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	d, u, err := triage.Triage(ctx, r.d.Completer, p.budget, sig, cands, nil)
 	p.res.SpendUSD += u.CostUSD
 	switch {
-	case isOverBudget(err):
+	case isOverBudget(err), errors.Is(err, triage.ErrUnpriced):
+		// Unpriced is refused like over budget: no call, the signal stays
+		// untriaged, and a later step retries it.
 		p.over = true
 		return nil
 	case errors.Is(err, triage.ErrUnreadable):

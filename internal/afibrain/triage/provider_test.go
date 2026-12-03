@@ -3,6 +3,7 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -40,27 +41,27 @@ func (f *routerFake) client(t *testing.T) *http.Client {
 		}
 		f.bodies = append(f.bodies, body)
 		usage := `"usage":{"prompt_tokens":900,"completion_tokens":80` + f.cost + `}`
-		return reply(`{"id":"gen-1","model":"` + Model + `","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"kind\":\"travel\"}"}}],` + usage + `}`)
+		return reply(`{"id":"gen-1","model":"` + testRates.Model + `","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"kind\":\"travel\"}"}}],` + usage + `}`)
 	})}
 }
 
 func TestProviderCompleterSendsAQuotedSchemaRequest(t *testing.T) {
 	fake := &routerFake{cost: `,"cost":0.0000843`}
-	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://openrouter.ai/api/v1", Model: "some/other-model", HTTPClient: fake.client(t)}}
+	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://openrouter.ai/api/v1", Model: "some/other-model", HTTPClient: fake.client(t)}, Price: testRates}
 	req := BuildRequest(cancelMail(), []Candidate{trip()}, nil)
 	raw, u, err := p.Complete(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != `{"kind":"travel"}` || u.Model != Model || u.InTokens != 900 || u.OutTokens != 80 || u.CostUSD != 0.0000843 {
+	if string(raw) != `{"kind":"travel"}` || u.Model != testRates.Model || u.InTokens != 900 || u.OutTokens != 80 || u.CostUSD != 0.0000843 {
 		t.Fatalf("raw=%s usage=%+v", raw, u)
 	}
 	if len(fake.bodies) != 1 {
 		t.Fatalf("%d completions sent; paths %v", len(fake.bodies), fake.paths)
 	}
 	body := fake.bodies[0]
-	if body["model"] != Model {
-		t.Fatalf("model %v, want %s", body["model"], Model)
+	if body["model"] != testRates.Model {
+		t.Fatalf("model %v, want the priced %s", body["model"], testRates.Model)
 	}
 	if mt, _ := body["max_tokens"].(float64); mt <= 0 || int(mt) > req.MaxTokens {
 		t.Fatalf("max_tokens %v over %d", body["max_tokens"], req.MaxTokens)
@@ -82,7 +83,7 @@ func TestProviderCompleterSendsAQuotedSchemaRequest(t *testing.T) {
 
 func TestProviderCompleterRefusesAnUnconfirmedCharge(t *testing.T) {
 	fake := &routerFake{}
-	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://openrouter.ai/api/v1", HTTPClient: fake.client(t)}}
+	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://openrouter.ai/api/v1", HTTPClient: fake.client(t)}, Price: testRates}
 	_, _, err := p.Complete(context.Background(), BuildRequest(cancelMail(), nil, nil))
 	if err == nil {
 		t.Fatal("a reply with no confirmed cost was accepted")
@@ -94,11 +95,20 @@ func TestProviderCompleterRefusesAnUnconfirmedCharge(t *testing.T) {
 
 func TestProviderCompleterRefusesANonRouterRoute(t *testing.T) {
 	fake := &routerFake{cost: `,"cost":0.00001`}
-	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://example.test/v1", HTTPClient: fake.client(t)}}
+	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://example.test/v1", HTTPClient: fake.client(t)}, Price: testRates}
 	if _, _, err := p.Complete(context.Background(), BuildRequest(cancelMail(), nil, nil)); err == nil {
 		t.Fatal("an unquotable route was used")
 	}
 	if len(fake.bodies) != 0 {
 		t.Fatal("a completion was sent on an unquotable route")
+	}
+}
+
+// A provider completer with no price sends nothing.
+func TestProviderCompleterRefusesWithoutAPrice(t *testing.T) {
+	fake := &routerFake{cost: `,"cost":0.00001`}
+	p := ProviderCompleter{Config: provider.Config{APIKey: "fixture-key", BaseURL: "https://openrouter.ai/api/v1", HTTPClient: fake.client(t)}}
+	if _, _, err := p.Complete(context.Background(), BuildRequest(cancelMail(), nil, nil)); !errors.Is(err, ErrUnpriced) || len(fake.paths) != 0 {
+		t.Fatalf("an unpriced completer: err=%v requests=%v", err, fake.paths)
 	}
 }

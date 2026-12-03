@@ -10,14 +10,24 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
-// ProviderCompleter is the host's Completer: one quoted OpenRouter call on
-// Model with a json_schema response format. The call goes through the
+// ProviderCompleter is a direct Completer: one quoted OpenRouter call on
+// Price.Model, priced at Price, with a json_schema response format. Whoever
+// builds it supplies the model and its rates; an unknown price refuses. The call goes through the
 // provider's quote check (price-capped route, no fallbacks, a prompt priced
 // before it is sent, the charge confirmed after), so a reply without a
 // confirmed cost is an error. Config comes from the host's settings; its key
 // is never logged, printed or put in a prompt.
 type ProviderCompleter struct {
 	Config provider.Config
+	Price  Rates
+}
+
+// Rates is the price the completer was built with.
+func (p ProviderCompleter) Rates(context.Context) (Rates, error) {
+	if !p.Price.Known() {
+		return Rates{}, ErrUnpriced
+	}
+	return p.Price, nil
 }
 
 // Complete sends one structured request.
@@ -25,15 +35,18 @@ func (p ProviderCompleter) Complete(ctx context.Context, req StructuredRequest) 
 	if req.MaxTokens <= 0 || len(req.Schema) == 0 || !json.Valid(req.Schema) {
 		return nil, Usage{}, errors.New("afibrain: a triage call needs an output bound and a schema")
 	}
+	if !p.Price.Known() {
+		return nil, Usage{}, ErrUnpriced
+	}
 	cfg := p.Config
-	cfg.Model = Model
+	cfg.Model = p.Price.Model
 	client, err := provider.NewClient(cfg)
 	if err != nil {
 		return nil, Usage{}, err
 	}
 	messages := []ai.Message{text("system", req.System), text("user", req.User)}
 	format := &ai.ResponseFormat{Type: "json_schema", JSONSchema: &ai.JSONSchema{Name: req.SchemaName, Schema: json.RawMessage(req.Schema)}}
-	quote, err := triageQuote(messages, format, req.MaxTokens)
+	quote, err := triageQuote(p.Price, messages, format, req.MaxTokens)
 	if err != nil {
 		return nil, Usage{}, err
 	}
@@ -51,9 +64,9 @@ func (p ProviderCompleter) Complete(ctx context.Context, req StructuredRequest) 
 	return []byte(reply.Text()), u, nil
 }
 
-// triageQuote prices the call at list price before it is sent: the prompt's
+// triageQuote prices the call at its rates before it is sent: the prompt's
 // byte bound plus the schema, and the whole output allowance.
-func triageQuote(messages []ai.Message, format *ai.ResponseFormat, maxOut int) (*provider.QuoteBudget, error) {
+func triageQuote(rates Rates, messages []ai.Message, format *ai.ResponseFormat, maxOut int) (*provider.QuoteBudget, error) {
 	bound, err := provider.QuotedPromptTokenBound(messages)
 	if err != nil {
 		return nil, err
@@ -62,10 +75,13 @@ func triageQuote(messages []ai.Message, format *ai.ResponseFormat, maxOut int) (
 	if err != nil {
 		return nil, err
 	}
+	usd, err := rates.Estimate(bound+len(shape), maxOut)
+	if err != nil {
+		return nil, err
+	}
 	return &provider.QuoteBudget{
-		ID: "afi-brain-triage", Model: Model, StrictLimit: true,
-		USD:              Estimate(bound+len(shape), maxOut),
-		PromptPerMillion: PricePerMInput, CompletionPerMillion: PricePerMOutput,
+		ID: "afi-brain-triage", Model: rates.Model, StrictLimit: true, USD: usd,
+		PromptPerMillion: rates.InPerM, CompletionPerMillion: rates.OutPerM,
 	}, nil
 }
 

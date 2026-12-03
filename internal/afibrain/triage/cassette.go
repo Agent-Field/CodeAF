@@ -29,8 +29,11 @@ type cassetteLine struct {
 
 // Cassette is a Completer for CI and replay. Loaded, it answers from a
 // recorded JSONL file, by the exact user content first and then by the
-// request key (the signal id), so a reworded prompt still replays. Recording,
-// it wraps a real Completer and appends each answer to the file.
+// request key (the signal id), so a reworded prompt still replays; each
+// answer reports the model and cost its line recorded ("recorded" when the
+// line names no model), and the replay itself is priced as Recorded.
+// Recording, it wraps a real Completer, prices calls at its rates, and
+// appends each answer to the file.
 type Cassette struct {
 	mu     sync.Mutex
 	byUser map[string]cassetteLine
@@ -100,6 +103,15 @@ func userSHA(user string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// Rates is the recording's price (nothing) on replay, else the real
+// completer's.
+func (c *Cassette) Rates(ctx context.Context) (Rates, error) {
+	if c.real == nil {
+		return Recorded(), nil
+	}
+	return c.real.Rates(ctx)
+}
+
 // Complete replays a recorded answer, or records a real one.
 func (c *Cassette) Complete(ctx context.Context, req StructuredRequest) ([]byte, Usage, error) {
 	sum := userSHA(req.User)
@@ -113,7 +125,11 @@ func (c *Cassette) Complete(ctx context.Context, req StructuredRequest) ([]byte,
 		if !ok {
 			return nil, Usage{}, ErrCassetteMiss
 		}
-		return []byte(line.Raw), Usage{Model: line.Model, InTokens: line.In, OutTokens: line.Out, CostUSD: line.CostUSD}, nil
+		model := line.Model
+		if model == "" {
+			model = RecordedModel
+		}
+		return []byte(line.Raw), Usage{Model: model, InTokens: line.In, OutTokens: line.Out, CostUSD: line.CostUSD}, nil
 	}
 	raw, u, err := c.real.Complete(ctx, req)
 	if err != nil {

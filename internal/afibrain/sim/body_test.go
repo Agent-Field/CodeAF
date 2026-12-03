@@ -3,6 +3,7 @@ package sim_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ func TestABodyWriterChangesProseButNeverLabelsOrOracles(t *testing.T) {
 	o := sim.Options{Persona: "parent", Days: 7, Seed: 41, Scale: 0.3}
 	plain := gen(t, o)
 	fake := &sim.FakeWriter{}
-	o.Bodies = fake
+	o.Bodies, o.BodyModel = fake, "vendor/model-a"
 	prose := gen(t, o)
 	if fake.Calls == 0 {
 		t.Fatal("the writer was never called")
@@ -58,7 +59,7 @@ func TestALeakyOrLossyBodyKeepsItsTemplate(t *testing.T) {
 	o := sim.Options{Persona: "parent", Days: 7, Seed: 41, Scale: 0.3}
 	plain := gen(t, o)
 	for _, w := range []sim.BodyWriter{leaky{}, lossy{}} {
-		o.Bodies = w
+		o.Bodies, o.BodyModel = w, "vendor/model-a"
 		got := gen(t, o)
 		if string(got.JSONL()) != string(plain.JSONL()) {
 			t.Fatalf("%T: a body that fails the lint was kept", w)
@@ -75,7 +76,7 @@ func TestALeakyOrLossyBodyKeepsItsTemplate(t *testing.T) {
 func TestBodiesAreCachedByEventHash(t *testing.T) {
 	dir := t.TempDir()
 	fake := &sim.FakeWriter{}
-	o := sim.Options{Persona: "sales", Days: 7, Seed: 43, Scale: 0.3, Bodies: sim.CachedWriter{Dir: dir, Inner: fake}}
+	o := sim.Options{Persona: "sales", Days: 7, Seed: 43, Scale: 0.3, Bodies: sim.CachedWriter{Dir: dir, Inner: fake}, BodyModel: "vendor/model-a"}
 	first := gen(t, o)
 	calls := fake.Calls
 	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -93,4 +94,30 @@ func TestBodiesAreCachedByEventHash(t *testing.T) {
 	if !strings.Contains(string(b), "Hi,") {
 		t.Fatalf("cache holds %s", b)
 	}
+}
+
+// REALISTIC PROSE NAMES ITS MODEL: a writer with no model is refused, and
+// the model the caller names is the one every request carries.
+func TestRealisticProseNeedsTheCallersModel(t *testing.T) {
+	o := sim.Options{Persona: "parent", Days: 7, Seed: 41, Scale: 0.3, Bodies: &sim.FakeWriter{}}
+	if _, err := sim.Generate(o); !errors.Is(err, sim.ErrNoBodyModel) {
+		t.Fatalf("prose without a model: %v", err)
+	}
+	seen := &modelOf{}
+	o.Bodies, o.BodyModel = seen, "vendor/model-b"
+	gen(t, o)
+	if len(seen.models) != 1 || !seen.models["vendor/model-b"] {
+		t.Fatalf("requests named %v, want only vendor/model-b", seen.models)
+	}
+}
+
+// modelOf records the model each request names.
+type modelOf struct{ models map[string]bool }
+
+func (m *modelOf) Write(_ context.Context, r sim.BodyRequest) (sim.Body, error) {
+	if m.models == nil {
+		m.models = map[string]bool{}
+	}
+	m.models[r.Model] = true
+	return sim.Body{Subject: r.Subject, Body: r.Body, FromName: r.FromName}, nil
 }

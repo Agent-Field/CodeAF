@@ -36,9 +36,27 @@ func (u *Usage) add(v Usage) {
 }
 
 // Completer makes one structured-output model call and returns the raw
-// answer and what it cost. ProviderCompleter is the host's; Cassette replays.
+// answer and what it cost. Rates is the price of its next call, read before
+// the call is made, so spend is priced before it runs. ProviderCompleter is
+// a direct one; Cassette replays.
 type Completer interface {
 	Complete(ctx context.Context, req StructuredRequest) (raw []byte, usage Usage, err error)
+	Rates(ctx context.Context) (Rates, error)
+}
+
+// RatesOf is c's price for its next call; an error, or rates that do not
+// price a call, is ErrUnpriced.
+func RatesOf(ctx context.Context, c Completer) (Rates, error) {
+	r, err := c.Rates(ctx)
+	switch {
+	case errors.Is(err, ErrUnpriced):
+		return Rates{}, err
+	case err != nil:
+		return Rates{}, fmt.Errorf("%w (%v)", ErrUnpriced, err)
+	case !r.Known():
+		return Rates{}, ErrUnpriced
+	}
+	return r, nil
 }
 
 // Promise is a disposed commitment.
@@ -100,9 +118,11 @@ const MaxOptions = 4
 // MatchOverlap is the title/subject token overlap that alone proves a match.
 const MatchOverlap = 0.5
 
-// Triage asks the flash model about one signal and disposes its answer. It
-// prices the call first: when the budget refuses, it returns ErrOverBudget
-// without calling the model, and the caller degrades to rules-only. An
+// Triage asks the completer's model about one signal and disposes its
+// answer. It prices the call first at the completer's rates: when the price
+// is unknown it returns ErrUnpriced, and when the budget refuses,
+// ErrOverBudget, both without calling the model, and the caller degrades to
+// rules-only. An
 // answer that is not JSON is asked for once more, then ErrUnreadable.
 func Triage(ctx context.Context, c Completer, b Budget, sig ab.Signal, candidates []Candidate, watches []Watch) (Disposed, Usage, error) {
 	if len(candidates) > MaxCandidates {
@@ -132,7 +152,14 @@ func Triage(ctx context.Context, c Completer, b Budget, sig ab.Signal, candidate
 // A failed call with no confirmed cost keeps the whole reservation: money may
 // have been spent, so the budget assumes it was.
 func call(ctx context.Context, c Completer, b Budget, scope ab.Scope, req StructuredRequest) ([]byte, Usage, error) {
-	est := Estimate(PromptBound(req), req.MaxTokens)
+	rates, err := RatesOf(ctx, c)
+	if err != nil {
+		return nil, Usage{}, err
+	}
+	est, err := rates.Estimate(PromptBound(req), req.MaxTokens)
+	if err != nil {
+		return nil, Usage{}, err
+	}
 	release, err := b.Reserve(ctx, scope, est)
 	if err != nil {
 		return nil, Usage{}, fmt.Errorf("%w (%v)", ErrOverBudget, err)

@@ -102,8 +102,11 @@ func Report(runs []Run, judge ...JudgeRun) string {
 		}
 		p("- Judge: model `%s`, temperature %g, seed %d, %s and %s A/B order, a separate judge prompt (never Afi's), never shown the oracle\n",
 			js.Model, js.Temperature, js.Seed, yes(js.Blinded, "blinded"), yes(js.Shuffled, "shuffled"))
-		if js.Model != JudgeModel {
-			p("- **Warning:** the judge model is not the owner's `%s`; another judge needs the owner's explicit yes\n", JudgeModel)
+		switch {
+		case js.ApprovedModel == "":
+			p("- **Warning:** no owner-approved judge was configured; this judge needs the owner's explicit yes\n")
+		case js.Model != js.ApprovedModel:
+			p("- **Warning:** the judge model is not the owner's `%s`; another judge needs the owner's explicit yes\n", js.ApprovedModel)
 		}
 		p("- Judge served model per call: %s\n", strings.Join(sv, ", "))
 		p("- Judge pricing: $%g/M input, $%g/M output; judge spend US$%.4f (separate from Afi's)\n", js.InputPerMUSD, js.OutputPerMUSD, cost)

@@ -11,6 +11,18 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
+// testJudgeConfig is an invented judge at invented prices.
+var testJudgeConfig = JudgeConfig{Model: "vendor/judge-a", ApprovedModel: "vendor/judge-a", InputPerMUSD: 1, OutputPerMUSD: 3, BaselineModel: "vendor/model-a"}
+
+func mustJudge(t *testing.T, c JudgeCompleter, seed int64) *Judge {
+	t.Helper()
+	j, err := NewJudge(c, testJudgeConfig, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
 // fakeJudge answers by request kind and records every request.
 type fakeJudge struct {
 	served string
@@ -22,7 +34,7 @@ func (f *fakeJudge) Judge(_ context.Context, req JudgeRequest) (string, string, 
 	f.reqs = append(f.reqs, req)
 	served := f.served
 	if served == "" {
-		served = JudgeModel
+		served = testJudgeConfig.Model
 	}
 	return f.answer(req), served, 0.001, nil
 }
@@ -33,30 +45,30 @@ func checkpointAnswer(JudgeRequest) string {
 
 func TestEveryJudgeCallAsksForTheJudgeModelAtTemperatureZeroWithASeed(t *testing.T) {
 	f := &fakeJudge{answer: checkpointAnswer}
-	j := NewJudge(f, 7)
+	j := mustJudge(t, f, 7)
 	r := cleanRun(t)
 	res, err := j.JudgeCheckpoint(context.Background(), r.Scenario.Signals[:3], r.Checkpoints[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Voice != 4 || res.Trust != 5 || len(res.Missed) != 1 || res.ServedModel != JudgeModel {
+	if res.Voice != 4 || res.Trust != 5 || len(res.Missed) != 1 || res.ServedModel != testJudgeConfig.Model {
 		t.Fatalf("result %+v", res)
 	}
 	req := f.reqs[0]
-	if req.Model != "amazon/ergo-1.0" || req.Temperature != 0 || req.Seed != 7 || len(req.Schema) == 0 {
+	if req.Model != testJudgeConfig.Model || req.Temperature != 0 || req.Seed != 7 || len(req.Schema) == 0 {
 		t.Fatalf("request %+v", req)
 	}
-	if len(j.Calls) != 1 || j.Calls[0].ServedModel != JudgeModel || j.Calls[0].QuoteUSD <= 0 {
+	if len(j.Calls) != 1 || j.Calls[0].ServedModel != testJudgeConfig.Model || j.Calls[0].QuoteUSD <= 0 {
 		t.Fatalf("calls %+v", j.Calls)
 	}
 }
 
 func TestAJudgeCallServedByAnotherModelAbortsTheRun(t *testing.T) {
-	f := &fakeJudge{served: "amazon/ergo-1.0-mini", answer: checkpointAnswer}
-	j := NewJudge(f, 1)
+	f := &fakeJudge{served: "vendor/judge-a-mini", answer: checkpointAnswer}
+	j := mustJudge(t, f, 1)
 	r := cleanRun(t)
 	_, err := j.JudgeCheckpoint(context.Background(), r.Scenario.Signals, r.Checkpoints[0])
-	if !errors.Is(err, ErrJudgeModelMismatch) || !strings.Contains(err.Error(), "amazon/ergo-1.0-mini") {
+	if !errors.Is(err, ErrJudgeModelMismatch) || !strings.Contains(err.Error(), "vendor/judge-a-mini") {
 		t.Fatalf("want ErrJudgeModelMismatch naming the served model, got %v", err)
 	}
 	if _, err := RunJudge(context.Background(), j, nil, r); !errors.Is(err, ErrJudgeModelMismatch) {
@@ -65,7 +77,7 @@ func TestAJudgeCallServedByAnotherModelAbortsTheRun(t *testing.T) {
 	if n := len(f.reqs); n != 2 {
 		t.Fatalf("no call after the mismatch: %d requests", n)
 	}
-	if j.Calls[len(j.Calls)-1].ServedModel != "amazon/ergo-1.0-mini" {
+	if j.Calls[len(j.Calls)-1].ServedModel != "vendor/judge-a-mini" {
 		t.Fatal("the served id is recorded even when it is wrong")
 	}
 }
@@ -80,7 +92,7 @@ func TestTheJudgeNeverSeesTheOracleOrTheWordAfi(t *testing.T) {
 		}
 		return checkpointAnswer(req)
 	}}
-	j := NewJudge(f, 3)
+	j := mustJudge(t, f, 3)
 	r := cleanRun(t)
 	base := &fakeBase{text: "Here is your inbox summary."}
 	if _, err := RunJudge(context.Background(), j, base, r); err != nil {
@@ -118,7 +130,7 @@ func TestPairwiseShufflesWithASeedAndRecordsWhichSideWasAfi(t *testing.T) {
 		}
 		return `{"winner":"B","why":"x"}`
 	}}
-	j := NewJudge(f, 42)
+	j := mustJudge(t, f, 42)
 	sides := map[string]int{}
 	for i := 0; i < 20; i++ {
 		res, err := j.Pairwise(context.Background(), nil, "MARKER view", "plain summary")
@@ -133,8 +145,8 @@ func TestPairwiseShufflesWithASeedAndRecordsWhichSideWasAfi(t *testing.T) {
 	if sides["A"] == 0 || sides["B"] == 0 {
 		t.Fatalf("both orders must occur: %v", sides)
 	}
-	again := NewJudge(&fakeJudge{answer: f.answer}, 42)
-	j2 := NewJudge(&fakeJudge{answer: f.answer}, 42)
+	again := mustJudge(t, &fakeJudge{answer: f.answer}, 42)
+	j2 := mustJudge(t, &fakeJudge{answer: f.answer}, 42)
 	for i := 0; i < 5; i++ {
 		a, _ := again.Pairwise(context.Background(), nil, "MARKER", "x")
 		b, _ := j2.Pairwise(context.Background(), nil, "MARKER", "x")
@@ -206,7 +218,7 @@ func TestRunJudgeScoresToneAndBothPairwiseVariants(t *testing.T) {
 		}
 		return checkpointAnswer(req)
 	}}
-	j := NewJudge(f, 9)
+	j := mustJudge(t, f, 9)
 	r := cleanRun(t)
 	jr, err := RunJudge(context.Background(), j, &fakeBase{text: "summary"}, r)
 	if err != nil {
@@ -224,18 +236,47 @@ func TestRunJudgeScoresToneAndBothPairwiseVariants(t *testing.T) {
 	if s.WinBaseline == nil || s.WinTerse == nil || s.WinVerbose == nil {
 		t.Fatalf("win rates %+v", s)
 	}
-	if jr.Setup.Model != JudgeModel || !jr.Setup.Blinded || jr.Setup.Temperature != 0 || jr.CostUSD <= 0 || jr.BaselineCostUSD <= 0 {
+	if jr.Setup.Model != testJudgeConfig.Model || !jr.Setup.Blinded || jr.Setup.Temperature != 0 || jr.CostUSD <= 0 || jr.BaselineCostUSD <= 0 {
 		t.Fatalf("setup %+v cost %v", jr.Setup, jr.CostUSD)
 	}
 	b, _ := json.Marshal(jr)
-	if !strings.Contains(string(b), `"servedModel":"amazon/ergo-1.0"`) {
+	if !strings.Contains(string(b), `"servedModel":testJudgeConfig.Model`) {
 		t.Fatal("runs.json records the served model per call")
 	}
 }
 
-func TestJudgePricing(t *testing.T) {
-	if got := JudgeCost(1_000_000, 1_000_000); !near(got, 4) {
+func TestJudgePricingIsTheConfiguredRates(t *testing.T) {
+	if got := testJudgeConfig.Cost(1_000_000, 1_000_000); !near(got, 4) {
 		t.Fatalf("$1/M in + $3/M out = 4, got %v", got)
+	}
+	j := mustJudge(t, nil, 1)
+	if s := j.Setup(); s.Model != "vendor/judge-a" || s.InputPerMUSD != 1 || s.OutputPerMUSD != 3 || s.BaselineModel != "vendor/model-a" || s.ApprovedModel != "vendor/judge-a" {
+		t.Fatalf("setup does not record the configuration: %+v", s)
+	}
+}
+
+// A JUDGE IS CONFIGURED, NEVER DEFAULTED: no model, or no listed price,
+// refuses before any call, and a baseline needs its model named.
+func TestAJudgeWithoutItsModelOrPriceIsRefused(t *testing.T) {
+	for name, cfg := range map[string]JudgeConfig{
+		"no model":    {InputPerMUSD: 1, OutputPerMUSD: 3},
+		"no price":    {Model: "vendor/judge-a"},
+		"free output": {Model: "vendor/judge-a", InputPerMUSD: 1},
+		"negative in": {Model: "vendor/judge-a", InputPerMUSD: -1, OutputPerMUSD: 3},
+	} {
+		if _, err := NewJudge(&fakeJudge{answer: checkpointAnswer}, cfg, 1); !errors.Is(err, ErrJudgeConfig) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	f := &fakeJudge{answer: checkpointAnswer}
+	cfg := testJudgeConfig
+	cfg.BaselineModel = ""
+	j, err := NewJudge(f, cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunJudge(context.Background(), j, &fakeBase{text: "x"}, cleanRun(t)); !errors.Is(err, ErrJudgeConfig) || len(f.reqs) != 0 {
+		t.Fatalf("a baseline on an unnamed model: %v, %d calls", err, len(f.reqs))
 	}
 }
 
