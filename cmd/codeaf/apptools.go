@@ -240,9 +240,6 @@ func (b *appBackend) callBegan(a *appAgent, agent string, turn uint64, event ses
 		c.run = event.RunID
 		c.tool, c.args, c.hint, c.title, c.turn = event.Tool, event.Args, event.Hint, title, turn
 		c.connector = event.ServiceName
-		if c.connector == "" {
-			c.connector = event.Service
-		}
 		kind := appToolKind(event.Tool, event.Service, category)
 		if c.facts.Ask != "" {
 			kind = appwire.ToolAsksFirst

@@ -2,8 +2,6 @@ package session
 
 import "strings"
 
-// ── ONE LINE A PERSON READS FOR A STEP ───────────────────────────────────────
-//
 // A tool call is shown to a person as a step: "Checking Gmail" while it runs,
 // "Checked Gmail" once it has ended, "Couldn't check Gmail" when it failed.
 // Every surface says the same words because they are written here, once, in a
@@ -114,6 +112,7 @@ var (
 	verbUpdate   = stepVerb{"update", "updating", "updated"}
 	verbUse      = stepVerb{"use", "using", "used"}
 	verbWatchFor = stepVerb{"watch for", "watching for", "watched for"}
+	verbWorkOn   = stepVerb{"work on", "working on", "worked on"}
 	verbWrite    = stepVerb{"write", "writing", "wrote"}
 	verbChange   = stepVerb{"change", "changing", "changed"}
 )
@@ -201,7 +200,7 @@ var stepPhrases = map[string]stepPhrase{
 	"stage_result":      {verbReport, "a stage result"},
 
 	// Automations.
-	"automation":        {verbDraft, "an automation"},
+	"automation":        {verbWorkOn, "an automation"},
 	"automation_report": {verbReport, "how the run went"},
 
 	// Saved programs.
@@ -239,6 +238,8 @@ var stepPhrases = map[string]stepPhrase{
 	"team_link":         {verbLink, "a result to the team"},
 	"team_close_report": {verbSend, "the closing report"},
 	"team_dissolve":     {verbClose, "the team"},
+	// The app's own client tool (cmd/codeaf's appcrewseat.go).
+	"crew_propose": {verbPropose, "a crew"},
 
 	// An organization's projects, tasks, files and automations.
 	WorkstreamPagesTool:   {verbUpdate, "project pages"},
