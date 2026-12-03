@@ -35,6 +35,9 @@ func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, gua
 		if !ok {
 			return
 		}
+		if h.projectOnlyRefused(w, change) {
+			return
+		}
 		saved, err = h.config.Store.ChangeMySpaceSettings(func(s *store.MySpaceSettings) error {
 			if guarded && s.OrgLimitRev != rev {
 				return errScopeLimitStale

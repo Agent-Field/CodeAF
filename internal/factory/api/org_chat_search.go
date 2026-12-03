@@ -23,3 +23,21 @@ type OrgChatHit struct {
 	At      string `json:"at"`
 	Excerpt string `json:"excerpt"`
 }
+
+// OrgChatWindow is GET /v1/searchref/workstreams/{id}/messages/around?chat=&seq=&owner=:
+// the person and agent lines around one search hit (up to two before, the hit,
+// one after), read under the same rules OrgChatSearch reads under. Owner names
+// a chat another person shared with the caller; absent is the caller's own.
+type OrgChatWindow struct {
+	Lines []OrgChatLine `json:"lines"`
+}
+
+// OrgChatLine is one line of a window: its seq, who said it, when, and its
+// words (clipped to about a preview's length).
+type OrgChatLine struct {
+	Seq  int    `json:"seq"`
+	Kind string `json:"kind"`
+	By   string `json:"by,omitempty"`
+	At   string `json:"at"`
+	Text string `json:"text"`
+}

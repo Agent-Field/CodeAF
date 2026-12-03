@@ -182,3 +182,19 @@ func TestCrewMonthlyCapAttributesNamedChatAndStopsNextTurn(t *testing.T) {
 		t.Fatalf("crew ran %d turns, want 1", len(turns))
 	}
 }
+
+func TestProjectMonthlyReceiptSplitsAgentChatsAndJobs(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.serverMode(t, spaceRunner(1, &turns))
+	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Split"})
+	path := "/v1/workstreams/" + ws.ID
+	o.do(t, "abir", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: "hello"}, 202, nil)
+	o.settle()
+	o.do(t, "abir", "POST", path+"/spend", -1, api.WorkstreamSpendNew{USD: 0.5, Chat: "c1"}, 200, nil)
+	var limit api.ScopeLimit
+	o.do(t, "abir", "GET", path+"/limits", -1, nil, 200, &limit)
+	if limit.Split == nil || limit.Split.AgentUSD != 1 || limit.Split.ChatsUSD != 0.5 || limit.Split.JobsUSD != 0 || limit.SpentUSD != 1.5 {
+		t.Fatalf("receipt = %+v split = %+v", limit, limit.Split)
+	}
+}

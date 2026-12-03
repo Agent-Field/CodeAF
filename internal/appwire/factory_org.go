@@ -606,6 +606,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgIdentityLinks)
 		hello = withFeature(hello, FeatureCrewsOrganizeFiles)
 		hello = withFeature(hello, FeatureOrgKnowledgeRecall)
+		hello = withFeature(hello, FeatureOrgKnowledgeRecallWhole)
 		hello = withFeature(hello, FeatureKnowledgeRecallRead)
 		hello = withFeature(hello, FeatureKnowledgeRecallSpans)
 		hello = withFeature(hello, FeatureOrgWorkstreams)

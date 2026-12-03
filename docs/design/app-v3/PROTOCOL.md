@@ -786,6 +786,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
+| `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
 | `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
@@ -1766,6 +1767,20 @@ can read their project's cap and editors can change it. Hello
 `crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
 The crew's owner can read and set the cap.
 Receipts attribute new hosted task and chat turns to the crew they ran under.
+A project's receipt also carries `split {agent_usd, chats_usd, jobs_usd}`:
+its month as the project agent's turns, its other receipts (chats) and its
+Factory jobs, adding up to `spent_usd`. The organization's and a crew's
+receipts have no `split`.
+Hello `project_at_cap_choice` adds an optional `at_cap_behavior` to a
+project's `limits.scope_set`: `pause` (stop new paid work, the default),
+`ask` (paid work stops until someone who can change the project answers
+Keep going on its limit Ask, or sends `approve_past_limit: true` with the
+cap, which lets it go on until the month ends) or
+`continue` (paid work goes on; the project's spending change is pushed once
+a month when it passes the limit, and the receipt reads `at_limit`). The
+project receipt's `at_cap_behavior` is the saved choice, and
+`past_limit_approved` is true while an `ask` project's owner has let it go
+on this month. The organization and a crew refuse `at_cap_behavior`.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
 the access-checked project document and effective rules. Hello
@@ -1794,7 +1809,16 @@ people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing i
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
 removes a person, their space goes to the heir as one private workstream named
-"<handle>'s space". Hello `org_chat_message_count` adds `message_count` to each
+"<handle>'s space". Hello `org_spend_ledger`: `factory.org_spend_ledger {month?}`
+`GET /v1/org/spend/ledger?month=YYYY-MM` answers the UTC month's spending as
+`{month, everyone, spent_usd, rows: [{at, person, kind, usd, project?, chat?,
+job?, title?}], more?, people: [{person, name?, usd}], jobs: [{job, title?,
+person?, usd}]}`. `kind` is `agent` (a project agent's turn), `chat` (any other
+receipt) or `job` (a Factory job's spend, in the month its ledger places it,
+under the person whose start it ran on). The operator reads everyone's rows
+(`everyone: true`); anyone else, administrators too, only their own. A row from a
+person's space names neither project, chat nor job; a job the reader cannot see has
+no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
 conversation, without steps, notes or proposed cards.
 `factory.org_workstream_chats {id}` `GET .../chats` lists the
@@ -3544,6 +3568,12 @@ rule names no `repo`, `pipeline` or `run_on` (`bad_params`); on a team server
 on the job (`routing rule <name>: only a verified ticket is sent to a team`),
 as is one whose team takes no requests or whose intake is full; the activity
 row says `routing rule <name> · sent to <workstream>'s requests`.
+With the feature `factory.route_questions_week`, `factory.routes` carries
+`questions_week: {<rule>: {asked, yes, usd?}}`: for each current rule, the AI
+answers kept in the last seven days on the jobs the caller may read, how many
+said yes, and what those whose cost was recorded cost. A job keeps one answer
+per rule, so a question asked again after the item's words changed counts
+once. Answers kept before their cost was recorded add nothing to `usd`.
 
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
@@ -6572,6 +6602,7 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.connect_local` | `in.PluginID` | `PluginKeyResult` |
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
+| `plugins.google_day` | `in.PluginsGoogleDayParams` | `GoogleDayData` |
 
 ### Key reads
 
@@ -6796,6 +6827,20 @@ each `sources` entry adds `kind?` (`chat`, `job`, `file`) and `title?` (a
 file's name), and each conflict adds `sides: [{claim, text, value?}]` in
 `claims` order, where `value` is the few words where two accounts differ
 ("72 hours" and "24 hours"), absent when they differ in more than that.
+
+Hello feature `org.library.recall_whole`: `org.library.recall_estimate` and
+`org.library.recall` take `pages:[]` as the whole Library. The organization's
+server reads the published pages whose title or words best meet the question,
+at most eight within the payload bound, never a learned page still waiting for
+review; the same question over the same Library chooses the same pages, so the
+approved estimate binds the answer. `read` names the pages chosen. A question
+no page's words meet is refused (422) before any estimate.
+
+A learned organization Library page (`learned: true`) carries
+`learned_from: [string]` to the operator only: the headings of the records the
+learning call that wrote it read ("<project> / <chat or job>", "Drive /
+<file>"), at most eight. Learning never rewrites a published page, so a page
+waiting in Review is always new.
 
 `org.library.questions` lists the organization's shared questions newest
 first, at most `limit` (1 to 50, default 50) after `before` (the last page's
@@ -7549,6 +7594,13 @@ and an absent field means unknown.
   (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
   people shared with the caller by name are searched too, and each hit from
   one carries `owner`, the handle that owns the chat.
+- `org.chats_around`: `org.chats.around {factory, workstream, chat, seq,
+  owner?}` returns `{lines: [{seq, kind, by?, at, text}]}`: the person and
+  agent lines around one `org.chats.search` hit (up to two before, the hit,
+  one after; text clipped near 600 bytes). It reads only the chats the search
+  reads: the caller's own, or with `owner` one that person shared with the
+  caller by name. Any other chat is not found. Steps and tool records are never
+  in a window, and memory expiry is honoured.
 - `skills.personal_file_sizes`: `skills.personal_read` carries
   `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
 - `settings.follow_focus`: `settings.get` carries `follow_focus` (default

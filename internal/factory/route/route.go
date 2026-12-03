@@ -97,6 +97,8 @@ type Answer struct {
 	// Key is [AnswerKey] of the question and the item's words when asked; a
 	// answer whose key no longer matches is stale and is asked again.
 	Key string `json:"key"`
+	// USD is what asking cost across the judge's tries, when the model said.
+	USD float64 `json:"usd,omitempty"`
 }
 
 // Answers looks up the answer already held for rule name on this item.

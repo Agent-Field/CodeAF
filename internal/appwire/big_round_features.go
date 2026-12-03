@@ -114,6 +114,9 @@ func withBigRoundFeatures(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeaturePluginsListCapabilities)
 		hello = withFeature(hello, FeaturePluginsScopeUsedBy)
 	}
+	if _, ok := e.(PluginsGoogleDay); ok {
+		hello = withFeature(hello, FeaturePluginsGoogleDay)
+	}
 	if _, ok := e.(SpendLedgerer); ok {
 		hello = withFeature(hello, FeatureSpendLedgerWorkstream)
 	}

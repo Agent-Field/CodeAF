@@ -466,7 +466,7 @@ func (h *Handler) runOrgLearning(ctx context.Context, q factory.OrgLearningQuote
 			stop("model_error")
 			return
 		}
-		written, err := h.writeLearnedPages(text)
+		written, err := h.writeLearnedPages(text, orgLearnReadFrom(chunk))
 		if err != nil {
 			slog.Error("could not keep learned pages", "error", err)
 		}
@@ -491,7 +491,7 @@ func (h *Handler) saveOrgLearningRun(run factory.OrgLearningRun) {
 // A held learned page of the same title is rewritten rather than repeated; a
 // published page is never touched, and an answer under a published page's
 // title is not kept, since accepting it would put the page in twice.
-func (h *Handler) writeLearnedPages(text string) (int, error) {
+func (h *Handler) writeLearnedPages(text string, from []string) (int, error) {
 	text = strings.TrimSpace(text)
 	text = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(text, "```json"), "```"), "```")
 	var answer struct {
@@ -533,13 +533,34 @@ func (h *Handler) writeLearnedPages(text string) (int, error) {
 				all[id] = factory.OrgLibraryPage{ID: id, Title: title, By: factory.OrgLearnedBy, CreatedAt: now, Learned: true, Held: true}
 			}
 			p := all[id]
-			p.Body, p.UpdatedAt = body, now
+			// The words are this call's, so what they were read from is too.
+			p.Body, p.UpdatedAt, p.LearnedFrom = body, now, slices.Clone(from)
 			all[id] = p
 			written++
 		}
 		return nil
 	})
 	return written, err
+}
+
+// orgLearnReadFrom names the records one chunk holds by the headings
+// orgLearningChunks gives them ("## <project> / <chat or job>", "## Drive /
+// <file>"), in order, at most [factory.OrgLearnedFromMost]. A chat line is
+// always "<name>: …", so only a record starts a line with "## ".
+func orgLearnReadFrom(chunk string) []string {
+	var out []string
+	for _, line := range strings.Split(chunk, "\n") {
+		heading, ok := strings.CutPrefix(line, "## ")
+		heading = strings.TrimSpace(heading)
+		if !ok || !strings.Contains(heading, " / ") || slices.Contains(out, heading) {
+			continue
+		}
+		out = append(out, heading)
+		if len(out) == factory.OrgLearnedFromMost {
+			break
+		}
+	}
+	return out
 }
 
 // orgLearningStateWire adds the pending quote and latest run for the operator.

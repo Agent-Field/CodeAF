@@ -327,6 +327,9 @@ type Handler struct {
 	// commentFlights holds the jobs with a comment on their issue being
 	// posted by this handler (issue_comment.go).
 	commentFlights sync.Map
+	// pastLimitTold is each project and month already told it went past its
+	// monthly limit (scope_limits.go tellPastLimit).
+	pastLimitTold sync.Map
 	// uploadWords holds each upload's words for a Files search, by the
 	// sha256 its bytes are kept under (workstream_files_search.go).
 	uploadWords uploadWordCache

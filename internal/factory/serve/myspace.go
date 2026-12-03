@@ -57,6 +57,7 @@ func (h *Handler) mySpaceRoutes() {
 	h.route("/v1/org/monthly-cap", map[string]http.HandlerFunc{http.MethodGet: h.orgMonthlyCap, http.MethodPut: h.orgMonthlyCap})
 	h.route("/v1/myspace", map[string]http.HandlerFunc{http.MethodGet: h.getMySpace})
 	h.route("/v1/myspace/totals", map[string]http.HandlerFunc{http.MethodGet: h.mySpaceTotals})
+	h.route("/v1/org/spend/ledger", map[string]http.HandlerFunc{http.MethodGet: h.orgSpendLedger})
 	h.route("/v1/myspace/limit", map[string]http.HandlerFunc{http.MethodPut: h.putMySpaceLimit})
 }
 
