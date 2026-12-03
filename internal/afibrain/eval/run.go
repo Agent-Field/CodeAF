@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -163,10 +164,12 @@ func newIndex(r *Run) *index {
 	return ix
 }
 
-// carriesBefore orders two engine threads that carry one truth key: more
-// signals first, then the one the case reached first (its earliest ingested
-// signal, then its first signal id). Engine ids are minted at random per
-// run, so they never break a tie: the same run scores the same every time.
+// carriesBefore is the tie-break order of two engine threads that carry
+// one truth key: more signals first, then the one the case reached first
+// (its earliest ingested signal, then its first signal id). Engine ids are
+// minted at random per run, so they never decide between threads that
+// differ: the same run scores the same every time. (A signal lands in one
+// thread, so two threads never share a first signal id.)
 func (ix *index) carriesBefore(a, b string) bool {
 	sa, sb := ix.sigOf[a], ix.sigOf[b]
 	if len(sa) != len(sb) {
@@ -181,12 +184,14 @@ func (ix *index) carriesBefore(a, b string) bool {
 	return a < b
 }
 
-// firstStep is the earliest step at which any of sigs was ingested; a run
-// that records no steps reads as 0 for all, leaving the signal ids to decide.
+// firstStep is the earliest step at which any of sigs was ingested. A
+// signal with no recorded step is left out, and a thread with none sorts
+// after every recorded one; a run that records no steps leaves the signal
+// ids to decide.
 func (ix *index) firstStep(sigs []string) int {
-	first := 0
-	for i, s := range sigs {
-		if st := ix.run.SignalStep[s]; i == 0 || st < first {
+	first := math.MaxInt
+	for _, s := range sigs {
+		if st, ok := ix.run.SignalStep[s]; ok && st < first {
 			first = st
 		}
 	}

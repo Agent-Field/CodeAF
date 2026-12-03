@@ -66,3 +66,20 @@ func TestDivergedNamesReplaysThatDifferBeyondTheirIDs(t *testing.T) {
 		t.Fatalf("diverged %v, want [2]: run 1 differs only in its ids", got)
 	}
 }
+
+// Minted ids that are not threads (an Ask's) are names too: two replays
+// whose Asks differ only in their minted ids agree.
+func TestDivergedReadsMintedAskIDsAsNames(t *testing.T) {
+	a := splitTripRun(t, "tp_00000000000000000000", "tp_ffffffffffffffffffff")
+	a.Asks = []AskShow{{ID: "ak_0123456789abcdef0123", ThreadID: "t2", Question: "Pay it?", Shown: 1}}
+	b := splitTripRun(t, "tp_ffffffffffffffffffff", "tp_00000000000000000000")
+	b.Index = 1
+	b.Asks = []AskShow{{ID: "ak_fedcba9876543210fedc", ThreadID: "t2", Question: "Pay it?", Shown: 1}}
+	if got := Diverged(Score([]Run{a, b})); len(got) != 0 {
+		t.Fatalf("diverged %v: the runs differ only in minted ids", got)
+	}
+	b.Asks[0].Shown = 2
+	if got := Diverged(Score([]Run{a, b})); len(got) != 1 {
+		t.Fatalf("diverged %v: an Ask shown twice is a real difference", got)
+	}
+}

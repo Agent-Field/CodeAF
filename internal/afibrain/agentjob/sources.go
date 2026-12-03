@@ -9,8 +9,8 @@ import (
 
 // Sources a job may read that no connector has a constant for yet.
 const (
-	SourceWeb = "web"
-	SourceRSS = "rss"
+	sourceWeb = "web"
+	sourceRSS = "rss"
 )
 
 // jobSource is one source id a job may name, and what the prompt calls it.
@@ -24,8 +24,8 @@ var jobSources = []jobSource{
 	{ab.SourceCalendar, "Google Calendar"},
 	{ab.SourceSlack, "Slack"},
 	{ab.SourceGitHub, "GitHub"},
-	{SourceWeb, "web pages"},
-	{SourceRSS, "RSS feeds"},
+	{sourceWeb, "web pages"},
+	{sourceRSS, "RSS feeds"},
 }
 
 // sourceIDs are the jobSources ids, in order, for the schema's enum.

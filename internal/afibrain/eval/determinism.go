@@ -16,17 +16,24 @@ import (
 // per run, so they are read as names: a thread id as its engine key, any
 // other id by where it first appears.
 func Diverged(b Bundle) []int {
-	if len(b.Runs) < 2 || len(b.Scored) != len(b.Runs) {
+	if len(b.Runs) < 2 {
 		return nil
 	}
-	first, err := canonicalRun(b.Runs[0], b.Scored[0])
-	if err != nil {
-		return nil
+	// A run that cannot be compared counts as diverged: the check fails
+	// closed, never open.
+	var first []byte
+	var err error
+	if len(b.Scored) == len(b.Runs) {
+		first, err = canonicalRun(b.Runs[0], b.Scored[0])
 	}
 	var out []int
 	for i := 1; i < len(b.Runs); i++ {
-		got, err := canonicalRun(b.Runs[i], b.Scored[i])
-		if err != nil || !bytes.Equal(got, first) {
+		if first == nil || err != nil {
+			out = append(out, b.Runs[i].Index)
+			continue
+		}
+		got, gerr := canonicalRun(b.Runs[i], b.Scored[i])
+		if gerr != nil || !bytes.Equal(got, first) {
 			out = append(out, b.Runs[i].Index)
 		}
 	}
@@ -55,12 +62,14 @@ func canonicalRun(r Run, s RunScore) ([]byte, error) {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if id := r.ThreadIDs[k]; id != "" {
-			text = strings.ReplaceAll(text, `"`+id+`"`, fmt.Sprintf("%q", "thread:"+k))
-			text = strings.ReplaceAll(text, "id:"+id, "id:thread:"+k)
+			name, _ := json.Marshal("thread:" + k)
+			text = strings.ReplaceAll(text, `"`+id+`"`, string(name))
+			text = strings.ReplaceAll(text, `"id:`+id+`"`, strings.Replace(string(name), `"thread:`, `"id:thread:`, 1))
 		}
 	}
 	// Re-encode so maps keyed by a renamed id sort by its name, then name
-	// the ids left in order of appearance.
+	// the ids left in order of appearance. A list ordered by one of those
+	// leftover ids would read as diverged: the check errs toward failing.
 	if text, err = reencode(text); err != nil {
 		return nil, err
 	}
