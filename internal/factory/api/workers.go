@@ -17,6 +17,11 @@ const LiveCapacityHeader = "X-Codeaf-Live-Capacity"
 // in a header so a factory that predates it ignores it.
 const WorkerCoresHeader = "X-Codeaf-Worker-Cores"
 
+// WorkerSlotHeader carries which of its runner's slots a worker is
+// ([WorkerAttach.Slot]) on attach, in a header so a factory that predates it
+// ignores it rather than refusing the whole attach.
+const WorkerSlotHeader = "X-Codeaf-Worker-Slot"
+
 // LiveCapacityHeaderValue is the only value that attests; anything else is silence.
 const LiveCapacityHeaderValue = "1"
 
@@ -69,7 +74,9 @@ type WorkerAttach struct {
 	Slots       int    `json:"slots,omitempty"`
 	// Slot is which of its runner's slots this worker is, one-based, so a
 	// job it holds can say "slot 3". Zero is a worker that does not say
-	// (an older one); above [MaxRunnerSlots] is refused.
+	// (an older one); above [MaxRunnerSlots] is refused. WorkerClient.Attach
+	// sends it in [WorkerSlotHeader]; the server still reads it from the body
+	// for direct callers.
 	Slot int `json:"slot,omitempty"`
 	// LiveCapacity attests that this worker re-reads its saved capacity and
 	// changes its running slots to match. WorkerClient.Attach never writes it

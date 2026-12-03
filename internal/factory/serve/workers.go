@@ -275,6 +275,9 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	if cores, err := strconv.Atoi(r.Header.Get(api.WorkerCoresHeader)); err == nil && cores > 0 && cores <= 4096 {
 		body.Cores = cores
 	}
+	if slot, err := strconv.Atoi(r.Header.Get(api.WorkerSlotHeader)); err == nil && body.Slot == 0 {
+		body.Slot = slot
+	}
 	if body.Runner != "" {
 		body.Machine = body.Runner
 	}
