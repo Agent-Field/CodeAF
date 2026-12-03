@@ -193,11 +193,11 @@ func afiSwitchOn(v string) bool {
 	return false
 }
 
-// openAfiHost starts the brain, or answers nil when it is off. The store and
+// startAfiHost starts the brain, or answers nil when it is off. The store and
 // the brain are ready when it returns, so hello can offer them; the sources,
 // the runner and its clock start behind it, because reaching Google can take
 // a network round trip the app's first screen must not wait for.
-func openAfiHost(o afiHostOptions) (*afiHost, error) {
+func startAfiHost(o afiHostOptions) (*afiHost, error) {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
 	}
@@ -424,7 +424,7 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 	// afi role's binding, else the configured default), read from the
 	// settings file alone; the Completer resolves the live route, with its
 	// price, on every call, off the app's first screen.
-	h, err := openAfiHost(afiHostOptions{
+	h, err := startAfiHost(afiHostOptions{
 		Root:      afiRoot(),
 		Google:    b.afiGoogle,
 		Orders:    b.orderStore,

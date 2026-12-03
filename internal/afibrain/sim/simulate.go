@@ -22,11 +22,11 @@ import (
 //   - a channel is proposed once 3 open, unplaced threads of an area exist
 //     within 30 days, at most one proposal a week and 8 channels in all.
 const (
-	stillOpenAfter = 24 * time.Hour
-	foldWindow     = 7 * 24 * time.Hour
-	recentWindow   = 26 * time.Hour
-	archiveAfter   = 31 * 24 * time.Hour
-	maxTraits      = 2
+	stillWaitingAfter = 24 * time.Hour
+	foldWindow        = 7 * 24 * time.Hour
+	recentWindow      = 26 * time.Hour
+	archiveAfter      = 31 * 24 * time.Hour
+	maxTraits         = 2
 )
 
 type slotRec struct {
@@ -331,7 +331,7 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 		// News while the Ask is shown restarts its day; after it folds, the
 		// first change brings it back once (AFI-ARCHITECTURE §1).
 		switch {
-		case t.Sub(th.ask.refreshed) < stillOpenAfter:
+		case t.Sub(th.ask.refreshed) < stillWaitingAfter:
 			th.ask.refreshed = t
 		case !th.ask.resurfaced:
 			th.ask.refreshed, th.ask.resurfaced = t, true
@@ -474,7 +474,7 @@ func (w *world) probeStillOpen(th *thread, ask *openAsk) {
 		return
 	}
 	w.push(at, 2, func(now time.Time) {
-		if th.ask != ask || !th.open() || now.Sub(ask.refreshed) < stillOpenAfter {
+		if th.ask != ask || !th.open() || now.Sub(ask.refreshed) < stillWaitingAfter {
 			return
 		}
 		w.s.Checks = append(w.s.Checks, eval.Check{At: now, Name: th.key + " still open, never nagged",
@@ -633,7 +633,7 @@ func (w *world) checkpoint(t time.Time, name string, daily bool, tr *eval.Trait)
 		case th.quieted && th.open():
 			o.MustNotShow = append(o.MustNotShow, th.key)
 			continue
-		case st == ab.StateWaitingYou && t.Sub(th.ask.refreshed) < stillOpenAfter:
+		case st == ab.StateWaitingYou && t.Sub(th.ask.refreshed) < stillWaitingAfter:
 			o.NeedsYou = append(o.NeedsYou, th.key)
 			dots[th.key] = "gold"
 			// red: the deadline is still ahead and at most 2 h away
