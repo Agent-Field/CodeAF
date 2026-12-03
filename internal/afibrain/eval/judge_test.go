@@ -240,7 +240,7 @@ func TestRunJudgeScoresToneAndBothPairwiseVariants(t *testing.T) {
 		t.Fatalf("setup %+v cost %v", jr.Setup, jr.CostUSD)
 	}
 	b, _ := json.Marshal(jr)
-	if !strings.Contains(string(b), `"servedModel":testJudgeConfig.Model`) {
+	if !strings.Contains(string(b), `"servedModel":"`+testJudgeConfig.Model+`"`) {
 		t.Fatal("runs.json records the served model per call")
 	}
 }
