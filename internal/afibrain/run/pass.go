@@ -392,6 +392,11 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	if (v.Outcome != ab.OutcomePing && v.Outcome != ab.OutcomePingAsk) || v.Deliver != policy.DeliverNow {
 		return nil
 	}
+	// Only a moment that needs the person interrupts them: a later update on
+	// a thread that is still time-critical reaches the home chat, not a ping.
+	if !change.NeedsYouNow {
+		return nil
+	}
 	ok, err := r.d.Store.TakePing(ctx, p.scope, day, policy.MaxPingsPerDay)
 	if err != nil || !ok {
 		return err

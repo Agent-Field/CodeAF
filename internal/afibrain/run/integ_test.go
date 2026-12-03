@@ -79,3 +79,23 @@ func TestStepPlacesByTheMoveThePersonMade(t *testing.T) {
 		t.Fatalf("second booking lives in %q (%v), want #flights by the learned move", got.Channel, err)
 	}
 }
+
+// ONLY A MOMENT THAT NEEDS YOU INTERRUPTS: the same-day cancellation pings
+// once; a later update on that still time-critical thread (no new question)
+// reaches the home chat but does not ping again.
+func TestStepPingsForTheNeedNotForEveryUpdate(t *testing.T) {
+	g := newRig(t)
+	g.model.answers["booking B1 "] = cancelJSON(1)
+	g.src.push(mail("m-cancel-1", "Your booking B1 has been cancelled", "Refund pending.", nil, t0))
+	if res := g.step(); res.Pings != 1 {
+		t.Fatalf("cancellation step = %+v, want one ping", res)
+	}
+	g.now = g.now.Add(10 * time.Minute)
+	g.model.answers["Flight status B1"] = `{"kind":"travel","needs_you":false,"importance":3,"topic":{"key":"booking:B1","title":"Trip 1","match":null},
+"facts":[{"slot":"status","value":"on time","confidence":0.9}],"confidence":0.9}`
+	g.src.push(mail("m-status-1", "Flight status B1: on time", "Departs on time.", nil, g.now))
+	res := g.step()
+	if res.Pings != 0 || len(g.pings) != 1 {
+		t.Fatalf("update step = %+v (pings %v), want no second ping", res, g.pings)
+	}
+}
