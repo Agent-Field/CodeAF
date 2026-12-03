@@ -780,7 +780,7 @@ func TestCloseCancelsTheForegroundAndItsBlockedNamer(t *testing.T) {
 }
 
 func TestModelControlTokensNeverBecomeConversationTitles(t *testing.T) {
-	for _, raw := range []string{"<｜DSML｜notice>", "full: <｜DSML｜notice>", "<|im_start|>assistant", "A useful title <|im_end|>"} {
+	for _, raw := range []string{"<｜DSML｜notice>", "full: <｜DSML｜notice>", "<|im_start|>assistant", "A useful title <|im_end|>", "</think>", "<think>", "</think> fix the login bug", "Fix the login bug </THINK>"} {
 		if got := cleanConversationTitle(raw).full; got != "" {
 			t.Errorf("generated %q became %q", raw, got)
 		}
@@ -788,7 +788,7 @@ func TestModelControlTokensNeverBecomeConversationTitles(t *testing.T) {
 			t.Errorf("saved %q became %q", raw, got)
 		}
 	}
-	for _, raw := range []string{"Understanding DeepSeek Control Token Leaks", "Comparing <div> and <span> Elements"} {
+	for _, raw := range []string{"Understanding DeepSeek Control Token Leaks", "Comparing <div> and <span> Elements", "Fix the <T> generic bound"} {
 		if cleanTitle(raw) != raw || healedTitle(raw) != raw {
 			t.Errorf("ordinary title rejected: %q", raw)
 		}
