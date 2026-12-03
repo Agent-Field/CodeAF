@@ -70,6 +70,24 @@ func appSyncWait(t *testing.T, what string, check func() bool) {
 	}
 }
 
+// appSyncWaitStarted is appSyncWait for a drive's startup. When the wait runs
+// out it says what the startup was doing, because "timed out" alone cannot tell
+// a startup that failed and is waiting out its retry ladder (a transport
+// failure retries after 5s, then 10s, then 20s) from one that was never woken.
+func appSyncWaitStarted(t *testing.T, drive *liveDrive) {
+	t.Helper()
+	until := time.Now().Add(30 * time.Second)
+	for drive.started() == nil {
+		if time.Now().After(until) {
+			drive.mu.Lock()
+			attempted, waiting, wait, told := drive.attempted, drive.waiting, drive.retryWait, drive.told
+			drive.mu.Unlock()
+			t.Fatalf("timed out waiting for hosted background startup (attempted=%v, may retry=%v, retry wait=%v, refusal told=%v)", attempted, waiting, wait, told)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func appSyncRelay(t *testing.T) *httptest.Server {
 	t.Helper()
 	svc := relayserve.New(relayserve.Config{Store: t.TempDir()})
@@ -543,7 +561,7 @@ func TestC3AppHostedDisclosureWaitsForAcknowledgement(t *testing.T) {
 			if drive == nil {
 				t.Fatal("hosted startup has no background drive")
 			}
-			appSyncWait(t, "hosted background startup", func() bool { return drive.started() != nil })
+			appSyncWaitStarted(t, drive)
 			i := rec.waitFor(t, 30*time.Second, func(event string, data any) bool {
 				changed, ok := data.(appwire.SyncChanged)
 				return event == appwire.EventSyncChanged && ok && changed.Sync.Disclosure != nil

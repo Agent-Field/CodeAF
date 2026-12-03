@@ -26,6 +26,16 @@ const SetupFailurePrefix = "Could not record verification:"
 
 var checkContextNames = [...]string{"GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED", "GOWORK", "GORACE", "NODE_ENV", "PYTEST_ADDOPTS"}
 
+// CheckContext captures the execution-scope environment values recorded for
+// observed checks.
+func CheckContext() []string {
+	ctx := make([]string, len(checkContextNames))
+	for i, name := range checkContextNames {
+		ctx[i] = os.Getenv(name)
+	}
+	return ctx
+}
+
 const originalCommandPrefix = "# codeaf-check-original:"
 const observerShellGuard = `if [ -n "${BASH_VERSION-}" ]; then`
 
