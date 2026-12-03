@@ -43,7 +43,7 @@ func (h *Handler) readAfiHostedAsk(r *http.Request, v Viewer, id string) (afiAsk
 	if status != http.StatusOK || json.Unmarshal(body, &chat) != nil || chat.State != hostedStateRunning {
 		return afiAskInput{}, errAskContextMissing
 	}
-	ws, _ := hs.dialGuestHost(ctx, chatID, v.Handle)
+	ws, _ := hs.dialGuestHost(ctx, chatID, v.Handle, http.Header{})
 	if ws == nil {
 		return afiAskInput{}, errAskContextProvider
 	}
