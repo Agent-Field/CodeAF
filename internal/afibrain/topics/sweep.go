@@ -18,10 +18,13 @@ type SweepResult struct {
 	Archived []string `json:"archived,omitempty"`
 	// Aged are Asks that newly moved into "Still open".
 	Aged []string `json:"aged,omitempty"`
+	// Due are scheduled threads whose step of yours came due (waiting_you).
+	Due []string `json:"due,omitempty"`
 }
 
 // Sweep runs the clock rules as of now, silently: open threads past their
-// expiry become expired (their Asks close with them); terminal threads past
+// expiry become expired (their Asks close with them); a scheduled step of
+// yours that comes due moves its thread to waiting_you; terminal threads past
 // afibrain.ArchiveAt are archived; unanswered Asks older than StillOpenAfter
 // move into "Still open" once. No message is sent.
 func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (SweepResult, error) {
@@ -49,6 +52,23 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 		if got.ArchivedAt != nil {
 			out.Archived = append(out.Archived, t.ID)
 		}
+	}
+	// A scheduled step of yours needs you once its moment comes (the
+	// Lookahead reaches it).
+	for _, t := range open {
+		if t.State != ab.StateScheduled || (t.ExpiresAt != nil && !t.ExpiresAt.After(now)) {
+			continue
+		}
+		if store.DeriveState(t.Kind, t.NeedsYou > 0, t.Next, now) != ab.StateWaitingYou {
+			continue
+		}
+		if _, err := s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
+			x.State = ab.StateWaitingYou
+			return nil
+		}); err != nil {
+			return out, err
+		}
+		out.Due = append(out.Due, t.ID)
 	}
 	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: store.TerminalStates})
 	if err != nil {
@@ -136,9 +156,12 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 				fresh++
 			}
 		}
-		// Your own next step keeps a thread in Needs you; an aged Ask alone
-		// does not (it sits in Still open).
-		mine := store.YourStep(t.Kind, t.Next) || (t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0)
+		// Your own next step keeps a thread in Needs you once it is due (the
+		// Lookahead); an aged Ask alone does not (it sits in Still open), and
+		// neither does an overdue step it already asked about.
+		aged := len(byTopic[t.ID]) > fresh
+		due := store.YourStep(t.Kind, t.Next) && !store.Later(t.Kind, t.Next, now) && !(aged && store.Overdue(t.Next, now))
+		mine := due || (t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0)
 		switch {
 		case fresh > 0 || mine:
 			v.NeedsYou = append(v.NeedsYou, t)
