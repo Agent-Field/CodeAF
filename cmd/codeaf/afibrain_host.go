@@ -46,7 +46,8 @@ import (
 // SWITCHES. CODEAF_AFI_BRAIN=0 (or off, false) turns all of it off.
 // CODEAF_AFI_REPLAY=<jsonl> with CODEAF_AFI_CASSETTE=<file> replaces the live
 // sources: the host builds none, hands both paths to the runner factory in
-// AfiDeps, and runs the clock on them.
+// AfiDeps, and runs the fixture's own virtual clock (afibrain_replayclock.go,
+// CODEAF_AFI_REPLAY_SPEED virtual seconds a second).
 //
 // CODEAF_AFI_SHADOW=1 is shadow mode (AFI-EVAL §5, the owner's opt-in): the
 // brain reads and decides on the real sources, but a ping is only a
@@ -80,6 +81,9 @@ type AfiDeps struct {
 	// ReplayPath and CassettePath are set only in replay (CODEAF_AFI_REPLAY).
 	ReplayPath   string
 	CassettePath string
+	// Replay: Now is the fixture's virtual clock (afibrain_replayclock.go),
+	// which afi.brain.status reports as replayAt.
+	Replay bool
 	// Root is the brain's private folder (shadow.log lives there).
 	Root string
 	// Shadow is CODEAF_AFI_SHADOW=1: read and decide, reach no one.
@@ -187,6 +191,16 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	if o.Logf == nil {
 		o.Logf = log.Printf
 	}
+	var replayClock *afiReplayClock
+	if replay := strings.TrimSpace(o.Getenv(afiReplayEnv)); replay != "" {
+		// The fixture's clock replaces the wall's for the store, the brain
+		// and the runner. A fixture that can't be read keeps the wall clock;
+		// the runner factory reports it.
+		if times, err := afiReplayTimes(replay); err == nil && len(times) > 0 {
+			replayClock = newAfiReplayClock(times, afiReplaySpeed(o.Getenv), o.Now)
+			o.Now = replayClock.Now
+		}
+	}
 	st, err := store.Open(o.Root)
 	if err != nil {
 		return nil, err
@@ -199,6 +213,7 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 		Root: o.Root, Shadow: afiShadow(o.Getenv), OnClose: h.onClose}
 	if replay := strings.TrimSpace(o.Getenv(afiReplayEnv)); replay != "" {
 		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
+		deps.Replay = replayClock != nil
 	}
 	if o.Orders != nil {
 		deps.Orders = o.Orders()
@@ -225,7 +240,7 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	h.brain, h.cancel = brain, cancel
 	guard.Go("app/afi-start", func() {
 		defer close(h.started)
-		h.startRunner(ctx, o, deps, writer)
+		h.startRunner(ctx, o, deps, writer, replayClock)
 	})
 	return h, nil
 }
@@ -233,7 +248,7 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 // startRunner builds the live sources (none in replay), the runner and its
 // clock. The clock runs only when there is something to step: a connected
 // source, or a replay.
-func (h *afiHost) startRunner(ctx context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter) {
+func (h *afiHost) startRunner(ctx context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter, replay *afiReplayClock) {
 	if newAfiRunner == nil {
 		return
 	}
@@ -258,12 +273,17 @@ func (h *afiHost) startRunner(ctx context.Context, o afiHostOptions, deps AfiDep
 	if jitter == nil {
 		jitter = func() time.Duration { return rand.N(afiStepJitter) }
 	}
-	h.stopClock = startAfiClock(afiClock{
+	clock := afiClock{
 		Step: func(ctx context.Context, now time.Time) (wire.StepResult, error) {
 			return runner.Step(ctx, ab.ScopePersonal, now)
 		},
 		Every: every, Jitter: jitter, Now: o.Now, Logf: o.Logf,
-	})
+	}
+	if replay != nil {
+		h.stopClock = startAfiReplayClock(replay, clock)
+		return
+	}
+	h.stopClock = startAfiClock(clock)
 }
 
 // afiGoogleSources is Gmail and Calendar on the connected Google account,

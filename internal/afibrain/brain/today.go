@@ -78,13 +78,18 @@ func (b *Brain) MemoryForget(ctx context.Context, scope ab.Scope, id string) err
 	return b.st.ForgetFact(ctx, scope, id)
 }
 
-// Status is afi.brain.status: the model, and the Meter's spend, cap, pings
+// Status is afi.brain.status: the model, the replay's virtual time in a
+// replay, and the Meter's spend, cap, pings
 // and backfill progress when a Meter is set (zeros otherwise).
 func (b *Brain) Status(ctx context.Context, scope ab.Scope) (wire.Status, error) {
 	if err := checkScope(scope); err != nil {
 		return wire.Status{}, err
 	}
 	s := wire.Status{Model: b.model}
+	if b.replay {
+		at := b.now()
+		s.ReplayAt = &at
+	}
 	meter := b.meterOf()
 	if meter == nil {
 		return s, nil
