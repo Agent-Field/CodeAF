@@ -1158,6 +1158,41 @@ var OperatorEnvPins = []string{
 	// CODEAF_FURROW names a furrow to use instead of the one codeaf carries
 	// (internal/furrow). A path to a program is plumbing.
 	"CODEAF_FURROW",
+	// Afi's brain (cmd/codeaf afibrain_host.go): CODEAF_AFI_BRAIN=0 turns the
+	// brain off for a run; CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
+	// synthetic fixture and its recorded answers for an eval replay, played at
+	// CODEAF_AFI_REPLAY_SPEED, through the real model with
+	// CODEAF_AFI_REPLAY_LIVE; CODEAF_AFI_SHADOW runs the brain read-only on the
+	// real sources with pings off. Paths and run switches for evaluation, never
+	// a person's preference.
+	"CODEAF_AFI_BRAIN",
+	"CODEAF_AFI_CASSETTE",
+	"CODEAF_AFI_REPLAY",
+	"CODEAF_AFI_REPLAY_LIVE",
+	"CODEAF_AFI_REPLAY_SPEED",
+	"CODEAF_AFI_SHADOW",
+	// An organization's Afi sources (cmd/codeaf factory_command.go): the OAuth
+	// app credentials the org server signs Google and Slack in with, the
+	// origin their redirects return to, and the key that seals stored source
+	// tokens. Credentials and addresses an operator deploys, never a setting.
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_SOURCE_KEY",
+	// CODEAF_BROWSER names a browser program in place of the ones the headless
+	// finder looks for (internal/headless); a program path is plumbing.
+	"CODEAF_BROWSER",
+	// The engine sets these on the processes it starts, never a person:
+	// CODEAF_CLI names the codeaf running a Factory step; CODEAF_FACTORY_STEP
+	// and CODEAF_FACTORY_JOB mark a step's and a drive's processes so they can
+	// be reaped; CODEAF_AGENT_RUN tags an agent's commands so a signal it sends
+	// is checked against what it started (internal/processgroup).
+	"CODEAF_CLI",
+	"CODEAF_FACTORY_STEP",
+	"CODEAF_FACTORY_JOB",
+	"CODEAF_AGENT_RUN",
 	// CODEAF_ENGINE_DAEMON=0 makes every engine verb spawn the engine instead
 	// of asking its long-lived daemon (internal/cellstore). It is an escape
 	// hatch that changes speed and never results, so it is plumbing.
