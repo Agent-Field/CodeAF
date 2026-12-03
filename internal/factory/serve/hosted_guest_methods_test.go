@@ -57,7 +57,7 @@ func TestP2_5_HostedGuestMethodTableLaw(t *testing.T) {
 
 	expected := map[string]string{}
 	for class, names := range map[string]string{
-		"view":   "Ping Detach Transcript EarlierHistory Title Usage ContextTokens Model SpendRail Effort ResolvedEffort ReasoningFor Autonomy ResolvedApproval AttachedSkills Held.Questions Question.Watch Task.Watch Task.Room Task.Pending Title.Watch Design.Watch CheckWork Render.List Render.Get App.Tasks App.Task App.QuickTasks App.ProgramActions PlanTasks PlanSpend PlanTaskPage RewindPoints",
+		"view":   "Ping Detach Transcript EarlierHistory Title Usage ContextTokens Model SpendRail Effort ResolvedEffort ReasoningFor Autonomy ResolvedApproval AttachedSkills Held.Questions Question.Watch Task.Watch Task.Room Task.Pending Title.Watch Design.Watch CheckWork Render.List Render.Get App.Tasks App.Task App.QuickTasks App.ProgramActions PlanTasks PlanSpend PlanTaskPage RewindPoints Session.Files Session.FileRead",
 		"steer":  "Steer Interrupt",
 		"answer": "ResolveQuestion",
 		"run":    "Submit SubmitBash SubmitImage SubmitFiles FollowUp UnqueueFollowUp ReplaceQuestion Typing Take",

@@ -18,18 +18,18 @@ func TestAChecklistIsCreatedFromLinesAndTickedById(t *testing.T) {
 	if len(task.Checklist) != 3 || task.Checklist[0] != want[0] || task.Checklist[1] != want[1] || task.Checklist[2] != want[2] {
 		t.Fatalf("checklist %+v", task.Checklist)
 	}
-	ch, err := ApplyPatch(task, TaskPatch{CheckDone: []string{"c1", "c3"}}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow)
+	ch, err := ApplyPatch(task, TaskPatch{CheckDone: []string{"c1", "c3"}}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow)
 	if err != nil || !ch.Task.Checklist[0].Done || ch.Task.Checklist[1].Done || !ch.Task.Checklist[2].Done {
 		t.Fatalf("ticked: %+v %v", ch.Task.Checklist, err)
 	}
 	if task.Checklist[0].Done {
 		t.Fatal("ticking changed the task it was given")
 	}
-	ch, err = ApplyPatch(ch.Task, TaskPatch{CheckUndone: []string{"c3"}}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow)
+	ch, err = ApplyPatch(ch.Task, TaskPatch{CheckUndone: []string{"c3"}}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow)
 	if err != nil || ch.Task.Checklist[2].Done {
 		t.Fatalf("unticked: %+v %v", ch.Task.Checklist, err)
 	}
-	if _, err := ApplyPatch(ch.Task, TaskPatch{CheckDone: []string{"c9"}}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow); err == nil || !strings.Contains(err.Error(), `no line "c9"`) {
+	if _, err := ApplyPatch(ch.Task, TaskPatch{CheckDone: []string{"c9"}}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err == nil || !strings.Contains(err.Error(), `no line "c9"`) {
 		t.Fatalf("a line that is not there was ticked: %v", err)
 	}
 	if _, err := ApplyPatch(ch.Task, TaskPatch{CheckDone: []string{"c1"}}, TaskActor{Handle: "abir"}, byPriya, nil, taskIDs(), taskNow); err == nil {
@@ -41,7 +41,7 @@ func TestAPersonReplacesTheChecklistAndNewLinesTakeFreshIds(t *testing.T) {
 	task := personTask("t1", "priya")
 	task.Checklist = []TaskCheckItem{{ID: "c1", Text: "Outline", Done: true}, {ID: "c2", Text: "Draft"}}
 	list := []TaskCheckItem{{ID: "c2", Text: "Draft"}, {Text: "Proofread"}, {ID: "c1", Text: "Outline", Done: true}}
-	ch, err := ApplyPatch(task, TaskPatch{Checklist: &list}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow)
+	ch, err := ApplyPatch(task, TaskPatch{Checklist: &list}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestAPersonReplacesTheChecklistAndNewLinesTakeFreshIds(t *testing.T) {
 		t.Fatalf("replaced: %+v", got)
 	}
 	empty := []TaskCheckItem{}
-	if ch, err := ApplyPatch(task, TaskPatch{Checklist: &empty}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow); err != nil || ch.Task.Checklist != nil {
+	if ch, err := ApplyPatch(task, TaskPatch{Checklist: &empty}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err != nil || ch.Task.Checklist != nil {
 		t.Fatalf("an emptied checklist is no checklist: %+v %v", ch.Task.Checklist, err)
 	}
 }

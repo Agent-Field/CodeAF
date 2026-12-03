@@ -135,6 +135,40 @@ func wantError(t *testing.T, w *httptest.ResponseRecorder, status int, sentence 
 	}
 }
 
+func TestHostedModelChoices(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Model = "example/default"
+	s, _, _ := testSupervisor(t, cfg, healthyReport())
+	list := func(want ...string) {
+		t.Helper()
+		w := request(s, "GET", "/v1/sessions", cfg.Secret, "alice", "")
+		var policy struct {
+			DefaultModel string   `json:"default_model"`
+			Models       []string `json:"models"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &policy) != nil ||
+			policy.DefaultModel != cfg.Model || !reflect.DeepEqual(policy.Models, want) {
+			t.Fatalf("unexpected model policy: %d %s", w.Code, w.Body)
+		}
+	}
+	list(cfg.Model)
+	s.cfg.Models = []string{"example/second"}
+	list(cfg.Model, "example/second")
+
+	create := func(model string) *httptest.ResponseRecorder {
+		t.Helper()
+		return request(s, "POST", "/v1/sessions", cfg.Secret, "alice",
+			`{"id":"`+chatA+`","model":"`+model+`","model_url":"http://model.test/v1","model_token":"fixture"}`)
+	}
+	wantError(t, create("example/disabled"), 400, "This model is not enabled for sessions in this organization.")
+	if w := create("example/second"); w.Code != 201 {
+		t.Fatalf("could not select the enabled model: %d %s", w.Code, w.Body)
+	}
+	if got := s.registry.sessions[chatA].Model; got != "example/second" {
+		t.Fatalf("stored initial model = %q", got)
+	}
+}
+
 func TestC4_ProbeRefusesWhenForced(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.ForceProbe = "fail"
@@ -182,6 +216,7 @@ func TestC4_UidModeNeedsExplicitRequire(t *testing.T) {
 func TestC10_OtherPersonGetsTheSameAnswerAsNoSuchSession(t *testing.T) {
 	cfg := testConfig(t)
 	s, launcher, _ := testSupervisor(t, cfg, healthyReport())
+	empty := request(s, "GET", "/v1/sessions", cfg.Secret, "bob", "")
 	createChat(t, s, " Alice ", chatA)
 	for _, tc := range []struct{ method, suffix string }{
 		{"GET", ""}, {"POST", "/stop"}, {"DELETE", ""}, {"GET", "/wire"},
@@ -197,7 +232,12 @@ func TestC10_OtherPersonGetsTheSameAnswerAsNoSuchSession(t *testing.T) {
 		t.Fatal("another person triggered a helper")
 	}
 	w := request(s, "GET", "/v1/sessions", cfg.Secret, "bob", "")
-	if w.Code != 200 || w.Body.String() != "{\"sessions\":[]}\n" {
+	var listed struct {
+		Sessions []chatStatus `json:"sessions"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &listed) != nil ||
+		listed.Sessions == nil || len(listed.Sessions) != 0 ||
+		w.Code != empty.Code || !bytes.Equal(w.Body.Bytes(), empty.Body.Bytes()) {
 		t.Fatalf("another person saw a session: %d %s", w.Code, w.Body)
 	}
 }
@@ -246,7 +286,7 @@ func TestC3_EngineEnvironmentIsExactlyTheAllowList(t *testing.T) {
 		"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8",
 		"CODEAF_TELEMETRY": "off", "DO_NOT_TRACK": "1", "CODEAF_NO_UPDATE_CHECK": "1",
 		"CODEAF_BASE_URL": creds.ModelURL, "OPENAI_API_KEY": creds.ModelToken, "CODEAF_ENGINE_IDLE": "30m0s",
-		"CODEAF_FENCE_REQUIRE": "1", "CODEAF_MODEL": "example-model",
+		"CODEAF_FENCE_REQUIRE": "1", "CODEAF_MODEL": "example-model", "CODEAF_ORG_SESSION": "1",
 		// P1 item 0c adds exactly this one name: the ports a chat's commands may connect to.
 		"CODEAF_FENCE_CONNECT_PORTS": "22,80,443,9418",
 	}
@@ -473,7 +513,7 @@ func TestP1_6_GitSettingsReachTheEngineWithoutOtherChanges(t *testing.T) {
 	original := []string{
 		"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "CODEAF_TELEMETRY=off", "DO_NOT_TRACK=1",
 		"HOME=" + folders.home(), "CODEAF_HOME=" + folders.home(), "TMPDIR=" + folders.tmp(),
-		"CODEAF_NO_UPDATE_CHECK=1", "CODEAF_BASE_URL=http://model.test/v1", "OPENAI_API_KEY=made-up-model-bearer",
+		"CODEAF_NO_UPDATE_CHECK=1", "CODEAF_ORG_SESSION=1", "CODEAF_BASE_URL=http://model.test/v1", "OPENAI_API_KEY=made-up-model-bearer",
 		"CODEAF_ENGINE_IDLE=30m0s", "CODEAF_FENCE_REQUIRE=1", "CODEAF_MODEL=example-model",
 	}
 	creds := credentials{ModelURL: "http://model.test/v1", ModelToken: "made-up-model-bearer"}

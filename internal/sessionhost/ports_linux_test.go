@@ -3,6 +3,7 @@
 package sessionhost
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,5 +85,23 @@ func TestP1_0c_EngineGetsTheListAndTheOrganizationsPorts(t *testing.T) {
 	cfg.Require = modeUID
 	if _, ok := has(engineEnv(cfg, folders, creds)); ok {
 		t.Fatal("process-only isolation fences no command, so there is no list to write")
+	}
+}
+
+func TestHostedCanvasLaunchCredentials(t *testing.T) {
+	valid := credentials{
+		ModelURL: "http://org.test:8787/v1/model", ModelToken: "session-model-token",
+		CanvasURL: "http://org.test:8787/v1/hosted/canvases",
+	}
+	if !valid.valid() {
+		t.Fatal("the organization's own canvas address should work")
+	}
+	if !slices.Contains(engineEnv(Config{}, layout{}, valid), "CODEAF_HOSTED_CANVAS_URL="+valid.CanvasURL) {
+		t.Fatal("the session engine did not get the advertised canvas address")
+	}
+	other := valid
+	other.CanvasURL = "http://other.test:8787/v1/hosted/canvases"
+	if other.valid() {
+		t.Fatal("a canvas address outside the organization must be refused")
 	}
 }

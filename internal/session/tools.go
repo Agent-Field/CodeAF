@@ -201,6 +201,9 @@ func (a *Agent) belt() []bare.Tool {
 		return nil
 	}
 	tools := bare.AllToolsCapped(a.config.Workspace, a.resultCaps())
+	if tool, ok := hostedCanvasToolFor(a.config.HostedCanvases, a.config.Workspace); ok && !a.config.InTask {
+		tools = append(tools, tool)
+	}
 	for index, tool := range tools {
 		switch tool.Name {
 		case "bash":

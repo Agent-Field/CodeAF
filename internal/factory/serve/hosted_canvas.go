@@ -1,0 +1,345 @@
+package serve
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+)
+
+const hostedCanvasPath = "/v1/hosted/canvases"
+const hostedCanvasSearchLimit = 20
+const hostedCanvasDetailLimit = 256 << 10
+
+var hostedCanvasFrame = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+type hostedCanvasSummary struct {
+	ID         string        `json:"id"`
+	Title      string        `json:"title"`
+	Link       string        `json:"link"`
+	Workstream string        `json:"workstream,omitempty"`
+	Outline    []hostedFrame `json:"frames,omitempty"`
+	Trashed    string        `json:"-"`
+}
+
+type hostedCanvasComment struct {
+	Frame string          `json:"frame"`
+	By    string          `json:"by"`
+	Text  string          `json:"text"`
+	Shape json.RawMessage `json:"shape"`
+}
+
+type hostedFrame struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Link string `json:"link"`
+}
+
+func (h *Handler) hostedCanvasReaders(row store.Resource) []Viewer {
+	chat := h.resourceItem(row, factory.OrgWorkstream{})
+	acc := h.access()
+	audience := acc.audienceOf(chat)
+	people := map[string]bool{row.Owner.ID: true}
+	for _, handle := range audience.Persons {
+		people[handle] = true
+	}
+	for _, team := range audience.Teams {
+		for _, handle := range h.Membership().Members(team) {
+			people[handle] = true
+		}
+	}
+	if audience.Org {
+		for _, member := range h.memberList() {
+			people[member.Handle] = true
+		}
+	}
+	var readers []Viewer
+	for handle := range people {
+		v := h.viewerOf(handle)
+		v.acc = acc
+		// Hosted transcripts do not grant an operator access by virtue of the
+		// operator role. Bots can only narrow a person's existing access.
+		if can(v, chat, acl.VerbView) {
+			readers = append(readers, v)
+		}
+	}
+	return readers
+}
+
+func (h *Handler) hostedCanvasReadable(readers []Viewer, c factory.OrgCanvas) bool {
+	if len(readers) == 0 {
+		return false
+	}
+	item := h.canvasItem(c)
+	return !slices.ContainsFunc(readers, func(v Viewer) bool { return !can(v, item, acl.VerbView) })
+}
+
+func (h *Handler) hostedCanvasRequest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		h.fail(w, http.StatusMethodNotAllowed, "Canvas access from a session is read-only.")
+		return
+	}
+	hs := h.config.Hosted.state
+	bearerRow, live := hs.bearers.lookup(bearer(r), h.clock())
+	if !live || !h.teamAllows(bearerRow.person) {
+		h.fail(w, http.StatusUnauthorized, "This session's access has ended. Reopen the session.")
+		return
+	}
+	if !h.CanvasesServed() || h.config.Store == nil {
+		h.fail(w, http.StatusNotFound, "Canvas access is unavailable in this session.")
+		return
+	}
+	hs.registry.RLock()
+	defer hs.registry.RUnlock()
+	row, found, err := h.config.Store.Resource(store.SessionKind, bearerRow.session)
+	if h.failed(w, err) {
+		return
+	}
+	if !found || !hostedRegistration(row) || row.Owner.ID != bearerRow.person {
+		hostedNoSuchChatWrite(w)
+		return
+	}
+	chat := h.resourceItem(row, factory.OrgWorkstream{})
+	owner := h.viewerOf(row.Owner.ID)
+	if !can(owner, chat, acl.VerbView) {
+		hostedNoSuchChatWrite(w)
+		return
+	}
+	// Asker attribution is an additional restriction. Authorization comes
+	// from the whole audience, independently of which window queued a turn.
+	if asker := hs.askerOf(row.ID); asker != "" && !can(h.viewerOf(asker), chat, acl.VerbView) {
+		hostedNoSuchChatWrite(w)
+		return
+	}
+	params := r.URL.Query()
+	if !params.Has("id") {
+		h.searchHostedCanvases(w, r, row)
+		return
+	}
+	id := params.Get("id")
+	if !canvasIDShape.MatchString(id) {
+		h.hostedCanvasMissing(w)
+		return
+	}
+	c, found, err := h.config.Store.Canvas(id)
+	if h.failed(w, err) {
+		return
+	}
+	if !found || !h.hostedCanvasReadable(h.hostedCanvasReaders(row), c) {
+		h.hostedCanvasMissing(w)
+		return
+	}
+	summary, err := h.hostedCanvasSummary(r, c)
+	if h.canvasFailed(w, err) {
+		return
+	}
+	if summary.Trashed != "" {
+		h.hostedCanvasMissing(w)
+		return
+	}
+	if sha := params.Get("sha"); params.Has("sha") {
+		if !canvasSha.MatchString(sha) {
+			h.fail(w, http.StatusNotFound, "Asset not found.")
+			return
+		}
+		if h.keepHostedCanvasInputs(w, row, []factory.OrgCanvas{c}) {
+			h.writeCanvasAsset(w, r, c, sha, "no-store")
+		}
+		return
+	}
+	h.readHostedCanvas(w, r, row, c, summary)
+}
+
+func (h *Handler) hostedCanvasMissing(w http.ResponseWriter) {
+	h.fail(w, http.StatusNotFound, "Canvas not available to everyone in this session.")
+}
+
+func (h *Handler) hostedCanvasSummary(r *http.Request, c factory.OrgCanvas) (hostedCanvasSummary, error) {
+	var summary struct {
+		Title   string        `json:"title"`
+		Outline []hostedFrame `json:"outline"`
+		Trashed string        `json:"trashed"`
+	}
+	if err := h.rpc(r.Context(), c.ID, map[string]any{"cmd": "summary"}, &summary); err != nil {
+		return hostedCanvasSummary{}, err
+	}
+	link := "workaf://canvas/" + c.ID
+	for i := range summary.Outline {
+		summary.Outline[i].Link = link + "#" + summary.Outline[i].ID
+	}
+	return hostedCanvasSummary{ID: c.ID, Title: summary.Title, Link: link, Workstream: c.Workstream, Outline: summary.Outline, Trashed: summary.Trashed}, nil
+}
+
+func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, row store.Resource) {
+	all, err := h.config.Store.Canvases()
+	if h.failed(w, err) {
+		return
+	}
+	readers := h.hostedCanvasReaders(row)
+	preferred := map[string]bool{row.Parent.ID: row.Parent.ID != ""}
+	if scope := strings.TrimSpace(r.URL.Query().Get("workstream")); scope != "" {
+		workstreams, err := h.config.Store.Workstreams()
+		if h.failed(w, err) {
+			return
+		}
+		preferred = map[string]bool{scope: true}
+		for _, ws := range workstreams {
+			if strings.EqualFold(ws.Name, scope) {
+				item := workstreamItem(ws)
+				if !slices.ContainsFunc(readers, func(v Viewer) bool { return !can(v, item, acl.VerbView) }) {
+					preferred[ws.ID] = true
+				}
+			}
+		}
+	}
+	canvases := make([]factory.OrgCanvas, 0, len(all))
+	for _, c := range all {
+		canvases = append(canvases, c)
+	}
+	inScope := func(c factory.OrgCanvas) bool { return preferred[c.Workstream] }
+	slices.SortFunc(canvases, func(a, b factory.OrgCanvas) int {
+		if inScope(a) != inScope(b) {
+			if inScope(a) {
+				return -1
+			}
+			return 1
+		}
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return b.CreatedAt.Compare(a.CreatedAt)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+	matches := []hostedCanvasSummary{}
+	var used []factory.OrgCanvas
+	for _, c := range canvases {
+		if !h.hostedCanvasReadable(readers, c) {
+			continue
+		}
+		summary, err := h.hostedCanvasSummary(r, c)
+		if err != nil || summary.Trashed != "" {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(summary.Title), query) &&
+			!slices.ContainsFunc(summary.Outline, func(f hostedFrame) bool { return strings.Contains(strings.ToLower(f.Name), query) }) {
+			continue
+		}
+		summary.Outline = nil
+		matches = append(matches, summary)
+		used = append(used, c)
+		if len(matches) == hostedCanvasSearchLimit {
+			break
+		}
+	}
+	if h.keepHostedCanvasInputs(w, row, used) {
+		h.write(w, http.StatusOK, map[string]any{"canvases": matches})
+	}
+}
+
+func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row store.Resource, c factory.OrgCanvas, summary hostedCanvasSummary) {
+	result := map[string]any{"canvas": summary}
+	assets, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "assets"})
+	if h.canvasFailed(w, err) {
+		return
+	}
+	result["assets"] = json.RawMessage(assets)
+	if frame := r.URL.Query().Get("frame"); frame != "" {
+		if !hostedCanvasFrame.MatchString(frame) || !slices.ContainsFunc(summary.Outline, func(f hostedFrame) bool { return f.ID == frame }) {
+			h.fail(w, http.StatusNotFound, "Frame not found in this canvas.")
+			return
+		}
+		var snapshot struct {
+			Nodes []struct {
+				ID     string          `json:"id"`
+				Parent string          `json:"parent"`
+				Type   string          `json:"type"`
+				Props  json.RawMessage `json:"props"`
+			} `json:"nodes"`
+		}
+		if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "snapshot"}, &snapshot)) {
+			return
+		}
+		parents := make(map[string]string, len(snapshot.Nodes))
+		for _, node := range snapshot.Nodes {
+			parents[node.ID] = node.Parent
+		}
+		nodes := snapshot.Nodes[:0]
+		for _, node := range snapshot.Nodes {
+			for id, n := node.ID, 0; id != "" && n <= len(parents); id, n = parents[id], n+1 {
+				if id == frame {
+					nodes = append(nodes, node)
+					break
+				}
+			}
+		}
+		result["nodes"] = nodes
+		var marks struct {
+			Marks []hostedCanvasComment `json:"marks"`
+		}
+		if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "marks"}, &marks)) {
+			return
+		}
+		result["comments"] = slices.DeleteFunc(marks.Marks, func(mark hostedCanvasComment) bool { return mark.Frame != frame })
+		result["link"] = summary.Link + "#" + frame
+	}
+	raw, err := json.Marshal(result)
+	if h.failed(w, err) {
+		return
+	}
+	if len(raw) > hostedCanvasDetailLimit {
+		h.fail(w, http.StatusRequestEntityTooLarge, "This canvas frame has too much content to read in one call.")
+		return
+	}
+	if h.keepHostedCanvasInputs(w, row, []factory.OrgCanvas{c}) {
+		h.write(w, http.StatusOK, json.RawMessage(raw))
+	}
+}
+
+// Keep permission requirements before returning even a title. A later share
+// does not open the transcript or workspace to a reader missing a source.
+func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resource, canvases []factory.OrgCanvas) bool {
+	if len(canvases) == 0 {
+		return true
+	}
+	ids := make([]string, len(canvases))
+	for i, c := range canvases {
+		ids[i] = c.ID
+	}
+	if h.failed(w, h.config.Store.KeepSessionCanvases(row.ID, ids)) {
+		return false
+	}
+	readers := h.hostedCanvasReaders(row)
+	for _, id := range ids {
+		c, found, err := h.config.Store.Canvas(id)
+		if h.failed(w, err) {
+			return false
+		}
+		if !found || !h.hostedCanvasReadable(readers, c) {
+			h.hostedCanvasMissing(w)
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
+	ids, err := h.config.Store.SessionCanvases(session)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		c, found, err := h.config.Store.Canvas(id)
+		if err != nil || !found || !can(hostedWithoutOperator(v), h.canvasItem(c), acl.VerbView) {
+			return false
+		}
+	}
+	return true
+}

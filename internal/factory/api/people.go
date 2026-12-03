@@ -10,6 +10,7 @@ type Person struct {
 	Factory Factory `json:"factory"`
 	Handle  string  `json:"handle"`
 	factory.GitHubPerson
+	factory.ProfileAppearance
 	Login string `json:"login"`
 	// Kind is "password" for a person who signs in with a username and a
 	// password, "github" for a GitHub person; a password person has no

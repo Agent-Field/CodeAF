@@ -10,7 +10,7 @@ import (
 // so it can be undone from the task, Hand to someone else changes the
 // decider, and Take it back makes the owner the doer while what it made stays.
 
-var marcoActs = TaskActor{Handle: "marco", Edit: true}
+var marcoActs = TaskActor{Handle: "marco", Edit: true, Answer: true}
 
 func TestAReversibleAnswerIsKeptAndUndoneFromItsTask(t *testing.T) {
 	task := asking(afiTask("t1", "marco"), taskNow)
@@ -24,7 +24,7 @@ func TestAReversibleAnswerIsKeptAndUndoneFromItsTask(t *testing.T) {
 		t.Fatalf("the answer was not kept to undo: %+v %+v", ch.Task.Undoable, ch.Decisions)
 	}
 	answered := ch.Task
-	if _, err := ApplyPatch(answered, TaskPatch{UndoAnswer: "a1"}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(answered, TaskPatch{UndoAnswer: "a1"}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
 		t.Fatal("someone who did not answer undid the answer")
 	}
 	un, err := ApplyPatch(answered, TaskPatch{UndoAnswer: "a1"}, marcoActs, byMarco, nil, taskIDs(), taskNow)
@@ -61,7 +61,7 @@ func TestADoneTaskForgetsItsUndoableAnswers(t *testing.T) {
 	task.Ask.Reversible = true
 	ch, _ := AnswerTask(task, "", "publish", "", marcoActs, byMarco, Standin{}, taskIDs(), taskNow)
 	done := TaskDone
-	fin, err := ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "marco", Edit: true}, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, []WorkstreamTask{ch.Task}, taskIDs(), taskNow)
+	fin, err := ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "marco", Edit: true, Answer: true}, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, []WorkstreamTask{ch.Task}, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestADoneTaskForgetsItsUndoableAnswers(t *testing.T) {
 
 func TestHandToSomeoneElseChangesOnlyTheDecider(t *testing.T) {
 	task := asking(afiTask("t1", "marco"), taskNow)
-	if _, err := ApplyPatch(task, TaskPatch{AskHand: &TaskAskHand{Ask: "a1", To: PersonRef{ID: "lena", Name: "Lena"}}}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(task, TaskPatch{AskHand: &TaskAskHand{Ask: "a1", To: PersonRef{ID: "lena", Name: "Lena"}}}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
 		t.Fatal("someone who does not decide the Ask handed it on")
 	}
 	ch, err := ApplyPatch(task, TaskPatch{AskHand: &TaskAskHand{Ask: "a1", To: PersonRef{ID: "Lena", Name: "Lena"}}}, marcoActs, byMarco, nil, taskIDs(), taskNow)
@@ -82,10 +82,10 @@ func TestHandToSomeoneElseChangesOnlyTheDecider(t *testing.T) {
 	if ch.Task.Ask != nil || len(ch.Task.Asks) != 1 || ch.Task.Asks[0].Decider.ID != "lena" || ch.Task.Owner.ID != "marco" || ch.Task.State != TaskNeeds {
 		t.Fatalf("handed = %+v %+v", ch.Task.Ask, ch.Task.Asks)
 	}
-	if !MayAnswerAsk(ch.Task, "a1", TaskActor{Handle: "lena", Edit: true}, Standin{}, taskNow) || MayAnswerAsk(ch.Task, "a1", marcoActs, Standin{}, taskNow) {
+	if !MayAnswerAsk(ch.Task, "a1", TaskActor{Handle: "lena", Edit: true, Answer: true}, Standin{}, taskNow) || MayAnswerAsk(ch.Task, "a1", marcoActs, Standin{}, taskNow) {
 		t.Fatal("the new decider does not answer it alone")
 	}
-	if _, err := ApplyPatch(ch.Task, TaskPatch{AskHand: &TaskAskHand{Ask: "a1", To: PersonRef{ID: "lena"}}}, TaskActor{Handle: "lena", Edit: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(ch.Task, TaskPatch{AskHand: &TaskAskHand{Ask: "a1", To: PersonRef{ID: "lena"}}}, TaskActor{Handle: "lena", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
 		t.Fatal("an Ask was handed to the person who already decides it")
 	}
 }
@@ -94,7 +94,7 @@ func TestTakeItBackMakesTheOwnerTheDoerAndKeepsWhatItMade(t *testing.T) {
 	task := afiTask("t1", "marco")
 	task.State = TaskRunning
 	task.Results = []TaskResult{{Kind: "file", FileID: "f1"}}
-	if _, err := ApplyPatch(task, TaskPatch{TakeBack: true}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(task, TaskPatch{TakeBack: true}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
 		t.Fatal("someone other than the owner took it back")
 	}
 	ch, err := ApplyPatch(task, TaskPatch{TakeBack: true}, marcoActs, byMarco, []WorkstreamTask{task}, taskIDs(), taskNow)

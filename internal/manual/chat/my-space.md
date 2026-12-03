@@ -18,6 +18,10 @@ In an organization window, New chat starts a chat in My space. It runs on the or
 
 A chat in My space is private to you, like Afi's pane: nobody else lists or reads it, its name included, unless you share it. (A chat started inside a workstream is private the same way: its name, its owner and its state are listed to other people only after you share it, and never what is said.) Its title is its first message's first line. What the agent writes into documents and canvases lands in My space.
 
+## Attaching images and files to a hosted chat
+
+Drop an image or file into the composer, or choose it with the paperclip. It appears as a removable chip in your draft. Send puts the file in the session’s Attachments folder and sends the message, with or without text. A busy session queues the message with its attachments. Anyone who can read the chat can open the files that were sent with it. One hosted message can carry up to ten files and 16 MB in total.
+
 ## Who pays for My space — the organization, under your name, up to a monthly limit
 
 Everything My space spends is recorded under your name, and is paid with the organization's key (or with your own, for a hosted chat when you have stored one). The operator sets one monthly limit for everyone's space in Settings › Organizations (it starts at $20). When your space reaches it, its chats stop taking messages and say "Paused: this month's limit for your space is reached." It starts again on the first of the next month (UTC), or sooner if the operator raises the limit. Work in workstreams is not affected; it runs under each workstream's own budget.

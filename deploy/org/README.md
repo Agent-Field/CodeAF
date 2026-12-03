@@ -578,7 +578,8 @@ change to the wire's own protocol and not made here.
    before this feature gets one appended, once.
 2. In `.env`: `COMPOSE_PROFILES=hosted`, `CODEAF_HOSTED_URL=http://sessionhost:8790`, the organization's model
    endpoint in `CODEAF_HOSTED_MODEL_UPSTREAM` (for OpenRouter `https://openrouter.ai/api/v1`, which is also the default
-   when empty) and its key in `CODEAF_HOSTED_MODEL_KEY`, and the model chats use in `CODEAF_SESSIONHOST_MODEL`.
+   when empty) and its key in `CODEAF_HOSTED_MODEL_KEY`, and the default model for chats in `CODEAF_SESSIONHOST_MODEL`.
+   Set `CODEAF_SESSIONHOST_MODELS` to a comma-separated list of additional model IDs to enable them in the session picker.
    `./setup.sh` also writes `CODEAF_SERVER_KEY`, which seals people's own keys: keep a copy.
    `CODEAF_HOSTED_MODEL_URL` is the address chats use to reach the organization server's model door
    (`http://codeaf:8787/v1/model` by default).

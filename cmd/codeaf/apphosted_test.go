@@ -22,6 +22,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -39,18 +40,19 @@ type hostedTestRow struct {
 }
 
 type hostedTestServer struct {
-	server  *httptest.Server
-	bearer  string
-	calls   chan remote.Frame
-	closed  chan struct{}
-	session string
-	mu      sync.Mutex
-	list    string
-	status  int
-	refusal string
-	guest   string
-	made    []string
-	seen    []string
+	server       *httptest.Server
+	bearer       string
+	calls        chan remote.Frame
+	closed       chan struct{}
+	session      string
+	mu           sync.Mutex
+	list         string
+	status       int
+	refusal      string
+	guest        string
+	made         []string
+	messageFiles bool
+	seen         []string
 }
 
 func newHostedTestServer(t *testing.T) *hostedTestServer {
@@ -130,7 +132,7 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		if frame.Kind == "hello" {
 			f.calls <- frame
 			users := 1
-			send("welcome", 0, remote.Welcome{Version: remote.Version, Title: "Hosted chat", UserMessages: &users}, "")
+			send("welcome", 0, remote.Welcome{Version: remote.Version, Title: "Hosted chat", UserMessages: &users, OrgMessages: f.messageFiles, OrgMessageFiles: f.messageFiles}, "")
 			continue
 		}
 		switch frame.Method {
@@ -145,7 +147,7 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 		case remote.MethodQuestionResolve:
 			f.calls <- frame
 			send("result", frame.ID, nil, guest)
-		case remote.MethodSubmit:
+		case remote.MethodSubmit, remote.MethodFollowUp:
 			f.calls <- frame
 			if guest != "" {
 				send("result", frame.ID, nil, guest)
@@ -153,7 +155,7 @@ func (f *hostedTestServer) wire(t *testing.T, w http.ResponseWriter, r *http.Req
 			}
 			send("result", frame.ID, remote.StreamRef{Stream: frame.ID}, "")
 			send("closed", frame.ID, nil, "")
-		case remote.MethodInterrupt:
+		case remote.MethodInterrupt, remote.MethodSetModel:
 			f.calls <- frame
 			send("result", frame.ID, nil, guest)
 		default:
@@ -296,6 +298,32 @@ func TestAppHostedV1CreateOnOrganizationServer(t *testing.T) {
 	}
 	if want := []string{"POST /v1/hosted/sessions", "GET /v1/hosted/sessions/" + f.session + "/wire"}; !slices.Equal(want, f.requests()) {
 		t.Fatalf("requests = %v, want %v", f.requests(), want)
+	}
+}
+
+func TestAppHostedModelChoice(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.list = `{"sessions":[],"hosting":{"default_model":"example/default","models":["example/default","example/second"]}}`
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	got := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]string{
+		"org": hostedTestOrg, "model": "example/second",
+	}).Agent
+	if requests := f.requests(); requests[0] != "POST /v1/hosted/sessions?model=example%2Fsecond" {
+		t.Fatalf("initial model did not reach the organization: %v", requests)
+	}
+	hostedTestNext(t, f.calls) // hello
+	if _, err := w.call("agents.set_model", map[string]string{"id": got.ID, "model": "example/disabled"}); err == nil {
+		t.Fatal("a model outside the org list was accepted")
+	}
+	got = hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.set_model", map[string]string{
+		"id": got.ID, "model": "example/default",
+	}).Agent
+	frame := hostedTestNext(t, f.calls)
+	var model string
+	if got.Model != "example/default" || frame.Method != remote.MethodSetModel ||
+		json.Unmarshal(frame.Payload, &model) != nil || model != got.Model {
+		t.Fatalf("set model returned %q, sent %s %s", got.Model, frame.Method, frame.Payload)
 	}
 }
 
@@ -484,7 +512,7 @@ func TestAppHostedV6FailuresNeverRunLocally(t *testing.T) {
 				code, words = appwire.CodeConflict, "This chat cannot start."
 			case "attachments":
 				params["attachments"] = []map[string]string{{"kind": "file", "path": filepath.Join(t.TempDir(), "untouched")}}
-				code, words = appwire.CodeBadParams, "Attachments cannot go to a chat on "+host+" yet."
+				code, words = appwire.CodeBadParams, "Could not read the selected file."
 			}
 			w, _ := hostedTestBackend(t, f.server.URL, token)
 			places := hostedTestPlaces(t)
@@ -523,6 +551,8 @@ func TestAppHostedV8ListAvailabilityAndHostingPolicy(t *testing.T) {
 			hosting: map[string]string{"local_sessions": "", "words": ""}},
 		{name: "enabled without policy", available: true, list: `{"sessions":[]}`},
 		{name: "disabled", status: http.StatusNotFound},
+		// What a real organization server with hosted chats off answers: its mux's own sentence for a route it lacks.
+		{name: "disabled on an organization server", status: http.StatusNotFound, refusal: api.EndpointNotFound},
 		{name: "written 404 refusal", status: http.StatusNotFound, refusal: refusal, errorCode: appwire.CodeConflict},
 		{name: "unauthorized", status: http.StatusUnauthorized, errorCode: appwire.CodeSignedOut},
 		{name: "forbidden", status: http.StatusForbidden, errorCode: appwire.CodeSignedOut},
@@ -569,4 +599,41 @@ func TestAppHostedV8ListAvailabilityAndHostingPolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAppHostedMessageFilesFromLocalStagingAndFirstDraft(t *testing.T) {
+	hostedTestHome(t)
+	f := newHostedTestServer(t)
+	f.messageFiles = true
+	w, _ := hostedTestBackend(t, f.server.URL, f.bearer)
+	path := filepath.Join(t.TempDir(), "screenshot.png")
+	const image = "image bytes from the desktop"
+	if err := os.WriteFile(path, []byte(image), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(clientID, words string) {
+		t.Helper()
+		frame := hostedTestNext(t, f.calls)
+		var args remote.SubmitArgs
+		if frame.Method != remote.MethodFollowUp || json.Unmarshal(frame.Payload, &args) != nil ||
+			args.ClientID != clientID || args.Text != words || len(args.Files) != 1 ||
+			args.Files[0].Name != "screenshot.png" || string(args.Files[0].Bytes) != image {
+			t.Fatalf("hosted send = %s %+v", frame.Method, args)
+		}
+	}
+	id := hostedTestCall[struct{ Agent hostedTestRow }](t, w, "agents.create", map[string]any{
+		"org": hostedTestOrg, "text": "first", "client_id": "first-draft",
+		"attachments": []map[string]string{{"kind": "file", "path": path}},
+	}).Agent.ID
+	_ = hostedTestNext(t, f.calls) // hello
+	check("first-draft", "first")
+	staged := hostedTestCall[appwire.AttachmentResult](t, w, "attachments.add",
+		map[string]string{"agent": id, "kind": "file", "path": path}).Attachment
+	send := map[string]any{"id": id, "text": "", "client_id": "next-draft", "attachments": []string{staged.ID}}
+	hostedTestCall[appwire.TurnResult](t, w, "agents.send", send)
+	check("next-draft", "")
+	if _, err := w.call("agents.send", send); err == nil || err.Code != appwire.CodeNotFound {
+		t.Fatalf("sent attachment was still staged: %v", err)
+	}
+	hostedTestCall[appwire.Empty](t, w, "attachments.remove", map[string]string{"agent": id, "id": staged.ID})
 }

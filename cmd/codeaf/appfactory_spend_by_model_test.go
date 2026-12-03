@@ -17,7 +17,7 @@ import (
 // before any model line keeps its whole spend as unknown_usd. The model lines
 // and that unknown add up to spend_by_repo's total for the same days.
 func TestAppFactorySpendByModelSplitsTheFactorysJobSpendByTheRecordedModel(t *testing.T) {
-	f := startActionFactory(t)
+	f := startSpendingReportFactory(t)
 	alice := signedIn(t, f, 1, "alice")
 	if !strings.Contains(alice.w.lines[0], appwire.FeatureFactorySpendByModel) {
 		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactorySpendByModel, alice.w.lines[0])

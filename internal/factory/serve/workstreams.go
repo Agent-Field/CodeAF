@@ -54,15 +54,17 @@ const (
 )
 
 var (
-	errWorkstreamStale    = errors.New("this workstream changed since you read it; read it again, then make the change")
-	errWorkstreamArchived = errors.New("this workstream is archived")
-	errWorkstreamGone     = errors.New("workstream not found")
-	errWorkstreamNoWrite  = errors.New("only its owner and those it is shared with for edit can change this workstream")
-	errWorkstreamNoFull   = errors.New("only its owner and those it is shared with for full access can archive this workstream")
-	errWorkstreamNoGovern = errors.New("only its owner, its owning team or the operator can change who owns or sees this workstream")
+	errWorkstreamStale     = errors.New("this workstream changed since you read it; read it again, then make the change")
+	errWorkstreamArchived  = errors.New("this workstream is archived")
+	errWorkstreamGone      = errors.New("workstream not found")
+	errWorkstreamNoWrite   = errors.New("only its owner and those it is shared with for edit can change this workstream")
+	errWorkstreamNoComment = errors.New("you can read this workstream but not comment on it: ask its owner for a role with Comment")
+	errWorkstreamNoFull    = errors.New("only its owner and those it is shared with for full access can archive this workstream")
+	errWorkstreamNoGovern  = errors.New("only its owner, its owning team or the operator can change who owns or sees this workstream")
 )
 
 func (h *Handler) workstreamRoutes() {
+	h.route("/v1/profile/activity", map[string]http.HandlerFunc{http.MethodGet: h.activityFeed, http.MethodPost: h.updateActivity})
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -75,6 +77,7 @@ func (h *Handler) workstreamRoutes() {
 	h.workstreamPartRoutes()
 	h.workstreamFileRoutes()
 	h.workstreamTaskRoutes()
+	h.route("/v1/profile/appearance", map[string]http.HandlerFunc{http.MethodGet: h.profileAppearance, http.MethodPut: h.profileAppearance})
 	h.workPrefsRoutes()
 	h.workstreamPageCommentRoutes()
 	h.workstreamRequestRoutes()
@@ -98,6 +101,18 @@ func (v Viewer) canSee(w factory.OrgWorkstream) bool {
 }
 func (v Viewer) canWrite(w factory.OrgWorkstream) bool {
 	return can(v, workstreamItem(w), factory.RoleEdit)
+}
+
+// canComment is the comment verb on a workstream: a role with Comment may add a
+// comment to its tasks without Edit (the access model; owner, 2026-11-26).
+func (v Viewer) canComment(w factory.OrgWorkstream) bool {
+	return can(v, workstreamItem(w), acl.VerbComment)
+}
+
+// canAnswer is the answer verb on a workstream: who may answer its Asks. The
+// edit role holds it; a custom role may hold it without Edit, or Edit without it.
+func (v Viewer) canAnswer(w factory.OrgWorkstream) bool {
+	return can(v, workstreamItem(w), acl.VerbAnswer)
 }
 func (v Viewer) canGovern(w factory.OrgWorkstream) bool {
 	it := workstreamItem(w)
@@ -248,12 +263,13 @@ func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) ap
 	out := api.WorkstreamSummary{
 		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, Owner: ws.Owner,
 		SharedWith: factory.ShareTeams(ws.Shares), Shares: nonNil(ws.Shares),
-		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)),
+		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)), MyVerbs: verbsOf(v, workstreamItem(ws)),
 		NeedsYou: c.needsYou, Merged: c.merged, Total: c.total,
 		UpdatedAt: ws.UpdatedAt.UTC().Format(time.RFC3339Nano), Rev: ws.Rev,
 	}
 	withStructure(&out, ws, v)
 	if out.MyRole == "" {
+		out.MyVerbs = nil
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}
 		out.NeedsYou, out.Merged, out.Total = 0, 0, 0
 	}

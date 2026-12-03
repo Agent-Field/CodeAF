@@ -117,15 +117,15 @@ func TestP2_2_HostedListKeepsOwnRowsAndLimitsSharedMetadata(t *testing.T) {
 	operatorRow := rg.create(t, "santosh")
 
 	type listing struct {
-		Sessions []map[string]any  `json:"sessions"`
-		Shared   []map[string]any  `json:"shared"`
-		Hosting  map[string]string `json:"hosting"`
+		Sessions []map[string]any `json:"sessions"`
+		Shared   []map[string]any `json:"shared"`
+		Hosting  hostedListPolicy `json:"hosting"`
 	}
 	read := func(who string) listing {
 		t.Helper()
 		var out listing
 		rg.do(t, who, http.MethodGet, hostedSessionsPath, -1, nil, http.StatusOK, &out)
-		if !reflect.DeepEqual(out.Hosting, map[string]string{"local_sessions": "warn", "words": acl.HostingWarnWords}) || out.Shared == nil {
+		if !reflect.DeepEqual(out.Hosting, hostedListPolicy{LocalSessions: "warn", Words: acl.HostingWarnWords, WorkstreamSessions: true}) || out.Shared == nil {
 			t.Fatalf("list for %s = %+v", who, out)
 		}
 		return out
@@ -165,6 +165,11 @@ func TestP2_2_HostedListKeepsOwnRowsAndLimitsSharedMetadata(t *testing.T) {
 			"created": "2026-11-24T00:00:00Z", "last_active": "2026-11-24T00:01:00Z", "verbs": verbsJSON(verbs...)}
 		if role != "" {
 			row["role"] = role
+		}
+		if access == "shared" {
+			if name := rg.h.signedInPeople([]string{owner})[owner].Name; name != "" {
+				row["owner_name"] = name
+			}
 		}
 		return row
 	}

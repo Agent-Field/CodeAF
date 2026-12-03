@@ -64,6 +64,7 @@ func TestNoUnlistedRuntimeReaderUsesThePaidDefault(t *testing.T) {
 		"internal/config/credits.go:ChatDefaultAt":       "owns the paid side of the profile-aware bottom rung",
 		"internal/tui3/credits.go:refreshCreditWarnings": "recognises an untouched paid conversation before moving it",
 		"internal/knowledge/knowledge.go:<package>":      "names the model a fresh profile's Library follows, for its tests to answer as",
+		"internal/sessionhost/config.go:defaultModel":    "reports the bundled default for the organization's hosted model router, which has no personal balance",
 	}
 	seen := make(map[string]int)
 	root := filepath.Clean("../..")

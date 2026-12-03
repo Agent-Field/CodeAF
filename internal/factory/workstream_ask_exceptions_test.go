@@ -207,7 +207,7 @@ func TestTheStandinAnswersAfterTheWaitTheRulesSet(t *testing.T) {
 	if tasks[1].Ask.CoveredBy != nil {
 		t.Fatal("the stand-in covers their own Ask")
 	}
-	lena := TaskActor{Handle: "lena", Edit: true}
+	lena := TaskActor{Handle: "lena", Edit: true, Answer: true}
 	if !MayAnswerAsk(tasks[0], "a", lena, s, taskNow) || MayAnswerAsk(tasks[0], "a", lena, s, taskNow.Add(-2*time.Hour)) {
 		t.Fatal("the stand-in's permission does not follow the 12-hour wait")
 	}
@@ -236,7 +236,7 @@ func TestAnInviteThatWaitsThreeDaysAsksTheOwnerToHandItOn(t *testing.T) {
 	if InviteChaseDue(asked, invited, taskNow.Add(InviteChaseAfter)) {
 		t.Fatal("chased twice while the first is open")
 	}
-	santosh := TaskActor{Handle: "santosh", Edit: true}
+	santosh := TaskActor{Handle: "santosh", Edit: true, Answer: true}
 	by := TaskEventBy{Kind: TaskByPerson, ID: "santosh", Name: "Santosh"}
 	ch, err := AnswerTask(asked, ask.ID, InviteChaseMe, "", santosh, by, Standin{}, taskIDs(), taskNow)
 	if err != nil || ch.Task.DoneBy.ID != "santosh" || ch.Task.State != TaskUpNext || len(ch.Decisions) != 0 {
@@ -260,7 +260,7 @@ func TestAnInviteThatWaitsThreeDaysAsksTheOwnerToHandItOn(t *testing.T) {
 // evidence a suggestion reads.
 func TestAnsweringRecordsTheKindAndWhetherAfiWasTakenAtItsWord(t *testing.T) {
 	task := waitingTasks(1, 1, "docs wording")[0]
-	who := TaskActor{Handle: "santosh", Edit: true}
+	who := TaskActor{Handle: "santosh", Edit: true, Answer: true}
 	by := TaskEventBy{Kind: TaskByPerson, ID: "santosh", Name: "Santosh"}
 	ch, err := AnswerTask(task, "", "o1", "", who, by, Standin{}, taskIDs(), taskNow)
 	if err != nil || len(ch.Decisions) != 1 || ch.Decisions[0].From.AskKind != "docs wording" || !ch.Decisions[0].From.Recommended {

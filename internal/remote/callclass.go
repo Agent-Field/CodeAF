@@ -158,7 +158,7 @@ func classify(method string) callClass {
 		MethodPlacesWorld, MethodPlacesTask, MethodPlacesLedger, MethodPlacesSearch,
 		MethodMemorySelection, MethodMemorySnapshot, MethodMemoryChanged, MethodMemoryProvenance, MethodMemoryProject, MethodMemoryApplies,
 		MethodTaskRoom, MethodTaskPending, MethodTaskEffort,
-		MethodListDir, MethodStatPaths, MethodFetchFile,
+		MethodListDir, MethodStatPaths, MethodFetchFile, MethodSessionFiles, MethodSessionFileRead,
 		// The wall's two model asks are reads of the naming role, asked off the
 		// update loop and bounded by the wall; queued behind a turn they would
 		// wait out the wall's patience and answer nobody.

@@ -942,6 +942,7 @@ type DetachArgs struct {
 // after the colon — empty means the engine's own home — and the engine answers
 // with the path it resolved.
 type Hello struct {
+	OrgAuthor string `json:"orgAuthor,omitempty"`
 	// SyncNoticeWords requests the current sync-notice vocabulary; absence keeps
 	// the sentences older surfaces recognize for outage and removal recovery.
 	SyncNoticeWords bool `json:"syncNoticeWords,omitempty"`
@@ -1172,10 +1173,13 @@ type Welcome struct {
 	// not keep a Steer's — and absence refuses a marked call before it is sent.
 	SteerMarks    bool `json:"steerMarks,omitempty"`
 	FollowUpMarks bool `json:"followUpMarks,omitempty"`
+	OrgMessages   bool `json:"orgMessages,omitempty"`
 	// ComposedMessages says this engine takes a Submit that carries pictures and
 	// an annotation and answers its receipt. Absence is an older engine: such a
 	// Submit is refused before anything is sent.
 	ComposedMessages bool `json:"composedMessages,omitempty"`
+	// OrgMessageFiles allows a hosted FollowUp to carry files from the sender’s machine.
+	OrgMessageFiles bool `json:"orgMessageFiles,omitempty"`
 	// MessageReceipts also acknowledges ordinary text with an engine-minted ID.
 	MessageReceipts bool `json:"messageReceipts,omitempty"`
 	// MessageClientIDs says this engine keeps a submission's ClientID on the
@@ -1686,6 +1690,8 @@ type SubmitArgs struct {
 	// WantReceipt is used only when the welcome advertised MessageReceipts.
 	WantReceipt bool   `json:"wantReceipt,omitempty"`
 	Text        string `json:"text"`
+	// Files carries local file bytes on an authenticated organization FollowUp.
+	Files []WireFile `json:"files,omitempty"`
 	// Said, Attachments and Reads are what a door that knows more than the
 	// words said about a person's message (internal/session's
 	// [session.Submission]), on Submit alone. All are absent from every other
@@ -1998,8 +2004,12 @@ type HeldQuestion struct {
 // needs none of it — that message is in the journal the surface reads on its
 // way in — so [Welcome.Live] carries no sentence and this does.
 type Turn struct {
-	Stream uint64 `json:"stream"`
-	Said   string `json:"said,omitempty"`
+	Stream      uint64                      `json:"stream"`
+	Said        string                      `json:"said,omitempty"`
+	From        string                      `json:"from,omitempty"`
+	ClientID    string                      `json:"clientId,omitempty"`
+	Error       string                      `json:"error,omitempty"`
+	Attachments []session.MessageAttachment `json:"attachments,omitempty"`
 }
 
 // StreamRef is the result of the three stream-opening calls: the id every

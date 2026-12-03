@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS resources (
 	PRIMARY KEY (kind, id)
 );
 CREATE INDEX IF NOT EXISTS resources_parent ON resources (kind, parent_kind, parent_id);
+CREATE TABLE IF NOT EXISTS session_canvases (
+	session_id TEXT NOT NULL,
+	canvas_id TEXT NOT NULL,
+	PRIMARY KEY (session_id, canvas_id)
+);
 CREATE TABLE IF NOT EXISTS resource_move_cleanup (
 	kind TEXT NOT NULL,
 	id TEXT NOT NULL,
@@ -547,6 +552,11 @@ func deleteResource(tx *sql.Tx, kind, id string) error {
 	}
 	if kind == "chat" {
 		if err := clearResourceMove(tx, acl.Resource{Kind: kind, ID: id}); err != nil {
+			return err
+		}
+	}
+	if kind == SessionKind {
+		if _, err := tx.Exec(`DELETE FROM session_canvases WHERE session_id = ?`, id); err != nil {
 			return err
 		}
 	}

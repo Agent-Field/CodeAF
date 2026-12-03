@@ -156,7 +156,7 @@ func IsOwnAsk(t WorkstreamTask, id string) (TaskAsk, bool) {
 // person once it is a day old.
 func MayAnswerAsk(t WorkstreamTask, id string, a TaskActor, fallback Standin, now time.Time) bool {
 	ask, i, ok := findAsk(t, id)
-	if !ok || !a.Edit || t.State != TaskNeeds {
+	if !ok || !a.Answer || t.State != TaskNeeds {
 		return false
 	}
 	if i < 0 {
