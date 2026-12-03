@@ -81,7 +81,7 @@ func TestScoreParts(t *testing.T) {
 // returns a superseded, expired, low-confidence or other-space fact.
 func TestRetrieveRanksAndFilters(t *testing.T) {
 	st, clock := openStore(t, t0.Add(-60*24*time.Hour))
-	add := func(scope afibrain.Scope, in store.FactInput) store.MemoryFact {
+	add := func(scope afibrain.Scope, in store.MemoryInput) store.MemoryFact {
 		t.Helper()
 		f, err := st.AddFact(bg, scope, in)
 		if err != nil {
@@ -89,16 +89,16 @@ func TestRetrieveRanksAndFilters(t *testing.T) {
 		}
 		return f
 	}
-	stale := add(me, store.FactInput{Subject: "@dana", Predicate: "likes", Value: "jazz", Confidence: 1, Origin: afibrain.OriginUser})
-	decayed := add(me, store.FactInput{Subject: "@rhea", Predicate: "team", Value: "governance", Confidence: 0.45, Origin: afibrain.OriginInferred})
+	stale := add(me, store.MemoryInput{Subject: "@dana", Predicate: "likes", Value: "jazz", Confidence: 1, Origin: afibrain.OriginUser})
+	decayed := add(me, store.MemoryInput{Subject: "@rhea", Predicate: "team", Value: "governance", Confidence: 0.45, Origin: afibrain.OriginInferred})
 	*clock = t0.Add(-time.Hour)
-	fresh := add(me, store.FactInput{Subject: "@rhea", Predicate: "role", Value: "AI governance lead", Confidence: 0.9, Importance: afibrain.ImportanceHigh, Origin: afibrain.OriginInferred})
-	old := add(me, store.FactInput{Subject: "@rhea", Predicate: "city", Value: "Houston", Origin: afibrain.OriginInferred})
-	add(me, store.FactInput{Subject: "@rhea", Predicate: "city", Value: "Austin", Origin: afibrain.OriginInferred})
+	fresh := add(me, store.MemoryInput{Subject: "@rhea", Predicate: "role", Value: "AI governance lead", Confidence: 0.9, Importance: afibrain.ImportanceHigh, Origin: afibrain.OriginInferred})
+	old := add(me, store.MemoryInput{Subject: "@rhea", Predicate: "city", Value: "Houston", Origin: afibrain.OriginInferred})
+	add(me, store.MemoryInput{Subject: "@rhea", Predicate: "city", Value: "Austin", Origin: afibrain.OriginInferred})
 	past := t0.Add(-time.Minute)
-	expired := add(me, store.FactInput{Subject: "@rhea", Predicate: "travelling", Value: "in Oslo", ValidTo: &past, Origin: afibrain.OriginUser})
-	weak := add(me, store.FactInput{Subject: "@rhea", Predicate: "maybe", Value: "golf", Confidence: 0.3, Origin: afibrain.OriginInferred})
-	other := add(afibrain.OrgScope("acme"), store.FactInput{Subject: "@rhea", Predicate: "role", Value: "org secret", Origin: afibrain.OriginUser})
+	expired := add(me, store.MemoryInput{Subject: "@rhea", Predicate: "travelling", Value: "in Oslo", ValidTo: &past, Origin: afibrain.OriginUser})
+	weak := add(me, store.MemoryInput{Subject: "@rhea", Predicate: "maybe", Value: "golf", Confidence: 0.3, Origin: afibrain.OriginInferred})
+	other := add(afibrain.OrgScope("acme"), store.MemoryInput{Subject: "@rhea", Predicate: "role", Value: "org secret", Origin: afibrain.OriginUser})
 	*clock = t0
 
 	got, err := Retrieve(bg, st, me, Query{Entities: []string{"@rhea"}, Text: "governance role"}, t0)

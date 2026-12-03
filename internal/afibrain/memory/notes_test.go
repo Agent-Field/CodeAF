@@ -47,7 +47,7 @@ func TestMigrateNotesAndSync(t *testing.T) {
 	if err != nil || edited.Value != "I prefer window seats" || edited.MigratedFrom != "note:n1" {
 		t.Fatalf("edit %+v, %v", edited, err)
 	}
-	hist, _ := st.FactHistory(bg, me, "you", "note")
+	hist, _ := st.MemoryHistory(bg, me, "you", "note")
 	if len(hist) != 3 {
 		t.Fatalf("history %+v", hist)
 	}
@@ -60,7 +60,7 @@ func TestMigrateNotesAndSync(t *testing.T) {
 	if err := SyncNoteForget(bg, st, me, "n1"); err != nil {
 		t.Fatal(err)
 	}
-	if hist, _ := st.FactHistory(bg, me, "you", "note"); len(hist) != 1 || hist[0].MigratedFrom != "note:n2" {
+	if hist, _ := st.MemoryHistory(bg, me, "you", "note"); len(hist) != 1 || hist[0].MigratedFrom != "note:n2" {
 		t.Fatalf("after forget %+v", hist)
 	}
 	// A forgotten note does not come back on the next migration.
@@ -94,12 +94,12 @@ func TestMigrateNotesAndSync(t *testing.T) {
 func TestListMemoryLabelsEveryRow(t *testing.T) {
 	st, _ := openStore(t, t0)
 	_, _ = MigrateNotes(bg, st, me, []Note{{ID: "n1", Text: "Call me Sam"}})
-	_, _ = st.AddFact(bg, me, store.FactInput{Subject: "you", Predicate: "home city", Value: "Toronto", Origin: afibrain.OriginUser})
-	_, _ = st.AddFact(bg, me, store.FactInput{Subject: "@raj", Predicate: "org", Value: "Acme", Origin: afibrain.OriginInferred})
+	_, _ = st.AddFact(bg, me, store.MemoryInput{Subject: "you", Predicate: "home city", Value: "Toronto", Origin: afibrain.OriginUser})
+	_, _ = st.AddFact(bg, me, store.MemoryInput{Subject: "@raj", Predicate: "org", Value: "Acme", Origin: afibrain.OriginInferred})
 	_, _ = st.AddCommitment(bg, me, store.CommitmentInput{By: "me", To: "@raj", What: "spec"})
 	_, _ = st.RecordPolicy(bg, me, store.Policy{ActionType: "file_receipt", Effect: store.EffectAct, Origin: store.PolicyAnswer})
 	_, _ = st.RecordApproval(bg, me, "file_receipt", false)
-	_, _ = st.AddFact(bg, afibrain.OrgScope("acme"), store.FactInput{Subject: "x", Predicate: "y", Value: "org only", Origin: afibrain.OriginUser})
+	_, _ = st.AddFact(bg, afibrain.OrgScope("acme"), store.MemoryInput{Subject: "x", Predicate: "y", Value: "org only", Origin: afibrain.OriginUser})
 
 	v, err := ListMemory(bg, st, me)
 	if err != nil {

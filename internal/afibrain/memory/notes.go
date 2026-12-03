@@ -98,8 +98,8 @@ func SyncNoteForget(ctx context.Context, st *store.Store, scope afibrain.Scope, 
 	return st.ForgetFact(ctx, scope, cur.ID)
 }
 
-func noteFact(text string, updated time.Time) store.FactInput {
-	in := store.FactInput{Subject: NoteSubject, Predicate: NotePredicate, Value: strings.TrimSpace(text), Confidence: 1, Origin: afibrain.OriginMigrated}
+func noteFact(text string, updated time.Time) store.MemoryInput {
+	in := store.MemoryInput{Subject: NoteSubject, Predicate: NotePredicate, Value: strings.TrimSpace(text), Confidence: 1, Origin: afibrain.OriginMigrated}
 	if !updated.IsZero() {
 		in.ValidFrom = &updated
 	}

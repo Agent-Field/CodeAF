@@ -17,8 +17,8 @@ func TestReflect(t *testing.T) {
 
 	// Facts: an inferred fact last confirmed 40 days ago at 0.42 decays below 0.4;
 	// a user fact of the same age never does.
-	gone, _ := st.AddFact(bg, me, store.FactInput{Subject: "@raj", Predicate: "team", Value: "growth", Confidence: 0.42, Origin: afibrain.OriginInferred})
-	kept, _ := st.AddFact(bg, me, store.FactInput{Subject: "@raj", Predicate: "org", Value: "Acme", Origin: afibrain.OriginUser})
+	gone, _ := st.AddFact(bg, me, store.MemoryInput{Subject: "@raj", Predicate: "team", Value: "growth", Confidence: 0.42, Origin: afibrain.OriginInferred})
+	kept, _ := st.AddFact(bg, me, store.MemoryInput{Subject: "@raj", Predicate: "org", Value: "Acme", Origin: afibrain.OriginUser})
 
 	// A policy recorded 3 times, but spread over 40 days: no pattern.
 	slow := store.Policy{ActionType: "archive_newsletter", Match: map[string]string{"sender": "news.example"}, Effect: store.EffectAct, Origin: store.PolicyAnswer}

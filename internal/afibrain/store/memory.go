@@ -38,8 +38,8 @@ var ErrUserFactWins = errors.New("afibrain: you said otherwise, and what you say
 // ErrSuppressed refuses re-learning a fact the person told Afi to forget.
 var ErrSuppressed = errors.New("afibrain: you asked Afi to forget that")
 
-// FactInput is one semantic fact to record.
-type FactInput struct {
+// MemoryInput is one semantic fact to record.
+type MemoryInput struct {
 	Subject    string
 	Predicate  string
 	Value      string
@@ -96,7 +96,7 @@ func validOrigin(origin string) bool {
 // AddFact records a semantic fact, superseding the current one with the same
 // (scope, subject, predicate) when the value differs and reconfirming it when
 // it does not.
-func (s *Store) AddFact(ctx context.Context, scope afibrain.Scope, in FactInput) (MemoryFact, error) {
+func (s *Store) AddFact(ctx context.Context, scope afibrain.Scope, in MemoryInput) (MemoryFact, error) {
 	in, err := normalizeFact(scope, in)
 	if err != nil {
 		return MemoryFact{}, err
@@ -162,7 +162,7 @@ func (s *Store) EditFact(ctx context.Context, scope afibrain.Scope, id, value st
 		if !cur.Current() {
 			return ErrStale
 		}
-		in := FactInput{Subject: cur.Subject, Predicate: cur.Predicate, Value: value, ValidFrom: cur.ValidFrom, ValidTo: cur.ValidTo,
+		in := MemoryInput{Subject: cur.Subject, Predicate: cur.Predicate, Value: value, ValidFrom: cur.ValidFrom, ValidTo: cur.ValidTo,
 			Confidence: 1, Importance: cur.Importance, Origin: afibrain.OriginUser}
 		out, err = supersede(ctx, tx, cur, in, now)
 		return err
@@ -304,9 +304,9 @@ func (s *Store) CurrentFacts(ctx context.Context, scope afibrain.Scope, filter F
 	return queryFacts(ctx, s.db, q+` ORDER BY f.recorded_at DESC, f.id`, args...)
 }
 
-// FactHistory is every row ever recorded for (subject, predicate) in scope,
+// MemoryHistory is every row ever recorded for (subject, predicate) in scope,
 // oldest first: the current one and everything it superseded.
-func (s *Store) FactHistory(ctx context.Context, scope afibrain.Scope, subject, predicate string) ([]MemoryFact, error) {
+func (s *Store) MemoryHistory(ctx context.Context, scope afibrain.Scope, subject, predicate string) ([]MemoryFact, error) {
 	if err := s.ensureMemory(ctx); err != nil {
 		return nil, err
 	}
@@ -358,7 +358,7 @@ func (s *Store) RetireFact(ctx context.Context, scope afibrain.Scope, id string,
 // from ("note:<id>"). A new value supersedes the note's current fact (the
 // key moves to the new row in the same write); the same value is a no-op. A
 // note the person told Afi to forget is refused with [ErrSuppressed].
-func (s *Store) PutMigratedFact(ctx context.Context, scope afibrain.Scope, from string, in FactInput) (MemoryFact, error) {
+func (s *Store) PutMigratedFact(ctx context.Context, scope afibrain.Scope, from string, in MemoryInput) (MemoryFact, error) {
 	from = strings.TrimSpace(from)
 	if from == "" {
 		return MemoryFact{}, errors.New("afibrain: a migrated fact needs its source")
@@ -415,8 +415,6 @@ const selectFact = `SELECT f.id, f.scope, f.subject, f.predicate, f.value, f.val
 	f.last_access_at, f.confirmed_at, COALESCE(sg.subject, '')
 	FROM facts f LEFT JOIN signals sg ON sg.id = f.source_signal AND sg.scope = f.scope`
 
-type rowScanner interface{ Scan(dest ...any) error }
-
 func scanFact(r rowScanner) (MemoryFact, error) {
 	var f MemoryFact
 	var scope string
@@ -466,7 +464,7 @@ func migratedHead(ctx context.Context, q queryer, scope afibrain.Scope, from str
 	return scanFact(q.QueryRowContext(ctx, selectFact+` WHERE f.scope = ? AND f.topic_id = '' AND f.migrated_from = ? AND f.invalid_at = 0`, string(scope), from))
 }
 
-func normalizeFact(scope afibrain.Scope, in FactInput) (FactInput, error) {
+func normalizeFact(scope afibrain.Scope, in MemoryInput) (MemoryInput, error) {
 	if !scope.Valid() {
 		return in, afibrain.ErrScopeWall
 	}
@@ -491,7 +489,7 @@ func normalizeFact(scope afibrain.Scope, in FactInput) (FactInput, error) {
 	return in, nil
 }
 
-func insertFact(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, in FactInput, from string, now time.Time) (MemoryFact, error) {
+func insertFact(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, in MemoryInput, from string, now time.Time) (MemoryFact, error) {
 	id := newMemoryID("fact")
 	_, err := tx.ExecContext(ctx, `INSERT INTO facts (id, scope, subject, predicate, value, valid_from, valid_to, recorded_at,
 		confidence, importance, source_signal, origin, migrated_from, confirmed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -506,7 +504,7 @@ func insertFact(ctx context.Context, tx *sql.Tx, scope afibrain.Scope, in FactIn
 // supersede retracts cur and inserts in as its successor. A migrated note's
 // key moves to the successor: it is cleared on cur first so the partial
 // unique index holds inside the write.
-func supersede(ctx context.Context, tx *sql.Tx, cur MemoryFact, in FactInput, now time.Time) (MemoryFact, error) {
+func supersede(ctx context.Context, tx *sql.Tx, cur MemoryFact, in MemoryInput, now time.Time) (MemoryFact, error) {
 	if cur.MigratedFrom != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE facts SET migrated_from = '' WHERE id = ? AND scope = ?`, cur.ID, string(cur.Scope)); err != nil {
 			return MemoryFact{}, err
@@ -522,7 +520,7 @@ func supersede(ctx context.Context, tx *sql.Tx, cur MemoryFact, in FactInput, no
 	return next, nil
 }
 
-func reconfirm(ctx context.Context, tx *sql.Tx, cur MemoryFact, in FactInput, now time.Time) (MemoryFact, error) {
+func reconfirm(ctx context.Context, tx *sql.Tx, cur MemoryFact, in MemoryInput, now time.Time) (MemoryFact, error) {
 	_, err := tx.ExecContext(ctx, `UPDATE facts SET confirmed_at = ?, confidence = max(confidence, ?), importance = max(importance, ?) WHERE id = ? AND scope = ?`,
 		ms(now), in.Confidence, int(in.Importance), cur.ID, string(cur.Scope))
 	if err != nil {

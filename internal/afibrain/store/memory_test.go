@@ -13,8 +13,8 @@ var memCtx = context.Background()
 
 const memScope = afibrain.ScopePersonal
 
-func memInferred(subject, predicate, value string) FactInput {
-	return FactInput{Subject: subject, Predicate: predicate, Value: value, Confidence: 0.9, Origin: afibrain.OriginInferred}
+func memInferred(subject, predicate, value string) MemoryInput {
+	return MemoryInput{Subject: subject, Predicate: predicate, Value: value, Confidence: 0.9, Origin: afibrain.OriginInferred}
 }
 
 // A new value for the same (subject, predicate) invalidates the old fact
@@ -34,7 +34,7 @@ func TestAddFactSupersedesAndKeepsHistory(t *testing.T) {
 	if err != nil || len(cur) != 1 || cur[0].ID != next.ID || cur[0].Value != "AI governance lead" {
 		t.Fatalf("current %+v, %v", cur, err)
 	}
-	hist, err := s.FactHistory(memCtx, memScope, "@rhea", "role")
+	hist, err := s.MemoryHistory(memCtx, memScope, "@rhea", "role")
 	if err != nil || len(hist) != 2 {
 		t.Fatalf("history %+v, %v", hist, err)
 	}
@@ -54,7 +54,7 @@ func TestAddFactSameValueReconfirms(t *testing.T) {
 	if err != nil || again.ID != first.ID {
 		t.Fatalf("reconfirm made %+v, %v", again, err)
 	}
-	if hist, _ := s.FactHistory(memCtx, memScope, "@raj", "org"); len(hist) != 1 {
+	if hist, _ := s.MemoryHistory(memCtx, memScope, "@raj", "org"); len(hist) != 1 {
 		t.Fatalf("history %d rows", len(hist))
 	}
 }
@@ -63,7 +63,7 @@ func TestAddFactSameValueReconfirms(t *testing.T) {
 // and recorded nowhere.
 func TestInferredFactCannotBeatUserFact(t *testing.T) {
 	s := openTest(t)
-	mine := FactInput{Subject: "you", Predicate: "home city", Value: "Toronto", Origin: afibrain.OriginUser}
+	mine := MemoryInput{Subject: "you", Predicate: "home city", Value: "Toronto", Origin: afibrain.OriginUser}
 	if _, err := s.AddFact(memCtx, memScope, mine); err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +71,12 @@ func TestInferredFactCannotBeatUserFact(t *testing.T) {
 	if !errors.Is(err, ErrUserFactWins) {
 		t.Fatalf("inferred over user: %v", err)
 	}
-	hist, _ := s.FactHistory(memCtx, memScope, "you", "home city")
+	hist, _ := s.MemoryHistory(memCtx, memScope, "you", "home city")
 	if len(hist) != 1 || hist[0].Value != "Toronto" || !hist[0].Current() {
 		t.Fatalf("history %+v", hist)
 	}
 	// The person can still change their own fact.
-	if _, err := s.AddFact(memCtx, memScope, FactInput{Subject: "you", Predicate: "home city", Value: "Montreal", Origin: afibrain.OriginUser}); err != nil {
+	if _, err := s.AddFact(memCtx, memScope, MemoryInput{Subject: "you", Predicate: "home city", Value: "Montreal", Origin: afibrain.OriginUser}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -112,13 +112,13 @@ func TestForgetIsHardAndSuppressesRelearning(t *testing.T) {
 			t.Fatalf("forgotten %s still readable: %v", id, err)
 		}
 	}
-	if hist, _ := s.FactHistory(memCtx, memScope, "@raj", "phone"); len(hist) != 0 {
+	if hist, _ := s.MemoryHistory(memCtx, memScope, "@raj", "phone"); len(hist) != 0 {
 		t.Fatalf("history survived forget: %+v", hist)
 	}
 	if _, err := s.AddFact(memCtx, memScope, memInferred("@RAJ", "Phone", "555-0100")); !errors.Is(err, ErrSuppressed) {
 		t.Fatalf("relearned a forgotten fact: %v", err)
 	}
-	if _, err := s.AddFact(memCtx, memScope, FactInput{Subject: "@raj", Predicate: "phone", Value: "555-0123", Origin: afibrain.OriginUser}); err != nil {
+	if _, err := s.AddFact(memCtx, memScope, MemoryInput{Subject: "@raj", Predicate: "phone", Value: "555-0123", Origin: afibrain.OriginUser}); err != nil {
 		t.Fatalf("the person could not re-teach it: %v", err)
 	}
 	if _, err := s.AddFact(memCtx, memScope, memInferred("@raj", "phone", "555-0100")); !errors.Is(err, ErrUserFactWins) {
@@ -203,7 +203,7 @@ func TestForgetRemovesRetiredValues(t *testing.T) {
 	if err := s.ForgetFact(memCtx, memScope, cur.ID); err != nil {
 		t.Fatal(err)
 	}
-	if hist, _ := s.FactHistory(memCtx, memScope, "@raj", "phone"); len(hist) != 0 {
+	if hist, _ := s.MemoryHistory(memCtx, memScope, "@raj", "phone"); len(hist) != 0 {
 		t.Fatalf("forget left %+v", hist)
 	}
 }
