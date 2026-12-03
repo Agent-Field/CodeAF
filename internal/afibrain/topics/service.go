@@ -319,9 +319,11 @@ func (s *Service) resolve(ctx context.Context, scope ab.Scope, key string, u Upd
 			}
 			out.Reopened = true
 			return t, nil
-		case err == nil && last.State == ab.StateResolved && last.Class == ab.ClassCase:
+		case err == nil && last.State == ab.StateResolved && last.Class == ab.ClassCase && !(u.NeedsYou && u.Question != "" && len(u.Options) > 0):
 			// Later news on a finished case joins it and leaves it
 			// resolved: only a contradicting signal (Reopen) reopens it.
+			// A new question with its answers is new work, so it opens a
+			// follow-up below.
 			out.Joined = true
 			return last, nil
 		case err == nil:

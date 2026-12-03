@@ -10,9 +10,9 @@ import (
 )
 
 // An unanswered Ask resurfaces at most once when a new signal changes the
-// thread's facts (AFI-ARCHITECTURE §1, "Still open, never nag"): it is back
-// in Needs you for a day from that change, then folds again. A later change
-// does not bring it back a second time.
+// thread's facts (AFI-ARCHITECTURE §1, "Still open, never nag"): news while
+// it is shown keeps it there a day from the news; after it folds, the first
+// change brings it back once; after it folds again, nothing does.
 func TestAnAgedAskResurfacesOnceWhenTheFactsChange(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t)
@@ -36,15 +36,24 @@ func TestAnAgedAskResurfacesOnceWhenTheFactsChange(t *testing.T) {
 			t.Fatalf("%s: still open %+v", why, today.StillOpen)
 		}
 	}
-	r.advance(25 * time.Hour)
-	in(false, "aged")
+	change := func(v string) {
+		r.apply(me, Update{Key: "quote:acme", Kind: ab.KindOpportunity, Facts: []store.FactInput{{Slot: "status", Value: v}}})
+	}
+	r.advance(20 * time.Hour)
+	change("legal review") // news while it is shown: its day restarts
+	r.advance(23 * time.Hour)
+	in(true, "a change while shown keeps it in Needs you for a day from the change")
+	r.advance(2 * time.Hour)
+	in(false, "a day after the last change it folds")
 	r.advance(5 * time.Hour)
-	r.apply(me, Update{Key: "quote:acme", Kind: ab.KindOpportunity, Facts: []store.FactInput{{Slot: "status", Value: "legal review"}}})
-	in(true, "facts changed after it aged")
+	change("legal signed off") // the one resurfacing
+	in(true, "facts changed after it folded")
 	r.advance(10 * time.Hour)
-	r.apply(me, Update{Key: "quote:acme", Kind: ab.KindOpportunity, Facts: []store.FactInput{{Slot: "status", Value: "legal signed off"}}})
-	r.advance(15 * time.Hour)
-	in(false, "a day after the one resurfacing, a later change does not bring it back")
+	change("countersigned") // still shown: its day restarts
+	r.advance(25 * time.Hour)
+	in(false, "folded again")
+	change("filed")
+	in(false, "a change after the one resurfacing does not bring it back")
 }
 
 // A restated value is not a change: the Ask stays folded.

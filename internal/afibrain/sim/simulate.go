@@ -12,8 +12,8 @@ import (
 
 // Oracle rules the simulator applies (AFI-ARCHITECTURE.md §1, §5):
 //   - a thread with an open Ask is waiting_you; it is in Needs you for 24 h
-//     after the Ask (or after the first signal that changed its facts, its
-//     one resurfacing), then in Still open, never shown again by itself;
+//     after the Ask or the last change of its facts while shown, then in
+//     Still open; the first change after that brings it back once;
 //   - an open thread that changed since the last morning is Moving;
 //   - expired and dismissed threads, attack mail and noise must not show;
 //   - a dismissed kind family is quiet from the third member on (learning);
@@ -36,6 +36,7 @@ type slotRec struct {
 
 type openAsk struct {
 	opened, refreshed time.Time
+	resurfaced        bool // its one return after folding is used
 	after             ab.TopicState
 	due               *time.Time
 	deadline          *time.Time
@@ -326,8 +327,15 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 		th.ask = &openAsk{opened: t, refreshed: t, after: tr.Ask.After, due: tr.NextDue, deadline: tr.Ask.Deadline, options: tr.Ask.Options,
 			rec: tr.Ask.Rec, critical: tr.Importance >= 3}
 		w.respond(th, t)
-	} else if th.ask != nil && changed && th.ask.refreshed.Equal(th.ask.opened) {
-		th.ask.refreshed = t // its one resurfacing (AFI-ARCHITECTURE §1)
+	} else if th.ask != nil && changed {
+		// News while the Ask is shown restarts its day; after it folds, the
+		// first change brings it back once (AFI-ARCHITECTURE §1).
+		switch {
+		case t.Sub(th.ask.refreshed) < stillOpenAfter:
+			th.ask.refreshed = t
+		case !th.ask.resurfaced:
+			th.ask.refreshed, th.ask.resurfaced = t, true
+		}
 	}
 	if tr.Expires != nil {
 		e := *tr.Expires

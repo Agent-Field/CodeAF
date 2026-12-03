@@ -120,3 +120,18 @@ func TestLaterNewsOnAResolvedCaseJoinsIt(t *testing.T) {
 		t.Fatalf("a contradicting signal did not reopen it: %+v", back)
 	}
 }
+
+// A new question with its answers on a finished case is new work: it opens
+// a follow-up thread instead of vanishing into the resolved one.
+func TestANewAskOnAResolvedCaseOpensAFollowUp(t *testing.T) {
+	r := newRig(t)
+	me := ab.ScopePersonal
+	first := r.apply(me, Update{Key: "offer:quill-2", Kind: ab.KindMoneyOffer, Title: "Quill plan offer", Resolve: true,
+		Facts: []store.FactInput{{Slot: "offer", Value: "annual at US$120"}}})
+	r.advance(72 * time.Hour)
+	ask := r.apply(me, Update{Key: "offer:quill-2", Kind: ab.KindMoneyOffer, NeedsYou: true,
+		Question: "Renew at US$120 for another year?", Options: []string{"Renew", "Let it lapse"}})
+	if !ask.Created || ask.Topic.ID == first.Topic.ID || ask.AskOpened == nil || ask.Topic.Follows != first.Topic.ID {
+		t.Fatalf("a new question on a resolved case was swallowed: %+v", ask)
+	}
+}

@@ -529,3 +529,20 @@ func TestAnAnswerThatLeavesNothingToDoResolvesTheThread(t *testing.T) {
 		t.Fatalf("a thread with Afi's step left closed: %q %v", got.Thread.State, err)
 	}
 }
+
+// A channel proposal is the home chat's question, anchored on a thread: its
+// answer leaves the thread as it was, even a thread with no next step.
+func TestAnsweringAChannelProposalLeavesItsAnchorAlone(t *testing.T) {
+	w := newWorld(t)
+	th := w.apply(t, topics.Update{Key: "fyi:offsite", Kind: ab.KindGeneric, Title: "Offsite notes",
+		Facts: []store.FactInput{{Slot: "status", Value: "notes shared"}}})
+	ask, err := w.st.OpenAsk(ctx, personal, th.Rev, store.Ask{TopicID: th.ID, Kind: store.AskChannelCreate,
+		Question: "3 events threads have no channel yet. Start #events?", Options: []string{"Start #events", "Not now"}, Recommended: "Start #events"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: ask.ID, Answer: "Start #events"})
+	if err != nil || got.Thread.State != string(th.State) {
+		t.Fatalf("answering the proposal moved its anchor from %s to %q: %v", th.State, got.Thread.State, err)
+	}
+}

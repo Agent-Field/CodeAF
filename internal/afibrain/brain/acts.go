@@ -430,7 +430,9 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 	if err != nil {
 		return wire.AskAnswered{}, err
 	}
-	if t.State.Open() {
+	// A home-chat question (a channel proposal) is not its anchor thread's:
+	// answering it leaves the thread as it was.
+	if t.State.Open() && !store.HomeAsk(a.Kind) {
 		next := t.Next
 		if _, no := answerVerdict(p.Answer, a.Recommended); !no {
 			if h, ok := handoff(p.Answer); ok {
