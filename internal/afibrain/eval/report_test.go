@@ -42,6 +42,18 @@ func TestReportHasTheJudgeSetupTheMetricTableAndEveryFailingMoment(t *testing.T)
 	}
 }
 
+// A run on recorded answers says its spend was never priced.
+func TestReportSaysWhenSpendIsUnpriced(t *testing.T) {
+	r := cleanRun(t)
+	if md := Report([]Run{r}); strings.Contains(md, "unpriced") {
+		t.Fatal("a priced run is called unpriced")
+	}
+	r.Model, r.SpendUSD = "recorded", 0
+	if md := Report([]Run{r}); !strings.Contains(md, "Afi spend: unpriced") {
+		t.Fatalf("an unpriced run is not flagged:\n%s", md)
+	}
+}
+
 // The warning compares the judge with the configured owner-approved judge.
 func TestReportWarnsWhenTheJudgeIsNotTheConfiguredApprovedOne(t *testing.T) {
 	for approved, want := range map[string]string{
