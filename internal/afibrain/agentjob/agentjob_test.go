@@ -1,0 +1,389 @@
+package agentjob
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+	"github.com/Agent-Field/codeaf/internal/automation"
+)
+
+var t0 = time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+
+// fakeAutomations is the automation store's door, in memory, holding every
+// automation to the real admission law (Validate) and the real revisions.
+type fakeAutomations struct {
+	mu        sync.Mutex
+	now       func() time.Time
+	all       map[string]automation.Automation
+	runs      map[string][]automation.Run
+	createErr error
+	updates   int
+}
+
+func newFakeAutomations(now func() time.Time) *fakeAutomations {
+	return &fakeAutomations{now: now, all: map[string]automation.Automation{}, runs: map[string][]automation.Run{}}
+}
+
+func (f *fakeAutomations) Create(a automation.Automation) (automation.Automation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return automation.Automation{}, f.createErr
+	}
+	if err := a.Validate(); err != nil {
+		return automation.Automation{}, err
+	}
+	if a.ID == "" {
+		a.ID = fmt.Sprintf("auto-%d", len(f.all)+1)
+	}
+	if _, ok := f.all[a.ID]; ok {
+		return automation.Automation{}, errors.New("taken")
+	}
+	next, err := a.Schedule.First(f.now())
+	if err != nil {
+		return automation.Automation{}, err
+	}
+	if a.Status != automation.StatusProposed {
+		a.Status = automation.StatusActive
+	}
+	a.Next, a.Revision, a.Created, a.Updated = next, 1, f.now(), f.now()
+	f.all[a.ID] = a
+	return a, nil
+}
+
+func (f *fakeAutomations) Get(id string) (automation.Automation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.all[id]
+	if !ok {
+		return automation.Automation{}, automation.ErrNotFound
+	}
+	return a, nil
+}
+
+func (f *fakeAutomations) UpdateIf(a automation.Automation, revision int64) (automation.Automation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cur, ok := f.all[a.ID]
+	if !ok {
+		return automation.Automation{}, automation.ErrNotFound
+	}
+	if cur.Revision != revision {
+		return automation.Automation{}, automation.ErrOrderRevision
+	}
+	if err := a.Validate(); err != nil {
+		return automation.Automation{}, err
+	}
+	// The ladder is the store's to move, never an edit's.
+	a.Trust, a.Approved, a.Status = cur.Trust, cur.Approved, cur.Status
+	a.Revision = cur.Revision + 1
+	if next, err := a.Schedule.First(f.now()); err == nil {
+		a.Next = next
+	}
+	f.all[a.ID] = a
+	f.updates++
+	return a, nil
+}
+
+func (f *fakeAutomations) Delete(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.all[id]; !ok {
+		return automation.ErrNotFound
+	}
+	delete(f.all, id)
+	return nil
+}
+
+func (f *fakeAutomations) Runs(id string, limit int) ([]automation.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]automation.Run(nil), f.runs[id]...), nil
+}
+
+func (f *fakeAutomations) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.all)
+}
+
+// fakeCompleter answers from a script and records every request.
+type fakeCompleter struct {
+	answers []string
+	cost    float64
+	calls   []wire.TextRequest
+}
+
+func (c *fakeCompleter) Text(_ context.Context, req wire.TextRequest) (string, float64, error) {
+	c.calls = append(c.calls, req)
+	if len(c.answers) == 0 {
+		return "", 0, errors.New("no answer scripted")
+	}
+	a := c.answers[0]
+	c.answers = c.answers[1:]
+	return a, c.cost, nil
+}
+
+type rig struct {
+	st    *store.Store
+	autos *fakeAutomations
+	model *fakeCompleter
+	jobs  *Jobs
+	now   time.Time
+}
+
+func newRig(t *testing.T, connected ...string) *rig {
+	t.Helper()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	r := &rig{st: st, model: &fakeCompleter{cost: 0.0004}, now: t0}
+	st.SetClock(func() time.Time { return r.now })
+	r.autos = newFakeAutomations(func() time.Time { return r.now })
+	r.jobs = New(Deps{
+		Store: st, Automations: r.autos, Completer: r.model,
+		Connected: func(context.Context) []string { return connected },
+		Now:       func() time.Time { return r.now },
+		Workspace: "/home/someone", Zone: "UTC",
+	})
+	return r
+}
+
+func (r *rig) say(answers ...string) { r.model.answers = append(r.model.answers, answers...) }
+
+const newsAnswer = `{"name":"news","altNames":[],"job":"post","summary":"AI news, 5 items each weekday at 8","sources":["web","gmail"],"schedule":"0 8 * * 1-5","mayAlone":[],"budgetUsd":0}`
+
+const newsSentence = "track AI news, 5 items every weekday at 8"
+
+func channelNames(t *testing.T, st *store.Store, scope ab.Scope) []string {
+	t.Helper()
+	cs, err := st.ListTopics(context.Background(), scope, store.ListFilter{Class: ab.ClassCollection, IncludeArchived: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Title)
+	}
+	return out
+}
+
+func TestDraftKeepsConnectedSourcesQuotesItsSpendAndCreatesNothing(t *testing.T) {
+	r := newRig(t, "gmail", "calendar")
+	r.say(newsAnswer)
+	d, err := r.jobs.Draft(context.Background(), ab.ScopePersonal, newsSentence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "news" || d.Job != ab.JobPost || d.Sentence != newsSentence || d.Schedule != "0 8 * * 1-5" {
+		t.Fatalf("draft %+v", d)
+	}
+	if fmt.Sprint(d.Sources) != "[gmail]" || fmt.Sprint(d.Missing) != "[web]" {
+		t.Fatalf("sources %v missing %v, want [gmail] [web]", d.Sources, d.Missing)
+	}
+	if d.BudgetUSD != DefaultBudgetUSD || d.QuoteUSD != 0.0004 || len(d.MayAlone) != 0 {
+		t.Fatalf("budget %v quote %v mayAlone %v", d.BudgetUSD, d.QuoteUSD, d.MayAlone)
+	}
+	if len(r.model.calls) != 1 || len(r.model.calls[0].Schema) == 0 || r.model.calls[0].MaxTokens <= 0 {
+		t.Fatalf("model calls %+v, want one schema call", r.model.calls)
+	}
+	if r.autos.count() != 0 || len(channelNames(t, r.st, ab.ScopePersonal)) != 0 {
+		t.Fatal("a draft created something")
+	}
+}
+
+func TestDraftValidatesWhatTheModelProposed(t *testing.T) {
+	cases := []struct {
+		name, sentence, answer string
+		check                  func(t *testing.T, d wire.Draft, err error)
+	}{
+		{"budget clamped to the cap", newsSentence,
+			`{"name":"news","job":"post","summary":"AI news","sources":[],"schedule":"0 8 * * 1-5","mayAlone":[],"budgetUsd":500}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err != nil || d.BudgetUSD != MaxBudgetUSD {
+					t.Fatalf("budget %v, %v; want %v", d.BudgetUSD, err, MaxBudgetUSD)
+				}
+			}},
+		{"a bad name falls to the next candidate", newsSentence,
+			`{"name":"ai-news","altNames":["news2","learning"],"job":"post","summary":"AI news","sources":[],"schedule":"0 8 * * 1-5","mayAlone":[],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err != nil || d.Name != "learning" {
+					t.Fatalf("name %q, %v; want learning", d.Name, err)
+				}
+			}},
+		{"no usable name is refused", newsSentence,
+			`{"name":"ai news 2026","job":"post","summary":"AI news","sources":[],"schedule":"0 8 * * 1-5","mayAlone":[],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				var ne *NameError
+				if !errors.As(err, &ne) || ne.Taken {
+					t.Fatalf("err %v, want a NameError that is not a clash", err)
+				}
+			}},
+		{"mayAlone the sentence never granted is dropped", "watch my mail for invoices",
+			`{"name":"money","job":"watch","summary":"Invoices as they arrive","sources":["gmail"],"schedule":"1h","mayAlone":["archive"],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err != nil || len(d.MayAlone) != 0 {
+					t.Fatalf("mayAlone %v, %v; want none", d.MayAlone, err)
+				}
+			}},
+		{"mayAlone the sentence grants is kept", "watch my mail for invoices and archive them without asking",
+			`{"name":"money","job":"watch","summary":"Invoices as they arrive","sources":["gmail"],"schedule":"1h","mayAlone":["archive","reply"],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err != nil || fmt.Sprint(d.MayAlone) != "[archive]" {
+					t.Fatalf("mayAlone %v, %v; want [archive]", d.MayAlone, err)
+				}
+			}},
+		{"a schedule the clock cannot read is refused", newsSentence,
+			`{"name":"news","job":"post","summary":"AI news","sources":[],"schedule":"weekdays at 8","mayAlone":[],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err == nil {
+					t.Fatalf("draft %+v accepted an unreadable schedule", d)
+				}
+			}},
+		{"an unknown job is refused", newsSentence,
+			`{"name":"news","job":"send","summary":"AI news","sources":[],"schedule":"1h","mayAlone":[],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err == nil {
+					t.Fatal("an unknown job was accepted")
+				}
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "gmail")
+			r.say(c.answer)
+			d, err := r.jobs.Draft(context.Background(), ab.ScopePersonal, c.sentence)
+			c.check(t, d, err)
+		})
+	}
+}
+
+func TestDraftNameClashWithAnExistingChannel(t *testing.T) {
+	r := newRig(t, "gmail")
+	ctx := context.Background()
+	if _, err := r.st.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Key: "c:news", Title: "news", Class: ab.ClassCollection, Origin: ab.OriginAuto}); err != nil {
+		t.Fatal(err)
+	}
+	r.say(`{"name":"news","altNames":["news"],"job":"post","summary":"AI news","sources":[],"schedule":"0 8 * * 1-5","mayAlone":[],"budgetUsd":1}`)
+	_, err := r.jobs.Draft(ctx, ab.ScopePersonal, newsSentence)
+	var ne *NameError
+	if !errors.As(err, &ne) || !ne.Taken || ne.Name != "news" {
+		t.Fatalf("err %v, want the clash on news", err)
+	}
+}
+
+func (r *rig) draft(t *testing.T, answer, sentence string) wire.Draft {
+	t.Helper()
+	r.say(answer)
+	d, err := r.jobs.Draft(context.Background(), ab.ScopePersonal, sentence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (r *rig) create(t *testing.T, answer, sentence string) (ab.Topic, automation.Automation) {
+	t.Helper()
+	ctx := context.Background()
+	chID, autoID, err := r.jobs.Create(ctx, ab.ScopePersonal, r.draft(t, answer, sentence))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := r.st.GetTopic(ctx, ab.ScopePersonal, chID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.autos.Get(autoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch, a
+}
+
+func TestCreateMakesAChannelBackedByARealAutomation(t *testing.T) {
+	r := newRig(t, "gmail")
+	ch, a := r.create(t, newsAnswer, newsSentence)
+	if ch.Class != ab.ClassCollection || ch.Origin != ab.OriginAgent || ch.Title != "news" || ch.Rule == nil || ch.Rule.Agent == nil {
+		t.Fatalf("channel %+v", ch)
+	}
+	job := ch.Rule.Agent
+	if job.AutomationID != a.ID || ch.Rule.AutomationID != a.ID || job.Summary != "AI news, 5 items each weekday at 8" {
+		t.Fatalf("job %+v rule %+v automation %s", job, ch.Rule, a.ID)
+	}
+	if a.Kind() != automation.KindWork || a.Trust != automation.TrustAsksFirst || a.Status != automation.StatusActive {
+		t.Fatalf("automation kind %s trust %s status %s", a.Kind(), a.Trust, a.Status)
+	}
+	if a.Schedule.Every != "0 8 * * 1-5" || a.Schedule.Zone != "UTC" || a.Words != newsSentence || a.Workspace != "/home/someone" || a.AnswersIn != automation.ScopeNotHere {
+		t.Fatalf("automation %+v", a)
+	}
+	// Twenty-odd weekday runs a month share the $2 budget.
+	if a.Limits.USD <= 0 || a.Limits.USD > DefaultBudgetUSD/20 {
+		t.Fatalf("per-run limit %v from a $2 monthly budget", a.Limits.USD)
+	}
+	got, err := r.jobs.ChannelOf(context.Background(), ab.ScopePersonal, a.ID)
+	if err != nil || got.ID != ch.ID {
+		t.Fatalf("ChannelOf = %v, %v; want %s", got.ID, err, ch.ID)
+	}
+}
+
+func TestCreateWatchLooksAtTheSignalStream(t *testing.T) {
+	r := newRig(t, "gmail")
+	_, a := r.create(t, `{"name":"money","job":"watch","summary":"Invoices as they arrive","sources":["gmail"],"schedule":"","mayAlone":[],"budgetUsd":1}`, "watch my mail for invoices")
+	if a.Kind() != automation.KindWatch || a.Look.Tool != LookTool || a.Look.Condition == "" || a.Schedule.Every != DefaultWatchEvery {
+		t.Fatalf("watch automation %+v look %+v", a, a.Look)
+	}
+}
+
+func TestCreateRechecksTheDraftItIsSent(t *testing.T) {
+	r := newRig(t, "gmail")
+	d := r.draft(t, newsAnswer, newsSentence)
+	d.BudgetUSD, d.MayAlone, d.Sources = 1000, []string{"send"}, []string{"gmail", "slack"}
+	chID, _, err := r.jobs.Create(context.Background(), ab.ScopePersonal, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := r.st.GetTopic(context.Background(), ab.ScopePersonal, chID)
+	job := ch.Rule.Agent
+	if job.BudgetUSD != MaxBudgetUSD || len(job.MayAlone) != 0 || fmt.Sprint(job.Sources) != "[gmail]" || fmt.Sprint(job.Missing) != "[slack web]" {
+		t.Fatalf("job %+v", job)
+	}
+}
+
+func TestCreateIsAllOrNothing(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the automation fails", func(t *testing.T) {
+		r := newRig(t, "gmail")
+		d := r.draft(t, newsAnswer, newsSentence)
+		r.autos.createErr = errors.New("store refused")
+		if _, _, err := r.jobs.Create(ctx, ab.ScopePersonal, d); err == nil {
+			t.Fatal("create succeeded without its automation")
+		}
+		if names := channelNames(t, r.st, ab.ScopePersonal); len(names) != 0 {
+			t.Fatalf("channels left behind: %v", names)
+		}
+	})
+	t.Run("the channel fails", func(t *testing.T) {
+		r := newRig(t, "gmail")
+		d := r.draft(t, newsAnswer, newsSentence)
+		if _, err := r.st.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Key: "c:news", Title: "news", Class: ab.ClassCollection, Origin: ab.OriginAuto}); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := r.jobs.Create(ctx, ab.ScopePersonal, d)
+		var ne *NameError
+		if !errors.As(err, &ne) || !ne.Taken {
+			t.Fatalf("err %v, want the name clash", err)
+		}
+		if n := r.autos.count(); n != 0 {
+			t.Fatalf("%d automations left behind", n)
+		}
+	})
+}
