@@ -21,7 +21,11 @@ func TestAfiReplayClockStepsAtEachFixtureTime(t *testing.T) {
 	real := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	var slept []time.Duration
 	c := newAfiReplayClock(times, 3600, func() time.Time { return real })
-	c.sleep = func(ctx context.Context, d time.Duration) bool { slept = append(slept, d); real = real.Add(d); return true }
+	c.sleep = func(ctx context.Context, d time.Duration) bool {
+		slept = append(slept, d)
+		real = real.Add(d)
+		return true
+	}
 	if got := c.Now(); !got.Equal(t0) {
 		t.Fatalf("starts at %v, want the first line %v", got, t0)
 	}
