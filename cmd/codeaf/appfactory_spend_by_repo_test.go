@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,14 +11,26 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/serve"
 )
+
+func startSpendingReportFactory(t *testing.T) *actionFactory {
+	t.Helper()
+	return startActionFactoryWith(t, func(c *serve.Config) {
+		c.TokensPath = filepath.Join(c.Root, "tokens.json")
+		claim := []byte(`{"login":"alice","claimed_at":"2026-10-01T00:00:00Z"}`)
+		if err := os.WriteFile(filepath.Join(c.Root, "operator.json"), claim, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 // factory.spend_by_repo is the factory's own per-repository spend over its
 // calendar days, read from the job documents it keeps: hello announces it,
 // capabilities say so, a bad range is refused before anything is sent, and
 // the answer names the connection and repeats the range asked.
 func TestAppFactorySpendByRepoReadsTheFactorysJobSpendByRepository(t *testing.T) {
-	f := startActionFactory(t)
+	f := startSpendingReportFactory(t)
 	alice := signedIn(t, f, 1, "alice")
 	if !strings.Contains(alice.w.lines[0], appwire.FeatureFactorySpendByRepo) {
 		t.Fatalf("hello does not announce %s: %s", appwire.FeatureFactorySpendByRepo, alice.w.lines[0])

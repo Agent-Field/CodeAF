@@ -1254,6 +1254,10 @@ func assembleEngine(hello remote.Hello, workspace, sessionFlag, launchDir string
 	// A chat the app's quit stopped mid-turn opens without carrying on by
 	// itself; the person's Continue releases it (session's resume_quit.go).
 	cfg.HoldInterruptedWork = hello.HoldInterruptedWork
+	orgSession := env.Get("CODEAF_ORG_SESSION") == "1"
+	if orgSession {
+		cfg.HostedCanvases = session.HostedCanvasAccess{URL: env.Get("CODEAF_HOSTED_CANVAS_URL"), Token: os.Getenv("OPENAI_API_KEY")}
+	}
 	agent, cfg, notice, err := openV3Agent(cfg, workspace, open)
 	if err != nil {
 		return nil, err
@@ -1290,6 +1294,7 @@ func assembleEngine(hello remote.Hello, workspace, sessionFlag, launchDir string
 	proc.warmModels("engine/models", agent, launch.Model)
 
 	return &remote.Engine{
+		OrgSession: orgSession,
 		EntryNotice: func(file string) string {
 			return v3UpgradeNotice(v3PlaceOf(file, workspace).Dir, true)
 		},

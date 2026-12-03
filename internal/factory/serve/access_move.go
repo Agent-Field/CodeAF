@@ -24,7 +24,7 @@ import (
 // actor cannot see, another person's space included, is 404, never 403.
 //
 // NOT GENERIC YET: A page or file keeps the workstream file move route
-// because that route offers Undo. Spaces, workstreams and sessions stay put.
+// because that route offers Undo. Task sessions stay put.
 func (h *Handler) moveAccessResource(w http.ResponseWriter, r *http.Request) {
 	res, v, ok := h.findAccessResource(w, r)
 	if !ok {
@@ -45,6 +45,10 @@ func (h *Handler) moveAccessResource(w http.ResponseWriter, r *http.Request) {
 		h.moveAccessChat(w, r, res.ref.ID, to)
 		return
 	case store.SessionKind:
+		if hostedSessionItem(res.item) {
+			h.placeHostedSession(w, r, res.ref.ID, to)
+			return
+		}
 		h.fail(w, http.StatusConflict, "a "+res.item.Kind+" cannot be moved yet; start a new one where you want it")
 		return
 	default:

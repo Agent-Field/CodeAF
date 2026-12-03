@@ -100,6 +100,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	caller, _ := h.callerHandle(r)
 	operator := h.operatorLogin(r)
 	members := h.memberList()
+	profiles := map[string]factory.ProfileAppearance{}
+	if h.config.Store != nil {
+		profiles, _ = h.config.Store.ProfileAppearances()
+	}
 	found := false
 	for _, member := range members {
 		if member.Handle == operator {
@@ -119,6 +123,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: "member", You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
+		p.ProfileAppearance = profiles[factory.NormalizeHandle(member.Handle)]
 		last := member.LastSeen
 		if !last.IsZero() {
 			p.LastSeen = &last

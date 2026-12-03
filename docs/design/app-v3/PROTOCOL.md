@@ -56,6 +56,7 @@ decides which combinations are accepted.
 | `agents.entries` | `in.EntriesParams` | `EntriesResult` |
 | `agents.errand` | `in.ErrandParams` | `Errand` |
 | `agents.errand.models` | `in.ErrandModelsParams` | `ErrandModels` |
+| `agents.hosted_files` | `{id, action, path?, local_path?}` | `HostedFileResult` |
 | `agents.hosted_list` | `{org}` | `HostedListResult` |
 | `agents.idle` | `{days}` | `IDsResult` |
 | `agents.labels` | `{ids}` | `AgentLabels` |
@@ -103,6 +104,11 @@ role name, and a row the server sent no verbs for reads `["view"]`. The
 server's wire enforces the verbs whatever a window shows. `agents.open` attaches that session's wire and
 `agents.close` releases it. Use `agents.stop` to interrupt its current turn.
 `agents.list` stays scoped to chats on this computer.
+
+`agents.hosted_files` lists the hosted session’s files or transfers a file selected
+on this computer. The action is `list`, `upload`, or `save`. The session server
+authorizes each operation. The `list` result carries `entries: [{name, dir}]`
+and an optional `truncated` flag.
 
 `agents.stop` is a bounded stop. It interrupts the running turn and answers at
 once; a turn that has still not let go ten seconds later (one parked on a wait
@@ -495,6 +501,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.team_delete` | `in.OrgTeamParams` | `Empty` |
 | `factory.team_member_add` | `in.OrgTeamMemberParams` | `OrgTeam` |
 | `factory.team_member_remove` | `in.OrgTeamMemberParams` | `OrgTeam` |
+| `factory.org_activity` | `{connection, before?, before_id?}` | `ActivityFeed` |
+| `factory.org_activity_update` | `{connection, notices?, read?}` | `Empty` |
 | `factory.org_workstreams` | `in.OrgWorkstreamsParams` | `OrgWorkstreams` |
 | `factory.org_workstream` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_create` | `in.OrgWorkstreamCreateParams` | `OrgWorkstream` |
@@ -569,6 +577,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_policy` | `in.OrgConn` | the policy |
 | `factory.org_policy_set` | `in.OrgPolicySetParams` | the saved policy |
+| `factory.org_resource` | `in.OrgResourceParams` | one resource with the caller's `my_role` and `my_verbs` |
 | `factory.org_grants` | `in.OrgResourceParams` | `{resource, grants}` |
 | `factory.org_grant_add` | `in.OrgGrantParams` | the grant |
 | `factory.org_grant_preview` | `in.OrgGrantParams` | `{gains, loses, audience_before, audience_after}` |
@@ -635,6 +644,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_canvas_mark_create` | `in.OrgCanvasMarkParams` | `json.RawMessage` |
 | `factory.org_canvas_shares` | `in.OrgCanvasSharesParams` | `json.RawMessage` |
 | `factory.org_canvas_import` | `in.OrgCanvasImportParams` | `json.RawMessage` |
+| `factory.org_canvas_command` | `in.OrgCanvasCommandParams` | `json.RawMessage` |
 | `factory.org_canvas_asset_get` | `in.OrgCanvasAssetParams` | `OrgCanvasAssetData` |
 | `factory.org_canvas_asset_put` | `in.OrgCanvasAssetPutParams` | `json.RawMessage` |
 | `factory.detach` | `in.FactoryRef` | `Empty` |
@@ -1598,6 +1608,15 @@ into, or a hand on, a frame another person's hand is on is `conflict` with
 `detail: {reason:"conflict", frame, holder, seq, ops}`, `ops` being every record after
 `base_seq`. Text inside a frame is not these ops: it is a shared document (`org_docs`).
 
+`factory.org_canvas_command {workstream, args, input?, files?}` → `{output}` (hello
+`org_canvas_command`) runs one `canvas` command line in an organization workstream as the
+caller: `args` are the words after `canvas`, `input` its stdin, `files` the files it names
+by plain name. It is the desk's Afi drawing an organization window's canvases on the
+server rather than the laptop, through the same checks as the server's own agent: only that
+workstream's canvases, view to read and edit to change, `new --title T` made in its Files;
+`look`, `render`, `export`, `trash`, `members`, `--root`, `--out`, `--worker` and `--wait`
+are refused.
+
 The event `factory.org_changed` `{connection, kind, id}` says a team or workstream
 changed on an organization's server, so a window showing that organization reads it
 again instead of polling. Once a connection has answered any of the methods above,
@@ -1668,6 +1687,13 @@ editing starting or stopping, a leaving or a silence), relayed as the event
 
 Presence is not kept: a restarted server knows nobody until the next beat. Carets
 inside a document are not presence; they travel with that document's awareness.
+
+`factory.org_activity` reads the signed-in person’s profile notifications from
+`GET /v1/profile/activity`. The response has `notices` and `more`. To page backward,
+send the last notification’s millisecond timestamp and ID together.
+`factory.org_activity_update` posts to the same route. `read` marks an ID as read
+while preserving its history. `notices` records newly observed, accessible sources
+for the same profile. Notification IDs make retries idempotent.
 
 `factory.org_workstream_activity {id, since?, limit?}` is
 `GET /v1/workstreams/{id}/activity`: every recorded change to the workstream and its

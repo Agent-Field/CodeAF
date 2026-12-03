@@ -1377,6 +1377,9 @@ func (b *appBackend) AddAttachment(agent string, attachment appwire.Attachment, 
 	if err != nil {
 		return appwire.Attachment{}, err
 	}
+	if a.hosted != nil && (attachment.Kind != appwire.AttachFile || !filepath.IsAbs(attachment.Path)) {
+		return appwire.Attachment{}, appwire.Errorf(appwire.CodeBadParams, "Choose a file from this computer to attach to the hosted message.")
+	}
 	if attachment.Kind == appwire.AttachPaste {
 		// A SHORT PASTE IS WORDS, NOT A CARD: the composer puts it into the
 		// message, and only a long one is kept to the side.

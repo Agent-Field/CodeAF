@@ -150,6 +150,7 @@ type doorBoundedStopper interface {
 // and the locked-file fallback; this package owns nothing about how an agent is
 // made and everything about how one is spoken to.
 type Engine struct {
+	OrgSession bool
 	// EntryNotice reads home-owned recovery news when an interactive surface opens.
 	EntryNotice func(string) string
 	// ClientTools is the conversation's connection-owned forwarding door.
@@ -469,6 +470,9 @@ func ServeAttach(in io.Reader, out io.Writer, opts AttachOptions) error {
 // below knows which of those it is except through [Session.persistent], and
 // that flag decides exactly one thing — what a torn pipe means.
 type Session struct {
+	// Serialize admission and publication of organization follow-ups.
+	orgSend sync.Mutex
+	orgTail <-chan struct{}
 	// mu guards everything: the agent, the counters, the rings, the held set
 	// and the attached surfaces. It is ONE lock rather than several because
 	// every interesting decision here spans two of those things at once — "let
@@ -1224,6 +1228,9 @@ func (sess *Session) attach(s *server, hello Hello) error {
 		surface = s.remote.Label
 	}
 	s.name = machineLabel(surface)
+	if sess.engine.OrgSession {
+		s.orgAuthor = strings.TrimSpace(hello.OrgAuthor)
+	}
 	s.clientID = strings.TrimSpace(hello.ClientID)
 	// THE ARRIVAL IS AN ACT. A window that has just been welcomed is
 	// watching, and a pipe that tears on the way in — or a getter that
@@ -1484,6 +1491,8 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		AttachmentSources:          messageMarksKnown(sess.agent),
 		SteerMarks:                 steerMarksKnown(sess.agent),
 		FollowUpMarks:              followUpMarksKnown(sess.agent),
+		OrgMessages:                s.orgAuthor != "",
+		OrgMessageFiles:            s.orgAuthor != "" && followUpMarksKnown(sess.agent),
 		LocalSavingReceipts:        s.localSavingReceipts,
 		Machine:                    MachineName(),
 		SyncService:                sess.engine.SyncService,
@@ -1968,6 +1977,7 @@ func (sess *Session) swap(asked *server, build func() (WrappedAgent, string, boo
 // ── one connection ──────────────────────────────────────────────────────────
 
 type server struct {
+	orgAuthor       string
 	clientToolsGone atomic.Bool
 	// write guards the writer. ONE FRAME IS ONE LINE IS ONE WRITE: a torn frame
 	// is not a slow surface, it is a surface that can never parse this stream
@@ -2517,8 +2527,10 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	case MethodRunHarness, MethodSubmitBash, MethodSubmitSetup, MethodSubmit, MethodFollowUp, MethodUnqueueFollowUp, MethodSteer, MethodQuestionReplace, MethodSubmitImage, MethodSubmitFiles,
 		MethodTaskSteer, MethodTaskStop, MethodTaskRetry, MethodProcessRerun, MethodProcessRerunAt, MethodProcessStopAt, MethodProcessStopAll, MethodRenderCancel, MethodAppTaskAction, MethodAppQuickTaskAction, MethodAppMoveToTask, MethodAppResumeAfterQuit, MethodAppResumeAfterClose, MethodAppContinueInterrupted, MethodAppRename,
 		MethodAppTaskRoutingAct, MethodTaskWorkspaceReview, MethodTaskWorkspaceApply, MethodTaskStartOn, MethodTaskRunHere:
-		if err := s.mayDrive(); err != nil {
-			return nil, err
+		if call.Method != MethodFollowUp || s.orgAuthor == "" {
+			if err := s.mayDrive(); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -3077,6 +3089,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		if err != nil {
 			return nil, err
 		}
+		if s.orgAuthor != "" {
+			args.From = s.orgAuthor
+		}
 		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
 			// A MESSAGE WITH A MARK IS RECORDED WITH IT OR REFUSED WHOLE. Running
 			// only its words would silently lose what the person attached or read.
@@ -3137,6 +3152,43 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		args, err := arg[SubmitArgs](call)
 		if err != nil {
 			return nil, err
+		}
+		if len(args.Files) > 0 && s.orgAuthor == "" {
+			return nil, errors.New("attached files on a follow-up require an organization session")
+		}
+		if s.orgAuthor != "" {
+			if args.composed() {
+				return nil, errors.New("an organization message cannot queue with pictures")
+			}
+			sess.orgSend.Lock()
+			defer sess.orgSend.Unlock()
+			args.From = s.orgAuthor
+			return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
+				door, ok := followUpMarksDoor(agent)
+				if !ok {
+					return nil, errors.New("this session cannot queue organization messages")
+				}
+				message := args.submission()
+				var finish func(accepted bool)
+				if len(args.Files) > 0 {
+					var err error
+					finish, err = s.keepOrgMessageFiles(&message, args.Files)
+					if err != nil {
+						return nil, err
+					}
+				}
+				events, err := door(message)
+				if finish != nil {
+					finish(err == nil)
+				}
+				ref, err := s.stream(MethodFollowUp, args.Text, events, err)
+				if err == nil {
+					done := make(chan struct{})
+					s.pending.org = &orgPending{previous: sess.orgTail, done: done, from: s.orgAuthor, clientID: args.ClientID, attachments: message.Attachments}
+					sess.orgTail = done
+				}
+				return ref, err
+			})
 		}
 		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
 			// A MARKED FOLLOW-UP IS QUEUED WITH ITS MARK OR REFUSED before anything
@@ -3252,6 +3304,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	// land, and what this conversation is allowed to hand over.
 	case MethodSubmitFiles:
 		return s.submitFiles(call)
+
+	case MethodSessionFiles, MethodSessionFileRead, MethodSessionFileAdd:
+		return s.sessionFiles(call)
 
 	case MethodFetchFile:
 		return s.fetchFile(call)
@@ -4181,7 +4236,16 @@ func (s *server) stream(method, said string, events <-chan session.Event, err er
 }
 
 // pending is a stream that has been named and not yet started.
+type orgPending struct {
+	previous    <-chan struct{}
+	done        chan struct{}
+	from        string
+	clientID    string
+	attachments []session.MessageAttachment
+}
+
 type pending struct {
+	org *orgPending
 	// A view subscription starts after its result without announcing a turn.
 	start func()
 
@@ -4212,6 +4276,11 @@ func (s *server) release() {
 		return
 	}
 	sess := s.session
+	if waiting.org != nil {
+		sess.pumps.Add(1)
+		go s.releaseOrg(waiting)
+		return
+	}
 	// THE ROOM IS TOLD BEFORE THE FIRST EVENT OF IT MOVES. Every other surface
 	// is about to receive this turn's events and would otherwise have nowhere to
 	// put them, because a surface draws the streams it knows about ([Turn]).
@@ -4225,6 +4294,37 @@ func (s *server) release() {
 	// re-register it here: an unqueue may already have removed it.
 	sess.pumps.Add(1)
 	go sess.pump(waiting.id, waiting.generation, waiting.events)
+}
+
+// A queued message becomes a shared turn only once its engine stream starts.
+func (s *server) releaseOrg(waiting *pending) {
+	sess, org := s.session, waiting.org
+	defer close(org.done)
+	if org.previous != nil {
+		<-org.previous
+	}
+	first, ok := <-waiting.events
+	if !ok || first.Kind == session.EventError {
+		words := "The queued message was stopped before it ran."
+		if ok && first.Err != nil {
+			words = first.Err.Error()
+		}
+		_ = s.send(Frame{Kind: "turn", Payload: mustJSON(Turn{ClientID: org.clientID, Said: waiting.said, Error: words})})
+	}
+	if ok && first.Kind != session.EventError {
+		sess.tellTurn(Turn{Stream: waiting.id, Said: waiting.said, From: org.from, ClientID: org.clientID, Attachments: org.attachments}, nil)
+	}
+	events := make(chan session.Event)
+	go func() {
+		defer close(events)
+		if ok {
+			events <- first
+		}
+		for event := range waiting.events {
+			events <- event
+		}
+	}()
+	sess.pump(waiting.id, waiting.generation, events)
 }
 
 // followQueued is one entry of [Session.follows]: the queued stream's channel,

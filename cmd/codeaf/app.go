@@ -2522,6 +2522,9 @@ func (b *appBackend) questionEvent(a *appAgent, id string, live *appLive, event 
 			return
 		}
 		live.box.Event(appwire.EventAskOpened, appwire.AskOpened{Ask: ask})
+		if !restated {
+			b.noteHostedQuestion(a, ask)
+		}
 		if q.Kind == session.QuestionConnect {
 			live.box.Event(appwire.EventPluginsNeeded, appwire.PluginsNeeded{Agent: id, Plugin: q.Subject.Name, Why: q.Reason, AskID: askID})
 		}
@@ -4519,6 +4522,9 @@ func (b *appBackend) SetModel(id, model string) (appwire.Agent, error) {
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
+	if a.hosted != nil {
+		return b.setHostedModel(a, model)
+	}
 	if err := b.lentFence(a, "model"); err != nil {
 		return appwire.Agent{}, err
 	}

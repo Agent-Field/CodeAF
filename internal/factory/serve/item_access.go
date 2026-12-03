@@ -280,7 +280,7 @@ func (acc *Access) tuplesFor(it Item) acl.Item {
 	}
 	if acc != nil && acc.grants != nil {
 		out.Grants = acc.grants(it.Kind, it.ID)
-		if !it.parentPrivate && it.Parent.ID != "" {
+		if !hostedSessionItem(it) && !it.parentPrivate && it.Parent.ID != "" {
 			out.Grants = append(slices.Clone(out.Grants), acc.grants(it.Parent.Kind, it.Parent.ID)...)
 		}
 	}
@@ -326,6 +326,12 @@ func (acc *Access) item(it Item) acl.Item {
 // roleOf is the highest role v holds on it, "" for none.
 func roleOf(v Viewer, it Item) string {
 	return v.acc.rules().RoleOf(v.caller(), v.acc.item(it), v.acc.time())
+}
+
+// verbsOf is every verb v holds on it, for a client to show or hide controls
+// by; [can] still decides each call.
+func verbsOf(v Viewer, it Item) []string {
+	return v.acc.rules().Verbs(v.caller(), v.acc.item(it), v.acc.time()).List()
 }
 
 // can is whether v may do verb to it: one of the policy's verbs (view,

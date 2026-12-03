@@ -25,5 +25,11 @@ func (h *Handler) checkDecider(ws factory.OrgWorkstream, d factory.PersonRef) (f
 		who := firstNonEmpty(d.Name, d.ID, "That person")
 		return d, factory.TaskInvalid(fmt.Sprintf("%s is not in this workstream, so they cannot answer its Asks; ask someone who is", who))
 	}
+	if !h.viewerOf(handle).canAnswer(ws) {
+		// An Ask to someone whose role cannot answer would wait on them for
+		// ever: their answer is refused (factory.MayAnswerAsk).
+		who := firstNonEmpty(name, d.Name, handle)
+		return d, factory.TaskInvalid(fmt.Sprintf("%s's role in this workstream does not let them answer questions; ask someone whose role does, or change theirs", who))
+	}
 	return factory.PersonRef{ID: handle, Name: firstNonEmpty(name, d.Name, handle)}, nil
 }

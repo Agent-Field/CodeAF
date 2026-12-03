@@ -722,6 +722,12 @@ type TaskActor struct {
 	Handle string
 	// Edit is whether they may edit the workstream; view alone reads tasks.
 	Edit bool
+	// Comment is whether they may comment on it (the comment verb): enough for
+	// a plain comment, never for any other note.
+	Comment bool
+	// Answer is whether they may answer the workstream's Asks (the answer verb):
+	// a role can answer without Edit, and Edit alone answers nothing.
+	Answer bool
 	// Govern is whether they look after the workstream (its steward, or
 	// anyone who may change its people and rules): they may stop or move any
 	// of its tasks, which nobody else but the task's owner may.
@@ -782,7 +788,7 @@ func AskPastFallback(t WorkstreamTask, now time.Time) bool {
 // MayAnswer is whether a may answer t's Ask: its owner (anyone who edits, for
 // Everyone), or the stand-in once the Ask has waited past the rules' wait.
 func MayAnswer(t WorkstreamTask, a TaskActor, fallback Standin, now time.Time) bool {
-	if t.Ask == nil || t.State != TaskNeeds || !a.Edit {
+	if t.Ask == nil || t.State != TaskNeeds || !a.Answer {
 		return false
 	}
 	if a.owns(t) {
@@ -1477,15 +1483,24 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if i >= 0 {
 			decides = ask.Decider != nil && a.Handle != "" && NormalizeHandle(ask.Decider.ID) == a.Handle
 		}
+		// Whoever asked may hand it on too, and so may whoever looks after the
+		// workstream: an Ask to someone whose role lost Answer would otherwise
+		// wait for ever, since they cannot hand it on without Edit (C14).
+		if !decides && ask.By != nil && ask.By.Kind == TaskByPerson && a.Handle != "" && NormalizeHandle(ask.By.ID) == a.Handle {
+			decides = true
+		}
+		if !decides && a.Govern {
+			decides = true
+		}
 		if !decides {
-			return TaskChange{}, TaskRefused("only whoever decides this Ask hands it to someone else")
+			return TaskChange{}, TaskRefused("only whoever decides this Ask, whoever asked it, or whoever looks after the workstream hands it to someone else")
 		}
 		to := PersonRef{ID: NormalizeHandle(h.To.ID), Name: strings.TrimSpace(h.To.Name)}
 		switch {
 		case to.ID == "":
 			return TaskChange{}, TaskInvalid("an Ask is handed to one person")
-		case to.ID == a.Handle:
-			return TaskChange{}, TaskInvalid("you already decide this Ask")
+		case to.ID == NormalizeHandle(AskDecider(t, ask).ID):
+			return TaskChange{}, TaskInvalid(firstNonEmpty(to.Name, to.ID) + " already decides this Ask")
 		}
 		ask.Decider, ask.LaterUntil = &to, ""
 		if i < 0 {
@@ -1791,6 +1806,11 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 		return TaskChange{}, ErrTaskNoAsk
 	}
 	if !MayAnswerAsk(t, ask.ID, a, fallback, now) {
+		if !a.Answer && a.Handle != "" && NormalizeHandle(AskDecider(t, ask).ID) == a.Handle {
+			// Asked by name, but their role here does not answer: say that,
+			// not "only <them> answers this Ask" to the very person named.
+			return TaskChange{}, TaskRefused("your role in this workstream does not let you answer questions; ask its owner to change your role or to hand the question to someone else")
+		}
 		if i >= 0 {
 			return TaskChange{}, TaskRefused("only " + firstNonEmpty(ask.Decider.Name, ask.Decider.ID) + " answers this Ask")
 		}
@@ -1938,11 +1958,11 @@ type TaskNote struct {
 // Note adds n to t's thread and never changes t's state (the law below). An offer hangs under a comment of the same thread and only Afi
 // or a chat makes one.
 func Note(t WorkstreamTask, n TaskNote, a TaskActor, by TaskEventBy, thread []WorkstreamTaskEvent, newID func() string, now time.Time) (TaskChange, error) {
-	if !a.Edit {
-		return TaskChange{}, TaskRefused("commenting on a task needs edit on its workstream")
-	}
 	if n.Kind == "" {
 		n.Kind = TaskEventComment
+	}
+	if !a.Edit && !(a.Comment && n.Kind == TaskEventComment && n.OfferFor == "") {
+		return TaskChange{}, TaskRefused("commenting on a task needs Comment on its workstream")
 	}
 	n.Text = strings.TrimSpace(n.Text)
 	switch {

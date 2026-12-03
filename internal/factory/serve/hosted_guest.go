@@ -135,7 +135,7 @@ func (h *Handler) hostedGuestWire(w http.ResponseWriter, r *http.Request, item I
 		p.fatal(words)
 		return
 	}
-	host, status := hs.dialGuestHost(ctx, item.ID, owner)
+	host, status := hs.dialGuestHost(ctx, item.ID, owner, hostedGuestLabel(v), h.hostedAuthor(v))
 	if host == nil {
 		switch status {
 		case http.StatusNotFound:
@@ -200,14 +200,14 @@ func (h *Handler) hostedGuestWakeRefusal(ctx context.Context, hs *hostedState, i
 	return words
 }
 
-func (hs *hostedState) dialGuestHost(ctx context.Context, id, owner string) (*websocket.Conn, int) {
+func (hs *hostedState) dialGuestHost(ctx context.Context, id, owner, label, author string) (*websocket.Conn, int) {
 	// The dial deadline bounds only the handshake, because a live wire may last for hours.
 	ctx, cancel := context.WithTimeout(ctx, hostedCallTimeout)
 	defer cancel()
 	httpClient := &http.Client{Transport: hs.transport, CheckRedirect: hs.calls.CheckRedirect}
 	host, response, err := websocket.Dial(ctx, hs.base.String()+"/v1/sessions/"+id+"/wire", &websocket.DialOptions{
 		HTTPClient:      httpClient,
-		HTTPHeader:      http.Header{"Authorization": {"Bearer " + hs.secret}, "X-Codeaf-Person": {owner}},
+		HTTPHeader:      http.Header{"Authorization": {"Bearer " + hs.secret}, "X-Codeaf-Person": {owner}, hostedWindowHeader: {label}, hostedAuthorHeader: {author}},
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil && response != nil {
@@ -242,7 +242,11 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 	reader := bufio.NewReader(p.client)
 	var hello bool
 	for {
-		line, err := readHostedGuestLine(reader, hostedGuestClientLineCap)
+		limit := hostedGuestClientLineCap
+		if hello && p.rights.Load().(hostedGuestRights).verbs.Has(acl.VerbRun) {
+			limit = remote.SessionMessageFrameMax
+		}
+		line, err := readHostedGuestLine(reader, limit)
 		if errors.Is(err, errHostedGuestLineCap) {
 			p.fatal(hostedGuestLongLine)
 		}
@@ -282,6 +286,10 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 				}
 				continue
 			}
+			if len(line) > hostedGuestClientLineCap && !hostedGuestCarriesFiles(frame) {
+				p.fatal(hostedGuestLongLine)
+				return
+			}
 			forwarding(frame.Method, class)
 		}
 		// Re-encoding makes the engine receive exactly the frame whose method was checked.
@@ -293,6 +301,16 @@ func (p *hostedGuest) fromClient(label string, forwarding func(method, class str
 			return
 		}
 	}
+}
+
+func hostedGuestCarriesFiles(frame remote.Frame) bool {
+	if frame.Method != remote.MethodFollowUp {
+		return false
+	}
+	var body struct {
+		Files []json.RawMessage `json:"files"`
+	}
+	return json.Unmarshal(frame.Payload, &body) == nil && len(body.Files) > 0
 }
 
 func hostedGuestRefusal(class string, verbs acl.VerbSet) string {
@@ -323,6 +341,14 @@ func hostedGuestRefusal(class string, verbs acl.VerbSet) string {
 //
 // An owner's window is named the same way. Its wire is a byte-for-byte proxy that reads no frame, so the name is asked
 // of the chats' host in two request headers instead (hostedWindowHeader), and the host puts it in the hello.
+func (h *Handler) hostedAuthor(v Viewer) string {
+	name := strings.Join(strings.Fields(h.personNames()(v.Handle)), " ")
+	if v.Agent != nil {
+		return name + "'s bot"
+	}
+	return name
+}
+
 func hostedGuestLabel(v Viewer) string {
 	if v.Agent != nil {
 		return v.Handle + "'s bot"
@@ -340,6 +366,7 @@ func hostedGuestLabel(v Viewer) string {
 // computer of its own, so it reads "kai's bot" and no device word is asked for.
 const (
 	hostedWindowHeader       = "X-Codeaf-Window"
+	hostedAuthorHeader       = "X-Codeaf-Window-Author"
 	hostedWindowDeviceHeader = "X-Codeaf-Window-Device"
 	hostedWindowDeviceOwn    = "own"
 )
@@ -529,7 +556,7 @@ func (h *Handler) refreshHostedGuest(r *http.Request, id, owner, asker string) h
 		v.Agent.Only = botScopeVerbs(v.acc.rules(), bot.Scope)
 	}
 	row, found, err := st.Resource(store.SessionKind, id)
-	if err != nil || !found || row.Owner.ID != owner || !hostedRegistration(row) {
+	if err != nil || !found || row.Owner.ID != owner || !hostedRegistration(row) || !h.mayReadHostedCanvasInputs(v, id) {
 		return hostedGuestRights{}
 	}
 	return hostedGuestRightsOf(v, h.resourceItem(row, factory.OrgWorkstream{}))

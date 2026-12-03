@@ -81,6 +81,7 @@ type hostedState struct {
 	base, upstream *url.URL
 	secret         string
 	modelURL       string
+	canvasURL      string
 	upstreamKey    string
 	calls          *http.Client
 	transport      *http.Transport
@@ -247,6 +248,9 @@ func (h *Handler) hostedRoutes() {
 	// no response-header timeout, because a model can think for minutes before
 	// its first byte.
 	own.state.modelTransport = http.DefaultTransport.(*http.Transport).Clone()
+	if base, ok := strings.CutSuffix(checked.ModelURL, "/v1/model"); ok && h.CanvasesServed() {
+		own.state.canvasURL = base + hostedCanvasPath
+	}
 	h.config.Hosted = &own
 	h.hostedLoadBearers(own.state)
 	h.hostedOpenKeys(own.state, own.ServerKey)
@@ -315,6 +319,9 @@ func hostedGitURL(modelURL string) string {
 // the person's own secret.
 func (hs *hostedState) credentialFields(token string) map[string]any {
 	fields := map[string]any{"model_url": hs.modelURL, "model_token": token}
+	if hs.canvasURL != "" {
+		fields["canvas_url"] = hs.canvasURL
+	}
 	if hs.gitURL != "" {
 		fields["git_url"] = hs.gitURL
 		fields["git_hosts"] = hs.gitHosts
@@ -430,15 +437,21 @@ func (h *Handler) hostedList(w http.ResponseWriter, r *http.Request) {
 	}
 	policy := v.acc.rules().Hosting
 	h.write(w, http.StatusOK, struct {
-		hostedSessionsList
-		Shared  []hostedSharedRow `json:"shared"`
-		Hosting hostedListPolicy  `json:"hosting"`
-	}{own, shared, hostedListPolicy{LocalSessions: policy.LocalSessionsFor(true), Words: policy.Words(true)}})
+		Sessions json.RawMessage   `json:"sessions"`
+		Shared   []hostedSharedRow `json:"shared"`
+		Hosting  hostedListPolicy  `json:"hosting"`
+	}{own.Sessions, shared, hostedListPolicy{
+		LocalSessions: policy.LocalSessionsFor(true), Words: policy.Words(true), WorkstreamSessions: true,
+		DefaultModel: own.DefaultModel, Models: own.Models,
+	}})
 }
 
 type hostedListPolicy struct {
-	LocalSessions string `json:"local_sessions"`
-	Words         string `json:"words,omitempty"`
+	DefaultModel       string   `json:"default_model,omitempty"`
+	Models             []string `json:"models,omitempty"`
+	WorkstreamSessions bool     `json:"workstream_sessions"`
+	LocalSessions      string   `json:"local_sessions"`
+	Words              string   `json:"words,omitempty"`
 }
 
 func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
@@ -458,7 +471,7 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		if !can(v, chat.item, acl.VerbView) {
+		if !can(v, chat.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, id) {
 			hostedNoSuchChatWrite(w)
 			return
 		}
@@ -474,6 +487,9 @@ func (h *Handler) hostedGet(w http.ResponseWriter, r *http.Request) {
 	}
 	if owner != v.Handle && status == http.StatusOK {
 		row := hostedMetadata(v, chat.item)
+		if row.Access == "shared" {
+			row.OwnerName = h.signedInPeople([]string{owner})[factory.NormalizeHandle(owner)].Name
+		}
 		if json.Unmarshal(body, &row.hostedStatusFields) != nil || row.ID != id {
 			h.fail(w, http.StatusBadGateway, hostedUnreachable)
 			return
@@ -493,6 +509,18 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := h.config.Store
+	var parent Ref
+	if id := strings.TrimSpace(r.URL.Query().Get("workstream")); id != "" {
+		if st == nil {
+			h.fail(w, http.StatusServiceUnavailable, "Workstream sessions are unavailable.")
+			return
+		}
+		ws, ok := h.hostedDestination(w, v, id)
+		if !ok {
+			return
+		}
+		parent = workstreamResource(ws).ref
+	}
 	person := v.Handle
 	hs := h.config.Hosted.state
 	var raw [12]byte
@@ -520,7 +548,7 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	if st != nil {
 		hs.registry.Lock()
 		defer hs.registry.Unlock()
-		row, err = h.registerHostedChat(v, id)
+		row, err = h.registerHostedChat(v, id, parent)
 		if err != nil {
 			hs.bearers.revokeToken(id, token)
 			h.accessFailed(w, err)
@@ -529,6 +557,9 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := hs.credentialFields(token)
 	fields["id"] = id
+	if model := strings.TrimSpace(r.URL.Query().Get("model")); model != "" {
+		fields["model"] = model
+	}
 	body, _ := json.Marshal(fields)
 	status, header, data, err := hs.call(r.Context(), http.MethodPost, "/v1/sessions", person, body)
 	// A bearer for a chat that was not made is ended at once; there is
@@ -551,7 +582,7 @@ func (h *Handler) hostedCreate(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(row.Resource, person, h.audienceOf(item))
 		// The person who made the chat learns their verbs on it from this answer, as a list row
 		// tells them for every other chat, so no client has to work them out from a role table.
-		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item)), '\n')
+		answer = append(hostedWithVerbs(answer, hostedVerbsOn(v, item), h.visibleHostedWorkstream(v, item.Parent)), '\n')
 	}
 	hostedRelay(w, status, header, answer)
 }
@@ -652,6 +683,10 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if !h.mayReadHostedCanvasInputs(v, id) {
+			hostedNoSuchChatWrite(w)
+			return
+		}
 		switch hostedWireClassFor(v, chat.item, chat.owner) {
 		case hostedWireOwner:
 			person = chat.owner
@@ -692,6 +727,7 @@ func (h *Handler) hostedWire(w http.ResponseWriter, r *http.Request) {
 			// The proxy never reads a frame, so the chats' host is asked to name this window for the others: the person,
 			// whoever the window's own computer says it is. See hostedWindowHeader.
 			pr.Out.Header.Set(hostedWindowHeader, hostedGuestLabel(v))
+			pr.Out.Header.Set(hostedAuthorHeader, h.hostedAuthor(v))
 			if v.Agent == nil {
 				pr.Out.Header.Set(hostedWindowDeviceHeader, hostedWindowDeviceOwn)
 			}

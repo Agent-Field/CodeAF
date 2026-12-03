@@ -45,10 +45,10 @@ var byPriya = TaskEventBy{Kind: TaskByPerson, ID: "priya", Name: "priya"}
 
 func TestOnlyTheOwnerAnswersAnAsk(t *testing.T) {
 	task := asking(afiTask("t1", "marco"), taskNow)
-	if _, err := AnswerTask(task, "", "publish", "", TaskActor{Handle: "priya", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow); !errors.Is(err, ErrTaskNotAnswerer) {
+	if _, err := AnswerTask(task, "", "publish", "", TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow); !errors.Is(err, ErrTaskNotAnswerer) {
 		t.Fatalf("priya answered marco's Ask: %v", err)
 	}
-	ch, err := AnswerTask(task, "", "publish", "", TaskActor{Handle: "marco", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow)
+	ch, err := AnswerTask(task, "", "publish", "", TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow)
 	if err != nil || ch.Task.Ask != nil || ch.Task.AnsweredBy.ID != "marco" || ch.Events[0].Kind != TaskEventAnswered || ch.Events[0].Option != "publish" {
 		t.Fatalf("marco's answer: %+v %v", ch, err)
 	}
@@ -60,11 +60,11 @@ func TestWithOwnerEveryoneTheFirstAnswerDecidesAndIsRecorded(t *testing.T) {
 	if MayAnswer(task, TaskActor{Handle: "abir", Edit: false}, Standin{ID: ""}, taskNow) {
 		t.Fatal("someone who only views answered")
 	}
-	ch, err := AnswerTask(task, "", "publish", "", TaskActor{Handle: "abir", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow)
+	ch, err := AnswerTask(task, "", "publish", "", TaskActor{Handle: "abir", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow)
 	if err != nil || ch.Task.AnsweredBy == nil || ch.Task.AnsweredBy.ID != "abir" {
 		t.Fatalf("abir's answer: %+v %v", ch.Task.AnsweredBy, err)
 	}
-	if _, err := AnswerTask(ch.Task, "", "publish", "", TaskActor{Handle: "santosh", Edit: true}, byPriya, Standin{}, taskIDs(), taskNow); !errors.Is(err, ErrTaskNoAsk) {
+	if _, err := AnswerTask(ch.Task, "", "publish", "", TaskActor{Handle: "santosh", Edit: true, Answer: true}, byPriya, Standin{}, taskIDs(), taskNow); !errors.Is(err, ErrTaskNoAsk) {
 		t.Fatalf("a second answer was taken: %v", err)
 	}
 }
@@ -72,7 +72,7 @@ func TestWithOwnerEveryoneTheFirstAnswerDecidesAndIsRecorded(t *testing.T) {
 func TestAnAskUnansweredForADayAlsoGoesToTheFallback(t *testing.T) {
 	young := asking(afiTask("t1", "marco"), taskNow.Add(-TaskFallbackAfter+time.Minute))
 	old := asking(afiTask("t2", "marco"), taskNow.Add(-TaskFallbackAfter))
-	lena := TaskActor{Handle: "lena", Edit: true}
+	lena := TaskActor{Handle: "lena", Edit: true, Answer: true}
 	if MayAnswer(young, lena, Standin{ID: "lena"}, taskNow) {
 		t.Fatal("the fallback answered before a day")
 	}
@@ -91,10 +91,10 @@ func TestOnlyTheOwnerTicksAPersonTaskAndTickingReleasesItsDependents(t *testing.
 	signoff.WaitingOn = []string{"t1"}
 	all := []WorkstreamTask{interviews, post, signoff}
 	done := TaskDone
-	if _, err := ApplyPatch(interviews, TaskPatch{State: &done}, TaskActor{Handle: "priya", Edit: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(interviews, TaskPatch{State: &done}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow); err == nil {
 		t.Fatal("priya ticked lena's task")
 	}
-	ch, err := ApplyPatch(interviews, TaskPatch{State: &done}, TaskActor{Handle: "lena", Edit: true}, byPriya, all, taskIDs(), taskNow)
+	ch, err := ApplyPatch(interviews, TaskPatch{State: &done}, TaskActor{Handle: "lena", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow)
 	if err != nil || ch.Task.State != TaskDone || ch.Task.DoneAt == "" {
 		t.Fatalf("lena's tick: %+v %v", ch.Task, err)
 	}
@@ -127,7 +127,7 @@ func TestACommentOnADoneTaskNeverReopensIt(t *testing.T) {
 	task := afiTask("t1", "priya")
 	task.State, task.DoneAt = TaskDone, "2026-11-15T10:00:00Z"
 	for _, kind := range []string{TaskEventComment, TaskEventPosted} {
-		ch, err := Note(task, TaskNote{Kind: kind, Text: "One more line about search, please"}, TaskActor{Handle: "marco", Edit: true}, byPriya, nil, taskIDs(), taskNow)
+		ch, err := Note(task, TaskNote{Kind: kind, Text: "One more line about search, please"}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow)
 		if err != nil || ch.Task.State != TaskDone || ch.Task.DoneAt == "" || ch.Task.Rev != task.Rev || len(ch.Events) != 1 {
 			t.Fatalf("%s on done: %+v %v", kind, ch, err)
 		}
@@ -140,16 +140,16 @@ func TestSendBackReopensADoneTaskAndSaysWhoAndWhy(t *testing.T) {
 	memo.State, memo.DoneAt = TaskDone, "2026-11-15T10:00:00Z"
 	all := []WorkstreamTask{memo}
 	upNext, why := TaskUpNext, "the numbers in section 2 are last year's"
-	ch, err := ApplyPatch(memo, TaskPatch{State: &upNext, StateReason: &why}, TaskActor{Handle: "priya", Edit: true}, byPriya, all, taskIDs(), taskNow)
+	ch, err := ApplyPatch(memo, TaskPatch{State: &upNext, StateReason: &why}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow)
 	words := "Sent back by priya: " + why
 	if err != nil || ch.Task.State != TaskUpNext || ch.Task.DoneAt != "" || ch.Task.StateReason != words || len(ch.Events) != 1 || ch.Events[0].Text != words {
 		t.Fatalf("send back: %+v %v", ch, err)
 	}
 	done := TaskDone
-	if _, err := ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "priya", Edit: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow); err == nil {
 		t.Fatal("a reviewer ticked someone else's task done")
 	}
-	ticked, err := ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "marco", Edit: true}, byPriya, all, taskIDs(), taskNow)
+	ticked, err := ApplyPatch(ch.Task, TaskPatch{State: &done}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow)
 	if err != nil || ticked.Task.StateReason != "" {
 		t.Fatalf("the owner's tick keeps the reason: %+v %v", ticked.Task, err)
 	}
@@ -158,7 +158,7 @@ func TestSendBackReopensADoneTaskAndSaysWhoAndWhy(t *testing.T) {
 func TestHandingOnChangesTheOwnerAndSaysSo(t *testing.T) {
 	task := afiTask("t1", "priya")
 	to := TaskOwner{Kind: TaskOwnerPerson, ID: "marco", Name: "Marco"}
-	ch, err := ApplyPatch(task, TaskPatch{Owner: &to}, TaskActor{Handle: "abir", Edit: true}, byPriya, []WorkstreamTask{task}, taskIDs(), taskNow)
+	ch, err := ApplyPatch(task, TaskPatch{Owner: &to}, TaskActor{Handle: "abir", Edit: true, Answer: true}, byPriya, []WorkstreamTask{task}, taskIDs(), taskNow)
 	if err != nil || ch.Task.Owner != to || ch.Events[0].Kind != TaskEventHanded || ch.Events[0].Text != "Handed to Marco" {
 		t.Fatalf("hand on: %+v %v", ch, err)
 	}
@@ -167,22 +167,22 @@ func TestHandingOnChangesTheOwnerAndSaysSo(t *testing.T) {
 func TestAfiOffersUnderACommentAnyoneTakesItAndTheOwnerUndoesWithinFiveSeconds(t *testing.T) {
 	task := afiTask("t1", "priya")
 	comment := WorkstreamTaskEvent{ID: "c1", Task: "t1", Kind: TaskEventComment, Text: "Mention the import fix."}
-	if _, err := Note(task, TaskNote{Kind: TaskEventOffer, Text: "Afi can add this to the draft", OfferFor: "c1"}, TaskActor{Handle: "marco", Edit: true}, byPriya, []WorkstreamTaskEvent{comment}, taskIDs(), taskNow); err == nil {
+	if _, err := Note(task, TaskNote{Kind: TaskEventOffer, Text: "Afi can add this to the draft", OfferFor: "c1"}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, []WorkstreamTaskEvent{comment}, taskIDs(), taskNow); err == nil {
 		t.Fatal("a person made Afi's offer")
 	}
 	afi := TaskEventBy{Kind: TaskByAfi, Name: "Afi"}
-	ch, err := Note(task, TaskNote{Kind: TaskEventOffer, Text: "Afi can add this to the draft", OfferFor: "c1"}, TaskActor{Handle: "marco", Edit: true}, afi, []WorkstreamTaskEvent{comment}, taskIDs(), taskNow)
+	ch, err := Note(task, TaskNote{Kind: TaskEventOffer, Text: "Afi can add this to the draft", OfferFor: "c1"}, TaskActor{Handle: "marco", Edit: true, Answer: true}, afi, []WorkstreamTaskEvent{comment}, taskIDs(), taskNow)
 	if err != nil || ch.Events[0].Offer.State != OfferOpen || ch.Task.State != task.State {
 		t.Fatalf("offer: %+v %v (an offer never acts)", ch, err)
 	}
-	taken, err := SetOffer(task, ch.Events[0], OfferTaken, TaskActor{Handle: "marco", Edit: true}, TaskEventBy{Name: "marco"}, taskNow)
+	taken, err := SetOffer(task, ch.Events[0], OfferTaken, TaskActor{Handle: "marco", Edit: true, Answer: true}, TaskEventBy{Name: "marco"}, taskNow)
 	if err != nil || taken.Offer.TakenBy.ID != "marco" || taken.UndoUntil != taskNow.Add(TaskOfferUndo).Format(time.RFC3339Nano) {
 		t.Fatalf("take: %+v %v", taken, err)
 	}
-	if _, err := SetOffer(task, taken, OfferOpen, TaskActor{Handle: "priya", Edit: true}, byPriya, taskNow.Add(6*time.Second)); !errors.Is(err, ErrTaskUndoOver) {
+	if _, err := SetOffer(task, taken, OfferOpen, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, taskNow.Add(6*time.Second)); !errors.Is(err, ErrTaskUndoOver) {
 		t.Fatalf("undo after five seconds: %v", err)
 	}
-	undone, err := SetOffer(task, taken, OfferOpen, TaskActor{Handle: "priya", Edit: true}, byPriya, taskNow.Add(4*time.Second))
+	undone, err := SetOffer(task, taken, OfferOpen, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, taskNow.Add(4*time.Second))
 	if err != nil || undone.Offer.State != OfferOpen || undone.UndoUntil != "" {
 		t.Fatalf("owner's undo: %+v %v", undone, err)
 	}
@@ -269,7 +269,7 @@ func TestAFactoryTasksAskIsTheJobsQuestion(t *testing.T) {
 		t.Fatalf("the overlay's owner did not win: %+v", handed.Owner)
 	}
 	stop := TaskStopped
-	if _, err := ApplyPatch(task, TaskPatch{State: &stop}, TaskActor{Handle: "marco", Edit: true}, byPriya, []WorkstreamTask{task}, taskIDs(), taskNow); !errors.Is(err, ErrTaskFactoryState) {
+	if _, err := ApplyPatch(task, TaskPatch{State: &stop}, TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, []WorkstreamTask{task}, taskIDs(), taskNow); !errors.Is(err, ErrTaskFactoryState) {
 		t.Fatalf("a Factory task's state was set by hand: %v", err)
 	}
 }
@@ -301,14 +301,14 @@ func TestSendBackWithoutAReasonIsRefused(t *testing.T) {
 	notes.State, notes.DoneAt = TaskDone, "2026-11-15T10:00:00Z"
 	upNext, blank := TaskUpNext, "   "
 	for _, p := range []TaskPatch{{State: &upNext}, {State: &upNext, StateReason: &blank}} {
-		if _, err := ApplyPatch(notes, p, TaskActor{Handle: "priya", Edit: true}, byPriya, []WorkstreamTask{notes}, taskIDs(), taskNow); err == nil {
+		if _, err := ApplyPatch(notes, p, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, []WorkstreamTask{notes}, taskIDs(), taskNow); err == nil {
 			t.Fatalf("a send back with no reason was taken: %+v", p)
 		}
 	}
 	// The owner's untick of their own person task is not a send back and needs no reason.
 	memo := personTask("t2", "priya")
 	memo.State = TaskDone
-	if _, err := ApplyPatch(memo, TaskPatch{State: &upNext}, TaskActor{Handle: "priya", Edit: true}, byPriya, []WorkstreamTask{memo}, taskIDs(), taskNow); err != nil {
+	if _, err := ApplyPatch(memo, TaskPatch{State: &upNext}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, []WorkstreamTask{memo}, taskIDs(), taskNow); err != nil {
 		t.Fatalf("the owner's untick was refused: %v", err)
 	}
 }
@@ -325,7 +325,7 @@ func TestReopeningATaskMakesADoneDependantWaitAgainAndWhatRestsOnIt(t *testing.T
 	notes.WaitingOn, post.WaitingOn = []string{"fix"}, []string{"notes"}
 	all := []WorkstreamTask{fix, notes, post, other}
 	upNext, why := TaskUpNext, "the import still crashes"
-	ch, err := ApplyPatch(fix, TaskPatch{State: &upNext, StateReason: &why}, TaskActor{Handle: "priya", Edit: true}, byPriya, all, taskIDs(), taskNow)
+	ch, err := ApplyPatch(fix, TaskPatch{State: &upNext, StateReason: &why}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,10 +351,10 @@ func TestChangingTheDoerKeepsTheOwnerAndSaysFromWhomToWhom(t *testing.T) {
 	task.State, task.StateReason = TaskFailed, "the key ran out"
 	copywriter := TaskDoneBy{Kind: TaskByAgent, AgentID: "ag-copy", Name: "Copywriter"}
 	all := []WorkstreamTask{task}
-	if _, err := ApplyPatch(task, TaskPatch{DoneBy: &copywriter}, TaskActor{Handle: "abir", Edit: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(task, TaskPatch{DoneBy: &copywriter}, TaskActor{Handle: "abir", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow); err == nil {
 		t.Fatal("someone who neither owns it nor looks after the workstream changed its doer")
 	}
-	ch, err := ApplyPatch(task, TaskPatch{DoneBy: &copywriter}, TaskActor{Handle: "abir", Edit: true, Govern: true}, byPriya, all, taskIDs(), taskNow)
+	ch, err := ApplyPatch(task, TaskPatch{DoneBy: &copywriter}, TaskActor{Handle: "abir", Edit: true, Answer: true, Govern: true}, byPriya, all, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,12 +367,12 @@ func TestChangingTheDoerKeepsTheOwnerAndSaysFromWhomToWhom(t *testing.T) {
 	for _, state := range []string{TaskRunning, TaskDone} {
 		busy := afiTask("t2", "priya")
 		busy.State = state
-		if _, err := ApplyPatch(busy, TaskPatch{DoneBy: &copywriter}, TaskActor{Handle: "priya", Edit: true}, byPriya, []WorkstreamTask{busy}, taskIDs(), taskNow); err == nil {
+		if _, err := ApplyPatch(busy, TaskPatch{DoneBy: &copywriter}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, []WorkstreamTask{busy}, taskIDs(), taskNow); err == nil {
 			t.Fatalf("a %s task changed its doer", state)
 		}
 	}
 	nameless := TaskDoneBy{Kind: TaskByAgent, Name: "Copywriter"}
-	if _, err := ApplyPatch(afiTask("t3", "priya"), TaskPatch{DoneBy: &nameless}, TaskActor{Handle: "priya", Edit: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
+	if _, err := ApplyPatch(afiTask("t3", "priya"), TaskPatch{DoneBy: &nameless}, TaskActor{Handle: "priya", Edit: true, Answer: true}, byPriya, nil, taskIDs(), taskNow); err == nil {
 		t.Fatal("an agent doer with no agent_id was kept")
 	}
 }
@@ -404,7 +404,7 @@ func TestStartAllNamesEveryAgentDoersReadyTask(t *testing.T) {
 func TestWordsAnswerEventKeepsQuestionAndAnswerDistinct(t *testing.T) {
 	task := asking(afiTask("t1", "marco"), taskNow)
 	task.Ask.Title = "Is the changelog frozen?"
-	ch, err := AnswerTask(task, "", "", "Frozen · SDK tests pass", TaskActor{Handle: "marco", Edit: true}, TaskEventBy{Kind: TaskByPerson, ID: "marco", Name: "Marco"}, Standin{}, taskIDs(), taskNow)
+	ch, err := AnswerTask(task, "", "", "Frozen · SDK tests pass", TaskActor{Handle: "marco", Edit: true, Answer: true}, TaskEventBy{Kind: TaskByPerson, ID: "marco", Name: "Marco"}, Standin{}, taskIDs(), taskNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,5 +418,18 @@ func TestWordsAnswerEventKeepsQuestionAndAnswerDistinct(t *testing.T) {
 	}
 	if got["question"] != "Is the changelog frozen?" || got["answer"] != "Frozen · SDK tests pass" {
 		t.Fatalf("answer event lost its separate words: %s", b)
+	}
+}
+
+// Answering is the answer verb, not Edit (C14): a custom role may answer
+// without Edit, and Edit without Answer answers nothing.
+func TestTheAnswerVerbAnswersAndEditAloneDoesNot(t *testing.T) {
+	ask := TaskAsk{ID: "a1", Title: "Which date?", Decider: &PersonRef{ID: "ann", Name: "Ann"}}
+	task := WorkstreamTask{ID: "t1", State: TaskNeeds, Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "bob"}, Asks: []TaskAsk{ask}}
+	if !MayAnswerAsk(task, "a1", TaskActor{Handle: "ann", Answer: true}, Standin{}, taskNow) {
+		t.Fatal("Answer without Edit could not answer the Ask put to them")
+	}
+	if MayAnswerAsk(task, "a1", TaskActor{Handle: "ann", Edit: true}, Standin{}, taskNow) {
+		t.Fatal("Edit without Answer answered")
 	}
 }

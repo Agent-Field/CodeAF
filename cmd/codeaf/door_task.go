@@ -462,6 +462,12 @@ func (f *doorFollower) mayAnswer(ask factory.TaskAsk) bool {
 		Handle: factory.NormalizeHandle(f.org.Handle),
 		Edit:   f.ws.MyRole == "edit" || f.ws.MyRole == "full",
 	}
+	// The answer verb, when the server sends verbs; an older one says only the
+	// role's name, and the edit role answers.
+	actor.Answer = actor.Edit
+	if len(f.ws.MyVerbs) > 0 {
+		actor.Answer = slices.Contains(f.ws.MyVerbs, "answer")
+	}
 	if actor.Handle == "" {
 		return false
 	}

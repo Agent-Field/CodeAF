@@ -45,8 +45,10 @@ type appWakeDoor interface {
 // appTurnElsewhere is one turn the app did not start: the words that opened
 // it when another window sent some, and its events.
 type appTurnElsewhere struct {
-	said   string
-	events <-chan session.Event
+	attachments    []session.MessageAttachment
+	from, clientID string
+	said           string
+	events         <-chan session.Event
 }
 
 // watchWakes adopts every turn the conversation starts on its own while it is
@@ -69,10 +71,18 @@ func (b *appBackend) watchWakes(a *appAgent, live *appLive) func() {
 				case turn := <-turns:
 					// A replay marker carries no turn: the welcome already
 					// told the app what was running.
+					if turn.Error != "" {
+						b.removeOrgQueue(a, turn.ClientID)
+						b.emit.Emit(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
+							ID: "queue-error:" + turn.ClientID, Agent: a.view.ID, Kind: appwire.EntryError,
+							At: b.now(), Text: turn.Error + "\n\n" + turn.Said,
+						}})
+						continue
+					}
 					if turn.Events == nil {
 						continue
 					}
-					b.wokenTurn(a, live, appTurnElsewhere{said: turn.Said, events: turn.Events})
+					b.wokenTurn(a, live, appTurnElsewhere{said: turn.Said, from: turn.From, clientID: turn.ClientID, events: turn.Events, attachments: turn.Attachments})
 				}
 			}
 		})
@@ -96,6 +106,7 @@ func (b *appBackend) watchWakes(a *appAgent, live *appLive) func() {
 // turn before it has said its last.
 func (b *appBackend) wokenTurn(a *appAgent, live *appLive, elsewhere appTurnElsewhere) {
 	events := elsewhere.events
+	person := elsewhere.said != "" || len(elsewhere.attachments) > 0
 	var done chan struct{}
 	b.locked(func() { done = live.pumpDone })
 	if done != nil {
@@ -114,7 +125,7 @@ func (b *appBackend) wokenTurn(a *appAgent, live *appLive, elsewhere appTurnElse
 		// listing names it: its answers follow the ones already there. A turn
 		// another window sent is a message of the person's of its own.
 		n = max(a.users-1, 0)
-		if elsewhere.said != "" {
+		if person {
 			n = a.users
 			a.users = n + 1
 		}
@@ -142,7 +153,7 @@ func (b *appBackend) wokenTurn(a *appAgent, live *appLive, elsewhere appTurnElse
 		}
 		return
 	}
-	if a.hosted == nil && elsewhere.said != "" {
+	if a.hosted == nil && person {
 		// A person speaking in another window breaks the same automatic-resume
 		// streak as a send through this app; a private wake never does.
 		b.resetCloseResumes(id)
@@ -150,7 +161,7 @@ func (b *appBackend) wokenTurn(a *appAgent, live *appLive, elsewhere appTurnElse
 	// Within this hold the last turn's counts are known; a conversation just
 	// opened reads its answers from the transcript, and its live notices
 	// began with this hold.
-	known := elsewhere.said != ""
+	known := person
 	if known {
 		b.locked(func() { live.msgBase, live.noteBase = 0, 0 })
 	}
@@ -185,9 +196,11 @@ func (b *appBackend) wokenTurn(a *appAgent, live *appLive, elsewhere appTurnElse
 	}
 	live.box.Event(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 	live.box.Event(appwire.EventTurnStarted, appwire.TurnStarted{Agent: id, Turn: turn})
-	if elsewhere.said != "" {
+	if person {
+		b.removeOrgQueue(a, elsewhere.clientID)
 		live.box.Event(appwire.EventEntryAdded, appwire.EntryAdded{Entry: appwire.Entry{
-			ID: appUserEntryID(n), Agent: id, Turn: turn, Kind: appwire.EntryUser, At: b.now(), Text: elsewhere.said,
+			ID: appUserEntryID(n), Agent: id, Turn: turn, Kind: appwire.EntryUser, At: b.now(), Text: elsewhere.said, From: elsewhere.from, ClientID: elsewhere.clientID,
+			Attachments: appAttachmentsOf(&session.PersonMark{Attachments: elsewhere.attachments}),
 		}})
 	}
 	long := b.watchLong(id, live, turn, b.now())
