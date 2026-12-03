@@ -75,3 +75,11 @@ func sinceCreated(d time.Duration) func(ab.Topic, time.Time) *time.Time {
 		return &at
 	}
 }
+
+// identity is the slot whose value names one case of a kind for good: a
+// trip's booking reference is on every mail about that trip, whatever the
+// mail calls it.
+var identity = map[ab.Kind]string{ab.KindTravel: "booking"}
+
+// Identity is the kind's identifying slot, "" when the kind has none.
+func Identity(k ab.Kind) string { return identity[k] }

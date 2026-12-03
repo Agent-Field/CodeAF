@@ -7,10 +7,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/home"
+	"github.com/Agent-Field/codeaf/internal/afibrain/kinds"
 	"github.com/Agent-Field/codeaf/internal/afibrain/memory"
 	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
@@ -110,6 +112,16 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if d.Noise || d.FYI {
 		return r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), "")
 	}
+	if d.Topic.Match == "" {
+		id, err := p.sameCase(ctx, d)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			d.Topic.Match = id
+			d.Notes = append(d.Notes, "matched by its identifying "+kinds.Identity(d.Kind))
+		}
+	}
 	target, err := p.target(ctx, d, sig)
 	if err != nil {
 		return err
@@ -195,6 +207,46 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		return nil
 	}
 	return p.gate(withSignal(ctx, sig), applied, prev, d, now)
+}
+
+// sameCase is the open thread of the proposal's kind whose identifying slot
+// (kinds.Identity: a booking reference) holds the value this signal brings,
+// "" when none does: the same case, whatever key the model wrote for it.
+func (p *pass) sameCase(ctx context.Context, d triage.Disposed) (string, error) {
+	slot := kinds.Identity(d.Kind)
+	if slot == "" {
+		return "", nil
+	}
+	want := ""
+	for _, f := range d.Facts {
+		if f.Slot == slot {
+			want = identityValue(f.Value)
+		}
+	}
+	if want == "" {
+		return "", nil
+	}
+	open, err := p.r.d.Store.ListTopics(ctx, p.scope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
+	if err != nil {
+		return "", err
+	}
+	for _, t := range open {
+		if f, ok := t.CurrentFact(slot); ok && t.Kind == d.Kind && identityValue(f.Value) == want {
+			return t.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// identityValue compares references by their letters and digits alone.
+func identityValue(v string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(v) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // update maps a disposed proposal onto a Topic update.

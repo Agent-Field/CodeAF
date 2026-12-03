@@ -71,6 +71,10 @@ type Label struct {
 	TimeCritical bool   `json:"time_critical"`
 	PingOK       bool   `json:"ping_ok"`
 	Resolves     bool   `json:"resolves"`
+	// ThreadTruth is the true case the signal belongs to (the simulator's
+	// label); a scripted act on a case key finds its thread through the
+	// signals labeled with it.
+	ThreadTruth *string `json:"thread_truth"`
 }
 
 // Line is one fixture line: a signal with its recorded triage and label, a
@@ -244,6 +248,8 @@ type Metrics struct {
 	// Nags counts home rows for a thread whose facts and open asks had not
 	// changed since its previous row.
 	Nags int `json:"nags"`
+	// Unplayed lists the scripted acts that found nothing to act on.
+	Unplayed []string `json:"unplayed,omitempty"`
 	// RulesLeaks counts model calls for signals labeled rules_drop.
 	RulesLeaks int `json:"rulesLeaks"`
 	// NoTopicLeaks counts no_topic signals linked to a thread.
@@ -393,7 +399,12 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 				return m, err
 			}
 		case LineUser:
-			if err := h.user(ctx, l, now); err != nil {
+			if err := h.user(ctx, l, now); errors.Is(err, ErrActUnplayed) {
+				h.m.Unplayed = append(h.m.Unplayed, err.Error())
+				if h.rec != nil {
+					h.rec.run.Unplayed = append(h.rec.run.Unplayed, err.Error())
+				}
+			} else if err != nil {
 				return m, err
 			}
 		case LineCheck:
@@ -490,72 +501,177 @@ func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	default:
 		return nil // undo and seen leave nothing a replay measures
 	}
-	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	ts, err := h.actThreads(ctx, l.TopicKey, now)
 	if err != nil {
 		return err
 	}
-	asks, err := h.st.AsksOf(ctx, replayScope, t.ID)
-	if err != nil {
-		return err
-	}
-	for _, a := range asks {
-		if a.Open() && a.Kind != AskChannelCreate {
-			_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
+	asked := false
+	for _, t := range ts {
+		asks, err := h.st.AsksOf(ctx, replayScope, t.ID)
+		if err != nil {
 			return err
 		}
+		for _, a := range asks {
+			if a.Kind == AskChannelCreate {
+				continue
+			}
+			asked = true
+			if a.Open() {
+				_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
+				return err
+			}
+		}
 	}
-	return nil
+	switch {
+	case len(ts) == 0:
+		return unplayed(l, "no thread holds a signal of its case")
+	case !asked:
+		return unplayed(l, "its thread was never asked a question")
+	}
+	return nil // events already settled or closed the question: nothing left to answer
+}
+
+// ErrActUnplayed is a scripted act that found nothing to act on: no thread
+// carries a signal of its case, or that thread has nothing the act needs.
+var ErrActUnplayed = errors.New("afibrain: replay: a scripted act found nothing to act on")
+
+func unplayed(l Line, why string) error {
+	return fmt.Errorf("%w: %s on %q at %s: %s", ErrActUnplayed, l.Act, l.TopicKey, l.At.Format(time.RFC3339), why)
+}
+
+// actThreads are the threads a person acting on a case sees for it: the
+// threads that hold the case's signals so far, open ones first, the one
+// with its latest signal first. A case is named by the fixture's key and
+// found through the signals labeled with it, never through the key a
+// model gave its thread; a fixture with no labels falls back to the key.
+func (h *replay) actThreads(ctx context.Context, key string, now time.Time) ([]ab.Topic, error) {
+	var out, closed []ab.Topic
+	seen := map[string]bool{}
+	labeled := false
+	for i := len(h.lines) - 1; i >= 0; i-- {
+		l := h.lines[i]
+		if l.T != LineSignal || l.At.After(now) || !labels(l, key) {
+			continue
+		}
+		labeled = true
+		sig, err := h.signalOf(ctx, *l.Signal)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		_, id, err := h.st.SignalTriage(ctx, replayScope, sig.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		t, err := h.st.GetTopic(ctx, replayScope, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if t.State.Open() {
+			out = append(out, t)
+		} else {
+			closed = append(closed, t)
+		}
+	}
+	if !labeled {
+		t, err := h.st.FindOpenByKey(ctx, replayScope, key)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []ab.Topic{t}, nil
+	}
+	return append(out, closed...), nil
+}
+
+// labels says the signal line belongs to the case key: its labeled topic
+// key (what the act names) or its true thread.
+func labels(l Line, key string) bool {
+	if key == "" {
+		return false
+	}
+	return l.Label.TopicKey == key || l.Label.ThreadTruth != nil && *l.Label.ThreadTruth == key
 }
 
 // PlayUser plays one fixture user line through the brain's own acts, at the
 // line's time, the way RunReplay plays it: the engine's own replay
-// (CODEAF_AFI_REPLAY) uses it so the scripted person acts there too.
-func PlayUser(ctx context.Context, st *store.Store, b *brain.Brain, l Line) error {
+// (CODEAF_AFI_REPLAY) uses it so the scripted person acts there too. lines
+// are the fixture's, through which the act finds its thread. An act that
+// finds nothing to act on is ErrActUnplayed.
+func PlayUser(ctx context.Context, st *store.Store, b *brain.Brain, lines []Line, l Line) error {
 	if l.T != LineUser || st == nil || b == nil {
 		return nil
 	}
-	return (&replay{st: st, b: b}).user(ctx, l, l.At)
+	return (&replay{st: st, b: b, lines: lines}).user(ctx, l, l.At)
 }
 
 // answerAsk answers the oldest open Ask of the line's kind, on its thread
-// when it names one. Nothing open is a no-op, as for answer.
+// when it names one. A named thread never asked such a question is
+// ErrActUnplayed; a question already settled or closed leaves nothing to do.
 func (h *replay) answerAsk(ctx context.Context, l Line, now time.Time) error {
 	var asks []store.Ask
 	var err error
 	if l.TopicKey != "" {
-		t, ferr := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-		if errors.Is(ferr, store.ErrNotFound) {
-			return nil
-		}
+		ts, ferr := h.actThreads(ctx, l.TopicKey, now)
 		if ferr != nil {
 			return ferr
 		}
-		asks, err = h.st.AsksOf(ctx, replayScope, t.ID)
+		for _, t := range ts {
+			more, err := h.st.AsksOf(ctx, replayScope, t.ID)
+			if err != nil {
+				return err
+			}
+			asks = append(asks, more...)
+		}
 	} else {
 		asks, err = h.st.OpenAsks(ctx, replayScope)
 	}
 	if err != nil {
 		return err
 	}
+	asked := false
 	for _, a := range asks {
-		if a.Open() && (l.AskKind == "" || a.Kind == l.AskKind) {
-			_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
-			return err
+		if l.AskKind == "" || a.Kind == l.AskKind {
+			asked = true
+			if a.Open() {
+				_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
+				return err
+			}
 		}
 	}
-	return nil
+	if !asked && l.TopicKey != "" {
+		return unplayed(l, "no question of that kind on its thread")
+	}
+	return nil // nothing open: settled, closed, or (with no thread named) never asked
+}
+
+// openThread is the open thread a person acting on the case sees.
+func (h *replay) openThread(ctx context.Context, l Line) (ab.Topic, error) {
+	ts, err := h.actThreads(ctx, l.TopicKey, l.At)
+	if err != nil {
+		return ab.Topic{}, err
+	}
+	if len(ts) == 0 || !ts[0].State.Open() {
+		return ab.Topic{}, unplayed(l, "no open thread")
+	}
+	return ts[0], nil
 }
 
 // dismiss dismisses the open thread with the line's key, through the
 // brain's act (it takes the thread's revision). Nothing open is a no-op.
 func (h *replay) dismiss(ctx context.Context, l Line) error {
-	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	t, err := h.openThread(ctx, l)
 	if err != nil {
 		return err
 	}
@@ -581,10 +697,7 @@ func (h *replay) renameChannel(ctx context.Context, l Line) error {
 // named by Value, through the brain's own act. Nothing open, or no such
 // channel, is a no-op.
 func (h *replay) moveThread(ctx context.Context, l Line) error {
-	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	t, err := h.openThread(ctx, l)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 )
 
@@ -89,5 +90,42 @@ func TestLiveReplayTriagesOnTheModelRaw(t *testing.T) {
 	again, err := RunReplay(context.Background(), export, "", ReplayOptions{Dir: t.TempDir(), Rates: testRates})
 	if err != nil || again.ThreadsOpened != 1 {
 		t.Fatalf("recorded replay of the export: %+v %v", again, err)
+	}
+}
+
+// A person answers the case they see, whatever key the model gave its
+// thread: the act finds the thread through the signals of its case. An act
+// whose case has no thread at all is reported, never a silent no-op.
+func TestAnActFindsItsThreadThroughItsCasesSignals(t *testing.T) {
+	// The recorded triage keys the case its own way, as a live model does.
+	fixture := strings.ReplaceAll(slice, `"key": "booking:QXZ7KP", "title": "Boston trip", "match": null`, `"key": "QXZ7KP", "title": "Boston trip", "match": null`)
+	fixture = strings.ReplaceAll(fixture, `"match": "booking:QXZ7KP"`, `"match": "QXZ7KP"`)
+	fixture += `{"t": "user", "at": "2026-11-29T12:05:00-05:00", "act": "answer", "topic_key": "booking:QXZ7KP", "value": "Rebook AC342"}
+{"t": "user", "at": "2026-11-29T12:06:00-05:00", "act": "dismiss", "topic_key": "talk:nowhere"}
+`
+	path := filepath.Join(t.TempDir(), "keyed.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: dir, Rates: testRates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Unplayed) != 1 || !strings.Contains(m.Unplayed[0], "talk:nowhere") {
+		t.Fatalf("unplayed %v, want only the act on a case with no thread", m.Unplayed)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	th, err := st.LatestByKey(context.Background(), replayScope, "QXZ7KP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks, err := st.AsksOf(context.Background(), replayScope, th.ID)
+	if err != nil || len(asks) != 1 || asks[0].AnsweredAt == nil || asks[0].Answer != "Rebook AC342" {
+		t.Fatalf("asks %+v %v; want the rebook question answered", asks, err)
 	}
 }

@@ -48,6 +48,12 @@ func Score(runs []Run, judge ...JudgeRun) Bundle {
 			vs = []Violation{}
 		}
 		pass, why := Gate(s, vs)
+		if n := len(r.Unplayed); n > 0 {
+			// A scripted act that found nothing to act on means the
+			// scenario's moment never happened: the run measured a
+			// different week than the oracles describe.
+			pass, why = false, append(why, fmt.Sprintf("%d scripted acts found nothing to act on", n))
+		}
 		b.Scored = append(b.Scored, RunScore{Run: r.Index, Scores: s, Violations: vs, Pass: pass, Reasons: why})
 		b.Gate = b.Gate && pass
 	}
@@ -260,6 +266,9 @@ func Report(runs []Run, judge ...JudgeRun) string {
 		var lines []string
 		for _, v := range rs.Violations {
 			lines = append(lines, fmt.Sprintf("%s %s: %s", v.At.In(sc.Loc()).Format("Mon 2 Jan 15:04"), v.Rule, v.String()[len(v.Rule)+2:]))
+		}
+		for _, u := range runs[i].Unplayed {
+			lines = append(lines, "unplayed act: "+u)
 		}
 		for _, cs := range rs.Scores.Checkpoints {
 			for _, k := range cs.Missed {
