@@ -1044,6 +1044,23 @@ through the same code path the tool on the belt runs, so the two cannot drift:
 fetch on a keyed provider, and every `image` call the model and are billed like any
 other call.
 
+## A headless browser for a Factory step — codeaf browser
+
+**`codeaf browser`** runs this computer's Chrome, Chromium or Playwright Chromium
+headless, so a Factory step can prove a visual claim:
+
+- **`codeaf browser shot PAGE OUT.png`** saves a screenshot of the page.
+  `--size 1280x800` sets the viewport and `--wait 1s` how long the page draws first.
+- **`codeaf browser fps PAGE`** counts the frames per second the page draws, for
+  `--seconds 5`.
+- **`codeaf browser which`** prints the browser it found, or says none is installed.
+
+It opens only a file or a page served on this computer, keeps the browser's profile in
+the step's own temp folder, and stops the browser with its whole process group at its
+wall time (`--timeout`, 60 seconds) or memory limit (`--memory-mb`, 2 GB). A step's brief
+names it as `"$CODEAF_CLI" browser …` whenever a browser is installed. It makes no model
+call and spends nothing.
+
 ## What codeaf --help prints — the six groups, and where the environment table went
 
 `codeaf help`, `--help` and `-h` all print the same thing: every command under six

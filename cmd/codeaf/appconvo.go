@@ -726,7 +726,7 @@ func (b *appBackend) restateBatch(live *appLive, q session.Question) {
 // handing the choice back to the agent's own suggestion.
 func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) error {
 	if _, org, hosted := appwire.ParseHostedAgentID(agent); hosted {
-		if answer.Later || answer.BatchItem != "" || answer.YouDecide {
+		if answer.Later || answer.BatchItem != "" || answer.YouDecide || len(answer.Answers) > 0 {
 			return b.RefuseHostedAction(org)
 		}
 		words := strings.TrimSpace(strings.TrimSpace(answer.Text) + "\n" + strings.TrimSpace(answer.Why))
@@ -768,6 +768,9 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 		return nil
 	}
 	text := strings.TrimSpace(strings.TrimSpace(answer.Text) + "\n" + strings.TrimSpace(answer.Why))
+	if len(answer.Answers) > 0 || (answer.YouDecide && open && len(q.Questions) > 0) {
+		return b.answerSeveral(a, live, id, answer, text)
+	}
 	if answer.YouDecide {
 		a.gate.Lock()
 		defer a.gate.Unlock()
@@ -837,6 +840,51 @@ func (b *appBackend) AnswerAskWith(agent, id string, answer appwire.AskAnswer) e
 	}
 	if q.Batch != "" {
 		b.restateBatch(live, q)
+	}
+	return nil
+}
+
+// answerSeveral answers an ask's several questions at once: the person's
+// answers by question id, or, handed back, every recommended answer. Whatever
+// is left goes to the agent by name ([session.Question.ResolveAnswers]).
+func (b *appBackend) answerSeveral(a *appAgent, live *appLive, id string, answer appwire.AskAnswer, text string) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	var q session.Question
+	open := false
+	b.locked(func() { q, open = live.questions[id] })
+	if !open || live.answered[id] != "" {
+		return appwire.Errorf(appwire.CodeNotFound, "the ask %s is not open", id)
+	}
+	if len(q.Questions) == 0 {
+		return appwire.Errorf(appwire.CodeBadParams, "the ask %s is one question; answer it with an option or words", id)
+	}
+	var answers map[string]string
+	var left []string
+	mark := appAnsweredMark
+	if answer.YouDecide {
+		answers, left = q.RecommendedAnswers()
+		var chose []string
+		for _, item := range q.Questions {
+			if value, ok := answers[item.ID]; ok {
+				chose = append(chose, value)
+			}
+		}
+		mark += appDecideMark + strings.Join(chose, ", ")
+	} else {
+		var err error
+		if answers, left, err = q.ResolveAnswers(answer.Answers); err != nil {
+			return appwire.Errorf(appwire.CodeBadParams, "the ask %s: %v", id, err)
+		}
+	}
+	if err := b.checkAnswerTargets(live, []string{id}, answer.BeforeResolve); err != nil {
+		return err
+	}
+	b.locked(func() { live.answered[id] = mark })
+	resolved := session.Answer{Kind: q.Kind, ID: q.ID, Ref: q.Ref, Ask: q.Ask, Answers: answers, LeftToAgent: left, Change: text}
+	if err := live.conn.Conv.ResolveQuestion(resolved); err != nil {
+		b.locked(func() { delete(live.answered, id) })
+		return appEngineError(err)
 	}
 	return nil
 }

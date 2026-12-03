@@ -301,6 +301,14 @@ func TestTaskWorkspaceTransactionPreservesGitFilenames(t *testing.T) {
 
 func TestTaskWorkspaceTransactionApplyScale(t *testing.T) {
 	// macOS additions need supported metadata without changing the original project root group.
+	//
+	// What this measures is Apply over many files, and Apply syncs each one it
+	// writes: on a loaded disk that is twenty milliseconds a file, which is the
+	// disk's time and not Apply's. Where the machine has a memory filesystem the
+	// test's trees live there, with every sync still made.
+	if shm := "/dev/shm"; writableDir(shm) {
+		t.Setenv("TMPDIR", shm)
+	}
 	for _, count := range []int{100, 1000} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			agent, id, _, source, copyDir := completedWorkspaceApplyFixture(t, true)
@@ -457,4 +465,13 @@ func TestTaskWorkspaceTransactionKeepsRootGroupAndNormalizesNewDirectory(t *test
 	if err := taskcopy.CheckPortableMutationMetadata(source, []string{"."}); err == nil || !strings.Contains(err.Error(), "different owner or group") {
 		t.Fatalf("existing project root group changed: %v", err)
 	}
+}
+
+// writableDir reports whether dir is a directory this test can create files in.
+func writableDir(dir string) bool {
+	probe, err := os.MkdirTemp(dir, "codeaf-probe-")
+	if err != nil {
+		return false
+	}
+	return os.Remove(probe) == nil
 }

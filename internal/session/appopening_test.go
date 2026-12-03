@@ -28,7 +28,12 @@ func TestAnAppConversationOpensWithoutTheEnginesName(t *testing.T) {
 	if !strings.Contains(opening, "app") {
 		t.Fatalf("the app opening does not say the app introduces the assistant:\n%s", opening)
 	}
-	if rest := app[len(opening):]; !strings.Contains(plain, strings.SplitN(rest, "\n## Tools from the app", 2)[0][:2000]) {
+	// Since 06411d0bd6 the app opening carries the cause-marker rule as its
+	// second paragraph; the page after the whole opening is the engine's own.
+	if !strings.HasPrefix(app, appOpening) {
+		t.Fatalf("the app page does not open with the app opening and its cause-marker rule:\n%.600s", app)
+	}
+	if rest := app[len(appOpening):]; !strings.Contains(plain, strings.SplitN(rest, "\n## Tools from the app", 2)[0][:2000]) {
 		t.Fatal("the app page changed more than its opening")
 	}
 	if child := clientToolsWithoutSections(app); !strings.HasPrefix(child, "You are codeaf: a working colleague in a conversation.") {

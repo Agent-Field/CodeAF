@@ -362,6 +362,11 @@ type job struct {
 	spendBaseline float64
 	// quiet is the last flush that found nothing to send ([quietFlush]).
 	quiet quietFlush
+	// handedOver are the claim files this lease handed the factory, and
+	// handOverTries the failed tries of those not yet handed over
+	// ([job.handOverClaimFiles]). Both are the flush's own.
+	handedOver    map[string]bool
+	handOverTries map[string]int
 }
 
 var admissionRetryWindow = factory.RecoveryWindow
@@ -821,6 +826,13 @@ func (j *job) flush(ctx context.Context) bool {
 			report.Question = cur.Asking
 		}
 		report.QuestionKind = cur.QKind
+	}
+	if j.admits.ClaimFiles {
+		if lost, later := j.handOverClaimFiles(ctx, &report); lost {
+			return false
+		} else if later {
+			return true
+		}
 	}
 	pending, err := j.prepareDelivery(cur, report)
 	if err != nil {

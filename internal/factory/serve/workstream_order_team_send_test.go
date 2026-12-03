@@ -18,8 +18,8 @@ func TestAReviewedWeeklyStatusReachesTheTeamsInbox(t *testing.T) {
 	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Webhook reliability", Owner: &api.WorkstreamOwner{Kind: "team", ID: "tm_platform"}})
 	path := "/v1/workstreams/" + ws.ID
 	came := factory.TaskCameFrom{Kind: factory.TaskByOrder, OrderID: "or_weekly", Name: "Every Friday at 16:00", Run: 3}
-	run := o.task(t, "abir", path, api.TaskCreate{Title: "Weekly status", Request: "Draft this week's team status.", CameFrom: &came})
-	plain := o.task(t, "abir", path, api.TaskCreate{Title: "Not an order"})
+	run := o.task(t, "abir", path, api.TaskCreate{Title: "Weekly status", Request: "Draft this week's team status.", CameFrom: &came, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}})
+	plain := o.task(t, "abir", path, api.TaskCreate{Title: "Not an order", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}})
 	draft := map[string]any{"text": "This week: retries shipped, two incidents closed."}
 
 	// Not done yet: nobody has approved the draft.
@@ -63,7 +63,7 @@ func TestAReviewedWeeklyStatusReachesTheTeamsInbox(t *testing.T) {
 	// A person-owned workstream has no team to send to.
 	mine := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch plan"})
 	minePath := "/v1/workstreams/" + mine.ID
-	own := o.task(t, "santosh", minePath, api.TaskCreate{Title: "Weekly status", CameFrom: &came})
+	own := o.task(t, "santosh", minePath, api.TaskCreate{Title: "Weekly status", CameFrom: &came, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
 	o.do(t, "santosh", "PATCH", minePath+"/tasks/"+own.ID, own.Rev, map[string]any{"state": "done"}, 200, nil)
 	o.do(t, "santosh", "POST", minePath+"/tasks/"+own.ID+"/send_to_team", -1, draft, 422, nil)
 }

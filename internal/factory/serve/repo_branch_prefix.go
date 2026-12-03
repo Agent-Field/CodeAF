@@ -50,7 +50,10 @@ func (h *Handler) setRepoBranchPrefix(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, h.operatorEvent(r, record.ReposChanged, "repo:"+repo, detail)) {
 		return
 	}
-	h.write(w, http.StatusOK, api.RepoBranchPrefixSet{Repo: repo, Prefix: prefix})
+	h.write(w, http.StatusOK, struct {
+		Factory api.Factory `json:"factory"`
+		api.RepoBranchPrefixSet
+	}{h.factory, api.RepoBranchPrefixSet{Repo: repo, Prefix: prefix}})
 }
 
 // repoBranchPrefixes says on each queue repository how its new job branches

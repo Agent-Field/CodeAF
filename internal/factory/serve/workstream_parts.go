@@ -719,7 +719,7 @@ func (h *Handler) jobOf(w http.ResponseWriter, r *http.Request) (int, bool) {
 		return 0, false
 	}
 	it, err := h.config.Store.Get(n)
-	if err != nil || !h.repoVisible(r, itemRepo(it)) || !h.jobVisible(r, it) {
+	if err != nil || !h.jobReadable(r, it) {
 		h.fail(w, http.StatusNotFound, "job not found")
 		return 0, false
 	}

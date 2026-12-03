@@ -154,20 +154,41 @@ func exitReading(code int) (competence.Outcome, bool) {
 // runTasks is the run's root and everything under it. A conversation's plan
 // store may hold more than one run, and only this one's tasks are its.
 func runTasks(all []*plandb.Task, root string) []*plandb.Task {
-	children := make(map[string][]*plandb.Task, len(all))
-	var out []*plandb.Task
+	return newPlanIndex(all).run(root)
+}
+
+// planIndex indexes a plan's tasks by parent once, so a listing that asks for
+// many runs' tasks walks one index instead of rebuilding it per run.
+type planIndex struct {
+	byID     map[string]*plandb.Task
+	children map[string][]*plandb.Task
+}
+
+func newPlanIndex(all []*plandb.Task) *planIndex {
+	tree := &planIndex{byID: make(map[string]*plandb.Task, len(all)), children: make(map[string][]*plandb.Task, len(all))}
 	for _, task := range all {
-		if task.ID == root {
-			out = append(out, task)
-			continue
+		if _, seen := tree.byID[task.ID]; !seen {
+			tree.byID[task.ID] = task
 		}
-		children[task.ParentID] = append(children[task.ParentID], task)
+		tree.children[task.ParentID] = append(tree.children[task.ParentID], task)
+	}
+	return tree
+}
+
+// run is root and everything under it, root first, then breadth first.
+func (tree *planIndex) run(root string) []*plandb.Task {
+	var out []*plandb.Task
+	if task := tree.byID[root]; task != nil {
+		out = append(out, task)
 	}
 	queue := []string{root}
 	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
-		for _, child := range children[id] {
+		for _, child := range tree.children[id] {
+			if child.ID == root {
+				continue
+			}
 			out = append(out, child)
 			queue = append(queue, child.ID)
 		}

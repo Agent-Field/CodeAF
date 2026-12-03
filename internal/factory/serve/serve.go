@@ -150,6 +150,7 @@ type Config struct {
 	AfiPlanningEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	AfiBriefModel       func() string
 	AfiBriefPrice       func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiAskContextRun    func(context.Context, string, string, string, factory.AfiPrice) (string, string, float64, error)
 	AfiBriefRun         func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	// AfiBriefPreviewRun writes a sample brief in a style under an approved
 	// preview quote; nil serves no brief preview.
@@ -270,6 +271,7 @@ type Config struct {
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
 	passiveReads  map[passiveRoute]passiveCredential
+	passiveGitHub map[passiveRoute]bool
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 
@@ -326,6 +328,9 @@ type Handler struct {
 	// commentFlights holds the jobs with a comment on their issue being
 	// posted by this handler (issue_comment.go).
 	commentFlights sync.Map
+	// pastLimitTold is each project and month already told it went past its
+	// monthly limit (scope_limits.go tellPastLimit).
+	pastLimitTold sync.Map
 	// uploadWords holds each upload's words for a Files search, by the
 	// sha256 its bytes are kept under (workstream_files_search.go).
 	uploadWords uploadWordCache
@@ -443,6 +448,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.route("/v1/access/revoke-sessions", map[string]http.HandlerFunc{http.MethodPost: h.revokeSessions})
 	h.read("/v1/queue", h.queue)
 	h.read("/v1/jobs/{id}", h.job)
+	h.read("/v1/jobs/{id}/files/{file}", h.claimFile)
 	h.read("/v1/jobs/{id}/thread", h.thread)
 	h.read("/v1/jobs/{id}/steps/{step}/conversation", h.stepConversation)
 	h.read("/v1/events", h.events)
@@ -458,7 +464,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/last-change", h.pipelineLastChange)
 	h.read("/v1/repos/{owner}/{repo}/read", h.repoRead)
-	h.markPassiveRead(http.MethodGet, repoIssuesPath)
+	h.markPassiveReadAskingGitHub(http.MethodGet, repoIssuesPath)
 	h.read(repoIssuesPath, h.repoIssues)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/prs", h.pipelinePRs)
 	h.read("/v1/repos/{owner}/{repo}/dryrun", h.dryrun)
@@ -504,6 +510,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.presenceRoutes()
 	h.docRoutes()
 	h.orgKeyRoutes()
+	h.orgScopeRoutes()
 	h.agentRoutes()
 	// Settles the task runs a restart cut off, and those that went quiet.
 	h.startTaskSweep()
@@ -1038,6 +1045,11 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	}
 	if sw.OffJob(it) {
 		offJob(&jobs[0])
+		// A removed repository's finished job is history, not work waiting
+		// for its repository: it does not say "turn it on in Repos".
+		if sw.Removed(factory.RepoOf(it)) && factory.JobState(it) == api.StateDone {
+			jobs[0].RepoOff = false
+		}
 	} else {
 		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
 	}
@@ -1087,7 +1099,7 @@ func (h *Handler) findJob(w http.ResponseWriter, r *http.Request) (factory.Item,
 		if factory.IsIssueJob(it) && (it.ID == id || factory.JobKey(it) == r.PathValue("id")) {
 			// A hidden job is the same answer as a missing one, so the
 			// caller cannot tell which repositories exist.
-			visible := h.repoVisible(r, itemRepo(it)) && h.jobVisible(r, it)
+			visible := h.jobReadable(r, it)
 			if h.authFailed(w, r) {
 				return factory.Item{}, false
 			}

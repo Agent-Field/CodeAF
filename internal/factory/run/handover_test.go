@@ -315,7 +315,7 @@ func TestARunResumedOnAnotherWorkerKeepsEarlierStepsDoneNotesAndClaims(t *testin
 	if len(j.Prior) != 1 || !j.Prior[0].Done || j.Prior[0].Output != thePlanOutput {
 		t.Fatalf("the resumed write's prior is %+v", j.Prior)
 	}
-	if !slices.Equal(j.Prior[0].Notes, []string{"keep the old flag"}) || len(j.Prior[0].Claims) != 1 || j.Prior[0].Claims[0] != claim {
+	if !slices.Equal(j.Prior[0].Notes, []string{"keep the old flag"}) || len(j.Prior[0].Claims) != 1 || !j.Prior[0].Claims[0].Same(claim) {
 		t.Fatalf("the resumed write lost plan's notes or claims: %+v", j.Prior[0])
 	}
 	if !slices.Equal(j.PriorNames, []string{"plan"}) || !slices.Contains(j.Notes, "keep the old flag") {

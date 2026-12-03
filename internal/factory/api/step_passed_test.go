@@ -1,6 +1,7 @@
 package api
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -17,10 +18,10 @@ func TestStepPassedCoversEveryStepKind(t *testing.T) {
 			{Name: "test", State: factory.PhaseDone, Accepted: &factory.StepAcceptance{By: factory.AcceptedByOwner, Handle: "abir", Why: "flaky on main"}},
 		}}}
 	steps := FromItem(it).Steps
-	if got := steps[0].Passed; got == nil || *got != (StepPassed{By: factory.PassedByRule, Rule: factory.UntilClean}) {
+	if got := steps[0].Passed; got == nil || !reflect.DeepEqual(*got, StepPassed{By: factory.PassedByRule, Rule: factory.UntilClean}) {
 		t.Fatalf("review passed = %+v, want the rule clean", got)
 	}
-	if got := steps[1].Passed; got == nil || *got != (StepPassed{By: factory.PassedByPerson, Handle: "abir", Why: "flaky on main", Accepted: true}) {
+	if got := steps[1].Passed; got == nil || !reflect.DeepEqual(*got, StepPassed{By: factory.PassedByPerson, Handle: "abir", Why: "flaky on main", Accepted: true}) {
 		t.Fatalf("test passed = %+v, want accepted by abir", got)
 	}
 }

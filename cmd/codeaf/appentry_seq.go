@@ -34,16 +34,16 @@ func appStampMessageSeqs(chat string, entries []appwire.Entry, from []int, items
 	seen := map[string]int{}
 	nth := make([]int, len(items))
 	for i, item := range items {
-		if item.RefKey != "" {
-			nth[i] = seen[item.RefKey]
-			seen[item.RefKey]++
+		if item.RefKey() != "" {
+			nth[i] = seen[item.RefKey()]
+			seen[item.RefKey()]++
 		}
 	}
 	for i := range entries {
 		if i >= len(from) || from[i] < 0 || from[i] >= len(items) {
 			continue
 		}
-		key := items[from[i]].RefKey
+		key := items[from[i]].RefKey()
 		if key == "" || seen[key] != len(rows[key]) {
 			continue
 		}

@@ -108,7 +108,7 @@ func (in *Intake) keepAnswer(id int, rule route.Rule, v route.Answer) error {
 		if cur.Judged == nil {
 			cur.Judged = map[string]factory.RouteAnswer{}
 		}
-		cur.Judged[rule.Name] = factory.RouteAnswer{Yes: v.Yes, Why: v.Why, Model: v.Model, Key: v.Key, At: time.Now()}
+		cur.Judged[rule.Name] = factory.RouteAnswer{Yes: v.Yes, Why: v.Why, Model: v.Model, Key: v.Key, At: time.Now(), USD: v.USD}
 		return nil
 	})
 }

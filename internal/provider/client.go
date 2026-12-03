@@ -435,6 +435,9 @@ type callKnobs struct {
 	// streamed door had not stamped, which gave one call as many sets of machines
 	// as it had attempts (lanes.go's [Client.applyLaneChoice]).
 	laneChoice *lanes.Choice
+	// order is the caller's own ranking of a router's machines
+	// ([WithProviderOrder]); nil leaves the ranking to the ledger.
+	order *providerOrder
 	// refused is every machine that has already said no to THIS CALL, and it is
 	// what makes each attempt a different request rather than the same one
 	// (retry.go's [refusedHere]). It is a pointer for the reason trace is: the
@@ -495,6 +498,7 @@ func knobsFrom(ctx context.Context) callKnobs {
 		retryAvoid:    RetryAvoidFrom(ctx),
 		trace:         newCallTrace(),
 		seed:          seedFrom(ctx),
+		order:         providerOrderFrom(ctx),
 	}
 	// The choice this call was already made on, if it was. See
 	// [Client.withLaneChoice]: it is carried rather than recomputed because it

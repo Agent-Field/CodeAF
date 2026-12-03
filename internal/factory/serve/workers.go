@@ -142,6 +142,7 @@ func (h *Handler) workerRoutes() {
 	h.route("/v1/workers/leases/{lease}/publish-check", map[string]http.HandlerFunc{http.MethodGet: h.workerPublishCheck})
 	h.route("/v1/workers/leases/{lease}/heartbeat", map[string]http.HandlerFunc{http.MethodPost: h.heartbeatWorker})
 	h.route("/v1/workers/leases/{lease}/report", map[string]http.HandlerFunc{http.MethodPost: h.reportWorker})
+	h.route("/v1/workers/leases/{lease}/claim-files/{file}", map[string]http.HandlerFunc{http.MethodPut: h.putWorkerClaimFile})
 	h.route("/v1/workers/leases/{lease}/done", map[string]http.HandlerFunc{http.MethodPost: h.doneWorker})
 	h.route("/v1/workers/leases/{lease}/handback", map[string]http.HandlerFunc{http.MethodPost: h.handBackWorker})
 	h.route("/v1/workers/recover/{id}", map[string]http.HandlerFunc{http.MethodPost: h.recoverWorkerReport, http.MethodGet: h.workerRecoveryStatus})
@@ -273,6 +274,9 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if cores, err := strconv.Atoi(r.Header.Get(api.WorkerCoresHeader)); err == nil && cores > 0 && cores <= 4096 {
 		body.Cores = cores
+	}
+	if slot, err := strconv.Atoi(r.Header.Get(api.WorkerSlotHeader)); err == nil && body.Slot == 0 {
+		body.Slot = slot
 	}
 	if body.Runner != "" {
 		body.Machine = body.Runner
@@ -879,6 +883,7 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 	if h.workerError(w, err) {
 		return
 	}
+	h.keepHeldClaimFiles(held.Job, &report)
 	if held.StopOnly {
 		h.fail(w, http.StatusBadRequest, "a stop-only lease accepts only a stop acknowledgment")
 		return

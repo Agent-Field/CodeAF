@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -497,6 +498,10 @@ type Ask struct {
 	Secret *AskSecret `json:"secret,omitempty"`
 	SayWhy bool       `json:"say_why,omitempty"`
 	Later  bool       `json:"later,omitempty"`
+	// Questions are several separate questions the agent asked at once, one
+	// row each, answered together by asks.answer's answers. Absent on an ask
+	// that is one question.
+	Questions []AskItem `json:"questions,omitempty"`
 	// Path is the crews a crew's decision climbed through to the person,
 	// "Backend → Release → you".
 	Path []string `json:"path,omitempty"`
@@ -520,6 +525,26 @@ type Ask struct {
 	// proposal's, a run's), so an ask said again after a restart keeps its
 	// time for unread. It is the engine's own and never on the wire.
 	Asked time.Time `json:"-"`
+}
+
+// AskItem is one of an ask's several questions. AllowOther is always
+// said: true where the person may type an answer nobody suggested. Optional
+// says the person may leave it to the agent.
+type AskItem struct {
+	ID         string          `json:"id"`
+	Question   string          `json:"question"`
+	Options    []AskItemOption `json:"options,omitempty"`
+	AllowOther *bool           `json:"allow_other,omitempty"`
+	Optional   bool            `json:"optional,omitempty"`
+}
+
+// AskItemOption is one suggested answer to an [AskItem], answered by
+// its id. Recommended marks the agent's own pick.
+type AskItemOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 // AskSubject is the thing an ask is about: its kind and the id the app knows
@@ -577,8 +602,12 @@ type Entry struct {
 	Caveat *TurnCaveat `json:"caveat,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Link       *EntryLink            `json:"link,omitempty"`
-	Why        string                `json:"why,omitempty"`
+	// Anchors place what the reply's sentences caused: Text has the reply's
+	// cause markers removed and each anchor's At is the UTF-16 offset in Text
+	// where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	Link    *EntryLink         `json:"link,omitempty"`
+	Why     string             `json:"why,omitempty"`
 
 	RunID string `json:"run_id,omitempty"`
 	ID    string `json:"id"`
@@ -1175,6 +1204,9 @@ type (
 		// ahead of Agent.SpentUSD, saved at turn end, and is omitted when zero
 		// or unknown.
 		SpentUSD *float64 `json:"spent_usd,omitempty"`
+		// Causes are the source items a finished, successful call acted on,
+		// as cause ids such as mail:<message id> ([FeatureAfiResultAnchors]).
+		Causes []string `json:"causes,omitempty"`
 		ToolFacts
 	}
 	TurnDone struct {

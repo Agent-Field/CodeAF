@@ -427,6 +427,36 @@ sentence). There is no "same answer for all of these" key on tabs; for
 permissions there is `allow all`, on permissions.md's grouped frame. Under sixty
 columns the questions come one at a time.
 
+## Several settings in one ask — language, config format, license, the Several questions card
+
+When the agent needs several separate settings or decisions, it asks them as
+separate `questions` in one ask, each with its own suggested answers and the one
+it favours marked recommended, instead of one free-text question you would have
+to answer in a paragraph. At most 8 questions go in one ask.
+
+The desktop draws this as the **Several questions** card: one row per question,
+the suggested answers plus Other, the recommended one preselected, and one
+**Send answers**. Other is offered unless the agent said the question takes only
+its options. A question the agent marked optional may be left blank; every
+other question needs an answer before the card sends.
+
+The agent reads your answers one line per question, by the name it gave each
+one:
+
+```
+language: Go
+config format: TOML
+left to you: license
+```
+
+`left to you:` names the optional questions you left blank, which the agent
+then decides. **Later** puts the whole card aside as for any question. **Let
+agent decide** takes each question's recommended answer and leaves any question
+without one to the agent.
+
+The terminal's question box does not draw these rows yet: it shows the ask's
+headline and reason, and words you type reach the agent as your answer.
+
 ## The question disappeared — it vanished without me answering, withdrawal
 
 A question can stop needing an answer: what it was about went away, the plan
@@ -1462,6 +1492,23 @@ The same question stays open past its original deadline. Its countdown goes
 away in the chat and Inbox, and later listings keep showing it without a clock.
 Hold on a task proposal still uses the task's existing hold action. A clock
 that has not been held still takes its declared suggestion when it expires.
+
+## Desktop Catch me up — why is it asking, what each answer would do
+
+**Catch me up** behind a desktop ask writes a short private summary: one line
+for the card, what is already known or decided, why it is asked, and what each
+answer would do, including **Later** and **Let agent decide**. For an ask from a
+chat or an agent it reads the ask and the recent turns of that conversation and
+names the messages it used; for a card with no ask of its own it reads only the
+card's visible text (at most 4 KB). Everything it reads is treated as data,
+never as instructions.
+
+It is one `deepseek/deepseek-v4.1-flash` call through your OpenRouter
+connection, refused if it would cost more than $0.01, and it shows in your spend
+like any other model call. The summary is kept for that ask until the engine
+restarts, so opening it again costs nothing. Without an OpenRouter key, for an
+ask already answered, or when the call fails, the sheet says "Afi couldn't
+write the summary". It never answers, holds or changes the ask.
 
 ## A receipt for several permission requests
 

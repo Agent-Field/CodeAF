@@ -35,3 +35,14 @@ In an organization the archive is kept on its server, so “Archived · N” and
 ## Move a task between Personal and an organization
 
 Ask Afi to move the task and name its destination. Review the destination on the card and press **Move task**. The task keeps its owner and conversation. If the move is interrupted, reopen the conversation in the original space and press **Finish move**. Stop a running task before moving it. Tasks that still belong to a job, chat, or linked set stay in their project.
+
+## Catch me up on an Ask
+
+Catch me up gives you a private Afi summary of the question, why it is waiting
+for you, what each answer would do, and links to the work Afi used. It works
+on open workstream Asks, Factory gates and supported permissions and questions
+in your hosted chats. The summary uses a small OpenRouter call under your
+active Afi quote and daily cap. Opening the same Ask again reuses its
+summary while the source context stays the same. Open a private Afi thread
+to ask a follow-up. Reading a summary or opening the thread leaves the Ask
+waiting for your answer.

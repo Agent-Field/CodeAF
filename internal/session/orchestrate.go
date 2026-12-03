@@ -1250,6 +1250,7 @@ func (e *orchestrateExec) newChild(dir string, node orchestrate.Node) (*Agent, e
 		RolesSource:      parent.RolesSource,
 		// Beside the ladder it overrides, for task_run.go's reason.
 		OneModel:       parent.OneModel,
+		DefaultPinned:  parent.DefaultPinned,
 		SearchProvider: parent.SearchProvider,
 		SearchFetcher:  parent.SearchFetcher,
 		// The foreground-command handoff clock rides along for a task node's
@@ -1257,12 +1258,14 @@ func (e *orchestrateExec) newChild(dir string, node orchestrate.Node) (*Agent, e
 		// work at one remove, and a clock that stopped at the conversation
 		// would mean something different as soon as work was handed out.
 		BashBackgroundAfterSeconds: parent.BashBackgroundAfterSeconds,
-		Connect:                    parent.Connect,
-		connectHub:                 parent.connectHub,
-		Media:                      parent.Media,
-		MediaModel:                 parent.MediaModel,
-		MediaPick:                  parent.MediaPick,
-		DocumentEngine:             parent.DocumentEngine,
+		// A Factory step's command limit holds in the work it hands out.
+		CommandLimitSeconds: parent.CommandLimitSeconds,
+		Connect:             parent.Connect,
+		connectHub:          parent.connectHub,
+		Media:               parent.Media,
+		MediaModel:          parent.MediaModel,
+		MediaPick:           parent.MediaPick,
+		DocumentEngine:      parent.DocumentEngine,
 	})
 	if err != nil {
 		return nil, err

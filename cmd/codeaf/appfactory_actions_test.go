@@ -659,10 +659,13 @@ func TestAppFactoryJobActionsAreSentOnceAndSayWhenTheyAreUncertain(t *testing.T)
 // A FACTORY THAT IS NOT THERE IS "unreachable", NOT "uncertain": nothing was sent.
 func TestAppFactoryJobActionOnAClosedFactoryIsUnreachable(t *testing.T) {
 	stub := startStub(t, func(w http.ResponseWriter, r *http.Request) {})
+	// Force a fresh dial: a pooled connection closed during shutdown can instead
+	// return EOF, which is correctly uncertain after a write might have left.
+	// CloseIdleConnections alone races the attach's connection on its way back
+	// to the pool, so the stub keeps no connection alive at all.
+	stub.srv.Config.SetKeepAlivesEnabled(false)
 	b, conn := attachStub(t, testFactoryHub(t), stub, actionTestCredential)
 	stub.srv.Close()
-	// Force a fresh dial: an idle connection closed during shutdown can instead
-	// return EOF, which is correctly uncertain after a write might have left.
 	b.factoryHub().client.CloseIdleConnections()
 	_, err := b.FactoryJobStart(context.Background(), appwire.FactoryJobStartParams{Factory: conn.ID, Job: 1, Expect: &api.Expect{Version: ptr(1)}})
 	if got := wireCodeOf(t, err); got != appwire.CodeUnreachable {

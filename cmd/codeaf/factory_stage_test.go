@@ -198,6 +198,13 @@ func newStageModelFixture(t *testing.T, refuseEffort bool, script ...stageCall) 
 	t.Helper()
 	m := &stageModel{}
 	m.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A bare 404 is a base with no receipt route, which the provider
+		// remembers; a 503 here would retry every receipt for the whole
+		// provider.ReceiptWait and hold each agent's close that long.
+		if strings.HasSuffix(r.URL.Path, "/generation") {
+			http.NotFound(w, r)
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			http.Error(w, "no catalog for a test", http.StatusServiceUnavailable)
 			return

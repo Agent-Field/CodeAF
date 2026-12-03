@@ -1089,6 +1089,10 @@ var OperatorEnvPins = []string{
 	// CODEAF_APP_LOCAL_GUI; the engine consumes it at start. It is launch
 	// plumbing a person never sets, not a preference.
 	"CODEAF_APP_LOCAL_GUI",
+	// CODEAF_COMMAND marks every process a bash call starts (internal/processgroup)
+	// so a timed-out command can end them all. The engine sets it on its own
+	// children; a person never sets it, so plumbing.
+	"CODEAF_COMMAND",
 	// Factory worker routing and stage posture are launch plumbing, not
 	// editable profile preferences.
 	"CODEAF_FACTORY_BENCHES",
@@ -2384,6 +2388,12 @@ func (s *Settings) build() []Setting {
 			Label: "background after", Unit: "s", Hint: BashBackgroundAfterHint,
 			read:  func() string { return strconv.Itoa(BashBackgroundAfterAt(dir)) },
 			write: func(raw string) error { return writeProfileCount(dir, KeyBashBackgroundAfter, raw) },
+		},
+		Setting{
+			Key: KeyFactoryCommandTimeout, Category: CategorySafety, Kind: SettingCount,
+			Label: "factory command limit", Unit: "s", Hint: FactoryCommandTimeoutHint,
+			read:  func() string { return strconv.Itoa(FactoryCommandTimeoutAt(dir)) },
+			write: func(raw string) error { return writeProfileCount(dir, KeyFactoryCommandTimeout, raw) },
 		},
 		Setting{
 			Key: KeyRouting, Category: CategoryModels, Kind: SettingChoice,

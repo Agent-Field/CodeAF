@@ -193,11 +193,11 @@ func afiSwitchOn(v string) bool {
 	return false
 }
 
-// openAfiHost starts the brain, or answers nil when it is off. The store and
+// startAfiHost starts the brain, or answers nil when it is off. The store and
 // the brain are ready when it returns, so hello can offer them; the sources,
 // the runner and its clock start behind it, because reaching Google can take
 // a network round trip the app's first screen must not wait for.
-func openAfiHost(o afiHostOptions) (*afiHost, error) {
+func startAfiHost(o afiHostOptions) (*afiHost, error) {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
 	}
@@ -337,7 +337,11 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 		return nil, false
 	}
 	if h.modelNow != nil || h.setup != nil {
-		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, setup: h.setup}, true
+		live := afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, setup: h.setup}
+		if m, ok := h.brain.(wire.Messages); ok {
+			return afiLiveMessagesBrain{afiLiveStatusBrain: live, Messages: m}, true
+		}
+		return live, true
 	}
 	return h.brain, true
 }
@@ -376,9 +380,11 @@ func (h *afiHost) Close() {
 		h.closed.Store(true)
 		h.cancel()
 		<-h.started
-		h.mu.Lock()
-		stop := h.stopClock
-		h.mu.Unlock()
+		stop := func() func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.stopClock
+		}()
 		if stop != nil {
 			stop()
 		}
@@ -399,10 +405,13 @@ func (h *afiHost) onClose(fn func()) {
 
 // runClosers runs the registered closers, last first, once.
 func (h *afiHost) runClosers() {
-	h.mu.Lock()
-	fns := h.closers
-	h.closers = nil
-	h.mu.Unlock()
+	fns := func() []func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		fns := h.closers
+		h.closers = nil
+		return fns
+	}()
 	for i := len(fns) - 1; i >= 0; i-- {
 		fns[i]()
 	}
@@ -420,7 +429,7 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 	// afi role's binding, else the configured default), read from the
 	// settings file alone; the Completer resolves the live route, with its
 	// price, on every call, off the app's first screen.
-	h, err := openAfiHost(afiHostOptions{
+	h, err := startAfiHost(afiHostOptions{
 		Root:      afiRoot(),
 		Google:    b.afiGoogle,
 		Orders:    b.orderStore,

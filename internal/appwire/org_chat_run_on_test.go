@@ -14,7 +14,7 @@ func TestOrgChatNewCarriesWhereItRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := e.req.Body.(map[string]string)
+	body, _ := e.req.Body.(map[string]any)
 	if body["run_on"] != "runner:mbp" {
 		t.Fatalf("body = %#v", e.req.Body)
 	}

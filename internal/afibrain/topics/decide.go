@@ -12,9 +12,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 )
 
-// StillOpenAfter is how long an unanswered Ask stays in Needs you before it
+// StillWaitingAfter is how long an unanswered Ask stays in Needs you before it
 // folds into "Still open".
-const StillOpenAfter = 24 * time.Hour
+const StillWaitingAfter = 24 * time.Hour
 
 // ResurfaceWindow: an Ask may resurface at a natural moment that is less than
 // this before its deadline.
@@ -77,10 +77,10 @@ func Rank(t ab.Topic, now time.Time) float64 {
 		30*boolWeight(Stale(t, now))
 }
 
-// StillOpen reports whether an unanswered Ask has waited StillOpenAfter and
+// StillOpen reports whether an unanswered Ask has waited StillWaitingAfter and
 // so belongs in the folded "Still open" row, not Needs you.
 func StillOpen(a store.Ask, now time.Time) bool {
-	return a.Open() && now.Sub(a.OpenedAt) >= StillOpenAfter
+	return a.Open() && now.Sub(a.OpenedAt) >= StillWaitingAfter
 }
 
 // AskFreshFrom is when an open Ask's current day in Needs you started
@@ -103,7 +103,7 @@ func AskFreshFrom(a store.Ask, history []ab.Fact) time.Time {
 	from, resurfaced := a.OpenedAt, false
 	for _, c := range changes {
 		switch {
-		case c.Sub(from) < StillOpenAfter:
+		case c.Sub(from) < StillWaitingAfter:
 			from = c
 		case !resurfaced:
 			from, resurfaced = c, true
@@ -114,7 +114,7 @@ func AskFreshFrom(a store.Ask, history []ab.Fact) time.Time {
 
 // StillOpenSince is StillOpen counted from AskFreshFrom.
 func StillOpenSince(a store.Ask, history []ab.Fact, now time.Time) bool {
-	return a.Open() && now.Sub(AskFreshFrom(a, history)) >= StillOpenAfter
+	return a.Open() && now.Sub(AskFreshFrom(a, history)) >= StillWaitingAfter
 }
 
 // ShouldResurface is the one gentle rule. An unanswered Ask resurfaces at most

@@ -82,9 +82,11 @@ func (b *appBackend) InviteInboxAdd(ctx context.Context, link string) (appwire.I
 
 // InviteInboxList checks every kept link afresh.
 func (b *appBackend) InviteInboxList(ctx context.Context) (appwire.InviteInboxResult, error) {
-	appInviteInboxMu.Lock()
-	rows := appReadInviteInbox()
-	appInviteInboxMu.Unlock()
+	rows := func() []appInviteRow {
+		appInviteInboxMu.Lock()
+		defer appInviteInboxMu.Unlock()
+		return appReadInviteInbox()
+	}()
 	out := appwire.InviteInboxResult{Invites: make([]appwire.InviteInboxRow, 0, len(rows))}
 	for _, r := range rows {
 		access, err := b.FactoryAccessCheck(ctx, appInviteCaller, r.Link)

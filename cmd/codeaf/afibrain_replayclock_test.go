@@ -87,7 +87,7 @@ func TestAfiHostReplayRunsOnTheFixtureClock(t *testing.T) {
 		func(d AfiDeps) (wire.Brain, wire.HomeWriter) { got = d; return hostBrain{}, nil },
 		func(AfiDeps, wire.HomeWriter) (wire.Runner, wire.Meter) { return runner, hostMeter{} })
 	env := map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "3000000"}
-	h, err := openAfiHost(afiTestOptions(t, env, afiNoGoogle))
+	h, err := startAfiHost(afiTestOptions(t, env, afiNoGoogle))
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}

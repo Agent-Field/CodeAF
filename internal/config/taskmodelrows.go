@@ -122,8 +122,12 @@ type TaskModelsState struct {
 	Revision   string
 	Mode       crewroute.Mode
 	One        *CrewPin
-	OneWarning string
-	Roles      map[crewroute.Seat]TaskModelRole
+	// FollowsDefault says One is the workspace default model, followed
+	// because nobody chose how tasks get models or the person chose Use
+	// default; false when they chose One or Auto.
+	FollowsDefault bool
+	OneWarning     string
+	Roles          map[crewroute.Seat]TaskModelRole
 	// Auxiliary is the small-jobs model ([TaskAuxiliaryPinAt]): no Pin while
 	// the build's own default answers.
 	Auxiliary TaskModelRole
@@ -495,7 +499,9 @@ func taskModelsOnce(ctx context.Context, profileDir, revision string) (TaskModel
 	if oneMode {
 		state.Mode = crewroute.ModeOne
 	}
-	if kept, ok := TaskOneModelAt(profileDir); ok { // kept while Auto is on
+	_, onDefault := TaskModelsDefaultAt(profileDir)
+	state.FollowsDefault = oneMode && haveOne && onDefault
+	if kept, ok := TaskOneModelAt(profileDir); ok && !state.FollowsDefault { // kept while Auto is on
 		one, haveOne = kept, true
 	}
 	if haveOne {
@@ -653,6 +659,10 @@ type TaskModelsChange struct {
 	// the model, or nil for the build's own default.
 	AuxiliarySet bool
 	Auxiliary    *CrewPin
+	// UseDefault drops a chosen one model and Auto both: every role follows
+	// the workspace default model ([TaskModelsModeDefault]). It goes with no
+	// mode and no one model.
+	UseDefault bool
 	// RolePins holds a page-AI role ([InsightRoles]) or Afi's brain
 	// ([roles.RoleAfi]) only when the change names it; nil gives the role
 	// back to its family, or to its tier.
@@ -746,6 +756,15 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 		one, onDefault = TaskModelsDefaultAt(profileDir)
 		haveOne = onDefault
 	}
+	if change.UseDefault {
+		if change.Mode != nil || change.One != nil {
+			return nil, refuse("use default goes alone · send no mode and no one_model with it")
+		}
+		values[KeyTaskModelsMode] = TaskModelsModeDefault
+		if oneWritten {
+			values[KeyTaskModelsOne] = removeProfileKey
+		}
+	}
 	if change.One != nil {
 		pin, err := taskModelsPin(rows, providers, change.Served, *change.One, "the one model")
 		if err != nil {
@@ -830,7 +849,7 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 		}
 		values[KeyModelRoles] = row
 	}
-	if onDefault && change.Mode == nil && len(values) > 0 {
+	if onDefault && change.Mode == nil && !change.UseDefault && !taskModelsUseDefault(profileDir) && len(values) > 0 {
 		values[KeyTaskModelsMode] = string(crewroute.ModeOne)
 		if _, named := values[KeyTaskModelsOne]; !named {
 			values[KeyTaskModelsOne] = one.String()

@@ -21,7 +21,7 @@ import (
 func (h *Handler) v2Routes() {
 	h.route("/v1/settings", map[string]http.HandlerFunc{http.MethodGet: h.runnerPolicy, http.MethodPatch: h.runnerPolicy})
 	h.route("/v1/rules", map[string]http.HandlerFunc{http.MethodGet: h.houseRules, http.MethodPut: h.houseRules})
-	h.markPassiveRead(http.MethodGet, routesPath)
+	h.markPassiveReadAskingGitHub(http.MethodGet, routesPath)
 	h.route(routesPath, map[string]http.HandlerFunc{http.MethodGet: h.routes, http.MethodPut: h.routes})
 	h.route("/v1/pipeline-library", map[string]http.HandlerFunc{http.MethodGet: h.pipelineLibrary, http.MethodPut: h.pipelineLibrary})
 	h.route("/v1/routes/test", map[string]http.HandlerFunc{http.MethodPost: h.routesTest})
@@ -35,6 +35,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/org/runners/{runner}", map[string]http.HandlerFunc{http.MethodPut: h.runnerOrg})
 	h.route("/v1/runners/leases/{lease}/heartbeat", map[string]http.HandlerFunc{http.MethodPost: h.heartbeatWorker})
 	h.route("/v1/runners/leases/{lease}/report", map[string]http.HandlerFunc{http.MethodPost: h.reportWorker})
+	h.route("/v1/runners/leases/{lease}/claim-files/{file}", map[string]http.HandlerFunc{http.MethodPut: h.putWorkerClaimFile})
 	h.route("/v1/runners/leases/{lease}/done", map[string]http.HandlerFunc{http.MethodPost: h.doneWorker})
 	h.route("/v1/runners/leases/{lease}/handback", map[string]http.HandlerFunc{http.MethodPost: h.handBackWorker})
 	h.route("/v1/runners/recover/{id}", map[string]http.HandlerFunc{http.MethodPost: h.recoverWorkerReport, http.MethodGet: h.workerRecoveryStatus})
@@ -51,7 +52,7 @@ func (h *Handler) v2Routes() {
 	h.route("/v1/access/links/{id}", map[string]http.HandlerFunc{http.MethodDelete: h.revokeAccessLink})
 	h.read("/v1/activity", h.audit)
 	h.read("/v1/sources/{name}/log", h.sourceLog)
-	h.route("/v1/repos/{owner}/{repo}", map[string]http.HandlerFunc{http.MethodPut: h.repoPower})
+	h.route("/v1/repos/{owner}/{repo}", map[string]http.HandlerFunc{http.MethodPut: h.repoPower, http.MethodDelete: h.repoRemove})
 }
 
 // runnerList is the CALLER's own machines and nobody else's. A teammate's
@@ -127,7 +128,7 @@ func (h *Handler) runnerList(r *http.Request, owner string) ([]api.Runner, error
 			if err != nil {
 				return nil, err
 			}
-			if !h.repoVisible(r, itemRepo(it)) || !h.jobVisible(r, it) {
+			if !h.jobReadable(r, it) {
 				continue
 			}
 		}

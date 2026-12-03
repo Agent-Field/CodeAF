@@ -66,6 +66,7 @@ func (h *Handler) recoverWorkerReport(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	h.keepHeldClaimFiles(id, &report)
 	saved, already, err := h.workers.desk.ReconcileReport(id, requestWorker(r), body.OriginalLease, digest, body.AdditionalCost, func(it *factory.Item, receipt *factory.WorkerReportReceipt) error {
 		if receipt != nil {
 			delta := body.AdditionalCost - receipt.AdditionalCost

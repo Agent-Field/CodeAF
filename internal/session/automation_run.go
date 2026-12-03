@@ -849,7 +849,8 @@ func automationBrief(item automation.Automation, evidence string) string {
 	}
 	out.WriteString("\n\nThis is an automation (" + item.Title + ") running on its own schedule; nobody is watching it run. ")
 	out.WriteString("If something you need is refused for want of the person's permission, stop there — it will be asked of them. ")
-	out.WriteString("When the work is finished, or you cannot finish it, call automation_report once with status done or incomplete and a short summary: that summary is the result the person reads.")
+	out.WriteString("When the work is finished, or you cannot finish it, call automation_report once with status done or incomplete and a short summary: that summary is the result the person reads. ")
+	out.WriteString(CauseMarkerRule)
 	return out.String()
 }
 

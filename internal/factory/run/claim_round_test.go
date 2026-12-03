@@ -7,7 +7,12 @@ import (
 )
 
 func TestMergeClaimsStampsTheReportingRound(t *testing.T) {
-	it := &factory.Item{}
+	bare := &factory.Item{}
+	mergeClaims(bare, []factory.Claim{{Text: "it builds", OK: true, Evidence: "log"}})
+	if len(bare.Proof) != 1 || bare.Proof[0].Round != 0 {
+		t.Fatalf("a job with no run: proof = %+v", bare.Proof)
+	}
+	it := &factory.Item{Stream: &factory.Stream{}}
 	it.Stream.Phases = []factory.Phase{{Name: "build", Round: 1}, {Name: "proof", Round: 2}}
 	it.Stream.Cur = 1
 	mergeClaims(it, []factory.Claim{{Text: "it is fast", OK: true, Evidence: "bench"}})

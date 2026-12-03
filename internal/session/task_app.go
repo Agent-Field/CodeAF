@@ -413,63 +413,78 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 	}
 	for _, row := range rows {
 		if row.ID == id {
-			// A page read says what the branch did (W06): commits, and each
-			// file's kind of change. A list never pays for git.
-			if facts := readAppBranchFacts(row.copyRecord, row.Branch); facts.Commits != nil || len(facts.Files) > 0 {
-				row.Commits, row.FileChanges = facts.Commits, facts.Files
-			}
-			if row.timelinePath != "" {
-				row.Timeline = ReadTaskTimeline(row.timelinePath)
-			}
-			if row.journalPath != "" {
-				row.ThinkingTokens = journalThinkingTokens(row.journalPath)
-			}
-			// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
-			// whole-log read (task_app_program.go).
-			if page, source, ok := a.planTaskPageFor(id, false); ok {
-				ctx, cancel := context.WithTimeout(context.Background(), appProgramReadTime)
-				row.Program = a.appProgramRead(ctx, source, -1, "")
-				cancel()
-				if row.Brief == "" {
-					row.Brief = page.Description
-				}
-				if row.Result == "" {
-					row.Result = page.Result
-				}
-				if len(row.Notes) == 0 {
-					// WHO LEFT EACH NOTE IS ON THE RECORD AND WAS BEING THROWN
-					// AWAY HERE. A plan task's page carries its worker's own
-					// handoffs beside the person's questions, each already marked
-					// ([PlanTaskNote.Person]); dropping the mark left a surface
-					// with nothing to attribute by, so every default put the
-					// worker's lines — the handoff, the account of the work —
-					// into the person's own bubble as words they never typed.
-					for _, note := range page.Notes {
-						from := AppNoteFromTask
-						if note.Person {
-							from = AppNoteFromPerson
-						}
-						// The key is the one the store committed with the note;
-						// nothing here stamps one ([plandb.Note.ClientID]).
-						row.Notes = append(row.Notes, AppTaskNote{Text: note.Body, From: from, ClientID: note.ClientID})
-					}
-				}
-				if len(row.Steps) == 0 {
-					appPlanTaskSteps(&row, page)
-				}
-				if len(row.WorkLog) == 0 {
-					row.WorkLog = appTrajectoryLines(row.Steps)
-					if len(row.WorkLog) == 0 {
-						for _, step := range page.Steps {
-							row.WorkLog = append(row.WorkLog, step.Command)
-						}
-					}
-				}
-			}
+			appTaskRecordDetail(&row)
+			a.appTaskPlanDetail(&row, id)
 			return row, true, nil
 		}
 	}
 	return AppTaskView{}, false, nil
+}
+
+// appTaskRecordDetail adds what only a page read pays for off the task's own
+// records: the branch's commits and file changes, its timeline, and the
+// thinking its journal reported.
+func appTaskRecordDetail(row *AppTaskView) {
+	// A page read says what the branch did (W06): commits, and each
+	// file's kind of change. A list never pays for git.
+	if facts := readAppBranchFacts(row.copyRecord, row.Branch); facts.Commits != nil || len(facts.Files) > 0 {
+		row.Commits, row.FileChanges = facts.Commits, facts.Files
+	}
+	if row.timelinePath != "" {
+		row.Timeline = ReadTaskTimeline(row.timelinePath)
+	}
+	if row.journalPath != "" {
+		row.ThinkingTokens = journalThinkingTokens(row.journalPath)
+	}
+}
+
+// appTaskPlanDetail fills a plan task's page from its plan page: the program,
+// and the brief, result, notes, steps and work log the row did not carry.
+func (a *Agent) appTaskPlanDetail(row *AppTaskView, id string) {
+	// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
+	// whole-log read (task_app_program.go).
+	page, source, ok := a.planTaskPageFor(id, false)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), appProgramReadTime)
+	row.Program = a.appProgramRead(ctx, source, -1, "")
+	cancel()
+	if row.Brief == "" {
+		row.Brief = page.Description
+	}
+	if row.Result == "" {
+		row.Result = page.Result
+	}
+	if len(row.Notes) == 0 {
+		// WHO LEFT EACH NOTE IS ON THE RECORD AND WAS BEING THROWN
+		// AWAY HERE. A plan task's page carries its worker's own
+		// handoffs beside the person's questions, each already marked
+		// ([PlanTaskNote.Person]); dropping the mark left a surface
+		// with nothing to attribute by, so every default put the
+		// worker's lines — the handoff, the account of the work —
+		// into the person's own bubble as words they never typed.
+		for _, note := range page.Notes {
+			from := AppNoteFromTask
+			if note.Person {
+				from = AppNoteFromPerson
+			}
+			// The key is the one the store committed with the note;
+			// nothing here stamps one ([plandb.Note.ClientID]).
+			row.Notes = append(row.Notes, AppTaskNote{Text: note.Body, From: from, ClientID: note.ClientID})
+		}
+	}
+	if len(row.Steps) == 0 {
+		appPlanTaskSteps(row, page)
+	}
+	if len(row.WorkLog) == 0 {
+		row.WorkLog = appTrajectoryLines(row.Steps)
+		if len(row.WorkLog) == 0 {
+			for _, step := range page.Steps {
+				row.WorkLog = append(row.WorkLog, step.Command)
+			}
+		}
+	}
 }
 
 func appExpect(intent AppTaskIntent, state string, version uint64) error {

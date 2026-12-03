@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/factory/jira"
 )
@@ -10,9 +12,11 @@ import (
 // while that poll runs.
 func (h *appFactoryHost) jiraWireStatus(id string, st jira.Status) appwire.FactoryJiraStatus {
 	out := jiraWireStatus(id, st)
-	h.loopMu.Lock()
-	running, every := h.jira.stop != nil, h.jira.every
-	h.loopMu.Unlock()
+	running, every := func() (bool, time.Duration) {
+		h.loopMu.Lock()
+		defer h.loopMu.Unlock()
+		return h.jira.stop != nil, h.jira.every
+	}()
 	if !running {
 		return out
 	}

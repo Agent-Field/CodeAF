@@ -103,9 +103,12 @@ type floorLoop struct {
 // loopCtl is one item's controls, reached by the doors.
 type loopCtl struct {
 	processMarker string
-	id            int
-	ctx           context.Context
-	cancel        context.CancelFunc
+	// workDir is the job's own worktree once a round ran in it, read under
+	// the loop's lock; it is never the person's checkout.
+	workDir string
+	id      int
+	ctx     context.Context
+	cancel  context.CancelFunc
 	// cause cancels ctx with why; a person's Stop cancels it with
 	// [factory.ErrPersonStopped] first ([StoppedHere]), and every other end
 	// (a withdrawn lease, the engine closing) with none.
@@ -232,6 +235,7 @@ func (r *Runner) Launch(id int) error {
 		}
 		return err
 	}
+	lp.awaitEnding(id)
 	lp.mu.Lock()
 	if lp.ctls[id] != nil {
 		lp.mu.Unlock()
@@ -523,6 +527,33 @@ func (lp *floorLoop) forget(c *loopCtl) {
 	lp.release(c)
 }
 
+// awaitEnding waits, up to endingWait, for a control of id that is already
+// cancelled to let go. AN ENDING CONTROL IS NOT A RUN: drive keeps it while
+// it reaps the processes the job started ([processgroup.ReapMarked]), after
+// the stop is already stored, and a Start or a second Stop then must read the
+// stored job, not the control on its way out.
+func (lp *floorLoop) awaitEnding(id int) {
+	lp.mu.Lock()
+	c := lp.ctls[id]
+	if c == nil || c.released || c.ctx.Err() == nil {
+		lp.mu.Unlock()
+		return
+	}
+	if c.releasedDone == nil {
+		c.releasedDone = make(chan struct{})
+	}
+	done := c.releasedDone
+	lp.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(endingWait):
+	}
+}
+
+// endingWait bounds [floorLoop.awaitEnding]: the reap's own grace and kill
+// passes end well inside it.
+const endingWait = 10 * time.Second
+
 func (lp *floorLoop) ctl(id int) *loopCtl {
 	lp.mu.Lock()
 	defer lp.mu.Unlock()
@@ -628,6 +659,12 @@ func (lp *floorLoop) drive(c *loopCtl) {
 		return
 	}
 	c.processMarker = processgroup.NewMarker()
+	// EVERY PROCESS THE JOB STARTED ENDS WITH THIS DRIVE, however it ends:
+	// Done, a person's Stop, a cancel, a failure. The job marker ends what
+	// carries it; the job's own worktree ends what was started there without
+	// one (t-r4vq). Deferred first, so it runs after the marker sweep and
+	// before the bench is free.
+	defer lp.reapJobFolder(c)
 	defer processgroup.ReapMarked(processgroup.JobMarkerEnv, c.processMarker)
 	if c.reverify {
 		lp.reverifyRun(c)
@@ -679,6 +716,27 @@ func (lp *floorLoop) drive(c *loopCtl) {
 			return
 		}
 	}
+}
+
+// reapJobFolder ends what is still running in the job's own worktree and its
+// scratch folder ([ScratchDir]) when its drive ends (processgroup.ReapUnder). A job that ran in the person's own
+// checkout has no worktree of its own, and nothing there is touched.
+func (lp *floorLoop) reapJobFolder(c *loopCtl) {
+	lp.mu.Lock()
+	dir := c.workDir
+	lp.mu.Unlock()
+	if dir == "" {
+		return
+	}
+	if lp.r.opts.RepoDir != nil {
+		if it, err := lp.r.opts.Store.Get(c.id); err == nil && samePath(lp.r.opts.RepoDir(it.Repo)) == samePath(dir) {
+			return
+		}
+	}
+	processgroup.ReapUnder(dir)
+	// The job's scratch folder is the job's too: a step told to keep its
+	// experiments there starts its servers there, outside the worktree.
+	processgroup.ReapUnder(ScratchDir(dir))
 }
 
 // nextPhase is the first phase not yet finished, or -1. A phase left failed
@@ -2084,6 +2142,11 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 	if kindOf(st) != factory.StageAgentField {
 		dir, dirErr = lp.jobDir(it)
 	}
+	if dirErr == nil && dir != "" && lp.r.opts.Workdir != nil {
+		lp.mu.Lock()
+		c.workDir = dir
+		lp.mu.Unlock()
+	}
 	if dirErr == nil {
 		it = lp.settleRules(c, it)
 	}
@@ -2135,19 +2198,22 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		}
 	}
 	return Job{
-		BeforeWrite:     func(ctx context.Context) error { return lp.r.publishBoundary(ctx, c.id) },
-		Lifetime:        c.ctx,
-		ProcessMarker:   c.processMarker,
-		PendingSpend:    c.pendingSpend,
-		Item:            it,
-		Stage:           st,
-		Index:           index,
-		Round:           round,
-		Notes:           notes,
-		Prior:           prior,
-		PriorNames:      priorNames,
-		Last:            last,
-		Dir:             dir,
+		BeforeWrite:   func(ctx context.Context) error { return lp.r.publishBoundary(ctx, c.id) },
+		Lifetime:      c.ctx,
+		ProcessMarker: c.processMarker,
+		PendingSpend:  c.pendingSpend,
+		Item:          it,
+		Stage:         st,
+		Index:         index,
+		Round:         round,
+		Notes:         notes,
+		Prior:         prior,
+		PriorNames:    priorNames,
+		Last:          last,
+		Dir:           dir,
+		KeepClaimFile: func(id string, data []byte) error {
+			return lp.r.opts.Store.PutClaimFile(c.id, id, data)
+		},
 		Rules:           JobRules(lp.r.opts.Recipe, it),
 		dirErr:          dirErr,
 		Steer:           c.steer,
@@ -2712,6 +2778,7 @@ func (r *Runner) Withdraw(id int) {
 // Stop ends a stream and keeps its branch; the item returns to new.
 func (r *Runner) Stop(id int) error {
 	lp := r.loop()
+	lp.awaitEnding(id)
 	if c := lp.ctl(id); c != nil {
 		if err := r.opts.Store.Update(id, func(it *factory.Item) error {
 			factory.MarkPersonStopped(it)
@@ -3031,6 +3098,7 @@ func (r *Runner) revive(it factory.Item) error {
 			return fmt.Errorf("the day rail is %s and today's spend has reached it", loopUSD(rail))
 		}
 	}
+	lp.awaitEnding(id)
 	lp.mu.Lock()
 	if lp.ctls[id] != nil {
 		lp.mu.Unlock()

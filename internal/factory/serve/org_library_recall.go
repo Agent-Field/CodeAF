@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,7 +32,10 @@ type orgRecallState struct {
 }
 
 func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallRequest) ([]knowledge.RecallSection, []byte, bool) {
-	if p.Scope.Space != "organization" || len(p.Scope.Pages) < 1 || len(p.Scope.Pages) > 8 ||
+	if len(p.Scope.Pages) == 0 {
+		return h.orgWholeRecallInput(w, p)
+	}
+	if p.Scope.Space != "organization" || len(p.Scope.Pages) > knowledge.RecallPageMost ||
 		strings.TrimSpace(p.Question) == "" || len(p.Question) > 4000 {
 		h.fail(w, http.StatusUnprocessableEntity, "choose one to eight organization Library pages and enter a question under 4000 bytes")
 		return nil, nil, false
@@ -65,6 +69,46 @@ func (h *Handler) orgRecallInput(w http.ResponseWriter, p knowledge.RecallReques
 	raw, err := knowledge.RecallPayload(p, sections)
 	if err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
+		return nil, nil, false
+	}
+	return sections, raw, true
+}
+
+// orgWholeRecallInput is a recall over the whole published Library (D2-L01):
+// the pages whose words best meet the question, at most
+// [knowledge.RecallPageMost] of them within the payload bound. A held
+// learned page is never among them. The choice is the same for the same
+// question and Library, so an approved estimate still matches its answer.
+func (h *Handler) orgWholeRecallInput(w http.ResponseWriter, p knowledge.RecallRequest) ([]knowledge.RecallSection, []byte, bool) {
+	if p.Scope.Space != "organization" || strings.TrimSpace(p.Question) == "" || len(p.Question) > 4000 {
+		h.fail(w, http.StatusUnprocessableEntity, "enter a question under 4000 bytes for the organization Library")
+		return nil, nil, false
+	}
+	lib, err := h.config.Store.OrgLibrary()
+	if h.failed(w, err) {
+		return nil, nil, false
+	}
+	candidates := make([]knowledge.RecallCandidate, 0, len(lib))
+	for _, page := range lib.Published() {
+		candidates = append(candidates, knowledge.RecallCandidate{ID: page.ID, Title: page.Title, Body: page.Body, UpdatedAt: page.UpdatedAt})
+	}
+	var sections []knowledge.RecallSection
+	var raw []byte
+	read := 0
+	for _, page := range knowledge.RankRecallPages(p.Question, candidates) {
+		if read == knowledge.RecallPageMost {
+			break
+		}
+		more := append(slices.Clone(sections), knowledge.OrgRecallSections(page.ID, page.Body)...)
+		next, err := knowledge.RecallPayload(p, more)
+		if err != nil {
+			continue
+		}
+		sections, raw = more, next
+		read++
+	}
+	if read == 0 {
+		h.fail(w, http.StatusUnprocessableEntity, "no Library page mentions this yet")
 		return nil, nil, false
 	}
 	return sections, raw, true

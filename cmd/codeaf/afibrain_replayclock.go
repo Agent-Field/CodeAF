@@ -126,9 +126,11 @@ func (c *afiReplayClock) run(ctx context.Context, step func(ctx context.Context,
 		}
 		// Pin the clock to the line's time: rounding never leaves a step a
 		// moment early, so the signals due at it are polled.
-		c.mu.Lock()
-		c.start, c.realBase = at, c.real()
-		c.mu.Unlock()
+		func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.start, c.realBase = at, c.real()
+		}()
 		_, _ = step(ctx, at)
 	}
 }

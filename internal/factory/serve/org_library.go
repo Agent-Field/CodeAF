@@ -95,6 +95,9 @@ func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, li
 		}
 	}
 	out.Learned, out.ReviewPending = p.Learned, p.Held
+	if v.Operator && len(p.LearnedFrom) > 0 {
+		out.LearnedFrom = append([]string{}, p.LearnedFrom...)
+	}
 	return out
 }
 

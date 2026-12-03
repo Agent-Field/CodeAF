@@ -1286,6 +1286,9 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	// Keep task admission and its spending guards for profile and environment
 	// pins. The measurement flag retains its own launch behavior.
 	if pinnedDefault && !opts.OneModel {
+		// A default pin is not the launch flag: a fallback the person names
+		// for this conversation stays theirs.
+		cfg.DefaultPinned = true
 		cfg.RouteCrew = func(ask config.CrewAsk) (crewroute.Decision, error) {
 			return config.RoutePinnedCrew(settings.ProfileDir, firstNonEmptyString(ask.ChatModel, chosen), ask.Task)
 		}

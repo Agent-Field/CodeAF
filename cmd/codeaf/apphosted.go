@@ -39,6 +39,9 @@ type appHostedRow struct {
 	// Verbs is what the server's policy lets this person do in the chat, as it stood when the
 	// list was read. The server is the only party that decides it.
 	Verbs []string `json:"verbs"`
+	// Title is the chat's own title. The server sends it only on a row that opens the chat
+	// (its own, or one shared with this person), so a list names the chat before it is opened.
+	Title string `json:"title"`
 }
 
 func (o appHostedOpen) dial(ask appOpenAsk) (*appConn, error) {
@@ -191,7 +194,7 @@ func appHostedRowView(org string, row appHostedRow, own bool, door *orgDoor) app
 		at = row.Created.Time
 	}
 	return appwire.Agent{
-		ID: appwire.HostedAgentID(row.ID, org), State: state, UpdatedAt: at, LastActiveAt: row.LastActive.Time,
+		ID: appwire.HostedAgentID(row.ID, org), Title: door.clean(row.Title), State: state, UpdatedAt: at, LastActiveAt: row.LastActive.Time,
 		Hosted: appHostedFacts(appHostedRef{org: org, session: row.ID}, row, own, door),
 	}
 }
@@ -247,8 +250,11 @@ func (b *appBackend) HostedList(org string) (appwire.HostedListResult, error) {
 			if a == nil {
 				continue
 			}
-			// The server has confirmed that this caller can read the chat.
-			row.Title = a.view.Title
+			// The server has confirmed that this caller can read the chat. The open chat's own title is
+			// the newer word; until it has one, the list's stands.
+			if a.view.Title != "" {
+				row.Title = a.view.Title
+			}
 			if a.live != nil && a.live.conn.hosted.door.token == door.token && sameOrigin(a.live.conn.hosted.door.base, door.base) {
 				a.view.Hosted = row.Hosted
 				row.State = a.view.State

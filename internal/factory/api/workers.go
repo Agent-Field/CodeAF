@@ -17,6 +17,11 @@ const LiveCapacityHeader = "X-Codeaf-Live-Capacity"
 // in a header so a factory that predates it ignores it.
 const WorkerCoresHeader = "X-Codeaf-Worker-Cores"
 
+// WorkerSlotHeader carries which of its runner's slots a worker is
+// ([WorkerAttach.Slot]) on attach, in a header so a factory that predates it
+// ignores it rather than refusing the whole attach.
+const WorkerSlotHeader = "X-Codeaf-Worker-Slot"
+
 // LiveCapacityHeaderValue is the only value that attests; anything else is silence.
 const LiveCapacityHeaderValue = "1"
 
@@ -69,7 +74,9 @@ type WorkerAttach struct {
 	Slots       int    `json:"slots,omitempty"`
 	// Slot is which of its runner's slots this worker is, one-based, so a
 	// job it holds can say "slot 3". Zero is a worker that does not say
-	// (an older one); above [MaxRunnerSlots] is refused.
+	// (an older one); above [MaxRunnerSlots] is refused. WorkerClient.Attach
+	// sends it in [WorkerSlotHeader]; the server still reads it from the body
+	// for direct callers.
 	Slot int `json:"slot,omitempty"`
 	// LiveCapacity attests that this worker re-reads its saved capacity and
 	// changes its running slots to match. WorkerClient.Attach never writes it
@@ -259,6 +266,7 @@ func WorkerJob(it factory.Item) Job {
 	j.RoundCostTables, j.FailureSummaries, j.RoundSentBackBy, j.StepCopies = true, true, true, true
 	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
 	j.StepMessages = true
+	j.ClaimFiles = true
 	j.RoundModelCosts = true
 	j.CopyTests = true
 	// The scopes are a reader's; a runner never reruns a step itself.
@@ -372,11 +380,14 @@ type ReportAdmits struct {
 	// RoundModelCosts is [Job.RoundModelCosts]: a step's round costs by
 	// answering model.
 	RoundModelCosts bool
+	// ClaimFiles is [Job.ClaimFiles]: claims' evidence files, whose bytes
+	// the worker hands over before the report that names them.
+	ClaimFiles bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests, ClaimFiles: j.ClaimFiles}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -435,6 +446,20 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 	}
 	if admit.StepMessages && len(r.StepMessages) > 0 {
 		out.StepMessages = r.StepMessages
+	}
+	if !admit.ClaimFiles {
+		// Keep the established evidence body for strict older factories.
+		withoutClaimFiles(out.Claims)
+		for i := range out.Steps {
+			if res := out.Steps[i].Result; res != nil {
+				withoutClaimFiles(res.Claims)
+			}
+		}
+		for i := range out.Pipeline {
+			if res := out.Pipeline[i].Report; res != nil {
+				withoutClaimFiles(res.Claims)
+			}
+		}
 	}
 	if !admit.TestCases {
 		// Keep the established result body for strict older factories.
@@ -584,4 +609,14 @@ func withoutCopyRows(c *factory.StepCopies) *factory.StepCopies {
 	out := *c
 	out.Each = nil
 	return &out
+}
+
+// withoutClaimFiles takes the files out of wire claims. Each claim's evidence
+// is the wire's own ([fromClaim]), so nothing of the run's is written through.
+func withoutClaimFiles(claims []Claim) {
+	for i := range claims {
+		if e := claims[i].Evidence; e != nil {
+			e.Files = nil
+		}
+	}
 }

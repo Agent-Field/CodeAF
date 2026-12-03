@@ -163,7 +163,7 @@ func afiNoGoogle(context.Context) (*http.Client, string, error) {
 func TestAfiHostIsOffWithoutAFactoryOrWhenTurnedOff(t *testing.T) {
 	useAfiFactories(t, nil, nil)
 	o := afiTestOptions(t, nil, afiNoGoogle)
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h != nil {
 		t.Fatalf("host %v err %v without a factory", h, err)
 	}
@@ -173,7 +173,7 @@ func TestAfiHostIsOffWithoutAFactoryOrWhenTurnedOff(t *testing.T) {
 	called := false
 	useAfiFactories(t, func(AfiDeps) (wire.Brain, wire.HomeWriter) { called = true; return hostBrain{}, nil }, nil)
 	for _, off := range []string{"0", "off", "false"} {
-		h, err := openAfiHost(afiTestOptions(t, map[string]string{afiBrainEnv: off}, afiNoGoogle))
+		h, err := startAfiHost(afiTestOptions(t, map[string]string{afiBrainEnv: off}, afiNoGoogle))
 		if err != nil || h != nil || called {
 			t.Fatalf("%s=%s: host %v err %v called %v", afiBrainEnv, off, h, err, called)
 		}
@@ -193,7 +193,7 @@ func TestAfiHostOpensAPrivateStoreAndHostsTheBrain(t *testing.T) {
 		func(d AfiDeps) (wire.Brain, wire.HomeWriter) { got = d; return hostBrain{}, nil },
 		func(AfiDeps, wire.HomeWriter) (wire.Runner, wire.Meter) { return runner, hostMeter{} })
 	o := afiTestOptions(t, nil, afiNoGoogle)
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}
@@ -227,7 +227,7 @@ func TestAfiHostBuildsGoogleSourcesAndStartsTheClock(t *testing.T) {
 	useAfiFactories(t,
 		func(AfiDeps) (wire.Brain, wire.HomeWriter) { return hostBrain{}, nil },
 		func(d AfiDeps, _ wire.HomeWriter) (wire.Runner, wire.Meter) { got = d; return runner, hostMeter{} })
-	h, err := openAfiHost(afiTestOptions(t, nil, func(context.Context) (*http.Client, string, error) {
+	h, err := startAfiHost(afiTestOptions(t, nil, func(context.Context) (*http.Client, string, error) {
 		return &http.Client{}, "dot@example.com", nil
 	}))
 	if err != nil || h == nil {
@@ -250,7 +250,7 @@ func TestAfiHostReplayHandsTheRunnerItsFiles(t *testing.T) {
 		func(AfiDeps) (wire.Brain, wire.HomeWriter) { return hostBrain{}, nil },
 		func(d AfiDeps, _ wire.HomeWriter) (wire.Runner, wire.Meter) { got = d; return runner, hostMeter{} })
 	env := map[string]string{afiReplayEnv: "/fixtures/dot-week.jsonl", afiCassetteEnv: "/fixtures/dot-week.cassette"}
-	h, err := openAfiHost(afiTestOptions(t, env, func(context.Context) (*http.Client, string, error) {
+	h, err := startAfiHost(afiTestOptions(t, env, func(context.Context) (*http.Client, string, error) {
 		t.Fatal("replay asked Google")
 		return nil, "", nil
 	}))

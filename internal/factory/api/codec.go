@@ -114,7 +114,6 @@ func ToSnapshot(q Queue, jobs []Job) factory.Snapshot {
 // Lost names the Go fields the wire does not carry, and why. The round-trip
 // test reads it, so a field is either carried or named here.
 var Lost = map[string]string{
-	"Claim.Check":                 "runner-local: only the run that ran the step reads it (factory.CarryAccepted, before it reports), and a report naming it would be refused whole by a factory older than the field",
 	"Claim.CannotShow":            "runner-local: only the run whose proof round reported it reads it, to ask the person at once (factory.ProofStall) instead of spending another round; the claim crosses as not proven, and its text crosses as needs_you.unshown_claims",
 	"JobContext.Markdown":         "attachment text is private to worker admission; ordinary job and queue reads carry only title and source",
 	"Item.Stall":                  "service-owned: the watchdog's record of a stalled wait and its manager turns; readers see the wait it becomes (wait.who you, action decide)",
@@ -166,6 +165,12 @@ var Lost = map[string]string{
 	"Item.RouteRefused":   "the service's routing refusal crosses on queue reads as route_refusal",
 	"Item.RepoSetBy":      "who gave the job its repository is the service's own routing input, read where the intake runs; the repository itself crosses as repo",
 	"Item.OverLimit":      "known gap: crosses as over_limit only while the job is queued, which is the only time it means anything; a round trip of any other state loses it",
+	"Item.AuthorAccount":  "the outside account as the source verified it stays with the service, which matches it against confirmed identity links; readers see the member it names as author_handle",
+	"Item.SourceThread":   "service-owned collaboration evidence, read only by the service that counts who worked together (factory.CollaborationAmong)",
+	"Item.JiraJQLMatched": "the routing rules' JQL matches are the service's own routing input, read where the intake runs; the rule that decided crosses as route",
+	"Item.StepMessages":   "a person's step messages cross through the step's conversation route (messages) and reach the runner as step_message signals; the runner reports back receipts",
+	"Stream.HeldBy":       "crosses as held_by_person only while the job is held in the queue, which is the only time it means anything",
+	"Stream.HeldSince":    "crosses as held_by_person.since only while the job is held in the queue",
 	"Item.NeedsAt":        "each store's own clock of when the job's wait on a person began, kept at its writes (factory.NoteWait); it crosses as needs_you.since for a wait with no clock of its own",
 }
 
@@ -747,6 +752,10 @@ func ToItem(j Job) factory.Item {
 	}
 	it.AskedFirstReason = j.AskedFirstReason
 	it.House = cloneHouse(j.HouseRules)
+	if tr := j.TeamRequest; tr != nil {
+		req := tr.TeamRequested
+		it.TeamRequest = &req
+	}
 	it.RunnerTime = slices.Clone(j.RunnerTime)
 	it.PipelineCopy = j.PipelineCopy.Clone()
 	it.BranchPrefix = j.BranchPrefix
@@ -1034,8 +1043,11 @@ func fromClaim(c factory.Claim) Claim {
 		carried := c.Carried
 		out.Carried = &carried
 	}
-	if c.Evidence != "" || c.Medium != "" {
+	if c.Evidence != "" || c.Medium != "" || len(c.Files) > 0 {
 		out.Evidence = &Evidence{Kind: c.Medium, Ref: c.Evidence}
+		for _, f := range c.Files {
+			out.Evidence.Files = append(out.Evidence.Files, EvidenceFile{ID: f.ID, Name: f.Name, Media: f.Media, Size: f.Size, Width: f.Width, Height: f.Height})
+		}
 	}
 	return out
 }
@@ -1047,6 +1059,9 @@ func toClaim(c Claim) factory.Claim {
 	}
 	if c.Evidence != nil {
 		out.Medium, out.Evidence = c.Evidence.Kind, c.Evidence.Ref
+		for _, f := range c.Evidence.Files {
+			out.Files = append(out.Files, factory.ClaimFile{ID: f.ID, Name: f.Name, Media: f.Media, Size: f.Size, Width: f.Width, Height: f.Height})
+		}
 	}
 	return out
 }
@@ -1710,7 +1725,19 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 		Approver:      h.Approver,
 		Pass:          h.Pass,
 		Approvers:     maps.Clone(h.Approvers),
+		StepPass:      maps.Clone(h.StepPass),
+		AtBudget:      h.AtBudget,
+		Merge:         cloneMergeConditions(h.Merge),
 	}
+}
+
+// cloneMergeConditions copies the factory's merge conditions; nil stays nil.
+func cloneMergeConditions(m *factory.MergeConditions) *factory.MergeConditions {
+	if m == nil {
+		return nil
+	}
+	c := *m
+	return &c
 }
 
 // cloneStartRules copies a job's start rules; nil stays nil.
@@ -1801,5 +1828,5 @@ func acceptedPass(a factory.StepAcceptance) *StepPassed {
 	default:
 		return nil
 	}
-	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true}
+	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true, Waived: slices.Clone(a.Waived)}
 }

@@ -620,6 +620,11 @@ type Job struct {
 	// StepMessages advertises, on worker admission only, that this factory
 	// reads a worker's receipts for step messages ([factory.StepMessageReceipt]).
 	StepMessages bool `json:"step_messages,omitempty"`
+	// ClaimFiles advertises, on worker admission only, that this factory
+	// reads claims' evidence files in a worker's report and takes their bytes
+	// at /v1/workers/{lease}/claim-files/{id}. A factory older than it decodes
+	// reports strictly and refuses the whole one that carries them.
+	ClaimFiles bool `json:"claim_files,omitempty"`
 	// RoundModelCosts advertises, on worker admission only, that this factory
 	// reads a step's round_model_costs in a worker's report
 	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes
@@ -1397,6 +1402,9 @@ type StepPassed struct {
 	// than passing its rule; by is who accepted it (hello
 	// factory.step_passed_any).
 	Accepted bool `json:"accepted,omitempty"`
+	// Waived is, on a step taken as it stands, the claims it had not shown:
+	// a proof accepted as is waives them ([factory.StepAcceptance.Waived]).
+	Waived []string `json:"waived,omitempty"`
 }
 
 // Claim is one row of a proof sheet.
@@ -1427,7 +1435,35 @@ type StepRerun struct {
 type Evidence struct {
 	Kind string `json:"kind"`
 	Ref  string `json:"ref"`
+	// Files are the files the evidence produced, kept with the job
+	// ([factory.ClaimFile]); factory.claim_file hands one's bytes over by its
+	// id. Absent for none. Hello factory.claim_files.
+	Files []EvidenceFile `json:"files,omitempty"`
 }
+
+// EvidenceFile is one file a claim's evidence produced. Media is sniffed from
+// its bytes; width and height are an image's, absent when unknown.
+type EvidenceFile struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Media  string `json:"media"`
+	Size   int64  `json:"size"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+// ClaimFileData is one claim file's bytes as a reader is handed them
+// (GET /v1/jobs/{id}/files/{file}); Data is base64 on the wire.
+type ClaimFileData struct {
+	Name  string `json:"name"`
+	Media string `json:"media"`
+	Size  int64  `json:"size"`
+	Data  []byte `json:"data"`
+}
+
+// ClaimFileReadMaxBytes bounds a reader's answer to one claim file: its
+// largest bytes in base64, with room for the rest of the body.
+const ClaimFileReadMaxBytes = (factory.ClaimFileMost+2)/3*4 + 64<<10
 
 // Question kinds the codec gives a question that is not the floor's own
 // [factory.Item.QKind].

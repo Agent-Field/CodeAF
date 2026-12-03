@@ -38,6 +38,13 @@ func pricedServer(t *testing.T) *httptest.Server {
 	return server
 }
 
+// roadOf drops the answering provider, which 352dc719e9 stamps per attempt
+// beside the stated road; these tests pin the stated road itself.
+func roadOf(f BillingFact) BillingFact {
+	f.Provider = ""
+	return f
+}
+
 // billingProbe arms the two doors a billing fact reaches a banker through: the
 // caller's served slot and a billing sink.
 func billingProbe(ctx context.Context) (context.Context, *ServedEndpoint, func() []Billed) {
@@ -72,10 +79,10 @@ func TestABoundDoorBillsItsAnswerAsItsOwnRoad(t *testing.T) {
 	if _, err := client.CompleteWithMessages(ctx, userMessages("hello")); err != nil {
 		t.Fatal(err)
 	}
-	if got := billed(); len(got) != 1 || got[0].Billing != plan || got[0].Cost != 0.02 {
+	if got := billed(); len(got) != 1 || roadOf(got[0].Billing) != plan || got[0].Cost != 0.02 {
 		t.Fatalf("billed = %+v, want one $0.02 answer on %+v", got, plan)
 	}
-	if got := slot.TakeBilling(); got != plan {
+	if got := roadOf(slot.TakeBilling()); got != plan {
 		t.Fatalf("slot billing = %+v, want %+v", got, plan)
 	}
 	if got := slot.TakeBilling(); got != (BillingFact{}) {
@@ -108,10 +115,10 @@ func TestAnOverflowAnswerIsMeteredWhateverTheDoorSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := BillingFact{Kind: BillingMetered, Basis: "overflow:pay-as-you-go"}
-	if got := billed(); len(got) != 1 || got[0].Billing != want {
+	if got := billed(); len(got) != 1 || roadOf(got[0].Billing) != want {
 		t.Fatalf("billed = %+v, want one answer on %+v", got, want)
 	}
-	if got := slot.TakeBilling(); got != want {
+	if got := roadOf(slot.TakeBilling()); got != want {
 		t.Fatalf("slot billing = %+v, want %+v", got, want)
 	}
 }
@@ -157,7 +164,7 @@ func TestALateReceiptKeepsTheRoadItsAttemptWentOutOn(t *testing.T) {
 	client.config.Billing = IncludedDoorFact("openrouter", "plan")
 	releaseOnce.Do(func() { close(releaseReceipt) })
 	result := receiptResult(t, results)
-	if !result.Found || result.Cost != 0.41 || result.Billing != road {
+	if !result.Found || result.Cost != 0.41 || roadOf(result.Billing) != road {
 		t.Fatalf("reconciled = %+v, want the $0.41 receipt on %+v", result, road)
 	}
 }

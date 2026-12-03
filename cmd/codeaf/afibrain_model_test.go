@@ -150,7 +150,7 @@ func TestAfiBrainStatusNamesTheModelItsCallsResolve(t *testing.T) {
 	model := "vendor/brain"
 	o := afiTestOptions(t, nil, afiNoGoogle)
 	o.Model, o.ModelNow = "", func() string { return model }
-	h, err := openAfiHost(o)
+	h, err := startAfiHost(o)
 	if err != nil || h == nil {
 		t.Fatalf("host %v err %v", h, err)
 	}

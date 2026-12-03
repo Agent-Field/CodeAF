@@ -36,6 +36,9 @@ type RouteAnswer struct {
 	Model string    `json:"model,omitempty"`
 	Key   string    `json:"key"`
 	At    time.Time `json:"at"`
+	// USD is what asking cost, when the model said (answers kept before
+	// it was recorded have none).
+	USD float64 `json:"usd,omitempty"`
 }
 
 // Kind is what a floor item is. It is a string and open: an issue, a pull
@@ -477,6 +480,10 @@ type Claim struct {
 	// says so asks the person at once instead of spending another round
 	// ([ProofStall]).
 	CannotShow string `json:",omitempty"`
+	// Files are the files the claim's evidence produced (a screenshot, a log,
+	// a recording), whose bytes the job keeps by their ID ([ReadClaimFile]).
+	// At most [ClaimFilesMost].
+	Files []ClaimFile `json:",omitempty"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN
