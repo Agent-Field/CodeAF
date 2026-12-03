@@ -40,6 +40,42 @@ For anonymous objects the index names their fields; the schema provides their
 full types, optional fields, enums and bounds. Method-specific validation still
 decides which combinations are accepted.
 
+## afi brain methods
+
+Hello `afi.topics` advertises these, and only when the engine hosts a running
+brain: its store opened, it was wired, and the person has not turned it off
+(`CODEAF_AFI_BRAIN=0`). An engine without the feature answers each with
+`unknown_method`. Every method runs in the person's own (`personal`) scope.
+The UI says channel and thread; the brain says collection and case Topic.
+
+| method | params | result |
+|---|---|---|
+| `afi.channels.list` | `{unreadOnly?}` | `{channels: ChannelRow[], quiet, archived, emptyLine?}` |
+| `afi.channel.get` | `{id}` | `{channel, agent?: AgentHeader, threads: ThreadRow[], folded}` |
+| `afi.channel.act` | `{id, rev, act: rename\|mute\|unmute\|seen\|archive, name?, seq?}` | `{channel}` |
+| `afi.channel.draft` | `{sentence}` | `{draft}` (quoted before any model spend) |
+| `afi.channel.create` | `{draft}` | `{channel, automationId}` |
+| `afi.channel.steer` | `{id, text}` | `{channel, change}` |
+| `afi.threads.list` | `{channel?, states?, includeDone?}` | `{threads: ThreadRow[]}` |
+| `afi.thread.get` | `{id}` | `{thread, row, now, posts, asks, history, body}` |
+| `afi.thread.act` | `{id, rev, act: resolve\|dismiss\|move\|seen\|mute\|unmute, channel?, seq?}` | `{thread}` |
+| `afi.thread.reply` | `{id, text}` | `{posts}` |
+| `afi.ask.answer` | `{askId, answer, always?}` | `{thread, receipt?}` |
+| `afi.home.items` | `{afterSeq?, beforeSeq?, limit?}` | `{chatId, items, rows, needsYou}` |
+| `afi.home.send` | `{text, quotedThreadId?}` | `{items}` |
+| `afi.home.whats_new` | `{}` | `{items}` (marks them seen) |
+| `afi.today.threads` | `{}` | `{needsYou, moving, fyi, stillOpen, foldedToday}` |
+| `afi.brain.memory.list` | `{}` | `MemoryView` |
+| `afi.brain.memory.edit` | `{id, value}` | `{fact}` |
+| `afi.brain.memory.forget` | `{id}` | `Empty` |
+| `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, backfill?}` |
+
+A `rev` is the revision the person read; an older one is refused `stale` and
+nothing changes. An unknown id, or one outside the caller's scope, is
+`not_found`. `limit` defaults to 50 and is at most 200. Methods that may run
+a model (`draft`, `steer`, `reply`, `home.send`, `whats_new`) price the call
+before it is sent and count it against the daily limit.
+
 ## agents methods
 
 An engine with hello's `archive_preflight` accepts

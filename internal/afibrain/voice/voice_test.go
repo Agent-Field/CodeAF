@@ -66,7 +66,8 @@ func TestLintRules(t2 *testing.T) {
 		// V4 conclusion first.
 		{"V4 hi", "V4", head(t("Hi Santosh, return moved")), LintContext{}},
 		{"V4 just", "V4", head(t("Just a heads up on the return")), LintContext{}},
-		{"V4 I've", "V4", head(t("I’ve rebooked the return")), LintContext{}},
+		{"V4 first person is fine", "", head(t("I’ve rebooked the return")), LintContext{}},
+		{"V4 opinion is fine", "", head(t("I'd take the earlier return")), LintContext{}},
 		{"V4 here's", "V4", head(t("Here's the return update")), LintContext{}},
 		{"V4 so", "V4", head(t("So, the return moved")), LintContext{}},
 		{"V4 subject first", "", head(t("Return rebooked")), LintContext{}},
