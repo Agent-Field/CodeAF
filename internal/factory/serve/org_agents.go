@@ -37,8 +37,11 @@ var (
 )
 
 func (h *Handler) orgAgentRoutes() {
+	h.route("/v1/agents/{agent}/limits", map[string]http.HandlerFunc{http.MethodGet: h.crewScopeLimit, http.MethodPut: h.crewScopeLimit})
 	h.route("/v1/agents", map[string]http.HandlerFunc{http.MethodGet: h.listOrgAgents, http.MethodPost: h.createOrgAgent})
 	h.route("/v1/agents/{agent}", map[string]http.HandlerFunc{http.MethodPatch: h.patchOrgAgent, http.MethodDelete: h.deleteOrgAgent})
+	h.route("/v1/crews", map[string]http.HandlerFunc{http.MethodGet: h.listOrgCrews})
+	h.route("/v1/crews/{crew}", map[string]http.HandlerFunc{http.MethodGet: h.getOrgCrew})
 	h.route("/v1/agents/{agent}/roster", map[string]http.HandlerFunc{http.MethodPut: h.putOrgAgentRoster})
 	h.route("/v1/workstreams/{id}/agents", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreamAgents})
 	h.route("/v1/workstreams/{id}/agents/{agent}", map[string]http.HandlerFunc{http.MethodPut: h.addWorkstreamAgent, http.MethodDelete: h.removeWorkstreamAgent})
@@ -67,17 +70,23 @@ func linkStands(l factory.WorkstreamAgentLink, a factory.OrgAgent) bool {
 
 func (h *Handler) orgAgentWire(v Viewer, a factory.OrgAgent, all factory.OrgWorkstreams, nameOf func(string) string) api.OrgAgent {
 	owner := factory.NormalizeHandle(a.Owner)
-	out := api.OrgAgent{ID: a.ID, Name: a.Name, Instructions: a.Instructions, Owner: owner, Roster: a.Roster, Team: a.Team,
-		Mine: owner == v.Handle, CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+	out := api.OrgAgent{ID: a.ID, Name: a.Name, Handle: a.Handle, Instructions: a.Instructions, Owner: owner, Roster: a.Roster, Team: a.Team, Crew: a.Helper != "",
+		Mine: owner == v.Handle, Uses: a.Uses, CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 	if name := nameOf(owner); name != owner {
 		out.OwnerName = name
+	}
+	if at, ok := a.UsedAt[v.Handle]; ok && v.Handle != "" {
+		out.UsedAt = at.UTC().Format(time.RFC3339Nano)
+	}
+	if h.serverAgentServed() && h.config.AfiBriefModel != nil {
+		out.Model = h.config.AfiBriefModel()
 	}
 	if out.Mine {
 		for _, ws := range all {
 			if ws.ArchivedAt != nil {
 				continue
 			}
-			for _, l := range ws.Agents {
+			for _, l := range orgProjectAgentLinks(ws, factory.OrgAgents{a.ID: a}) {
 				if l.Agent == a.ID && linkStands(l, a) && v.canSee(ws) {
 					out.Workstreams = append(out.Workstreams, ws.ID)
 				}
@@ -111,6 +120,18 @@ func (h *Handler) listOrgAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	agents, err := h.config.Store.OrgAgents()
 	if h.failed(w, err) {
+		return
+	}
+	if passiveReadOf(r) != nil {
+		out := api.OrgAgentList{Agents: []api.OrgAgent{}}
+		for _, a := range agents {
+			if a.ID == r.URL.Query().Get("ref") && agentSeen(v, a) {
+				out.Agents = append(out.Agents, api.OrgAgent{ID: a.ID, Name: a.Name, Handle: a.Handle, Owner: a.Owner,
+					UpdatedAt: a.UpdatedAt.UTC().Format(time.RFC3339Nano)})
+				break
+			}
+		}
+		h.searchRefWrite(w, out)
 		return
 	}
 	all, err := h.config.Store.Workstreams()
@@ -391,13 +412,17 @@ func (h *Handler) putOrgAgentRoster(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) workstreamAgentRows(ws factory.OrgWorkstream, agents factory.OrgAgents) []api.WorkstreamAgentRow {
 	nameOf := h.personNames()
 	out := []api.WorkstreamAgentRow{}
-	for _, l := range ws.Agents {
+	for _, l := range orgProjectAgentLinks(ws, agents) {
 		a, ok := agents[l.Agent]
 		if !ok || !linkStands(l, a) {
 			continue
 		}
 		owner := factory.NormalizeHandle(a.Owner)
-		row := api.WorkstreamAgentRow{ID: a.ID, Name: a.Name, Kind: "agent", From: "space", Owner: owner, Team: a.Team,
+		kind := "agent"
+		if a.Helper != "" {
+			kind = "crew"
+		}
+		row := api.WorkstreamAgentRow{ID: a.ID, Name: a.Name, Handle: a.Handle, Kind: kind, From: "space", Owner: owner, Team: a.Team,
 			By: factory.NormalizeHandle(l.By), At: l.At.UTC().Format(time.RFC3339Nano)}
 		if factory.NormalizeHandle(l.By) != owner {
 			row.From = "org"
@@ -422,7 +447,17 @@ func (h *Handler) listWorkstreamAgents(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	h.write(w, http.StatusOK, api.WorkstreamAgentList{Agents: h.workstreamAgentRows(ws, agents)})
+	rows := h.workstreamAgentRows(ws, agents)
+	if passiveReadOf(r) != nil {
+		at := slices.IndexFunc(rows, func(a api.WorkstreamAgentRow) bool { return a.ID == r.URL.Query().Get("ref") })
+		out := api.WorkstreamAgentList{Agents: []api.WorkstreamAgentRow{}}
+		if at >= 0 {
+			out.Agents = append(out.Agents, rows[at])
+		}
+		h.searchRefWrite(w, out)
+		return
+	}
+	h.write(w, http.StatusOK, api.WorkstreamAgentList{Agents: rows})
 }
 
 func (h *Handler) addWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
@@ -466,7 +501,7 @@ func (h *Handler) addWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 			return nil, errWorkstreamGone
 		}
 		before = cur
-		for i, l := range cur.Agents {
+		for i, l := range orgProjectAgentLinks(cur, agents) {
 			if l.Agent == a.ID {
 				if linkStands(l, a) {
 					return nil, nil
@@ -477,7 +512,7 @@ func (h *Handler) addWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 				return []string{ws.ID}, nil
 			}
 		}
-		if len(cur.Agents) >= api.WorkstreamAgentsMost {
+		if len(orgProjectAgentLinks(cur, agents)) >= api.WorkstreamAgentsMost {
 			return nil, errWorkstreamAgentsFull
 		}
 		cur.Agents = append(cur.Agents, link)
@@ -519,6 +554,19 @@ func (h *Handler) removeWorkstreamAgent(w http.ResponseWriter, r *http.Request) 
 		h.fail(w, http.StatusForbidden, "only its person, or whoever edits this workstream, takes an agent off it")
 		return
 	}
+	if known && a.CrewProject == ws.ID {
+		agents, err = h.config.Store.EditOrgAgents(func(all factory.OrgAgents) error {
+			if current, exists := all[id]; exists && current.CrewProject == ws.ID {
+				current.CrewProject = ""
+				all[id] = current
+			}
+			return nil
+		})
+		if h.failed(w, err) {
+			return
+		}
+		h.publishWorkstreams(api.EventWorkstreamChanged, v.Handle, &ws, ws)
+	}
 	before := ws
 	saved, err := h.config.Store.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
 		cur, ok := all[ws.ID]
@@ -548,6 +596,10 @@ func (h *Handler) removeWorkstreamAgent(w http.ResponseWriter, r *http.Request) 
 // one ws lists; in a person's space, their own or one on the organization's
 // list.
 func (h *Handler) chatAgent(ws factory.OrgWorkstream, person, id string) (factory.OrgAgent, bool) {
+	policy, err := h.projectTeamResourcePolicy(ws)
+	if err != nil || !policy.Allows("roles", id) {
+		return factory.OrgAgent{}, false
+	}
 	agents, err := h.config.Store.OrgAgents()
 	if err != nil {
 		return factory.OrgAgent{}, false
@@ -559,10 +611,29 @@ func (h *Handler) chatAgent(ws factory.OrgWorkstream, person, id string) (factor
 	if ws.Space {
 		return a, agentUsableBy(person, a)
 	}
-	for _, l := range ws.Agents {
+	for _, l := range orgProjectAgentLinks(ws, agents) {
 		if l.Agent == id && linkStands(l, a) {
 			return a, true
 		}
 	}
 	return a, false
+}
+
+// noteAgentUse counts a chat person started with agent id. The chat is kept
+// already, so a count that cannot be written is let go.
+func (h *Handler) noteAgentUse(id, person string) {
+	at := h.clock().UTC()
+	_, _ = h.config.Store.EditOrgAgents(func(all factory.OrgAgents) error {
+		a, ok := all[id]
+		if !ok {
+			return nil
+		}
+		a.Uses++
+		if a.UsedAt == nil {
+			a.UsedAt = map[string]time.Time{}
+		}
+		a.UsedAt[factory.NormalizeHandle(person)] = at
+		all[id] = a
+		return nil
+	})
 }

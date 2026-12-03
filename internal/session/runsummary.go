@@ -101,6 +101,11 @@ func (a *Agent) RefreshRunSummary(ctx context.Context, rootID string, lastLook t
 		return stored.Summary, had
 	}
 	defer a.runSummaryBusy.Delete(rootID)
+	if !a.beginJournalWork() {
+		closeStore()
+		return stored.Summary, had
+	}
+	defer a.endJournalWork()
 	input := runSummaryInput(family, questions, rootID, lastLook, a.summaryNow(), stored.Summary)
 	closeStore()
 	if crewTaskOf(ctx) == nil {

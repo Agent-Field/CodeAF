@@ -107,10 +107,14 @@ func (b *appBackend) CreateOrder(in appwire.OrderCreate) (appwire.Order, error) 
 	}
 	a := automation.Automation{
 		Title: title, Schedule: s, Action: automation.Action{Do: in.Does},
+		CreatedBy: automation.PersonCreator(),
 		// A WORKSTREAM'S ORDER BELONGS TO NO PROJECT: it runs from this person's
 		// home, and what it makes is said on the workstream's tasks, not in a chat.
 		Workspace: home.Dir(), Workstream: in.Workstream, AnswersIn: automation.ScopeNotHere,
 		Status: automation.StatusProposed, Trust: automation.TrustAsksFirst,
+	}
+	if a.IsMorningBrief() {
+		a.Action.MorningBriefProject = a.Workstream
 	}
 	if in.BudgetPerRunUSD != nil {
 		a.Limits.USD = *in.BudgetPerRunUSD

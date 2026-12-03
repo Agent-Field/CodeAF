@@ -16,6 +16,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
+	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"strings"
 	"time"
@@ -44,6 +47,8 @@ const (
 	CodeUnreachable   = "unreachable"
 	CodeSignedOut     = "signed_out"
 	CodeGitHubExpired = "github_expired"
+	// CodeFactoryNotServing is a local refusal before a Factory write can be sent.
+	CodeFactoryNotServing = "factory_not_serving"
 	// CodeCycle refuses a collections.add that would make a collection hold
 	// itself, at any depth.
 	CodeCycle = "cycle"
@@ -151,9 +156,21 @@ type Error struct {
 	// Detail is the typed account of a refusal that has one: a [CodeTooLarge]
 	// carries what did not fit, by how much and which smaller scope to ask for.
 	Detail any `json:"detail,omitempty"`
+	// cause is the refusal this one was made from, when made in process, so
+	// a caller can still read its type (a stated reason, the crew cap). It
+	// never crosses the wire.
+	cause error
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Unwrap is the refusal the error was made from, or nil.
+func (e *Error) Unwrap() error { return e.cause }
+
+// Because is an [Error] that keeps the refusal it was made from.
+func Because(code, message string, cause error) *Error {
+	return &Error{Code: code, Message: message, cause: cause}
+}
 
 // Errorf builds an [Error] with a formatted sentence.
 func Errorf(code, format string, args ...any) *Error {
@@ -164,12 +181,18 @@ func Errorf(code, format string, args ...any) *Error {
 type Hello struct {
 	// Features are additive request extensions; absent means unsupported.
 	Features []string `json:"features,omitempty"`
+	// featureSet is present while Serve owns Features and can append to it.
+	featureSet map[string]struct{}
 	// Errand is what agents.errand accepts, present with that feature.
-	Errand   *ErrandCaps `json:"errand,omitempty"`
-	Contract int         `json:"contract"`
-	Version  string      `json:"version"`
-	PID      int         `json:"pid"`
-	Home     string      `json:"home"`
+	Errand *ErrandCaps `json:"errand,omitempty"`
+	// Methods is every request method this engine's wire answers, sorted
+	// (FeatureHelloMethods). A method whose capability the engine lacks still
+	// answers, with "unsupported"; Features stays the opt-in signal.
+	Methods  []string `json:"methods,omitempty"`
+	Contract int      `json:"contract"`
+	Version  string   `json:"version"`
+	PID      int      `json:"pid"`
+	Home     string   `json:"home"`
 }
 
 // Agent is one conversation as the app sees it. ID is the conversation's
@@ -207,6 +230,11 @@ type Agent struct {
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
 	// Crews are the crews this agent is a member of, open ones only.
 	Crews []string `json:"crews,omitempty"`
+	// Workstream is the project this conversation is marked as belonging to
+	// (agents.set_workstream), read off its own folder; absent when unmarked
+	// or when this computer holds no folder for it. Hello feature
+	// agents.workstream_row.
+	Workstream string `json:"workstream,omitempty"`
 	// Line is its live one-liner: the step it is on while it works, or the
 	// question it is waiting on.
 	Line string `json:"line,omitempty"`
@@ -271,6 +299,10 @@ const (
 type Task struct {
 	// Retryable is supported by this task road. The actual request still validates admission.
 	Retryable bool `json:"retryable"`
+	// RetriedAs is the task that took this one's work on when the person
+	// retried it (a run row that failed or stopped starts its work again as a
+	// new task); absent until then. Announced by hello feature tasks.retried_as.
+	RetriedAs string `json:"retried_as,omitempty"`
 
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
@@ -302,6 +334,12 @@ type Task struct {
 	// a running task: the phase it is in, the gap it is closing, or what it
 	// is waiting on. It is empty when there is nothing to say.
 	Line string `json:"line,omitempty"`
+	// Waiting is why a task that has not finished is held before it starts, as
+	// a person reads it, with the setting that moves the hold when there is
+	// one ("Waiting for free memory · 900 MiB is free and a task starts with
+	// 1536 MiB (task.min_free_mb)"). Absent when nothing holds it and once the
+	// task has ended. Announced by hello feature tasks.waiting.
+	Waiting string `json:"waiting,omitempty"`
 	// The task as its own conversation (V65, V66): whether the person paused
 	// it, what it waits on and what waits on it, its model, its steps, cost and
 	// clock, who started it, its instructions, and its own tasks.
@@ -344,6 +382,22 @@ type Task struct {
 	Program string `json:"program,omitempty"`
 	Ending  string `json:"ending,omitempty"`
 	Branch  string `json:"branch,omitempty"`
+	// BaseBranch and BaseCommit are the branch the root checkout stood on, and
+	// the commit it named, when the task's branch was cut ("→ main"). They are
+	// read off the task's own record and never guessed from a branch name.
+	// ABSENT IS UNKNOWN: a task from before they were recorded, a plan or run
+	// row, or a task that never cut a branch has neither. Hello feature
+	// tasks.base_branch.
+	BaseBranch string `json:"base_branch,omitempty"`
+	BaseCommit string `json:"base_commit,omitempty"`
+	// Commits is how many commits Branch made since it was cut, on a page
+	// read (hello tasks.branch_facts); absent is unknown. The computer it
+	// runs on is RunsOn (hello tasks.runs_on).
+	Commits *int `json:"commits,omitempty"`
+	// Checks are the checks the task's run ran, on a page read (hello
+	// tasks.checks): label, basis (run re-ran the declared commands; reading
+	// judged from what it saw), outcome, each command's exit, seconds, notes.
+	Checks []TaskCheck `json:"checks,omitempty"`
 	// Worker is who this task's commands act as: the agent's DID with the
 	// task's fragment, `<did>#w<n>`, the value its commands see as
 	// $CODEAF_AGENT_DID. Once the task has ended (done, failed, your_call, or a
@@ -351,6 +405,20 @@ type Task struct {
 	// so whatever an app keeps under it (a writer's lease) is the app's to let
 	// go. Absent when the agent has no DID.
 	Worker string `json:"worker,omitempty"`
+	// RunsOn is the computer the task's work runs on, by name (hello
+	// tasks.runs_on): this computer, a paired computer it was placed on, or
+	// the computer that took it elsewhere. Absent when unknown.
+	RunsOn *TaskRunsOn `json:"runs_on,omitempty"`
+}
+
+// FeatureTasksRunsOn says task rows carry runs_on.
+const FeatureTasksRunsOn = "tasks.runs_on"
+
+// TaskRunsOn names where a task runs. Here says it is this engine's own
+// computer.
+type TaskRunsOn struct {
+	Name string `json:"name"`
+	Here bool   `json:"here,omitempty"`
 }
 
 // TaskSource is [workgraph.TaskSource]: one spelling on both wires.
@@ -417,6 +485,7 @@ type Ask struct {
 	Choices    []AskChoice `json:"choices,omitempty"`
 	ClockUntil *time.Time  `json:"clock_until,omitempty"`
 	Batch      []BatchItem `json:"batch,omitempty"`
+	BatchRev   string      `json:"batch_rev,omitempty"`
 	HoldingUp  []string    `json:"holding_up,omitempty"`
 	// Blocking is whether the engine KNOWS something waits on this ask: true
 	// for a permission (its call is blocked) and for the model's own question
@@ -433,6 +502,10 @@ type Ask struct {
 	Secret *AskSecret `json:"secret,omitempty"`
 	SayWhy bool       `json:"say_why,omitempty"`
 	Later  bool       `json:"later,omitempty"`
+	// Questions are several separate questions the agent asked at once, one
+	// row each, answered together by asks.answer's answers. Absent on an ask
+	// that is one question.
+	Questions []AskItem `json:"questions,omitempty"`
 	// Path is the crews a crew's decision climbed through to the person,
 	// "Backend → Release → you".
 	Path []string `json:"path,omitempty"`
@@ -456,6 +529,26 @@ type Ask struct {
 	// proposal's, a run's), so an ask said again after a restart keeps its
 	// time for unread. It is the engine's own and never on the wire.
 	Asked time.Time `json:"-"`
+}
+
+// AskItem is one of an ask's several questions. AllowOther is always
+// said: true where the person may type an answer nobody suggested. Optional
+// says the person may leave it to the agent.
+type AskItem struct {
+	ID         string          `json:"id"`
+	Question   string          `json:"question"`
+	Options    []AskItemOption `json:"options,omitempty"`
+	AllowOther *bool           `json:"allow_other,omitempty"`
+	Optional   bool            `json:"optional,omitempty"`
+}
+
+// AskItemOption is one suggested answer to an [AskItem], answered by
+// its id. Recommended marks the agent's own pick.
+type AskItemOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 // AskSubject is the thing an ask is about: its kind and the id the app knows
@@ -506,15 +599,31 @@ type EntryLink struct {
 }
 
 type Entry struct {
-	Link *EntryLink `json:"link,omitempty"`
-	Why  string     `json:"why,omitempty"`
+	QuoteOverrun    *provider.QuoteOverrun  `json:"quote_overrun,omitempty"`
+	Picture         *ChatPictureReceipt     `json:"picture,omitempty"`
+	PermissionBatch *PermissionBatchReceipt `json:"permission_batch,omitempty"`
+	// Caveat links an unsuccessful turn receipt to the answer it retained.
+	Caveat *TurnCaveat `json:"caveat,omitempty"`
+	// References are real rows observed and named in this reply.
+	References []replyrefs.Reference `json:"references,omitempty"`
+	// Anchors place what the reply's sentences caused: Text has the reply's
+	// cause markers removed and each anchor's At is the UTF-16 offset in Text
+	// where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	Link    *EntryLink         `json:"link,omitempty"`
+	Why     string             `json:"why,omitempty"`
 
-	RunID string    `json:"run_id,omitempty"`
-	ID    string    `json:"id"`
-	Agent string    `json:"agent"`
-	Turn  uint64    `json:"turn,omitempty"`
-	Kind  string    `json:"kind" enum:"user,answer,tool,receipt,notice,error,update,steer,note,summary,footer"`
-	At    time.Time `json:"at"`
+	RunID string `json:"run_id,omitempty"`
+	ID    string `json:"id"`
+	// MessageSeq is the conversation-search row this entry's message was
+	// posted as: a search.all message hit `chat#seq` names this entry. It is
+	// set only where the record proves the pairing. Hello word
+	// `agents.entry_message_seq`.
+	MessageSeq int64     `json:"message_seq,omitempty"`
+	Agent      string    `json:"agent"`
+	Turn       uint64    `json:"turn,omitempty"`
+	Kind       string    `json:"kind" enum:"user,answer,tool,receipt,notice,error,update,steer,note,summary,footer"`
+	At         time.Time `json:"at"`
 	// Author is who wrote the entry's words: the person, the engine (codeaf's
 	// own words in the conversation — a factory step's opening instructions,
 	// a "[carry on]" nudge, the runner's progress lines, a session note) or
@@ -528,6 +637,11 @@ type Entry struct {
 	// Text is the words of a user, answer, receipt, notice or error entry.
 	Text     string `json:"text,omitempty"`
 	Thinking string `json:"thinking,omitempty"`
+	// ThinkingMS is how long the agent thought before an answer or update, in
+	// milliseconds, as the engine timed its streamed reasoning ("Thinking ·
+	// 14s"). Absent where it did not think, on other kinds, and on messages
+	// recorded before the engine kept it. Hello word `agents.entry_thinking_ms`.
+	ThinkingMS int64 `json:"thinking_ms,omitempty"`
 	// ClientID echoes the id the app sent with the person's message, on that
 	// message's user entry.
 	ClientID string `json:"client_id,omitempty"`
@@ -800,7 +914,11 @@ type Settings struct {
 	TextSize    string `json:"text_size" enum:"small,medium,large"`
 	OpenAtLogin bool   `json:"open_at_login"`
 	DockBadge   bool   `json:"dock_badge"`
-	// The Models rows: the pinned models (⌥⌘1–3), the model checks run on and
+	// FollowFocus says banners follow the computer's Focus (true by default,
+	// as the system does). The desk's notify policy reads it before posting.
+	// Hello settings.follow_focus.
+	FollowFocus bool `json:"follow_focus"`
+	// The Models rows: the pinned models (⌥⌘1–5), the model checks run on and
 	// the one plans are made on (empty follows the default), and the model a
 	// call falls to when its own cannot answer (empty for none).
 	PinnedModels  []string `json:"pinned_models"`
@@ -818,6 +936,9 @@ type Settings struct {
 	// fixes the value, which makes the switch read only; absent is not pinned.
 	RemoteControl         *bool  `json:"remote_control,omitempty"`
 	RemoteControlPinnedBy string `json:"remote_control_pinned_by,omitempty"`
+	// You is the person this engine runs for (hello settings.you); absent
+	// when the computer account names nobody.
+	You *SettingsYou `json:"you,omitempty"`
 }
 
 // SettingsPatch is settings.set's params: only the fields present change. A
@@ -841,6 +962,7 @@ type SettingsPatch struct {
 	TextSize           *string
 	OpenAtLogin        *bool
 	DockBadge          *bool
+	FollowFocus        *bool
 	ChecksModel        *string
 	PlannerModel       *string
 	FallbackModel      *string
@@ -1086,15 +1208,27 @@ type (
 		// ahead of Agent.SpentUSD, saved at turn end, and is omitted when zero
 		// or unknown.
 		SpentUSD *float64 `json:"spent_usd,omitempty"`
+		// Causes are the source items a finished, successful call acted on,
+		// as cause ids such as mail:<message id> ([FeatureAfiResultAnchors]).
+		Causes []string `json:"causes,omitempty"`
 		ToolFacts
 	}
 	TurnDone struct {
-		Agent     string `json:"agent"`
-		Turn      uint64 `json:"turn"`
-		OK        bool   `json:"ok"`
-		Error     string `json:"error,omitempty"`
-		ErrorKind string `json:"error_kind,omitempty"`
-		Status    int    `json:"status,omitempty"`
+		// ClientID is the client_id of the message that started the turn,
+		// absent when it carried none ([FeatureTurnClientID]). A client that
+		// sends a conversation one piece of work under its own id settles that
+		// work by this id when the turn ends, with no turn bookkeeping of its own
+		// and no race with the send's answer.
+		ClientID     string                 `json:"client_id,omitempty"`
+		QuoteOverrun *provider.QuoteOverrun `json:"quote_overrun,omitempty"`
+		Caveat       *TurnCaveat            `json:"caveat,omitempty"`
+		Usage        *TurnUsage             `json:"usage,omitempty"`
+		Agent        string                 `json:"agent"`
+		Turn         uint64                 `json:"turn"`
+		OK           bool                   `json:"ok"`
+		Error        string                 `json:"error,omitempty"`
+		ErrorKind    string                 `json:"error_kind,omitempty"`
+		Status       int                    `json:"status,omitempty"`
 	}
 	AskOpened struct {
 		Ask Ask `json:"ask"`
@@ -1244,6 +1378,11 @@ type CreateAsk struct {
 	// Said is the person's own words for the first message: what its entry and
 	// the record show in place of Text, as agents.send's said does. Absent is Text.
 	Said *string `json:"said,omitempty"`
+	// Reads are the reads of references the first message's words were written
+	// from, as agents.send's reads are (hello agents.create.reads): checked
+	// whole before anything is made, kept on the first entry and the record.
+	// They need a first message, and a hosted conversation refuses them.
+	Reads []MessageRead `json:"reads,omitempty"`
 	// Effort is the new conversation's own thinking rung, set as
 	// agents.set_effort sets it before the first turn runs. Absent (or auto)
 	// leaves the conversation on the scopes above it.
@@ -1257,6 +1396,9 @@ type CreateAsk struct {
 	// ([CheckCreatedBy]).
 	CreatedBy string `json:"created_by,omitempty"`
 }
+
+// FeatureAgentsCreateReads says agents.create takes reads for its first message.
+const FeatureAgentsCreateReads = "agents.create.reads"
 
 // CreatedByPerson is the origin of work the person started themselves.
 const CreatedByPerson = "person"

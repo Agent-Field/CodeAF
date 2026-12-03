@@ -22,6 +22,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"syscall"
 	"unsafe"
@@ -84,10 +86,10 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 	}
 	mode := thisFenceMode()
 	if mode == fenceNone {
-		if f.Require {
-			return ErrFenceRequired
-		}
-		return nil
+		return f.mustConfine()
+	}
+	if len(f.Closed) > 0 && mode != fenceFull {
+		return ErrStoreNeedsFullFence
 	}
 	if _, ok := fenceScope(f, landlockABI()); !ok {
 		// A required fence that cannot keep this chat's local sockets apart from
@@ -110,6 +112,18 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 	cmd.Args = append([]string{helperName, fenceArg, spec, cmd.Path}, cmd.Args...)
 	cmd.Path = "/proc/self/exe"
 	return nil
+}
+
+// storeFenceHere is [StoreFenceEnforceable] on Linux: only the full fence
+// (user namespaces and Landlock) holds a closed store.
+func storeFenceHere() error {
+	switch thisFenceMode() {
+	case fenceFull:
+		return nil
+	case fenceLandlock:
+		return ErrStoreNeedsFullFence
+	}
+	return ErrStoreUnfenced
 }
 
 // writeFenceSpec keeps the helper's spec in a file beside the job's folders and
@@ -173,11 +187,20 @@ func runFenceHelper(specPath, path string, argv []string) int {
 		os.Stderr.WriteString("jail: exec: " + err.Error() + "\n")
 		return 127
 	}
+	// THE WORKING FOLDER IS TAKEN AGAIN ONCE THE FENCE IS BUILT: the command
+	// started in it before the store was covered, and a folder held from
+	// before a mount still reads what the mount covers.
+	cwd, err := os.Getwd()
+	if err != nil {
+		os.Stderr.WriteString("jail: " + err.Error() + "\n")
+		return 126
+	}
 	steps := []func() error{
 		func() error { return unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
 		func() error { return fenceTmp(&f) },
 		func() error { return fenceHide(&f) },
 		func() error { return fenceReadOnly(&f) },
+		func() error { return os.Chdir(cwd) },
 		func() error { return fenceLandlockRules(&f) },
 		dropCaps,
 	}
@@ -216,7 +239,17 @@ func fenceTmp(f *Fence) error {
 // fenceHide covers each hidden path that exists: a folder with an empty
 // unreadable tmpfs, a file or a socket with the unreadable blank file.
 func fenceHide(f *Fence) error {
+	// A CLOSED FOLDER IS COVERED FIRST, with its open entries bound back, so a
+	// hidden path beneath one of them is then covered where it is seen.
+	for _, p := range f.Closed {
+		if err := fenceClose(f, p); err != nil {
+			return errors.New("close " + p + ": " + err.Error())
+		}
+	}
 	for _, p := range append(append([]string(nil), f.Hidden...), f.Sockets...) {
+		if slices.Contains(f.Closed, p) {
+			continue
+		}
 		info, err := os.Stat(p)
 		if err != nil {
 			continue
@@ -231,6 +264,61 @@ func fenceHide(f *Fence) error {
 		}
 	}
 	return nil
+}
+
+// fenceClose covers the closed folder dir with an empty tmpfs and binds each
+// of its open entries back where it was: each is held open first, since the
+// cover hides it, and bound from that handle. The cover is then read-only, so
+// nothing new is written into it. A folder that cannot be covered fails the
+// command; nothing runs with it open.
+func fenceClose(f *Fence, dir string) error {
+	type held struct {
+		path string
+		fd   int
+		dir  bool
+	}
+	var open []held
+	defer func() {
+		for _, h := range open {
+			unix.Close(h.fd)
+		}
+	}()
+	for _, r := range f.Reopened {
+		if !within(r, dir) {
+			continue
+		}
+		info, err := os.Lstat(r)
+		if err != nil {
+			continue
+		}
+		fd, err := unix.Open(r, unix.O_PATH|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		open = append(open, held{r, fd, info.IsDir()})
+	}
+	if err := mountTmpfs(dir, "mode=755"); err != nil {
+		return err
+	}
+	sort.Slice(open, func(i, j int) bool { return len(open[i].path) < len(open[j].path) })
+	for _, h := range open {
+		if err := os.MkdirAll(filepath.Dir(h.path), 0o755); err != nil {
+			return err
+		}
+		if h.dir {
+			if err := os.Mkdir(h.path, 0o755); err != nil && !os.IsExist(err) {
+				return err
+			}
+		} else if file, err := os.OpenFile(h.path, os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+			return err
+		} else {
+			file.Close()
+		}
+		if err := unix.Mount("/proc/self/fd/"+strconv.Itoa(h.fd), h.path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return err
+		}
+	}
+	return unix.Mount("", dir, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, "")
 }
 
 // lockedFlags are the mount flags a user namespace may not drop on a remount,
@@ -427,7 +515,19 @@ func fenceLandlockOnly(f *Fence) error {
 			add(p, readAccess|write)
 		}
 	}
-	for path, access := range rules {
+	// The closed folders win over every grant ([Fence.outsideClosure]); only
+	// listing stays open everywhere, as it always has.
+	granted := map[string]uint64{}
+	for p, access := range rules {
+		if p == "/" {
+			granted[p] |= access
+			continue
+		}
+		for _, q := range f.outsideClosure(p) {
+			granted[q] |= access
+		}
+	}
+	for path, access := range granted {
 		info, err := os.Stat(path)
 		if err != nil {
 			continue

@@ -3,11 +3,18 @@ package serve
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/live"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 func fileNamed(t *testing.T, files []api.WorkstreamFile, name string) api.WorkstreamFile {
@@ -267,5 +274,310 @@ func TestFilesNameTheirPersonOnLegacyAndLaterReads(t *testing.T) {
 		if made.ID != "lena" || made.Name != "Lena Novak" {
 			t.Fatalf("Made by = %+v; want Lena Novak", made)
 		}
+	}
+}
+
+func TestOrganizeFileMovesRequireCurrentRevisionsAndEditAccess(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Source"})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Destination"})
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var first, second api.WorkstreamFile
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "One", URL: "https://example.com/1"}, 201, &first)
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "document", Name: "Two", BodyMD: "Two paragraphs."}, 201, &second)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
+	body := map[string]any{"to": dst.ID, "source_rev": src.Rev, "destination_rev": dst.Rev,
+		"files": []string{first.ID, second.ID}, "revisions": map[string]int{first.ID: first.Rev, second.ID: second.Rev + 1}, "confirmed": true}
+	o.do(t, "santosh", "POST", path+"/organize", -1, body, 412, nil)
+	var unchanged api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &unchanged)
+	if fileNamed(t, unchanged.Files, "One").Rev != first.Rev || fileNamed(t, unchanged.Files, "Two").Rev != second.Rev {
+		t.Fatalf("stale batch moved a file: %+v", unchanged.Files)
+	}
+	body["revisions"] = map[string]int{first.ID: first.Rev, second.ID: second.Rev}
+	o.do(t, "mia", "POST", path+"/organize", -1, body, 404, nil)
+	body["confirmed"] = false
+	var preview api.WorkstreamFiles
+	o.do(t, "santosh", "POST", path+"/organize", -1, body, 200, &preview)
+	if len(preview.Files) != 2 || preview.Files[0].WS != src.ID {
+		t.Fatalf("expected a preview of the source files, got %+v", preview)
+	}
+	body["confirmed"] = true
+	var moved api.WorkstreamFiles
+	o.do(t, "santosh", "POST", path+"/organize", -1, body, 200, &moved)
+	if len(moved.Files) != 2 || moved.Files[0].WS != dst.ID {
+		t.Fatalf("expected two receipts at destination, got %+v", moved)
+	}
+	var project api.Workstream
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &project)
+	if project.Rev <= dst.Rev || !slices.ContainsFunc(project.Pages, func(p factory.WorkstreamPage) bool {
+		return p.ID == second.PageID && p.BodyMD == "Two paragraphs."
+	}) {
+		t.Fatalf("destination revision or document backing was not carried: %+v", project)
+	}
+}
+
+func TestOrganizePrivateChatOutputsResolveOnlyForSourceReaders(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Private", Private: true})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Shared"})
+	edit := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+dst.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &edit, Rev: &dst.Rev}, 200, nil)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &dst)
+	source := "/v1/workstreams/" + src.ID + "/files"
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", source, -1, api.FileNew{Kind: "link", Name: "Private output title", URL: "https://example.com/private-output", FromChat: "private-chat-id"}, 201, &file)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{Files: []string{file.ID}, To: dst.ID},
+		SourceRev: src.Rev, DestinationRev: dst.Rev, Revisions: map[string]int{file.ID: file.Rev}, Confirmed: true}
+	var moved api.OrganizeFilesResult
+	o.do(t, "santosh", "POST", source+"/organize", -1, p, 200, &moved)
+	alias := fileNamed(t, moved.Files, "Chat output")
+	if len(moved.Receipts) != 1 || moved.Receipts[0].SourceFile != file.ID || moved.Receipts[0].File != alias.ID || moved.Receipts[0].Action != "linked" {
+		t.Fatalf("output link receipt = %+v", moved.Receipts)
+	}
+	if alias.FromChat != "" || alias.Target != nil || alias.URL != "" || alias.ID == file.ID {
+		t.Fatalf("private metadata escaped to the destination: %+v", alias)
+	}
+	target := "/v1/workstreams/" + dst.ID + "/files/" + alias.ID + "/output"
+	o.do(t, "abir", "GET", target, -1, nil, 404, nil)
+	var resolved factory.FileTarget
+	o.do(t, "santosh", "GET", target, -1, nil, 200, &resolved)
+	if resolved.WS != src.ID || resolved.File != file.ID {
+		t.Fatalf("output no longer points to the source: %+v", resolved)
+	}
+	var files api.WorkstreamFiles
+	o.do(t, "santosh", "GET", source, -1, nil, 200, &files)
+	if fileNamed(t, files.Files, "Private output title").FromChat != "private-chat-id" {
+		t.Fatal("the private chat output lost its source")
+	}
+}
+
+func TestOrganizeSuggestsAVisibleDestinationWithoutMovingFiles(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Holding", Private: true})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "Billing"})
+	o.create(t, "mia", api.WorkstreamNew{Name: "Billing", Private: true})
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var file api.WorkstreamFile
+	o.do(t, "santosh", "POST", path, -1, api.FileNew{Kind: "link", Name: "Billing plan", URL: "https://example.com/billing"}, 201, &file)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{Files: []string{file.ID}}, SourceRev: src.Rev, Revisions: map[string]int{file.ID: file.Rev}}
+	var preview struct {
+		To             string               `json:"to"`
+		DestinationRev int                  `json:"destination_rev"`
+		USD            float64              `json:"usd"`
+		Files          []api.WorkstreamFile `json:"files"`
+	}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, &preview)
+	if preview.To != dst.ID || preview.DestinationRev != dst.Rev || preview.USD != 0 || len(preview.Files) != 1 || preview.Files[0].WS != src.ID {
+		t.Fatalf("unexpected free preview: %+v", preview)
+	}
+	p.Confirmed = true
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 422, nil)
+}
+
+func TestOrganizeMovesCanvasAndImportedSourceBackingRecords(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Old", Sources: []factory.WorkstreamSource{
+		{ID: "source1", Kind: "url", Ref: "https://example.com/spec", Title: "Source notes"},
+	}})
+	dst := o.create(t, "santosh", api.WorkstreamNew{Name: "New"})
+	const canvas = "cv_demo01234567"
+	legacy, err := json.Marshal(factory.OrgCanvases{canvas: {
+		ID: canvas, Workstream: src.ID, Owner: src.Owner,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.st.Root(), store.CanvasesFile), legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var before api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &before)
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{To: dst.ID}, SourceRev: src.Rev,
+		DestinationRev: dst.Rev, Revisions: map[string]int{}}
+	for _, f := range before.Files {
+		if f.CanvasID == canvas || f.Source == "source1" {
+			p.Files = append(p.Files, f.ID)
+			p.Revisions[f.ID] = f.Rev
+		}
+	}
+	if len(p.Files) != 2 {
+		t.Fatalf("expected two backed files, got %+v", before.Files)
+	}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, nil)
+	p.Confirmed = true
+	var receipt api.OrganizeFilesResult
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, &receipt)
+	if len(receipt.Receipts) != 2 || receipt.Receipts[0].Action != "moved" || receipt.Receipts[1].Action != "moved" {
+		t.Fatalf("expected both moves: %+v", receipt)
+	}
+	var from, to api.Workstream
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &from)
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+dst.ID, -1, nil, 200, &to)
+	if len(from.Sources) != 0 || len(to.Sources) != 1 || to.Sources[0].ID != "source1" {
+		t.Fatalf("source backing did not move: %+v -> %+v", from.Sources, to.Sources)
+	}
+	for _, f := range receipt.Files {
+		if f.Source == "source1" {
+			o.do(t, "santosh", "POST", "/v1/workstreams/"+dst.ID+"/files/move", -1, api.FilesMove{To: src.ID, Files: []string{f.ID}}, 422, nil)
+		}
+	}
+
+	var resource api.OrgResource
+	o.do(t, "santosh", "GET", "/v1/resources/canvas/"+canvas, -1, nil, 200, &resource)
+	if resource.Parent == nil || resource.Parent.ID != dst.ID {
+		t.Fatalf("canvas access did not follow it: %+v", resource)
+	}
+	var after api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &after)
+	for _, f := range after.Files {
+		if f.CanvasID == canvas || f.Source == "source1" {
+			t.Fatalf("a fold resurrected a moved file: %+v", f)
+		}
+	}
+}
+
+func TestOrganizePrivateCanvasKeepsViewerPolicy(t *testing.T) {
+	for _, differentOwner := range []bool{false, true} {
+		name, owner := "same_owner", "santosh"
+		if differentOwner {
+			name, owner = "different_owner", "mia"
+		}
+		t.Run(name, func(t *testing.T) {
+			o := newWSOrg(t)
+			src := o.create(t, "santosh", api.WorkstreamNew{Name: "Source"})
+			dst := o.create(t, owner, api.WorkstreamNew{Name: "Destination"})
+			dstPath := "/v1/workstreams/" + dst.ID
+			viewer := "abir"
+			if differentOwner {
+				viewer = "santosh"
+			}
+			shares := []factory.Share{{Kind: "person", ID: viewer, Role: "edit"}}
+			o.do(t, owner, "PUT", dstPath+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares, Rev: &dst.Rev}, 200, &dst)
+			const canvas = "cv_demo01234567"
+			const file = "fl_" + canvas
+			_, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+				all[canvas] = factory.OrgCanvas{ID: canvas, Workstream: src.ID, Owner: src.Owner, Private: true, PolicyPrivate: true}
+				return true, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "/v1/workstreams/" + src.ID + "/files"
+			var before api.WorkstreamFiles
+			o.do(t, "santosh", "GET", path, -1, nil, 200, &before)
+			at := slices.IndexFunc(before.Files, func(f factory.WorkstreamFile) bool { return f.ID == file })
+			if at < 0 {
+				t.Fatalf("owner cannot see own canvas file: %+v", before)
+			}
+			o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
+			o.do(t, owner, "GET", dstPath, -1, nil, 200, &dst)
+			p := api.OrganizeFiles{FilesMove: api.FilesMove{To: dst.ID, Files: []string{file}},
+				SourceRev: src.Rev, DestinationRev: dst.Rev, Revisions: map[string]int{file: before.Files[at].Rev}}
+			if differentOwner {
+				o.do(t, "santosh", "POST", path+"/organize", -1, p, 403, nil)
+				p.Confirmed = true
+				o.do(t, "santosh", "POST", path+"/organize", -1, p, 403, nil)
+				o.do(t, owner, "GET", "/v1/resources/canvas/"+canvas, -1, nil, 404, nil)
+				return
+			}
+			p.Confirmed = true
+			o.do(t, owner, "POST", path+"/organize", -1, p, 200, nil)
+			var hidden, visible api.WorkstreamFiles
+			o.do(t, viewer, "GET", dstPath+"/files", -1, nil, 200, &hidden)
+			o.do(t, owner, "GET", dstPath+"/files", -1, nil, 200, &visible)
+			hasFile := func(files api.WorkstreamFiles) bool {
+				return slices.ContainsFunc(files.Files, func(f factory.WorkstreamFile) bool { return f.ID == file })
+			}
+			if hasFile(hidden) || !hasFile(visible) {
+				t.Error("file listing did not follow the canvas viewer policy")
+			}
+			title := "Probed"
+			o.do(t, viewer, "PATCH", dstPath+"/files/"+file, before.Files[at].Rev+1, api.FilePatch{Name: &title}, 404, nil)
+			events, _, err := live.Read(o.st.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sawOwnerEvent := false
+			for _, event := range events {
+				var e api.WorkstreamEvent
+				if event.Kind != api.EventWorkstreamChanged || json.Unmarshal(event.Data, &e) != nil || e.ID != dst.ID || e.PartID != file {
+					continue
+				}
+				sees := func(who string) bool {
+					r := httptest.NewRequest("GET", "/v1/events", nil)
+					r.RemoteAddr = "192.0.2.1:1234"
+					r.Header.Set("Authorization", "Bearer "+o.tokens[who])
+					_, ok := o.h.liveForViewer(r, event)
+					return ok
+				}
+				sawOwnerEvent = sawOwnerEvent || sees(owner)
+				if sees(viewer) {
+					t.Error("destination subscriber received the private canvas file event")
+				}
+			}
+			if !sawOwnerEvent {
+				t.Error("canvas owner missed the destination file event")
+			}
+		})
+	}
+}
+
+type advanceFileMoveClock struct {
+	*strings.Reader
+	advance func()
+}
+
+func (r advanceFileMoveClock) Read(p []byte) (int, error) {
+	r.advance()
+	return r.Reader.Read(p)
+}
+
+func TestOrganizeCanvasRechecksDestinationGrantAtCommit(t *testing.T) {
+	o := newWSOrg(t)
+	src := o.create(t, "santosh", api.WorkstreamNew{Name: "Source"})
+	dst := o.create(t, "mia", api.WorkstreamNew{Name: "Destination"})
+	const canvas = "cv_commit01234567"
+	_, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all[canvas] = factory.OrgCanvas{ID: canvas, Workstream: src.ID, Owner: src.Owner}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/workstreams/" + src.ID + "/files"
+	var files api.WorkstreamFiles
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &files)
+	file := fileNamed(t, files.Files, "Canvas")
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+src.ID, -1, nil, 200, &src)
+	expires := o.now.Add(time.Minute)
+	_, err = o.st.AddGrant(acl.Grant{
+		Resource: acl.Resource{Kind: "workstream", ID: dst.ID}, Subject: acl.Subject{Kind: "person", ID: "santosh"},
+		Role: "edit", GrantedBy: acl.Principal{Kind: "person", ID: "mia"}, ExpiresAt: &expires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := api.OrganizeFiles{FilesMove: api.FilesMove{To: dst.ID, Files: []string{file.ID}}, SourceRev: src.Rev,
+		DestinationRev: dst.Rev, Revisions: map[string]int{file.ID: file.Rev}}
+	o.do(t, "santosh", "POST", path+"/organize", -1, p, 200, nil)
+	p.Confirmed = true
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := advanceFileMoveClock{strings.NewReader(string(raw)), func() { o.now = expires.Add(time.Second) }}
+	r := httptest.NewRequest("POST", path+"/organize", body)
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Errorf("expired grant committed move: %d %s", w.Code, w.Body)
+	}
+	got, _, err := o.st.Canvas(canvas)
+	if err != nil || got.Workstream != src.ID {
+		t.Fatalf("canvas moved despite expiry: %+v, %v", got, err)
 	}
 }

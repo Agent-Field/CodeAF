@@ -75,6 +75,8 @@ func enrich(e *Event) {
 			e.Verb = "changed priority"
 		case StopAfterStepChanged:
 			e.Verb = "changed spending stop"
+		case StepReapproved:
+			e.Verb = "approved an acceptance again"
 		case BudgetChanged:
 			e.Verb = "changed budget"
 		case "budget_raised":
@@ -94,7 +96,7 @@ func enrich(e *Event) {
 			e.Verb = "changed runner"
 		case ReposChanged:
 			e.Verb = "connected repo"
-			if strings.HasPrefix(e.Detail, "turned off ") {
+			if strings.HasPrefix(e.Detail, "turned off ") || strings.HasPrefix(e.Detail, "removed ") {
 				e.Verb = "disconnected repo"
 			}
 		case LinkCreated:

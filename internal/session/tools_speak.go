@@ -92,6 +92,10 @@ func (a *Agent) speakTool(client MediaGenerator, defaultModel string) bare.Tool 
 				return rejectToolArguments(ctx, "Invalid arguments: "+refusal), true, nil
 			}
 
+			if err := a.checkUnquotedSideCall(ctx); err != nil {
+				return err.Error(), true, nil
+			}
+
 			// Every failure is a TOOL ERROR and never a Go error, exactly as
 			// generate_image's are: a refused text, an unknown voice and an
 			// expired key are all things the model can act on.

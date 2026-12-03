@@ -74,11 +74,55 @@ func (readOnly) Error() string { return "this source only reads" }
 // Sources is what the seam serves: the connected ones by name, so the surface
 // can say "3 repos on github · chat" and offer `open on github` only where a
 // writing source exists.
+// SourceWeek is a source's UTC week so far, from Monday: how many reads
+// completed, how many entries they listed, how many jobs it filed this week,
+// and how many of those wait on a person now.
+type SourceWeek struct {
+	Start   time.Time `json:"start"`
+	Reads   int       `json:"reads"`
+	Listed  int       `json:"listed"`
+	Jobs    int       `json:"jobs"`
+	Waiting int       `json:"waiting"`
+}
+
+// WeekStart is the UTC Monday that begins at's week.
+func WeekStart(at time.Time) time.Time {
+	y, m, d := at.UTC().Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	return day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
+}
+
+// WeekJobs counts the jobs source filed since start, and how many of them
+// wait on a person now ([WaitsOnPerson]).
+func WeekJobs(items []Item, source string, start time.Time) (jobs, waiting int) {
+	for _, it := range items {
+		from, ok := JobSource(it)
+		if !ok || from.Name != source || it.Created.Before(start) {
+			continue
+		}
+		jobs++
+		if _, yes := WaitsOnPerson(it); yes {
+			waiting++
+		}
+	}
+	return jobs, waiting
+}
+
+// SourceRead is one completed read of a source (store.SourceRead).
+type SourceRead struct {
+	At      time.Time `json:"at"`
+	Count   int       `json:"count"`
+	New     int       `json:"new"`
+	Trouble string    `json:"trouble,omitempty"`
+}
+
 type SourceInfo struct {
 	Name   string
 	Writes bool
 	Repos  []string
 	Polled time.Time
+	// Tried is the last saved completed poll attempt, successful or failed.
+	Tried time.Time
 	// Trouble is what went wrong with the source's last read, in the few
 	// words the facts line says after its name (`not reachable`), or "" when
 	// the last read was good. Polled stays the last GOOD read, so a source in
@@ -98,4 +142,8 @@ type SourceInfo struct {
 	// so a big repository's read says `200 items so far` rather than go
 	// quiet; zero when no read is in flight.
 	Items int
+	// Reads are the source's newest completed reads, newest first.
+	Reads []SourceRead
+	// Week is this UTC week's counts; nil when the source has none.
+	Week *SourceWeek
 }

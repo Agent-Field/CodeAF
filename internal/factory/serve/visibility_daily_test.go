@@ -17,7 +17,7 @@ func TestANarrowedViewSpendsTodayOnly(t *testing.T) {
 		{ID: 2, Repo: "acme/api", Changed: now.AddDate(0, 0, -1), Stream: &factory.Stream{Spent: 5}},
 		{ID: 3, Repo: "acme/web", Changed: now.Add(-time.Hour), Stream: &factory.Stream{Spent: 7}},
 	}}
-	got := narrowView(s, map[string]bool{"acme/api": true})
+	got := narrowView(s, map[string]bool{"acme/api": true}, nil)
 	if len(got.Items) != 2 || got.Daily != 1.5 {
 		t.Fatalf("narrowed daily = %v over %d jobs, want 1.5 (today's job in acme/api only)", got.Daily, len(got.Items))
 	}

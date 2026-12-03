@@ -179,10 +179,22 @@ func (s *Sync) attachRemoteControl(cfg *filesdoor.ServeConfig) {
 			Registry: registry,
 			Budget:   s.budget(),
 			Permit:   readPermit,
-			Host:     s.hostLabel(),
-			Road:     road,
-			Direct:   direct,
-			Clock:    livedoor.RealClock(),
+			// A chat shared to one device by name, read afresh each time;
+			// the router counts it for nothing while remote control is off.
+			ChatPermit: func(device, chat string) pair.Permit {
+				return pair.Permits().ChatFor(identityID, device, chat)
+			},
+			ChatShared: func(device string) (bool, bool) {
+				book := pair.Permits()
+				if !book.ChatShared(identityID, device) {
+					return false, false
+				}
+				return true, book.ChatTypes(identityID, device)
+			},
+			Host:   s.hostLabel(),
+			Road:   road,
+			Direct: direct,
+			Clock:  livedoor.RealClock(),
 			// A VIEW THAT ENDS BECAUSE THE SWITCH IS OFF SAYS SO. The permit read
 			// above answers "no watching" for it, and a viewer told that its permit
 			// changed would read a computer that changed what it allows, not one

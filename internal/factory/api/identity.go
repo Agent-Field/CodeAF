@@ -31,6 +31,8 @@ type Me struct {
 	Operator  bool     `json:"operator"`
 	Runners   []Runner `json:"runners"`
 	SessionID string   `json:"session_id"`
+	// RunnerSessionBinding means a runner may attach with this session as its authority.
+	RunnerSessionBinding bool `json:"runner_session_binding,omitempty"`
 	// GitHubSignedIn is asserted only by the serving factory, and only when the
 	// authenticated credential carries a GitHub-verified profile; a password
 	// or passkey person is false, and SignInKind says they signed in. A session_ or
@@ -103,8 +105,11 @@ type Members struct {
 
 // Session is one sign-in of the caller. Device is the label captured then.
 type Session struct {
-	ID       string    `json:"id"`
-	Device   string    `json:"device"`
+	ID     string `json:"id"`
+	Device string `json:"device"`
+	// OS is the operating system the device label names (macos, windows,
+	// linux, ios, android, chromeos), or absent when it does not say.
+	OS       string    `json:"os,omitempty"`
 	Created  time.Time `json:"created"`
 	LastSeen time.Time `json:"last_seen"`
 	Current  bool      `json:"current"`

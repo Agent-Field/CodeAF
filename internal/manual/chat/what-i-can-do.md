@@ -1422,6 +1422,9 @@ sharing records the new version; content hashes decide, not timestamps.
 - **The file must be inside this conversation's folders** — the project, or the
   conversation's own work and artifacts folders. A file outside them, a folder, or a file
   reached through a link is refused and nothing is recorded.
+- **A local task worker can share its result directly.** The deliverable records
+  the task and the publication step. A previewable file carries those same
+  details in its media source.
 - **A task's file is copied** into the conversation's own artifacts folder when it lives
   only in the task's tree, so it can still be opened after that tree is gone. The original
   is never changed or moved, and the record names it as the original.

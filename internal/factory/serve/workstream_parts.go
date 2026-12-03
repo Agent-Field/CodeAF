@@ -144,11 +144,15 @@ func (h *Handler) ifMatch(w http.ResponseWriter, r *http.Request) (int, bool) {
 
 // publishWorkstreamPart records one change to one part of ws, heard by
 // everyone who can see the workstream.
-func (h *Handler) publishWorkstreamPart(ws factory.OrgWorkstream, part, partID, by string, rev int, deleted bool) {
+func (h *Handler) publishWorkstreamPart(ws factory.OrgWorkstream, part, partID, by string, rev int, deleted bool) error {
+	return h.publishWorkstreamPartTo(ws, part, partID, by, rev, deleted, nil)
+}
+
+func (h *Handler) publishWorkstreamPartTo(ws factory.OrgWorkstream, part, partID, by string, rev int, deleted bool, canvasAudience *itemAudience) error {
 	e := workstreamLive{WorkstreamEvent: api.WorkstreamEvent{
 		Kind: api.EventWorkstreamChanged, ID: ws.ID, Part: part, PartID: partID, By: by, Rev: rev, Deleted: deleted,
-	}, itemAudience: h.audienceOf(workstreamItem(ws))}
-	_ = live.Append(h.eventRoot(), live.New(api.EventWorkstreamChanged, 0, e))
+	}, itemAudience: h.audienceOf(workstreamItem(ws)), CanvasAudience: canvasAudience}
+	return live.Append(h.eventRoot(), live.New(api.EventWorkstreamChanged, 0, e))
 }
 
 // ── pages: place, title, kind ──
@@ -715,7 +719,7 @@ func (h *Handler) jobOf(w http.ResponseWriter, r *http.Request) (int, bool) {
 		return 0, false
 	}
 	it, err := h.config.Store.Get(n)
-	if err != nil || !h.repoVisible(r, itemRepo(it)) || !h.jobVisible(r, it) {
+	if err != nil || !h.jobReadable(r, it) {
 		h.fail(w, http.StatusNotFound, "job not found")
 		return 0, false
 	}

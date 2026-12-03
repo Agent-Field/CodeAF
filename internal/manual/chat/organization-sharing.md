@@ -47,6 +47,15 @@ A person with at least **view** on a chat, Afi's pane or a task's working conver
 
 Reading changes nothing: it does not mark the chat as touched, start its agent, or leave a line on the organization's record. When a grant is removed, runs out, or the chat is moved somewhere the person does not reach, the next read is refused. A role that holds steer or run does not give a talk door in this version for a chat in a workstream: steering someone else's chat there is not built. A chat that runs on the organization's own server (a hosted chat) is the one place it is: a person with steer can interrupt and steer it, one with answer can answer its questions, and one with run (the `edit` and `full` roles) can send messages and run commands in it as its owner, with the owner's GitHub identity and files; approving, settings and files stay the owner's unless the organization's policy lets people who answer approve. See *what can someone I shared my hosted chat with do*.
 
+## Share a read-only copy of an Afi conversation
+
+The owner can share a fixed copy of an organization chat or Afi pane with one
+organization member. The copy contains the retained messages between the
+person and Afi at the time of sharing. The member opens the copy by its share
+ID. Later messages stay in the original conversation. The owner can revoke
+the copy. The server checks membership and the sharing policy when someone
+opens it.
+
 ## Moving a chat between My space and a workstream — move is not share
 
 A **move** changes where a chat lives, and so who can reach it; a **share** only adds or removes people. A chat's lines are kept under its workstream and its person, so a move relocates that folder: the chat keeps every line and is listed in its new place, and the old place no longer has it.
@@ -54,6 +63,8 @@ A **move** changes where a chat lives, and so who can reach it; a **share** only
 By default only the person whose chat it is can move it (the operator can let people with manage permission do it too, see "Who may move a chat"), to a workstream they can edit or to their own My space; another person's space is never an option. Moving a chat to where it already is is refused with "it is already there". A chat that is answering a message cannot move: "stop it or wait for it to finish, then move it". Moving into My space makes it private again and drops the grants that were on it; the move says which ones. Moving into a workstream keeps its privacy and its grants. From then on the destination's rules apply: its budget pays for the chat's next messages, and a chat whose named agent the destination does not list still reads but takes no more messages ("start a new chat"). A move tells everyone who could see the chat before or after it, once. A chat moved into a shared workstream is as private as it was, so it appears in the workstream people's list only for those it has been shared with, as "Are chats private by default" says; what was said stays its owner's, apart from the read-only transcript of anyone it is shared with.
 
 Pages and files do not move this way: they keep **Move to workstream…** (see "Moving a document from My space into a workstream"). Afi's pane and a task's working conversation belong to their workstream and cannot be moved.
+
+**Make this a project** creates a project and moves your chat into it. The conversation stays yours, and the work it makes there is shared under the new project's rules. Existing files and tasks stay where they were made. If the chat uses a named agent, you must have permission to share that agent into the new project.
 
 ## Who may move a chat — the owner by default, and the policy setting that lets people with manage do it too
 
@@ -70,3 +81,10 @@ A grant can end on a date. From that moment it grants nothing, whether or not an
 ## Afi's pane and a task's working conversation as sessions — which can be shared
 
 Afi's pane (your one conversation with a workstream's agent) and a task's working conversation are listed beside chats as **sessions**. They behave exactly as before: your pane is private to you, a task's conversation is read by everyone who can see its workstream, and who may talk to either is unchanged. Being listed lets a grant name them. A pane is shared like a chat (read only, by the rules above). A task's conversation is already read by everyone who can see its workstream; a grant on it adds a reader from elsewhere in the organization. Neither moves between workstreams.
+
+## Copies you shared and revoked
+
+The share list shows the copies you made on this organization connection,
+including copies uploaded from your computer. A revoked copy keeps its
+recipient, title and dates in your list. The messages in the copy are removed
+and its link closes. Copies revoked before the list was added may be missing.

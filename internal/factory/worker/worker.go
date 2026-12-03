@@ -12,6 +12,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
@@ -229,6 +230,7 @@ func (o Options) slot(ctx context.Context, slot int) {
 			continue
 		}
 		attach := o.Attach
+		attach.Slot = slot + 1
 		if o.Needs != nil {
 			attach.Needs = o.Needs()
 		}
@@ -252,7 +254,7 @@ func (o Options) slot(ctx context.Context, slot int) {
 		o.recoverRetained(ctx, w)
 		o.releaseHandBacks(ctx, w)
 		began := time.Now()
-		pulled, ok, err := w.Pull(ctx)
+		pulled, ok, err := w.PullQuotedRetry(ctx)
 		switch {
 		case errors.Is(err, client.ErrNotAttached):
 			o.forget(slot, w)
@@ -320,12 +322,13 @@ func backoff(d time.Duration) time.Duration {
 
 // job is one leased job on this machine.
 type job struct {
-	o      Options
-	w      *client.WorkerClient
-	admits api.ReportAdmits
-	lease  string
-	id     int
-	sent   factory.Item // the mirror as last reported
+	threadOnly bool
+	o          Options
+	w          *client.WorkerClient
+	admits     api.ReportAdmits
+	lease      string
+	id         int
+	sent       factory.Item // the mirror as last reported
 
 	mu            sync.Mutex
 	replying      bool
@@ -335,6 +338,16 @@ type job struct {
 	signalPending map[string]bool
 	acknowledged  map[string]bool
 	thread        []factory.Message
+	// conversed is each step round whose conversation the factory
+	// acknowledged on this lease, or that had none to send
+	// ([job.owedConversations]); moreConversations says rounds are still owed.
+	conversed         map[string]bool
+	moreConversations bool
+	// stepReceipts are the step messages this lease handed to the runner and
+	// not yet reported; stepSettled those a factory acknowledged
+	// ([job.stepMessage]). Both are guarded by mu.
+	stepReceipts  map[string]factory.StepMessageReceipt
+	stepSettled   map[string]bool
 	pending       *pendingDelivery
 	blocked       string
 	withdrawn     bool
@@ -349,6 +362,11 @@ type job struct {
 	spendBaseline float64
 	// quiet is the last flush that found nothing to send ([quietFlush]).
 	quiet quietFlush
+	// handedOver are the claim files this lease handed the factory, and
+	// handOverTries the failed tries of those not yet handed over
+	// ([job.handOverClaimFiles]). Both are the flush's own.
+	handedOver    map[string]bool
+	handOverTries map[string]int
 }
 
 var admissionRetryWindow = factory.RecoveryWindow
@@ -362,7 +380,7 @@ func (o Options) work(ctx context.Context, w *client.WorkerClient, pulled api.Wo
 	defer o.cap.releaseJob(it.ID)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	j := &job{admits: pulled.Job.ReportAdmits(), o: o, w: w, lease: pulled.Lease.ID, id: it.ID, expiresAt: pulled.Lease.ExpiresAt, accepted: map[string]bool{}, acknowledged: map[string]bool{}}
+	j := &job{threadOnly: pulled.Lease.ThreadOnly, admits: pulled.Job.ReportAdmits(), o: o, w: w, lease: pulled.Lease.ID, id: it.ID, expiresAt: pulled.Lease.ExpiresAt, accepted: map[string]bool{}, acknowledged: map[string]bool{}}
 	defer j.clearMirror()
 	defer j.keepLocal(api.WorkerLease{Job: it.ID})
 	pulledTalk, pulledNotes := it.Talk, it.Notes
@@ -385,11 +403,14 @@ func (o Options) work(ctx context.Context, w *client.WorkerClient, pulled api.Wo
 		// carry that failed keeps the hold until it runs out, and the
 		// factory offers the job again; one that worked lets go at once
 		// unless a reply is waiting.
-		if o.CarryStop != nil && factory.StoppedByPerson(it) && factory.AgentFieldAnyRunLive(it) {
+		if pulled.Lease.StopOnly && o.CarryStop == nil {
+			return
+		}
+		if o.CarryStop != nil && (pulled.Lease.StopOnly || factory.StoppedByPerson(it) && factory.AgentFieldAnyRunLive(it)) {
 			if err := o.CarryStop(ctx, it); err != nil {
 				return
 			}
-			if !pendingReply(it) {
+			if pulled.Lease.StopOnly || !pendingReply(it) {
 				_ = w.Done(ctx, j.lease, api.WorkerDone{})
 				return
 			}
@@ -732,7 +753,7 @@ func (j *job) flush(ctx context.Context) bool {
 	// the two leaves the newer document under the older stamp and the next
 	// flush reads it again ([quietFlush]).
 	stamp, stampErr := j.o.Mirror.Stamp(j.id)
-	if stampErr == nil && j.quiet.holds(stamp, j.now()) && !j.owesDelivery() {
+	if stampErr == nil && j.quiet.holds(stamp, j.now()) && !j.owesDelivery() && !j.moreConversations && len(j.owedStepReceipts()) == 0 {
 		return true
 	}
 	j.quiet = quietFlush{}
@@ -752,6 +773,11 @@ func (j *job) flush(ctx context.Context) bool {
 		return true
 	}
 	report, ok := run.Diff(j.sent, cur)
+	if j.threadOnly && cur.ModelQuote != nil {
+		// Only the cumulative quote receipt can settle spending on this lease.
+		report.Cost, report.Models = 0, nil
+		ok = !reflect.DeepEqual(report, factory.RunReport{})
+	}
 	var messages []factory.Message
 	for _, m := range factorythread.Read(cur.Talk) {
 		if m.From == "manager" {
@@ -779,6 +805,13 @@ func (j *job) flush(ctx context.Context) bool {
 	}
 	j.mu.Unlock()
 	ok = ok || len(report.Delivered) > 0
+	var conversed []string
+	report.Conversations, conversed, j.moreConversations = j.owedConversations(cur)
+	ok = ok || len(report.Conversations) > 0
+	if j.admits.StepMessages {
+		report.StepMessages = j.owedStepReceipts()
+	}
+	ok = ok || len(report.StepMessages) > 0
 	if !ok {
 		if stampErr == nil {
 			j.quiet = quietFlush{mirror: stamp, talk: cur.Talk, thread: factorythread.VersionOf(cur.Talk), at: j.now()}
@@ -794,10 +827,21 @@ func (j *job) flush(ctx context.Context) bool {
 		}
 		report.QuestionKind = cur.QKind
 	}
+	if j.admits.ClaimFiles {
+		if lost, later := j.handOverClaimFiles(ctx, &report); lost {
+			return false
+		} else if later {
+			return true
+		}
+	}
 	pending, err := j.prepareDelivery(cur, report)
 	if err != nil {
 		j.blockDelivery("Results could not be retained locally; work stopped before sending them.")
 		return j.reportBlocked(ctx)
+	}
+	pending.Conversations = conversed
+	for _, r := range report.StepMessages {
+		pending.StepMessages = append(pending.StepMessages, r.ID)
 	}
 	j.pending = pending
 	return j.sendPending(ctx)
@@ -951,6 +995,8 @@ func (j *job) signals(ctx context.Context, signals []api.WorkerSignal) bool {
 			effectErr = r.Steer(j.id, s.Words)
 		case lease.SignalTask:
 			effectErr = r.Task(j.id, s.ID, s.Words, s.By)
+		case lease.SignalStepMessage:
+			effectErr = j.stepMessage(s.ID, s.Step, s.Words)
 		case lease.SignalAgentField:
 			// A PERSON ANSWERED THE RUN'S PAUSE ON THE FACTORY. This runner
 			// started the run, so it carries the answer to the control plane;

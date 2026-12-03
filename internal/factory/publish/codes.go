@@ -21,6 +21,9 @@ var ErrCommitChanged = errors.New("job changed since approval; approve again")
 const (
 	CodePushRejected     = "push_rejected"
 	CodeBranchNamesTaken = "branch_names_taken"
+	// CodeConflictsWithDefault is an approved head that would conflict with
+	// the remote default branch's current head: nothing is pushed.
+	CodeConflictsWithDefault = "conflicts_with_default"
 	// CodeGitHubNotConnected is a publish from a computer with no GitHub
 	// connection, and CodeGitHubOtherAccount one whose connection is not the
 	// job's person. NEITHER IS A MISSING WRITE ACCESS: telling someone to ask
@@ -43,6 +46,7 @@ var codes = []Code{
 	{CodeGitHubNotConnected, "Connect GitHub to publish: connect it in Settings › Connectors on the computer that ran this job, then Retry publishing."},
 	{CodeGitHubOtherAccount, "Connect GitHub to publish: that computer is connected to GitHub as someone else. Connect GitHub as the job's person in Settings › Connectors there, or have a teammate who signs in with GitHub take the job, then Retry publishing."},
 	{CodePushRejected, "This pull request's branch moved on GitHub, and nothing was overwritten. Follow PR reads what landed there; approve again after that."},
+	{CodeConflictsWithDefault, "This job's branch conflicts with the default branch on GitHub, and nothing was published. Send it back to rebase onto the default branch, then approve again."},
 	{CodeBranchNamesTaken, "This job's branch name and its spare names on GitHub hold other commits, and nothing was overwritten. Delete a branch nobody needs, then Retry publishing."},
 	{"pr_create_forbidden", "Open the PR yourself from the branch; this account cannot open PRs here."},
 	{"repo_archived", "The repo is archived. Cancel job."},

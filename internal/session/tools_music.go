@@ -151,6 +151,10 @@ func (a *Agent) generateMusicTool(client MediaGenerator, defaultModel string) ba
 				return rejectToolArguments(callCtx, "Invalid arguments: "+refusal), true, nil
 			}
 
+			if err := a.checkUnquotedSideCall(callCtx); err != nil {
+				return err.Error(), true, nil
+			}
+
 			started, ctx, err := a.jobs.startRender(musicLabel, prompt)
 			if err != nil {
 				return "Could not start the compose: " + err.Error(), true, nil

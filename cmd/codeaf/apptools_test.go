@@ -217,3 +217,44 @@ func TestAppToolRowsCarryTheMediaAttemptFact(t *testing.T) {
 		t.Fatalf("reopened history facts = %+v", facts)
 	}
 }
+
+// A COMMAND THAT WROTE A CANVAS SAYS WHICH ONE: the canvas tool answers every
+// write with the seq it stored and the canvas's link, so a run whose output
+// carries that answer names the canvas and frame it changed, on its end row and
+// on its history row. A read (no seq, or no link), a failed run and a link the
+// command merely printed without a seq name nothing.
+func TestAppToolRowsCarryTheCanvasesACommandWrote(t *testing.T) {
+	exit := 1
+	conv := &fakeConversation{script: []session.Event{
+		{Kind: session.EventToolBegin, CallID: "w1", Tool: "bash", Args: `{"command":"canvas cells set \"$CV\" \"$SH\" --json '{\"B3\":\"150\"}'"}`},
+		{Kind: session.EventToolEnd, CallID: "w1", Tool: "bash", Output: `{"link":"workaf://canvas/cv_road#f_sheet","seq":42,"values":{"B3":150}}`},
+		{Kind: session.EventToolBegin, CallID: "r1", Tool: "bash", Args: `{"command":"canvas show cv_road"}`},
+		{Kind: session.EventToolEnd, CallID: "r1", Tool: "bash", Output: `{"id":"cv_road","seq":42,"title":"Roadmap","tree":[]}` + "\n" + `{"link":"workaf://canvas/cv_road","rows":[]}`},
+		{Kind: session.EventToolBegin, CallID: "f1", Tool: "bash", Args: `{"command":"canvas cells set cv_road f_sheet --json '{}'"}`},
+		{Kind: session.EventToolFailed, CallID: "f1", Tool: "bash", Output: `{"link":"workaf://canvas/cv_road#f_sheet","seq":43}`, Exit: &exit, ToolInvoked: true},
+		{Kind: session.EventTurnDone},
+	}}
+	backend, rec, agent := workBackend(t, conv)
+	if _, err := backend.Send(agent.ID, "update the roadmap", ""); err != nil {
+		t.Fatal(err)
+	}
+	wrote := toolRow(rec, t, func(row appwire.TurnTool) bool { return row.Call == "w1" && row.Phase == appwire.PhaseEnd })
+	if len(wrote.Canvases) != 1 || wrote.Canvases[0] != (appwire.CanvasWrite{Canvas: "cv_road", Frame: "f_sheet"}) {
+		t.Fatalf("the write's row names %+v", wrote.Canvases)
+	}
+	read := toolRow(rec, t, func(row appwire.TurnTool) bool { return row.Call == "r1" && row.Phase == appwire.PhaseEnd })
+	if len(read.Canvases) != 0 {
+		t.Fatalf("a read named a write: %+v", read.Canvases)
+	}
+	failed := toolRow(rec, t, func(row appwire.TurnTool) bool { return row.Call == "f1" && row.Phase == appwire.PhaseEnd })
+	if len(failed.Canvases) != 0 {
+		t.Fatalf("a failed run named a write: %+v", failed.Canvases)
+	}
+	a, _ := backend.find(agent.ID)
+	reopened := backend.appEntryFacts(a, session.DisplayEntry{Tool: "bash", CallID: "old-w", Answered: true,
+		Args:   `{"command":"canvas text set cv_doc f_intro"}`,
+		Output: "noise\n" + `{"seq":7,"link":"workaf://canvas/cv_doc#f_intro"}`})
+	if len(reopened.Canvases) != 1 || reopened.Canvases[0] != (appwire.CanvasWrite{Canvas: "cv_doc", Frame: "f_intro"}) {
+		t.Fatalf("the history row names %+v", reopened.Canvases)
+	}
+}

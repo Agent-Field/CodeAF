@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,25 +11,45 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 )
 
-// CanvasesFile keeps who owns and who may see each organization canvas
-// ([factory.OrgCanvas]). The canvases themselves are canvas-core directories
-// under [Store.CanvasRoot]. It is not a number, so [Store.List] never reads it
-// as a job.
+// CanvasesFile is the legacy organization canvas index, read until the first
+// write. Canvas-core keeps the actual canvas data in CanvasRoot.
 const CanvasesFile = "factory-canvases.json"
 
-// canvasesLock serializes every change to [CanvasesFile] across processes.
-const canvasesLock = "factory-canvases.lock"
+const canvasesSchema = `CREATE TABLE IF NOT EXISTS canvas_index (
+	singleton INTEGER PRIMARY KEY CHECK (singleton = 1), doc TEXT NOT NULL
+);`
 
-// CanvasRoot is the folder holding one canvas-core directory per
-// organization canvas.
 func (st *Store) CanvasRoot() string {
 	return filepath.Join(st.root, "canvases")
 }
 
-// Canvases are every organization canvas this server keeps. A FILE THAT
-// CANNOT BE READ IS AN ERROR, NOT AN EMPTY SET, so the next save never writes
-// an empty index over every canvas.
+// Canvases returns the index. A file or row that cannot be read is an
+// error, so an edit can never replace a damaged index with an empty one.
 func (st *Store) Canvases() (factory.OrgCanvases, error) {
+	note("Canvases")
+	db, err := st.wsDB(false)
+	if err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return st.legacyCanvases()
+	}
+	return st.readCanvases(db)
+}
+
+func (st *Store) readCanvases(q interface{ QueryRow(string, ...any) *sql.Row }) (factory.OrgCanvases, error) {
+	var raw []byte
+	err := q.QueryRow("SELECT doc FROM canvas_index WHERE singleton=1").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st.legacyCanvases()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeCanvases(raw)
+}
+
+func (st *Store) legacyCanvases() (factory.OrgCanvases, error) {
 	raw, err := os.ReadFile(filepath.Join(st.root, CanvasesFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return factory.OrgCanvases{}, nil
@@ -36,7 +57,11 @@ func (st *Store) Canvases() (factory.OrgCanvases, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out factory.OrgCanvases
+	return decodeCanvases(raw)
+}
+
+func decodeCanvases(raw []byte) (factory.OrgCanvases, error) {
+	out := factory.OrgCanvases{}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, errors.New("the organization's canvases cannot be read")
 	}
@@ -46,58 +71,27 @@ func (st *Store) Canvases() (factory.OrgCanvases, error) {
 	return out, nil
 }
 
-// Canvas is one canvas's record, and false when the server keeps none by id.
-func (st *Store) Canvas(id string) (factory.OrgCanvas, bool, error) {
-	all, err := st.Canvases()
-	if err != nil {
-		return factory.OrgCanvas{}, false, err
-	}
-	c, ok := all[id]
-	return c, ok, nil
-}
-
-// EditCanvases changes the canvas records in one save under a cross-process
-// lock and answers them as saved. An error from edit writes nothing; edit
-// answering false changed nothing and writes nothing.
-func (st *Store) EditCanvases(edit func(all factory.OrgCanvases) (bool, error)) (factory.OrgCanvases, error) {
-	return st.editCanvases(edit, st.saveCanvases)
-}
-
-func (st *Store) saveCanvases(all factory.OrgCanvases) error {
+func putCanvases(tx *sql.Tx, all factory.OrgCanvases) error {
 	raw, err := json.Marshal(all)
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(st.root, CanvasesFile), append(raw, '\n'))
-}
-
-// RegisterCanvas keeps the canvas index and its registration under the same locks.
-func (st *Store) RegisterCanvas(c factory.OrgCanvas, row Resource, grant *acl.Grant, rev int) error {
-	_, err := st.editCanvases(func(all factory.OrgCanvases) (bool, error) {
-		all[c.ID] = c
-		return true, nil
-	}, func(all factory.OrgCanvases) error {
-		written := false
-		err := st.RegisterResource(row, grant, rev, func() error {
-			if err := st.saveCanvases(all); err != nil {
-				return err
-			}
-			written = true
-			return nil
-		})
-		if err != nil && written {
-			delete(all, c.ID)
-			return errors.Join(err, st.saveCanvases(all))
-		}
-		return err
-	})
+	_, err = tx.Exec(`INSERT INTO canvas_index (singleton,doc) VALUES (1,?)
+		ON CONFLICT(singleton) DO UPDATE SET doc=excluded.doc`, string(raw))
 	return err
 }
 
-func (st *Store) editCanvases(edit func(factory.OrgCanvases) (bool, error), save func(factory.OrgCanvases) error) (factory.OrgCanvases, error) {
+func (st *Store) Canvas(id string) (factory.OrgCanvas, bool, error) {
+	all, err := st.Canvases()
+	c, ok := all[id]
+	return c, ok, err
+}
+
+// EditCanvases changes the index and removed registrations in one transaction.
+func (st *Store) EditCanvases(edit func(factory.OrgCanvases) (bool, error)) (factory.OrgCanvases, error) {
 	var out factory.OrgCanvases
-	err := st.underLock(filepath.Join(st.root, canvasesLock), func() error {
-		all, err := st.Canvases()
+	err := st.wsTx(func(tx *sql.Tx) error {
+		all, err := st.readCanvases(tx)
 		if err != nil {
 			return err
 		}
@@ -116,12 +110,27 @@ func (st *Store) editCanvases(edit func(factory.OrgCanvases) (bool, error), save
 		for id, private := range before {
 			canvas, kept := all[id]
 			if !kept || canvas.Private && !private {
-				if err := st.DeleteResource("canvas", id); err != nil {
+				if err := deleteResource(tx, "canvas", id); err != nil {
 					return err
 				}
 			}
 		}
-		return save(all)
+		return putCanvases(tx, all)
 	})
 	return out, err
+}
+
+// RegisterCanvas keeps the canvas index and its registration in one commit.
+func (st *Store) RegisterCanvas(c factory.OrgCanvas, row Resource, grant *acl.Grant, rev int) error {
+	return st.wsTx(func(tx *sql.Tx) error {
+		all, err := st.readCanvases(tx)
+		if err != nil {
+			return err
+		}
+		if err := st.writeRegisteredResource(tx, row, false, grant, &rev); err != nil {
+			return err
+		}
+		all[c.ID] = c
+		return putCanvases(tx, all)
+	})
 }

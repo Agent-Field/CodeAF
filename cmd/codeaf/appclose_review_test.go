@@ -335,3 +335,21 @@ func TestAppCloseTaskLocalHoldDoesNotKeepAbandonedIndexRunning(t *testing.T) {
 		t.Fatalf("abandoned index task=%+v,%v", rows, err)
 	}
 }
+
+func TestAppTaskListKeepsRecordedStopFromIndex(t *testing.T) {
+	r := newCloseRig(t, session.PresenceIdle, time.Minute)
+	raw, err := json.Marshal(session.TaskIndexEntry{
+		ID: "99", SessionID: r.id, Title: "Stopped work",
+		Status: "failed", Ending: session.TaskEndingStopped,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(session.TaskIndexPath(r.file), append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := r.b.ListTasks(r.id)
+	if err != nil || len(rows) != 1 || rows[0].Ending != "stopped" {
+		t.Fatalf("index-only stopped task = %+v, %v", rows, err)
+	}
+}

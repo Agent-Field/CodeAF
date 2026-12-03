@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -114,5 +115,52 @@ func TestTeamRouseAWakeForAGoneTranscriptIsGivenUp(t *testing.T) {
 	}
 	if rouseOwed(fixture.manager) {
 		t.Fatal("a wake for a gone transcript stayed queued")
+	}
+}
+
+// FORGETTING THE QUEUE WAITS OUT AN ATTEMPT UNDER WAY. The attempt reads and
+// may write the fixture's profile, and a test removes that home as soon as the
+// forget returns: a forget that let the attempt finish afterwards left a file
+// in a directory being removed ("directory not empty" under load).
+func TestForgettingTheRouseQueueWaitsOutAnAttemptUnderWay(t *testing.T) {
+	fastTeamWake(t)
+	fixture := newWakingTeamFixture(t)
+	SetTeamResume(nil)
+	t.Cleanup(func() { SetTeamResume(nil) })
+	web := teamAgent(t, fixture, fixture.web, oneAnswer(1), nil)
+	args, _ := json.Marshal(map[string]string{"to": "manager", "text": "the header is fixed"})
+	if said, failed, err := web.teamPostTool(context.Background(), args); err != nil || failed {
+		t.Fatalf("team_post refused: %s %v", said, err)
+	}
+	waitEvent(t, fixture, "could not wake ◆")
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	withTeamResume(t, func(file, workspace string) error {
+		once.Do(func() { close(entered) })
+		<-release
+		return nil
+	})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the owed wake was never tried")
+	}
+	forgot := make(chan struct{})
+	go func() { forgetRouses(); close(forgot) }()
+	select {
+	case <-forgot:
+		close(release)
+		t.Fatal("forgetRouses returned while an attempt was still under way")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-forgot:
+	case <-time.After(5 * time.Second):
+		t.Fatal("forgetRouses did not return once the attempt ended")
+	}
+	if rouseOwed(fixture.manager) {
+		t.Fatal("a forgotten wake is still owed")
 	}
 }

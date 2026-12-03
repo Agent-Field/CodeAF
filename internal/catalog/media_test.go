@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -740,6 +741,33 @@ func TestImageEndpointPricesRefuseWhatTheyCannotVouchFor(t *testing.T) {
 	}
 }
 
+func TestImageEndpointQuoteRatesKeepUnboundedComponents(t *testing.T) {
+	router := newMediaRouter(t, map[string]mediaReply{
+		"/api/v1/images/models/a/mixed/endpoints": okReply(`{"endpoints":[
+			{"provider_slug":"route","pricing":[
+				{"billable":"output_image","unit":"image","variant":"1K","cost_usd":0.02},
+				{"billable":"output_image","unit":"token","cost_usd":0.000008},
+				{"billable":"service_fee","unit":"call"}
+			]},
+			{"provider_name":"Display name only","pricing":[{"billable":"output_image","unit":"image","cost_usd":0.01}]}
+		]}`),
+	})
+	options := Options{BaseURL: DefaultBaseURL, HTTPClient: router.client()}
+	prices, err := ImageEndpointQuoteRates(context.Background(), options, "a/mixed")
+	if err != nil || len(prices) != 3 {
+		t.Fatalf("quote rates = %+v, %v", prices, err)
+	}
+	for _, price := range []MediaPrice{
+		{Provider: "route"},
+		{Provider: "route", Billable: "image_output", Unit: "image", Variant: "1k", USD: 0.02},
+		{Provider: "route", Billable: "image_output", Unit: "token", USD: 0.000008},
+	} {
+		if !slices.Contains(prices, price) {
+			t.Errorf("missing quote component %+v in %+v", price, prices)
+		}
+	}
+}
+
 func TestExistingGeneralBehaviorIsUnchangedByTheDedicatedListings(t *testing.T) {
 	withMedia := loadAt(t, newMediaRouter(t, realReplies(t)), t.TempDir(), day, nil)
 	without := loadAt(t, newMediaRouter(t, realReplies(t)), t.TempDir(), day, func(o *Options) { o.NoDedicatedMedia = true })
@@ -1019,5 +1047,24 @@ func TestMediaStateSaysWhetherTheDedicatedListingsApplyAtAll(t *testing.T) {
 	offline := Load(context.Background(), Options{BaseURL: DefaultBaseURL, Dir: t.TempDir(), HTTPClient: catalogClient(t, 503, "x", nil)})
 	if s := offline.MediaState(); !s.Applicable || s.Authoritative("video") || s.Videos.Known {
 		t.Errorf("an unread OpenRouter catalog = %+v, want applicable and unconfirmed", s)
+	}
+}
+
+func TestChatImageEndpointRatesRequireACapAndKnownBillables(t *testing.T) {
+	const path = "/api/v1/models/sample/picture/endpoints"
+	router := newMediaRouter(t, map[string]mediaReply{
+		path: {status: 200, body: `{"data":{"id":"sample/picture","endpoints":[
+			{"tag":"safe","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003","input_cache_read":"0.000004","web_search":"0.01","discount":0}},
+			{"tag":"uncapped","supported_parameters":[],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003"}},
+			{"tag":"unpriced","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002"}},
+			{"tag":"extra-fee","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003","image_setup":"0.2"}},
+			{"tag":"ambiguous","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.00003"}},
+			{"tag":"ambiguous","supported_parameters":["max_tokens"],"pricing":{"prompt":"0.000001","completion":"0.000002","image_output":"0.3"}}
+		]}}`},
+	})
+	got, err := ChatImageEndpointRates(context.Background(), Options{BaseURL: DefaultBaseURL, HTTPClient: router.client()}, "sample/picture")
+	want := []ChatImageRates{{Provider: "safe", Prompt: 0.000004, Completion: 0.000002, Image: 0.00003}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("rates = %+v, err = %v", got, err)
 	}
 }

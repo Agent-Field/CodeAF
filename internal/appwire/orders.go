@@ -3,6 +3,9 @@ package appwire
 import (
 	"strings"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/afiresult"
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // Wave 6: standing orders and reminders (PROTOCOL.md). An order IS an
@@ -11,6 +14,28 @@ import (
 // for what that store already does, plus the standing-order half the store
 // keeps beside it: the ratify step, the trust ladder and where results are
 // said.
+
+// FeatureOrderRunFeedback announces the optional run on a trust edit.
+const FeatureOrderRunFeedback = "order_run_feedback"
+
+// FeatureOrderRunElapsed announces recorded elapsed time on finished runs.
+const FeatureOrderRunElapsed = "order_run_elapsed"
+
+// FeatureOrderCreator announces recorded creator attribution on local orders.
+const FeatureOrderCreator = "order_creator"
+
+// FeatureOrderRunReferences announces references on a Morning brief run: the
+// Personal project's tasks its text names.
+const FeatureOrderRunReferences = "order_run_references"
+
+func withOrderFeatures(hello Hello, e Engine) Hello {
+	if _, ok := e.(Orderer); !ok {
+		return hello
+	}
+	hello = withFeature(withFeature(hello, FeatureOrderRunFeedback), FeatureOrderCreator)
+	hello = withFeature(hello, FeatureOrderRunReferences)
+	return withFeature(hello, FeatureOrderRunElapsed)
+}
 
 // The events of wave 6.
 const (
@@ -115,8 +140,11 @@ type Order struct {
 	NextRuns []time.Time `json:"next_runs,omitempty"`
 	LastRun  *OrderRun   `json:"last_run,omitempty"`
 	// Asking is the run waiting for the person's go, when one is.
-	Asking    *OrderRun `json:"asking,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Asking     *OrderRun  `json:"asking,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// CreatedBy is absent when the creator was never recorded.
+	CreatedBy *factory.PersonRef `json:"created_by,omitempty"`
 }
 
 // OrderRun is one run of an order.
@@ -132,6 +160,8 @@ type OrderRun struct {
 	Result string `json:"result,omitempty" enum:"ok,quiet,incomplete,skipped,not_right"`
 	Late   bool   `json:"late,omitempty"`
 	Line   string `json:"line,omitempty"`
+	// ElapsedMS is known only when the store recorded both start and finish.
+	ElapsedMS *int64 `json:"elapsed_ms,omitempty"`
 	// Outcome is the run's own word once it is over: done, your-call,
 	// incomplete, stopped, skipped, quiet or unchecked. Result folds several of
 	// them into incomplete; a workstream task needs to tell "your call" (it
@@ -140,6 +170,40 @@ type OrderRun struct {
 	USD     float64 `json:"usd,omitempty"`
 	// Transcript is the folder of the conversation a piece of work ran in.
 	Transcript string `json:"transcript,omitempty"`
+	// A Morning brief carries its complete answer and the saved conversation
+	// that agents.open and agents.entries can read.
+	Detail         string `json:"detail,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	// References are the tasks of a Morning brief's Personal project that
+	// its Detail names by exact title or id, with the title and state the
+	// project holds now. Absent on every other run, and on a brief that
+	// names none.
+	References []OrderRunReference `json:"references,omitempty"`
+	// Anchors place what the run's sentences caused: Detail has the run's
+	// cause markers removed and each anchor's At is the UTF-16 offset in
+	// Detail where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	// Results are the acting calls the run made, in order: each successful
+	// call that changed something, with the source items it acted on. A call
+	// that only read is not a result.
+	Results []OrderRunResult `json:"results,omitempty"`
+}
+
+// OrderRunResult is one acting call an automation run made. Action is the
+// tool's name; Causes is empty when the call names no source item.
+type OrderRunResult struct {
+	Call   string   `json:"call"`
+	Action string   `json:"action"`
+	Title  string   `json:"title,omitempty"`
+	Causes []string `json:"causes"`
+}
+
+// OrderRunReference is one task a Morning brief run names. Kind is "task".
+type OrderRunReference struct {
+	Kind  string `json:"kind" enum:"task"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
 }
 
 // OrderEdits is what orders.change changes; an absent field stays as it was.
@@ -153,6 +217,8 @@ type OrderEdits struct {
 	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
 	TimePerRunS     *int     `json:"time_per_run_s,omitempty"`
 	Trust           *string  `json:"trust,omitempty"`
+	// Run scopes an asks_first trust reset to a finished run of this order.
+	Run *int64 `json:"run,omitempty"`
 	// Workstream scopes it to a workstream, or "" to none.
 	Workstream *string `json:"workstream,omitempty"`
 }

@@ -14,12 +14,40 @@ const (
 	DefaultPreview = 50
 )
 
+// ReadResponseMaxBytes is the Desk transport limit for routing table reads.
+const ReadResponseMaxBytes = 1 << 20
+
+// MatchCounts counts readable saved jobs by their recorded rule name.
+// A name may have been reused across revisions of the routing table.
+type MatchCounts struct {
+	RecordedMatches                map[string]int            `json:"recorded_matches,omitempty"`
+	RecordedMatchesByRepo          map[string]map[string]int `json:"recorded_matches_by_repo,omitempty"`
+	RecordedMatchesByRepoTruncated bool                      `json:"recorded_matches_by_repo_truncated,omitempty"`
+	RecordedMatchesTruncated       bool                      `json:"recorded_matches_truncated,omitempty"`
+	// QuestionsWeek counts, per current rule that asks the AI, the answers
+	// kept on readable jobs in the last seven days (one per job: an answer
+	// asked again after the item's words changed replaces the earlier one).
+	QuestionsWeek map[string]Questions `json:"questions_week,omitempty"`
+}
+
+// Questions is one rule's AI questions in a window: how many were asked, how
+// many said yes, and what the ones whose cost is known cost.
+type Questions struct {
+	Asked int     `json:"asked"`
+	Yes   int     `json:"yes"`
+	USD   float64 `json:"usd,omitempty"`
+}
+
 // Tried is what a table would do with one job, read with only the answers
 // already kept on it.
 type Tried struct {
-	Job   int    `json:"job"`
-	Ref   string `json:"ref"`
-	Title string `json:"title"`
+	// Trace follows the submitted table's order: no_match, answer_no,
+	// pending, matched or not_reached. A matched rule can still be refused
+	// when applied, as reported by Outcome and Reason.
+	Trace []string `json:"trace,omitempty"`
+	Job   int      `json:"job"`
+	Ref   string   `json:"ref"`
+	Title string   `json:"title"`
 	// Outcome is "matched", "pending", "refused" or "none".
 	Outcome string `json:"outcome"`
 	// Rule names the rule that matched, the rule whose question has no
@@ -95,7 +123,11 @@ func PreviewListed(rules []Rule, items []factory.Item, limit int, listed Listed)
 	out := make([]Tried, 0, len(recent))
 	for _, it := range recent {
 		t := Tried{Job: it.ID, Ref: it.Ref(), Title: it.Title, Outcome: TriedNone}
-		switch o := Decide(rules, it, HeldAnswers(it)); {
+		t.Trace = make([]string, len(rules))
+		for i := range t.Trace {
+			t.Trace[i] = "not_reached"
+		}
+		switch o := decide(rules, it, HeldAnswers(it), t.Trace); {
 		case o.Pending != "":
 			t.Outcome, t.Rule = TriedPending, o.Pending
 		case o.Matched:

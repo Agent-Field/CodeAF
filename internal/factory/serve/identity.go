@@ -15,6 +15,14 @@ import (
 // callerHandle resolves credentials before consulting the host's GitHub login.
 // A token with no signed-in profile is the factory owner.
 func (h *Handler) callerHandle(r *http.Request) (string, error) {
+	if read := passiveReadOf(r); read != nil {
+		read.callerOnce.Do(func() { read.caller, read.callerErr = h.resolveCallerHandle(r) })
+		return read.caller, read.callerErr
+	}
+	return h.resolveCallerHandle(r)
+}
+
+func (h *Handler) resolveCallerHandle(r *http.Request) (string, error) {
 	if call, ok := agentCallOf(r); ok {
 		return call.handle, nil
 	}
@@ -141,4 +149,12 @@ func (h *Handler) githubStatus(r *http.Request, method, endpoint, token string) 
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	return response.StatusCode, nil
+}
+
+func (h *Handler) signedInMember(r *http.Request, viewer string) bool {
+	if _, agent := agentCallOf(r); agent || isBotCall(r) {
+		return false
+	}
+	s, ok := h.credential(r)
+	return ok && s.profile != nil && s.profile.Handle == viewer
 }

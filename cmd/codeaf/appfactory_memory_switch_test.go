@@ -114,6 +114,7 @@ func TestMemorySwitchDefaultsOnAndChangesLive(t *testing.T) {
 }
 
 func savedMemoryOffApp(t *testing.T) {
+	needWholeFence(t)
 	var posts atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

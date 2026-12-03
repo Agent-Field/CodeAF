@@ -18,7 +18,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -31,9 +34,10 @@ const fileName = "device-name"
 
 // The reasons a typed name is refused, each a sentence a person can act on.
 var (
-	ErrEmpty   = errors.New("a device name needs at least one visible character")
-	ErrTooLong = fmt.Errorf("a device name is at most %d characters", Most)
-	ErrControl = errors.New("a device name cannot hold control characters or line breaks")
+	ErrEmpty      = errors.New("a device name needs at least one visible character")
+	ErrTooLong    = fmt.Errorf("a device name is at most %d characters", Most)
+	ErrIdentifier = errors.New("use a computer name instead of a hardware address or ID")
+	ErrControl    = errors.New("a device name cannot hold control characters or line breaks")
 )
 
 // Clean is the name a person typed, trimmed, or the reason it cannot be a name.
@@ -48,25 +52,41 @@ func Clean(typed string) (string, error) {
 		return "", ErrControl
 	case name == "":
 		return "", ErrEmpty
+	case identifier.MatchString(withoutLocalSuffix(name)):
+		return "", ErrIdentifier
 	case utf8.RuneCountInString(name) > Most:
 		return "", ErrTooLong
 	}
 	return name, nil
 }
 
-// Default is the host name with any domain cut off, so a list of two laptops
-// reads `laptop` and not `laptop.local.example.com`. A machine that cannot say its
-// host name is "a device".
-func Default() string {
-	host, err := os.Hostname()
-	if dot := strings.IndexByte(host, '.'); dot > 0 {
-		host = host[:dot]
-	}
-	if name, bad := Clean(host); err == nil && bad == nil {
+// Raw identifiers sometimes reach the hostname or a saved device label.
+var identifier = regexp.MustCompile(`(?i)^(?:[0-9a-f]{12}|(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|(?:dev_)?[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$`)
+
+// Default prefers the operating system's computer name, then its hostname.
+func Default() string { return defaultName() }
+
+var defaultName = sync.OnceValue(func() string {
+	if name, err := Clean(osComputerName()); err == nil {
 		return name
 	}
+	host, _ := os.Hostname()
+	if name, err := Clean(host); err == nil {
+		if dot := strings.IndexByte(name, '.'); dot > 0 {
+			name = name[:dot]
+		}
+		if !identifier.MatchString(name) {
+			return name
+		}
+	}
+	if name, err := Clean(osComputerModel()); err == nil {
+		return name
+	}
+	if runtime.GOOS == "darwin" {
+		return "Mac"
+	}
 	return "a device"
-}
+})
 
 // Name is what the codeaf home at dir calls this computer: the name a person
 // chose, else the host name. A file that no longer holds a valid name is a name
@@ -87,6 +107,14 @@ const mdnsSuffix = ".local"
 // name is read as well as where it is made, and the banner of a moved chat can
 // never disagree with the device list about what a computer is called.
 func Shown(name string) string {
+	name = withoutLocalSuffix(name)
+	if identifier.MatchString(strings.TrimSpace(name)) {
+		return "a device"
+	}
+	return name
+}
+
+func withoutLocalSuffix(name string) string {
 	if len(name) > len(mdnsSuffix) && strings.EqualFold(name[len(name)-len(mdnsSuffix):], mdnsSuffix) {
 		return name[:len(name)-len(mdnsSuffix)]
 	}

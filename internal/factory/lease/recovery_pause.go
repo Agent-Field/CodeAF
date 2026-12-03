@@ -64,6 +64,9 @@ func (d *Doors) RetryPausedRecovery(id int, manager, questionID, words, clientID
 		if repo := factory.RepoOf(*it); switches.Off(repo) {
 			return false, errors.New(factory.RepoOffWords(repo))
 		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
 		if factory.PausedDecision(*it) {
 			it.PausedRecoveryQuestion = ""
 			resumeDecisionWork(it, now)

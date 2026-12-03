@@ -42,9 +42,17 @@ func (h *Handler) accessRoutes() {
 	h.read("/v1/resources/{kind}", h.listAccessResources)
 	h.read("/v1/resources/{kind}/{id}", h.getAccessResource)
 	h.read("/v1/resources/{kind}/{id}/transcript", h.accessTranscript)
+	h.read("/v1/resources/{kind}/{id}/people", h.listResourcePeople)
+	h.route("/v1/resources/{kind}/{id}/mentions", map[string]http.HandlerFunc{http.MethodPost: h.mentionInChat})
+	h.route("/v1/resources/{kind}/{id}/conversation-shares", map[string]http.HandlerFunc{http.MethodPost: h.addConversationShare})
+	h.read("/v1/conversation-shares", h.listConversationShares)
+	h.route("/v1/conversation-shares/local", map[string]http.HandlerFunc{http.MethodPost: h.addLocalConversationShare})
+	h.route("/v1/conversation-shares/{share}", map[string]http.HandlerFunc{http.MethodGet: h.readConversationShare, http.MethodDelete: h.readConversationShare})
 	h.route("/v1/resources/{kind}/{id}/grants", map[string]http.HandlerFunc{http.MethodGet: h.listAccessGrants, http.MethodPost: h.addAccessGrant})
 	h.route("/v1/resources/{kind}/{id}/grants/preview", map[string]http.HandlerFunc{http.MethodPost: h.previewAccessGrant})
 	h.route("/v1/resources/{kind}/{id}/grants/{grant}", map[string]http.HandlerFunc{http.MethodDelete: h.removeAccessGrant})
+	h.read("/v1/resources/chat/{id}/move/preview", h.previewChatOutputs)
+	h.route("/v1/conversation-moves/undo", map[string]http.HandlerFunc{http.MethodPost: h.undoChatOutputs})
 	h.route("/v1/resources/{kind}/{id}/move", map[string]http.HandlerFunc{http.MethodPost: h.moveAccessResource})
 }
 
@@ -358,11 +366,11 @@ func (h *Handler) registerAccessResource(w http.ResponseWriter, r *http.Request)
 		h.fail(w, http.StatusUnprocessableEntity, "a chat's title is at most 120 bytes")
 		return
 	}
-	if len(h.myChats(parent.ID, v.Handle)) >= api.AgentChatsMost {
+	if len(h.myChats(parent.ID, v.Handle, false)) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
 	}
-	row, err := h.keepNewChat(v, parent, v.Handle, title, "")
+	row, err := h.keepNewChat(v, parent, v.Handle, title, "", "", "", nil, nil)
 	if h.accessFailed(w, err) {
 		return
 	}

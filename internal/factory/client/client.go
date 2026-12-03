@@ -135,7 +135,7 @@ func (c *Client) repos(ctx context.Context) ([]string, []factory.RepoInfo, error
 	for i, r := range body.Available {
 		available[i] = factory.RepoInfo{
 			Full: r.Full, Name: r.Name, Owner: r.Owner, Private: r.Private,
-			Pushed: r.Pushed, Open: r.Open, OpenIssues: r.OpenIssues, Dir: r.Checkout,
+			Pushed: r.Pushed, Open: r.Open, OpenIssues: r.OpenIssues, Dir: r.Checkout, Language: r.Language,
 		}
 	}
 	return body.Watched, available, nil
@@ -152,6 +152,7 @@ type repoWire struct {
 	Open       int       `json:"open"`
 	OpenIssues *int      `json:"open_issues,omitempty"`
 	Checkout   string    `json:"checkout,omitempty"`
+	Language   string    `json:"language,omitempty"`
 }
 
 func (c *Client) github(ctx context.Context) (factory.GitHubLink, error) {

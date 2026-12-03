@@ -14,7 +14,13 @@ import (
 // decision is frozen with the task — a running task keeps its picks whatever a
 // person changes after. The profile says how the decision is made:
 //
-//   - AUTO, the default, is the router's pick per role inside the allowed
+//   - THE DEFAULT is the workspace default model (the one new chats start
+//     on) for every role, while the person never chose how tasks get models
+//     ([TaskModelsDefaultAt], dogfood t-9iie). Auto routed every role over
+//     every model a provider lists, up to the dearest, with nobody asking.
+//     A task admitted on the default is a one-model task; the rest of the
+//     ladder (page AI, small work, the judge) reads the profile as before.
+//   - AUTO, the person's opt-in, is the router's pick per role inside the allowed
 //     models, with any pin the allowed models still admit kept as written
 //     (crew.go). A pin they no longer admit is KEPT and the role is routed,
 //     and the decision carries a warning saying so.
@@ -31,7 +37,9 @@ import (
 // repository that could set them could send a visitor's work to a model nobody
 // on that machine chose.
 const (
-	// KeyTaskModelsMode is `auto` or `one`; absent is auto.
+	// KeyTaskModelsMode is `auto`, `one` or `default` (Use default,
+	// [TaskModelsModeDefault]); absent is auto for every reader
+	// but a task's admission, which runs the default ([TaskModelsDefaultAt]).
 	KeyTaskModelsMode = "models.tasks.mode"
 	// KeyTaskModelsOne is the one model, `model` or `model@provider`. It is
 	// kept while the mode is auto, so the choice comes back.
@@ -60,30 +68,89 @@ func TaskOneModelAt(profileDir string) (CrewPin, bool) {
 	return pin, true
 }
 
+// TaskModelsDefaultAt is the default's model: the workspace default model,
+// the one new chats start on, which it follows while nobody chose how tasks
+// get models. False once the person chose (a mode row, written by choosing
+// One or Auto), when they set Auto up before choosing it was written down
+// ([taskModelsAutoSetUp]), or when no default model reads.
+func TaskModelsDefaultAt(profileDir string) (CrewPin, bool) {
+	if !taskModelsUseDefault(profileDir) {
+		if _, chosen := persistedValue(profileDir, KeyTaskModelsMode); chosen || taskModelsAutoSetUp(profileDir) {
+			return CrewPin{}, false
+		}
+	}
+	model := talkModelAt(profileDir)
+	if model == "" {
+		model = ChatDefaultAt(profileDir)
+	}
+	pin, auto, err := ParseCrewPin(model)
+	if auto || err != nil {
+		return CrewPin{}, false
+	}
+	return pin, true
+}
+
+// TaskModelsModeDefault is the mode row's value once the person chose Use
+// default: every role follows the workspace default model, whatever Auto
+// holds set aside ([TaskModelsDefaultAt]).
+const TaskModelsModeDefault = "default"
+
+// taskModelsUseDefault says the person chose Use default.
+func taskModelsUseDefault(profileDir string) bool {
+	value, _ := persistedString(profileDir, KeyTaskModelsMode)
+	return strings.EqualFold(strings.TrimSpace(value), TaskModelsModeDefault)
+}
+
+// taskModelsAutoSetUp says the profile holds a choice Auto keeps and one
+// model would set aside, written while choosing Auto removed the mode row: a
+// one model kept from switching back to Auto, an allowed-models rule, a role
+// pin or a tier row. That person chose, and the default does not move them.
+func taskModelsAutoSetUp(profileDir string) bool {
+	for _, key := range []string{KeyTaskModelsOne, KeyCrewAllowed, KeyModelRoles, KeyTierLowModel, KeyTierReflexModel, KeyTierMastermindModel} {
+		if _, held := persistedValue(profileDir, key); held {
+			return true
+		}
+	}
+	return len(CrewPinsAt(profileDir)) > 0
+}
+
+// taskModelsOneAt is how a task is admitted: one model (the chosen one, or
+// the default's) and whether one is there to run, or Auto.
+func taskModelsOneAt(profileDir string) (one CrewPin, haveOne, oneMode bool) {
+	if TaskModelsModeAt(profileDir) == crewroute.ModeOne {
+		one, haveOne = TaskOneModelAt(profileDir)
+		return one, haveOne, true
+	}
+	if one, ok := TaskModelsDefaultAt(profileDir); ok {
+		return one, true, true
+	}
+	return CrewPin{}, false, false
+}
+
 // routeOneModel is one task's decision in one-model mode: the one model on its
 // route in every role. Per-task pins the person gave this task still stand.
-func routeOneModel(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
-	one, ok := TaskOneModelAt(profileDir)
+func routeOneModel(profileDir string, ask CrewAsk, one CrewPin, ok bool) (crewroute.Decision, error) {
 	if !ok {
 		return crewroute.Decision{}, &crewroute.NoEligibleError{Seat: crewroute.Worker, Mode: crewroute.ModeOne,
 			Action: "choose the one model for every task, or switch Task models back to Auto"}
 	}
+	return routeFixedCrew(profileDir, ask, one)
+}
+
+// RoutePinnedCrew admits a task on the conversation's pinned model while
+// retaining the normal crew spending checks.
+func RoutePinnedCrew(profileDir, model string, task crewroute.Task) (crewroute.Decision, error) {
+	return routeFixedCrew(profileDir, CrewAsk{Task: task}, CrewPin{Model: model})
+}
+
+func routeFixedCrew(profileDir string, ask CrewAsk, one CrewPin) (crewroute.Decision, error) {
 	providers := CrewProvidersAt(profileDir)
 	route := resolveCrewPin(one, providers)
 	// THE ONE MODEL IS NOT PUT ON TRIAL. Auto may send a task's first call to
 	// an account it last saw refuse, because another model is there if it
 	// refuses again; one-model mode has no other model, so a route known to be
 	// signed out, out of credit or resting refuses the task with the one fix.
-	health := crewHealthAt(profileDir)
-	if why, ok := crewPinReachable(providers, route, health); !ok {
-		refusal := &crewroute.NoEligibleError{Seat: crewroute.Worker, Mode: crewroute.ModeOne, Action: health.actionFor(route, "choose another one model")}
-		refusal.Reject(route.Model, route.Provider, why)
-		return crewroute.Decision{}, refusal
-	}
 	pins := map[crewroute.Seat]crewroute.Pin{}
-	for _, seat := range crewroute.Seats {
-		pins[seat] = route
-	}
 	for seat, pin := range ask.Pins {
 		pins[seat] = resolveCrewPin(pin, providers)
 	}
@@ -91,6 +158,25 @@ func routeOneModel(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		if send = strings.TrimSpace(send); send != "" {
 			pins[seat] = resolveCrewPin(CrewPin{Model: send}, providers)
 		}
+	}
+	// Only a seat the task did not name sits on the one model, so only then
+	// can the one model's route refuse the task.
+	var onOne []crewroute.Seat
+	for _, seat := range crewroute.Seats {
+		if _, named := pins[seat]; !named {
+			onOne = append(onOne, seat)
+		}
+	}
+	if len(onOne) > 0 {
+		health := crewHealthAt(profileDir)
+		if why, ok := crewPinReachable(providers, route, health); !ok {
+			refusal := &crewroute.NoEligibleError{Seat: onOne[0], Mode: crewroute.ModeOne, Action: health.actionFor(route, "choose another one model")}
+			refusal.Reject(route.Model, route.Provider, why)
+			return crewroute.Decision{}, refusal
+		}
+	}
+	for _, seat := range onOne {
+		pins[seat] = route
 	}
 	reading := crewroute.Classify(ask.Task)
 	// The figures of the one model — its quality and estimate for the line —

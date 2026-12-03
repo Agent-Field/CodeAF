@@ -731,11 +731,17 @@ func (c chatsKind) permit(name string, watch, drive *bool) (string, error) {
 		return "", unknownDevice(name)
 	}
 	row := rows[0]
-	if row.Phone {
-		return pair.PhonePermitSetLine, nil
-	}
 	id := c.identityID()
 	book := pair.Permits()
+	if row.Phone {
+		if watch != nil || drive != nil {
+			if err := book.SetPhone(id, row.id, watch, drive, "person"); err != nil {
+				return "", err
+			}
+		}
+		watching, typing := book.ForPhone(id, row.id)
+		return fmt.Sprintf("%s: watch %s, type %s", row.Name, permitWord(watching), permitWord(typing)), nil
+	}
 	if watch != nil || drive != nil {
 		if err := book.Set(id, row.id, watch, drive, "person"); err != nil {
 			return "", err

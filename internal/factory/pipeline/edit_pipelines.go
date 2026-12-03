@@ -173,6 +173,7 @@ func (st *editState) pipelines(i int, op EditOp) *EditError {
 		}
 		delete(st.out.Pipeline, kind)
 		st.moveAdapt(kind, "")
+		st.moveAbout(kind, "")
 		st.dropUnused(list)
 		st.kinds = append(st.kinds, PipelineChange{Op: op.Op, Pipeline: op.Name})
 	case OpRenamePipeline:
@@ -186,6 +187,7 @@ func (st *editState) pipelines(i int, op EditOp) *EditError {
 		st.out.Pipeline[to] = list
 		delete(st.out.Pipeline, kind)
 		st.moveAdapt(kind, to)
+		st.moveAbout(kind, to)
 		st.renamedKinds[op.To] = op.Name
 		st.kinds = append(st.kinds, PipelineChange{Op: op.Op, Pipeline: op.Name, To: op.To, Steps: slices.Clone(list)})
 	}
@@ -255,6 +257,23 @@ func (st *editState) dropUnused(removed []string) {
 
 // moveAdapt carries one pipeline's own adapt word to its new name, or drops
 // it ("" for a removed pipeline). The map is the edited file's own copy.
+// moveAbout carries a pipeline's about to its new name, or drops it with the
+// pipeline when to is "".
+func (st *editState) moveAbout(from, to factory.Kind) {
+	line, ok := st.out.About[from]
+	if !ok {
+		return
+	}
+	st.out.About = maps.Clone(st.out.About)
+	delete(st.out.About, from)
+	if to != "" {
+		st.out.About[to] = line
+	}
+	if len(st.out.About) == 0 {
+		st.out.About = nil
+	}
+}
+
 func (st *editState) moveAdapt(from, to factory.Kind) {
 	mode, ok := st.out.AdaptKinds[from]
 	if !ok {

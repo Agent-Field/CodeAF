@@ -260,8 +260,8 @@ func TestFactoryPipelineEditPassesTheEnginesErrorAndAsksOnce(t *testing.T) {
 	}
 }
 
-// THE FIELDS ARE EXACTLY THOSE DOCUMENTED, nothing about models, efforts, only_if,
-// positions or reviewers is on the wire, and the schema names both methods and
+// THE FIELDS ARE EXACTLY THOSE DOCUMENTED (model and path each behind their own
+// hello feature), nothing about only_if or reviewers is on the wire, and the schema names both methods and
 // the capability.
 func TestFactoryPipelineEditSchemaIsTheDocumentedFieldsAndNothingElse(t *testing.T) {
 	for ty, want := range map[reflect.Type][]string{
@@ -269,9 +269,9 @@ func TestFactoryPipelineEditSchemaIsTheDocumentedFieldsAndNothingElse(t *testing
 		reflect.TypeFor[FactoryPipelineSource](): {"factory", "repo", "path", "default_branch", "base_sha", "ref", "pr", "can_push", "archived", "runtime_fields", "state", "editable", "text", "problems",
 			"default_budget", "budget_in_file", "pipelines", "steps", "fixed", "rules", "ask_first", "never", "adapt", "labels", "max_size", "max_cost",
 			"adapt_kinds", "factory_copy", "copy_version", "can"},
-		reflect.TypeFor[FactoryPipelineEdit]():          {"op", "name", "pipeline", "after", "kind", "input", "prompt", "label", "until", "max", "when", "effort", "fanout", "value", "list", "lines", "adapt", "fixed", "max_size", "max_cost", "who", "pass", "to", "steps", "from"},
+		reflect.TypeFor[FactoryPipelineEdit]():          {"op", "name", "pipeline", "after", "kind", "input", "prompt", "label", "until", "max", "when", "effort", "model", "fanout", "value", "list", "lines", "adapt", "fixed", "max_size", "max_cost", "who", "path", "pass", "to", "steps", "from"},
 		reflect.TypeFor[FactoryPipelinePreviewParams](): {"factory", "repo", "base_sha", "base_text", "edits"},
-		reflect.TypeFor[FactoryPipelineStepValues]():    {"label", "prompt", "until", "max", "when", "effort", "fanout"},
+		reflect.TypeFor[FactoryPipelineStepValues]():    {"label", "prompt", "until", "max", "when", "effort", "model", "fanout"},
 		reflect.TypeFor[FactoryPipelineStepChange]():    {"name", "fields", "before", "after"},
 		reflect.TypeFor[FactoryPipelineBudgetChange]():  {"before", "after"},
 		reflect.TypeFor[FactoryPipelinePreview]():       {"factory", "repo", "base_sha", "path", "text", "changed", "format_rewritten", "comments_dropped", "steps", "budget", "structure", "lists", "settings"},

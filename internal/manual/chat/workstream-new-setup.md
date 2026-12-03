@@ -30,7 +30,7 @@ conversation. Every line is a value you change in place:
   answers to stays dim, "not in <organization>", and is left out. **Add people or a team** adds more.
 - **Inside**: "Not inside another workstream", or a top-level one; inside, it takes that one's people.
 - **First tasks**: up to seven, each ticked. Each says who does it and for whom: "Afi for you", "Sam", "You · due
-  Nov 20". Work that comes round says so, "Afi for you · every Friday", and becomes a standing order. Untick a task to
+  Nov 20". Work that comes round says so, "Afi for you · every Friday", and becomes an automation. Untick a task to
   leave it out; rename, remove or add tasks.
 - **Files**: "Reads Pricing and Pilot template from the Library." (a Personal workstream only), and the Brief, a
   document written from the card.
@@ -44,7 +44,7 @@ starting from your changes.
 
 Beside **Create workstream** the card says who is told, for example "Sam is told when you create it." Anyone a
 ticked task is given to joins as one of its people and is told too. Personal workstreams tell nobody. Create makes everything at once: the workstream with its name, what it is for, where it sits
-and its people; the standing orders; the rules; each rule line as a decision; the Brief in Files; the ticked tasks
+and its people; the automations; the rules; each rule line as a decision; the Brief in Files; the ticked tasks
 together as the group "First plan", each after what it waits on; and last, in an organization, the workstream handed
 to who decides. A toast says "<name> is created" and the screen opens the workstream’s Overview. If a part cannot be made the card stays, names it ("Couldn't create the Brief ·
 …"), and **Create the rest** does only what is left, never a second workstream.

@@ -122,6 +122,9 @@ func NewPostExecutorWith(o PostOptions) Executor {
 			if err != nil {
 				return factory.StageResult{}, err
 			}
+			if LocalApproval(trailer) {
+				return factory.StageResult{}, ErrLocalApproval
+			}
 			if verb == "pr" || verb == "comment" {
 				action.Body += "\n\n" + trailer
 			}

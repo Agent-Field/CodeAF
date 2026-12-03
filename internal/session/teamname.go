@@ -58,6 +58,10 @@ func (a *Agent) NameTeam(ctx context.Context, titles []string) (string, error) {
 // out of range, the group's. The answer is cut to that many words whatever the
 // model said.
 func (a *Agent) NameTeamWords(ctx context.Context, titles []string, words int) (string, error) {
+	if !a.beginJournalWork() {
+		return "", errAgentClosed
+	}
+	defer a.endJournalWork()
 	instruction := teamNameAsk
 	if words <= 0 || words > teamNameWords {
 		words = teamNameWords

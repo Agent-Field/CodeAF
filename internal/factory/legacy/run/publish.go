@@ -615,6 +615,9 @@ func (r *Runner) publishBoundary(ctx context.Context, id int) error {
 		if ctx.Err() != nil || it.State == factory.StateNew || it.State == factory.StateDismissed {
 			return errLoopStopped
 		}
+		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
+		}
 		if check, ok := r.publishChecks.Load(id); ok {
 			return check.(func(context.Context) error)(ctx)
 		}

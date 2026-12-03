@@ -77,8 +77,32 @@ const (
 // answered before anything is written, so the job's version has not moved.
 const ReasonNeedsCheckout = "needs_checkout"
 
+// QueueReadMaxBytes is the Desk transport limit for a full queue frame.
+const QueueReadMaxBytes = 8 << 20
+
 // Queue is `GET /v1/queue`: the whole floor as one person sees it.
 type Queue struct {
+	// WeekJobSpend is the whole floor's stored job spend placed in the
+	// current calendar week. It is absent from narrower views.
+	WeekJobSpend *WeekJobSpend `json:"week_job_spend,omitempty"`
+
+	// PipelinePerformance summarizes readable latest runs with a saved
+	// pipeline name and complete start/end timestamps, before queue search.
+	PipelinePerformance []PipelinePerformance `json:"pipeline_performance,omitempty"`
+	// PipelinePerformanceTruncated marks omitted pipeline rows or step counts.
+	PipelinePerformanceTruncated bool `json:"pipeline_performance_truncated,omitempty"`
+	// HasRecordedRuns is positive evidence of one or more readable saved runs.
+	// Missing evidence gives no lifetime answer, since job runs can be cleared.
+	HasRecordedRuns bool `json:"has_recorded_runs,omitempty"`
+	// SetupClaim is the saved team operator claim, available to whole-floor viewers.
+	SetupClaim *FactorySetupClaim `json:"setup_claim,omitempty"`
+	// FirstRunAt and FirstRunJob are the earliest job run the factory
+	// keeps in its run history, and NeverRun says for certain that it has
+	// never started a job; all three for whole-floor viewers only.
+	FirstRunAt  *time.Time `json:"first_run_at,omitempty"`
+	FirstRunJob int        `json:"first_run_job,omitempty"`
+	NeverRun    bool       `json:"never_run,omitempty"`
+
 	Mode     string                           `json:"mode,omitempty"`
 	People   map[string]factory.PersonSummary `json:"people"`
 	Factory  Factory                          `json:"factory"`
@@ -90,6 +114,9 @@ type Queue struct {
 	Me       string                           `json:"me"`
 	Desk     *QueueDesk                       `json:"desk,omitempty"`
 	NeedsYou []NeedsYouGroup                  `json:"needs_you,omitempty"`
+	// Forecast is what the floor will likely ask next, labelled as an
+	// estimate ([QueueForecast]); absent when nothing can be reckoned.
+	Forecast *QueueForecast `json:"forecast,omitempty"`
 	// Reason is set only for a signed-in viewer who can see no repository.
 	Reason string `json:"reason,omitempty"`
 	// Model is the model a job's steps run on when it names none: the
@@ -103,6 +130,42 @@ type Queue struct {
 	// Absent when GitHub is connected, on a team server, or when the factory
 	// cannot tell.
 	GitHub string `json:"github,omitempty" jsonschema:"enum=not_connected"`
+}
+
+// FactorySetupClaim is the team operator identity recorded during setup.
+type FactorySetupClaim struct {
+	Login     string    `json:"login"`
+	ClaimedAt time.Time `json:"claimed_at"`
+}
+
+// WeekJobSpend covers Monday through the current day in the factory's zone.
+// Placement follows [factory.SpentIn]; spend outside jobs has no row here.
+type WeekJobSpend struct {
+	From     string  `json:"from"`
+	To       string  `json:"to"`
+	TotalUSD float64 `json:"total_usd"`
+}
+
+// PipelinePerformance groups latest finished runs by repository and saved
+// pipeline name. Runs is the denominator for duration, spend and stop rates.
+// StopsByStep counts runs with a saved terminal failure at the named step.
+type PipelinePerformance struct {
+	Repo             string         `json:"repo,omitempty"`
+	Pipeline         string         `json:"pipeline"`
+	Runs             int            `json:"runs"`
+	DurationMS       int64          `json:"duration_ms"`
+	SpentUSD         float64        `json:"spent_usd"`
+	MedianDurationMS float64        `json:"median_duration_ms"`
+	MedianSpentUSD   float64        `json:"median_spent_usd"`
+	StopsByStep      map[string]int `json:"stops_by_step,omitempty"`
+	// Merged counts runs in the sample whose pull request merged. Proved
+	// counts runs whose proof step finished done with a recorded start, and
+	// MedianProofMS is the median of that step's last round, start to end,
+	// over those runs; absent when none did. An older factory sends neither
+	// count.
+	Merged        int     `json:"merged"`
+	Proved        int     `json:"proved"`
+	MedianProofMS float64 `json:"median_proof_ms,omitempty"`
 }
 
 // GitHubNotConnected is [Queue.GitHub]'s one value.
@@ -240,6 +303,8 @@ type Source struct {
 	// time a "checked 2 min ago" says. It is absent until a read has gone
 	// well: never a zero time.
 	Polled time.Time `json:"polled,omitzero"`
+	// Tried is when the most recent completed poll was attempted.
+	Tried time.Time `json:"tried,omitzero"`
 	// Trouble is the last read's failure in a few words ("token refused",
 	// "not reachable"); absent when the last read went well.
 	Trouble string `json:"trouble,omitempty"`
@@ -251,6 +316,14 @@ type Source struct {
 	Read    int    `json:"read,omitempty"`
 	Of      int    `json:"of,omitempty"`
 	Items   int    `json:"items,omitempty"`
+	// Reads are the newest completed reads, newest first: when, how many
+	// entries were listed, how many were new jobs, and the trouble words of
+	// a read that failed. Hello factory.source_reads.
+	Reads []factory.SourceRead `json:"reads,omitempty"`
+	// Week is this UTC week from Monday: reads completed, entries listed, jobs
+	// filed and how many of those wait on a person now. Hello
+	// factory.source_week.
+	Week *factory.SourceWeek `json:"week,omitempty"`
 }
 
 // Repo is a repository the queue's jobs are on and the pipeline it runs. The
@@ -281,6 +354,15 @@ type Repo struct {
 	Habits        []string  `json:"habits,omitempty"` // desk
 	Hue           int       `json:"hue,omitempty"`    // desk
 	CIRed         bool      `json:"ci_red,omitempty"` // desk
+	// Keeper is who keeps the repository on the factory: the operator who
+	// last turned it on, and when. Absent on a repository turned on before
+	// the factory kept it. Hello word `factory.repo_keeper`.
+	Keeper *factory.RepoKeep `json:"keeper,omitempty"`
+	// BranchPrefix is how every new job branch on the repository starts
+	// ("fx/"), as the operator set it (PUT /v1/repos/{owner}/{repo}/branch-prefix).
+	// Absent is the factory's default: the person's handle or factory/.
+	// Feature repo_branch_prefix.
+	BranchPrefix string `json:"branch_prefix,omitempty"`
 	// NeedsWorkstream says the caller reads this repository only through the
 	// organization, so a job on it is made in a workstream they can edit: the
 	// desk's New job sheet offers a Workstream field for it (Factory film D22).
@@ -323,12 +405,35 @@ type Pipeline struct {
 	// the built-in steps, each once with where it came from: what "Pick the
 	// pipeline" offers. Absent from a factory that predates the library.
 	Pipelines []PipelineChoice `json:"pipelines,omitempty"`
+	// StepStats is how each step did on this repository's jobs over the last
+	// StepStatsDays days (pipeline read only); absent from an older factory.
+	StepStats     []StepStat `json:"step_stats,omitempty"`
+	StepStatsDays int        `json:"step_stats_days,omitempty"`
+}
+
+// StepStatsWindow is how far back a pipeline read's step stats look.
+const StepStatsWindow = 30
+
+// StepStat is one step's runs that ended in the window: done or failed, never
+// skipped. Passed counts done, Failed counts failed, CostUSD sums what they
+// spent and MedianMS is how long one round took at the median (absent when no
+// run kept its start).
+type StepStat struct {
+	Step     string  `json:"step"`
+	Runs     int     `json:"runs"`
+	Passed   int     `json:"passed"`
+	Failed   int     `json:"failed"`
+	CostUSD  float64 `json:"cost_usd"`
+	MedianMS int64   `json:"median_ms,omitempty"`
 }
 
 // MergeBlock is a pipeline's merge settings on the wire.
 type MergeBlock struct {
 	Auto   bool   `json:"auto,omitempty"`
 	Method string `json:"method,omitempty"`
+	// Rules are the file's named merge rules ([factory.MergeRule]), absent
+	// when it names none ([FeatureMergeRules]).
+	Rules []factory.MergeRule `json:"rules,omitempty"`
 }
 
 // StartBlock is the file's start: what may begin without a person.
@@ -377,15 +482,24 @@ type StepDef struct {
 	// UseModel is the model the job's person picked for this step on this
 	// job (factory.Stage.Model), absent for the job's own model. It is the
 	// step's next run; Step.Model is the model it ran on.
-	UseModel string   `json:"use_model,omitempty"`
-	Fanout   string   `json:"fanout,omitempty"` // desk
-	Proof    []string `json:"proof,omitempty"`  // desk
-	Why      string   `json:"why,omitempty"`    // desk
-	By       string   `json:"by,omitempty"`     // desk
+	UseModel string `json:"use_model,omitempty"`
+	// PipelineModel is the model the pipeline file pins for this step
+	// (factory.Stage.PipelineModel), absent when it pins none. Only a
+	// factory that pinned one sends it, so a worker echoes it back only to
+	// a factory that knows it.
+	PipelineModel string   `json:"pipeline_model,omitempty"`
+	Fanout        string   `json:"fanout,omitempty"` // desk
+	Proof         []string `json:"proof,omitempty"`  // desk
+	Why           string   `json:"why,omitempty"`    // desk
+	By            string   `json:"by,omitempty"`     // desk
 	// Who is who an approve step waits on: absent for the job's person,
 	// "@handle" for a named person, operator for any of the factory's
 	// operators (factory.ApproverWord).
 	Who string `json:"who,omitempty"`
+	// WhoPaths are per-path approvers, [{path, who}]: the most specific path
+	// the job's files touch names who the step waits on, with Who the default
+	// (hello factory.approver_paths). Absent when the step names none.
+	WhoPaths []factory.PathApprover `json:"who_paths,omitempty"`
 	// Pass is who may pass an approve step: person, manager, or `manager when
 	// <condition>` (factory.PassWord); absent when the pipeline does not say,
 	// which reads as manager, or person on a fixed step.
@@ -432,8 +546,41 @@ type JobReadSize struct {
 	From  string `json:"from" jsonschema:"enum=read,enum=diff"`
 }
 
+// JobTeamRequest is a job's [factory.TeamRequested] as read: the stored
+// request plus the team's display name, resolved at read time from the
+// organization's teams (absent when the team is gone or unnamed).
+type JobTeamRequest struct {
+	factory.TeamRequested
+	TeamName string `json:"team_name,omitempty"`
+}
+
+// NameTeamRequests sets team_name on every job's team_request from names
+// (team id to display name), read once for the whole list.
+func NameTeamRequests(jobs []Job, names map[string]string) {
+	for i := range jobs {
+		if tr := jobs[i].TeamRequest; tr != nil {
+			tr.TeamName = names[tr.Team]
+		}
+	}
+}
+
 // Job is one unit of work on the floor (code: [factory.Item]).
 type Job struct {
+	// QueuePosition is the one-based position in the stored scheduler order
+	// before search and worker-specific admission. It is absent when the
+	// caller cannot see the whole floor or this job is outside that order.
+	QueuePosition int `json:"queue_position,omitempty"`
+	// UnassignedIntake marks an unworked, unassigned source job in Backlog.
+	UnassignedIntake bool `json:"unassigned_intake,omitempty"`
+	// RouteRefusal is the most recent routing refusal still kept on this job.
+	RouteRefusal string `json:"route_refusal,omitempty"`
+	// TeamRequest is where a routing rule's team sent this job as a request
+	// ([factory.Item.TeamRequest]): the team, its intake workstream and the
+	// task made there; absent on a job no rule sent to a team. Announced by
+	// hello feature factory.job_team_request; its team_name by
+	// factory.job_team_request_name.
+	TeamRequest *JobTeamRequest `json:"team_request,omitempty"`
+
 	// Group and Milestone are opaque labels supplied at creation.
 	Group     string `json:"group,omitempty"`
 	Milestone string `json:"milestone,omitempty"`
@@ -444,10 +591,52 @@ type Job struct {
 	// FailureSummaries advertises, on worker admission only, that this factory
 	// reads a failure's one-line summary in a worker's report. A factory older
 	// than it decodes reports strictly and refuses the whole one that carries it.
-	FailureSummaries bool   `json:"failure_summaries,omitempty"`
-	FromJob          int    `json:"from_job,omitempty"`
-	SplitFrom        int    `json:"split_from,omitempty"`
-	SourceIssue      string `json:"source_issue,omitempty"`
+	FailureSummaries bool `json:"failure_summaries,omitempty"`
+	// RoundSentBackBy advertises, on worker admission only, that this factory
+	// reads a try's sent_back_by in a worker's report ([RoundLine.SentBackBy]).
+	// A factory older than it decodes reports strictly and refuses the whole
+	// one that carries it.
+	RoundSentBackBy bool `json:"round_sent_back_by,omitempty"`
+	// StepCopies advertises, on worker admission only, that this factory reads
+	// a step's copies in a worker's report ([factory.StepCopies]). A factory
+	// older than it decodes reports strictly and refuses the whole one that
+	// carries them.
+	StepCopies bool `json:"step_copies,omitempty"`
+	// CopyTests advertises, on worker admission only, that this factory reads
+	// each copy's row in a step's copies (copies.each, [factory.CopyTests]) in
+	// a worker's report. A factory older than it decodes reports strictly and
+	// refuses the whole one that carries them.
+	CopyTests bool `json:"copy_tests,omitempty"`
+	// StepChecks advertises, on worker admission only, that this factory
+	// reads the checks a step ended in a worker's report ([factory.StepChecks]).
+	StepChecks bool `json:"step_checks,omitempty"`
+	// TestCases advertises, on worker admission only, that this factory reads
+	// a step result's test cases in a worker's report ([factory.TestCase]).
+	TestCases bool `json:"test_cases,omitempty"`
+	// StepConversations advertises, on worker admission only, that this
+	// factory reads finished rounds' step conversations in a worker's report
+	// ([factory.StepConversation]) and keeps them per job, step and round.
+	StepConversations bool `json:"step_conversations,omitempty"`
+	// StepMessages advertises, on worker admission only, that this factory
+	// reads a worker's receipts for step messages ([factory.StepMessageReceipt]).
+	StepMessages bool `json:"step_messages,omitempty"`
+	// ClaimFiles advertises, on worker admission only, that this factory
+	// reads claims' evidence files in a worker's report and takes their bytes
+	// at /v1/workers/{lease}/claim-files/{id}. A factory older than it decodes
+	// reports strictly and refuses the whole one that carries them.
+	ClaimFiles bool `json:"claim_files,omitempty"`
+	// RoundModelCosts advertises, on worker admission only, that this factory
+	// reads a step's round_model_costs in a worker's report
+	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes
+	// reports strictly and refuses the whole one that carries them.
+	RoundModelCosts bool `json:"round_model_costs,omitempty"`
+	// RerunFrom lists the scopes this factory's step rerun takes
+	// (factory.RerunFromScopes: "round", "start"), on a reader's job. A
+	// factory older than the scopes lists none and takes no `from`.
+	RerunFrom   []string `json:"rerun_from,omitempty"`
+	FromJob     int      `json:"from_job,omitempty"`
+	SplitFrom   int      `json:"split_from,omitempty"`
+	SourceIssue string   `json:"source_issue,omitempty"`
 	// RunOn is the AgentField reasoner that runs this job, "<node>.<reasoner>",
 	// and AgentField the run once it was dispatched; both absent on a job
 	// this factory runs itself.
@@ -468,6 +657,12 @@ type Job struct {
 	// Blocked is why a go-ahead that covers this job has not started it yet
 	// ([factory.JobBlocked]); absent when nothing covers it or it started.
 	Blocked *factory.JobBlocked `json:"blocked,omitempty"`
+
+	// Workstream is the workstream the job belongs to and the task it is
+	// there, on the job's own read (`GET /v1/jobs/{id}`) only; absent for a
+	// job outside every workstream or one whose workstream the caller may not
+	// view. Hello word `factory.job_workstream`.
+	Workstream *JobWorkstream `json:"workstream,omitempty"`
 
 	// Following is whether the CALLER follows this job ([ForViewer]); absent
 	// is not following. Nobody else's following is ever answered.
@@ -502,6 +697,12 @@ type Job struct {
 	// now, which may take one slot above its computer's Jobs at once.
 	Held      bool `json:"held,omitempty"`
 	OverLimit bool `json:"over_limit,omitempty"`
+	// HeldByPerson is the person whose hold keeps this queued job from
+	// starting, and since when ([factory.QueueHoldOf]): a person's hold,
+	// apart from held_by, a computer's lease. Absent unless the job is held
+	// in the queue now and the factory kept who held it. Hello word
+	// `factory.job_held_by_person`.
+	HeldByPerson *PersonHold `json:"held_by_person,omitempty"`
 	// RepoOff says the job's repository is switched off: the factory does not
 	// work on it, so the job is not on the queue, and its run, start, rerun,
 	// publish and merge are absent from can and controls. Only the job's own
@@ -525,6 +726,10 @@ type Job struct {
 	Controls          JobControls       `json:"controls"`
 	Assignee          string            `json:"assignee,omitempty"`
 	Runner            string            `json:"runner,omitempty"`
+	// RunnerSlot is which slot of Runner holds the job, one-based, as the
+	// worker said at attach ([FeatureJobRunnerSlot]). It is shown and
+	// withheld with Runner, and absent when the worker never said.
+	RunnerSlot int `json:"runner_slot,omitempty"`
 
 	// JobID is the opaque compatible key; Ref is display text, not an identity.
 	JobID    string               `json:"id"`
@@ -544,7 +749,8 @@ type Job struct {
 	// FactoryModel is the factory's default model the job was last queued
 	// under (factory.Spending), which a step that names no model, on a job
 	// that names none, runs on; absent when the factory sets none.
-	FactoryModel string `json:"factory_model,omitempty"`
+	FactoryModel string                 `json:"factory_model,omitempty"`
+	ModelQuote   *factory.JobModelQuote `json:"model_quote,omitempty"`
 	// RunsOn is THE model the job's current or next conversation step runs on,
 	// and the rung that named it ([factory.StepModel], the same resolution the
 	// runner opens the step on). Absent when this factory cannot know it: no
@@ -561,16 +767,26 @@ type Job struct {
 	// with why: what a job no rule started says instead of nothing.
 	// Hello word `factory.job_source`.
 	Source *factory.JobSourceFacts `json:"source,omitempty"`
+	// AuthorHandle is the member behind an outside author ([factory.Item.AuthorAccount])
+	// whose link to that account they confirmed ([factory.IdentityLink]),
+	// read from the links at each answer, so a revoked link stops naming
+	// them. desk.author stays the source's own. Absent when no confirmed link
+	// names the author. Hello word `factory.job_author_handle`.
+	AuthorHandle string `json:"author_handle,omitempty"`
 	// Origin is the AgentField node and reasoner that run the job and the
 	// trigger that filed it ([factory.JobOriginOf]); absent for every other
 	// job. Labels is the source's labels as a reader filters on them, with
 	// `node:<node>` for an AgentField job ([factory.JobLabels]); absent when
 	// there are none. Both are read facts: a worker's report never sends them.
-	Origin        *factory.JobOrigin `json:"origin,omitempty"`
-	Labels        []string           `json:"labels,omitempty"`
-	RepoURL       string             `json:"repo_url,omitempty"`
-	Route         *JobRoute          `json:"route,omitempty"`
-	RouteDeclined []RouteDeclined    `json:"route_declined,omitempty"`
+	Origin *factory.JobOrigin `json:"origin,omitempty"`
+	// StartedBy is who or what started the job ([factory.JobStartedBy]): a
+	// person's handle, or the trigger, rule or source for a job no person
+	// started. A read fact. Hello word `factory.job_started_by`.
+	StartedBy     *factory.JobStarter `json:"started_by,omitempty"`
+	Labels        []string            `json:"labels,omitempty"`
+	RepoURL       string              `json:"repo_url,omitempty"`
+	Route         *JobRoute           `json:"route,omitempty"`
+	RouteDeclined []RouteDeclined     `json:"route_declined,omitempty"`
 	// StepsDone of StepsTotal is how far the job is ([factory.StepCount]): THE
 	// ONE STEP COUNT, which the Brief's own steps_done and steps_total read
 	// too. A skipped step counts for neither. Hello word `factory.job_steps`.
@@ -643,10 +859,18 @@ type Job struct {
 	// THAT PULLS THE JOB GETS IT ([WorkerJob]); a reader reads the brief
 	// through GET /v1/jobs/{id}/brief.
 	FirstRead *factory.BriefVersion `json:"first_read,omitempty"`
+	// BranchPrefix is how the job's new branch starts ("fx/"), stamped from
+	// its repository's prefix at its first start
+	// ([factory.Item.BranchPrefix]). ONLY THE RUNNER THAT PULLS THE JOB GETS IT
+	// ([WorkerJob]); a worker older than the field reads pulls leniently,
+	// ignores it and keeps today's prefix. Absent is the default.
+	BranchPrefix string `json:"branch_prefix,omitempty"`
 	// PipelineDecided says the job's pipeline file was decided at its first
 	// start, for its life (factory.Item.DecidePipeline): pipeline_copy, or
 	// main's file alone when that is absent. Absent before its first start.
 	PipelineDecided bool `json:"pipeline_decided,omitempty"`
+	// SelectedPipeline is the named pipeline selected for the job, if any.
+	SelectedPipeline string `json:"selected_pipeline,omitempty"`
 	// StartRules are the ask-first and never lines the job was started under
 	// (factory.StartRules); RuleHold is the rule and file that make its
 	// approval a person's (factory.Item.RuleHold): the plan's, by a planned
@@ -678,7 +902,13 @@ type Job struct {
 	// named, so the brief can say how many it planned against how many the
 	// change touched. Unknown is omitted: no declaration, an ambiguous one, or
 	// a plan not finished.
-	PlannedFiles  []string              `json:"planned_files,omitempty"`
+	PlannedFiles []string `json:"planned_files,omitempty"`
+	// PlanSummary is the one line the job's finished plan opens with, as the
+	// plan wrote it, at most [factory.PlanSummaryMost] long
+	// ([factory.PlanSummaryOf]); absent exactly where planned_files is for
+	// want of a finished plan, and for a plan that wrote no words. Hello word
+	// `factory.job_plan_summary`.
+	PlanSummary   string                `json:"plan_summary,omitempty"`
 	Questions     []Question            `json:"questions,omitempty"`
 	NeedsYou      *NeedsYou             `json:"needs_you,omitempty"`
 	SpendingLimit *SpendingLimit        `json:"spending_limit,omitempty"`
@@ -707,9 +937,25 @@ type Job struct {
 	// the job page brings its Merge card up anew; absent when never
 	// re-offered. Hello word `factory.job_merge_offered`.
 	MergeOfferedAt *time.Time `json:"merge_offered_at,omitempty"`
-	Desk           *JobDesk   `json:"desk,omitempty"`
+	// RunnerTime is the wall time runners held the job, per machine
+	// [{machine?, seconds}], each hold counted once it ended; absent when none
+	// has. Hello word `factory.job_runner_time`.
+	RunnerTime []factory.RunnerTime `json:"runner_time,omitempty"`
+	// ScheduledStart is, on a Backlog job, the start a person set for it in
+	// advance; absent when none waits. Hello word
+	// `factory.job_scheduled_start`.
+	ScheduledStart *JobScheduledStart `json:"scheduled_start,omitempty"`
+	Desk           *JobDesk           `json:"desk,omitempty"`
 	// Can is computed for the caller. It is not stored on the job.
 	Can Can `json:"can"`
+}
+
+// JobScheduledStart is a Backlog job's start set in advance: when it starts,
+// the setter's own words for it, and who set it (with @).
+type JobScheduledStart struct {
+	At    time.Time `json:"at"`
+	Label string    `json:"label,omitempty"`
+	By    string    `json:"by"`
 }
 
 // NeedsYou is why a job is waiting, and since when. question is set for a
@@ -721,8 +967,12 @@ type NeedsYou struct {
 	// Approver is, on an approval that names who it waits on, that person
 	// ("@handle") or operator; who_can_answer is then approver. Absent when
 	// the approval is the job's person's.
-	Approver string         `json:"approver,omitempty"`
-	Question *NeedsQuestion `json:"question,omitempty"`
+	Approver string `json:"approver,omitempty"`
+	// ApproverPath is, beside Approver, the step's who_paths path that named
+	// it (as the step lists it); absent when the step's own who applies.
+	// Hello word `factory.job_approver_path`.
+	ApproverPath string         `json:"approver_path,omitempty"`
+	Question     *NeedsQuestion `json:"question,omitempty"`
 	// BackTo is, on an approve_plan wait, the finished step a plan sent back
 	// runs again (factory.PlanSendsBack). It is left out when there is none,
 	// and also when an old document's step carries no name; can.reject_plan,
@@ -733,6 +983,10 @@ type NeedsYou struct {
 	// Step is, on an approve_step wait, the step that is next and waits for
 	// the person to go on, by its label when it has one, else its name.
 	Step string `json:"step,omitempty"`
+	// UnshownClaims is, on an out_of_rounds wait, the text of each claim the
+	// stuck step's last round did not show, in its order; absent when it
+	// reported none unshown. The question's words name the first few.
+	UnshownClaims []string `json:"unshown_claims,omitempty"`
 }
 
 // NeedsQuestion is the ask on a needs-you kind that is a question.
@@ -816,6 +1070,32 @@ type RoundLine struct {
 	// a surface never guesses their outcome from summary.
 	Result string `json:"result,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// SentBackBy is the step (by name) that sent this try's work back for
+	// another round: an approve step answered no, or a failing check. Absent
+	// when nothing sent the try back, or on a try recorded before it was kept.
+	SentBackBy string `json:"sent_back_by,omitempty"`
+	// Tests is the counts this try's check command reported (hello
+	// factory.round_tests): command, passed, failed and skipped. Absent when
+	// it reported none, and on tries recorded before it was kept.
+	Tests *factory.TestCounts `json:"tests,omitempty"`
+	// Cases is each test this try's check command named (hello
+	// factory.round_test_cases): name, package when Go said it, verdict
+	// (passed, failed, skipped), seconds when the output said them, and a
+	// failure's file:line. At most factory.TestCasesMost, failures first;
+	// tests gives the whole totals. Absent when the output named none.
+	Cases []factory.TestCase `json:"cases,omitempty"`
+	// ModelCosts is what each answering model cost in this try (hello
+	// factory.round_model_costs), dearest first. The models can sum to less
+	// than the try's cost: spend whose answering model is not known is in the
+	// step's cost only. Absent on tries recorded before it was kept. A
+	// worker's report never carries it.
+	ModelCosts []RoundModelCost `json:"model_costs,omitempty"`
+}
+
+// RoundModelCost is one answering model's dollars in one try.
+type RoundModelCost struct {
+	Model string  `json:"model"`
+	USD   float64 `json:"usd"`
 }
 
 // Can is which verbs this caller may use on this job. It follows the
@@ -858,10 +1138,15 @@ type Can struct {
 	// for this caller right now: the step reported, fell short of its rule,
 	// and may be taken as it stands ([factory.OffersAccept]).
 	AcceptStep bool `json:"accept_step,omitempty"`
-	// RequestChanges is "Ask for changes" on an AgentField run's approval
-	// (needs_you.question.kind agentfield_approval): request_changes with the
-	// person's words. Absent on every other wait.
+	// Reapprove is POST /v1/jobs/{id}/reapprove for this caller right now:
+	// the caller is the job's recorded person and a step of the landed job
+	// waits for their acceptance ([factory.NeedsReapproval]).
+	Reapprove bool `json:"reapprove,omitempty"`
+	// RequestChanges permits request_changes with the person's words for a
+	// waiting AgentField run's approval.
 	RequestChanges bool `json:"request_changes,omitempty"`
+	// ProofSendBack offers the separate estimate and confirm flow for native proof.
+	ProofSendBack bool `json:"proof_send_back,omitempty"`
 	// Reject is POST /v1/jobs/{id}/reject for this caller right now: the job
 	// waits on an approval the caller may answer, and a no ends the job with
 	// the caller's words ([factory.WaitsOnApproval]).
@@ -950,6 +1235,12 @@ type JobDesk struct {
 	Assignee string `json:"assignee,omitempty"`
 	Starter  string `json:"starter,omitempty"`
 	Taker    string `json:"taker,omitempty"`
+
+	// StartedBy is the job's latest start: who it was made for, how
+	// (factory.StartBy*), and when. Absent on a job not started since the
+	// factory began keeping it. Hello word `factory.job_started_by`.
+	StartedBy *factory.JobStart `json:"started_by,omitempty"`
+
 	// Assignees is the forge's assignee set, a fact apart from the routing
 	// facts above: absent means unknown, [] means the forge said nobody.
 	Assignees []string  `json:"assignees,omitzero"`
@@ -1014,11 +1305,16 @@ type Step struct {
 	SkipReason string `json:"skip_reason,omitempty"`
 	// RoundCosts is carried only on worker admission; readers retain one Cost.
 	RoundCosts map[int]float64 `json:"round_costs,omitempty"`
+	// RoundModelCosts is carried only on worker admission, so a runner that
+	// revives the step keeps adding to it ([factory.Phase.RoundModelCosts]).
+	RoundModelCosts map[int]map[string]float64 `json:"round_model_costs,omitempty"`
 	// Files is the plan answer. An explicit empty list stays (it means unknown,
 	// and prose can't fill it in). With no list the field is left out, as an
 	// older factory refuses unknown fields.
-	Files        []string                  `json:"files,omitzero"`
-	RoundLimit   int                       `json:"round_limit,omitempty"`
+	Files      []string `json:"files,omitzero"`
+	RoundLimit int      `json:"round_limit,omitempty"`
+	// RetryModel crosses on worker admission only.
+	RetryModel   string                    `json:"retry_model,omitempty"`
 	Verification *factory.StepVerification `json:"verification,omitempty"`
 	Tests        *factory.TestCounts       `json:"tests,omitempty"`
 	StepDef
@@ -1028,11 +1324,21 @@ type Step struct {
 	Rounds  []RoundLine `json:"rounds,omitempty"`
 	Failure *Failure    `json:"failure,omitempty"`
 	Cost    float64     `json:"cost,omitempty"`
-	At      *time.Time  `json:"at,omitempty"`      // when the step ended; absent until it does
-	Note    string      `json:"note,omitempty"`    // desk
-	Tasks   int         `json:"tasks,omitempty"`   // desk
-	LeftMS  int64       `json:"left_ms,omitempty"` // desk
-	Chat    string      `json:"chat,omitempty"`    // desk
+	At      *time.Time  `json:"at,omitempty"`    // when the step ended; absent until it does
+	Note    string      `json:"note,omitempty"`  // desk
+	Tasks   int         `json:"tasks,omitempty"` // desk
+
+	// Copies is a fanned-out step's copies, {done, total}, in its latest
+	// round; absent when it handed out none (hello factory.step_copies).
+	Copies *factory.StepCopies `json:"copies,omitempty"`
+
+	// CheckResults is the verification checks the step ran and saw end in its
+	// latest round, {passed, failed, checks}; absent before any ended (hello
+	// factory.step_check_results).
+	CheckResults *factory.StepChecks `json:"check_results,omitempty"`
+
+	LeftMS int64  `json:"left_ms,omitempty"` // desk
+	Chat   string `json:"chat,omitempty"`    // desk
 	// StartedAt is when the step's latest round began: absent while the step
 	// has not started, and on a step recorded before it was kept. With at it
 	// bounds the round the step is in or last ran; each earlier round has its
@@ -1049,11 +1355,17 @@ type Step struct {
 	// finished, skipped or non-conversation step, and where this factory
 	// cannot know it. ONLY A READER'S JOB CARRIES IT: a worker's report never
 	// does, so an older factory never meets it.
-	RunsOn     *factory.ModelChoice `json:"runs_on,omitempty"`
-	Handle     string               `json:"handle,omitempty"` // desk
-	RunKind    string               `json:"run_kind,omitempty"`
-	InPipeline bool                 `json:"in_pipeline"`
-	InRun      bool                 `json:"in_run"`
+	RunsOn *factory.ModelChoice `json:"runs_on,omitempty"`
+	// Rerun prices the step's next automatic round before it runs
+	// ([factory.RerunQuote]): usd is what its last finished round cost, round
+	// the round it prices, and left how many more automatic rounds the step's
+	// bound allows, that one included (0: only a person's try again runs it). Absent on a step that does not loop, has not
+	// finished a round, or is done. ONLY A READER'S JOB CARRIES IT.
+	Rerun      *StepRerun `json:"rerun,omitempty"`
+	Handle     string     `json:"handle,omitempty"` // desk
+	RunKind    string     `json:"run_kind,omitempty"`
+	InPipeline bool       `json:"in_pipeline"`
+	InRun      bool       `json:"in_run"`
 	// Report is the step's whole last report (done, findings, claims, notes,
 	// output, exit), in the words a worker reports one with. ONLY THE WORKER'S
 	// PULL CARRIES IT ([WorkerJob]): the runner that takes a job on hands the
@@ -1061,13 +1373,38 @@ type Step struct {
 	// result, cost, tests and model already. A step without it (a pull from a
 	// factory older than the field) is read from result as before.
 	Report *StepResult `json:"report,omitempty"`
+	// Accepted is the step's accept record, on a worker's pull only
+	// ([WorkerJob]): the runner that holds the job rebuilds every earlier
+	// step from the pull, and its Proof carries an accepted failure only from
+	// that record.
+	Accepted *factory.StepAcceptance `json:"accepted,omitempty"`
+	// NeedsReapproval says the step was accepted before codeaf recorded who
+	// accepted, so its acceptance counts for nothing until the job's owner
+	// approves it again ([factory.NeedsReapproval], door reapprove).
+	NeedsReapproval bool `json:"needs_reapproval,omitempty"`
+	// Whole is the step's rounds summed ([factory.WholeOf]): how many it
+	// ran, every round's cost and the time they took, each sum present only
+	// when every round behind it is known. ONLY A READER'S JOB CARRIES IT
+	// ([FromItem]); a worker's report never does. Hello word
+	// `factory.step_whole`.
+	Whole *factory.StepWhole `json:"whole,omitempty"`
 }
 
 // StepPassed is who passed an approve step ([Step.Passed]).
 type StepPassed struct {
-	By     string `json:"by"` // manager or person
+	By     string `json:"by"` // manager, person or rule
 	Handle string `json:"handle,omitempty"`
 	Why    string `json:"why,omitempty"`
+	// Rule is the until word of a step its own rule passed (by "rule"), such
+	// as clean (hello factory.step_passed_any).
+	Rule string `json:"rule,omitempty"`
+	// Accepted says the step was taken as it stands at the accept door rather
+	// than passing its rule; by is who accepted it (hello
+	// factory.step_passed_any).
+	Accepted bool `json:"accepted,omitempty"`
+	// Waived is, on a step taken as it stands, the claims it had not shown:
+	// a proof accepted as is waives them ([factory.StepAcceptance.Waived]).
+	Waived []string `json:"waived,omitempty"`
 }
 
 // Claim is one row of a proof sheet.
@@ -1075,13 +1412,58 @@ type Claim struct {
 	Text     string    `json:"text"`
 	Evidence *Evidence `json:"evidence,omitempty"`
 	Proven   bool      `json:"proven"`
+	// Check is the exact command of the check the claim's evidence ran
+	// ([factory.Claim.Check]); it is the check's ID.
+	Check string `json:"check,omitempty"`
+	// Carried is where the factory carried the claim as accepted from
+	// ([factory.CarryAccepted]). A reader checks it against the job's own
+	// record ([factory.CarriedHolds]); it is never taken on its own word.
+	Carried *factory.CarriedAcceptance `json:"carried,omitempty"`
+	// Round is the round of the step that reported the claim, from 1. Absent
+	// on a claim recorded before rounds were kept. Hello factory.claim_round.
+	Round int `json:"round,omitempty"`
+}
+
+// StepRerun is the price of a step's next round, from its last one.
+type StepRerun struct {
+	USD   float64 `json:"usd"`
+	Round int     `json:"round"`
+	Left  int     `json:"left"`
 }
 
 // Evidence is what shows a claim, in its own medium.
 type Evidence struct {
 	Kind string `json:"kind"`
 	Ref  string `json:"ref"`
+	// Files are the files the evidence produced, kept with the job
+	// ([factory.ClaimFile]); factory.claim_file hands one's bytes over by its
+	// id. Absent for none. Hello factory.claim_files.
+	Files []EvidenceFile `json:"files,omitempty"`
 }
+
+// EvidenceFile is one file a claim's evidence produced. Media is sniffed from
+// its bytes; width and height are an image's, absent when unknown.
+type EvidenceFile struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Media  string `json:"media"`
+	Size   int64  `json:"size"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+// ClaimFileData is one claim file's bytes as a reader is handed them
+// (GET /v1/jobs/{id}/files/{file}); Data is base64 on the wire.
+type ClaimFileData struct {
+	Name  string `json:"name"`
+	Media string `json:"media"`
+	Size  int64  `json:"size"`
+	Data  []byte `json:"data"`
+}
+
+// ClaimFileReadMaxBytes bounds a reader's answer to one claim file: its
+// largest bytes in base64, with room for the rest of the body.
+const ClaimFileReadMaxBytes = (factory.ClaimFileMost+2)/3*4 + 64<<10
 
 // Question kinds the codec gives a question that is not the floor's own
 // [factory.Item.QKind].
@@ -1149,6 +1531,11 @@ type PR struct {
 	BaseBranch string `json:"base_branch,omitempty"`
 	// Title is the pull request's title once a public act has edited it.
 	Title string `json:"title,omitempty"`
+	// ForgeTitle is the pull request's title as the forge showed it at the
+	// factory's last read ([factory.PullRequest.ForgeTitle]), whoever wrote
+	// it; absent before that read. A read fact: a worker's report never sends
+	// it. Hello word `factory.pr_forge_title`.
+	ForgeTitle string `json:"forge_title,omitempty"`
 	// Body is the pull request's description once a public act has edited
 	// it; a repair push leaves it as it is.
 	Body string `json:"body,omitempty"`
@@ -1171,6 +1558,10 @@ type JobMerge struct {
 	Method  string       `json:"method,omitempty"`
 	Run     *JobMergeRun `json:"run,omitempty"`
 	Blocked string       `json:"blocked,omitempty"`
+
+	// Rules are the named merge rules pinned with the policy
+	// ([FeatureMergeRules]); absent when the pipeline names none.
+	Rules []factory.MergeRule `json:"rules,omitempty"`
 }
 
 // JobMergeRun is [factory.MergeRun] on the wire.
@@ -1184,6 +1575,11 @@ type JobMergeRun struct {
 	Method    string     `json:"method,omitempty"`
 	At        *time.Time `json:"at,omitempty"`
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
+
+	// RuleName is the named merge rule that let this automatic merge
+	// through ([FeatureMergeRules]); absent for a person's merge and an
+	// auto-merge with no rules.
+	RuleName string `json:"rule_name,omitempty"`
 }
 
 // PRReview is one review on a pull request the factory opened.
@@ -1197,6 +1593,13 @@ type PRReview struct {
 	// repository; Untrusted says it carries no write access.
 	Association string `json:"association,omitempty"`
 	Untrusted   bool   `json:"untrusted,omitempty"`
+	// Comments is how many inline comments the reviewer left in this review
+	// that the factory reads as feedback (bare thanks, +1 and the factory's
+	// own posts are not counted): present, zero included, only when the
+	// pull request's feedback was read and GitHub named the review; absent
+	// is unknown. A read fact: a worker's report never sends it. Hello word
+	// `factory.pr_review_comments`.
+	Comments *int `json:"comments,omitempty"`
 }
 
 // RuleChecks is what the factory's own two checks found on a job, each
@@ -1395,6 +1798,13 @@ type CheckRun struct {
 	Name   string `json:"name"`
 	State  string `json:"state"`
 	URL    string `json:"url,omitempty"`
+	// StartedAt and CompletedAt are when the forge says the check began and
+	// finished ([factory.CheckRun]); each absent when the forge gave none. A
+	// client shows a duration only when both are present. They are read
+	// facts: a worker's report never sends them ([FromRunReport]).
+	// Hello word `factory.check_run_times`.
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 // Activity is one line of a job's own short history (desk).
@@ -1435,6 +1845,21 @@ type HeldBy struct {
 	Handle      string    `json:"handle"`
 	HeartbeatAt time.Time `json:"heartbeat_at"`
 	Since       time.Time `json:"since"`
+}
+
+// JobWorkstream is the workstream a job belongs to ([Job.Workstream]): its id
+// and name, and the job's task id there (`job:<n>`, as the workstream's tasks
+// name it), absent when the workstream hid that task.
+type JobWorkstream struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Task string `json:"task,omitempty"`
+}
+
+// PersonHold is a person's hold on a queued job ([Job.HeldByPerson]).
+type PersonHold struct {
+	Handle string    `json:"handle"`
+	Since  time.Time `json:"since"`
 }
 
 // Worker is a codeaf that pulls jobs from the factory. GET /v1/me lists

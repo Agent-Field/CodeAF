@@ -327,6 +327,10 @@ type Engine struct {
 	// applied to a conversation another window opened, until release. Nil
 	// applies nothing.
 	JoinedWith func(shape LaunchShape) (release func())
+
+	// LocalSubmitContext binds an in-process approval to the matching first
+	// message. Paired viewers cannot supply or invoke this hook.
+	LocalSubmitContext func(context.Context, string) (context.Context, error)
 }
 
 // Options is what [Serve] needs, which is one function: how to open the
@@ -1530,9 +1534,10 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		// And the wrap-up's two doors, for the same reason.
 		WrapUp: true,
 		// The two model asks are the agent's, so they are asked of it.
-		TeamAsk:         teamAskKnown(sess.agent),
-		ReplySuggestion: replySuggestionKnown(sess.agent),
-		Errand:          errandKnown(sess.agent),
+		TeamAsk:          teamAskKnown(sess.agent),
+		TeamQuoteCeiling: teamAskKnown(sess.agent),
+		ReplySuggestion:  replySuggestionKnown(sess.agent),
+		Errand:           errandKnown(sess.agent),
 		// This revision checks it in the handler, for every engine behind it
 		// ([Session.agentOf]), so the answer is about the wire and not the agent.
 		SteerOwner:    true,
@@ -2419,6 +2424,9 @@ func (s *server) dispatch(call Frame) {
 		s.session.announce()
 	}
 	result := Frame{Kind: "result", ID: call.ID, Payload: payload}
+	if call.Method == MethodQuestionResolve && len(payload) != 0 {
+		result.Method = call.Method
+	}
 	if (call.Method == MethodClose || call.Method == MethodDetach) && s.session != nil {
 		select {
 		case <-s.session.localSaved:
@@ -2762,7 +2770,15 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			return nil, errors.New("engine: this session cannot answer questions from here")
 		}
 		args.Answer.Remote = s.remote != nil
-		if err := door.ResolveQuestion(args.Answer); err != nil {
+		var settled session.Question
+		if withOutcome, ok := agent.(interface {
+			ResolveQuestionWithOutcome(session.Answer) (session.Question, error)
+		}); ok && args.Answer.Kind == session.QuestionAsk && !args.Answer.Revises {
+			settled, err = withOutcome.ResolveQuestionWithOutcome(args.Answer)
+		} else {
+			err = door.ResolveQuestion(args.Answer)
+		}
+		if err != nil {
 			if errors.Is(err, session.ErrRemoteIrreversible) {
 				return nil, errors.New(chatlist.LiveNeedsItsOwnOK(HostName()))
 			}
@@ -2770,6 +2786,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 				return nil, errors.New(chatlist.LiveNotAllowedHere(HostName()))
 			}
 			return nil, err
+		}
+		if settled.Kind == session.QuestionAsk && !args.Answer.Dismissed {
+			return json.Marshal(AnsweredAsk{ID: settled.ID, Subject: settled.Head, Asked: settled.Asked})
 		}
 		return nil, nil
 	case MethodQuestionHold:
@@ -3078,6 +3097,18 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			return nil, err
 		}
 		return s.deliverIdempotent(agent, args.ClientID, func() (json.RawMessage, error) {
+			ctx := context.Background()
+			if s.remote == nil && args.ClientID != "" {
+				s.session.mu.Lock()
+				supply := s.session.engine.LocalSubmitContext
+				s.session.mu.Unlock()
+				if supply != nil {
+					ctx, err = supply(ctx, args.ClientID)
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
 			// A MESSAGE WITH A MARK IS RECORDED WITH IT OR REFUSED WHOLE. Running
 			// only its words would silently lose what the person attached or read.
 			var events <-chan session.Event
@@ -3097,7 +3128,7 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 				if !ok {
 					return nil, errors.New("engine: this session cannot take pictures with a message; update the engine before sending it")
 				}
-				receipt, events, err := composer.SubmitComposed(context.Background(), args.submission())
+				receipt, events, err := composer.SubmitComposed(ctx, args.submission())
 				if err != nil {
 					return nil, err
 				}
@@ -3113,9 +3144,9 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 			// can take it is handed it; one that cannot runs the words, and the team
 			// stays unknown there.
 			if hasMark || (marked && (args.Creation != nil || args.ClientID != "")) {
-				events, err = door.SubmitMessage(context.Background(), args.submission())
+				events, err = door.SubmitMessage(ctx, args.submission())
 			} else {
-				events, err = agent.Submit(context.Background(), args.Text)
+				events, err = agent.Submit(ctx, args.Text)
 			}
 			return s.stream(MethodSubmit, args.Text, events, err)
 		})
@@ -3423,6 +3454,13 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 		// other one's status line is drawing right now.
 		s.session.announce()
 		return nil, nil
+
+	case MethodResetSpendRail:
+		binder, ok := agent.(interface{ ResetSpendRail() error })
+		if !ok {
+			return nil, errors.New("conversation limit cannot be reset here")
+		}
+		return nil, binder.ResetSpendRail()
 
 	case MethodSetSpendRail:
 		usd, err := arg[float64](call)

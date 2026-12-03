@@ -52,10 +52,13 @@ var (
 
 // The kinds of pause, and the answers a pause's Ask offers.
 const (
-	pauseSpend  = "spend"
-	pauseBudget = "budget"
-	pauseSteps  = "steps"
-	pauseWall   = "time"
+	pauseSpend                = "spend"
+	pauseBudget               = "budget"
+	pauseCrewMonthlyBudget    = "crew_monthly_budget"
+	pauseProjectMonthlyBudget = "project_monthly_budget"
+	pauseOrgBudget            = "org_budget"
+	pauseSteps                = "steps"
+	pauseWall                 = "time"
 
 	limitAskPrefix = "ask_limit_"
 	limitKeepGoing = "keep_going"
@@ -79,14 +82,22 @@ func taskSpendCap(ws factory.OrgWorkstream) float64 {
 }
 
 // overBudget is whether ws, with spent more from a run not yet posted, has
-// reached its budget.
+// reached its budget or its owning team's weekly limit.
 func (h *Handler) overBudget(wsID string, spent float64) bool {
 	st := h.config.Store
 	if st == nil {
 		return false
 	}
 	ws, ok, err := st.Workstream(wsID)
-	if err != nil || !ok || ws.BudgetUSD == nil {
+	if err != nil || !ok {
+		return false
+	}
+	// The team that owns the project caps it too: its weekly limit is read
+	// wherever a project's budget is.
+	if h.teamOverLimit(ws, spent) {
+		return true
+	}
+	if ws.BudgetUSD == nil {
 		return false
 	}
 	all, err := st.WorkstreamSpend()
@@ -162,6 +173,15 @@ func limitAsk(p runPause, cap float64, stamp string) factory.TaskAsk {
 	case pauseBudget:
 		ask.Title = "This workstream has spent its budget · keep going?"
 		ask.Detail = "Afi paused here. Raise the workstream's budget first, or Keep going pauses again."
+	case pauseCrewMonthlyBudget:
+		ask.Title = "Crew monthly spending limit · keep going?"
+		ask.Detail = "Review the crew spending cap before resuming."
+	case pauseProjectMonthlyBudget:
+		ask.Title = "Project monthly spending limit · keep going?"
+		ask.Detail = "Review the project spending cap before resuming."
+	case pauseOrgBudget:
+		ask.Title = "Afi paused at the organization's spending limit · keep going?"
+		ask.Detail = "The operator can review the limit in Settings. Keep going checks it again."
 	case pauseSteps:
 		ask.Title = fmt.Sprintf("Afi has taken %d steps on this · keep going?", taskStepsMost)
 		ask.Detail = fmt.Sprintf("A task takes %d steps before it asks. Keep going gives it that many again.", taskStepsMost)
@@ -175,6 +195,11 @@ func limitAsk(p runPause, cap float64, stamp string) factory.TaskAsk {
 // pauseTaskRun puts a pause's Ask on a task that still says running.
 func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPause) {
 	var paused factory.WorkstreamTask
+	asksOwner := false
+	if p.kind == pauseProjectMonthlyBudget {
+		fresh, found, err := h.config.Store.Workstream(ws.ID)
+		asksOwner = err == nil && found && fresh.AtCapChoice() == factory.AtCapAsk
+	}
 	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		t, ok := keptTask(tw, ws.ID, taskID)
 		if !ok || t.State != factory.TaskRunning {
@@ -182,6 +207,9 @@ func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPau
 		}
 		stamp := h.clock().UTC().Format(time.RFC3339Nano)
 		ask := limitAsk(p, taskSpendCap(ws), stamp)
+		if asksOwner {
+			ask.Detail = "This project asks its owner at its monthly limit. Keep going from someone who can change the project lets paid work go on until the month ends."
+		}
 		ask.AskedAt = stamp
 		read := t.Rev
 		t.Ask, t.State = &ask, factory.TaskNeeds
@@ -202,6 +230,11 @@ func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPau
 // isLimitAsk is whether ask is a pause's.
 func isLimitAsk(ask factory.TaskAsk) bool { return strings.HasPrefix(ask.ID, limitAskPrefix) }
 
+// isProjectCapAsk is whether ask is a pause at the project's monthly limit.
+func isProjectCapAsk(ask factory.TaskAsk) bool {
+	return strings.HasPrefix(ask.ID, limitAskPrefix+pauseProjectMonthlyBudget+"_")
+}
+
 // keepGoingWords is what Afi is told when a person answers Keep going.
 func keepGoingWords(t factory.WorkstreamTask, ask factory.TaskAsk, who, text string) string {
 	// An answer in their own words (Tell it…) is what Afi carries on with;
@@ -220,7 +253,7 @@ func retryLine() string {
 
 // retryTaskRun gives a run cut by a model error that may pass its one more
 // try, once taskRetryAfter has gone by, if its task still says running.
-func (h *Handler) retryTaskRun(r pendingRun, cause error) {
+func (h *Handler) retryTaskRun(r pendingRun, generation int, cause error) {
 	ws := r.ws
 	stamp := h.clock().UTC().Format(time.RFC3339Nano)
 	_ = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
@@ -237,12 +270,16 @@ func (h *Handler) retryTaskRun(r pendingRun, cause error) {
 		}
 		door := &agentDoor{h: h, id: ws.ID, asker: r.starter, wrote: &taskWrites{}}
 		t, err := door.task(context.Background(), r.key.task)
-		if err != nil || t.State != factory.TaskRunning {
+		if err != nil {
+			h.finishTaskRun(door, r.key.task, generation, cause)
+			return
+		}
+		if t.State != factory.TaskRunning {
 			return
 		}
 		r.retried = true
-		if err := h.admitTaskRun(r); err != nil && !errors.Is(err, errTaskBusy) {
-			h.finishTaskRun(door, t.ID, cause)
+		if err := h.admitTaskRunAfter(r, generation); err != nil && !errors.Is(err, errTaskBusy) && !errors.Is(err, errSettledElsewhere) {
+			h.finishTaskRun(door, t.ID, generation, cause)
 		}
 	})
 }

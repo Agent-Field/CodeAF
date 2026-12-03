@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── AN ORGANIZATION WORKSTREAM'S TASKS (Workstreams v5, SPEC §2.2) ────────
@@ -84,6 +87,9 @@ type OrgWork = json.RawMessage
 // this word: an older server ignores done_by and changes nothing.
 const FeatureOrgWorkstreamTaskDoers = "org_workstream_task_doers"
 
+// FeatureOrgTaskCrewDoer adds kind crew and crew_id to task doers.
+const FeatureOrgTaskCrewDoer = "org_task_crew_doer"
+
 // FeatureOrgWorkstreamTaskDelete announces person-only Delete and short Undo for tasks.
 const FeatureOrgWorkstreamTaskDelete = "org_workstream_task_delete"
 
@@ -96,6 +102,21 @@ const FeatureOrgWorkstreamTaskDelete = "org_workstream_task_delete"
 //
 // FeatureOrgWorkstreamRequests is their hello word.
 const FeatureOrgWorkstreamRequests = "org_workstream_requests"
+
+// FeatureRequestRecipient: requestable rows carry recipient
+// (person|everyone|none), from the same check request delivery uses.
+// FeatureAfiReadRows advertises read[] on the workstream agent's reply lines.
+const FeatureAfiReadRows = "afi_read_rows"
+
+// FeatureTaskSentBack advertises sent_back {by, why?} on an organization
+// task that was sent back and waits up next.
+const FeatureTaskSentBack = "task_sent_back"
+
+const FeatureRequestRecipient = "request_recipient"
+
+// FeatureTaskRepo: organization task reads carry repo, the repository the
+// task's Factory job works in.
+const FeatureTaskRepo = "task_repo"
 
 // OrgTaskRequestParams is a request into ws: a title, the words, and the task
 // of the caller's own it came from (from_ws, from_task), which gains one line.
@@ -132,7 +153,8 @@ type (
 
 // OrgTasks is a list of tasks.
 type OrgTasks struct {
-	Tasks []json.RawMessage `json:"tasks"`
+	Tasks    []json.RawMessage           `json:"tasks"`
+	Activity map[string]api.TaskActivity `json:"activity,omitempty"`
 }
 
 // OrgTaskEvents is a task's thread, oldest first.
@@ -156,6 +178,11 @@ type OrgTaskParams struct {
 	Seen bool `json:"seen,omitempty"`
 }
 
+type orgTaskPlaceTransferParams struct {
+	OrgTaskParams
+	Transfer json.RawMessage `json:"transfer"`
+}
+
 // OrgTaskCreateParams is a new task: SPEC §2.2's TaskCreate beside ws.
 type OrgTaskCreateParams struct {
 	OrgConn
@@ -172,6 +199,9 @@ type OrgTaskCreateParams struct {
 	// WordsBy is OrgTaskRequestParams' WordsBy: "afi" when the desk's Afi
 	// wrote the title and request; it only ever lowers trust.
 	WordsBy string `json:"words_by,omitempty"`
+	// Parent makes it a subtask of a task in the same workstream (hello
+	// workstream_task_subtasks).
+	Parent string `json:"parent,omitempty"`
 }
 
 // OrgTaskUpdateParams is a change to one task at the rev it was read at.
@@ -237,6 +267,11 @@ type OrgTaskCommentParams struct {
 	Offer     json.RawMessage `json:"offer,omitempty"`
 	// Decision is, on a request_note, what the request settles in one line.
 	Decision string `json:"decision,omitempty"`
+	// AgentChat names the person's own chat with the named agent. Model and
+	// Approval select the model for this one approved turn.
+	AgentChat string `json:"agent_chat,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Approval  string `json:"approval,omitempty"`
 }
 
 // OrgTaskViewParams puts the caller's view on one of a task's Asks; Text ""
@@ -293,14 +328,53 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
+	// The desk keeps Personal tasks locally even when the engine also connects to organizations.
+	hello = withFeature(hello, FeatureWorkstreamTaskArchivePersonal)
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamTasks)
+		hello = withFeature(hello, "org_task_place_transfer")
+		hello = withFeature(hello, api.FeatureWorkstreamTaskActivity)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskStart)
 		hello = withFeature(hello, FeatureOrgTaskStarts)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDoers)
+		hello = withFeature(hello, FeatureOrgTaskCrewDoer)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskDelete)
 		hello = withFeature(hello, FeatureOrgWorkstreamRequests)
+		hello = withFeature(hello, FeatureRequestRecipient)
+		hello = withFeature(hello, FeatureTaskRepo)
 		hello = withFeature(hello, FeatureOrgWorkstreamDecisions)
+		hello = withFeature(hello, FeatureWorkstreamTaskFollow)
+		hello = withFeature(hello, FeatureAfiTurnEffects)
+		hello = withFeature(hello, FeatureAfiResultAnchors)
+		hello = withFeature(hello, FeatureAfiReadRows)
+		hello = withFeature(hello, FeatureTaskSentBack)
+		hello = withFeature(hello, FeatureAfiTaskPolicy)
+		hello = withFeature(hello, FeatureAfiPermissionDefault)
+		hello = withFeature(hello, FeatureAfiSpendPolicy)
+		hello = withFeature(hello, FeatureAfiReplyPreferences)
+		hello = withFeature(hello, FeatureAfiOrderPauseRuns)
+		hello = withFeature(hello, FeatureAfiPlanningQuote)
+		hello = withFeature(hello, FeatureAfiAskAnswerQuote)
+		hello = withFeature(hello, FeatureTaskFollows)
+		hello = withFeature(hello, FeatureFollowSummary)
+		hello = withFeature(hello, FeatureFollowSummaryDraft)
+		hello = withFeature(hello, FeatureFollowFacts)
+		hello = withFeature(hello, FeatureFollowChangeActor)
+		hello = withFeature(hello, FeatureNextAttention)
+		hello = withFeature(hello, FeatureWorkstreamTaskTransfer)
+		hello = withFeature(hello, FeatureWorkstreamTaskWontDo)
+		hello = withFeature(hello, FeatureWorkstreamTaskAskFiles)
+		hello = withFeature(hello, FeatureWorkstreamTaskSubtasks)
+		hello = withFeature(hello, FeatureWorkstreamTaskAskQuote)
+		hello = withFeature(hello, FeatureWorkstreamReviewOn)
+		hello = withFeature(hello, FeatureWorkstreamAgentSees)
+		hello = withFeature(hello, FeatureWorkstreamTaskArchive)
+		hello = withFeature(hello, FeatureWorkstreamTaskSpend)
+		hello = withFeature(hello, FeatureWorkstreamTaskRetry)
+		hello = withFeature(hello, FeatureWorkstreamTaskRetryOnFiles)
+		hello = withFeature(hello, FeatureFactoryJobRetry)
+		hello = withFeature(hello, FeatureProjectMove)
+		hello = withFeature(hello, FeatureProjectTemplates)
 	}
 	return withFactoryOrgTaskWorkFeature(hello, e)
 }
@@ -341,6 +415,11 @@ func init() {
 		path, err := orgTasksPath(p.WS)
 		return OrgRequest{Method: http.MethodGet, Path: path}, err
 	}), tasks)
+	const activity = "factory.org_workstream_task_activity"
+	methods[activity] = filled(orgMethod[OrgTasksParams, OrgTasks](activity, func(p OrgTasksParams) (OrgRequest, error) {
+		path, err := orgTasksPath(p.WS)
+		return OrgRequest{Method: http.MethodGet, Path: path + "?activity=1"}, err
+	}), tasks)
 	methods["factory.org_workstream_task"] = orgMethod[OrgTaskParams, OrgTask]("factory.org_workstream_task", func(p OrgTaskParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)
 		return OrgRequest{Method: http.MethodGet, Path: path}, err
@@ -370,7 +449,8 @@ func init() {
 			Group     json.RawMessage `json:"group,omitempty"`
 			State     string          `json:"state,omitempty"`
 			WordsBy   string          `json:"words_by,omitempty"`
-		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy)}}, nil
+			Parent    string          `json:"parent,omitempty"`
+		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy), strings.TrimSpace(body.Parent)}}, nil
 	})
 	methods["factory.org_workstream_task_delete"] = orgMethod[OrgTaskUpdateParams, json.RawMessage]("factory.org_workstream_task_delete", func(p OrgTaskUpdateParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)
@@ -436,8 +516,24 @@ func init() {
 			DurationS int             `json:"duration_s,omitempty"`
 			Offer     json.RawMessage `json:"offer,omitempty"`
 			Decision  string          `json:"decision,omitempty"`
-		}{p.Kind, p.Text, p.OfferFor, p.Steps, p.DurationS, p.Offer, strings.TrimSpace(p.Decision)}
+			AgentChat string          `json:"agent_chat,omitempty"`
+			Model     string          `json:"model,omitempty"`
+			Approval  string          `json:"approval,omitempty"`
+		}{p.Kind, p.Text, p.OfferFor, p.Steps, p.DurationS, p.Offer, strings.TrimSpace(p.Decision), p.AgentChat, p.Model, p.Approval}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/comment", Body: body}, nil
+	})
+	methods["factory.org_workstream_task_comment_estimate"] = orgMethod[OrgTaskCommentParams, api.TaskCommentEstimate]("factory.org_workstream_task_comment_estimate", func(p OrgTaskCommentParams) (OrgRequest, error) {
+		path, err := orgTaskPath(p.WS, p.ID)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + "/comment/estimate", Body: api.TaskComment{
+			TaskNote: factory.TaskNote{Kind: p.Kind, Text: p.Text}, AgentChat: p.AgentChat, Model: p.Model,
+		}}, nil
+	})
+	methods["factory.org_task_place_transfer"] = orgMethod[orgTaskPlaceTransferParams, json.RawMessage]("factory.org_task_place_transfer", func(p orgTaskPlaceTransferParams) (OrgRequest, error) {
+		path, err := orgTaskPath(p.WS, p.ID)
+		return OrgRequest{Method: http.MethodPost, Path: path + "/place-transfer", Body: p.Transfer}, err
 	})
 	methods["factory.org_workstream_task_events"] = filled(orgMethod[OrgTaskParams, OrgTaskEvents]("factory.org_workstream_task_events", func(p OrgTaskParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

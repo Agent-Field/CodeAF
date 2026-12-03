@@ -44,20 +44,23 @@ type OrgSetupDoor interface {
 }
 
 // OrgSetupRule is what Afi is told about setting an organization up.
-var OrgSetupRule = "- The organization is new and has no workstreams. When the person tells you what is on their plate, propose the whole set-up at once with " + OrgProposeSetupTool + ": " +
-	"the workstreams, the teams, and the people to invite. Ask no questions first unless nothing they said names any work; then ask one. " +
-	"A top-level workstream is a standing area with stable people (the product, marketing, the company, a client, an event). " +
-	"A piece of work by the SAME people as an area goes inside that area (Launch 0.9 inside Marketing, Seed round inside Company), never beside it; different people make a top-level workstream. " +
-	"Give each workstream what it is for in one line, with its date when one was said. Put \"me\" in every workstream's people; add the others by the names the person used. " +
-	"Invite every person they named, with their email when they gave one (never invent one), and a team when they said people work together (\"Marco and Sam are the engineers\" is an Engineering team). " +
-	"After proposing, reply with exactly: \"Here is a starting set-up. Untick or rename anything. Nothing runs until you start it.\" Never repeat the card in your reply. " +
+var OrgSetupRule = "- When the person says what is on their plate, propose the whole set-up in one " + OrgProposeSetupTool + " call, drafted from what they said: the workstreams, the teams and the people to invite. " +
+	"Only when nothing they said names any work, ask one short question: what is on their plate this month, and who works on it.\n" +
+	"- A top-level workstream is a standing area with stable people (the product, marketing, the company, a client). " +
+	"A piece of work that ends (a launch, a sale, a rebuild, a fundraise) goes inside the area of the SAME people, never beside it, and you make that area when they named none (a launch inside Marketing, a fundraise inside Company); different people make a separate area. " +
+	"Give each workstream what it is for in one line, with its date when one was said.\n" +
+	"- \"me\" is the person you are talking to: put \"me\" in every workstream's people, never by their own name, and everyone else by the name the person used. " +
+	"Invite every other person they named, with an email only when they gave one, and make a team when they said people work together. " +
+	"Illustratively, \"Jo (jo@example.com) and I run marketing and the summer sale on 1 June; Lee and Kim build the app\" is " +
+	`{"workstreams": [{"name": "Marketing", "purpose": "Getting the word out", "people": ["me", "Jo"], "inside": [{"name": "Summer sale", "purpose": "The sale on 1 June"}]}, {"name": "App", "purpose": "Building the app", "people": ["me", "Lee", "Kim"]}], "teams": [{"name": "App team", "people": ["Lee", "Kim"]}], "invites": [{"name": "Jo", "email": "jo@example.com"}, {"name": "Lee", "team": "App team"}, {"name": "Kim", "team": "App team"}]}.` + "\n" +
+	"- After proposing, reply with exactly: \"Here is a starting set-up. Untick or rename anything. Nothing runs until you start it.\" The card shows the rest, so never repeat it. " +
 	"When they ask for a change, propose the whole card again with the change."
 
 var orgSetupSchema = `{"type":"object","properties":{` +
 	`"workstreams":{"type":"array","maxItems":` + strconv.Itoa(factory.OrgSetupMostWorkstreams) + `,"items":{"type":"object","properties":{` +
 	`"name":{"type":"string","minLength":1,"maxLength":` + strconv.Itoa(factory.OrgSetupNameMost) + `,"description":"A short name, as the person would say it."},` +
 	`"purpose":{"type":"string","maxLength":` + strconv.Itoa(factory.OrgSetupPurposeMost) + `,"description":"What it is for, in one line, with the date when one was given."},` +
-	`"people":{"type":"array","maxItems":` + strconv.Itoa(factory.OrgSetupMostPeople) + `,"items":{"type":"string","minLength":1,"maxLength":80},"description":"Who is in it, by name; \"me\" is the person you are talking to."},` +
+	`"people":{"type":"array","maxItems":` + strconv.Itoa(factory.OrgSetupMostPeople) + `,"items":{"type":"string","minLength":1,"maxLength":80},"description":"Who is in it: \"me\" (the person you are talking to, in every workstream) and the others by the names the person used."},` +
 	`"inside":{"type":"array","maxItems":` + strconv.Itoa(factory.OrgSetupMostInside) + `,"items":{"type":"object","properties":{` +
 	`"name":{"type":"string","minLength":1,"maxLength":` + strconv.Itoa(factory.OrgSetupNameMost) + `},` +
 	`"purpose":{"type":"string","maxLength":` + strconv.Itoa(factory.OrgSetupPurposeMost) + `}` +

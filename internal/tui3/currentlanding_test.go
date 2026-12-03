@@ -22,7 +22,7 @@ func currentLandingApp(t *testing.T, shape string, replay bool, old session.Task
 	if replay {
 		// The journal retains the first receipt; the checkpoint replays the current node below.
 		history = append(history, session.DisplayEntry{Role: "aside", Text: "First landing report", RoutineCompletion: true,
-			CompletionTasks: []session.TaskReplyTag{{ID: 7, Title: currentLandingTitle, State: old}}})
+			DisplayExtras: &session.DisplayExtras{CompletionTasks: []session.TaskReplyTag{{ID: 7, Title: currentLandingTitle, State: old}}}})
 	}
 	a.entries, a.turn = a.replayBlocks(history, chatReplay(0))
 	notice := session.TaskNotice{Merge: "inplace"}
@@ -145,7 +145,7 @@ func TestDismissedTaskLandingKeepsCurrentRow(t *testing.T) {
 func TestTaskRevisionsAllSpeakTheCurrentState(t *testing.T) {
 	a, notice := currentLandingApp(t, "node", true, session.TaskFailed)
 	blocks, _ := a.replayBlocks([]session.DisplayEntry{{Role: "aside", Text: "Latest landing report", RoutineCompletion: true,
-		CompletionTasks: []session.TaskReplyTag{{ID: 7, Title: currentLandingTitle, State: session.TaskDone, Revision: 2}}}}, chatReplay(a.turn))
+		DisplayExtras: &session.DisplayExtras{CompletionTasks: []session.TaskReplyTag{{ID: 7, Title: currentLandingTitle, State: session.TaskDone, Revision: 2}}}}}, chatReplay(a.turn))
 	a.entries = append(a.entries, blocks...)
 	a.taskUpdate(update(7, currentLandingTitle, session.TaskDone, notice))
 	for {

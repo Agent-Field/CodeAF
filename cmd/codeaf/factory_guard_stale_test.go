@@ -245,6 +245,11 @@ func TestGuardCompoundRerunClearsMeasuredFailure(t *testing.T) {
 }
 
 func TestGuardOwedAbsoluteMeasuredCommand(t *testing.T) {
+	// The saved check's context is empty, so the rerun's must be too: a
+	// GOFLAGS the runner exports (a build wrapper's -p) is part of a check's key.
+	for _, name := range []string{"GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED", "GOWORK", "GORACE", "NODE_ENV", "PYTEST_ADDOPTS"} {
+		t.Setenv(name, "")
+	}
 	root, file, run := staleGuardFixture(t)
 	at, err := verification.SnapshotAt(root)
 	if err != nil {

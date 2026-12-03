@@ -24,13 +24,19 @@ type AppTaskView struct {
 	ID, Parent, Title, Brief, State, Model, Origin, Result string
 	Group                                                  string
 	Waits                                                  []string
-	Deadline                                               time.Time
-	Held                                                   bool
-	Cap, Spent                                             float64
-	Step                                                   int
-	Files                                                  []string
-	Notes                                                  []AppTaskNote
-	WorkLog                                                []string
+	// Waiting is why a task that has not started yet waits, in a person's
+	// words ([taskWaitingWords]); "" for a task nothing holds.
+	Waiting string
+	// RetriedAs is the task that took a retried run row's work on
+	// ([Agent.retryRunRow]); "" for a row nobody retried.
+	RetriedAs  string
+	Deadline   time.Time
+	Held       bool
+	Cap, Spent float64
+	Step       int
+	Files      []string
+	Notes      []AppTaskNote
+	WorkLog    []string
 	// Steps is the task's work AS FACTS, oldest first and bounded
 	// (task_app_steps.go). WorkLog stays beside it as the worded tail a model
 	// reads; a surface that groups, folds and times steps reads this, because
@@ -52,6 +58,16 @@ type AppTaskView struct {
 	// FinishedAt is when the work ended, as the record kept it; the zero time is
 	// unknown.
 	FinishedAt time.Time
+	// Timeline is every life a graph node moved into, oldest first
+	// (task_timeline.go); nil for a row that kept none.
+	Timeline []TaskTimelineEvent
+	// timelinePath is where Timeline is read from, for the one-task read.
+	timelinePath string
+	// ThinkingTokens is what the task's ended model calls reported as
+	// thinking, summed off its journal's flight lines; read only by the
+	// one-task read, and zero when none reported any.
+	ThinkingTokens int
+	journalPath    string
 	// RoutingState and Crew are the task's models in brief (taskrouting.go):
 	// the published decision, never a settings read.
 	RoutingState string
@@ -67,6 +83,20 @@ type AppTaskView struct {
 	// on. "" is unknown for each. They need no log read, so a list carries them
 	// as cheaply as a page does (task_app_runs.go, [appRunFacts]).
 	RunProgram, Ending, Branch string
+	// Home and HomeSha are the root checkout's branch and commit when the task
+	// branch was cut, copied from the task node's own record; "" is unknown.
+	Home, HomeSha string
+	// BaseBranch is the branch the task's branch was cut from, and lands on
+	// (W06 "→ base"); Computer the computer it ran on, by name, "" for this
+	// one. Both are the row's record; "" is unknown.
+	BaseBranch, Computer string
+	// Commits and FileChanges are what the branch did since it was cut, read
+	// from git by a page read only (task_app_branch.go); nil when unknown.
+	Commits     *int
+	FileChanges []AppFileChange
+	// Checks are the checks the task's run ran (W06), read with its detail.
+	Checks     []AppTaskCheck
+	copyRecord *TaskCopyRecord
 }
 type AppTaskNote struct {
 	Direction uint64 `json:"direction,omitempty"`
@@ -148,6 +178,22 @@ type AppQuickFile struct {
 	Path, BeforeHash, AfterHash string
 	// Added and Removed are this file's own changed lines.
 	Added, Removed int
+	// Change is what happened to the file as a whole, read off the capture's
+	// own before/after existence: "added", "deleted" or "changed".
+	Change string
+}
+
+// quickChange is a captured file's change kind from whether it existed
+// before and after; a capture records no rename, so "moved" never comes from
+// here.
+func quickChange(before, after bool) string {
+	switch {
+	case !before && after:
+		return "added"
+	case before && !after:
+		return "deleted"
+	}
+	return "changed"
 }
 
 // AppActionProposalModel is the proposal card's Change model: it moves one
@@ -336,11 +382,22 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		for _, id := range node.dependsOn {
 			view.Waits = append(view.Waits, strconv.FormatUint(id, 10))
 		}
+		if node.state == TaskQueued && node.held != "" {
+			why := ""
+			if node.held == waitingMachineBusy {
+				why = graph.governor.heldWhy()
+			}
+			view.Waiting = taskWaitingWords(node.held, why)
+		}
 		if len(view.Files) == 0 {
 			view.Files = append([]string{}, node.wrote...)
 		}
+		view.Home, view.HomeSha = node.Home, node.HomeSha
 		journal := node.journal
+		timeline := graph.store.timelinePath(node.id)
 		graph.mu.Unlock()
+		view.timelinePath = timeline
+		view.journalPath = journal
 		view.WorkLog = appTaskWorkLog(view.WorkLog, journal)
 		appTaskSteps(&view, live, journal)
 		ids[view.ID] = true
@@ -356,52 +413,78 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 	}
 	for _, row := range rows {
 		if row.ID == id {
-			// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
-			// whole-log read (task_app_program.go).
-			if page, source, ok := a.planTaskPageFor(id, false); ok {
-				ctx, cancel := context.WithTimeout(context.Background(), appProgramReadTime)
-				row.Program = a.appProgramRead(ctx, source, -1, "")
-				cancel()
-				if row.Brief == "" {
-					row.Brief = page.Description
-				}
-				if row.Result == "" {
-					row.Result = page.Result
-				}
-				if len(row.Notes) == 0 {
-					// WHO LEFT EACH NOTE IS ON THE RECORD AND WAS BEING THROWN
-					// AWAY HERE. A plan task's page carries its worker's own
-					// handoffs beside the person's questions, each already marked
-					// ([PlanTaskNote.Person]); dropping the mark left a surface
-					// with nothing to attribute by, so every default put the
-					// worker's lines — the handoff, the account of the work —
-					// into the person's own bubble as words they never typed.
-					for _, note := range page.Notes {
-						from := AppNoteFromTask
-						if note.Person {
-							from = AppNoteFromPerson
-						}
-						// The key is the one the store committed with the note;
-						// nothing here stamps one ([plandb.Note.ClientID]).
-						row.Notes = append(row.Notes, AppTaskNote{Text: note.Body, From: from, ClientID: note.ClientID})
-					}
-				}
-				if len(row.Steps) == 0 {
-					appPlanTaskSteps(&row, page)
-				}
-				if len(row.WorkLog) == 0 {
-					row.WorkLog = appTrajectoryLines(row.Steps)
-					if len(row.WorkLog) == 0 {
-						for _, step := range page.Steps {
-							row.WorkLog = append(row.WorkLog, step.Command)
-						}
-					}
-				}
-			}
+			appTaskRecordDetail(&row)
+			a.appTaskPlanDetail(&row, id)
 			return row, true, nil
 		}
 	}
 	return AppTaskView{}, false, nil
+}
+
+// appTaskRecordDetail adds what only a page read pays for off the task's own
+// records: the branch's commits and file changes, its timeline, and the
+// thinking its journal reported.
+func appTaskRecordDetail(row *AppTaskView) {
+	// A page read says what the branch did (W06): commits, and each
+	// file's kind of change. A list never pays for git.
+	if facts := readAppBranchFacts(row.copyRecord, row.Branch); facts.Commits != nil || len(facts.Files) > 0 {
+		row.Commits, row.FileChanges = facts.Commits, facts.Files
+	}
+	if row.timelinePath != "" {
+		row.Timeline = ReadTaskTimeline(row.timelinePath)
+	}
+	if row.journalPath != "" {
+		row.ThinkingTokens = journalThinkingTokens(row.journalPath)
+	}
+}
+
+// appTaskPlanDetail fills a plan task's page from its plan page: the program,
+// and the brief, result, notes, steps and work log the row did not carry.
+func (a *Agent) appTaskPlanDetail(row *AppTaskView, id string) {
+	// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
+	// whole-log read (task_app_program.go).
+	page, source, ok := a.planTaskPageFor(id, false)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), appProgramReadTime)
+	row.Program = a.appProgramRead(ctx, source, -1, "")
+	cancel()
+	if row.Brief == "" {
+		row.Brief = page.Description
+	}
+	if row.Result == "" {
+		row.Result = page.Result
+	}
+	if len(row.Notes) == 0 {
+		// WHO LEFT EACH NOTE IS ON THE RECORD AND WAS BEING THROWN
+		// AWAY HERE. A plan task's page carries its worker's own
+		// handoffs beside the person's questions, each already marked
+		// ([PlanTaskNote.Person]); dropping the mark left a surface
+		// with nothing to attribute by, so every default put the
+		// worker's lines — the handoff, the account of the work —
+		// into the person's own bubble as words they never typed.
+		for _, note := range page.Notes {
+			from := AppNoteFromTask
+			if note.Person {
+				from = AppNoteFromPerson
+			}
+			// The key is the one the store committed with the note;
+			// nothing here stamps one ([plandb.Note.ClientID]).
+			row.Notes = append(row.Notes, AppTaskNote{Text: note.Body, From: from, ClientID: note.ClientID})
+		}
+	}
+	if len(row.Steps) == 0 {
+		appPlanTaskSteps(row, page)
+	}
+	if len(row.WorkLog) == 0 {
+		row.WorkLog = appTrajectoryLines(row.Steps)
+		if len(row.WorkLog) == 0 {
+			for _, step := range page.Steps {
+				row.WorkLog = append(row.WorkLog, step.Command)
+			}
+		}
+	}
 }
 
 func appExpect(intent AppTaskIntent, state string, version uint64) error {
@@ -770,7 +853,7 @@ func (a *Agent) AppQuickTasks() ([]AppQuickTaskView, error) {
 		view := AppQuickTaskView{ID: strconv.FormatUint(id, 10), Title: node.spec.title, State: state, Grew: quick.grew, Version: node.app.Version + 1, Files: []AppQuickFile{}}
 		for _, c := range quick.captures {
 			added, removed := quickLineChanges(c.Before, c.After)
-			view.Files = append(view.Files, AppQuickFile{Path: c.Path, BeforeHash: quickHash(c.Before, c.BeforeExists), AfterHash: quickHash(c.After, c.AfterExists), Added: added, Removed: removed})
+			view.Files = append(view.Files, AppQuickFile{Path: c.Path, BeforeHash: quickHash(c.Before, c.BeforeExists), AfterHash: quickHash(c.After, c.AfterExists), Added: added, Removed: removed, Change: quickChange(c.BeforeExists, c.AfterExists)})
 			view.Added += added
 			view.Removed += removed
 		}

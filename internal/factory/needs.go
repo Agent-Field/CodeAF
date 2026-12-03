@@ -150,6 +150,32 @@ type RoundLine struct {
 	// guessed from their summary.
 	Result string `json:",omitempty"`
 	Reason string `json:",omitempty"`
+	// SentBackBy is the step that sent this try's work back for another
+	// round: an approve step answered no, or a failing check ([MarkSentBack]).
+	// Absent on a try nothing sent back, and on tries recorded before it was
+	// kept, which a surface never guesses.
+	SentBackBy string `json:",omitempty"`
+	// Tests is the counts this try's check command reported ([TestCounts]),
+	// absent when it reported none and on tries recorded before it was kept.
+	Tests *TestCounts `json:",omitempty"`
+	// Cases is each test this try's check command named ([TestCase]),
+	// absent when it named none and on tries recorded before they were kept.
+	Cases []TestCase `json:",omitempty"`
+}
+
+// MarkSentBack records that the step named by sent ph's try round back for
+// another round. Only a try the step already has a line for is marked: a
+// line is never made up for a try nobody recorded.
+func MarkSentBack(ph *Phase, round int, by string) {
+	if ph == nil || by == "" {
+		return
+	}
+	for i := len(ph.Rounds) - 1; i >= 0; i-- {
+		if ph.Rounds[i].Round == round {
+			ph.Rounds[i].SentBackBy = by
+			return
+		}
+	}
 }
 
 // Acts is who may use each verb on this job. It is computed for one caller.
@@ -259,7 +285,7 @@ func IsContinue(yes bool, words string) bool {
 func OutOfAttemptsChoice(yes bool, words string) string {
 	w := strings.ToLower(strings.TrimSpace(words))
 	switch {
-	case w == ChoiceAccept:
+	case w == ChoiceAccept || w == ChoiceAcceptManager:
 		return ChoiceAccept
 	case w == ChoiceTryOnceMore || strings.HasPrefix(w, ChoiceTryOnceMore+":") || w == "yes" || (yes && (w == "" || w == "yes")):
 		return ChoiceTryOnceMore
@@ -650,6 +676,18 @@ func NoteRound(ph *Phase, cap int, line RoundLine) {
 			// it passed, so only a line that agrees with the old one keeps it.
 			if old := ph.Rounds[i]; line.Result == "" && old.Round == line.Round && old.Rejected == line.Rejected {
 				line.Result, line.Reason = old.Result, old.Reason
+			}
+			// Who sent the try back is kept the same way: a later copy of the
+			// line that does not say it does not unsay it.
+			if old := ph.Rounds[i]; line.SentBackBy == "" && old.Round == line.Round {
+				line.SentBackBy = old.SentBackBy
+			}
+			// And so are the try's test counts.
+			if old := ph.Rounds[i]; line.Tests == nil && old.Round == line.Round {
+				line.Tests = old.Tests
+			}
+			if old := ph.Rounds[i]; line.Cases == nil && old.Round == line.Round {
+				line.Cases = old.Cases
 			}
 			ph.Rounds[i] = line
 			replaced = true

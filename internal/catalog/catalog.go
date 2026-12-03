@@ -29,6 +29,10 @@ import (
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
 )
 
+// geminiFlashLiteImage identifies the catalog row whose 1K output token
+// count is documented for the bounded chat-picture route.
+const geminiFlashLiteImage = "google/gemini-3.1-flash-lite-image"
+
 const (
 	TTL = 24 * time.Hour
 	// MaxCatalogBytes is the model-list response bound shared by discovery and
@@ -1361,6 +1365,10 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 		completion, completionOK := parsePrice(item.Pricing.Completion)
 		request, _ := parsePrice(item.Pricing.Request)
 		cacheRead, _ := parsePrice(item.Pricing.InputCacheRead)
+		var imagePrices []MediaPrice
+		if rate, ok := parsePrice(item.Pricing.ImageOutput); ok && finitePrice(rate) {
+			imagePrices = append(imagePrices, MediaPrice{Billable: "image_output", Unit: "token", USD: rate})
+		}
 		models = append(models, Model{
 			ID: strings.TrimSpace(item.ID), CanonicalSlug: strings.TrimSpace(item.CanonicalSlug),
 			AliasTarget:       strings.TrimSpace(item.AliasTarget.Slug),
@@ -1369,6 +1377,7 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 			PromptPrice:       prompt,
 			CompletionPrice:   completion,
 			RequestPrice:      request,
+			MediaPrices:       imagePrices,
 			CacheReadPrice:    cacheRead,
 			PriceUnknown:      !promptOK || !completionOK,
 			ArenaElo:          arenaElo(item.Benchmarks),
@@ -1420,9 +1429,10 @@ type modelWire struct {
 		Output []string `json:"output_modalities"`
 	} `json:"architecture"`
 	Pricing struct {
-		Prompt     string `json:"prompt"`
-		Completion string `json:"completion"`
-		Request    string `json:"request"`
+		Prompt      string `json:"prompt"`
+		Completion  string `json:"completion"`
+		Request     string `json:"request"`
+		ImageOutput string `json:"image_output"`
 		// InputCacheRead is the warm-prefix read price. The write prices
 		// (input_cache_write, input_cache_write_1h) are published beside it and
 		// deliberately not kept: nothing on screen explains them, and a session

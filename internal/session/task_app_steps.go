@@ -288,6 +288,7 @@ func (l *taskLive) findStep(call, tool string) *liveStep {
 func (l *taskLive) closeStep(event Event, at time.Time) {
 	s := l.findStep(event.CallID, event.Tool)
 	if s == nil {
+		l.callsIncomplete = true
 		// An end with no begin: the step is still a step, and the only thing
 		// unknown about it is when it started, which stays zero.
 		l.openStep(event, time.Time{})
@@ -333,6 +334,7 @@ func (l *taskLive) trimSteps() {
 	// Copied down rather than resliced, for [taskLive.push]'s own reason: a
 	// slice that only ever moves its start keeps the whole backing array alive
 	// for the life of the node.
+	l.callsIncomplete = true
 	drop := len(l.calls) - appTaskStepsMax
 	copy(l.calls, l.calls[drop:])
 	l.calls = l.calls[:appTaskStepsMax]
@@ -499,6 +501,12 @@ func appTrajectorySteps(path string, limit int) ([]AppTaskStep, map[string]int) 
 }
 
 func parseAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[string]int) {
+	steps, reads, _ := readAppTrajectorySteps(reader, limit)
+	return steps, reads
+}
+
+func readAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[string]int, bool) {
+	complete := true
 	reads := map[string]int{}
 	var steps []AppTaskStep
 	scanner := bufio.NewScanner(reader)
@@ -516,10 +524,12 @@ func parseAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[st
 			Notes       []string `json:"notes"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &line) != nil {
+			complete = false
 			continue
 		}
 		switch line.Kind {
 		case "step":
+			complete = complete && line.Step == len(steps)+1
 			steps = append(steps, appTrajectoryStep(line.Step, len(steps), line.Tool, line.Command,
 				line.Observation, line.ExitCode, line.NotRun, line.Refused))
 		case "notes":
@@ -530,7 +540,7 @@ func parseAppTrajectorySteps(reader io.Reader, limit int) ([]AppTaskStep, map[st
 			}
 		}
 	}
-	return appStepsFrom(steps, limit), reads
+	return appStepsFrom(steps, limit), reads, complete && scanner.Err() == nil
 }
 
 // appTrajectoryStep is one recorded trajectory line as a step.

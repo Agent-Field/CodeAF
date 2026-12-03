@@ -50,6 +50,7 @@ type factoryHostConfig struct {
 	secure           *factoryTLS
 	operatorLinks    bool
 	operatorRecovery bool
+	appHosted        bool
 	// githubLimit is the team server's view of GitHub's rate limit; nil elsewhere.
 	githubLimit *githubLimit
 }

@@ -62,7 +62,7 @@ func foldModelSpend(items []factory.Item, start, end time.Time) ([]api.ModelSpen
 
 func (f *modelFold) add(it factory.Item, start, end time.Time) {
 	usd, in := factory.SpentIn(it, start, end)
-	if factory.RepoOf(it) == "" || !in {
+	if spendRepo(it) == "" || !in {
 		return
 	}
 	known := f.addUses(it)

@@ -83,6 +83,11 @@ type permitFile struct {
 	New      *permitDefaults      `json:"new,omitempty"`
 	Asked    string               `json:"asked,omitempty"`
 	Devices  map[string]permitRow `json:"devices,omitempty"`
+	// Chats are the chats the person shared to one device by name, device
+	// then chat. A share admits that device to that chat alone, whatever its
+	// computer-wide row says; it never reaches any other chat. They are kept
+	// in this file so the one watcher that hears a permit edit hears these.
+	Chats map[string]map[string]permitDefaults `json:"chats,omitempty"`
 }
 
 func legacyPermit() (Permit, PermitClass) {
@@ -122,11 +127,38 @@ func (b *PermitBook) For(identity, device string) (Permit, PermitClass) {
 	return f.effectiveFor(identity, device)
 }
 
+// ForPhone applies explicit local switches on top of signed phone enrollment.
+// A missing permit book leaves the enrollment in charge. A damaged or foreign
+// permit book fails closed so it cannot silently restore a withdrawn switch.
+func (b *PermitBook) ForPhone(identity, device string) (watch, drive bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var f permitFile
+	ok, err := b.read(&f)
+	if err != nil || (ok && f.Identity != identity) {
+		return false, false
+	}
+	if row, exists := f.Devices[device]; exists {
+		return row.Watch, row.Drive
+	}
+	return true, true
+}
+
 // Set records an explicit permit row for device under identity, changing only
 // the fields whose pointer is non-nil and starting from the device's current
 // effective permit. Writing for a different identity rebinds the file because
 // an identity rotation or replacement changes every device identifier.
 func (b *PermitBook) Set(identity, device string, watch, drive *bool, by string) error {
+	return b.set(identity, device, watch, drive, by, false)
+}
+
+// SetPhone keeps the phone's enrollment defaults for whichever switch the
+// owner did not change.
+func (b *PermitBook) SetPhone(identity, device string, watch, drive *bool, by string) error {
+	return b.set(identity, device, watch, drive, by, true)
+}
+
+func (b *PermitBook) set(identity, device string, watch, drive *bool, by string, phone bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var f permitFile
@@ -134,7 +166,10 @@ func (b *PermitBook) Set(identity, device string, watch, drive *bool, by string)
 	if f.Identity != identity {
 		f = freshPermitFile(identity)
 	}
-	cur, _ := f.effectiveFor(identity, device)
+	cur, class := f.effectiveFor(identity, device)
+	if phone && class != ClassExplicit {
+		cur.Watch, cur.Drive = true, true
+	}
 	if watch != nil {
 		cur.Watch = *watch
 	}
@@ -234,10 +269,13 @@ func (b *PermitBook) Forget(device string) error {
 	if !ok {
 		return nil
 	}
-	if _, exists := f.Devices[device]; !exists {
+	_, row := f.Devices[device]
+	_, chats := f.Chats[device]
+	if !row && !chats {
 		return nil
 	}
 	delete(f.Devices, device)
+	delete(f.Chats, device)
 	return b.write(f)
 }
 

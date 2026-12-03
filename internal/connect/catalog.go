@@ -119,7 +119,12 @@ func init() {
 	for _, plug := range catalogPlugs() {
 		id := plug.Service().ID
 		Register(plug)
-		RegisterGenericCapabilities(id, map[string]string{serviceRequestTool(id): CapabilityAct})
+		tools := map[string]string{serviceRequestTool(id): CapabilityAct}
+		// A tool an allowance arms only reads (key_allowance.go).
+		for _, tool := range allowanceTools(id) {
+			tools[tool] = CapabilityRead
+		}
+		RegisterGenericCapabilities(id, tools)
 	}
 }
 

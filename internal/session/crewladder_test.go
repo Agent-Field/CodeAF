@@ -114,6 +114,12 @@ func crewStubAgent(t *testing.T, stub *crewStub) (*Agent, string) {
 		{ID: "vendor/stranger:free", ContextLength: 262144, CodingIndex: 40, Parameters: []string{"tools"}},
 	}
 	config.CrewCatalog = func() []catalog.Model { return rows }
+	// The seat ladder is Auto's: this profile opted in (an untouched one runs
+	// every role on the workspace default model).
+	auto := crewroute.ModeAuto
+	if err := config.ApplyTaskModels(t.Context(), dir, config.TaskModelsChange{Mode: &auto}); err != nil {
+		t.Fatal(err)
+	}
 	agent, err := newTestProviderAgent(t, Config{
 		Workspace: t.TempDir(), Model: "somelab/the-chat-model", ProfileDir: dir,
 		Sources:   modelsource.NewSet(modelsource.Connected{Source: modelsource.DefaultSource(stub.URL), Key: "sk-or-v1-crewstub-0123456789", Address: stub.URL}),

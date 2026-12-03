@@ -199,7 +199,10 @@ var settingReaders = map[string]string{
 	// accessor and nothing downstream of it.
 	KeyConsentTimeout:      "ConsentTimeoutAt",
 	KeyBashBackgroundAfter: "BashBackgroundAfterAt",
-	KeyMouse:               "MouseEnabledAt",
+	// A Factory step reads its command limit when the stage opens
+	// (cmd/codeaf's factory_stage.go).
+	KeyFactoryCommandTimeout: "FactoryCommandTimeoutAt",
+	KeyMouse:                 "MouseEnabledAt",
 	// The timestamps row is read by the v3 surface itself — at boot and at every
 	// turn end, beside the mouse and the gate posture — and becomes what the
 	// transcript draws of the clock (internal/tui3's timestamps.go).

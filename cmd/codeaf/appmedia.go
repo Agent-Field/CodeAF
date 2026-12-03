@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"time"
@@ -48,9 +49,15 @@ func (b *appBackend) ListMedia(agent, cursor string, limit int) (appwire.MediaPa
 	// the page ends before the row that would pass the reply bound, and the
 	// cursor resumes at that row.
 	built := map[string]appwire.MediaSource{}
-	scan, err := session.ListMediaFit(appMediaIndex(), id, cursor, limit, time.Now().Add(appMediaListTime),
+	ctx, cancel := context.WithTimeout(context.Background(), appMediaListTime)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	provenance, endRead := b.mediaTaskProvenance(ctx, agent, id)
+	defer endRead()
+	scan, err := session.ListMediaFit(appMediaIndex(), id, cursor, limit, deadline,
 		appwire.MediaReplyBudget-8192, func(row session.MediaRow) (int, error) {
 			source := appMediaSource(row, session.ResolveMedia(row, roots), false)
+			provenance(&source)
 			size, err := appwire.MediaSourceSize(source)
 			if err != nil {
 				return 0, err
@@ -74,11 +81,17 @@ func (b *appBackend) GetMedia(agent, source string) (appwire.MediaSource, error)
 	if err != nil {
 		return appwire.MediaSource{}, err
 	}
-	row, err := session.FindMedia(appMediaIndex(), id, source, time.Now().Add(appMediaGetTime))
+	ctx, cancel := context.WithTimeout(context.Background(), appMediaGetTime)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	row, err := session.FindMedia(appMediaIndex(), id, source, deadline)
 	if err != nil {
 		return appwire.MediaSource{}, appMediaError(err)
 	}
 	got := appMediaSource(row, session.ResolveMedia(row, roots), true)
+	provenance, endRead := b.mediaTaskProvenance(ctx, agent, id)
+	defer endRead()
+	provenance(&got)
 	if _, err := appwire.MediaSourceSize(got); err != nil {
 		return appwire.MediaSource{}, appMediaError(session.ErrMediaTooLarge)
 	}
@@ -113,6 +126,9 @@ func appMediaSource(row session.MediaRow, live session.MediaLive, probe bool) ap
 		InputMessages: fact.InputMessages, InputMessagesOmitted: fact.InputMessagesOmitted,
 		Batch: fact.Batch, VariantIndex: fact.VariantIndex, ReturnedCount: fact.Returned, CostScope: fact.CostScope,
 		Verb: fact.Verb, Saw: fact.Saw, SawOmitted: fact.SawOmitted, SeenBy: fact.SeenBy, WorkingModel: fact.Working, Transcribed: fact.Transcribed, Charge: fact.Charge,
+	}
+	if row.Recorded && fact.TaskID != "" && fact.StepID != "" {
+		out.TaskID, out.StepID = fact.TaskID, fact.StepID
 	}
 	if out.Charge == "" {
 		out.Charge = session.MediaChargeUnknown

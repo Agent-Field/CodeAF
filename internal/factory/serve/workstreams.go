@@ -63,6 +63,7 @@ var (
 )
 
 func (h *Handler) workstreamRoutes() {
+	h.projectTemplateRoutes()
 	h.route("/v1/work", map[string]http.HandlerFunc{http.MethodGet: h.workHome})
 	h.route("/v1/workstreams/{id}/overview", map[string]http.HandlerFunc{http.MethodGet: h.workOverview})
 	h.route("/v1/workstreams", map[string]http.HandlerFunc{http.MethodGet: h.listWorkstreams, http.MethodPost: h.createWorkstream})
@@ -72,6 +73,11 @@ func (h *Handler) workstreamRoutes() {
 	h.route("/v1/workstreams/{id}/shares", map[string]http.HandlerFunc{http.MethodPut: h.setWorkstreamShares})
 	h.route("/v1/workstreams/{id}/shares/preview", map[string]http.HandlerFunc{http.MethodGet: h.previewWorkstreamShares})
 	h.route("/v1/workstreams/{id}/activity", map[string]http.HandlerFunc{http.MethodGet: h.workstreamActivity})
+	h.route("/v1/workstreams/{id}/limits", map[string]http.HandlerFunc{http.MethodGet: h.projectScopeLimit, http.MethodPut: h.projectScopeLimit})
+	h.route("/v1/workstreams/{id}/factory-policy", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryPolicy, http.MethodPut: h.projectFactoryPolicy})
+	h.route("/v1/workstreams/{id}/agent-pause", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentPause, http.MethodPut: h.projectAgentPause})
+	h.route("/v1/workstreams/{id}/agent-read-scope", map[string]http.HandlerFunc{http.MethodGet: h.projectAgentReadScope, http.MethodPut: h.projectAgentReadScope})
+	h.route("/v1/workstreams/{id}/factory-proofs", map[string]http.HandlerFunc{http.MethodGet: h.projectFactoryProofs})
 	h.workstreamPartRoutes()
 	h.workstreamFileRoutes()
 	h.workstreamTaskRoutes()
@@ -81,6 +87,7 @@ func (h *Handler) workstreamRoutes() {
 	h.workstreamDecisionRoutes()
 	h.workstreamStructureRoutes()
 	h.workstreamOrderRoutes()
+	h.teamStatusRoutes()
 	h.route("/v1/workstreams/{id}/driver", map[string]http.HandlerFunc{http.MethodPut: h.takeWorkstreamDriver, http.MethodDelete: h.dropWorkstreamDriver})
 }
 
@@ -246,13 +253,17 @@ func (h *Handler) workstreamCounts(all factory.OrgWorkstreams) (map[string]works
 // called and when it changed, and nothing of what it says or how it is going.
 func workstreamSummary(ws factory.OrgWorkstream, c workstreamCount, v Viewer) api.WorkstreamSummary {
 	out := api.WorkstreamSummary{
-		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, Owner: ws.Owner,
+		ID: ws.ID, Name: ws.Name, Stage: ws.Stage, ReviewOn: ws.ReviewOn, Owner: ws.Owner,
 		SharedWith: factory.ShareTeams(ws.Shares), Shares: nonNil(ws.Shares),
 		Private: ws.Private, Space: ws.Space, MyRole: roleOf(v, workstreamItem(ws)),
 		NeedsYou: c.needsYou, Merged: c.merged, Total: c.total,
 		UpdatedAt: ws.UpdatedAt.UTC().Format(time.RFC3339Nano), Rev: ws.Rev,
 	}
 	withStructure(&out, ws, v)
+	if out.MyRole != "" {
+		out.Glyph, out.Color = ws.Glyph, ws.Color
+		out.ReviewOn = ws.ReviewOn
+	}
 	if out.MyRole == "" {
 		out.SharedWith, out.Shares = []string{}, []factory.Share{}
 		out.NeedsYou, out.Merged, out.Total = 0, 0, 0
@@ -324,6 +335,7 @@ func (h *Handler) workstreamBody(ws factory.OrgWorkstream, v Viewer) (api.Workst
 	}
 	return api.Workstream{
 		WorkstreamSummary: summary,
+		TaskHeadings:      ws.TaskHeadings,
 		Jobs:              nonNil(ws.Jobs),
 		BudgetUSD:         ws.BudgetUSD,
 		SpendUSD:          spend[ws.ID],
@@ -488,7 +500,31 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 	if visibility == acl.Org {
 		grant = orgDefaultGrant(v.acc.rules(), Ref{Kind: ItemWorkstream, ID: ws.ID}, ws.CreatedAt)
 	}
+	var receipts []store.TurnCreation
+	var sourceRev int
+	if call, agent := agentCallOf(r); agent {
+		if imported || call.agent != "afi" || call.turn == "" || ws.Parent == "" || ws.Parent != r.PathValue("id") {
+			h.fail(w, http.StatusForbidden, "Afi can only create a child of the current project")
+			return
+		}
+		var ok bool
+		sourceRev, ok = h.ifMatch(w, r)
+		if !ok {
+			return
+		}
+		receipts = append(receipts, store.TurnCreation{WS: ws.Parent, Person: v.Handle, Chat: call.chat, Turn: call.turn,
+			ID: ws.ID, Kind: "project", Rev: 1, Deadline: ws.CreatedAt.Add(taskDeleteUndo)})
+	}
 	saved, err := h.config.Store.EditWorkstreamsWithGrant(func(all factory.OrgWorkstreams) ([]string, error) {
+		if len(receipts) != 0 {
+			parent, found := all[ws.Parent]
+			if !found || !v.canWrite(parent) || parent.ArchivedAt != nil {
+				return nil, errWorkstreamGone
+			}
+			if parent.Rev != sourceRev {
+				return nil, errWorkstreamStale
+			}
+		}
 		changed := []string{ws.ID}
 		if imported {
 			for _, cur := range all {
@@ -516,7 +552,7 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 		}
 		all[ws.ID] = ws
 		return changed, nil
-	}, grant, v.acc.rules().Rev)
+	}, grant, v.acc.rules().Rev, receipts...)
 	var stale *store.ErrPolicyStale
 	if errors.As(err, &stale) {
 		h.accessFailed(w, err)
@@ -569,7 +605,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	if ws.Space && (body.Name != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil) && h.spaceRefused(w, ws) {
+	if ws.Space && (body.Name != nil || body.Appearance != nil || body.Stage != nil || body.Rules != nil || body.Steward != nil || body.Parent != nil || body.BudgetUSD != nil || body.ReviewOn != nil) && h.spaceRefused(w, ws) {
 		return
 	}
 	if !v.canWrite(ws) {
@@ -601,11 +637,29 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 		if body.Name != nil {
 			cur.Name = *body.Name
 		}
+		if look := body.Appearance; look != nil {
+			glyph, err := workstreamMarkChoice(look.Glyph, "glyph", workstreamGlyphs)
+			if err != nil {
+				return nil, err
+			}
+			color, err := workstreamMarkChoice(look.Color, "color", workstreamColors)
+			if err != nil {
+				return nil, err
+			}
+			cur.Glyph, cur.Color = glyph, color
+		}
 		if body.Purpose != nil {
 			cur.Purpose = *body.Purpose
 		}
 		if body.Stage != nil {
 			cur.Stage = *body.Stage
+		}
+		if body.ReviewOn != nil {
+			on := strings.TrimSpace(*body.ReviewOn)
+			if _, err := time.Parse(time.DateOnly, on); on != "" && err != nil {
+				return nil, workstreamInvalid("a review date is YYYY-MM-DD")
+			}
+			cur.ReviewOn = on
 		}
 		if body.Pages != nil {
 			cur.Pages = stampPages(*body.Pages, before.Pages, v.Handle, now)
@@ -664,6 +718,20 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 	h.writeWorkstream(w, http.StatusOK, saved[ws.ID], v)
 }
 
+// These choices match the desk's icon names and ProjectMark tones.
+var workstreamGlyphs = []string{"folder", "flag", "star", "rocket", "globe", "chart", "branch", "pin", "doc", "runbook", "deck", "app", "kit", "team", "overview"}
+var workstreamColors = []string{"rose", "orchid", "leaf", "peach", "lilac", "sky", "mint", "clay", "sand", "slate", "pink"}
+
+func workstreamMarkChoice(choice *string, field string, allowed []string) (string, error) {
+	if choice == nil {
+		return "", nil
+	}
+	if !slices.Contains(allowed, *choice) {
+		return "", invalidf("unsupported workstream %s", field)
+	}
+	return *choice, nil
+}
+
 // patchedFields names the fields a patch sent, never their words: the record
 // is read by people who may not see the workstream's content tomorrow.
 func patchedFields(body api.WorkstreamPatch) string {
@@ -673,7 +741,7 @@ func patchedFields(body api.WorkstreamPatch) string {
 		sent bool
 	}{{"name", body.Name != nil}, {"purpose", body.Purpose != nil}, {"stage", body.Stage != nil},
 		{"pages", body.Pages != nil}, {"decisions", body.Decisions != nil}, {"sources", body.Sources != nil},
-		{"links", body.Links != nil}} {
+		{"links", body.Links != nil}, {"appearance", body.Appearance != nil}, {"review_on", body.ReviewOn != nil}} {
 		if f.sent {
 			out = append(out, f.name)
 		}
@@ -1360,6 +1428,7 @@ func plainWords(field, s string, least, most int) error {
 type workstreamLive struct {
 	api.WorkstreamEvent
 	itemAudience
+	CanvasAudience *itemAudience `json:"canvas_audience,omitempty"`
 }
 
 // publishWorkstreams records one workstream event. A record that cannot be
@@ -1385,7 +1454,7 @@ func (h *Handler) workstreamEventForViewer(r *http.Request, e live.Event) (live.
 		return e, false
 	}
 	v, err := h.wsViewer(r)
-	if err != nil || !v.hears(stored.itemAudience) {
+	if err != nil || !v.hears(stored.itemAudience) || stored.CanvasAudience != nil && !v.hears(*stored.CanvasAudience) {
 		return e, false
 	}
 	data, err := json.Marshal(stored.WorkstreamEvent)

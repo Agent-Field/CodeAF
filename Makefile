@@ -145,6 +145,18 @@ TEST_SKIP := $(if $(KNOWN_RED),-skip '^($(KNOWN_RED))$$')
 # Lower it only from a new uncached measurement, never from an expected
 # optimization.
 TEST_TIMEOUT := 15m
+# internal/session, cmd/codeaf, factory/serve AND THE SESSION CANARY GET THIRTY. The
+# state root is process-wide (internal/home.Dir), so every internal/session test
+# that moves HOME, CODEAF_HOME or another switch runs alone: about 410 seconds
+# of the package is serial by construction, and on a loaded box the whole
+# package has measured past 800 seconds unsharded. internal/calllog's canary
+# runs internal/session whole as a child (canary_test.go), so it carries the
+# same limit. cmd/codeaf (about 1,280 seconds for 4,230 tests) and
+# internal/factory/serve (about 1,590 seconds, presence-expiry waits by design)
+# measured past twenty minutes on a loaded box, so the limit is thirty. Lower it
+# only from a new uncached measurement.
+LONG_TEST_TIMEOUT := 30m
+LONG_PKGS := internal/session cmd/codeaf internal/calllog internal/factory/serve
 TEST_FLAGS ?=
 PKGS ?= ./...
 SHARDS ?= $(shell count=$$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1); if ! test "$$count" -ge 1 2>/dev/null; then count=1; elif test "$$count" -gt 8; then count=8; fi; echo "$$count")
@@ -171,34 +183,48 @@ TREE_LOCK := $(if $(filter ./...,$(PKGS)),$(SUITE_LOCK))
 # and the pull request's touched legs reach it through scripts/touched-verdict.py,
 # which runs this target. It is the same fetch `build` depends on, so it fails
 # loudly offline and accepts FURROW_ARTIFACT exactly as a build does.
+# The recipe's shell functions share its variables: a loop variable named long or short would overwrite the
+# lists built below, so the loops use candidate. (A comment cannot go inside the recipe: its lines are one
+# shell line joined by backslashes, and a # there ends the whole script.)
 test: furrow
 	@set -u; \
 	module="$$(go list -m)" || exit 1; \
 	packages="$$(go list $(PKGS))" || exit 1; \
 	is_heavy() { \
-		for heavy in $(HEAVY_PKGS); do \
-			if test "$$1" = "$$module/$$heavy"; then return 0; fi; \
+		for candidate in $(HEAVY_PKGS); do \
+			if test "$$1" = "$$module/$$candidate"; then return 0; fi; \
 		done; \
 		return 1; \
 	}; \
-	has_heavy=; \
+	is_long() { \
+		for candidate in $(LONG_PKGS); do \
+			if test "$$1" = "$$module/$$candidate"; then return 0; fi; \
+		done; \
+		return 1; \
+	}; \
+	has_long=; \
 	for package in $$packages; do \
-		if is_heavy "$$package"; then has_heavy=yes; fi; \
+		if is_long "$$package"; then has_long=yes; fi; \
 	done; \
-	if test -z "$$has_heavy"; then \
+	if test -z "$$has_long"; then \
 		exec go test -timeout $(TEST_TIMEOUT) $(TEST_FLAGS) $(TEST_SKIP) $(PKGS); \
 	fi; \
-	nonheavy=; \
+	short=; long=; \
 	for package in $$packages; do \
-		if ! is_heavy "$$package"; then nonheavy="$$nonheavy $$package"; fi; \
+		if is_heavy "$$package"; then continue; fi; \
+		if is_long "$$package"; then long="$$long $$package"; else short="$$short $$package"; fi; \
 	done; \
 	status=0; \
-	if test -n "$$nonheavy"; then \
-		$(TREE_LOCK) go test -timeout $(TEST_TIMEOUT) $(FRESH_FLAG) $(TEST_FLAGS) $(TEST_SKIP) $$nonheavy || status=1; \
+	if test -n "$$short"; then \
+		$(TREE_LOCK) go test -timeout $(TEST_TIMEOUT) $(FRESH_FLAG) $(TEST_FLAGS) $(TEST_SKIP) $$short || status=1; \
+	fi; \
+	if test -n "$$long"; then \
+		$(TREE_LOCK) go test -timeout $(LONG_TEST_TIMEOUT) $(FRESH_FLAG) $(TEST_FLAGS) $(TEST_SKIP) $$long || status=1; \
 	fi; \
 	for package in $$packages; do \
 		if is_heavy "$$package"; then \
-			SHARDS='$(SHARDS)' $(SUITE_LOCK) ./scripts/shard-test.sh -timeout $(TEST_TIMEOUT) $(TEST_FLAGS) $(TEST_SKIP) "$$package" || status=1; \
+			limit=$(TEST_TIMEOUT); if is_long "$$package"; then limit=$(LONG_TEST_TIMEOUT); fi; \
+			SHARDS='$(SHARDS)' $(SUITE_LOCK) ./scripts/shard-test.sh -timeout "$$limit" $(TEST_FLAGS) $(TEST_SKIP) "$$package" || status=1; \
 		fi; \
 	done; \
 	exit "$$status"
@@ -420,7 +446,10 @@ vet:
 # back out of the tree on every `check` and compared, which turns "the binary got
 # fat somewhere over the last year" into "this change added it".
 #
-# IT GATES `check` AND NOT `build`. A developer iterating rebuilds twenty times
+# PAUSED BY THE OWNER (30 Nov 2026): `check` no longer runs `size` while the
+# integration branch grows; `make size` still measures on demand.
+#
+# IT GATED `check` AND NOT `build`. A developer iterating rebuilds twenty times
 # an hour and must never be stopped by a byte count; the end-of-change ritual is
 # where a size is a decision rather than an interruption.
 #
@@ -471,7 +500,7 @@ build-cross:
 	finished=$$(date +%s%N); \
 	printf 'build-cross: total duration %ss (rounded up, an upper bound on the added time)\n' "$$(( (finished - started + 999999999) / 1000000000))"
 
-check: vet fmt-check test test-packed-manual size build-cross
+check: vet fmt-check test test-packed-manual build-cross
 
 # ── the desktop app's sidecar ───────────────────────────────────────────────
 #

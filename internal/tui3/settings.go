@@ -196,6 +196,10 @@ var settingUI = map[string]settingMeta{
 		tab: tabSafety, label: "background after", widget: widgetText,
 		about: config.BashBackgroundAfterHint,
 	},
+	config.KeyFactoryCommandTimeout: {
+		tab: tabSafety, label: "factory command limit", widget: widgetText,
+		about: config.FactoryCommandTimeoutHint,
+	},
 	// THE FOUR ssh ROWS ARE THE MACHINE'S AND NOT THE CONVERSATION'S, and that
 	// is a correction. They sat under Session for four waves on the argument
 	// that a link is a property of the session running over it — but every one

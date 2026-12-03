@@ -39,6 +39,8 @@ type factoryWorkerDial struct {
 	// awake says this machine has not said it is going to sleep. Nil never
 	// corrects the factory.
 	awake func() bool
+	// transient starts with no URL-keyed authority and is scoped to one registration.
+	transient map[string][]string
 }
 
 func newFactoryWorkerDial(floor *store.Store, resolve func() (factoryTarget, error)) *factoryWorkerDial {
@@ -89,6 +91,9 @@ func (d *factoryWorkerDial) desiredSlots(ctx context.Context) (int, bool) {
 func (d *factoryWorkerDial) creds(base string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.transient != nil {
+		return append([]string(nil), d.transient[base]...)
+	}
 	return d.readCreds()[base]
 }
 
@@ -102,6 +107,10 @@ func (d *factoryWorkerDial) creds(base string) []string {
 func (d *factoryWorkerDial) keep(slot int, w *client.WorkerClient) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.transient != nil {
+		d.transient[w.Base()] = putWorkerCredential(d.transient[w.Base()], slot, w.Credential())
+		return
+	}
 	path := filepath.Join(d.floor.Root(), "worker.json")
 	release, err := factoryFileLock(path+".lock", false)
 	defer release()
@@ -116,15 +125,18 @@ func (d *factoryWorkerDial) keep(slot int, w *client.WorkerClient) {
 			}
 		}
 	}
-	creds := all[w.Base()]
-	for len(creds) <= slot {
-		creds = append(creds, "")
-	}
-	creds[slot] = w.Credential()
-	all[w.Base()] = creds
+	all[w.Base()] = putWorkerCredential(all[w.Base()], slot, w.Credential())
 	if body, err := json.Marshal(all); err == nil {
 		_ = writeFactoryPrivate(path, append(body, '\n'))
 	}
+}
+
+func putWorkerCredential(creds []string, slot int, credential string) []string {
+	for len(creds) <= slot {
+		creds = append(creds, "")
+	}
+	creds[slot] = credential
+	return creds
 }
 
 // readCreds follows the floor rather than a mutable process environment.
@@ -200,7 +212,7 @@ func (d *factoryWorkerDial) attach(ctx context.Context, person factory.Seam) (ap
 
 	return api.WorkerAttach{
 		Machine: machine, Name: name + " (pid " + strconv.Itoa(os.Getpid()) + ")", Handle: handle,
-		OS: runtime.GOOS, CodeafVersion: buildinfo.String(), TakesUnassigned: takes, Kind: kind, Slots: factoryBenches(), Checkouts: checkouts,
+		OS: runtime.GOOS, Cores: runtime.NumCPU(), CodeafVersion: buildinfo.String(), TakesUnassigned: takes, Kind: kind, Slots: factoryBenches(), Checkouts: checkouts,
 	}, nil
 }
 

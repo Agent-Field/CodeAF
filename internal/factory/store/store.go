@@ -138,13 +138,7 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 	if err := os.MkdirAll(st.root, 0o700); err != nil {
 		return factory.Item{}, err
 	}
-	now := st.now()
-	if it.Created.IsZero() {
-		it.Created = now
-	}
-	if it.Changed.IsZero() {
-		it.Changed = it.Created
-	}
+	stampNewItem(&it, st.now())
 	// THE MINT AND THE FIRST WRITE ARE ONE CRITICAL SECTION. Reading the highest
 	// id and writing the next one under separate locks would let two creators
 	// read the same highest id and both write the next, one over the other.
@@ -153,10 +147,14 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 		if err != nil {
 			return err
 		}
+		if highest == 0 {
+			// The factory's first job: its run history begins complete.
+			if err := st.beginRunHistory(); err != nil {
+				return err
+			}
+		}
 		it.ID = highest + 1
-		st.retainOutput(&it)
-		factory.SettleWait(factory.Item{}, &it, st.now())
-		data, err := marshalDoc(doc{Revision: 1, BudgetRevision: 1, ActionRevision: 1, Item: it})
+		data, err := st.firstJobDocument(&it, st.now())
 		if err != nil {
 			return err
 		}
@@ -170,6 +168,21 @@ func (st *Store) Create(it factory.Item) (factory.Item, error) {
 		return factory.Item{}, err
 	}
 	return it, nil
+}
+
+func stampNewItem(it *factory.Item, now time.Time) {
+	if it.Created.IsZero() {
+		it.Created = now
+	}
+	if it.Changed.IsZero() {
+		it.Changed = it.Created
+	}
+}
+
+func (st *Store) firstJobDocument(it *factory.Item, now time.Time) ([]byte, error) {
+	st.retainOutput(it)
+	factory.SettleWait(factory.Item{}, it, now)
+	return marshalDoc(doc{Revision: 1, BudgetRevision: 1, ActionRevision: 1, Item: *it})
 }
 
 // Add is the one door the chat's tool calls after a yes: it fills what a
@@ -215,6 +228,7 @@ func (st *Store) Add(ctx context.Context, it factory.Item) (int, error) {
 	}
 	if len(it.Stages) == 0 {
 		it.Stages = factory.CopyStages(factory.DefaultRecipe().For(it.Kind))
+		it.SelectedPipeline = "default"
 	}
 	if it.Repo != "" && len(it.Places) == 0 {
 		it.Places = []string{it.Repo}
@@ -233,45 +247,78 @@ func (st *Store) Add(ctx context.Context, it factory.Item) (int, error) {
 
 // Get reads one item. A missing id is [ErrNotFound]; a document a newer build
 // wrote is [ErrNewer].
-func (st *Store) Get(id int) (factory.Item, error) { return st.get(id, true) }
+func (st *Store) Get(id int) (factory.Item, error) {
+	item, _, err := st.GetWithRevision(id)
+	return item, err
+}
+
+// GetWithRevision reads the item and its exact revision from the same snapshot.
+func (st *Store) GetWithRevision(id int) (factory.Item, int, error) { return st.get(id, true, false) }
 
 // GetSaved reads the saved snapshot for lease bookkeeping without author lookup.
 // User reads and write admission use Get instead.
-func (st *Store) GetSaved(id int) (factory.Item, error) { return st.get(id, false) }
+func (st *Store) GetSaved(id int) (factory.Item, error) {
+	item, _, err := st.get(id, false, false)
+	return item, err
+}
 
-func (st *Store) get(id int, hydrate bool) (factory.Item, error) {
+// GetReadOnly projects a published job and its revision without recovering
+// an admission, persisting a repository migration, or hydrating the author.
+func (st *Store) GetReadOnly(id int) (factory.Item, int, error) { return st.get(id, false, true) }
+
+func (st *Store) get(id int, hydrate, readOnly bool) (factory.Item, int, error) {
 	if err := checkID(id); err != nil {
-		return factory.Item{}, ErrNotFound
+		return factory.Item{}, 0, ErrNotFound
 	}
 	d, err := st.read(st.ItemPath(id))
+	if !readOnly && errors.Is(err, ErrNotFound) {
+		if st.recoverQueuedWorkstreamJob(id) == nil {
+			d, err = st.read(st.ItemPath(id))
+		}
+	}
 	if err != nil {
-		return factory.Item{}, err
+		return factory.Item{}, 0, err
 	}
 	ids, err := st.itemIdentities(d.Item)
 	if err != nil {
-		return factory.Item{}, err
+		return factory.Item{}, 0, err
 	}
-	d, err = st.migrateRepository(d, ids)
-	if err != nil {
-		return factory.Item{}, err
+	if readOnly {
+		ids.canonicalItem(&d.Item)
+	} else {
+		d, err = st.migrateRepository(d, ids)
+		if err != nil {
+			return factory.Item{}, 0, err
+		}
 	}
 	if hydrate {
-		return st.readHydrated(d.Item)
+		item, err := st.readHydrated(d.Item)
+		return item, d.Revision, err
 	}
 	st.retainOutput(&d.Item)
-	return d.Item, nil
+	return d.Item, d.Revision, nil
 }
 
 // List reads every item, newest first by Created. An unreadable or
 // newer-schema document is skipped rather than fatal: ONE DOCUMENT FROM THE
 // FUTURE, OR ONE TORN BY A FULL DISK, MUST NOT EMPTY THE WHOLE FLOOR.
-func (st *Store) List() ([]factory.Item, error) { return st.list(true) }
+func (st *Store) List() ([]factory.Item, error) {
+	note("List")
+	return st.list(true, false)
+}
 
 // ListSaved reads the saved snapshot for source reconciliation without looking up
 // author access. User reads and admission use List or Get instead.
-func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false) }
+func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false, false) }
 
-func (st *Store) list(hydrate bool) ([]factory.Item, error) {
+// ListReadOnly projects published jobs and legacy repository identities
+// without hydrating authors, recovering admissions, or rewriting documents.
+func (st *Store) ListReadOnly() ([]factory.Item, error) { return st.list(false, true) }
+
+func (st *Store) list(hydrate, readOnly bool) ([]factory.Item, error) {
+	if !readOnly {
+		st.RecoverQueuedWorkstreamJobs()
+	}
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -304,9 +351,13 @@ func (st *Store) list(hydrate bool) ([]factory.Item, error) {
 			}
 			loadedIDs = true
 		}
-		d, err = st.migrateRepository(d, ids)
-		if err != nil {
-			return nil, err
+		if readOnly {
+			ids.canonicalItem(&d.Item)
+		} else {
+			d, err = st.migrateRepository(d, ids)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if hydrate {
 			it, err := st.readHydrated(d.Item)
@@ -528,6 +579,8 @@ func (st *Store) mainAgentAsked() factory.MainAgentAsked {
 func nobodyAsked(factory.Item) bool { return false }
 
 func (st *Store) tellWritten(before, after factory.Item) {
+	st.noteFirstRun(before, after)
+	st.noteSpendAlert(before, after)
 	if fn := st.observer.Load(); fn != nil && *fn != nil {
 		(*fn)(before, after)
 	}
@@ -834,13 +887,21 @@ func (st *Store) underItemLock(id int, write func() error) error {
 // .json, so List never meets it.
 func (st *Store) mintLockPath() string { return filepath.Join(st.root, "mint.lock") }
 
+func (st *Store) tryItemLock(id int, write func() error) error {
+	return storeLock(filepath.Join(st.root, strconv.Itoa(id)+".lock"), true, write)
+}
+
 func (st *Store) underLock(path string, write func() error) error {
+	return storeLock(path, false, write)
+}
+
+func storeLock(path string, nonblocking bool, write func() error) error {
 	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := filelock.Lock(lock, true, false); err != nil {
+	if err := filelock.Lock(lock, true, nonblocking); err != nil {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(lock) }()

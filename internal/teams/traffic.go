@@ -138,6 +138,12 @@ type Entry struct {
 	// omitted when empty, so an entry nobody stamped serialises byte for byte
 	// as it did before they existed.
 	Provenance
+	// AgentTurn is, on a [KindYou], the turn the person's words opened in
+	// Member's conversation: the same number as the turn on the person's
+	// entry there. Zero when the words waited in that conversation's queue, on
+	// every other kind, and on lines written before it existed: zero is
+	// unknown, and no reader may fill it in from time or order.
+	AgentTurn uint64 `json:"agent_turn,omitempty"`
 	// Model is the resolved model requested for this new conversation.
 	Model string `json:"model,omitempty"`
 }
@@ -271,6 +277,9 @@ func appendTrafficLifecycleLocked(profileDir, teamID string, e Entry, closing bo
 		e.At = time.Now()
 	}
 	e.Provenance = e.Provenance.normalized(e.Kind)
+	if e.Kind != KindYou {
+		e.AgentTurn = 0
+	}
 	path := TrafficPath(profileDir, teamID)
 	err := lockedAt(strings.TrimSuffix(path, ".jsonl")+".lock", lockWait, func() error {
 		last, err := lastTrafficID(path)

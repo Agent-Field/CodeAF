@@ -2610,6 +2610,12 @@ func (a *Agent) SetSpendRail(usd float64) error {
 	return err
 }
 
+// ResetSpendRail restores what this conversation inherited when it opened.
+func (a *Agent) ResetSpendRail() error {
+	_, err := a.c.call(nil, MethodResetSpendRail, nil)
+	return err
+}
+
 // SpendRail reads the conversation limit the engine checks its next turn
 // against, zero for none. An engine too old to say answers an error, which a
 // caller reports as not knowing rather than as no limit.

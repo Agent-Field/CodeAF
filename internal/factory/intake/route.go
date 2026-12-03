@@ -108,7 +108,7 @@ func (in *Intake) keepAnswer(id int, rule route.Rule, v route.Answer) error {
 		if cur.Judged == nil {
 			cur.Judged = map[string]factory.RouteAnswer{}
 		}
-		cur.Judged[rule.Name] = factory.RouteAnswer{Yes: v.Yes, Why: v.Why, Model: v.Model, Key: v.Key, At: time.Now()}
+		cur.Judged[rule.Name] = factory.RouteAnswer{Yes: v.Yes, Why: v.Why, Model: v.Model, Key: v.Key, At: time.Now(), USD: v.USD}
 		return nil
 	})
 }
@@ -210,6 +210,7 @@ func startReason(r *routing) string {
 // whatever its routing rule decides ([applyRoute]).
 func stage(cur *factory.Item, f pipeline.File, r *routing) error {
 	cur.Stages = factory.CopyStages(f.Recipe().For(cur.Kind))
+	cur.SelectedPipeline = "default"
 	if r == nil {
 		return nil
 	}
@@ -244,12 +245,13 @@ func applyRoute(cur *factory.Item, rule route.Rule, f pipeline.File) error {
 	}
 	if steps != nil {
 		cur.Stages = factory.CopyStages(steps)
+		cur.SelectedPipeline = rule.Then.Pipeline
 	}
 	// A JOB A RULE RUNS ON AN AGENTFIELD REASONER HAS THE RUN'S STEPS, NOT A
 	// PIPELINE'S: it waits with none, as a job filed with run_on does, and
 	// its steps are the run's calls once it starts.
 	if rule.Then.RunOn != "" {
-		cur.RunOn, cur.Stages = rule.Then.RunOn, nil
+		cur.RunOn, cur.Stages, cur.SelectedPipeline = rule.Then.RunOn, nil, ""
 	}
 	withdrawWaiting(cur)
 	return nil

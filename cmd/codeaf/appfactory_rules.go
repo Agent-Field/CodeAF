@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
@@ -69,8 +70,44 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		Adapt    *string             `json:"adapt,omitempty"`
 		Start    *bool               `json:"start_on_its_own,omitempty"`
 		Labels   *[]string           `json:"start_labels,omitempty"`
+		Approver *string             `json:"approver,omitempty"`
+		Pass     *string             `json:"pass,omitempty"`
+		Approve  *map[string]string  `json:"approvers,omitempty"`
 		Expect   *factory.HouseRules `json:"expect,omitempty"`
-	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, p.Expect}
+		StepPass *map[string]string  `json:"step_pass,omitempty"`
+		AtBudget *string             `json:"at_budget,omitempty"`
+		// Merge is sent only when it was asked; {} clears the conditions.
+		Merge *factory.MergeConditions `json:"merge,omitempty"`
+	}{clean.Rules, clean.AskFirst, clean.Never, p.Adapt, p.StartOnItsOwn, nil, nil, nil, nil, p.Expect, nil, nil, nil}
+	// The step pass is sent only when asked, cleaned, {} included.
+	if p.StepPass != nil {
+		steps := map[string]string{}
+		maps.Copy(steps, clean.StepPass)
+		body.StepPass = &steps
+	}
+	// The approver and pass rule are sent only when asked, cleaned, "" included.
+	if p.Approver != nil {
+		body.Approver = &clean.Approver
+	}
+	if p.Pass != nil {
+		body.Pass = &clean.Pass
+	}
+	if p.Approvers != nil {
+		approvers := map[string]string{}
+		maps.Copy(approvers, clean.Approvers)
+		body.Approve = &approvers
+	}
+	if p.AtBudget != nil {
+		word := clean.AtBudget
+		body.AtBudget = &word
+	}
+	if p.Merge != nil {
+		merge := factory.MergeConditions{}
+		if clean.Merge != nil {
+			merge = *clean.Merge
+		}
+		body.Merge = &merge
+	}
 	if p.StartLabels != nil {
 		labels := append([]string{}, clean.StartLabels...)
 		body.Labels = &labels
@@ -94,7 +131,10 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 	if r.status != http.StatusOK {
 		return none, rulesUncertain()
 	}
-	var saved factory.KeptRules
+	var saved struct {
+		factory.KeptRules
+		StoppedJobs *int `json:"stopped_jobs"`
+	}
 	if r.bodyBad || json.Unmarshal(r.body, &saved) != nil {
 		return none, rulesUncertain()
 	}
@@ -103,7 +143,7 @@ func (b *appBackend) FactoryRulesSet(ctx context.Context, p appwire.FactoryRules
 		return none, rulesUncertain()
 	}
 	h.touch(p.Factory)
-	return appwire.FactoryRules{Factory: p.Factory, Rules: clean, RulesChange: saved.RulesChange}, nil
+	return appwire.FactoryRules{Factory: p.Factory, Rules: clean, RulesChange: saved.RulesChange, StoppedJobs: saved.StoppedJobs}, nil
 }
 
 func rulesUncertain() error {

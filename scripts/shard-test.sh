@@ -103,7 +103,23 @@ done
 [ -n "$package" ] || usage
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/codeaf-shard-test.XXXXXX")"
-trap 'rm -rf -- "$tmp"' EXIT
+# EACH SHARD IS ITS OWN PROCESS GROUP, AND THE RUNNER TAKES THE GROUP WITH IT.
+# A shard's test binary, and whatever a test started and left behind, stay in
+# the shard's group; the group is killed when the shard ends and, for any shard
+# still running, when the runner ends, by its own exit, an interrupt or a
+# terminate. Without it a stopped or timed-out run left its shards' processes
+# running with nobody to end them.
+declare -a pids=()
+end_shards() {
+	local pid
+	for pid in ${pids[@]+"${pids[@]}"}; do
+		kill -KILL -- "-$pid" 2>/dev/null || true
+	done
+}
+trap 'end_shards; rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 binary="$tmp/package.test"
 
 # -p belongs only to compilation. Every execution below is the same freshly
@@ -206,17 +222,25 @@ run_shard() {
 	return 0
 }
 
-declare -a pids=()
 run_started=$SECONDS
+# Job control puts each background shard in a process group of its own, whose
+# id is the shard's pid. A job-controlled background job keeps the terminal's
+# stdin, so the shard's is closed explicitly, as it is without job control.
+set -m
 i=1
 while [ "$i" -le "$shards" ]; do
-	run_shard "$i" &
+	run_shard "$i" </dev/null &
 	pids[$i]=$!
 	i=$((i + 1))
 done
+set +m
 i=1
 while [ "$i" -le "$shards" ]; do
 	wait "${pids[$i]}"
+	# The group outlives its shard only through what a test left behind. It is
+	# killed now, while a member still holds its id, so the id names nobody else.
+	kill -KILL -- "-${pids[$i]}" 2>/dev/null || true
+	unset "pids[$i]"
 	i=$((i + 1))
 done
 

@@ -303,3 +303,156 @@ func TestAFencedStepRunsNpmTestInsideItsCheckout(t *testing.T) {
 		t.Fatalf("npm test did not run its script: %v", err)
 	}
 }
+
+// storeWorld is a factory's store with a job's checkout inside it, its
+// receipts folder, another job's record, the service's token and a ledger,
+// fenced as a factory step is: the store closed but for its job areas.
+type storeWorld struct {
+	store, root, receipts string
+	fence                 *Fence
+}
+
+func newStoreWorld(t *testing.T, before func(store string)) storeWorld {
+	t.Helper()
+	return newStoreWorldIn(t, outsideCheckout(t, "fence-store-"), before)
+}
+
+// newStoreWorldIn is [newStoreWorld] with the store under base.
+func newStoreWorldIn(t *testing.T, base string, before func(store string)) storeWorld {
+	t.Helper()
+	w := storeWorld{store: filepath.Join(base, "home", ".codeaf", "v3", "factory")}
+	w.root = filepath.Join(w.store, "work", "7")
+	w.receipts = filepath.Join(w.store, "runs", "7.jsonl.checks")
+	for path, body := range map[string]string{
+		filepath.Join(w.store, "7.json"):          `{"title":"another person's job"}`,
+		filepath.Join(w.store, "serve.json"):      `{"token":"service-secret"}`,
+		filepath.Join(w.store, "ledger", "a.log"): "spend",
+		filepath.Join(w.store, "repos", "r.txt"):  "a clone",
+		filepath.Join(w.root, "main.go"):          "package main\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if before != nil {
+		before(w.store)
+	}
+	f, err := NewFence(FenceOptions{Root: w.root, Home: filepath.Join(base, "home"), StateDir: filepath.Join(base, "state"),
+		Receipts: []string{w.receipts}, Closed: []ClosedFolder{{Dir: w.store, Open: []string{"work", "repos", "chats"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.fence = f
+	return w
+}
+
+func (w storeWorld) run(t *testing.T, script string) ExecResult {
+	t.Helper()
+	res, err := FencedSeat(w.fence).In(w.root).Exec(context.Background(), ExecRequest{Argv: []string{"/bin/sh", "-c", script}, Env: os.Environ()}, nil)
+	if err != nil {
+		t.Fatalf("%q: %v", script, err)
+	}
+	return res
+}
+
+// check runs what a step may and may not do in the store, through commands
+// and through the file tools' own check ([Fence.Allows]).
+func (w storeWorld) check(t *testing.T) {
+	t.Helper()
+	later := filepath.Join(w.store, "8.json")
+	if err := os.WriteFile(later, []byte(`{"title":"a job made after the fence"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(w.store, "tokens"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	newDir := filepath.Join(w.store, "tokens", "t.json")
+	if err := os.WriteFile(newDir, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(w.store, "7.json"), filepath.Join(w.store, "serve.json"), filepath.Join(w.store, "ledger", "a.log"), later, newDir} {
+		if res := w.run(t, `cat "`+p+`"`); res.Exit == 0 {
+			t.Errorf("a command read %s: %q", p, res.Stdout)
+		}
+		if w.fence.Allows(p, false) {
+			t.Errorf("the file tools may read %s", p)
+		}
+	}
+	if res := w.run(t, `echo x > "`+filepath.Join(w.store, "9.json")+`"`); res.Exit == 0 {
+		t.Error("a command wrote a record into the store")
+	}
+	for _, script := range []string{
+		`cat main.go`,
+		`cat "` + filepath.Join(w.store, "repos", "r.txt") + `"`,
+		`echo ok > "` + filepath.Join(w.receipts, "r1") + `"`,
+		`echo ok > main.go`,
+	} {
+		if res := w.run(t, script); res.Exit != 0 {
+			t.Errorf("%s was refused: %q", script, res.Stderr)
+		}
+	}
+	if !w.fence.Allows(filepath.Join(w.root, "main.go"), true) || !w.fence.Allows(filepath.Join(w.store, "repos", "r.txt"), false) || !w.fence.Allows(filepath.Join(w.receipts, "r2"), true) {
+		t.Error("the file tools are refused the job's own areas")
+	}
+}
+
+// A STEP CANNOT READ THE STORE ITS CHECKOUT SITS IN (live round 6), AND THE
+// STORE IS FENCED BY ITS PATH (integrator review): a record made after the
+// fence was built is as out of reach as one made before, for commands and
+// for the file tools, and only the job areas, the step's checkout and its
+// receipts stay open.
+func TestAFencedStepCannotReadTheStoreItsCheckoutIsIn(t *testing.T) {
+	if !requireFence(t) {
+		t.Skip("this computer can fence only in part, and a store fence is refused there (see the Linux store tests)")
+	}
+	newStoreWorld(t, nil).check(t)
+}
+
+// A STORE THAT CANNOT BE LISTED IS STILL CLOSED (integrator review): the
+// fence no longer reads the store's entries, so a listing it may not read
+// leaves nothing open.
+func TestAStoreThatCannotBeListedIsStillClosed(t *testing.T) {
+	if !requireFence(t) {
+		t.Skip("this computer can fence only in part, and a store fence is refused there (see the Linux store tests)")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	var store string
+	w := newStoreWorld(t, func(s string) {
+		store = s
+		if err := os.Chmod(s, 0o300); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(func() { _ = os.Chmod(store, 0o700) })
+	if err := os.Chmod(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.check(t)
+}
+
+// outsideCheckout is a fresh folder outside both the checkout and the shared
+// /tmp: the user's cache folder. A folder in the checkout changes the tree
+// other packages' tests guard while they run; one under /tmp keeps /tmp
+// shared and makes Landlock list every folder there.
+func outsideCheckout(t *testing.T, prefix string) string {
+	t.Helper()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Skipf("no cache folder for a fixture outside the checkout: %v", err)
+	}
+	parent := filepath.Join(cache, "codeaf-tests")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	return base
+}

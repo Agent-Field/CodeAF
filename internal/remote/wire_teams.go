@@ -124,6 +124,9 @@ const (
 	// conversations offered could form and which existing teams more of them
 	// belong in.
 	MethodTeamsPropose = "Teams.Propose" // TeamProposeArgs → session.TeamProposal
+	// MethodTeamsProposePriced quotes or makes one approved request. A separate
+	// method keeps a quote away from older engines that would run the model.
+	MethodTeamsProposePriced = "Teams.ProposePriced" // TeamProposeArgs → session.TeamProposal
 )
 
 // TeamNameArgs is the titles a group is named from, and how long the wall

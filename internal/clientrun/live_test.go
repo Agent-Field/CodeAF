@@ -102,6 +102,40 @@ func TestEntrySnapshotsKeepNewestWholeEntriesWithinSlot(t *testing.T) {
 	}
 }
 
+func TestUnchangedEntrySnapshotKeepsSlotVersion(t *testing.T) {
+	g := newRig(t)
+	g.e.entryBytes = 70_000
+	g.enroll(t, []string{"agents.entries"})
+	ctx := context.Background()
+	if err := g.r.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/v1/clients/" + g.client.dev.ID() + "/slots"
+	var initial struct{ Version uint64 }
+	g.request(t, g.client, "GET", path+"?since=0&wait=0", nil, &initial, 200)
+	since := fmt.Sprintf("%s?since=%d&wait=0", path, initial.Version)
+
+	// The transcript is unchanged. Only the envelope timestamp's fractional
+	// precision differs between these two publications.
+	g.clock.Advance(time.Minute + 123456789*time.Nanosecond)
+	if err := g.r.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	g.request(t, g.client, "GET", since, nil, nil, 204)
+
+	g.e.entrySuffix = "New answer text"
+	g.clock.Advance(time.Minute)
+	if err := g.r.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var changed struct{ Version uint64 }
+	g.request(t, g.client, "GET", since, nil, &changed, 200)
+	if changed.Version <= initial.Version {
+		t.Fatalf("entry edit left slot version at %d, started at %d", changed.Version, initial.Version)
+	}
+}
+
 func (e *engine) ListTasks(agent string) ([]appwire.Task, error) {
 	return []appwire.Task{{ID: chat + ":1", Agent: chat, Irreversible: e.taskIrreversible}, {ID: otherChat + ":1", Agent: otherChat}}, nil
 }

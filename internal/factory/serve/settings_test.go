@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"testing"
@@ -39,5 +40,29 @@ func TestReadOnArrivalIsOffUntilTheOperatorTurnsItOn(t *testing.T) {
 	saved, err := f.st.RunnerSettings()
 	if err != nil || !saved.ReadOnArrival || !got.ReadOnArrival || saved.RunnerTimeoutSeconds != store.DefaultRunnerTimeoutSeconds {
 		t.Fatal(saved, got, err)
+	}
+}
+
+// THE OPERATOR PRICES A RUNNER MACHINE BY THE HOUR in the factory's settings:
+// a price is set per machine, zero takes it off, a price outside the bound is
+// refused whole, and nobody signed out may write one.
+func TestTheOperatorPricesARunnerMachineByTheHour(t *testing.T) {
+	f := peopleV2Setup(t, "team")
+	var got api.FactorySettingsView
+	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-02": 1.5, "build-03": 3}}, 200, &got)
+	if got.RunnerPrices["build-02"] != 1.5 || got.RunnerPrices["build-03"] != 3 {
+		t.Fatalf("prices = %+v", got.RunnerPrices)
+	}
+	got = api.FactorySettingsView{} // a fresh value: decoding merges into a map it already holds
+	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-03": 0}}, 200, &got)
+	if _, kept := got.RunnerPrices["build-03"]; kept || got.RunnerPrices["build-02"] != 1.5 {
+		t.Fatalf("after taking one off = %+v", got.RunnerPrices)
+	}
+	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-02": -1}}, 422, nil)
+	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-02": factory.MaxRunnerUSDPerHour + 1}}, 422, nil)
+	f.request(t, "PATCH", "/v1/settings", "", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-02": 9}}, 401, nil)
+	saved, err := f.st.RunnerSettings()
+	if err != nil || saved.RunnerPrices["build-02"] != 1.5 || len(saved.RunnerPrices) != 1 {
+		t.Fatal(saved, err)
 	}
 }

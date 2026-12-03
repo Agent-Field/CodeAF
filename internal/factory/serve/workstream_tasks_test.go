@@ -218,7 +218,7 @@ func TestAJobInTheWorkstreamIsAFactoryTaskNeverACopy(t *testing.T) {
 	}
 	// Handing it on keeps an overlay; the job itself is not copied or changed.
 	var handed api.WorkstreamTask
-	o.do(t, "abir", "PATCH", path+"/tasks/"+got[0].ID, got[0].Rev, map[string]any{"owner": factory.TaskOwner{Kind: "person", ID: "abir", Name: "abir"}}, 200, &handed)
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+got[0].ID, got[0].Rev, map[string]any{"owner": factory.TaskOwner{Kind: "person", ID: "abir", Name: "abir"}}, 200, &handed)
 	if handed.Owner.ID != "abir" || handed.State != factory.TaskRunning {
 		t.Fatalf("handed %+v", handed)
 	}
@@ -268,5 +268,40 @@ func TestAStopSaysWhoStoppedIt(t *testing.T) {
 	o.do(t, "santosh", "PATCH", path+"/tasks/"+made.ID, stopped.Rev, map[string]any{"state": "running"}, 200, &again)
 	if again.StoppedBy != nil {
 		t.Fatalf("started again, stopped_by is %+v", again.StoppedBy)
+	}
+}
+
+func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	task := o.task(t, "abir", path, api.TaskCreate{Title: "Keep an owner", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	toAbir := map[string]string{"owner_id": "abir"}
+	o.do(t, "abir", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": ""}, 422, nil)
+	o.do(t, "abir", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "mia"}, 422, nil)
+	var moved api.WorkstreamTask
+	o.do(t, "abir", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "santosh"}, 200, &moved)
+	if moved.Owner.ID != "santosh" || moved.Rev != task.Rev+1 || moved.DoneBy != task.DoneBy {
+		t.Fatalf("transfer returned %+v", moved)
+	}
+	o.do(t, "santosh", "POST", url+"/transfer", task.Rev, toAbir, 412, nil)
+	o.do(t, "abir", "POST", url+"/transfer", moved.Rev, toAbir, 403, nil)
+	o.do(t, "abir", "PATCH", url, moved.Rev, map[string]any{"owner": factory.TaskOwner{Kind: "person", ID: "abir"}}, 403, nil)
+	o.do(t, "santosh", "GET", url, -1, nil, 200, &moved)
+	if moved.Owner.ID != "santosh" {
+		t.Fatalf("rejected transfer left owner %+v", moved.Owner)
+	}
+}
+
+// EW7: a task's repository comes from the Factory job that does it, whether
+// the task stands for the job or names it as its doer.
+func TestTaskJobNamesTheJobThatDoesIt(t *testing.T) {
+	if n := taskJob(factory.WorkstreamTask{ID: factory.JobTaskID(7)}); n != 7 {
+		t.Fatalf("a job's own task names job %d", n)
+	}
+	if n := taskJob(factory.WorkstreamTask{ID: "tk_a", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByFactory, Job: 9}}); n != 9 {
+		t.Fatalf("a task done by job 9 names job %d", n)
+	}
+	if n := taskJob(factory.WorkstreamTask{ID: "tk_b"}); n != 0 {
+		t.Fatalf("a task no job does names job %d", n)
 	}
 }

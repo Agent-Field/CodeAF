@@ -419,6 +419,9 @@ func (s *Sync) filesDoorConfig() (filesdoor.ServeConfig, error) {
 		Secrets:     s.serveSecrets,
 		SecretsPage: liveSecretsPage,
 	}
+	if RemoteChatStart != nil {
+		cfg.ChatStart = s.chatStartRequest
+	}
 	s.attachRemoteControl(&cfg)
 	return cfg, nil
 }

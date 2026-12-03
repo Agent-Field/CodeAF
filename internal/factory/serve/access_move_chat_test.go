@@ -424,3 +424,25 @@ func TestContractI8RestartFinishesPrivateCleanupAfterTheRename(t *testing.T) {
 	restartAccessOrg(t, o)
 	o.do(t, "abir", "GET", path, -1, nil, 200, nil)
 }
+
+// P07: a private chat moved into a shared workstream is counted for its
+// people, never described; once shared it is listed and no longer counted.
+func TestAWorkstreamChatListCountsChatsTheCallerCannotSee(t *testing.T) {
+	o := newWSOrg(t)
+	from := contractSpace(t, o, "santosh")
+	to := o.create(t, "santosh", api.WorkstreamNew{Name: "Destination"}).ID
+	contractWorkstreamShares(t, o, to, "abir", "edit")
+	chat := contractChat(t, o, from, "")
+	contractMove(t, o, "santosh", chat.ID, to, 200, nil)
+	var rows api.AgentChatList
+	door := "/v1/workstreams/" + to
+	o.do(t, "abir", "GET", door+"/chats", -1, nil, http.StatusOK, &rows)
+	if len(rows.Others) != 0 || rows.Hidden != 1 {
+		t.Fatalf("abir's list = %+v; want one hidden chat and nothing about it", rows)
+	}
+	o.do(t, "santosh", "POST", "/v1/resources/chat/"+chat.ID+"/grants", -1, personGrant("abir", "view"), 201, nil)
+	o.do(t, "abir", "GET", door+"/chats", -1, nil, http.StatusOK, &rows)
+	if len(rows.Others) != 1 || rows.Hidden != 0 {
+		t.Fatalf("shared list = %+v", rows)
+	}
+}

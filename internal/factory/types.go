@@ -36,6 +36,9 @@ type RouteAnswer struct {
 	Model string    `json:"model,omitempty"`
 	Key   string    `json:"key"`
 	At    time.Time `json:"at"`
+	// USD is what asking cost, when the model said (answers kept before
+	// it was recorded have none).
+	USD float64 `json:"usd,omitempty"`
 }
 
 // Kind is what a floor item is. It is a string and open: an issue, a pull
@@ -144,14 +147,23 @@ type Stage struct {
 	// Model is the model a person picked for this stage on this job, "" for
 	// the job's own (Item.Model) or the factory's default. Only a
 	// conversation stage carries one; a check and an approval run no model.
-	Model  string `json:",omitempty"`
-	Fanout string // one · per-file · per-finding · per-claim
-	Until  string // done · clean · green · proven · no new failures (Test)
-	Max    int    // rounds before it stops and asks; 0 means one
+	Model string `json:",omitempty"`
+	// PipelineModel is the model the pipeline file pins for this step
+	// (`model:`), a rung below the person's picks ([StepModel]). Only a
+	// conversation stage carries one.
+	PipelineModel string `json:",omitempty"`
+	Fanout        string // one · per-file · per-finding · per-claim
+	Until         string // done · clean · green · proven · no new failures (Test)
+	Max           int    // rounds before it stops and asks; 0 means one
 	// Who is who an approve step waits on ([ApproverWord]): "" the job's
 	// person, "@handle" a named person, operator any of the factory's
 	// operators. Only an approve step carries one.
 	Who string `json:",omitempty"`
+	// WhoPaths are per-path approvers on an approve step: when the job's
+	// files touch a path, the most specific matching path's approver is who
+	// the step waits on, and Who is the default ([StageApprover]). Each who is
+	// an [ApproverWord]. Only an approve step carries them.
+	WhoPaths []PathApprover `json:",omitempty"`
 	// Pass is who may pass an approve step ([PassWord]): "" (as manager, for
 	// every pipeline written before it), person, manager, or `manager when
 	// <condition>`. Only an approve step carries one ([PassOf]).
@@ -334,18 +346,34 @@ const (
 type Phase struct {
 	// RoundCosts holds cumulative dollars for every logical round in this run.
 	RoundCosts map[int]float64 `json:",omitempty"`
-	Name       string
-	Kind       StageKind
-	State      PhaseState
-	SkipReason string `json:",omitempty"`
-	Note       string
-	Round      int
+	// RoundModelCosts is each round's dollars by the model that answered the
+	// priced call ([Phase.AddRoundModelSpend]), cumulative like RoundCosts. A
+	// round's models can sum to less than its receipt: spend whose answering
+	// model is not known is in the receipt only. Absent on a step recorded
+	// before it was kept.
+	RoundModelCosts map[int]map[string]float64 `json:",omitempty"`
+	Name            string
+	Kind            StageKind
+	State           PhaseState
+	SkipReason      string `json:",omitempty"`
+	Note            string
+	Round           int
 	// RoundLimit is the effective limit, including explicit user extensions.
 	// Persist it before a round starts so reopening cannot revoke that grant.
-	RoundLimit   int               `json:",omitempty"`
+	RoundLimit int `json:",omitempty"`
+	// RetryModel is the approved model for this step's quoted retry.
+	RetryModel   string            `json:",omitempty"`
 	Verification *StepVerification `json:",omitempty"`
 	Tasks        int
-	Left         time.Duration
+
+	// Copies is how far the step's fanned-out copies have got ([StepCopies]);
+	// nil when it handed out none.
+	Copies *StepCopies `json:",omitempty"`
+	// Checks is the verification checks the step ran and saw end in its
+	// latest round ([StepChecks]); nil before any ended.
+	Checks *StepChecks `json:",omitempty"`
+
+	Left time.Duration
 	// Chat and Handle name the stage's conversation when the stage is one:
 	// the room a person walks into from the phase strip.
 	Chat   string
@@ -376,6 +404,10 @@ type Phase struct {
 	// of the same step clears it, and clears the job's failure for this
 	// step. The record keeps the incident.
 	Failure *Failure `json:",omitempty"`
+	// Accepted is the accept door's record of this step taken as it stands
+	// ([AcceptStep]): THE ONLY ACCEPTANCE. Notes saying so are display; a
+	// step's model writes its notes. Nil once the step waits or runs again.
+	Accepted *StepAcceptance `json:",omitempty"`
 	// Passed is who passed an approve step, once it is done ([StampPassed]);
 	// nil on every other step, and again once the step waits or is sent back.
 	Passed *Passed `json:",omitempty"`
@@ -407,9 +439,15 @@ type Stream struct {
 	Activity []int // 0..7, oldest first
 	Log      []LogLine
 	Paused   bool
-	Findings int
-	Bench    int
-	Room     string // the item team's id, when known; its Traffic is this log
+	// HeldBy and HeldSince are the person who held this queued job where it
+	// is, and when ([MarkQueueHold]): a person's hold, apart from a
+	// computer's lease. Kept only while that hold stands; a resume, a Start
+	// now or any other hold clears them ([ClearQueueHold]).
+	HeldBy    string    `json:",omitempty"`
+	HeldSince time.Time `json:",omitzero"`
+	Findings  int
+	Bench     int
+	Room      string // the item team's id, when known; its Traffic is this log
 	// Models is this run's priced calls by the model that answered. A run
 	// recorded before the field has none; that spend cannot be tied to a model.
 	Models []ModelUse `json:",omitempty"`
@@ -426,6 +464,26 @@ type Claim struct {
 	OK       bool
 	Evidence string
 	Medium   string // test · screenshot · transcript · benchmark · policy
+	// Check is the exact command of the check a claim's evidence ran, when it
+	// ran one, as [CheckCommand] writes it. It is what ties a failing claim to
+	// a check the owner accepted ([CarryAccepted]); its text never does.
+	Check string `json:",omitempty"`
+	// Carried is where the factory carried this claim as accepted from
+	// ([CarryAccepted]); zero for every other claim.
+	Carried CarriedAcceptance `json:",omitzero"`
+	// Round is the round of the step that reported this claim, from 1; zero
+	// on a claim recorded before rounds were kept.
+	Round int `json:",omitempty"`
+	// CannotShow is, on a claim not shown, the step's reason this environment
+	// cannot show it at all (a visual claim with no browser or display), ""
+	// otherwise. It never passes the claim: a round whose every unshown claim
+	// says so asks the person at once instead of spending another round
+	// ([ProofStall]).
+	CannotShow string `json:",omitempty"`
+	// Files are the files the claim's evidence produced (a screenshot, a log,
+	// a recording), whose bytes the job keeps by their ID ([ReadClaimFile]).
+	// At most [ClaimFilesMost].
+	Files []ClaimFile `json:",omitempty"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN
@@ -449,6 +507,9 @@ type PRReview struct {
 	// ([PRFeedback.Untrusted]).
 	Association string `json:",omitempty"`
 	Untrusted   bool   `json:",omitempty"`
+	// ID is the forge's id for the review, which its inline comments name
+	// ([PRFeedback.ReviewID]); zero when not read.
+	ID int64 `json:",omitempty"`
 }
 
 // PRChecks is how that pull request's check runs add up. A zero count is
@@ -495,6 +556,10 @@ type PRFeedback struct {
 	By          string `json:",omitempty"`
 	Association string `json:",omitempty"`
 	Untrusted   bool   `json:",omitempty"`
+	// ReviewID is the review an inline comment was left in, as GitHub names
+	// it ([PRReview.ID]); zero for a conversation comment. A read fact: a
+	// worker's report never sends it.
+	ReviewID int64 `json:",omitempty"`
 }
 
 type PullRequest struct {
@@ -556,6 +621,11 @@ type PullRequest struct {
 	// ([ActKindEditPR]): a later push keeps it instead of putting the job's
 	// own title back. Empty is a title nobody edited here.
 	Title string `json:",omitempty"`
+	// ForgeTitle is the pull request's title as the forge showed it at the
+	// factory's last read of it, whoever wrote it. It is a read fact only:
+	// nothing pushes it back, and Title alone says a public act edited it.
+	// Empty is not read yet.
+	ForgeTitle string `json:",omitempty"`
 	// Body is the pull request's description once a public act has edited
 	// it, the person's or the manager's: a later repair push leaves it as it
 	// is instead of writing the proof over it. Empty is a description nobody
@@ -632,7 +702,24 @@ func (it *Item) SetPublishCheck(found string) {
 	it.RuleChecks.Publish, it.RuleChecks.PublishHead = found, it.HeadCommit
 }
 
+const (
+	QuoteHoldOverrun     = "quote_overrun"
+	QuoteHoldUnconfirmed = "quote_unconfirmed"
+)
+
+// JobModelQuote keeps the approved retry or handoff allowance with its job.
+type JobModelQuote struct {
+	ID         string  `json:"id"`
+	Model      string  `json:"model,omitempty"`
+	USD        float64 `json:"approved_usd"`
+	BeforeUSD  float64 `json:"before_usd"`
+	ChargedUSD float64 `json:"charged_usd,omitempty"`
+	Hold       string  `json:"hold,omitempty"`
+}
+
 type Item struct {
+	// CreateMarker binds a recoverable HTTP create to the first job write.
+	CreateMarker string `json:",omitempty"`
 	// RunOn is an AgentField reasoner, "<node>.<reasoner>", that runs this job
 	// instead of the factory's own steps. The job is filed, queued, started,
 	// stopped and read exactly as any other; its steps are that run's
@@ -751,11 +838,27 @@ type Item struct {
 	Author  string
 	Tier    Tier
 	Origin  Origin
+	// AuthorAccount is the author's outside account as the source verified
+	// the sender, "<provider>:<account>" (slack:T061EG9R6:U061F7AUR), so a
+	// member's confirmed [IdentityLink] can name them. Empty for every other
+	// job and for a job filed before the factory recorded it.
+	AuthorAccount string `json:",omitempty"`
+	// SourceThread is the conversation on the source the job's words were
+	// said in, "<provider>:<workspace>:<channel>:<thread>" (one Slack thread),
+	// so two members who each posted there are seen working together
+	// ([CollaborationAmong]). Empty for every other job.
+	SourceThread string `json:",omitempty"`
 	// SourceRef is the item's own key on a source that is not the forge it is
 	// published to, such as `jira:ENG-142` or `inbox:sentry/8812`. It is how a
 	// second delivery of the same outside item finds the job it already made,
 	// and empty for an item the forge itself reported (docs/design/factory-general).
 	SourceRef string `json:",omitempty"`
+	// JiraJQLMatched are the routing rules' JQL queries the factory's Jira
+	// read found this job's ticket with, each as [JiraJQLKey] spells it. The
+	// read records them, so a rule routing by a query decides on the job
+	// alone; a ticket's own words and labels never set them, and a job read
+	// before rules routed by a query has none.
+	JiraJQLMatched []string `json:",omitempty"`
 	// Route is the name of the routing rule that decided this item's repository,
 	// pipeline, priority and start ([route.Rule]), empty when none matched.
 	Route string `json:",omitempty"`
@@ -766,6 +869,10 @@ type Item struct {
 	// says so is written once, not once a pass, and cleared when a rule
 	// applies. Empty is nothing refused.
 	RouteRefused string `json:",omitempty"`
+	// TeamRequest is the request a routing rule's `team` sent this item as,
+	// into that team's intake; nil when none was. It is kept so a ticket is
+	// sent once, however many passes read it.
+	TeamRequest *TeamRequested `json:",omitempty"`
 	// RepoSetBy is the handle of the person who gave this job its repository
 	// (factory.job_set_repo), empty when its source or a rule did. A PERSON'S
 	// REPOSITORY WINS over a routing rule's, as a person's priority mark wins
@@ -806,7 +913,15 @@ type Item struct {
 	// CapChosen says Cap is a budget a person chose when the job was made,
 	// never a default its start took, so it can equal the default and still
 	// be kept when the job's rules are read after the clone (run.settledCap).
-	CapChosen bool `json:",omitempty"`
+	CapChosen  bool           `json:",omitempty"`
+	ModelQuote *JobModelQuote `json:",omitempty"`
+	// RunnerTime is the wall time runners held the job, per machine
+	// ([AddRunnerTime]); absent for a job no hold of has ended since the
+	// factory began recording it.
+	RunnerTime []RunnerTime `json:",omitempty"`
+	// ScheduledStart is a person's start of this Backlog job made in
+	// advance ([ScheduledStart]); nil when none waits.
+	ScheduledStart *ScheduledStart `json:",omitempty"`
 
 	// Assignee is the forge's person; Taker and Starter keep the person who
 	// took or started otherwise unassigned work. Author is never ownership:
@@ -814,6 +929,10 @@ type Item struct {
 	Assignee string `json:",omitempty"`
 	Starter  string `json:",omitempty"`
 	Taker    string `json:",omitempty"`
+
+	// StartedBy is the job's latest start ([JobStart]); nil before one.
+	StartedBy *JobStart `json:",omitempty"`
+
 	// SourceAssignees is the set of logins the forge listed as assignees at
 	// the last read: a FACT about the forge, never the execution owner. nil
 	// means never read (or the forge did not say); non-nil and empty means the
@@ -855,7 +974,14 @@ type Item struct {
 	// life ([Item.DecidePipeline]): PipelineCopy, or MAIN'S FILE ALONE when
 	// that is nil, never whatever copy the factory keeps later. False before
 	// its first launch (or intake's stamp), and again after Bring back.
-	PipelineDecided bool `json:",omitempty"`
+	PipelineDecided  bool   `json:",omitempty"`
+	SelectedPipeline string `json:",omitempty"`
+	// BranchPrefix is how the job's new branch starts ("fx/"): its
+	// repository's prefix as the operator had set it when the job first
+	// started ([RepoBranchPrefix]), stamped once and kept, so a prefix changed
+	// later never renames a job's branch. Empty is the default (the person's
+	// handle, or factory/). A job that already has a branch keeps it.
+	BranchPrefix string `json:",omitempty"`
 	// StartRules are the ask-first and never lines (never kept as an alias of
 	// a protected path) the job was started under
 	// (the repository's and the factory's), so the approval after its plan can
@@ -974,6 +1100,9 @@ type Item struct {
 	// conversation. AnsweredQuestions keeps asks after the open gate clears.
 	Thread            []Message  `json:",omitempty"`
 	AnsweredQuestions []Question `json:",omitempty"`
+	// StepMessages are a person's messages to the job's running steps
+	// ([StepMessage]), kept until the step's runner hears them.
+	StepMessages []StepMessage `json:",omitempty"`
 	// Heard is the instant of the last thing the person typed into Talk that
 	// the runner has taken: as the brief before a run (into Notes), as the
 	// steer during one, or as the answer to a question it asked. Zero is
@@ -1140,6 +1269,12 @@ type CheckRun struct {
 	Name   string
 	State  string
 	URL    string
+	// StartedAt and CompletedAt are when the forge says the check began and
+	// finished, as read; zero is not known (a commit status carries neither,
+	// and a check that has not finished has no CompletedAt). A reader shows a
+	// duration only when both are set, never one guessed from the clock.
+	StartedAt   time.Time `json:",omitzero"`
+	CompletedAt time.Time `json:",omitzero"`
 }
 
 // Event is one line of an item's activity: when, and what, in a few plain
@@ -1376,4 +1511,13 @@ type ManagerAnswer struct {
 	Round      int
 	Chat       string
 	At         time.Time
+}
+
+// TeamRequested is where a routing rule sent an item as a team request: the
+// team, its intake workstream and the task made there.
+type TeamRequested struct {
+	Team string    `json:"team"`
+	WS   string    `json:"ws"`
+	Task string    `json:"task"`
+	At   time.Time `json:"at"`
 }

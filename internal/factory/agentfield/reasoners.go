@@ -184,6 +184,9 @@ func (n *Node) intake(w http.ResponseWriter, r *http.Request) {
 	case t.Nudge != "":
 		writeJSON(w, http.StatusOK, n.nudge(t.Nudge))
 		return
+	case t.Proof != nil:
+		writeJSON(w, http.StatusOK, n.prove(r, source, *t.Proof))
+		return
 	case t.File == nil:
 		n.heard(source, "filed nothing: "+t.Ignored)
 		writeJSON(w, http.StatusOK, map[string]any{"filed": false, "reason": t.Ignored})
@@ -247,6 +250,27 @@ func (n *Node) afterFiling(job int) {
 			n.reportJob(ctx, r.client, job)
 		}
 	})
+}
+
+// prove hands an account link code to the member's pending link. ONLY THE
+// CONTROL PLANE'S OWN DISPATCH OF THE PROVIDER'S TRIGGER PROVES: it names the
+// source in its header, and a direct execute, whose body a caller writes,
+// never does. The code is never repeated in the answer or the log.
+func (n *Node) prove(r *http.Request, source string, p IdentityProof) map[string]any {
+	reason := "an account link code reaches codeaf only from the " + p.Provider + " trigger itself"
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Source-Name")), p.Provider) {
+		proved, err := n.Store.ProveIdentityLink(p.Provider, p.Account, p.Code, n.now())
+		switch {
+		case err != nil:
+			reason = "could not keep the account link proof: " + redact.Secrets(err.Error())
+		case proved:
+			reason = "proved an account link; its person confirms it in codeaf"
+		default:
+			reason = "an account link code that matches no waiting link"
+		}
+	}
+	n.heard(source, "filed nothing: "+reason)
+	return map[string]any{"filed": false, "reason": reason}
 }
 
 // nudge is a github event: the factory's own GitHub read is asked to read now

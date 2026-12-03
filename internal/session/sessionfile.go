@@ -127,6 +127,10 @@ type sessionEntry struct {
 	// resumed conversation that has since switched models does not replay
 	// one endpoint's encrypted thinking to another. Absent in older files.
 	ReasoningModel string `json:"reasoningModel,omitempty"`
+	// ThinkingMS is how long the model thought before this message, from its
+	// first streamed reasoning to its last. Absent where it did not think and
+	// in files written before it was kept.
+	ThinkingMS int64 `json:"thinkingMs,omitempty"`
 
 	// Parts are the message's non-text content parts as durable references, in
 	// the order they sit in the message AFTER its text. Absent on every message
@@ -1157,11 +1161,13 @@ func (p journalPart) placeholderBecause(reason string) ai.ContentPart {
 type sessionFile struct {
 	remoteSeen map[string]bool
 	// onWrite hears each line that reached the file, once the lock is released.
-	onWrite func()
-	mu      sync.Mutex
-	file    *os.File
-	locked  bool
-	closed  bool
+	onWrite   func()
+	mu        sync.Mutex
+	file      *os.File
+	locked    bool
+	closed    bool
+	onRelease func()
+	released  chan struct{}
 	// title is the name replayed from the file at open, so a resumed session
 	// keeps the one it was given instead of paying to be named again.
 	title      string
@@ -1963,6 +1969,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 	// the time anybody has a transcript.
 	asked := false
 	var stopped StopDoor
+	skipped := false
 	scanner := bufio.NewScanner(reader)
 	// A tool result can be tens of kilobytes; the default 64KiB token limit
 	// would end the replay at the first big one.
@@ -1985,6 +1992,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		lines++
 		var entry sessionEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
+			skipped = true
 			continue
 		}
 		switch entry.Type {
@@ -1995,6 +2003,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// looking complete and is not. Say so instead.
 			var header sessionHeader
 			if err := json.Unmarshal(line, &header); err != nil {
+				skipped = true
 				continue
 			}
 			if header.Version > sessionFileVersion {
@@ -2011,9 +2020,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		case "model_switch":
 			if entry.ModelSwitch != nil {
 				modelSwitches = append(modelSwitches, *entry.ModelSwitch)
+			} else {
+				skipped = true
 			}
 		case "message":
 			if entry.Role == "" {
+				skipped = true
 				continue
 			}
 			// EVERY MESSAGE CLOSES THE SHAPE AND ONLY ONE OPENS IT. A line of
@@ -2032,6 +2044,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			}
 			presentation.remember(message, mark)
 			stamps.remember(message, lineInstant(entry.Timestamp))
+			stamps.rememberThought(message, entry.ThinkingMS)
 			if !rebuild && entry.Role == "user" && !entry.Note {
 				if key := stampKey(message); key != nil {
 					if userLines == nil {
@@ -2058,7 +2071,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			reasoning = append(reasoning, provider.MessageReasoning{
 				Field: entry.ReasoningField, Text: entry.Reasoning,
 				Details: append(json.RawMessage(nil), entry.ReasoningDetails...),
-				Model:   entry.ReasoningModel,
+				Model:   entry.ReasoningModel, ThinkingMS: entry.ThinkingMS,
 			})
 		case "compaction":
 			// THE REGION THIS MARKER REPLACES IS KEPT BEFORE IT IS THROWN AWAY,
@@ -2115,6 +2128,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// showing the session to itself twice.
 			placed := true
 			if overlap = compactionOverlap(entry); overlap < 0 {
+				skipped = true
 				earlier, overlap, earlierRows, placed = earlier[:0], 0, 0, false
 			}
 			passes = appendPass(passes, entry, start, rebuild)
@@ -2151,10 +2165,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// speak twice about one step while it runs, and what a person was
 			// left looking at is what the record should give back.
 			if entry.Caption == nil {
+				skipped = true
 				continue
 			}
 			mark := *entry.Caption
 			if strings.TrimSpace(mark.CallID) == "" || strings.TrimSpace(mark.Text) == "" {
+				skipped = true
 				// A line with no anchor names no step, and a line with no words
 				// says nothing. Either would be a caption that could only ever
 				// be found by accident.
@@ -2166,10 +2182,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// said to the model here — so it only indexes, and the LAST line for
 			// a call wins the way a caption's last line does.
 			if entry.Took == nil {
+				skipped = true
 				continue
 			}
 			mark := *entry.Took
 			if strings.TrimSpace(mark.CallID) == "" || mark.DurationMS <= 0 {
+				skipped = true
 				continue
 			}
 			tooks[mark.CallID] = mark
@@ -2196,6 +2214,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// saying the thing better — so the replay drops N and keeps reading
 			// rather than stopping here.
 			if entry.Dropped <= 0 {
+				skipped = true
 				continue
 			}
 			if entry.Dropped >= len(messages) {
@@ -2210,6 +2229,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// rather than rebuild: a compaction below replaces the message window,
 			// and money spent before it stays spent.
 			if entry.Usage == nil {
+				skipped = true
 				continue
 			}
 			used := entry.Usage
@@ -2314,6 +2334,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 			// by looking at everything it made and being unable to say what it
 			// had made ([journalCreated]).
 			if entry.Created == nil || strings.TrimSpace(entry.Created.Path) == "" {
+				skipped = true
 				continue
 			}
 			created = append(created, fileChange{
@@ -2341,6 +2362,12 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 				title = named
 				shortTitle = ""
 			}
+		case "pace":
+			skipped = skipped || entry.Pace == nil
+		case "rule":
+			skipped = skipped || entry.Rule == nil
+		default:
+			skipped = true
 		}
 	}
 	// The line the reading stopped at, and zero for a file read to its end. It is
@@ -2366,6 +2393,7 @@ func readJournal(reader io.Reader, path string, rebuild bool) (replayedSession, 
 		remoteSeen:     remoteSeen,
 		stopped:        stopped,
 		messages:       messages,
+		skipped:        skipped,
 		unread:         unread,
 		reasoning:      reasoning,
 		earlier:        earlier,
@@ -2526,6 +2554,7 @@ func legacyCompactionNote(summary string) string {
 // the name arrived here after the other two — and a reader of a call site
 // should not have to count positions to know which bool is which.
 type replayedSession struct {
+	skipped bool
 	// readBytes lets the resume caller release a large replay's working memory
 	// after shaping, without looking up the journal's path a second time.
 	readBytes     int64
@@ -2965,6 +2994,7 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 		Reasoning:        reasoning.Text,
 		ReasoningDetails: append(json.RawMessage(nil), reasoning.Details...),
 		ReasoningModel:   reasoning.Model,
+		ThinkingMS:       reasoning.ThinkingMS,
 		Parts:            refs,
 		Note:             note,
 		ReplyTags:        tags,
@@ -2981,6 +3011,7 @@ func (s *sessionFile) appendWithReasoning(message ai.Message, note bool, refs []
 		// The instant the line carries, read back the way a resume reads it,
 		// so the live reading and a reopened one are the same reading.
 		stamps.remember(message, lineInstant(written))
+		stamps.rememberThought(message, reasoning.ThinkingMS)
 	}
 	// The ids are indexed only once the line is really on disk: this index is
 	// what a resume trusts to say a landing has already been told.
@@ -3525,7 +3556,27 @@ func (s *sessionFile) Close() error {
 		s.locked = false
 		_ = filelock.Unlock(s.file)
 	}
-	return s.file.Close()
+	err := s.file.Close()
+	if s.onRelease != nil {
+		s.onRelease()
+		s.onRelease = nil
+	}
+	if s.released != nil {
+		close(s.released)
+	}
+	return err
+}
+
+func (s *sessionFile) releaseSignal() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.released == nil {
+		s.released = make(chan struct{})
+		if s.closed {
+			close(s.released)
+		}
+	}
+	return s.released
 }
 
 func stamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }

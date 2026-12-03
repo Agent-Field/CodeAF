@@ -53,6 +53,10 @@ type Checkout struct {
 
 // Runner is one computer and its owner's capacity, folded across execution slots.
 type Runner struct {
+	// ActiveSlots pairs each visible held job with its recorded execution
+	// slot on the caller's own machine. Idle slot identities are omitted.
+	ActiveSlots []RunnerActiveSlot `json:"active_slots,omitempty"`
+
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Owner     string     `json:"owner"`
@@ -72,6 +76,32 @@ type Runner struct {
 	// Reason is the sentence a state that blocks work is shown with
 	// ([RunnerNeedReason]); empty for every other state.
 	Reason string `json:"reason,omitempty"`
+
+	// OrgOwned is a runner its operator made the organization's
+	// ([FeatureOrgRunners]); Owner still names who enrolled it. OrgName is
+	// the organization's name, absent when the factory has none.
+	OrgOwned bool   `json:"org_owned,omitempty"`
+	OrgName  string `json:"org_name,omitempty"`
+	// OS and Cores are what the runner's worker said of its machine at its
+	// newest attach (Go's GOOS word, such as linux or darwin, and its CPU
+	// cores); absent when it said nothing.
+	OS    string `json:"os,omitempty"`
+	Cores int    `json:"cores,omitempty"`
+	// Model is the one model the runner's worker said its steps run on at
+	// its newest attach; absent when it routes each role itself.
+	Model string `json:"model,omitempty"`
+}
+
+// MaxRunnerModel is the longest model id a worker may say, in bytes.
+const MaxRunnerModel = 200
+
+// MaxRunnerCores is the most CPU cores a worker may say its machine has.
+const MaxRunnerCores = 4096
+
+// RunnerActiveSlot identifies a worker without exposing its credential.
+type RunnerActiveSlot struct {
+	ID  string `json:"id"`
+	Job int    `json:"job"`
 }
 
 // RunnerNeedReason is the sentence the runner list shows beside a state a
@@ -150,9 +180,10 @@ type RunnerSelf struct {
 
 // People is absent as a section in solo mode and populated only in a team.
 type People struct {
-	Factory Factory  `json:"factory"`
-	Mode    string   `json:"mode"`
-	People  []Person `json:"people"`
+	Truncated bool     `json:"truncated,omitempty"`
+	Factory   Factory  `json:"factory"`
+	Mode      string   `json:"mode"`
+	People    []Person `json:"people"`
 }
 
 // Runner execution shares the lease protocol while older callers retain their Go names.

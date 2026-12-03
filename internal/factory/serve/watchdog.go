@@ -422,6 +422,9 @@ func (h *Handler) watchTurn(it factory.Item, st factory.Stall, now time.Time) {
 		if !sameStall(cur, st) {
 			return errWatchMoved
 		}
+		if err := h.config.Store.CheckJobTeamExecution(*cur, ""); err != nil {
+			return err
+		}
 		next := *cur.Stall
 		if handing {
 			next = next.GivenUp(factory.StallUnmoved)

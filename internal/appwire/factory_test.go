@@ -13,6 +13,11 @@ import (
 
 // factoryEngine is an engine that serves the factory wire and records what
 // the routes asked of it.
+// The in-memory factory fixtures have a fixed caller.
+func (*factoryEngine) FactoryOrgReadScope(ctx context.Context, _ string) (context.Context, func() error, error) {
+	return ctx, ctx.Err, nil
+}
+
 type factoryEngine struct {
 	fakeEngine
 	calls []string
@@ -135,7 +140,7 @@ func TestFactoryAbsentWithoutCapability(t *testing.T) {
 	if got := withFactoryFeature(Hello{}, &fakeEngine{}); len(got.Features) != 0 {
 		t.Fatalf("a plain engine announced %v", got.Features)
 	}
-	if got := withFactoryFeature(Hello{}, &factoryEngine{}); len(got.Features) != 2 || got.Features[0] != FeatureFactory || got.Features[1] != FeatureFactoryPlanFilesAnswer {
+	if got := withFactoryFeature(Hello{}, &factoryEngine{}); len(got.Features) != 3 || got.Features[0] != FeatureFactory || got.Features[1] != FeatureFactoryPlanFilesAnswer || got.Features[2] != FeatureFactoryPipelineOutcomes {
 		t.Fatalf("a factory engine announced %v", got.Features)
 	}
 }

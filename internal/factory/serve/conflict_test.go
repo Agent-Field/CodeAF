@@ -109,6 +109,16 @@ func TestUnprovenApproveWritesNothing(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "claim not shown") || !strings.Contains(w.Body.String(), `"reason":"conflict"`) || !strings.Contains(w.Body.String(), `"now_state":"needs_you"`) || len(*calls) != 0 {
 		t.Fatalf("unproven approve = %s calls %v", w.Body, *calls)
 	}
+	var refusal struct {
+		UnshownClaims []string `json:"unshown_claims"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil {
+		t.Fatal(err)
+	}
+	if len(refusal.UnshownClaims) != 1 || strings.TrimSpace(refusal.UnshownClaims[0]) == "" {
+		t.Fatalf("approval conflict did not name the unshown claim: %s", w.Body)
+	}
+
 	events, err := cfg.Record.Since(context.Background(), time.Time{})
 	if err != nil || len(events) != 0 {
 		t.Fatalf("receipt after a refused claim: %+v %v", events, err)

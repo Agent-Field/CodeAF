@@ -261,32 +261,14 @@ func (d pairDoor) approve(ctx context.Context, relay, typed string, check ...str
 }
 
 func (d pairDoor) approvePhone(ctx context.Context, route pair.Mailbox, who pair.Approver, asking pair.Asking, typedCheck string) error {
-	var err error
-	if typedCheck != "" {
-		err = who.ApproveClientChecked(ctx, asking, typedCheck)
-	} else {
+	if typedCheck == "" {
 		d.term.say(pair.PhoneWantsToConnectLine)
 		d.term.say(pair.PhoneAccessLine)
 		if !d.term.approveLink(ctx, pair.PhoneCheckQuestion(asking.Check)) {
 			return d.decline(ctx, who, asking)
 		}
-		err = who.ApproveClient(ctx, asking)
 	}
-	if err != nil {
-		err = settleApproval(who, asking, err)
-		if errors.Is(err, tui3.ErrAnswerNotArrived) {
-			return errors.New(pairAnswerNotArrived)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if err := syncsetup.NotePhoneApproved(d.joining(false).Home, asking.DeviceID()); err != nil {
-		return err
-	}
-	d.recordOwnRowOrSay(ctx, route)
-	d.term.say(pair.ApprovedPhoneLine(asking.Name))
-	return nil
+	return d.admitPhone(ctx, route, who, asking, typedCheck)
 }
 
 func (d pairDoor) decline(ctx context.Context, who pair.Approver, asking pair.Asking) error {

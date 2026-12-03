@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 // AUTO-MERGE IS OFF unless a file turns it on: the defaults, an empty file and
 // a file that never names merge all merge only when a person presses Merge.
 func TestAutoMergeIsOffUnlessTheFileTurnsItOn(t *testing.T) {
-	if got := pipeline.Defaults().Merge; got != (factory.MergePolicy{}) {
+	if got := pipeline.Defaults().Merge; !reflect.DeepEqual(got, factory.MergePolicy{}) {
 		t.Fatalf("defaults merge = %+v", got)
 	}
 	for _, text := range []string{"", "default_budget: 4\n", "merge:\n  method: squash\n"} {
@@ -41,7 +42,7 @@ func TestMergeKeyReadsAutoAndMethod(t *testing.T) {
 		if len(f.Problems) != 0 {
 			t.Fatalf("%q problems = %v", tc.text, f.Problems)
 		}
-		if f.Merge != tc.want || f.Recipe().Merge != tc.want {
+		if !reflect.DeepEqual(f.Merge, tc.want) || !reflect.DeepEqual(f.Recipe().Merge, tc.want) {
 			t.Fatalf("%q merge = %+v recipe %+v, want %+v", tc.text, f.Merge, f.Recipe().Merge, tc.want)
 		}
 	}
@@ -103,7 +104,7 @@ func TestPersonalFileMayOnlyTurnAutoMergeOff(t *testing.T) {
 
 	// A personal file that says nothing about merging changes nothing.
 	silent, _ := pipeline.ParsePersonal("rules:\n  - tests pass before anything posts\n")
-	if got, _ := pipeline.Merge(on, silent); got.Merge != on.Merge {
+	if got, _ := pipeline.Merge(on, silent); !reflect.DeepEqual(got.Merge, on.Merge) {
 		t.Fatalf("silent personal file changed merge to %+v", got.Merge)
 	}
 }
@@ -136,7 +137,7 @@ func TestEncodeKeepsMergeOnlyWhereTheFileSaidIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if again.Merge != f.Merge {
+		if !reflect.DeepEqual(again.Merge, f.Merge) {
 			t.Fatalf("round trip %q: %+v != %+v", tc.text, again.Merge, f.Merge)
 		}
 	}

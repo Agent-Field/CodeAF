@@ -103,11 +103,12 @@ type Judgment struct {
 type Report struct {
 	// Outcome is done, incomplete or your call. A run that ends because its
 	// context ended is recorded by the clock, whatever it reports.
-	Outcome    Outcome
-	Line       string
-	Detail     string
-	USD        float64
-	Transcript string
+	Outcome        Outcome
+	Line           string
+	Detail         string
+	USD            float64
+	Transcript     string
+	ConversationID string
 }
 
 // Clock runs automations while windows are open.
@@ -408,9 +409,7 @@ func (c *Clock) start(ctx context.Context, run Run) {
 	if over, line := endsUnstarted(a, err); over {
 		c.mu.Unlock()
 		if line != "" {
-			run.Outcome, run.Line = OutcomeStopped, line
-			_ = c.Store.Start(run.ID)
-			c.finish(run)
+			c.finishUnstarted(run.ID, line)
 		}
 		return
 	}
@@ -441,8 +440,11 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		c.looks++
 	}
 	c.mu.Unlock()
-	if err := c.Store.Start(run.ID); err != nil {
+	if err := c.Store.startQueued(run.ID, a); err != nil {
+		cancel(err)
+		c.landed(run.ID)
 		c.log("could not start a run of " + a.Title + ": " + err.Error())
+		return
 	}
 	run.Started = c.now()
 	c.wg.Add(1)
@@ -451,6 +453,12 @@ func (c *Clock) start(ctx context.Context, run Run) {
 		defer c.landed(run.ID)
 		c.execute(runCtx, a, run)
 	}()
+}
+
+func (c *Clock) finishUnstarted(id int64, line string) {
+	if err := c.Store.finishQueued(id, line); err != nil {
+		c.log(fmt.Sprintf("could not close queued run %d: %v", id, err))
+	}
 }
 
 // endsUnstarted says whether a queued run ends without starting, and the line
@@ -469,6 +477,8 @@ func endsUnstarted(a Automation, err error) (bool, string) {
 		return true, ""
 	case a.OrgWorkstream():
 		return true, LineOrgWorkstream
+	case a.Status == StatusStopped:
+		return true, lineStopped
 	}
 	return false, ""
 }
@@ -588,6 +598,7 @@ func (c *Clock) watch(ctx context.Context, a Automation, run Run) Run {
 func (c *Clock) reported(ctx context.Context, run Run, report Report, err error, limits Limits) Run {
 	run.USD += report.USD
 	run.Transcript = firstNonEmpty(report.Transcript, run.Transcript)
+	run.ConversationID = firstNonEmpty(report.ConversationID, run.ConversationID)
 	run.Detail = firstNonEmpty(report.Detail, run.Detail)
 	if ctx.Err() != nil {
 		ended := c.ended(ctx, run, "", "", OutcomeIncomplete)
@@ -643,9 +654,16 @@ func (c *Clock) finish(run Run) {
 		run.Outcome, run.Line = OutcomeIncomplete, firstNonEmpty(run.Line, "it ended without an outcome")
 	}
 	run.Line = clipRunes(oneLine(run.Line), 400)
-	run.Detail = clipRunes(run.Detail, 16*1024)
+	if run.ConversationID == "" {
+		run.Detail = clipRunes(run.Detail, 16*1024)
+	}
 	if err := c.Store.Finish(run); err != nil {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
+		return
+	}
+	// Listeners hear the run as the store recorded it: over, with its end.
+	if recorded, err := c.Store.Run(run.ID); err == nil {
+		runDone(recorded)
 	}
 }
 

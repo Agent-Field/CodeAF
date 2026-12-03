@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/devname"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
@@ -34,6 +37,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	factoryworker "github.com/Agent-Field/codeaf/internal/factory/worker"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -67,7 +71,8 @@ type appFactoryHost struct {
 	// resume and setup, so those spend nothing; only an explicit
 	// factory.local_run ends the quiet, through [appFactoryHost.readLoops]
 	// (appfactory_setup.go).
-	quiet bool
+	quiet                      bool
+	transientWorkerCredentials bool
 	// answered names the requests whose first answer the startup trace has
 	// recorded (startup.log on the floor): the first of all, the queue, a job.
 	// allAnswered is set once all three are, so every later answer skips the
@@ -231,8 +236,15 @@ func (h *appFactoryHost) solo(_ context.Context) (http.Handler, error) {
 	// A stop nobody can ask a main agent about is the person's at once
 	// (appfactory_stops.go).
 	h.floor.AskMainAgent(h.asksMainAgent)
+	priceRetry := factoryTaskCommentEstimate(h.profile)
 	handler := serve.New(seam, serve.Config{PassJudge: factoryJudge(h.floor, config.Load), ProfileDir: h.profile, DefaultModel: h.defaultModel, RunnerModels: h.runnerModelsOrNone, GitHubToken: func(ctx context.Context) string { token, _ := factorygithub.TokenAt(ctx, h.profile); return token }, GitHubHTTPClient: h.githubHTTP, Mode: api.FactorySolo, ServedBy: "app", Address: h.address, AccessToken: h.token, Name: appLocalName, Store: h.floor, Root: h.floor.Root(), Record: history, PollingEvery: factoryPollEvery,
 		Scout: factoryScoutLook(h.floor, config.Load), Read: factoryClickRead(h.floor, config.Load),
+		TaskCommentEstimate: func(ctx context.Context, key, model, text string) (float64, error) {
+			if key == "" {
+				key = config.APIKeyAt(h.profile)
+			}
+			return priceRetry(ctx, key, model, text)
+		},
 		Route: h.routeNow,
 		// A stalled job is reported to its manager, one turn of its own
 		// conversation (appfactory_watchdog.go).
@@ -793,10 +805,37 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		}
 		return word
 	}
-	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{Machine: machine, Name: machine, Handle: me.Handle, OS: runtime.GOOS, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
+	// THE ONE MODEL ITS STEPS RUN ON, when the person's Task models policy pins
+	// one; a worker that routes each role itself says none.
+	oneModel := ""
+	if settled := source.Config(); settled.OneModel {
+		oneModel = strings.TrimSpace(settled.Model)
+	}
+	factoryworker.Run(ctx, factoryworker.Options{Dial: dial.dial, Keep: dial.keep, Attach: api.WorkerAttach{BindSession: h.transientWorkerCredentials, Machine: machine, Name: factoryRunnerDisplayName(ctx), Handle: me.Handle, OS: runtime.GOOS, Cores: runtime.NumCPU(), Model: oneModel, CodeafVersion: buildinfo.String(), Kind: kind, Slots: factoryBenches(), Checkouts: checkouts, TakesUnassigned: takes}, Needs: lacks, Slots: factoryBenches(), Desired: dial.desiredSlots, Runner: runner, Mirror: mirror, DeliveryRoot: filepath.Join(h.floor.Root(), "worker-reports"), LocalFactory: target.url == h.address || (me.Mode == api.FactorySolo && factoryLoopback(target.url)), LocalLease: factoryLocalLease(mirror), CarryStop: remote.CarryStop, Reply: func(ctx context.Context, it factory.Item, words string) error {
 		_, err := turns.through(ctx, it, words, nil)
 		return err
 	}})
+}
+
+// The registration key must survive a display-name change.
+func factoryRunnerDisplayName(ctx context.Context) string {
+	if name, ok := devname.Chosen(home.Dir()); ok {
+		return devname.Shown(name)
+	}
+	if runtime.GOOS == "darwin" {
+		lookup, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if raw, err := exec.CommandContext(lookup, "/usr/sbin/scutil", "--get", "ComputerName").Output(); err == nil {
+			if name, err := devname.Clean(strings.TrimSpace(string(raw))); err == nil {
+				return name
+			}
+		}
+	}
+	name := devname.Default()
+	if _, err := net.ParseMAC(name); err == nil {
+		return "Computer"
+	}
+	return name
 }
 
 // stepMaker opens this worker's step conversations. A step's money is the
@@ -918,6 +957,9 @@ func (h *appFactoryHost) runnerModelsOrNone() factory.RunnerModels {
 func (h *appFactoryHost) runnerDial(target factoryTarget) *factoryWorkerDial {
 	dial := newFactoryWorkerDial(h.floor, func() (factoryTarget, error) { return target, nil })
 	dial.awake = func() bool { return !h.asleep.Load() }
+	if h.transientWorkerCredentials {
+		dial.transient = make(map[string][]string)
+	}
 	return dial
 }
 

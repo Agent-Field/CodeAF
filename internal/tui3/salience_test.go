@@ -26,8 +26,9 @@ package tui3
 // a name and a reason rather than a bare pair of event kinds.
 
 import (
-	"os"
-	"regexp"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"sort"
 	"strings"
 	"testing"
@@ -189,6 +190,34 @@ var salienceTable = []salienceCase{
 		ev: session.Event{Kind: session.EventQuestionDiscussion, Discussion: &session.QuestionDiscussion{
 			ID: "clarify-1", Seq: 1, Event: &session.Event{Kind: session.EventTextDelta, Text: "the command only reads the report"},
 		}}},
+	// FLAGGED FOR THE SALIENCE OWNER. The fourteen rows from EventKeepRunning to
+	// EventModelAvailability were added when this law began reading the engine's
+	// event kinds with the Go parser: the regular expression it used before never
+	// saw the explicitly numbered kinds, so none of them was held to this table.
+	// Each row records what the rooms draw for the kind TODAY, and the chatOnly
+	// reasons below were written by the pass that added them, not by whoever
+	// decided the behaviour. Confirm or correct each one.
+	{name: "EventKeepRunning", chatOnly: "the process permission card belongs to the person who can keep the command running",
+		ev: session.Event{Kind: session.EventKeepRunning, Keep: &session.KeepNotice{ID: 1, Name: "preview server"}}},
+	{name: "EventRenderUpdate", ev: session.Event{Kind: session.EventRenderUpdate, Render: &session.RenderRecord{ID: "render-1"}}},
+	{name: "EventMediaUpdate", ev: session.Event{Kind: session.EventMediaUpdate, Media: &session.MediaChange{ID: "media-1"}}},
+	{name: "EventArtifactUpdate", ev: session.Event{Kind: session.EventArtifactUpdate, Artifact: &session.ArtifactChange{ID: "artifact-1"}}},
+	{name: "EventFactoryProposal", chatOnly: "adding factory work requires the person's approval",
+		ev: session.Event{Kind: session.EventFactoryProposal, Factory: &session.FactoryNotice{ID: "propose-1", Title: "Update the docs"}}},
+	{name: "EventFactoryAdded", chatOnly: "the receipt belongs with the factory proposal the person approved",
+		ev: session.Event{Kind: session.EventFactoryAdded, Factory: &session.FactoryNotice{ID: "propose-1", Item: 1}}},
+	{name: "EventRecipeProposal", chatOnly: "changing a repository's recipe requires the person's approval",
+		ev: session.Event{Kind: session.EventRecipeProposal, Recipe: &session.RecipeNotice{ID: "recipe-1", Policy: "Run the focused tests"}}},
+	{name: "EventRecipeBanked", chatOnly: "the receipt belongs with the recipe proposal the person approved",
+		ev: session.Event{Kind: session.EventRecipeBanked, Recipe: &session.RecipeNotice{ID: "recipe-1", Note: "written"}}},
+	{name: "EventItemProposal", chatOnly: "a change to a factory job asks the person for approval",
+		ev: session.Event{Kind: session.EventItemProposal, FactoryItem: &session.ItemNotice{ID: "item-1", Item: 1}}},
+	{name: "EventItemChanged", chatOnly: "the receipt belongs with the factory job proposal the person approved",
+		ev: session.Event{Kind: session.EventItemChanged, FactoryItem: &session.ItemNotice{ID: "item-1", Item: 1}}},
+	{name: "EventCloseContinued", ev: session.Event{Kind: session.EventCloseContinued}},
+	{name: "EventConsentAllowed", ev: session.Event{Kind: session.EventConsentAllowed, Tool: "read", Rule: "read files"}},
+	{name: "EventModelIdentity", ev: session.Event{Kind: session.EventModelIdentity, ModelIdentity: &session.ModelIdentity{Active: "fixture/model"}}},
+	{name: "EventModelAvailability", ev: session.Event{Kind: session.EventModelAvailability, Availability: &session.ModelAvailability{Model: "fixture/model", State: "unavailable"}}},
 }
 
 // errSalience is the engine failing, in the one shape both pumps read.
@@ -241,24 +270,26 @@ func TestEveryEventKindIsInTheSalienceTable(t *testing.T) {
 // block, read off the source.
 func declaredEventKinds(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile("../session/session.go")
+	file, err := parser.ParseFile(token.NewFileSet(), "../session/session.go", nil, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatalf("reading the engine's event list: %v", err)
 	}
-	body := string(raw)
-	start := strings.Index(body, "EventTextDelta EventKind = iota")
-	if start < 0 {
-		t.Fatal("internal/session/session.go no longer opens its event const block with " +
-			"EventTextDelta; this test reads that block and has to be pointed at the new one")
-	}
-	end := strings.Index(body[start:], "\n)\n")
-	if end < 0 {
-		t.Fatal("the engine's event const block has no end")
-	}
-	line := regexp.MustCompile(`(?m)^\tEvent[A-Za-z]+ ?(?:EventKind = iota)?$`)
 	var out []string
-	for _, m := range line.FindAllString(body[start-len("\tEventTextDelta EventKind = iota")+len("\t"):start+end], -1) {
-		out = append(out, strings.Fields(m)[0])
+	for _, decl := range file.Decls {
+		block, ok := decl.(*ast.GenDecl)
+		if !ok || block.Tok != token.CONST || len(block.Specs) == 0 ||
+			block.Specs[0].(*ast.ValueSpec).Names[0].Name != "EventTextDelta" {
+			continue
+		}
+		for _, spec := range block.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				// Blank declarations reserve wire ordinals without naming events.
+				if name.Name != "_" {
+					out = append(out, name.Name)
+				}
+			}
+		}
+		break
 	}
 	if len(out) < 20 {
 		t.Fatalf("only %d event kinds were read out of internal/session; the scan is broken, "+

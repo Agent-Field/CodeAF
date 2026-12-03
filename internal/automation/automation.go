@@ -81,6 +81,15 @@ const (
 	StatusStopped Status = "stopped"
 )
 
+// Creator identifies who started an order in this profile.
+type Creator struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// PersonCreator identifies the person using the local profile.
+func PersonCreator() *Creator { return &Creator{ID: "you", Name: "You"} }
+
 // Automation is one thing codeaf does on a clock. The top half is what the
 // person agreed to; [Automation.Next] and [Automation.Seen] are the clock's
 // own present, rewritten as it works.
@@ -103,10 +112,13 @@ type Automation struct {
 	Worktree bool   `json:"worktree,omitempty"`
 	Limits   Limits `json:"limits"`
 	Origin   Origin `json:"origin,omitempty"`
+	// CreatedBy is absent for orders whose creator was never recorded.
+	CreatedBy *Creator `json:"createdBy,omitempty"`
 
-	Status  Status    `json:"status"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	Status     Status     `json:"status"`
+	Created    time.Time  `json:"created"`
+	Updated    time.Time  `json:"updated"`
 	// Revision counts the person's changes. The clock's own writes are guarded
 	// by it, so an edit made while a run was in flight is never written over.
 	Revision int64 `json:"revision"`
@@ -171,7 +183,7 @@ func (a Automation) OrgWorkstream() bool {
 
 // LineOrgWorkstream is what a run of an organization's standing order says
 // when this computer refuses it, and what making one here is refused with.
-const LineOrgWorkstream = "an organization's standing orders run on its server, never on this computer"
+const LineOrgWorkstream = "an organization's automations run on its server, never on this computer"
 
 // Look is what a watch looks at, and the sentence its judgment is held to.
 // Exactly one of Command, Files or Tool is set.
@@ -202,6 +214,8 @@ type Action struct {
 	Say string `json:"say,omitempty"`
 	// Do is a brief carried out as unattended work.
 	Do string `json:"do,omitempty"`
+	// MorningBriefProject binds unattended work to recorded tasks in its Personal project.
+	MorningBriefProject string `json:"morningBriefProject,omitempty"`
 }
 
 // Limits bound one run.
@@ -280,6 +294,9 @@ func (a Automation) Validate() error {
 		return errors.New("an automation needs something to say or something to do")
 	case say != "" && do != "":
 		return errors.New("an automation says a line or does work, not both")
+	}
+	if a.Action.MorningBriefProject != "" && (!a.IsMorningBrief() || do == "") {
+		return errors.New("a Morning brief needs a Personal project and reads its recorded tasks only")
 	}
 	if a.Worktree && do == "" {
 		return errors.New("only work can run in a separate worktree")
@@ -431,7 +448,8 @@ type Run struct {
 	Detail string  `json:"detail,omitempty"`
 	USD    float64 `json:"usd,omitempty"`
 	// Transcript is the folder of the session a piece of work ran in.
-	Transcript string `json:"transcript,omitempty"`
+	Transcript     string `json:"transcript,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
 }
 
 // News reports whether this run is something to tell a person: over, with an

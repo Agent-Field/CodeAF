@@ -133,6 +133,7 @@ type FactoryAgentFieldTrigger struct {
 	// itself (kind loop, as cron), which nothing posts to.
 	WebhookURL string     `json:"webhook_url,omitempty"`
 	CreatedAt  *time.Time `json:"created_at,omitempty"`
+	Revision   string     `json:"revision,omitempty"`
 }
 
 // FactoryAgentFieldTriggers is the triggers that target the factory's node,
@@ -239,6 +240,9 @@ func withFactoryAgentFieldTriggersFeature(hello Hello, e Engine) Hello {
 		return hello
 	}
 	_, lists := e.(FactoryAgentField)
+	if _, changes := e.(FactoryAgentFieldTriggerChanger); lists && changes {
+		hello = withFeature(hello, FeatureFactoryAgentFieldTriggerChange)
+	}
 	if _, adds := e.(FactoryAgentFieldTriggerAdder); lists && adds {
 		hello = withFeature(hello, FeatureFactoryAgentFieldTriggers)
 	}

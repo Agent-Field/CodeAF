@@ -5,6 +5,7 @@ import "time"
 // RunReport is a worker's incremental write, not a replacement item. Keeping the
 // identity and pipeline out of it preserves changes a person made meanwhile.
 type RunReport struct {
+	ModelQuote *JobModelQuote
 	FollowUp   *PRFollowUp
 	Change     *Change
 	ChangeBase string
@@ -37,6 +38,13 @@ type RunReport struct {
 	Room string
 	// Merge is what the runner's merge did, nil when it carried none out.
 	Merge *MergeReport
+	// Conversations are finished rounds' step conversations the worker read
+	// from the rounds' chats ([StepConversation]); the factory keeps each by
+	// job, step and round rather than on the job.
+	Conversations []StepConversation
+	// StepMessages are the runner's receipts for step messages it was handed
+	// ([StepMessageReceipt]).
+	StepMessages []StepMessageReceipt
 	// AgentField is the AgentField run behind a run_on job as the runner last
 	// recorded it, nil for no change. The factory keeps it, so a runner that
 	// takes the job again follows the same run rather than starting another.
@@ -61,18 +69,26 @@ type PipelineChange struct {
 // StageReport addresses a pipeline step by name, so a report cannot invent a
 // new step or depend on an index that a person changed between reports.
 type StageReport struct {
-	RoundCosts   map[int]float64
-	RoundLimit   int
-	Verification *StepVerification
-	Name         string
-	Chat         string
-	SkipReason   string
-	State        PhaseState
-	Round        int
+	RoundCosts map[int]float64
+	// RoundModelCosts is [Phase.RoundModelCosts] on the worker, cumulative.
+	RoundModelCosts map[int]map[string]float64
+	RoundLimit      int
+	Verification    *StepVerification
+	Name            string
+	Chat            string
+	SkipReason      string
+	State           PhaseState
+	Round           int
 	// Started is when the step's latest round began on the worker
 	// ([Phase.Started]); zero leaves the factory's as it is.
 	Started time.Time
 	Result  *StageResult
 	Rounds  []RoundLine
 	Failure *Failure
+	// Copies is how far a fanned-out step's copies have got on the worker;
+	// nil leaves the factory's as it is.
+	Copies *StepCopies
+	// Checks is the checks the step ended this round on the worker
+	// ([StepChecks]).
+	Checks *StepChecks
 }

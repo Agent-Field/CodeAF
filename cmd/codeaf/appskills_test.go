@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"reflect"
 	"testing"
 
@@ -116,5 +118,36 @@ func TestAppSkillsOlderHostUsesShelfWithoutDiscovery(t *testing.T) {
 	}
 	if rows, err := b.ListSkills(a.ID); err != nil || len(rows) != 1 || rows[0].Name != "reviewer" {
 		t.Fatalf("older host shelf: %+v, %v", rows, err)
+	}
+}
+
+func TestSkillCatalogAndCreationNeedNoChat(t *testing.T) {
+	t.Setenv(home.EnvVar, t.TempDir())
+	b := newFakeBackend(newAppRecorder(), nil)
+	defer b.Close()
+	params := json.RawMessage(`{"name":"weekly-report","description":"Summarize facts","markdown":"# Weekly report\n\nCheck the source dates first."}`)
+	if _, err := appwire.Call(b, "skills.create", params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appwire.Call(b, "skills.create", params); err == nil {
+		t.Fatal("a second create overwrote the first skill")
+	}
+	if _, err := appwire.Call(b, "skills.create", json.RawMessage(`{"name":"../outside","description":"x","markdown":"x"}`)); err == nil {
+		t.Fatal("accepted a skill path outside the shelf")
+	}
+	value, err := appwire.Call(b, "skills.catalog", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []struct{ Name, Description, Source string }
+	if err = json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "weekly-report" || list[0].Description != "Summarize facts" || list[0].Source != skills.RootCodeaf {
+		t.Fatalf("catalog without a chat: %s", raw)
 	}
 }

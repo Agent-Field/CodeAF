@@ -17,6 +17,7 @@ import (
 // A paid Follow PR attempt and a later manager turn retain one job identity.
 // The repair reports needs_you, so this fixture neither publishes nor pushes.
 func TestAppFactoryFollowPRAndPostPublishMoney(t *testing.T) {
+	needWholeFence(t)
 	s := newLocalSetup(t)
 	t.Setenv("OPENROUTER_API_KEY", "fixture")
 	var calls atomic.Int64

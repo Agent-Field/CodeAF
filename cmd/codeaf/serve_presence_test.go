@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/identity"
+	"github.com/Agent-Field/codeaf/internal/relay"
 	"github.com/Agent-Field/codeaf/internal/rotate"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
@@ -119,5 +120,49 @@ func TestDevboxR52ServePresenceStopsOnRebinding(t *testing.T) {
 				t.Fatal("R5.2 retained old presence binding")
 			}
 		})
+	}
+}
+
+func TestServeRegistersPairedLiveChatTransferWithStorageOff(t *testing.T) {
+	celltest.Available(t)
+	dir := t.TempDir()
+	t.Setenv(home.EnvVar, dir)
+	t.Setenv(syncsetup.ServeStateVar, "")
+	t.Setenv(syncsetup.LiveTransferVar, "")
+	t.Setenv("CODEAF_REMOTE_CONTROL", "off")
+	carrier := &relay.Server{}
+	server := httptest.NewServer(carrier)
+	defer server.Close()
+	t.Setenv(syncsetup.URLVar, server.URL)
+
+	id, err := identity.Ensure(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := identity.EndSolo(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncsetup.NotePaired(dir, server.URL); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncsetup.SaveStorage(dir, server.URL, id.ID(), "off"); err != nil {
+		t.Fatal(err)
+	}
+	if !syncsetup.LiveTransferForHome(dir) {
+		t.Fatal("fixture did not establish storage-off live transfer")
+	}
+
+	stop := startServeKeeping(t.Context(), server.URL)
+	defer stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for len(carrier.Ledgers()) == 0 {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("serve did not register the live chat files door")
+		}
 	}
 }

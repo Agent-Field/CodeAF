@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 )
 
 // ── A WORKSTREAM'S FILES, KEPT ─────────────────────────────────────────────
@@ -53,6 +54,11 @@ CREATE TABLE IF NOT EXISTS workstream_files (
 	rev INTEGER NOT NULL,
 	doc TEXT NOT NULL,
 	PRIMARY KEY (ws, id)
+);
+CREATE TABLE IF NOT EXISTS workstream_file_output_links (
+	id TEXT PRIMARY KEY,
+	source TEXT NOT NULL,
+	file TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workstream_file_seeds (
 	ws TEXT PRIMARY KEY,
@@ -133,6 +139,10 @@ type FileEdit func(files map[string]factory.WorkstreamFile) (changed []string, s
 // changed file still present has its rev counted up by one; one edit removed
 // is deleted for good. An error from edit writes nothing.
 func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[string]factory.WorkstreamFile, error) {
+	return st.EditWorkstreamFilesWithReceipt(ws, now, nil, edit)
+}
+
+func (st *Store) EditWorkstreamFilesWithReceipt(ws, now string, receipt *FileCreationReceipt, edit FileEdit) (map[string]factory.WorkstreamFile, error) {
 	if _, err := st.filesDB(true); err != nil {
 		return nil, err
 	}
@@ -156,6 +166,9 @@ func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[
 				if _, err := tx.Exec(`DELETE FROM workstream_files WHERE ws = ? AND id = ?`, ws, id); err != nil {
 					return err
 				}
+				if _, err := tx.Exec(`DELETE FROM workstream_file_output_links WHERE id = ? OR (source = ? AND file = ?)`, id, ws, id); err != nil {
+					return err
+				}
 				continue
 			}
 			f.ID, f.WS, f.Rev = id, ws, before[id]+1
@@ -170,6 +183,11 @@ func (st *Store) EditWorkstreamFiles(ws string, now string, edit FileEdit) (map[
 			if _, err := tx.Exec(`INSERT INTO workstream_files (ws, id, rev, doc) VALUES (?, ?, ?, ?)
 				ON CONFLICT (ws, id) DO UPDATE SET rev = excluded.rev, doc = excluded.doc`, ws, id, f.Rev, string(doc)); err != nil {
 				return err
+			}
+			if receipt != nil && before[id] == 0 {
+				if err := receipt.record(tx, f); err != nil {
+					return err
+				}
 			}
 		}
 		if seed {
@@ -192,7 +210,12 @@ func (st *Store) DropWorkstreamFiles(ws string) error {
 		return err
 	}
 	return st.wsTx(func(tx *sql.Tx) error {
-		for _, q := range []string{`DELETE FROM workstream_files WHERE ws = ?`, `DELETE FROM workstream_file_seeds WHERE ws = ?`} {
+		for _, q := range []string{
+			`DELETE FROM workstream_file_output_links WHERE id IN (SELECT id FROM workstream_files WHERE ws = ?)`,
+			`DELETE FROM workstream_file_output_links WHERE source = ?`,
+			`DELETE FROM workstream_files WHERE ws = ?`,
+			`DELETE FROM workstream_file_seeds WHERE ws = ?`,
+		} {
 			if _, err := tx.Exec(q, ws); err != nil {
 				return err
 			}
@@ -285,6 +308,7 @@ func (st *Store) Blob(sha string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	note("upload blob")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrFileGone
@@ -353,6 +377,43 @@ var ErrFileIDTaken = errors.New("that workstream already keeps a file with this 
 // refused. It answers the moved files as to now keeps them; the caller moves
 // a document's live text (the docs store keys it by workstream).
 func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now, by string) ([]factory.WorkstreamFile, error) {
+	return st.moveWorkstreamFiles(from, to, ids, folder, now, by, nil)
+}
+
+// ErrCanvasNeedsOrganize requires the checked move path for canvas files.
+var ErrCanvasNeedsOrganize = errors.New("moving a canvas across workstreams requires revisioned organize")
+
+// ErrImportedFileNeedsOrganize keeps imported files with their source records.
+var ErrImportedFileNeedsOrganize = errors.New("moving an imported file across workstreams requires revisioned organize")
+
+// FileMoveAccess reads access facts from the transaction that moves the files.
+type FileMoveAccess struct {
+	Policy acl.Policy
+	Teams  []Team
+	Grants func(kind, id string) ([]acl.Grant, error)
+}
+
+type FileMoveGuard struct {
+	SourceRev, DestinationRev int
+	Revisions                 map[string]int
+	Preview                   bool
+	CheckMove                 func(FileMoveAccess, factory.OrgWorkstream, factory.OrgWorkstream, map[string]factory.WorkstreamFile) error
+	CheckCanvas               func(factory.OrgCanvas) error
+}
+
+func (st *Store) OrganizeWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard FileMoveGuard) ([]factory.WorkstreamFile, error) {
+	var moved []factory.WorkstreamFile
+	// Team membership lives beside SQLite. Keep its writer out while the
+	// move checks membership and commits with the policy and grants.
+	err := st.underLock(filepath.Join(st.root, "factory-teams.lock"), func() error {
+		var err error
+		moved, err = st.moveWorkstreamFiles(from, to, ids, folder, now, by, &guard)
+		return err
+	})
+	return moved, err
+}
+
+func (st *Store) moveWorkstreamFiles(from, to string, ids []string, folder, now, by string, guard *FileMoveGuard) ([]factory.WorkstreamFile, error) {
 	if _, err := st.filesDB(true); err != nil {
 		return nil, err
 	}
@@ -371,7 +432,43 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 				return ErrFileNoFolder
 			}
 		}
+		var workstreams factory.OrgWorkstreams
+		if guard != nil {
+			workstreams, err = readWorkstreams(tx)
+			if err != nil {
+				return err
+			}
+			if workstreams[from].Rev != guard.SourceRev || workstreams[to].Rev != guard.DestinationRev {
+				return ErrFileStale
+			}
+		}
 		var pages []string
+		var canvases factory.OrgCanvases
+		var backingChanged, canvasesChanged bool
+		fromWS, toWS := workstreams[from], workstreams[to]
+		if guard != nil {
+			if guard.CheckMove == nil {
+				return errors.New("a revisioned file move requires a permission check")
+			}
+			policy, err := readPolicy(tx)
+			if err != nil {
+				return err
+			}
+			teams, err := st.Teams()
+			if err != nil {
+				return err
+			}
+			access := FileMoveAccess{Policy: policy, Teams: teams, Grants: func(kind, id string) ([]acl.Grant, error) {
+				rows, err := tx.Query(`SELECT `+grantColumns+` FROM grants WHERE resource_kind = ? AND resource_id = ? ORDER BY id`, kind, id)
+				if err != nil {
+					return nil, err
+				}
+				return scanGrants(rows)
+			}}
+			if err := guard.CheckMove(access, fromWS, toWS, src); err != nil {
+				return err
+			}
+		}
 		for _, id := range ids {
 			f, ok := src[id]
 			if !ok || f.DeletedAt != nil {
@@ -382,6 +479,100 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 			}
 			if _, taken := dst[id]; taken {
 				return ErrFileIDTaken
+			}
+			if guard == nil {
+				if f.CanvasID != "" {
+					return ErrCanvasNeedsOrganize
+				}
+				if f.Source != "" {
+					return ErrImportedFileNeedsOrganize
+				}
+			}
+			if guard != nil {
+				if guard.Revisions[id] != f.Rev {
+					return ErrFileStale
+				}
+				chatOutput := f.FromChat != "" || f.MadeBy.Kind == factory.MakerChat
+				if f.Source != "" {
+					at := slices.IndexFunc(fromWS.Sources, func(source factory.WorkstreamSource) bool { return source.ID == f.Source })
+					if at < 0 {
+						return ErrFileGone
+					}
+					source := fromWS.Sources[at]
+					chatOutput = chatOutput || source.Kind == "chat"
+					if !chatOutput {
+						if slices.ContainsFunc(toWS.Sources, func(s factory.WorkstreamSource) bool { return s.ID == source.ID }) {
+							return ErrFileIDTaken
+						}
+						if !guard.Preview {
+							fromWS.Sources = slices.Delete(slices.Clone(fromWS.Sources), at, at+1)
+							toWS.Sources = append(slices.Clone(toWS.Sources), source)
+							backingChanged = true
+						}
+					}
+				}
+				if !chatOutput && f.CanvasID != "" {
+					if canvases == nil {
+						canvases, err = st.readCanvases(tx)
+						if err != nil {
+							return err
+						}
+					}
+					canvas, ok := canvases[f.CanvasID]
+					if !ok || canvas.Workstream != from {
+						return ErrFileGone
+					}
+					if guard.CheckCanvas == nil {
+						return ErrFileGone
+					}
+					if err := guard.CheckCanvas(canvas); err != nil {
+						return err
+					}
+					if !guard.Preview {
+						canvas.Workstream, canvas.UpdatedBy = to, by
+						if !canvas.AgentCreated && !(canvas.PolicyPrivate && canvas.Private) {
+							canvas.Owner = toWS.Owner
+						}
+						if toWS.Private || toWS.Space || canvas.PolicyPrivate && canvas.Private {
+							canvas.Shares = nil
+							if _, err := dropGrantsOn(tx, "canvas", canvas.ID); err != nil {
+								return err
+							}
+						}
+						parent := "workstream"
+						if toWS.Space {
+							parent = "space"
+						}
+						if _, err := tx.Exec(`UPDATE resources SET parent_kind=?, parent_id=?, owner_kind=?, owner_id=? WHERE kind='canvas' AND id=?`,
+							parent, to, canvas.Owner.Kind, canvas.Owner.ID, canvas.ID); err != nil {
+							return err
+						}
+						canvases[canvas.ID] = canvas
+						canvasesChanged, backingChanged = true, true
+					}
+				}
+				if !chatOutput && f.Kind == factory.FileDocument {
+					samePage := func(p factory.WorkstreamPage) bool { return p.ID == f.PageID }
+					if f.PageID == "" || !slices.ContainsFunc(workstreams[from].Pages, samePage) {
+						return ErrFileGone
+					}
+					if slices.ContainsFunc(workstreams[to].Pages, samePage) {
+						return ErrFileIDTaken
+					}
+				}
+				if guard.Preview {
+					f.OutputLink = chatOutput || f.OutputLink
+					out = append(out, f)
+					continue
+				}
+				if chatOutput {
+					short, err := linkChatOutput(tx, dst, f, to, folder, now, by)
+					if err != nil {
+						return err
+					}
+					out = append(out, short)
+					continue
+				}
 			}
 			f.WS, f.Folder, f.Rev, f.ChangedBy = to, folder, f.Rev+1, by
 			if at, err := time.Parse(time.RFC3339Nano, now); err == nil {
@@ -403,15 +594,17 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 				pages = append(pages, f.PageID)
 			}
 		}
-		if len(pages) == 0 {
+		if len(pages) == 0 && !backingChanged {
 			return nil
 		}
-		all, err := readWorkstreams(tx)
-		if err != nil {
-			return err
+		if workstreams == nil {
+			workstreams, err = readWorkstreams(tx)
+			if err != nil {
+				return err
+			}
 		}
-		a, okA := all[from]
-		b, okB := all[to]
+		a, okA := workstreams[from]
+		b, okB := workstreams[to]
 		if !okA || !okB {
 			return ErrFileGone
 		}
@@ -428,10 +621,64 @@ func (st *Store) MoveWorkstreamFiles(from, to string, ids []string, folder, now,
 				return err
 			}
 		}
+		if guard != nil {
+			a.Sources, b.Sources = fromWS.Sources, toWS.Sources
+			a.Rev++
+			b.Rev++
+		}
+		if canvasesChanged {
+			if err := putCanvases(tx, canvases); err != nil {
+				return err
+			}
+		}
 		if err := putWorkstream(tx, normalizeWorkstream(a)); err != nil {
 			return err
 		}
 		return putWorkstream(tx, normalizeWorkstream(b))
 	})
+	return out, err
+}
+
+// linkChatOutput keeps its target in the store so a project file cannot
+// disclose the source chat, source file, or title to project readers.
+func linkChatOutput(tx *sql.Tx, dst map[string]factory.WorkstreamFile, f factory.WorkstreamFile, to, folder, now, by string) (factory.WorkstreamFile, error) {
+	sum := sha256.Sum256([]byte(f.WS + "\x00" + f.ID + "\x00" + to))
+	id := "out_" + hex.EncodeToString(sum[:16])
+	if existing, ok := dst[id]; ok {
+		if existing.OutputLink && existing.DeletedAt == nil && existing.Folder == folder {
+			return existing, nil
+		}
+		return factory.WorkstreamFile{}, ErrFileIDTaken
+	}
+	at, _ := time.Parse(time.RFC3339Nano, now)
+	short := factory.WorkstreamFile{ID: id, WS: to, Rev: 1, Folder: folder, Kind: factory.FileShortcut,
+		OutputLink: true, Name: "Chat output", MadeBy: factory.FileMaker{Kind: factory.MakerPerson, ID: by},
+		CreatedAt: at, ChangedAt: at, ChangedBy: by, UsedBy: []string{}}
+	doc, err := json.Marshal(short)
+	if err != nil {
+		return short, err
+	}
+	if _, err := tx.Exec("INSERT INTO workstream_files (ws,id,rev,doc) VALUES (?,?,?,?)", to, id, short.Rev, doc); err != nil {
+		return short, err
+	}
+	if _, err := tx.Exec("INSERT INTO workstream_file_output_links (id,source,file) VALUES (?,?,?)", id, f.WS, f.ID); err != nil {
+		return short, err
+	}
+	return short, nil
+}
+
+func (st *Store) WorkstreamOutputTarget(id string) (factory.FileTarget, error) {
+	var out factory.FileTarget
+	db, err := st.filesDB(false)
+	if err != nil {
+		return out, err
+	}
+	if db == nil {
+		return out, ErrFileGone
+	}
+	err = db.QueryRow("SELECT source,file FROM workstream_file_output_links WHERE id = ?", id).Scan(&out.WS, &out.File)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, ErrFileGone
+	}
 	return out, err
 }

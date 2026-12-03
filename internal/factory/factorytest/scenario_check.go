@@ -367,6 +367,12 @@ func pressDoor(handler http.Handler, st *store.Store, it factory.Item, action st
 		return post("control", map[string]any{"mode": "resume_pipeline"}), true
 	case factory.DoRequestChanges:
 		return post("request_changes", map[string]any{"words": "Show the claim the proof left out."}), true
+	case factory.DoReapprove:
+		step := ""
+		if steps := factory.NeedsReapproval(it); len(steps) > 0 {
+			step = steps[0]
+		}
+		return post(serve.ReapproveVerb, map[string]any{"step": step}), true
 	case factory.DoResumeAuto:
 		return post(serve.ResumeAutoVerb, map[string]any{}), true
 	case factory.DoRaiseBudget:

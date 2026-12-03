@@ -108,12 +108,16 @@ func TestHarnessToolsBridgeReachesTheMediaVerbs(t *testing.T) {
 // request and answers with a one-pixel png. Only the drawing half is exercised;
 // the rest satisfies the interface.
 type harnessScriptedMedia struct {
-	onImage func(provider.ImageRequest)
+	onImage    func(provider.ImageRequest)
+	imageReply *provider.ImageResponse
 }
 
 func (m *harnessScriptedMedia) GenerateImage(_ context.Context, request provider.ImageRequest) (*provider.ImageResponse, error) {
 	if m.onImage != nil {
 		m.onImage(request)
+	}
+	if m.imageReply != nil {
+		return m.imageReply, nil
 	}
 	return &provider.ImageResponse{Data: []provider.GeneratedImage{{
 		Base64:    base64.StdEncoding.EncodeToString([]byte("not really a png, but bytes")),

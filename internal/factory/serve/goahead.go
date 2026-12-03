@@ -26,14 +26,40 @@ func (h *Handler) goAheadRoutes() {
 // first write is not kept lives in the request path (keepReplay), and an
 // engine sends a create key only to a factory that lists it.
 func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
-	out := api.Features{Features: []string{api.FeatureKeyedCreate}}
+	out := api.Features{Features: []string{api.FeatureKeyedCreate, api.FeatureJobRunnerSlot, api.FeatureMergeRules}}
 	if h.config.Store != nil {
-		out.Features = append(out.Features, api.FeatureGroupPolicy, api.FeatureWaitsOn)
+		out.Features = append(out.Features, api.FeatureGroupPolicy, api.FeatureWaitsOn, api.FeatureJobCreateStatus)
+	}
+	if h.config.Store != nil && h.seam.NewJobQueued != nil {
+		out.Features = append(out.Features, api.FeatureChatHandoffStart)
 	}
 	// A FOLDER ON THIS COMPUTER IS PERSONAL'S DOOR ALONE (folder.go): an
 	// organization's factory never lists it, so no app offers it there.
+	if h.spacesServed() {
+		out.Features = append(out.Features, api.FeatureWorkChatCounts, api.FeatureChatLiveTool, api.FeatureWorkstreamTaskActivity)
+		if h.config.Store != nil {
+			out.Features = append(out.Features, api.FeatureJobFromTask)
+		}
+	}
 	if h.folderDoor() {
 		out.Features = append(out.Features, factory.FeatureLocalFolder)
+	}
+	if h.mode() == api.FactoryTeam {
+		out.Features = append(out.Features, api.FeatureOrgRunners)
+		out.Features = append(out.Features, api.FeatureTeamLead)
+	}
+	if h.config.Store != nil {
+		out.Features = append(out.Features, api.FeatureRepoDailyAlert)
+		out.Features = append(out.Features, api.FeatureRepoBranchPrefix)
+	}
+	if h.seam.Load != nil {
+		out.Features = append(out.Features, api.FeatureStepModelEstimates)
+	}
+	if h.config.WorkstreamAgent != nil && h.config.WorkstreamAgentModel != nil {
+		out.Features = append(out.Features, api.FeatureWorkstreamAgentModel)
+	}
+	if h.config.Store != nil {
+		out.Features = append(out.Features, api.FeatureOrgScope)
 	}
 	h.write(w, http.StatusOK, out)
 }

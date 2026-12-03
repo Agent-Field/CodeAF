@@ -62,8 +62,9 @@ type StageDoor interface {
 // ConversationSpec is everything the maker needs to open one stage round.
 type ConversationSpec struct {
 	// JobContext owns optional work that may outlive this stage conversation.
-	JobContext   context.Context
-	PendingSpend func() func()
+	JobContext    context.Context
+	ProcessMarker string
+	PendingSpend  func() func()
 	// VerifyRepair makes successful PR-repair reports pass the concrete receipt guard.
 	// Read-only readiness reviews retain their separate current-PR snapshot contract.
 	VerifyRepair      bool
@@ -120,6 +121,11 @@ type ConversationSpec struct {
 	// Progress receives committed model prose, not tool captions or reasoning.
 	Progress     func(line string)
 	Verification func(*factory.StepVerification)
+	// Copies receives the step's fanned-out copies as the conversation hands
+	// them out as tasks and they end; nil for a step that does not fan out.
+	Copies func(factory.StepCopies)
+	// Checks receives the checks the conversation ran and saw end this round.
+	Checks func(factory.StepChecks)
 }
 
 // Conversation is one open stage conversation.
@@ -169,7 +175,7 @@ const (
 	stageNoReport   = "the stage ended without reporting"
 	briefClosing    = "End by calling stage_result with your final result."
 	briefNoTeamPost = "You have no team_post tool; report through stage_result only."
-	briefAsk        = "A question the brief and the checkout do not settle goes to the item's manager through ask, and you wait for its answer; ask only what you cannot settle yourself."
+	briefAsk        = "Ask the item's manager, through ask, only what the brief and the checkout do not settle, and wait for its answer."
 	stageNoMaker    = "codeaf cannot open a conversation for a stage here"
 	// stageWalled is the output of a round [StageWall] ended before it reported.
 	stageWalled       = "the step ran for its whole allowance without reporting"
@@ -270,6 +276,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 	makeScratch(job.Dir)
 	door := newStageDoor()
 	door.ask, door.stage = job.Ask, job.Stage
+	door.areas, door.keep = []string{job.Dir, ScratchDir(job.Dir)}, job.KeepClaimFile
 	if f := job.Item.FollowUp; f != nil && f.Kind == "readiness" && f.Readiness != nil {
 		door.readinessHead = f.Readiness.Head
 	} else if p := job.Item.PullRequest; factory.IsCIRepairStage(job.Stage) && p != nil && p.FeedbackTracked {
@@ -281,6 +288,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 	}
 	spec := ConversationSpec{
 		JobContext:        job.Lifetime,
+		ProcessMarker:     job.ProcessMarker,
 		PendingSpend:      job.PendingSpend,
 		Item:              job.Item,
 		Team:              itemTeam(job.Item),
@@ -301,6 +309,8 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 		VerifyRepair:      factory.IsCIRepairStage(job.Stage) && (job.Item.FollowUp == nil || job.Item.FollowUp.Kind != "readiness"),
 		Progress:          job.Progress,
 		Verification:      job.Verification,
+		Copies:            job.Copies,
+		Checks:            job.Checks,
 	}
 	if job.SyncPRBase != nil {
 		spec.SyncPRBase = func(toolCtx context.Context) (string, error) {
@@ -345,6 +355,7 @@ func (e chatExecutor) Run(ctx context.Context, job Job) (factory.StageResult, er
 	}
 	captions := conv.Captions(ctx)
 	steer, selections := job.Steer, job.ModelSelections
+	stepMessages := job.StepMessages
 	idle := make(chan error, 1)
 	go func() { idle <- conv.Wait(ctx) }()
 
@@ -387,6 +398,21 @@ loop:
 			} else {
 				door.invalidateCompletion(priorReports)
 			}
+		case req, ok := <-stepMessages:
+			if !ok {
+				stepMessages = nil
+				continue
+			}
+			if req.Step != job.Stage.Name {
+				req.Done <- factory.ErrStepNotRunning
+				continue
+			}
+			priorReports := door.result().Reports
+			err := conv.Send(ctx, req.Words)
+			if err == nil {
+				door.invalidateCompletion(priorReports)
+			}
+			req.Done <- err
 		case selection, ok := <-selections:
 			if !ok {
 				selections = nil
@@ -608,6 +634,9 @@ loop:
 		}
 		if tests != nil {
 			res.Tests = tests
+			if named, ok := conv.(testCaseReporter); ok {
+				res.Cases = named.TestCases()
+			}
 		}
 	}
 	res = measuredTestEvidence(res)
@@ -719,16 +748,27 @@ func stageLabel(s factory.Stage) string {
 	return factory.ParseStage(s.Ask).Name
 }
 
-// stageBrief is the conversation's opening: the ask in one line, the step's
-// role, the item as the step needs it (brief.go: its facts, files, checks,
-// comments and where the change is in the work tree), the stages and which
-// one this is (and, for the plan, where its plan goes), the notes, what the
-// steps before it handed on (handover.go: the plan whole, the files it names,
-// each step's report, the claims so far), the stage's knobs in words, and
-// the sentences that say where questions go and how it ends.
+// stageBrief is the conversation's opening, in the order a step needs it:
+//
+//  1. the job: the ask in one line, the step's role, its place among the
+//     stages, and a task's own words;
+//  2. the situation: the item (brief.go: its facts, files, checks, comments
+//     and work tree), the read before work, the notes, attached context, what
+//     the steps before it handed on (handover.go) and, from round 2, what the
+//     last round left;
+//  3. how to work: the shipped method, the plan's own instruction, how checks
+//     are run, the rules, the scratch folder, where questions go;
+//  4. what done looks like: how the step is judged, then the evidence rules
+//     and report shape, where they bind, right before the closing that asks
+//     for the report.
 //
 // EVERY PART IS LEFT OUT WHEN THERE IS NOTHING TO SAY (the emptiness law),
 // except the ask and the closing, which every stage has.
+//
+// THE EVIDENCE RULES SIT WITH THE REPORT. Until 2026-12 they came after the
+// questions paragraph as the brief's twentieth paragraph, far from the method
+// that runs the checks and the knobs that judge them; a step read them, if at
+// all, after it had already decided what to report.
 func stageBrief(job Job) string {
 	var b strings.Builder
 	para := func(lines ...string) {
@@ -746,18 +786,16 @@ func stageBrief(job Job) string {
 		}
 		b.WriteString(strings.Join(kept, "\n"))
 	}
+	// 1 · the job
 	para(stageAsk(job))
 	para(stageRole(job))
+	para(stagePlace(job))
 	para(taskBrief(job))
+	// 2 · the situation
 	for _, p := range itemContext(job) {
 		para(p...)
 	}
 	para(firstReadBrief(job))
-	para(stagePlace(job))
-	para(scratchBrief(ScratchDir(job.Dir)))
-	para(factory.StageMethod(job.Stage))
-	para(rulesBrief(job))
-	para(planBrief(job))
 	var notes []string
 	for _, n := range job.Notes {
 		if n = oneLine(n); n != "" {
@@ -772,17 +810,62 @@ func stageBrief(job Job) string {
 		para(p...)
 	}
 	para(fixThenCheck(job))
-	para(stageKnobs(job))
-	para(untilSays(job))
-	para(briefNoTeamPost)
+	// 3 · how to work
+	para(stageMethodBrief(job))
+	para(planBrief(job))
+	para(stageChecks(job))
+	para(rulesBrief(job))
+	para(scratchBrief(ScratchDir(job.Dir)))
 	para(briefAsk)
-	para("Evidence rules: report a check as run only when its tool output shows execution; label refusals and skipped commands as unrun. Label inspection as inspection. Preserve real command exits, including through pipes; a printed exit marker is not a receipt. Numeric totals come from command receipts. Your output is the handover later steps and the person read: what changed, each command run with its actual result, what was not run and why, and what remains open.")
+	// 4 · what done looks like, the evidence it is shown with, and the report
+	para(stageDone(job))
+	para(briefEvidence)
 	if factory.IsProofStage(job.Stage) || factory.IsCIRepairStage(job.Stage) {
-		para("Supply publish_summary: up to three complete PR-ready bullets describing the final implementation including review fixes, with accurate names and no personal names.")
+		para(briefPublishSummary)
 	}
-	para(briefClosing)
+	para(briefNoTeamPost + " " + briefClosing)
 
 	return b.String()
+}
+
+// briefEvidence is how a step shows what it did: the report's shape and the
+// rules its evidence is held to.
+const briefEvidence = "Write the handover later steps and the person read in stage_result's output field, not only in claims: what changed, each command you ran with its actual result, what was not run and why, and what remains open. Evidence rules: report a check as run only when its tool output shows execution; label refusals and skipped commands as unrun. Label inspection as inspection. Preserve real command exits, including through pipes; a printed exit marker is not a receipt. Numeric totals come from command receipts."
+
+// briefDoneTrue is what `done` means in the report: the ask carried out, not
+// the round over. A check the step could not run leaves the ask open.
+const briefDoneTrue = "done is true only when the ask is carried out; a required check that did not run or pass leaves it open."
+
+// briefPublishSummary is the proof and CI-repair steps' extra report field.
+const briefPublishSummary = "Supply publish_summary: up to three complete PR-ready bullets describing the final implementation including review fixes, with accurate names and no personal names."
+
+// stageDone is what finishing means for this step: its knobs in words, then
+// how a judged step is judged.
+func stageDone(job Job) string {
+	line := "how this step finishes: " + stageKnobs(job)
+	if says := untilSays(job); says != "" {
+		line += "\n" + says
+	}
+	return line + "\n" + briefDoneTrue
+}
+
+// stageMethodYields follows the method when the step's ask is not the shipped
+// one (a person's edit or a pipeline file's own words), so those words, not the
+// shipped method, settle any difference.
+const stageMethodYields = "This step's ask is not the shipped one: where the ask above and this method differ, the ask wins."
+
+// stageMethodBrief is the shipped step's method, with [stageMethodYields]
+// after it when the ask is not the shipped one. "" for a custom step.
+func stageMethodBrief(job Job) string {
+	method := factory.StageMethod(job.Stage)
+	if method == "" {
+		return ""
+	}
+	ask := oneLine(job.Stage.Ask)
+	if shipped, ok := factory.ShippedStage(job.Stage.Name); ok && ask != "" && oneLine(shipped.Ask) != ask {
+		return method + "\n" + stageMethodYields
+	}
+	return method
 }
 
 // fixThenCheck is the paragraph that opens every round after the first with
@@ -840,7 +923,8 @@ func untilSays(job Job) string {
 	case factory.UntilClean:
 		return "findings counts only what is still wrong once this round's own fixes are in: a problem you found and fixed is not a finding, and " + stageLabel(job.Stage) + " is clean at zero."
 	case factory.UntilProven:
-		return "every claim needs its evidence, what shows it (the command and its result, the file, the screenshot): a claim with none is not proven."
+		return "every claim needs its evidence, what shows it (the command and its result, the file, the screenshot): a claim with none is not proven. " +
+			"A claim shown by a screenshot, log or recording lists that file in its files."
 	}
 	return ""
 }
@@ -997,6 +1081,10 @@ type stageDoor struct {
 	feedbackHead  string
 	// ask is the round's road to the manager (Job.Ask), nil for none.
 	ask func(ctx context.Context, q factory.Asked) (string, error)
+	// areas are the step's own folders, its checkout first, that a claim's
+	// files are read from; keep keeps their bytes with the job (Job.KeepClaimFile).
+	areas []string
+	keep  func(id string, data []byte) error
 }
 
 // errNobodyToAsk is a question from a round that has no road to the manager.
@@ -1050,12 +1138,75 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 	}
 	r := result
 	r.Claims = append([]factory.Claim(nil), result.Claims...)
-	r.Notes = append([]string(nil), result.Notes...)
+	if err := d.keepClaimFiles(r.Claims); err != nil {
+		d.RejectReport()
+		return err
+	}
+	for i := range r.Claims {
+		// ONLY THE FACTORY CARRIES A CLAIM AS ACCEPTED ([factory.CarryAccepted]).
+		if r.Claims[i].Medium == factory.MediumAccepted {
+			r.Claims[i].Medium = ""
+		}
+		r.Claims[i].Carried = factory.CarriedAcceptance{}
+	}
+	// THE FACTORY'S LINES ARE THE FACTORY'S: an accepted shortfall, a guard's
+	// unresolved check and a check receipt are written after the round from
+	// what was measured, never taken from the step's own notes.
+	r.Notes = nil
+	for _, n := range result.Notes {
+		if !factory.ReservedNote(n) {
+			r.Notes = append(r.Notes, n)
+		}
+	}
 	r.Reports, r.Inferred = 0, false
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.report = &r
 	d.reports++
+	return nil
+}
+
+// keepClaimFiles reads every file the claims name from the step's own
+// folders and keeps its bytes with the job, describing each in place. A
+// file that cannot be handed over refuses the whole report, before any byte
+// is kept, with what to put right.
+func (d *stageDoor) keepClaimFiles(claims []factory.Claim) error {
+	type read struct {
+		claim, file int
+		described   factory.ClaimFile
+		data        []byte
+	}
+	var reads []read
+	for i, c := range claims {
+		if len(c.Files) == 0 {
+			continue
+		}
+		if len(c.Files) > factory.ClaimFilesMost {
+			return fmt.Errorf("the claim %q names %d files; a claim carries at most %d files", c.Text, len(c.Files), factory.ClaimFilesMost)
+		}
+		if d.keep == nil {
+			return errors.New("this runner keeps no files for claims; leave out files and say in evidence where the file is")
+		}
+		for j, f := range c.Files {
+			described, data, err := factory.ReadClaimFile(d.areas, f.Source)
+			if err != nil {
+				return err
+			}
+			reads = append(reads, read{i, j, described, data})
+		}
+	}
+	for _, r := range reads {
+		if err := d.keep(r.described.ID, r.data); err != nil {
+			return fmt.Errorf("%s could not be kept with the job: %v", r.described.Name, err)
+		}
+	}
+	for i := range claims {
+		// A copy, so the step's own slice is never written through.
+		claims[i].Files = slices.Clone(claims[i].Files)
+	}
+	for _, r := range reads {
+		claims[r.claim].Files[r.file] = r.described
+	}
 	return nil
 }
 
@@ -1440,7 +1591,7 @@ func notesBlock(notes []string) bool {
 // not an assertion failure and still gets bounded report recovery.
 func terminalCheckFailure(notes []string, baselineCommit string) (int, bool) {
 	for _, note := range notes {
-		raw, ok := strings.CutPrefix(note, "Check receipt: ")
+		raw, ok := strings.CutPrefix(note, factory.CheckReceiptPrefix)
 		if !ok {
 			continue
 		}
@@ -1472,6 +1623,12 @@ type executionReporter interface {
 	ExecutionNotes() ([]string, *factory.TestCounts)
 }
 
+// testCaseReporter names the tests behind the counts the conversation's
+// latest execution evidence reported ([factory.TestCase]).
+type testCaseReporter interface {
+	TestCases() []factory.TestCase
+}
+
 func checksVerification(st factory.Stage) bool {
 	return strings.EqualFold(st.Name, "proof") || strings.EqualFold(st.Name, "test") || st.Until == factory.UntilGreen || st.Until == factory.UntilProven || st.Until == factory.UntilNoNewFailures || factory.IsCIRepairStage(st)
 }
@@ -1501,5 +1658,9 @@ func reportExecutionNotes(owner executionReporter, r factory.StageResult) ([]str
 // proof, and a saved decision rides beside the existing draft rather than
 // asking the worker to rediscover it.
 func resumedStageBrief(job Job) string {
-	return stageAsk(job) + "\n\n" + stageRole(job) + "\n\n" + planBrief(job) + "\n\n" + carryOnBrief(job.CarryOn) + ciFollowUpBrief(job) + followProgressBrief(job)
+	role := stageRole(job)
+	if checks := stageChecks(job); checks != "" {
+		role += "\n\n" + checks
+	}
+	return stageAsk(job) + "\n\n" + role + "\n\n" + planBrief(job) + "\n\n" + carryOnBrief(job.CarryOn) + ciFollowUpBrief(job) + followProgressBrief(job)
 }

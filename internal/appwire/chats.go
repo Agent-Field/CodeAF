@@ -336,6 +336,10 @@ type ChatPreviewReader interface {
 }
 
 func withChatsFeatures(h Hello, e Engine) Hello {
+	if d, ok := e.(ChatsStarter); ok && d.ChatsStartOffered() {
+		h = withFeature(h, FeatureChatsStart)
+		h = withFeature(h, "chats.start_context")
+	}
 	if _, ok := e.(ChatPreviewReader); ok {
 		h = withFeature(h, FeatureChatsPreview)
 	}

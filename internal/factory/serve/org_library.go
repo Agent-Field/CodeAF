@@ -37,6 +37,14 @@ var (
 )
 
 func (h *Handler) orgLibraryRoutes() {
+	h.read("/v1/library/search", h.searchOrgLibrary)
+	h.route("/v1/library/questions", map[string]http.HandlerFunc{http.MethodGet: h.libraryQuestions, http.MethodPost: h.addLibraryQuestion})
+	// These paths overlap at /v1/library/questions/review. Register their
+	// methods in the mux so it can distinguish them.
+	h.routeMethod(http.MethodDelete, "/v1/library/questions/{question}", h.closeLibraryQuestion)
+	h.routeMethod(http.MethodPost, "/v1/library/{page}/review", h.reviewOrgLibrary)
+	h.route("/v1/library/recall/estimate", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallEstimate})
+	h.route("/v1/library/recall", map[string]http.HandlerFunc{http.MethodPost: h.organizationRecallApply})
 	h.route("/v1/library", map[string]http.HandlerFunc{http.MethodGet: h.listOrgLibrary, http.MethodPost: h.addOrgLibrary})
 	h.route("/v1/library/{page}", map[string]http.HandlerFunc{http.MethodGet: h.getOrgLibrary,
 		http.MethodPatch: h.patchOrgLibrary, http.MethodDelete: h.deleteOrgLibrary})
@@ -64,10 +72,17 @@ func libraryChangeable(v Viewer, p factory.OrgLibraryPage) bool {
 	return v.Operator || factory.NormalizeHandle(p.By) == v.Handle
 }
 
-func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
+func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, links libraryLinks, nameOf func(string) string, seeWS func(string) (string, bool)) api.OrgLibraryPage {
 	by := factory.NormalizeHandle(p.By)
 	out := api.OrgLibraryPage{ID: p.ID, Title: p.Title, By: by, Mine: by == v.Handle, Changeable: libraryChangeable(v, p),
-		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		Folder: append([]string{}, p.Folder...), Links: links.from(p), ReviewedBy: p.ReviewedBy}
+	if len(p.Folder) > 0 {
+		out.Collection = p.Folder[0]
+	}
+	if p.ReviewedAt != nil {
+		out.ReviewedAt = p.ReviewedAt.UTC().Format(time.RFC3339Nano)
+	}
 	if words {
 		out.Body = p.Body
 	}
@@ -78,6 +93,10 @@ func (h *Handler) libraryWire(v Viewer, p factory.OrgLibraryPage, words bool, na
 		if name, ok := seeWS(p.From.Workstream); ok {
 			out.FromWorkstream, out.FromName = p.From.Workstream, name
 		}
+	}
+	out.Learned, out.ReviewPending = p.Learned, p.Held
+	if v.Operator && len(p.LearnedFrom) > 0 {
+		out.LearnedFrom = append([]string{}, p.LearnedFrom...)
 	}
 	return out
 }
@@ -120,14 +139,22 @@ func (h *Handler) listOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pages := make([]factory.OrgLibraryPage, 0, len(lib))
+	held := 0
 	for _, p := range lib {
+		if p.Held {
+			if !v.Operator {
+				continue
+			}
+			held++
+		}
 		pages = append(pages, p)
 	}
 	slices.SortFunc(pages, libraryOrder)
-	nameOf, seeWS := h.personNames(), h.workstreamsSeenBy(v)
-	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages))}
+	published := lib.Published()
+	nameOf, seeWS, links := h.personNames(), h.workstreamsSeenBy(v), newLibraryLinks(published)
+	out := api.OrgLibraryList{Pages: make([]api.OrgLibraryPage, 0, len(pages)), Collections: libraryCollections(published), Pending: held}
 	for _, p := range pages {
-		out.Pages = append(out.Pages, h.libraryWire(v, p, false, nameOf, seeWS))
+		out.Pages = append(out.Pages, h.libraryWire(v, p, false, links, nameOf, seeWS))
 	}
 	h.write(w, http.StatusOK, out)
 }
@@ -142,11 +169,11 @@ func (h *Handler) getOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := lib[r.PathValue("page")]
-	if !ok {
+	if !ok || p.Held && !v.Operator {
 		h.fail(w, http.StatusNotFound, errLibraryGone.Error())
 		return
 	}
-	h.write(w, http.StatusOK, h.libraryWire(v, p, true, h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusOK, h.libraryWire(v, p, true, newLibraryLinks(lib.Published()), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 // libraryFields checks a title and words as a person sent them.
@@ -166,6 +193,19 @@ func libraryFields(title, body string) (string, string, error) {
 		return "", "", errors.New("a Library page is text; this is not")
 	}
 	return title, body, nil
+}
+
+// libraryCollection is a collection's name with its spaces collapsed; empty
+// unfiles the page.
+func libraryCollection(name string) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	switch {
+	case utf8.RuneCountInString(name) > api.OrgLibraryCollectionMost:
+		return "", errors.New("a collection's name is at most 80 characters")
+	case strings.ContainsAny(name, "/\\"):
+		return "", errors.New("a collection's name has no slashes")
+	}
+	return name, nil
 }
 
 func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
@@ -213,18 +253,35 @@ func (h *Handler) addOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := factory.OrgLibraryPage{ID: "lb_" + id, Title: title, Body: words, By: v.Handle, From: from, CreatedAt: now, UpdatedAt: now}
-	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
+	teamCollection := ""
+	if from != nil {
+		teamCollection = h.teamLibraryCollection(from.Workstream)
+	}
+	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		if len(all) >= api.OrgLibraryPagesMost {
 			return errLibraryFull
 		}
+		var err error
+		folder := body.Folder
+		// A page added from a team's project with no folder chosen is filed
+		// in the collection the team binds (org_team_rules.go).
+		if len(folder) == 0 && from != nil {
+			if c := teamCollection; c != "" {
+				folder = []string{c}
+			}
+		}
+		if p.Folder, err = libraryFolder(folder, all, p.ID); err != nil {
+			return libraryInvalid{err}
+		}
 		all[p.ID] = p
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		h.libraryFailed(w, err)
 		return
 	}
 	h.recordOrg(r, record.LibraryChanged, "added library page", orgObjectLibrary+p.ID, "")
-	h.write(w, http.StatusCreated, h.libraryWire(v, p, true, h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusCreated, h.libraryWire(v, p, true, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 // libraryFailed writes a store refusal in the person's words.
@@ -258,9 +315,9 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("page")
 	var out factory.OrgLibraryPage
-	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
+	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		p, ok := all[id]
-		if !ok {
+		if !ok || p.Held && !v.Operator {
 			return errLibraryGone
 		}
 		if !libraryChangeable(v, p) {
@@ -273,20 +330,56 @@ func (h *Handler) patchOrgLibrary(w http.ResponseWriter, r *http.Request) {
 		if body.Body != nil {
 			words = *body.Body
 		}
+		before := p.Body
 		var err error
 		if p.Title, p.Body, err = libraryFields(title, words); err != nil {
 			return libraryInvalid{err}
 		}
-		p.UpdatedAt = h.clock().UTC()
+		now := h.clock().UTC()
+		if p.Body != before {
+			// Reviewed words are the words that were reviewed.
+			p.ReviewedBy, p.ReviewedAt = "", nil
+		}
+		folder := body.Folder
+		if folder == nil && body.Collection != nil {
+			// A writer that files by collection alone: "" files the page
+			// nowhere; the same collection keeps its topic.
+			c, err := libraryCollection(*body.Collection)
+			if err != nil {
+				return libraryInvalid{err}
+			}
+			f := []string{}
+			switch {
+			case c == "":
+			case len(p.Folder) > 0 && strings.EqualFold(p.Folder[0], c):
+				f = append(f, p.Folder...)
+			default:
+				f = append(f, c)
+			}
+			folder = &f
+		}
+		if folder != nil {
+			if p.Folder, err = libraryFolder(*folder, all, id); err != nil {
+				return libraryInvalid{err}
+			}
+		}
+		if body.Reviewed != nil {
+			p.ReviewedBy, p.ReviewedAt = "", nil
+			if *body.Reviewed {
+				p.ReviewedBy, p.ReviewedAt = v.Handle, &now
+			}
+		}
+		p.UpdatedAt = now
 		all[id] = p
 		out = p
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		h.libraryFailed(w, err)
 		return
 	}
 	h.recordOrg(r, record.LibraryChanged, "changed library page", orgObjectLibrary+id, "")
-	h.write(w, http.StatusOK, h.libraryWire(v, out, true, h.personNames(), h.workstreamsSeenBy(v)))
+	h.write(w, http.StatusOK, h.libraryWire(v, out, true, newLibraryLinks(lib), h.personNames(), h.workstreamsSeenBy(v)))
 }
 
 func (h *Handler) deleteOrgLibrary(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +390,7 @@ func (h *Handler) deleteOrgLibrary(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("page")
 	if _, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
 		p, ok := all[id]
-		if !ok {
+		if !ok || p.Held && !v.Operator {
 			return errLibraryGone
 		}
 		if !libraryChangeable(v, p) {
@@ -345,11 +438,17 @@ type libraryHit struct {
 }
 
 // Library answers org_library: a search, or one page from offset from.
-func (d libraryDoor) Library(_ context.Context, query, page string, from int) (string, error) {
+func (d libraryDoor) Library(ctx context.Context, query, page string, from int) (string, error) {
+	if !d.CanReadProjectSource(ctx, "collection", factory.OrgLibraryCollection) {
+		return "", errProjectSourceRead
+	}
 	lib, err := d.h.config.Store.OrgLibrary()
 	if err != nil {
 		return "", err
 	}
+	// A team that binds a Library collection fences its projects' agents to
+	// it (org_team_rules.go).
+	lib = inCollection(lib.Published(), d.h.teamLibraryCollection(d.id))
 	nameOf := d.h.personNames()
 	if page != "" {
 		p, ok := lib[page]
@@ -440,4 +539,56 @@ func librarySnippet(body string, at int) string {
 		end--
 	}
 	return strings.Join(strings.Fields(body[start:end]), " ")
+}
+
+// reviewOrgLibrary is the operator's decision on a learned page waiting for
+// review: accepted publishes it to everyone; not_right drops it, so it never
+// reaches the Library. To anyone else a held page does not exist.
+func (h *Handler) reviewOrgLibrary(w http.ResponseWriter, r *http.Request) {
+	v, ok := h.libraryCaller(w, r)
+	if !ok {
+		return
+	}
+	if !v.Operator {
+		h.fail(w, http.StatusForbidden, "only the operator reviews what the organization's Library learned")
+		return
+	}
+	var body api.OrgLibraryReview
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.Decision != "accepted" && body.Decision != "not_right" {
+		h.fail(w, http.StatusUnprocessableEntity, "choose accepted or not_right")
+		return
+	}
+	id := r.PathValue("page")
+	var out factory.OrgLibraryPage
+	lib, err := h.config.Store.EditOrgLibrary(func(all factory.OrgLibrary) error {
+		p, ok := all[id]
+		if !ok || !p.Held {
+			return errLibraryGone
+		}
+		if body.Decision == "not_right" {
+			delete(all, id)
+			return nil
+		}
+		now := h.clock().UTC()
+		p.Held, p.ReviewedBy, p.ReviewedAt, p.UpdatedAt = false, v.Handle, &now, now
+		all[id], out = p, p
+		return nil
+	})
+	if errors.Is(err, errLibraryGone) {
+		h.fail(w, http.StatusNotFound, "that page is not waiting for review")
+		return
+	}
+	if h.failed(w, err) {
+		return
+	}
+	if body.Decision == "not_right" {
+		h.write(w, http.StatusOK, struct {
+			Dropped bool `json:"dropped"`
+		}{true})
+		return
+	}
+	h.write(w, http.StatusOK, h.libraryWire(v, out, true, newLibraryLinks(lib.Published()), h.personNames(), h.workstreamsSeenBy(v)))
 }

@@ -41,7 +41,16 @@ func (h *Handler) moveAccessResource(w http.ResponseWriter, r *http.Request) {
 	}
 	switch res.item.Kind {
 	case ItemCanvas:
+		if body.Include != "" || body.ExpectedFrom != "" || body.Rev != "" {
+			h.fail(w, http.StatusUnprocessableEntity, "the guarded move fields apply to chats")
+			return
+		}
 	case chatKind:
+		if body.Include != "" || body.ExpectedFrom != "" || body.Rev != "" {
+			body.To = to
+			h.applyChatOutputMove(w, r, res.ref.ID, body)
+			return
+		}
 		h.moveAccessChat(w, r, res.ref.ID, to)
 		return
 	case store.SessionKind:

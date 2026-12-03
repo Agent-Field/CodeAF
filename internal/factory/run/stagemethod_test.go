@@ -37,9 +37,16 @@ func TestStageBriefShippedMethodsAndEvidenceScope(t *testing.T) {
 			if st.Name == "plan" && (strings.Contains(brief, "Files:") || strings.Contains(brief, "cmd/app/main.go")) {
 				t.Error("plan asks for a second prose file list")
 			}
+			if strings.Contains(brief, stageMethodYields) {
+				t.Error("a shipped ask is told it outranks its own method")
+			}
 			job.Stage.Ask += " personally edited"
-			if strings.Contains(stageBrief(job), method) {
-				t.Error("edited ask inherited method")
+			edited := stageBrief(job)
+			if !strings.Contains(edited, method) {
+				t.Error("an edited ask lost the step's method")
+			}
+			if !strings.Contains(edited, stageMethodYields) || strings.Index(edited, method) > strings.Index(edited, stageMethodYields) {
+				t.Error("an edited ask is not told it outranks the method")
 			}
 			job.Stage = factory.Stage{Name: "custom", Kind: factory.StageChat, Ask: st.Ask}
 			if strings.Contains(stageBrief(job), method) {

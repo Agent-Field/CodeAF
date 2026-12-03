@@ -120,6 +120,8 @@ func (s Setting) ChatPresentation() SettingPresentation {
 		p.Label, p.Advanced = "pause approval timer after", true
 	case KeyBashBackgroundAfter:
 		p.Category, p.Label, p.Advanced = "Tasks", "background shell commands after", true
+	case KeyFactoryCommandTimeout:
+		p.Category, p.Label, p.Advanced = "Tasks", "stop a factory step's command after", true
 	case KeyTaskAutoApprove:
 		p.Category, p.Label = "Permissions", "start proposed tasks after"
 	case KeyTaskSettle:

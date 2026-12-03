@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── INVITES AND THE JOINER'S WELCOME (workstreams v2 design, J4 and J7) ───
@@ -31,6 +33,18 @@ import (
 // FeatureOrgInvites is the hello word for the methods above.
 const FeatureOrgInvites = "org_invites"
 
+// FeatureOrgPersonRoles is the hello word for factory.org_person_role: a
+// signed-in administrator names a member admin or member.
+const FeatureOrgPersonRoles = "org_person_roles"
+
+// OrgPersonRoleParams names one member and the role an administrator gives
+// them: "admin" or "member".
+type OrgPersonRoleParams struct {
+	OrgConn
+	Handle string `json:"handle"`
+	Role   string `json:"role"`
+}
+
 // OrgInviteNewParams is Invite someone: an email or at least a name, a team
 // id and workstream ids, all optional but the first.
 type OrgInviteNewParams struct {
@@ -39,6 +53,9 @@ type OrgInviteNewParams struct {
 	Name        string   `json:"name,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
+	// Guest admits the person to Workstreams only, never to the organization.
+	// Hello factory.org_guest_invite.
+	Guest bool `json:"guest,omitempty"`
 }
 
 // OrgInviteParams names one invite.
@@ -59,7 +76,12 @@ type (
 	OrgInviteMade = json.RawMessage
 	OrgInviteGone = json.RawMessage
 	OrgWelcome    = json.RawMessage
+	OrgPersonRole = json.RawMessage
 )
+
+// FeatureOrgSessionOS advertises os on factory.org_my_sessions rows and
+// os + kind (app, web, other) on factory.org_person_sessions rows.
+const FeatureOrgSessionOS = "org_session_os"
 
 func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
@@ -67,6 +89,13 @@ func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgInvites)
+		hello = withFeature(hello, FeatureOrgInviteSuggestions)
+		hello = withFeature(hello, FeatureOrgInviteCopy)
+		hello = withFeature(hello, FeatureOrgPersonSessions)
+		hello = withFeature(hello, FeatureOrgSessionOS)
+		hello = withFeature(hello, FeatureOrgPersonRoles)
+		hello = withFeature(hello, FeatureFactorySourceLog)
+		hello = withFeature(hello, FeatureOrgPersonSessionNetwork)
 	}
 	return hello
 }
@@ -80,6 +109,15 @@ func orgInvitePath(id string) (string, error) {
 }
 
 func init() {
+	const sessions = "factory.org_sessions"
+	methods[sessions] = orgMethod[OrgConn, api.Sessions](sessions, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodGet, Path: "/v1/me/sessions"}, nil
+	})
+	const endOthers = "factory.org_sessions_end_others"
+	methods[endOthers] = orgMethod[OrgConn, api.SignedOut](endOthers, func(OrgConn) (OrgRequest, error) {
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/me/sessions/signout-others"}, nil
+	})
+
 	methods["factory.org_invites"] = orgMethod[OrgConn, OrgInvites]("factory.org_invites", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodGet, Path: "/v1/invites"}, nil
 	})
@@ -97,8 +135,14 @@ func init() {
 				return OrgRequest{}, err
 			}
 		}
-		return OrgRequest{Method: http.MethodPost, Path: "/v1/invites", Body: map[string]any{
-			"email": p.Email, "name": p.Name, "team": p.Team, "workstreams": nonNil(p.Workstreams)}}, nil
+		if p.Guest && (len(p.Workstreams) == 0 || p.Team != "") {
+			return OrgRequest{}, Errorf(CodeBadParams, "a guest is invited to at least one project and to no team")
+		}
+		body := map[string]any{"email": p.Email, "name": p.Name, "team": p.Team, "workstreams": nonNil(p.Workstreams)}
+		if p.Guest {
+			body["guest"] = true
+		}
+		return OrgRequest{Method: http.MethodPost, Path: "/v1/invites", Body: body}, nil
 	})
 	methods["factory.org_invite_resend"] = orgMethod[OrgInviteParams, OrgInviteMade]("factory.org_invite_resend", func(p OrgInviteParams) (OrgRequest, error) {
 		path, err := orgInvitePath(p.ID)
@@ -120,5 +164,16 @@ func init() {
 	})
 	methods["factory.org_welcome_seen"] = orgMethod[OrgConn, OrgInviteGone]("factory.org_welcome_seen", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodPost, Path: "/v1/me/welcome/seen"}, nil
+	})
+	methods["factory.org_person_role"] = orgMethod[OrgPersonRoleParams, OrgPersonRole]("factory.org_person_role", func(p OrgPersonRoleParams) (OrgRequest, error) {
+		handle, err := orgHandle(p.Handle)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		role := p.Role
+		if role != "admin" && role != "member" {
+			return OrgRequest{}, Errorf(CodeBadParams, "a member's role is admin or member")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: "/v1/people/" + url.PathEscape(handle) + "/role", Body: map[string]string{"role": role}}, nil
 	})
 }

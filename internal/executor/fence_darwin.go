@@ -13,14 +13,20 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 		return cmd.Err
 	}
 	if !seatbeltWorks() {
-		if f.Require {
-			return ErrFenceRequired
-		}
-		return nil
+		return f.mustConfine()
 	}
 	cmd.Args = append([]string{sandboxExec, "-p", fenceProfile(f), cmd.Path}, cmd.Args[1:]...)
 	cmd.Path = sandboxExec
 	return nil
+}
+
+// storeFenceHere is [StoreFenceEnforceable] on a Mac: the Seatbelt profile
+// holds a closed store and the container sockets, where it can be applied.
+func storeFenceHere() error {
+	if seatbeltWorks() {
+		return nil
+	}
+	return ErrStoreUnfenced
 }
 
 func fenceLimit() string {

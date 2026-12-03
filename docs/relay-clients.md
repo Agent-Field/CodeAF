@@ -111,16 +111,18 @@ the method-name rules above, at most 64 in each list, no repeats. Success is 204
 and the device does **not** have to be registered yet: the approving computer
 enrolls first, then registers the client, then decides the link request, and each
 step can be repeated. `ver` must be above the stored one (409 `version`); an
-identical re-send is 204; at most 16 enrollments per identity (429 `full`); a
-signature or device binding that does not verify is 400 `bad_request`; a device id
-that is already a computer, or a revoked one, is 409 `exists`.
+identical re-send is 204. At the 16-enrollment limit, a new phone can reuse one
+slot whose device is revoked in the directory. If there is no such slot, the
+request returns 429 `full`. A signature or device binding that does not verify
+is 400 `bad_request`. A device id that is already a computer, or a revoked one,
+is 409 `exists`.
 
 `GET /v1/clients` by a full device lists every stored enrollment as
-`{"clients":[{"device":"dev_…","enroll":{…}}]}` sorted by device id, **including
-the enrollments of revoked phones**: the relay keeps the row after a revoke so the
-version cannot roll back there, and a computer cross-checks each entry against the
-directory. The relay never decides whether an enrollment is current: computers pin
-the highest version they have verified.
+`{"clients":[{"device":"dev_…","enroll":{…}}]}` sorted by device id. The relay
+keeps a revoked phone's row until a new enrollment needs the slot. The directory
+keeps the revocation after reuse and refuses re-enrollment of the same device.
+Computers cross-check each entry against the directory and pin the highest version
+they have verified.
 
 ## Pairing a phone: the client-class link request
 

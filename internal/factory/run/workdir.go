@@ -144,13 +144,17 @@ func (w *Workdirs) Dir(it factory.Item) string {
 	return filepath.Join(w.root, repo+"-"+itemDigits(it))
 }
 
-// Branch keeps the recorded branch, or chooses Prefix/<number>-<slug> for
-// new work (factory when no prefix is supplied).
+// Branch keeps the recorded branch, or chooses <prefix>/<number>-<slug> for
+// new work: the job's stamped repository prefix ([factory.Item.BranchPrefix])
+// when it has one, else Prefix's (the person's handle), else factory.
 func (w *Workdirs) Branch(it factory.Item) string {
 	if branch := recordedWorkBranch(it); branch != "" {
 		return branch
 	}
 	branch := itemBranch(it)
+	if prefix := strings.Trim(it.BranchPrefix, "/ "); prefix != "" {
+		return prefix + "/" + strings.TrimPrefix(branch, "factory/")
+	}
 	if w.Prefix != nil {
 		prefix := strings.Trim(w.Prefix(it), "/ ")
 		if prefix != "" {
@@ -186,7 +190,8 @@ func recordedWorkBranch(it factory.Item) string {
 // For answers its worktree, making it from checkout the first time. A
 // worktree git already lists at that folder is used as it is, on whatever
 // branch it has; a branch that exists without a worktree is checked out into
-// a new one; otherwise the branch is made from the default branch's head.
+// a new one; otherwise the branch is made from the remote's default branch,
+// fetched first ([FetchDefault]), and a fetch that fails refuses the folder.
 func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 	checkout = strings.TrimSpace(checkout)
 	if checkout == "" {
@@ -221,6 +226,8 @@ func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 	// gits books until it is pruned, and the add below would be refused.
 	_, _ = w.git.Run(checkout, "worktree", "prune")
 	branch := w.Branch(it)
+	_, verr := w.git.Run(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	existing := verr == nil
 	start := w.base(checkout)
 	if isPull(it) {
 		head, ok, err := w.fetchPull(it, checkout)
@@ -230,11 +237,20 @@ func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 		if ok {
 			start = head
 		}
+	} else if !existing {
+		// A NEW BRANCH STARTS AT THE REMOTE'S CURRENT DEFAULT HEAD, fetched
+		// now: a checkout's own origin refs are only as new as its last
+		// fetch, and a job cut from them misses what merged since (t-aa0u).
+		ref, _, ok, err := FetchDefault(w.git, checkout)
+		if err != nil {
+			return "", fmt.Errorf("could not fetch the default branch of %s, so %s was not started from an old copy of it: %s", strings.TrimSpace(it.Repo), it.Ref(), lastLine(err.Error()))
+		}
+		if ok {
+			start = ref
+		}
 	}
 	var err error
-	existing := false
-	if _, verr := w.git.Run(checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); verr == nil {
-		existing = true
+	if existing {
 		_, err = w.git.Run(checkout, "worktree", "add", dir, branch)
 	} else {
 		_, err = w.git.Run(checkout, "worktree", "add", "--no-track", "-b", branch, dir, start)
@@ -381,6 +397,50 @@ func samePath(p string) string {
 		return r
 	}
 	return p
+}
+
+// FetchDefault fetches the remote's default branch into dir's
+// `refs/remotes/origin/<name>` and answers that ref and the name. The name is
+// the remote's own (`git ls-remote --symref origin HEAD`), never assumed:
+// only a remote that does not say falls back to the checkout's recorded
+// origin/HEAD. ok is false with no error when dir has no `origin` (a
+// repository made on this machine) or the remote names no default branch
+// (an empty one), whose work starts from what it has. An
+// error is a remote that could not be read or fetched, which the caller says
+// rather than starting from a stale copy.
+func FetchDefault(git Git, dir string) (ref, name string, ok bool, err error) {
+	if _, err := git.Run(dir, "remote", "get-url", "origin"); err != nil {
+		return "", "", false, nil
+	}
+	out, err := git.Run(dir, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", "", true, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if rest, found := strings.CutPrefix(strings.TrimSpace(line), "ref: refs/heads/"); found {
+			name, _, _ = strings.Cut(rest, "\t")
+			name = strings.TrimSpace(name)
+			break
+		}
+	}
+	if name == "" {
+		if local, lerr := git.Run(dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); lerr == nil {
+			name = strings.TrimPrefix(strings.TrimSpace(local), "origin/")
+		}
+	}
+	if name == "" {
+		// A remote with no default branch (a new, empty repository) has no
+		// newer copy to miss: the work starts from what the checkout has.
+		return "", "", false, nil
+	}
+	if strings.HasPrefix(name, "-") || strings.Contains(name, "..") || strings.ContainsAny(name, " :~^?*[\\") {
+		return "", "", true, fmt.Errorf("the remote named %q as its default branch, which is not a branch name git can fetch", name)
+	}
+	ref = "refs/remotes/origin/" + name
+	if _, err := git.Run(dir, "fetch", "--no-tags", "--quiet", "origin", "+refs/heads/"+name+":"+ref); err != nil {
+		return "", "", true, err
+	}
+	return ref, name, true, nil
 }
 
 // base is the commit a new item branch starts from: the checkout's

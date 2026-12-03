@@ -146,3 +146,31 @@ func TestFactoryAutomaticBriefDoesNotTouchJob(t *testing.T) {
 		t.Fatalf("personal send after automatic brief did not touch job: %+v", after)
 	}
 }
+
+func TestFactoryJobSendJoinsManagerHeldByLocalRunner(t *testing.T) {
+	s := newLocalSetup(t)
+	s.backend.open = appOpenInProcess
+	st := s.start()
+	talk, id := jobConversation(t)
+	floor := s.backend.local.host.floor
+	it, err := floor.Create(factory.Item{Tier: factory.TierOwner, Repo: "acme/api", Num: 74, Kind: factory.KindIssue, Origin: factory.OriginForge, State: factory.StateLanded, Talk: talk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markFactoryChat(floor, it, talk); err != nil {
+		t.Fatal(err)
+	}
+	where, _ := session.FolderOf(talk)
+	model := newLendModel(t, "")
+	held, err := openManagerTurn(session.Config{Model: "test/model", OneModel: true, APIKey: "fixture", BaseURL: model.server.URL},
+		where, s.backend.localProfile(), it, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	var sent appwire.FactoryJobSent
+	s.must("factory.job_send", map[string]any{"factory": st.Factory, "job": it.ID, "text": "Please check the ledger"}, &sent)
+	if sent.Agent != id || sent.Turn == 0 {
+		t.Fatalf("send = %+v, want a turn on %s", sent, id)
+	}
+}

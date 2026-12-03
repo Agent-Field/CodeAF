@@ -56,10 +56,18 @@ func taskInsightRoles(profileDir string, providers []CrewProvider, rows []TaskMo
 	return out
 }
 
-// insightPinsRow is the role pins row with the change's page-AI pins applied:
+// errandPinRoles are the roles the task models pin in the role pins row: the
+// page AI's, and Afi's brain ([roles.RoleAfi]).
+func errandPinRoles() []roles.Role { return append(InsightRoles(), roles.RoleAfi) }
+
+// quotedPinRole is a role whose every call is priced before it is sent, so
+// its pin must name a model with a published price: Afi's brain.
+func quotedPinRole(role roles.Role) bool { return role == roles.RoleAfi }
+
+// rolePinsRow is the role pins row with the change's errand pins applied:
 // every other entry kept exactly as the person wrote it, each named role's
 // entry taken out, and each new pin appended as the model it is sent as.
-func insightPinsRow(profileDir string, rows []TaskModelRow, providers []CrewProvider, change TaskModelsChange, rule crewroute.Allowed) (any, error) {
+func rolePinsRow(profileDir string, rows []TaskModelRow, providers []CrewProvider, change TaskModelsChange, rule crewroute.Allowed) (any, error) {
 	kept := []string{}
 	for _, item := range pairItems(ModelRolesAt(profileDir)) {
 		name, _, _ := strings.Cut(item, ":")
@@ -67,7 +75,7 @@ func insightPinsRow(profileDir string, rows []TaskModelRow, providers []CrewProv
 			kept = append(kept, item)
 		}
 	}
-	for _, role := range InsightRoles() {
+	for _, role := range errandPinRoles() {
 		ref := change.RolePins[role]
 		if ref == nil {
 			continue
@@ -79,6 +87,12 @@ func insightPinsRow(profileDir string, rows []TaskModelRow, providers []CrewProv
 		route := resolveCrewPin(pin, providers)
 		if !crewPinAdmitted(rule, pin.Model, route.Provider) {
 			return nil, refuse("%s is not allowed on %s · allow it before pinning it", pin.Model, taskProviderName(providers, route.Provider))
+		}
+		if quotedPinRole(role) {
+			if row, ok := taskRowFor(rows, pinBase(pin.Model), route.Provider); !ok || row.Price == nil || row.Price.OutPerM <= 0 {
+				return nil, refuse("%s has no published price on %s · the %s role prices every call before it is sent, so pin a priced model",
+					pin.Model, taskProviderName(providers, route.Provider), role)
+			}
 		}
 		kept = append(kept, string(role)+":"+route.Send)
 	}

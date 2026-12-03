@@ -26,7 +26,8 @@ import (
 //     task's own seat, with the workstream's tools and nothing else; Stop on
 //     the task stops it.
 //   - It runs only where the server runs Afi (a model key from the operator).
-//     A server that cannot does not offer orders at all.
+//     A server that cannot still keeps a draft switched off, which spends
+//     nothing; it refuses to switch one on or run it until the key arrives.
 //
 // The schedule is internal/automation's, so "every Monday at 09:00" is read
 // and said exactly as a Personal order's is.
@@ -48,8 +49,10 @@ const OrderGroupPrefix = "order:"
 
 // WorkstreamOrder is one standing order an organization's workstream keeps.
 type WorkstreamOrder struct {
-	ID string `json:"id"`
-	WS string `json:"ws"`
+	// TrustOverride is absent on orders that follow the workstream spend rules.
+	TrustOverride WorkstreamOrderTrust `json:"trust_override,omitempty"`
+	ID            string               `json:"id"`
+	WS            string               `json:"ws"`
 	// Title is its short name, Does the brief each run carries out.
 	Title string `json:"title"`
 	Does  string `json:"does"`
@@ -75,6 +78,40 @@ type WorkstreamOrder struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 	Rev       int    `json:"rev"`
+	// Trigger, when set, runs the order on an event instead of a schedule
+	// (Every is then empty and Next stays empty).
+	Trigger *OrderTrigger `json:"trigger,omitempty"`
+	// CISeenSHA is the newest default-branch commit whose failed CI this
+	// order has already run for: each failing commit runs it once.
+	CISeenSHA string `json:"ci_seen_sha,omitempty"`
+}
+
+// OrderTriggerCIFailed runs an order when the default branch's CI fails on a
+// repository linked to the workstream.
+const OrderTriggerCIFailed = "ci_failed"
+
+// OrderTrigger is the event an order runs on.
+type OrderTrigger struct {
+	Kind string `json:"kind" enum:"ci_failed"`
+	// Repo is "owner/name", one of the workstream's repo sources.
+	Repo string `json:"repo"`
+}
+
+// Check is t made ready to keep, or why it cannot be. A CI order names what
+// one run may spend, so its per-run price is known before it is switched on.
+func (t OrderTrigger) Check(budgetPerRunUSD float64) (OrderTrigger, error) {
+	t.Kind, t.Repo = strings.TrimSpace(t.Kind), strings.Trim(strings.TrimSpace(t.Repo), "/")
+	if t.Kind != OrderTriggerCIFailed {
+		return t, TaskInvalid(`an automation's trigger is "ci_failed"`)
+	}
+	owner, name, ok := strings.Cut(t.Repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return t, TaskInvalid(`a CI trigger names its repository as "owner/name"`)
+	}
+	if budgetPerRunUSD <= 0 {
+		return t, TaskInvalid("an order run by CI failures names what one run may spend")
+	}
+	return t, nil
 }
 
 // Schedule is the order's schedule.
@@ -100,16 +137,56 @@ func (o WorkstreamOrder) NextAt() time.Time {
 	return at
 }
 
-// When says o's schedule in a person's words: "every Monday at 09:00".
+// When says o's schedule in a person's words: "every Monday at 09:00", or
+// its trigger: "when CI fails on acme/api's default branch".
 func (o WorkstreamOrder) When(now time.Time) string {
+	if o.Trigger != nil {
+		return "when CI fails on " + o.Trigger.Repo + "'s default branch"
+	}
 	return automation.Describe(o.Schedule(), now)
+}
+
+// WorkstreamOrderTrust is the trust rung selected by the order's steward.
+type WorkstreamOrderTrust string
+
+const (
+	OrderTrustAsksFirst WorkstreamOrderTrust = "asks_first"
+	OrderTrustEarning   WorkstreamOrderTrust = "earning"
+	OrderTrustTrusted   WorkstreamOrderTrust = "trusted"
+)
+
+func (t WorkstreamOrderTrust) Valid() bool {
+	return t == OrderTrustAsksFirst || t == OrderTrustEarning || t == OrderTrustTrusted
+}
+
+// EffectiveTrust is the order's rung under the current workstream spend rules.
+func (o WorkstreamOrder) EffectiveTrust(rules WorkstreamRules) WorkstreamOrderTrust {
+	if o.StartsAlone(rules) {
+		return OrderTrustTrusted
+	}
+	if o.TrustOverride == OrderTrustEarning {
+		return OrderTrustEarning
+	}
+	return OrderTrustAsksFirst
+}
+
+// WorkstreamOrderTrustEvent records a steward's change in the order's revision.
+type WorkstreamOrderTrustEvent struct {
+	Kind          string               `json:"kind"`
+	OrderID       string               `json:"order_id"`
+	Actor         string               `json:"actor"`
+	At            string               `json:"at"`
+	PreviousTrust WorkstreamOrderTrust `json:"previous_trust"`
+	NewTrust      WorkstreamOrderTrust `json:"new_trust"`
+	Rev           int                  `json:"rev"`
 }
 
 // StartsAlone says a run of o starts without asking under rules: only when
 // it names what one run may spend and "Start without asking" covers that.
 // The desk's wsOrders.ts startsAlone reads the same rule.
 func (o WorkstreamOrder) StartsAlone(rules WorkstreamRules) bool {
-	return o.BudgetPerRunUSD > 0 && rules.StartWithoutAskingUSD > 0 && o.BudgetPerRunUSD <= rules.StartWithoutAskingUSD
+	return (o.TrustOverride == "" || o.TrustOverride == OrderTrustTrusted) &&
+		o.BudgetPerRunUSD > 0 && rules.StartWithoutAskingUSD > 0 && o.BudgetPerRunUSD <= rules.StartWithoutAskingUSD
 }
 
 // WorkstreamOrderNew is what a new order is made from.
@@ -124,11 +201,122 @@ type WorkstreamOrderNew struct {
 	BudgetPerRunUSD float64 `json:"budget_per_run_usd,omitempty"`
 	// WordsBy only ever lowers trust in its words (TaskCreate.WordsBy).
 	WordsBy string `json:"words_by,omitempty"`
+	// Trigger runs it on an event in place of When, which is then empty.
+	Trigger *OrderTrigger `json:"trigger,omitempty"`
 }
 
-// WorkstreamOrderPatch is what may change on an order.
+// WorkstreamOrderPatch is what may change on an order: on, trust, or its
+// words and schedule (Title, Does, When, Zone, BudgetPerRunUSD), one kind of
+// change per write.
 type WorkstreamOrderPatch struct {
-	On *bool `json:"on,omitempty"`
+	On    *bool                 `json:"on,omitempty"`
+	Trust *WorkstreamOrderTrust `json:"trust,omitempty"`
+	// The edit: any of these, each left as it is when absent. When is
+	// "every …" as on a new order; a zero budget clears what one run may
+	// spend.
+	Title           *string  `json:"title,omitempty"`
+	Does            *string  `json:"does,omitempty"`
+	When            *string  `json:"when,omitempty"`
+	Zone            *string  `json:"zone,omitempty"`
+	BudgetPerRunUSD *float64 `json:"budget_per_run_usd,omitempty"`
+	// WordsBy, on an edit of Title or Does, only ever lowers trust in the new
+	// words (WorkstreamOrderNew.WordsBy).
+	WordsBy string `json:"words_by,omitempty"`
+	// Edit replaces the order's title, schedule, brief and budget at once,
+	// checked as a new order is; its On is ignored. It is the same kind of
+	// change as the fields above, spelled as a whole new order.
+	Edit *WorkstreamOrderNew `json:"edit,omitempty"`
+}
+
+// Edits says the patch changes the order's words or schedule.
+func (p WorkstreamOrderPatch) Edits() bool {
+	return p.Edit != nil || p.Title != nil || p.Does != nil || p.When != nil || p.Zone != nil || p.BudgetPerRunUSD != nil
+}
+
+// EditsWords says the patch changes what the order says (its title or brief).
+func (p WorkstreamOrderPatch) EditsWords() bool {
+	return p.Edit != nil || p.Title != nil || p.Does != nil
+}
+
+// fields is p with its Edit spelled as the edit fields: a whole edit sets
+// the title, brief, zone and budget, and its schedule when it names one.
+func (p WorkstreamOrderPatch) fields() WorkstreamOrderPatch {
+	if p.Edit == nil {
+		return p
+	}
+	e := *p.Edit
+	p.Edit = nil
+	p.Title, p.Does, p.Zone, p.BudgetPerRunUSD = &e.Title, &e.Does, &e.Zone, &e.BudgetPerRunUSD
+	if e.When != "" {
+		p.When = &e.When
+	}
+	if p.WordsBy == "" {
+		p.WordsBy = e.WordsBy
+	}
+	return p
+}
+
+// Edited is o with p's words and schedule, checked as a new order is. Its
+// next run is the new schedule's next after now while it is on, so a moved
+// schedule never runs a slot late. wordsBy, when the words change, is who
+// wrote them (WordsAuthor). NEW WORDS EARN NOTHING: when the brief changes,
+// an order that had earned or been given trust asks first again.
+func (o WorkstreamOrder) Edited(p WorkstreamOrderPatch, wordsBy string, now time.Time) (WorkstreamOrder, error) {
+	p = p.fields()
+	in := WorkstreamOrderNew{Title: o.Title, When: "every " + o.Every, Zone: o.Zone, Does: o.Does, BudgetPerRunUSD: o.BudgetPerRunUSD, Trigger: o.Trigger}
+	if o.Trigger != nil {
+		in.When = ""
+	}
+	if p.Title != nil {
+		in.Title = *p.Title
+	}
+	if p.Does != nil {
+		in.Does = *p.Does
+		if p.Title == nil && strings.TrimSpace(o.Title) == orderTitleOf(o.Does) {
+			in.Title = "" // a title taken from the brief follows it
+		}
+	}
+	if p.When != nil {
+		in.When, in.Trigger = *p.When, nil // a schedule replaces a trigger
+	}
+	if p.Zone != nil {
+		in.Zone = *p.Zone
+	}
+	if p.BudgetPerRunUSD != nil {
+		in.BudgetPerRunUSD = *p.BudgetPerRunUSD
+	}
+	if t := strings.TrimSpace(in.Title); utf8.RuneCountInString(t) > workstreamOrderTitleMost {
+		return WorkstreamOrder{}, taskInvalidf("an automation's title is at most %d characters", workstreamOrderTitleMost)
+	}
+	off := false
+	made, err := NewWorkstreamOrder(o.WS, o.ID, WorkstreamOrderNew{Title: in.Title, When: in.When, Zone: in.Zone, Does: in.Does, On: &off, BudgetPerRunUSD: in.BudgetPerRunUSD, Trigger: in.Trigger}, o.CreatedBy, now)
+	if err != nil {
+		return WorkstreamOrder{}, err
+	}
+	out := o
+	out.Title, out.Does, out.Every, out.Zone, out.BudgetPerRunUSD, out.Trigger = made.Title, made.Does, made.Every, made.Zone, made.BudgetPerRunUSD, made.Trigger
+	if p.EditsWords() && (made.Title != o.Title || made.Does != o.Does) {
+		out.WordsBy = wordsBy
+	}
+	if made.Does != o.Does && (o.TrustOverride == OrderTrustEarning || o.TrustOverride == OrderTrustTrusted) {
+		out.TrustOverride = OrderTrustAsksFirst
+	}
+	out.Next = ""
+	if out.On && out.Trigger == nil {
+		out.Next = stampOrZero(out.NextAfter(now))
+	}
+	out.Rev, out.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return out, nil
+}
+
+// RanOnCI counts one run of o for the failing commit sha. ok is false when
+// o already ran for it (or a newer seen commit), or is off.
+func (o WorkstreamOrder) RanOnCI(sha string, now time.Time) (WorkstreamOrder, bool) {
+	if !o.On || o.Trigger == nil || o.Trigger.Kind != OrderTriggerCIFailed || sha == "" || o.CISeenSHA == sha {
+		return o, false
+	}
+	o.CISeenSHA = sha
+	return o.RanNow(now), true
 }
 
 // NewWorkstreamOrder checks in and makes the order it describes, switched on
@@ -137,24 +325,38 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	does := strings.TrimSpace(in.Does)
 	switch {
 	case does == "":
-		return WorkstreamOrder{}, TaskInvalid("a standing order needs something to do")
+		return WorkstreamOrder{}, TaskInvalid("an automation needs something to do")
 	case utf8.RuneCountInString(does) > workstreamOrderDoesMost:
-		return WorkstreamOrder{}, taskInvalidf("what a standing order does is at most %d characters", workstreamOrderDoesMost)
+		return WorkstreamOrder{}, taskInvalidf("what an automation does is at most %d characters", workstreamOrderDoesMost)
 	case in.BudgetPerRunUSD < 0:
 		return WorkstreamOrder{}, TaskInvalid("a budget per run is above zero")
-	}
-	every, ok := strings.CutPrefix(strings.TrimSpace(in.When), "every ")
-	every = strings.TrimSpace(every)
-	if !ok || every == "" {
-		return WorkstreamOrder{}, TaskInvalid(`a standing order repeats: its when is "every …"`)
 	}
 	zone := strings.TrimSpace(in.Zone)
 	if zone == "" {
 		zone = "UTC"
 	}
-	s := automation.Schedule{Every: every, Zone: zone}
-	if err := s.Validate(); err != nil {
-		return WorkstreamOrder{}, TaskInvalid(err.Error())
+	var every string
+	var trigger *OrderTrigger
+	if in.Trigger != nil {
+		if strings.TrimSpace(in.When) != "" {
+			return WorkstreamOrder{}, TaskInvalid("an order runs on a schedule or a trigger, not both")
+		}
+		t, err := in.Trigger.Check(in.BudgetPerRunUSD)
+		if err != nil {
+			return WorkstreamOrder{}, err
+		}
+		trigger = &t
+	} else {
+		var ok bool
+		every, ok = strings.CutPrefix(strings.TrimSpace(in.When), "every ")
+		every = strings.TrimSpace(every)
+		if !ok || every == "" {
+			return WorkstreamOrder{}, TaskInvalid(`an automation repeats: its when is "every …"`)
+		}
+		s := automation.Schedule{Every: every, Zone: zone}
+		if err := s.Validate(); err != nil {
+			return WorkstreamOrder{}, TaskInvalid(err.Error())
+		}
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -162,8 +364,8 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	o := WorkstreamOrder{ID: id, WS: ws, Title: title, Does: does, Every: every, Zone: zone, On: in.On == nil || *in.On,
-		BudgetPerRunUSD: in.BudgetPerRunUSD, CreatedBy: by, CreatedAt: stamp, UpdatedAt: stamp, Rev: 1}
-	if o.On {
+		BudgetPerRunUSD: in.BudgetPerRunUSD, CreatedBy: by, CreatedAt: stamp, UpdatedAt: stamp, Rev: 1, Trigger: trigger}
+	if o.On && trigger == nil {
 		o.Next = stampOrZero(o.NextAfter(now))
 	}
 	return o, nil
@@ -173,9 +375,24 @@ func NewWorkstreamOrder(ws, id string, in WorkstreamOrderNew, by PersonRef, now 
 // now, so a run missed while it was off is not run late.
 func (o WorkstreamOrder) Switch(on bool, now time.Time) WorkstreamOrder {
 	o.On, o.Next = on, ""
-	if on {
+	if on && o.Trigger == nil {
 		o.Next = stampOrZero(o.NextAfter(now))
 	}
+	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
+	return o
+}
+
+// WithTrust changes the approval policy without moving the next scheduled run.
+func (o WorkstreamOrder) WithTrust(trust WorkstreamOrderTrust, now time.Time) WorkstreamOrder {
+	o.TrustOverride = trust
+	o.Rev, o.UpdatedAt = o.Rev+1, stampOrZero(now)
+	return o
+}
+
+// RanNow counts one run of o a person asked for, leaving its schedule where
+// it was.
+func (o WorkstreamOrder) RanNow(now time.Time) WorkstreamOrder {
+	o.Runs++
 	o.Rev, o.UpdatedAt = o.Rev+1, now.UTC().Format(time.RFC3339Nano)
 	return o
 }

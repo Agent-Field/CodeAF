@@ -10,18 +10,25 @@ const (
 	// what each paired computer may do in chats HERE, edited in this computer's
 	// own book. Absent unless remote control is on.
 	FeatureDevicesPermit = "devices.permit"
-	EventDevicesChanged  = "devices.changed"
-	DevicesQuiet         = "quiet"
-	DevicesOn            = "on"
-	DevicesOff           = "off"
-	DevicesUnavailable   = "unavailable"
+	// FeatureDevicesSelfVersions says this computer's row carries os_version
+	// and engine.
+	FeatureDevicesSelfVersions = "devices.self_versions"
+	EventDevicesChanged        = "devices.changed"
+	DevicesQuiet               = "quiet"
+	DevicesOn                  = "on"
+	DevicesOff                 = "off"
+	DevicesUnavailable         = "unavailable"
 )
 
 // Device is a computer paired to this identity. Unknown presence is absent.
 type Device struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Platform   string    `json:"platform,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Platform string `json:"platform,omitempty"`
+	// OSVersion is the operating system release as this computer names it,
+	// on its own row only; absent when it could not be read. Hello feature
+	// devices.os_version.
+	OSVersion  string    `json:"os_version,omitempty"`
 	Self       bool      `json:"self"`
 	Removed    bool      `json:"removed"`
 	LastSeen   time.Time `json:"last_seen,omitzero"`
@@ -31,6 +38,11 @@ type Device struct {
 	// this computer's own row, on a removed one, and from an engine without the
 	// feature.
 	Permit *DevicePermit `json:"permit,omitempty"`
+	// GrantsType is what the destination grants this computer, when it answered.
+	GrantsType *bool `json:"grants_type,omitempty"`
+	// Engine is the build identity, said on this computer's own row only.
+	// Hello devices.self_versions.
+	Engine string `json:"engine,omitempty"`
 }
 
 // DevicePermit is the two switches kept for each paired computer: whether it
@@ -121,7 +133,7 @@ type DevicePermitOffer interface{ DevicePermitsOffered() bool }
 
 func withDevicesFeatures(hello Hello, e Engine) Hello {
 	if _, ok := e.(DeviceManager); ok {
-		hello = withFeature(hello, FeatureDevicesManage)
+		hello = withFeature(withFeature(hello, FeatureDevicesManage), FeatureDevicesSelfVersions)
 	}
 	if _, ok := e.(DevicePermitter); ok {
 		if offer, asked := e.(DevicePermitOffer); asked && offer.DevicePermitsOffered() {

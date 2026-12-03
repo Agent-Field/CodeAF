@@ -11,6 +11,9 @@ const (
 	ModelFromStep = "step"
 	// ModelFromJob is a model a person picked for the whole job (Item.Model).
 	ModelFromJob = "job"
+	// ModelFromPipeline is the model the pipeline file pins for the step
+	// (Stage.PipelineModel).
+	ModelFromPipeline = "pipeline"
 	// ModelFromOneModel is a runner that runs every task on one model
 	// (Settings › Task models › One model, or a --one-model launch): the
 	// rungs below a person's own pick do not apply.
@@ -65,7 +68,8 @@ type ModelChoice struct {
 // is what runs.
 //
 //  1. the step's own pick (Stage.Model), then the job's (Item.Model);
-//  2. on a runner on one model for every task, that model;
+//  2. on a runner on one model for every task, that model; otherwise the
+//     pipeline file's pin for the step (Stage.PipelineModel);
 //  3. the model the step's effort word runs on;
 //  4. the factory's default the job was queued under, else the current one;
 //  5. the person's worker model on the runner;
@@ -96,6 +100,7 @@ func StepModel(st Stage, it Item, d ModelDefaults) ModelChoice {
 		rungs = append(rungs, struct{ model, from string }{r.Launch, ModelFromOneModel})
 	} else {
 		rungs = append(rungs,
+			struct{ model, from string }{st.PipelineModel, ModelFromPipeline},
 			struct{ model, from string }{r.Effort[strings.TrimSpace(st.Effort)], ModelFromEffort},
 			struct{ model, from string }{factoryDefault, ModelFromFactory},
 			struct{ model, from string }{r.Worker, ModelFromWorker},

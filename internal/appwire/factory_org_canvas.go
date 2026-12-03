@@ -233,6 +233,7 @@ func withFactoryOrgCanvasFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgCanvases)
+		hello = withFeature(hello, FeatureOrgCanvasWriter)
 		hello = withFeature(hello, FeatureOrgWorkstreamCanvases)
 	}
 	return hello

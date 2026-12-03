@@ -96,6 +96,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/providerhttp"
 	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/store"
 	"github.com/Agent-Field/codeaf/internal/taxonomy"
@@ -1379,7 +1380,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 			// the turn's (memory.go). Nobody is waiting for it and nothing it
 			// finds reaches this turn; a line it keeps is said on the standing
 			// lane, and a failure once per window.
-			a.learnFromTurn(user, answer)
+			a.learnFromTurnWithContext(ctx, user, answer)
 			return true
 		}
 
@@ -2898,7 +2899,7 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string) (string, bool) {
 	if pair, ok := requestConversationModels(ctx); ok {
 		fallback := strings.TrimSpace(pair.Fallback)
-		if a.config.OneModel || fallback == "" || fallback == origin || len(hopped) > 0 {
+		if a.fallbackRefused() || fallback == "" || fallback == origin || len(hopped) > 0 {
 			return "", false
 		}
 		return fallback, true
@@ -3811,6 +3812,7 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 		// there for a person who asks to see it anyway.
 		a.sendBeltStep(ctx, hub, Event{
 			Kind:         EventToolEnd,
+			References:   replyrefs.Read(call.Function.Name, results[index].text),
 			ToolInvoked:  results[index].invoked,
 			MediaAttempt: results[index].attempt,
 			ToolProcess:  results[index].process,
@@ -3987,7 +3989,7 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 		// somehow, and the id on the row is the only handle it has (promote.go).
 		// It is set at this chokepoint rather than per tool, so the early warm
 		// start carries it exactly as the batch does.
-		callCtx := withCallID(ctx, call.ID)
+		callCtx := a.withMediaTask(withCallID(ctx, call.ID))
 		if hub != nil && (a.config.LiveToolOutput || a.liveOutputWanted.Load() > 0) {
 			callCtx = bare.WithBashOutput(callCtx, &shellOutput{hub: hub, id: call.ID, tool: call.Function.Name, bytes: liveToolOutputBytes, lines: liveToolOutputLines})
 		}
@@ -5459,6 +5461,10 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 	belt := a.beltTokens()
 
 	a.mu.Lock()
+	if a.closed || a.journalClosing {
+		a.mu.Unlock()
+		return false, "", errAgentClosed
+	}
 	if a.compacting {
 		a.mu.Unlock()
 		return false, "", ErrCompactionInFlight

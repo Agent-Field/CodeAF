@@ -154,6 +154,34 @@ func wantEnds(t *testing.T, what string, token *recToken, want ...TransportEnd) 
 	}
 }
 
+func TestRequiredModelPreservesTheExistingAttemptObserver(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		wholeAnswer(w, `"usage":{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16,"cost":0.02}`)
+	}))
+	t.Cleanup(server.Close)
+	client := observedClient(t, server)
+	obs := &recObserver{}
+	ctx := WithRequiredModel(observed(t, t.Context(), obs, WorkOwner{Kind: "job", ID: "1"}), "sim/model")
+	var denied *AttemptDeniedError
+	if _, err := client.CompleteWithMessages(ctx, userMessages("hi"), ai.WithModel("sim/other")); !errors.As(err, &denied) {
+		t.Fatalf("unapproved model error = %v", err)
+	}
+	if hits.Load() != 0 || obs.count() != 0 {
+		t.Fatal("the unapproved attempt reached the transport or its spend observer")
+	}
+	if _, err := client.CompleteWithMessages(ctx, userMessages("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 1 || obs.count() != 1 {
+		t.Fatalf("approved attempt sent %d times and observed %d times", hits.Load(), obs.count())
+	}
+	_, token := obs.at(0)
+	wantEnds(t, "approved attempt", token, TransportResponded)
+	wantFins(t, "approved attempt", token, KnownCost(.02))
+}
+
 // A retried send is a separate paid send: the 503 and the 200 each have their
 // own ID and token, the owner is copied to both, and the refusal is unknown
 // while the priced answer is known — with no billing sink armed anywhere.

@@ -309,7 +309,7 @@ func (h *Handler) redactMachines(r *http.Request, j *api.Job) {
 			j.StatePresentation.Title = "Waiting for a computer"
 			j.StatePresentation.Detail = "Waiting for a computer to come back. None that can take this job is running now."
 		}
-		j.Runner = ""
+		j.Runner, j.RunnerSlot = "", 0
 	}
 	if j.Failure != nil && (!proven(j.Failure.Machine) || !proven(j.Failure.Runner)) {
 		f := *j.Failure
