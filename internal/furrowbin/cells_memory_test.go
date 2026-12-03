@@ -2,65 +2,65 @@ package furrowbin
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The validation contract for the engine capability probe, in the words of the
-// person and the desktop that wait on it:
-//
-//   - A codeaf starting on a home that has already proven this engine capable
-//     asks the engine nothing: no process is started for the question.
-//   - A start that has to ask still answers exactly what it always answered, and
-//     asks the eleven questions at once, not one after another.
-//   - A no is never remembered: it may be a busy machine, and a remembered no
-//     would take moving chats away until somebody found the file.
-//   - Changing the engine (a new build, a developer's own binary) re-asks.
-//   - The name the embedded engine lives under does not change, and reaching it
-//     does not copy the archive into memory.
-
-// fakeEngine writes a Unix shell script that answers like a capable engine and
-// appends one line to a log for every start, so a test can count the questions.
-// help is what `--help` prints; failing, when non-empty, is the argument that
-// makes it exit with an error.
-func fakeEngine(t *testing.T, failing string) (program, log string) {
+// fakeEngine records the questions in order and runs beforeHelp before printing
+// a capable answer, so a test can withhold or delay a particular answer.
+func fakeEngine(t *testing.T, beforeHelp string, managed bool) (program, log string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("this fake engine is a Unix shell script; K1 exercises the native engine")
 	}
 	dir := t.TempDir()
-	program, log = filepath.Join(dir, "furrow"), filepath.Join(dir, "starts.log")
+	log = filepath.Join(dir, "starts.log")
 	help := "--timeline ID --changed PATH --changed-stdin --cell-dir DIR --plan TOKEN"
-	script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\n"
-	if failing != "" {
-		script += "if [ \"$1\" = \"" + failing + "\" ]; then exit 2; fi\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + log + "'\n" + beforeHelp + "\nprintf '%s\\n' '" + help + "'\n"
+	if managed {
+		archive, err := Compress([]byte(script))
+		if err != nil {
+			t.Fatal(err)
+		}
+		program, err = extractInto(filepath.Join(withHome(t), "bin"), Version(), archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return program, log
 	}
-	script += "printf '%s\\n' '" + help + "'\n"
+	program = filepath.Join(dir, "furrow")
 	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return program, log
 }
 
-func starts(t *testing.T, log string) int {
+func questions(t *testing.T, log string) []string {
 	t.Helper()
 	body, err := os.ReadFile(log)
 	if os.IsNotExist(err) {
-		return 0
+		return nil
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Count(string(body), "\n")
+	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
 }
 
-// withHome gives the test a state root of its own, so the remembered answer is
-// the test's and never the machine's.
+var baseQuestions = []string{
+	"--help", "export --help", "published --help", "want --help", "import --help",
+	"rebind --help", "materialize --help", "serve --help", "capture-plan --help",
+	"sync --help", "hook turn-end --help",
+}
+
 func withHome(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -68,127 +68,203 @@ func withHome(t *testing.T) string {
 	return root
 }
 
-func TestAHomeThatAlreadyProvedTheEngineAsksItNothing(t *testing.T) {
-	withHome(t)
-	program, log := fakeEngine(t, "")
-	if !probeCellsRemembered(program) {
-		t.Fatal("a capable engine was refused")
+// A new test process takes the ordinary availability door. The synthetic
+// archive was already extracted, so Ensure starts with its installed path.
+func TestCellsAvailabilityProcess(t *testing.T) {
+	root := os.Getenv("TEST_CELLS_HOME")
+	if root == "" {
+		return
 	}
-	asked := starts(t, log)
-	if want := len(cellsVerbs) + 2; asked != want {
-		t.Fatalf("the first start asked %d questions, want %d (root help, every verb, hook turn-end)", asked, want)
+	t.Setenv("CODEAF_HOME", root)
+	ensurePath = os.Getenv("TEST_CELLS_MANAGED")
+	fmt.Printf("cells available = %t\n", CellsAvailable())
+}
+
+func cellsAnswer(t *testing.T, managed, override string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), cellsProbeTimeout+2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCellsAvailabilityProcess$")
+	cmd.Env = append(os.Environ(), "TEST_CELLS_HOME="+os.Getenv("CODEAF_HOME"),
+		"TEST_CELLS_MANAGED="+managed, BinaryEnvVar+"="+override)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("availability process: %v\n%s", err, out)
 	}
-	// A second process on the same home: nothing in memory, the file is all it has.
-	if !probeCellsRemembered(program) {
-		t.Fatal("a capable engine was refused the second time")
-	}
-	if now := starts(t, log); now != asked {
-		t.Fatalf("a home that had proved the engine started it %d more times", now-asked)
+	switch {
+	case strings.Contains(string(out), "cells available = true"):
+		return true
+	case strings.Contains(string(out), "cells available = false"):
+		return false
+	default:
+		t.Fatalf("missing verdict: %s", out)
+		return false
 	}
 }
 
-func TestANoIsNeverRemembered(t *testing.T) {
+func TestManagedCellsAnswerSurvivesRestart(t *testing.T) {
+	program, log := fakeEngine(t, "", true)
+	if !cellsAnswer(t, program, "") || !cellsAnswer(t, program, "") {
+		t.Fatal("a capable managed engine was refused")
+	}
+	if got := questions(t, log); !slices.Equal(got, baseQuestions) {
+		t.Fatalf("questions across both starts = %q, want %q", got, baseQuestions)
+	}
+	// Even an explicit override naming the installed file must ignore its YES.
+	if !cellsAnswer(t, program, program) {
+		t.Fatal("a capable configured engine was refused")
+	}
+	if got := questions(t, log)[len(baseQuestions):]; !slices.Equal(got, baseQuestions) {
+		t.Fatalf("configured engine asked %q, want %q", got, baseQuestions)
+	}
+}
+
+func TestConfiguredCellsAnswerIsAlwaysAskedAgain(t *testing.T) {
 	root := withHome(t)
-	program, log := fakeEngine(t, "serve")
-	if probeCellsRemembered(program) {
-		t.Fatal("an engine without a verb was accepted")
-	}
-	first := starts(t, log)
-	if probeCellsRemembered(program) {
-		t.Fatal("an engine without a verb was accepted the second time")
-	}
-	if starts(t, log) == first {
-		t.Fatal("a refusal was remembered: the second start asked nothing")
-	}
-	if entries, _ := filepath.Glob(filepath.Join(root, "bin", "cells-*")); len(entries) != 0 {
-		t.Fatalf("a refusal left files behind: %v", entries)
-	}
-}
-
-func TestAChangedEngineIsAskedAgain(t *testing.T) {
-	withHome(t)
-	program, log := fakeEngine(t, "")
-	if !probeCellsRemembered(program) {
-		t.Fatal("a capable engine was refused")
-	}
-	asked := starts(t, log)
-	// The same path, now a different program: a build that lost a verb. Its size
-	// differs, which is what a remembered yes is checked against.
-	crippled := "#!/bin/sh\necho \"$*\" >> '" + log + "'\nexit 2\n# this engine is older and a different size\n"
-	if err := os.WriteFile(program, []byte(crippled), 0o700); err != nil {
+	program, log := fakeEngine(t, "[ \"$1\" != serve ] || exit 0", false)
+	info, err := os.Stat(program)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if probeCellsRemembered(program) {
-		t.Fatal("a replaced engine kept the yes its predecessor had earned")
-	}
-	if starts(t, log) == asked {
-		t.Fatal("a replaced engine was not asked")
-	}
-}
-
-func TestAChangedModificationTimeAloneIsAskedAgain(t *testing.T) {
-	withHome(t)
-	program, log := fakeEngine(t, "")
-	if !probeCellsRemembered(program) {
-		t.Fatal("a capable engine was refused")
-	}
-	asked := starts(t, log)
-	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(program, later, later); err != nil {
-		t.Fatal(err)
-	}
-	if !probeCellsRemembered(program) {
-		t.Fatal("a capable engine was refused after a touch")
-	}
-	if starts(t, log) == asked {
-		t.Fatal("a touched engine was trusted without being asked")
-	}
-}
-
-func TestTheQuestionsAreAskedAtOnce(t *testing.T) {
-	withHome(t)
-	if runtime.GOOS == "windows" {
-		t.Skip("this fake engine is a Unix shell script")
-	}
-	dir := t.TempDir()
-	program := filepath.Join(dir, "furrow")
-	want := len(cellsVerbs) + 2
-	// Every start announces itself and then waits until all of them have: asked
-	// one after another, the first would wait for questions that are not yet
-	// being asked, and the probe would time out and refuse. Nothing here reads a
-	// clock to decide; the wait is only a bound so a broken probe fails.
-	script := "#!/bin/sh\ncd '" + dir + "'\n: > \"started.$$\"\nn=0\nwhile [ $(ls started.* | wc -l) -lt " + strconv.Itoa(want) + " ]; do\n  n=$((n+1)); [ $n -gt 400 ] && exit 3\n  sleep 0.01\ndone\nprintf '%s\\n' '--timeline ID --changed PATH --changed-stdin --cell-dir DIR --plan TOKEN'\n"
-	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if !probeCells(program) {
-		t.Fatalf("the questions were not asked at once: an engine that answers only when all %d are in flight was refused", want)
-	}
-}
-
-func TestAMissingVerbStillRefusesEvenWhenAskedAtOnce(t *testing.T) {
-	withHome(t)
-	for _, verb := range append([]string{"--help", "hook"}, cellsVerbs...) {
-		program, _ := fakeEngine(t, verb)
-		if probeCellsRemembered(program) {
-			t.Fatalf("an engine that fails %q was accepted", verb)
+	for i := range 2 {
+		if !cellsAnswer(t, "", program) {
+			t.Fatalf("configured engine was refused on start %d", i+1)
 		}
 	}
-}
+	if got, want := questions(t, log), slices.Concat(baseQuestions, baseQuestions); !slices.Equal(got, want) {
+		t.Fatalf("configured engine questions = %q, want %q", got, want)
+	}
+	if entries, err := filepath.Glob(filepath.Join(root, "bin", "cells-*")); err != nil || len(entries) != 0 {
+		t.Fatalf("configured engine left marker files: %v, %v", entries, err)
+	}
 
-func TestACellsMemoryThatCannotBeWrittenIsJustNoMemory(t *testing.T) {
-	root := withHome(t)
-	// bin is a file, so nothing can be written under it.
-	if err := os.WriteFile(filepath.Join(root, "bin"), []byte("in the way"), 0o600); err != nil {
+	body, err := os.ReadFile(program)
+	if err != nil {
 		t.Fatal(err)
 	}
-	program, log := fakeEngine(t, "")
-	if !probeCellsRemembered(program) {
-		t.Fatal("an unwritable memory refused a capable engine")
+	temporary := filepath.Join(filepath.Dir(program), "replacement")
+	replacement := bytes.Replace(body, []byte("exit 0"), []byte("exit 2"), 1)
+	if bytes.Equal(body, replacement) || len(body) != len(replacement) {
+		t.Fatal("replacement must change the verdict without changing size")
 	}
-	asked := starts(t, log)
-	if !probeCellsRemembered(program) || starts(t, log) == asked {
-		t.Fatal("with no memory the engine must be asked every time")
+	if err := os.WriteFile(temporary, replacement, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(temporary, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(temporary, program); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := os.Stat(program); err != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+		t.Fatalf("replacement did not preserve size and mtime: %v, %v", now, err)
+	}
+	if cellsAnswer(t, "", program) {
+		t.Fatal("same-size replacement inherited the YES")
+	}
+	if got := questions(t, log)[2*len(baseQuestions):]; !slices.Equal(got, baseQuestions[:8]) {
+		t.Fatalf("replacement was asked %q, want the base order through serve", got)
+	}
+}
+
+func TestManagedCellsProbeUsesTheResolvedPathThroughout(t *testing.T) {
+	alias := filepath.Join(t.TempDir(), "alias")
+	empty := t.TempDir()
+	retarget := "if [ \"$1\" = --help ]; then unlink '" + alias + "' && ln -s '" + empty + "' '" + alias + "'; fi"
+	program, log := fakeEngine(t, retarget, true)
+	if err := os.Symlink(filepath.Dir(program), alias); err != nil {
+		t.Fatal(err)
+	}
+	if !cellsAnswer(t, filepath.Join(alias, filepath.Base(program)), "") {
+		t.Fatal("changing a directory alias interrupted the probe")
+	}
+	if got := questions(t, log); !slices.Equal(got, baseQuestions) {
+		t.Fatalf("questions = %q, want %q", got, baseQuestions)
+	}
+	if markers, err := filepath.Glob(filepath.Join(filepath.Dir(program), "cells-*.ok")); err != nil || len(markers) != 1 {
+		t.Fatalf("want a marker beside the executable that answered, got %v, %v", markers, err)
+	}
+}
+
+func TestManagedCellsYesRequiresTheSameExecutableAfterProbe(t *testing.T) {
+	replace := "if [ \"$1\" = hook ]; then cp -p \"$0\" \"$0.next\" && mv \"$0.next\" \"$0\"; fi"
+	program, log := fakeEngine(t, replace, true)
+	if !cellsAnswer(t, program, "") {
+		t.Fatal("the engine answered all questions before the replacement")
+	}
+	if got := questions(t, log); !slices.Equal(got, baseQuestions) {
+		t.Fatalf("questions = %q, want %q", got, baseQuestions)
+	}
+	if markers, err := filepath.Glob(filepath.Join(filepath.Dir(program), "cells-*.ok")); err != nil || len(markers) != 0 {
+		t.Fatalf("the replaced engine left a marker: %v, %v", markers, err)
+	}
+}
+
+func TestManagedCellsNoIsNeverRemembered(t *testing.T) {
+	program, log := fakeEngine(t, "[ \"$1\" != serve ] || exit 2", true)
+	if cellsAnswer(t, program, "") || cellsAnswer(t, program, "") {
+		t.Fatal("a managed engine missing a verb was accepted")
+	}
+	if got, want := questions(t, log), slices.Concat(baseQuestions[:8], baseQuestions[:8]); !slices.Equal(got, want) {
+		t.Fatalf("questions = %q, want %q", got, want)
+	}
+	if entries, err := filepath.Glob(filepath.Join(filepath.Dir(program), "cells-*")); err != nil || len(entries) != 0 {
+		t.Fatalf("refusal left marker files: %v, %v", entries, err)
+	}
+}
+
+func TestCellsProbeKeepsBaseVerdictsAndOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, beforeHelp string
+		asked            int
+		available        bool
+	}{
+		{name: "all yes", asked: len(baseQuestions), available: true},
+		{name: "a question fails", beforeHelp: "[ \"$1\" != serve ] || exit 2", asked: 8},
+		// Both questions can finish individually before the deadline. Their
+		// combined duration only exceeds it when asked in the base order.
+		{name: "the budget is shared", beforeHelp: "case \"$1\" in export|published) exec sleep 3;; esac", asked: 3},
+		{name: "executable missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			program, log := fakeEngine(t, tc.beforeHelp, false)
+			if tc.asked == 0 {
+				if err := os.Remove(program); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := probeCells(program); got != tc.available {
+				t.Fatalf("available = %t, want %t", got, tc.available)
+			}
+			if got, want := questions(t, log), baseQuestions[:tc.asked]; !slices.Equal(got, want) {
+				t.Fatalf("questions = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestCellsProbeBoundsInheritedStdout(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	program, _ := fakeEngine(t, "sleep 30 & echo $! > '"+pidFile+"'; wait", false)
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(pidFile); err == nil {
+			var child int
+			if _, err := fmt.Sscan(string(pid), &child); err == nil {
+				if proc, err := os.FindProcess(child); err == nil {
+					_ = proc.Kill()
+				}
+			}
+		}
+	})
+	done := make(chan bool, 1)
+	go func() { done <- probeCells(program) }()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("a question that missed the deadline was accepted")
+		}
+	case <-time.After(cellsProbeTimeout + 1500*time.Millisecond):
+		t.Fatal("a descendant held stdout open past the deadline and wait delay")
 	}
 }
 

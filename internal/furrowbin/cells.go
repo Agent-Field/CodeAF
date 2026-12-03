@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/env"
-	"github.com/Agent-Field/codeaf/internal/home"
 )
 
 const CellsUnavailable = "moving chats needs a newer furrow engine than this build carries"
@@ -22,8 +21,11 @@ const CellsUnavailable = "moving chats needs a newer furrow engine than this bui
 const BinaryEnvVar = "CODEAF_FURROW"
 
 var cellsAvailable = sync.OnceValue(func() bool {
-	binary, err := OwnedBinary()
-	return err == nil && probeCellsRemembered(binary)
+	if binary, configured, err := ConfiguredBinary(); configured {
+		return err == nil && probeCells(binary)
+	}
+	binary, err := Ensure()
+	return err == nil && probeManagedCells(binary)
 })
 
 // CellsAvailable checks the configured or embedded engine once per process.
@@ -31,8 +33,13 @@ var cellsAvailable = sync.OnceValue(func() bool {
 // still called itself 0.1.0. No PATH fallback may substitute another engine.
 func CellsAvailable() bool { return cellsAvailable() }
 
-// cellsProbeTimeout bounds the whole probe, however many questions it asks.
-const cellsProbeTimeout = 5 * time.Second
+const (
+	// The deadline covers all eleven questions, as it did before caching.
+	cellsProbeTimeout = 5 * time.Second
+	// A descendant can keep a help command's output pipe open after its parent
+	// exits. The wait delay bounds how long the probe waits for that pipe.
+	cellsWaitDelay = time.Second
+)
 
 // What the probe asks. These are the only spellings of the questions: the
 // probe reads them and so does [cellsContract], which is what a remembered yes
@@ -50,58 +57,37 @@ var (
 )
 
 // probeCells asks only for help, so discovery cannot create a store, start a
-// daemon or send data.
-//
-// THE QUESTIONS ARE ASKED AT ONCE, NOT ONE AFTER THE OTHER. There are eleven
-// and none depends on another's answer, so they used to cost eleven process
-// starts in a row in front of the desktop engine's hello (the pairing words in
-// it are the reason the answer is wanted there): about 15 ms of the 65 on a
-// quiet Linux machine, and several times that where starting a program is
-// slower. The verdict is the same conjunction it always was: every question
-// must pass, and the first failure ends the rest.
+// daemon or send data. The base order and a single deadline preserve which
+// engines pass and which questions are reached before a failure.
 func probeCells(binary string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), cellsProbeTimeout)
 	defer cancel()
-	// A shared store without named heads would put different chats on the
-	// same timeline. Capture tokens and explicit sync are also required so an
-	// older engine cannot expose an unscreened or non-durable move (C9/U1/U2/C12).
-	checks := []func() bool{
-		func() bool {
-			root, err := exec.CommandContext(ctx, binary, "--help").Output() //codeaf:plumbing checks timeline routing without opening a workspace.
-			return err == nil && strings.Contains(string(root), cellsRootFlag)
-		},
-		func() bool {
-			help, err := exec.CommandContext(ctx, binary, "hook", "turn-end", "--help").Output() //codeaf:plumbing checks changed-path sealing without opening a workspace
-			if err != nil {
-				return false
-			}
-			for _, flag := range cellsTurnEndFlags {
-				if !strings.Contains(string(help), flag) {
-					return false
-				}
-			}
-			return true
-		},
+	command := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, binary, args...) //codeaf:plumbing checks the engine's read-only capability contract.
+		cmd.WaitDelay = cellsWaitDelay
+		return cmd
+	}
+	// Named heads separate chats on a shared store. Capture tokens and explicit
+	// sync prevent an unscreened or non-durable move (C9/U1/U2/C12).
+	root, err := command("--help").Output()
+	if err != nil || !strings.Contains(string(root), cellsRootFlag) {
+		return false
 	}
 	for _, verb := range cellsVerbs {
-		checks = append(checks, func() bool {
-			return exec.CommandContext(ctx, binary, verb, "--help").Run() == nil //codeaf:plumbing checks the engine's read-only capability contract
-		})
+		if err := command(verb, "--help").Run(); err != nil {
+			return false
+		}
 	}
-	var wg sync.WaitGroup
-	var failed atomic.Bool
-	for _, check := range checks {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if !check() {
-				failed.Store(true)
-				cancel()
-			}
-		}()
+	help, err := command("hook", "turn-end", "--help").Output()
+	if err != nil {
+		return false
 	}
-	wg.Wait()
-	return !failed.Load()
+	for _, flag := range cellsTurnEndFlags {
+		if !strings.Contains(string(help), flag) {
+			return false
+		}
+	}
+	return true
 }
 
 // cellsContract names what [probeCells] asks, so that a build which asks for
@@ -109,63 +95,90 @@ func probeCells(binary string) bool {
 // leading word is for a change to how the answers are judged rather than to
 // what is asked; bump it then.
 func cellsContract() string {
-	return "cells-contract-1|" + cellsRootFlag + "|" + strings.Join(cellsVerbs, ",") + "|" + strings.Join(cellsTurnEndFlags, ",")
+	return "cells-contract-2|" + cellsRootFlag + "|" + strings.Join(cellsVerbs, ",") + "|" + strings.Join(cellsTurnEndFlags, ",")
 }
 
-// probeCellsRemembered is [probeCells] with a memory across processes: THE
-// ANSWER IS A FACT ABOUT THE ENGINE'S BYTES, and every codeaf that starts on
-// this home (the desktop engine, the clock that runs automations, each engine a
-// window launches) used to ask it again. A yes is written beside the engine and
-// believed while that engine is the same file: same path, size and
-// modification time, under the same questions. A NO IS NEVER REMEMBERED, because
-// it may be a timeout or a busy machine rather than a missing verb, and a
-// remembered no would take moving chats away until somebody found the file. An
-// unreadable or unwritable memory is just no memory.
-func probeCellsRemembered(binary string) bool {
-	stamp, ok := cellsStamp(binary)
-	if ok && cellsRemembered(stamp) {
+// probeManagedCells is only called for an install selected by Ensure, whose
+// filename identifies the embedded archive. Resolve directory aliases once so
+// the marker and every help command refer to the same absolute path. A link
+// replacing the executable itself can still be asked, without a marker.
+func probeManagedCells(binary string) bool {
+	abs, err := filepath.Abs(binary)
+	if err != nil {
+		return probeCells(binary)
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return probeCells(binary)
+	}
+	resolved := filepath.Join(dir, filepath.Base(abs))
+	before, err := statManagedCells(resolved)
+	if err != nil || !installedFile(before) {
+		return probeCells(binary)
+	}
+
+	stamp := cellsStamp(resolved, before)
+	path := filepath.Join(dir, "cells-"+stamp[:24]+".ok")
+	if cellsRemembered(path, stamp) {
 		return true
 	}
-	if !probeCells(binary) {
+	if !probeCells(resolved) {
 		return false
 	}
-	if ok {
-		cellsRemember(stamp)
+	// A replacement or permission change while the questions ran must not
+	// publish a YES for an executable that did not answer them.
+	after, err := statManagedCells(resolved)
+	if err == nil && installedFile(after) && os.SameFile(before, after) &&
+		after.Size() == before.Size() && after.ModTime().Equal(before.ModTime()) {
+		cellsRemember(path, stamp)
 	}
 	return true
 }
 
-// cellsStamp is the engine's identity for the memory: where it is, how big and
-// when it was last written, plus the questions asked of it.
-func cellsStamp(binary string) (string, bool) {
-	info, err := os.Stat(binary)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+// Use the opened file's identity so SameFile compares the executable before
+// and after probing, including on Windows where Lstat can defer fetching it.
+func statManagedCells(path string) (os.FileInfo, error) {
+	file, err := openCellsFile(path)
+	if err != nil {
+		return nil, err
 	}
+	defer file.Close()
+	return file.Stat()
+}
+
+// cellsStamp ties a YES to the managed installation and the exact questions.
+// Size and modification time also let a changed installation miss cheaply.
+func cellsStamp(binary string, info os.FileInfo) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s", binary, info.Size(), info.ModTime().UnixNano(), cellsContract())))
-	return hex.EncodeToString(sum[:]), true
+	return hex.EncodeToString(sum[:])
 }
 
-// cellsMemoryPath is the one file a yes is kept in. It is named for the stamp,
-// so an engine that changes leaves its old file unread rather than overwritten,
-// and a state root shared by two builds keeps one file per engine.
-func cellsMemoryPath(stamp string) string {
-	return home.Join("bin", "cells-"+stamp[:24]+".ok")
+func validCellsMarker(info os.FileInfo, size int) bool {
+	return info.Mode().IsRegular() && info.Size() == int64(size) && cellsMarkerOwned(info)
 }
 
-func cellsRemembered(stamp string) bool {
-	body, err := os.ReadFile(cellsMemoryPath(stamp))
+func cellsRemembered(path, stamp string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !validCellsMarker(info, len(stamp)) {
+		return false
+	}
+	file, err := openCellsFile(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil || !validCellsMarker(info, len(stamp)) {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(file, int64(len(stamp))+1))
 	return err == nil && string(body) == stamp
 }
 
 // cellsRemember writes the yes through a temporary file and a rename, as the
-// engine's own extraction does, so two processes answering at once leave one
-// whole file and nobody reads half of one.
-func cellsRemember(stamp string) {
-	path := cellsMemoryPath(stamp)
-	if os.MkdirAll(filepath.Dir(path), 0o755) != nil {
-		return
-	}
+// engine's own extraction does, so readers see a complete marker. File errors
+// leave the probe's answer intact.
+func cellsRemember(path, stamp string) {
 	temporary, err := os.CreateTemp(filepath.Dir(path), "cells-*.partial")
 	if err != nil {
 		return

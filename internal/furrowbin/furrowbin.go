@@ -117,8 +117,8 @@ func Ensure() (string, error) {
 // THE STEADY STATE NEVER HOLDS THE ARCHIVE IN MEMORY. The name the file lives
 // under is stamped with a hash of the embedded archive, and it used to be
 // computed from a copy of those six megabytes made on every start of every
-// codeaf process that asked for furrow (the desktop engine and its clock both
-// do, to answer what moving chats needs): a six-megabyte heap allocation that
+// codeaf process that asked for furrow (including the desktop engine
+// when it checks what moving chats needs): a six-megabyte heap allocation that
 // raised the process's collector target for as long as it lived, and the
 // embedded pages read in on top of it. The hash is now streamed from the
 // embedded file in small pieces, which gives the same twelve digits and so the
@@ -226,7 +226,11 @@ func extractInto(dir, version string, archive []byte) (string, error) {
 // executable, non-empty file.
 func installed(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) && info.Size() > 0
+	return err == nil && installedFile(info)
+}
+
+func installedFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) && info.Size() > 0
 }
 
 // installPath is the one place the extracted file's name is decided:
