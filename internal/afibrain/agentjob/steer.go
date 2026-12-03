@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/automation"
@@ -30,9 +31,11 @@ The job now:
 // checks a draft, the Automation is saved over the revision it was read at,
 // and Afi posts the change in the channel. That line is the answer.
 //
-// A change that would loosen the job (a budget past MaxBudgetUSD, or a new
-// action it may take alone) is not applied: the answer is *ErrNeedsApproval
-// with the proposal. Trust never moves here.
+// A change that would loosen the job (a higher budget, or a new action it
+// may take alone) is not applied: it waits as a pending change and the
+// answer is *ErrNeedsApproval with the proposal; Approve is the person's
+// answer. A budget is never proposed past MaxBudgetUSD. Trust never moves
+// here.
 func (j *Jobs) Steer(ctx context.Context, scope ab.Scope, channelID, text string) (string, error) {
 	ch, cur, err := j.channel(ctx, scope, channelID)
 	if err != nil {
@@ -75,8 +78,8 @@ func (j *Jobs) Steer(ctx context.Context, scope ab.Scope, channelID, text string
 		next.BudgetUSD = p.BudgetUSD
 	}
 	next.MayAlone = clean(p.MayAlone)
-	if why := loosens(*cur, next); why != "" {
-		return "", &ErrNeedsApproval{Proposed: next, Why: why}
+	if why := loosens(*cur, &next); why != "" {
+		return j.propose(ctx, scope, ch, *cur, next, why)
 	}
 	next, err = j.check(ctx, next)
 	if err != nil {
@@ -90,15 +93,24 @@ func (j *Jobs) Steer(ctx context.Context, scope ab.Scope, channelID, text string
 	if err != nil {
 		return "", fmt.Errorf("afibrain: the automation: %w", err)
 	}
+	return j.apply(ctx, scope, ch, *cur, next, a)
+}
+
+// apply saves next over the Automation a (read at its revision) and the
+// channel, then posts the change line, which it answers.
+func (j *Jobs) apply(ctx context.Context, scope ab.Scope, ch ab.Topic, cur, next ab.AgentJob, a automation.Automation) (string, error) {
 	changed, err := j.automation(next, ch.Title, a)
 	if err != nil {
 		return "", err
 	}
 	saved, err := j.d.Automations.UpdateIf(changed, a.Revision)
+	if errors.Is(err, automation.ErrOrderRevision) {
+		return "", fmt.Errorf("%w: the automation", store.ErrStale)
+	}
 	if err != nil {
 		return "", fmt.Errorf("afibrain: the automation: %w", err)
 	}
-	line := changeLine(ch.Title, *cur, next, saved)
+	line := changeLine(ch.Title, cur, next, saved)
 	_, err = j.d.Store.UpdateTopic(ctx, scope, ch.ID, ch.Rev, func(t *ab.Topic) error {
 		t.Rule.Agent = &next
 		t.Status = []ab.Segment{ab.T(next.Summary)}
@@ -119,21 +131,91 @@ func (j *Jobs) Steer(ctx context.Context, scope ab.Scope, channelID, text string
 	return line, nil
 }
 
-// loosens says why a change would loosen a job, or "".
-func loosens(cur, next ab.AgentJob) string {
-	if next.BudgetUSD > MaxBudgetUSD {
-		return fmt.Sprintf("a budget of %s a month is over the %s cap", usd(next.BudgetUSD), usd(MaxBudgetUSD))
+// propose keeps a loosening steer as a pending change and answers
+// *ErrNeedsApproval. A proposal the person already said no to is not asked
+// again: the answer is a line saying the job stays as it is.
+func (j *Jobs) propose(ctx context.Context, scope ab.Scope, ch ab.Topic, cur, next ab.AgentJob, why string) (string, error) {
+	if j.d.Automations == nil {
+		return "", errors.New("afibrain: agent channels are off")
 	}
+	// The proposal must hold to every other rule now, so a yes can apply it.
+	alone := next.MayAlone
+	checked, err := j.check(ctx, next)
+	if err != nil {
+		return "", err
+	}
+	checked.MayAlone, checked.AutomationID = alone, cur.AutomationID
+	raw, err := json.Marshal(checked)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	hash := hex.EncodeToString(sum[:])
+	declined, err := j.d.Store.Declined(ctx, scope, ch.ID, hash)
+	if err != nil {
+		return "", err
+	}
+	if declined {
+		return "You said not now to that change, so #" + ch.Title + " stays as it is.", nil
+	}
+	a, err := j.d.Automations.Get(cur.AutomationID)
+	if err != nil {
+		return "", fmt.Errorf("afibrain: the automation: %w", err)
+	}
+	question := approvalQuestion(ch.Title, cur, checked)
+	p, err := j.d.Store.ProposePending(ctx, scope, store.PendingChange{ChannelID: ch.ID, Proposed: raw, Why: why,
+		Change: question, Hash: hash, BaseRev: a.Revision})
+	if err != nil {
+		return "", err
+	}
+	return "", &ErrNeedsApproval{PendingID: p.ID, Proposed: checked, Why: why, Change: question}
+}
+
+// approvalQuestion is the Ask for a loosening change, true by construction:
+// "Raise the budget of #news to $5 a month?".
+func approvalQuestion(name string, cur, next ab.AgentJob) string {
+	added := addedAlone(cur, next)
+	acts := make([]string, len(added))
+	for i, a := range added {
+		acts[i] = strings.ReplaceAll(a, "_", " ")
+	}
+	switch raise := next.BudgetUSD > cur.BudgetUSD; {
+	case raise && len(acts) > 0:
+		return "Raise the budget of #" + name + " to " + usd(next.BudgetUSD) + " a month and let it " + joinAnd(acts) + " without asking you?"
+	case raise:
+		return "Raise the budget of #" + name + " to " + usd(next.BudgetUSD) + " a month?"
+	case len(acts) > 0:
+		return "Let #" + name + " " + joinAnd(acts) + " without asking you?"
+	}
+	return "Change #" + name + "?"
+}
+
+// addedAlone is what next may do alone that cur may not.
+func addedAlone(cur, next ab.AgentJob) []string {
 	var added []string
 	for _, a := range next.MayAlone {
 		if !slices.Contains(cur.MayAlone, a) {
 			added = append(added, a)
 		}
 	}
-	if len(added) > 0 {
-		return "it would " + strings.Join(added, " and ") + " without asking you"
+	return added
+}
+
+// loosens says why a change would loosen a job, or "": a higher budget, or
+// an action it may take alone that it may not now. A budget past
+// MaxBudgetUSD is first brought down to it: no yes goes past the hard max.
+func loosens(cur ab.AgentJob, next *ab.AgentJob) string {
+	if next.BudgetUSD > MaxBudgetUSD {
+		next.BudgetUSD = MaxBudgetUSD
 	}
-	return ""
+	var why []string
+	if next.BudgetUSD > cur.BudgetUSD {
+		why = append(why, fmt.Sprintf("it would raise the budget from %s to %s a month", usd(cur.BudgetUSD), usd(next.BudgetUSD)))
+	}
+	if added := addedAlone(cur, *next); len(added) > 0 {
+		why = append(why, "it would "+strings.Join(added, " and ")+" without asking you")
+	}
+	return strings.Join(why, ", and ")
 }
 
 // same reports whether a steer changed nothing the job holds.
@@ -157,6 +239,13 @@ func changeLine(name string, cur, next ab.AgentJob, saved automation.Automation)
 	}
 	if next.BudgetUSD != cur.BudgetUSD {
 		parts = append(parts, "its budget is "+usd(next.BudgetUSD)+" a month")
+	}
+	if added := addedAlone(cur, next); len(added) > 0 {
+		acts := make([]string, len(added))
+		for i, a := range added {
+			acts[i] = strings.ReplaceAll(a, "_", " ")
+		}
+		parts = append(parts, "it may "+joinAnd(acts)+" without asking you")
 	}
 	if len(next.MayAlone) < len(cur.MayAlone) {
 		parts = append(parts, "it asks you before it acts")

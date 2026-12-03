@@ -3,6 +3,7 @@ package appwire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -42,6 +43,9 @@ func (f *fakeBrain) ChannelCreate(_ context.Context, s ab.Scope, d afiwire.Draft
 }
 func (f *fakeBrain) ChannelSteer(_ context.Context, s ab.Scope, id, text string) (afiwire.ChannelRow, string, error) {
 	return afiwire.ChannelRow{}, "now weekly", f.hit(s, "ChannelSteer", id+"/"+text)
+}
+func (f *fakeBrain) ChannelApprove(_ context.Context, s ab.Scope, p afiwire.ChannelApproveParams) (afiwire.ChannelRow, string, error) {
+	return afiwire.ChannelRow{}, "budget $5", f.hit(s, "ChannelApprove", p)
 }
 func (f *fakeBrain) Threads(_ context.Context, s ab.Scope, p afiwire.ThreadsListParams) ([]afiwire.ThreadRow, error) {
 	return nil, f.hit(s, "Threads", p)
@@ -100,6 +104,7 @@ var afiCases = []struct{ method, params, want string }{
 	{"afi.channel.draft", `{"sentence":"watch AI news"}`, "personal ChannelDraft watch AI news"},
 	{"afi.channel.create", `{"draft":{"sentence":"watch AI news","job":"watch","summary":"AI news","sources":[],"budgetUsd":1,"name":"AI news","quoteUsd":0.001}}`, "personal ChannelCreate AI news"},
 	{"afi.channel.steer", `{"id":"c1","text":"weekly please"}`, "personal ChannelSteer c1/weekly please"},
+	{"afi.channel.approve", `{"id":"c1","pendingId":"p1","approve":true}`, "personal ChannelApprove {c1 p1 true}"},
 	{"afi.threads.list", `{"channel":"c1","states":["open"],"includeDone":true}`, "personal Threads {c1 [open] true}"},
 	{"afi.thread.get", `{"id":"t1"}`, "personal Thread t1"},
 	{"afi.thread.act", `{"id":"t1","rev":2,"act":"move","channel":"c2"}`, "personal ThreadAct {t1 2 move c2 0}"},
@@ -118,8 +123,8 @@ var afiCases = []struct{ method, params, want string }{
 // EVERY AFI METHOD REACHES THE BRAIN ONCE, IN THE PERSONAL SCOPE, with the
 // params it was sent.
 func TestAfiBrainMethodsRouteToTheBrainInThePersonalScope(t *testing.T) {
-	if len(afiCases) != 19 {
-		t.Fatalf("%d cases, the wire has 19 methods", len(afiCases))
+	if len(afiCases) != 20 {
+		t.Fatalf("%d cases, the wire has 20 methods", len(afiCases))
 	}
 	for _, c := range afiCases {
 		brain := &fakeBrain{}
@@ -163,6 +168,47 @@ func TestAfiBrainErrorsMapToWireCodes(t *testing.T) {
 	}
 }
 
+// approvalWait and nameClash are the brain's typed refusals as the wire
+// carries them.
+type approvalWait struct{ d afiwire.ApprovalNeeded }
+
+func (e approvalWait) Error() string                          { return "afibrain: that change needs your approval: x" }
+func (e approvalWait) NeedsApproval() afiwire.ApprovalNeeded { return e.d }
+
+type nameClash struct {
+	n     afiwire.NameTaken
+	taken bool
+}
+
+func (e nameClash) Error() string                          { return "afibrain: #news already exists" }
+func (e nameClash) NameTaken() (afiwire.NameTaken, bool) { return e.n, e.taken }
+
+// A STEER THAT WAITS AND A TAKEN NAME ARE TYPED: the app reads their detail,
+// never their text.
+func TestAfiBrainTypedRefusalsCarryTheirDetail(t *testing.T) {
+	wait := afiwire.ApprovalNeeded{PendingID: "p1", Why: "it would raise the budget", Proposed: ab.AgentJob{BudgetUSD: 5}, Change: "Raise the budget of #news to $5 a month?"}
+	_, err := methods["afi.channel.steer"].call(&brainEngine{brain: &fakeBrain{err: fmt.Errorf("steer: %w", approvalWait{wait})}, on: true}, json.RawMessage(`{"id":"c1","text":"$5"}`))
+	var we *Error
+	if codeOf(err) != CodeNeedsApproval || !errors.As(err, &we) || !reflect.DeepEqual(we.Detail, wait) {
+		t.Fatalf("needs approval: %#v", err)
+	}
+	clash := afiwire.NameTaken{Taken: "news", Suggestions: []string{"ainews", "mynews"}}
+	for _, m := range []struct{ method, params string }{
+		{"afi.channel.draft", `{"sentence":"watch AI news"}`},
+		{"afi.channel.create", `{"draft":{"sentence":"watch AI news","job":"watch","summary":"AI news","sources":[],"budgetUsd":1,"name":"news","quoteUsd":0.001}}`},
+	} {
+		_, err := methods[m.method].call(&brainEngine{brain: &fakeBrain{err: nameClash{clash, true}}, on: true}, json.RawMessage(m.params))
+		var ce *Error
+		if codeOf(err) != CodeNameTaken || !errors.As(err, &ce) || !reflect.DeepEqual(ce.Detail, clash) {
+			t.Fatalf("%s name taken: %#v", m.method, err)
+		}
+	}
+	_, err = methods["afi.channel.draft"].call(&brainEngine{brain: &fakeBrain{err: nameClash{taken: false}}, on: true}, json.RawMessage(`{"sentence":"x"}`))
+	if codeOf(err) == CodeNameTaken {
+		t.Fatalf("a badly shaped name is not taken: %v", err)
+	}
+}
+
 // BAD PARAMS NEVER REACH THE BRAIN.
 func TestAfiBrainRefusesBadParamsBeforeTheBrain(t *testing.T) {
 	long := strings.Repeat("x", ActionTextMax+1)
@@ -175,6 +221,8 @@ func TestAfiBrainRefusesBadParamsBeforeTheBrain(t *testing.T) {
 		{"afi.channel.draft", `{"sentence":"` + long + `"}`},
 		{"afi.channel.create", `{"draft":{"sentence":"x"}}`},
 		{"afi.channel.steer", `{"id":"c1"}`},
+		{"afi.channel.approve", `{"id":"c1"}`},
+		{"afi.channel.approve", `{"pendingId":"p1","approve":true}`},
 		{"afi.threads.list", `{"states":[""]}`},
 		{"afi.thread.get", `{"id":" "}`},
 		{"afi.thread.act", `{"id":"t1","rev":1,"act":"move"}`},

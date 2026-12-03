@@ -192,6 +192,29 @@ func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text strin
 	return row, change, err
 }
 
+// ChannelApprove is afi.channel.approve: the person's answer to a steer
+// that waited for them. AgentJobs applies a yes over the Automation's
+// revision and posts the change itself; a no posts nothing.
+func (b *Brain) ChannelApprove(ctx context.Context, scope ab.Scope, p wire.ChannelApproveParams) (wire.ChannelRow, string, error) {
+	if err := checkScope(scope); err != nil {
+		return wire.ChannelRow{}, "", err
+	}
+	agents := b.agentJobs()
+	if agents == nil {
+		return wire.ChannelRow{}, "", ErrNoAgents
+	}
+	c, err := b.channel(ctx, scope, p.ID)
+	if err != nil {
+		return wire.ChannelRow{}, "", err
+	}
+	change, err := agents.Approve(ctx, scope, c.ID, strings.TrimSpace(p.PendingID), p.Approve)
+	if err != nil {
+		return wire.ChannelRow{}, "", err
+	}
+	row, err := b.channelRowByID(ctx, scope, c.ID)
+	return row, change, err
+}
+
 // updateLine keeps a steer change line an Update (voice.LintProse): at most
 // voice.MaxUpdateSentences sentences.
 func updateLine(text string) string {

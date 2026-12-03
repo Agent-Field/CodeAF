@@ -101,6 +101,19 @@ func TestAgentChannelDraftCreateSteerDelegate(t *testing.T) {
 	if _, _, err := bare.ChannelSteer(ctx, personal, row.ID, "x"); !errors.Is(err, brain.ErrNoAgents) {
 		t.Fatalf("steer without agents: %v", err)
 	}
+	row, change, err = w.b.ChannelApprove(ctx, personal, wire.ChannelApproveParams{ID: row.ID, PendingID: " pend_1 ", Approve: true})
+	if err != nil || change == "" || row.Name != "ainews" || len(w.agents.approved) != 1 || w.agents.approved[0] != "pend_1" {
+		t.Fatalf("approve %+v %q %v %v", row, change, err, w.agents.approved)
+	}
+	if posts, _ := w.st.Posts(ctx, personal, row.ID, 0, 0); len(posts) != 1 {
+		t.Fatalf("the brain posted the approval again: %+v", posts)
+	}
+	if _, _, err := w.b.ChannelApprove(ctx, acme, wire.ChannelApproveParams{ID: row.ID, PendingID: "pend_1", Approve: true}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("approve another scope: %v", err)
+	}
+	if _, _, err := bare.ChannelApprove(ctx, personal, wire.ChannelApproveParams{ID: row.ID, PendingID: "pend_1"}); !errors.Is(err, brain.ErrNoAgents) {
+		t.Fatalf("approve without agents: %v", err)
+	}
 }
 
 func TestThreadMoveIsLearnedAndPlaceReadsItBack(t *testing.T) {
