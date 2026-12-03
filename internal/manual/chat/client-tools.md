@@ -5,8 +5,8 @@
 An app connected through `codeaf app` can attach tools and instructions to a
 conversation. The model sees the tool names, descriptions and schemas. The app
 checks arguments and answers calls. The page opens without codeaf's own name,
-since the app introduces the assistant, and keeps its working rules. Child
-tasks, workers and clarification conversations get no app tools and open as codeaf.
+since the app introduces the assistant, and keeps its working rules.
+Child tasks, workers and clarification conversations get no app tools and open as codeaf.
 
 Changes apply at the next model step without opening a chat or starting a turn.
 Each chat allows 4 sets, 32 tools per set and 64 tools total. Replacing a set
