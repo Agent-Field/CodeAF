@@ -3556,7 +3556,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				}
 				notice.Skills = append([]string(nil), event.Skills...)
 				if len(event.Skills) > 0 {
-					_ = skills.NoteUses(config.ProfileDir(), event.Skills, id, b.now())
+					_ = skills.NoteUses(config.ProfilePath(b.profileDir, ""), event.Skills, id, b.now())
 				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
