@@ -1,0 +1,128 @@
+{
+ "aliases": [],
+ "existing_claims": [],
+ "existing_notes": [],
+ "proposals": [],
+ "messages": [
+  {
+   "id": "m1",
+   "provenance": {
+    "content_hash": "hm1",
+    "independently_verified": false,
+    "kind": "user_statement",
+    "locator": {
+     "message": "m1",
+     "project": "ledger",
+     "session": "chat-ledger"
+    },
+    "recorded_at": "2026-11-03T15:00:00Z",
+    "revision": null,
+    "valid_at": "2026-11-03T15:00:00Z"
+   },
+   "role": "user",
+   "session": "chat-ledger",
+   "text": "For the Ledger service we're standardising on Postgres 16. The old MySQL replica gets switched off after the March migration.",
+   "ts": "2026-11-03T15:00:00Z"
+  },
+  {
+   "id": "m2",
+   "provenance": {
+    "content_hash": "hm2",
+    "independently_verified": false,
+    "kind": "assistant_report",
+    "locator": {
+     "message": "m2",
+     "project": "ledger",
+     "session": "chat-ledger"
+    },
+    "recorded_at": "2026-11-03T15:00:00Z",
+    "revision": null,
+    "valid_at": "2026-11-03T15:00:00Z"
+   },
+   "role": "assistant",
+   "session": "chat-ledger",
+   "text": "I ran the migration dry-run against staging: it finished in 41 minutes and all 212 tables matched their row counts.",
+   "ts": "2026-11-03T15:00:00Z"
+  },
+  {
+   "id": "m3",
+   "provenance": {
+    "content_hash": "hm3",
+    "independently_verified": false,
+    "kind": "user_statement",
+    "locator": {
+     "message": "m3",
+     "project": "ledger",
+     "session": "chat-ledger"
+    },
+    "recorded_at": "2026-11-03T15:00:00Z",
+    "revision": null,
+    "valid_at": "2026-11-03T15:00:00Z"
+   },
+   "role": "user",
+   "session": "chat-ledger",
+   "text": "Good. Rule from now on: every schema change to Ledger ships with a reversible down-migration, and someone on the data team reviews it before merge.",
+   "ts": "2026-11-03T15:00:00Z"
+  },
+  {
+   "id": "m4",
+   "provenance": {
+    "content_hash": "hm4",
+    "independently_verified": false,
+    "kind": "user_statement",
+    "locator": {
+     "message": "m4",
+     "project": "ledger",
+     "session": "chat-ledger"
+    },
+    "recorded_at": "2026-11-03T15:00:00Z",
+    "revision": null,
+    "valid_at": "2026-11-03T15:00:00Z"
+   },
+   "role": "user",
+   "session": "chat-ledger",
+   "text": "can you bump the CI timeout to 30 min on this branch, it keeps timing out",
+   "ts": "2026-11-03T15:00:00Z"
+  },
+  {
+   "id": "m5",
+   "provenance": {
+    "content_hash": "hm5",
+    "independently_verified": false,
+    "kind": "user_statement",
+    "locator": {
+     "message": "m5",
+     "project": "ledger",
+     "session": "chat-ledger"
+    },
+    "recorded_at": "2026-11-03T15:00:00Z",
+    "revision": null,
+    "valid_at": "2026-11-03T15:00:00Z"
+   },
+   "role": "user",
+   "session": "chat-ledger",
+   "text": "ok thanks, heading out for the day",
+   "ts": "2026-11-03T15:00:00Z"
+  },
+  {
+   "id": "m6",
+   "provenance": {
+    "content_hash": "hm6",
+    "independently_verified": false,
+    "kind": "assistant_report",
+    "locator": {
+     "message": "m6",
+     "project": "ledger",
+     "session": "chat-ledger"
+    },
+    "recorded_at": "2026-11-03T15:00:00Z",
+    "revision": null,
+    "valid_at": "2026-11-03T15:00:00Z"
+   },
+   "role": "assistant",
+   "session": "chat-ledger",
+   "text": "Note for later: I think we could shard the ledger_entries table by account, but I haven't measured whether it helps.",
+   "ts": "2026-11-03T15:00:00Z"
+  }
+ ]
+}

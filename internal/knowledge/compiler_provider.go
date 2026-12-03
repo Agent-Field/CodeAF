@@ -55,9 +55,9 @@ type compilerRepeats struct {
 }
 
 type compilerRepeat struct {
-	repairUnderstand bool
-	after            time.Time
-	reason           string
+	repair bool
+	after  time.Time
+	reason string
 }
 
 func (m compilerModel) call(role string, payload document) (result document, err error) {
@@ -73,7 +73,7 @@ func (m compilerModel) call(role string, payload document) (result document, err
 		return cached, err
 	}
 	if repair {
-		prompt += "\nYour previous answer did not match the response format. Return one JSON object with a sections array (empty if unsupported). If included, questions and conflicts must also be arrays. Use only the supplied claim references. Do not wrap the object in Markdown."
+		prompt = compilerRetryPrompt(role)
 	}
 	requestID := compilerRequestID(m.model, role, payload)
 	reasoning := document{"enabled": false}
@@ -146,7 +146,7 @@ func (m compilerModel) call(role string, payload document) (result document, err
 		}
 		if err != nil && len(receiptIDs) > 0 && m.repeats != nil {
 			m.repeats.Lock()
-			m.repeats.failed[requestID] = compilerRepeat{after: time.Now().Add(compilerRepeatGuard), reason: err.Error(), repairUnderstand: role == "understand" && malformed}
+			m.repeats.failed[requestID] = compilerRepeat{after: time.Now().Add(compilerRepeatGuard), reason: err.Error(), repair: malformed}
 			m.repeats.Unlock()
 		}
 	}()
@@ -211,6 +211,27 @@ func (m compilerModel) call(role string, payload document) (result document, err
 	}
 	return result, nil
 }
+
+// compilerRetryPrompt is the system prompt for the call that follows a
+// malformed answer from role: its own prompt, then what its answer must look
+// like, named from [compilerAnswers] so every role is told its own shape.
+func compilerRetryPrompt(role string) string {
+	prompt := compilerPrompts[role]
+	answer, ok := compilerAnswers[role]
+	if !ok {
+		return prompt
+	}
+	note := "\nYour previous answer did not match the response format. Answer again with one JSON object in exactly the shape given above, every field its stated type, with \"" + answer.key + "\" holding " + answer.holds
+	if answer.holds == "an array" {
+		note += " (empty when nothing qualifies)"
+	}
+	note += "."
+	if len(answer.also) > 0 {
+		note += " When included, \"" + strings.Join(answer.also, "\" and \"") + "\" are arrays too."
+	}
+	return prompt + note + " Use only references supplied in the input. Do not wrap the object in Markdown."
+}
+
 func mustJSON(value any) string { b, _ := json.Marshal(value); return string(b) }
 
 func compilerRequestID(model, role string, payload document) string {
@@ -262,7 +283,7 @@ func (m compilerModel) cached(role string, payload document) (result document, f
 		if waiting {
 			return nil, false, false, fmt.Errorf("knowledge retry paused: %s", retry.reason)
 		}
-		return nil, false, retry.repairUnderstand, nil
+		return nil, false, retry.repair, nil
 	}
 	return nil, false, false, nil
 }

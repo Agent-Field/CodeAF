@@ -7,6 +7,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 )
 
@@ -61,25 +62,29 @@ func TestTheOwnerReapprovesALegacyAccept(t *testing.T) {
 	}
 }
 
-func TestOwnerCanResolveUnprovenClaimAcceptedByManager(t *testing.T) {
+func TestApprovalHonorsExplicitManagerAcceptanceOfUnshownProof(t *testing.T) {
 	f := newV2Jobs(t)
 	job := legacyAcceptedJob()
-	proof := &job.Stream.Phases[1]
-	proof.At = now
-	factory.AcceptStep(proof, "could not verify on the finished checkout", factory.AcceptedByManager, now)
 	it := f.create(t, job)
 	f.person = "sam"
 	f.post(t, it, "approve", `{"commit":"abc"}`, 409)
-	f.post(t, it, "reapprove", `{"step":"proof"}`, 200)
+	if err := f.st.Update(it.ID, func(j *factory.Item) error {
+		proof := &j.Stream.Phases[1]
+		proof.At = now
+		factory.AcceptStep(proof, "could not verify on the finished checkout", factory.AcceptedByManager, now)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	got, err := f.st.Get(it.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(factory.FailingFindings(got)) != 0 {
-		t.Fatalf("claims still block approval after owner accepted proof: %+v", factory.FailingFindings(got))
+	if err := run.ApprovalRefused(&got, false); err != nil {
+		t.Fatalf("manager-accepted proof blocked approval: %v", err)
 	}
-	if body := factory.PublishBody(got, ""); !strings.Contains(body, "Unproven claim accepted by the owner: no secret is committed") {
-		t.Fatalf("pull request body did not list the unproven claim: %s", body)
+	if body := factory.PublishBody(got, ""); !strings.Contains(body, "Unproven claim accepted by the manager: no secret is committed") {
+		t.Fatalf("pull request body did not list the unproven claim and its decision: %s", body)
 	}
 }
 

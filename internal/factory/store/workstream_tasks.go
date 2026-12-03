@@ -32,7 +32,7 @@ import (
 // a tick and the tasks it releases, or a move and the waits it cuts, land
 // together or not at all.
 
-const workstreamTasksSchema = afiTurnEffectsSchema + `
+const workstreamTasksSchema = afiTurnEffectsSchema + taskPlaceTransferSchema + `
 CREATE TABLE IF NOT EXISTS task_deletions (ws TEXT NOT NULL, id TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY(ws,id));
 CREATE TABLE IF NOT EXISTS tasks (
 	ws  TEXT NOT NULL,

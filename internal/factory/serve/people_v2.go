@@ -112,6 +112,10 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 	operator := h.operatorLogin(r)
 	members := h.memberList()
 	known := map[string]bool{}
+	var roles map[string]factory.PersonRole
+	if h.config.Store != nil {
+		roles, _ = h.config.Store.PersonRoles()
+	}
 	for _, member := range members {
 		known[member.Handle] = true
 	}
@@ -157,7 +161,7 @@ func (h *Handler) peopleDirectory(w http.ResponseWriter, r *http.Request) {
 		} else if member.Kind == "" {
 			member.Kind = signInGitHub
 		}
-		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: "member", You: member.Handle == caller,
+		p := api.Person{Factory: h.factory, Handle: member.Handle, Login: member.Handle, Kind: member.Kind, Role: memberRole(roles, member.Handle), You: member.Handle == caller,
 			Operator: member.Handle == operator, Status: personStatus(member.LastSeen, h.now()), Owns: []api.Ownership{}, Machines: []api.Machine{}}
 		p.Name, p.AvatarURL = member.Name, member.AvatarURL
 		h.addPersonLocalTime(&p, zones[member.Handle].TimeZone, now)
@@ -330,6 +334,9 @@ func (h *Handler) revokePerson(handle string, leaving bool) error {
 		return err
 	}
 	if leaving && h.config.Store != nil {
+		if err := h.config.Store.ClearPersonRole(handle); err != nil {
+			return err
+		}
 		if err := h.config.Store.DisableBotsOf(handle, store.ErrBotDisabled.Error(), h.now()); err != nil {
 			return err
 		}

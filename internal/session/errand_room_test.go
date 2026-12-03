@@ -7,19 +7,16 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 )
 
-// AN ERRAND MAY ASK FOR THE ROOM IT NEEDS: a reasoning model spent 5120 tokens
-// thinking on a repository's notes and had nothing left to answer with, while
-// the caller had asked for 8192 and been held to 4096.
-func TestAnErrandGetsTheOutputBoundItAskedFor(t *testing.T) {
-	ask := errandAsk("repo_notes")
-	ask.MaxTokens = 8192
-	got, err := ask.Normalize()
-	if err != nil || got.MaxTokens != 8192 {
-		t.Fatalf("max tokens = %d, err %v, want 8192", got.MaxTokens, err)
-	}
-	ask.MaxTokens = 8193
-	if got, _ := ask.Normalize(); got.MaxTokens != 8192 {
-		t.Fatalf("the bound did not hold: %d", got.MaxTokens)
+// AN ERRAND HAS THE MODEL'S OWN ROOM (N3): a reasoning model spent 5120
+// tokens thinking on a repository's notes and had nothing left to answer with.
+// No caller's bound survives Normalize, so none can starve an answer again.
+func TestAnErrandKeepsNoCallersOutputBound(t *testing.T) {
+	for _, bound := range []int{1, 1024, 8192, 1 << 20} {
+		ask := errandAsk("repo_notes")
+		ask.MaxTokens = bound
+		if got, err := ask.Normalize(); err != nil || got.MaxTokens != 0 {
+			t.Fatalf("bound %d became %d, err %v", bound, got.MaxTokens, err)
+		}
 	}
 }
 

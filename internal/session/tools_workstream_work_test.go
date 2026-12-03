@@ -230,8 +230,31 @@ func TestTaskUpdateCarriesAPersonalViewersReversibleEdits(t *testing.T) {
 	if !strings.Contains(def.Description, "On a Personal workstream you also change a task the person does, as them") {
 		t.Error("ws_task_update does not say Afi may edit a person's task on a Personal workstream")
 	}
-	if !strings.Contains(def.Description, "Its state and who does it are their own presses, never yours") {
-		t.Error("ws_task_update does not keep state and the doer for the person")
+	// RESHAPING A PLAN (dogfood t-8iws): who does a task that has not started, and its place in its group, are
+	// changed from the conversation as the person; whether it runs stays their own press.
+	if !strings.Contains(def.Description, "Its state is their own press, never yours: you may change who does a task that has not started") {
+		t.Error("ws_task_update does not keep state for the person while letting Afi change the doer of a task not started")
+	}
+	if strings.Contains(def.Description, "who does it are their own presses") {
+		t.Error("ws_task_update still denies changing who does a task that has not started")
+	}
+	var raw struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(def.InputSchema, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw.Properties["done_by"]) != WorkstreamDoneBySchema {
+		t.Errorf("ws_task_update's done_by is %s, not the one doer grammar", raw.Properties["done_by"])
+	}
+	// ONE DOER WORD WITH THE DESK'S PICKER (t-7csv): a saved role and the Factory in a repo are agents until Start.
+	for _, word := range []string{"agent:role:<id>", "agent:factory:<owner/name>"} {
+		if !strings.Contains(WorkstreamDoneBySchema, word) {
+			t.Errorf("the doer word does not offer %s", word)
+		}
+	}
+	if !strings.Contains(string(raw.Properties["after"]), "same group") {
+		t.Errorf("ws_task_update has no after to reorder a task within its group: %s", raw.Properties["after"])
 	}
 	if !strings.Contains(schema.Properties["checklist"].Description, "keeps its tick") {
 		t.Error("ws_task_update's checklist does not say a line with an id keeps its tick")

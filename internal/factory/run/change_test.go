@@ -225,3 +225,33 @@ func TestAWriteThatLeavesTheCheckoutUnchangedIsNotDone(t *testing.T) {
 		t.Fatalf("plan = %s, write = %s", plan.State, w.State)
 	}
 }
+
+// Owner N21: a file a step created but never added is in the change's list and its counts, so its lines are in the
+// recorded patch too: the job page opens each changed file's own diff from that patch. A binary file stays out.
+func TestPatchHoldsUntrackedNewFiles(t *testing.T) {
+	dir := gitRig(t)
+	base, err := changeBase(dir, factory.Item{Kind: factory.KindIssue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src", "main.ts"), []byte("const a = 1;\nconst b = 2;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "blob"), []byte("\x00\x01"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	change, err := readChange(dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "diff --git a/src/main.ts b/src/main.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/main.ts\n@@ -0,0 +1,2 @@\n+const a = 1;\n+const b = 2;\n\\ No newline at end of file\n"
+	if !strings.Contains(change.Patch, want) {
+		t.Fatalf("patch = %q; want it to hold %q", change.Patch, want)
+	}
+	if strings.Contains(change.Patch, "blob") {
+		t.Fatalf("a binary file's bytes are not a text diff: %q", change.Patch)
+	}
+}

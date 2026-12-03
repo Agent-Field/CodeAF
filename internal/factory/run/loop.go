@@ -33,6 +33,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -101,9 +102,10 @@ type floorLoop struct {
 
 // loopCtl is one item's controls, reached by the doors.
 type loopCtl struct {
-	id     int
-	ctx    context.Context
-	cancel context.CancelFunc
+	processMarker string
+	id            int
+	ctx           context.Context
+	cancel        context.CancelFunc
 	// cause cancels ctx with why; a person's Stop cancels it with
 	// [factory.ErrPersonStopped] first ([StoppedHere]), and every other end
 	// (a withdrawn lease, the engine closing) with none.
@@ -625,6 +627,8 @@ func (lp *floorLoop) drive(c *loopCtl) {
 	if !lp.admitBench(c) {
 		return
 	}
+	c.processMarker = processgroup.NewMarker()
+	defer processgroup.ReapMarked(processgroup.JobMarkerEnv, c.processMarker)
 	if c.reverify {
 		lp.reverifyRun(c)
 		return
@@ -1291,6 +1295,12 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 		if job.Progress != nil {
 			job.Progress(followProgressStart(job))
 		}
+		// A PROOF ROUND KNOWS WHAT IT STARTED FROM, so one that changed
+		// nothing and got no further is not run again ([factory.ProofStall]).
+		startKey := ""
+		if factory.ProofLoops(st) && round > 1 {
+			startKey = lp.checkoutNow(job.Item)
+		}
 		var res factory.StageResult
 		var again bool
 		var err error
@@ -1516,7 +1526,14 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			c.carry = res.Chat
 			lp.mu.Unlock()
 		}
-		if round >= limit || sameFailedChecks {
+		// ANOTHER AUTOMATIC ROUND IS SPENT ONLY WHERE IT CAN GET FURTHER AND
+		// THE JOB'S BUDGET HOLDS IT (t-c14c): otherwise the person is asked
+		// now, the question the end of the rounds asks, with why it came early.
+		stall := ""
+		if round < limit && !sameFailedChecks && verificationReason(res) == "" {
+			stall = lp.rerunStall(c, st, i, round, before, res, startKey)
+		}
+		if round >= limit || sameFailedChecks || stall != "" {
 			back := false
 			if cur, getErr := lp.r.opts.Store.Get(c.id); getErr == nil && cur.Stream != nil {
 				back = factory.PreviousWork(cur.Stream.Phases, i) >= 0
@@ -1524,6 +1541,9 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			note, why := stepShort(name, st, round, res)
 			if sameFailedChecks {
 				note, why = name+" is waiting because the same checks failed on the unchanged checkout", "see the step results for the failed checks"
+			}
+			if stall != "" {
+				why = strings.TrimPrefix(why+"; "+stall, "; ")
 			}
 			q := note
 			if why != "" {
@@ -1587,9 +1607,63 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 				return lp.checkBack(c, i, prev, round, checkFailure(st, res))
 			}
 		}
-		lp.say(c, "fail", fmt.Sprintf("%s %d/%d: %s · going again", name, round, limit, shortfall(res)))
+		lp.say(c, "fail", fmt.Sprintf("%s %d/%d: %s · going again", name, round, limit, shortfall(res))+lp.rerunPrice(c, i))
 		round++
 	}
+}
+
+// rerunStall is why a proof step's next automatic round is not run but asked
+// about, "" when it runs: the round could not get further
+// ([factory.ProofStall]), or its price, the round just ended's
+// ([factory.RerunQuote]), would take the job past its budget.
+func (lp *floorLoop) rerunStall(c *loopCtl, st factory.Stage, i, round int, before factory.Phase, res factory.StageResult, startKey string) string {
+	if !factory.ProofLoops(st) {
+		return ""
+	}
+	var prev *factory.StageResult
+	if round > 1 {
+		prev = before.Result
+	}
+	it := lp.itemNow(c)
+	unchanged := startKey != "" && startKey == lp.checkoutNow(it)
+	if why := factory.ProofStall(st, prev, res, unchanged); why != "" {
+		return why
+	}
+	if usd, _, ok := nextRoundQuote(it, i); ok && it.Cap > 0 && factory.JobLifetimeSpent(it)+usd > it.Cap {
+		return "another round ≈ " + loopUSD(usd) + " would pass the " + loopUSD(it.Cap) + " budget"
+	}
+	return ""
+}
+
+// rerunPrice is the price of the step's next round as the going-again line
+// says it before that round runs, ` ≈ $0.05, up to 2 more`; "" when its last
+// round was not priced.
+func (lp *floorLoop) rerunPrice(c *loopCtl, i int) string {
+	usd, left, ok := nextRoundQuote(lp.itemNow(c), i)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(" ≈ %s, up to %d more", loopUSD(usd), left)
+}
+
+// nextRoundQuote is [factory.RerunQuote] for step i of it at the moment its
+// round has ended: the phase still says running, and the quote is for the
+// round after the one it names.
+func nextRoundQuote(it factory.Item, i int) (usd float64, left int, ok bool) {
+	if it.Stream == nil || i < 0 || i >= len(it.Stream.Phases) {
+		return 0, 0, false
+	}
+	ph := it.Stream.Phases[i]
+	ph.State = factory.PhaseWaiting
+	usd, _, left, ok = factory.RerunQuote(ph)
+	return usd, left, ok
+}
+
+// itemNow is the job as the store holds it now; the zero item when it cannot
+// be read.
+func (lp *floorLoop) itemNow(c *loopCtl) factory.Item {
+	it, _ := lp.r.opts.Store.Get(c.id)
+	return it
 }
 
 // chatBefore is the finished conversation step a failing check at i sends
@@ -1673,13 +1747,21 @@ func stepShort(name string, st factory.Stage, round int, res factory.StageResult
 		}
 		return note, shortfall(res)
 	}
+	why = personShortfall(res)
+	// A PROOF THAT FELL SHORT NAMES WHAT IT DID NOT SHOW (t-487o): "6 of 7
+	// claims shown" left the person reading the job's JSON for the seventh.
+	if until == factory.UntilProven {
+		if unshown := factory.NotShownWords(res.Claims); unshown != "" {
+			why += ". " + unshown
+		}
+	}
 	if st.Max > 1 {
-		return fmt.Sprintf("%s is not %s after %s", name, until, roundsWord(round)), personShortfall(res)
+		return fmt.Sprintf("%s is not %s after %s", name, until, roundsWord(round)), why
 	}
 	if until == factory.UntilDone && !res.Done {
 		return name + " did not finish", firstLine(res.Output)
 	}
-	return name + " is not " + until, personShortfall(res)
+	return name + " is not " + until, why
 }
 
 // personShortfall is [shortfall] as the person's question says it. A CHECK
@@ -2055,6 +2137,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 	return Job{
 		BeforeWrite:     func(ctx context.Context) error { return lp.r.publishBoundary(ctx, c.id) },
 		Lifetime:        c.ctx,
+		ProcessMarker:   c.processMarker,
 		PendingSpend:    c.pendingSpend,
 		Item:            it,
 		Stage:           st,
@@ -2084,7 +2167,11 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		Checks:       lp.checksProgress(c, i, round),
 		Spend:        lp.spender(c, st.Name, round),
 		Ask: func(ctx context.Context, q factory.Asked) (string, error) {
-			return lp.inbox(ctx, c, i, stageLabel(st), q)
+			said, err := lp.inbox(ctx, c, i, stageLabel(st), q)
+			if err != nil {
+				return said, err
+			}
+			return lp.answerActs(c, it, dir, said), nil
 		},
 	}
 }

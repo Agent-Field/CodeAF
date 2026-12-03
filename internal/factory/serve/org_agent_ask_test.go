@@ -42,7 +42,7 @@ func TestAnAskFromACanvasGoesToThePersonsChatWithTheAgent(t *testing.T) {
 	o.settle()
 	var space api.MySpace
 	o.do(t, "santosh", "GET", "/v1/myspace", -1, nil, 200, &space)
-	if asked.Workstream != space.Workstream.ID || !chatIDPattern.MatchString(asked.Chat) || !strings.HasPrefix(asked.Turn, "turn_") || asked.Agent != (api.AgentRef{ID: writer.ID, Name: "Brand voice"}) {
+	if asked.Workstream != space.Workstream.ID || !chatIDPattern.MatchString(asked.Chat) || !strings.HasPrefix(asked.Turn, "turn_") || asked.Agent != (api.AgentRef{ID: writer.ID, Name: "Brand voice", Handle: "brand-voice"}) {
 		t.Fatalf("asked = %+v", asked)
 	}
 	if len(turns) != 1 || turns[0].Asker != "santosh" || !turns[0].Space || turns[0].Agent == nil || turns[0].Agent.ID != writer.ID {

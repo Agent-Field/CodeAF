@@ -497,9 +497,17 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			Kind       string `json:"kind"`
 			// Files are what the question is about, by id from ws_files.
 			Files []string `json:"files"`
+			// Quote is the words it came from and where they were said; the
+			// store checks it as every Ask's (factory checkAsk).
+			Quote *factory.TaskAskQuote `json:"quote"`
 		} `json:"ask"`
 		WaitingOn *[]string `json:"waiting_on"`
 		Due       *string   `json:"due"`
+		// DoneBy and After are who does a task not started and its place in
+		// its group (session's ws_task_update). The desk's Personal door
+		// answers them; this door refuses them in plain words.
+		DoneBy *string `json:"done_by"`
+		After  *string `json:"after"`
 		// The brief's fields, each on its own: what is sent replaces that part
 		// of the brief and the rest stays (ws_task_create writes one whole).
 		Goal        *string                   `json:"goal"`
@@ -509,16 +517,22 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		Constraints *[]string                 `json:"constraints"`
 		// Checklist replaces the whole checklist; a line with an id keeps its
 		// tick, every line with none is new.
-		Checklist   *[]factory.TaskCheckItem `json:"checklist"`
-		RequestNote string                   `json:"request_note"`
-		Decision    string                   `json:"decision"`
-		Assumed     []string                 `json:"assumed"`
-		CheckDone   []string                 `json:"checklist_done"`
-		CheckUndone []string                 `json:"checklist_undone"`
-		Handoff     *string                  `json:"handoff"`
+		Checklist *[]struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		} `json:"checklist"`
+		RequestNote string   `json:"request_note"`
+		Decision    string   `json:"decision"`
+		Assumed     []string `json:"assumed"`
+		CheckDone   []string `json:"checklist_done"`
+		CheckUndone []string `json:"checklist_undone"`
+		Handoff     *string  `json:"handoff"`
 	}
 	if err := agentArgs(args, &a); err != nil {
 		return nil, err
+	}
+	if a.DoneBy != nil || a.After != nil {
+		return nil, errors.New("who does a task and its place in its group are changed in Tasks here, not from a conversation: say what to change, and the person changes it in Tasks")
 	}
 	decidedLine := ""
 	id := strings.TrimSpace(a.Task)
@@ -687,6 +701,12 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			askFiles = append(askFiles, id)
 		}
 		ask := factory.TaskAsk{Title: title, Detail: cutRunes(strings.TrimSpace(a.Ask.Detail), 1000), Options: options, Kind: factory.AskKind(a.Ask.Kind), Reversible: a.Ask.Reversible, Files: askFiles}
+		if q := a.Ask.Quote; q != nil {
+			// Trimmed here so a stray space is not refused; the store drops
+			// one with no words and refuses one past its bounds.
+			ask.Quote = &factory.TaskAskQuote{Text: strings.TrimSpace(q.Text), Kind: strings.TrimSpace(q.Kind), By: strings.TrimSpace(q.By),
+				ID: strings.TrimSpace(q.ID), Name: strings.TrimSpace(q.Name), At: strings.TrimSpace(q.At)}
+		}
 		// AN ANSWER THAT NEEDS THE PERSON'S WORDS IS NEVER ONE CLICK (live
 		// test 2026-11-23 #37): no rule decides an Ask holding one for them,
 		// and no door treats it as quick (factory.NeedsWords). It keeps the
@@ -766,7 +786,18 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		if len(*a.Checklist) > factory.TaskChecklistMost {
 			return nil, fmt.Errorf("invalid arguments: a checklist has at most %d lines", factory.TaskChecklistMost)
 		}
-		p["checklist"] = *a.Checklist
+		// A LINE WITH AN ID KEEPS ITS TICK, and who ticked it: the tool sends
+		// only id and text, so the tick comes from the line as it is. The
+		// store replaces the list whole, then applies any ticks sent beside.
+		list := make([]factory.TaskCheckItem, 0, len(*a.Checklist))
+		for _, l := range *a.Checklist {
+			line := factory.TaskCheckItem{ID: strings.TrimSpace(l.ID), Text: l.Text}
+			if i := slices.IndexFunc(t.Checklist, func(c factory.TaskCheckItem) bool { return line.ID != "" && c.ID == line.ID }); i >= 0 {
+				line.Done, line.Who = t.Checklist[i].Done, t.Checklist[i].Who
+			}
+			list = append(list, line)
+		}
+		p["checklist"] = list
 	}
 	if len(a.Assumed) > 0 {
 		if len(a.Assumed) > 10+len(nonEmptyStrings(decidedLine)) {

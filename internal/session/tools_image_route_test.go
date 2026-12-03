@@ -163,3 +163,14 @@ func TestATaskNodeAsksAboutTheConversationsFolder(t *testing.T) {
 		t.Fatalf("asked about %q", asked)
 	}
 }
+
+func TestAPictureMakerWithoutBatchSupportRefusesBeforeSpend(t *testing.T) {
+	painter := routedPainter(t, nil)
+	agent := routedAgent(t, painter, func(config.PictureAsk) config.PictureRoute {
+		return config.PictureRoute{Model: "krea/turbo", Scope: config.PictureScopeEverywhere, MaxPictures: 1}
+	})
+	out, failed := runRouted(t, agent, `{"prompt":"a lighthouse","n":4}`)
+	if !failed || !strings.Contains(out, "one picture per request") || len(painter.asked) != 0 {
+		t.Fatalf("result = %q, failed = %v, provider requests = %v", out, failed, painter.asked)
+	}
+}

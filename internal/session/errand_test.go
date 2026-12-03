@@ -23,12 +23,12 @@ func errandAsk(purpose string) ErrandAsk {
 }
 
 // An errand is the caller's own prompt on the agent's metered door: one call,
-// no tools, a bounded output, the caller's system text first, charged to the
+// no tools, no output bound whatever the caller asked (N3), the caller's system text first, charged to the
 // agent's job budget once, and never a turn.
 func TestAnErrandIsOneMeteredToolLessCallWithTheCallersPrompt(t *testing.T) {
 	budget := &liveBudgetStub{cap: 1}
 	c := &replyCompleter{answer: func(_ context.Context, msgs []ai.Message, req ai.Request) (*ai.Response, error) {
-		if len(req.Tools) != 0 || req.MaxTokens == nil || *req.MaxTokens != 300 {
+		if len(req.Tools) != 0 || req.MaxTokens != nil {
 			t.Errorf("errand used tools or the wrong output bound: tools=%d max=%v", len(req.Tools), req.MaxTokens)
 		}
 		if req.ResponseFormat == nil || req.ResponseFormat.Type != "json_object" {
@@ -236,14 +236,14 @@ func TestAnErrandStopsWithTheBudgetAndTheConversation(t *testing.T) {
 }
 
 func TestAnErrandAnswersTheDeadlineAsAReason(t *testing.T) {
+	defer func(was time.Duration) { errandStall = was }(errandStall)
+	errandStall = 30 * time.Millisecond
 	c := &replyCompleter{answer: func(ctx context.Context, _ []ai.Message, _ ai.Request) (*ai.Response, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}}
 	a, _ := newTestAgent(t, c, func(cfg *Config) { cfg.OneModel = true })
-	ask := errandAsk("pp")
-	ask.Deadline = ErrandMinDeadline
-	got, err := a.RunErrand(t.Context(), ask)
+	got, err := a.RunErrand(t.Context(), errandAsk("pp"))
 	if err != nil || got.Reason != ErrandDeadline {
 		t.Fatalf("deadline: %+v %v", got, err)
 	}

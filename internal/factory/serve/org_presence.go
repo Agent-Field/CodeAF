@@ -50,6 +50,7 @@ type presenceKey struct {
 type presenceRow struct {
 	part    string
 	editing bool
+	afi     api.PresenceAfi
 	seen    time.Time
 }
 
@@ -69,6 +70,9 @@ type presenceBody struct {
 	// Client tells one window from another, so a person with the same item
 	// open twice is two rows, not one row flipping between parts.
 	Client string `json:"client,omitempty"`
+	// Afi is the person's own Afi drafting on a frame, kept with the row for
+	// the same TTL; absent or null on a beat clears it.
+	Afi *api.PresenceAfi `json:"afi,omitempty"`
 }
 
 // presenceWordMost bounds an id, a part or a client name.
@@ -106,6 +110,14 @@ func (h *Handler) presence(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "item.id is required")
 		return
 	}
+	var afi api.PresenceAfi
+	if body.Afi != nil && !body.Left {
+		afi = api.PresenceAfi{State: strings.TrimSpace(body.Afi.State), Frame: strings.TrimSpace(body.Afi.Frame)}
+		if afi.State != api.PresenceAfiDrafting || len(afi.Frame) > presenceWordMost || strings.ContainsAny(afi.Frame, "\x00\n\r") {
+			h.fail(w, http.StatusUnprocessableEntity, `afi is {state: "drafting", frame} with frame one line of at most 200 characters ("" for the whole item), or null`)
+			return
+		}
+	}
 	who := h.orgActor(r)
 	if who == "" {
 		h.fail(w, http.StatusForbidden, "presence needs a signed-in person")
@@ -120,7 +132,7 @@ func (h *Handler) presence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := presenceKey{kind: body.Item.Kind, id: body.Item.ID, handle: who, client: body.Client}
-	here := h.beatPresence(key, presenceRow{part: body.Part, editing: body.Editing && !body.Left, seen: h.clock()}, body.Left)
+	here := h.beatPresence(key, presenceRow{part: body.Part, editing: body.Editing && !body.Left, afi: afi, seen: h.clock()}, body.Left)
 	h.write(w, http.StatusOK, api.Presence{Item: body.Item, Here: here})
 }
 
@@ -238,19 +250,27 @@ func (h *Handler) closePresence() {
 }
 
 // hereOn is who is on one item, by handle then part, with two windows of one
-// person on the same part folded into one row (editing if either is).
+// person on the same part folded into one row (editing if either is, and
+// either's Afi drafting).
 func hereOn(rows map[presenceKey]presenceRow, kind, id string) []api.PresenceHere {
-	folded := map[[2]string]bool{}
+	folded := map[[2]string]api.PresenceHere{}
 	for k, row := range rows {
 		if k.kind != kind || k.id != id {
 			continue
 		}
 		at := [2]string{k.handle, row.part}
-		folded[at] = folded[at] || row.editing
+		f := folded[at]
+		f.Handle, f.Part, f.Editing = at[0], at[1], f.Editing || row.editing
+		// Either window's Afi drafting is the person's; the lesser frame,
+		// so the row does not flip between two windows' beats.
+		if row.afi != (api.PresenceAfi{}) && (f.Afi == (api.PresenceAfi{}) || row.afi.Frame < f.Afi.Frame) {
+			f.Afi = row.afi
+		}
+		folded[at] = f
 	}
 	out := make([]api.PresenceHere, 0, len(folded))
-	for at, editing := range folded {
-		out = append(out, api.PresenceHere{Handle: at[0], Part: at[1], Editing: editing})
+	for _, f := range folded {
+		out = append(out, f)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Handle != out[j].Handle {

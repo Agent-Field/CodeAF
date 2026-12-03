@@ -1892,6 +1892,8 @@ server's own computer, and names its handle unless its session does; with it on,
 nothing changes. A bot token is refused there.
 
 Hello `org_agent_uses` adds `uses` and `used_at` to each `factory.org_agents` row.
+
+Hello `org_agent.handle` adds `handle` to an organization's agent wherever it is listed (`factory.org_agents`, `org.agents.reachable`, a workstream's agents, a chat's agent): lowercase, unique among the organization's agents and set once, so a rename keeps it. Agents kept before it existed get one from their name, oldest first, with `-2`, `-3`… telling apart two with the same name. A member's handle is the one `factory.members` already returns.
 `uses` counts the chats anyone started with that agent (`factory.org_workstream_chat_new`
 with `agent`), absent at zero; the desk draws it as "212×". `used_at` is when the caller
 last started one, absent if they never did; it is never another person's, and the desk
@@ -2687,6 +2689,13 @@ editing starting or stopping, a leaving or a silence), relayed as the event
 ```json
 {"event":"factory.org_presence","seq":813,"data":{"connection":"fc_acme","item":{"kind":"workstream","id":"ws_01JD…"},"here":[{"handle":"santosh","part":"pg_retry","editing":true}]}}
 ```
+
+With hello `org_presence.afi` a beat may also carry `afi: {state: "drafting", frame}`
+while the person's own Afi drafts on that frame (`""` for the whole item; a sheet has no relayed document
+awareness to say so). Their row in the answer and the event then carries the same
+`afi`, kept for the same 30 s; a beat without it, or with `afi: null`, clears it,
+and a change is published like any other. Only the state and the frame travel,
+never the ask or the suggestion. A desk that never sends it never sees the field.
 
 Presence is not kept: a restarted server knows nobody until the next beat. Carets
 inside a document are not presence; they travel with that document's awareness.
@@ -6092,7 +6101,7 @@ The hello carries features `agents.errand` and `agents.errand.models` and an
 `errand` object with the limits: `{v, roles[], model, efforts[], json,
 json_schema, images, max_input_bytes, max_messages, max_schema_bytes,
 max_cache_key, max_tokens, default_tokens, default_deadline_ms,
-max_deadline_ms}`. Read the limits from there, never from this page. `images` is
+max_deadline_ms, stall_ms}`. Read the limits from there, never from this page. `images` is
 false in v1; image parts will be added behind it.
 
 Request (`v` is 1; absent means 1; a higher `v` is `bad_params`; unknown fields
@@ -6113,10 +6122,19 @@ are ignored):
 - Output: text by default; `json: true` asks for one JSON object and
   `json_schema` (an object, at most `max_schema_bytes`) for one of that schema,
   sent unstrict, and dropped by the provider for a route that refuses it. The
-  engine checks only that the answer is one JSON object (a single code fence is
-  unwrapped); anything else is `reason: "invalid_json"`.
-- `max_tokens` (default `default_tokens`) and `deadline_ms` (default 10000) are
-  clamped into range, not refused. `cache` (at most `max_cache_key` bytes) reuses
+  engine checks that the answer is one JSON object (a single code fence is
+  unwrapped); one that does not parse gets one repair call guided by the
+  caller's schema, and only then is `reason: "invalid_json"`.
+- AN ERRAND IS NEVER SIZED. `max_tokens` and `deadline_ms` are accepted and
+  ignored (`max_tokens`/`default_tokens` read 0): the call carries no output
+  bound, so the answer has the model's own room, and money (the person's budget
+  or an approved estimate) is the only guard. An answer the model's limit cut
+  (finish `length`) is continued on the same model up to 3 times and stitched;
+  every call's usage is in `usage`. The wait follows progress: a call still
+  producing tokens is never cut; one with no progress for `stall_ms` (45000) is
+  asked once more, and a second stall is `reason: "deadline"`.
+  `default_deadline_ms`/`max_deadline_ms` are the errand's wall (30 minutes), a
+  backstop for a lost link; a client waits that long plus its own hop. `cache` (at most `max_cache_key` bytes) reuses
   the answer to an identical ask with the same key, `cached: true`; 32 answers
   per agent are kept, unusable answers included; a failure or refusal is not
   kept and is asked again.
@@ -6439,9 +6457,11 @@ Skipped checks stay unmeasured and the PR lists each reason and the person decis
 ### factory.job_accept_step
 
 Hello feature `factory.accept_step` advertises this person action. Params:
-`factory`, `job`, and `expect.version`. The result is `FactoryJobActed` with
-`action: "accept_step"` and the current job. The desk shows **Accept** on a
-stuck step only when `can.accept_step` is true.
+`factory`, `job`, and `expect.version`. With
+`factory.accept_step.question_id`, send the displayed `needs_you.question.id`
+as `question_id`. The result is `FactoryJobActed` with `action: "accept_step"`
+and the current job. The desk shows **Accept** on a stuck step only when
+`can.accept_step` is true.
 
 It is the answer `accept` to an `out_of_rounds` wait: the step counts as
 finished as it stands and the run goes on. The factory offers it only on a step

@@ -178,6 +178,11 @@ type OrgTaskParams struct {
 	Seen bool `json:"seen,omitempty"`
 }
 
+type orgTaskPlaceTransferParams struct {
+	OrgTaskParams
+	Transfer json.RawMessage `json:"transfer"`
+}
+
 // OrgTaskCreateParams is a new task: SPEC §2.2's TaskCreate beside ws.
 type OrgTaskCreateParams struct {
 	OrgConn
@@ -323,8 +328,11 @@ func withFactoryOrgTasksFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(Factory); !ok {
 		return hello
 	}
+	// The desk keeps Personal tasks locally even when the engine also connects to organizations.
+	hello = withFeature(hello, FeatureWorkstreamTaskArchivePersonal)
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgWorkstreamTasks)
+		hello = withFeature(hello, "org_task_place_transfer")
 		hello = withFeature(hello, api.FeatureWorkstreamTaskActivity)
 		hello = withFeature(hello, FeatureOrgWorkstreamTaskStart)
 		hello = withFeature(hello, FeatureOrgTaskStarts)
@@ -521,6 +529,10 @@ func init() {
 		return OrgRequest{Method: http.MethodPost, Path: path + "/comment/estimate", Body: api.TaskComment{
 			TaskNote: factory.TaskNote{Kind: p.Kind, Text: p.Text}, AgentChat: p.AgentChat, Model: p.Model,
 		}}, nil
+	})
+	methods["factory.org_task_place_transfer"] = orgMethod[orgTaskPlaceTransferParams, json.RawMessage]("factory.org_task_place_transfer", func(p orgTaskPlaceTransferParams) (OrgRequest, error) {
+		path, err := orgTaskPath(p.WS, p.ID)
+		return OrgRequest{Method: http.MethodPost, Path: path + "/place-transfer", Body: p.Transfer}, err
 	})
 	methods["factory.org_workstream_task_events"] = filled(orgMethod[OrgTaskParams, OrgTaskEvents]("factory.org_workstream_task_events", func(p OrgTaskParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

@@ -104,7 +104,7 @@ func factoryOrganizeSuggest(ctx context.Context, key, model, input string, price
 // factoryOrgLearnComplete is one priced call of the organization's learning
 // run (serve.Config.OrgLearnRun): the instructions lead the input.
 func factoryOrgLearnComplete(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, float64, error) {
-	if len(input) > factory.OrgLearnChunkBytes+4096 {
+	if len(input) > factory.OrgLearnChunkBytes+factory.OrgLearnInstructionBytes {
 		return "", 0, errors.New("org learning input is too large")
 	}
 	system, records, _ := strings.Cut(input, "\n\n")

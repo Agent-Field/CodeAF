@@ -33,6 +33,18 @@ import (
 // FeatureOrgInvites is the hello word for the methods above.
 const FeatureOrgInvites = "org_invites"
 
+// FeatureOrgPersonRoles is the hello word for factory.org_person_role: a
+// signed-in administrator names a member admin or member.
+const FeatureOrgPersonRoles = "org_person_roles"
+
+// OrgPersonRoleParams names one member and the role an administrator gives
+// them: "admin" or "member".
+type OrgPersonRoleParams struct {
+	OrgConn
+	Handle string `json:"handle"`
+	Role   string `json:"role"`
+}
+
 // OrgInviteNewParams is Invite someone: an email or at least a name, a team
 // id and workstream ids, all optional but the first.
 type OrgInviteNewParams struct {
@@ -64,6 +76,7 @@ type (
 	OrgInviteMade = json.RawMessage
 	OrgInviteGone = json.RawMessage
 	OrgWelcome    = json.RawMessage
+	OrgPersonRole = json.RawMessage
 )
 
 // FeatureOrgSessionOS advertises os on factory.org_my_sessions rows and
@@ -80,6 +93,7 @@ func withFactoryOrgInvitesFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgInviteCopy)
 		hello = withFeature(hello, FeatureOrgPersonSessions)
 		hello = withFeature(hello, FeatureOrgSessionOS)
+		hello = withFeature(hello, FeatureOrgPersonRoles)
 		hello = withFeature(hello, FeatureFactorySourceLog)
 		hello = withFeature(hello, FeatureOrgPersonSessionNetwork)
 	}
@@ -150,5 +164,16 @@ func init() {
 	})
 	methods["factory.org_welcome_seen"] = orgMethod[OrgConn, OrgInviteGone]("factory.org_welcome_seen", func(OrgConn) (OrgRequest, error) {
 		return OrgRequest{Method: http.MethodPost, Path: "/v1/me/welcome/seen"}, nil
+	})
+	methods["factory.org_person_role"] = orgMethod[OrgPersonRoleParams, OrgPersonRole]("factory.org_person_role", func(p OrgPersonRoleParams) (OrgRequest, error) {
+		handle, err := orgHandle(p.Handle)
+		if err != nil {
+			return OrgRequest{}, err
+		}
+		role := p.Role
+		if role != "admin" && role != "member" {
+			return OrgRequest{}, Errorf(CodeBadParams, "a member's role is admin or member")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: "/v1/people/" + url.PathEscape(handle) + "/role", Body: map[string]string{"role": role}}, nil
 	})
 }

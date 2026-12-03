@@ -417,8 +417,8 @@ func unresolvedChecks(notes []string) []string {
 // owner may take each as it stands themselves ([ReapproveStep]).
 
 // NeedsReapproval lists, in step order, the finished steps of a landed job
-// that hold an acceptance that is not the owner's: the main agent's, or a
-// legacy one ([LegacyAccepted]).
+// that hold a legacy acceptance or a manager acceptance outside a proof
+// step. Explicit manager acceptance on a proof step is already binding.
 func NeedsReapproval(it Item) []string {
 	if it.Stream == nil || it.State != StateLanded {
 		return nil
@@ -442,10 +442,9 @@ func LegacyAccepted(ph Phase) bool {
 }
 
 // legacyAcceptance says step i is finished, could be accepted, and holds an
-// acceptance that is not the owner's: a record that still holds
-// ([acceptanceOf]) naming the main agent or nobody, or, with no record at
-// all, its notes saying it was accepted. A record that no longer holds (the
-// step ran again) is none.
+// acceptance that requires a person to reapprove: a legacy record or note,
+// or a manager acceptance outside a proof step. An invalidated record does
+// not count.
 func legacyAcceptance(it Item, i int) bool {
 	ph := it.Stream.Phases[i]
 	if ph.State != PhaseDone || !AcceptableStep(it, i) {
@@ -453,7 +452,7 @@ func legacyAcceptance(it Item, i int) bool {
 	}
 	if ph.Accepted != nil {
 		a := acceptanceOf(ph)
-		return a != nil && a.By != AcceptedByOwner
+		return a != nil && a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))
 	}
 	return len(acceptedNotes(ph.Result.Notes)) > 0
 }
@@ -547,16 +546,24 @@ func ReapproveStep(it *Item, step, who string) error {
 // policy row is never accepted this way: the repository's own rules stay
 // hard.
 func FindingAccepted(it Item, kind string, cl Claim) bool {
-	if cl.OK || kind != OverrideProof || it.Stream == nil {
-		return false
+	return findingAcceptedBy(it, kind, cl) != ""
+}
+
+// findingAcceptedBy names the least privileged acceptance covering the claim.
+// The proof gate and publication use the same record, so a manager's decision
+// can never appear as the person's.
+func findingAcceptedBy(it Item, kind string, cl Claim) string {
+	if cl.OK || kind != OverrideProof || cl.Medium == "policy" || it.Stream == nil {
+		return ""
 	}
 	if cl.Medium == MediumAccepted {
-		// Carried as accepted from an earlier step ([CarryAccepted]), which
-		// holds only while the job's own record does ([CarriedHolds]).
-		return CarriedHolds(it, cl)
+		if CarriedHolds(it, cl) {
+			return AcceptedByOwner
+		}
+		return ""
 	}
 	key := ClaimKey(cl.Text)
-	accepted := false
+	by := ""
 	for _, ph := range it.Stream.Phases {
 		if ph.Result == nil {
 			continue
@@ -565,18 +572,25 @@ func FindingAccepted(it Item, kind string, cl Claim) bool {
 			if reported.OK || reported.Medium == "policy" || ClaimKey(reported.Text) != key {
 				continue
 			}
-			if ph.State != PhaseDone || !stepAccepted(ph) {
-				return false
+			a := acceptanceOf(ph)
+			if a == nil || (a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
+				return ""
 			}
-			accepted = true
+			if by == "" || a.By == AcceptedByManager {
+				by = a.By
+			}
 		}
 	}
-	return accepted
+	return by
 }
 
-// stepAccepted says the step holds the owner's acceptance
-// ([ownersAcceptanceOf]).
-func stepAccepted(ph Phase) bool { return ownersAcceptanceOf(ph) != nil }
+func acceptsUnshownProof(it Item, ph Phase) bool {
+	i := StageIndex(it.Stages, ph.Name)
+	return i >= 0 && it.Stages[i].Until == UntilProven && ph.Result != nil &&
+		slices.ContainsFunc(ph.Result.Claims, func(cl Claim) bool {
+			return !cl.OK && cl.Medium != "policy" && cl.Medium != MediumAccepted
+		})
+}
 
 // ── A FAILURE THE OWNER ACCEPTED IS CARRIED INTO LATER STEPS AS ACCEPTED ────
 //

@@ -978,6 +978,10 @@ type NeedsYou struct {
 	// Step is, on an approve_step wait, the step that is next and waits for
 	// the person to go on, by its label when it has one, else its name.
 	Step string `json:"step,omitempty"`
+	// UnshownClaims is, on an out_of_rounds wait, the text of each claim the
+	// stuck step's last round did not show, in its order; absent when it
+	// reported none unshown. The question's words name the first few.
+	UnshownClaims []string `json:"unshown_claims,omitempty"`
 }
 
 // NeedsQuestion is the ask on a needs-you kind that is a question.
@@ -1346,11 +1350,17 @@ type Step struct {
 	// finished, skipped or non-conversation step, and where this factory
 	// cannot know it. ONLY A READER'S JOB CARRIES IT: a worker's report never
 	// does, so an older factory never meets it.
-	RunsOn     *factory.ModelChoice `json:"runs_on,omitempty"`
-	Handle     string               `json:"handle,omitempty"` // desk
-	RunKind    string               `json:"run_kind,omitempty"`
-	InPipeline bool                 `json:"in_pipeline"`
-	InRun      bool                 `json:"in_run"`
+	RunsOn *factory.ModelChoice `json:"runs_on,omitempty"`
+	// Rerun prices the step's next automatic round before it runs
+	// ([factory.RerunQuote]): usd is what its last finished round cost, round
+	// the round it prices, and left how many more automatic rounds the step's
+	// bound allows, that one included (0: only a person's try again runs it). Absent on a step that does not loop, has not
+	// finished a round, or is done. ONLY A READER'S JOB CARRIES IT.
+	Rerun      *StepRerun `json:"rerun,omitempty"`
+	Handle     string     `json:"handle,omitempty"` // desk
+	RunKind    string     `json:"run_kind,omitempty"`
+	InPipeline bool       `json:"in_pipeline"`
+	InRun      bool       `json:"in_run"`
 	// Report is the step's whole last report (done, findings, claims, notes,
 	// output, exit), in the words a worker reports one with. ONLY THE WORKER'S
 	// PULL CARRIES IT ([WorkerJob]): the runner that takes a job on hands the
@@ -1404,6 +1414,13 @@ type Claim struct {
 	// Round is the round of the step that reported the claim, from 1. Absent
 	// on a claim recorded before rounds were kept. Hello factory.claim_round.
 	Round int `json:"round,omitempty"`
+}
+
+// StepRerun is the price of a step's next round, from its last one.
+type StepRerun struct {
+	USD   float64 `json:"usd"`
+	Round int     `json:"round"`
+	Left  int     `json:"left"`
 }
 
 // Evidence is what shows a claim, in its own medium.
