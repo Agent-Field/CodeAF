@@ -661,7 +661,10 @@ func (c *Clock) finish(run Run) {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
 		return
 	}
-	runDone(run)
+	// Listeners hear the run as the store recorded it: over, with its end.
+	if recorded, err := c.Store.Run(run.ID); err == nil {
+		runDone(recorded)
+	}
 }
 
 func (c *Clock) now() time.Time {

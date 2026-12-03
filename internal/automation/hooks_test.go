@@ -35,7 +35,8 @@ func TestOnRunDoneHearsARunThatEnds(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(heard) != 1 || heard[0].AutomationID != a.ID || heard[0].Outcome != OutcomeDone || heard[0].Line != "time to leave" {
+	if len(heard) != 1 || heard[0].AutomationID != a.ID || heard[0].Outcome != OutcomeDone || heard[0].Line != "time to leave" ||
+		heard[0].Phase != PhaseOver || heard[0].Finished.IsZero() {
 		t.Fatalf("heard %+v", heard)
 	}
 }
