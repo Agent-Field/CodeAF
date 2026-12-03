@@ -853,8 +853,12 @@ func (st *factoryMeterState) dropLocked(job int) {
 
 // ── THE READ SIDE ──────────────────────────────────────────────────────────
 
-// factoryViewer is who reads Factory spend: an admin (the operator or a named
-// administrator) reads all of it, anyone else only the jobs they started.
+// factoryViewer is who reads Factory spend: the operator reads all of it,
+// anyone else only the jobs they started. THE WHOLE ORGANIZATION'S SPEND IS
+// THE OPERATOR'S TO READ, here as in every other spending report
+// (orgSpendLedger, GET /v1/spend/repos and /v1/spend/models): a member named
+// an administrator names people's roles and reads no more money than any
+// other member, so one person never meets two answers about the same money.
 func (h *Handler) factoryViewer(w http.ResponseWriter, r *http.Request) (handle string, admin, ok bool) {
 	if h.config.Store == nil {
 		h.fail(w, http.StatusServiceUnavailable, factoryLimitCheck)
@@ -867,9 +871,6 @@ func (h *Handler) factoryViewer(w http.ResponseWriter, r *http.Request) (handle 
 	if handle = factory.NormalizeHandle(handle); err != nil || handle == "" {
 		h.fail(w, http.StatusUnauthorized, "Sign in to read Factory spend.")
 		return "", false, false
-	}
-	if h.isStoredAdmin(handle) {
-		return "", true, true
 	}
 	return handle, false, true
 }

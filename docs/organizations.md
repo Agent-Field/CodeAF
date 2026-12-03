@@ -191,7 +191,8 @@ To read Factory spend:
 - `GET /v1/factory/spend/jobs/{job}`: one job's quotes against what the provider billed.
 - `GET /v1/factory/spend/top`: the biggest spenders.
 
-The operator and named administrators read all of it. Everyone else reads only the jobs they started.
+The operator reads all of it. Everyone else, a member named an administrator included, reads only the jobs they
+started.
 [docs/design/factory-metering-wire.md](design/factory-metering-wire.md) has the fields.
 
 A solo factory, with no organization server, still calls its provider with its own key. That is the only Factory that

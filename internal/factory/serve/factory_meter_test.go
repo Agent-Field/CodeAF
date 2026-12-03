@@ -314,17 +314,34 @@ func TestAJobWithNoStarterIsRefusedInPlainWords(t *testing.T) {
 	}
 }
 
-// An organization admin who is not the operator also sees every job's spend.
-func TestAnAdminReadsEveryonesFactorySpend(t *testing.T) {
+// THE WHOLE ORGANIZATION'S FACTORY SPEND IS THE OPERATOR'S. A member named an
+// administrator reads the jobs they started and nobody else's, as in the
+// organization's other spending reports.
+func TestAnAdministratorReadsOnlyTheirOwnFactorySpend(t *testing.T) {
 	rg := newFactoryRig(t)
 	if _, err := rg.st.SetPersonRole("abir", "admin", "owner", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	a := rg.grant(t, api.FactoryModelGrant{Job: 1, Repo: "acme/api", StartedBy: "abir"})
 	m := rg.grant(t, api.FactoryModelGrant{Job: 2, Repo: "acme/web", StartedBy: "mia"})
+	rg.call(a.Token, 100)
 	rg.call(m.Token, 100)
-	var all api.FactorySpend
+	var mine api.FactorySpend
 	w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"?by=person", nil)
-	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil || all.Scope != "all" || len(all.Rows) != 1 || all.Rows[0].Key != "mia" {
-		t.Fatalf("admin's spend = %d %s", w.Code, w.Body)
+	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || mine.Scope != "mine" || len(mine.Rows) != 1 || mine.Rows[0].Key != "abir" {
+		t.Fatalf("an administrator's spend = %d %s", w.Code, w.Body)
+	}
+	if w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"/jobs/2", nil); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "acme/web") {
+		t.Fatalf("an administrator reading another person's job = %d %s", w.Code, w.Body)
+	}
+	var top api.FactoryTopSpend
+	w = rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"/top", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &top); err != nil || top.Scope != "mine" || len(top.People) != 1 || top.People[0].Key != "abir" {
+		t.Fatalf("an administrator's top spenders = %d %s", w.Code, w.Body)
+	}
+	var all api.FactorySpend
+	w = rg.send(rg.tokens["owner"], http.MethodGet, api.FactorySpendPath+"?by=person", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil || all.Scope != "all" || len(all.Rows) != 2 {
+		t.Fatalf("the operator's spend = %d %s", w.Code, w.Body)
 	}
 }
