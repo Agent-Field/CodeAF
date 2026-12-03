@@ -1250,6 +1250,7 @@ func (e *orchestrateExec) newChild(dir string, node orchestrate.Node) (*Agent, e
 		RolesSource:      parent.RolesSource,
 		// Beside the ladder it overrides, for task_run.go's reason.
 		OneModel:       parent.OneModel,
+		DefaultPinned:  parent.DefaultPinned,
 		SearchProvider: parent.SearchProvider,
 		SearchFetcher:  parent.SearchFetcher,
 		// The foreground-command handoff clock rides along for a task node's

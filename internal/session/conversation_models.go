@@ -91,7 +91,7 @@ func (a *Agent) setConversationModels(pair ConversationModels, mainNotice string
 	a.modelChanges.Lock()
 	defer a.modelChanges.Unlock()
 	a.mu.Lock()
-	if a.config.OneModel && pair.Fallback != "" {
+	if a.fallbackRefused() && pair.Fallback != "" {
 		// Preserve the hard launch restriction, rather than accepting a fallback
 		// that can never be used. The picker can explain this existing constraint.
 		a.mu.Unlock()
@@ -170,4 +170,10 @@ func (a *Agent) publishModelSwitch(n ModelSwitch) {
 	if hub != nil {
 		hub.send(Event{Kind: EventNotice, Text: n.Text, NoticeKind: "model_switch", ModelSwitch: &n})
 	}
+}
+
+// fallbackRefused is whether this conversation was launched with
+// `--one-model`, which refuses a fallback. A saved default pin does not.
+func (a *Agent) fallbackRefused() bool {
+	return a.config.OneModel && !a.config.DefaultPinned
 }

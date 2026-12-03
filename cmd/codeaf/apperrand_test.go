@@ -39,7 +39,9 @@ func TestAnErrandUsesOnlyAHeldConversationAndAServedModel(t *testing.T) {
 		t.Fatalf("unheld: %+v %v", got, err)
 	}
 	door := &appErrandDoor{fakeConversation: &fakeConversation{}}
-	b.locked(func() { b.agents["a"].live = &appLive{conn: &appConn{Conv: door, Release: func() {}}, box: appwire.NewOutbox(newAppRecorder())} })
+	b.locked(func() {
+		b.agents["a"].live = &appLive{conn: &appConn{Conv: door, Release: func() {}}, box: appwire.NewOutbox(newAppRecorder())}
+	})
 	if got, err := b.Errand(t.Context(), "a", ask); err != nil || got.Text != "ok" || door.calls != 1 {
 		t.Fatalf("held: %+v %v", got, err)
 	}

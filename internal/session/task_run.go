@@ -8078,6 +8078,7 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		// copies this beside it, for this reason: fork.go, orchestrate.go and
 		// task_audit.go.
 		OneModel:       parent.OneModel,
+		DefaultPinned:  parent.DefaultPinned,
 		SearchProvider: parent.SearchProvider,
 		SearchFetcher:  parent.SearchFetcher,
 		// The person's connected accounts travel too, for the reason the search

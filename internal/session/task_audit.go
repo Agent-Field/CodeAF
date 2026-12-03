@@ -3240,7 +3240,8 @@ func (a *Agent) newAuditAgent(dir string, node *TaskNode, door auditDoor, on str
 		pacing:      node.pacing,
 		RolesSource: parent.RolesSource,
 		// Beside the ladder it overrides, for task_run.go's reason.
-		OneModel: parent.OneModel,
+		OneModel:      parent.OneModel,
+		DefaultPinned: parent.DefaultPinned,
 	})
 	if err != nil {
 		return nil, err

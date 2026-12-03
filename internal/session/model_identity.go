@@ -167,7 +167,7 @@ func (a *Agent) automaticModelsChosen() *bool {
 	}
 }
 func (a *Agent) automaticModelsLockReason() string {
-	if a.config.OneModel {
+	if a.fallbackRefused() {
 		return "This conversation was launched with one-model; a fallback model is unavailable."
 	}
 	return ""

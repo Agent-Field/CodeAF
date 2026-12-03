@@ -97,7 +97,7 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
 		pair.Main = config.Model
-		if config.OneModel || pair.Fallback == pair.Main {
+		if (config.OneModel && !config.DefaultPinned) || pair.Fallback == pair.Main {
 			pair.Fallback = ""
 		}
 		config.ConversationModels = &pair
