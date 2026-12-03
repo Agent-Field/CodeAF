@@ -173,9 +173,9 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	}
 	ctx = provider.WithProviderOrder(ctx, providerOrder, true)
 	ctx = provider.WithMessageReasoning(ctx, reasoningOf(r.Messages))
-	// The answering provider rides the billing fact the funnel stamps on each attempt.
-	var answeredBy string
-	ctx = provider.WithBilling(ctx, func(b provider.Billed) { answeredBy = b.Billing.Provider })
+	// The machine that answered is the router's endpoint, as the funnel's served slot reads it.
+	served := &provider.ServedEndpoint{}
+	ctx = provider.WithServedEndpoint(ctx, served)
 	var heard reasoningHeard
 	ctx = provider.WithStreamObserver(ctx, heard.write)
 	res, err := c.complete(ctx, toAI(r.Messages), options...)
@@ -197,7 +197,7 @@ func (c *Client) Chat(ctx context.Context, tag string, r Request) (Message, erro
 	c.spent += cost
 	c.calls++
 	c.models[res.Model] = true
-	c.appendLocked("ledger.jsonl", map[string]any{"tag": tag, "model": res.Model, "provider": answeredBy, "cost": cost, "in": in, "out": out})
+	c.appendLocked("ledger.jsonl", map[string]any{"tag": tag, "model": res.Model, "provider": served.Name(), "cost": cost, "in": in, "out": out})
 	c.mu.Unlock()
 	m := fromAI(res.Choices[0].Message)
 	m.Reasoning = heard.snapshot(res.Model)
