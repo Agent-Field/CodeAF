@@ -717,6 +717,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_agent_cards_add` | `in.OrgAgentCardsAddParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_stop` | `in.OrgWorkstreamAgentStopParams` | `OrgWorkstreamAgent` |
 | `factory.org_create_local` | `in.OrgCreateLocalParams` | `OrgCreateLocalResult` |
+| `factory.org_recover_owner` | `{factory}` | `Empty` |
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
 | `factory.org_factory_attach` | `in.OrgFactoryAttachParams` | `OrgProfile` |
 | `factory.org_profile_set` | `in.OrgProfileSetParams` | `OrgProfile` |
@@ -802,6 +803,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task_answer` | `in.OrgTaskAnswerParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment` | `in.OrgTaskCommentParams` | `json.RawMessage` |
 | `factory.org_workstream_task_comment_estimate` | `in.OrgTaskCommentParams` | `TaskCommentEstimate` |
+| `factory.org_task_place_transfer` | `in.orgTaskPlaceTransferParams` | `json.RawMessage` |
 | `factory.org_workstream_task_events` | `in.OrgTaskParams` | `OrgTaskEvents` |
 | `factory.org_workstream_tasks_start_all` | `in.OrgTasksStartAllParams` | `OrgTasks` |
 | `factory.org_work` | `in.OrgConn` | `json.RawMessage` |
@@ -850,6 +852,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_welcome` | `in.OrgConn` | `json.RawMessage` |
 | `factory.org_welcome_seen` | `in.OrgConn` | `json.RawMessage` |
 | `factory.org_person_remove` | `in.OrgPersonParams` | `json.RawMessage` |
+| `factory.org_person_role` | `in.OrgPersonRoleParams` | `OrgPersonRole` |
 | `factory.org_workstream_page_comments` | `in.OrgPageCommentsParams` | `OrgPageComments` |
 | `factory.org_workstream_page_comment` | `in.OrgPageCommentParams` | `json.RawMessage` |
 | `factory.org_workstream_page_comment_reply` | `in.OrgPageCommentReplyParams` | `json.RawMessage` |
@@ -949,6 +952,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.local_start` | `in.FactoryLocalParams` | `FactoryLocalStatus` |
 | `factory.local_status` | `in.FactoryLocalParams` | `FactoryLocalStatus` |
 | `factory.agentfield_add_trigger` | `in.FactoryAgentFieldAddTriggerParams` | `FactoryAgentFieldAddedTrigger` |
+| `factory.agentfield_change_trigger` | `in.FactoryAgentFieldChangeTriggerParams` | `FactoryRef` |
 | `factory.agentfield_connect` | `in.FactoryAgentFieldConnectParams` | `FactoryAgentFieldStatus` |
 | `factory.agentfield_disconnect` | `in.FactoryRef` | `FactoryAgentFieldStatus` |
 | `factory.agentfield_sources` | `in.FactoryRef` | `FactoryAgentFieldSources` |
@@ -4944,6 +4948,7 @@ default, which asks first. `trust` `earning` is never set by an edit.
 |---|---|---|
 | `pictures.makers` | `in.PictureMakersParams` | `PictureMakers` |
 | `pictures.maker.set` | `in.PictureMakerSetParams` | `PictureMakers` |
+| `pictures.quote` | `in.PictureQuoteParams` | `PictureQuote` |
 
 The picture maker is the model that makes pictures, chosen at two reaches;
 an engine that serves it says `pictures.makers` in the hello.
