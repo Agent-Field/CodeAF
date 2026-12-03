@@ -615,6 +615,8 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgRoles)
 		hello = withFeature(hello, FeatureOrgAgentRunner)
 		hello = withFeature(hello, FeatureOrgAgentServer)
+		hello = withFeature(hello, FeatureOrgScope)
+		hello = withFeature(hello, FeatureOrgMyKeys)
 		hello = withFeature(hello, FeatureOrgWorkstreamNesting)
 		hello = withFeature(hello, FeatureOrgWorkstreamRules)
 		hello = withFeature(hello, FeatureOrgSetup)

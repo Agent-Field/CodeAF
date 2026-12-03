@@ -58,6 +58,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	if h.config.WorkstreamAgent != nil && h.config.WorkstreamAgentModel != nil {
 		out.Features = append(out.Features, api.FeatureWorkstreamAgentModel)
 	}
+	if h.config.Store != nil {
+		out.Features = append(out.Features, api.FeatureOrgScope)
+	}
 	h.write(w, http.StatusOK, out)
 }
 

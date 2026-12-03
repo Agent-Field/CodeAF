@@ -770,6 +770,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_readiness` | `in.OrgConn` | `OrgReadiness` |
 | `factory.org_key_set` | `in.OrgKeySetParams` | `OrgKey` |
 | `factory.org_key_delete` | `in.OrgKeyParams` | `Empty` |
+| `factory.org_scope` | `in.OrgConn` | `OrgScope` |
+| `factory.my_keys` | `in.OrgConn` | `MyKeys` |
+| `factory.my_key_set` | `in.MyKeySetParams` | `Empty` |
+| `factory.my_key_delete` | `in.MyKeyParams` | `Empty` |
 | `factory.org_workstream_agent` | `in.OrgWorkstreamAgentParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_send` | `in.OrgWorkstreamAgentSendParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_send_estimate` | `in.OrgWorkstreamAgentEstimateParams` | `AgentMessageEstimate` |
@@ -1630,6 +1634,17 @@ counts every computer enrolled on the server, by machine, those online and
 ready, and those online that need a model provider; it is absent on a server
 that keeps no runners. Anyone but the operator is refused (403), because it
 names every runner and the server's own GitHub identity.
+
+An engine whose hello carries `org_scope` answers `factory.org_scope` `GET /v1/org/scope`
+to any signed-in person: `{operator, model: {model?, effort?, runner, provider, payer},
+reach: {github?: {connected, login?}, repositories, git_hosts?}, personal_keys: {served,
+providers}}`. `payer` is `org` when the organization keeps a key for `provider` and `none`
+otherwise; `model` and `effort` are absent on a server that runs no agents; the GitHub
+`login` is named to the operator only, and no key, key tail or setter is ever carried.
+With `org_my_keys`, `factory.my_keys` `GET /v1/hosted/keys` answers the caller's own keys
+as `{keys: [{provider, last4, at, source}]}`, `factory.my_key_set {provider, key}` `PUT
+/v1/hosted/keys/{provider}` keeps one and `factory.my_key_delete {provider}` `DELETE`
+forgets it. Any sign-in works; a server that cannot keep keys refuses a set as conflict.
 
 An engine whose hello carries `org_agent_server` speaks to the organization's own
 model keys and to a workstream's agent on the server. `factory.org_keys` `GET
