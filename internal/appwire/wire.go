@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -577,8 +578,12 @@ type Entry struct {
 	Caveat *TurnCaveat `json:"caveat,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Link       *EntryLink            `json:"link,omitempty"`
-	Why        string                `json:"why,omitempty"`
+	// Anchors place what the reply's sentences caused: Text has the reply's
+	// cause markers removed and each anchor's At is the UTF-16 offset in Text
+	// where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	Link    *EntryLink         `json:"link,omitempty"`
+	Why     string             `json:"why,omitempty"`
 
 	RunID string `json:"run_id,omitempty"`
 	ID    string `json:"id"`

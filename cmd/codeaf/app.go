@@ -49,6 +49,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/catalog"
@@ -3279,6 +3280,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	}
 	var reply strings.Builder
 	var refs replyrefs.List
+	// markers keeps the reply's cause markers off the streamed words; the
+	// reply's entry carries them as anchors instead ([afiresult.ParseAnchors]).
+	var markers afiresult.Stream
+	sayText := func(text string) {
+		if shown := markers.Write(text); shown != "" {
+			live.box.Delta(id, turn, msg, appwire.DeltaText, shown)
+		}
+	}
 	// replyRun is the run that streamed the reply so far, or empty once two
 	// runs have streamed into it.
 	var replyRun string
@@ -3310,13 +3319,18 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			withheld = true
 			replyRun = ""
 			thoughtMS = 0
+			markers = afiresult.Stream{}
 		}()
 		if words == "" || session.IsNoChangeReply(words) {
 			return
 		}
 		if withheld {
-			live.box.Delta(id, turn, msg, appwire.DeltaText, reply.String())
+			sayText(reply.String())
 		}
+		if rest := markers.Flush(); rest != "" {
+			live.box.Delta(id, turn, msg, appwire.DeltaText, rest)
+		}
+		words, anchors := afiresult.ParseAnchors(words)
 		b.locked(func() { live.lastAnswer = words })
 		at := msg
 		msg++
@@ -3324,7 +3338,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		if kind == appwire.EntryAnswer && !discarded {
 			latestAnswer = entryID
 		}
-		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), ThinkingMS: thoughtMS})
+		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), Anchors: anchors, ThinkingMS: thoughtMS})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
@@ -3376,10 +3390,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			reply.WriteString(event.Text)
 			switch {
 			case !withheld:
-				live.box.Delta(id, turn, msg, appwire.DeltaText, event.Text)
+				sayText(event.Text)
 			case !strings.HasPrefix(session.NoChangeReply, strings.TrimLeft(reply.String(), " \t\r\n")):
 				withheld = false
-				live.box.Delta(id, turn, msg, appwire.DeltaText, reply.String())
+				sayText(reply.String())
 			}
 		case session.EventAssistantDone:
 			// THE REPLY IS IN THE RECORD AND COMPLETE, made in words alone, so
@@ -4721,6 +4735,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			}
 			msg := m
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
+			entry.Text, entry.Anchors = afiresult.ParseAnchors(entry.Text)
 			entry.ThinkingMS = item.ThinkingMS
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate

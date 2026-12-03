@@ -113,3 +113,46 @@ func first(raw json.RawMessage) string {
 	}
 	return ""
 }
+
+// readVerbs name tools that only look: a call to one is never a result.
+var readVerbs = map[string]bool{"get": true, "list": true, "search": true, "read": true, "find": true, "fetch": true, "query": true}
+
+// Acting reports whether a tool, by its name, can change something. A name
+// with a reading verb in it (get, list, search, read, find, fetch, query)
+// only looks.
+func Acting(tool string) bool {
+	if strings.TrimSpace(tool) == "" {
+		return false
+	}
+	for _, word := range nameWords(tool) {
+		if readVerbs[word] {
+			return false
+		}
+	}
+	return true
+}
+
+// nameWords splits a tool name at punctuation and camel case, in lower case.
+func nameWords(name string) []string {
+	var words []string
+	var word []rune
+	flush := func() {
+		if len(word) > 0 {
+			words = append(words, strings.ToLower(string(word)))
+			word = word[:0]
+		}
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			flush()
+			word = append(word, r)
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			word = append(word, r)
+		default:
+			flush()
+		}
+	}
+	flush()
+	return words
+}
