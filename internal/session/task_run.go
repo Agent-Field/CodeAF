@@ -8128,9 +8128,11 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		// the person's work, and a setting that stopped at the conversation
 		// would mean something different as soon as work was handed out.
 		BashBackgroundAfterSeconds: parent.BashBackgroundAfterSeconds,
-		tasker:                     tasker,
-		taskID:                     nodeID,
-		taskDepth:                  depth,
+		// A Factory step's command limit holds in the work it hands out.
+		CommandLimitSeconds: parent.CommandLimitSeconds,
+		tasker:              tasker,
+		taskID:              nodeID,
+		taskDepth:           depth,
 		// AND THE ROAD ITSELF, WITHOUT WHICH IT IS OPEN ON PAPER ONLY. Divide is
 		// the person's own setting for whether wide work may hand its parts out
 		// (cmd/codeaf's chatv3.go, config's Swarm), and it is set on the
