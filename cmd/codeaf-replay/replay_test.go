@@ -280,6 +280,16 @@ var derivedTags = map[string]func(yield func(tag, where string)){
 		yield("factory filter", "cmd/codeaf/factory_judge.go, an AI filter's question")
 		yield("factory search", "cmd/codeaf/appfactory_ai_search.go, the jobs search bar's Ask AI")
 	},
+	// cmd/codeaf/factory_afi.go's factoryQuotedReply tags its call with the tag
+	// it is handed, and its callers (factory_afi.go, appask_context.go) hand it
+	// exactly these.
+	"tag": func(yield func(tag, where string)) {
+		yield("afi_brief", "cmd/codeaf/factory_afi.go, a job's brief")
+		yield("afi_brief_preview", "cmd/codeaf/factory_afi.go, a brief's style preview")
+		yield("organize_suggest", "cmd/codeaf/factory_afi.go, an organize suggestion")
+		yield("org_learning", "cmd/codeaf/factory_afi.go, an org learning")
+		yield("afi_ask_context", "cmd/codeaf/factory_afi.go and appask_context.go, an ask's Catch me up")
+	},
 	// internal/session/clientdoor.go is the ONE place that package writes a tag
 	// now, and what it writes is whatever purpose its caller handed it. It
 	// enumerates nothing on its own: the words come from the door's own call
