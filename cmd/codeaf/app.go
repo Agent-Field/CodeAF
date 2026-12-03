@@ -3519,7 +3519,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				// that cannot be written costs a count, never the turn.
 				if event.NoticeKind == session.NoticeKindSkills && len(event.Skills) > 0 {
 					dir, names := config.ProfilePath(b.profileDir, ""), append([]string(nil), event.Skills...)
-					go func() { _ = skills.RecordUse(dir, id, names, time.Now()) }()
+					guard.Go("app/skill use record", func() { _ = skills.RecordUse(dir, id, names, time.Now()) })
 				}
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
 				// REDRAWS ([session.Event.Unrecorded]): memory's lines and a
