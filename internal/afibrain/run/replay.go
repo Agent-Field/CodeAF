@@ -620,14 +620,18 @@ type Replay struct {
 // OpenReplay reads the fixture at path and wires its sources on clock and
 // its triage answers on st: the cassette when that file exists, else the
 // fixture's recorded answers (RunReplay's rules, without recording), priced
-// as a recording (model "recorded", nothing spent).
-func OpenReplay(st *store.Store, path, cassette string, clock func() time.Time) (Replay, error) {
+// at rates; rates that are not known price as a recording (model
+// "recorded", nothing spent).
+func OpenReplay(st *store.Store, path, cassette string, clock func() time.Time, rates triage.Rates) (Replay, error) {
 	lines, err := LoadLines(path)
 	if err != nil {
 		return Replay{}, err
 	}
 	var leaks int
-	comp, closeFn, err := replayCompleter(st, lines, cassette, nil, triage.Recorded(), &leaks)
+	if !rates.Known() {
+		rates = triage.Recorded()
+	}
+	comp, closeFn, err := replayCompleter(st, lines, cassette, nil, rates, &leaks)
 	if err != nil {
 		return Replay{}, err
 	}

@@ -142,9 +142,12 @@ type afiHostOptions struct {
 	// ModelNow is the model the brain's calls resolve to right now; when set,
 	// it names the model at start and afi.brain.status reads it live.
 	ModelNow func() string
-	Every    time.Duration
-	Jitter   func() time.Duration
-	Logf     func(format string, args ...any)
+	// Setup is what the shadow week still needs (afibrain_setup.go); read by
+	// afi.brain.status in shadow mode only, never in a replay.
+	Setup  func(context.Context) []wire.SetupStep
+	Every  time.Duration
+	Jitter func() time.Duration
+	Logf   func(format string, args ...any)
 }
 
 // afiHost is a running brain.
@@ -165,6 +168,8 @@ type afiHost struct {
 	closers []func()
 	// modelNow is afiHostOptions.ModelNow.
 	modelNow func() string
+	// setup is afiHostOptions.Setup in shadow mode, else nil.
+	setup func(context.Context) []wire.SetupStep
 }
 
 // afiOff reads the off switch.
@@ -232,6 +237,9 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	}
 	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD,
 		Root: o.Root, Shadow: afiShadow(o.Getenv), OnClose: h.onClose}
+	if deps.Shadow && replay == "" {
+		h.setup = o.Setup
+	}
 	if replay != "" {
 		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
 		deps.Replay = replayClock != nil
@@ -328,17 +336,19 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 	if h == nil || h.closed.Load() || h.brain == nil {
 		return nil, false
 	}
-	if h.modelNow != nil {
-		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow}, true
+	if h.modelNow != nil || h.setup != nil {
+		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, setup: h.setup}, true
 	}
 	return h.brain, true
 }
 
 // afiLiveStatusBrain is the brain with afi.brain.status naming the model its calls
-// resolve to when asked, so a binding changed since start shows at once.
+// resolve to when asked, so a binding changed since start shows at once, and,
+// in shadow mode, the setup steps still missing.
 type afiLiveStatusBrain struct {
 	wire.Brain
-	now func() string
+	now   func() string
+	setup func(context.Context) []wire.SetupStep
 }
 
 func (l afiLiveStatusBrain) Status(ctx context.Context, scope ab.Scope) (wire.Status, error) {
@@ -346,8 +356,13 @@ func (l afiLiveStatusBrain) Status(ctx context.Context, scope ab.Scope) (wire.St
 	if err != nil {
 		return s, err
 	}
-	if model := l.now(); model != "" {
-		s.Model = model
+	if l.now != nil {
+		if model := l.now(); model != "" {
+			s.Model = model
+		}
+	}
+	if l.setup != nil {
+		s.Setup = l.setup(ctx)
 	}
 	return s, nil
 }
@@ -413,6 +428,9 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 		Now:       b.now,
 		Loc:       time.Local,
 		ModelNow:  afiModelNow,
+		Setup: func(ctx context.Context) []wire.SetupStep {
+			return afiSetupSteps(ctx, b.afiGoogleConnected())
+		},
 	})
 	if err != nil {
 		log.Printf("afi brain: off: the store could not open")
