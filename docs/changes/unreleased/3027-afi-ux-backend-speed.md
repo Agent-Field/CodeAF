@@ -1,7 +1,7 @@
 ---
 kind: internal
 title: Desktop reads on the factory server do their work once per request instead of once per row
-pr: 3025
+pr: 3027
 surface: [engine, factory, app]
 invalidates:
   - "Was true: afi.glance read the whole job floor once per visible workstream, because the batching from 83fd12618e had been lost in a merge, and jobsByWorkstream had no caller. Is true now: one floor read and one membership read per glance, and Next Attention reads leases once per request."
