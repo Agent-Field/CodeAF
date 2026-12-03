@@ -40,13 +40,13 @@ type Ask struct {
 // Open reports whether the Ask still waits for the person.
 func (a Ask) Open() bool { return a.ClosedAt == nil && a.AnsweredAt == nil }
 
-// DeriveState is the open state a Topic should be in: waiting on you when an
-// Ask is open or the next step is yours; waiting on others when an @handle
-// owes the next step; scheduled when the next step is due later and nobody
-// owes anything now; otherwise active.
-func DeriveState(needsYou bool, next ab.Next, now time.Time) ab.TopicState {
+// DeriveState is the open state a Topic of kind should be in: waiting on
+// you when an Ask is open or the next step is yours (YourStep); waiting on
+// others when an @handle owes the next step; scheduled when the next step is
+// due later and nobody owes anything now; otherwise active.
+func DeriveState(kind ab.Kind, needsYou bool, next ab.Next, now time.Time) ab.TopicState {
 	switch {
-	case needsYou || next.Owner == ab.OwnerMe:
+	case needsYou || YourStep(kind, next):
 		return ab.StateWaitingYou
 	case strings.HasPrefix(next.Owner, "@"):
 		return ab.StateWaitingOthers
@@ -54,6 +54,19 @@ func DeriveState(needsYou bool, next ab.Next, now time.Time) ab.TopicState {
 		return ab.StateScheduled
 	}
 	return ab.StateActive
+}
+
+// Appointment reports a next step of yours that happens at its time on a
+// trip or a meeting (fly, give the talk): nothing waits on you before it,
+// and once its time has passed it has happened.
+func Appointment(kind ab.Kind, next ab.Next) bool {
+	return next.Owner == ab.OwnerMe && next.DueAt != nil && (kind == ab.KindTravel || kind == ab.KindMeetingPrep)
+}
+
+// YourStep reports a next step that is yours and waits on you now: yours,
+// and not an Appointment.
+func YourStep(kind ab.Kind, next ab.Next) bool {
+	return next.Owner == ab.OwnerMe && !Appointment(kind, next)
 }
 
 const askCols = `id, topic_id, scope, kind, question, options, recommended, action_type, deadline_at, opened_at,
@@ -188,7 +201,7 @@ func (s *Store) AnswerAsk(ctx context.Context, scope ab.Scope, id, answer string
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM asks WHERE topic_id = ? AND scope = ? AND closed_at = 0`, t.ID, string(scope)).Scan(&open); err != nil {
 				return err
 			}
-			if err := moveTopicState(ctx, tx, &t, DeriveState(open > 0, t.Next, now), now, ""); err != nil {
+			if err := moveTopicState(ctx, tx, &t, DeriveState(t.Kind, open > 0, t.Next, now), now, ""); err != nil {
 				return err
 			}
 		}

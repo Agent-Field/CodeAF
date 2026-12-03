@@ -81,8 +81,10 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	}
 	toronto := time.FixedZone("EST", -5*3600)
 	model := &wireModel{answer: "ok"}
-	o := afiTestOptions(t, map[string]string{afiReplayEnv: path}, afiNoGoogle)
-	o.Now = func() time.Time { return time.Date(2026, 11, 29, 12, 0, 0, 0, toronto) }
+	// The replay runs on the slice's own clock, fast: five days in well
+	// under a second.
+	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000"}, afiNoGoogle)
+	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
 	o.Loc, o.Completer = toronto, model
 	h, err := openAfiHost(o)
 	if err != nil || h == nil {
@@ -94,7 +96,7 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	if _, on := b.AfiBrain(); !on {
 		t.Fatal("the wired brain is not reported, so hello would not offer afi.topics")
 	}
-	// The clock's first step plays the slice; the cancellation pings once.
+	// The clock walks the slice; the cancellation pings once.
 	var status wire.Status
 	afiWaitFor(t, func() bool {
 		out, err := appwire.Call(b, "afi.brain.status", json.RawMessage(`{}`))
@@ -107,6 +109,9 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	})
 	if status.CapUSD != afiCapUSD || status.SpendTodayUSD <= 0 {
 		t.Fatalf("status %+v: the brain does not read the runner's meter", status)
+	}
+	if want := time.Date(2026, 11, 29, 11, 54, 0, 0, toronto); status.ReplayAt == nil || !status.ReplayAt.Equal(want) {
+		t.Fatalf("replayAt %v, want the slice's last line %v", status.ReplayAt, want)
 	}
 	out, err := appwire.Call(b, "afi.threads.list", json.RawMessage(`{}`))
 	if err != nil {

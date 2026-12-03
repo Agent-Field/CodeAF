@@ -202,6 +202,8 @@ type Status struct {
 	CapUSD        float64   `json:"capUSD"`
 	PingsToday    int       `json:"pingsToday"`
 	Backfill      *Backfill `json:"backfill,omitempty"`
+	// ReplayAt is the replay's virtual time (CODEAF_AFI_REPLAY); absent live.
+	ReplayAt *time.Time `json:"replayAt,omitempty"`
 }
 
 // Params of the acts.

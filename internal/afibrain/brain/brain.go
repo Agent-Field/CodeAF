@@ -33,6 +33,9 @@ type Deps struct {
 	Loc *time.Location
 	// Model is the model name Status reports.
 	Model string
+	// Replay: Now is a replay's virtual clock, which Status reports as
+	// ReplayAt.
+	Replay bool
 }
 
 // Brain implements wire.Brain and wire.HomeWriter.
@@ -47,6 +50,7 @@ type Brain struct {
 	now    func() time.Time
 	loc    *time.Location
 	model  string
+	replay bool
 }
 
 var (
@@ -60,7 +64,7 @@ var ErrNoAgents = errors.New("afibrain: agent channels aren't available here")
 // New makes the facade.
 func New(d Deps) *Brain {
 	b := &Brain{st: d.Store, topics: d.Topics, agents: d.Agents, meter: d.Meter, comp: d.Completer,
-		now: d.Now, loc: d.Loc, model: d.Model}
+		now: d.Now, loc: d.Loc, model: d.Model, replay: d.Replay}
 	if b.topics == nil {
 		b.topics = topics.New(d.Store)
 	}
@@ -166,7 +170,7 @@ func (k *rowKit) row(t ab.Topic) wire.ThreadRow {
 	}
 	var question []ab.Segment
 	if a, ok := k.asks[t.ID]; ok {
-		question = []ab.Segment{ab.T(a.Question)}
+		question = home.Segments(a.Question)
 	}
 	r := wire.ThreadRow{ID: t.ID, Rev: t.Rev, Title: t.Title, Kind: t.Kind, State: string(t.State), Dot: dot,
 		Working: w, DeskGroup: home.DeskGroup(t, w), DotWord: word, Fact: home.FactWithAsk(t, question),

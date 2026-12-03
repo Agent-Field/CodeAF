@@ -81,10 +81,15 @@ type Disposed struct {
 	Reopen      bool
 	// Next is the thread's next step; its Owner is "me", "afi" or an
 	// "@handle", else the whole step is cleared.
-	Next       ab.Next
-	Confidence float64
-	Dropped    []Fact
-	Notes      []string
+	Next ab.Next
+	// Close is CloseResolved when the model proposes this signal finishes
+	// the thread, else "". The runner disposes it (it never closes a thread
+	// that still waits on you).
+	Close       string
+	CloseReason string
+	Confidence  float64
+	Dropped     []Fact
+	Notes       []string
 }
 
 // MaxOptions caps an Ask's options.
@@ -228,6 +233,15 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Next = ab.Next{Step: oneLine(r.Next.Step), Owner: owner, DueAt: when(r.Next.DueAt)}
 		} else if strings.TrimSpace(r.Next.Owner) != "" {
 			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
+		}
+	}
+	if r.Close != nil {
+		switch c := strings.ToLower(strings.TrimSpace(*r.Close)); c {
+		case CloseResolved:
+			d.Close, d.CloseReason = c, oneLine(r.CloseReason)
+		case "", "null":
+		default:
+			d.Notes = append(d.Notes, fmt.Sprintf("close %q is not resolved; cleared", c))
 		}
 	}
 	known := map[string]bool{}

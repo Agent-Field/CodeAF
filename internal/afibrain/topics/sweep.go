@@ -138,7 +138,7 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 		}
 		// Your own next step keeps a thread in Needs you; an aged Ask alone
 		// does not (it sits in Still open).
-		mine := t.Next.Owner == ab.OwnerMe || (t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0)
+		mine := store.YourStep(t.Kind, t.Next) || (t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0)
 		switch {
 		case fresh > 0 || mine:
 			v.NeedsYou = append(v.NeedsYou, t)

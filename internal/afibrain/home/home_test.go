@@ -333,3 +333,13 @@ func TestRundownNeverSpeaksASupersededTitle(t *testing.T) {
 		t.Fatalf("only an unspeakable title: Rundown = %q, want the count alone", got)
 	}
 }
+
+// Your own flight, still to come, reads as scheduled, not as waiting on others.
+func TestDotOfYourScheduledStep(t *testing.T) {
+	now := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+	due := now.Add(48 * time.Hour)
+	th := ab.Topic{State: ab.StateScheduled, Next: ab.Next{Step: "Fly", Owner: ab.OwnerMe, DueAt: &due}}
+	if dot, word := DotWithAsk(th, false, nil, now); dot != DotBlue || word != "scheduled" {
+		t.Fatalf("dot %s %q, want blue scheduled", dot, word)
+	}
+}

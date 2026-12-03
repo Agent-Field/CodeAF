@@ -111,7 +111,7 @@ func TestDeriveState(t *testing.T) {
 		{"due passed", false, ab.Next{DueAt: &now}, ab.StateActive},
 	}
 	for _, c := range cases {
-		if got := DeriveState(c.needsYou, c.next, now); got != c.want {
+		if got := DeriveState(ab.KindGeneric, c.needsYou, c.next, now); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}

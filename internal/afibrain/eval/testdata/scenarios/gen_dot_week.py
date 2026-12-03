@@ -16,12 +16,16 @@ def truth(label):  # eval extension: the true thread key (the label's topic_key)
     label["thread_truth"] = label.get("topic_key")
     return label
 def tri(kind, key, title, facts, needs=False, imp=1, q=None, opts=None, rec=None, deadline=None, expires=None,
-        next_=None, commit=None, conf=0.9, reopen=False, match=None):
-    return {"kind": kind, "needs_you": needs, "noise": False, "importance": imp, "deadline": deadline, "expires": expires,
-            "commitment": commit, "topic": {"key": key, "title": title, "match": match},
-            "facts": [dict(slot=s, value=v, **({"valid_to": vt} if vt else {}), confidence=conf) for s, v, vt in facts],
-            "question": q, "options": opts or [], "recommended": rec, "watch_ids": [], "reopen": reopen,
-            "next": next_, "confidence": conf}
+        next_=None, commit=None, conf=0.9, reopen=False, match=None, close=None, close_reason=None):
+    out = {"kind": kind, "needs_you": needs, "noise": False, "importance": imp, "deadline": deadline, "expires": expires,
+           "commitment": commit, "topic": {"key": key, "title": title, "match": match},
+           "facts": [dict(slot=s, value=v, **({"valid_to": vt} if vt else {}), confidence=conf) for s, v, vt in facts],
+           "question": q, "options": opts or [], "recommended": rec, "watch_ids": [], "reopen": reopen,
+           "next": next_}
+    if close:  # the model proposes this signal finishes the thread; the engine disposes
+        out["close"], out["close_reason"] = close, close_reason
+    out["confidence"] = conf
+    return out
 U = lambda ts, act, key, **kw: L.append({"t": "user", "at": ts, "act": act, "topic_key": key, **kw})
 C = lambda ts, name, **exp: L.append({"t": "check", "at": ts, "name": name, "expect": exp})
 
@@ -48,14 +52,18 @@ sig(at(11,25,16), "gmail", "m-raj", "Re: pricing spec", "Looking forward to the 
         next_={"step": "Send the spec", "owner": "me", "dueAt": "2026-11-27T17:00:00-05:00"}),
     label={"topic_key": "commit:spec-raj", "needs_you": False})
 sig(at(11,27,15), "gmail", "m-raj-sent", "Re: pricing spec", "Here's the spec, attached. (sent by you)", "me", thread="t-raj",
-    triage=tri("commitment", "commit:spec-raj", "Pricing spec for Raj", [("status", "done", None)], imp=1, match="commit:spec-raj"),
+    triage=tri("commitment", "commit:spec-raj", "Pricing spec for Raj", [("status", "done", None)], imp=1, match="commit:spec-raj",
+        next_={"step": "Raj reads the spec", "owner": "@raj"}, close="resolved", close_reason="you sent the spec"),
     label={"topic_key": "commit:spec-raj", "resolves": True})
-# --- receipts (three earn an Expenses channel with the Uber one)
-for i, (v, amt, d) in enumerate([("Stripe", "US$49.00", 23), ("AWS", "US$212.40", 24), ("Figma", "US$45.00", 26)]):
-    sig(at(11, d, 9, 12), "gmail", f"m-rcpt-{v}", f"Your {v} receipt", f"Receipt from {v}. Amount {amt}. Paid with card ending 4242.",
+# --- receipts (Afi files each one: the thread resolves; they earn the money channel with the Uber one).
+# The Lumora receipt is the plan the person pays for: it is why the bulk offer on day 7 reaches triage.
+for i, (v, amt, d, mi) in enumerate([("Stripe", "US$49.00", 23, 12), ("Lumora", "US$22.00", 24, 30), ("AWS", "US$212.40", 24, 12),
+                                     ("Figma", "US$45.00", 26, 12)]):
+    sig(at(11, d, 9, mi), "gmail", f"m-rcpt-{v}", f"Your {v} receipt", f"Receipt from {v}. Amount {amt}. Paid with card ending 4242.",
         f"{v} <billing@{v.lower()}.example>", headers={"Precedence": "bulk"},
         triage=tri("expense", f"expense:{v.lower()}-nov", f"{v} receipt", [("merchant", v, None), ("amount", amt, None),
-            ("category", "software", None)], imp=0), label={"topic_key": f"expense:{v.lower()}-nov", "needs_you": False, "act": "file_receipt"})
+            ("category", "software", None)], imp=0, close="resolved", close_reason="receipt filed"),
+        label={"topic_key": f"expense:{v.lower()}-nov", "needs_you": False, "rules_drop": False, "act": "file_receipt"})
 # --- the Uber question (never answered)
 sig(at(11,29,1,44), "gmail", "m-uber", "Your Sunday morning trip with Uber", "Total C$23.40. Charged to Brightpath card ending 4242. 1:44 AM.",
     "Uber Receipts <noreply@uber.example>",
@@ -113,6 +121,8 @@ sig(at(12,1,9,0), "gmail", "m-ac-refund", "Refund in progress · QXZ7KP", "Your 
     triage=tri("expense", "refund:QXZ7KP", "Air Canada refund", [("merchant", "Air Canada", None), ("amount", "C$640.28 refund", None),
         ("question", "processing, 7–10 business days", None)], imp=1, next_={"step": "Air Canada confirms the refund", "owner": "@aircanada"}),
     label={"topic_key": "refund:QXZ7KP", "needs_you": False})
+# --- Wednesday evening the person says yes to Afi's #money proposal (option C asks before it makes a channel)
+U(at(12,2,18,0), "accept_channel", "", value="money")
 # --- FYI mail (no topic) and a code (redacted, noise)
 for i in range(18):
     d = 24 + i % 7

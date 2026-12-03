@@ -41,9 +41,16 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	// Threads Afi resolved (a filed receipt) are history in their area too:
+	// they count toward earning and move into the channel, but only an open
+	// thread can carry the question.
+	done, err := st.ListTopics(ctx, p.scope, store.ListFilter{Class: ab.ClassCase, States: []ab.TopicState{ab.StateResolved}})
+	if err != nil {
+		return err
+	}
 	var unplaced []channels.UnplacedThread
 	byID := map[string]ab.Topic{}
-	for _, t := range open {
+	for _, t := range append(open, done...) {
 		if t.Channel != "" {
 			continue
 		}
@@ -104,6 +111,9 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		return p.makeChannel(ctx, prop.Name, prop.ThreadIDs)
 	}
 	t := anchorOf(prop.ThreadIDs, byID)
+	if !t.State.Open() {
+		return nil // asked once an open thread of the area arrives
+	}
 	anchor := t.ID
 	yes := "Start #" + prop.Name
 	q := fmt.Sprintf("%d %s threads have no channel yet. Shall I start #%s for these?", len(prop.ThreadIDs), prop.Name, prop.Name)
@@ -199,13 +209,17 @@ func (p *pass) settle(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// anchorOf picks the thread a proposal's question lives on: the most recent
-// thread Afi is not waiting on someone else for (asking flips its state to
-// waiting on you until answered), else the most recent thread.
+// anchorOf picks the open thread a proposal's question lives on: the most
+// recent one Afi is not waiting on someone else for (asking flips its state
+// to waiting on you until answered), else the most recent open one. With no
+// open thread it is the zero Topic.
 func anchorOf(ids []string, byID map[string]ab.Topic) ab.Topic {
 	var best, any ab.Topic
 	for _, id := range ids {
 		t := byID[id]
+		if !t.State.Open() {
+			continue
+		}
 		if any.ID == "" || t.CreatedAt.After(any.CreatedAt) {
 			any = t
 		}

@@ -13,14 +13,15 @@
     - `supersedes` names the slot that must change;
     - `redact` is a string that must not survive in the stored body;
     - `time_critical`/`ping_ok` mark the only signal allowed to ping.
-- `{"t":"user", at, act, topic_key, value}` is a scripted person: answer the topic's open ask with `value`.
+- `{"t":"user", at, act, topic_key, value}` is a scripted person: `answer` the topic's open ask with `value`, or `accept_channel` (Wednesday 18:00: yes to the `money` proposal).
 - `{"t":"check", at, name, expect}` is an assertion the harness evaluates at that virtual time.
 
 Expected outcomes:
-- 315 signals; 280 are newsletters dropped by rules.
+- 316 signals; 280 are newsletters dropped by rules. (315 until 2 Dec: the Lumora billing receipt on Tue 24 Nov was added. The plan offer is bulk mail, and the rules keep bulk mail only from a sender you know; that receipt is the evidence you pay for the plan, so the offer reaches triage.)
+- In the recorded triage, `close: "resolved"` (with `close_reason`) is the model proposing that a signal finishes its thread: the spec you sent Raj, and each receipt Afi files. An absent `close` means none. The engine disposes: a thread with an open Ask or a next step of yours stays open.
 - 1 ping all week, for the same-day cancellation.
-- The expense threads earn the `money` channel (option C: channels are areas, named from the starter list). Travel has only 1 case, so it gets no channel. The day-3 `check` line still says `collections=["Expenses"]`; it is kept byte-for-byte for the existing harness, and the oracle's `channels: ["money"]` is the truth.
-- On day 3, the open topics are Uber (Still open), the RFP (waiting on @milo/Rhea) and the refund (waiting on Air Canada). The trip, the talk and the offer are folded.
+- The expense threads earn the `money` channel (option C: channels are areas, named from the starter list); Afi asks first and the person says yes on Wednesday evening. Travel has only 1 case, so it gets no channel. The day-3 `check` line still says `collections=["Expenses"]`; it is kept byte-for-byte for the existing harness, and the oracle's `channels: ["money"]` is the truth.
+- On day 3, the open topics are Uber (Still open), the RFP (waiting on @milo/Rhea) and the refund (waiting on Air Canada). The trip, the talk and the offer are folded; the spec and the four filed receipts are resolved.
 
 # Eval extensions (layers A–C, `internal/afibrain/eval`)
 
@@ -30,7 +31,7 @@ Every scenario file is still the Dot-week format; these fields and lines are **a
 
 | File | Generator | Signals | Oracles | What it tests |
 |---|---|---|---|---|
-| `dot-week.jsonl` | `gen_dot_week.py` | 315 | 5 | rebook supersedes, offer expiry, the unanswered Uber question, the RFP, 280 newsletters |
+| `dot-week.jsonl` | `gen_dot_week.py` | 316 | 5 | rebook supersedes, offer expiry, the unanswered Uber question, the RFP, 280 newsletters |
 | `founder-hiring.jsonl` | `gen_founder_hiring.py` | 87 | 6 | `#hiring` earned after 3 candidate threads, an interview moved twice, a 4th candidate placed |
 | `parent-week.jsonl` | `gen_parent_week.py` | 71 | 6 | school + health, calendar changes, one new channel a week, an Ask that reaches @sam, a quiet Saturday |
 | `sales-rep.jsonl` | `gen_sales_rep.py` | 63 | 6 | `#customers`, a quote due in ≤ 2 h (red, the ping), a reply waiting on legal (blue) |

@@ -7,6 +7,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
@@ -339,8 +341,46 @@ func answerVerdict(answer, recommended string) (yes, no bool) {
 	return yesWords[words[0]] || rec, false
 }
 
+var handleRe = regexp.MustCompile(`(?:^|[^\w@])(@[A-Za-z0-9._-]+)`)
+
+// handoff is the one @handle an answer hands the next step to ("Yes, ask
+// @milo"); none, or more than one, hands nothing on. A no never does.
+func handoff(answer string) (string, bool) {
+	found := map[string]bool{}
+	var h string
+	for _, m := range handleRe.FindAllStringSubmatch(answer, -1) {
+		h = strings.ToLower(strings.TrimRight(m[1], "."))
+		found[h] = true
+	}
+	if len(found) != 1 {
+		return "", false
+	}
+	return h, true
+}
+
+// handoffStep is the answer as a step: "Yes, ask @milo" → "Ask @milo".
+func handoffStep(answer string) string {
+	s := strings.TrimSpace(answer)
+	for _, yes := range []string{"yes,", "yes", "ok,", "ok", "sure,", "sure"} {
+		if len(s) > len(yes) && strings.EqualFold(s[:len(yes)], yes) && !isWordByte(s[len(yes)]) {
+			s = strings.TrimSpace(s[len(yes):])
+			break
+		}
+	}
+	if s == "" {
+		return strings.TrimSpace(answer)
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
 // AskAnswer is afi.ask.answer: the answer closes the Ask, the thread's
-// state is recomputed, and trust learns from it when the Ask names an
+// state is recomputed (an answer that names one @handle hands the next step
+// to them, so the thread waits on them), and trust learns from it when the Ask names an
 // action type: a yes (or the recommended answer) is an approval (always
 // when the person said so), a no or any negation is a demotion. No Actor runs: Afi never
 // acts on another person here, so there is no receipt.
@@ -375,9 +415,15 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 		return wire.AskAnswered{}, err
 	}
 	if t.State.Open() {
-		if want := store.DeriveState(t.NeedsYou > 0, t.Next, b.now()); want != t.State {
+		next := t.Next
+		if _, no := answerVerdict(p.Answer, a.Recommended); !no {
+			if h, ok := handoff(p.Answer); ok {
+				next = ab.Next{Step: handoffStep(p.Answer), Owner: h}
+			}
+		}
+		if want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now()); want != t.State || next != t.Next {
 			if _, err := b.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
-				x.State = want
+				x.State, x.Next = want, next
 				return nil
 			}); err != nil {
 				return wire.AskAnswered{}, err

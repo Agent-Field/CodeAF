@@ -63,7 +63,11 @@ func (r *Runner) pass(scope ab.Scope, now time.Time, b triage.Budget, backfill b
 // backfill applies at the signal's own time instead.
 func (p *pass) signal(ctx context.Context, sig ab.Signal, now time.Time) error {
 	p.res.Signals++
-	if v := triage.Rules(sig); v.Drop {
+	v, err := p.r.rules(ctx, p.scope, sig)
+	if err != nil {
+		return err
+	}
+	if v.Drop {
 		p.res.Dropped++
 		return p.r.mark(ctx, p.scope, sig.ID, markDropped, v.Reason)
 	}
@@ -131,6 +135,9 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		return err
 	}
 	t := applied.Topic
+	if applied.CloseRefused != "" {
+		d.Notes = append(d.Notes, "close kept open: "+applied.CloseRefused)
+	}
 	if err := r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID); err != nil {
 		return err
 	}
@@ -143,13 +150,16 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if err := p.posts(store.WithAt(ctx, at), applied); err != nil {
 		return err
 	}
+	if err := p.filed(store.WithAt(ctx, at), applied, sig); err != nil {
+		return err
+	}
 	if at.After(p.touched[t.ID]) {
 		p.touched[t.ID] = at
 	}
 	if p.backfill {
 		return nil
 	}
-	return p.gate(ctx, applied, prev, d, now)
+	return p.gate(withSignal(ctx, sig), applied, prev, d, now)
 }
 
 // update maps a disposed proposal onto a Topic update.
@@ -157,7 +167,7 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 	u := topics.Update{Key: d.Topic.Key, ThreadKey: sig.ThreadKey, Title: d.Topic.Title, Kind: d.Kind,
 		MatchID: d.Topic.Match, Channel: channel, NeedsYou: d.NeedsYou, Question: d.Question, Options: d.Options,
 		Recommended: d.Recommended, Deadline: d.Deadline, Expires: d.Expires, Importance: d.Importance,
-		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, Next: d.Next, At: at}
+		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, Next: d.Next, Resolve: d.Close == triage.CloseResolved, At: at}
 	from := sig.OccurredAt
 	for _, f := range d.Facts {
 		v := from
@@ -192,6 +202,21 @@ func (p *pass) posts(ctx context.Context, a topics.Applied) error {
 		}
 	}
 	return nil
+}
+
+// filed writes the Result of an expense a receipt resolved (Afi filed it):
+// the thread folds with its receipt chip in Handled.
+func (p *pass) filed(ctx context.Context, a topics.Applied, sig ab.Signal) error {
+	if !a.Resolved || a.Topic.Kind != ab.KindExpense || !triage.IsReceipt(sig) {
+		return nil
+	}
+	line := "Filed the receipt."
+	if title := strings.TrimSpace(a.Topic.Title); strings.Contains(strings.ToLower(title), "receipt") {
+		line = "Filed the " + title + "."
+	}
+	_, err := p.r.d.Store.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostResult,
+		Item: ab.Item{TopicID: a.Topic.ID, Kind: ab.ItemResult, Head: []ab.Segment{ab.T(line)}}})
+	return err
 }
 
 // target is the open thread the proposal will land on (as topics.Apply

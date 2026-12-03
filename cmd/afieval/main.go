@@ -5,10 +5,11 @@
 //
 //	afieval -scenario internal/afibrain/eval/testdata/scenarios/dot-week.jsonl -runs 3 -live -out ~/work/afi-eval/2026-12-02
 //
-// The integrator wires three seams: RunFunc (run.RunReplay plus a snapshot
-// at every oracle, filling eval.Run), JudgeCompleter (OpenRouter on the judge
-// model, reporting the served model id) and BaselineCompleter (Afi's own
-// completer on deepseek/deepseek-v4.1-flash). Fixtures are synthetic; this
+// Three seams: RunFunc is wired (replay.go: run.RunReplay with a snapshot
+// after every step and at every oracle, filling eval.Run). JudgeCompleter
+// (OpenRouter on the judge model, reporting the served model id) and
+// BaselineCompleter (Afi's own completer on deepseek/deepseek-v4.1-flash)
+// stay nil, so -live refuses and the cassette run makes no model call. Fixtures are synthetic; this
 // command never reads real mail.
 package main
 
@@ -31,10 +32,12 @@ import (
 type RunOptions struct {
 	Index int
 	Live  bool // live triage on the flash model; otherwise the recorded cassette
+	// Path is the scenario file being replayed.
+	Path string
 }
 
-// RunFunc replays a scenario once and returns its snapshots. nil until the
-// integrator sets it to run.RunReplay's adapter.
+// RunFunc replays a scenario once and returns its snapshots: replayRun
+// (run.RunReplay on the recorded triage), set in replay.go.
 var RunFunc func(ctx context.Context, sc *eval.Scenario, opts RunOptions) (eval.Run, error)
 
 // JudgeCompleter builds the judge's completer for a model (OpenRouter,
@@ -51,7 +54,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("afieval", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := fs.String("scenario", "", "scenario JSONL file")
+	path := fs.String("scenario", "", "scenario JSONL file, or a name in "+scenariosDir+" (dot-week)")
 	runs := fs.Int("runs", 1, "replays of the scenario")
 	live := fs.Bool("live", false, "live triage on the flash model and the judge (layer B + C); default is the cassette (layer A)")
 	out := fs.String("out", "", "output directory (default ~/work/afi-eval/<date>)")
@@ -65,6 +68,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afieval: -scenario is required and -runs must be at least 1")
 		return 2
 	}
+	*path = scenarioPath(*path, scenariosDir)
 	sc, err := eval.LoadScenario(*path)
 	if err == nil {
 		err = sc.Validate()
@@ -116,7 +120,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var judged []eval.JudgeRun
 	var stop error
 	for i := 0; i < *runs && stop == nil; i++ {
-		r, err := RunFunc(ctx, sc, RunOptions{Index: i, Live: *live})
+		r, err := RunFunc(ctx, sc, RunOptions{Index: i, Live: *live, Path: *path})
 		if err != nil {
 			fmt.Fprintf(stderr, "afieval: run %d: %v\n", i, err)
 			return 1

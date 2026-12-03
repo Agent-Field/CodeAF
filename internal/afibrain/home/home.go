@@ -79,6 +79,9 @@ func DotWithAsk(t ab.Topic, working bool, askOpenedAt *time.Time, now time.Time)
 	if working {
 		return DotWorking, "Afi is working"
 	}
+	if t.State == ab.StateScheduled && t.Next.Owner == ab.OwnerMe {
+		return DotBlue, "scheduled" // your own flight or talk, still to come
+	}
 	if t.State == ab.StateWaitingOthers || t.State == ab.StateScheduled {
 		return DotBlue, "waiting on " + waitingOn(t.Next.Owner)
 	}
@@ -119,11 +122,11 @@ func FactWithAsk(t ab.Topic, question []ab.Segment) []ab.Segment {
 	}
 	for _, slot := range ab.Default.Kind(t.Kind).Slots {
 		if f, ok := t.CurrentFact(slot); ok && strings.TrimSpace(f.Value) != "" {
-			return segments(f.Value)
+			return Segments(f.Value)
 		}
 	}
 	if strings.TrimSpace(t.Next.Step) != "" {
-		return segments(t.Next.Step)
+		return Segments(t.Next.Step)
 	}
 	return t.Status
 }
@@ -141,9 +144,10 @@ var refPatterns = []struct {
 	{ab.RefHandle, regexp.MustCompile(`@\w+`)},
 }
 
-// segments renders one line of text as segments, with money, times,
-// flights, booking codes and handles made Refs.
-func segments(s string) []ab.Segment {
+// Segments renders one line of text as segments, with money, times,
+// flights, booking codes and handles made Refs (a fact, or an Ask's question
+// on a row).
+func Segments(s string) []ab.Segment {
 	s = strings.Join(strings.Fields(s), " ")
 	type span struct {
 		start, end int

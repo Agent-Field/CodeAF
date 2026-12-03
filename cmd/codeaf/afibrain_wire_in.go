@@ -47,7 +47,7 @@ func init() {
 
 // wireAfiBrain builds the facade; it is also the runner's HomeWriter.
 func wireAfiBrain(d AfiDeps) (wire.Brain, wire.HomeWriter) {
-	b := brain.New(brain.Deps{Store: d.Store, Agents: d.Agents, Completer: d.Completer, Now: d.Now, Loc: d.Loc, Model: d.Model})
+	b := brain.New(brain.Deps{Store: d.Store, Agents: d.Agents, Completer: d.Completer, Now: d.Now, Loc: d.Loc, Model: d.Model, Replay: d.Replay})
 	return b, b
 }
 

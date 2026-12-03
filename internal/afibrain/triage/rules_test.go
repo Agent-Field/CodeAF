@@ -76,3 +76,43 @@ func TestNoteCalendarChange(t *testing.T) {
 		t.Fatalf("own solo event: %v", got.Headers)
 	}
 }
+
+// Bulk mail reaches triage only from a sender you know: one whose domain has
+// written to you outside a list or heard back from you, or a product you pay
+// for (a prior receipt) when the mail is a deadline-bound offer.
+func TestRulesWithRelationship(t *testing.T) {
+	offer := ab.Signal{Source: ab.SourceGmail, Actors: []string{"Northwind <offers@northwind.example>"},
+		Subject: "Pro for US$129 your first year", Body: "US$129 for the first year. Ends Tue 1 Dec 11:59 PM ET.",
+		Headers: map[string]string{HeaderListUnsubscribe: "<mailto:u@northwind.example>"}}
+	digest := ab.Signal{Source: ab.SourceGmail, Actors: []string{"Northwind <news@northwind.example>"},
+		Subject: "What's new this month", Body: "Stories from the team.",
+		Headers: map[string]string{HeaderListUnsubscribe: "<mailto:u@northwind.example>"}}
+	promo := ab.Signal{Source: ab.SourceGmail, Actors: []string{"deals@northwind.example"}, Subject: "48 hours only",
+		Headers: map[string]string{HeaderGmailLabels: "CATEGORY_PROMOTIONS"}}
+	cases := []struct {
+		name string
+		sig  ab.Signal
+		rel  Relationship
+		drop bool
+	}{
+		{"a stranger's bulk offer is dropped", offer, Relationship{}, true},
+		{"a known sender's bulk mail is kept", digest, Relationship{Known: true}, false},
+		{"a paid product's deadline offer is kept", offer, Relationship{Paying: true}, false},
+		{"a paid product's newsletter is still dropped", digest, Relationship{Paying: true}, true},
+		{"promotions stay dropped for a known sender", promo, Relationship{Known: true}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := RulesWith(c.sig, c.rel)
+			if got.Drop != c.drop {
+				t.Fatalf("RulesWith = %+v, want drop=%t", got, c.drop)
+			}
+			if !c.drop && got.Reason != ReasonKnownSender {
+				t.Fatalf("kept bulk mail says %q, want %q", got.Reason, ReasonKnownSender)
+			}
+		})
+	}
+	if RulesWith(offer, Relationship{}) != Rules(offer) {
+		t.Fatal("RulesWith with no relationship must be Rules")
+	}
+}
