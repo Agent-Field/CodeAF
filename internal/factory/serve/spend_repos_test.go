@@ -20,7 +20,8 @@ import (
 // 1 October in UTC: it is September's. Job 4 never ran, so its chat's spend is
 // placed on the day it was created. A job that spent nothing is not counted.
 func TestSpendByRepoPlacesEachJobOnItsRunsStartDay(t *testing.T) {
-	h, _, _ := visibilityFloor(t, nil)
+	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"priya": {"acme/api": true}})
+	priya := signViewer(t, h, g, clock, "priya")
 	zone, err := time.LoadLocation("America/Chicago")
 	if err != nil {
 		t.Skipf("no zone database: %v", err)
@@ -71,10 +72,13 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDay(t *testing.T) {
 	for _, bad := range []string{"", "?from=2026-10-01", "?to=2026-10-31", "?from=2026-10-31&to=2026-10-01", "?from=2025-11-01&to=2026-11-02", "?from=10/01/2026&to=2026-10-31"} {
 		read("floor-secret", bad, 422)
 	}
+	// The operator's phone reads the whole day. A member's phone reads the day
+	// of their own jobs (scope "mine"): priya can read acme/api and started
+	// nothing, so her day is $0, whatever the repositories she reads spent.
 	for _, tc := range []struct {
-		token string
-		total float64
-	}{{"floor-secret", 3}} {
+		token, scope string
+		total        float64
+	}{{"floor-secret", "all", 3}, {priya, "mine", 0}} {
 		w := identityRequest(h, "GET", "/v1/phone/spend/today", "", tc.token, nil)
 		var today struct {
 			TodayUSD float64  `json:"today_usd"`
@@ -82,11 +86,12 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDay(t *testing.T) {
 			Day      string   `json:"day"`
 			Limit    string   `json:"limit"`
 			Cap      *float64 `json:"cap_usd"`
+			Scope    string   `json:"scope"`
 		}
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &today) != nil ||
 			today.TodayUSD != tc.total || today.Currency != "USD" || today.Day != "2026-11-01" ||
-			today.Limit != "none" || today.Cap != nil {
-			t.Fatalf("phone daily spend: %d %s", w.Code, w.Body)
+			today.Limit != "none" || today.Cap != nil || today.Scope != tc.scope {
+			t.Fatalf("phone daily spend, want $%g with scope %q: %d %s", tc.total, tc.scope, w.Code, w.Body)
 		}
 	}
 	// A clock in the process's Local zone names the zone it was read from;
