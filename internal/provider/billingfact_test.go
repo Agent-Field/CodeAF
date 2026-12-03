@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -72,11 +73,13 @@ func TestABoundDoorBillsItsAnswerAsItsOwnRoad(t *testing.T) {
 	if _, err := client.CompleteWithMessages(ctx, userMessages("hello")); err != nil {
 		t.Fatal(err)
 	}
-	if got := billed(); len(got) != 1 || got[0].Billing != plan || got[0].Cost != 0.02 {
-		t.Fatalf("billed = %+v, want one $0.02 answer on %+v", got, plan)
+	want := plan
+	want.Provider = server.Listener.Addr().(*net.TCPAddr).IP.String()
+	if got := billed(); len(got) != 1 || got[0].Billing != want || got[0].Cost != 0.02 {
+		t.Fatalf("billed = %+v, want one $0.02 answer on %+v", got, want)
 	}
-	if got := slot.TakeBilling(); got != plan {
-		t.Fatalf("slot billing = %+v, want %+v", got, plan)
+	if got := slot.TakeBilling(); got != want {
+		t.Fatalf("slot billing = %+v, want %+v", got, want)
 	}
 	if got := slot.TakeBilling(); got != (BillingFact{}) {
 		t.Fatalf("second take = %+v, want nothing: a take forgets", got)
@@ -97,6 +100,7 @@ func TestAnOverflowAnswerIsMeteredWhateverTheDoorSays(t *testing.T) {
 	metered := pricedServer(t)
 	client, err := NewClient(Config{
 		APIKey: "k", BaseURL: plan.URL(), Model: "glm-5.3-flash", Direct: true,
+		SourceID:    "z-ai",
 		BillingDoor: "coding plan", Billing: IncludedDoorFact("z-ai", "coding-plan"),
 		PlanOverflow: metered.URL, PlanOverflowDoor: "pay-as-you-go", OverflowOnPlanPause: true,
 	})
@@ -107,7 +111,7 @@ func TestAnOverflowAnswerIsMeteredWhateverTheDoorSays(t *testing.T) {
 	if _, err := client.CompleteWithMessages(ctx, userMessages("hello")); err != nil {
 		t.Fatal(err)
 	}
-	want := BillingFact{Kind: BillingMetered, Basis: "overflow:pay-as-you-go"}
+	want := BillingFact{Kind: BillingMetered, Basis: "overflow:pay-as-you-go", Provider: metered.Listener.Addr().(*net.TCPAddr).IP.String()}
 	if got := billed(); len(got) != 1 || got[0].Billing != want {
 		t.Fatalf("billed = %+v, want one answer on %+v", got, want)
 	}
@@ -157,8 +161,10 @@ func TestALateReceiptKeepsTheRoadItsAttemptWentOutOn(t *testing.T) {
 	client.config.Billing = IncludedDoorFact("openrouter", "plan")
 	releaseOnce.Do(func() { close(releaseReceipt) })
 	result := receiptResult(t, results)
-	if !result.Found || result.Cost != 0.41 || result.Billing != road {
-		t.Fatalf("reconciled = %+v, want the $0.41 receipt on %+v", result, road)
+	want := road
+	want.Provider = server.Listener.Addr().(*net.TCPAddr).IP.String()
+	if !result.Found || result.Cost != 0.41 || result.Billing != want {
+		t.Fatalf("reconciled = %+v, want the $0.41 receipt on %+v", result, want)
 	}
 }
 
