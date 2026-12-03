@@ -123,6 +123,30 @@ type AgentChatList struct {
 	// may not see (P07): a number only, never a title, owner or time. Zero in
 	// a space, and for an agent or bot caller.
 	Hidden int `json:"hidden"`
+	// Coding are the coding chats (hosted chats) filed in this project that
+	// the caller may view under each chat's own access. Filing is a link: the
+	// chat's access, shares and sandbox stay its own. Absent when none are.
+	Coding []CodingChat `json:"coding,omitempty"`
+}
+
+// CodingChat is a coding chat filed in a project, as a row of its project's
+// chat list: metadata only, never a line of what is said.
+type CodingChat struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Owner     string `json:"owner"`
+	OwnerName string `json:"owner_name,omitempty"`
+	// State is what the chats' host says ("running" or "suspended"), absent
+	// when it could not be asked.
+	State        string `json:"state,omitempty"`
+	LastActivity string `json:"last_activity,omitempty"`
+}
+
+// HostedChatProject is POST and GET /v1/hosted/sessions/{id}/project: the
+// project a coding chat is filed in, "" for none.
+type HostedChatProject struct {
+	ID      string `json:"id"`
+	Project string `json:"project"`
 }
 
 // OtherChat is another person's chat as someone it is shared with sees it

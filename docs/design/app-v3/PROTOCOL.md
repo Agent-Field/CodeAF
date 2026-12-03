@@ -790,7 +790,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_task_steer` | `in.OrgTaskSteerParams` | `OrgTaskWork` |
 | `factory.org_work_chat_counts` | `in.OrgConn` | `{total, running}` |
 | `factory.org_workstream_task_activity` | `in.OrgTasksParams` | `{tasks, activity?}` |
-| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?}` |
+| `factory.org_workstream_chats` | `in.OrgWorkstreamParams` | `{chats, others, actions?, coding?}` |
+| `factory.org_hosted_project` | `in.OrgHostedProjectParams` | `{id, project}` |
+| `factory.org_hosted_file` | `in.OrgHostedProjectParams` | `{id, project}` |
 | `factory.org_workstream_chat_new` | `in.OrgWorkstreamChatNew` | `{id, title, state, created_at, updated_at}` |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
 | `factory.org_workstream_chat_always_off` | `{connection, id, chat, rev}` | `AgentChatAlwaysOff` |
@@ -7884,6 +7886,19 @@ Hidden-chat count (hello `chat_hidden_count`, P07). A workstream's chat list
 (`GET /v1/workstreams/{id}/chats`) carries `hidden`: how many other people's
 chats in it the caller may not view. It is a number only, never a title, owner
 or time; 0 in a space and for an agent or bot caller.
+
+Coding chat filed in a project (hello `org_coding_chat_project`).
+`factory.org_hosted_file {id: "hs_…", project}` (`POST
+/v1/hosted/sessions/{id}/project`) files a coding chat in a project, and
+`project: ""` takes it out; `factory.org_hosted_project {id}` (`GET` on the same
+path) reads it. Both answer `{id, project}`; the read names only a project the
+caller can see. Filing is a link: the chat's own access, shares and sandbox are
+unchanged. It needs what starting a project chat there needs (signed in, the
+project visible or 404, edit on it or 403, not archived, not a person's space)
+plus managing the chat (403 for a viewer); a bot cannot file. The project's
+chat list then carries `coding: [{id, title, owner, owner_name?, state?,
+last_activity?}]`, only the coding chats the caller may view under each chat's
+own access, absent when there are none. Deleting the chat drops its link.
 
 Task archive (hello `workstream_task_archive`, W02).
 `factory.org_workstream_task_update {ws, id, rev, archived: true|false}` archives
