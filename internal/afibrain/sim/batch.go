@@ -95,7 +95,7 @@ func hasDST(tz string) bool {
 	if err != nil {
 		return false
 	}
-	_, ok := NextDST(loc, time.Date(DefaultStart[0], time.Month(DefaultStart[1]), DefaultStart[2], 0, 0, 0, 0, loc))
+	_, ok := NextDST(loc, DefaultStart(loc))
 	return ok
 }
 

@@ -57,7 +57,10 @@ func run(persona string, days int, seed int64, perturb, policy string, noise, sc
 		}
 		return nil
 	case corpus != "":
-		old, _ := filepath.Glob(filepath.Join(corpus, "*.jsonl"))
+		old, err := filepath.Glob(filepath.Join(corpus, "*.jsonl"))
+		if err != nil {
+			return err
+		}
 		for _, f := range old {
 			if err := os.Remove(f); err != nil {
 				return err
@@ -99,14 +102,18 @@ func run(persona string, days int, seed int64, perturb, policy string, noise, sc
 		return err
 	}
 	line := sim.ReadmeLine(e)
-	f, err := os.OpenFile(filepath.Join(out, "README.md"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	fmt.Println(line)
+	readme := filepath.Join(out, "README.md")
+	if b, err := os.ReadFile(readme); err == nil && strings.Contains(string(b), line) {
+		return nil // a rerun writes the same file and line
+	}
+	f, err := os.OpenFile(readme, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	if _, err := fmt.Fprintln(f, line); err != nil {
+		f.Close()
 		return err
 	}
-	fmt.Println(line)
-	return nil
+	return f.Close()
 }

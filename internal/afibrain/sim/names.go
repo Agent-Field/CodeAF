@@ -46,9 +46,11 @@ var (
 
 type brand struct{ Name, Code, Domain string }
 
-// Banned are real names that must never appear in generated output. They
-// are kept ROT13-encoded so the names themselves never enter the source.
-var Banned = rot13All("pyvag", "pbxre", "bprnarrevat", "bxgnl", "ntragsvryq", "ntrag-svryq")
+// Banned lists the real names that must never appear in generated output.
+// They are kept ROT13-encoded so the names themselves never enter the source.
+func Banned() []string { return append([]string(nil), banned...) }
+
+var banned = rot13All("pyvag", "pbxre", "bprnarrevat", "bxgnl", "ntragsvryq", "ntrag-svryq")
 
 func rot13All(ss ...string) []string {
 	out := make([]string, len(ss))
@@ -69,7 +71,7 @@ func rot13All(ss ...string) []string {
 // ContainsBanned reports the first banned name found in b (case-insensitive).
 func ContainsBanned(b []byte) (string, bool) {
 	s := strings.ToLower(string(b))
-	for _, n := range Banned {
+	for _, n := range banned {
 		if strings.Contains(s, n) {
 			return n, true
 		}

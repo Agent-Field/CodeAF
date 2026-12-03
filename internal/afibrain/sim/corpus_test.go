@@ -77,7 +77,37 @@ func TestNoBannedNameInTheCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, bad := sim.ContainsBanned([]byte("Report for " + strings.ToUpper(sim.Banned[0]))); !bad || n != sim.Banned[0] {
+	if n, bad := sim.ContainsBanned([]byte("Report for " + strings.ToUpper(sim.Banned()[0]))); !bad || n != sim.Banned()[0] {
 		t.Fatal("the banned check itself must match case-insensitively")
+	}
+}
+
+func TestBatchWritesTheGridAndAManifest(t *testing.T) {
+	dir := t.TempDir()
+	es, err := sim.Batch(24, 1, 0.2, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personas, policies, perturbs := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, e := range es {
+		personas[e.Persona], policies[e.Policy] = true, true
+		for _, p := range e.Perturb {
+			perturbs[p] = true
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) != e.Bytes {
+			t.Fatalf("%s: manifest says %d bytes, file has %d", e.File, e.Bytes, len(b))
+		}
+	}
+	if len(personas) != 10 || len(policies) < 5 || len(perturbs) < 8 {
+		t.Fatalf("grid covers %d personas, %d policies, %d perturbations", len(personas), len(policies), len(perturbs))
+	}
+	for _, f := range []string{"manifest.json", "README.md"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

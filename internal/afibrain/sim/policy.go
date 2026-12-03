@@ -17,7 +17,14 @@ const (
 	PolicyDecline    = "decline"
 )
 
+// FamilyDigest is the kind family of the community digest, the one the
+// dismiss policy teaches Afi to quiet.
+const FamilyDigest = "newsletter_digest"
+
 const (
+	answerFast = 40 * time.Minute // within the hour
+	answerSlow = 26 * time.Hour   // a day later
+
 	channelAccept  = "accept"
 	channelDecline = "decline"
 	channelIgnore  = "ignore"
@@ -45,13 +52,13 @@ type Policy struct {
 }
 
 var policies = []Policy{
-	{PolicyResponsive, "answers within the hour, accepts channel proposals", 40 * time.Minute, channelAccept, 40 * time.Minute, "", false, false},
-	{PolicySlow, "answers a day later, accepts channel proposals a day later", 26 * time.Hour, channelAccept, 26 * time.Hour, "", false, false},
+	{PolicyResponsive, "answers within the hour, accepts channel proposals", answerFast, channelAccept, answerFast, "", false, false},
+	{PolicySlow, "answers a day later, accepts channel proposals a day later", answerSlow, channelAccept, answerSlow, "", false, false},
 	{PolicyIgnore, "never answers an Ask, leaves channel proposals pending", 0, channelIgnore, 0, "", false, false},
-	{PolicyDismiss, "responsive; dismisses the newsletter digest twice (learning)", 40 * time.Minute, channelAccept, 40 * time.Minute, "newsletter_digest", false, false},
-	{PolicyRename, "responsive; renames the first channel it accepts", 40 * time.Minute, channelAccept, 40 * time.Minute, "", true, false},
-	{PolicyMove, "responsive; moves a thread into the first channel it accepts", 40 * time.Minute, channelAccept, 40 * time.Minute, "", false, true},
-	{PolicyDecline, "responsive; says no to every channel proposal", 40 * time.Minute, channelDecline, 40 * time.Minute, "", false, false},
+	{PolicyDismiss, "responsive; dismisses the newsletter digest twice (learning)", answerFast, channelAccept, answerFast, FamilyDigest, false, false},
+	{PolicyRename, "responsive; renames the first channel it accepts", answerFast, channelAccept, answerFast, "", true, false},
+	{PolicyMove, "responsive; moves a thread into the first channel it accepts", answerFast, channelAccept, answerFast, "", false, true},
+	{PolicyDecline, "responsive; says no to every channel proposal", answerFast, channelDecline, answerFast, "", false, false},
 }
 
 // Policies lists the simulated people.

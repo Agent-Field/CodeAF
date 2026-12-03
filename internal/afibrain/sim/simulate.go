@@ -264,7 +264,7 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 	created := th == nil
 	if created {
 		th = &thread{key: tr.Key, tkey: tr.TriageKey, title: tr.Title, area: tr.Area, kind: tr.Kind, family: tr.Family, follows: tr.Follows,
-			domain: domainOf(l.Signal.Actors[0]), created: t, first: l.ID(), slots: map[string][]slotRec{}, superseded: map[string]bool{}}
+			domain: domainOf(l.From()), created: t, first: l.ID(), slots: map[string][]slotRec{}, superseded: map[string]bool{}}
 		w.threads[tr.Key] = th
 		w.order = append(w.order, th)
 		w.place(th, t)
@@ -498,10 +498,14 @@ func (w *world) earn(t time.Time) {
 	if !w.lastProp.IsZero() && t.Sub(w.lastProp) < ab.ChannelEarnEvery || len(w.chans) >= ab.MaxAutoChannels {
 		return
 	}
-	count := map[string]int{}
+	// Resolved threads are history in their area and count too (as in the
+	// engine); the question needs one open thread to sit on.
+	count, open := map[string]int{}, map[string]bool{}
 	for _, th := range w.order {
-		if th.open() && th.ch == nil && th.area != "" && !th.quieted && t.Sub(th.created) <= ab.ChannelEarnWindow {
+		live := th.open() || th.terminal == ab.StateResolved
+		if live && th.ch == nil && th.area != "" && !th.quieted && t.Sub(th.created) <= ab.ChannelEarnWindow {
 			count[th.area]++
+			open[th.area] = open[th.area] || th.open()
 		}
 	}
 	areas := make([]string, 0, len(count))
@@ -510,7 +514,7 @@ func (w *world) earn(t time.Time) {
 	}
 	sort.Strings(areas)
 	for _, a := range areas {
-		if count[a] < ab.ChannelEarnAfter || w.declined[a] || w.channel(a) != nil {
+		if count[a] < ab.ChannelEarnAfter || !open[a] || w.declined[a] || w.channel(a) != nil {
 			continue
 		}
 		c := &channel{area: a, name: a, proposedAt: t}
@@ -530,7 +534,7 @@ func (w *world) answerProposal(c *channel, t time.Time) {
 			w.s.Users = append(w.s.Users, UserLine{At: at, Act: ActAnswerAsk, AskKind: AskChannelCreate, Value: "yes", Channel: c.name})
 			c.accepted = true
 			for _, th := range w.order {
-				if th.open() && th.ch == nil && th.area == c.area {
+				if (th.open() || th.terminal == ab.StateResolved) && th.ch == nil && th.area == c.area {
 					th.ch, th.placedAt = c, at
 				}
 			}

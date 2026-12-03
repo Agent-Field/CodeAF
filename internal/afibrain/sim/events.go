@@ -887,7 +887,7 @@ func digest(g *gen, d, n int) {
 	cm := communities[int(g.p.seed)%len(communities)]
 	key := fmt.Sprintf("digest:%s-%d", slug(strings.Fields(cm)[0]), 40+n)
 	e := Emit{From: fmt.Sprintf("%s <digest@%s.example>", cm, slug(strings.Fields(cm)[0])), Key: key, Title: fmt.Sprintf("%s digest #%d", cm, 40+n),
-		Kind: ab.KindGeneric, Imp: 0, Family: "newsletter_digest"}
+		Kind: ab.KindGeneric, Imp: 0, Family: FamilyDigest}
 	e.Subject = fmt.Sprintf("%s digest #%d", cm, 40+n)
 	e.Body = fmt.Sprintf("%d new posts this week in the %s.", 5+g.r.IntN(20), cm)
 	e.Slots = []Slot{{Name: "status", Value: "new posts", Show: "new posts"}}

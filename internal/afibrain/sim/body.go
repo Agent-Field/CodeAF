@@ -86,7 +86,10 @@ func (c CachedWriter) Write(ctx context.Context, r BodyRequest) (Body, error) {
 	if err := os.MkdirAll(c.Dir, 0o755); err != nil {
 		return out, err
 	}
-	b, _ := json.Marshal(out)
+	b, err := json.Marshal(out)
+	if err != nil {
+		return out, err
+	}
 	return out, os.WriteFile(path, b, 0o644)
 }
 
@@ -130,7 +133,7 @@ func fillBodies(g *gen, w BodyWriter) error {
 			continue
 		}
 		l.Signal.Subject, l.Signal.Body = out.Subject, out.Body
-		if out.FromName != "" && out.FromName != req.FromName {
+		if out.FromName != "" && out.FromName != req.FromName && l.From() != "" {
 			l.Signal.Actors[0] = fmt.Sprintf("%s <%s>", out.FromName, addrOf(l.Signal.Actors[0]))
 		}
 	}
@@ -138,7 +141,7 @@ func fillBodies(g *gen, w BodyWriter) error {
 }
 
 func bodyRequest(l *SignalLine, seed int64) BodyRequest {
-	from := l.Signal.Actors[0]
+	from := l.From()
 	if i := strings.LastIndex(from, "<"); i > 0 {
 		from = strings.TrimSpace(from[:i])
 	}

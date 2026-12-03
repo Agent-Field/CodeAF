@@ -18,9 +18,11 @@ const (
 	HorizonQuarter = 90
 )
 
-// DefaultStart is Monday 2 March 2026: a 7-day window holds North America's
-// DST start (Sun 8 Mar) and a 30-day window Europe's (Sun 29 Mar).
-var DefaultStart = [3]int{2026, 3, 2}
+// DefaultStart is Monday 2 March 2026 in loc: a 7-day window holds North
+// America's DST start (Sun 8 Mar) and a 30-day window Europe's (Sun 29 Mar).
+func DefaultStart(loc *time.Location) time.Time {
+	return time.Date(2026, time.March, 2, 0, 0, 0, 0, loc)
+}
 
 // Options configures one scenario.
 type Options struct {
@@ -93,7 +95,7 @@ func Generate(o Options) (*Scenario, error) {
 	}
 	g := &gen{p: p, o: o, home: home, ids: map[string]int{}, quiet: [2]int{-1, -1}, count: map[string]int{}}
 	g.r = rand.New(rand.NewPCG(uint64(o.Seed), p.seed))
-	y, m, d := DefaultStart[0], time.Month(DefaultStart[1]), DefaultStart[2]
+	y, m, d := DefaultStart(home).Date()
 	if !o.Start.IsZero() {
 		y, m, d = o.Start.Date()
 	}

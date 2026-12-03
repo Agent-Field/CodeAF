@@ -357,6 +357,14 @@ func (l *SignalLine) clone() *SignalLine {
 	return n
 }
 
+// From is the signal's first actor, "" when it has none.
+func (l *SignalLine) From() string {
+	if len(l.Signal.Actors) == 0 {
+		return ""
+	}
+	return l.Signal.Actors[0]
+}
+
 // ID is the signal's eval id.
 func (l *SignalLine) ID() string { return l.Signal.ExternalID }
 
