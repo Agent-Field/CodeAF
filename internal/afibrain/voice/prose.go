@@ -144,7 +144,7 @@ func sentences(text string) []string {
 }
 
 // nextSentenceEnd finds the first end mark that ends a sentence. A period
-// after a lone capital letter is a person's initial ("Wren J. this week?"),
+// after a lone capital letter is a person's initial ("Odile K. this week?"),
 // not the end of a sentence.
 func nextSentenceEnd(s string) []int {
 	off := 0
@@ -188,7 +188,7 @@ var questionFiller = map[string]bool{
 // sameQuestion reports whether two questions ask the same thing: their
 // content words overlap by at least three quarters of the shorter one, and
 // they don't name different things. When each names something the other
-// doesn't (Lena vs Priya, BL-2304 vs BL-2291, @sam vs @dana) they are two
+// doesn't (Lena vs Priya, BL-2304 vs BL-2291, @sam vs @tobias) they are two
 // questions, however alike the wording. A question that only adds detail to
 // the other ("Pay BL-2291?" vs "Pay BL-2291 (US$1,240.00)?") is the same one.
 func sameQuestion(a, b string) bool {
