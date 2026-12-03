@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +172,34 @@ func TestHostedModelChoices(t *testing.T) {
 	}
 	if got := s.registry.sessions[chatA].Model; got != "example/second" {
 		t.Fatalf("stored initial model = %q", got)
+	}
+}
+
+// A CHAT'S OWN MODEL AND ITS PHONE FOLDER BOTH REACH ITS ENGINE. The engine's
+// environment is built once for a chat's wire: the model is the one the chat
+// was started with, not the host's default, and the phone folder is the
+// chat's own beside it.
+func TestAChatsOwnModelAndPhoneFolderReachItsEngine(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Model = "example/default"
+	cfg.Models = []string{"example/second"}
+	launcher := newWireTestLauncher()
+	s := newTestSupervisor(t, cfg, healthyReport(), launcher, &fakeProcesses{live: make(processTable)})
+	w := request(s, "POST", "/v1/sessions", cfg.Secret, "alice",
+		`{"id":"`+chatA+`","model":"example/second","model_url":"http://model.test/v1","model_token":"fixture"}`)
+	if w.Code != 201 {
+		t.Fatalf("could not start a chat on an enabled model: %d %s", w.Code, w.Body)
+	}
+	conn := dialTestWire(t, s)
+	defer conn.CloseNow()
+	env := launcher.environment(t)
+	for _, want := range []string{"CODEAF_MODEL=example/second", "CODEAF_HOSTED_PHONE_DIR=" + filepath.Join(cfg.Data, "phone", chatA)} {
+		if !slices.Contains(env, want) {
+			t.Errorf("the engine's environment lacks %q: %v", want, env)
+		}
+	}
+	if slices.Contains(env, "CODEAF_MODEL=example/default") {
+		t.Errorf("the engine was given the host's default model beside the chat's own: %v", env)
 	}
 }
 
