@@ -69,7 +69,23 @@ The UI says channel and thread; the brain says collection and case Topic.
 | `afi.brain.memory.list` | `{}` | `MemoryView` |
 | `afi.brain.memory.edit` | `{id, value}` | `{fact}` |
 | `afi.brain.memory.forget` | `{id}` | `Empty` |
-| `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, backfill?}` |
+| `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, backfill?, replayAt?, setup?: SetupStep[]}` |
+
+In shadow mode (`CODEAF_AFI_SHADOW=1`, never in a replay) `setup` lists each
+step the shadow week still needs, in the order to ask it, and is absent once
+nothing is missing. A `SetupStep` is `{kind: model_pin|google, recommended?,
+candidates?}`. `model_pin` means the `afi` role has no pin of its own:
+`recommended` is `{id, provider?, name, inPerM, outPerM}`, the model the role
+resolves to unpinned (the one model, a small-work row the person wrote, then
+their model), named and priced as the task models list it, when it is priced,
+reachable and allowed; otherwise `candidates` lists up to five such models,
+cheapest first, unless one model answers every rung (one-model mode, or a
+profile whose task models nobody chose, which a pin write sets down to the
+default's one model): a pin would not move the brain then, so the step carries
+neither and the person changes the model in Models. The answer is `settings.models.set` with `pins.afi`, which
+refuses a model with no published price (`bad_params`) because every brain
+call is priced before it is sent. `google` means no Google account is
+connected; the answer is the app's Google connect.
 
 A `rev` is the revision the person read; an older one is refused `stale` and
 nothing changes. An unknown id, or one outside the caller's scope, is
@@ -5527,6 +5543,12 @@ the model the person chose. Since 2026-11-16 the engine has no default model for
 absent; the key stays in the shape for older clients. `follows: "insight"`
 marks each override. Pins are stored in the `models.roles` row beside the other
 role pins and checked as the other pins are.
+
+`settings.models.set` also takes `pins.afi` as `{id, provider?}` or `null`: Afi's
+brain, an errand role Auto never picks, stored in the same `models.roles` row.
+It is checked as the other pins are and, beyond them, refused when the model
+has no published price on that provider. `settings.models.get` carries no row
+for it; `afi.brain.status` names the model it resolves to.
 
 ## setup methods
 

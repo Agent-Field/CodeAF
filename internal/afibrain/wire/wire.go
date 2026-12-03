@@ -204,6 +204,9 @@ type Status struct {
 	Backfill      *Backfill `json:"backfill,omitempty"`
 	// ReplayAt is the replay's virtual time (CODEAF_AFI_REPLAY); absent live.
 	ReplayAt *time.Time `json:"replayAt,omitempty"`
+	// Setup is each setup step still missing, in the order to ask them; sent
+	// only in shadow mode, and absent once nothing is missing (setup.go).
+	Setup []SetupStep `json:"setup,omitempty"`
 }
 
 // Params of the acts.

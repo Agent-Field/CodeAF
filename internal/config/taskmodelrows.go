@@ -663,9 +663,9 @@ type TaskModelsChange struct {
 	// the workspace default model ([TaskModelsModeDefault]). It goes with no
 	// mode and no one model.
 	UseDefault bool
-	// RolePins holds a page-AI role ([InsightRoles]) only when the change
-	// names it; nil gives the role back to its family, or insight back to
-	// its default or tier.
+	// RolePins holds a page-AI role ([InsightRoles]) or Afi's brain
+	// ([roles.RoleAfi]) only when the change names it; nil gives the role
+	// back to its family, or to its tier.
 	RolePins map[roles.Role]*CrewPin
 }
 
@@ -843,7 +843,7 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 		}
 	}
 	if len(change.RolePins) > 0 {
-		row, err := insightPinsRow(profileDir, rows, providers, change, rule)
+		row, err := rolePinsRow(profileDir, rows, providers, change, rule)
 		if err != nil {
 			return nil, err
 		}
