@@ -74,7 +74,8 @@ S.user(at(12, 15, 17, 30), "accept_channel", "", value="health")
 S.sig(at(12, 17, 18, 0), "gmail", "m-refill-done", "Thanks for picking up your prescription", "Picked up Thu 17 Dec.",
       "Queen St Pharmacy <rx@queenst-pharmacy.example>", "health:rx-kai", thread="m-refill",
       triage=tri("generic", "health:rx-kai", "Kai's prescription", [("status", "picked up", None)], imp=0, match="health:rx-kai",
-          channel="health"),
+          channel="health", next_={"step": "Nothing until the next refill", "owner": "afi"},
+          close="resolved", close_reason="you picked it up"),
       label={"resolves": True})
 
 # --- a calendar change that only informs

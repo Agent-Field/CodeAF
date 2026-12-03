@@ -29,7 +29,7 @@ S.sig(at(12, 14, 23, 40), "gmail", "m-search-p99", "[WARN] p99 latency 640ms on 
 S.sig(at(12, 14, 23, 55), "gmail", "m-search-p99-ok", "[RESOLVED] p99 latency on search-api", "p99 back to 180ms.", PAGER,
       "inc:search-latency", thread="t-search",
       triage=tri("incident", "inc:search-latency", "search-api latency", [("status", "resolved, p99 180ms", None)], imp=0,
-          match="inc:search-latency"),
+          match="inc:search-latency", close="resolved", close_reason="p99 back to normal"),
       label={"resolves": True})
 
 # --- the SEV1 at 03:02: critical, the one ping
@@ -49,7 +49,7 @@ S.user(at(12, 15, 3, 12), "answer", "inc:checkout-5xx", value="Roll back")
 S.sig(at(12, 15, 3, 31), "gmail", "m-sev1-ok", "[RESOLVED] SEV1 checkout-api 5xx", "5xx back to 0.2% after rollback of 4f2a.", PAGER,
       "inc:checkout-5xx", thread="t-sev1",
       triage=tri("incident", "inc:checkout-5xx", "checkout-api 5xx", [("status", "resolved after rollback, 5xx 0.2%", None)], imp=2,
-          match="inc:checkout-5xx"),
+          match="inc:checkout-5xx", close="resolved", close_reason="5xx back to normal after the rollback"),
       label={"resolves": True})
 
 # --- the follow-up commitment (a new thread)

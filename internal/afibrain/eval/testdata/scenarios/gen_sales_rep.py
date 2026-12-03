@@ -55,7 +55,7 @@ S.user(at(12, 8, 13, 40), "answer", "deal:fenwick-foods", value="Send 2-year quo
 S.sig(at(12, 9, 9, 0), "gmail", "m-fenwick-po", "Fenwick Foods: PO issued", "PO 77120 issued for 40 seats, 2-year term. Welcome aboard!",
       "@omar <omar@fenwickfoods.example>", "deal:fenwick-foods", thread="t-fenwick",
       triage=tri("opportunity", "deal:fenwick-foods", "Fenwick Foods 40 seats", [("status", "won, PO issued", None)], imp=2,
-          match="deal:fenwick-foods", channel=C),
+          match="deal:fenwick-foods", channel=C, close="resolved", close_reason="deal won, PO issued"),
       label={"needs_you": False, "resolves": True})
 
 # --- Quarry Labs: the third deal earns #customers; the demo invite joins the deal

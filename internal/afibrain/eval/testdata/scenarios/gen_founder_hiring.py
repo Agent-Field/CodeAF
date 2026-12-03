@@ -97,7 +97,8 @@ S.sig(at(12, 7, 8, 30), "gmail", "m-inv-reminder", "Monthly investor update", "L
 S.sig(at(12, 11, 11, 0), "gmail", "m-inv-sent", "Re: Monthly investor update", "November update attached. (sent by you)", "me",
       "commit:investor-update", thread="m-inv-reminder",
       triage=tri("commitment", "commit:investor-update", "November investor update", [("status", "done", None)], imp=1,
-          match="commit:investor-update"),
+          match="commit:investor-update", next_={"step": "Sofia reads the update", "owner": "@sofia"},
+          close="resolved", close_reason="you sent the update"),
       label={"resolves": True})
 S.sig(at(12, 8, 13, 0), "gmail", "m-corvid-sso", "Pilot: SSO timeline?", "Our security team needs SSO before rollout. Is it on the January roadmap?",
       "@ken <ken@corvid-retail.example>", "deal:corvid-sso",
