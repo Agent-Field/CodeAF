@@ -1,8 +1,14 @@
 package run
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 )
 
 // Two mails about one booking that the model keyed differently are one
@@ -38,5 +44,29 @@ func TestADatedStartIsTheDeadlineWhenTheModelNamesNone(t *testing.T) {
 	g.src.push(mail("m-room", "Room changed for the review", "Deck missing; starts at 1 PM.", nil, g.now))
 	if res := g.step(); res.Pings != 1 {
 		t.Fatalf("step = %+v, want the start within the hour to ping", res)
+	}
+}
+
+// The replay keeps the person's own quiet hours: a critical cancellation at
+// 07:30 whose rebooking leaves in the afternoon waits for the end of quiet
+// hours at 08:00, and pings at once for a person whose quiet hours end at 07:00.
+func TestAReplayKeepsThePersonsQuietHours(t *testing.T) {
+	early := strings.ReplaceAll(slice, "2026-11-29T11:54:00-05:00", "2026-11-29T07:30:00-05:00")
+	path := filepath.Join(t.TempDir(), "slice.jsonl")
+	if err := os.WriteFile(path, []byte(early), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		quiet policy.Window
+		pings int
+	}{{policy.Window{}, 0}, {policy.Window{StartHour: 21, EndHour: 7}, 1}} {
+		m, err := RunReplay(context.Background(), path, filepath.Join(t.TempDir(), "none.cassette.jsonl"),
+			ReplayOptions{Dir: t.TempDir(), Rates: testRates, QuietHours: c.quiet})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Pings != c.pings {
+			t.Fatalf("quiet hours %+v: %d pings, want %d", c.quiet, m.Pings, c.pings)
+		}
 	}
 }

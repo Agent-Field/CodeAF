@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
+	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	afirun "github.com/Agent-Field/codeaf/internal/afibrain/run"
 )
 
@@ -33,7 +34,7 @@ func replayRun(ctx context.Context, sc *eval.Scenario, opts RunOptions) (eval.Ru
 	}
 	var r eval.Run
 	cassette := strings.TrimSuffix(opts.Path, ".jsonl") + ".cassette.jsonl"
-	_, err := afirun.RunReplay(ctx, opts.Path, cassette, afirun.ReplayOptions{Loc: sc.Loc(), CapUSD: sc.Meta.CapUSD, Rates: opts.Rates, Eval: &r,
+	_, err := afirun.RunReplay(ctx, opts.Path, cassette, afirun.ReplayOptions{Loc: sc.Loc(), CapUSD: sc.Meta.CapUSD, QuietHours: quietHours(sc), Rates: opts.Rates, Eval: &r,
 		Live: opts.LiveTriage, LiveExport: opts.LiveExport})
 	return r, err
 }
@@ -45,4 +46,10 @@ func scenarioPath(name, dir string) string {
 		return name
 	}
 	return filepath.Join(dir, strings.TrimSuffix(name, ".jsonl")+".jsonl")
+}
+
+// quietHours are the scenario person's quiet hours.
+func quietHours(sc *eval.Scenario) policy.Window {
+	start, end := sc.QuietHours()
+	return policy.Window{StartHour: start, EndHour: end}
 }

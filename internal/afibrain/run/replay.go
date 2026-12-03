@@ -22,6 +22,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/brain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
+	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
@@ -196,6 +197,8 @@ type ReplayOptions struct {
 	Real triage.Completer
 	// CapUSD is the daily budget (default DefaultCapUSD).
 	CapUSD float64
+	// QuietHours are the person's (default policy.DefaultQuietHours).
+	QuietHours policy.Window
 	// Rates is the triage price the replay books spend at: the fixture's
 	// recorded answers cost their token estimate at Rates and report
 	// Rates.Model, and a cassette's replay is reserved at Rates (its answers
@@ -384,7 +387,7 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 		comp = inner // a live model saw this run's ids
 	}
 	r := New(Deps{Store: st, Topics: svc, Sources: sources, Completer: comp,
-		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: capUSD,
+		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: capUSD, QuietHours: opts.QuietHours,
 		Ping: func(ctx context.Context, _ ab.Scope, threadID, leadIn string) error {
 			if h.rec != nil {
 				h.rec.ping(ctx, threadID, leadIn, now)
