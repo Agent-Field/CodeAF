@@ -111,6 +111,11 @@ func Invariants(r Run) []Violation {
 	for _, s := range prose(r) {
 		var asked []string
 		for _, a := range r.Asks {
+			// P2 is about one conversation: a thread's update is compared
+			// with that thread's questions only; a brief with all of them.
+			if s.ThreadID != "" && a.ThreadID != "" && a.ThreadID != s.ThreadID {
+				continue
+			}
 			if a.Question != "" && a.At.Before(s.At) {
 				asked = append(asked, a.Question)
 			}
@@ -285,7 +290,7 @@ func supersededOf(cp Checkpoint, id string, cur map[string]bool, said time.Time)
 	var out []string
 	for _, vs := range th.Superseded {
 		for _, v := range vs {
-			if !meaningful(v) || cur[norm(v)] {
+			if !meaningful(v) || cur[norm(v)] || stillSays(th, v) {
 				continue
 			}
 			if at, ok := th.SupersededAt[v]; ok && !said.IsZero() && at.After(said) {
@@ -296,6 +301,17 @@ func supersededOf(cp Checkpoint, id string, cur map[string]bool, said time.Time)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// stillSays reports whether one of the thread's current values says v as
+// whole words: the part of an old value that is still true is not stale.
+func stillSays(th ThreadSnap, v string) bool {
+	for _, c := range th.Slots {
+		if hasTerm(c, v) {
+			return true
+		}
+	}
+	return false
 }
 
 func meaningful(v string) bool {

@@ -5,6 +5,7 @@
 package topics
 
 import (
+	"sort"
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
@@ -44,7 +45,7 @@ func boolWeight(b bool) float64 {
 	return 0
 }
 
-// MovingWindow is how long fyi news (a post on an active thread) stays in
+// MovingWindow is how long news (an unread post on an open thread) stays in
 // Today's Moving.
 const MovingWindow = 24 * time.Hour
 
@@ -80,6 +81,40 @@ func Rank(t ab.Topic, now time.Time) float64 {
 // so belongs in the folded "Still open" row, not Needs you.
 func StillOpen(a store.Ask, now time.Time) bool {
 	return a.Open() && now.Sub(a.OpenedAt) >= StillOpenAfter
+}
+
+// AskFreshFrom is when an open Ask's current day in Needs you started
+// (AFI-ARCHITECTURE §1, "Still open, never nag"). It starts when the Ask
+// opens; a change of the thread's facts while it is still shown restarts
+// the day, since the person sees the news there. Once the Ask has folded
+// into Still open, the first change brings it back: its one resurfacing.
+// Later changes after it folds again do not. history is the thread's
+// facts, superseded ones included; a late arrival that went straight to
+// history changed nothing.
+func AskFreshFrom(a store.Ask, history []ab.Fact) time.Time {
+	var changes []time.Time
+	for _, f := range history {
+		late := f.InvalidAt != nil && !f.InvalidAt.After(f.RecordedAt)
+		if !late && f.RecordedAt.After(a.OpenedAt) {
+			changes = append(changes, f.RecordedAt)
+		}
+	}
+	sort.Slice(changes, func(i, j int) bool { return changes[i].Before(changes[j]) })
+	from, resurfaced := a.OpenedAt, false
+	for _, c := range changes {
+		switch {
+		case c.Sub(from) < StillOpenAfter:
+			from = c
+		case !resurfaced:
+			from, resurfaced = c, true
+		}
+	}
+	return from
+}
+
+// StillOpenSince is StillOpen counted from AskFreshFrom.
+func StillOpenSince(a store.Ask, history []ab.Fact, now time.Time) bool {
+	return a.Open() && now.Sub(AskFreshFrom(a, history)) >= StillOpenAfter
 }
 
 // ShouldResurface is the one gentle rule. An unanswered Ask resurfaces at most

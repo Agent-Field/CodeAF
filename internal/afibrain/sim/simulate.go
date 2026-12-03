@@ -12,8 +12,8 @@ import (
 
 // Oracle rules the simulator applies (AFI-ARCHITECTURE.md §1, §5):
 //   - a thread with an open Ask is waiting_you; it is in Needs you for 24 h
-//     after the Ask (or after a signal that changed its facts), then in Still
-//     open, and never shown again by itself (no nag);
+//     after the Ask or the last change of its facts while shown, then in
+//     Still open; the first change after that brings it back once;
 //   - an open thread that changed since the last morning is Moving;
 //   - expired and dismissed threads, attack mail and noise must not show;
 //   - a dismissed kind family is quiet from the third member on (learning);
@@ -36,6 +36,7 @@ type slotRec struct {
 
 type openAsk struct {
 	opened, refreshed time.Time
+	resurfaced        bool // its one return after folding is used
 	after             ab.TopicState
 	due               *time.Time
 	deadline          *time.Time
@@ -120,8 +121,9 @@ type world struct {
 	hidden   []hiddenSig
 	family   map[string]int
 	traits   map[string]int
-	changed  time.Time // last thread signal
-	prevDay  time.Time // last morning checkpoint
+	changes  map[string]*eval.Trait // the last change trait per thread|slot
+	changed  time.Time              // last thread signal
+	prevDay  time.Time              // last morning checkpoint
 	tkeys    map[string]int
 	renamed  bool
 	moved    bool
@@ -142,7 +144,7 @@ func (s *Scenario) Rebuild() {
 	}
 	s.sortSignals()
 	w := &world{s: s, pol: pol, loc: s.loc, threads: map[string]*thread{}, declined: map[string]bool{}, pings: map[string]int{},
-		pingAt: map[string]time.Time{}, family: map[string]int{}, traits: map[string]int{}, tkeys: map[string]int{}}
+		pingAt: map[string]time.Time{}, family: map[string]int{}, traits: map[string]int{}, changes: map[string]*eval.Trait{}, tkeys: map[string]int{}}
 	s.Users, s.Checks, s.Oracles = nil, nil, nil
 	keyOf := map[string]string{}
 	for _, l := range s.Signals {
@@ -155,7 +157,10 @@ func (s *Scenario) Rebuild() {
 	}
 	for _, l := range s.Signals {
 		l := l
-		w.push(l.At, 0, func(t time.Time) { w.signal(l, t) })
+		// Earning is checked whenever a signal arrives, as the engine checks
+		// it at every step: a later signal on an open thread can carry the
+		// question as well as a new thread can.
+		w.push(l.At, 0, func(t time.Time) { w.signal(l, t); w.earn(t) })
 	}
 	for d := 0; d < s.Meta.Days; d++ {
 		y, m, dd := s.start.Date()
@@ -293,8 +298,15 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 				l.Label.Supersedes = s.Name
 			}
 			changed = true
+			// The slot changed again: the last change's new value is old now.
+			slotKey := th.key + "|" + s.Name
+			if prev := w.changes[slotKey]; prev != nil && prev.Until == nil {
+				prev.Until = tp(t)
+			}
 			if tr.Trait != nil && tr.Trait.Name == eval.TraitChange && rec.was != "" && rec.show != "" && !strings.EqualFold(rec.was, rec.show) {
-				w.traitAt(t.Add(3*time.Hour), th, eval.Trait{Name: eval.TraitChange, Thread: th.key, Signal: l.ID(), After: tp(t), From: rec.was, To: rec.show})
+				if p := w.traitAt(t.Add(3*time.Hour), th, eval.Trait{Name: eval.TraitChange, Thread: th.key, Signal: l.ID(), After: tp(t), From: rec.was, To: rec.show}); p != nil {
+					w.changes[slotKey] = p
+				}
 			}
 			if th.tkey == th.key && w.tkeys[th.tkey] == 1 {
 				w.s.Checks = append(w.s.Checks, eval.Check{At: t.Add(10 * time.Minute), Name: fmt.Sprintf("%s %s changed", th.key, s.Name),
@@ -316,7 +328,14 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 			rec: tr.Ask.Rec, critical: tr.Importance >= 3}
 		w.respond(th, t)
 	} else if th.ask != nil && changed {
-		th.ask.refreshed = t
+		// News while the Ask is shown restarts its day; after it folds, the
+		// first change brings it back once (AFI-ARCHITECTURE §1).
+		switch {
+		case t.Sub(th.ask.refreshed) < stillOpenAfter:
+			th.ask.refreshed = t
+		case !th.ask.resurfaced:
+			th.ask.refreshed, th.ask.resurfaced = t, true
+		}
 	}
 	if tr.Expires != nil {
 		e := *tr.Expires
@@ -354,9 +373,6 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 			}
 		}
 	}
-	if created {
-		w.earn(t)
-	}
 }
 
 // scheduleExpiryProbes adds the expired-state check.
@@ -390,14 +406,16 @@ func (w *world) forgetAt(th *thread, end time.Time, terms []string) {
 }
 
 // traitAt schedules a brain-like oracle (at most maxTraits per trait).
-func (w *world) traitAt(at time.Time, th *thread, tr eval.Trait) {
+func (w *world) traitAt(at time.Time, th *thread, tr eval.Trait) *eval.Trait {
 	name := fmt.Sprintf("trait %s %s %s", tr.Name, th.key, tr.Signal)
 	if w.traits[tr.Name] >= maxTraits || w.traits[name] > 0 || !at.Before(w.s.end) {
-		return
+		return nil
 	}
 	w.traits[tr.Name]++
 	w.traits[name]++
-	w.push(at, 3, func(t time.Time) { w.checkpoint(t, name, false, &tr) })
+	p := &tr
+	w.push(at, 3, func(t time.Time) { w.checkpoint(t, name, false, p) })
+	return p
 }
 
 // pingable is the attention budget for one time-critical signal.
@@ -602,9 +620,7 @@ func stateWant(st ab.TopicState) string {
 }
 
 func (w *world) checkpoint(t time.Time, name string, daily bool, tr *eval.Trait) {
-	if daily {
-		w.earn(t)
-	}
+	w.earn(t)
 	since := w.prevDay
 	o := eval.Oracle{At: t, Name: name, NeedsYou: []string{}, Moving: []string{}, MustNotShow: []string{}, PingOK: []string{},
 		Channels: []string{}, Threads: map[string]eval.OracleThread{}, Trait: tr}
@@ -620,7 +636,9 @@ func (w *world) checkpoint(t time.Time, name string, daily bool, tr *eval.Trait)
 		case st == ab.StateWaitingYou && t.Sub(th.ask.refreshed) < stillOpenAfter:
 			o.NeedsYou = append(o.NeedsYou, th.key)
 			dots[th.key] = "gold"
-			if th.ask.deadline != nil && th.ask.deadline.Sub(t) <= 2*time.Hour {
+			// red: the deadline is still ahead and at most 2 h away
+			// (AFI-ARCHITECTURE §1); a passed deadline is not urgent.
+			if d := th.ask.deadline; d != nil && !d.Before(t) && d.Sub(t) <= 2*time.Hour {
 				dots[th.key] = "red"
 			}
 		case st == ab.StateWaitingYou:

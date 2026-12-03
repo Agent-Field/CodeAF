@@ -790,11 +790,7 @@ func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID
 		return wire.HomeItem{}, err
 	}
 	var stale, asked, open []string
-	for _, f := range hist {
-		if !f.Current() {
-			stale = append(stale, f.Value)
-		}
-	}
+	stale = voice.StaleValues(hist)
 	for _, a := range asks {
 		// A question asked before this row is one the row must not ask
 		// again; the Ask this very row carries (opened as it is written)

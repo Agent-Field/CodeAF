@@ -45,8 +45,11 @@ type ThreadInfo struct {
 
 // ChannelInfo is what placement knows about an existing channel.
 type ChannelInfo struct {
-	ID           string
-	Name         string
+	ID   string
+	Name string
+	// Area is the area an auto channel was earned for. Your rename changes
+	// its name, never its area.
+	Area         string
 	Origin       string // ab.OriginAuto | ab.OriginAgent
 	RecentKinds  map[ab.Kind]int
 	RecentActors []string
@@ -117,7 +120,7 @@ func Place(t ThreadInfo, chans []ChannelInfo, moves []LearnedMove, proposed stri
 			continue
 		}
 		score, why := 0.0, []string{}
-		if names[ab.ChannelName(c.Name)] {
+		if names[ab.ChannelName(c.Name)] || c.Area != "" && names[ab.ChannelName(c.Area)] {
 			score += WeightName
 			why = append(why, "name")
 		}
@@ -241,6 +244,14 @@ func Earn(unplaced []UnplacedThread, chans []ChannelInfo, lastCreatedAt *time.Ti
 		}
 		groups[area] = append(groups[area], u.ID)
 	}
+	// An area that has its channel takes its unplaced threads, however few.
+	for _, a := range sortedAreas(groups) {
+		for _, c := range chans {
+			if !isAgent(c) && (ab.ChannelName(c.Name) == a || c.Area != "" && ab.ChannelName(c.Area) == a) {
+				return &Proposal{Name: a, Area: a, ThreadIDs: groups[a], Existing: c.ID}
+			}
+		}
+	}
 	area := ""
 	for a, ids := range groups {
 		if len(ids) < ab.ChannelEarnAfter {
@@ -274,6 +285,16 @@ func Earn(unplaced []UnplacedThread, chans []ChannelInfo, lastCreatedAt *time.Ti
 		return nil
 	}
 	return p
+}
+
+// sortedAreas lists the groups' areas in order, so Earn is deterministic.
+func sortedAreas(groups map[string][]string) []string {
+	out := make([]string, 0, len(groups))
+	for a := range groups {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // better ranks area a (n threads) over area b (m threads).

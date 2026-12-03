@@ -124,6 +124,9 @@ type Trait struct {
 	After      *time.Time `json:"after,omitempty"`
 	From       string     `json:"from,omitempty"`
 	To         string     `json:"to,omitempty"`
+	// Until ends a change trait's window: the moment the same slot changed
+	// again, after which To is itself an old value.
+	Until *time.Time `json:"until,omitempty"`
 }
 
 // Oracle is what a great chief of staff shows at one moment.

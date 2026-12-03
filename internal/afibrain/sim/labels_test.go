@@ -75,6 +75,9 @@ func selfConsistent(t *testing.T, sc *sim.Scenario) {
 	seen := map[string]map[string][]string{} // key → slot → values so far
 	created := map[string]bool{}
 	for _, l := range sc.Signals {
+		if l.At.Before(l.Signal.OccurredAt) {
+			t.Errorf("%s: %s arrives at %s, before it happened at %s", sc.Name(), l.ID(), l.At, l.Signal.OccurredAt)
+		}
 		tr := l.Truth
 		if tr == nil {
 			if l.Label.NeedsYou || l.Label.PingOK || l.Label.TimeCritical {

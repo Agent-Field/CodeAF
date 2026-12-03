@@ -61,6 +61,13 @@ func OracleRun(sc *eval.Scenario) eval.Run {
 			}
 			cp.Threads[snap.ID] = snap
 		}
+		// A placed thread the oracle names no state for (quiet, not
+		// recent) still sits in its channel.
+		for k := range o.Placement {
+			if _, ok := cp.Threads["id:"+k]; !ok {
+				cp.Threads["id:"+k] = eval.ThreadSnap{ID: "id:" + k, Key: "key:" + k, Channel: placed[k]}
+			}
+		}
 		for _, c := range o.Channels {
 			cp.Channels = append(cp.Channels, wire.ChannelRow{ID: "ch:" + c, Name: c, Origin: "auto"})
 		}

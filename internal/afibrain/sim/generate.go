@@ -351,6 +351,9 @@ func (g *gen) triage(e Emit) *Triage {
 	if e.Ask != nil {
 		tr.Question = strp(e.Ask.Question)
 		tr.Options = e.Ask.Options
+		if e.Ask.After == ab.StateResolved {
+			tr.ClosesOn = e.Ask.Options // any answer finishes the case
+		}
 		if tr.Deadline == nil {
 			tr.Deadline = e.Ask.Deadline
 		}
