@@ -162,7 +162,10 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 		return "", err
 	}
 	defer done()
-	raw, err := d.h.config.Canvas.Command(ctx, c.ID, args, dir, []byte(call.Input))
+	// The command is run for the person being answered, so a canvas program
+	// that knows a viewer reads as them by itself; the cut below holds the
+	// same view for one that does not.
+	raw, err := d.h.config.Canvas.CommandAs(ctx, c.ID, canvasActor(d.viewer()), args, dir, []byte(call.Input))
 	if err != nil {
 		return "", canvasAgentError(err)
 	}
@@ -211,7 +214,7 @@ func (d *agentDoor) canvasReply(ctx context.Context, c factory.OrgCanvas, args [
 		return "", err
 	}
 	defer done()
-	raw, err := d.h.config.Canvas.Command(ctx, c.ID, args, dir, []byte(call.Input))
+	raw, err := d.h.config.Canvas.CommandAs(ctx, c.ID, canvasActor(v), args, dir, []byte(call.Input))
 	if err != nil {
 		return "", canvasAgentError(err)
 	}
