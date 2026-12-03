@@ -84,6 +84,14 @@ func (h *Handler) phoneSpendToday(w http.ResponseWriter, r *http.Request) {
 // unnamed (the caller is an administrator: spendRepos and phoneSpendToday
 // decide that before they ask); a handle counts only that person's own jobs
 // among those they can see, and nothing unnamed.
+//
+// WHOSE A JOB IS, FOR SPEND, IS THE LEDGER'S RULE ([jobPerson]): the person
+// its latest start was made for, else who started, took or was assigned it.
+// The organization's ledger places a job's spend by it and the Factory meter
+// by who started the job, so a phone's "mine" asks the same. It used the
+// queue's "who may run this" ([factory.Item.Person], the assignee first):
+// a job one person started and another was assigned then counted on the
+// assignee's phone and on the starter's ledger, two answers about one sum.
 func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to string, zone *time.Location, own string) (api.SpendByRepo, bool) {
 	start, end, err := factory.SpendRange(from, to, zone)
 	if err != nil {
@@ -112,7 +120,7 @@ func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to s
 	for _, it := range items {
 		repo := spendRepo(it)
 		usd, in := factory.SpentIn(it, start, end)
-		if repo == "" || !in || own != "" && it.Person() != own {
+		if repo == "" || !in || own != "" && jobPerson(it) != own {
 			continue
 		}
 		if everyJob && !seen[it.ID] {

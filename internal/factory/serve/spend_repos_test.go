@@ -285,15 +285,29 @@ func TestAPhonesDailySpendInAnOrganizationFollowsTheSpendReadersRule(t *testing.
 			{ID: 2, Repo: "acme/web", Starter: "sam", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: 2}},
 			{ID: 3, Repo: "acme/payroll", Starter: "sam", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: 4}},
 			{ID: 4, Repo: "acme/api", Starter: "priya", State: factory.StateShipped, Stream: &factory.Stream{Started: today.AddDate(0, 0, -1), Spent: 8}},
+			// WHOSE A JOB IS, FOR SPEND, IS ONE RULE EVERYWHERE (jobPerson, the
+			// ledger's): the person its latest start was made for, else who
+			// started it. Being assigned a job somebody else started does not
+			// make its spend yours, and assigning yours away does not lose it.
+			{ID: 5, Repo: "acme/api", Starter: "sam", Assignee: "priya", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: 1}},
+			{ID: 6, Repo: "acme/web", Starter: "priya", Assignee: "sam", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: .25}},
+			{ID: 7, Repo: "acme/api", Starter: "priya", StartedBy: &factory.JobStart{By: "sam", How: factory.StartByHand, At: today}, State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: .125}},
 		}}, nil
+	}
+	// Every door that says whose a job's spend is agrees with the ledger.
+	snap, _ := h.seam.Load()
+	for _, it := range snap.Items {
+		if want := map[int]string{1: "priya", 2: "sam", 3: "sam", 4: "priya", 5: "sam", 6: "priya", 7: "sam"}[it.ID]; jobPerson(it) != want {
+			t.Fatalf("the ledger counts job %d as %q's, want %q", it.ID, jobPerson(it), want)
+		}
 	}
 	for _, tc := range []struct {
 		who, token, scope string
 		usd               float64
 	}{
-		{"the operator", "floor-secret", "all", 6.5},
-		{"an administrator who reads one repository", mia, "all", 6.5},
-		{"a member who reads two repositories", priya, "mine", .5},
+		{"the operator", "floor-secret", "all", 7.875},
+		{"an administrator who reads one repository", mia, "all", 7.875},
+		{"a member who reads two repositories", priya, "mine", .75},
 	} {
 		w := identityRequest(h, "GET", "/v1/phone/spend/today", "", tc.token, nil)
 		var got struct {

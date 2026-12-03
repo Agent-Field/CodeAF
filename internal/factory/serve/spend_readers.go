@@ -26,7 +26,10 @@ import (
 //	GET /v1/spending                        week_spent_usd
 //	GET /v1/org/limits, /v1/org/monthly-cap the month's spend beside the cap
 //
-// so one person never meets two answers about the same money. Reading is all
+// so one person never meets two answers about the same money. "Their own" is
+// one rule too: a job's spend is the person's that jobPerson names
+// (org_spend_ledger.go), on the ledger and on a phone alike, which is who the
+// Factory meter records as having started it. Reading is all
 // the rule gives: every limit, cap and policy is still saved by the operator
 // alone, and a team's or a project's own spend keeps its own readers.
 
