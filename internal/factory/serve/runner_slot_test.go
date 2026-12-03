@@ -11,8 +11,11 @@ import (
 // The slot is the one the worker said it is when it attached, recorded on the
 // hold when the job is taken, and read beside job.runner. A worker that never
 // said its slot (an older one) leaves it out rather than guessing.
+//
+// The slot and the machine are read as their owner, because a job's machine
+// is withheld from anyone who is not the person it belongs to (redactMachines).
 func TestJobNamesTheRunnerSlotThatHoldsIt(t *testing.T) {
-	f := workerSetup(t)
+	f := workerSetupAs(t, "sam")
 	job := f.add(t, "sam")
 	var third api.WorkerAttached
 	f.request(t, "POST", "/v1/workers/attach", "", api.WorkerAttach{Name: "build-02", Machine: "build-02", Handle: "sam", Slots: 4, Slot: 3}, 201, &third)

@@ -86,6 +86,9 @@ func TestAfiGlanceListsDidntFinishAndWordsTheDay(t *testing.T) {
 		{ID: "d2", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
 		{ID: "d3", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
 		{ID: "d4", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
+		// Three asks and two up next are five open: steady is five through eleven.
+		{ID: "u1", WS: "launch", Title: "Next 1", State: factory.TaskUpNext, Owner: me},
+		{ID: "u2", WS: "launch", Title: "Next 2", State: factory.TaskUpNext, Owner: me},
 	}
 	g := afiGlanceOf("abir", now, loc, tasks, nil)
 	if len(g.DidntFinish) != 1 || g.DidntFinish[0].ID != "f1" || g.DidntFinish[0].Step != "2 of 3 formats" {

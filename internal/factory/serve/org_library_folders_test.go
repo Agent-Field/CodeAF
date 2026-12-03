@@ -136,6 +136,8 @@ func TestALibraryPageIsFiledAndReviewedByItsPerson(t *testing.T) {
 	if len(list.Collections) != 1 || list.Collections[0].Title != "On call" || list.Pages[0].ReviewedBy != "santosh" {
 		t.Fatalf("mia's Library = %+v", list)
 	}
+	// A reply leaves out what is empty, so the next one decodes into a fresh page.
+	got = api.OrgLibraryPage{}
 	o.do(t, "santosh", "PATCH", "/v1/library/"+page.ID, -1, api.OrgLibraryPatch{Body: ptr("Drain, then restart the queue.")}, 200, &got)
 	if got.ReviewedBy != "" || got.ReviewedAt != "" || got.Collection != "On call" {
 		t.Fatalf("after new words = %+v", got)

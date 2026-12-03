@@ -30,7 +30,10 @@ func TestTeamSaysWhoMadeItAndWhoLeadsIt(t *testing.T) {
 		team.Lead != "abir" || team.Description != about.Description {
 		t.Fatalf("about = %d %s", w.Code, w.Body)
 	}
-	if w := sc.do("DELETE", "/v1/teams/"+team.ID+"/members/abir", sc.santosh, nil, ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &team) != nil || team.Lead != "" {
+	// A reply leaves out an empty lead, so the team is decoded fresh.
+	left := team.ID
+	team = api.Team{}
+	if w := sc.do("DELETE", "/v1/teams/"+left+"/members/abir", sc.santosh, nil, ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &team) != nil || team.Lead != "" {
 		t.Fatalf("the lead left and still leads: %d %s", w.Code, w.Body)
 	}
 }

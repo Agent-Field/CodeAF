@@ -53,6 +53,8 @@ func TestTheOperatorPricesARunnerMachineByTheHour(t *testing.T) {
 	if got.RunnerPrices["build-02"] != 1.5 || got.RunnerPrices["build-03"] != 3 {
 		t.Fatalf("prices = %+v", got.RunnerPrices)
 	}
+	// A reply names only the machines that still have a price, so it is decoded fresh.
+	got = api.FactorySettingsView{}
 	f.request(t, "PATCH", "/v1/settings", "operator-secret", api.PatchFactorySettings{RunnerPrices: map[string]float64{"build-03": 0}}, 200, &got)
 	if _, kept := got.RunnerPrices["build-03"]; kept || got.RunnerPrices["build-02"] != 1.5 {
 		t.Fatalf("after taking one off = %+v", got.RunnerPrices)

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -89,7 +90,26 @@ func TestATaskIsHandedToANewFactoryJob(t *testing.T) {
 		t.Fatalf("thread = %+v", thread.Events)
 	}
 
-	running := task(factory.TaskCreate{Title: "Running now", Owner: mine, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}, State: factory.TaskRunning})
+	// A person task is ticked when done and never runs, so the task that is running has Afi as its doer. A
+	// task made running is started by the same write, so the server needs a runner and a key to start it
+	// with; the runner holds the run open until the test ends.
+	release := make(chan struct{})
+	defer close(release)
+	sc.h.config.WorkstreamAgent = func(ctx context.Context, _ AgentTurn) (AgentTurnEnd, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return AgentTurnEnd{}, nil
+	}
+	if w := sc.do("PUT", "/v1/org/keys/openrouter", sc.santosh, api.OrgKeyPut{Key: testOrgKey}, ""); w.Code != 200 {
+		t.Fatalf("org key = %d %s", w.Code, w.Body)
+	}
+	server := "server"
+	if w := sc.do("PATCH", "/v1/settings", sc.santosh, api.PatchFactorySettings{AgentRunner: &server}, ""); w.Code != 200 {
+		t.Fatalf("settings = %d %s", w.Code, w.Body)
+	}
+	running := task(factory.TaskCreate{Title: "Running now", Owner: mine, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}, State: factory.TaskRunning})
 	before = jobs()
 	busy := api.NewJob{Repo: "acme/api", Title: running.Title, Workstream: sc.ws.ID, FromTask: running.ID}
 	if w := sc.do("POST", "/v1/jobs", sc.abir, busy, ""); w.Code != 409 {
