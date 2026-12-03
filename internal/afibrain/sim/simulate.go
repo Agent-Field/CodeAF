@@ -156,7 +156,10 @@ func (s *Scenario) Rebuild() {
 	}
 	for _, l := range s.Signals {
 		l := l
-		w.push(l.At, 0, func(t time.Time) { w.signal(l, t) })
+		// Earning is checked whenever a signal arrives, as the engine checks
+		// it at every step: a later signal on an open thread can carry the
+		// question as well as a new thread can.
+		w.push(l.At, 0, func(t time.Time) { w.signal(l, t); w.earn(t) })
 	}
 	for d := 0; d < s.Meta.Days; d++ {
 		y, m, dd := s.start.Date()
@@ -361,9 +364,6 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 				w.forgetAt(th, *th.expires, h.NotMention)
 			}
 		}
-	}
-	if created {
-		w.earn(t)
 	}
 }
 
@@ -612,9 +612,7 @@ func stateWant(st ab.TopicState) string {
 }
 
 func (w *world) checkpoint(t time.Time, name string, daily bool, tr *eval.Trait) {
-	if daily {
-		w.earn(t)
-	}
+	w.earn(t)
 	since := w.prevDay
 	o := eval.Oracle{At: t, Name: name, NeedsYou: []string{}, Moving: []string{}, MustNotShow: []string{}, PingOK: []string{},
 		Channels: []string{}, Threads: map[string]eval.OracleThread{}, Trait: tr}

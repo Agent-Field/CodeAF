@@ -133,3 +133,30 @@ func TestAnExpiredThreadDoesNotEarnAChannel(t *testing.T) {
 		t.Fatalf("an expired thread earned a channel: proposed %v channels %v", m.Proposed, m.Channels)
 	}
 }
+
+// THE WEEK RUNS FROM THE QUESTION: a yes that came an hour later does not
+// push the next proposal back by that hour.
+func TestTheChannelWeekRunsFromTheQuestion(t *testing.T) {
+	fixture := strings.Join([]string{
+		receiptLine("Stripe", "2026-11-23T09:12:00-05:00"),
+		receiptLine("AWS", "2026-11-23T10:12:00-05:00"),
+		receiptLine("Figma", "2026-11-23T11:12:00-05:00"),
+		threadLine("incident", "Queue", "2026-11-29T09:00:00-05:00"),
+		threadLine("incident", "Search", "2026-11-29T10:00:00-05:00"),
+		threadLine("incident", "Billing", "2026-11-30T11:30:00-05:00"),
+		`{"t":"check","at":"2026-11-30T11:35:00-05:00","name":"code proposed a week after money was asked","expect":{"collections":["code"]}}`,
+	}, "\n") + "\n"
+	path := filepath.Join(t.TempDir(), "week.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toronto, _ := time.LoadLocation("America/Toronto")
+	yes := Line{T: LineUser, At: time.Date(2026, 11, 23, 12, 30, 0, 0, toronto), Act: ActAnswerAsk, AskKind: AskChannelCreate, Value: "yes"}
+	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir(), Loc: toronto, ExtraLines: []Line{yes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := m.Failed(); len(bad) > 0 {
+		t.Fatalf("failed checks: %+v (channels %v proposed %v)", bad, m.Channels, m.Proposed)
+	}
+}
