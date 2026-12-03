@@ -81,19 +81,20 @@ func (b *Brain) Status(ctx context.Context, scope ab.Scope) (wire.Status, error)
 		return wire.Status{}, err
 	}
 	s := wire.Status{Model: b.model}
-	if b.meter == nil {
+	meter := b.meterOf()
+	if meter == nil {
 		return s, nil
 	}
 	now := b.now()
 	var err error
-	if s.SpendTodayUSD, err = b.meter.SpentToday(ctx, scope, now); err != nil {
+	if s.SpendTodayUSD, err = meter.SpentToday(ctx, scope, now); err != nil {
 		return wire.Status{}, err
 	}
-	s.CapUSD = b.meter.CapUSD()
-	if s.PingsToday, err = b.meter.PingsToday(ctx, scope, now); err != nil {
+	s.CapUSD = meter.CapUSD()
+	if s.PingsToday, err = meter.PingsToday(ctx, scope, now); err != nil {
 		return wire.Status{}, err
 	}
-	if s.Backfill, err = b.meter.LastBackfill(ctx, scope); err != nil {
+	if s.Backfill, err = meter.LastBackfill(ctx, scope); err != nil {
 		return wire.Status{}, err
 	}
 	return s, nil

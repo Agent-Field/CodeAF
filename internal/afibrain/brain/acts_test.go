@@ -401,3 +401,22 @@ func TestStatusReadsTheMeterAndDegradesWithoutIt(t *testing.T) {
 		t.Fatalf("bare status %+v %v", s, err)
 	}
 }
+
+// The host builds the brain before the runner, which supplies the Meter;
+// agents may arrive late too.
+func TestSetMeterAndSetAgentsBindLate(t *testing.T) {
+	w := newWorld(t)
+	b := brain.New(brain.Deps{Store: w.st, Topics: w.svc, Model: "flash"})
+	if _, err := b.ChannelDraft(ctx, personal, "track AI news"); !errors.Is(err, brain.ErrNoAgents) {
+		t.Fatalf("draft before agents: %v", err)
+	}
+	b.SetMeter(fakeMeter{})
+	b.SetAgents(w.agents)
+	s, err := b.Status(ctx, personal)
+	if err != nil || s.SpendTodayUSD != 0.42 || s.PingsToday != 3 {
+		t.Fatalf("status after SetMeter %+v %v", s, err)
+	}
+	if d, err := b.ChannelDraft(ctx, personal, "track AI news"); err != nil || d.Name != "ainews" {
+		t.Fatalf("draft after SetAgents %+v %v", d, err)
+	}
+}

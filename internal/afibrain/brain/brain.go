@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
@@ -37,6 +38,8 @@ type Deps struct {
 type Brain struct {
 	st     *store.Store
 	topics *topics.Service
+	// mu guards agents and meter, which the host may bind after New.
+	mu     sync.RWMutex
 	agents wire.AgentJobs
 	meter  wire.Meter
 	comp   wire.Completer
@@ -64,6 +67,33 @@ func New(d Deps) *Brain {
 		b.loc = time.Local
 	}
 	return b
+}
+
+// SetMeter binds the Meter after New (the host builds the brain before the
+// runner that supplies it). Safe while other calls run.
+func (b *Brain) SetMeter(m wire.Meter) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.meter = m
+}
+
+// SetAgents binds the AgentJobs after New. Safe while other calls run.
+func (b *Brain) SetAgents(a wire.AgentJobs) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.agents = a
+}
+
+func (b *Brain) agentJobs() wire.AgentJobs {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.agents
+}
+
+func (b *Brain) meterOf() wire.Meter {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.meter
 }
 
 func checkScope(scope ab.Scope) error {

@@ -142,8 +142,8 @@ func (b *Brain) Channel(ctx context.Context, scope ab.Scope, id string) (wire.Ch
 			v.Folded++
 		}
 	}
-	if c.Origin == ab.OriginAgent && b.agents != nil {
-		if v.Agent, err = b.agents.Header(ctx, scope, c.ID); err != nil {
+	if agents := b.agentJobs(); c.Origin == ab.OriginAgent && agents != nil {
+		if v.Agent, err = agents.Header(ctx, scope, c.ID); err != nil {
 			return wire.ChannelView{}, err
 		}
 	}

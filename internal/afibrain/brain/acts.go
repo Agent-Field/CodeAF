@@ -134,14 +134,15 @@ func (b *Brain) ChannelDraft(ctx context.Context, scope ab.Scope, sentence strin
 	if err := checkScope(scope); err != nil {
 		return wire.Draft{}, err
 	}
-	if b.agents == nil {
+	agents := b.agentJobs()
+	if agents == nil {
 		return wire.Draft{}, ErrNoAgents
 	}
 	sentence = strings.TrimSpace(sentence)
 	if sentence == "" {
 		return wire.Draft{}, errors.New("afibrain: say what the channel should do")
 	}
-	return b.agents.Draft(ctx, scope, sentence)
+	return agents.Draft(ctx, scope, sentence)
 }
 
 // ChannelCreate is afi.channel.create: the agent channel and its Automation.
@@ -149,10 +150,11 @@ func (b *Brain) ChannelCreate(ctx context.Context, scope ab.Scope, d wire.Draft)
 	if err := checkScope(scope); err != nil {
 		return wire.ChannelRow{}, "", err
 	}
-	if b.agents == nil {
+	agents := b.agentJobs()
+	if agents == nil {
 		return wire.ChannelRow{}, "", ErrNoAgents
 	}
-	id, automationID, err := b.agents.Create(ctx, scope, d)
+	id, automationID, err := agents.Create(ctx, scope, d)
 	if err != nil {
 		return wire.ChannelRow{}, "", err
 	}
@@ -166,14 +168,15 @@ func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text strin
 	if err := checkScope(scope); err != nil {
 		return wire.ChannelRow{}, "", err
 	}
-	if b.agents == nil {
+	agents := b.agentJobs()
+	if agents == nil {
 		return wire.ChannelRow{}, "", ErrNoAgents
 	}
 	c, err := b.channel(ctx, scope, id)
 	if err != nil {
 		return wire.ChannelRow{}, "", err
 	}
-	change, err := b.agents.Steer(ctx, scope, c.ID, strings.TrimSpace(text))
+	change, err := agents.Steer(ctx, scope, c.ID, strings.TrimSpace(text))
 	if err != nil {
 		return wire.ChannelRow{}, "", err
 	}
