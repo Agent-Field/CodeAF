@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 // THE AFI BRAIN'S MODEL CALLS (wire.Completer) go through the provider's
@@ -22,11 +24,40 @@ import (
 // route's published rates from its prompt's byte bound and its whole output
 // allowance, that price is cleared against the person's daily limit, and
 // only then is it sent, under a strict quote on that one model. The model is
-// the configured provider's own (the person's default model, or the pinned
-// one), never a name written here, and the key never leaves the provider
+// the configured provider's own (the afi role's binding in models.roles,
+// else the background ladder down to the person's model, or the one-model
+// pin), never a name written here, and the key never leaves the provider
 // config: it is not logged, printed or put in a prompt, and no prompt is
 // logged either. Spend is booked in the same usage ledger the daily limit
 // reads (factoryAIAccounting).
+
+func init() {
+	roles.Register(roles.RoleAfi, roles.TierLow, "Afi's reading of what arrives for you")
+}
+
+// afiModelFor is the model the brain's calls go to under settings: the one
+// model when there is one, else the afi role's binding in models.roles, else
+// the ladder every background seat follows (a small-work row the person
+// wrote, then their model).
+func afiModelFor(settings config.Config) (string, error) {
+	return factoryRoleModel(settings, roles.RoleAfi)
+}
+
+// afiModelNow is the model the brain's next call resolves to, read from the
+// settings file alone (no provider, no price), for afi.brain.status; "" when
+// it can't be read.
+func afiModelNow() string {
+	settings, err := config.LoadKeyless()
+	if err != nil {
+		return ""
+	}
+	settings.Model = v3TalkModel("", settings)
+	model, err := afiModelFor(settings)
+	if err != nil {
+		return ""
+	}
+	return model
+}
 
 // afiMaxOutput bounds one brain call's output.
 const afiMaxOutput = 4000
@@ -99,6 +130,16 @@ func (c *afiCompleter) Text(ctx context.Context, req wire.TextRequest) (string, 
 	return strings.TrimSpace(reply.Text()), cost, nil
 }
 
+// triageRates is the route's model and published rates, per million tokens,
+// for triage to price a call before it asks for one.
+func (c *afiCompleter) triageRates(ctx context.Context) (triage.Rates, error) {
+	r, err := c.route(ctx)
+	if err != nil {
+		return triage.Rates{}, err
+	}
+	return triage.Rates{Model: r.Client.Model, InPerM: r.Rates.Input * 1e6, OutPerM: r.Rates.Output * 1e6, PerCall: r.Rates.Request}, nil
+}
+
 // afiQuote prices a call before it is sent: every prompt byte as a token,
 // the schema, and the whole output allowance, at the route's rates.
 func afiQuote(r afiRoute, messages []ai.Message, format *ai.ResponseFormat, maxTokens int) (*provider.QuoteBudget, error) {
@@ -163,7 +204,7 @@ func (b *appBackend) afiCompleterFor() *afiCompleter {
 			if err != nil {
 				return afiRoute{}, err
 			}
-			model, err := roleBuildRoute(settings, settings.Model)
+			model, err := afiModelFor(settings)
 			if err != nil {
 				return afiRoute{}, err
 			}

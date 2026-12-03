@@ -282,6 +282,8 @@ type modelOf struct {
 	rec   *evalRec
 }
 
+func (m modelOf) Rates(ctx context.Context) (triage.Rates, error) { return m.inner.Rates(ctx) }
+
 func (m modelOf) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
 	raw, u, err := m.inner.Complete(ctx, req)
 	if u.Model = strings.TrimSpace(u.Model); u.Model != "" {

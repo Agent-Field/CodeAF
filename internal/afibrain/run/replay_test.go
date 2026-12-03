@@ -26,7 +26,7 @@ func TestReplaySlice(t *testing.T) {
 	if err := os.WriteFile(path, []byte(slice), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m, err := RunReplay(context.Background(), path, filepath.Join(t.TempDir(), "none.cassette.jsonl"), ReplayOptions{Dir: t.TempDir()})
+	m, err := RunReplay(context.Background(), path, filepath.Join(t.TempDir(), "none.cassette.jsonl"), ReplayOptions{Dir: t.TempDir(), Rates: testRates})
 	if err != nil {
 		t.Fatal(err)
 	}

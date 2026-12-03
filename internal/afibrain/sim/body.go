@@ -13,10 +13,10 @@ import (
 	"strings"
 )
 
-// BodyModel is the model the end wave uses to write realistic prose. It
-// only ever writes subject, body and from-name; labels and oracles never
-// come from a model.
-const BodyModel = "deepseek/deepseek-v4.1-flash"
+// ErrNoBodyModel refuses realistic prose (Options.Bodies) with no
+// Options.BodyModel: the model that writes it comes from the caller, never
+// from the build.
+var ErrNoBodyModel = errors.New("sim: realistic prose needs the model that writes it (Options.BodyModel)")
 
 // BodyRequest is the structured event a BodyWriter turns into prose. The
 // template is the deterministic default; Facts are the values the prose must
@@ -116,15 +116,16 @@ func LintBody(b Body, keep []string) error {
 	return nil
 }
 
-// fillBodies runs the writer over every thread signal. A body that fails the
-// lint keeps its template.
-func fillBodies(g *gen, w BodyWriter) error {
+// fillBodies runs the writer over every thread signal on model. A body that
+// fails the lint keeps its template. The model only ever writes subject,
+// body and from-name; labels and oracles never come from a model.
+func fillBodies(g *gen, w BodyWriter, model string) error {
 	ctx := context.Background()
 	for _, l := range g.sigs {
 		if l.Truth == nil {
 			continue
 		}
-		req := bodyRequest(l, g.o.Seed)
+		req := bodyRequest(l, g.o.Seed, model)
 		out, err := w.Write(ctx, req)
 		if err != nil {
 			return err
@@ -140,13 +141,13 @@ func fillBodies(g *gen, w BodyWriter) error {
 	return nil
 }
 
-func bodyRequest(l *SignalLine, seed int64) BodyRequest {
+func bodyRequest(l *SignalLine, seed int64, model string) BodyRequest {
 	from := l.From()
 	if i := strings.LastIndex(from, "<"); i > 0 {
 		from = strings.TrimSpace(from[:i])
 	}
 	r := BodyRequest{Event: l.Truth.Event, Kind: string(l.Truth.Kind), Source: l.Signal.Source, Subject: l.Signal.Subject, Body: l.Signal.Body,
-		FromName: from, Facts: map[string]string{}, Model: BodyModel, Seed: seed, Temperature: 0}
+		FromName: from, Facts: map[string]string{}, Model: model, Seed: seed, Temperature: 0}
 	for _, s := range l.Truth.Slots {
 		r.Facts[s.Name] = s.Value
 		r.Keep = append(r.Keep, s.Show)

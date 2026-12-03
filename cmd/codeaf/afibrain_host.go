@@ -47,7 +47,11 @@ import (
 // CODEAF_AFI_REPLAY=<jsonl> with CODEAF_AFI_CASSETTE=<file> replaces the live
 // sources: the host builds none, hands both paths to the runner factory in
 // AfiDeps, and runs the fixture's own virtual clock (afibrain_replayclock.go,
-// CODEAF_AFI_REPLAY_SPEED virtual seconds a second).
+// CODEAF_AFI_REPLAY_SPEED virtual seconds a second), and plays the
+// fixture's user lines through the brain before the next step. With
+// CODEAF_AFI_REPLAY_LIVE=1 the replay's triage goes through the host's
+// quoted Completer (a real model, real spend) instead of the cassette or
+// the fixture's recorded answers.
 //
 // CODEAF_AFI_SHADOW=1 is shadow mode (AFI-EVAL §5, the owner's opt-in): the
 // brain reads and decides on the real sources, but a ping is only a
@@ -81,6 +85,9 @@ type AfiDeps struct {
 	// ReplayPath and CassettePath are set only in replay (CODEAF_AFI_REPLAY).
 	ReplayPath   string
 	CassettePath string
+	// ReplayLive is CODEAF_AFI_REPLAY_LIVE=1: the replay's triage goes
+	// through Completer, not the recorded answers.
+	ReplayLive bool
 	// Replay: Now is the fixture's virtual clock (afibrain_replayclock.go),
 	// which afi.brain.status reports as replayAt.
 	Replay bool
@@ -103,6 +110,8 @@ const (
 	afiReplayEnv   = "CODEAF_AFI_REPLAY"
 	afiCassetteEnv = "CODEAF_AFI_CASSETTE"
 	afiShadowEnv   = "CODEAF_AFI_SHADOW"
+	// afiReplayLiveEnv=1 triages a replay through the host's Completer.
+	afiReplayLiveEnv = "CODEAF_AFI_REPLAY_LIVE"
 	// afiShadowLog is shadow mode's daily counts, in the brain's folder.
 	afiShadowLog = "shadow.log"
 	// afiCapUSD is the brain's own daily model cap (AFI-ARCHITECTURE §3).
@@ -130,9 +139,12 @@ type afiHostOptions struct {
 	Now       func() time.Time
 	Loc       *time.Location
 	Model     string
-	Every     time.Duration
-	Jitter    func() time.Duration
-	Logf      func(format string, args ...any)
+	// ModelNow is the model the brain's calls resolve to right now; when set,
+	// it names the model at start and afi.brain.status reads it live.
+	ModelNow func() string
+	Every    time.Duration
+	Jitter   func() time.Duration
+	Logf     func(format string, args ...any)
 }
 
 // afiHost is a running brain.
@@ -151,6 +163,8 @@ type afiHost struct {
 	// closers are what the factories registered (AfiDeps.OnClose), run
 	// after the clock stops, last first.
 	closers []func()
+	// modelNow is afiHostOptions.ModelNow.
+	modelNow func() string
 }
 
 // afiOff reads the off switch.
@@ -163,8 +177,11 @@ func afiOff(getenv func(string) string) bool {
 }
 
 // afiShadow reads the shadow switch.
-func afiShadow(getenv func(string) string) bool {
-	switch strings.ToLower(strings.TrimSpace(getenv(afiShadowEnv))) {
+func afiShadow(getenv func(string) string) bool { return afiSwitchOn(getenv(afiShadowEnv)) }
+
+// afiSwitchOn reads an on switch.
+func afiSwitchOn(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "on", "true", "yes":
 		return true
 	}
@@ -209,12 +226,16 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	// One clock for the whole brain: a replay's virtual time reaches the
 	// store's own writes (asks, posts, the home chat) as well as the steps.
 	st.SetClock(o.Now)
-	h := &afiHost{store: st, started: make(chan struct{})}
+	h := &afiHost{store: st, started: make(chan struct{}), modelNow: o.ModelNow}
+	if o.ModelNow != nil {
+		o.Model = o.ModelNow()
+	}
 	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD,
 		Root: o.Root, Shadow: afiShadow(o.Getenv), OnClose: h.onClose}
 	if replay != "" {
 		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
 		deps.Replay = replayClock != nil
+		deps.ReplayLive = afiSwitchOn(o.Getenv(afiReplayLiveEnv))
 	}
 	if o.Orders != nil {
 		deps.Orders = o.Orders()
@@ -307,7 +328,28 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 	if h == nil || h.closed.Load() || h.brain == nil {
 		return nil, false
 	}
+	if h.modelNow != nil {
+		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow}, true
+	}
 	return h.brain, true
+}
+
+// afiLiveStatusBrain is the brain with afi.brain.status naming the model its calls
+// resolve to when asked, so a binding changed since start shows at once.
+type afiLiveStatusBrain struct {
+	wire.Brain
+	now func() string
+}
+
+func (l afiLiveStatusBrain) Status(ctx context.Context, scope ab.Scope) (wire.Status, error) {
+	s, err := l.Brain.Status(ctx, scope)
+	if err != nil {
+		return s, err
+	}
+	if model := l.now(); model != "" {
+		s.Model = model
+	}
+	return s, nil
 }
 
 // Close stops the clock, waiting for a step in hand, and closes the store.
@@ -359,9 +401,10 @@ func (b *appBackend) AfiBrain() (wire.Brain, bool) {
 // startAfiBrain starts the brain before the protocol says hello, and answers
 // what stops it.
 func (b *appBackend) startAfiBrain() (stop func()) {
-	// The model named at start is the configured default, read from the
-	// settings file alone; the Completer resolves the live route, pins
-	// included, on every call, off the app's first screen.
+	// The model status names is the one the brain's calls resolve to (the
+	// afi role's binding, else the configured default), read from the
+	// settings file alone; the Completer resolves the live route, with its
+	// price, on every call, off the app's first screen.
 	h, err := openAfiHost(afiHostOptions{
 		Root:      afiRoot(),
 		Google:    b.afiGoogle,
@@ -369,7 +412,7 @@ func (b *appBackend) startAfiBrain() (stop func()) {
 		Completer: b.afiCompleterFor(),
 		Now:       b.now,
 		Loc:       time.Local,
-		Model:     appDefaultModel(),
+		ModelNow:  afiModelNow,
 	})
 	if err != nil {
 		log.Printf("afi brain: off: the store could not open")

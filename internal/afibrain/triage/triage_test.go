@@ -12,11 +12,23 @@ import (
 	_ "github.com/Agent-Field/codeaf/internal/afibrain/kinds"
 )
 
+// testRates is an invented model at invented prices.
+var testRates = Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}
+
 // scripted is a Completer that answers from a list and records requests.
+// It is priced at testRates unless price is set.
 type scripted struct {
 	answers []string
 	calls   []StructuredRequest
 	err     error
+	price   *Rates
+}
+
+func (s *scripted) Rates(context.Context) (Rates, error) {
+	if s.price != nil {
+		return *s.price, nil
+	}
+	return testRates, nil
 }
 
 func (s *scripted) Complete(_ context.Context, req StructuredRequest) ([]byte, Usage, error) {
@@ -28,7 +40,7 @@ func (s *scripted) Complete(_ context.Context, req StructuredRequest) ([]byte, U
 	if i >= len(s.answers) {
 		i = len(s.answers) - 1
 	}
-	return []byte(s.answers[i]), Usage{Model: Model, InTokens: 1000, OutTokens: 100, CostUSD: 0.0001}, nil
+	return []byte(s.answers[i]), Usage{Model: testRates.Model, InTokens: 1000, OutTokens: 100, CostUSD: 0.0001}, nil
 }
 
 // ledger is a Budget with a cap that records reservations and releases.
@@ -199,16 +211,51 @@ func TestTriageReservesTheEstimateAndReleasesTheActual(t *testing.T) {
 	if len(b.reserved) != 1 || b.reserved[0] <= 0 || len(b.released) != 1 || b.released[0] != 0.0001 {
 		t.Fatalf("reserved %v released %v", b.reserved, b.released)
 	}
-	if u.Model != Model || u.CostUSD != 0.0001 || u.InTokens != 1000 {
+	if u.Model != testRates.Model || u.CostUSD != 0.0001 || u.InTokens != 1000 {
 		t.Fatalf("usage %+v", u)
 	}
 	req := c.calls[0]
 	if req.SchemaName == "" || !json.Valid(req.Schema) || req.MaxTokens != MaxOutputTokens {
 		t.Fatalf("request %+v", req)
 	}
-	if b.reserved[0] < Estimate(PromptBound(req), req.MaxTokens) {
-		t.Fatalf("reserved %v below the estimate", b.reserved[0])
+	if est, err := testRates.Estimate(PromptBound(req), req.MaxTokens); err != nil || b.reserved[0] < est {
+		t.Fatalf("reserved %v below the estimate %v (%v)", b.reserved[0], est, err)
 	}
+}
+
+// AN UNKNOWN PRICE REFUSES: triage never estimates a call as free, so a
+// completer with no price, or one whose route has none, is never called.
+func TestTriageRefusesAnUnpricedCompleterWithoutCallingTheModel(t *testing.T) {
+	for name, price := range map[string]Rates{
+		"zero":         {},
+		"no model":     {InPerM: 0.05, OutPerM: 0.5},
+		"free output":  {Model: "vendor/model-a", InPerM: 0.05},
+		"negative":     {Model: "vendor/model-a", InPerM: -1, OutPerM: 0.5},
+		"negative fee": {Model: "vendor/model-a", OutPerM: 0.5, PerCall: -1},
+	} {
+		c := &scripted{answers: []string{`{"kind":"travel"}`}, price: &price}
+		b := &ledger{capUSD: 1}
+		_, _, err := Triage(context.Background(), c, b, cancelMail(), nil, nil)
+		if !errors.Is(err, ErrUnpriced) || len(c.calls) != 0 || len(b.reserved) != 0 {
+			t.Fatalf("%s: err=%v calls=%d reserved=%v, want ErrUnpriced before any reservation or call", name, err, len(c.calls), b.reserved)
+		}
+	}
+	routeless := &failingPrice{}
+	if _, _, err := Triage(context.Background(), routeless, &ledger{capUSD: 1}, cancelMail(), nil, nil); !errors.Is(err, ErrUnpriced) || routeless.called {
+		t.Fatalf("a route error: err=%v called=%v, want ErrUnpriced without a call", err, routeless.called)
+	}
+}
+
+// failingPrice is a completer whose route cannot be read.
+type failingPrice struct{ called bool }
+
+func (f *failingPrice) Rates(context.Context) (Rates, error) {
+	return Rates{}, errors.New("no model is configured")
+}
+
+func (f *failingPrice) Complete(context.Context, StructuredRequest) ([]byte, Usage, error) {
+	f.called = true
+	return nil, Usage{}, errors.New("called")
 }
 
 func TestTriageRetriesInvalidJSONOnceThenGivesUp(t *testing.T) {
@@ -264,13 +311,20 @@ func TestPromptCarriesSlotsCandidatesWatchesAndARedactedBody(t *testing.T) {
 	}
 }
 
-func TestEstimate(t *testing.T) {
-	got := Estimate(1_000_000, 1_000_000)
-	if got != PricePerMInput+PricePerMOutput {
-		t.Fatalf("Estimate = %v", got)
+func TestEstimateIsAtTheSuppliedRates(t *testing.T) {
+	r := Rates{Model: "vendor/model-b", InPerM: 0.2, OutPerM: 3, PerCall: 0.001}
+	got, err := r.Estimate(1_000_000, 1_000_000)
+	if err != nil || got != 0.2+3+0.001 {
+		t.Fatalf("Estimate = %v, %v", got, err)
 	}
-	if per := Estimate(1400, 150); per < 0.00014 || per > 0.000144 {
-		t.Fatalf("one triage call = %v, want about $0.000143", per)
+	if per, _ := r.Estimate(1000, 100); per < 0.0015-1e-12 || per > 0.0015+1e-12 {
+		t.Fatalf("one call = %v, want $0.0015", per)
+	}
+	if _, err := (Rates{}).Estimate(10, 10); !errors.Is(err, ErrUnpriced) {
+		t.Fatalf("zero rates estimated: %v", err)
+	}
+	if got, err := Recorded().Estimate(1_000_000, 1_000_000); err != nil || got != 0 || Recorded().Model != RecordedModel {
+		t.Fatalf("a recording is priced %v (%v) on %q, want free and named recorded", got, err, Recorded().Model)
 	}
 }
 

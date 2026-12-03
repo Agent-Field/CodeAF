@@ -30,7 +30,7 @@ func (b dayBudget) Reserve(ctx context.Context, scope ab.Scope, usd float64) (fu
 	}
 	return func(actual float64) {
 		// triage.Budget's release has no error path. A failed settle leaves
-		// the reservation (an estimate at list price, never below the actual
+		// the reservation (an estimate at the route's rates, never below the actual
 		// cost) on the day, which errs on the side of spending less.
 		_ = b.st.SettleSpend(context.WithoutCancel(ctx), scope, b.day, actual-usd)
 	}, nil
