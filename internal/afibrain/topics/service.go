@@ -33,7 +33,9 @@ type Update struct {
 	// exists, is open and is in scope.
 	MatchID string
 	// Channel places the thread in a channel (id or name). Empty leaves the
-	// placement as it is (a new thread lives only in the home chat).
+	// placement as it is (a new thread lives only in the home chat). It never
+	// moves a thread that already lives in another channel, nor puts back one
+	// you removed: only you move threads (store.AddMember with reason you).
 	Channel string
 	Facts   []store.FactInput
 	// NeedsYou marks the update as waiting on the person; Question opens an

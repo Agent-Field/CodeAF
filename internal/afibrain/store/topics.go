@@ -520,7 +520,9 @@ func (s *Store) mutateTopic(ctx context.Context, scope ab.Scope, id string, expe
 					return err
 				}
 			}
-		} else if !t.State.Open() {
+		} else if t.State.Open() {
+			t.ClosedAt = nil
+		} else {
 			t.ClosedAt = old.ClosedAt
 		}
 		if at := ab.ArchiveAt(t); at == nil {
