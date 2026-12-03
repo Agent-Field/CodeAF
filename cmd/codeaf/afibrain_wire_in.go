@@ -154,8 +154,24 @@ func wireAfiAgents(d AfiDeps) wire.AgentJobs {
 	return jobs
 }
 
-// afiTriage adapts the host's quoted Completer to triage's.
+// afiTriage adapts the host's quoted Completer to triage's. Its rates are
+// the host route's (afiPricer), read before every call; a completer that
+// cannot say its price is refused by triage, never estimated as free.
 type afiTriage struct{ c wire.Completer }
+
+// afiPricer is a host completer that can say where its next call goes and
+// what it costs there.
+type afiPricer interface {
+	triageRates(ctx context.Context) (triage.Rates, error)
+}
+
+func (a afiTriage) Rates(ctx context.Context) (triage.Rates, error) {
+	p, ok := a.c.(afiPricer)
+	if !ok {
+		return triage.Rates{}, triage.ErrUnpriced
+	}
+	return p.triageRates(ctx)
+}
 
 func (a afiTriage) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
 	text, cost, err := a.c.Text(ctx, wire.TextRequest{Key: req.Key, System: req.System, User: req.User, Schema: req.Schema, MaxTokens: req.MaxTokens})

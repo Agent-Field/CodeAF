@@ -9,18 +9,21 @@ import (
 	"testing"
 )
 
+// testModel is an invented model id.
+const testModel = "vendor/model-a"
+
 func fakeClient(t *testing.T, answers ...string) *Client {
 	t.Helper()
-	c := &Client{Label: "fake", Out: t.TempDir(), N: 2, Par: 2, budget: 1, models: map[string]bool{}}
+	c := &Client{Model: testModel, Label: "fake", Out: t.TempDir(), N: 2, Par: 2, budget: 1, models: map[string]bool{}}
 	i := 0
 	c.post = func(_ context.Context, body []byte) ([]byte, int, error) {
 		var req map[string]any
-		if err := json.Unmarshal(body, &req); err != nil || req["model"] != Model {
-			t.Fatalf("request must name %s: %s", Model, body)
+		if err := json.Unmarshal(body, &req); err != nil || req["model"] != testModel {
+			t.Fatalf("request must name %s: %s", testModel, body)
 		}
 		a := answers[i%len(answers)]
 		i++
-		res, _ := json.Marshal(map[string]any{"model": Model, "provider": "Fake", "usage": map[string]any{"cost": 0.001, "prompt_tokens": 10, "completion_tokens": 5}, "choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": a}}}})
+		res, _ := json.Marshal(map[string]any{"model": testModel, "provider": "Fake", "usage": map[string]any{"cost": 0.001, "prompt_tokens": 10, "completion_tokens": 5}, "choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": a}}}})
 		return res, 200, nil
 	}
 	return c
@@ -43,12 +46,25 @@ func TestRunRecordsEveryCallAndSummarizes(t *testing.T) {
 	if n := strings.Count(string(ledger), "\n"); n != 4 { // 2 runs + 2 judge calls
 		t.Fatalf("ledger lines = %d, want 4", n)
 	}
-	if !strings.Contains(string(ledger), `"model":"`+Model+`"`) || !strings.Contains(string(ledger), `"cost":0.001`) {
+	if !strings.Contains(string(ledger), `"model":"`+testModel+`"`) || !strings.Contains(string(ledger), `"cost":0.001`) {
 		t.Fatalf("ledger misses model or cost: %s", ledger)
 	}
 	md, _ := os.ReadFile(filepath.Join(c.Out, "summary.md"))
 	if !strings.Contains(string(md), "| g | 50% | 0% | 4.00 |") || !strings.Contains(string(md), "| s1 | 50% | 0% | 4.0 | never |") {
 		t.Fatalf("summary:\n%s", md)
+	}
+}
+
+// The model is configuration: a client without one sends nothing.
+func TestChatRefusesWithoutAConfiguredModel(t *testing.T) {
+	c := fakeClient(t, "x")
+	c.Model = ""
+	c.post = func(context.Context, []byte) ([]byte, int, error) {
+		t.Fatal("a request was sent without a model")
+		return nil, 0, nil
+	}
+	if _, err := c.Chat(context.Background(), "t", Request{}); err == nil || !strings.Contains(err.Error(), "AFI_PE_MODEL") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

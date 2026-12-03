@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/config"
@@ -127,6 +128,16 @@ func (c *afiCompleter) Text(ctx context.Context, req wire.TextRequest) (string, 
 		return "", cost, errors.New("afibrain: the reply did not come from the quoted model")
 	}
 	return strings.TrimSpace(reply.Text()), cost, nil
+}
+
+// triageRates is the route's model and published rates, per million tokens,
+// for triage to price a call before it asks for one.
+func (c *afiCompleter) triageRates(ctx context.Context) (triage.Rates, error) {
+	r, err := c.route(ctx)
+	if err != nil {
+		return triage.Rates{}, err
+	}
+	return triage.Rates{Model: r.Client.Model, InPerM: r.Rates.Input * 1e6, OutPerM: r.Rates.Output * 1e6, PerCall: r.Rates.Request}, nil
 }
 
 // afiQuote prices a call before it is sent: every prompt byte as a token,
