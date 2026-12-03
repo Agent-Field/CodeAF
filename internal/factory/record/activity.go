@@ -96,7 +96,7 @@ func enrich(e *Event) {
 			e.Verb = "changed runner"
 		case ReposChanged:
 			e.Verb = "connected repo"
-			if strings.HasPrefix(e.Detail, "turned off ") {
+			if strings.HasPrefix(e.Detail, "turned off ") || strings.HasPrefix(e.Detail, "removed ") {
 				e.Verb = "disconnected repo"
 			}
 		case LinkCreated:

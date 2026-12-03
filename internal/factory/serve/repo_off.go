@@ -60,11 +60,13 @@ func (h *Handler) refuseOff(w http.ResponseWriter, repo, state string) bool {
 
 // onlyOn is the snapshot as the queue shows it: the jobs of repositories that
 // are off left out, in every state, and so are those repositories, while the
-// ones that stay carry whether they are watched.
+// ones that stay carry whether they are watched. A REMOVED REPOSITORY'S
+// FINISHED JOBS STAY ([factory.RepoSwitch.Removed]): they are its history,
+// and nothing will bring them back the way turning a repository on does.
 func onlyOn(s factory.Snapshot, sw factory.RepoSwitch) factory.Snapshot {
 	items := make([]factory.Item, 0, len(s.Items))
 	for _, it := range s.Items {
-		if !sw.OffJob(it) {
+		if !sw.OffJob(it) || (sw.Removed(factory.RepoOf(it)) && factory.JobState(it) == "done") {
 			items = append(items, it)
 		}
 	}
