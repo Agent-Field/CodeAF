@@ -163,8 +163,10 @@ registers with its own Factory service access, so it has a service identity of i
   access (the access they stored on the server, or else their GitHub sign-in), for the job's own repository only, and
   only while the server runner holds the job. The git door, `/v1/factory/git/{job}/github.com/{owner}/{repo}.git/...`,
   carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user`, reads of the job's
-  own repository's REST API (`repos/{owner}/{repo}/...`), and writes to its pull requests and issues only; GraphQL,
-  every other repository and every other write are refused. The runner holds
+  own repository's REST API (`repos/{owner}/{repo}/...`), writes to its pull requests and issues, and the four GraphQL
+  operations a job sends (mark ready, resolve a review thread, read review threads, page a thread's comments) for its
+  own repository only; any other GraphQL, every other repository and every other write are refused. A git door call
+  is given up after 15 minutes, like a direct clone. The runner holds
   no GitHub token: its clones, fetches, pushes and pull request calls for a job all go through that job's doors with
   the runner's service access.
 - **Each door call is recorded.** The job, the member who started it, the repository, the door, the method, the kind
