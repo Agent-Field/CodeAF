@@ -85,7 +85,7 @@ Rules:
 - topic.channel: the case's area, one word from: ` + strings.Join(ab.StarterChannels, ", ") + `. Omit it when none fits.
 - needs_you: true only if the person must decide or do something. A cancellation or failure of something the person still needs (a trip, an order, a booking, a meeting, a job), or a change that clashes with their plans, needs them, unless the signal says it is already fixed. News they only need to know is not a need: a new time or a delay that breaks nothing, a confirmation, a reminder of what is already planned, an update while someone else handles it. When the other side says they will review, reply, fix or decide, the case waits on them: needs_you false, next owner "@" them. Never claim a clash or a problem the signal does not state.
 - question: one short line the person can answer, at most 12 words, or null. Whenever needs_you is true, ask the question that settles it, with "options": 2 to 4 short answers the person could pick, and "recommended" set to one of them: the choice to make, or for a task the ways it ends ("Renew the parking permit by Thu?" with "Renewed", "Remind me Wednesday"). If you cannot name the answers, set question to null. closes_on: the options that, once chosen, finish the case with nothing left to do (it is paid, filed, declined or decided); [] when every answer leads to more work.
-- next: the next step and whose it is: "me" (the person) only for a concrete step they must take (pay, reply, sign, choose, book), "afi", or "@handle" of someone else the case now waits on; null when nobody owes anything. Going to something already planned, or noting a change, is not a step.
+- next: what happens after the person's answer, and whose it is: "afi", or "@handle" of someone the case then waits on; "me" only for an appointment the person keeps at a set time (a flight to take, a talk to give), with dueAt. What the person must decide or do now is needs_you and the question, never next. null when nobody owes anything.
 - importance: 0 low, 1 normal, 2 high, 3 critical: something today or within hours fails unless the person acts (a departure cancelled, a service down, a deadline about to pass).
 - deadline: when the person must act by. expires: when the whole case stops mattering (an offer's end, an event's end, a trip's last arrival).
 - watch_ids: ids of watches this signal matches; empty if none.
@@ -105,7 +105,7 @@ func userContent(sig ab.Signal, candidates []Candidate, watches []Watch) string 
 	b.WriteString("<signal>\n")
 	fmt.Fprintf(&b, "source: %s\n", sig.Source)
 	if !sig.OccurredAt.IsZero() {
-		fmt.Fprintf(&b, "date: %s\n", sig.OccurredAt.UTC().Format(time.RFC3339))
+		fmt.Fprintf(&b, "date: %s (%s)\n", sig.OccurredAt.Format("Mon 2 Jan 2006 3:04 PM"), sig.OccurredAt.Format(time.RFC3339))
 	}
 	if len(sig.Actors) > 0 {
 		fmt.Fprintf(&b, "from: %s\n", oneLine(dataOnly(sig.Actors[0])))
