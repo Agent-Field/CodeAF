@@ -154,14 +154,15 @@ var OrgVerbs = map[string][]string{
 		"renamed page", "moved page", "added job", "removed job", "added wake", "changed wake",
 		"added suggestion", "changed suggestion", "set budget", "posted spend",
 		"added agent", "removed agent",
-		"undid order creation", "undid project creation", "undid external creation", "undid document creation",
+		"undid automation creation", "undid project creation", "undid external creation", "undid document creation",
 		"changed agent read scope", "paused project agent", "resumed project agent",
 		"set monthly spending cap", "applied project template", "model quote overrun",
 		"kept decision", "withdrew decision", "changed decision", "added a view",
 		"folded workstream", "undid folding workstream",
 		"set Factory merge policy", "set Factory proof recipients",
-		"added standing order", "edited standing order", "changed standing order trust",
-		"switched off standing order", "switched on standing order", "removed standing order", "standing order ran",
+		"added automation", "edited automation", "changed automation trust",
+		"switched off automation", "switched on automation", "removed automation", "automation ran",
+		"paused automation after failed or turned-down runs in a row",
 		"added file", "changed file", "renamed file", "moved files", "moved files out", "received files",
 		"deleted file", "restored file",
 		"added task", "changed task", "started tasks", "answered task"},
@@ -180,6 +181,9 @@ var OrgVerbs = map[string][]string{
 }
 
 // IsOrgKind is whether kind is one of the organization's own changes.
+// Activity from older versions still has the original wording on disk.
+var legacyAutomationVerb = strings.NewReplacer("standing order", "automation", "undid order creation", "undid automation creation")
+
 func IsOrgKind(kind string) bool { return orgKinds[kind] }
 
 // Event is the persisted and wire shape; approval receipts use these exact ids.
@@ -427,6 +431,7 @@ func (r *Record) Since(ctx context.Context, since time.Time) ([]Event, error) {
 		}
 		for _, event := range events {
 			if since.IsZero() || event.At.After(since) {
+				event.Verb = legacyAutomationVerb.Replace(event.Verb)
 				out = append(out, event)
 			}
 		}

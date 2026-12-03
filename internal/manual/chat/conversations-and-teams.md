@@ -606,7 +606,7 @@ teams off, replacement leaves this computer's teams as they are.
 ## Preview an agent archive on desktop
 
 The archive preview lists the agent's running work, outstanding tasks, and
-standing orders made in that conversation. Those orders have their own schedules.
+automations made in that conversation. Each automation has its own timing.
 Archive checks the agent's work again when you confirm. Resolve any outstanding
 conversation tasks before putting the agent away.
 

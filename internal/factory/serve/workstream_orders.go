@@ -51,8 +51,8 @@ import (
 const orderTimerFloor = 2 * time.Second
 
 var (
-	errOrdersNotRun = errors.New("this organization's server cannot run a standing order: the operator adds a model key first")
-	errOrdersFull   = workstreamInvalid("a workstream keeps at most " + strconv.Itoa(factory.WorkstreamOrdersMost) + " standing orders")
+	errOrdersNotRun = errors.New("this organization's server cannot run an automation: the operator adds a model key first")
+	errOrdersFull   = workstreamInvalid("a workstream keeps at most " + strconv.Itoa(factory.WorkstreamOrdersMost) + " automations")
 )
 
 // The words a run's Ask and its ends say. ONE SOURCE: the desk's wsOrders.ts
@@ -115,7 +115,7 @@ func (h *Handler) orderSteward(w http.ResponseWriter, r *http.Request) (factory.
 		return ws, v, false
 	}
 	if !v.canWrite(ws) || !v.stewards(ws) {
-		h.fail(w, http.StatusForbidden, "only the person who looks after this workstream adds, switches or removes its standing orders")
+		h.fail(w, http.StatusForbidden, "only the person who looks after this workstream adds, switches or removes its automations")
 		return ws, v, false
 	}
 	if ws.ArchivedAt != nil {
@@ -156,7 +156,7 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	var sourceRev int
 	if fromAfi {
 		if call.agent != "afi" || call.turn == "" || body.On == nil || *body.On {
-			h.fail(w, http.StatusForbidden, "Afi can only draft a paused order in a private turn")
+			h.fail(w, http.StatusForbidden, "Afi can only draft a paused automation in a private turn")
 			return
 		}
 		sourceRev, ok = h.ifMatch(w, r)
@@ -210,7 +210,7 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	if h.orderRefused(w, err) {
 		return
 	}
-	h.recordWorkstream(r, ws.ID, "added standing order", made.ID)
+	h.recordWorkstream(r, ws.ID, "added automation", made.ID)
 	h.publishWorkstreamPart(ws, api.PartOrders, made.ID, h.orgActor(r), made.Rev, false)
 	h.scheduleOrderTimer()
 	h.write(w, http.StatusCreated, orderView(made, ws.RulesOrDefault(), now))
@@ -236,7 +236,7 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if kinds != 1 {
-		h.fail(w, http.StatusUnprocessableEntity, "change one of on, trust, or the order's words and schedule")
+		h.fail(w, http.StatusUnprocessableEntity, "change one of on, trust, or the automation's words and timing")
 		return
 	}
 	if _, fromAgent := agentCallOf(r); fromAgent {
@@ -244,11 +244,11 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		// one off; it never rewrites one that may already run, and never
 		// switches one on, which may start spend.
 		if body.Edits() {
-			h.fail(w, http.StatusForbidden, "only a person edits a standing order")
+			h.fail(w, http.StatusForbidden, "only a person edits an automation")
 			return
 		}
 		if body.On != nil && *body.On {
-			h.fail(w, http.StatusForbidden, "only a person switches a standing order on")
+			h.fail(w, http.StatusForbidden, "only a person switches an automation on")
 			return
 		}
 	}
@@ -329,14 +329,14 @@ func (h *Handler) patchWorkstreamOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out.Rev != rev {
-		verb := "changed standing order trust"
+		verb := "changed automation trust"
 		if body.Edits() {
-			verb = "edited standing order"
+			verb = "edited automation"
 		}
 		if body.On != nil {
-			verb = "switched off standing order"
+			verb = "switched off automation"
 			if out.On {
-				verb = "switched on standing order"
+				verb = "switched on automation"
 			}
 		}
 		h.recordWorkstream(r, ws.ID, verb, out.ID)
@@ -358,7 +358,7 @@ func (h *Handler) deleteWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 	if h.orderRefused(w, err) {
 		return
 	}
-	h.recordWorkstream(r, ws.ID, "removed standing order", id)
+	h.recordWorkstream(r, ws.ID, "removed automation", id)
 	h.publishWorkstreamPart(ws, api.PartOrders, id, h.orgActor(r), 0, true)
 	h.scheduleOrderTimer()
 	w.WriteHeader(http.StatusNoContent)
@@ -372,7 +372,7 @@ func (h *Handler) orderRefused(w http.ResponseWriter, err error) bool {
 	case err == nil:
 		return false
 	case errors.Is(err, store.ErrWorkstreamOrderGone):
-		h.fail(w, http.StatusNotFound, "that standing order is not in this workstream")
+		h.fail(w, http.StatusNotFound, "that automation is not in this workstream")
 	case errors.Is(err, store.ErrWorkstreamOrderChanged), errors.Is(err, store.ErrTaskStale):
 		h.fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, errAfiOrderPromotion):
@@ -415,7 +415,7 @@ func (h *Handler) scheduleOrderTimer() {
 	}
 	h.ordersTimer = time.AfterFunc(wait, func() {
 		func() {
-			defer guard.Recover("factory standing orders")
+			defer guard.Recover("factory automations")
 			h.runDueOrders(h.clock())
 		}()
 		h.scheduleOrderTimer()
@@ -484,7 +484,7 @@ func (h *Handler) runOrder(o factory.WorkstreamOrder, now time.Time) {
 	if paused {
 		if ws, found, err := h.config.Store.Workstream(o.WS); err == nil && found {
 			by := factory.NormalizeHandle(took.CreatedBy.ID)
-			h.recordAs(context.Background(), by, record.WorkstreamChanged, "paused standing order after failed or turned-down runs in a row", orgObjectWorkstream+ws.ID, took.Title)
+			h.recordAs(context.Background(), by, record.WorkstreamChanged, "paused automation after failed or turned-down runs in a row", orgObjectWorkstream+ws.ID, took.Title)
 			h.publishWorkstreamPart(ws, api.PartOrders, took.ID, by, took.Rev, false)
 		}
 		return
@@ -554,7 +554,7 @@ func (h *Handler) startOrderRun(ws factory.OrgWorkstream, took factory.Workstrea
 		}
 		return factory.WorkstreamTask{}, err
 	}
-	h.recordAs(context.Background(), starter, record.WorkstreamChanged, "standing order ran", orgObjectWorkstream+ws.ID, took.Title)
+	h.recordAs(context.Background(), starter, record.WorkstreamChanged, "automation ran", orgObjectWorkstream+ws.ID, took.Title)
 	h.publishTasks(ws, starter, made)
 	h.publishWorkstreamPart(ws, api.PartOrders, took.ID, starter, took.Rev, false)
 	return made, nil
@@ -570,7 +570,7 @@ func (h *Handler) runWorkstreamOrderNow(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if _, fromAgent := agentCallOf(r); fromAgent {
-		h.fail(w, http.StatusForbidden, "only a person runs a standing order now")
+		h.fail(w, http.StatusForbidden, "only a person runs an automation now")
 		return
 	}
 	if !h.serverAgentServed() {

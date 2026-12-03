@@ -183,7 +183,7 @@ func (a Automation) OrgWorkstream() bool {
 
 // LineOrgWorkstream is what a run of an organization's standing order says
 // when this computer refuses it, and what making one here is refused with.
-const LineOrgWorkstream = "an organization's standing orders run on its server, never on this computer"
+const LineOrgWorkstream = "an organization's automations run on its server, never on this computer"
 
 // Look is what a watch looks at, and the sentence its judgment is held to.
 // Exactly one of Command, Files or Tool is set.

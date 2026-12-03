@@ -4671,7 +4671,7 @@ These totals do not prove a complete bill. Repair the named
 record or explicitly set a valid limit, then retry. Per-task and per-role limits
 remain separate. Native media has no shared dispatch reservation. A monthly cap is not available yet. Provider charges already in
 flight can exceed a limit. If startup could not establish the limit, repair it
-and reopen the app before standing orders can start.
+and reopen the app before automations can start.
 
 ## Why is my conversation blocked
 

@@ -75,7 +75,7 @@ func (d *agentDoor) createFromAfi(ctx context.Context, tool string, args json.Ra
 // rules are the route's own. Only the switch is sent: Afi never turns one on.
 func (d *agentDoor) pauseOrderFromAfi(ctx context.Context, args json.RawMessage) (any, error) {
 	if !d.PrivateAfiCreation() {
-		return nil, errors.New("pausing a standing order needs a private Afi project conversation")
+		return nil, errors.New("pausing an automation needs a private Afi project conversation")
 	}
 	var input struct {
 		Order string `json:"order"`
@@ -86,10 +86,10 @@ func (d *agentDoor) pauseOrderFromAfi(ctx context.Context, args json.RawMessage)
 	}
 	order := strings.TrimSpace(input.Order)
 	if order == "" {
-		return nil, errors.New("invalid arguments: name the standing order by the id ws_creation_context gives")
+		return nil, errors.New("invalid arguments: name the automation by the id ws_creation_context gives")
 	}
 	if input.Rev == nil || *input.Rev <= 0 {
-		return nil, errors.New("read the standing order's revision with ws_creation_context first")
+		return nil, errors.New("read the automation's revision with ws_creation_context first")
 	}
 	off := false
 	raw, err := d.call(ctx, d.h.patchWorkstreamOrder, http.MethodPatch, "/v1/workstreams/"+d.id+"/orders/"+url.PathEscape(order),
@@ -127,7 +127,7 @@ func (h *Handler) undoAfiProjectOrOrder(r *http.Request, ws factory.OrgWorkstrea
 			return ow.Delete(ws.ID, effect.ID)
 		})
 		if err == nil && apply {
-			h.recordWorkstream(r, ws.ID, "undid order creation", effect.ID)
+			h.recordWorkstream(r, ws.ID, "undid automation creation", effect.ID)
 			h.publishWorkstreamPart(ws, api.PartOrders, effect.ID, v.Handle, 0, true)
 			h.scheduleOrderTimer()
 		}
