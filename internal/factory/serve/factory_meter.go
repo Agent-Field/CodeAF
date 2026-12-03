@@ -119,6 +119,8 @@ type factoryGrant struct {
 	// capped is the sentence of the limit that stopped the job, and limit its
 	// kind (job, repo, team, org); both empty while the grant is open.
 	capped, limit string
+	// quote is the refused call's quote, 0 when a billed call capped it.
+	quote float64
 }
 
 type factoryMeterState struct {
@@ -293,7 +295,8 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 // smallest room of every job it might belong to.
 //
 // held is the quotes of the calls still out, by limit (nil leaves them out).
-func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[string]float64) (factoryLimit, error) {
+// jobs false leaves out each job's own budget: the caps alone.
+func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[string]float64, jobs bool) (factoryLimit, error) {
 	policy, err := h.config.Store.OrgPolicy()
 	if err != nil {
 		return factoryLimit{}, err
@@ -319,7 +322,7 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		if budget <= 0 {
 			budget = limits.JobBudgetUSD
 		}
-		if budget > 0 {
+		if budget > 0 && jobs {
 			spent, err := h.config.Store.FactoryJobSpend(g.Job)
 			if err != nil {
 				return factoryLimit{}, err
@@ -391,7 +394,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 		return
 	}
 	if release == nil {
-		h.factoryCapped(candidates, limit)
+		h.factoryCapped(candidates, limit, quote)
 		writeHostedModelError(w, http.StatusPaymentRequired, limit.words)
 		return
 	}
@@ -417,7 +420,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	request.URL.RawPath = ""
 	request.Header.Set("Authorization", "Bearer "+entry.server.API().Token)
 	reply := &factoryModelWriter{ResponseWriter: w, call: call, refused: func() string {
-		h.factoryCapped(candidates, entry.limit)
+		h.factoryCapped(candidates, entry.limit, quote)
 		return entry.limit.words
 	}}
 	entry.server.Handler().ServeHTTP(reply, request)
@@ -431,7 +434,7 @@ func (h *Handler) factoryHold(candidates []api.FactoryModelGrant, quote float64)
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	limit, err := h.factoryRoom(candidates, st.held)
+	limit, err := h.factoryRoom(candidates, st.held, true)
 	if err != nil {
 		return factoryLimit{}, nil, err
 	}
@@ -590,20 +593,21 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 		log.Printf("factory model: job %d was billed $%.6f for a call quoted at $%.6f", g.Job, call.CostUSD, call.QuoteUSD)
 	}
 	if g.Job > 0 {
-		if limit, err := h.factoryRoom([]api.FactoryModelGrant{g}, nil); err == nil && limit.set && limit.room <= factoryDust {
-			h.factoryCapped([]api.FactoryModelGrant{g}, limit)
+		if limit, err := h.factoryRoom([]api.FactoryModelGrant{g}, nil, true); err == nil && limit.set && limit.room <= factoryDust {
+			h.factoryCapped([]api.FactoryModelGrant{g}, limit, 0)
 		}
 	}
 }
 
 // factoryCapped marks the grants a limit stopped, so the runner pauses those
 // jobs and asks the person who started each one.
-func (h *Handler) factoryCapped(grants []api.FactoryModelGrant, limit factoryLimit) {
+func (h *Handler) factoryCapped(grants []api.FactoryModelGrant, limit factoryLimit, quote float64) {
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for _, g := range grants {
 		if row := st.grants[g.Job]; row != nil {
+			row.quote = quote
 			if row.capped == limit.words && row.limit == limit.kind {
 				continue
 			}
@@ -717,6 +721,10 @@ func (h *Handler) factoryModels(w http.ResponseWriter, r *http.Request, rest str
 // (GET /{job}) and end (DELETE /{job}).
 func (h *Handler) factoryGrants(w http.ResponseWriter, r *http.Request) {
 	st := h.config.FactoryMeter.state
+	if r.URL.Path == api.FactoryCapCheckPath {
+		h.factoryCapCheck(w, r)
+		return
+	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, api.FactoryModelAccessPath), "/")
 	if rest == "" {
 		if r.Method != http.MethodPost {
@@ -749,7 +757,7 @@ func (h *Handler) factoryGrants(w http.ResponseWriter, r *http.Request) {
 		g := st.grants[job]
 		var state api.FactoryModelGrantState
 		if g != nil {
-			state = api.FactoryModelGrantState{Job: job, State: api.FactoryGrantOpen, Words: g.capped, Limit: g.limit, BudgetUSD: g.BudgetUSD}
+			state = api.FactoryModelGrantState{Job: job, State: api.FactoryGrantOpen, Words: g.capped, Limit: g.limit, BudgetUSD: g.BudgetUSD, QuoteUSD: g.quote}
 			if g.capped != "" {
 				state.State = api.FactoryGrantCapped
 			}
@@ -782,6 +790,37 @@ func (h *Handler) factoryGrants(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, DELETE")
 		writeHostedModelError(w, http.StatusMethodNotAllowed, factoryNoSuchGrant)
 	}
+}
+
+// factoryCapCheck is POST /v1/factory/model-access/check: whether the repo,
+// team and organization caps that count the grant leave room for the quote,
+// less the quotes of the calls still out. It holds nothing. A yes at a cap
+// runs the step again only when this answers open.
+func (h *Handler) factoryCapCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeHostedModelError(w, http.StatusMethodNotAllowed, factoryBadGrant)
+		return
+	}
+	var body api.FactoryCapCheck
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, factoryAccessBodyCap)).Decode(&body); err != nil ||
+		!validFactoryGrant(&body.Grant) || body.QuoteUSD < 0 || body.QuoteUSD != body.QuoteUSD {
+		writeHostedModelError(w, http.StatusBadRequest, factoryBadGrant)
+		return
+	}
+	st := h.config.FactoryMeter.state
+	st.mu.Lock()
+	limit, err := h.factoryRoom([]api.FactoryModelGrant{body.Grant}, st.held, false)
+	st.mu.Unlock()
+	if err != nil {
+		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
+		return
+	}
+	state := api.FactoryModelGrantState{Job: body.Grant.Job, State: api.FactoryGrantOpen, QuoteUSD: body.QuoteUSD}
+	if limit.set && (limit.room <= factoryDust || body.QuoteUSD > limit.room+factoryDust) {
+		state.State, state.Words, state.Limit = api.FactoryGrantCapped, limit.words, limit.kind
+	}
+	writeJSONBody(w, http.StatusOK, state)
 }
 
 func writeJSONBody(w http.ResponseWriter, status int, body any) {

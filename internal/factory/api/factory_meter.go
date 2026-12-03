@@ -13,6 +13,10 @@ const (
 	// FactoryModelAccessPath is where the runner registers a job's grant
 	// (POST), reads it (GET /{job}) and ends it (DELETE /{job}).
 	FactoryModelAccessPath = "/v1/factory/model-access"
+	// FactoryCapCheckPath is where the runner asks (POST [FactoryCapCheck])
+	// whether the repo, team and organization caps now leave room for a
+	// refused quote, before a yes at a cap runs the step again.
+	FactoryCapCheckPath = FactoryModelAccessPath + "/check"
 	// FactorySpendPath is the read side: ?by=…&window=…, /jobs/{job}, /top.
 	FactorySpendPath = "/v1/factory/spend"
 
@@ -69,7 +73,19 @@ type FactoryModelGrantState struct {
 	// but the runner) spent: what the runner copies into the job's own books,
 	// which already hold the runner's own calls.
 	NodeSpentUSD float64 `json:"node_spent_usd"`
-	BudgetUSD    float64 `json:"budget_usd,omitempty"`
+	// QuoteUSD is the quote of the call the door refused when it capped the
+	// grant; absent when a billed call used the last of a limit.
+	QuoteUSD  float64 `json:"quote_usd,omitempty"`
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+}
+
+// FactoryCapCheck asks whether the repo, team and organization monthly caps
+// that count a job's grant leave room for a quote. The answer is a
+// [FactoryModelGrantState]: open, or capped with the cap still in the way.
+// The job's own budget is not part of it.
+type FactoryCapCheck struct {
+	Grant    FactoryModelGrant `json:"grant"`
+	QuoteUSD float64           `json:"quote_usd"`
 }
 
 // FactorySpendRow is one group's Factory spend in a window.

@@ -759,7 +759,7 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 	// A JOB FILED WITH run_on IS RUN BY ITS AGENTFIELD REASONER, over this
 	// factory's own connection, and kept here as an ordinary job.
 	remote := &afRemote{items: mirror, floor: h.floor, conn: h.agentFieldConn, news: afTellNews, meter: newFactoryMeterClient(env.Get)}
-	runner := buildFactoryRunnerWith(mirror, h.floor, h.workspace, h.profile, maker, turns, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer)
+	runner := buildFactoryRunnerWith(mirror, h.floor, h.workspace, h.profile, maker, turns, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer, remote.SpendCapClear)
 	dial := h.runnerDial(target)
 	machine, _ := os.Hostname()
 	kind := api.RunnerCI

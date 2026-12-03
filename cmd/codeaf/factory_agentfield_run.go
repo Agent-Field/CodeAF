@@ -2441,6 +2441,20 @@ func afTypedInput(ctx context.Context, client afClient, target string, input map
 // Answer is Options.AgentFieldAnswer: the person's decision d on job's run
 // pause, sent to the control plane now. It is kept on this runner's copy of
 // the job first, so this runner's own readings stop asking the question.
+// SpendCapClear is the runner's Options.SpendCapClear: whether the caps that
+// paused job now leave room for the quote they refused, asked of the
+// organization's model door.
+func (r *afRemote) SpendCapClear(ctx context.Context, job int, stop factory.SpendCapStop) (factory.SpendCapStop, error) {
+	if r.meter == nil {
+		return factory.SpendCapStop{}, nil
+	}
+	it, err := r.items.Get(job)
+	if err != nil {
+		return factory.SpendCapStop{}, err
+	}
+	return r.meter.capClear(ctx, it, stop)
+}
+
 func (r *afRemote) Answer(ctx context.Context, job int, d factory.AgentFieldDecision) error {
 	client, _, ok := r.conn()
 	if !ok {

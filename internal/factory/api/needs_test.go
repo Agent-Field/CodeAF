@@ -39,6 +39,9 @@ func TestNeedsYouKindsQuestionsAndWhoMayAnswer(t *testing.T) {
 		{"proof", factory.Item{ID: 2, State: factory.StateLanded, Changed: when, Stream: &factory.Stream{Ended: when}}, factory.NeedsApproveProof, factory.WhoJobPerson, ""},
 		{"publish", factory.Item{ID: 3, State: factory.StateLanded, PublishError: "protected", Changed: when}, factory.NeedsPublishFailed, factory.WhoJobPerson, ""},
 		{"cap", factory.Item{ID: 4, State: factory.StateNeedsYou, Question: "budget?", QKind: "cap", Cap: 5, Starter: "raj", Changed: when, Stream: &factory.Stream{Spent: 5, Cur: 0, Phases: []factory.Phase{{Name: "write"}}}}, factory.NeedsSpendingLimit, factory.WhoJobPerson, ""},
+		// A repo, team or organization monthly cap is a real question on needs_you,
+		// kind spend_cap, so the desk answers its own id and not the bare q<number>.
+		{"spend_cap", factory.Item{ID: 7, State: factory.StateNeedsYou, Question: "The repository acme/api has reached its monthly Factory cap of $50.00, so its jobs are paused." + factory.SpendCapAsk, QKind: factory.QKindSpendCap, Cap: 5, Starter: "raj", Changed: when, Stream: &factory.Stream{Spent: 1, Cur: 0, Phases: []factory.Phase{{Name: "build"}}}}, factory.NeedsSpendingLimit, factory.WhoJobPerson, factory.QKindSpendCap},
 		{"rounds", factory.Item{ID: 5, State: factory.StateNeedsYou, Question: "try once more, send it back, or cancel the job?", QKind: factory.QKindOutOfAttempts, Starter: "raj", Stream: step}, factory.NeedsOutOfAttempts, factory.WhoJobPerson, factory.AskOptions},
 		{"step", factory.Item{ID: 6, State: factory.StateNeedsYou, Question: "which file?", QKind: factory.QKindStep, Stream: step}, factory.NeedsQuestion, factory.WhoAnyoneWithRepo, factory.QKindStep},
 	}

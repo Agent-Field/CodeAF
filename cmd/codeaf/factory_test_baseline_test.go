@@ -20,6 +20,7 @@ import (
 )
 
 func TestFactoryTestStageComparesPinnedBaseFailures(t *testing.T) {
+	needWholeFence(t)
 	cache := t.TempDir()
 	for _, tc := range []struct {
 		name, change string
