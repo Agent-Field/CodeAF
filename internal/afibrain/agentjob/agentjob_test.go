@@ -441,3 +441,139 @@ func TestSteerRefusesToLoosenTheJob(t *testing.T) {
 		})
 	}
 }
+
+func TestHeaderReadsTheJobAndItsAutomation(t *testing.T) {
+	r := newRig(t, "gmail")
+	ctx := context.Background()
+	ch, a := r.create(t, newsAnswer, newsSentence)
+	r.autos.mu.Lock()
+	cur := r.autos.all[a.ID]
+	cur.Trust, cur.Approved = automation.TrustEarning, 2
+	r.autos.all[a.ID] = cur
+	r.autos.runs[a.ID] = []automation.Run{
+		{ID: 3, AutomationID: a.ID, Finished: t0.Add(-time.Hour), USD: 0.05},
+		{ID: 2, AutomationID: a.ID, Finished: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC), USD: 0.07},
+		{ID: 1, AutomationID: a.ID, Finished: time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC), USD: 1},
+	}
+	r.autos.mu.Unlock()
+	h, err := r.jobs.Header(ctx, ab.ScopePersonal, ch.ID)
+	if err != nil || h == nil {
+		t.Fatalf("header %v, %v", h, err)
+	}
+	if h.Job != ab.JobPost || h.Summary != "AI news, 5 items each weekday at 8" || fmt.Sprint(h.Sources) != "[gmail]" || fmt.Sprint(h.Missing) != "[web]" {
+		t.Fatalf("header %+v", h)
+	}
+	if h.NextRunAt == nil || !h.NextRunAt.Equal(time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next run %v, want Thu 3 Dec 08:00", h.NextRunAt)
+	}
+	if h.Trust != "earning" || h.Approved != 2 || h.BudgetUSD != DefaultBudgetUSD || h.SpendMonthUSD < 0.1199 || h.SpendMonthUSD > 0.1201 {
+		t.Fatalf("trust %s approved %d budget %v spend %v", h.Trust, h.Approved, h.BudgetUSD, h.SpendMonthUSD)
+	}
+	auto, err := r.st.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Key: "c:travel", Title: "travel", Class: ab.ClassCollection, Origin: ab.OriginAuto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := r.jobs.Header(ctx, ab.ScopePersonal, auto.ID); h != nil || err != nil {
+		t.Fatalf("a non-agent channel's header = %v, %v; want nil, nil", h, err)
+	}
+}
+
+func TestRecordRunWritesThreadsIntoTheChannel(t *testing.T) {
+	at := t0.Add(-time.Hour)
+	items := []RunItem{
+		{Key: "story-1", Title: "Open model tops the leaderboard", Summary: "A new open model leads the benchmark."},
+		{Key: "story-2", Title: "Robot arm learns to fold", Kind: "nonsense", Facts: map[string]string{"status": "Demo video out", "bogus": "x"}},
+	}
+	t.Run("a thread per item", func(t *testing.T) {
+		r := newRig(t, "gmail")
+		ctx := context.Background()
+		ch, _ := r.create(t, newsAnswer, newsSentence)
+		ids, err := r.jobs.RecordRun(ctx, ab.ScopePersonal, ch.ID, RunOutput{At: at, Items: items})
+		if err != nil || len(ids) != 2 {
+			t.Fatalf("ids %v, %v", ids, err)
+		}
+		for i, id := range ids {
+			th, err := r.st.GetTopic(ctx, ab.ScopePersonal, id)
+			if err != nil || th.Channel != ch.ID || !th.CreatedAt.Equal(at) || th.Title != items[i].Title || th.Class != ab.ClassCase {
+				t.Fatalf("thread %d: %+v, %v", i, th, err)
+			}
+		}
+		th, _ := r.st.GetTopic(ctx, ab.ScopePersonal, ids[1])
+		if f, ok := th.CurrentFact("status"); !ok || f.Value != "Demo video out" || th.Kind != ab.KindGeneric {
+			t.Fatalf("second thread facts %+v kind %s", th.Facts, th.Kind)
+		}
+		// The same story on the next run is the same thread.
+		again, err := r.jobs.RecordRun(ctx, ab.ScopePersonal, ch.ID, RunOutput{At: t0, Items: items[:1]})
+		if err != nil || len(again) != 1 || again[0] != ids[0] {
+			t.Fatalf("again %v, %v; want %s", again, err, ids[0])
+		}
+	})
+	t.Run("one digest thread per run", func(t *testing.T) {
+		r := newRig(t, "gmail")
+		ctx := context.Background()
+		ch, _ := r.create(t, newsAnswer, newsSentence)
+		ids, err := r.jobs.RecordRun(ctx, ab.ScopePersonal, ch.ID, RunOutput{At: at, Items: items, Digest: true})
+		if err != nil || len(ids) != 1 {
+			t.Fatalf("ids %v, %v", ids, err)
+		}
+		th, _ := r.st.GetTopic(ctx, ab.ScopePersonal, ids[0])
+		if th.Channel != ch.ID || !th.CreatedAt.Equal(at) {
+			t.Fatalf("digest thread %+v", th)
+		}
+		posts, err := r.st.Posts(ctx, ab.ScopePersonal, ids[0], 0, 10)
+		if err != nil || len(posts) != 1 || posts[0].Kind != ab.PostDigest || !posts[0].At.Equal(at) {
+			t.Fatalf("digest posts %+v, %v", posts, err)
+		}
+		detail := ab.Plain(posts[0].Item.Detail)
+		if !strings.Contains(detail, items[0].Title) || !strings.Contains(detail, items[1].Title) {
+			t.Fatalf("digest detail %q", detail)
+		}
+	})
+}
+
+func TestTheScopeWall(t *testing.T) {
+	r := newRig(t, "gmail")
+	ctx := context.Background()
+	org := ab.OrgScope("acme")
+	ch, _ := r.create(t, newsAnswer, newsSentence)
+	if _, err := r.jobs.Header(ctx, org, ch.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("header across the wall: %v", err)
+	}
+	if _, err := r.jobs.Steer(ctx, org, ch.ID, "also robotics"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("steer across the wall: %v", err)
+	}
+	if _, err := r.jobs.RecordRun(ctx, org, ch.ID, RunOutput{At: t0, Items: []RunItem{{Key: "k", Title: "x"}}}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("record across the wall: %v", err)
+	}
+	if _, err := r.jobs.Draft(ctx, org, newsSentence); !errors.Is(err, ab.ErrScopeWall) {
+		t.Fatalf("draft in an org: %v", err)
+	}
+	if _, _, err := r.jobs.Create(ctx, org, wire.Draft{AgentJob: *ch.Rule.Agent, Name: "other"}); !errors.Is(err, ab.ErrScopeWall) {
+		t.Fatalf("create in an org: %v", err)
+	}
+	if len(r.model.calls) != 1 {
+		t.Fatalf("the wall spent on the model: %d calls", len(r.model.calls))
+	}
+}
+
+func TestOnRunRecordsADoneRunOfAnAgentAutomation(t *testing.T) {
+	r := newRig(t, "gmail")
+	ctx := context.Background()
+	ch, a := r.create(t, newsAnswer, newsSentence)
+	detail := `Here is the run. {"digest": false, "items": [{"key": "s1", "title": "Open model tops the leaderboard", "summary": "It leads."}]}`
+	ids, err := r.jobs.OnRun(ctx, automation.Run{AutomationID: a.ID, Phase: automation.PhaseOver, Outcome: automation.OutcomeDone, Finished: t0, Detail: detail})
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("ids %v, %v", ids, err)
+	}
+	if th, _ := r.st.GetTopic(ctx, ab.ScopePersonal, ids[0]); th.Channel != ch.ID || !th.CreatedAt.Equal(t0) {
+		t.Fatalf("thread %+v", th)
+	}
+	for _, run := range []automation.Run{
+		{AutomationID: "someone-else", Phase: automation.PhaseOver, Outcome: automation.OutcomeDone, Detail: detail},
+		{AutomationID: a.ID, Phase: automation.PhaseOver, Outcome: automation.OutcomeIncomplete, Detail: detail},
+	} {
+		if ids, err := r.jobs.OnRun(ctx, run); ids != nil || err != nil {
+			t.Fatalf("run %+v wrote %v, %v", run, ids, err)
+		}
+	}
+}

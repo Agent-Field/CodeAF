@@ -50,8 +50,12 @@ const DefaultWatchEvery = "1h"
 // the job's sources. The host's automation Runner answers it.
 const LookTool = "afi.signals"
 
-// keyPrefix keys an agent channel by its Automation's ID.
-const keyPrefix = "agent:"
+// keyPrefix keys an agent channel by its Automation's ID, and
+// automationPrefix starts every agent Automation's ID.
+const (
+	keyPrefix        = "agent:"
+	automationPrefix = "afi-"
+)
 
 // Automations is the door to the automation store an agent job uses.
 // *automation.Store satisfies it.
@@ -302,7 +306,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 func newAutomationID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	return "afi-" + hex.EncodeToString(b[:])
+	return automationPrefix + hex.EncodeToString(b[:])
 }
 
 // KeyOf is the channel key of an agent Automation.
