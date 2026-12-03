@@ -256,3 +256,26 @@ func TestQuietFold(t *testing.T) {
 		t.Fatalf("QuietFold = %v / %v", visible, quiet)
 	}
 }
+
+// A channel keeps the area it was earned for when you rename it: #events
+// renamed #calendar still takes the meetings, by placement and by earning.
+func TestARenamedChannelKeepsItsArea(t *testing.T) {
+	cs := []ChannelInfo{{ID: "c-cal", Name: "calendar", Area: "events", Origin: ab.OriginAuto, NamedByYou: true}}
+	p := Place(ThreadInfo{Kind: ab.KindMeetingPrep, Area: "events"}, cs, nil, "")
+	if p.ChannelID != "c-cal" {
+		t.Fatalf("a meeting after the rename: %+v", p)
+	}
+	un := []UnplacedThread{{ID: "m1", Kind: ab.KindMeetingPrep, Area: "events", At: now.Add(-days(1))}}
+	if e := Earn(un, cs, at(-days(1)), nil, now); e == nil || e.Existing != "c-cal" || len(e.ThreadIDs) != 1 {
+		t.Fatalf("an unplaced meeting is not moved into its area's channel: %+v", e)
+	}
+}
+
+// An area that already has its channel takes every unplaced thread of the
+// area, however few: the three-thread rule is for opening a new channel.
+func TestAnExistingAreaChannelTakesAnyUnplacedThread(t *testing.T) {
+	un := []UnplacedThread{{ID: "t1", Kind: ab.KindTravel, At: now.Add(-days(1))}}
+	if e := Earn(un, chans(), at(-days(1)), nil, now); e == nil || e.Existing != "c-travel" || len(e.ThreadIDs) != 1 {
+		t.Fatalf("a late trip is not moved into #travel: %+v", e)
+	}
+}

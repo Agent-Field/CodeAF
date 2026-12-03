@@ -19,6 +19,9 @@ import (
 // question (store.HomeAsk).
 const AskChannelCreate = store.AskChannelCreate
 
+// channelKeyPrefix keys an earned channel by the area it was earned for.
+const channelKeyPrefix = "channel:"
+
 // declineOption is the proposal's "no" option.
 const declineOption = "Not now"
 
@@ -65,8 +68,8 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		unplaced = append(unplaced, channels.UnplacedThread{ID: t.ID, Kind: t.Kind, Area: a, At: t.CreatedAt})
 		byID[t.ID] = t
 	}
-	if len(unplaced) < ab.ChannelEarnAfter {
-		return nil
+	if len(unplaced) == 0 {
+		return nil // an area's channel takes even one late thread (Earn)
 	}
 	p.loaded = false
 	if err := p.loadChannels(ctx); err != nil {
@@ -265,7 +268,7 @@ func accepts(a store.Ask) bool {
 func (p *pass) makeChannel(ctx context.Context, name string, threadIDs []string) error {
 	st := p.r.d.Store
 	c, err := st.CreateTopic(ctx, ab.Topic{Scope: p.scope, Kind: ab.KindGeneric, Class: ab.ClassCollection,
-		Key: "channel:" + name, Title: name, Origin: ab.OriginAuto})
+		Key: channelKeyPrefix + name, Title: name, Origin: ab.OriginAuto})
 	if errors.Is(err, store.ErrChannelNameTaken) {
 		c, err = st.FindChannelByName(ctx, p.scope, name)
 	}

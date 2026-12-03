@@ -429,6 +429,10 @@ func (p *pass) loadChannels(ctx context.Context) error {
 	for _, c := range cols {
 		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{},
 			NamedByYou: named[c.ID]}
+		if c.Origin == ab.OriginAuto {
+			// An earned channel's key keeps the area it was earned for.
+			info.Area = strings.TrimPrefix(c.Key, channelKeyPrefix)
+		}
 		if c.Rule != nil {
 			info.AgentJob = c.Rule.Agent
 		}
