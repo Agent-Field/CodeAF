@@ -271,6 +271,7 @@ type Config struct {
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
 	passiveReads  map[passiveRoute]passiveCredential
+	passiveGitHub map[passiveRoute]bool
 	handoffMu     sync.Mutex
 	handoffQuotes map[string]handoffStartQuote
 
@@ -463,7 +464,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/repos/{owner}/{repo}/pipeline/edit-source", h.pipelineEditSource)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/last-change", h.pipelineLastChange)
 	h.read("/v1/repos/{owner}/{repo}/read", h.repoRead)
-	h.markPassiveRead(http.MethodGet, repoIssuesPath)
+	h.markPassiveReadAskingGitHub(http.MethodGet, repoIssuesPath)
 	h.read(repoIssuesPath, h.repoIssues)
 	h.read("/v1/repos/{owner}/{repo}/pipeline/prs", h.pipelinePRs)
 	h.read("/v1/repos/{owner}/{repo}/dryrun", h.dryrun)
