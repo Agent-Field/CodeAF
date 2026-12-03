@@ -25,14 +25,12 @@ func TestALibraryStepIsRenamedWhetherOrNotAPipelineRunsIt(t *testing.T) {
 		t.Fatalf("the definition did not move: %s", renamed.Text)
 	}
 
-	alone, err := LibraryEdited(used.Text, []EditOp{removePipeline("docs")})
-	if err != nil {
-		t.Fatal(err)
+	// Removing a pipeline also removes steps used only by that pipeline.
+	const alone = "steps:\n  docs-check:\n    prompt: check the docs\n"
+	if _, defined := mustLibrary(t, alone).Steps["docs-check"]; !defined {
+		t.Fatalf("the fixture lost its definition: %s", alone)
 	}
-	if _, defined := mustLibrary(t, alone.Text).Steps["docs-check"]; !defined {
-		t.Fatalf("the fixture lost its definition: %s", alone.Text)
-	}
-	renamed, err = RenameLibraryStep(alone.Text, "docs-check", "docs-lint")
+	renamed, err = RenameLibraryStep(alone, "docs-check", "docs-lint")
 	if err != nil {
 		t.Fatalf("a step no pipeline runs was not renamed: %v", err)
 	}
