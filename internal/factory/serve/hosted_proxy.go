@@ -253,6 +253,7 @@ func (h *Handler) hostedRoutes() {
 	h.route("/v1/hosted/sessions", map[string]http.HandlerFunc{http.MethodGet: h.hostedList, http.MethodPost: h.hostedCreate})
 	h.route("/v1/hosted/sessions/{id}", map[string]http.HandlerFunc{http.MethodGet: h.hostedGet, http.MethodDelete: h.hostedDelete})
 	h.route("/v1/hosted/sessions/{id}/stop", map[string]http.HandlerFunc{http.MethodPost: h.hostedStop})
+	h.hostedProjectRoutes()
 	h.read("/v1/hosted/sessions/{id}/wire", h.hostedWire)
 	h.route("/v1/hosted/keys", map[string]http.HandlerFunc{http.MethodGet: h.hostedKeyList})
 	h.route("/v1/hosted/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.hostedKeyPut, http.MethodDelete: h.hostedKeyDelete})
@@ -628,6 +629,7 @@ func (h *Handler) hostedEnd(w http.ResponseWriter, r *http.Request, method, suff
 			if h.failed(w, st.DeleteResource(store.SessionKind, id)) {
 				return
 			}
+			h.dropHostedProject(id)
 			hs.noteAsker(id, "")
 		}
 		h.publishAccessEvent(Ref{Kind: store.SessionKind, ID: id}, v.Handle, before)
