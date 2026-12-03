@@ -1,6 +1,6 @@
 ---
 kind: changed
-pr: 0
+pr: 3026
 title: Afi on a Personal workstream can change who does a task not yet started and reorder a plan
 surface: [chat, app, docs]
 invalidates:
