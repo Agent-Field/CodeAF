@@ -1175,6 +1175,9 @@ type (
 		// ahead of Agent.SpentUSD, saved at turn end, and is omitted when zero
 		// or unknown.
 		SpentUSD *float64 `json:"spent_usd,omitempty"`
+		// Causes are the source items a finished, successful call acted on,
+		// as cause ids such as mail:<message id> ([FeatureAfiResultAnchors]).
+		Causes []string `json:"causes,omitempty"`
 		ToolFacts
 	}
 	TurnDone struct {
