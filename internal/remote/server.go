@@ -2553,8 +2553,14 @@ func (s *server) invoke(call Frame) (out json.RawMessage, err error) {
 	switch call.Method {
 	case MethodRunHarness, MethodSubmitBash, MethodSubmitSetup, MethodSubmit, MethodFollowUp, MethodUnqueueFollowUp, MethodSteer, MethodQuestionReplace, MethodSubmitImage, MethodSubmitFiles,
 		MethodTaskSteer, MethodTaskStop, MethodTaskRetry, MethodProcessRerun, MethodProcessRerunAt, MethodProcessStopAt, MethodProcessStopAll, MethodRenderCancel, MethodAppTaskAction, MethodAppQuickTaskAction, MethodAppMoveToTask, MethodAppResumeAfterQuit, MethodAppResumeAfterClose, MethodAppContinueInterrupted, MethodAppRename,
-		MethodAppTaskRoutingAct, MethodTaskWorkspaceReview, MethodTaskWorkspaceApply, MethodTaskStartOn, MethodTaskRunHere:
-		if call.Method != MethodFollowUp || s.orgAuthor == "" {
+		MethodAppTaskRoutingAct, MethodTaskWorkspaceReview, MethodTaskWorkspaceApply, MethodTaskStartOn, MethodTaskRunHere,
+		// Adding a file writes into the session's workspace, as SubmitFiles does.
+		MethodSessionFileAdd:
+		// An organization's chat has no one keyboard: its people queue messages
+		// and add files beside each other, and the organization's server has
+		// already decided who may (its guest door keeps the add to the owner).
+		orgDoor := s.orgAuthor != "" && (call.Method == MethodFollowUp || call.Method == MethodSessionFileAdd)
+		if !orgDoor {
 			if err := s.mayDrive(); err != nil {
 				return nil, err
 			}
