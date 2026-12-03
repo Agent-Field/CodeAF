@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -46,11 +47,16 @@ func TestChatPayerSaysWhoPays(t *testing.T) {
 		if got.Kind != api.ChatPayerProject || got.Key != api.ChatPayerKeyOrg || got.Model != "test/served" || got.Limit == nil || *got.Limit != want || got.Cannot != "" {
 			t.Fatalf("payer = %+v (limit %+v)", got, got.Limit)
 		}
-		if !slices.Equal(got.Admins, []string{"abir", "owner"}) {
-			t.Fatalf("admins = %v", got.Admins)
+		// Only the operator sets the monthly limit of everyone's space, so a
+		// member named an administrator is not someone to ask.
+		if !slices.Equal(got.Admins, []string{"owner"}) {
+			t.Fatalf("who can raise a member's own limit = %v", got.Admins)
 		}
 		if got := payer(t, "abir", "", http.StatusOK); !slices.Equal(got.Admins, []string{"owner"}) {
-			t.Fatalf("an admin is told of themself: %v", got.Admins)
+			t.Fatalf("who can raise an administrator's own limit = %v", got.Admins)
+		}
+		if got := payer(t, "owner", "", http.StatusOK); len(got.Admins) != 0 {
+			t.Fatalf("the operator is told of themself: %v", got.Admins)
 		}
 		coding := payer(t, "santosh", "?coding=1", http.StatusOK)
 		if coding.Kind != api.ChatPayerCoding || coding.Key != api.ChatPayerKeyOrg || coding.Model != "" || coding.Limit == nil || *coding.Limit != want || coding.Cannot != "" {
@@ -116,5 +122,16 @@ func TestChatPayerSaysWhoPays(t *testing.T) {
 		}
 		// A project the caller cannot see is not there.
 		payer(t, "mia", "?project="+ws.ID, http.StatusNotFound)
+		// A project's limit is raised by whoever may edit the project: its
+		// owner is named to someone it is shared with, an administrator who
+		// holds nothing on it is not, and nobody is told of themself.
+		if slices.Contains(got.Admins, "santosh") || slices.Contains(got.Admins, "abir") {
+			t.Fatalf("who can raise the owner's own project limit = %v", got.Admins)
+		}
+		shares := []factory.Share{{Kind: "person", ID: "mia", Role: "view"}}
+		rg.do(t, "santosh", http.MethodPut, "/v1/workstreams/"+ws.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+		if shared := payer(t, "mia", "?project="+ws.ID, http.StatusOK); !slices.Contains(shared.Admins, "santosh") || slices.Contains(shared.Admins, "abir") {
+			t.Fatalf("who can raise a shared project's limit = %v", shared.Admins)
+		}
 	})
 }

@@ -62,45 +62,46 @@ func (h *Handler) getChatPayer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out api.ChatPayer
+	var in factory.OrgWorkstream
 	var ok bool
 	if coding {
 		out, ok = h.codingChatPayer(w, r, v, person, chat)
 	} else {
-		out, ok = h.projectChatPayer(w, v, person, project, chat)
+		out, in, ok = h.projectChatPayer(w, v, person, project, chat)
 	}
 	if !ok {
 		return
 	}
-	out.Admins = h.limitRaisers(r, person)
+	out.Admins = h.limitRaisers(r, person, out.Limit, in)
 	h.write(w, http.StatusOK, out)
 }
 
 // projectChatPayer is a project chat's payer: always the organization's key,
 // counted against the caller's own limit in their space and against the
 // project's limit, when it has one, in a project.
-func (h *Handler) projectChatPayer(w http.ResponseWriter, v wsViewer, person, project, chat string) (api.ChatPayer, bool) {
+func (h *Handler) projectChatPayer(w http.ResponseWriter, v wsViewer, person, project, chat string) (api.ChatPayer, factory.OrgWorkstream, bool) {
 	var ws factory.OrgWorkstream
 	if project == "" {
 		space, err := h.ensureSpace(person)
 		if h.failed(w, err) {
-			return api.ChatPayer{}, false
+			return api.ChatPayer{}, ws, false
 		}
 		ws = space
 	} else {
 		found, ok, err := h.config.Store.Workstream(project)
 		if h.failed(w, err) {
-			return api.ChatPayer{}, false
+			return api.ChatPayer{}, ws, false
 		}
 		if !ok || !v.canSee(found) {
 			h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
-			return api.ChatPayer{}, false
+			return api.ChatPayer{}, ws, false
 		}
 		ws = found
 	}
 	if chat != "" {
 		var ok bool
 		if chat, ok = h.chatOf(w, ws, person, chat); !ok {
-			return api.ChatPayer{}, false
+			return api.ChatPayer{}, ws, false
 		}
 	}
 	out := api.ChatPayer{Kind: api.ChatPayerProject, Key: api.ChatPayerKeyOrg}
@@ -118,12 +119,12 @@ func (h *Handler) projectChatPayer(w http.ResponseWriter, v wsViewer, person, pr
 	case ws.MonthlyLimitUSD != nil:
 		spent, err := h.projectMonthlySpend(ws, h.clock().UTC())
 		if h.failed(w, err) {
-			return api.ChatPayer{}, false
+			return api.ChatPayer{}, ws, false
 		}
 		limit := *ws.MonthlyLimitUSD
 		out.Limit = &api.ChatPayerLimit{Of: api.ChatPayerOfProject, LimitUSD: limit, SpentUSD: roundCents(spent), Month: month, AtLimit: spent >= limit}
 	}
-	return out, true
+	return out, ws, true
 }
 
 // codingChatPayer is a coding chat's payer: the caller's own key when they
@@ -190,9 +191,18 @@ func (h *Handler) codingChatPayer(w http.ResponseWriter, r *http.Request, v wsVi
 	return out, true
 }
 
-// limitRaisers are who can raise a limit: the operator and the members named
-// administrators, by handle, sorted, the caller left out.
-func (h *Handler) limitRaisers(r *http.Request, caller string) []string {
+// limitRaisers are who can raise the limit the answer names, by handle,
+// sorted, the caller left out: the people a member at a limit is sent to, so
+// it names only someone the server would let raise it.
+//
+//   - The caller's own monthly limit is one figure for every person's space,
+//     and only the operator sets it (putMySpaceLimit), as only the operator
+//     reads or raises anything else the whole organization spends. A member
+//     named an administrator names people's roles and cannot raise it.
+//   - A project's limit is set by whoever may edit the project
+//     (projectScopeLimit): its owner, and the operator when the policy lets
+//     the operator edit it.
+func (h *Handler) limitRaisers(r *http.Request, caller string, limit *api.ChatPayerLimit, project factory.OrgWorkstream) []string {
 	out := []string{}
 	add := func(handle string) {
 		handle = factory.NormalizeHandle(handle)
@@ -200,12 +210,19 @@ func (h *Handler) limitRaisers(r *http.Request, caller string) []string {
 			out = append(out, handle)
 		}
 	}
-	add(h.operatorLogin(r))
-	if roles, err := h.config.Store.PersonRoles(); err == nil {
-		for handle, role := range roles {
-			if role.Role == roleAdmin && h.isMember(factory.NormalizeHandle(handle)) {
-				add(handle)
-			}
+	operator := factory.NormalizeHandle(h.operatorLogin(r))
+	if limit == nil || limit.Of != api.ChatPayerOfProject {
+		add(operator)
+		return out
+	}
+	if project.Owner.Kind == api.OwnerPerson {
+		add(project.Owner.ID)
+	}
+	if operator != "" {
+		v := h.viewerOf(operator)
+		v.Operator = true
+		if v.canWrite(project) {
+			add(operator)
 		}
 	}
 	slices.Sort(out)

@@ -301,8 +301,11 @@ type ChatPayer struct {
 	// Cannot is the one sentence that says why the chat takes no message now,
 	// absent when it can.
 	Cannot string `json:"cannot,omitempty"`
-	// Admins are who can raise a limit: the operator and the administrators,
-	// the caller left out.
+	// Admins are who can raise the limit this answer names, the caller left
+	// out: the operator for the caller's own monthly limit (only the operator
+	// sets it), and for a project's limit the project's owner and the operator
+	// when the policy lets the operator edit the project. A member named an
+	// administrator is not among them unless the project is theirs.
 	Admins []string `json:"admins"`
 }
 

@@ -8126,6 +8126,25 @@ conversation and files, the Git identity it pushes with and the monthly limit
 its spending counts against stay its owner's, and a project removed for good
 leaves the chats filed in it in place, filed nowhere.
 
+Who pays for a chat (hello `org_chat_payer`). `factory.org_chat_payer {project?, coding?,
+chat?}` (`GET /v1/me/chat-payer`) answers, before anyone types, `{kind:
+"project"|"coding", model?, key: "org"|"own", limit?: {of: "you"|"project",
+limit_usd, spent_usd, month, at_limit}, cannot?, admins}`. A project chat
+always spends the organization's key, against the caller's own monthly limit
+in their space or the project's limit when it has one. A chat on the
+organization's server (`coding: true`) spends its owner's own stored model
+key when they keep one (`own`, also when that key cannot be opened: the chat
+pauses and never falls back) and the organization's otherwise; either way it
+counts against its owner's monthly limit, the chat's own limit and the
+organization's cap, in that order, and `cannot` is the sentence the model door
+would refuse with now. Whoever else sends a message in a shared chat spends
+its owner's key and limit, so an existing chat is answered to its owner alone
+(`not_found` to anyone else). `admins` are the handles of who can raise the
+limit named, the caller left out: the operator for a person's own monthly
+limit, which only the operator sets; for a project's limit, the project's owner
+and the operator when the policy lets the operator edit the project. The
+organization's cap and spend are never in the answer.
+
 Task archive (hello `workstream_task_archive`, W02).
 `factory.org_workstream_task_update {ws, id, rev, archived: true|false}` archives
 or restores one task. Only the task's owner (anyone with edit when it is
