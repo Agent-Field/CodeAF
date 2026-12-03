@@ -1,0 +1,123 @@
+package triage
+
+import (
+	"encoding/json"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+)
+
+// SchemaName names the structured-output schema on the wire.
+const SchemaName = "afi_triage"
+
+// Kinds the model may answer besides the registered Topic kinds.
+const (
+	KindFYI   = "fyi"
+	KindNoise = "noise"
+)
+
+// Result is the model's raw proposal, exactly as the schema asks for it.
+// Nothing reads it before Dispose checks it.
+type Result struct {
+	Kind        string         `json:"kind"`
+	NeedsYou    bool           `json:"needs_you"`
+	Noise       bool           `json:"noise"`
+	Importance  int            `json:"importance"`
+	Deadline    *string        `json:"deadline"`
+	Expires     *string        `json:"expires"`
+	Commitment  *ResultPromise `json:"commitment"`
+	Topic       ResultTopic    `json:"topic"`
+	Facts       []ResultFact   `json:"facts"`
+	Question    *string        `json:"question"`
+	Options     []string       `json:"options"`
+	Recommended string         `json:"recommended"`
+	WatchIDs    []string       `json:"watch_ids"`
+	Reopen      bool           `json:"reopen"`
+	Confidence  float64        `json:"confidence"`
+}
+
+// ResultPromise is a commitment the model read in the signal.
+type ResultPromise struct {
+	By   string  `json:"by"`
+	To   string  `json:"to"`
+	What string  `json:"what"`
+	Due  *string `json:"due"`
+}
+
+// ResultTopic is the Topic the model thinks this signal belongs to.
+type ResultTopic struct {
+	Key   string  `json:"key"`
+	Title string  `json:"title"`
+	Match *string `json:"match"`
+}
+
+// ResultFact is one proposed slot value.
+type ResultFact struct {
+	Slot       string  `json:"slot"`
+	Value      string  `json:"value"`
+	ValidTo    *string `json:"valid_to,omitempty"`
+	Confidence float64 `json:"confidence"`
+}
+
+// Schema is the JSON Schema for Result. The kind enum is the registry's kinds
+// plus fyi and noise. It is sent unstrict: Dispose checks every field anyway.
+func Schema(reg *ab.Registry) json.RawMessage {
+	kinds := []string{}
+	for _, k := range reg.Kinds() {
+		kinds = append(kinds, string(k.Name))
+	}
+	kinds = append(kinds, KindFYI, KindNoise)
+	str := map[string]any{"type": "string"}
+	nullableTime := map[string]any{"type": []string{"string", "null"}, "description": "RFC3339 or null"}
+	nullableStr := map[string]any{"type": []string{"string", "null"}}
+	schema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"kind", "needs_you", "noise", "importance", "topic", "facts", "confidence"},
+		"properties": map[string]any{
+			"kind":       map[string]any{"type": "string", "enum": kinds},
+			"needs_you":  map[string]any{"type": "boolean"},
+			"noise":      map[string]any{"type": "boolean"},
+			"importance": map[string]any{"type": "integer", "minimum": 0, "maximum": 3},
+			"deadline":   nullableTime,
+			"expires":    nullableTime,
+			"commitment": map[string]any{
+				"type":                 []string{"object", "null"},
+				"additionalProperties": false,
+				"properties":           map[string]any{"by": str, "to": str, "what": str, "due": nullableTime},
+			},
+			"topic": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"key", "title", "match"},
+				"properties": map[string]any{
+					"key":   str,
+					"title": map[string]any{"type": "string", "description": "noun phrase, at most 6 words"},
+					"match": map[string]any{"type": []string{"string", "null"}, "description": "id of an open topic this updates, or null"},
+				},
+			},
+			"facts": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"slot", "value", "confidence"},
+					"properties": map[string]any{
+						"slot": str, "value": str, "valid_to": nullableTime,
+						"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+					},
+				},
+			},
+			"question":    nullableStr,
+			"options":     map[string]any{"type": "array", "items": str, "maxItems": 4},
+			"recommended": str,
+			"watch_ids":   map[string]any{"type": "array", "items": str},
+			"reopen":      map[string]any{"type": "boolean"},
+			"confidence":  map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+		},
+	}
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		panic(err) // a static value; cannot fail
+	}
+	return raw
+}

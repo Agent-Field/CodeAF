@@ -1,0 +1,308 @@
+package triage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	// The built-in kinds must be registered before a prompt names them.
+	_ "github.com/Agent-Field/codeaf/internal/afibrain/kinds"
+)
+
+// ErrUnreadable is a model answer that was not one JSON object twice in a row.
+var ErrUnreadable = errors.New("afibrain: triage answer could not be read")
+
+// Usage is what one or more model calls cost.
+type Usage struct {
+	Model     string
+	InTokens  int
+	OutTokens int
+	CostUSD   float64
+}
+
+func (u *Usage) add(v Usage) {
+	if v.Model != "" {
+		u.Model = v.Model
+	}
+	u.InTokens += v.InTokens
+	u.OutTokens += v.OutTokens
+	u.CostUSD += v.CostUSD
+}
+
+// Completer makes one structured-output model call and returns the raw
+// answer and what it cost. ProviderCompleter is the host's; Cassette replays.
+type Completer interface {
+	Complete(ctx context.Context, req StructuredRequest) (raw []byte, usage Usage, err error)
+}
+
+// Promise is a disposed commitment.
+type Promise struct {
+	By, To, What string
+	Due          *time.Time
+}
+
+// TopicProposal is the disposed topic: Match is empty unless proven.
+type TopicProposal struct {
+	Key, Title, Match string
+}
+
+// Fact is a disposed slot value.
+type Fact struct {
+	Slot       string
+	Value      string
+	ValidTo    *time.Time
+	Confidence float64
+}
+
+// Disposed is the model's proposal after the engine has checked it. Dropped
+// holds facts whose slot the kind does not have; Notes says what else was
+// cleared (a match, a watch id, a recommendation).
+type Disposed struct {
+	Kind        ab.Kind
+	FYI         bool
+	NeedsYou    bool
+	Noise       bool
+	Importance  ab.Importance
+	Deadline    *time.Time
+	Expires     *time.Time
+	Commitment  *Promise
+	Topic       TopicProposal
+	Facts       []Fact
+	Question    string
+	Options     []string
+	Recommended string
+	WatchIDs    []string
+	Reopen      bool
+	Confidence  float64
+	Dropped     []Fact
+	Notes       []string
+}
+
+// MatchOverlap is the title/subject token overlap that alone proves a match.
+const MatchOverlap = 0.5
+
+// Triage asks the flash model about one signal and disposes its answer. It
+// prices the call first: when the budget refuses, it returns ErrOverBudget
+// without calling the model, and the caller degrades to rules-only. An
+// answer that is not JSON is asked for once more, then ErrUnreadable.
+func Triage(ctx context.Context, c Completer, b Budget, sig ab.Signal, candidates []Candidate, watches []Watch) (Disposed, Usage, error) {
+	req := BuildRequest(sig, candidates, watches)
+	var total Usage
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt == 1 {
+			req.User += "\nYour last answer was not one valid JSON object. Answer with the JSON object only."
+		}
+		raw, u, err := call(ctx, c, b, sig.Scope, req)
+		total.add(u)
+		if err != nil {
+			return Disposed{}, total, err
+		}
+		res, ok := parse(raw)
+		if !ok {
+			continue
+		}
+		return Dispose(ab.Default, res, sig, candidates, watches), total, nil
+	}
+	return Disposed{}, total, ErrUnreadable
+}
+
+// call reserves the estimate, calls the model and settles at the actual cost.
+// A failed call with no confirmed cost keeps the whole reservation: money may
+// have been spent, so the budget assumes it was.
+func call(ctx context.Context, c Completer, b Budget, scope ab.Scope, req StructuredRequest) ([]byte, Usage, error) {
+	est := Estimate(PromptBound(req), req.MaxTokens)
+	release, err := b.Reserve(ctx, scope, est)
+	if err != nil {
+		return nil, Usage{}, fmt.Errorf("%w (%v)", ErrOverBudget, err)
+	}
+	raw, u, err := c.Complete(ctx, req)
+	switch {
+	case err != nil && u.CostUSD <= 0:
+		release(est)
+	default:
+		release(u.CostUSD)
+	}
+	return raw, u, err
+}
+
+// parse reads one JSON object, tolerating a code fence around it.
+func parse(raw []byte) (Result, bool) {
+	text := strings.TrimSpace(string(raw))
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if start < 0 || end <= start {
+		return Result{}, false
+	}
+	var r Result
+	if err := json.Unmarshal([]byte(text[start:end+1]), &r); err != nil {
+		return Result{}, false
+	}
+	return r, true
+}
+
+// Dispose checks a model proposal against the registry, the candidates and
+// the watches: unknown kind → generic, slots outside the kind dropped,
+// importance and confidence clamped, a match kept only when the candidate
+// exists and its key, thread or title agrees, unknown watch ids removed,
+// times parsed as RFC3339 or cleared.
+func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, watches []Watch) Disposed {
+	d := Disposed{
+		NeedsYou:   r.NeedsYou,
+		Noise:      r.Noise,
+		Importance: ab.Importance(r.Importance).Clamp(),
+		Deadline:   when(r.Deadline),
+		Expires:    when(r.Expires),
+		Reopen:     r.Reopen,
+		Confidence: clamp01(r.Confidence),
+		Topic:      TopicProposal{Key: strings.TrimSpace(r.Topic.Key), Title: oneLine(r.Topic.Title)},
+	}
+	switch kind := ab.Kind(strings.TrimSpace(r.Kind)); {
+	case kind == KindNoise:
+		d.Kind, d.Noise = ab.KindGeneric, true
+	case kind == KindFYI:
+		d.Kind, d.FYI = ab.KindGeneric, true
+	case reg.Known(kind):
+		d.Kind = kind
+	default:
+		d.Kind = ab.KindGeneric
+		if kind != "" {
+			d.Notes = append(d.Notes, fmt.Sprintf("kind %q is unknown; generic", kind))
+		}
+	}
+	spec := reg.Kind(d.Kind)
+	for _, f := range r.Facts {
+		fact := Fact{Slot: strings.TrimSpace(f.Slot), Value: strings.TrimSpace(f.Value), ValidTo: when(f.ValidTo), Confidence: clamp01(f.Confidence)}
+		if fact.Value == "" {
+			continue
+		}
+		if !spec.HasSlot(fact.Slot) {
+			d.Dropped = append(d.Dropped, fact)
+			continue
+		}
+		d.Facts = append(d.Facts, fact)
+	}
+	if r.Commitment != nil && strings.TrimSpace(r.Commitment.What) != "" {
+		d.Commitment = &Promise{By: strings.TrimSpace(r.Commitment.By), To: strings.TrimSpace(r.Commitment.To),
+			What: strings.TrimSpace(r.Commitment.What), Due: when(r.Commitment.Due)}
+	}
+	if r.Question != nil {
+		d.Question = oneLine(*r.Question)
+	}
+	for _, o := range r.Options {
+		if o = oneLine(o); o != "" && len(d.Options) < 4 {
+			d.Options = append(d.Options, o)
+		}
+	}
+	if rec := oneLine(r.Recommended); rec != "" {
+		if contains(d.Options, rec) {
+			d.Recommended = rec
+		} else {
+			d.Notes = append(d.Notes, fmt.Sprintf("recommended %q is not an option; cleared", rec))
+		}
+	}
+	if r.Topic.Match != nil {
+		if id := strings.TrimSpace(*r.Topic.Match); id != "" {
+			if why := matchProof(id, d.Topic.Key, sig, candidates); why == "" {
+				d.Topic.Match = id
+			} else {
+				d.Notes = append(d.Notes, fmt.Sprintf("match %s cleared: %s", id, why))
+			}
+		}
+	}
+	known := map[string]bool{}
+	for _, w := range watches {
+		known[w.ID] = true
+	}
+	for _, id := range r.WatchIDs {
+		switch {
+		case known[id] && !contains(d.WatchIDs, id):
+			d.WatchIDs = append(d.WatchIDs, id)
+		case !known[id]:
+			d.Notes = append(d.Notes, fmt.Sprintf("watch %s is unknown; cleared", id))
+		}
+	}
+	return d
+}
+
+// matchProof returns "" when a proposed match is proven, else why not.
+func matchProof(id, key string, sig ab.Signal, candidates []Candidate) string {
+	for _, c := range candidates {
+		if c.ID != id {
+			continue
+		}
+		if key != "" && c.Key == key {
+			return ""
+		}
+		if sig.ThreadKey != "" && contains(c.ThreadKeys, sig.ThreadKey) {
+			return ""
+		}
+		if Overlap(c.Title, sig.Subject) >= MatchOverlap {
+			return ""
+		}
+		return "key, thread and title do not agree"
+	}
+	return "not an open topic offered"
+}
+
+// Overlap is the share of the title's words that appear in the subject.
+func Overlap(title, subject string) float64 {
+	t, s := words(title), words(subject)
+	if len(t) == 0 {
+		return 0
+	}
+	hit := 0
+	for w := range t {
+		if s[w] {
+			hit++
+		}
+	}
+	return float64(hit) / float64(len(t))
+}
+
+var stopWords = map[string]bool{"the": true, "a": true, "an": true, "and": true, "or": true, "of": true, "to": true, "in": true,
+	"on": true, "for": true, "your": true, "my": true, "is": true, "re": true, "fwd": true, "fw": true, "with": true, "at": true}
+
+func words(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(w) > 1 && !stopWords[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+func when(s *string) *time.Time {
+	if s == nil {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(*s))
+	if err != nil {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}
+
+func clamp01(v float64) float64 {
+	switch {
+	case v != v || v < 0:
+		return 0
+	case v > 1:
+		return 1
+	}
+	return v
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
