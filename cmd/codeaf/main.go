@@ -689,12 +689,10 @@ Housekeeping — changes state on disk or on the network
 ` + collectionsSummary + `
   codeaf competence [--db path] [--model slug] [--json [--scope id]]
       what it has been measured as good at; --json, what each model proved
-  codeaf services [--db path]
-      long-running processes it was asked to keep
-  codeaf services stop <name> [--db path]
+  codeaf services [stop <name>] [--db path]
+      long-running processes it was asked to keep, or stop one
   codeaf patch FILE --old TEXT --new TEXT | codeaf doc PATH [--pages A-B]
-  codeaf browser shot PAGE OUT.png | codeaf browser fps PAGE
-      a headless Chrome's screenshot of a file or localhost page, or its fps
+  codeaf browser shot PAGE OUT.png | codeaf browser fps PAGE | browser which
   codeaf web fetch URL | web search QUERY | codeaf image "PROMPT" --out PATH
   codeaf plandb <verb> [--db path] [--json]
   codeaf help env
