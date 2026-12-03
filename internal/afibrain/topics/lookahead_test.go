@@ -58,8 +58,10 @@ func TestPrepDueTomorrowMorningNeedsYouToday(t *testing.T) {
 	later := time.Date(2026, 12, 18, 9, 30, 0, 0, toronto)
 	b := r.apply(me, Update{Key: "prep:board", Kind: ab.KindMeetingPrep, Title: "Board prep", At: r.now, NeedsYou: true,
 		Next: ab.Next{Step: "Read the board pack", Owner: ab.OwnerMe, DueAt: &later}})
-	if b.Topic.State != ab.StateScheduled {
-		t.Fatalf("prep due in three days is %s, want scheduled", b.Topic.State)
+	// Nothing stored would bring a deferred prep flag back on its day, so a
+	// flagged prep step is never deferred (it would be lost).
+	if b.Topic.State != ab.StateWaitingYou {
+		t.Fatalf("flagged prep due in three days is %s, want waiting_you (never lost)", b.Topic.State)
 	}
 }
 
