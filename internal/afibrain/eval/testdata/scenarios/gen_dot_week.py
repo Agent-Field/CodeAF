@@ -57,10 +57,10 @@ for i, (v, amt, d) in enumerate([("Stripe", "US$49.00", 23), ("AWS", "US$212.40"
         triage=tri("expense", f"expense:{v.lower()}-nov", f"{v} receipt", [("merchant", v, None), ("amount", amt, None),
             ("category", "software", None)], imp=0), label={"topic_key": f"expense:{v.lower()}-nov", "needs_you": False, "act": "file_receipt"})
 # --- the Uber question (never answered)
-sig(at(11,29,1,44), "gmail", "m-uber", "Your Sunday morning trip with Uber", "Total C$23.40. Charged to AgentField card ending 4242. 1:44 AM.",
+sig(at(11,29,1,44), "gmail", "m-uber", "Your Sunday morning trip with Uber", "Total C$23.40. Charged to Brightpath card ending 4242. 1:44 AM.",
     "Uber Receipts <noreply@uber.example>",
     triage=tri("expense", "expense:uber-1129", "Uber C$23.40", [("merchant", "Uber", None), ("amount", "C$23.40", None),
-        ("date", "Sun 29 Nov 1:44 AM", None), ("card", "AgentField card", None), ("question", "business or personal?", None)],
+        ("date", "Sun 29 Nov 1:44 AM", None), ("card", "Brightpath card", None), ("question", "business or personal?", None)],
         needs=True, imp=1, q="Was the C$23.40 Uber a business expense?", opts=["Business", "Personal"], rec="Business"),
     label={"topic_key": "expense:uber-1129", "needs_you": True, "ask_needed": True})
 # --- the cancellation (same-day travel disruption → the one ping)
