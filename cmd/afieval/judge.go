@@ -1,19 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
@@ -21,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
@@ -28,12 +24,13 @@ import (
 // THE JUDGE AND THE BASELINE (layer C). The judge's model, its listed price,
 // Afi's model and its price all come from the flags; the key is read from the
 // profile's config inside this process and is never printed, logged or
-// written. The judge is one OpenRouter call per request on exactly its
-// model: temperature 0, the run's seed, a structured answer, no fallback to
-// another model and no parameter dropped (the router refuses instead). Its
-// served model is returned for eval.Judge to verify on every call. The
-// baseline is a plain call on Afi's model through the host's provider, the
-// way Afi's own roles call it, and is refused when another model served it.
+// written. Both are built by config's one client door and sent through
+// internal/provider, like every other model call. The judge asks for exactly
+// its model (the provider refuses any other), at temperature 0 with the run's
+// seed and a structured answer, under a quote at its listed price; the model
+// that served it is returned for eval.Judge to verify on every call. The
+// baseline is a plain call on Afi's model, the way Afi's own roles call it,
+// and is refused when another model served it.
 
 // errServedBaseline stops a run whose baseline came from another model.
 var errServedBaseline = errors.New("baseline: the answer was served by another model")
@@ -45,162 +42,132 @@ var errSpendCap = errors.New("the invocation's spend cap is reached")
 type JudgeOptions struct {
 	// KeyProfile is the profile directory whose config holds the key.
 	KeyProfile string
-	// Reasoning is -judge-reasoning (reasoningBody).
+	// Reasoning is -judge-reasoning: "" the model's default, "off", or an
+	// effort word (provider.ParseEffort).
 	Reasoning string
 }
 
-// keyOf is the provider key in keyProfile's config ("" is the state root's).
-func keyOf(keyProfile string) (string, error) {
+// accountFor is the provider settings for model, from the key in
+// keyProfile's config ("" is the state root's), through config's one door.
+func accountFor(keyProfile, model string) (provider.Config, error) {
 	key := config.PersistedAPIKey(keyProfile)
 	if key == "" {
-		return "", errors.New("the profile holds no provider key")
+		return provider.Config{}, errors.New("the profile holds no provider key")
 	}
-	return key, nil
+	return config.ClientConfigFor(modelsource.Set{}.OrDefault(key, config.DefaultBaseURL), model), nil
+}
+
+// judgeEffort reads -judge-reasoning; a value the provider cannot send is
+// refused before any call.
+func judgeEffort(mode string) (provider.Effort, error) {
+	effort, ok := provider.ParseEffort(mode)
+	if !ok {
+		return "", fmt.Errorf("-judge-reasoning %q: want \"\", off or an effort word", mode)
+	}
+	return effort, nil
 }
 
 func init() {
 	JudgeCompleter = func(cfg eval.JudgeConfig, o JudgeOptions) (eval.JudgeCompleter, error) {
-		key, err := keyOf(o.KeyProfile)
+		effort, err := judgeEffort(o.Reasoning)
 		if err != nil {
 			return nil, err
 		}
-		return routerJudge{cfg: cfg, key: key, baseURL: config.DefaultBaseURL, http: &http.Client{Timeout: 3 * time.Minute},
-			reasoning: o.Reasoning}, nil
+		account, err := accountFor(o.KeyProfile, cfg.Model)
+		if err != nil {
+			return nil, err
+		}
+		return providerJudge{cfg: cfg, account: account, effort: effort}, nil
 	}
 	BaselineCompleter = func(rates triage.Rates, keyProfile string) (wire.Completer, error) {
-		key, err := keyOf(keyProfile)
+		account, err := accountFor(keyProfile, rates.Model)
 		if err != nil {
 			return nil, err
 		}
-		return providerText{config: provider.Config{APIKey: key, BaseURL: config.DefaultBaseURL}, rates: rates}, nil
+		return providerText{config: account, rates: rates}, nil
 	}
 }
 
-// routerJudge is the judge's eval.JudgeCompleter on an OpenRouter-compatible
-// chat completions endpoint.
-type routerJudge struct {
+// schemaFraming bounds the bytes the structured-output wrapper adds around a
+// schema ({"type":"json_schema","json_schema":{"name":…,"strict":true,…}}).
+const schemaFraming = 96
+
+// providerJudge is the judge's eval.JudgeCompleter through internal/provider.
+type providerJudge struct {
 	cfg     eval.JudgeConfig
-	key     string
-	baseURL string
-	http    *http.Client
-	// reasoning is -judge-reasoning: "" leaves the model's default, "off"
-	// turns its thinking off, a number caps its thinking tokens, any other
-	// word is the effort asked for.
-	reasoning string
+	account provider.Config
+	// effort is -judge-reasoning; EffortNone leaves the model's default.
+	effort provider.Effort
 }
 
-// reasoningBody is the request's reasoning object for -judge-reasoning.
-func reasoningBody(mode string) map[string]any {
-	switch mode {
-	case "":
-		return nil
-	case "off":
-		return map[string]any{"enabled": false}
+func textMessages(system, user string) []ai.Message {
+	part := func(role, text string) ai.Message {
+		return ai.Message{Role: role, Content: []ai.ContentPart{{Type: "text", Text: text}}}
 	}
-	if n, err := strconv.Atoi(mode); err == nil && n > 0 {
-		return map[string]any{"max_tokens": n}
-	}
-	return map[string]any{"effort": mode}
+	return []ai.Message{part("system", system), part("user", user)}
 }
 
-func (j routerJudge) Judge(ctx context.Context, req eval.JudgeRequest) (string, string, float64, error) {
-	type msg struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
+func (j providerJudge) Judge(ctx context.Context, req eval.JudgeRequest) (string, string, float64, error) {
+	account := j.account
+	account.Model = req.Model
+	client, err := provider.NewClient(account)
+	if err != nil {
+		return "", "", 0, err
 	}
-	body := map[string]any{
-		"model":       req.Model,
-		"messages":    []msg{{"system", req.System}, {"user", req.User}},
-		"temperature": req.Temperature,
-		"seed":        req.Seed,
-		"max_tokens":  req.MaxTokens,
-		"provider":    map[string]any{"allow_fallbacks": false, "require_parameters": true},
-		"usage":       map[string]any{"include": true},
-	}
-	if r := reasoningBody(j.reasoning); r != nil {
-		body["reasoning"] = r
+	messages := textMessages(req.System, req.User)
+	bound, err := provider.QuotedPromptTokenBound(messages)
+	if err != nil {
+		return "", "", 0, err
 	}
 	if len(req.Schema) > 0 {
-		body["response_format"] = map[string]any{"type": "json_schema",
-			"json_schema": map[string]any{"name": "rubric", "schema": req.Schema}}
+		// The funnel counts the response format against the prompt, so the
+		// quote covers it too or the answer's allowance is cut to fit.
+		bound += len(req.Schema) + schemaFraming
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return "", "", 0, err
+	quote := &provider.QuoteBudget{ID: "afi-eval-judge", Model: req.Model, StrictLimit: true, USD: j.cfg.Cost(bound, req.MaxTokens),
+		PromptPerMillion: j.cfg.InputPerMUSD, CompletionPerMillion: j.cfg.OutputPerMUSD}
+	// The served model is heard as the provider names it, so an answer that
+	// cannot be used is still checked against the judge model.
+	var served string
+	ctx = provider.WithServedModel(ctx, func(model string) { served = model })
+	ctx = provider.WithRequiredModel(ctx, req.Model)
+	ctx = provider.WithSeed(ctx, req.Seed)
+	if j.effort != provider.EffortNone {
+		ctx = provider.WithRequiredReasoningEffort(ctx, j.effort)
 	}
-	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(j.baseURL, "/")+"/chat/completions", bytes.NewReader(raw))
-	if err != nil {
-		return "", "", 0, err
+	ctx = provider.WithCallTag(provider.WithRole(ctx, lane.RoleAuxiliary), "afi_eval_judge")
+	opts := []ai.Option{ai.WithMaxTokens(req.MaxTokens), ai.WithTemperature(req.Temperature)}
+	if len(req.Schema) > 0 {
+		opts = append(opts, ai.WithSchema(req.Schema))
 	}
-	hr.Header.Set("Content-Type", "application/json")
-	hr.Header.Set("Authorization", "Bearer "+j.key)
-	resp, err := j.http.Do(hr)
-	if err != nil {
-		return "", "", 0, j.scrub(err)
-	}
-	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", "", 0, j.scrub(err)
-	}
-	if resp.StatusCode >= 300 {
-		// Scrub the whole body before cutting it, so a key the cut would
-		// split is still removed whole.
-		snippet := j.scrub(errors.New(string(out))).Error()
-		if len(snippet) > 400 {
-			snippet = snippet[:400]
-		}
-		return "", "", 0, fmt.Errorf("judge: HTTP %d: %s", resp.StatusCode, snippet)
-	}
-	var r struct {
-		Model   string `json:"model"`
-		Choices []struct {
-			FinishReason string `json:"finish_reason"`
-			Message      struct {
-				Content   string `json:"content"`
-				Reasoning string `json:"reasoning"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			Details          *struct {
-				Reasoning int `json:"reasoning_tokens"`
-			} `json:"completion_tokens_details"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(out, &r); err != nil {
-		return "", "", 0, fmt.Errorf("judge: unreadable answer: %w", err)
-	}
+	reply, err := client.CompleteWithMessages(provider.WithQuoteBudget(ctx, quote), messages, opts...)
 	cost := 0.0
-	if r.Usage != nil {
-		cost = j.cfg.Cost(r.Usage.PromptTokens, r.Usage.CompletionTokens)
-	}
-	if len(r.Choices) == 0 {
-		return "", r.Model, cost, errors.New("judge: the answer has no choice")
-	}
-	c := r.Choices[0]
-	if strings.TrimSpace(c.Message.Content) == "" {
-		out, reasoning := 0, 0
-		if r.Usage != nil {
-			out = r.Usage.CompletionTokens
-			if r.Usage.Details != nil {
-				reasoning = r.Usage.Details.Reasoning
-			}
+	if reply != nil {
+		if m := strings.TrimSpace(reply.Model); m != "" {
+			served = m
 		}
-		return "", r.Model, cost, fmt.Errorf("%w: empty answer (finish %q, %d output tokens, %d reasoning, %d reasoning chars)",
-			eval.ErrJudgeAnswer, c.FinishReason, out, reasoning, len(c.Message.Reasoning))
+		if reply.Usage != nil {
+			cost = j.cfg.Cost(reply.Usage.PromptTokens, reply.Usage.CompletionTokens)
+		}
 	}
-	return c.Message.Content, r.Model, cost, nil
-}
-
-// scrub takes the key, and anything shaped like a secret, out of an error.
-func (j routerJudge) scrub(err error) error {
-	msg := err.Error()
-	if j.key != "" {
-		msg = strings.ReplaceAll(msg, j.key, "[key]")
+	if err != nil {
+		return "", served, cost, errors.New(redact.Secrets(err.Error()))
 	}
-	return errors.New(redact.Secrets(msg))
+	if reply == nil {
+		return "", served, cost, errors.New("judge: the call returned nothing")
+	}
+	text := reply.Text()
+	if strings.TrimSpace(text) == "" {
+		finish, out := "", 0
+		if len(reply.Choices) > 0 {
+			finish = reply.Choices[0].FinishReason
+		}
+		if reply.Usage != nil {
+			out = reply.Usage.CompletionTokens
+		}
+		return "", served, cost, fmt.Errorf("%w: empty answer (finish %q, %d output tokens)", eval.ErrJudgeAnswer, finish, out)
+	}
+	return text, served, cost, nil
 }
 
 // providerText is the baseline's wire.Completer: one quoted call on
@@ -218,10 +185,7 @@ func (p providerText) Text(ctx context.Context, req wire.TextRequest) (string, f
 	if err != nil {
 		return "", 0, err
 	}
-	part := func(role, text string) ai.Message {
-		return ai.Message{Role: role, Content: []ai.ContentPart{{Type: "text", Text: text}}}
-	}
-	messages := []ai.Message{part("system", req.System), part("user", req.User)}
+	messages := textMessages(req.System, req.User)
 	bound, err := provider.QuotedPromptTokenBound(messages)
 	if err != nil {
 		return "", 0, err

@@ -429,6 +429,11 @@ var callSiteRoles = map[string]lane.Role{
 	"insight_views":         lane.RoleAuxiliary,
 	"insight_factory_read":  lane.RoleAuxiliary,
 	"insight_factory_scout": lane.RoleAuxiliary,
+	// cmd/afieval's layer-C judge and its plain baseline: offline eval errands
+	// on synthetic scenarios that nobody waits on, each made with
+	// lane.RoleAuxiliary on its own context (cmd/afieval/judge.go).
+	"afi_eval_judge":    lane.RoleAuxiliary,
+	"afi_eval_baseline": lane.RoleAuxiliary,
 }
 
 // requestOf turns a replayed request into the one a chooser is asked.

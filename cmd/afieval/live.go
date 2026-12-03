@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
-	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/redact"
 )
@@ -34,11 +33,11 @@ var errLiveCap = errors.New("live triage: the run's spend cap is reached")
 // with the key read from keyProfile's config ("" is the state root's
 // profile). It is a seam so the tests run with no key and no network.
 var LiveTriage = func(rates triage.Rates, keyProfile string) (triage.Completer, error) {
-	cfg, ok := config.PersistedClientConfig(keyProfile)
-	if !ok {
-		return nil, errors.New("live triage: the profile holds no provider key")
+	account, err := accountFor(keyProfile, rates.Model)
+	if err != nil {
+		return nil, fmt.Errorf("live triage: %w", err)
 	}
-	return triage.ProviderCompleter{Config: cfg, Price: rates}, nil
+	return triage.ProviderCompleter{Config: account, Price: rates}, nil
 }
 
 // liveMeter wraps a live completer: reasoning off (as the host's brain

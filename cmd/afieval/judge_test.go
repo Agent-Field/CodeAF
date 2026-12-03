@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // testKey stands in for a provider key; it must never surface in an error.
@@ -25,32 +24,79 @@ var testKey = "sk-or-v1-" + strings.Repeat("0123456789abcdef", 4)
 
 var judgeCfg = eval.JudgeConfig{Model: "vendor/judge-a", InputPerMUSD: 1, OutputPerMUSD: 3, BaselineModel: "vendor/model-a"}
 
-// The judge's adapter asks for exactly the judge model at temperature 0
-// with the run's seed and a structured answer, lets the router neither fall
-// back to another model nor drop a parameter it cannot serve, reports the
-// model that served the call, and prices it at the configured listed rates.
-func TestTheJudgeAsksForItsModelAtTemperatureZeroWithTheSeedAndNoFallback(t *testing.T) {
+// judgeRouter is a fake router: it lists the judge model's endpoint prices,
+// answers every completion with status and reply, and keeps each completion
+// body.
+type judgeRouter struct {
+	mu     sync.Mutex
+	status int
+	reply  string
+	bodies []map[string]any
+}
+
+func (f *judgeRouter) RoundTrip(r *http.Request) (*http.Response, error) {
+	answer := func(status int, body string) *http.Response {
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(body)), Request: r}
+	}
+	if r.Method == http.MethodGet {
+		return answer(http.StatusOK, `{"data":{"endpoints":[{"pricing":{"prompt":"0.000001","completion":"0.000003"}}]}}`), nil
+	}
+	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any
-	var auth string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &body)
-		auth = r.Header.Get("Authorization")
-		_, _ = io.WriteString(w, `{"model":"vendor/judge-a","choices":[{"message":{"role":"assistant","content":"{\"winner\":\"A\",\"why\":\"x\"}"}}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}`)
-	}))
-	defer srv.Close()
-	j := routerJudge{cfg: judgeCfg, key: testKey, baseURL: srv.URL, http: srv.Client()}
-	text, served, cost, err := j.Judge(context.Background(), eval.JudgeRequest{Key: "pairwise:baseline:0", Model: "vendor/judge-a",
+	_ = json.Unmarshal(raw, &body)
+	f.mu.Lock()
+	f.bodies = append(f.bodies, body)
+	f.mu.Unlock()
+	return answer(f.status, f.reply), nil
+}
+
+func (f *judgeRouter) sent(t *testing.T) []map[string]any {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodies) == 0 {
+		t.Fatal("no completion was sent")
+	}
+	return append([]map[string]any(nil), f.bodies...)
+}
+
+// testJudge is the judge's adapter on a fake router. A test may build the
+// account by hand; the program builds it only through config.ClientConfigFor.
+func testJudge(router *judgeRouter, effort provider.Effort) providerJudge {
+	return providerJudge{cfg: judgeCfg, effort: effort, account: provider.Config{APIKey: testKey,
+		BaseURL: "https://openrouter.ai/api/v1", HTTPClient: &http.Client{Transport: router}, SingleSendTransport: true}}
+}
+
+// answered is a router reply from model with text and the given usage.
+func answered(model, text, finish string, in, out int) string {
+	reply, _ := json.Marshal(map[string]any{
+		"model":   model,
+		"choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"role": "assistant", "content": text}}},
+		"usage":   map[string]any{"prompt_tokens": in, "completion_tokens": out, "cost": judgeCfg.Cost(in, out)},
+	})
+	return string(reply)
+}
+
+// The judge's adapter goes through the provider funnel in one quoted call and
+// asks for exactly the judge model at temperature 0 with the run's seed and a
+// structured answer, reports the model that served the call, and prices it at
+// the configured listed rates.
+func TestTheJudgeAsksForItsModelAtTemperatureZeroWithTheSeedAndNoFallback(t *testing.T) {
+	router := &judgeRouter{status: http.StatusOK, reply: answered("vendor/judge-a", `{"winner":"A","why":"x"}`, "stop", 30, 100)}
+	text, served, cost, err := testJudge(router, provider.EffortNone).Judge(context.Background(), eval.JudgeRequest{Key: "pairwise:baseline:0", Model: "vendor/judge-a",
 		System: "sys", User: "usr", Schema: json.RawMessage(`{"type":"object"}`), MaxTokens: 150, Temperature: 0, Seed: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text != `{"winner":"A","why":"x"}` || served != "vendor/judge-a" || cost < 0.0013-1e-12 || cost > 0.0013+1e-12 {
+	if text != `{"winner":"A","why":"x"}` || served != "vendor/judge-a" || cost < 0.00033-1e-12 || cost > 0.00033+1e-12 {
 		t.Fatalf("text %q served %q cost %v", text, served, cost)
 	}
-	if auth != "Bearer "+testKey {
-		t.Fatal("the key is not sent as the bearer token")
+	bodies := router.sent(t)
+	if len(bodies) != 1 {
+		t.Fatalf("%d calls, want 1", len(bodies))
 	}
+	body := bodies[0]
 	temp, hasTemp := body["temperature"]
 	if body["model"] != "vendor/judge-a" || !hasTemp || temp != 0.0 || body["seed"] != 7.0 || body["max_tokens"] != 150.0 {
 		t.Fatalf("body %v", body)
@@ -66,52 +112,66 @@ func TestTheJudgeAsksForItsModelAtTemperatureZeroWithTheSeedAndNoFallback(t *tes
 	}
 }
 
+// A judge answered by another model is reported as that model, so the eval
+// stops the run instead of scoring with it.
+func TestTheJudgeReportsTheModelThatServedIt(t *testing.T) {
+	router := &judgeRouter{status: http.StatusOK, reply: answered("vendor/other", "{}", "stop", 1, 1)}
+	_, served, _, _ := testJudge(router, provider.EffortNone).Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", MaxTokens: 10})
+	if served != "vendor/other" {
+		t.Fatalf("served %q, want vendor/other", served)
+	}
+}
+
 // -judge-reasoning sets the judge's thinking: nothing by default, off, or
-// the effort asked for.
+// the effort asked for; anything else is refused before a call is made.
 func TestJudgeReasoningIsSentAsAsked(t *testing.T) {
-	var body map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		body = nil
-		_ = json.Unmarshal(raw, &body)
-		_, _ = io.WriteString(w, `{"model":"vendor/judge-a","choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
-	}))
-	defer srv.Close()
-	for mode, want := range map[string]string{"": "<nil>", "off": "map[enabled:false]", "low": "map[effort:low]", "256": "map[max_tokens:256]"} {
-		j := routerJudge{cfg: judgeCfg, key: testKey, baseURL: srv.URL, http: srv.Client(), reasoning: mode}
-		if _, _, _, err := j.Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", MaxTokens: 10}); err != nil {
+	router := &judgeRouter{status: http.StatusOK, reply: answered("vendor/judge-a", "{}", "stop", 1, 1)}
+	for _, mode := range []string{"", "off", "low"} {
+		effort, err := judgeEffort(mode)
+		if err != nil {
+			t.Fatalf("%q: %v", mode, err)
+		}
+		if _, _, _, err := testJudge(router, effort).Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", MaxTokens: 10}); err != nil {
 			t.Fatal(err)
 		}
-		if got := fmt.Sprint(body["reasoning"]); got != want {
-			t.Errorf("%q: reasoning %s, want %s", mode, got, want)
+		bodies := router.sent(t)
+		got := bodies[len(bodies)-1]["reasoning"]
+		r, _ := got.(map[string]any)
+		switch mode {
+		case "":
+			if got != nil {
+				t.Errorf("default: reasoning %v, want none", got)
+			}
+		case "off":
+			if r["enabled"] != false && r["effort"] != "none" {
+				t.Errorf("off: reasoning %v, want it turned off", got)
+			}
+		case "low":
+			if r["effort"] != "low" {
+				t.Errorf("low: reasoning %v, want effort low", got)
+			}
 		}
+	}
+	if _, err := judgeEffort("256"); err == nil {
+		t.Fatal("a token count is not an effort word and must be refused")
 	}
 }
 
 // An empty answer says why: a thinking model can spend the whole output
 // allowance before it answers.
 func TestAnEmptyJudgeAnswerSaysWhy(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"model":"vendor/judge-a","choices":[{"finish_reason":"length","message":{"content":""}}],"usage":{"prompt_tokens":5,"completion_tokens":600,"completion_tokens_details":{"reasoning_tokens":600}}}`)
-	}))
-	defer srv.Close()
-	j := routerJudge{cfg: judgeCfg, key: testKey, baseURL: srv.URL, http: srv.Client()}
-	_, served, cost, err := j.Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", MaxTokens: 600})
-	if !errors.Is(err, eval.ErrJudgeAnswer) || !strings.Contains(err.Error(), "600 reasoning") || served != "vendor/judge-a" || cost <= 0 {
+	router := &judgeRouter{status: http.StatusOK, reply: answered("vendor/judge-a", "", "length", 5, 600)}
+	_, served, cost, err := testJudge(router, provider.EffortNone).Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", MaxTokens: 600})
+	if !errors.Is(err, eval.ErrJudgeAnswer) || !strings.Contains(err.Error(), "600 output tokens") || served != "vendor/judge-a" || cost <= 0 {
 		t.Fatalf("err %v served %q cost %v", err, served, cost)
 	}
 }
 
 // A refused call says why without ever echoing the key.
 func TestAJudgeErrorNeverCarriesTheKey(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, `{"error":{"message":"bad key `+testKey+`"}}`)
-	}))
-	defer srv.Close()
-	j := routerJudge{cfg: judgeCfg, key: testKey, baseURL: srv.URL, http: srv.Client()}
-	_, _, _, err := j.Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", System: "s", User: "u", MaxTokens: 10})
-	if err == nil || strings.Contains(err.Error(), testKey) || !strings.Contains(err.Error(), "400") {
+	router := &judgeRouter{status: http.StatusBadRequest, reply: `{"error":{"message":"bad key ` + testKey + `"}}`}
+	_, _, _, err := testJudge(router, provider.EffortNone).Judge(context.Background(), eval.JudgeRequest{Model: "vendor/judge-a", System: "s", User: "u", MaxTokens: 10})
+	if err == nil || strings.Contains(err.Error(), testKey) {
 		t.Fatalf("err %v", err)
 	}
 }

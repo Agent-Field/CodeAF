@@ -467,6 +467,8 @@ type callKnobs struct {
 	// travel by value through the repair and relax chains, and the fact the
 	// completed record needs is the count across all of them.
 	trace *callTrace
+	// seed is the sampling seed the caller asked for ([WithSeed]); nil sends none.
+	seed *int64
 }
 
 // carriesTheDemand reports whether the body THIS attempt encodes still asks for
@@ -495,6 +497,7 @@ func knobsFrom(ctx context.Context) callKnobs {
 		refused:       &refusedHere{},
 		retryAvoid:    RetryAvoidFrom(ctx),
 		trace:         newCallTrace(),
+		seed:          seedFrom(ctx),
 		order:         providerOrderFrom(ctx),
 	}
 	// The choice this call was already made on, if it was. See
