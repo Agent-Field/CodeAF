@@ -90,6 +90,30 @@ func TestHostedChatFiledInAProjectIsALinkUnderBothRules(t *testing.T) {
 		}
 	})
 
+	t.Run("an archived project and a person's space are not filing targets", func(t *testing.T) {
+		archived := rg.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Old work"})
+		space := rg.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Own space"})
+		at := rg.now
+		if _, err := rg.st.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
+			a, sp := all[archived.ID], all[space.ID]
+			a.ArchivedAt, sp.Space = &at, true
+			all[archived.ID], all[space.ID] = a, sp
+			return []string{archived.ID, space.ID}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for target, want := range map[string]int{archived.ID: http.StatusConflict, space.ID: http.StatusUnprocessableEntity} {
+			if w := rg.send("abir", http.MethodPost, filePath, map[string]string{"project": target}, nil); w.Code != want {
+				t.Fatalf("filing into %s = %d %s, want %d", target, w.Code, w.Body, want)
+			}
+		}
+		var got link
+		rg.do(t, "abir", http.MethodGet, filePath, -1, nil, http.StatusOK, &got)
+		if got != (link{chat, project.ID}) {
+			t.Fatalf("a refused filing moved the link to %+v", got)
+		}
+	})
+
 	t.Run("unfiling takes it off the project's list", func(t *testing.T) {
 		var got link
 		rg.do(t, "abir", http.MethodPost, filePath, -1, map[string]string{"project": ""}, http.StatusOK, &got)

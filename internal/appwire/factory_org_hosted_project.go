@@ -15,20 +15,27 @@ import (
 // own. Filing asks what starting a project chat there asks, plus managing
 // the chat.
 //
-//	factory.org_hosted_project  OrgHostedProjectParams  -> {id, project}  GET  /v1/hosted/sessions/{id}/project
-//	factory.org_hosted_file     OrgHostedProjectParams  -> {id, project}  POST /v1/hosted/sessions/{id}/project
+//	factory.org_hosted_project  OrgHostedChatParams  -> {id, project}  GET  /v1/hosted/sessions/{id}/project
+//	factory.org_hosted_file     OrgHostedFileParams  -> {id, project}  POST /v1/hosted/sessions/{id}/project
 //
 // An engine that serves them says "org_coding_chat_project" in hello.
 
 // FeatureOrgCodingChatProject is the hello word, exactly as the desk reads it.
 const FeatureOrgCodingChatProject = "org_coding_chat_project"
 
-// OrgHostedProjectParams names a coding chat and, when filing, the project
-// to file it in ("" takes it out of its project).
-type OrgHostedProjectParams struct {
+// OrgHostedChatParams names a coding chat.
+type OrgHostedChatParams struct {
 	OrgConn
-	ID      string `json:"id"`
-	Project string `json:"project,omitempty"`
+	ID string `json:"id"`
+}
+
+// OrgHostedFileParams files a coding chat in a project. Project is required:
+// "" takes the chat out of its project, so a call that forgot the field never
+// unfiles it.
+type OrgHostedFileParams struct {
+	OrgConn
+	ID      string  `json:"id"`
+	Project *string `json:"project"`
 }
 
 // orgHostedPattern is a coding chat id as the server makes it.
@@ -43,16 +50,19 @@ func orgHostedProjectPath(id string) (string, error) {
 }
 
 func init() {
-	methods["factory.org_hosted_project"] = orgMethod[OrgHostedProjectParams, json.RawMessage]("factory.org_hosted_project", func(p OrgHostedProjectParams) (OrgRequest, error) {
+	methods["factory.org_hosted_project"] = orgMethod[OrgHostedChatParams, json.RawMessage]("factory.org_hosted_project", func(p OrgHostedChatParams) (OrgRequest, error) {
 		path, err := orgHostedProjectPath(p.ID)
 		return OrgRequest{Method: http.MethodGet, Path: path}, err
 	})
-	methods["factory.org_hosted_file"] = orgMethod[OrgHostedProjectParams, json.RawMessage]("factory.org_hosted_file", func(p OrgHostedProjectParams) (OrgRequest, error) {
+	methods["factory.org_hosted_file"] = orgMethod[OrgHostedFileParams, json.RawMessage]("factory.org_hosted_file", func(p OrgHostedFileParams) (OrgRequest, error) {
 		path, err := orgHostedProjectPath(p.ID)
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		project := strings.TrimSpace(p.Project)
+		if p.Project == nil {
+			return OrgRequest{}, Errorf(CodeBadParams, `project is required ("" takes the chat out of its project)`)
+		}
+		project := strings.TrimSpace(*p.Project)
 		if project != "" {
 			if project, err = orgSegment("project", project); err != nil {
 				return OrgRequest{}, err

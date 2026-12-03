@@ -1,13 +1,14 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"log"
-	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
@@ -31,6 +32,10 @@ const (
 	hostedFileNoEdit  = "Only the project's owner and those it is shared with for edit can file a coding chat in it."
 	hostedFileSpace   = "A person's own space is not a project. Take the chat out of its project instead."
 	hostedFileNoField = `Name the project to file the chat in, or "" to take it out.`
+
+	// codingChatsHostWait is the most a project's chat list waits on the
+	// chats' host for its coding rows' titles and states, all owners together.
+	codingChatsHostWait = 3 * time.Second
 
 	hostedFiledVerb   = "filed in a project"
 	hostedUnfiledVerb = "taken out of a project"
@@ -58,7 +63,9 @@ func (h *Handler) hostedProjectRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !can(v, chat.item, acl.VerbView) {
+	// Operator metadata access does not count: where a chat is filed says
+	// what it is about, like its title, so it travels only with a view of it.
+	if !can(hostedWithoutOperator(v), chat.item, acl.VerbView) {
 		hostedNoSuchChatWrite(w)
 		return
 	}
@@ -143,14 +150,11 @@ func (h *Handler) hostedProjectFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	links, err := st.HostedProjects()
+	before, err := st.SetHostedProject(id, project)
 	if h.failed(w, err) {
 		return
 	}
-	if links[id] != project {
-		if h.failed(w, st.SetHostedProject(id, project)) {
-			return
-		}
+	if before != project {
 		verb := hostedFiledVerb
 		if project == "" {
 			verb = hostedUnfiledVerb
@@ -168,7 +172,7 @@ func (h *Handler) hostedProjectFile(w http.ResponseWriter, r *http.Request) {
 // project's list skips a link whose chat has no registry row.
 func (h *Handler) dropHostedProject(id string) {
 	if st := h.config.Store; st != nil {
-		if err := st.SetHostedProject(id, ""); err != nil {
+		if _, err := st.SetHostedProject(id, ""); err != nil {
 			log.Printf("hosted chats: the project link of deleted chat %s could not be dropped", id)
 		}
 	}
@@ -185,7 +189,7 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	}
 	links, err := st.HostedProjects()
 	if err != nil {
-		slog.Error("could not read the coding chats filed in projects", "error", err)
+		log.Printf("hosted chats: the projects coding chats are filed in could not be read: %v", err)
 		return nil
 	}
 	var filed []accessResource
@@ -218,9 +222,13 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	}
 	out := []api.CodingChat{}
 	hs := h.config.Hosted.state
+	// The project's list never waits long on the chats' host: past this, the
+	// rows go out without title or state.
+	ctx, cancel := context.WithTimeout(r.Context(), codingChatsHostWait)
+	defer cancel()
 	for _, owner := range slices.Sorted(maps.Keys(owners)) {
 		rows := owners[owner]
-		status, _, body, err := hs.call(r.Context(), http.MethodGet, "/v1/sessions", owner, nil)
+		status, _, body, err := hs.call(ctx, http.MethodGet, "/v1/sessions", owner, nil)
 		var listing struct {
 			Sessions []hostedStatusFields `json:"sessions"`
 		}

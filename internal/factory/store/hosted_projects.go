@@ -16,6 +16,10 @@ const (
 	hostedProjectsLock = "hosted-projects.lock"
 )
 
+type hostedProjectsDoc struct {
+	Links map[string]string `json:"links"`
+}
+
 // ErrHostedProjectsUnreadable keeps damaged file contents out of errors and logs.
 var ErrHostedProjectsUnreadable = errors.New("the projects coding chats are filed in cannot be read")
 
@@ -29,9 +33,7 @@ func (st *Store) HostedProjects() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc struct {
-		Links map[string]string `json:"links"`
-	}
+	var doc hostedProjectsDoc
 	if json.Unmarshal(raw, &doc) != nil {
 		return nil, ErrHostedProjectsUnreadable
 	}
@@ -42,14 +44,19 @@ func (st *Store) HostedProjects() (map[string]string, error) {
 }
 
 // SetHostedProject files chat in project under a cross-process lock; an empty
-// project takes it out of any project.
-func (st *Store) SetHostedProject(chat, project string) error {
-	return st.underLock(filepath.Join(st.root, hostedProjectsLock), func() error {
+// project takes it out of any project. It answers the project the chat was
+// filed in before, read under the same lock. A damaged file is replaced, as
+// a link is only where a chat is listed and never who may reach it.
+func (st *Store) SetHostedProject(chat, project string) (before string, err error) {
+	err = st.underLock(filepath.Join(st.root, hostedProjectsLock), func() error {
 		links, err := st.HostedProjects()
-		if err != nil {
+		if errors.Is(err, ErrHostedProjectsUnreadable) {
+			links = map[string]string{}
+		} else if err != nil {
 			return err
 		}
-		if links[chat] == project {
+		before = links[chat]
+		if before == project {
 			return nil
 		}
 		if project == "" {
@@ -57,12 +64,11 @@ func (st *Store) SetHostedProject(chat, project string) error {
 		} else {
 			links[chat] = project
 		}
-		raw, err := json.Marshal(struct {
-			Links map[string]string `json:"links"`
-		}{links})
+		raw, err := json.Marshal(hostedProjectsDoc{Links: links})
 		if err != nil {
 			return err
 		}
 		return writeAtomic(filepath.Join(st.root, hostedProjectsFile), append(raw, '\n'))
 	})
+	return before, err
 }
