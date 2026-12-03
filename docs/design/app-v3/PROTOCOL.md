@@ -4454,8 +4454,9 @@ branch is `fx/12-fix-login` instead of `<person>/12-fix-login` or
 `factory/12-fix-login`). It is absent for the default and on an attached
 factory older than the field (whose features lack `repo_branch_prefix`). The
 same engine serves `factory.repo_branch_prefix_set {factory, repo, prefix}`,
-carried once to `PUT /v1/repos/{owner}/{repo}/branch-prefix` and answered
-`{repo, prefix}` as the factory kept it. `prefix` is required: one segment of
+carried once to `PUT /v1/repos/{owner}/{repo}/branch-prefix`. The HTTP receipt
+carries `{factory, repo, prefix}`, and the app method returns `{repo, prefix}`.
+`prefix` is required: one segment of
 lower-case letters, digits and dashes, at most 32, not starting or ending with
 a dash, with or without its slash (answered with it); `""` takes the repository
 back to the default. Anything else is `bad_params` before it is sent; a

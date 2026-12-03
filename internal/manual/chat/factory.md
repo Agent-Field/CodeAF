@@ -1320,6 +1320,8 @@ A factory that was never given repositories to watch has no switch, so nothing o
 
 **A job keeps the branch it has.** A job takes its repository's prefix when it first starts and keeps it. Changing the prefix later names only branches not made yet: a job that already has a branch, or already started under another prefix, keeps its branch. Only the operator can set or change a prefix.
 
+The HTTP response for a saved prefix includes the factory identity, repository and normalized prefix.
+
 ## connect GitHub in the app — sign in with GitHub in the browser, the one-time code, gh already signed in, paste a token instead
 
 The desktop app's first run connects GitHub with **Connect GitHub**. The app shows a one-time code such as `WDJB-MJHT`, with **Copy code**, and opens github.com/login/device in the browser. Type or paste the code there and approve. The app waits while you do, saying `Waiting for you to approve on GitHub…`, and moves on by itself once GitHub answers: `Connected as @you`. Nothing is typed in Terminal, and no token is shown or copied by hand.

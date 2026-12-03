@@ -9,7 +9,10 @@ invalidates:
   - "Was true: the canvas sidecar's per-canvas lock was a sync.Mutex, so a cancelled request still waited its turn. Is true now: it is a one-slot channel, and a cancelled waiter leaves without running."
 ---
 
-No method, reply field or hello word changed; the hello line is byte-identical to the
-previous code across 24 fixtures. Passive search, the Files listing, organization
-`search.all`, the upload-words cache and identity-link lookups each do their reads once
-per request, and every change has a test that counts them.
+The app method names, reply fields and hello words are preserved. The hello line is
+byte-identical to the previous code across 24 fixtures. The HTTP receipt for a saved
+repository branch prefix includes the Factory identity.
+
+Passive search, the Files listing, organization `search.all`, the upload-words
+cache and identity-link lookups each do their reads once per request, and every
+change has a test that counts them.
