@@ -187,15 +187,17 @@ test: furrow
 	@set -u; \
 	module="$$(go list -m)" || exit 1; \
 	packages="$$(go list $(PKGS))" || exit 1; \
+	# Shell functions share the caller's variables: a loop variable named long or
+	# short would overwrite the lists built below, so the loops use candidate.
 	is_heavy() { \
-		for heavy in $(HEAVY_PKGS); do \
-			if test "$$1" = "$$module/$$heavy"; then return 0; fi; \
+		for candidate in $(HEAVY_PKGS); do \
+			if test "$$1" = "$$module/$$candidate"; then return 0; fi; \
 		done; \
 		return 1; \
 	}; \
 	is_long() { \
-		for long in $(LONG_PKGS); do \
-			if test "$$1" = "$$module/$$long"; then return 0; fi; \
+		for candidate in $(LONG_PKGS); do \
+			if test "$$1" = "$$module/$$candidate"; then return 0; fi; \
 		done; \
 		return 1; \
 	}; \
