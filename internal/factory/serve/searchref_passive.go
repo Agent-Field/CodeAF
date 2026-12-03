@@ -266,7 +266,7 @@ func (h *Handler) searchRefTask(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, readErr) {
 			return
 		}
-		if err == nil && h.jobWorkstreamOf(item, member) == ws.ID && h.repoVisible(r, itemRepo(item)) && h.jobVisible(r, item) {
+		if err == nil && h.jobWorkstreamOf(item, member) == ws.ID && h.jobReadable(r, item) {
 			jobs[n] = item
 		}
 		if h.authFailed(w, r) {
