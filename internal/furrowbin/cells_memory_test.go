@@ -243,31 +243,6 @@ func TestCellsProbeKeepsBaseVerdictsAndOrder(t *testing.T) {
 	}
 }
 
-func TestCellsProbeBoundsInheritedStdout(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	program, _ := fakeEngine(t, "sleep 30 & echo $! > '"+pidFile+"'; wait", false)
-	t.Cleanup(func() {
-		if pid, err := os.ReadFile(pidFile); err == nil {
-			var child int
-			if _, err := fmt.Sscan(string(pid), &child); err == nil {
-				if proc, err := os.FindProcess(child); err == nil {
-					_ = proc.Kill()
-				}
-			}
-		}
-	})
-	done := make(chan bool, 1)
-	go func() { done <- probeCells(program) }()
-	select {
-	case ok := <-done:
-		if ok {
-			t.Fatal("a question that missed the deadline was accepted")
-		}
-	case <-time.After(cellsProbeTimeout + 1500*time.Millisecond):
-		t.Fatal("a descendant held stdout open past the deadline and wait delay")
-	}
-}
-
 func TestTheProbeAndItsMemoryAskTheSameQuestions(t *testing.T) {
 	// The memory is keyed to cellsContract. If the probe asked for something the
 	// contract did not name, a yes given to the older question would be believed

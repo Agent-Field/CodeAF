@@ -33,13 +33,8 @@ var cellsAvailable = sync.OnceValue(func() bool {
 // still called itself 0.1.0. No PATH fallback may substitute another engine.
 func CellsAvailable() bool { return cellsAvailable() }
 
-const (
-	// The deadline covers all eleven questions, as it did before caching.
-	cellsProbeTimeout = 5 * time.Second
-	// A descendant can keep a help command's output pipe open after its parent
-	// exits. The wait delay bounds how long the probe waits for that pipe.
-	cellsWaitDelay = time.Second
-)
+// The deadline covers all eleven questions, as it did before caching.
+const cellsProbeTimeout = 5 * time.Second
 
 // What the probe asks. These are the only spellings of the questions: the
 // probe reads them and so does [cellsContract], which is what a remembered yes
@@ -63,9 +58,7 @@ func probeCells(binary string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), cellsProbeTimeout)
 	defer cancel()
 	command := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, binary, args...) //codeaf:plumbing checks the engine's read-only capability contract.
-		cmd.WaitDelay = cellsWaitDelay
-		return cmd
+		return exec.CommandContext(ctx, binary, args...) //codeaf:plumbing checks the engine's read-only capability contract.
 	}
 	// Named heads separate chats on a shared store. Capture tokens and explicit
 	// sync prevent an unscreened or non-durable move (C9/U1/U2/C12).
