@@ -34,7 +34,7 @@ func TestReplySuggestionAppUsesOnlyHeldConversation(t *testing.T) {
 		t.Fatalf("unheld: %q %v", got.Text, err)
 	}
 	door := &appReplyDoor{fakeConversation: &fakeConversation{}}
-	b.locked(func() { b.agents["a"].live = &appLive{conn: &appConn{Conv: door, Release: func() {}}} })
+	b.locked(func() { b.agents["a"].live = &appLive{conn: &appConn{Conv: door, Release: func() {}}, box: appwire.NewOutbox(newAppRecorder())} })
 	if got, err := b.SuggestReply(t.Context(), ask); err != nil || got.Text != "Explain the second approach." {
 		t.Fatalf("held: %q %v", got.Text, err)
 	}
