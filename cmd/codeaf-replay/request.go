@@ -397,13 +397,27 @@ var callSiteRoles = map[string]lane.Role{
 	"caption":  lane.RoleAuxiliary,
 	// cmd/codeaf/appfactory_brief_writer.go writes a factory job's brief as an
 	// errand nobody waits on: the page keeps the previous version meanwhile.
-	"brief":      lane.RoleAuxiliary,
-	"afi_brief":  lane.RoleAuxiliary,
-	"role_draft": lane.RoleAuxiliary,
-	"shaper":     lane.RoleAuxiliary,
-	"intake":     lane.RoleAuxiliary,
-	"careful":    lane.RoleAuxiliary,
-	"distill":    lane.RoleAuxiliary,
+	"brief":     lane.RoleAuxiliary,
+	"afi_brief": lane.RoleAuxiliary,
+	// cmd/codeaf/factory_afi.go's other quoted one-shot calls: a brief preview,
+	// an organize suggestion, an org learning and an ask's Catch me up. Each is
+	// one answer held to a quote; nobody reads a stream.
+	"afi_brief_preview": lane.RoleAuxiliary,
+	"organize_suggest":  lane.RoleAuxiliary,
+	"org_learning":      lane.RoleAuxiliary,
+	"afi_ask_context":   lane.RoleAuxiliary,
+	// Afi's brain: cmd/codeaf/afibrain_completer.go and
+	// internal/afibrain/triage/provider.go both declare lane.RoleAuxiliary on
+	// their own context, and the roles word "afi" (internal/roles RoleAfi)
+	// names the same background seat.
+	"afi":              lane.RoleAuxiliary,
+	"afi_brain":        lane.RoleAuxiliary,
+	"afi_brain_triage": lane.RoleAuxiliary,
+	"role_draft":       lane.RoleAuxiliary,
+	"shaper":           lane.RoleAuxiliary,
+	"intake":           lane.RoleAuxiliary,
+	"careful":          lane.RoleAuxiliary,
+	"distill":          lane.RoleAuxiliary,
 	// internal/session/errand_insight.go registers the page-AI family, and
 	// errandRole answers auxiliary for every one of them, so these rows are that
 	// file's own reading.
@@ -415,6 +429,11 @@ var callSiteRoles = map[string]lane.Role{
 	"insight_views":         lane.RoleAuxiliary,
 	"insight_factory_read":  lane.RoleAuxiliary,
 	"insight_factory_scout": lane.RoleAuxiliary,
+	// cmd/afieval's layer-C judge and its plain baseline: offline eval errands
+	// on synthetic scenarios that nobody waits on, each made with
+	// lane.RoleAuxiliary on its own context (cmd/afieval/judge.go).
+	"afi_eval_judge":    lane.RoleAuxiliary,
+	"afi_eval_baseline": lane.RoleAuxiliary,
 }
 
 // requestOf turns a replayed request into the one a chooser is asked.

@@ -95,7 +95,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	liveTriage := fs.Bool("live-triage", false, "triage every kept signal live on -afi-model at its prices, scored by the same oracles (layer B, no judge)")
 	keyProfile := fs.String("key-profile", "", "with -live-triage or -live: the profile directory whose config holds the provider key (read only; default the state root's profile)")
 	quote := fs.Bool("judge-quote", false, "with -live: price every judge and baseline call the run would make, write quote.json, and make none")
-	judgeReasoning := fs.String("judge-reasoning", "", "with -live: the judge's thinking: \"\" the model's default, \"off\", a number of thinking tokens, or an effort word sent as is")
+	judgeReasoning := fs.String("judge-reasoning", "", "with -live: the judge's thinking: \"\" the model's default, \"off\", or an effort word (low, medium, high)")
 	thinkTokens := fs.Int("judge-think-tokens", 0, "with -live: output tokens added to every judge call's allowance (and quote) for a judge model that thinks before it answers")
 	judgeAt := fs.String("judge-at", "all", "with -live: the checkpoints the rubric judges: all, or extra (those where Needs you holds a row the oracle does not expect)")
 	pairwiseMax := fs.Int("judge-pairwise-max", 0, "with -live: compare at most this many moments per run with the baseline, spread evenly (0: every checkpoint)")

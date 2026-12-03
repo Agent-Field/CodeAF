@@ -371,6 +371,10 @@ type wireRequest struct {
 	// measured as slow (velocity.go). Nil on every non-router endpoint and
 	// whenever the routing row is off.
 	Provider *providerPrefs `json:"provider,omitempty"`
+
+	// Seed is the sampling seed the caller asked for ([WithSeed]), omitted
+	// when it asked for none.
+	Seed *int64 `json:"seed,omitempty"`
 }
 
 type streamOptions struct {
@@ -462,6 +466,7 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 		Messages:       messages,
 		Tools:          tools,
 		PromptCacheKey: knobs.cacheKey,
+		Seed:           knobs.seed,
 	}
 	if scrubbed.Stream && c.streamUsageSupported(knobs) {
 		wire.StreamOptions = &streamOptions{IncludeUsage: true}
