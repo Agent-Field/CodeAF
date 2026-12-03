@@ -280,9 +280,15 @@ func Decide(p Proposal, c Context) Verdict {
 		why = append(why, "collection notifies never")
 	}
 
-	// 5. Quiet hours and focus hold everything but a critical, time-critical move.
+	// 5. Quiet hours and focus hold everything but a critical, time-critical
+	// move; quiet hours hold that one too when its deadline comes after
+	// they end (waking the person gains nothing).
 	held := false
-	if deliver == DeliverNow && !(critical && p.Importance >= ab.ImportanceCritical) {
+	breaks := critical && p.Importance >= ab.ImportanceCritical
+	if breaks && quiet.Contains(now) && p.DeadlineAt != nil && !p.DeadlineAt.Before(quietEnd(now, quiet)) {
+		breaks = false
+	}
+	if deliver == DeliverNow && !breaks {
 		switch {
 		case quiet.Contains(now):
 			held = true
