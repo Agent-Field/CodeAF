@@ -152,6 +152,14 @@ func (c *factoryMeterClient) holds(job int, held bool) {
 	c.held[job] = time.Now()
 }
 
+// heldRecently says the runner knew the door to hold job's access lately.
+func (c *factoryMeterClient) heldRecently(job int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, ok := c.held[job]
+	return ok && time.Since(at) < factoryMeterHeldFor
+}
+
 // jobOpener is what the runner's own model calls for a job ask before they go
 // to the door ([provider.SetFactoryJobOpener]): it makes sure the door holds
 // the job's access, opening it for the runner's calls alone when it does not
@@ -160,10 +168,7 @@ func (c *factoryMeterClient) holds(job int, held bool) {
 // paused at a cap stays paused.
 func (c *factoryMeterClient) jobOpener(lookup func(int) (factory.Item, error)) func(context.Context, int) error {
 	return func(ctx context.Context, job int) error {
-		c.mu.Lock()
-		at, ok := c.held[job]
-		c.mu.Unlock()
-		if ok && time.Since(at) < factoryMeterHeldFor {
+		if c.heldRecently(job) {
 			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
@@ -325,18 +330,23 @@ func addFactoryJobOpener(has func(int) bool, open func(context.Context, int) err
 }
 
 func openFactoryJob(ctx context.Context, job int) error {
-	o := &factoryJobOpeners
-	o.mu.Lock()
-	keys := slices.Sorted(maps.Keys(o.open))
-	opens := make([]func(context.Context, int) (bool, error), 0, len(keys))
-	for _, k := range keys {
-		opens = append(opens, o.open[k])
-	}
-	o.mu.Unlock()
-	for _, open := range opens {
+	for _, open := range factoryJobOpenersNow() {
 		if mine, err := open(ctx, job); mine {
 			return err
 		}
 	}
 	return fmt.Errorf("factory job %d is not this runner's", job)
+}
+
+// factoryJobOpenersNow is every worker's opener, oldest first.
+func factoryJobOpenersNow() []func(context.Context, int) (bool, error) {
+	o := &factoryJobOpeners
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	keys := slices.Sorted(maps.Keys(o.open))
+	opens := make([]func(context.Context, int) (bool, error), 0, len(keys))
+	for _, k := range keys {
+		opens = append(opens, o.open[k])
+	}
+	return opens
 }
