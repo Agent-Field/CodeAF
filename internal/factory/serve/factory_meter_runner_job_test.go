@@ -99,3 +99,10 @@ func TestARunnerCallNamingAnUnknownJobIsRefused(t *testing.T) {
 		t.Fatalf("runner call for a job with no access = %d %s", w.Code, w.Body)
 	}
 }
+
+// The provider names a job only to the door, which it finds by this path.
+func TestTheProviderFindsTheDoorAtItsPath(t *testing.T) {
+	if provider.FactoryModelDoorPath != api.FactoryModelPath {
+		t.Fatalf("provider.FactoryModelDoorPath = %q, the door answers at %q", provider.FactoryModelDoorPath, api.FactoryModelPath)
+	}
+}

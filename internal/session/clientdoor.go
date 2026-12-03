@@ -885,6 +885,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	// internal/session that spells it, here and for the three roads that carry a
 	// client of their own.
 	ctx = withPurpose(ctx, purpose)
+	ctx = provider.WithFactoryJob(ctx, a.factoryJobID())
 	// Factory calls bank returned answers at their callers. Failed attempts and
 	// unmetered answers need the final receipt instead, including after Stop.
 	if a.factoryJobName() != "" && provider.BillingSinkFrom(ctx) == nil {

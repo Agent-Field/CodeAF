@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -143,5 +144,34 @@ func TestJobBudgetNamesTheFactoryJobOnLedgerRows(t *testing.T) {
 	}
 	if got["m-priced"] != "acme/api#7" || got["m-plan"] != "acme/api#7" || got["m-chat"] != "" {
 		t.Fatalf("factory jobs on rows = %v", got)
+	}
+}
+
+type numberedBudgetStub struct {
+	namedBudgetStub
+	id int
+}
+
+func (b *numberedBudgetStub) FactoryJobID() int { return b.id }
+
+// Every model call a factory job's conversation makes names its job, so the
+// organization's model door books it to the job, and holds it to the job's
+// caps, whichever turn makes it.
+func TestAJobsConversationNamesItsJobOnEveryModelCall(t *testing.T) {
+	var mu sync.Mutex
+	var jobs []int
+	model := &scriptedCompleter{steps: []step{func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
+		mu.Lock()
+		jobs = append(jobs, provider.FactoryJob(ctx))
+		mu.Unlock()
+		return textResponse("done"), nil
+	}}}
+	b := &numberedBudgetStub{namedBudgetStub: namedBudgetStub{liveBudgetStub: liveBudgetStub{cap: 5}, job: "acme/api#7"}, id: 7}
+	agent, _ := newTestAgent(t, model, func(c *Config) { c.JobBudget = b })
+	collect(t, mustSubmit(t, agent, "work"))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(jobs) == 0 || jobs[0] != 7 {
+		t.Fatalf("jobs named on the model calls = %v, want 7", jobs)
 	}
 }

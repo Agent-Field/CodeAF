@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // FactoryJobHeader names the Factory job a model call is made for. The
@@ -12,6 +13,11 @@ import (
 // call belongs to; the runner names it here, and the door books the call to
 // that job and holds it to the job's budget and caps. Only the door reads it.
 const FactoryJobHeader = "X-Codeaf-Factory-Job"
+
+// FactoryModelDoorPath is where the organization's model door answers
+// (api.FactoryModelPath). The job is named to the door alone, never to a
+// provider.
+const FactoryModelDoorPath = "/v1/factory/model"
 
 type factoryJobKey struct{}
 
@@ -31,6 +37,9 @@ func FactoryJob(ctx context.Context) int {
 }
 
 func applyFactoryJob(request *http.Request) {
+	if !strings.Contains(request.URL.Path, FactoryModelDoorPath+"/") {
+		return
+	}
 	if job := FactoryJob(request.Context()); job > 0 {
 		request.Header.Set(FactoryJobHeader, strconv.Itoa(job))
 	}

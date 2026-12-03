@@ -101,6 +101,17 @@ func (c ownedStageBudget) FactoryJob() string {
 // FactoryJob names the job on this chat's ledger rows.
 func (c *jobChat) FactoryJob() string { return c.name }
 
+// FactoryJobID numbers the job this chat's calls are for.
+func (c *jobChat) FactoryJobID() int { return c.id }
+
+// FactoryJobID numbers the job this chat's calls are for.
+func (c ownedStageBudget) FactoryJobID() int {
+	if numbered, ok := c.JobChat.(session.JobLedgerNumber); ok {
+		return numbered.FactoryJobID()
+	}
+	return 0
+}
+
 func (c ownedStageBudget) FactoryAuto() bool {
 	if p, ok := c.JobChat.(interface{ FactoryAuto() bool }); ok {
 		return p.FactoryAuto()
