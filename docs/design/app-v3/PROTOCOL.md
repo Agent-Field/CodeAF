@@ -56,6 +56,7 @@ The UI says channel and thread; the brain says collection and case Topic.
 | `afi.channel.draft` | `{sentence}` | `{draft}` (quoted before any model spend) |
 | `afi.channel.create` | `{draft}` | `{channel, automationId}` |
 | `afi.channel.steer` | `{id, text}` | `{channel, change}` |
+| `afi.channel.approve` | `{id, pendingId, approve}` | `{channel, change}` (`approve: false` posts nothing; `change` is empty) |
 | `afi.threads.list` | `{channel?, states?, includeDone?}` | `{threads: ThreadRow[]}` |
 | `afi.thread.get` | `{id}` | `{thread, row, now, posts, asks, history, body}` |
 | `afi.thread.act` | `{id, rev, act: resolve\|dismiss\|move\|seen\|mute\|unmute, channel?, seq?}` | `{thread}` |
@@ -75,6 +76,17 @@ nothing changes. An unknown id, or one outside the caller's scope, is
 `not_found`. `limit` defaults to 50 and is at most 200. Methods that may run
 a model (`draft`, `steer`, `reply`, `home.send`, `whats_new`) price the call
 before it is sent and count it against the daily limit.
+
+A steer that would loosen an agent channel's job (a higher budget, or an
+action it may take alone) is not applied. It is refused `needs_approval` with
+`detail: {pendingId, why, proposed: AgentJob, change}`, where `change` is the
+question to ask. `afi.channel.approve` is the person's answer: yes applies the
+proposal over the automation's revision, posts the change and records one
+approval of `agent_steer`; no settles it and the same proposal is not asked
+again. A budget is never past the $10 a month cap. An answered or outdated
+`pendingId` is `stale`. A channel name already in use is refused `name_taken`
+with `detail: {taken, suggestions}` by `afi.channel.draft` and
+`afi.channel.create`.
 
 ## agents methods
 

@@ -401,7 +401,7 @@ func TestSteerUpdatesTheAutomationAndPostsTheChange(t *testing.T) {
 	r := newRig(t, "gmail")
 	ctx := context.Background()
 	ch, before := r.create(t, newsAnswer, newsSentence)
-	r.say(`{"name":"news","altNames":[],"job":"post","summary":"AI and robotics news, 5 items each weekday at 9","sources":["web","gmail"],"schedule":"0 9 * * 1-5","mayAlone":[],"budgetUsd":3}`)
+	r.say(`{"name":"news","altNames":[],"job":"post","summary":"AI and robotics news, 5 items each weekday at 9","sources":["web","gmail"],"schedule":"0 9 * * 1-5","mayAlone":[],"budgetUsd":0}`)
 	line, err := r.jobs.Steer(ctx, ab.ScopePersonal, ch.ID, "also cover robotics, and make it 9")
 	if err != nil {
 		t.Fatal(err)
@@ -410,11 +410,11 @@ func TestSteerUpdatesTheAutomationAndPostsTheChange(t *testing.T) {
 		t.Fatalf("line %q: %v", line, vs)
 	}
 	a, _ := r.autos.Get(before.ID)
-	if a.Schedule.Every != "0 9 * * 1-5" || a.Revision != before.Revision+1 || a.Trust != automation.TrustAsksFirst || a.Limits.USD <= before.Limits.USD {
+	if a.Schedule.Every != "0 9 * * 1-5" || a.Revision != before.Revision+1 || a.Trust != automation.TrustAsksFirst || a.Limits.USD != before.Limits.USD {
 		t.Fatalf("automation after steer %+v", a)
 	}
 	ch2, _ := r.st.GetTopic(ctx, ab.ScopePersonal, ch.ID)
-	if job := ch2.Rule.Agent; job.Summary != "AI and robotics news, 5 items each weekday at 9" || job.BudgetUSD != 3 || job.AutomationID != a.ID || job.Sentence != newsSentence {
+	if job := ch2.Rule.Agent; job.Summary != "AI and robotics news, 5 items each weekday at 9" || job.BudgetUSD != DefaultBudgetUSD || job.AutomationID != a.ID || job.Sentence != newsSentence {
 		t.Fatalf("job after steer %+v", job)
 	}
 	posts, err := r.st.Posts(ctx, ab.ScopePersonal, ch.ID, 0, 10)

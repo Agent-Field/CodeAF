@@ -58,11 +58,35 @@ func afiBrainOf(e Engine, method string) (afiwire.Brain, error) {
 	return nil, Errorf(CodeUnknownMethod, "this engine does not serve %s", method)
 }
 
+// The afi brain's typed refusals. Each carries its account in Error.Detail,
+// so the app reads it rather than the sentence.
+const (
+	// CodeNeedsApproval is a steer of an agent channel that would loosen its
+	// job: it waits as a pending change. Detail is afiwire.ApprovalNeeded
+	// {pendingId, why, proposed, change}; afi.channel.approve answers it.
+	CodeNeedsApproval = "needs_approval"
+	// CodeNameTaken is a channel name already in use. Detail is
+	// afiwire.NameTaken {taken, suggestions}.
+	CodeNameTaken = "name_taken"
+)
+
 // afiError is a brain refusal in the wire's words.
 func afiError(err error) error {
+	var wait afiwire.NeedsApprovalError
+	var clash afiwire.NameTakenError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &wait):
+		return &Error{Code: CodeNeedsApproval, Message: strings.TrimPrefix(err.Error(), "afibrain: "), Detail: wait.NeedsApproval(), cause: err}
+	case errors.As(err, &clash):
+		if n, ok := clash.NameTaken(); ok {
+			if n.Suggestions == nil {
+				n.Suggestions = []string{}
+			}
+			return &Error{Code: CodeNameTaken, Message: strings.TrimPrefix(err.Error(), "afibrain: "), Detail: n, cause: err}
+		}
+		return Errorf(CodeBadParams, "%s", strings.TrimPrefix(err.Error(), "afibrain: "))
 	case errors.Is(err, store.ErrNotFound):
 		return Errorf(CodeNotFound, "%s", strings.TrimPrefix(err.Error(), "afibrain: "))
 	case errors.Is(err, store.ErrStale):
@@ -292,6 +316,17 @@ func init() {
 		},
 		func(ctx context.Context, b afiwire.Brain, p AfiTextParams) (*AfiSteerAnswer, error) {
 			row, change, err := b.ChannelSteer(ctx, personal, p.ID, p.Text)
+			return &AfiSteerAnswer{Channel: row, Change: change}, err
+		})
+	methods["afi.channel.approve"] = afiCall("afi.channel.approve", afiReadWithin,
+		func(p afiwire.ChannelApproveParams) error {
+			if err := afiID("id", p.ID); err != nil {
+				return err
+			}
+			return afiID("pendingId", p.PendingID)
+		},
+		func(ctx context.Context, b afiwire.Brain, p afiwire.ChannelApproveParams) (*AfiSteerAnswer, error) {
+			row, change, err := b.ChannelApprove(ctx, personal, p)
 			return &AfiSteerAnswer{Channel: row, Change: change}, err
 		})
 	methods["afi.threads.list"] = afiCall("afi.threads.list", afiReadWithin, checkAfiThreads,

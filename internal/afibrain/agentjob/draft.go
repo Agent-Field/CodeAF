@@ -102,7 +102,7 @@ func (j *Jobs) Draft(ctx context.Context, scope ab.Scope, sentence string) (wire
 	}
 	name, err := j.name(ctx, scope, append([]string{p.Name}, p.AltNames...)...)
 	if err != nil {
-		return wire.Draft{QuoteUSD: cost}, err
+		return wire.Draft{QuoteUSD: cost}, j.suggest(ctx, scope, err, job.Summary)
 	}
 	return wire.Draft{AgentJob: job, Name: name, QuoteUSD: cost}, nil
 }

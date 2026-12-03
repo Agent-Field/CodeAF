@@ -40,7 +40,7 @@ func (j *Jobs) Create(ctx context.Context, scope ab.Scope, d wire.Draft) (string
 	}
 	name, err := j.name(ctx, scope, d.Name)
 	if err != nil {
-		return "", "", err
+		return "", "", j.suggest(ctx, scope, err, job.Summary)
 	}
 	job.AutomationID = newAutomationID()
 	a, err := j.automation(job, name, automation.Automation{
@@ -66,7 +66,7 @@ func (j *Jobs) Create(ctx context.Context, scope ab.Scope, d wire.Draft) (string
 			return "", "", errors.Join(err, derr)
 		}
 		if errors.Is(err, store.ErrChannelNameTaken) {
-			return "", "", &NameError{Name: name, Taken: true}
+			return "", "", j.suggest(ctx, scope, &NameError{Name: name, Taken: true}, job.Summary)
 		}
 		return "", "", err
 	}

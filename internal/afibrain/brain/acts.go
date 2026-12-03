@@ -151,8 +151,8 @@ func (b *Brain) ChannelCreate(ctx context.Context, scope ab.Scope, d wire.Draft)
 	return row, automationID, err
 }
 
-// ChannelSteer is afi.channel.steer: the message updates the Automation and
-// Afi posts the one-line change in the channel.
+// ChannelSteer is afi.channel.steer: the message updates the Automation, and
+// AgentJobs.Steer posts the change line in the channel.
 func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text string) (wire.ChannelRow, string, error) {
 	if err := checkScope(scope); err != nil {
 		return wire.ChannelRow{}, "", err
@@ -169,11 +169,30 @@ func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text strin
 	if err != nil {
 		return wire.ChannelRow{}, "", err
 	}
-	if change = updateLine(change); change != "" {
-		if _, err := b.st.AppendPost(ctx, scope, ab.Post{TopicID: c.ID, Author: ab.AuthorAfi, Kind: ab.PostResult,
-			Item: ab.Item{TopicID: c.ID, Kind: ab.ItemResult, Head: []ab.Segment{ab.T(change)}}}); err != nil {
-			return wire.ChannelRow{}, "", err
-		}
+	// AgentJobs.Steer posts the change line in the channel itself.
+	change = updateLine(change)
+	row, err := b.channelRowByID(ctx, scope, c.ID)
+	return row, change, err
+}
+
+// ChannelApprove is afi.channel.approve: the person's answer to a steer
+// that waited for them. AgentJobs applies a yes over the Automation's
+// revision and posts the change itself; a no posts nothing.
+func (b *Brain) ChannelApprove(ctx context.Context, scope ab.Scope, p wire.ChannelApproveParams) (wire.ChannelRow, string, error) {
+	if err := checkScope(scope); err != nil {
+		return wire.ChannelRow{}, "", err
+	}
+	agents := b.agentJobs()
+	if agents == nil {
+		return wire.ChannelRow{}, "", ErrNoAgents
+	}
+	c, err := b.channel(ctx, scope, p.ID)
+	if err != nil {
+		return wire.ChannelRow{}, "", err
+	}
+	change, err := agents.Approve(ctx, scope, c.ID, strings.TrimSpace(p.PendingID), p.Approve)
+	if err != nil {
+		return wire.ChannelRow{}, "", err
 	}
 	row, err := b.channelRowByID(ctx, scope, c.ID)
 	return row, change, err

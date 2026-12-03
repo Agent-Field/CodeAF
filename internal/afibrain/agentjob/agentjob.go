@@ -110,6 +110,16 @@ var ErrNotAgent = errors.New("afibrain: that channel has no agent job")
 type NameError struct {
 	Name  string
 	Taken bool
+	// Suggestions are free one-word names to offer instead of a taken one.
+	Suggestions []string
+}
+
+// NameTaken is the typed account of a taken name (wire.NameTakenError).
+func (e *NameError) NameTaken() (wire.NameTaken, bool) {
+	if !e.Taken {
+		return wire.NameTaken{}, false
+	}
+	return wire.NameTaken{Taken: e.Name, Suggestions: append([]string{}, e.Suggestions...)}, true
 }
 
 func (e *NameError) Error() string {
@@ -119,12 +129,20 @@ func (e *NameError) Error() string {
 	return fmt.Sprintf("afibrain: %q is not a channel name; a name is one lowercase word", e.Name)
 }
 
-// ErrNeedsApproval is a steer that would loosen the job: a budget past the
-// cap, or an action it would take alone. It is not applied; the caller asks
-// the person with Proposed.
+// ErrNeedsApproval is a steer that would loosen the job: a higher budget, or
+// an action it would take alone. It is not applied: it waits as the pending
+// change PendingID, and the caller asks the person Change. Their answer is
+// Approve.
 type ErrNeedsApproval struct {
-	Proposed ab.AgentJob
-	Why      string
+	PendingID string
+	Proposed  ab.AgentJob
+	Why       string
+	Change    string
+}
+
+// NeedsApproval is the typed account of the wait (wire.NeedsApprovalError).
+func (e *ErrNeedsApproval) NeedsApproval() wire.ApprovalNeeded {
+	return wire.ApprovalNeeded{PendingID: e.PendingID, Why: e.Why, Proposed: e.Proposed, Change: e.Change}
 }
 
 func (e *ErrNeedsApproval) Error() string {
@@ -221,6 +239,40 @@ func (j *Jobs) name(ctx context.Context, scope ab.Scope, candidates ...string) (
 		return "", &NameError{Name: clash, Taken: true}
 	}
 	return "", &NameError{Name: first}
+}
+
+// suggest fills a taken-name refusal with free one-word names to offer
+// instead: the taken name with a word of the summary before it ("ainews"
+// for "AI news"), then "my" with it. Any other refusal passes through.
+func (j *Jobs) suggest(ctx context.Context, scope ab.Scope, err error, summary string) error {
+	var ne *NameError
+	if !errors.As(err, &ne) || !ne.Taken {
+		return err
+	}
+	taken, terr := j.taken(ctx, scope)
+	if terr != nil {
+		return err
+	}
+	var cands []string
+	for _, w := range letterWords(summary) {
+		if w == ne.Name {
+			break
+		}
+		if len(w) <= 10 {
+			cands = append(cands, w+ne.Name)
+		}
+	}
+	if len(cands) > 2 {
+		cands = cands[len(cands)-2:]
+	}
+	cands = append(cands, "my"+ne.Name)
+	ne.Suggestions = nil
+	for _, c := range cands {
+		if n := ab.UniqueChannelName(c, taken); n != "" && !slices.Contains(ne.Suggestions, n) {
+			ne.Suggestions = append(ne.Suggestions, n)
+		}
+	}
+	return err
 }
 
 // taken is every channel name in scope, archived ones included (the name
