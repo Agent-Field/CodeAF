@@ -205,6 +205,115 @@ func TestToneVariantsAreDeterministicTemplatesFromTheSnapshot(t *testing.T) {
 	}
 }
 
+// ThinkTokens widens every call's output allowance for a judge that thinks
+// before it answers, and the quote prices the wider allowance.
+func TestThinkTokensWidenEveryCallAndItsQuote(t *testing.T) {
+	f := &fakeJudge{answer: checkpointAnswer}
+	j := mustJudge(t, f, 7)
+	j.ThinkTokens = 500
+	j.BudgetUSD = 1e-9
+	r := cleanRun(t)
+	if _, err := j.JudgeCheckpoint(context.Background(), r.Scenario.Signals[:3], r.Checkpoints[0]); !errors.Is(err, ErrJudgeBudget) || len(f.reqs) != 0 {
+		t.Fatalf("over a tiny budget: %v", err)
+	}
+	j.BudgetUSD = 0
+	if _, err := j.JudgeCheckpoint(context.Background(), r.Scenario.Signals[:3], r.Checkpoints[0]); err != nil {
+		t.Fatal(err)
+	}
+	if f.reqs[0].MaxTokens != 1100 || j.Calls[0].QuoteUSD < testJudgeConfig.Cost(0, 1100) || j.Setup().ThinkTokens != 500 {
+		t.Fatalf("max tokens %d, quote %v, setup %+v", f.reqs[0].MaxTokens, j.Calls[0].QuoteUSD, j.Setup())
+	}
+}
+
+// Only limits the rubric to the named checkpoints, and PairwiseMax spreads
+// that many baseline comparisons evenly over every oracle checkpoint.
+func TestOnlyAndPairwiseMaxChooseTheMomentsJudged(t *testing.T) {
+	calls := map[string]int{}
+	var asked []string
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		kind := strings.SplitN(req.Key, ":", 2)[0]
+		calls[kind]++
+		asked = append(asked, req.Key)
+		switch kind {
+		case "pairwise", "tone-ab":
+			return `{"winner":"A","why":"x"}`
+		case "tone":
+			return `{"chief_of_staff":5,"leads_with_decision":4,"human":5,"not_verbose":4,"no_repetition":5}`
+		}
+		return checkpointAnswer(req)
+	}}
+	j := mustJudge(t, f, 9)
+	r := cleanRun(t)
+	second := r.Scenario.Oracles[1].Name
+	j.Only, j.PairwiseMax, j.ToneMax = map[string]bool{second: true}, 1, 1
+	jr, err := RunJudge(context.Background(), j, &fakeBase{text: "summary"}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls["checkpoint"] != 1 || len(jr.Checkpoints) != 1 || jr.Checkpoints[0].Name != second || calls["pairwise"] != 1 {
+		t.Fatalf("calls %v, judged %+v, asked %v", calls, jr.Checkpoints, asked)
+	}
+}
+
+// An unusable answer (cut off while thinking, or not the rubric's JSON)
+// skips that one call and the run goes on; it is recorded. A call served by
+// another model still stops the run, even when its answer was unusable.
+func TestAnUnusableAnswerIsSkippedAndRecorded(t *testing.T) {
+	n := 0
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		kind := strings.SplitN(req.Key, ":", 2)[0]
+		switch kind {
+		case "pairwise", "tone-ab":
+			return `{"winner":"A","why":"x"}`
+		case "tone":
+			return `{"chief_of_staff":5,"leads_with_decision":4,"human":5,"not_verbose":4,"no_repetition":5}`
+		}
+		n++
+		if n == 1 {
+			return ""
+		}
+		return checkpointAnswer(req)
+	}}
+	j := mustJudge(t, f, 9)
+	jr, err := RunJudge(context.Background(), j, &fakeBase{text: "summary"}, cleanRun(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jr.Checkpoints) != 1 || len(jr.Skipped) != 1 || !strings.HasPrefix(jr.Skipped[0].Key, "checkpoint:") {
+		t.Fatalf("judged %d, skipped %+v", len(jr.Checkpoints), jr.Skipped)
+	}
+	bad := &fakeJudge{served: "vendor/other", answer: func(JudgeRequest) string { return "" }}
+	if _, err := RunJudge(context.Background(), mustJudge(t, bad, 9), nil, cleanRun(t)); !errors.Is(err, ErrJudgeModelMismatch) {
+		t.Fatalf("an unusable answer from another model: %v", err)
+	}
+}
+
+// ToneMax judges the tone of at most that many messages, spread evenly over
+// the run, and records how many there were.
+func TestToneMaxJudgesAnEvenSampleOfTheMessages(t *testing.T) {
+	calls := map[string]int{}
+	f := &fakeJudge{answer: func(req JudgeRequest) string {
+		kind := strings.SplitN(req.Key, ":", 2)[0]
+		calls[kind]++
+		switch kind {
+		case "pairwise", "tone-ab":
+			return `{"winner":"A","why":"x"}`
+		case "tone":
+			return `{"chief_of_staff":5,"leads_with_decision":4,"human":5,"not_verbose":4,"no_repetition":5}`
+		}
+		return checkpointAnswer(req)
+	}}
+	j := mustJudge(t, f, 9)
+	j.ToneMax = 1
+	jr, err := RunJudge(context.Background(), j, &fakeBase{text: "summary"}, cleanRun(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls["tone"] != 1 || calls["tone-ab"] != 2 || len(jr.Tone) != 1 || jr.Spoken != 2 {
+		t.Fatalf("calls %v, tone %d of %d", calls, len(jr.Tone), jr.Spoken)
+	}
+}
+
 func TestRunJudgeScoresToneAndBothPairwiseVariants(t *testing.T) {
 	calls := map[string]int{}
 	f := &fakeJudge{answer: func(req JudgeRequest) string {

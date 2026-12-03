@@ -125,6 +125,17 @@ func Report(runs []Run, judge ...JudgeRun) string {
 		p("- Judge served model per call: %s\n", strings.Join(sv, ", "))
 		p("- Judge pricing: $%g/M input, $%g/M output; judge spend US$%.4f (separate from Afi's)\n", js.InputPerMUSD, js.OutputPerMUSD, cost)
 		p("- Baseline: plain \"%s\" on `%s`\n", BaselineSystem, js.BaselineModel)
+		if js.ThinkTokens > 0 {
+			p("- The judge model thinks before it answers: every call's output allowance is widened by %d tokens\n", js.ThinkTokens)
+		}
+		for _, jr := range judge {
+			if jr.Spoken > len(jr.Tone) {
+				p("- Run %d: tone judged on an even sample of %d of the %d messages Afi said\n", jr.Run, len(jr.Tone), jr.Spoken)
+			}
+			for _, s := range jr.Skipped {
+				p("- Run %d: judge call %s skipped, its answer was unusable: %s\n", jr.Run, s.Key, s.Why)
+			}
+		}
 	} else {
 		p("- Judge: not run (layer C runs only with -live)\n")
 	}

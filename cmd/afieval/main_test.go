@@ -29,7 +29,7 @@ func TestItScoresEachRunAndWritesTheReportAndRunsJSON(t *testing.T) {
 	var calls []int
 	RunFunc = func(_ context.Context, sc *eval.Scenario, opts RunOptions) (eval.Run, error) {
 		calls = append(calls, opts.Index)
-		if opts.Live {
+		if opts.LiveTriage != nil {
 			t.Fatal("cassette by default")
 		}
 		return eval.Run{Model: "vendor/model-a"}, nil
@@ -61,7 +61,7 @@ var liveFlags = []string{"-live", "-judge-model", "vendor/judge-a", "-judge-in-p
 func TestLiveNeedsItsModelsTheirPricesAndTheCompleters(t *testing.T) {
 	RunFunc = func(context.Context, *eval.Scenario, RunOptions) (eval.Run, error) { return eval.Run{}, nil }
 	defer func() { RunFunc = nil }()
-	JudgeCompleter = func(string) (eval.JudgeCompleter, error) {
+	JudgeCompleter = func(eval.JudgeConfig, JudgeOptions) (eval.JudgeCompleter, error) {
 		t.Fatal("a judge was built without its flags")
 		return nil, nil
 	}
@@ -81,18 +81,21 @@ func TestLiveNeedsItsModelsTheirPricesAndTheCompleters(t *testing.T) {
 			t.Fatalf("without %s: code %d, stderr %q", drop, code, errb.String())
 		}
 	}
-	JudgeCompleter = nil
+	JudgeCompleter, BaselineCompleter = nil, nil
 	var out, errb bytes.Buffer
 	if code := run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, liveFlags...), &out, &errb); code != 2 || !strings.Contains(errb.String(), "JudgeCompleter") {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
-	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { return nil, nil }
+	JudgeCompleter = func(eval.JudgeConfig, JudgeOptions) (eval.JudgeCompleter, error) { return nil, nil }
 	if code := run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, liveFlags...), &out, &errb); code != 2 || !strings.Contains(errb.String(), "BaselineCompleter") {
 		t.Fatalf("live needs the baseline for the 80%% gate: code %d, stderr %q", code, errb.String())
 	}
 	var asked, baseModel string
-	JudgeCompleter = func(model string) (eval.JudgeCompleter, error) { asked = model; return nil, nil }
-	BaselineCompleter = func(model string) (wire.Completer, error) { baseModel = model; return nil, os.ErrInvalid }
+	JudgeCompleter = func(cfg eval.JudgeConfig, _ JudgeOptions) (eval.JudgeCompleter, error) {
+		asked = cfg.Model
+		return nil, nil
+	}
+	BaselineCompleter = func(r triage.Rates, _ string) (wire.Completer, error) { baseModel = r.Model; return nil, os.ErrInvalid }
 	defer func() { BaselineCompleter = nil }()
 	run(append([]string{"-scenario", scenario, "-out", t.TempDir()}, liveFlags...), &out, &errb)
 	if asked != "vendor/judge-a" || baseModel != "vendor/model-a" {

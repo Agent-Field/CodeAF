@@ -62,6 +62,11 @@ func (c JudgeConfig) Cost(inTokens, outTokens int) float64 {
 // other than the configured judge model. There is no fallback.
 var ErrJudgeModelMismatch = errors.New("eval: judge call served by the wrong model")
 
+// ErrJudgeAnswer marks a judge answer that cannot be used: cut off before
+// it was written, or not the rubric's JSON. RunJudge skips that one call
+// and records it; every other judge error stops the run.
+var ErrJudgeAnswer = errors.New("eval: judge answer unusable")
+
 // ErrJudgeBudget refuses a judge call whose quote would pass the budget.
 var ErrJudgeBudget = errors.New("eval: judge budget exhausted")
 
@@ -109,6 +114,9 @@ type JudgeSetup struct {
 	// ApprovedModel is the owner-approved judge the run was configured
 	// with; "" when none was given.
 	ApprovedModel string `json:"approvedModel,omitempty"`
+	// ThinkTokens is the output allowance added to every call for a judge
+	// that thinks before it answers.
+	ThinkTokens int `json:"thinkTokens,omitempty"`
 }
 
 // Judge runs judge calls and records each one.
@@ -117,9 +125,21 @@ type Judge struct {
 	JudgeConfig
 	Seed      int64
 	BudgetUSD float64 // 0: no limit
-	Calls     []JudgeCall
-	rng       *rand.Rand
-	spent     float64
+	// ToneMax judges the tone of at most this many of a run's messages,
+	// spread evenly over the run (0: every message).
+	ToneMax int
+	// ThinkTokens widens every call's output allowance (and its quote) for
+	// a judge whose model thinks before it answers.
+	ThinkTokens int
+	// Only limits the rubric to these checkpoint names (nil: every oracle
+	// checkpoint). Choosing the moments never shows the judge the oracle.
+	Only map[string]bool
+	// PairwiseMax compares at most this many moments with the baseline,
+	// spread evenly over the oracle checkpoints (0: every one).
+	PairwiseMax int
+	Calls       []JudgeCall
+	rng         *rand.Rand
+	spent       float64
 }
 
 // NewJudge is a judge on cfg's model with a seeded shuffle. A config with
@@ -134,7 +154,8 @@ func NewJudge(c JudgeCompleter, cfg JudgeConfig, seed int64) (*Judge, error) {
 // Setup describes the judge.
 func (j *Judge) Setup() JudgeSetup {
 	return JudgeSetup{Model: j.Model, Temperature: 0, Seed: j.Seed, Blinded: true, Shuffled: true, SeparatePrompt: true,
-		InputPerMUSD: j.InputPerMUSD, OutputPerMUSD: j.OutputPerMUSD, BaselineModel: j.BaselineModel, ApprovedModel: j.ApprovedModel}
+		InputPerMUSD: j.InputPerMUSD, OutputPerMUSD: j.OutputPerMUSD, BaselineModel: j.BaselineModel, ApprovedModel: j.ApprovedModel,
+		ThinkTokens: j.ThinkTokens}
 }
 
 // SpentUSD is what the judge has cost so far.
@@ -143,6 +164,9 @@ func (j *Judge) SpentUSD() float64 { return j.spent }
 func (j *Judge) call(ctx context.Context, key, system, user string, schema json.RawMessage, maxTokens int, out any) (JudgeCall, error) {
 	if err := j.Validate(); err != nil {
 		return JudgeCall{}, err
+	}
+	if j.ThinkTokens > 0 {
+		maxTokens += j.ThinkTokens
 	}
 	req := JudgeRequest{Key: key, Model: j.Model, System: system, User: user, Schema: schema, MaxTokens: maxTokens, Temperature: 0, Seed: j.Seed}
 	quote := j.Cost((len(system)+len(user))/4+1, maxTokens)
@@ -153,6 +177,9 @@ func (j *Judge) call(ctx context.Context, key, system, user string, schema json.
 	call := JudgeCall{Key: key, ServedModel: served, QuoteUSD: quote, CostUSD: cost}
 	j.spent += cost
 	j.Calls = append(j.Calls, call)
+	if served != "" && served != j.Model {
+		return call, fmt.Errorf("%w: %s asked for %s, served %q", ErrJudgeModelMismatch, key, j.Model, served)
+	}
 	if err != nil {
 		return call, err
 	}
@@ -160,7 +187,7 @@ func (j *Judge) call(ctx context.Context, key, system, user string, schema json.
 		return call, fmt.Errorf("%w: %s asked for %s, served %q", ErrJudgeModelMismatch, key, j.Model, served)
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), out); err != nil {
-		return call, fmt.Errorf("eval: judge %s: %w", key, err)
+		return call, fmt.Errorf("%w: judge %s: %v", ErrJudgeAnswer, key, err)
 	}
 	return call, nil
 }
@@ -631,16 +658,25 @@ type JudgeRun struct {
 	Tone            []ToneResult       `json:"tone"`
 	Pairwise        []PairwiseResult   `json:"pairwise"`
 	Calls           []JudgeCall        `json:"calls"`
-	CostUSD         float64            `json:"costUsd"`         // the judge's own spend
-	BaselineCostUSD float64            `json:"baselineCostUsd"` // the baseline's spend, on Afi's model
+	Skipped         []JudgeSkip        `json:"skipped,omitempty"` // calls whose answer was unusable
+	Spoken          int                `json:"spoken"`            // the messages Afi said; Tone holds a sample when ToneMax cuts it
+	CostUSD         float64            `json:"costUsd"`           // the judge's own spend
+	BaselineCostUSD float64            `json:"baselineCostUsd"`   // the baseline's spend, on Afi's model
+}
+
+// JudgeSkip is one judge call whose answer could not be used.
+type JudgeSkip struct {
+	Key string `json:"key"`
+	Why string `json:"why"`
 }
 
 // RunJudge runs layer C over one run: the rubric at every oracle checkpoint
 // (matched to the oracle afterwards), Afi vs the baseline at each, and the
 // tone rubric plus terse and verbose comparisons for every message Afi said.
 // base may be nil to skip the baseline; otherwise the judge's config names
-// the baseline's model. It stops at the first error,
-// ErrJudgeModelMismatch included.
+// the baseline's model. A call whose answer is unusable (ErrJudgeAnswer) is
+// skipped and recorded; any other error stops the run, ErrJudgeModelMismatch
+// included.
 func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeRun, error) {
 	jr := JudgeRun{Run: r.Index, Setup: j.Setup()}
 	if err := j.Validate(); err != nil {
@@ -654,6 +690,14 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 		sc = &Scenario{}
 	}
 	from := len(j.Calls)
+	// skipped records an unusable answer and reports whether the run goes on.
+	skipped := func(err error) bool {
+		if !errors.Is(err, ErrJudgeAnswer) || len(j.Calls) == from {
+			return false
+		}
+		jr.Skipped = append(jr.Skipped, JudgeSkip{Key: j.Calls[len(j.Calls)-1].Key, Why: err.Error()})
+		return true
+	}
 	finish := func(err error) (JudgeRun, error) {
 		jr.Calls = append([]JudgeCall{}, j.Calls[from:]...)
 		for _, c := range jr.Calls {
@@ -676,18 +720,27 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 		}
 		return out
 	}
+	var present []Oracle
 	for _, o := range sc.Oracles {
-		cp, ok := byName[o.Name]
-		if !ok {
-			continue
+		if _, ok := byName[o.Name]; ok {
+			present = append(present, o)
 		}
+	}
+	paired := evenly(len(present), j.PairwiseMax)
+	for i, o := range present {
+		cp := byName[o.Name]
 		sigs := soFar(cp.At)
-		res, err := j.JudgeCheckpoint(ctx, sigs, cp)
-		if err != nil {
-			return finish(err)
+		if j.Only == nil || j.Only[o.Name] {
+			res, err := j.JudgeCheckpoint(ctx, sigs, cp)
+			switch {
+			case skipped(err):
+			case err != nil:
+				return finish(err)
+			default:
+				jr.Checkpoints = append(jr.Checkpoints, JudgedCheckpoint{Name: o.Name, Result: res, Match: MatchJudge(res, o)})
+			}
 		}
-		jr.Checkpoints = append(jr.Checkpoints, JudgedCheckpoint{Name: o.Name, Result: res, Match: MatchJudge(res, o)})
-		if base == nil {
+		if base == nil || !paired[i] {
 			continue
 		}
 		summary, cost, err := Baseline(ctx, base, sigs)
@@ -696,17 +749,28 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 			return finish(err)
 		}
 		pr, err := j.Pairwise(ctx, sigs, RenderView(cp), summary)
+		if skipped(err) {
+			continue
+		}
 		if err != nil {
 			return finish(err)
 		}
 		jr.Pairwise = append(jr.Pairwise, pr)
 	}
-	for _, s := range prose(r) {
+	msgs := prose(r)
+	jr.Spoken = len(msgs)
+	toned := evenly(len(msgs), j.ToneMax)
+	for i, s := range msgs {
+		if !toned[i] {
+			continue
+		}
 		tone, err := j.JudgeTone(ctx, s.Spoken)
-		if err != nil {
+		if err != nil && !skipped(err) {
 			return finish(err)
 		}
-		jr.Tone = append(jr.Tone, tone)
+		if err == nil {
+			jr.Tone = append(jr.Tone, tone)
+		}
 		cp := checkpointFor(r, s)
 		ids := []string{s.ThreadID}
 		if s.ThreadID == "" {
@@ -721,6 +785,9 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 				continue
 			}
 			pr, err := j.PairwiseTone(ctx, v.kind, s.Text, v.text, s.At)
+			if skipped(err) {
+				continue
+			}
 			if err != nil {
 				return finish(err)
 			}
@@ -728,6 +795,19 @@ func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeR
 		}
 	}
 	return finish(nil)
+}
+
+// evenly picks max of n items spread evenly from the first (max 0, or at
+// least n: all of them).
+func evenly(n, max int) map[int]bool {
+	out := map[int]bool{}
+	if max <= 0 || max >= n {
+		max = n
+	}
+	for i := 0; i < max; i++ {
+		out[i*n/max] = true
+	}
+	return out
 }
 
 // checkpointFor is the checkpoint a message is judged against: the one it

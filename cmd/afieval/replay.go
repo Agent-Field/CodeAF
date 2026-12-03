@@ -15,10 +15,6 @@ import (
 // scenariosDir is where a bare scenario name is looked up, from the repo root.
 const scenariosDir = "internal/afibrain/eval/testdata/scenarios"
 
-// errLiveTriage: live triage on Afi's model is layer B, which needs the
-// host's model route; the cassette run never calls a model.
-var errLiveTriage = errors.New("live triage is not wired in afieval; run the cassette (no -live) or the host's live replay")
-
 func init() { RunFunc = replayRun }
 
 // replayRun is RunFunc: run.RunReplay over the scenario's file on its
@@ -26,9 +22,6 @@ func init() { RunFunc = replayRun }
 // file), in the scenario's zone and cap, priced at opts.Rates, filling an
 // eval.Run.
 func replayRun(ctx context.Context, sc *eval.Scenario, opts RunOptions) (eval.Run, error) {
-	if opts.Live {
-		return eval.Run{}, errLiveTriage
-	}
 	if opts.Path == "" {
 		return eval.Run{}, errors.New("no scenario file to replay")
 	}
