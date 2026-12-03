@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 )
 
 // slice is three Dot week signals: a newsletter, the booking, and its
@@ -32,6 +34,21 @@ func TestReplaySlice(t *testing.T) {
 	}
 	if m.Signals != 3 || m.Dropped != 1 || m.Triaged != 2 || m.ThreadsOpened != 1 || m.RulesLeaks != 0 {
 		t.Fatalf("metrics = %+v", m)
+	}
+	// Every text Afi spoke is kept with its time and thread, and passes the
+	// chief-of-staff prose lint.
+	kinds := map[string]int{}
+	for _, tx := range m.Texts {
+		kinds[tx.Kind]++
+		if tx.ThreadID == "" || tx.At.IsZero() || tx.Text == "" {
+			t.Fatalf("spoken text without its thread or time: %+v", tx)
+		}
+		if vs := voice.LintProse(tx.Text, voice.Update, voice.ProseContext{}); len(vs) > 0 {
+			t.Fatalf("%q fails the prose lint: %v", tx.Text, vs)
+		}
+	}
+	if kinds[TextLeadIn] != 1 || kinds[TextPost] < 2 || kinds[TextAsk] != 1 {
+		t.Fatalf("spoken texts by kind = %v, want the lead-in, the posts and the ask", kinds)
 	}
 	if m.Pings != 1 || m.HomeRows != 1 || m.SupersededLeaks != 0 || m.SpendUSD <= 0 || m.AskPrecision != 1 {
 		t.Fatalf("metrics = %+v, want the cancellation's one ping and row", m)

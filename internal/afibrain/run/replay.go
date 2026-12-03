@@ -205,6 +205,26 @@ type Metrics struct {
 	Channels []string `json:"channels"`
 	Proposed []string `json:"proposed"`
 	Checks   []Check  `json:"checks"`
+	// Texts is everything Afi said, in time order, for the tone eval.
+	Texts []SpokenText `json:"texts"`
+}
+
+// Spoken text kinds.
+const (
+	// TextLeadIn is the line above a home-chat thread row (an update).
+	TextLeadIn = "lead_in"
+	// TextPost is Afi's post on a thread (an update).
+	TextPost = "post"
+	// TextAsk is a question put to the person on a thread.
+	TextAsk = "ask"
+)
+
+// SpokenText is one thing Afi said: when, on which thread, and the words.
+type SpokenText struct {
+	At       time.Time `json:"at"`
+	ThreadID string    `json:"threadId"`
+	Kind     string    `json:"kind"`
+	Text     string    `json:"text"`
 }
 
 // Failed lists the checks that did not pass.
@@ -459,6 +479,7 @@ type replayHome struct {
 	mu    sync.Mutex
 	rows  []wire.HomeItem
 	last  map[string]rowState
+	texts []SpokenText
 	leaks int
 	lint  int
 	nags  int
@@ -477,14 +498,14 @@ func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID
 	if err != nil {
 		return wire.HomeItem{}, err
 	}
-	var stale []string
+	var stale, asked, open []string
 	for _, f := range hist {
 		if !f.Current() {
 			stale = append(stale, f.Value)
 		}
 	}
-	var open []string
 	for _, a := range asks {
+		asked = append(asked, a.Question)
 		if a.Open() {
 			open = append(open, a.ID)
 		}
@@ -497,7 +518,8 @@ func (h *replayHome) PostThreadRow(ctx context.Context, scope ab.Scope, threadID
 			break
 		}
 	}
-	if len(voice.LintReply(leadIn, stale, false)) > 0 {
+	h.texts = append(h.texts, SpokenText{At: at, ThreadID: threadID, Kind: TextLeadIn, Text: leadIn})
+	if len(voice.LintProse(leadIn, voice.Update, voice.ProseContext{Superseded: stale, Asked: asked})) > 0 {
 		h.lint++
 	}
 	now := rowState{factRev: t.FactRev, asks: strings.Join(open, ",")}
@@ -785,7 +807,17 @@ func (h *replay) finish(ctx context.Context) (Metrics, error) {
 		if err != nil {
 			return m, err
 		}
+		posts, err := h.st.Posts(ctx, replayScope, t.ID, 0, 0)
+		if err != nil {
+			return m, err
+		}
+		for _, p := range posts {
+			if p.Author == ab.AuthorAfi {
+				m.Texts = append(m.Texts, SpokenText{At: p.At, ThreadID: t.ID, Kind: TextPost, Text: itemText(p.Item)})
+			}
+		}
 		for _, a := range asks {
+			m.Texts = append(m.Texts, SpokenText{At: a.OpenedAt, ThreadID: t.ID, Kind: TextAsk, Text: a.Question})
 			if a.Kind == AskChannelCreate {
 				continue
 			}
@@ -795,6 +827,8 @@ func (h *replay) finish(ctx context.Context) (Metrics, error) {
 			}
 		}
 	}
+	m.Texts = append(m.Texts, h.home.texts...)
+	sort.SliceStable(m.Texts, func(i, j int) bool { return m.Texts[i].At.Before(m.Texts[j].At) })
 	if m.AsksOpened > 0 {
 		m.AskPrecision = float64(m.AsksNeeded) / float64(m.AsksOpened)
 	}

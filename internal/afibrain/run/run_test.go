@@ -12,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
@@ -269,7 +270,7 @@ func TestStepPingsAtMostThreeADayAndNeverInQuietHours(t *testing.T) {
 	}
 	rows := 0
 	for _, it := range g.home.rows {
-		if !strings.HasPrefix(it.LeadIn, "Start #") { // five travel threads also earn #travel
+		if !strings.Contains(it.LeadIn, "#travel") { // five travel threads also earn #travel
 			rows++
 		}
 	}
@@ -355,6 +356,9 @@ func TestEarnProposesOnceAndNeverAgainAfterNo(t *testing.T) {
 	asks := g.channelAsks()
 	if len(asks) != 1 || !strings.Contains(asks[0].Question, "#money") || asks[0].ActionType != "channel_create" {
 		t.Fatalf("channel asks = %+v, want one #money proposal", asks)
+	}
+	if vs := voice.LintProse(asks[0].Question, voice.Update, voice.ProseContext{}); len(vs) > 0 {
+		t.Fatalf("earn question %q fails the prose lint: %v", asks[0].Question, vs)
 	}
 	anchor, err := g.st.GetTopic(ctx, ab.ScopePersonal, asks[0].TopicID)
 	if err != nil || anchor.Key != "expense:figma" {

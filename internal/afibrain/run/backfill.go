@@ -206,7 +206,10 @@ func (p *pass) closingRows(ctx context.Context, now time.Time) error {
 		if !t.State.Open() || !topics.NeedsYou(t) {
 			continue
 		}
-		lead := home.LeadIn(t, home.Change{NeedsYouNow: true})
+		lead, err := p.leadIn(ctx, t, home.Change{NeedsYouNow: true})
+		if err != nil {
+			return err
+		}
 		if _, err := p.r.d.Home.PostThreadRow(ctx, p.scope, id, lead, wire.GroupNeedsYou, now); err != nil {
 			return err
 		}

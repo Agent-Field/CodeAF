@@ -152,13 +152,23 @@ func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topi
 // delta per changed slot. That is what makes a thread and its channel unread.
 func (p *pass) posts(ctx context.Context, a topics.Applied) error {
 	st := p.r.d.Store
-	if a.Created {
-		_, err := st.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostNew, Item: voice.NewItem(a.Topic)})
+	pc, err := proseContext(ctx, st, p.scope, a.Topic.ID)
+	if err != nil {
 		return err
 	}
+	post := func(kind string, it ab.Item) error {
+		it, ok := postItem(it, a.Topic, pc)
+		if !ok {
+			return nil // nothing sayable; the thread's facts still changed
+		}
+		_, err := st.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: kind, Item: it})
+		return err
+	}
+	if a.Created {
+		return post(ab.PostNew, voice.NewItem(a.Topic))
+	}
 	for _, c := range a.Changes {
-		it := voice.DeltaItem(a.Topic, c.Slot, c.From, c.To)
-		if _, err := st.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostDelta, Item: it}); err != nil {
+		if err := post(ab.PostDelta, voice.DeltaItem(a.Topic, c.Slot, c.From, c.To)); err != nil {
 			return err
 		}
 	}
@@ -350,7 +360,10 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	if !home.Enters(change, t, discussed, v.Outcome) {
 		return nil
 	}
-	lead := home.LeadIn(t, change)
+	lead, err := p.leadIn(ctx, t, change)
+	if err != nil {
+		return err
+	}
 	group := wire.GroupNeedsYou
 	if !change.NeedsYouNow && t.State != ab.StateWaitingYou {
 		group = "moving"

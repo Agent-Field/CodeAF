@@ -10,6 +10,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 )
@@ -104,7 +105,14 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		return err
 	}
 	yes := "Start #" + prop.Name
-	q := fmt.Sprintf("Start #%s for these %d threads?", prop.Name, len(prop.ThreadIDs))
+	q := fmt.Sprintf("%d %s threads have no channel yet. Shall I start #%s for these?", len(prop.ThreadIDs), prop.Name, prop.Name)
+	asked, err := p.askedChannels(ctx, props)
+	if err != nil {
+		return err
+	}
+	if !speakable(q, voice.ProseContext{Asked: asked}) {
+		return nil // it would read as asking again; a name is proposed once
+	}
 	ask, err := st.OpenAsk(ctx, p.scope, t.Rev, store.Ask{TopicID: anchor, Kind: AskChannelCreate, Question: q,
 		Options: []string{yes, declineOption}, Recommended: yes, ActionType: channels.ActionChannelCreate})
 	if err != nil {
@@ -122,6 +130,25 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 	}
 	p.res.HomeItems++
 	return nil
+}
+
+// askedChannels are the questions of every earlier channel proposal.
+func (p *pass) askedChannels(ctx context.Context, props []store.ChannelProposal) ([]string, error) {
+	var out []string
+	for _, pr := range props {
+		if pr.AskID == "" {
+			continue
+		}
+		a, err := p.r.d.Store.GetAsk(ctx, p.scope, pr.AskID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a.Question)
+	}
+	return out, nil
 }
 
 // settle acts on answered proposals: yes makes the channel and moves the
