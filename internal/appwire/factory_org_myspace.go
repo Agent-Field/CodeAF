@@ -106,6 +106,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureSpendingScopeLimits)
 		hello = withFeature(hello, FeatureOrgSpendLedger)
 		hello = withFeature(hello, FeatureCrewMonthlyLimits)
+		hello = withFeature(hello, FeatureProjectAtCapChoice)
 		hello = withFeature(hello, FeatureProjectSettings)
 		hello = withFeature(hello, FeatureProjectAgentReadScope)
 		hello = withFeature(hello, FeatureProjectFactoryPolicy)

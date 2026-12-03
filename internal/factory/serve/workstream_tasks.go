@@ -926,6 +926,13 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if limit {
 		change.Decisions = nil
 	}
+	// A project that asks its owner at its monthly limit: Keep going from
+	// someone who can change it lets paid work go on this month.
+	if limit && body.Option == limitKeepGoing && strings.HasPrefix(asked.ID, limitAskPrefix+pauseProjectMonthlyBudget+"_") {
+		if h.failed(w, h.approvePastLimit(r, ws, v)) {
+			return
+		}
+	}
 	// A delegated approval covers the answer only. An Afi task can keep
 	// that answer and wait for the person to start any paid continuation.
 	if delegated && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {

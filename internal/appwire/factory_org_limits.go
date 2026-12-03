@@ -14,6 +14,10 @@ const FeatureSpendingScopeLimits = "spending_scope_limits"
 // FeatureCrewMonthlyLimits advertises crew attribution and monthly admission.
 const FeatureCrewMonthlyLimits = "crew_monthly_limits"
 
+// FeatureProjectAtCapChoice advertises a project's choice at its monthly
+// limit (at_cap_behavior: pause, ask or continue) on limits.scope_set.
+const FeatureProjectAtCapChoice = "project_at_cap_choice"
+
 // FeatureProjectSettings advertises the scoped project settings read.
 const FeatureProjectSettings = "project_settings"
 
@@ -45,6 +49,7 @@ type scopeLimitSetParams struct {
 	Rev             *int            `json:"rev"`
 	LimitUSD        json.RawMessage `json:"limit_usd"`
 	AlertThresholds *[]int          `json:"alert_thresholds,omitempty"`
+	AtCapBehavior   *string         `json:"at_cap_behavior,omitempty"`
 }
 
 func init() {
@@ -73,7 +78,7 @@ func init() {
 		if json.Unmarshal(p.LimitUSD, &limit) != nil || limit != nil && (*limit < 0 || *limit > api.OrgMonthlyCapMaxUSD) {
 			return OrgRequest{}, Errorf(CodeBadParams, "limit_usd must be null or between 0 and 1000000")
 		}
-		return OrgRequest{Method: http.MethodPut, Path: path, IfMatch: rev, Body: api.ScopeLimitPut{Month: p.Month, LimitUSD: limit, AlertThresholds: p.AlertThresholds}}, nil
+		return OrgRequest{Method: http.MethodPut, Path: path, IfMatch: rev, Body: api.ScopeLimitPut{Month: p.Month, LimitUSD: limit, AlertThresholds: p.AlertThresholds, AtCapBehavior: p.AtCapBehavior}}, nil
 	})
 	const settings = "project.settings_get"
 	methods[settings] = filled(orgMethod[OrgWorkstreamParams, OrgWorkstream](settings, func(p OrgWorkstreamParams) (OrgRequest, error) {

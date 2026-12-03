@@ -5,6 +5,9 @@ type ScopeLimitPut struct {
 	Month           string   `json:"month"`
 	LimitUSD        *float64 `json:"limit_usd"`
 	AlertThresholds *[]int   `json:"alert_thresholds,omitempty"`
+	// AtCapBehavior is a project's choice at its limit (pause, ask or
+	// continue); absent keeps it. The organization and a crew always pause.
+	AtCapBehavior *string `json:"at_cap_behavior,omitempty"`
 }
 
 // ScopeLimit reports current UTC calendar-month spending policy.
@@ -16,6 +19,9 @@ type ScopeLimit struct {
 	AlertThresholds       []int  `json:"alert_thresholds"`
 	ActiveAlertThresholds []int  `json:"active_alert_thresholds"`
 	AtCapBehavior         string `json:"at_cap_behavior"`
+	// PastLimitApproved is a project that asks at its limit whose owner said
+	// Keep going this month: paid work goes on until the month ends.
+	PastLimitApproved bool `json:"past_limit_approved,omitempty"`
 	// Split is a project's month in three parts that add up to SpentUSD:
 	// its agent's turns, its chats, and its Factory jobs. Absent for the
 	// organization and a crew.

@@ -35,6 +35,10 @@ func (h *Handler) serveOrgScopeLimit(w http.ResponseWriter, r *http.Request, gua
 		if !ok {
 			return
 		}
+		if change.AtCapBehavior != nil {
+			h.fail(w, http.StatusUnprocessableEntity, "at_cap_behavior is a project's choice")
+			return
+		}
 		saved, err = h.config.Store.ChangeMySpaceSettings(func(s *store.MySpaceSettings) error {
 			if guarded && s.OrgLimitRev != rev {
 				return errScopeLimitStale

@@ -1712,6 +1712,15 @@ A project's receipt also carries `split {agent_usd, chats_usd, jobs_usd}`:
 its month as the project agent's turns, its other receipts (chats) and its
 Factory jobs, adding up to `spent_usd`. The organization's and a crew's
 receipts have no `split`.
+Hello `project_at_cap_choice` adds an optional `at_cap_behavior` to a
+project's `limits.scope_set`: `pause` (stop new paid work, the default),
+`ask` (paid work stops until someone who can change the project answers
+Keep going on its limit Ask, which lets it go on until the month ends) or
+`continue` (paid work goes on; the project's spending change is pushed once
+a month when it passes the limit, and the receipt reads `at_limit`). The
+project receipt's `at_cap_behavior` is the saved choice, and
+`past_limit_approved` is true while an `ask` project's owner has let it go
+on this month. The organization and a crew refuse `at_cap_behavior`.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
 the access-checked project document and effective rules. Hello

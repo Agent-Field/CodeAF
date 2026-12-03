@@ -536,7 +536,7 @@ func (h *Handler) limitsCannot(ws factory.OrgWorkstream, person, chat string) st
 	}
 	if err := h.checkProjectMonthlyCap(ws.ID, 0); err != nil {
 		if errors.Is(err, errProjectMonthlyCap) {
-			return errProjectMonthlyCap.Error()
+			return err.Error()
 		}
 		return "The project spending cap could not be checked."
 	}

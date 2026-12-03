@@ -34,6 +34,10 @@ func (h *Handler) crewScopeLimit(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if change.AtCapBehavior != nil {
+			h.fail(w, http.StatusUnprocessableEntity, "at_cap_behavior is a project's choice")
+			return
+		}
 		saved, err := h.config.Store.EditOrgAgents(func(all factory.OrgAgents) error {
 			current, found := all[id]
 			if !found || current.Helper == "" || factory.NormalizeHandle(current.Owner) != viewer.Handle {

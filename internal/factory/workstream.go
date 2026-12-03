@@ -74,7 +74,15 @@ type OrgWorkstream struct {
 	ManualMergeOnly        bool     `json:"manual_merge_only,omitempty"`
 	MonthlyLimitUSD        *float64 `json:"monthly_limit_usd,omitempty"`
 	MonthlyAlertThresholds []int    `json:"monthly_alert_thresholds,omitempty"`
-	CreatedBy              string   `json:"created_by"`
+	// AtCapBehavior is what happens when MonthlyLimitUSD is reached: one of
+	// AtCapPause (stop new paid work, also what "" reads as), AtCapAsk or
+	// AtCapContinue.
+	AtCapBehavior string `json:"at_cap_behavior,omitempty"`
+	// PastLimitApprovedMonth is the UTC month ("2006-01") in which someone
+	// who can change the project said Keep going at its monthly limit, under
+	// AtCapAsk: paid work goes on for the rest of that month only.
+	PastLimitApprovedMonth string `json:"past_limit_approved_month,omitempty"`
+	CreatedBy              string `json:"created_by"`
 	// FromLocalID is the Personal workstream an import came from, and
 	// ImportedBy who moved it in: together they make a repeated import answer
 	// the copy already made instead of making a second one.
@@ -101,6 +109,26 @@ type OrgWorkstream struct {
 	// so the person added can be told "Ann added you"; absent before it was
 	// kept, and for the people a workstream started with.
 	PeopleAddedBy map[string]string `json:"people_added_by,omitempty"`
+}
+
+// What a project does when its monthly limit is reached (D2-P11 "At 100%").
+const (
+	AtCapPause    = "pause"
+	AtCapAsk      = "ask"
+	AtCapContinue = "continue"
+)
+
+// AtCapChoice is ws's choice at its monthly limit, AtCapPause when unset.
+func (ws OrgWorkstream) AtCapChoice() string {
+	if ws.AtCapBehavior == "" {
+		return AtCapPause
+	}
+	return ws.AtCapBehavior
+}
+
+// ValidAtCap is whether choice is one of the three.
+func ValidAtCap(choice string) bool {
+	return choice == AtCapPause || choice == AtCapAsk || choice == AtCapContinue
 }
 
 // OrgWorkstreams are every organization workstream, by id.
