@@ -86,9 +86,9 @@ func TestOverdueStepWithAnAgedAskStaysInStillOpen(t *testing.T) {
 	}
 }
 
-// A quiet day stays quiet: an fyi thread (active, nobody owes anything) is
-// Moving only while its news is fresh; a thread in flight (waiting on
-// others) stays Moving while it is unread.
+// A quiet day stays quiet: Today shows what needs you or moved today. An
+// fyi thread and a thread in flight (waiting on others) are both Moving only
+// while their news is fresh.
 func TestOldFyiNewsLeavesMoving(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t)
@@ -97,7 +97,10 @@ func TestOldFyiNewsLeavesMoving(t *testing.T) {
 	fyi := r.apply(me, Update{Key: "cand:lena", Kind: ab.KindGeneric, Title: "Lena K.", At: r.now})
 	flight := r.apply(me, Update{Key: "rfp:northwind", Kind: ab.KindGeneric, Title: "Northwind RFP", At: r.now,
 		Next: ab.Next{Step: "Rhea answers", Owner: "@rhea"}})
-	for _, id := range []string{fyi.Topic.ID, flight.Topic.ID} {
+	later := r.now.Add(10 * 24 * time.Hour)
+	booked := r.apply(me, Update{Key: "visit:boiler", Kind: ab.KindGeneric, Title: "Boiler visit", At: r.now,
+		Next: ab.Next{Step: "Visit", Owner: ab.OwnerAfi, DueAt: &later}})
+	for _, id := range []string{fyi.Topic.ID, flight.Topic.ID, booked.Topic.ID} {
 		if _, err := r.st.AppendPost(ctx, me, ab.Post{TopicID: id, Author: ab.AuthorAfi, Kind: ab.PostNew}); err != nil {
 			t.Fatal(err)
 		}
@@ -111,8 +114,8 @@ func TestOldFyiNewsLeavesMoving(t *testing.T) {
 	if has(ids(today.Moving), fyi.Topic.ID) {
 		t.Fatal("two-day-old fyi news is still Moving on a quiet day")
 	}
-	if !has(ids(today.Moving), flight.Topic.ID) {
-		t.Fatal("a thread waiting on others left Moving while unread")
+	if has(ids(today.Moving), flight.Topic.ID) || has(ids(today.Moving), booked.Topic.ID) {
+		t.Fatal("two-day-old news on a thread in flight or scheduled is still Moving on a quiet day")
 	}
 }
 

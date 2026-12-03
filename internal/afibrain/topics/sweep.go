@@ -119,9 +119,9 @@ type TodayView struct {
 	// NeedsYou: threads waiting on the person with an Ask not yet aged (or a
 	// next step that is theirs), best first.
 	NeedsYou []ab.Topic `json:"needsYou"`
-	// Moving: open threads with an unread post. An fyi thread (active:
-	// nobody owes a step) is Moving only while that news is Fresh; after that
-	// it folds into the "for your info" count, so a quiet day stays quiet.
+	// Moving: open threads with an unread post from the last MovingWindow
+	// (what moved today). Older news folds into the "for your info" count,
+	// whatever the thread waits on, so a quiet day stays quiet.
 	Moving []ab.Topic `json:"moving"`
 	// StillOpen: unanswered Asks older than StillOpenAfter, folded.
 	StillOpen []AskRow `json:"stillOpen"`
@@ -175,7 +175,7 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 			v.NeedsYou = append(v.NeedsYou, t)
 		case aged:
 			// folded once, in Still open; never listed again in Moving
-		case t.Unread() && (t.State != ab.StateActive || Fresh(t, now)):
+		case t.Unread() && Fresh(t, now):
 			v.Moving = append(v.Moving, t)
 		case Stale(t, now):
 			v.Quiet++

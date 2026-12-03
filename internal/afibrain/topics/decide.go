@@ -44,7 +44,7 @@ func boolWeight(b bool) float64 {
 	return 0
 }
 
-// MovingWindow is how long fyi news (a post on an active thread) stays in
+// MovingWindow is how long news (an unread post on an open thread) stays in
 // Today's Moving.
 const MovingWindow = 24 * time.Hour
 
