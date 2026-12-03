@@ -24,6 +24,9 @@ type fakeDoor struct {
 	deleted []string
 	state   api.FactoryModelGrantState
 	bearers []string
+	// checks is each cap check the runner sent, and checked what it answers.
+	checks  []api.FactoryCapCheck
+	checked api.FactoryModelGrantState
 }
 
 func (d *fakeDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +34,11 @@ func (d *fakeDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	d.bearers = append(d.bearers, r.Header.Get("Authorization"))
 	switch {
+	case r.Method == http.MethodPost && r.URL.Path == api.FactoryCapCheckPath:
+		var c api.FactoryCapCheck
+		_ = json.NewDecoder(r.Body).Decode(&c)
+		d.checks = append(d.checks, c)
+		_ = json.NewEncoder(w).Encode(d.checked)
 	case r.Method == http.MethodPost && r.URL.Path == api.FactoryModelAccessPath:
 		var g api.FactoryModelGrant
 		_ = json.NewDecoder(r.Body).Decode(&g)
@@ -132,10 +140,10 @@ func TestAMeteredStepRegistersItsGrantAndBooksWhatItsNodeSpent(t *testing.T) {
 // failing its step.
 func TestAStepTheDoorCappedSaysWhichLimit(t *testing.T) {
 	words := "The repository acme/api has reached its monthly Factory cap of $5.00, so its jobs are paused."
-	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Limit: api.FactoryLimitRepo, Words: words, NodeSpentUSD: 5}}
+	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Limit: api.FactoryLimitRepo, Words: words, NodeSpentUSD: 5, QuoteUSD: 0.25}}
 	_, err := meteredStep(t, door, `{"success":false,"summary":"model refused: 402"}`)
 	var stop factory.SpendCapStop
-	if !errors.As(err, &stop) || stop.Limit != api.FactoryLimitRepo || !strings.Contains(stop.Words, "monthly Factory cap of $5.00") {
+	if !errors.As(err, &stop) || stop.Limit != api.FactoryLimitRepo || !strings.Contains(stop.Words, "monthly Factory cap of $5.00") || stop.QuoteUSD != 0.25 {
 		t.Fatalf("err = %#v", err)
 	}
 }
@@ -149,5 +157,38 @@ func TestAJobStoppedAtTheDefaultBudgetTakesItAsItsOwn(t *testing.T) {
 	after, _ := meteredStepCapped(t, door, `{"success":false,"summary":"model refused: 402"}`, 0)
 	if after.Cap != 2 || after.NodeSpent != 2 {
 		t.Fatalf("job = cap %v, node spent %v; want the $2 default budget as its own", after.Cap, after.NodeSpent)
+	}
+}
+
+// A YES AT A CAP ASKS THE DOOR FIRST. The runner sends the job's grant and the
+// refused quote to the door's cap check: open clears the step to run again,
+// capped answers the cap still in the way, with its own sentence.
+func TestTheRunnerAsksTheDoorWhetherTheCapNowAllowsTheQuote(t *testing.T) {
+	door := &fakeDoor{}
+	srv := httptest.NewServer(door)
+	t.Cleanup(srv.Close)
+	st, it, _ := afStepJob(t)
+	_ = st.Update(it.ID, func(it *factory.Item) error {
+		it.Cap, it.Starter, it.Product, it.Repo = 2, "abir", "Platform", "acme/api"
+		return nil
+	})
+	meter := newFactoryMeterClient(func(k string) string {
+		return map[string]string{"CODEAF_FACTORY_METER_URL": srv.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
+	})
+	r := &afRemote{items: st, floor: st, meter: meter}
+	stop := factory.SpendCapStop{Limit: api.FactoryLimitRepo, Words: "repo words", QuoteUSD: 0.25}
+	const team = "The team Platform has reached its monthly Factory cap of $1.00, so its jobs are paused."
+	door.checked = api.FactoryModelGrantState{Job: it.ID, State: api.FactoryGrantCapped, Limit: api.FactoryLimitTeam, Words: team, QuoteUSD: 0.25}
+	still, err := r.SpendCapClear(context.Background(), it.ID, stop)
+	if err != nil || still.Limit != api.FactoryLimitTeam || still.Words != team || still.QuoteUSD != 0.25 {
+		t.Fatalf("still = %+v, err %v", still, err)
+	}
+	if len(door.checks) != 1 || door.checks[0].QuoteUSD != 0.25 || door.checks[0].Grant.Job != it.ID ||
+		door.checks[0].Grant.Repo != "acme/api" || door.checks[0].Grant.Team != "Platform" || door.checks[0].Grant.StartedBy != "abir" {
+		t.Fatalf("checks = %+v", door.checks)
+	}
+	door.checked = api.FactoryModelGrantState{Job: it.ID, State: api.FactoryGrantOpen}
+	if still, err := r.SpendCapClear(context.Background(), it.ID, stop); err != nil || still.Words != "" {
+		t.Fatalf("an open cap answered %+v, err %v", still, err)
 	}
 }

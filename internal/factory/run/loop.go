@@ -1389,12 +1389,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as its
 			// own budget does: yes runs the round again once the cap is
 			// raised, no stops the job.
-			a, ok := lp.ask(c, i, factory.QKindSpendCap, factory.QKindSpendCap, capStop.Words+factory.SpendCapAsk, factory.PhaseWaiting, "", "")
-			if !ok {
-				return false
-			}
-			if !factory.IsContinue(a.yes, a.words) {
-				lp.stop(c)
+			if !lp.askSpendCap(c, i, capStop) {
 				return false
 			}
 			continue
@@ -3832,6 +3827,37 @@ func (lp *floorLoop) shipAgentField(c *loopCtl) {
 	lp.emit(c.id, "", EventLanded, "done")
 }
 
+// askSpendCap asks the job's person about a repo, team or organization cap
+// that paused it, and answers true when the step should run again. A YES RUNS
+// IT AGAIN ONLY WHEN THE CAP NOW ALLOWS THE REFUSED QUOTE: while a cap is still
+// in the way the job stays paused and asks again with that cap's sentence. No
+// stops the job.
+func (lp *floorLoop) askSpendCap(c *loopCtl, i int, stop factory.SpendCapStop) bool {
+	said := ""
+	for {
+		a, ok := lp.ask(c, i, factory.QKindSpendCap, factory.QKindSpendCap, stop.Words+factory.SpendCapAsk, factory.PhaseWaiting, "", said)
+		if !ok {
+			return false
+		}
+		if !factory.IsContinue(a.yes, a.words) {
+			lp.stop(c)
+			return false
+		}
+		clear := lp.r.opts.SpendCapClear
+		if clear == nil {
+			return true
+		}
+		still, err := clear(c.ctx, c.id, stop)
+		if err != nil || still.Words == "" {
+			return true
+		}
+		if still.QuoteUSD == 0 {
+			still.QuoteUSD = stop.QuoteUSD
+		}
+		stop, said = still, factory.SpendCapStill+still.Words
+	}
+}
+
 func (lp *floorLoop) driveRemote(c *loopCtl) {
 	if lp.r.opts.Remote == nil {
 		lp.failStop(c, "agentfield", errors.New(NoRemoteWords))
@@ -3845,12 +3871,7 @@ func (lp *floorLoop) driveRemote(c *loopCtl) {
 		}
 		// A REPO, TEAM OR ORGANIZATION CAP PAUSES THE JOB AND ASKS, as at a
 		// step: yes starts its run again, no stops the job.
-		a, ok := lp.ask(c, -1, factory.QKindSpendCap, factory.QKindSpendCap, capStop.Words+factory.SpendCapAsk, factory.PhaseWaiting, "", "")
-		if !ok {
-			return
-		}
-		if !factory.IsContinue(a.yes, a.words) {
-			lp.stop(c)
+		if !lp.askSpendCap(c, -1, capStop) {
 			return
 		}
 		if lp.write(c, func(it *factory.Item) error {
