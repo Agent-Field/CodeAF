@@ -296,8 +296,9 @@ func (h *Handler) findAccessResource(w http.ResponseWriter, r *http.Request) (ac
 
 // findAccessResourceToManage is findAccessResource for the routes that read a
 // resource's record or change who it is shared with downward: the record, its
-// grants, its people, the removal of a grant, and the move (whose one filing
-// door decides for a hosted chat). A hosted chat's owner or
+// grants, its people, the removal of a grant, a new grant or its preview (which
+// sourceClosedRefusesGrant lets through only when it lowers a role), and the
+// move (whose one filing door decides for a hosted chat). A hosted chat's owner or
 // manager reaches these even when the source rule closes the chat's content to
 // them (READING A CHAT IS NOT MANAGING IT, hosted_canvas.go); the resource then
 // says sourceClosed and carries no label.

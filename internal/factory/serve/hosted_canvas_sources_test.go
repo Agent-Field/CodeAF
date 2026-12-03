@@ -779,6 +779,34 @@ func TestAChatsOwnerWhoLostASourceStillManagesWhoItIsSharedWith(t *testing.T) {
 		t.Fatalf("a reader who opens the chat reads the record %+v (%v)", plain, err)
 	}
 
+	// LOWERING A ROLE IS CHANGING THE SHARING DOWNWARD. A client writes the
+	// lower grant before it removes the higher one, so the lower grant for
+	// someone who already holds more is let through, and nothing else is.
+	lower := personGrant("mia", "view")
+	told("santosh", http.MethodPost, resource+"/grants/preview", lower, http.StatusOK)
+	var lowered acl.Grant
+	if err := json.Unmarshal([]byte(told("santosh", http.MethodPost, resource+"/grants", lower, http.StatusCreated)), &lowered); err != nil || lowered.ID == "" {
+		t.Fatalf("the lower grant = %+v (%v)", lowered, err)
+	}
+	closed(told("santosh", http.MethodPost, resource+"/grants", personGrant("mia", "full"), http.StatusForbidden), "raising a role")
+	closed(told("santosh", http.MethodPost, resource+"/grants", personGrant("abir", "view"), http.StatusForbidden), "a grant to someone new, after a lowering")
+	// A lower grant that would outlast the grant it stands under gives more time, not less.
+	soon, later := rig.h.clock().Add(time.Hour), rig.h.clock().Add(48*time.Hour)
+	if _, err := rig.st.AddGrantAtPolicy(acl.Grant{Subject: acl.Subject{Kind: "person", ID: "abir"}, Resource: Ref{Kind: store.SessionKind, ID: chat}, Role: "edit",
+		GrantedBy: acl.Principal{Kind: "person", ID: "santosh"}, CreatedAt: rig.h.clock(), ExpiresAt: &soon}, rig.h.access().rules().Rev, rig.h.clock, nil); err != nil {
+		t.Fatal(err)
+	}
+	closed(told("santosh", http.MethodPost, resource+"/grants", api.GrantNew{Subject: acl.Subject{Kind: "person", ID: "abir"}, Role: "view"}, http.StatusForbidden), "a lower grant with no end under one that ends")
+	closed(told("santosh", http.MethodPost, resource+"/grants", api.GrantNew{Subject: acl.Subject{Kind: "person", ID: "abir"}, Role: "view", ExpiresAt: &later}, http.StatusForbidden), "a lower grant that ends later")
+	told("santosh", http.MethodPost, resource+"/grants", api.GrantNew{Subject: acl.Subject{Kind: "person", ID: "abir"}, Role: "view", ExpiresAt: &soon}, http.StatusCreated)
+	// The higher grant is then removed, and mia holds view alone.
+	told("santosh", http.MethodDelete, resource+"/grants/"+toMia.ID, nil, http.StatusNoContent)
+	var hers api.OrgResource
+	if err := json.Unmarshal([]byte(told("mia", http.MethodGet, resource, nil, http.StatusOK)), &hers); err != nil || hers.MyRole != "view" {
+		t.Fatalf("after her role was lowered mia holds %q (%v), want view", hers.MyRole, err)
+	}
+	toMia = lowered
+
 	// Someone who holds manage on the chat and cannot open the source is in the owner's place.
 	closed(told("owner", http.MethodGet, hostedSessionsPath+"/"+chat, nil, http.StatusForbidden), "the chat's read, for a manager")
 	if grants := told("owner", http.MethodGet, resource+"/grants", nil, http.StatusOK); !strings.Contains(grants, toMia.ID) {

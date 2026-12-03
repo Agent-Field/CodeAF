@@ -2085,9 +2085,13 @@ the record, its grants, its people and the resource list, with one exception: it
 whoever holds manage on it, still manage it. For them the record and the list row carry
 `unavailable: "source_unavailable"` with no `label` and no project as `parent`; the grants and
 the people are listed, a grant can be removed, the chat can be taken out of its project
-(`"project": ""`) and deleted. Everything that reads what the chat holds or shares it further
-(`GET /v1/hosted/sessions/{id}`, its wire and its project, a new grant or its preview, a move
-or a filing into a project, a mention, a shared copy) answers them HTTP 403 with
+(`"project": ""`) and deleted. A role can be lowered the way a client writes it, the lower
+grant first and the removal of the higher one after: a new grant (and its preview) is taken
+when its subject already holds a live grant on that chat whose role has every verb of the new
+one and that does not end sooner. Everything that reads what the chat holds or shares it further
+(`GET /v1/hosted/sessions/{id}`, its wire and its project, a grant to someone new, at a higher
+role or for longer, a move or a filing into a project, a mention, a shared copy) answers them
+HTTP 403 with
 `reason: "source_unavailable"` and one sentence that names the kind of thing they can no
 longer open, never which one: `This chat read a canvas you can no longer open, so its
 conversation and files are closed to you. Ask for access to that canvas to open the chat again.

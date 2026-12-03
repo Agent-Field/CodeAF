@@ -519,8 +519,11 @@ func (s *hostedCanvasSources) hides(v Viewer, res accessResource) bool {
 //   - read its record, which says its owner, its visibility and their own
 //     role, marked [api.ReasonSourceUnavailable] and without a label,
 //   - list its grants and the people who reach it,
-//   - remove a grant, and
-//   - delete it (hostedEnd, which never asked the source rule).
+//   - remove a grant,
+//   - lower someone's role, which a client writes as the lower grant first and
+//     the removal of the higher one after (access_grants.go grantOnlyLowers),
+//   - take it out of its project (fileHostedChat), and
+//   - stop or delete it (hostedEnd, which never asked the source rule).
 //
 // A chat keeps running on its owner's sandbox, Git identity and spend, so an
 // owner who lost a source must still be able to take it back from the people
@@ -528,7 +531,7 @@ func (s *hostedCanvasSources) hides(v Viewer, res accessResource) bool {
 //
 // EVERYTHING ELSE STAYS CLOSED TO THEM AND SAYS WHY: opening the chat, its
 // wire, its project, and any route that would share it further or copy it out
-// (a new grant, a preview of one, a move, a mention, a shared copy) answer 403
+// (a grant to someone new or at a higher role, a move, a mention, a shared copy) answer 403
 // with hostedSourceClosed and the reason [api.ReasonSourceUnavailable]. The
 // sentence names the kind of thing they can no longer open, never which one.
 // To anyone who does not hold the chat this way it is still no chat at all.

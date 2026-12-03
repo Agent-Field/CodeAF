@@ -17,7 +17,7 @@ A session opens only for someone who can open every canvas it read, and that hol
 
 The sentence says a canvas is the reason and never which one. While it holds, the session's conversation, files, title and project are closed to you, and it is on no list of chats. You also cannot share it with anyone new, file it in a project or share a copy of it.
 
-It is still your session, running with your GitHub identity, your files and your spending limits, so you keep control of who else is in it. You, and anyone who holds full on it, can still see who it is shared with, remove any of those people, take it out of its project, stop it and delete it. Ask whoever owns the canvas to share it with you again, and the session opens as before.
+It is still your session, running with your GitHub identity, your files and your spending limits, so you keep control of who else is in it. You, and anyone who holds full on it, can still see who it is shared with, remove any of those people or lower what they can do, take it out of its project, stop it and delete it. Ask whoever owns the canvas to share it with you again, and the session opens as before.
 
 Someone the session was only shared with, who cannot open one of its canvases, is told `There is no such chat.`
 

@@ -146,14 +146,14 @@ func (h *Handler) requestedGrant(w http.ResponseWriter, r *http.Request, v Viewe
 // addAccessGrant adds a grant, records who made it, and tells everyone whose
 // access changed.
 func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
 	raw := v.acc.tuplesFor(res.item)
 	before := v.acc.policyItem(res.item, raw)
 	g, ok := h.requestedGrant(w, r, v, res, before, store.ErrGrantExpiry.Error())
-	if !ok {
+	if !ok || h.sourceClosedRefusesGrant(w, v, res, raw, g) {
 		return
 	}
 	var parent *Ref
@@ -173,6 +173,48 @@ func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
 		h.scheduleGrantSweep()
 	}
 	h.write(w, http.StatusCreated, g)
+}
+
+// sourceClosedRefusesGrant refuses, in the closed chat's own sentence, a new
+// grant on a hosted chat whose content the source rule closes to v, unless the
+// grant only lowers what someone already holds. It has answered when true.
+//
+// LOWERING A ROLE IS TWO WRITES, THE LOWER GRANT FIRST. A person holds the
+// verbs of every grant they have, so a client lowers a role by adding the
+// lower grant and then removing the higher one, and access is never lost by a
+// save that stopped half way. On a closed chat every new grant was refused,
+// so its manager could remove someone and not lower them. A grant that gives
+// its subject nothing they do not already hold on this chat shares it with
+// nobody new and is changing its sharing downward: the same subject already
+// has a live grant on it whose role holds every verb of the new one and that
+// does not end sooner. A new subject, a higher role and a longer time are
+// still refused.
+func (h *Handler) sourceClosedRefusesGrant(w http.ResponseWriter, v Viewer, res accessResource, raw acl.Item, g acl.Grant) bool {
+	if !res.sourceClosed || grantOnlyLowers(v.acc.rules(), raw.Grants, g, v.acc.time()) {
+		return false
+	}
+	h.refuse(w, http.StatusForbidden, hostedSourceClosed, api.ReasonSourceUnavailable, "", nil, "")
+	return true
+}
+
+// grantOnlyLowers is whether g gives its subject nothing that one of the live
+// stored grants on the same resource does not already give them.
+func grantOnlyLowers(p acl.Policy, held []acl.Grant, g acl.Grant, now time.Time) bool {
+	asked, ok := p.Role(g.Role)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(held, func(have acl.Grant) bool {
+		if have.Subject != g.Subject || have.Resource != g.Resource || !have.Live(now) {
+			return false
+		}
+		role, ok := p.Role(have.Role)
+		if !ok || slices.ContainsFunc(asked.Verbs, func(verb string) bool { return !slices.Contains(role.Verbs, verb) }) {
+			return false
+		}
+		// It may end sooner than the grant it stands under, never later.
+		return have.ExpiresAt == nil || g.ExpiresAt != nil && !g.ExpiresAt.After(*have.ExpiresAt)
+	})
 }
 
 // removeAccessGrant removes a stored grant. A legacy share is not one: the old
@@ -238,14 +280,14 @@ func (h *Handler) grantChanged(r *http.Request, res accessResource, v Viewer, be
 // previewAccessGrant says who would gain access if the grant were added, and
 // writes nothing.
 func (h *Handler) previewAccessGrant(w http.ResponseWriter, r *http.Request) {
-	res, v, ok := h.findAccessResource(w, r)
+	res, v, ok := h.findAccessResourceToManage(w, r)
 	if !ok {
 		return
 	}
 	raw := v.acc.tuplesFor(res.item)
 	before := v.acc.policyItem(res.item, raw)
 	grant, ok := h.requestedGrant(w, r, v, res, before, "the expiration must be in the future")
-	if !ok {
+	if !ok || h.sourceClosedRefusesGrant(w, v, res, raw, grant) {
 		return
 	}
 	raw.Grants = append(slices.Clone(raw.Grants), grant)
