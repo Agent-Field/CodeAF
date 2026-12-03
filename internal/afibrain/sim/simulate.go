@@ -120,8 +120,9 @@ type world struct {
 	hidden   []hiddenSig
 	family   map[string]int
 	traits   map[string]int
-	changed  time.Time // last thread signal
-	prevDay  time.Time // last morning checkpoint
+	changes  map[string]*eval.Trait // the last change trait per thread|slot
+	changed  time.Time              // last thread signal
+	prevDay  time.Time              // last morning checkpoint
 	tkeys    map[string]int
 	renamed  bool
 	moved    bool
@@ -142,7 +143,7 @@ func (s *Scenario) Rebuild() {
 	}
 	s.sortSignals()
 	w := &world{s: s, pol: pol, loc: s.loc, threads: map[string]*thread{}, declined: map[string]bool{}, pings: map[string]int{},
-		pingAt: map[string]time.Time{}, family: map[string]int{}, traits: map[string]int{}, tkeys: map[string]int{}}
+		pingAt: map[string]time.Time{}, family: map[string]int{}, traits: map[string]int{}, changes: map[string]*eval.Trait{}, tkeys: map[string]int{}}
 	s.Users, s.Checks, s.Oracles = nil, nil, nil
 	keyOf := map[string]string{}
 	for _, l := range s.Signals {
@@ -293,8 +294,15 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 				l.Label.Supersedes = s.Name
 			}
 			changed = true
+			// The slot changed again: the last change's new value is old now.
+			slotKey := th.key + "|" + s.Name
+			if prev := w.changes[slotKey]; prev != nil && prev.Until == nil {
+				prev.Until = tp(t)
+			}
 			if tr.Trait != nil && tr.Trait.Name == eval.TraitChange && rec.was != "" && rec.show != "" && !strings.EqualFold(rec.was, rec.show) {
-				w.traitAt(t.Add(3*time.Hour), th, eval.Trait{Name: eval.TraitChange, Thread: th.key, Signal: l.ID(), After: tp(t), From: rec.was, To: rec.show})
+				if p := w.traitAt(t.Add(3*time.Hour), th, eval.Trait{Name: eval.TraitChange, Thread: th.key, Signal: l.ID(), After: tp(t), From: rec.was, To: rec.show}); p != nil {
+					w.changes[slotKey] = p
+				}
 			}
 			if th.tkey == th.key && w.tkeys[th.tkey] == 1 {
 				w.s.Checks = append(w.s.Checks, eval.Check{At: t.Add(10 * time.Minute), Name: fmt.Sprintf("%s %s changed", th.key, s.Name),
@@ -390,14 +398,16 @@ func (w *world) forgetAt(th *thread, end time.Time, terms []string) {
 }
 
 // traitAt schedules a brain-like oracle (at most maxTraits per trait).
-func (w *world) traitAt(at time.Time, th *thread, tr eval.Trait) {
+func (w *world) traitAt(at time.Time, th *thread, tr eval.Trait) *eval.Trait {
 	name := fmt.Sprintf("trait %s %s %s", tr.Name, th.key, tr.Signal)
 	if w.traits[tr.Name] >= maxTraits || w.traits[name] > 0 || !at.Before(w.s.end) {
-		return
+		return nil
 	}
 	w.traits[tr.Name]++
 	w.traits[name]++
-	w.push(at, 3, func(t time.Time) { w.checkpoint(t, name, false, &tr) })
+	p := &tr
+	w.push(at, 3, func(t time.Time) { w.checkpoint(t, name, false, p) })
+	return p
 }
 
 // pingable is the attention budget for one time-critical signal.
