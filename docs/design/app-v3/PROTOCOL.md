@@ -7491,6 +7491,13 @@ and an absent field means unknown.
   (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
   people shared with the caller by name are searched too, and each hit from
   one carries `owner`, the handle that owns the chat.
+- `org.chats_around`: `org.chats.around {factory, workstream, chat, seq,
+  owner?}` returns `{lines: [{seq, kind, by?, at, text}]}`: the person and
+  agent lines around one `org.chats.search` hit (up to two before, the hit,
+  one after; text clipped near 600 bytes). It reads only the chats the search
+  reads: the caller's own, or with `owner` one that person shared with the
+  caller by name. Any other chat is not found. Steps and tool records are never
+  in a window, and memory expiry is honoured.
 - `skills.personal_file_sizes`: `skills.personal_read` carries
   `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
 - `settings.follow_focus`: `settings.get` carries `follow_focus` (default
