@@ -113,6 +113,13 @@ func (st *Store) EditCanvases(edit func(factory.OrgCanvases) (bool, error)) (fac
 					return err
 				}
 			}
+			// A canvas that is gone is no session's source any more: a row
+			// left here would name something nobody can be given access to.
+			if !kept {
+				if _, err := tx.Exec(`DELETE FROM session_canvases WHERE canvas_id = ?`, id); err != nil {
+					return err
+				}
+			}
 		}
 		return putCanvases(tx, all)
 	})

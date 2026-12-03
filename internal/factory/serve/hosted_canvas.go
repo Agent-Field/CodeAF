@@ -357,6 +357,12 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 	return true
 }
 
+// mayReadHostedCanvasInputs is whether v may view every canvas the session
+// read from. A SOURCE THAT NO LONGER EXISTS ASKS NOTHING: a deleted canvas
+// cannot be shared again, so holding it against a reader would close the chat
+// to everyone for good, its owner included. A canvas that still exists and was
+// unshared keeps refusing, and so does a source that cannot be read from the
+// store.
 func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
 	ids, err := h.config.Store.SessionCanvases(session)
 	if err != nil {
@@ -364,7 +370,10 @@ func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
 	}
 	for _, id := range ids {
 		c, found, err := h.config.Store.Canvas(id)
-		if err != nil || !found || !can(hostedWithoutOperator(v), h.canvasItem(c), acl.VerbView) {
+		if err != nil {
+			return false
+		}
+		if found && !can(hostedWithoutOperator(v), h.canvasItem(c), acl.VerbView) {
 			return false
 		}
 	}
