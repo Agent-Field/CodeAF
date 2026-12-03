@@ -30,7 +30,9 @@ import (
 // THE SPEND LAW. Every model call the brain makes goes through the host's
 // quoted Completer (afibrain_completer.go): the facade's replies directly,
 // and triage through afiTriage, which adapts it. Replay answers triage from
-// the cassette or the fixture's recorded answers and never calls a model.
+// the cassette or the fixture's recorded answers and never calls a model,
+// unless it is a live replay (AfiDeps.ReplayLive), which triages through
+// afiTriage like the live sources.
 //
 // SHADOW MODE (AfiDeps.Shadow): the runner's Ping only records a
 // would-have-pinged row (afirun.WouldPing; the day and the thread id, never the
@@ -72,7 +74,10 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 		if d.OnClose != nil {
 			d.OnClose(rp.Close) // the cassette stays open while the runner steps
 		}
-		deps.Sources, deps.Completer = rp.Sources, rp.Completer
+		deps.Sources = rp.Sources
+		if !d.ReplayLive || deps.Completer == nil {
+			deps.Completer = rp.Completer
+		}
 	}
 	if deps.Completer == nil {
 		return nil, nil // nothing can triage; the brain still answers reads

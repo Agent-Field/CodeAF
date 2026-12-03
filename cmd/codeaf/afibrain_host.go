@@ -47,7 +47,10 @@ import (
 // CODEAF_AFI_REPLAY=<jsonl> with CODEAF_AFI_CASSETTE=<file> replaces the live
 // sources: the host builds none, hands both paths to the runner factory in
 // AfiDeps, and runs the fixture's own virtual clock (afibrain_replayclock.go,
-// CODEAF_AFI_REPLAY_SPEED virtual seconds a second).
+// CODEAF_AFI_REPLAY_SPEED virtual seconds a second). With
+// CODEAF_AFI_REPLAY_LIVE=1 the replay's triage goes through the host's
+// quoted Completer (a real model, real spend) instead of the cassette or
+// the fixture's recorded answers.
 //
 // CODEAF_AFI_SHADOW=1 is shadow mode (AFI-EVAL §5, the owner's opt-in): the
 // brain reads and decides on the real sources, but a ping is only a
@@ -81,6 +84,9 @@ type AfiDeps struct {
 	// ReplayPath and CassettePath are set only in replay (CODEAF_AFI_REPLAY).
 	ReplayPath   string
 	CassettePath string
+	// ReplayLive is CODEAF_AFI_REPLAY_LIVE=1: the replay's triage goes
+	// through Completer, not the recorded answers.
+	ReplayLive bool
 	// Replay: Now is the fixture's virtual clock (afibrain_replayclock.go),
 	// which afi.brain.status reports as replayAt.
 	Replay bool
@@ -103,6 +109,8 @@ const (
 	afiReplayEnv   = "CODEAF_AFI_REPLAY"
 	afiCassetteEnv = "CODEAF_AFI_CASSETTE"
 	afiShadowEnv   = "CODEAF_AFI_SHADOW"
+	// afiReplayLiveEnv=1 triages a replay through the host's Completer.
+	afiReplayLiveEnv = "CODEAF_AFI_REPLAY_LIVE"
 	// afiShadowLog is shadow mode's daily counts, in the brain's folder.
 	afiShadowLog = "shadow.log"
 	// afiCapUSD is the brain's own daily model cap (AFI-ARCHITECTURE §3).
@@ -163,8 +171,11 @@ func afiOff(getenv func(string) string) bool {
 }
 
 // afiShadow reads the shadow switch.
-func afiShadow(getenv func(string) string) bool {
-	switch strings.ToLower(strings.TrimSpace(getenv(afiShadowEnv))) {
+func afiShadow(getenv func(string) string) bool { return afiSwitchOn(getenv(afiShadowEnv)) }
+
+// afiSwitchOn reads an on switch.
+func afiSwitchOn(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "on", "true", "yes":
 		return true
 	}
@@ -215,6 +226,7 @@ func openAfiHost(o afiHostOptions) (*afiHost, error) {
 	if replay != "" {
 		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
 		deps.Replay = replayClock != nil
+		deps.ReplayLive = afiSwitchOn(o.Getenv(afiReplayLiveEnv))
 	}
 	if o.Orders != nil {
 		deps.Orders = o.Orders()

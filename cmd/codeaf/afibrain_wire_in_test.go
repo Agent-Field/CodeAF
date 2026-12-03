@@ -132,6 +132,32 @@ func TestAfiWiredHostReplaysASliceIntoThreadsOnAppwire(t *testing.T) {
 	}
 }
 
+// A LIVE REPLAY (CODEAF_AFI_REPLAY_LIVE=1) plays the fixture's signals on its
+// own clock but triages them through the host's quoted Completer, so a real
+// model decides each line instead of the fixture's recorded answers.
+func TestAfiWiredHostLiveReplayTriagesThroughTheHostCompleter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "slice.jsonl")
+	if err := os.WriteFile(path, []byte(afiSlice), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toronto := time.FixedZone("EST", -5*3600)
+	model := &wireModel{answer: cancelAnswer}
+	o := afiTestOptions(t, map[string]string{afiReplayEnv: path, afiReplaySpeedEnv: "10000000", afiReplayLiveEnv: "1"}, afiNoGoogle)
+	o.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, toronto) }
+	o.Loc, o.Completer = toronto, model
+	h, err := openAfiHost(o)
+	if err != nil || h == nil {
+		t.Fatalf("host %v err %v", h, err)
+	}
+	defer h.Close()
+	afiWaitFor(t, func() bool { return len(model.calls()) == 2 })
+	for _, c := range model.calls() {
+		if len(c.Schema) == 0 || !strings.Contains(c.User, "QXZ7KP") {
+			t.Fatalf("a replayed line was not triaged by the host's model: %+v", c)
+		}
+	}
+}
+
 // cancelAnswer is a same-day cancellation's triage answer, as the host's
 // Completer would return it.
 const cancelAnswer = `{"kind":"travel","needs_you":true,"importance":3,"deadline":"2026-11-23T16:20:00-05:00","topic":{"key":"booking:B1","title":"Boston trip","match":null},
