@@ -94,3 +94,4 @@ internal/shaped/shaped.go:repair:CompleteWithMessages	exception: untraced shaped
 internal/subharness/exec_model.go:modelEnv.say:CompleteWithMessages	exception: untraced execution helpers
 internal/subharness/exec_model.go:modelEnv.work:ExecuteToolCallLoop	exception: untraced execution helpers
 internal/factory/serve/org_library_recall.go:Handler.organizationRecallApply:CompleteWithMessages	owner: organization and member spend ledger (provider billing -> store.AddSpend on My space)
+cmd/codeaf/afibrain_completer.go:afiProviderSend:CompleteWithMessages	owner: Afi brain model calls (priced at the route rates and cleared against the daily limit by afiCompleter.Text before the send, under a strict QuoteBudget) with usage booked via factoryAIAccounting -> recordFactoryAIUsage

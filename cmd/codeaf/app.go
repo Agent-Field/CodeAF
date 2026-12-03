@@ -268,6 +268,9 @@ func runApp(args []string) error {
 		defer keepAutomationsWindow("app")()
 	}
 	guard.Go("app/orders", func() { backend.watchOrders(backend.sweepStop) })
+	// Personal Afi's brain is up before hello, which offers afi.topics only
+	// while it runs (afibrain_host.go).
+	defer backend.startAfiBrain()()
 	// And what the last quit stopped in the middle of a reply waits for the
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
@@ -783,6 +786,8 @@ type appBackend struct {
 	// orderStore is the automations store standing orders are kept in
 	// (apporders.go); nil is standing orders off.
 	orderStore appOrderStore
+	// afi is personal Afi's brain while it runs (afibrain_host.go); nil is off.
+	afi atomic.Pointer[afiHost]
 	// stopPhases puts the engine's phase news back the way it was, and
 	// stopProgress the factory runner's progress news (appfactory_progress.go).
 	stopPhases   func()

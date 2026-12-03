@@ -1,10 +1,17 @@
-// Package voice is Afi's composer contract. Afi composes Items, never prose,
-// and Lint enforces the house voice on every Item a channel post or a Today
-// row carries: one short line, conclusion first, numbers and names as Refs,
-// deltas instead of recaps, and never a superseded fact. Conversation replies
-// stay natural chat and pass only LintReply (length and no superseded fact).
+// Package voice is Afi's voice. Afi talks to you like a chief of staff: a
+// morning brief, short timely updates, answers when you ask. Behind every
+// message is a Topic that holds the current truth, so Afi never repeats a
+// stale fact, never re-asks, and can always say where things stand.
 //
-// A composed Item that fails Lint is recomposed once, then replaced by
+// Two registers:
+//   - Prose (LintProse, LintReply): the brief, updates, thread posts and
+//     replies. Natural sentences, first person, a point of view. Only the hard
+//     rules apply: no superseded fact, no re-asking or nagging, no read
+//     receipts, no wall of text.
+//   - Typed rows (Lint on an Item): thread rows and the aside. One short line,
+//     numbers and names as Refs, deltas instead of recaps.
+//
+// A composed message that fails is recomposed once, then replaced by
 // Fallback, a template line that always passes.
 //
 // Design: AFI-ARCHITECTURE.md §7.
@@ -63,9 +70,9 @@ var banned = []string{
 	"please let me know",
 }
 
+// Openers that delay the point. First person is fine ("I'd take AC342").
 var openers = map[string]bool{
 	"hi": true, "hello": true, "hey": true, "just": true, "here's": true,
-	"i": true, "i'm": true, "i've": true, "i'll": true, "i'd": true,
 }
 
 // Patterns that must be Refs, not text (V5), in the order they are checked.
@@ -179,19 +186,13 @@ func Lint(it ab.Item, ctx LintContext) []Violation {
 
 var vagueLabels = map[string]bool{"": true, "here": true, "this": true, "link": true, "click here": true, "click": true, "this link": true}
 
-// LintReply checks a conversation reply: only the length rule (unless the
-// person asked for detail) and the no-superseded-fact rule. Saying a change
-// ("2:30 PM → 2:00 PM") is allowed.
+// LintReply checks a conversation reply. It is LintProse in the Reply
+// register; the length rule reports as V1 for older callers.
 func LintReply(text string, superseded []string, detailAsked bool) []Violation {
-	var vs []Violation
-	if n := countWords(text); n > MaxReplyWords && !detailAsked {
-		vs = append(vs, Violation{"V1", fmt.Sprintf("reply has %d words, max %d", n, MaxReplyWords)})
-	}
-	reply := ab.Item{Kind: ab.ItemDelta}
-	for _, v := range superseded {
-		reply.From = v
-		if repeats(text, v, reply) {
-			vs = append(vs, Violation{"V8", fmt.Sprintf("%q is superseded", v)})
+	vs := LintProse(text, Reply, ProseContext{Superseded: superseded, DetailAsked: detailAsked})
+	for i := range vs {
+		if vs[i].Rule == "P1" {
+			vs[i].Rule = "V1"
 		}
 	}
 	return vs
