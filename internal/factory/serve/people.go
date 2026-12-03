@@ -193,7 +193,7 @@ func (h *Handler) person(w http.ResponseWriter, r *http.Request) {
 			p.LastSeen = &at
 		}
 	}
-	// The connected host is a member even when it has no device-flow session.
+	// A connected host has a person card even before they join the organization.
 	if h.seam.GitHub != nil {
 		if link, err := h.link(r); err == nil && factory.NormalizeHandle(link.Login) == handle {
 			known = true

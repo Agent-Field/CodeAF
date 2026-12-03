@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -26,7 +27,11 @@ func TestDeclineEndsAOnePersonInvite(t *testing.T) {
 		t.Fatalf("invites = %+v", list.Invites)
 	}
 	shared, _ := f.makeLink(t, api.CreateAccessLink{MaxUses: 3})
-	w, _ := joinLinkRequest(t, f.h, "POST", shared.URL, "decline", nil)
+	body, err := json.Marshal(api.FactoryAccessRequest{Link: shared.URL, Verb: "decline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := identityRequest(f.h, "POST", "/v1/factory-access", string(body), "", nil)
 	if w.Code != 422 {
 		t.Fatalf("declining a shared link = %d %s", w.Code, w.Body)
 	}
