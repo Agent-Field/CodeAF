@@ -102,7 +102,14 @@ func JobGit(git Git, it factory.Item) Git {
 
 // Run runs `git -C dir args...`. A failure's error is gits last line.
 func (g ExecGit) Run(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", gitpolicy.WithoutAutoMaintenance(append([]string{"-C", dir}, args...)...)...)
+	return g.RunContext(context.Background(), dir, args...)
+}
+
+// RunContext is [ExecGit.Run] ended when ctx is: a clone through a job's
+// door keeps the clone's time limit, as a direct clone does.
+func (g ExecGit) RunContext(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", gitpolicy.WithoutAutoMaintenance(append([]string{"-C", dir}, args...)...)...)
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(g.env(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))

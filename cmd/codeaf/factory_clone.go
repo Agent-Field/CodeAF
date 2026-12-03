@@ -9,9 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -47,9 +47,8 @@ import (
 // token reaches the child only through its environment: NEVER ON A COMMAND
 // LINE, AND NEVER IN THE WORDS A FAILURE SAYS.
 
-// factoryCloneWait bounds one clone the runner makes: a large repository takes
-// minutes, and a clone that never ends must still fail its round.
-const factoryCloneWait = 15 * time.Minute
+// factoryCloneWait bounds one clone the runner makes ([api.FactoryCloneWait]).
+const factoryCloneWait = api.FactoryCloneWait
 
 // factoryCloneFolder is where full is cloned under the store's root.
 func factoryCloneFolder(root, full string) string {
@@ -107,7 +106,16 @@ func factoryCloneDoorVia(st *store.Store, token func(context.Context) string, vi
 		if via != nil {
 			// THE SERVER RUNNER CLONES THROUGH THE JOB'S GIT DOOR, never with
 			// a token of this machine's.
-			text, cerr := via.Run(filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			// The clone keeps its time limit there too.
+			var text string
+			var cerr error
+			if timed, ok := via.(interface {
+				RunContext(context.Context, string, ...string) (string, error)
+			}); ok {
+				text, cerr = timed.RunContext(ctx, filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			} else {
+				text, cerr = via.Run(filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			}
 			out, err = []byte(text), cerr
 		} else {
 			if token != nil {

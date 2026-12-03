@@ -67,9 +67,15 @@ as it does today.
    `repos/<repo>` and its pulls, issues, commits, actions, check-suites,
    check-runs, statuses, contents, branches, collaborators, rules and compare,
    and writing (POST, PATCH, PUT) only under `repos/<repo>/pulls` and
-   `repos/<repo>/issues`. It refuses GraphQL, other repositories, DELETE and
-   every other write (settings, collaborators, hooks, keys, transfer). A call
-   that needs GraphQL must fall back to REST, or be left out on this path.
+   `repos/<repo>/issues`. It refuses other repositories, DELETE and every
+   other write (settings, collaborators, hooks, keys, transfer). `POST graphql`
+   opens only the four operations the runner sends (marking a pull request
+   ready, resolving a review thread, reading a pull request's review threads
+   and paging a thread's comments), matched word for word with exactly their
+   variables, and only for the job's repository: by `owner`/`repo` for review
+   threads, and for a node id after the door asks GitHub the node's kind and
+   repository. Any other query or mutation is refused; a call that needs other
+   GraphQL must use REST, or be left out on this path.
 3. **No shared token.** Do not read `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth`
    for the job while `git_access` is present, and do not fall back to them
    when a door refuses. A refusal is the job's answer: the member has no
@@ -77,6 +83,8 @@ as it does today.
 4. **gh CLI.** If the reasoner shells out to `gh`, replace those calls with
    REST calls to `api_url`. `gh` cannot be pointed at a plain-HTTP API base
    for github.com, so it would fall back to a shared token.
+5. **Time limit.** A fetch or clone through the git door is given up after 15 minutes,
+   the same limit as a direct clone.
 
 ## What the operator sees
 

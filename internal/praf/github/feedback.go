@@ -208,7 +208,7 @@ func (c *client) feedbackResolutions(ctx context.Context, owner, repo string, n 
 	}
 	result := map[int64]reviewThread{}
 	cursor := ""
-	const query = `query($owner:String!,$repo:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved comments(first:100){nodes{databaseId} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}}}}}`
+	const query = GraphQLReviewThreads
 	for page := 0; page < 20; page++ {
 		vars := map[string]any{"owner": owner, "repo": repo, "number": n, "cursor": nil}
 		if cursor != "" {
@@ -299,7 +299,7 @@ func conversationFeedback(body string) bool {
 
 // Long discussion threads are paged independently of the outer thread list.
 func (c *client) feedbackThreadMembers(ctx context.Context, headers map[string]string, id string) ([]int64, error) {
-	const query = `query($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$cursor){nodes{databaseId} pageInfo{hasNextPage endCursor}}}}}`
+	const query = GraphQLThreadComments
 	cursor := ""
 	var ids []int64
 	for page := 0; page < 20; page++ {
