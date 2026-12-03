@@ -25,6 +25,8 @@ always wins and stops further naming.
 Model names end at whole words without an ellipsis. If the answer has no word
 that fits, one shorter-answer request is allowed for that naming check. The
 title prompt uses only topics supported by the person's messages or reply.
+The naming instructions fit alongside the bounded opening in the same request.
+If the model finds no concrete topic, the prompt asks it to return `KEEP_NAME`.
 
 A model echo of a vague opening keeps the exact placeholder and leaves the
 remaining exchange budget available for a concrete topic.
