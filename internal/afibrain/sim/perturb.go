@@ -31,7 +31,7 @@ const (
 
 var perturbations = []Perturbation{
 	{Name: "dup", Doc: "duplicate replays: about 1 in 7 signals is re-delivered verbatim minutes later", post: dupPost},
-	{Name: "ooo", Doc: "out-of-order delivery: pairs of signals of different threads swap delivery times within a day", post: oooPost},
+	{Name: "ooo", Doc: "out-of-order delivery: a signal is held back and delivered just after a later signal of another thread, within a day", post: oooPost},
 	{Name: "dst", Doc: "a DST shift: the window starts 3 days before the zone's next clock change", pre: dstPre},
 	{Name: "tzmove", Doc: "a timezone move: from a third of the way in, the person lives in a far zone", pre: tzmovePre},
 	{Name: "noise3", Doc: "noise x3: twice the base noise again (newsletters, promos, notifications, receipts, fyi)", post: noise3Post},
@@ -206,10 +206,13 @@ func oooPost(s *Scenario, r *rand.Rand) {
 			if !ok(b) || b.Truth.Key == a.Truth.Key || b.At.Equal(a.At) {
 				continue
 			}
-			if between(s, a.Truth.Key, a.At, b.At) || between(s, b.Truth.Key, a.At, b.At) {
+			// a is held back and delivered just after b. A signal can arrive
+			// late, never before it happened, so only the earlier one moves.
+			late := b.At.Add(time.Minute)
+			if !s.segment(late).Equal(s.segment(a.At)) || between(s, a.Truth.Key, a.At, late.Add(time.Second)) || between(s, b.Truth.Key, a.At, b.At) {
 				break
 			}
-			a.At, b.At = b.At, a.At
+			a.At = late
 			swaps--
 			break
 		}

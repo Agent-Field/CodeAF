@@ -628,7 +628,9 @@ func (w *world) checkpoint(t time.Time, name string, daily bool, tr *eval.Trait)
 		case st == ab.StateWaitingYou && t.Sub(th.ask.refreshed) < stillOpenAfter:
 			o.NeedsYou = append(o.NeedsYou, th.key)
 			dots[th.key] = "gold"
-			if th.ask.deadline != nil && th.ask.deadline.Sub(t) <= 2*time.Hour {
+			// red: the deadline is still ahead and at most 2 h away
+			// (AFI-ARCHITECTURE §1); a passed deadline is not urgent.
+			if d := th.ask.deadline; d != nil && !d.Before(t) && d.Sub(t) <= 2*time.Hour {
 				dots[th.key] = "red"
 			}
 		case st == ab.StateWaitingYou:
