@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
@@ -23,8 +22,6 @@ import (
 //   - the sales week: needs you comes from typed evidence only, so a step
 //     of yours the model left undated ("sign the NDA", "join the sync") or
 //     its needs_you with nothing behind it never fills Needs you;
-//   - the traveler's receipts: a charge with its amount that asks nothing is
-//     filed, though the mail never names the card;
 //   - the assistant's week: a question on news ("booking confirmed, anything
 //     to do?") sent with needs_you false opens no Ask.
 func TestLiveAnswersKeepTheirFixes(t *testing.T) {
@@ -67,16 +64,6 @@ func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 				switch k {
 				case "sign:nda-3", "sign:data-processing-addendum-2", "mtg:planning-sync-5":
 					t.Errorf("%s: %s in Needs you with no Ask, dated step or deadline today", cp.Name, k)
-				}
-			}
-		}
-	})
-	t.Run("traveler-receipts.jsonl", func(t *testing.T) {
-		s := eval.Decisions(replay(t, "traveler-receipts.jsonl"))
-		for _, cp := range s.Checkpoints {
-			for _, m := range cp.StateMiss {
-				if strings.HasPrefix(m, "expense:uber-2 ") {
-					t.Errorf("%s: %s; a receipt that asks nothing is filed", cp.Name, m)
 				}
 			}
 		}

@@ -85,9 +85,10 @@ var identity = map[ab.Kind]string{ab.KindTravel: "booking"}
 func Identity(k ab.Kind) string { return identity[k] }
 
 // record is, per kind, the slots that make a signal of it a finished
-// record once they are filled and it asks nothing of anyone: a charge
-// with its amount has happened. A kind not listed has no such signal.
-var record = map[ab.Kind][]string{ab.KindExpense: {"amount"}}
+// record once they are filled and it asks nothing of anyone: a charge with
+// its amount and the card it went on has happened. A kind not listed has
+// no such signal.
+var record = map[ab.Kind][]string{ab.KindExpense: {"amount", "card"}}
 
 // Record is the kind's record slots, nil when the kind has none.
 func Record(k ab.Kind) []string { return record[k] }
