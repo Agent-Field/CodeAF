@@ -248,7 +248,6 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 	})
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
 	matches := []hostedCanvasSummary{}
-	var used []factory.OrgCanvas
 	visited, more := 0, false
 	for _, c := range canvases {
 		if r.Context().Err() != nil {
@@ -273,20 +272,24 @@ func (h *Handler) searchHostedCanvases(w http.ResponseWriter, r *http.Request, r
 		}
 		summary.Outline = nil
 		matches = append(matches, summary)
-		used = append(used, c)
 		if len(matches) == hostedCanvasSearchLimit {
 			break
 		}
 	}
-	if h.keepHostedCanvasInputs(w, row, used) {
-		answer := map[string]any{"canvases": matches}
-		if more {
-			// Not every canvas was looked at: a narrower search (a
-			// workstream, a canvas link) reaches the rest.
-			answer["more"] = true
-		}
-		h.write(w, http.StatusOK, answer)
+	// A SEARCH'S TITLES ARE NOT SOURCES. Each title answered is of a canvas
+	// everyone in the session may view now (hostedCanvasReadable above), and
+	// nothing of the canvas but its name and link enters the session. Recorded
+	// as sources, the twenty canvases an empty search lists became twenty
+	// reasons to refuse a later reader, and the chat's own owner once any one
+	// of them was unshared. A canvas becomes a source when the session reads
+	// it (readHostedCanvas, an asset): keepHostedCanvasInputs.
+	answer := map[string]any{"canvases": matches}
+	if more {
+		// Not every canvas was looked at: a narrower search (a
+		// workstream, a canvas link) reaches the rest.
+		answer["more"] = true
 	}
+	h.write(w, http.StatusOK, answer)
 }
 
 func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row store.Resource, c factory.OrgCanvas, summary hostedCanvasSummary) {
@@ -371,7 +374,8 @@ func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row s
 	}
 }
 
-// Keep permission requirements before returning even a title. A later share
+// keepHostedCanvasInputs records the canvases a session is about to be given
+// the content of as its sources, before any of it is returned. A later share
 // does not open the transcript or workspace to a reader missing a source.
 func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resource, canvases []factory.OrgCanvas) bool {
 	if len(canvases) == 0 {

@@ -510,3 +510,81 @@ func TestTheResourceRoutesFollowTheCanvasSourceRule(t *testing.T) {
 		t.Fatal("with the source shared, the resource list leaves the chat out")
 	}
 }
+
+// A SEARCH'S TITLES ARE NOT SOURCES; A CANVAS THE SESSION READ IS. A search
+// answers the titles of canvases everyone in the session may view, and it used
+// to record every one of them as a source: an empty search made twenty
+// canvases the session had only seen the names of into twenty reasons to
+// refuse a later reader, or the owner once any of them was unshared. Only a
+// canvas whose content the session read (the canvas, a frame, an asset) is a
+// source now.
+func TestAHostedCanvasSearchRecordsNoSourceAndAReadDoes(t *testing.T) {
+	rig := newHostedRig(t)
+	canvas := newScriptedCanvasCases(t, rig.st.CanvasRoot(), []scriptedCase{
+		{[]string{`"cmd":"summary"`}, `{"title":"Launch cards","outline":[]}`},
+		{[]string{`"cmd":"viewer_snapshot"`}, `{"nodes":[]}`},
+		{[]string{`"cmd":"assets"`}, `[]`},
+	})
+	rig.cfg.Canvas = canvas.side
+	rig.configure(t, func(*HostedConfig) {})
+	const first, second = "cv_0123456789ab", "cv_cdef01234567"
+	for _, id := range []string{first, second} {
+		keepCanvasRecord(t, rig, factory.OrgCanvas{ID: id, Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"},
+			Shares: []factory.Share{{Kind: "person", ID: "santosh", Role: "view"}}, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	}
+	ask := func(chat, query string, status int) string {
+		t.Helper()
+		token, err := rig.h.config.Hosted.state.bearers.mint(chat, "santosh", rig.h.clock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := rig.send("", http.MethodGet, hostedCanvasPath+query, nil, map[string]string{"Authorization": "Bearer " + token})
+		if w.Code != status {
+			t.Fatalf("canvas request %s: %d %s, want %d", query, w.Code, w.Body, status)
+		}
+		return w.Body.String()
+	}
+	sources := func(chat string) []string {
+		t.Helper()
+		ids, err := rig.st.SessionCanvases(chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	opens := func(who, chat string) int {
+		t.Helper()
+		return rig.send(who, http.MethodGet, "/v1/hosted/sessions/"+chat, nil, nil).Code
+	}
+
+	// A chat that only searched: both titles are answered, and nothing is a source.
+	searched := rig.create(t, "santosh")
+	if body := ask(searched, "?query=launch", http.StatusOK); !strings.Contains(body, first) || !strings.Contains(body, second) {
+		t.Fatalf("the search = %s, want both canvases", body)
+	}
+	if got := sources(searched); len(got) != 0 {
+		t.Fatalf("a search recorded %v as the chat's sources, want none", got)
+	}
+	// Shared with mia, who may view neither canvas, it opens for her.
+	hostedGrant(t, rig, "santosh", searched, "mia", "view")
+	if code := opens("mia", searched); code != http.StatusOK {
+		t.Fatalf("a chat that only read canvas titles answered a later reader %d, want 200", code)
+	}
+
+	// A chat that read one canvas has that canvas as its source, and no other.
+	read := rig.create(t, "santosh")
+	ask(read, "?query=launch", http.StatusOK)
+	ask(read, "?id="+first, http.StatusOK)
+	if got := sources(read); len(got) != 1 || got[0] != first {
+		t.Fatalf("after reading one canvas the chat's sources = %v, want only %s", got, first)
+	}
+	hostedGrant(t, rig, "santosh", read, "mia", "view")
+	if code := opens("mia", read); code != http.StatusNotFound {
+		t.Fatalf("a chat that read a canvas mia may not view answered her %d, want 404", code)
+	}
+	// With that reader in the session, the canvas is no longer everyone's to read or to find.
+	ask(read, "?id="+first, http.StatusNotFound)
+	if body := ask(read, "?query=launch", http.StatusOK); strings.Contains(body, first) || strings.Contains(body, second) {
+		t.Fatalf("a search answered a canvas not everyone in the session may view: %s", body)
+	}
+}
