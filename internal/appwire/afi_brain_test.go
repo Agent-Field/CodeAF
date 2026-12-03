@@ -172,7 +172,7 @@ func TestAfiBrainErrorsMapToWireCodes(t *testing.T) {
 // carries them.
 type approvalWait struct{ d afiwire.ApprovalNeeded }
 
-func (e approvalWait) Error() string                          { return "afibrain: that change needs your approval: x" }
+func (e approvalWait) Error() string                         { return "afibrain: that change needs your approval: x" }
 func (e approvalWait) NeedsApproval() afiwire.ApprovalNeeded { return e.d }
 
 type nameClash struct {
@@ -180,7 +180,7 @@ type nameClash struct {
 	taken bool
 }
 
-func (e nameClash) Error() string                          { return "afibrain: #news already exists" }
+func (e nameClash) Error() string                        { return "afibrain: #news already exists" }
 func (e nameClash) NameTaken() (afiwire.NameTaken, bool) { return e.n, e.taken }
 
 // A STEER THAT WAITS AND A TAKEN NAME ARE TYPED: the app reads their detail,

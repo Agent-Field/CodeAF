@@ -42,7 +42,7 @@ func (f *fakeCompleter) Text(_ context.Context, req wire.TextRequest) (string, f
 
 // fakeAgents makes agent channels as plain collections.
 type fakeAgents struct {
-	st      *store.Store
+	st       *store.Store
 	drafted  []string
 	change   string
 	approved []string
