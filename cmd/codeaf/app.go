@@ -3410,6 +3410,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			// The attempt is void: what it streamed is dropped, here and on
 			// the page, and a move to another model is said once.
 			reply.Reset()
+			markers = afiresult.Stream{}
 			withheld = true
 			thoughtAt, thoughtMS = time.Time{}, 0
 			// A wait already said with its countdown is not said twice; the
