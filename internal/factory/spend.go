@@ -49,7 +49,7 @@ func JobSpent(it Item) float64 {
 
 // JobLifetimeSpent is all known spending on this job, including earlier runs.
 func JobLifetimeSpent(it Item) float64 {
-	return it.SpentBefore + JobSpent(it)
+	return it.SpentBefore + JobSpent(it) + it.NodeSpent
 }
 
 // ClearJobRun keeps the money before clearing the run and its pre-run chat.
