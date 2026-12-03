@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/inbox"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/route"
 )
@@ -81,7 +82,7 @@ func (in *Intake) routeFor(ctx context.Context, rules []route.Rule, it factory.I
 			thisPass[out.Pending] = route.Answer{Key: key}
 			continue
 		}
-		v, err := in.opts.Judge.Judge(ctx, rule.When.Ask, it)
+		v, err := in.opts.Judge.Judge(jobctx.With(ctx, it.ID), rule.When.Ask, it)
 		if err != nil {
 			v = route.Answer{Why: "couldn't judge: " + err.Error()}
 		} else {

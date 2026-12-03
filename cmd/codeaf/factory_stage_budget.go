@@ -41,6 +41,9 @@ func (b *stageBudget) FactoryAuto() bool {
 // FactoryJob names the job on the ledger rows of every call this step makes.
 func (b *stageBudget) FactoryJob() string { return factory.LedgerName(b.item) }
 
+// FactoryJobID numbers the job every call this step makes is for.
+func (b *stageBudget) FactoryJobID() int { return b.item.ID }
+
 // QuotedRetryModel is fixed when the stage opens and shared by its children.
 func (b *stageBudget) QuotedRetryModel() string { return b.retryModel }
 

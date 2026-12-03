@@ -759,6 +759,20 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 	// A JOB FILED WITH run_on IS RUN BY ITS AGENTFIELD REASONER, over this
 	// factory's own connection, and kept here as an ordinary job.
 	remote := &afRemote{items: mirror, floor: h.floor, conn: h.agentFieldConn, news: afTellNews, meter: newFactoryMeterClient(env.Get)}
+	if remote.meter != nil {
+		// The runner's own model calls for a job (its conversations, judging,
+		// triage) name the job to the organization's model door, which must
+		// hold the job's access first. The job is this worker's, or, on this
+		// machine's own factory, its floor's (the same job numbers).
+		lookup := func(job int) (factory.Item, error) {
+			it, err := mirror.Get(job)
+			if err != nil && target.url == h.address {
+				return h.floor.Get(job)
+			}
+			return it, err
+		}
+		defer addFactoryJobOpener(func(job int) bool { _, err := lookup(job); return err == nil }, remote.meter.jobOpener(lookup))()
+	}
 	runner := buildFactoryRunnerWith(mirror, h.floor, h.workspace, h.profile, maker, turns, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer, remote.SpendCapClear)
 	dial := h.runnerDial(target)
 	machine, _ := os.Hostname()

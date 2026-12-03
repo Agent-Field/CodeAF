@@ -31,6 +31,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/exec"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/publish"
 )
 
@@ -154,7 +155,7 @@ func (r *Runner) Publish(id int, trailer string) error {
 		lp.mu.Unlock()
 		return r.notLanded(id)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: cancel, steer: make(chan string, 1), answers: make(chan loopAnswer, 1), phase: -1, reverify: true}
 	lp.ctls[id] = c
 	lp.mu.Unlock()

@@ -83,3 +83,32 @@ func TestFactoryTotalsRollUp(t *testing.T) {
 		t.Fatalf("acme/web this month = %g, %v", spent, err)
 	}
 }
+
+// A call with no job (job 0) rolls up under the empty key, the wire's "No job",
+// never under a bare "0".
+func TestFactoryTotalsByJobKeysNoJobAsEmpty(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []FactoryCall{
+		{At: "2026-12-02T00:00:00Z", Job: 0, CostUSD: 0.0048},
+		{At: "2026-12-02T00:00:00Z", Job: 4, Repo: "acme/web", CostUSD: 1},
+	} {
+		c.Key = string(rune('a' + i))
+		if err := st.AddFactoryCall(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.FactoryTotals("2026-12-01T00:00:00Z", FactoryByJob, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]float64{}
+	for _, r := range rows {
+		keys[r.Key] = r.USD
+	}
+	if len(keys) != 2 || keys["4"] != 1 || keys[""] != 0.0048 {
+		t.Fatalf("by job keys = %v, want job 4 and the empty no-job key", keys)
+	}
+}

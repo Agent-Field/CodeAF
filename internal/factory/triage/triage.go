@@ -30,6 +30,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 )
 
 // BodyMost is how much of an item's text the prompt carries. The poll already
@@ -576,7 +577,7 @@ func (w *worker) read(ctx context.Context, it factory.Item, tries int) tick {
 		startRules = w.opts.AskFirst(it)
 		prompt = PromptWithStart(it, startRules)
 	}
-	reply, callErr := w.call(ctx, prompt)
+	reply, callErr := w.call(jobctx.With(ctx, it.ID), prompt)
 	if ctx.Err() != nil {
 		// A call cut short by the process closing is not this item's failure,
 		// and stamping it would leave it unread for good.

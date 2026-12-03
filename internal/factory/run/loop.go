@@ -28,6 +28,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/client"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -241,7 +242,7 @@ func (r *Runner) Launch(id int) error {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.results[id] = map[int]factory.StageResult{}
@@ -2453,7 +2454,7 @@ func (lp *floorLoop) summarizeFailure(id int, given string) {
 	}
 	failure := *it.Failure
 	guard.Go("factory/failure-summary", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), lp.shapeWait())
+		ctx, cancel := context.WithTimeout(jobctx.With(context.Background(), it.ID), lp.shapeWait())
 		defer cancel()
 		line, err := write(ctx, it, failure)
 		if err != nil {
@@ -3114,7 +3115,7 @@ func (r *Runner) revive(it factory.Item) error {
 		lp.mu.Unlock()
 		return AlreadyRunning(it.Ref())
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	if i := nextPhase(it.Stream.Phases); i >= 0 && it.Stream.Phases[i].State == factory.PhaseRunning {
 		c.carry = strings.TrimSpace(it.Stream.Phases[i].Chat)
@@ -3503,7 +3504,7 @@ func (r *Runner) SendBack(id int, words string) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()
@@ -3597,7 +3598,7 @@ func (r *Runner) Reverify(id int) error {
 		lp.release(previous)
 		previous.wmu.Unlock()
 	}
-	ctx, cause := context.WithCancelCause(context.Background())
+	ctx, cause := context.WithCancelCause(jobctx.With(context.Background(), id))
 	c := &loopCtl{id: id, ctx: ctx, cancel: func() { cause(nil) }, cause: cause, steer: make(chan string, 16), modelSelections: make(chan ModelSelection, 1), answers: make(chan loopAnswer, 1), reverify: true, phase: -1}
 	lp.ctls[id] = c
 	lp.mu.Unlock()

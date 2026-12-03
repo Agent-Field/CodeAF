@@ -193,3 +193,18 @@ access, attributed as above.
 The model address is `/v1/factory/model`. An OpenAI-style client adds
 `/chat/completions`. It accepts a job's own access (`cfj_…`) or a service
 access. It never accepts a provider key.
+
+The runner's own model calls (a job's conversations, judging, triage, the
+failure summary) use the runner's service access and name their job in the
+header `X-Codeaf-Factory-Job: <job>`. The door books such a call to that job
+as the runner's, and holds it to the job's budget and caps. Before the first
+one for a job the door holds no access for (before the job's first step,
+between steps, after its last), the runner registers a grant for its own calls
+alone (`"services": ["runner"]`). A runner call naming a job with no live
+grant is refused (403), never booked to no job. A runner call that names no
+job is booked to no job, even while a job's step is live.
+
+A grant capped at a limit is not ended when the step settles. While it is
+capped, the door refuses every call for that job (402, the limit's sentence),
+the node's and the runner's own, until the runner registers the job again
+(a yes at the cap, a raised budget).

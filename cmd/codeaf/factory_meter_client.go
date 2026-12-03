@@ -8,14 +8,18 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // factoryMeterClient is the runner's side of the organization's Factory model
@@ -30,7 +34,17 @@ import (
 type factoryMeterClient struct {
 	base, token string
 	client      *http.Client
+
+	// held is when the runner last knew the door to hold each job's access,
+	// so the runner's own calls for a job ask the door once in a while, not on
+	// every call.
+	mu   sync.Mutex
+	held map[int]time.Time
 }
+
+// factoryMeterHeldFor is how long the runner trusts that the door holds a
+// job's access before it asks again; well under the door's grant lifetime.
+const factoryMeterHeldFor = 10 * time.Minute
 
 const factoryMeterOpenFailed = "The organization's model door could not open this job's model access, so the step was not sent."
 
@@ -101,7 +115,7 @@ func (c *factoryMeterClient) do(ctx context.Context, method, path string, body a
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("the model door answered %d", res.StatusCode)
+		return factoryMeterStatus(res.StatusCode)
 	}
 	if out != nil {
 		return json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(out)
@@ -121,8 +135,75 @@ func (c *factoryMeterClient) open(ctx context.Context, it factory.Item, step, ta
 	if err := c.do(ctx, http.MethodPost, api.FactoryModelAccessPath, factoryMeterGrant(it, step, target), &access); err != nil {
 		return ctx, fmt.Errorf("%s (%v)", factoryMeterOpenFailed, err)
 	}
+	c.holds(it.ID, true)
 	return context.WithValue(ctx, factoryModelAccessKey{}, strings.TrimSpace(access.Token)), nil
 }
+
+func (c *factoryMeterClient) holds(job int, held bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !held {
+		delete(c.held, job)
+		return
+	}
+	if c.held == nil {
+		c.held = map[int]time.Time{}
+	}
+	c.held[job] = time.Now()
+}
+
+// heldRecently says the runner knew the door to hold job's access lately.
+func (c *factoryMeterClient) heldRecently(job int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, ok := c.held[job]
+	return ok && time.Since(at) < factoryMeterHeldFor
+}
+
+// jobOpener is what the runner's own model calls for a job ask before they go
+// to the door ([provider.SetFactoryJobOpener]): it makes sure the door holds
+// the job's access, opening it for the runner's calls alone when it does not
+// (before the job's first step, between steps, after its last). Access the
+// door already holds, a step's or a paused job's, is left as it is, so a job
+// paused at a cap stays paused.
+func (c *factoryMeterClient) jobOpener(lookup func(int) (factory.Item, error)) func(context.Context, int) error {
+	return func(ctx context.Context, job int) error {
+		if c.heldRecently(job) {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		var state api.FactoryModelGrantState
+		err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/%d", api.FactoryModelAccessPath, job), nil, &state)
+		var status factoryMeterStatus
+		switch {
+		case err == nil:
+			c.holds(job, true)
+			return nil
+		case !errors.As(err, &status) || int(status) != http.StatusNotFound:
+			return err
+		}
+		it, err := lookup(job)
+		if err != nil {
+			return fmt.Errorf("factory job %d is not this runner's: %w", job, err)
+		}
+		if it.State == factory.StateNeedsYou && factory.QuestionKind(it) == factory.NeedsSpendingLimit {
+			return fmt.Errorf("factory job %d is paused at a spending limit", job)
+		}
+		grant := factoryMeterGrant(it, "", "")
+		grant.Services = []string{serve.FactoryRunner}
+		if err := c.do(ctx, http.MethodPost, api.FactoryModelAccessPath, grant, &api.FactoryModelAccess{}); err != nil {
+			return err
+		}
+		c.holds(job, true)
+		return nil
+	}
+}
+
+// factoryMeterStatus is a door answer that was not a success.
+type factoryMeterStatus int
+
+func (s factoryMeterStatus) Error() string { return fmt.Sprintf("the model door answered %d", int(s)) }
 
 // factoryModelAccessField is the input field a reasoner declares to be handed
 // its job's own access (cfj_…) with each step. A node that declares it calls
@@ -171,8 +252,13 @@ func (c *factoryMeterClient) settle(items *store.Store, job int) error {
 			log.Printf("factory meter: job %d: could not book $%.6f its nodes spent: %v", job, state.NodeSpentUSD, err)
 		}
 	}
-	if err := c.do(ctx, http.MethodDelete, grant, nil, nil); err != nil {
-		log.Printf("factory meter: job %d: could not end its model access: %v", job, err)
+	// A capped grant stays: the door then refuses every call for the paused
+	// job, the runner's own included, until a step opens it again.
+	if state.State != api.FactoryGrantCapped {
+		c.holds(job, false)
+		if err := c.do(ctx, http.MethodDelete, grant, nil, nil); err != nil {
+			log.Printf("factory meter: job %d: could not end its model access: %v", job, err)
+		}
 	}
 	switch {
 	case state.State != api.FactoryGrantCapped:
@@ -201,4 +287,66 @@ func (c *factoryMeterClient) capClear(ctx context.Context, it factory.Item, stop
 		return factory.SpendCapStop{}, nil
 	}
 	return factory.SpendCapStop{Limit: state.Limit, Words: state.Words, QuoteUSD: stop.QuoteUSD}, nil
+}
+
+// factoryJobOpeners is the one opener the process hands the provider
+// ([provider.SetFactoryJobOpener]) for every runner worker it runs at once:
+// each worker adds the jobs it can open while it runs, and a job is opened by
+// the first worker that has it.
+var factoryJobOpeners struct {
+	mu   sync.Mutex
+	next int
+	open map[int]func(context.Context, int) (bool, error)
+}
+
+// addFactoryJobOpener adds a worker's opener: has says whether the job is the
+// worker's. The answer removes it when the worker stops.
+func addFactoryJobOpener(has func(int) bool, open func(context.Context, int) error) func() {
+	o := &factoryJobOpeners
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.open == nil {
+		o.open = map[int]func(context.Context, int) (bool, error){}
+	}
+	o.next++
+	key := o.next
+	o.open[key] = func(ctx context.Context, job int) (bool, error) {
+		if !has(job) {
+			return false, nil
+		}
+		return true, open(ctx, job)
+	}
+	if len(o.open) == 1 {
+		provider.SetFactoryJobOpener(openFactoryJob)
+	}
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		delete(o.open, key)
+		if len(o.open) == 0 {
+			provider.SetFactoryJobOpener(nil)
+		}
+	}
+}
+
+func openFactoryJob(ctx context.Context, job int) error {
+	for _, open := range factoryJobOpenersNow() {
+		if mine, err := open(ctx, job); mine {
+			return err
+		}
+	}
+	return fmt.Errorf("factory job %d is not this runner's", job)
+}
+
+// factoryJobOpenersNow is every worker's opener, oldest first.
+func factoryJobOpenersNow() []func(context.Context, int) (bool, error) {
+	o := &factoryJobOpeners
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	keys := slices.Sorted(maps.Keys(o.open))
+	opens := make([]func(context.Context, int) (bool, error), 0, len(keys))
+	for _, k := range keys {
+		opens = append(opens, o.open[k])
+	}
+	return opens
 }
