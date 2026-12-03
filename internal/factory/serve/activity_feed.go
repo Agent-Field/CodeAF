@@ -203,46 +203,35 @@ func (h *Handler) taskActivity(r *http.Request, v Viewer, all factory.OrgWorkstr
 	return rows, nil
 }
 
-type canvasCommentNotice struct {
-	Kind  string          `json:"t"`
-	ID    string          `json:"id"`
-	At    string          `json:"at"`
-	Text  string          `json:"text"`
-	Shape json.RawMessage `json:"shape"`
-}
-
-type canvasCommentAction struct {
-	ReplyTo string `json:"reply_to"`
-	Resolve string `json:"resolve_mark"`
-}
-
-func canvasCommentActionOf(shape json.RawMessage) canvasCommentAction {
-	var action canvasCommentAction
-	_ = json.Unmarshal(shape, &action)
-	return action
-}
-
+// keepCanvasOpComments tells the canvas's other readers of the comments v
+// wrote in a run of op records.
 func (h *Handler) keepCanvasOpComments(c factory.OrgCanvas, v Viewer, ops []json.RawMessage) {
-	var marks []canvasCommentNotice
+	var marks []canvasMark
 	for _, raw := range ops {
 		var record struct {
-			Actor string              `json:"actor"`
-			At    string              `json:"at"`
-			Op    canvasCommentNotice `json:"op"`
+			Actor string `json:"actor"`
+			At    string `json:"at"`
+			Op    struct {
+				Kind string `json:"t"`
+				canvasMark
+			} `json:"op"`
 		}
 		if json.Unmarshal(raw, &record) == nil && record.Actor == canvasActor(v) && record.Op.Kind == "mark" {
 			record.Op.At = record.At
-			marks = append(marks, record.Op)
+			marks = append(marks, record.Op.canvasMark)
 		}
 	}
 	h.keepCanvasComments(c, v, marks)
 }
 
-func (h *Handler) keepCanvasComments(c factory.OrgCanvas, v Viewer, marks []canvasCommentNotice) {
+// keepCanvasComments writes one notice for each comment or reply among marks
+// (canvas_comments.go names the shapes). A thread being resolved and a request
+// to write are not news, and neither is a mark with no words.
+func (h *Handler) keepCanvasComments(c factory.OrgCanvas, v Viewer, marks []canvasMark) {
 	var notices []factory.ActivityNotice
 	for _, mark := range marks {
-		action := canvasCommentActionOf(mark.Shape)
-		if mark.ID == "" || action.Resolve != "" || strings.TrimSpace(mark.Text) == "" {
+		part, replied, _ := canvasCommentOf(mark.Shape)
+		if mark.ID == "" || part == canvasCommentResolved || part == canvasCommentPending || strings.TrimSpace(mark.Text) == "" {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, mark.At)
@@ -250,8 +239,8 @@ func (h *Handler) keepCanvasComments(c factory.OrgCanvas, v Viewer, marks []canv
 			at = h.clock()
 		}
 		title, thread := "New Canvas comment", mark.ID
-		if action.ReplyTo != "" {
-			title, thread = "New Canvas reply", action.ReplyTo
+		if part == canvasCommentReply {
+			title, thread = "New Canvas reply", replied
 		}
 		notices = append(notices, factory.ActivityNotice{
 			ID: "canvas/" + c.ID + "/" + mark.ID, At: at.UnixMilli(), Title: title,

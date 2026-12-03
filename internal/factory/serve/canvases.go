@@ -968,7 +968,9 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if strings.TrimSpace(mark.Text) == "" && canvasCommentActionOf(mark.Shape).Resolve == "" {
+	// A thread is resolved by a mark that may carry no words of its own
+	// (canvas_comments.go); every other mark made here is a comment.
+	if part, thread, _ := canvasCommentOf(mark.Shape); strings.TrimSpace(mark.Text) == "" && (part != canvasCommentResolved || thread == "") {
 		h.fail(w, http.StatusBadRequest, "a comment needs words")
 		return
 	}
@@ -976,9 +978,9 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 	if h.canvasFailed(w, err) {
 		return
 	}
-	var saved canvasCommentNotice
+	var saved canvasMark
 	if json.Unmarshal(raw, &saved) == nil {
-		h.keepCanvasComments(c, v, []canvasCommentNotice{saved})
+		h.keepCanvasComments(c, v, []canvasMark{saved})
 	}
 	h.publishCanvasSeq(api.EventCanvasChanged, c, v.Handle, 0)
 	h.write(w, http.StatusCreated, raw)

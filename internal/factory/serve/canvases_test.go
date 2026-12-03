@@ -210,6 +210,12 @@ func TestCanvasRolesAndPrivacy(t *testing.T) {
 	o.do(t, "santosh", "GET", path, -1, nil, 404, nil)
 }
 
+// A COMMENT THREAD ON A CANVAS IS THE DESK'S SHAPES (canvas_comments.go): a
+// reply names its thread with {"doc":"reply","thread"}, a thread is resolved
+// by {"doc":"resolved","thread"}, by anyone who may add a mark and with no
+// words of their own. A comment and a reply are news to the canvas's other
+// readers, under the thread's first comment; a resolution and a request to
+// write are not.
 func TestCanvasCommentThreadActivity(t *testing.T) {
 	o := canvasOrg(t)
 	var cv map[string]any
@@ -219,37 +225,35 @@ func TestCanvasCommentThreadActivity(t *testing.T) {
 	const frame = "f_launch00000a"
 	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"put","id":"f_launch00000a","type":"frame","props":{"kind":"board","name":"One"}}`), 200, nil)
 
-	var root, reply struct {
-		ID, By, Frame string
-	}
+	var root, reply struct{ ID string }
 	o.do(t, "mia", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 8, "y": 10}, "text": "Please adjust the color."}, 201, &root)
-	post := func(who, action, target, words string, status int, out any) {
+	post := func(who string, shape map[string]string, words string, status int, out any) {
 		t.Helper()
-		o.do(t, who, "POST", path+"/marks", -1, map[string]any{"shape": map[string]string{action: target}, "text": words}, status, out)
+		o.do(t, who, "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": shape, "text": words}, status, out)
 	}
-	post("santosh", "reply_to", root.ID, "I will take a look.", 201, &reply)
-	if root.By != "person:mia" || reply.By != "person:santosh" || reply.Frame != frame {
-		t.Fatalf("comment authors and reply frame: root=%+v reply=%+v", root, reply)
-	}
-	post("mia", "reply_to", reply.ID, "Nested reply", 400, nil)
-	post("santosh", "resolve_mark", root.ID, "", 403, nil)
-	post("mia", "resolve_mark", root.ID, "", 201, nil)
-	post("santosh", "reply_to", root.ID, "Late reply", 409, nil)
+	post("santosh", map[string]string{"doc": "reply", "thread": root.ID}, "I will take a look.", 201, &reply)
+	post("santosh", map[string]string{"doc": "reply", "thread": root.ID}, "", 400, nil)
+	post("santosh", map[string]string{"doc": "resolved"}, "", 400, nil)
 
-	checkNotice := func(who, verb, markID, words string) {
+	notices := func(who string) []factory.ActivityNotice {
 		t.Helper()
 		var feed factory.ActivityFeed
 		o.do(t, who, "GET", "/v1/profile/activity", -1, nil, 200, &feed)
-		var canvasNotices []factory.ActivityNotice
+		var out []factory.ActivityNotice
 		for _, n := range feed.Notices {
 			if strings.HasPrefix(n.ID, "canvas/") {
-				canvasNotices = append(canvasNotices, n)
+				out = append(out, n)
 			}
 		}
-		if len(canvasNotices) != 1 {
-			t.Fatalf("%s: expected only the other person's notice, got %+v", who, canvasNotices)
+		return out
+	}
+	checkNotice := func(who, verb, markID, words string) {
+		t.Helper()
+		got := notices(who)
+		if len(got) != 1 {
+			t.Fatalf("%s: expected only the other person's notice, got %+v", who, got)
 		}
-		n := canvasNotices[0]
+		n := got[0]
 		target := factory.ActivityTarget{Kind: "canvas", Object: id, Sub: root.ID}
 		if n.ID != "canvas/"+id+"/"+markID || n.Read || n.Title != "New Canvas "+verb || n.Preview != words || n.Source == "" || n.Target != target {
 			t.Fatalf("%s: incorrect notice %+v", who, n)
@@ -257,6 +261,33 @@ func TestCanvasCommentThreadActivity(t *testing.T) {
 	}
 	checkNotice("santosh", "comment", root.ID, "Please adjust the color.")
 	checkNotice("mia", "reply", reply.ID, "I will take a look.")
+
+	// Resolving is anyone's who may add a mark, the thread's author or not,
+	// with no comment of their own; a request to write is an ask to an agent.
+	// Neither is news.
+	post("santosh", map[string]string{"doc": "resolved", "thread": root.ID}, "", 201, nil)
+	post("santosh", map[string]string{"doc": "pending"}, "Write the summary", 201, nil)
+	if got := notices("mia"); len(got) != 1 {
+		t.Fatalf("a resolution or a request to write was told as news: %+v", got)
+	}
+
+	// The desk writes a reply as an op beside its other changes: the same news.
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"mark","id":"m_reply00000b","frame":"`+frame+`","shape":{"doc":"reply","thread":"`+root.ID+`"},"text":"Done: it is teal now."}`), 200, nil)
+	got := notices("mia")
+	if len(got) != 2 || got[0].ID != "canvas/"+id+"/m_reply00000b" || got[0].Title != "New Canvas reply" || got[0].Target.Sub != root.ID {
+		t.Fatalf("a reply written as an op: %+v", got)
+	}
+
+	// Who wrote each mark stays with it, on a comment and on a reply.
+	var kept struct {
+		Marks []canvasMark `json:"marks"`
+	}
+	o.do(t, "mia", "GET", path+"/marks", -1, nil, 200, &kept)
+	threads := canvasThreads(kept.Marks)
+	if len(threads) != 1 || threads[0].ID != root.ID || threads[0].By != "person:mia" || !threads[0].Resolved || threads[0].Resolution != "" ||
+		len(threads[0].Replies) != 2 || threads[0].Replies[0].By != "person:santosh" || threads[0].Replies[1].Text != "Done: it is teal now." {
+		t.Fatalf("the thread as the server reads it: %+v", threads)
+	}
 	feed, err := o.st.ActivityFeed("abir", 0, "")
 	if err != nil || len(feed.Notices) != 0 {
 		t.Fatalf("unshared canvas reached Abir: %+v %v", feed, err)

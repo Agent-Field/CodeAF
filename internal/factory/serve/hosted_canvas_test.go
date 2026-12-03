@@ -47,6 +47,16 @@ func TestHostedCanvasUsesEveryReadersAccess(t *testing.T) {
 		`{"t":"put","id":"f_launch00000a","type":"frame","props":{"kind":"board","name":"Sprites"}}`,
 		`{"t":"put","id":"n_launch00000a","parent":"f_launch00000a","type":"text","props":{"text":"The berry","w":100,"h":40}}`,
 	), http.StatusOK, nil)
+	// A comment thread on the frame, in the desk's shapes: a pin, a reply to
+	// it and its resolution.
+	var pin struct{ ID string }
+	comment := func(shape map[string]any, words string, out any) {
+		t.Helper()
+		rig.do(t, "santosh", http.MethodPost, "/v1/canvases/"+shared+"/marks", -1, map[string]any{"frame": frame, "shape": shape, "text": words}, http.StatusCreated, out)
+	}
+	comment(map[string]any{"x": 1, "y": 2}, "The berry is too dark.", &pin)
+	comment(map[string]any{"doc": "reply", "thread": pin.ID}, "Lightened it.", nil)
+	comment(map[string]any{"doc": "resolved", "thread": pin.ID}, "Resolved", nil)
 	data := []byte("sprite asset")
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
@@ -118,6 +128,18 @@ func TestHostedCanvasUsesEveryReadersAccess(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), draftSha) {
 		t.Fatalf("a private picture try was listed to the session: %s", w.Body)
+	}
+	// The session is told the frame's comments as threads: who wrote the
+	// first comment and each reply, and that the thread was resolved.
+	var told struct {
+		Comments []canvasThread `json:"comments"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &told); err != nil {
+		t.Fatal(err)
+	}
+	if len(told.Comments) != 1 || told.Comments[0].ID != pin.ID || told.Comments[0].By != "person:santosh" || told.Comments[0].Text != "The berry is too dark." ||
+		!told.Comments[0].Resolved || len(told.Comments[0].Replies) != 1 || told.Comments[0].Replies[0].By != "person:santosh" || told.Comments[0].Replies[0].Text != "Lightened it." {
+		t.Fatalf("the frame's comment thread as the session reads it: %+v in %s", told.Comments, w.Body)
 	}
 	w = read(token, "?id="+shared+"&frame=f_picture00000a", http.StatusOK)
 	if strings.Contains(w.Body.String(), "draft recipe") || strings.Contains(w.Body.String(), draftSha) {

@@ -3,7 +3,7 @@
 
 ## find canvases and use their assets in a hosted session
 
-Ask your session for a canvas by name or paste a WorkAF canvas link. The session can read the canvas outline, an individual frame and its comments, and the available assets. It can save selected assets into its workspace under `canvas-assets/`. The `org_canvas` tool returns links to the material it used.
+Ask your session for a canvas by name or paste a WorkAF canvas link. The session can read the canvas outline, an individual frame and its comment threads, and the available assets. Each thread names who wrote the comment and each reply, and says when it was resolved. It can save selected assets into its workspace under `canvas-assets/`. The `org_canvas` tool returns links to the material it used.
 
 A session reads a canvas as everyone who can view the session would. It lists and saves the assets the canvas shows. A picture try that its author has not shared or used stays out of the session, including for the author.
 

@@ -2811,6 +2811,23 @@ into, or a hand on, a frame another person's hand is on is `conflict` with
 `detail: {reason:"conflict", frame, holder, seq, ops}`, `ops` being every record after
 `base_seq`. Text inside a frame is not these ops: it is a shared document (`org_docs`).
 
+A comment on a canvas is a mark with words, and its `shape` says what part of a thread
+it is, in the one vocabulary the desk's canvas writes. A pin (its spot, `{x, y}`) or
+`{doc: "thread"}` on a block, a row or a section is a thread's first comment. `{doc:
+"reply", thread}` answers the thread whose first comment's mark id is `thread`. `{doc:
+"resolved", thread}` closes that thread; its words are the outcome, and it is the one
+mark `factory.org_canvas_mark_create` takes with no words. `{doc: "pending"}` is a request
+to an agent to write, not a comment. Anyone who may add a mark (`comment` and above) may
+reply to or resolve a thread, whoever started it. Who wrote a mark is canvas-core's: `by`
+on the mark, and `shape.by` on a thread and a reply. The server reads these shapes and no
+others. A comment and a reply reach the canvas's other readers' `factory.org_activity` as
+`New Canvas comment` and `New Canvas reply` with `target: {kind: "canvas", object: <canvas
+id>, sub: <first comment's mark id>}`; a resolution, a request to write and a mark with no
+words are not news. A comment on a picture try its author has not shared or used tells
+nobody else. A hosted session that reads a frame (`org_canvas`) is told its comments as
+threads: `comments: [{id, frame, node?, by, at, text, resolved?, resolution?, replies:
+[{id, by, at, text}]}]`.
+
 `factory.org_canvas_command {workstream, args, input?, files?}` → `{output}` (hello
 `org_canvas_command`) runs one `canvas` command line in an organization workstream as the
 caller: `args` are the words after `canvas`, `input` its stdin, `files` the files it names

@@ -27,13 +27,6 @@ type hostedCanvasSummary struct {
 	Trashed    string        `json:"-"`
 }
 
-type hostedCanvasComment struct {
-	Frame string          `json:"frame"`
-	By    string          `json:"by"`
-	Text  string          `json:"text"`
-	Shape json.RawMessage `json:"shape"`
-}
-
 type hostedFrame struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -310,12 +303,16 @@ func (h *Handler) readHostedCanvas(w http.ResponseWriter, r *http.Request, row s
 		}
 		result["nodes"] = nodes
 		var marks struct {
-			Marks []hostedCanvasComment `json:"marks"`
+			Marks []canvasMark `json:"marks"`
 		}
 		if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_marks", "viewer": viewer}, &marks)) {
 			return
 		}
-		result["comments"] = slices.DeleteFunc(marks.Marks, func(mark hostedCanvasComment) bool { return mark.Frame != frame })
+		// The frame's comments are told as threads (canvas_comments.go): each
+		// first comment with who wrote it, its replies and whether it was
+		// resolved. A reply under a comment this view is not shown is left out.
+		threads := slices.DeleteFunc(canvasThreads(marks.Marks), func(t canvasThread) bool { return t.Frame != frame })
+		result["comments"] = nonNil(threads)
 		result["link"] = summary.Link + "#" + frame
 	}
 	raw, err := json.Marshal(result)
