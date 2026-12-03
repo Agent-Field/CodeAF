@@ -303,6 +303,10 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("close %q is not resolved; cleared", c))
 		}
 	}
+	if d.Close == "" && paidAndDone(d) {
+		d.Close, d.CloseReason = CloseResolved, "paid; nothing asked of anyone"
+		d.Notes = append(d.Notes, "a paid expense that asks nothing is filed")
+	}
 	known := map[string]bool{}
 	for _, w := range watches {
 		known[w.ID] = true
@@ -316,6 +320,20 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 	}
 	return d
+}
+
+// paidAndDone is an expense with the card it was paid with that asks nothing
+// of anyone: no question, no needs-you, no next step and no deadline. It is
+// done the moment it arrives, so it is filed, never left waiting.
+func paidAndDone(d Disposed) bool {
+	if d.Kind != ab.KindExpense || d.NeedsYou || d.Question != "" || d.Next != (ab.Next{}) || d.Deadline != nil || d.Commitment != nil {
+		return false
+	}
+	has := map[string]bool{}
+	for _, f := range d.Facts {
+		has[f.Slot] = true
+	}
+	return has["card"] && has["amount"]
 }
 
 // nextOwner normalizes a next step's owner: "me", "afi", or "@handle"
