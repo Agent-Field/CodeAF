@@ -88,6 +88,10 @@ Before an order is switched on, its row opens a preview: the next three times it
 
 The sheet sets a schedule. It cannot start an order on an event, such as "when a release ships": nothing in the sheet watches for one, so it is not offered.
 
+## remind me, or tell me when — a reminder or a watch in a workstream's chat
+
+In a Personal workstream's chat, say it: "remind me tomorrow at 9 to send the head count", "tell me when the venue answers". Afi puts a card in front of you and nothing is kept running until you say yes; a card you leave unanswered keeps it waiting on People and rules, where its switch turns it on. A reminder says its line at its time. A watch looks on a rhythm, at a command, some files or a connected account, and says its line when what it watches for turns true; it says nothing while it stays true. Neither does any work, so neither asks before it runs. When one goes off, its line waits for you in the Inbox until you dismiss it; a dismissed line stays dismissed, and the next one it says replaces it. Work on a clock is still added here with "Add an automation…". An organization's workstream has neither in its chats: its server keeps its automations.
+
 In Personal, an order runs on your computer while codeaf is open there; what fell due while it was closed runs once, late, when it opens. An organization's workstream is different: its server keeps and runs them (next section).
 
 ## who created an automation and Not right on a finished run

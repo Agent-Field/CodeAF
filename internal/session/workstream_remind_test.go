@@ -88,3 +88,14 @@ func TestAPersonalWorkstreamsPageNamesTheRemindVerb(t *testing.T) {
 		}
 	}
 }
+
+// The page never tells a conversation holding ws_remind that nothing can be
+// scheduled from it.
+func TestAPersonalWorkstreamsPageDoesNotDenyItsClock(t *testing.T) {
+	store := automationStoreFor(t)
+	c := Config{Workspace: t.TempDir(), Automations: &Automations{Store: store}, Place: Place{Dir: markedDir(t, "ws-party")}}
+	page := renderSystem(c)
+	if strings.Contains(page, "NOTHING CAN BE SCHEDULED FROM HERE") || !strings.Contains(page, "`ws_remind`'s") {
+		t.Fatal("the page denies the workstream's clock verb or does not name it")
+	}
+}

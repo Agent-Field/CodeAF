@@ -109,5 +109,5 @@ func (a *Agent) wsRemindTool(ctx context.Context, args json.RawMessage) (string,
 	if err != nil {
 		return out, failed, err
 	}
-	return out + "\nnow: " + time.Now().Format("15:04 -07:00"), failed, nil
+	return out + "\nnow: " + time.Now().Format("15:04 -07:00"), failed, nil // the card may have been up for minutes
 }

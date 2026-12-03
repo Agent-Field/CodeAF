@@ -17,6 +17,7 @@ package main
 import (
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
@@ -27,8 +28,16 @@ import (
 // follows. Its Inbox item's agent is "order:" and the order's id.
 const appOrderSaidPrefix = "said-"
 
+// appOrderSaidOwner begins the Inbox's owner part of an order's said line;
+// the order's id follows.
+const appOrderSaidOwner = "order:"
+
 // appOrderSaidAgent is the Inbox's owner part for an order's said line.
-func appOrderSaidAgent(order string) string { return "order:" + order }
+func appOrderSaidAgent(order string) string { return appOrderSaidOwner + order }
+
+// appOrderSaidMu holds a sync and a dismissal apart, so a sync that read the
+// dismissals just before one was kept cannot open the dismissed line again.
+var appOrderSaidMu sync.Mutex
 
 // appOrderSaidRuns is how far back an order's history is read for the line
 // it last said: a watch's quiet looks since then do not take it back.
@@ -66,7 +75,9 @@ func orderLastSaid(store *automation.Store, a automation.Automation) (automation
 func (b *appBackend) appOrderSaidItem(a automation.Automation, run automation.Run) appwire.InboxItem {
 	ask := appwire.Ask{
 		ID: appOrderSaidPrefix + strconv.FormatInt(run.ID, 10), Agent: appOrderSaidAgent(a.ID), Kind: appwire.AskQuestion,
-		Title:   redact.Secrets(strings.TrimSpace(firstNonBlank(run.Line, a.Action.Say))),
+		Title: redact.Secrets(strings.TrimSpace(firstNonEmptyString(run.Line, a.Action.Say))),
+		// A watch's account of what it saw: the judgment and the look.
+		Detail:  redact.Secrets(strings.TrimSpace(run.Detail)),
 		Subject: &appwire.AskSubject{Kind: appwire.SubjectAutomation, Ref: a.ID},
 		Asked:   run.Finished,
 	}
@@ -85,15 +96,6 @@ func (b *appBackend) appOrderSaidItem(a automation.Automation, run automation.Ru
 	}
 }
 
-func firstNonBlank(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // syncOrderSaidInbox opens the latest said line of every order that has one
 // not yet dismissed, and moves a line an order no longer says (a newer line
 // replaced it, or the order is gone) to done.
@@ -103,6 +105,8 @@ func (b *appBackend) syncOrderSaidInbox() {
 	if in == nil || err != nil {
 		return
 	}
+	appOrderSaidMu.Lock()
+	defer appOrderSaidMu.Unlock()
 	all, err := store.List()
 	if err != nil {
 		return
@@ -140,7 +144,7 @@ func (b *appBackend) syncOrderSaidInbox() {
 			added = append(added, item)
 		}
 		for id := range in.items {
-			if strings.HasPrefix(id, "order:") {
+			if strings.HasPrefix(id, appOrderSaidOwner) {
 				if _, ok := wanted[id]; !ok {
 					gone = append(gone, id)
 				}
@@ -161,11 +165,13 @@ func (b *appBackend) syncOrderSaidInbox() {
 // dismissOrderSaid keeps the dismissal of an order's said line in the app's
 // file and moves the line to done.
 func (b *appBackend) dismissOrderSaid(id, agent, ask string) error {
-	order, okOrder := strings.CutPrefix(agent, "order:")
+	order, okOrder := strings.CutPrefix(agent, appOrderSaidOwner)
 	run, err := strconv.ParseInt(strings.TrimPrefix(ask, appOrderSaidPrefix), 10, 64)
 	if !okOrder || err != nil {
 		return appwire.Errorf(appwire.CodeNotFound, "the Inbox item %s is no longer waiting", id)
 	}
+	appOrderSaidMu.Lock()
+	defer appOrderSaidMu.Unlock()
 	if b.state != nil {
 		if err := b.state.write(func(f *appStateFile) error {
 			if f.OrderSaidDismissed == nil {
