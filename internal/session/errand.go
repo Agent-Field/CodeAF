@@ -456,7 +456,7 @@ const errandContinuations = 3
 var errandStall = ErrandStall
 
 // errErrandStalled is the cause a stalled call is cancelled with.
-var errErrandStalled = errors.New("errand stalled")
+var errErrandStalled = stopFor(StopByErrandStall)
 
 // errandAttempt is one model call of the errand, its cost booked under the
 // caller's purpose and added to answer. A call that stalls is asked once more;
@@ -476,15 +476,18 @@ func (a *Agent) errandAttempt(ctx context.Context, ask ErrandAsk, pick errandPic
 // errandCall makes one request under a stall watch: any sign of progress the
 // provider reports keeps it alive, and a stream still writing is never cut.
 func (a *Agent) errandCall(ctx context.Context, ask ErrandAsk, pick errandPick, messages []ai.Message, options []ai.Option, answer *ErrandAnswer) (*ai.Response, string, error, bool) {
-	callCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	callCtx, cancelAttempt := context.WithCancelCause(ctx)
+	// Releasing the attempt's context after it returns leaves the errand's
+	// context live for a continuation, repair or retry.
+	defer cancelAttempt(nil)
 	var last atomic.Int64
 	last.Store(time.Now().UnixNano())
-	callCtx = provider.WithCallProgress(callCtx, func(provider.CallProgress) { last.Store(time.Now().UnixNano()) })
+	callCtx = watchCallProgress(callCtx, func() { last.Store(time.Now().UnixNano()) })
 	done := make(chan struct{})
 	defer close(done)
+	stall := errandStall
 	go func() {
-		tick := time.NewTicker(min(errandStall/8, time.Second))
+		tick := time.NewTicker(min(stall/8, time.Second))
 		defer tick.Stop()
 		for {
 			select {
@@ -493,8 +496,8 @@ func (a *Agent) errandCall(ctx context.Context, ask ErrandAsk, pick errandPick, 
 			case <-callCtx.Done():
 				return
 			case <-tick.C:
-				if time.Since(time.Unix(0, last.Load())) >= errandStall {
-					cancel(errErrandStalled)
+				if time.Since(time.Unix(0, last.Load())) >= stall {
+					cancelAttempt(errErrandStalled)
 					return
 				}
 			}

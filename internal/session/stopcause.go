@@ -66,6 +66,8 @@ const (
 	StopByWorkStopped StopDoor = "work stopped"
 	// StopByTimeLimit is the conversation wall ending its owned work.
 	StopByTimeLimit StopDoor = "conversation time limit"
+	// StopByErrandStall ends one errand attempt after progress goes quiet.
+	StopByErrandStall StopDoor = "errand stalled"
 	// StopByRetired is a hosted session let go of for want of anybody attached
 	// to it (internal/remote).
 	StopByRetired StopDoor = "session retired"

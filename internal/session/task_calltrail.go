@@ -142,12 +142,28 @@ func (a *Agent) trailCalls(node *TaskNode, base TaskPhaseNotice, role roles.Role
 	return t
 }
 
+type callTrailKey struct{}
+
 // watching is ctx with this trail listening to every request made under it.
 func (t *callTrail) watching(ctx context.Context) context.Context {
 	if t == nil {
 		return ctx
 	}
-	return provider.WithCallProgress(ctx, t.heard)
+	return watchCallProgress(context.WithValue(ctx, callTrailKey{}, t), nil)
+}
+
+// watchCallProgress lets a stall timer hear the same progress as the node's
+// trail. A detached errand can use the timer without creating a node record.
+func watchCallProgress(ctx context.Context, activity func()) context.Context {
+	trail, _ := ctx.Value(callTrailKey{}).(*callTrail)
+	return provider.WithCallProgress(ctx, func(progress provider.CallProgress) {
+		if activity != nil {
+			activity()
+		}
+		if trail != nil {
+			trail.heard(progress)
+		}
+	})
 }
 
 // heard is the provider's watcher. It queues and it nudges, and that is all it

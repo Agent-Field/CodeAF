@@ -2,11 +2,16 @@ package session
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
 // OWNER NOTE N3: a person never thinks about tokens. An errand gets the
@@ -141,5 +146,49 @@ func TestAStalledErrandIsRetriedOnceThenSaysDeadline(t *testing.T) {
 	got, err = a.RunErrand(t.Context(), errandAsk("stall_twice"))
 	if err != nil || got.Reason != ErrandDeadline || c.calls.Load() != 2 {
 		t.Fatalf("two stalls: %+v err=%v calls=%d", got, err, c.calls.Load())
+	}
+}
+
+func TestAStreamingErrandKeepsItsNodeTrailAndDoesNotStall(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !answersChatOnly(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flush := w.(http.Flusher)
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for range 8 {
+			_, _ = io.WriteString(w, "data: "+`{"choices":[{"index":0,"delta":{"reasoning":"thinking "}}]}`+"\n\n")
+			flush.Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+		_, _ = io.WriteString(w, "data: "+`{"choices":[{"index":0,"delta":{"content":"{\"ok\":true}"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	client, err := provider.NewClient(provider.Config{
+		APIKey: "test-key", BaseURL: server.URL, Model: "test/model", HTTPClient: server.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nest := newDivideNestOn(t, wideBrief, 0, client, nil)
+	trail := nest.node.trailCalls(nest.parent, TaskPhaseNotice{Phase: TaskPhaseSizing}, roles.RoleTitle)
+	defer func(was time.Duration) { errandStall = was }(errandStall)
+	errandStall = 500 * time.Millisecond
+
+	got, err := nest.node.RunErrand(trail.watching(t.Context()), errandAsk("stream_progress"))
+	trail.end()
+	if err != nil || got.Reason != "" || got.Text != `{"ok":true}` {
+		t.Fatalf("streaming errand: %+v err=%v", got, err)
+	}
+	flights := flightsIn(t, nest.journal)
+	if len(flights) != 2 || flights[0].Phase != string(provider.CallStarted) ||
+		flights[1].End != string(provider.CallEndAnswered) || flights[1].Reasoning == 0 {
+		t.Fatalf("node trail = %+v, want one request with its reasoning and answer", flights)
 	}
 }
