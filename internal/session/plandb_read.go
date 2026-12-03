@@ -6,12 +6,26 @@ import (
 	"github.com/Agent-Field/codeaf/internal/plandb"
 )
 
-// planTaskRead shares handles and trajectory projections within one listing.
+// planTaskRead shares handles and their read results within one listing.
 // Its caller owns the plan gate and closes the handles after both projections.
 type planTaskRead struct {
 	stores       []*plandb.Store
 	plan         *planState
+	tasksByStore map[*plandb.Store]runTaskIndex
 	trajectories map[string]*planTrajectoryRead
+}
+
+// runTasks indexes each store once because every row needs only its own run.
+func (r *planTaskRead) runTasks(store *plandb.Store, root string) []*plandb.Task {
+	index, ok := r.tasksByStore[store]
+	if !ok {
+		index = indexRunTasks(store.Tasks())
+		if r.tasksByStore == nil {
+			r.tasksByStore = make(map[*plandb.Store]runTaskIndex)
+		}
+		r.tasksByStore[store] = index
+	}
+	return index.tasks(root)
 }
 
 // trajectory reads each path once. App run rows are projected before plan rows,
