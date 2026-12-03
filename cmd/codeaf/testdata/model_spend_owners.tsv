@@ -21,6 +21,7 @@ cmd/codeaf/factory_workstream_agent.go:factoryCrewAdvice:CompleteWithMessages	ow
 cmd/codeaf/image.go:runImage:GenerateImage	exception: untraced image and media transport
 cmd/codeaf/poolrecord.go:poolJudgeAsk:CompleteWithMessages	exception: pool judge
 cmd/codeaf/subharness_env.go:headlessEnv.AI:CompleteWithMessages	exception: untraced execution helpers
+internal/afibrain/triage/provider.go:ProviderCompleter.Complete:CompleteWithMessages	owner: Afi brain daily model budget (triage.Budget.Reserve before the call, settled at the confirmed cost) under a per-call strict QuoteBudget
 internal/exec/document.go:Toolbox.parseDocument:ParseDocument	exception: untraced execution helpers
 internal/exec/linear.go:Linear.complete:CompleteWithMessages	exception: untraced execution helpers
 internal/exec/media.go:Toolbox.generateImage:GenerateImage	exception: untraced image and media transport

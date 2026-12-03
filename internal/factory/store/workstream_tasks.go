@@ -510,3 +510,39 @@ func (w TaskWrite) Reveal(ws, id string) error {
 	_, err := w.tx.Exec(`DELETE FROM task_deletions WHERE ws=? AND id=?`, ws, id)
 	return err
 }
+
+// TaskActivitySinceRead counts recorded messages and identifies files produced
+// after the person's last task-thread read. Callers still check file access.
+func (st *Store) TaskActivitySinceRead(ws, task, person string) (messages int, files []string, known bool, err error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, nil, false, err
+	}
+	rows, err := db.Query(`SELECT coalesce(json_extract(e.doc, '$.kind'), ''), coalesce(json_extract(e.doc, '$.file'), '')
+		FROM task_reads r LEFT JOIN task_events e ON e.ws = r.ws AND e.task = r.task AND e.seq > r.seq
+		AND json_extract(e.doc, '$.kind') IN (?, ?, ?, ?)
+		WHERE r.ws = ? AND r.task = ? AND r.person = ?
+		GROUP BY json_extract(e.doc, '$.kind'), CASE WHEN json_extract(e.doc, '$.kind') = ? THEN json_extract(e.doc, '$.file') ELSE e.seq END`,
+		factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventRequestNote, factory.TaskEventMade,
+		ws, task, factory.NormalizeHandle(person), factory.TaskEventMade)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, file string
+		if err := rows.Scan(&kind, &file); err != nil {
+			return 0, nil, false, err
+		}
+		known = true
+		switch kind {
+		case factory.TaskEventComment, factory.TaskEventPosted, factory.TaskEventRequestNote:
+			messages++
+		case factory.TaskEventMade:
+			if file != "" {
+				files = append(files, file)
+			}
+		}
+	}
+	return messages, files, known, rows.Err()
+}

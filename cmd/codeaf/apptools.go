@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -300,6 +301,9 @@ func (b *appBackend) rowLocked(agent string, c *appCall) appwire.TurnTool {
 	}
 	row := appwire.TurnTool{RunID: c.run, Agent: agent, Turn: c.turn, Call: c.id, Name: c.tool, Title: c.title, Phase: phase, OK: c.ok, Summary: c.summary, Detail: c.detail}
 	row.ToolFacts = c.factsLocked()
+	if c.ended && c.ok != nil && *c.ok && !c.facts.Refused && !c.facts.RejectedBeforeRun {
+		row.Causes = afiresult.CausesOf(c.tool, json.RawMessage(c.args))
+	}
 	return row
 }
 

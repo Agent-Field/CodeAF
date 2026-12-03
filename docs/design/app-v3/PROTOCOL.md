@@ -2094,6 +2094,19 @@ and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
 
+Hello `afi_result_anchors` says Afi's results carry their causes. A cause id
+is `mail:<message id>`, `calendar:<event id>`, `slack:<channel>/<ts>`,
+`job:<factory>/<number>` or `run:<automation id>/<run id>`. A `turn.tool` end
+of a successful call adds `causes`, the items its arguments acted on. An
+answer or update entry's `text` has the model's `[[cause: …]]` markers
+removed, and `anchors` (`{at, causes}`, `at` a UTF-16 offset in `text` where
+the caused sentence ends) says where they stood; streamed `turn.delta` text
+never carries a marker. An `orders.list` / `orders.runs` run's `detail` and
+`line` have markers removed, with `anchors` on `detail`, and `results`
+(`{call, action, title?, causes}`) lists the run's successful calls that could
+change something, read from the run's own conversation. An organization
+`TurnEffect` may carry `causes` and `action`.
+
 Hello `afi_order_pause_runs` adds `pause_after_runs` (0 to 100, 0 or absent
 is off) to the preferences. A standing order Afi wrote (`words_by: "afi"`)
 follows its author's value in its workstream: before a run would be made, if

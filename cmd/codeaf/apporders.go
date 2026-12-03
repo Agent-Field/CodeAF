@@ -23,11 +23,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -192,8 +195,12 @@ func orderAsking(runs []automation.Run) map[string]automation.Run {
 // orderRunView is one run as an order's row says it.
 func orderRunView(run automation.Run) appwire.OrderRun {
 	v := appwire.OrderRun{ID: run.ID, DueAt: run.Due, Late: run.Why == automation.WhyLate, Line: run.Line, USD: run.USD, Transcript: run.Transcript}
+	// The run's words reach the desk without cause markers; where each
+	// caused sentence ends rides beside them as anchors.
+	v.Line, _ = afiresult.ParseAnchors(v.Line)
 	if run.Outcome == automation.OutcomeDone && run.ConversationID != "" {
-		v.Detail, v.ConversationID = run.Detail, run.ConversationID
+		v.ConversationID = run.ConversationID
+		v.Detail, v.Anchors = afiresult.ParseAnchors(run.Detail)
 	}
 	if !run.Started.IsZero() {
 		at := run.Started
@@ -253,6 +260,7 @@ func (b *appBackend) Orders(agent string) ([]appwire.Order, error) {
 		// orderView: the order watcher builds that view every few seconds.
 		if view.LastRun != nil {
 			briefReferences(a, view.LastRun)
+			b.runResults(a, view.LastRun)
 		}
 		out = append(out, view)
 	}
@@ -274,6 +282,7 @@ func (b *appBackend) OrderRuns(id string, limit int) ([]appwire.OrderRun, error)
 	for _, run := range runs {
 		v := orderRunView(run)
 		briefReferences(a, &v)
+		b.runResults(a, &v)
 		out = append(out, v)
 	}
 	return out, nil
@@ -297,6 +306,99 @@ func briefReferences(a automation.Automation, v *appwire.OrderRun) {
 	for _, ref := range refs {
 		v.References = append(v.References, appwire.OrderRunReference{Kind: "task", ID: ref.ID, Title: ref.Title, State: ref.State})
 	}
+}
+
+// orderRunResultsMost bounds the results one run carries.
+const orderRunResultsMost = 64
+
+// runResults lists the acting calls a finished run made, read from the run's
+// own saved conversation on orders.list and orders.runs only. A run whose
+// conversation is not in its own folder of the store gets none.
+func (b *appBackend) runResults(a automation.Automation, v *appwire.OrderRun) {
+	if v.Result == "" {
+		return
+	}
+	var journal string
+	if v.ConversationID != "" {
+		row, err := b.findOrderBrief(v.ConversationID, v.ID)
+		if err != nil {
+			return
+		}
+		journal = row.Transcript
+	} else if journal = b.orderRunJournal(a.ID, v.ID, v.Transcript); journal == "" {
+		return
+	}
+	record := session.ReadTranscript(journal)
+	items := record.Earlier
+	if record.Floor >= 0 && record.Floor <= len(record.Entries) {
+		items = append(append([]session.DisplayEntry(nil), items...), record.Entries[record.Floor:]...)
+	}
+	v.Results = orderRunResults(items)
+}
+
+// orderRunJournal is the journal of a run of work kept in that run's own
+// folder of the store, or "" when the saved folder is anywhere else.
+func (b *appBackend) orderRunJournal(order string, run int64, saved string) string {
+	store, err := b.ordersOf()
+	if err != nil || saved == "" || !orderFolderName(order) {
+		return ""
+	}
+	rel := filepath.Join("runs", order, strconv.FormatInt(run, 10))
+	if filepath.Clean(saved) != filepath.Join(store.Root(), rel) {
+		return ""
+	}
+	root, err := filepath.EvalSymlinks(store.Root())
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(root, rel)
+	if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
+		return ""
+	}
+	journal := (session.Place{Dir: dir}).Transcript()
+	if real, err := filepath.EvalSymlinks(journal); err != nil || real != journal {
+		return ""
+	}
+	if info, err := os.Stat(journal); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return journal
+}
+
+// orderRunResults is each call in items that ran, succeeded and could change
+// something, with the source items its arguments name.
+func orderRunResults(items []session.DisplayEntry) []appwire.OrderRunResult {
+	var out []appwire.OrderRunResult
+	for _, item := range items {
+		if len(out) >= orderRunResultsMost {
+			break
+		}
+		if item.Role != "tool" || item.CallID == "" || !item.Answered || !afiresult.Acting(item.Tool) {
+			continue
+		}
+		flags := item.ToolResult
+		if flags.RejectedBeforeRun() || flags.Refused() || flags.HarnessMade() || appResultFailed(item.Output) {
+			continue
+		}
+		causes := afiresult.CausesOf(item.Tool, json.RawMessage(item.Args))
+		if causes == nil {
+			causes = []string{}
+		}
+		out = append(out, appwire.OrderRunResult{Call: item.CallID, Action: item.Tool, Title: appChatToolTitle(item.Tool, item.Args, item.Hint), Causes: causes})
+	}
+	return out
+}
+
+// appResultFailed reads a saved call's result as a failure when it opens by
+// saying so; the record keeps no separate failure mark.
+func appResultFailed(output string) bool {
+	head := strings.ToLower(strings.TrimSpace(output))
+	for _, word := range []string{"error", "failed", "denied", "refused"} {
+		if strings.HasPrefix(head, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // sayOrder reads an order back and says it as order.changed.
