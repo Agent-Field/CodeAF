@@ -85,28 +85,30 @@ func (r *Runner) DailySummary(ctx context.Context, scope ab.Scope, at time.Time)
 	if err != nil {
 		return s, err
 	}
-	s.Violations += max(0, pings-policy.MaxPingsPerDay)
+	s.Violations += max(0, max(pings, s.WouldPing)-policy.MaxPingsPerDay)
 	asks, err := st.OpenAsks(ctx, scope)
 	if err != nil {
 		return s, err
 	}
 	for _, a := range asks {
-		if a.ShownCount > 2 {
-			s.Violations++ // a nag
+		// A nag: an Ask shown more than twice, counted on the day it was
+		// shown again.
+		if a.ShownCount > 2 && a.LastShownAt != nil && !a.LastShownAt.Before(start) && !a.LastShownAt.After(at) {
+			s.Violations++
 		}
 	}
-	said, err := r.saidOn(ctx, scope, start, at)
+	spoken, err := r.saidOn(ctx, scope, start, at)
 	if err != nil {
 		return s, err
 	}
-	for _, x := range said {
+	for _, x := range spoken {
 		pc, err := proseAsOf(ctx, st, scope, x.threadID, x.at)
 		if err != nil {
 			return s, err
 		}
 		leaked := false
 		for _, v := range pc.Superseded {
-			if strings.Contains(x.text, v) {
+			if containsValue(x.text, v) {
 				leaked = true
 				break
 			}
@@ -116,6 +118,36 @@ func (r *Runner) DailySummary(ctx context.Context, scope ab.Scope, at time.Time)
 		}
 	}
 	return s, nil
+}
+
+// containsValue reports v in text as a whole value: not inside a longer
+// word or number ("1" is not in "10", "Mon" is not in "Monday").
+func containsValue(text, v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], v)
+		if j < 0 {
+			return false
+		}
+		j += i
+		end := j + len(v)
+		if !wordRune(text, j-1) && !wordRune(text, end) {
+			return true
+		}
+		i = j + 1
+	}
+}
+
+// wordRune reports a letter or digit byte at i (false out of range).
+func wordRune(s string, i int) bool {
+	if i < 0 || i >= len(s) {
+		return false
+	}
+	c := s[i]
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // said is one thing Afi said on a thread.

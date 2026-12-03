@@ -83,3 +83,20 @@ func TestShadowDailySummaryCountsWithoutContent(t *testing.T) {
 		}
 	}
 }
+
+// A SUPERSEDED VALUE COUNTS AS SPOKEN ONLY WHOLE.
+func TestContainsValueIsWholeValue(t *testing.T) {
+	for _, c := range []struct {
+		text, v string
+		want    bool
+	}{
+		{"Return is AC342 at 6:05 pm.", "AC342", true},
+		{"Gate 10 opens soon.", "1", false},
+		{"See you Monday.", "Mon", false},
+		{"Moved to Mon 30 Nov.", "Mon 30 Nov", true},
+	} {
+		if got := containsValue(c.text, c.v); got != c.want {
+			t.Errorf("containsValue(%q, %q) = %v", c.text, c.v, got)
+		}
+	}
+}

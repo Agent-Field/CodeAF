@@ -70,9 +70,7 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 			return nil, nil
 		}
 		if d.OnClose != nil {
-			d.OnClose(rp.Close)
-		} else {
-			defer rp.Close()
+			d.OnClose(rp.Close) // the cassette stays open while the runner steps
 		}
 		deps.Sources, deps.Completer = rp.Sources, rp.Completer
 	}
@@ -101,11 +99,33 @@ func wireAfiAgents(d AfiDeps) wire.AgentJobs {
 	}
 	jobs := agentjob.New(agentjob.Deps{Store: d.Store, Automations: d.Orders, Completer: d.Completer, Connected: d.Connected,
 		Now: d.Now, Workspace: home.Dir(), Zone: session.LocalZone()})
+	// Close unsubscribes, then waits for runs already being recorded, so
+	// none reaches the store after it closes.
+	var (
+		mu       sync.Mutex
+		inFlight sync.WaitGroup
+		closed   bool
+	)
 	stop := automation.OnRunDone(func(r automation.Run) {
-		guard.Go("app/afi-agent-run", func() { _, _ = jobs.OnRun(context.Background(), r) })
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return
+		}
+		inFlight.Add(1)
+		guard.Go("app/afi-agent-run", func() {
+			defer inFlight.Done()
+			_, _ = jobs.OnRun(context.Background(), r)
+		})
 	})
 	if d.OnClose != nil {
-		d.OnClose(stop)
+		d.OnClose(func() {
+			stop()
+			mu.Lock()
+			closed = true
+			mu.Unlock()
+			inFlight.Wait()
+		})
 	}
 	return jobs
 }
@@ -131,10 +151,13 @@ type afiShadowRunner struct {
 }
 
 func (s *afiShadowRunner) Step(ctx context.Context, scope ab.Scope, now time.Time) (wire.StepResult, error) {
-	res, err := s.Runner.Step(ctx, scope, now)
-	if err != nil {
-		return res, err
-	}
+	s.logDay(ctx, scope, now)
+	return s.Runner.Step(ctx, scope, now)
+}
+
+// logDay writes the finished day's line on the first step of a new day,
+// before that step changes anything, so the line holds that day's state.
+func (s *afiShadowRunner) logDay(ctx context.Context, scope ab.Scope, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.read {
@@ -147,25 +170,24 @@ func (s *afiShadowRunner) Step(ctx context.Context, scope ab.Scope, now time.Tim
 	local := now.In(loc)
 	dayEnd := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).Add(-time.Nanosecond)
 	yesterday := dayEnd.Format("2006-01-02")
-	if s.logged != "" && yesterday <= s.logged {
-		return res, nil
-	}
-	if s.logged == "" {
+	switch {
+	case s.logged != "" && yesterday <= s.logged:
+		return
+	case s.logged == "":
 		// A fresh log starts with the first day the brain ran in shadow:
 		// today's line is written tomorrow.
 		s.logged = yesterday
-		return res, nil
+		return
 	}
 	sum, err := s.DailySummary(ctx, scope, dayEnd)
 	if err != nil {
-		return res, nil // the step itself succeeded; the line is retried next step
+		return // retried on the next step
 	}
 	if err := afirun.AppendShadowLog(s.path, sum); err != nil {
 		log.Printf("afi brain: shadow: the day's line could not be written")
-		return res, nil
+		return
 	}
 	s.logged = yesterday
-	return res, nil
 }
 
 // lastShadowDay is the day of shadow.log's last line, or "".
