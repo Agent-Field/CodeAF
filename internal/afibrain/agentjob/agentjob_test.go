@@ -244,6 +244,13 @@ func TestDraftValidatesWhatTheModelProposed(t *testing.T) {
 					t.Fatalf("mayAlone %v, %v; want [archive]", d.MayAlone, err)
 				}
 			}},
+		{"a grant word does not grant an action the sentence never names", "post AI news automatically each day",
+			`{"name":"news","job":"post","summary":"AI news each day","sources":[],"schedule":"0 8 * * *","mayAlone":["post_reply","a","auto"],"budgetUsd":1}`,
+			func(t *testing.T, d wire.Draft, err error) {
+				if err != nil || len(d.MayAlone) != 0 {
+					t.Fatalf("mayAlone %v, %v; want none", d.MayAlone, err)
+				}
+			}},
 		{"a schedule the clock cannot read is refused", newsSentence,
 			`{"name":"news","job":"post","summary":"AI news","sources":[],"schedule":"weekdays at 8","mayAlone":[],"budgetUsd":1}`,
 			func(t *testing.T, d wire.Draft, err error) {

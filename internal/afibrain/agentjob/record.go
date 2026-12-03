@@ -38,7 +38,7 @@ type RunItem struct {
 
 // RunOutput is what one run of an agent's Automation produced.
 type RunOutput struct {
-	At     time.Time `json:"at"`
+	At     time.Time `json:"at,omitzero"`
 	Items  []RunItem `json:"items"`
 	Digest bool      `json:"digest"`
 }
@@ -161,7 +161,7 @@ func (j *Jobs) digest(ctx context.Context, svc *topics.Service, scope ab.Scope, 
 	if n == 1 {
 		count = "1 item"
 	}
-	applied, err := svc.Apply(ctx, scope, topics.Update{Key: base + ":digest:" + at.UTC().Format("2006-01-02T15:04"),
+	applied, err := svc.Apply(ctx, scope, topics.Update{Key: base + ":digest:" + at.UTC().Format("2006-01-02T15:04:05"),
 		Title: title, Kind: ab.KindGeneric, Channel: ch.ID, At: at,
 		Facts: []store.FactInput{{Slot: "status", Value: count}}})
 	if err != nil {
@@ -209,14 +209,17 @@ func (j *Jobs) OnRun(ctx context.Context, run automation.Run) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	detail := run.Detail
-	start, end := strings.Index(detail, "{"), strings.LastIndex(detail, "}")
-	if start < 0 || end <= start {
-		return nil, errors.New("afibrain: the run reported no items")
-	}
 	var out RunOutput
-	if err := json.Unmarshal([]byte(detail[start:end+1]), &out); err != nil {
-		return nil, fmt.Errorf("afibrain: the run's items did not read: %w", err)
+	detail := strings.TrimSpace(run.Detail)
+	if err := json.Unmarshal([]byte(detail), &out); err != nil {
+		// The report may wrap its JSON in a sentence.
+		start, end := strings.Index(detail, "{"), strings.LastIndex(detail, "}")
+		if start < 0 || end <= start {
+			return nil, errors.New("afibrain: the run reported no items")
+		}
+		if err := json.Unmarshal([]byte(detail[start:end+1]), &out); err != nil {
+			return nil, fmt.Errorf("afibrain: the run's items did not read: %w", err)
+		}
 	}
 	out.At = run.Finished
 	return j.RecordRun(ctx, ab.ScopePersonal, ch.ID, out)

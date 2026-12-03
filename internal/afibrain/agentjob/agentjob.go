@@ -1,18 +1,18 @@
 // Package agentjob makes agent channels (AFI-ARCHITECTURE §1, "+ New
 // channel"): one sentence becomes a drafted AgentJob, the person's yes makes
-// a collection Topic (Origin agent) backed by a REAL Automation, each run of
+// a collection Topic (Origin agent) backed by a real Automation, each run of
 // that Automation writes threads into the channel, and a message in the
 // channel steers the job.
 //
-// THE AUTOMATION IS THE ENGINE'S OWN. It is made through the same store, with
-// the same admission law, as every other door: Trust asks_first (every run
+// The Automation is made through the same store, with the same admission
+// law, as every other door: Trust asks_first (every run
 // waits for the person's go until the ladder says otherwise), a per-run limit
 // derived from the monthly budget, and run history. Nothing here loosens a
 // rule: a steer that would raise the budget past the cap or let the job act
 // alone is refused with ErrNeedsApproval, and trust only moves through the
 // automation store's own ladder.
 //
-// THE LINK BETWEEN THE TWO. The channel's Rule.Agent.AutomationID names the
+// How the two are linked: the channel's Rule.Agent.AutomationID names the
 // Automation; the Automation's ID is "afi-" plus a random part and the
 // channel's Key is "agent:" plus that ID, so ChannelOf finds the channel of
 // any run (store.LatestByKey). The Automation's own Look.Args (watch) and
@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,8 +40,9 @@ import (
 const (
 	DefaultBudgetUSD = 2.0
 	MaxBudgetUSD     = 10.0
-	// minPerRunUSD is the smallest per-run limit a budget is split into.
-	minPerRunUSD = 0.001
+	// minPerRunUSD is the smallest per-run limit (a zero limit reads as the
+	// automation default, so the split never rounds to it).
+	minPerRunUSD = 0.000001
 )
 
 // DefaultWatchEvery is how often a watch looks when the sentence says nothing.
@@ -156,16 +158,14 @@ type proposal struct {
 // sentence grants it. It never consults the model.
 func (j *Jobs) check(ctx context.Context, job ab.AgentJob) (ab.AgentJob, error) {
 	job.Job = strings.ToLower(strings.TrimSpace(job.Job))
-	switch job.Job {
-	case ab.JobWatch, ab.JobPost, ab.JobWork:
-	default:
-		return job, fmt.Errorf("afibrain: a job is watch, post or work, not %q", job.Job)
+	if !slices.Contains(jobs, job.Job) {
+		return job, fmt.Errorf("afibrain: a job is %s, not %q", strings.Join(jobs, ", "), job.Job)
 	}
 	job.Summary = oneLine(job.Summary)
 	if job.Summary == "" {
 		return job, errors.New("afibrain: a job needs a one-line summary")
 	}
-	job.Sources, job.Missing = splitConnected(append(append([]string(nil), job.Sources...), job.Missing...), j.d.Connected(ctx))
+	job.Sources, job.Missing = j.sources(ctx, job)
 	job.Schedule = strings.TrimSpace(job.Schedule)
 	if job.Schedule == "" && job.Job == ab.JobWatch {
 		job.Schedule = DefaultWatchEvery
@@ -242,9 +242,10 @@ var grantPhrases = []string{"without asking", "without checking", "don't ask", "
 	"on its own", "on your own", "by yourself", "automatically", "go ahead and"}
 
 // granted reports whether the sentence explicitly lets the job take action
-// alone: it says so in words and names the action's verb.
+// alone: it says so in words, and it says every word of the action
+// ("archive" for archive, "reply" and "mail" for reply_mail).
 func granted(sentence, action string) bool {
-	low := " " + strings.ToLower(sentence) + " "
+	low := strings.ToLower(sentence)
 	ok := false
 	for _, p := range grantPhrases {
 		if strings.Contains(low, p) {
@@ -252,20 +253,42 @@ func granted(sentence, action string) bool {
 			break
 		}
 	}
-	if !ok {
+	tokens := letterWords(action)
+	if !ok || len(tokens) == 0 {
 		return false
 	}
-	verb := strings.FieldsFunc(strings.ToLower(action), func(r rune) bool { return r < 'a' || r > 'z' })
-	if len(verb) == 0 {
-		return false
-	}
-	words := strings.FieldsFunc(low, func(r rune) bool { return r < 'a' || r > 'z' })
-	for _, w := range words {
-		if strings.HasPrefix(w, verb[0]) {
-			return true
+	said := letterWords(low)
+	for _, tok := range tokens {
+		if len(tok) < 3 || !slices.ContainsFunc(said, func(w string) bool { return sameWord(w, tok) }) {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// sameWord reports whether w is a form of tok ("replies" of "reply",
+// "archiving" of "archive"): they share all of tok but its last two letters,
+// and at least four, and w adds at most a short ending.
+func sameWord(w, tok string) bool {
+	n := 0
+	for n < len(w) && n < len(tok) && w[n] == tok[n] {
+		n++
+	}
+	if n == len(tok) && n == len(w) {
+		return true
+	}
+	return n >= max(4, len(tok)-2) && len(w)-n <= 4
+}
+
+// letterWords splits lowercase text into its words of letters.
+func letterWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r < 'a' || r > 'z' })
+}
+
+// sources reads a job's sources against what is connected now: the
+// connected ones, and the rest as missing.
+func (j *Jobs) sources(ctx context.Context, job ab.AgentJob) (sources, missing []string) {
+	return splitConnected(append(append([]string(nil), job.Sources...), job.Missing...), j.d.Connected(ctx))
 }
 
 // splitConnected keeps the connected sources and lists the rest as missing.

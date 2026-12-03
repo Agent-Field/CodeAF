@@ -105,15 +105,23 @@ func brief(job ab.AgentJob, name, automationID string) string {
 	} else {
 		b.WriteString("It takes no action on anyone's behalf; it only reports.\n")
 	}
-	b.WriteString(`Report done with the detail as JSON: {"digest": bool, "items": [{"key", "title", "kind", "facts": {slot: value}, "summary"}]}.`)
+	b.WriteString("Report done with the detail as JSON shaped like: " + reportShape + ". Set digest to true for one digest of the run.")
 	b.WriteString("\nThe person asked: " + quoteData(job.Sentence))
 	return b.String()
 }
 
-// perRun splits a monthly budget over the runs a schedule makes in 30 days.
+// reportShape is an example of the RunOutput a run reports, from its own type.
+var reportShape = func() string {
+	b, _ := json.Marshal(RunOutput{Items: []RunItem{{Key: "a stable id", Title: "a short title", Kind: ab.KindGeneric,
+		Facts: map[string]string{"status": "one line"}, Summary: "one or two sentences"}}})
+	return string(b)
+}()
+
+// perRun splits a monthly budget over the runs a schedule makes in the
+// longest month, so the runs of any month together stay within it.
 func perRun(s automation.Schedule, budget float64, now time.Time) float64 {
 	n := 0
-	at, end := now, now.Add(30*24*time.Hour)
+	at, end := now, now.Add(31*24*time.Hour)
 	for n < 50000 {
 		next, err := s.Next(at)
 		if err != nil || next.IsZero() || next.After(end) {
@@ -125,7 +133,7 @@ func perRun(s automation.Schedule, budget float64, now time.Time) float64 {
 	if n < 1 {
 		n = 1
 	}
-	usd := math.Floor(budget/float64(n)*1e4) / 1e4
+	usd := math.Floor(budget/float64(n)*1e6) / 1e6
 	if usd < minPerRunUSD {
 		usd = minPerRunUSD
 	}

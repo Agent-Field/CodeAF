@@ -25,7 +25,7 @@ func (j *Jobs) Header(ctx context.Context, scope ab.Scope, channelID string) (*w
 	}
 	h := &wire.AgentHeader{Job: job.Job, Summary: job.Summary, BudgetUSD: job.BudgetUSD,
 		Trust: string(automation.TrustAsksFirst)}
-	h.Sources, h.Missing = splitConnected(append(append([]string(nil), job.Sources...), job.Missing...), j.d.Connected(ctx))
+	h.Sources, h.Missing = j.sources(ctx, *job)
 	if h.Sources == nil {
 		h.Sources = []string{}
 	}
@@ -40,9 +40,9 @@ func (j *Jobs) Header(ctx context.Context, scope ab.Scope, channelID string) (*w
 		next := a.Next
 		h.NextRunAt = &next
 	}
-	h.Trust = string(automation.TrustTrusted)
-	if a.Trust != "" {
-		h.Trust = string(a.Trust)
+	h.Trust = string(a.Trust)
+	if a.Trusted() {
+		h.Trust = string(automation.TrustTrusted)
 	}
 	h.Approved = a.Approved
 	runs, err := j.d.Automations.Runs(a.ID, automation.KeepRuns)
