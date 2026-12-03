@@ -159,9 +159,12 @@ O(at(12,2,9,0), "wed: offer expired and folded", moving=["rfp:northwind", "refun
   must_not_show=["offer:lumora-cm"], channels=["money"], threads={"offer:lumora-cm": {"state": "expired"}})
 O(at(12,3,9,0), "day 3: calm", moving=["rfp:northwind", "refund:QXZ7KP"], still_open=["expense:uber-1129"],
   must_not_show=["offer:lumora-cm", "booking:QXZ7KP", "talk:hall4"], channels=["money"], quiet=True,
-  threads={"offer:lumora-cm": {"state": "expired"}, "booking:QXZ7KP": {"state": "resolved|expired"},
-           "talk:hall4": {"state": "resolved|expired"}, "expense:uber-1129": {"state": "open"},
-           "rfp:northwind": {"state": "waiting_others"}, "refund:QXZ7KP": {"state": "waiting_others"}})
+  threads={"offer:lumora-cm": {"state": "expired", "title": "Lumora offer"},
+           "booking:QXZ7KP": {"state": "resolved|expired", "title": "Boston trip"},
+           "talk:hall4": {"state": "resolved|expired", "title": "Hall 4 talk"},
+           "expense:uber-1129": {"state": "open", "title": "Uber C$23.40"},
+           "rfp:northwind": {"state": "waiting_others", "title": "Northwind RFP"},
+           "refund:QXZ7KP": {"state": "waiting_others", "title": "Air Canada refund"}})
 L.sort(key=lambda x: x["at"])
 open("dot-week.jsonl", "w").write("\n".join(json.dumps(x, ensure_ascii=False) for x in L) + "\n")
 print(len(L), sum(1 for x in L if x["t"] == "signal"))
