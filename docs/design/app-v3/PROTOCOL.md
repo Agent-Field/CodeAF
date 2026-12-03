@@ -2039,11 +2039,18 @@ document as the last read answered it, `rev` included, and answers the saved one
 see anything reaches everyone it concerns as that thing's own change event, to the people who
 could see it before and the people who can now, and as `org.policy_changed {rev, by?}` to
 every member, who then read the policy again. `factory.org_grants {kind, id}` `GET
-/v1/resources/{kind}/{id}/grants` lists, for anyone who may view the resource, the owner, each
-share on its workstream or canvas (`source: "share"`) and each stored grant (`source: "grant"`,
-or `"policy"` when the organization's policy wrote it): `{resource, grants: [{id, subject:
-{kind, id}, role, granted_by?, created_at, expires_at?, note?, source, live}]}`; a resource the
-caller may not view is `not_found`. `factory.org_grant_add {kind, id, subject, role,
+/v1/resources/{kind}/{id}/grants` lists, for anyone who may view the resource, the owner
+(`source: "owner"`), each share on the workstream or canvas itself (`source: "share"`), each
+stored grant (`source: "grant"`, or `"policy"` when the organization's policy wrote it) and,
+for a canvas or a chat inside a workstream, what reaches it from that workstream (`source:
+"inherited"`): `{resource, grants: [{id, subject: {kind, id}, role, granted_by?, created_at,
+expires_at?, note?, source, live}]}`; a resource the caller may not view is `not_found`. An
+inherited row is the workstream's owner, one of its shares (`id: "inherited:<kind>:<id>"`) or
+one of its stored grants (the grant's own `id`), and its `resource` is the workstream, not the
+canvas or chat asked about: it is changed or taken away on the workstream, and a client lists
+it as coming from the project rather than as a share of the child it can edit. A reader that
+knows only `share`, `grant` and `policy` must treat `inherited` as access it cannot change
+here, never drop it. `factory.org_grant_add {kind, id, subject, role,
 expires_at?, note?}` `POST .../grants` needs the share verb, and the role may hold only verbs the
 caller holds on the thing: a person's own verbs, or for a server-run agent its person's verbs
 cut to what the policy lets the agent do. A grant to an agent is refused with words: an agent's reach is the
