@@ -79,6 +79,9 @@ func (f *fakeGmail) server(t *testing.T) *httptest.Server {
 				http.Error(w, `{"error":{"code":404,"message":"Requested entity was not found."}}`, http.StatusNotFound)
 				return
 			}
+			if q.Get("labelId") != "INBOX" {
+				t.Errorf("history not limited to the inbox: %q", r.URL.RawQuery)
+			}
 			if q.Get("startHistoryId") != "500" {
 				t.Errorf("history from %q", q.Get("startHistoryId"))
 			}
@@ -168,6 +171,20 @@ func TestGmailHistoryPagesAndReplaysAreNotDuplicated(t *testing.T) {
 	}
 	if thread, _ := s.SignalsByThread(ctx, ab.ScopePersonal, "t1"); len(thread) != 2 {
 		t.Fatalf("thread t1 has %d signals", len(thread))
+	}
+}
+
+func TestGmailPageCapNeverSkipsUnreadHistory(t *testing.T) {
+	f := &fakeGmail{}
+	srv := f.server(t)
+	defer srv.Close()
+	g := &GmailSource{Client: srv.Client(), BaseURL: srv.URL, MaxHistoryPages: 1}
+	_, next, err := g.Poll(context.Background(), "500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next != "520" {
+		t.Fatalf("cursor after a capped poll = %q, want the last record read (520), not the mailbox head", next)
 	}
 }
 

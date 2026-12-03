@@ -68,7 +68,9 @@ func (c *CalendarSource) list(ctx context.Context, base url.Values) ([]ab.Signal
 	var out []ab.Signal
 	page := ""
 	for n := 0; n < maxCalendarPages; n++ {
-		q := url.Values{"singleEvents": {"true"}, "maxResults": {"250"}}
+		// Recurring series come as one event (not expanded): an endless
+		// series would otherwise keep a full sync from ever finishing.
+		q := url.Values{"maxResults": {"250"}}
 		for k, v := range base {
 			q[k] = v
 		}

@@ -21,14 +21,16 @@ const GmailBaseURL = "https://gmail.googleapis.com/gmail/v1"
 // FirstPollMessages is how many recent inbox messages the first poll reads.
 const FirstPollMessages = 50
 
-// maxHistoryPages bounds one incremental poll; the rest waits for the next.
-const maxHistoryPages = 20
+// DefaultHistoryPages bounds one incremental poll; the rest waits for the next.
+const DefaultHistoryPages = 20
 
 // GmailSource polls one mailbox. The cursor is a Gmail historyId.
 type GmailSource struct {
 	Client  *http.Client // the Google connection's client
 	BaseURL string       // GmailBaseURL when empty; tests point it at a fake
 	Owner   string       // the mailbox's address, copied onto each signal
+	// MaxHistoryPages bounds one poll (DefaultHistoryPages when zero).
+	MaxHistoryPages int
 }
 
 // Name is the source name.
@@ -89,19 +91,26 @@ func (g *GmailSource) full(ctx context.Context) ([]ab.Signal, string, error) {
 	return sigs, profile.HistoryID, nil
 }
 
-// history lists messages added since start, across pages, each id once. The
-// next cursor is the historyId of the last page read.
+// history lists inbox messages added since start, across pages, each id
+// once. When every page was read, the next cursor is the mailbox's historyId;
+// when the page cap stopped the poll early, it is the last record read, so the
+// unread pages come in the next poll rather than being skipped.
 func (g *GmailSource) history(ctx context.Context, start string) ([]string, string, error) {
 	var ids []string
 	seen := map[string]bool{}
-	next, page := start, ""
-	for n := 0; n < maxHistoryPages; n++ {
-		q := url.Values{"startHistoryId": {start}, "historyTypes": {"messageAdded"}}
+	pages := g.MaxHistoryPages
+	if pages <= 0 {
+		pages = DefaultHistoryPages
+	}
+	lastRecord, page := "", ""
+	for n := 0; n < pages; n++ {
+		q := url.Values{"startHistoryId": {start}, "historyTypes": {"messageAdded"}, "labelId": {"INBOX"}}
 		if page != "" {
 			q.Set("pageToken", page)
 		}
 		var resp struct {
 			History []struct {
+				ID            string `json:"id"`
 				MessagesAdded []struct {
 					Message struct {
 						ID string `json:"id"`
@@ -115,6 +124,9 @@ func (g *GmailSource) history(ctx context.Context, start string) ([]string, stri
 			return nil, "", err
 		}
 		for _, h := range resp.History {
+			if h.ID != "" {
+				lastRecord = h.ID
+			}
 			for _, added := range h.MessagesAdded {
 				if id := added.Message.ID; id != "" && !seen[id] {
 					seen[id] = true
@@ -122,15 +134,19 @@ func (g *GmailSource) history(ctx context.Context, start string) ([]string, stri
 				}
 			}
 		}
-		if resp.HistoryID != "" {
-			next = resp.HistoryID
-		}
 		if resp.NextPageToken == "" {
-			break
+			next := resp.HistoryID
+			if next == "" {
+				next = start
+			}
+			return ids, next, nil
 		}
 		page = resp.NextPageToken
 	}
-	return ids, next, nil
+	if lastRecord == "" {
+		lastRecord = start
+	}
+	return ids, lastRecord, nil
 }
 
 // fetch reads each message; one deleted since it was listed is skipped.

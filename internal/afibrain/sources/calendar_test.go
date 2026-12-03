@@ -29,6 +29,9 @@ func (f *fakeCalendar) server(t *testing.T) *httptest.Server {
 			return
 		}
 		q := r.URL.Query()
+		if q.Get("singleEvents") == "true" {
+			t.Error("sync expands recurring events; an endless series never finishes a full sync")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case q.Get("syncToken") == "stale":
