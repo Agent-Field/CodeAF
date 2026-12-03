@@ -1,0 +1,95 @@
+package appwire
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
+
+// ── THE ORGANIZATION'S FACTORY LEDGER ─────────────────────────────────────
+//
+//	factory.org_factory_spend      {connection, by?, window?} -> FactorySpend     GET /v1/factory/spend?by=&window=
+//	factory.org_factory_spend_job  {connection, job}          -> FactoryJobSpend  GET /v1/factory/spend/jobs/{job}
+//	factory.org_factory_spend_top  {connection, window?}      -> FactoryTopSpend  GET /v1/factory/spend/top?window=
+//
+// Factory model spend, kept apart from chat and My space spend
+// (docs/design/factory-metering-wire.md). The reads go with the signed-in
+// person's own organization access, so who sees what stays the server's rule:
+// the operator and administrators read every job (scope "all"), anyone else
+// only the jobs they started (scope "mine"). Someone else's job answers the
+// server's 404 "That job has no Factory spend.", the same as a job with none.
+
+// FeatureOrgFactorySpend is the hello word for the three ledger reads.
+const FeatureOrgFactorySpend = "org_factory_spend"
+
+type orgFactorySpendParams struct {
+	OrgConn
+	By     string `json:"by,omitempty"`
+	Window string `json:"window,omitempty"`
+}
+
+type orgFactorySpendJobParams struct {
+	OrgConn
+	Job int `json:"job"`
+}
+
+type orgFactorySpendTopParams struct {
+	OrgConn
+	Window string `json:"window,omitempty"`
+}
+
+func factorySpendWindow(w string) (string, error) {
+	switch w {
+	case "":
+		return "month", nil
+	case "month", "30d":
+		return w, nil
+	}
+	return "", Errorf(CodeBadParams, "window is month or 30d")
+}
+
+func withFactoryOrgSpendFeature(hello Hello, e Engine) Hello {
+	if _, err := factoryOrgOf(e, ""); err == nil {
+		hello = withFeature(hello, FeatureOrgFactorySpend)
+	}
+	return hello
+}
+
+func init() {
+	methods["factory.org_factory_spend"] = filled(orgMethod[orgFactorySpendParams, api.FactorySpend]("factory.org_factory_spend",
+		func(p orgFactorySpendParams) (OrgRequest, error) {
+			by := p.By
+			switch by {
+			case "":
+				by = "job"
+			case "job", "repo", "person", "team":
+			default:
+				return OrgRequest{}, Errorf(CodeBadParams, "by is job, repo, person or team")
+			}
+			window, err := factorySpendWindow(p.Window)
+			if err != nil {
+				return OrgRequest{}, err
+			}
+			q := url.Values{"by": {by}, "window": {window}}
+			return OrgRequest{Method: http.MethodGet, Path: "/v1/factory/spend?" + q.Encode()}, nil
+		}), func(s *api.FactorySpend) { s.Rows = nonNil(s.Rows) })
+	methods["factory.org_factory_spend_job"] = filled(orgMethod[orgFactorySpendJobParams, api.FactoryJobSpend]("factory.org_factory_spend_job",
+		func(p orgFactorySpendJobParams) (OrgRequest, error) {
+			if p.Job <= 0 {
+				return OrgRequest{}, Errorf(CodeBadParams, "job is a job number")
+			}
+			return OrgRequest{Method: http.MethodGet, Path: "/v1/factory/spend/jobs/" + strconv.Itoa(p.Job)}, nil
+		}), func(j *api.FactoryJobSpend) { j.Calls = nonNil(j.Calls) })
+	methods["factory.org_factory_spend_top"] = filled(orgMethod[orgFactorySpendTopParams, api.FactoryTopSpend]("factory.org_factory_spend_top",
+		func(p orgFactorySpendTopParams) (OrgRequest, error) {
+			window, err := factorySpendWindow(p.Window)
+			if err != nil {
+				return OrgRequest{}, err
+			}
+			return OrgRequest{Method: http.MethodGet, Path: "/v1/factory/spend/top?window=" + window}, nil
+		}), func(t *api.FactoryTopSpend) {
+		t.Jobs, t.Repos, t.People, t.Teams = nonNil(t.Jobs), nonNil(t.Repos), nonNil(t.People), nonNil(t.Teams)
+	})
+}

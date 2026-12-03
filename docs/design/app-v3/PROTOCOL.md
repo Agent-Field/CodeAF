@@ -882,6 +882,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
 | `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
+| `factory.org_factory_spend` | `in.orgFactorySpendParams` | `api.FactorySpend` |
+| `factory.org_factory_spend_job` | `in.orgFactorySpendJobParams` | `api.FactoryJobSpend` |
+| `factory.org_factory_spend_top` | `in.orgFactorySpendTopParams` | `api.FactoryTopSpend` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
 | `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
@@ -1700,6 +1703,15 @@ answers `driver` while someone holds it. `factory.org_workstream_spend {id, usd,
 job?, chat?}` `POST /v1/workstreams/{id}/spend` posts what the driver's agent spent,
 with `key` sent as `Idempotency-Key` so a retry counts once, and answers `{spend_usd,
 budget_usd}`; the server names the spender from the session.
+
+An engine whose hello carries `org_factory_spend` serves the organization's Factory
+ledger, kept apart from chat and My space spend (`docs/design/factory-metering-wire.md`):
+`factory.org_factory_spend {by?, window?}` `GET /v1/factory/spend` (`by` job|repo|person|team,
+default job; `window` month|30d, default month), `factory.org_factory_spend_job {job}`
+`GET /v1/factory/spend/jobs/{job}` and `factory.org_factory_spend_top {window?}`
+`GET /v1/factory/spend/top`. Each answer is the server's, passed through whole with its
+lists never null. They go with the signed-in person's own access: admins read `scope`
+`all`, anyone else `mine`, and someone else's job answers 404 "That job has no Factory spend."
 
 An engine whose hello carries `org_readiness` serves `factory.org_readiness
 {connection}`: `GET /v1/org/readiness`, the operator's one read of what the
