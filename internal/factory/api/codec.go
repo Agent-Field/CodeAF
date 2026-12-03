@@ -114,7 +114,6 @@ func ToSnapshot(q Queue, jobs []Job) factory.Snapshot {
 // Lost names the Go fields the wire does not carry, and why. The round-trip
 // test reads it, so a field is either carried or named here.
 var Lost = map[string]string{
-	"Claim.Check":                 "runner-local: only the run that ran the step reads it (factory.CarryAccepted, before it reports), and a report naming it would be refused whole by a factory older than the field",
 	"Claim.CannotShow":            "runner-local: only the run whose proof round reported it reads it, to ask the person at once (factory.ProofStall) instead of spending another round; the claim crosses as not proven, and its text crosses as needs_you.unshown_claims",
 	"JobContext.Markdown":         "attachment text is private to worker admission; ordinary job and queue reads carry only title and source",
 	"Item.Stall":                  "service-owned: the watchdog's record of a stalled wait and its manager turns; readers see the wait it becomes (wait.who you, action decide)",
