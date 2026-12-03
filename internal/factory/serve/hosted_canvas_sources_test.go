@@ -739,6 +739,9 @@ func TestAChatsOwnerWhoLostASourceStillManagesWhoItIsSharedWith(t *testing.T) {
 	if list := told("santosh", http.MethodGet, hostedSessionsPath, nil, http.StatusOK); strings.Contains(list, chat) {
 		t.Fatalf("the chat list, which carries titles, lists a chat its owner cannot open: %s", list)
 	}
+	if list := told("santosh", http.MethodGet, "/v1/workstreams/"+project.ID+"/chats", nil, http.StatusOK); strings.Contains(list, chat) {
+		t.Fatalf("the project's chat list, which carries titles, lists a chat its owner cannot open: %s", list)
+	}
 	// Sharing it further, filing it or copying it out is not managing it downward.
 	closed(told("santosh", http.MethodPost, resource+"/grants", personGrant("abir", "view"), http.StatusForbidden), "adding a grant")
 	closed(told("santosh", http.MethodPost, resource+"/grants/preview", personGrant("abir", "view"), http.StatusForbidden), "previewing a grant")
