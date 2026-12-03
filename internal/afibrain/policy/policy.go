@@ -2,7 +2,7 @@
 // policy disposes. Decide is pure and deterministic. It reads the restraint
 // grid (certainty × impact × reversibility), then applies trust per action
 // type, the person's procedural policies, the attention budget, quiet hours
-// and batching, in that order. Every Verdict names the rules that fired.
+// and batching, in that order. Every Ruling names the rules that fired.
 //
 // Design: AFI-ARCHITECTURE.md §5 and the approved restraint grid.
 package policy
@@ -120,8 +120,8 @@ type Context struct {
 	NaturalMoments []time.Time
 }
 
-// Verdict is the policy's answer.
-type Verdict struct {
+// Ruling is the policy's answer.
+type Ruling struct {
 	Outcome ab.Outcome
 	Deliver Delivery
 	At      time.Time
@@ -150,7 +150,7 @@ const (
 // Decide applies the restraint grid and then, in order: trust, outside
 // content, procedural policies, the attention budget, quiet hours and focus,
 // and batching.
-func Decide(p Proposal, c Context) Verdict {
+func Decide(p Proposal, c Context) Ruling {
 	loc := c.Location
 	if loc == nil {
 		loc = c.Now.Location()
@@ -304,7 +304,7 @@ func Decide(p Proposal, c Context) Verdict {
 
 	// 6. Batching: asks and tells wait for a natural moment unless the
 	// deadline comes first.
-	v := Verdict{Outcome: out, Deliver: deliver}
+	v := Ruling{Outcome: out, Deliver: deliver}
 	switch deliver {
 	case DeliverNow, DeliverFold:
 		v.At = now
