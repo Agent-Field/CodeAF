@@ -1966,7 +1966,11 @@ receipt) or `job` (a Factory job's spend, in the month its ledger places it,
 under the person whose start it ran on). The organization's administrators read
 everyone's rows (`everyone: true`); anyone else reads only their own. A row from a
 person's space names neither project, chat nor job; a job the reader cannot see has
-no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
+no title. The operator's rows name `project` and `chat`. For a member named an
+administrator, a row about another person's work carries `project` (and a receipt's
+`job`) only when they can see that project, and `chat` only when they may view that
+chat; otherwise the row is `{at, person, kind, usd}` alone. Totals, `people` and a
+job row's `job` are the same for every administrator. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
 conversation, without steps, notes or proposed cards.
 `factory.org_workstream_chats {id}` `GET .../chats` lists the

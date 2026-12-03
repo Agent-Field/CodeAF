@@ -30,7 +30,10 @@ const (
 
 // OrgSpendRow is one charge. Kind is "agent" (a project agent's turn),
 // "chat" (any other receipt a project or space kept) or "job" (a Factory
-// job's spend, placed in the month the Factory ledger places it).
+// job's spend, placed in the month the Factory ledger places it). Project,
+// Chat and a receipt's Job are absent on a row from a person's space, and on
+// a row about another person's work that a reader who is not the operator
+// could not open (a project they cannot see, a chat they may not view).
 type OrgSpendRow struct {
 	At      string  `json:"at"`
 	Person  string  `json:"person,omitempty"`
