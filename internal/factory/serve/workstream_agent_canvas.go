@@ -46,12 +46,29 @@ import (
 // none.
 var canvasAgentVerbs = map[string]int{
 	"show": 1, "put": 1, "patch": 1, "move": 1, "del": 1, "title": 1, "link": 1, "marks": 1,
-	"version": 1, "lease": 1, "writers": 1,
+	"version": 1, "lease": 1, "writers": 1, canvasReplyVerb: 1,
 	"frame": 2, "token": 2, "asset": 2, "rows": 2, "table": 2,
 }
 
 // canvasAgentReads are the verbs that change nothing, so view is enough.
 var canvasAgentReads = map[string]bool{"show": true, "marks": true, "writers": true}
+
+// canvasReplyVerb answers a comment in its own thread (`doc-reply ID THREAD
+// --text T`), as the agent does on a canvas kept on a laptop. IT ASKS WHAT THE
+// PERSON'S OWN REPLY ASKS (POST /v1/canvases/{id}/marks): the comment
+// permission on the canvas, not edit, and a thread the person can read, so a
+// comment on a picture try its author has not shared stays out of reach. A
+// reply changes nothing drawn: the canvas is not marked as changed by anyone,
+// and its other readers are told of the reply as they are of a person's.
+const canvasReplyVerb = "doc-reply"
+
+// errCanvasNoThread is canvas-core's own answer to a thread id that names no
+// comment, said as well for one the person cannot read.
+var errCanvasNoThread = errors.New("Pass the ID of a comment thread")
+
+// errAgentNoComment is what the agent is told when the person it answers may
+// read the canvas and not comment on it.
+var errAgentNoComment = errors.New("the person you are answering cannot comment on this canvas")
 
 // canvasAgentFlagsRefused are flags that would reach outside the canvas.
 var canvasAgentFlagsRefused = []string{"--root", "--out", "--worker", "--wait"}
@@ -94,9 +111,19 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 		return "", err
 	}
 	read := canvasAgentReads[verb] || (at == 2 && args[1] == "list")
-	c, ws, err := d.agentCanvas(args[at], read)
+	need := factory.RoleEdit
+	switch {
+	case read:
+		need = factory.RoleView
+	case verb == canvasReplyVerb:
+		need = factory.RoleComment
+	}
+	c, ws, err := d.agentCanvas(args[at], need)
 	if err != nil {
 		return "", err
+	}
+	if verb == canvasReplyVerb {
+		return d.canvasReply(ctx, c, args, call)
 	}
 	if !read {
 		if err := d.joinCanvas(ctx, c.ID); err != nil {
@@ -126,9 +153,49 @@ func (d *agentDoor) Canvas(ctx context.Context, call session.CanvasCall) (string
 	return string(canvasAgentAnswer(raw)), nil
 }
 
+// canvasReply runs `doc-reply ID THREAD --text T` on canvas c, which the
+// person may comment on. The thread must be one the person reads: canvas-core
+// checks that it is a comment thread and still open, and this checks first
+// that their view of the canvas shows it.
+func (d *agentDoor) canvasReply(ctx context.Context, c factory.OrgCanvas, args []string, call session.CanvasCall) (string, error) {
+	if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+		return "", errors.New("`" + canvasReplyVerb + "` names the canvas and then the comment it answers: " + canvasReplyVerb + " ID THREAD --text \"…\"")
+	}
+	v := d.viewer()
+	var seen struct {
+		Marks []canvasMark `json:"marks"`
+	}
+	if err := d.h.rpc(ctx, c.ID, map[string]any{"cmd": "viewer_marks", "viewer": canvasActor(v)}, &seen); err != nil {
+		return "", canvasAgentError(err)
+	}
+	if !slices.ContainsFunc(seen.Marks, func(m canvasMark) bool { return m.ID == args[2] }) {
+		return "", errCanvasNoThread
+	}
+	if err := d.joinCanvas(ctx, c.ID); err != nil {
+		return "", err
+	}
+	dir, done, err := d.canvasCallDir(c.ID, call.Files)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	raw, err := d.h.config.Canvas.Command(ctx, c.ID, args, dir, []byte(call.Input))
+	if err != nil {
+		return "", canvasAgentError(err)
+	}
+	var reply canvasMark
+	if json.Unmarshal(raw, &reply) == nil {
+		// The notice says the agent and whose it was; the person is not told of their own agent's reply.
+		d.h.keepCanvasCommentsFrom(c, v, "Afi · "+strings.Join(strings.Fields(d.h.personNames()(v.Handle)), " "), []canvasMark{reply})
+	}
+	d.h.publishCanvas(ctx, api.EventCanvasChanged, nil, c, factory.NormalizeHandle(d.asker))
+	return string(canvasAgentAnswer(raw)), nil
+}
+
 // agentCanvas is canvas id when it is one of this workstream's that the
-// person may view, or edit when read is false.
-func (d *agentDoor) agentCanvas(id string, read bool) (factory.OrgCanvas, factory.OrgWorkstream, error) {
+// person may view, and holds need on (view to read, comment to answer a
+// comment, edit to change it).
+func (d *agentDoor) agentCanvas(id string, need string) (factory.OrgCanvas, factory.OrgWorkstream, error) {
 	ws, err := d.Workstream(context.Background())
 	if err != nil {
 		return factory.OrgCanvas{}, ws, err
@@ -147,7 +214,12 @@ func (d *agentDoor) agentCanvas(id string, read bool) (factory.OrgCanvas, factor
 	if !d.canReadCanvas(ws, id) {
 		return c, ws, errProjectSourceRead
 	}
-	if !read {
+	switch need {
+	case factory.RoleComment:
+		if !can(v, d.h.canvasItem(c), factory.RoleComment) {
+			return c, ws, errAgentNoComment
+		}
+	case factory.RoleEdit:
 		if !can(v, d.h.canvasItem(c), factory.RoleEdit) {
 			return c, ws, errAgentNoWrite
 		}

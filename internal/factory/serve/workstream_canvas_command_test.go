@@ -1,7 +1,13 @@
 package serve
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -70,4 +76,131 @@ func TestPersonsAfiDrawsACanvasInTheOrganization(t *testing.T) {
 	run("santosh", pantry.ID, 422, "show", made.ID)
 	// A flag that reaches the server's disk is refused.
 	run("santosh", pantry.ID, 422, "show", cards.ID, "--root", "/")
+}
+
+// A PERSON'S AFI ANSWERS A COMMENT IN ITS OWN THREAD on an organization
+// canvas, as it does on a canvas kept on a laptop (`canvas doc-reply`). It
+// asks what the person's own reply asks: the comment permission, not edit,
+// and a thread the person can read. The other readers are told of the reply.
+func TestPersonsAfiAnswersACommentOnAnOrganizationCanvas(t *testing.T) {
+	o := canvasOrg(t)
+	o.h.workstreamCanvasCommandRoutes()
+	call := func(who, ws string, args ...string) (int, string) {
+		t.Helper()
+		data, _ := json.Marshal(api.CanvasCommand{Args: args})
+		w := o.raw(t, who, "POST", "/v1/workstreams/"+ws+"/canvas/command", json.RawMessage(data))
+		if w.Code != 200 {
+			return w.Code, errorOf(t, w.Body.Bytes())
+		}
+		var out api.CanvasCommandAnswer
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return w.Code, out.Output
+	}
+	share := func(ws string, shares ...factory.Share) {
+		t.Helper()
+		o.do(t, "santosh", "PUT", "/v1/workstreams/"+ws+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	}
+	pantry := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"}).ID
+	share(pantry, factory.Share{Kind: "person", ID: "mia", Role: "comment"}, factory.Share{Kind: "person", ID: "abir", Role: "view"})
+	var cards struct{ ID string }
+	_, made := call("santosh", pantry, "new", "--title", "Launch cards")
+	if err := json.Unmarshal([]byte(made), &cards); err != nil || cards.ID == "" {
+		t.Fatalf("new answered %q", made)
+	}
+	path := "/v1/canvases/" + cards.ID
+	const frame = "f_launch00000a"
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"put","id":"`+frame+`","type":"frame","props":{"kind":"board","name":"One"}}`), 200, nil)
+	var root struct{ ID string }
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 8, "y": 10}, "text": "Bigger please"}, 201, &root)
+	updatedBy := func() string {
+		t.Helper()
+		c, ok, err := o.st.Canvas(cards.ID)
+		if err != nil || !ok {
+			t.Fatalf("the canvas: %v %v", ok, err)
+		}
+		return c.UpdatedBy
+	}
+	before := updatedBy()
+
+	// View alone reads the thread and may not answer in it.
+	if code, words := call("abir", pantry, "doc-reply", cards.ID, root.ID, "--text", "On it."); code != 422 || words != errAgentNoComment.Error() {
+		t.Fatalf("a viewer's Afi answered a comment: %d %q", code, words)
+	}
+	// Comment answers, and still does not draw.
+	code, out := call("mia", pantry, "doc-reply", cards.ID, root.ID, "--text", "Teal it is.")
+	var reply struct {
+		ID    string
+		Shape struct{ Doc, Thread, By string }
+	}
+	if err := json.Unmarshal([]byte(out), &reply); code != 200 || err != nil || reply.ID == "" || reply.Shape.Doc != "reply" || reply.Shape.Thread != root.ID {
+		t.Fatalf("doc-reply = %d %q", code, out)
+	}
+	if reply.Shape.By == "" || strings.HasPrefix(reply.Shape.By, "person:") {
+		t.Fatalf("the reply is written as %q, want the agent", reply.Shape.By)
+	}
+	if code, _ := call("mia", pantry, "frame", "add", cards.ID, "--kind", "design", "--name", "Mine"); code != 422 {
+		t.Fatalf("the comment permission drew a frame: %d", code)
+	}
+	if after := updatedBy(); after != before {
+		t.Fatalf("a reply marked the canvas as changed by %q (was %q)", after, before)
+	}
+	// The thread's other reader is told once, by the agent and whose it was; the person is not told of their own agent.
+	feed, err := o.st.ActivityFeed("santosh", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Notices) != 1 || feed.Notices[0].Title != "New Canvas reply" || feed.Notices[0].Preview != "Teal it is." ||
+		!strings.HasPrefix(feed.Notices[0].Source, "Afi · ") || feed.Notices[0].Target.Sub != root.ID {
+		t.Fatalf("the thread's author was told %+v", feed.Notices)
+	}
+	if feed, err := o.st.ActivityFeed("mia", 0, ""); err != nil || len(feed.Notices) != 1 || feed.Notices[0].Title != "New Canvas comment" {
+		t.Fatalf("mia was told %+v, %v, want only the first comment", feed.Notices, err)
+	}
+	// A thread that is not there, a missing thread and a flag that reaches the disk are refused.
+	if code, words := call("mia", pantry, "doc-reply", cards.ID, "m_nothere00000", "--text", "Hello"); code != 422 || words != errCanvasNoThread.Error() {
+		t.Fatalf("a reply to no thread = %d %q", code, words)
+	}
+	if code, _ := call("mia", pantry, "doc-reply", cards.ID, "--text", "Hello"); code != 422 {
+		t.Fatalf("a reply that names no thread = %d", code)
+	}
+	if code, _ := call("mia", pantry, "doc-reply", cards.ID, root.ID, "--text", "Hello", "--root", "/"); code != 422 {
+		t.Fatalf("a reply with --root = %d", code)
+	}
+
+	// A comment on a picture try its author has not shared is its author's
+	// alone: another editor's Afi cannot answer in it, and is told what it is
+	// told of a thread that does not exist.
+	share(pantry, factory.Share{Kind: "person", ID: "abir", Role: "edit"})
+	const picture, draft = "f_picture000001", "v_picture000001"
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 256, 256))); err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("%x", sha256.Sum256(imageData.Bytes()))
+	r := httptest.NewRequest("PUT", path+"/assets/"+sha+"?name=draft.png", bytes.NewReader(imageData.Bytes()))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.Header.Set("Authorization", "Bearer "+o.tokens["santosh"])
+	r.Header.Set("Content-Type", "image/png")
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(
+		`{"t":"put","id":"`+picture+`","type":"frame","props":{"kind":"picture","name":"Hero","w":256,"h":256}}`,
+		`{"t":"put","id":"`+draft+`","parent":"`+picture+`","type":"version","props":{"asset":"`+sha+`","recipe":{"how":"generate","prompt":"draft recipe","model":"image-model"},"state":"offered","ai":true}}`,
+	), 200, nil)
+	var private struct{ ID string }
+	o.do(t, "santosh", "POST", path+"/marks", -1, map[string]any{"frame": picture, "node": draft, "text": "Too dark?"}, 201, &private)
+	if code, words := call("abir", pantry, "doc-reply", cards.ID, private.ID, "--text", "A little."); code != 422 || words != errCanvasNoThread.Error() {
+		t.Fatalf("another editor's Afi answered a comment on a private try: %d %q", code, words)
+	}
+	if code, out := call("santosh", pantry, "doc-reply", cards.ID, private.ID, "--text", "Lighten it."); code != 200 {
+		t.Fatalf("the author's Afi could not answer on their own try: %d %q", code, out)
+	}
+	if feed, err := o.st.ActivityFeed("abir", 0, ""); err != nil || len(feed.Notices) != 2 {
+		t.Fatalf("abir was told %+v, %v, want the first comment and its reply and nothing of the private try", feed.Notices, err)
+	}
 }

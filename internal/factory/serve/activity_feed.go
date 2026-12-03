@@ -252,6 +252,13 @@ func (h *Handler) keepCanvasOpComments(c factory.OrgCanvas, v Viewer, ops []json
 // (canvas_comments.go names the shapes). A thread being resolved and a request
 // to write are not news, and neither is a mark with no words.
 func (h *Handler) keepCanvasComments(c factory.OrgCanvas, v Viewer, marks []canvasMark) {
+	h.keepCanvasCommentsFrom(c, v, h.hostedAuthor(v), marks)
+}
+
+// keepCanvasCommentsFrom is keepCanvasComments with the notice's source
+// named by the caller: an agent's reply says the agent and the person it
+// answered. v, whose window wrote the marks, is not told.
+func (h *Handler) keepCanvasCommentsFrom(c factory.OrgCanvas, v Viewer, author string, marks []canvasMark) {
 	var notices []factory.ActivityNotice
 	for _, mark := range marks {
 		part, replied, _ := canvasCommentOf(mark.Shape)
@@ -309,7 +316,6 @@ func (h *Handler) keepCanvasComments(c factory.OrgCanvas, v Viewer, marks []canv
 	if len(recipients) == 0 {
 		return
 	}
-	author := h.hostedAuthor(v)
 	for _, notice := range notices {
 		notice.Source = author
 		if err := h.config.Store.KeepActivityFor(recipients, notice); err != nil {

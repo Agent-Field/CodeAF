@@ -2863,7 +2863,11 @@ by plain name. It is the desk's Afi drawing an organization window's canvases on
 server rather than the laptop, through the same checks as the server's own agent: only that
 workstream's canvases, view to read and edit to change, `new --title T` made in its Files;
 `look`, `render`, `export`, `trash`, `members`, `--root`, `--out`, `--worker` and `--wait`
-are refused.
+are refused. `doc-reply ID THREAD --text T` answers a comment in its own thread and asks
+what the caller's own reply asks: the comment permission on the canvas, not edit, and a
+thread the caller can read (a comment on a picture try its author has not shared is that
+author's alone). The reply is written as the agent, the canvas is not marked as changed,
+and its other readers' `factory.org_activity` is told `New Canvas reply`.
 
 The event `factory.org_changed` `{connection, kind, id}` says a team or workstream
 changed on an organization's server, so a window showing that organization reads it
