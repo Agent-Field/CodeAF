@@ -2172,10 +2172,7 @@ func (lp *floorLoop) job(c *loopCtl, st factory.Stage, index, i, round int) Job 
 		dirErr = lp.reconcilePR(it, dir)
 	}
 	if dirErr == nil && it.FollowUp != nil && it.FollowUp.Kind == "readiness" && it.FollowUp.Readiness != nil {
-		g := lp.r.opts.Git
-		if g == nil {
-			g = ExecGit{}
-		}
+		g := lp.r.gitFor(it)
 		head, e := g.Run(dir, "rev-parse", "HEAD")
 		dirErr = e
 		if dirErr == nil && strings.TrimSpace(head) != it.FollowUp.Readiness.Head {
@@ -2642,10 +2639,7 @@ func (lp *floorLoop) land(c *loopCtl) {
 					lp.failStop(c, "land", readErr)
 					return
 				}
-				git := lp.r.opts.Git
-				if git == nil {
-					git = ExecGit{}
-				}
+				git := lp.r.gitFor(it)
 				if _, err := git.Run(dir, "rev-parse", "HEAD"); err == nil {
 					if err := commitApproved(git, dir, it, ""); err != nil {
 						_ = lp.write(c, func(saved *factory.Item) error {

@@ -58,7 +58,7 @@ func (lp *floorLoop) syncPRBaseLive(ctx context.Context, id int, dir string) (ba
 	}
 
 	var src factory.Source
-	git := r.opts.Git
+	git := r.gitFor(it)
 	if r.opts.Publisher != nil {
 		target, err := r.opts.Publisher(ctx, it)
 		if err != nil {

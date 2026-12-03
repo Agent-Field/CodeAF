@@ -50,25 +50,29 @@ func factoryPublisherWith(profileDir string, client func(string) factorygithub.A
 		if token == "" {
 			return factoryrun.PublishTarget{}, publishNeedsGitHub(publish.CodeGitHubNotConnected, notConnectedWords(it.Person()))
 		}
-		api := client(token)
-		login, err := api.Me(ctx)
-		if err != nil {
-			return factoryrun.PublishTarget{}, err
-		}
-		if person := it.Person(); person != "" && factory.NormalizeHandle(login) != person {
-			return factoryrun.PublishTarget{}, publishNeedsGitHub(publish.CodeGitHubOtherAccount, otherAccountWords(person, login))
-		}
-		repo := strings.TrimSpace(it.Repo)
-		if !strings.Contains(repo, "/") && it.Product != "" {
-			repo = it.Product + "/" + repo
-		}
-		owner, name, ok := strings.Cut(repo, "/")
-		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-			return factoryrun.PublishTarget{}, errors.New("publishing requires the job's repository as owner/name")
-		}
 		// ONE ATTEMPT, ONE TOKEN. Reconnecting while a push is underway must
 		// not open its pull request as a different GitHub account.
-		git := factoryrun.ExecGit{Token: func() string { return token }}
-		return factoryrun.PublishTarget{Source: factorygithub.New(api, []string{repo}, nil), Push: factoryrun.GitPush(git), Git: git}, nil
+		return factoryPublishTarget(ctx, it, client(token), factoryrun.ExecGit{Token: func() string { return token }})
 	}
+}
+
+// factoryPublishTarget is the job's publish target over api and git, once the
+// account api speaks for is the job's person.
+func factoryPublishTarget(ctx context.Context, it factory.Item, api factorygithub.API, git factoryrun.Git) (factoryrun.PublishTarget, error) {
+	login, err := api.Me(ctx)
+	if err != nil {
+		return factoryrun.PublishTarget{}, err
+	}
+	if person := it.Person(); person != "" && factory.NormalizeHandle(login) != person {
+		return factoryrun.PublishTarget{}, publishNeedsGitHub(publish.CodeGitHubOtherAccount, otherAccountWords(person, login))
+	}
+	repo := strings.TrimSpace(it.Repo)
+	if !strings.Contains(repo, "/") && it.Product != "" {
+		repo = it.Product + "/" + repo
+	}
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return factoryrun.PublishTarget{}, errors.New("publishing requires the job's repository as owner/name")
+	}
+	return factoryrun.PublishTarget{Source: factorygithub.New(api, []string{repo}, nil), Push: factoryrun.GitPush(git), Git: git}, nil
 }

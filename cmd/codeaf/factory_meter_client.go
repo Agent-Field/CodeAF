@@ -136,8 +136,14 @@ func (c *factoryMeterClient) open(ctx context.Context, it factory.Item, step, ta
 		return ctx, fmt.Errorf("%s (%v)", factoryMeterOpenFailed, err)
 	}
 	c.holds(it.ID, true)
+	ctx = context.WithValue(ctx, factoryJobGitAccessKey{}, strings.TrimSpace(access.GitToken))
 	return context.WithValue(ctx, factoryModelAccessKey{}, strings.TrimSpace(access.Token)), nil
 }
+
+// factoryJobGitAccessKey carries the job's own git access (cfg_…) a step's
+// grant was opened with: what a node that declares git_access is handed on
+// the server runner, never its model access.
+type factoryJobGitAccessKey struct{}
 
 func (c *factoryMeterClient) holds(job int, held bool) {
 	c.mu.Lock()
