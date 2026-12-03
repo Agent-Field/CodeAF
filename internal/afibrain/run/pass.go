@@ -292,10 +292,15 @@ func (p *pass) loadChannels(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	named, err := channels.RenamedByYou(ctx, st, p.scope)
+	if err != nil {
+		return err
+	}
 	since := p.now.Add(-ab.ChannelEarnWindow)
 	p.chans = p.chans[:0]
 	for _, c := range cols {
-		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{}}
+		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{},
+			NamedByYou: named[c.ID]}
 		if c.Rule != nil {
 			info.AgentJob = c.Rule.Agent
 		}
