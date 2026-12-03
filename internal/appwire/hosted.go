@@ -4,11 +4,47 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // FeatureAgentsHosted tells the app it can work with chats on its organization's server.
 const FeatureAgentsHosted = "agents.hosted"
+
+// The hello words for what a chat on an organization's server takes beyond
+// [FeatureAgentsHosted]. An engine says each only when it has that door
+// ([HostedFileEngine], [HostedChatDoors]). The organization still has its
+// say: its server and the computer a chat runs on may be older than this
+// engine, and then the door answers with that computer's refusal.
+const (
+	// FeatureHostedFiles is agents.hosted_files: the chat's files listed,
+	// uploaded, previewed, saved and archived.
+	FeatureHostedFiles = "agents.hosted_files"
+	// FeatureHostedAttachments is files with a hosted message:
+	// attachments.add and attachments.remove on a hosted chat, and attachments
+	// on agents.create with org and on agents.send.
+	FeatureHostedAttachments = "agents.hosted.attachments"
+	// FeatureHostedQueue is a message sent while the chat's turn runs:
+	// agents.send with a client_id keeps it, queue.changed lists what waits,
+	// and it is sent when the turn ends.
+	FeatureHostedQueue = "agents.hosted.queue"
+	// FeatureHostedModels is the organization's models for a hosted chat:
+	// hosting.models and hosting.default_model in agents.hosted_list, model
+	// on agents.create with org, and agents.set_model on a hosted chat.
+	FeatureHostedModels = "agents.hosted.models"
+	// FeatureHostedDelete is agents.delete on a hosted chat: the chat is
+	// deleted on its server, for whoever the server lets.
+	FeatureHostedDelete = "agents.hosted.delete"
+)
+
+// hostedDoorWords are the words a [HostedChatDoors] engine may say.
+var hostedDoorWords = []string{FeatureHostedAttachments, FeatureHostedQueue, FeatureHostedModels, FeatureHostedDelete}
+
+// HostedChatDoors is an engine whose hosted chats take more than a message:
+// it names which of the hosted words above its doors serve.
+type HostedChatDoors interface {
+	HostedChatDoors() []string
+}
 
 // HostedChats is the optional engine capability for organization chats.
 type HostedChats interface {
@@ -70,8 +106,20 @@ func ParseHostedAgentID(id string) (session, connection string, ok bool) {
 }
 
 func withHostedFeatures(hello Hello, e Engine) Hello {
-	if _, ok := e.(HostedChats); ok {
-		hello = withFeature(hello, FeatureAgentsHosted)
+	if _, ok := e.(HostedChats); !ok {
+		return hello
+	}
+	hello = withFeature(hello, FeatureAgentsHosted)
+	if _, ok := e.(HostedFileEngine); ok {
+		hello = withFeature(hello, FeatureHostedFiles)
+	}
+	if doors, ok := e.(HostedChatDoors); ok {
+		said := doors.HostedChatDoors()
+		for _, word := range hostedDoorWords {
+			if slices.Contains(said, word) {
+				hello = withFeature(hello, word)
+			}
+		}
 	}
 	return hello
 }

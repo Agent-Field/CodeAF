@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // ── AN ORGANIZATION'S CANVASES ─────────────────────────────────────────────
@@ -41,7 +43,8 @@ const FeatureOrgWorkstreamCanvases = "org_workstream_canvases"
 // FeatureOrgCanvasCommand is the hello word for factory.org_canvas_command:
 // a `canvas` command line run in an organization workstream, so the desk's
 // Afi draws an organization window's canvases there and not on the laptop.
-const FeatureOrgCanvasCommand = "org_canvas_command"
+// A server that answers the route lists the same word in GET /v1/features.
+const FeatureOrgCanvasCommand = api.FeatureOrgCanvasCommand
 
 // orgCanvasAnswerMost is the most one canvas answer may be: a whole canvas's
 // snapshot or op log, or one asset, is larger than a workstream.

@@ -61,6 +61,15 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	if h.config.Store != nil {
 		out.Features = append(out.Features, api.FeatureOrgScope)
 	}
+	// A person's activity history and profile appearance are an
+	// organization's (api/org_features.go), and a canvas command line needs
+	// canvas-core beside the store.
+	if h.spacesServed() {
+		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureOrgProfileAppearance)
+	}
+	if h.CanvasesServed() {
+		out.Features = append(out.Features, api.FeatureOrgCanvasCommand)
+	}
 	h.write(w, http.StatusOK, out)
 }
 

@@ -279,6 +279,13 @@ func TestAppHostedV1CreateOnOrganizationServer(t *testing.T) {
 	if !slices.Contains(w.hello, "agents.hosted") {
 		t.Fatal("the app did not advertise hosted chats")
 	}
+	// Each further door of a hosted chat is its own word, by which the desk
+	// offers files, attachments, a queued message, a model choice and delete.
+	for _, word := range []string{"agents.hosted_files", "agents.hosted.attachments", "agents.hosted.queue", "agents.hosted.models", "agents.hosted.delete"} {
+		if !slices.Contains(w.hello, word) {
+			t.Fatalf("the app did not advertise %s: %v", word, w.hello)
+		}
+	}
 	var hello remote.Hello
 	frame := hostedTestNext(t, f.calls)
 	if frame.Kind != "hello" || json.Unmarshal(frame.Payload, &hello) != nil || hello.Launch == nil || !hello.Launch.Interactive || hello.Workspace != "" {

@@ -140,6 +140,14 @@ func (link *appHostedLink) wireError(err error) error {
 	return appHostedWords(appwire.CodeConflict, link.door, err.Error())
 }
 
+// HostedChatDoors names what this backend's hosted chats take beyond a
+// message: files with one (sendHosted, createHostedAgent), a message queued
+// behind a running turn (sendHostedLocked), the organization's models
+// (setHostedModel) and delete (deleteHostedAgent).
+func (b *appBackend) HostedChatDoors() []string {
+	return []string{appwire.FeatureHostedAttachments, appwire.FeatureHostedQueue, appwire.FeatureHostedModels, appwire.FeatureHostedDelete}
+}
+
 func (b *appBackend) RefuseHostedAction(org string) error {
 	return appwire.Errorf(appwire.CodeBadParams, "That is not available for a chat on %s.", b.hostedHost(org))
 }

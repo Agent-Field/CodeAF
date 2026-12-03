@@ -258,10 +258,27 @@ server's wire enforces the verbs whatever a window shows. `agents.open` attaches
 `agents.close` releases it. Use `agents.stop` to interrupt its current turn.
 `agents.list` stays scoped to chats on this computer.
 
-`agents.hosted_files` lists the hosted session’s files or transfers a file selected
-on this computer. The action is `list`, `upload`, or `save`. The session server
-authorizes each operation. The `list` result carries `entries: [{name, dir}]`
-and an optional `truncated` flag.
+`agents.hosted_files` (hello `agents.hosted_files`) lists the hosted session’s files
+or transfers a file selected on this computer. The action is `list`, `upload`,
+`preview`, `save`, or `archive`. The session server authorizes each operation. The
+`list` result carries `entries: [{name, dir}]` and an optional `truncated` flag;
+`preview` answers a picture as `image` and `image_type`; `save` and `archive` write
+the file, or a ZIP of the folder, to `local_path`.
+
+Four more hello words name what a hosted chat takes beyond a message, each said only
+by an engine that has that door:
+
+| Hello word | What it adds on a hosted chat |
+| --- | --- |
+| `agents.hosted.attachments` | `attachments.add` and `attachments.remove` stage files, and `agents.create` with `org` and `agents.send` carry them with the message (16 MB a message in total). |
+| `agents.hosted.queue` | `agents.send` with a `client_id` while the chat's turn runs is kept and sent when the turn ends; `queue.changed` lists what waits, and the entry that follows carries the same `client_id`. `agents.queue` and its edits stay refused on a hosted chat. |
+| `agents.hosted.models` | `hosting.models` and `hosting.default_model` in `agents.hosted_list`, `model` on `agents.create` with `org`, and `agents.set_model`, which takes a model in `hosting.models` from the chat's owner while they hold `run`. |
+| `agents.hosted.delete` | `agents.delete` deletes the chat on its server, for whoever the server lets. |
+
+These words say what this engine can ask. The organization's server and the computer
+a chat runs on may be older: `hosting` then carries no `models`, and an attachment or
+a delete answers with that computer's own refusal (`unknown_method` for a session host
+that takes no files with a message).
 
 `agents.stop` is a bounded stop. It interrupts the running turn and answers at
 once; a turn that has still not let go ten seconds later (one parked on a wait
@@ -1988,7 +2005,10 @@ service}]}`, the caller's own latest git operations. A chat reaches git through
 as the password; the server adds the person's GitHub access upstream.
 
 An engine whose hello carries `org_access` serves an organization's access policy and the
-grants on its things. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
+grants on its things. `factory.org_resource {kind, id}` `GET /v1/resources/{kind}/{id}` (hello
+`org_resource`, said beside `org_access` by an engine that has the method) answers one
+resource with the caller's own `my_role` and `my_verbs`; one the caller may not view is
+`not_found`. `factory.org_policy` `GET /v1/org/policy` answers the policy to any
 member: `{rev, roles: [{name, verbs}], owner_role, org_role, defaults: {<kind>: {visibility}},
 sharing: {who}, operator: {role, sees_private, may_govern}, agents: {may_create, may_share,
 may_grant, default_scope, scopes?}, chats?: {move_by?, approvals_by?, wake_by?}}` (`chats` is present only when set, and
@@ -2915,12 +2935,26 @@ never the ask or the suggestion. A desk that never sends it never sees the field
 Presence is not kept: a restarted server knows nobody until the next beat. Carets
 inside a document are not presence; they travel with that document's awareness.
 
-`factory.org_activity` reads the signed-in person’s profile notifications from
-`GET /v1/profile/activity`. The response has `notices` and `more`. To page backward,
-send the last notification’s millisecond timestamp and ID together.
+`factory.org_activity` (hello `org_activity`) reads the signed-in person’s profile
+notifications from `GET /v1/profile/activity`. The response has `notices` and `more`. To
+page backward, send the last notification’s millisecond timestamp and ID together.
 `factory.org_activity_update` posts to the same route. `read` marks an ID as read
 while preserving its history. `notices` records newly observed, accessible sources
 for the same profile. Notification IDs make retries idempotent.
+
+`factory.org_profile_appearance` (hello `org_profile_appearance`) reads the signed-in
+person's own appearance from `GET /v1/profile/appearance`: `{handle, name, avatar_url?,
+operator, screen_name?, badge_hue?}`. `factory.org_profile_appearance_set {screen_name,
+badge_hue}` `PUT`s it and answers the same shape: a screen name is 1 to 39 letters,
+digits, hyphens or underscores and is `conflict` when another member holds it, and the
+hue is one the server offers. Each person the server lists then carries `screen_name`
+and `badge_hue`.
+
+Both the engine hello and an organization's feature list (`factory.features`, `GET
+/v1/features`) advertise `org_activity`, `org_profile_appearance` and
+`org_canvas_command`, each when it serves those methods and routes. A client offers one
+on a connection when both say the word, because an engine may be attached to an older
+server.
 
 `factory.org_workstream_activity {id, since?, limit?}` is
 `GET /v1/workstreams/{id}/activity`: every recorded change to the workstream and its

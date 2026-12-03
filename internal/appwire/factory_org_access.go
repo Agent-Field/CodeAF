@@ -37,10 +37,18 @@ import (
 // server's route takes and nothing else. The server decides every question
 // of who may do what; the wire adds no rule of its own.
 //
-// An engine that serves them says "org_access" in hello.
+// An engine that serves them says "org_access" in hello. factory.org_resource
+// came later than the rest, so an engine that serves it says "org_resource"
+// as well.
 
 // FeatureOrgAccess is the hello word, exactly as the desk reads it.
 const FeatureOrgAccess = "org_access"
+
+// FeatureOrgResource is the hello word for factory.org_resource: one
+// resource read with the caller's own my_role and my_verbs on it. Only the
+// engine's method is new: the server's route, my_verbs included, is as old as
+// the grants beside it, so a server that answers those answers this.
+const FeatureOrgResource = "org_resource"
 
 // orgPolicyMost is the most a policy document may be, in bytes. A real one is
 // a few kilobytes: a handful of roles and one row per kind of thing.
@@ -146,6 +154,7 @@ func withFactoryOrgAccessFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryOrg); ok {
 		hello = withFeature(hello, FeatureOrgAccess)
+		hello = withFeature(hello, FeatureOrgResource)
 		hello = withFeature(hello, api.FeatureConversationShareList)
 		hello = withFeature(hello, api.FeatureChatMoveOutputs)
 	}
