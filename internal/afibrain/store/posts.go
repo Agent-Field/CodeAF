@@ -49,7 +49,7 @@ func (s *Store) Posts(ctx context.Context, scope ab.Scope, topicID string, after
 	if limit <= 0 || limit > maxPosts {
 		limit = maxPosts
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, topic_id, at, author, kind, item FROM topic_posts WHERE topic_id = ? AND seq > ? ORDER BY seq LIMIT ?`, topicID, afterSeq, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, topic_id, at, author, kind, item FROM topic_posts WHERE topic_id = ? AND topic_id`+tpInScope+` AND seq > ? ORDER BY seq LIMIT ?`, topicID, string(scope), afterSeq, limit)
 	if err != nil {
 		return nil, err
 	}

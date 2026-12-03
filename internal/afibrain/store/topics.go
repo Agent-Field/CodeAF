@@ -57,6 +57,25 @@ type SetFactResult struct {
 	Rev      int64
 }
 
+// OpenStates and TerminalStates are the Topic states by kind, the one list
+// queries and filters share (the open-key index in schema.go mirrors OpenStates).
+var (
+	OpenStates     = []ab.TopicState{ab.StateActive, ab.StateWaitingYou, ab.StateWaitingOthers, ab.StateScheduled}
+	TerminalStates = []ab.TopicState{ab.StateResolved, ab.StateExpired, ab.StateDismissed}
+)
+
+// tpStatesIn is a SQL "state IN (...)" clause and its arguments.
+func tpStatesIn(states []ab.TopicState) (string, []any) {
+	args := make([]any, len(states))
+	for i, st := range states {
+		args[i] = string(st)
+	}
+	return `state IN (?` + strings.Repeat(",?", len(states)-1) + `)`, args
+}
+
+// tpInScope limits a child table (by its topic column) to the scope's topics.
+const tpInScope = ` IN (SELECT id FROM topics WHERE scope = ?)`
+
 // tpQuerier is a *sql.DB or a *sql.Tx.
 type tpQuerier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -186,8 +205,11 @@ func tpFill(ctx context.Context, q tpQuerier, t *ab.Topic, allFacts bool) error 
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	var seq, at int64
-	err = q.QueryRowContext(ctx, `SELECT seq, at FROM topic_posts WHERE topic_id = ? ORDER BY seq DESC LIMIT 1`, t.ID).Scan(&seq, &at)
+	err = q.QueryRowContext(ctx, `SELECT seq, at FROM topic_posts WHERE topic_id = ? AND topic_id`+tpInScope+` ORDER BY seq DESC LIMIT 1`, t.ID, string(t.Scope)).Scan(&seq, &at)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -375,10 +397,13 @@ func (s *Store) findByKey(ctx context.Context, scope ab.Scope, key string, open 
 		return ab.Topic{}, ErrNotFound
 	}
 	q := `SELECT ` + tpCols + ` FROM topics WHERE scope = ? AND key = ?`
+	args := []any{string(scope), strings.TrimSpace(key)}
 	if open {
-		q += ` AND state IN ('active','waiting_you','waiting_others','scheduled')`
+		in, sargs := tpStatesIn(OpenStates)
+		q += ` AND ` + in
+		args = append(args, sargs...)
 	}
-	t, err := tpScan(s.db.QueryRowContext(ctx, q+` ORDER BY created_at DESC, rowid DESC LIMIT 1`, string(scope), strings.TrimSpace(key)))
+	t, err := tpScan(s.db.QueryRowContext(ctx, q+` ORDER BY created_at DESC, rowid DESC LIMIT 1`, args...))
 	if err != nil {
 		return t, err
 	}
@@ -400,10 +425,9 @@ func (s *Store) ListTopics(ctx context.Context, scope ab.Scope, f ListFilter) ([
 		q += ` AND archived_at = 0`
 	}
 	if len(f.States) > 0 {
-		q += ` AND state IN (?` + strings.Repeat(",?", len(f.States)-1) + `)`
-		for _, st := range f.States {
-			args = append(args, string(st))
-		}
+		in, sargs := tpStatesIn(f.States)
+		q += ` AND ` + in
+		args = append(args, sargs...)
 	}
 	if f.CollectionID != "" {
 		q += ` AND channel = ?`
@@ -694,7 +718,7 @@ func (s *Store) Events(ctx context.Context, scope ab.Scope, topicID string) ([]a
 	if _, err := tpLoad(ctx, s.db, scope, topicID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, topic_id, at, kind, slot, from_v, to_v, signal, note FROM topic_events WHERE topic_id = ? ORDER BY seq`, topicID)
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, topic_id, at, kind, slot, from_v, to_v, signal, note FROM topic_events WHERE topic_id = ? AND topic_id`+tpInScope+` ORDER BY seq`, topicID, string(scope))
 	if err != nil {
 		return nil, err
 	}

@@ -12,11 +12,6 @@ import (
 // FoldedWindow is how far back "Folded today" counts closed threads.
 const FoldedWindow = 24 * time.Hour
 
-var (
-	openStates     = []ab.TopicState{ab.StateActive, ab.StateWaitingYou, ab.StateWaitingOthers, ab.StateScheduled}
-	terminalStates = []ab.TopicState{ab.StateResolved, ab.StateExpired, ab.StateDismissed}
-)
-
 // SweepResult lists what one sweep changed, by Topic or Ask id.
 type SweepResult struct {
 	Expired  []string `json:"expired,omitempty"`
@@ -35,7 +30,7 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 		return out, ab.ErrScopeWall
 	}
 	ctx = store.WithAt(ctx, now)
-	open, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: openStates})
+	open, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
 	if err != nil {
 		return out, err
 	}
@@ -55,7 +50,7 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 			out.Archived = append(out.Archived, t.ID)
 		}
 	}
-	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: terminalStates})
+	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: store.TerminalStates})
 	if err != nil {
 		return out, err
 	}
@@ -64,6 +59,8 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 		if t.ArchivedAt != nil || at == nil || at.After(now) {
 			continue
 		}
+		// An empty edit is enough: UpdateTopic applies the archive rule as of
+		// now, and the revision moves because the thread leaves the sidebar.
 		got, err := s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(*ab.Topic) error { return nil })
 		if err != nil {
 			return out, err
@@ -118,7 +115,7 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 	if !scope.Valid() {
 		return v, ab.ErrScopeWall
 	}
-	open, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: openStates})
+	open, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
 	if err != nil {
 		return v, err
 	}
@@ -155,7 +152,7 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 	rank(v.NeedsYou)
 	rank(v.Moving)
 	sort.SliceStable(v.StillOpen, func(i, j int) bool { return v.StillOpen[i].Ask.OpenedAt.Before(v.StillOpen[j].Ask.OpenedAt) })
-	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: terminalStates, IncludeArchived: true})
+	closed, err := s.st.ListTopics(ctx, scope, store.ListFilter{Class: ab.ClassCase, States: store.TerminalStates, IncludeArchived: true})
 	if err != nil {
 		return v, err
 	}

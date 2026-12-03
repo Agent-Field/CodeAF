@@ -133,7 +133,7 @@ func (s *Store) MembersOf(ctx context.Context, scope ab.Scope, collectionID stri
 	if _, err := tpLoad(ctx, s.db, scope, collectionID); err != nil {
 		return nil, err
 	}
-	return s.members(ctx, `collection_id = ?`, collectionID)
+	return s.members(ctx, scope, `collection_id = ?`, collectionID)
 }
 
 // CollectionsOf lists the channel a thread currently lives in (at most one).
@@ -141,11 +141,12 @@ func (s *Store) CollectionsOf(ctx context.Context, scope ab.Scope, topicID strin
 	if _, err := tpLoad(ctx, s.db, scope, topicID); err != nil {
 		return nil, err
 	}
-	return s.members(ctx, `topic_id = ?`, topicID)
+	return s.members(ctx, scope, `topic_id = ?`, topicID)
 }
 
-func (s *Store) members(ctx context.Context, where, id string) ([]Member, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT collection_id, topic_id, reason, added_at FROM topic_members WHERE `+where+` AND removed = 0 ORDER BY added_at, rowid`, id)
+func (s *Store) members(ctx context.Context, scope ab.Scope, where, id string) ([]Member, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT collection_id, topic_id, reason, added_at FROM topic_members WHERE `+where+`
+ AND collection_id`+tpInScope+` AND topic_id`+tpInScope+` AND removed = 0 ORDER BY added_at, rowid`, id, string(scope), string(scope))
 	if err != nil {
 		return nil, err
 	}
