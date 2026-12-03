@@ -25,6 +25,8 @@ package main
 //	a kept-running process     its line closes; the process is left as it is
 //	                           and this episode's line does not open again,
 //	                           even after a restart (the app's state file)
+//	a reminder's or a watch's  moved to done, and kept dismissed in the
+//	said line                  app's state file (apporders_said.go)
 //	a Library choice           refused: it is the Library guide's choice, owned
 //	                           by no agent, and it stands until the guide
 //	                           settles it
@@ -100,6 +102,8 @@ func (b *appBackend) dismissAsk(id, agent, ask string) error {
 		return b.dismissServiceLine(id)
 	case strings.HasPrefix(ask, appwire.OrderAskPrefix):
 		return b.dismissOrderRun(ask)
+	case strings.HasPrefix(ask, appOrderSaidPrefix):
+		return b.dismissOrderSaid(id, agent, ask)
 	case strings.HasPrefix(ask, appCrewAskPrefix):
 		appCrewDismissed.Store(ask, true)
 		if _, err := b.CrewDecide(strings.TrimPrefix(ask, appCrewAskPrefix), "", appDismissedWords, ""); err != nil {

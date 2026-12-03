@@ -52,11 +52,35 @@ func TestOrdersCreateChecksItsWords(t *testing.T) {
 }
 
 func TestTheWorkstreamOrdersWordIsSaidOnlyByAnEngineThatMakesThem(t *testing.T) {
-	if h := withWorkstreamOrdersFeature(Hello{}, &fakeOrderMaker{}); len(h.Features) != 1 || h.Features[0] != FeatureWorkstreamOrders {
+	if h := withWorkstreamOrdersFeature(Hello{}, &fakeOrderMaker{}); len(h.Features) != 2 || h.Features[0] != FeatureWorkstreamOrders || h.Features[1] != FeatureWorkstreamReminders {
 		t.Fatalf("hello = %+v", h)
 	}
 	type plain struct{ Engine }
 	if h := withWorkstreamOrdersFeature(Hello{}, plain{}); len(h.Features) != 0 {
 		t.Fatalf("an engine that makes no orders said %v", h.Features)
+	}
+}
+
+// A REMINDER AND A WATCH come through the same door: a kind nobody knows, a
+// watch with no condition or nothing to look at, and a look at two things are
+// refused there.
+func TestOrdersCreateTakesARemindersAndAWatchsWords(t *testing.T) {
+	f := &fakeOrderMaker{}
+	for _, params := range []string{
+		`{"kind":"nudge","when":"in 2h","does":"call back","workstream":"w"}`,
+		`{"kind":"watch","when":"every 1h","does":"it came","workstream":"w","look":{"files":"*.txt"}}`,
+		`{"kind":"watch","when":"every 1h","does":"it came","workstream":"w","condition":"a reply came"}`,
+		`{"kind":"watch","when":"every 1h","does":"it came","workstream":"w","condition":"a reply came","look":{"files":"*.txt","command":"ls"}}`,
+		`{"kind":"reminder","when":"in 2h","does":"call back","workstream":"w","condition":"a reply came"}`,
+	} {
+		if _, err := methods["orders.create"].call(f, json.RawMessage(params)); wireCode(t, err) != CodeBadParams {
+			t.Fatalf("%s: %v", params, err)
+		}
+	}
+	if _, err := methods["orders.create"].call(f, json.RawMessage(`{"kind":"watch","when":"every 1h","does":" it came ","workstream":"w","condition":" a reply came ","look":{"files":"*.txt"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.made[len(f.made)-1]; got.Kind != OrderKindWatch || got.Condition != "a reply came" || got.Does != "it came" || got.Look == nil || got.Look.Files != "*.txt" {
+		t.Fatalf("made %+v", got)
 	}
 }

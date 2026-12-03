@@ -1,0 +1,187 @@
+package main
+
+// ── codeaf app: A FIRED REMINDER, AND A WATCH THAT SPOKE, NEED THE PERSON ────
+//
+// An order that answers nowhere ([automation.ScopeNotHere], every order a
+// workstream makes) says its results on its own row and nowhere else. For
+// work that is enough: the desk makes each run the workstream's task. A
+// reminder's line or a watch's news is said TO the person, so it waits in the
+// Inbox (Needs you) as one item per order, its latest line, until the person
+// dismisses it.
+//
+// The Inbox is not a second store: the item is read off the order's last run
+// every time the store changes, as a Library choice is read off the Library.
+// Only a dismissal is kept, in the app's file ([appStateFile.OrderSaidDismissed]),
+// so a dismissed line stays out across a restart and the next line opens.
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/automation"
+	"github.com/Agent-Field/codeaf/internal/redact"
+)
+
+// appOrderSaidPrefix begins the ask id of an order's said line; the run's id
+// follows. Its Inbox item's agent is "order:" and the order's id.
+const appOrderSaidPrefix = "said-"
+
+// appOrderSaidAgent is the Inbox's owner part for an order's said line.
+func appOrderSaidAgent(order string) string { return "order:" + order }
+
+// appOrderSaidRuns is how far back an order's history is read for the line
+// it last said: a watch's quiet looks since then do not take it back.
+const appOrderSaidRuns = 50
+
+// orderSays reports whether a says lines to the person that have no other
+// place to be said: a reminder, or a watch that speaks a line, answering
+// nowhere.
+func orderSays(a automation.Automation) bool {
+	return a.AnswersIn == automation.ScopeNotHere && strings.TrimSpace(a.Action.Say) != "" &&
+		(a.Kind() == automation.KindReminder || a.Kind() == automation.KindWatch)
+}
+
+// orderLastSaid is the newest run of a that said its line, if any.
+func orderLastSaid(store *automation.Store, a automation.Automation) (automation.Run, bool) {
+	if a.Last == nil {
+		return automation.Run{}, false
+	}
+	if a.Last.News() && a.Last.Outcome == automation.OutcomeDone {
+		return *a.Last, true
+	}
+	runs, err := store.Runs(a.ID, appOrderSaidRuns)
+	if err != nil {
+		return automation.Run{}, false
+	}
+	for _, run := range runs {
+		if run.News() && run.Outcome == automation.OutcomeDone {
+			return run, true
+		}
+	}
+	return automation.Run{}, false
+}
+
+// appOrderSaidItem is an order's said line as an Inbox item.
+func (b *appBackend) appOrderSaidItem(a automation.Automation, run automation.Run) appwire.InboxItem {
+	ask := appwire.Ask{
+		ID: appOrderSaidPrefix + strconv.FormatInt(run.ID, 10), Agent: appOrderSaidAgent(a.ID), Kind: appwire.AskQuestion,
+		Title:   redact.Secrets(strings.TrimSpace(firstNonBlank(run.Line, a.Action.Say))),
+		Subject: &appwire.AskSubject{Kind: appwire.SubjectAutomation, Ref: a.ID},
+		Asked:   run.Finished,
+	}
+	if a.Kind() == automation.KindWatch && a.Look != nil {
+		ask.Reason = "your watch saw: " + a.Look.Condition
+	} else {
+		ask.Reason = "your reminder: " + a.Title
+	}
+	at := run.Finished
+	if at.IsZero() {
+		at = b.now()
+	}
+	return appwire.InboxItem{
+		ID: appInboxID(ask.Agent, ask.ID), Ask: ask, At: at, List: appwire.InboxWaiting, Context: []appwire.Entry{},
+		Where: appwire.InboxWhere{Agent: orderAgent(a), Path: []string{a.Title}},
+	}
+}
+
+func firstNonBlank(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// syncOrderSaidInbox opens the latest said line of every order that has one
+// not yet dismissed, and moves a line an order no longer says (a newer line
+// replaced it, or the order is gone) to done.
+func (b *appBackend) syncOrderSaidInbox() {
+	in := b.inbox
+	store, err := b.ordersOf()
+	if in == nil || err != nil {
+		return
+	}
+	all, err := store.List()
+	if err != nil {
+		return
+	}
+	dismissed := map[string]int64{}
+	if b.state != nil {
+		if err := b.state.read(func(f *appStateFile) {
+			for id, run := range f.OrderSaidDismissed {
+				dismissed[id] = run
+			}
+		}); err != nil {
+			return
+		}
+	}
+	wanted := map[string]appwire.InboxItem{}
+	for _, a := range all {
+		if !orderSays(a) {
+			continue
+		}
+		if run, ok := orderLastSaid(store, a); ok && run.ID > dismissed[a.ID] {
+			item := b.appOrderSaidItem(a, run)
+			wanted[item.ID] = item
+		}
+	}
+	var added []appwire.InboxItem
+	var gone []string
+	in.locked(func() {
+		for id, item := range wanted {
+			if in.items[id] != nil {
+				continue
+			}
+			kept := item
+			in.items[id] = &kept
+			in.order = append(in.order, id)
+			added = append(added, item)
+		}
+		for id := range in.items {
+			if strings.HasPrefix(id, "order:") {
+				if _, ok := wanted[id]; !ok {
+					gone = append(gone, id)
+				}
+			}
+		}
+	})
+	for _, item := range added {
+		in.next.Emit(appwire.EventInboxAdded, appwire.InboxAddedEvent{Item: item})
+	}
+	for _, id := range gone {
+		b.inboxResolved(id, appwire.Entry{Text: "No longer needed · " + b.now().Format("15:04")})
+	}
+	if len(added) > 0 {
+		b.inboxCounts()
+	}
+}
+
+// dismissOrderSaid keeps the dismissal of an order's said line in the app's
+// file and moves the line to done.
+func (b *appBackend) dismissOrderSaid(id, agent, ask string) error {
+	order, okOrder := strings.CutPrefix(agent, "order:")
+	run, err := strconv.ParseInt(strings.TrimPrefix(ask, appOrderSaidPrefix), 10, 64)
+	if !okOrder || err != nil {
+		return appwire.Errorf(appwire.CodeNotFound, "the Inbox item %s is no longer waiting", id)
+	}
+	if b.state != nil {
+		if err := b.state.write(func(f *appStateFile) error {
+			if f.OrderSaidDismissed == nil {
+				f.OrderSaidDismissed = map[string]int64{}
+			}
+			if run > f.OrderSaidDismissed[order] {
+				f.OrderSaidDismissed[order] = run
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	b.inbox.locked(func() {
+		b.inbox.closing[id] = appwire.AskClosed{Agent: agent, ID: ask, By: appwire.ClosedByApp, Option: appwire.ResolvedDismissed, At: b.now()}
+	})
+	b.inboxResolved(id, appwire.Entry{Text: appDismissedReceipt(b.now())})
+	return nil
+}

@@ -92,11 +92,19 @@ const workstreamFactLine = "- THIS CONVERSATION BELONGS TO A WORKSTREAM. What yo
 // shows them.
 const afiNounsLine = "- SAY WHAT PEOPLE SAY. The folder or repository the work happens in is the project; one piece of work on Tasks is a task; a group of tasks that waits for Start is a plan. Never write \"workspace\" in a reply: say project."
 
+// workstreamRemindLine is what a Personal workstream's page adds, whose belt
+// carries `ws_remind` (workstream_remind.go).
+const workstreamRemindLine = "- A REMINDER OR A WATCH IS YOURS TO SET UP HERE. When the person says \"remind me…\", \"tell me when…\", \"keep an eye on…\" or \"keep track of…\", use ws_remind: a reminder says a line at a time, a watch looks on a rhythm and says its line when its condition turns true, and either waits for the person in Needs you when it fires. Only work on a clock goes to People and rules."
+
 func (c Config) workstreamFact(page string) string {
 	if !c.inWorkstream {
 		return page
 	}
-	return page + "\n" + workstreamFactLine + "\n" + afiNounsLine
+	page += "\n" + workstreamFactLine + "\n" + afiNounsLine
+	if c.mayRemindInWorkstream() {
+		page += "\n" + workstreamRemindLine
+	}
+	return page
 }
 
 // withdrawTool takes one tool off the belt and the shelf, in fresh arrays, so a

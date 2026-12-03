@@ -588,7 +588,9 @@ func appValidateServiceAnswer(option string) error {
 // laterServiceItem puts a service's line aside, or back. It answers false
 // for an item that is not a service's.
 func (b *appBackend) laterServiceItem(id, ask string, later bool) (bool, error) {
-	if !strings.HasPrefix(ask, "service:") {
+	// AN ORDER'S SAID LINE IS PUT ASIDE THE SAME WAY: it is the Inbox's own
+	// item, owned by no conversation (apporders_said.go).
+	if !strings.HasPrefix(ask, "service:") && !strings.HasPrefix(ask, appOrderSaidPrefix) {
 		return false, nil
 	}
 	in := b.inbox

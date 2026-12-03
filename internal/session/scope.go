@@ -107,6 +107,10 @@ func (a *Agent) followWorkScopeLocked(now time.Time) {
 		a.workstreamTold.Store(member)
 		if member {
 			a.withdrawTool("automation")
+			// Its own clock verb arrives with the mark (workstream_remind.go).
+			_, _ = a.armFamily(a.wsRemindTools())
+		} else {
+			a.withdrawTool(wsRemindToolName)
 		}
 	}
 	own := a.config.readsOwnWorkOnly()
