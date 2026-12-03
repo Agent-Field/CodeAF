@@ -306,3 +306,35 @@ func hasSuperseded(fs []ab.Fact, slot, value string) bool {
 	}
 	return false
 }
+
+func TestTodayKeepsYourNextStepWhenItsAskAged(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	me := ab.ScopePersonal
+	a := r.apply(me, Update{Key: "commit:deck", Kind: ab.KindCommitment, Title: "Send the deck",
+		Next: ab.Next{Step: "send the deck", Owner: ab.OwnerMe}, Question: "Use the Q3 version?"})
+	r.advance(30 * time.Hour)
+	today, err := r.svc.Today(ctx, me, r.now)
+	if err != nil || !has(ids(today.NeedsYou), a.Topic.ID) || len(today.StillOpen) != 1 {
+		t.Fatalf("your own next step left Needs you: %v %+v %v", ids(today.NeedsYou), today.StillOpen, err)
+	}
+	b := r.apply(me, Update{Key: "incident:db", Kind: ab.KindIncident, Title: "DB slow", Facts: []store.FactInput{{Slot: "status", Value: "investigating"}}})
+	today, _ = r.svc.Today(ctx, me, r.now)
+	if has(ids(today.Moving), b.Topic.ID) {
+		t.Fatal("a thread with no unread post is Moving")
+	}
+	p, err := r.st.AppendPost(ctx, me, ab.Post{TopicID: b.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostNew})
+	if err != nil {
+		t.Fatal(err)
+	}
+	today, _ = r.svc.Today(ctx, me, r.now)
+	if !has(ids(today.Moving), b.Topic.ID) {
+		t.Fatal("an unread thread is not Moving")
+	}
+	if err := r.st.MarkSeen(ctx, me, b.Topic.ID, p.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if today, _ = r.svc.Today(ctx, me, r.now); has(ids(today.Moving), b.Topic.ID) {
+		t.Fatal("a read thread is still Moving")
+	}
+}

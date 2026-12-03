@@ -99,7 +99,7 @@ type TodayView struct {
 	// NeedsYou: threads waiting on the person with an Ask not yet aged (or a
 	// next step that is theirs), best first.
 	NeedsYou []ab.Topic `json:"needsYou"`
-	// Moving: open threads with news since the person last looked.
+	// Moving: open threads with an unread post.
 	Moving []ab.Topic `json:"moving"`
 	// StillOpen: unanswered Asks older than StillOpenAfter, folded.
 	StillOpen []AskRow `json:"stillOpen"`
@@ -136,11 +136,13 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 				fresh++
 			}
 		}
-		mine := t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0
+		// Your own next step keeps a thread in Needs you; an aged Ask alone
+		// does not (it sits in Still open).
+		mine := t.Next.Owner == ab.OwnerMe || (t.State == ab.StateWaitingYou && len(byTopic[t.ID]) == 0)
 		switch {
 		case fresh > 0 || mine:
 			v.NeedsYou = append(v.NeedsYou, t)
-		case ChangedSinceSeen(t):
+		case t.Unread():
 			v.Moving = append(v.Moving, t)
 		case Stale(t, now):
 			v.Quiet++

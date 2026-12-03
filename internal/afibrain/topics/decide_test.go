@@ -27,6 +27,7 @@ func TestRank(t *testing.T) {
 		{"deadline in 3 days", ab.Topic{DeadlineAt: at(60 * time.Hour), UpdatedAt: recent, Importance: ab.ImportanceLow}, 16},
 		{"deadline next week", ab.Topic{DeadlineAt: at(7 * 24 * time.Hour), UpdatedAt: recent, Importance: ab.ImportanceLow}, 0},
 		{"unread", ab.Topic{LastPostSeq: 4, SeenSeq: 2, UpdatedAt: recent, Importance: ab.ImportanceLow}, 10},
+		{"facts changed but every post read", ab.Topic{FactRev: 3, LastPostSeq: 4, SeenSeq: 4, UpdatedAt: recent, Importance: ab.ImportanceLow}, 0},
 		{"stale", ab.Topic{UpdatedAt: old, Importance: ab.ImportanceLow}, -30},
 	}
 	for _, c := range cases {

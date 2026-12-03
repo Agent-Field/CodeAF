@@ -36,7 +36,8 @@ func urgency(deadline *time.Time, now time.Time) float64 {
 	return 0
 }
 
-func b2f(b bool) float64 {
+// boolWeight is 1 for true and 0 for false, for the rank formula.
+func boolWeight(b bool) float64 {
 	if b {
 		return 1
 	}
@@ -45,9 +46,6 @@ func b2f(b bool) float64 {
 
 // NeedsYou reports whether the Topic waits on the person.
 func NeedsYou(t ab.Topic) bool { return t.State == ab.StateWaitingYou || t.NeedsYou > 0 }
-
-// ChangedSinceSeen reports whether the Topic has news the person hasn't seen.
-func ChangedSinceSeen(t ab.Topic) bool { return t.Unread() || t.FactRev > t.ShownRev }
 
 // Stale reports whether nothing has happened on the Topic for QuietAfter.
 func Stale(t ab.Topic, now time.Time) bool {
@@ -60,13 +58,13 @@ func Stale(t ab.Topic, now time.Time) bool {
 
 // Rank orders Today:
 //
-//	100·needs_you + 40·urgency(deadline) + 15·importance + 10·changed_since_seen − 30·stale
+//	100·needs_you + 40·urgency(deadline) + 15·importance + 10·unread − 30·stale
 func Rank(t ab.Topic, now time.Time) float64 {
-	return 100*b2f(NeedsYou(t)) +
+	return 100*boolWeight(NeedsYou(t)) +
 		40*urgency(t.DeadlineAt, now) +
 		15*float64(t.Importance.Clamp()) +
-		10*b2f(ChangedSinceSeen(t)) -
-		30*b2f(Stale(t, now))
+		10*boolWeight(t.Unread()) -
+		30*boolWeight(Stale(t, now))
 }
 
 // StillOpen reports whether an unanswered Ask has waited StillOpenAfter and
