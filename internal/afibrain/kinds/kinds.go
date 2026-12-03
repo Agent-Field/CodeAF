@@ -1,0 +1,77 @@
+// Package kinds registers the built-in Topic kinds: their slots (what a new
+// value supersedes), expiry and status line. Each kind's slots are also the
+// typed body the desk renders (TopicTravel, TopicOffer, …).
+package kinds
+
+import (
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+)
+
+// Slots per kind. The order is the order the status line and the typed body use.
+var (
+	TravelSlots      = []string{"status", "outbound", "return", "booking", "refund"}
+	OfferSlots       = []string{"current", "offer", "then", "ends_at", "saving", "recommendation"}
+	CommitmentSlots  = []string{"what", "by", "to", "due_at", "status"}
+	PrepSlots        = []string{"start_at", "attendees", "last_thread", "open_items", "doc"}
+	ExpenseSlots     = []string{"merchant", "amount", "date", "card", "category", "question"}
+	IncidentSlots    = []string{"system", "severity", "since", "owner", "status"}
+	OpportunitySlots = []string{"org", "contact", "what", "next_step", "deadline", "status"}
+	GenericSlots     = []string{"status", "next"}
+)
+
+// Register adds the built-in kinds to r.
+func Register(r *ab.Registry) {
+	r.RegisterKind(ab.KindSpec{Name: ab.KindTravel, Title: "Trip", Slots: TravelSlots, Expiry: afterLatestValid(24 * time.Hour)})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindMoneyOffer, Title: "Offer", Slots: OfferSlots, Expiry: slotValidTo("ends_at")})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindCommitment, Title: "Commitment", Slots: CommitmentSlots})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindMeetingPrep, Title: "Meeting", Slots: PrepSlots, Expiry: afterLatestValid(2 * time.Hour)})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindExpense, Title: "Expense", Slots: ExpenseSlots, Expiry: sinceCreated(30 * 24 * time.Hour)})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindIncident, Title: "Incident", Slots: IncidentSlots})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindOpportunity, Title: "Opportunity", Slots: OpportunitySlots})
+	r.RegisterKind(ab.KindSpec{Name: ab.KindGeneric, Title: "Topic", Slots: GenericSlots})
+}
+
+func init() { Register(ab.Default) }
+
+// afterLatestValid expires a topic d after the latest ValidTo among its
+// current facts (a trip's last arrival, a meeting's end).
+func afterLatestValid(d time.Duration) func(ab.Topic, time.Time) *time.Time {
+	return func(t ab.Topic, _ time.Time) *time.Time {
+		var latest *time.Time
+		for _, f := range t.Facts {
+			if f.Current() && f.ValidTo != nil && (latest == nil || f.ValidTo.After(*latest)) {
+				v := *f.ValidTo
+				latest = &v
+			}
+		}
+		if latest == nil {
+			return t.ExpiresAt
+		}
+		at := latest.Add(d)
+		return &at
+	}
+}
+
+// slotValidTo expires a topic when one slot's fact stops being valid (an
+// offer's end time).
+func slotValidTo(slot string) func(ab.Topic, time.Time) *time.Time {
+	return func(t ab.Topic, _ time.Time) *time.Time {
+		if f, ok := t.CurrentFact(slot); ok && f.ValidTo != nil {
+			v := *f.ValidTo
+			return &v
+		}
+		return t.ExpiresAt
+	}
+}
+
+func sinceCreated(d time.Duration) func(ab.Topic, time.Time) *time.Time {
+	return func(t ab.Topic, _ time.Time) *time.Time {
+		if t.ExpiresAt != nil {
+			return t.ExpiresAt
+		}
+		at := t.CreatedAt.Add(d)
+		return &at
+	}
+}

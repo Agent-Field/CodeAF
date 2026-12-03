@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
@@ -178,6 +179,23 @@ type OrderRun struct {
 	// project holds now. Absent on every other run, and on a brief that
 	// names none.
 	References []OrderRunReference `json:"references,omitempty"`
+	// Anchors place what the run's sentences caused: Detail has the run's
+	// cause markers removed and each anchor's At is the UTF-16 offset in
+	// Detail where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	// Results are the acting calls the run made, in order: each successful
+	// call that changed something, with the source items it acted on. A call
+	// that only read is not a result.
+	Results []OrderRunResult `json:"results,omitempty"`
+}
+
+// OrderRunResult is one acting call an automation run made. Action is the
+// tool's name; Causes is empty when the call names no source item.
+type OrderRunResult struct {
+	Call   string   `json:"call"`
+	Action string   `json:"action"`
+	Title  string   `json:"title,omitempty"`
+	Causes []string `json:"causes"`
 }
 
 // OrderRunReference is one task a Morning brief run names. Kind is "task".

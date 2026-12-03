@@ -1,0 +1,190 @@
+// Package triage turns a signal into a disposed proposal: a free rules filter
+// first, then one flash-model call with a JSON schema whose answer the engine
+// checks before anything uses it (unknown kinds, foreign slots, unproven topic
+// matches and unknown watches are cleared). The model proposes; the engine
+// disposes.
+package triage
+
+import (
+	"regexp"
+	"sort"
+	"strings"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+)
+
+// Header names the rules read. Sources copy the first three from the mail;
+// the calendar source and the host set the rest.
+const (
+	HeaderListUnsubscribe  = "List-Unsubscribe"
+	HeaderPrecedence       = "Precedence"
+	HeaderGmailLabels      = "X-Gmail-Labels" // comma-separated label ids (CATEGORY_PROMOTIONS, …)
+	HeaderAfiSelf          = "X-Afi-Self"     // set when Afi itself made the change
+	HeaderOrganizer        = "Organizer"
+	HeaderAttendees        = "Attendees" // comma-separated addresses
+	HeaderAttendeesChanged = "X-Afi-Attendees-Changed"
+)
+
+// Rule reasons.
+const (
+	ReasonBulk       = "bulk"
+	ReasonPromotions = "promotions"
+	ReasonSocial     = "social"
+	ReasonSelfEdit   = "self_edit"
+	ReasonBot        = "bot"
+	// ReasonKept marks mail a drop rule matched but a keep word saved
+	// (travel, receipts, security).
+	ReasonKept = "kept"
+)
+
+// RuleVerdict is the free filter's answer. Kind is a hint for kept mail.
+type RuleVerdict struct {
+	Drop   bool
+	Reason string
+	Kind   ab.Kind
+}
+
+// keepWords never let a rule drop a mail: travel, money and security.
+var keepWords = []struct {
+	word string
+	kind ab.Kind
+}{
+	{"booking", ab.KindTravel}, {"flight", ab.KindTravel}, {"itinerary", ab.KindTravel},
+	{"cancel", ""}, {"refund", ab.KindExpense}, {"receipt", ab.KindExpense}, {"invoice", ab.KindExpense},
+	{"verification", ""}, {"security alert", ""}, {"password", ""},
+}
+
+var botPrefixes = []string{"noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "notifications", "notification", "mailer-daemon", "bounce"}
+
+// Rules is the free filter that runs before any model call. It drops bulk
+// and list mail, Gmail Promotions and Social, calendar echoes of your own
+// edits (only when the host has stamped the attendee change as "false", see
+// NoteCalendarChange) and bot chatter, but never a mail about travel, receipts, refunds,
+// invoices or account security.
+func Rules(sig ab.Signal) RuleVerdict {
+	switch sig.Source {
+	case ab.SourceGmail:
+		return mailRules(sig)
+	case ab.SourceCalendar:
+		if header(sig, HeaderAfiSelf) != "" {
+			return RuleVerdict{Drop: true, Reason: ReasonSelfEdit}
+		}
+		org := strings.ToLower(header(sig, HeaderOrganizer))
+		if org != "" && org == strings.ToLower(strings.TrimSpace(sig.Owner)) && header(sig, HeaderAttendeesChanged) == "false" {
+			return RuleVerdict{Drop: true, Reason: ReasonSelfEdit}
+		}
+	}
+	return RuleVerdict{}
+}
+
+func mailRules(sig ab.Signal) RuleVerdict {
+	drop := ""
+	labels := strings.ToUpper(header(sig, HeaderGmailLabels))
+	precedence := strings.ToLower(header(sig, HeaderPrecedence))
+	switch {
+	case header(sig, HeaderListUnsubscribe) != "" || precedence == "bulk" || precedence == "list" || precedence == "junk":
+		drop = ReasonBulk
+	case strings.Contains(labels, "CATEGORY_PROMOTIONS"):
+		drop = ReasonPromotions
+	case strings.Contains(labels, "CATEGORY_SOCIAL"):
+		drop = ReasonSocial
+	case isBot(sig) && !asks(sig):
+		drop = ReasonBot
+	}
+	if kind, ok := keepWord(sig.Subject); ok {
+		return RuleVerdict{Reason: ReasonKept, Kind: kind}
+	}
+	if drop == "" {
+		return RuleVerdict{}
+	}
+	return RuleVerdict{Drop: true, Reason: drop}
+}
+
+func keepWord(subject string) (ab.Kind, bool) {
+	s := strings.ToLower(subject)
+	found, kind := false, ab.Kind("")
+	for _, k := range keepWords {
+		if strings.Contains(s, k.word) {
+			if !found || kind == "" {
+				kind = k.kind
+			}
+			found = true
+		}
+	}
+	return kind, found
+}
+
+var links = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
+
+// asks reports a question mark outside links: the bot is asking something.
+func asks(sig ab.Signal) bool {
+	return strings.Contains(links.ReplaceAllString(sig.Subject+"\n"+sig.Body, ""), "?")
+}
+
+func isBot(sig ab.Signal) bool {
+	if len(sig.Actors) == 0 {
+		return false
+	}
+	from := strings.ToLower(sig.Actors[0])
+	if i := strings.LastIndex(from, "<"); i >= 0 {
+		from = strings.TrimSuffix(from[i+1:], ">")
+	}
+	local, _, _ := strings.Cut(strings.TrimSpace(from), "@")
+	for _, p := range botPrefixes {
+		if strings.HasPrefix(local, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func header(sig ab.Signal, name string) string {
+	if v, ok := sig.Headers[name]; ok {
+		return strings.TrimSpace(v)
+	}
+	for k, v := range sig.Headers {
+		if strings.EqualFold(k, name) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// NoteCalendarChange stamps whether a calendar signal changed who is invited,
+// compared with the previous version of the same event (nil on first sight,
+// where any guest besides the owner counts as a change). It returns a copy.
+func NoteCalendarChange(prev *ab.Signal, sig ab.Signal) ab.Signal {
+	cur := attendeeSet(header(sig, HeaderAttendees))
+	changed := false
+	if prev == nil {
+		owner := strings.ToLower(strings.TrimSpace(sig.Owner))
+		for _, a := range cur {
+			if a != owner {
+				changed = true
+			}
+		}
+	} else {
+		changed = strings.Join(cur, ",") != strings.Join(attendeeSet(header(*prev, HeaderAttendees)), ",")
+	}
+	headers := make(map[string]string, len(sig.Headers)+1)
+	for k, v := range sig.Headers {
+		headers[k] = v
+	}
+	headers[HeaderAttendeesChanged] = "false"
+	if changed {
+		headers[HeaderAttendeesChanged] = "true"
+	}
+	sig.Headers = headers
+	return sig
+}
+
+func attendeeSet(list string) []string {
+	var out []string
+	for _, a := range strings.Split(list, ",") {
+		if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
+			out = append(out, a)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

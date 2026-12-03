@@ -334,6 +334,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		WorkstreamAgentModel:  func(profile string) string { return factoryWorkstreamAgentModel(st, config.Load, profile) },
 		AfiBriefPrice:         factoryAfiPrice(home.Dir()),
 		AfiBriefRun:           factoryAfiComplete,
+		AfiAskContextRun:      factoryAfiAskContext,
 		AfiBriefPreviewRun:    factoryAfiPreview,
 		OrgLearnRun:           factoryOrgLearnComplete,
 		OrganizeSuggestRun:    factoryOrganizeSuggest,

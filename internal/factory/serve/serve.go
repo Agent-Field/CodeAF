@@ -150,6 +150,7 @@ type Config struct {
 	AfiPlanningEstimate func(ctx context.Context, key, model, text string) (float64, error)
 	AfiBriefModel       func() string
 	AfiBriefPrice       func(context.Context, string, string) (factory.AfiPrice, error)
+	AfiAskContextRun    func(context.Context, string, string, string, factory.AfiPrice) (string, string, float64, error)
 	AfiBriefRun         func(context.Context, string, string, string, factory.AfiPrice) (string, float64, error)
 	// AfiBriefPreviewRun writes a sample brief in a style under an approved
 	// preview quote; nil serves no brief preview.

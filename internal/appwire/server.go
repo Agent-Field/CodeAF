@@ -258,6 +258,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, hello Hello, engine En
 	hello = withTaskModelsAuxiliaryFeature(hello, engine)
 	hello = withMemorySettingsFeature(hello, engine)
 	hello = withManualMemoryNotesFeature(hello, engine)
+	hello = withAfiTopicsFeature(hello, engine)
 	hello = withRemoteControlSettingsFeature(hello, engine)
 	hello = withYouSettingsFeature(hello, engine)
 	if _, ok := engine.(SpendReporter); ok {

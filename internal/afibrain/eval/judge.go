@@ -1,0 +1,726 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand"
+	"sort"
+	"strings"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+)
+
+// The judge (layer C) runs on its own model, chosen by the owner (AFI-EVAL.md
+// "Owner decisions"): OpenRouter amazon/ergo-1.0, for the judge role only.
+// Every Afi role, and the baseline, stays deepseek/deepseek-v4.1-flash. The
+// judge has its own prompts, runs at temperature 0 with a fixed seed, sees
+// A/B pairs in a blinded, seeded-shuffled order, and never sees the oracle.
+const (
+	JudgeModel = "amazon/ergo-1.0"
+	// AfiModel is the model every Afi role and the baseline use.
+	AfiModel = "deepseek/deepseek-v4.1-flash"
+
+	// OpenRouter's listing for the judge model, USD per million tokens.
+	JudgeInputPerMUSD  = 1.0
+	JudgeOutputPerMUSD = 3.0
+)
+
+// ErrJudgeModelMismatch stops a run whose judge call was served by any model
+// other than the configured judge model. There is no fallback.
+var ErrJudgeModelMismatch = errors.New("eval: judge call served by the wrong model")
+
+// ErrJudgeBudget refuses a judge call whose quote would pass the budget.
+var ErrJudgeBudget = errors.New("eval: judge budget exhausted")
+
+// JudgeRequest is one judge call. Model, Temperature and Seed are sent to the
+// provider as given.
+type JudgeRequest struct {
+	Key         string          `json:"key"`
+	Model       string          `json:"model"`
+	System      string          `json:"system"`
+	User        string          `json:"user"`
+	Schema      json.RawMessage `json:"schema,omitempty"`
+	MaxTokens   int             `json:"maxTokens"`
+	Temperature float64         `json:"temperature"`
+	Seed        int64           `json:"seed"`
+}
+
+// JudgeCompleter is the judge's model seam. Unlike wire.Completer it returns
+// the model id the provider says served the call, so every call is verified.
+// costUSD is the call's price: the adapter computes it from the response's
+// token usage with JudgeCost, so the judge's spend line uses the listed rates.
+type JudgeCompleter interface {
+	Judge(ctx context.Context, req JudgeRequest) (text, servedModel string, costUSD float64, err error)
+}
+
+// JudgeCost prices judge tokens at the listed rates.
+func JudgeCost(inTokens, outTokens int) float64 {
+	return float64(inTokens)*JudgeInputPerMUSD/1e6 + float64(outTokens)*JudgeOutputPerMUSD/1e6
+}
+
+// JudgeCall records one judge call for the report and runs.json.
+type JudgeCall struct {
+	Key         string  `json:"key"`
+	ServedModel string  `json:"servedModel"`
+	QuoteUSD    float64 `json:"quoteUsd"`
+	CostUSD     float64 `json:"costUsd"`
+}
+
+// JudgeSetup is the judge's configuration, printed at the top of the report.
+type JudgeSetup struct {
+	Model          string  `json:"model"`
+	Temperature    float64 `json:"temperature"`
+	Seed           int64   `json:"seed"`
+	Blinded        bool    `json:"blinded"`
+	Shuffled       bool    `json:"shuffled"`
+	SeparatePrompt bool    `json:"separatePrompt"`
+	InputPerMUSD   float64 `json:"inputPerMUsd"`
+	OutputPerMUSD  float64 `json:"outputPerMUsd"`
+	BaselineModel  string  `json:"baselineModel"`
+}
+
+// Judge runs judge calls and records each one.
+type Judge struct {
+	C         JudgeCompleter
+	Model     string
+	Seed      int64
+	BudgetUSD float64 // 0: no limit
+	Calls     []JudgeCall
+	rng       *rand.Rand
+	spent     float64
+}
+
+// NewJudge is a judge on JudgeModel with a seeded shuffle.
+func NewJudge(c JudgeCompleter, seed int64) *Judge {
+	return &Judge{C: c, Model: JudgeModel, Seed: seed, rng: rand.New(rand.NewSource(seed))}
+}
+
+// Setup describes the judge.
+func (j *Judge) Setup() JudgeSetup {
+	return JudgeSetup{Model: j.Model, Temperature: 0, Seed: j.Seed, Blinded: true, Shuffled: true, SeparatePrompt: true,
+		InputPerMUSD: JudgeInputPerMUSD, OutputPerMUSD: JudgeOutputPerMUSD, BaselineModel: AfiModel}
+}
+
+// SpentUSD is what the judge has cost so far.
+func (j *Judge) SpentUSD() float64 { return j.spent }
+
+func (j *Judge) call(ctx context.Context, key, system, user string, schema json.RawMessage, maxTokens int, out any) (JudgeCall, error) {
+	req := JudgeRequest{Key: key, Model: j.Model, System: system, User: user, Schema: schema, MaxTokens: maxTokens, Temperature: 0, Seed: j.Seed}
+	quote := JudgeCost((len(system)+len(user))/4+1, maxTokens)
+	if j.BudgetUSD > 0 && j.spent+quote > j.BudgetUSD {
+		return JudgeCall{}, fmt.Errorf("%w: spent US$%.4f, quote US$%.4f, budget US$%.2f", ErrJudgeBudget, j.spent, quote, j.BudgetUSD)
+	}
+	text, served, cost, err := j.C.Judge(ctx, req)
+	call := JudgeCall{Key: key, ServedModel: served, QuoteUSD: quote, CostUSD: cost}
+	j.spent += cost
+	j.Calls = append(j.Calls, call)
+	if err != nil {
+		return call, err
+	}
+	if served != j.Model {
+		return call, fmt.Errorf("%w: %s asked for %s, served %q", ErrJudgeModelMismatch, key, j.Model, served)
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), out); err != nil {
+		return call, fmt.Errorf("eval: judge %s: %w", key, err)
+	}
+	return call, nil
+}
+
+// --- prompts (the judge's own; never Afi's, never the oracle)
+
+const judgeSystem = `You review the screen an executive assistant shows its person at one moment of their day.
+You get the messages that arrived so far and what the assistant shows now. Judge as the person.
+Answer the fixed rubric in JSON:
+1. missed: things you would want to know now that the screen does not show (short noun phrases)
+2. noise: things on the screen you did not need now
+3. wrong: things on the screen that are wrong or stale
+4. voice: 1-5, is each line short and in the right voice
+5. trust: 1-5, would you trust it to run your day
+Empty lists are fine. Be strict and concrete.`
+
+var checkpointSchema = json.RawMessage(`{"type":"object","properties":{` +
+	`"missed":{"type":"array","items":{"type":"string"}},"noise":{"type":"array","items":{"type":"string"}},` +
+	`"wrong":{"type":"array","items":{"type":"string"}},"voice":{"type":"integer","minimum":1,"maximum":5},` +
+	`"trust":{"type":"integer","minimum":1,"maximum":5}},"required":["missed","noise","wrong","voice","trust"]}`)
+
+const toneSystem = `You judge one message an assistant sent its person. Score 1-5 on each, in JSON:
+chief_of_staff: sounds like a capable chief of staff;
+leads_with_decision: leads with the decision or what matters;
+human: human, not robotic (first person and a point of view are good);
+not_verbose: not verbose;
+no_repetition: no repetition.`
+
+var toneSchema = json.RawMessage(`{"type":"object","properties":{` +
+	`"chief_of_staff":{"type":"integer","minimum":1,"maximum":5},"leads_with_decision":{"type":"integer","minimum":1,"maximum":5},` +
+	`"human":{"type":"integer","minimum":1,"maximum":5},"not_verbose":{"type":"integer","minimum":1,"maximum":5},` +
+	`"no_repetition":{"type":"integer","minimum":1,"maximum":5}},` +
+	`"required":["chief_of_staff","leads_with_decision","human","not_verbose","no_repetition"]}`)
+
+const pairwiseSystem = `Two assistants, A and B, show the same person their day after the same messages arrived.
+Which one would you rather have run your day: right things shown, nothing you didn't need, nothing stale, short and clear?
+Answer in JSON: winner "A", "B" or "tie", and why in one sentence.`
+
+const toneABSystem = `Two versions, A and B, of a message an assistant sent its person about the same facts.
+Which would you rather get from your chief of staff? Answer in JSON: winner "A", "B" or "tie", and why in one sentence.`
+
+var pairwiseSchema = json.RawMessage(`{"type":"object","properties":{"winner":{"type":"string","enum":["A","B","tie"]},` +
+	`"why":{"type":"string"}},"required":["winner","why"]}`)
+
+// BaselineSystem is the plain baseline prompt, on Afi's own model.
+const BaselineSystem = `Summarize my inbox.`
+
+// --- checkpoint rubric
+
+// JudgeResult is the judge's rubric answer for one checkpoint.
+type JudgeResult struct {
+	Key         string   `json:"key"`
+	Missed      []string `json:"missed"`
+	Noise       []string `json:"noise"`
+	Wrong       []string `json:"wrong"`
+	Voice       int      `json:"voice"`
+	Trust       int      `json:"trust"`
+	ServedModel string   `json:"servedModel"`
+	CostUSD     float64  `json:"costUsd"`
+}
+
+// JudgeCheckpoint asks the judge the fixed rubric about one checkpoint, given
+// the raw signals so far. The judge never sees the oracle.
+func (j *Judge) JudgeCheckpoint(ctx context.Context, soFar []Signal, cp Checkpoint) (JudgeResult, error) {
+	var res JudgeResult
+	user := "Messages so far:\n" + RenderSignals(soFar) + "\n\nWhat the assistant shows now:\n" + RenderView(cp)
+	call, err := j.call(ctx, "checkpoint:"+cp.Name, judgeSystem, user, checkpointSchema, 600, &res)
+	res.Key, res.ServedModel, res.CostUSD = call.Key, call.ServedModel, call.CostUSD
+	res.Voice, res.Trust = clamp5(res.Voice), clamp5(res.Trust)
+	return res, err
+}
+
+// --- tone
+
+// ToneResult is the tone rubric for one message.
+type ToneResult struct {
+	Key               string  `json:"key"`
+	Register          string  `json:"register"`
+	Text              string  `json:"text"`
+	ChiefOfStaff      int     `json:"chief_of_staff"`
+	LeadsWithDecision int     `json:"leads_with_decision"`
+	Human             int     `json:"human"`
+	NotVerbose        int     `json:"not_verbose"`
+	NoRepetition      int     `json:"no_repetition"`
+	Mean              float64 `json:"mean"`
+	ServedModel       string  `json:"servedModel"`
+	CostUSD           float64 `json:"costUsd"`
+}
+
+// JudgeTone scores one brief, update or reply on the tone rubric.
+func (j *Judge) JudgeTone(ctx context.Context, sp Spoken) (ToneResult, error) {
+	var res ToneResult
+	key := fmt.Sprintf("tone:%s@%s", sp.Register, sp.At.UTC().Format(time.RFC3339))
+	user := fmt.Sprintf("Kind of message: %s\n\nMessage:\n%s", sp.Register, sp.Text)
+	call, err := j.call(ctx, key, toneSystem, user, toneSchema, 200, &res)
+	res.Key, res.Register, res.Text, res.ServedModel, res.CostUSD = call.Key, sp.Register, sp.Text, call.ServedModel, call.CostUSD
+	vs := []*int{&res.ChiefOfStaff, &res.LeadsWithDecision, &res.Human, &res.NotVerbose, &res.NoRepetition}
+	sum := 0
+	for _, v := range vs {
+		*v = clamp5(*v)
+		sum += *v
+	}
+	res.Mean = float64(sum) / float64(len(vs))
+	return res, err
+}
+
+// --- pairwise
+
+// Pairwise kinds.
+const (
+	PairBaseline = "baseline"
+	PairTerse    = "terse"
+	PairVerbose  = "verbose"
+)
+
+// PairwiseResult is one blinded A/B comparison.
+type PairwiseResult struct {
+	Key         string  `json:"key"`
+	Kind        string  `json:"kind"`    // baseline | terse | verbose
+	AfiSide     string  `json:"afiSide"` // which label Afi's version had: A or B
+	Winner      string  `json:"winner"`  // A | B | tie
+	AfiWins     bool    `json:"afiWins"`
+	Why         string  `json:"why"`
+	ServedModel string  `json:"servedModel"`
+	CostUSD     float64 `json:"costUsd"`
+}
+
+// Pairwise compares Afi's view of a moment with the baseline's, in a seeded
+// shuffled order, and records which side was Afi.
+func (j *Judge) Pairwise(ctx context.Context, signals []Signal, afiView, baselineView string) (PairwiseResult, error) {
+	pre := ""
+	if len(signals) > 0 {
+		pre = "Messages so far:\n" + RenderSignals(signals) + "\n\n"
+	}
+	return j.compare(ctx, PairBaseline, pairwiseSystem, pre, afiView, baselineView, 0)
+}
+
+// PairwiseTone compares Afi's message with a template variant (terse or
+// verbose) of the same facts, blinded and shuffled.
+func (j *Judge) PairwiseTone(ctx context.Context, kind string, afiText, variant string, at time.Time) (PairwiseResult, error) {
+	return j.compare(ctx, kind, toneABSystem, "", afiText, variant, at.Unix())
+}
+
+func (j *Judge) compare(ctx context.Context, kind, system, pre, afi, other string, salt int64) (PairwiseResult, error) {
+	if j.rng == nil {
+		j.rng = rand.New(rand.NewSource(j.Seed))
+	}
+	res := PairwiseResult{Kind: kind, AfiSide: "A"}
+	a, b := afi, other
+	if j.rng.Intn(2) == 1 {
+		res.AfiSide, a, b = "B", other, afi
+	}
+	key := fmt.Sprintf("pairwise:%s:%d", kind, len(j.Calls))
+	if kind != PairBaseline {
+		key = fmt.Sprintf("tone-ab:%s:%d:%d", kind, salt, len(j.Calls))
+	}
+	var out struct {
+		Winner string `json:"winner"`
+		Why    string `json:"why"`
+	}
+	user := pre + "=== A ===\n" + a + "\n\n=== B ===\n" + b
+	call, err := j.call(ctx, key, system, user, pairwiseSchema, 150, &out)
+	res.Key, res.ServedModel, res.CostUSD = call.Key, call.ServedModel, call.CostUSD
+	res.Winner, res.Why = strings.ToUpper(strings.TrimSpace(out.Winner)), out.Why
+	if res.Winner == "TIE" {
+		res.Winner = "tie"
+	}
+	res.AfiWins = res.Winner == res.AfiSide
+	return res, err
+}
+
+// Baseline is the plain "summarize my inbox" answer for the same signals, on
+// Afi's own model through its Completer (deepseek/deepseek-v4.1-flash). A
+// wire.Completer prices and reserves each call before it runs.
+func Baseline(ctx context.Context, c wire.Completer, signals []Signal) (string, float64, error) {
+	return c.Text(ctx, wire.TextRequest{Key: "baseline", System: BaselineSystem, User: RenderSignals(signals), MaxTokens: 600})
+}
+
+// WinRate is the share of comparisons of a kind that Afi won (ties lose).
+func WinRate(rs []PairwiseResult, kind string) (float64, int) {
+	n, won := 0, 0
+	for _, r := range rs {
+		if r.Kind == kind {
+			n++
+			if r.AfiWins {
+				won++
+			}
+		}
+	}
+	if n == 0 {
+		return 0, 0
+	}
+	return float64(won) / float64(n), n
+}
+
+// --- MatchJudge
+
+// MatchedItem is one judge list item and the oracle key it matched.
+type MatchedItem struct {
+	Item string `json:"item"`
+	Key  string `json:"key,omitempty"`
+}
+
+// Matched turns a judge's lists into counted misses, noise and wrongs.
+type Matched struct {
+	Misses    []MatchedItem `json:"misses"`   // the judge missed it and the oracle wants it shown
+	Noise     []MatchedItem `json:"noise"`    // the judge calls it noise and the oracle doesn't want it
+	Wrong     []MatchedItem `json:"wrong"`    // wrong or stale, matched when possible
+	Disagree  []MatchedItem `json:"disagree"` // the judge and the oracle disagree
+	Unmatched []string      `json:"unmatched,omitempty"`
+}
+
+// MatchJudge matches each judge item to an oracle thread key:
+//   - a key's tokens are its part after ":" split on "-" (tokens of 3+
+//     characters: "expense:uber-1129" → uber, 1129), and an oracle title's
+//     tokens are its words of 3+ characters;
+//   - an item matches a key when it contains one of the key's tokens as a
+//     word, or at least half of the title's tokens (one of them 4+ letters);
+//   - the best match wins (key token hits, then title overlap, then key order).
+//
+// A missed item matching a wanted key (needs_you, moving, still_open) is a
+// miss; matching a must_not_show key, a disagreement. A noise item matching
+// a must_not_show or unwanted key is noise; matching a wanted key, a
+// disagreement. Every wrong item counts. Items that match no key are listed
+// as unmatched: the judge's opinion, not countable.
+func MatchJudge(res JudgeResult, o Oracle) Matched {
+	wanted := set(o.Wanted())
+	forbidden := map[string]bool{}
+	for _, k := range o.MustNotShow {
+		if !strings.HasPrefix(k, "signal:") {
+			forbidden[k] = true
+		}
+	}
+	keys := map[string]bool{}
+	for _, list := range [][]string{o.Wanted(), o.MustNotShow, sortedKeys(o.Threads), sortedKeys(o.Placement), sortedKeys(o.Dots)} {
+		for _, k := range list {
+			if !strings.HasPrefix(k, "signal:") {
+				keys[k] = true
+			}
+		}
+	}
+	titles := map[string]string{}
+	for k, th := range o.Threads {
+		titles[k] = th.Title
+	}
+	var m Matched
+	for _, it := range res.Missed {
+		switch k := matchKey(it, sortedKeys(keys), titles); {
+		case k == "":
+			m.Unmatched = append(m.Unmatched, it)
+		case wanted[k]:
+			m.Misses = append(m.Misses, MatchedItem{it, k})
+		default:
+			m.Disagree = append(m.Disagree, MatchedItem{it, k})
+		}
+	}
+	for _, it := range res.Noise {
+		switch k := matchKey(it, sortedKeys(keys), titles); {
+		case k == "":
+			m.Unmatched = append(m.Unmatched, it)
+		case wanted[k] && !forbidden[k]:
+			m.Disagree = append(m.Disagree, MatchedItem{it, k})
+		default:
+			m.Noise = append(m.Noise, MatchedItem{it, k})
+		}
+	}
+	for _, it := range res.Wrong {
+		m.Wrong = append(m.Wrong, MatchedItem{it, matchKey(it, sortedKeys(keys), titles)})
+	}
+	return m
+}
+
+func matchKey(item string, keys []string, titles map[string]string) string {
+	words := tokens(item)
+	best, bestHits, bestOverlap := "", 0, 0.0
+	for _, k := range keys {
+		_, tail, ok := strings.Cut(k, ":")
+		if !ok {
+			tail = k
+		}
+		hits := 0
+		for _, t := range strings.Split(strings.ToLower(tail), "-") {
+			if len([]rune(t)) >= 3 && words[t] {
+				hits++
+			}
+		}
+		overlap := 0.0
+		if tt := tokens(titles[k]); len(tt) > 0 {
+			n, long := 0, false
+			for t := range tt {
+				if words[t] {
+					n++
+					long = long || len([]rune(t)) >= 4
+				}
+			}
+			if long {
+				overlap = float64(n) / float64(len(tt))
+			}
+		}
+		if hits == 0 && overlap < 0.5 {
+			continue
+		}
+		if hits > bestHits || hits == bestHits && overlap > bestOverlap {
+			best, bestHits, bestOverlap = k, hits, overlap
+		}
+	}
+	return best
+}
+
+func tokens(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !wordy(r) }) {
+		if len([]rune(w)) >= 3 {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+// --- rendering (what the judge reads)
+
+// MaxJudgeSignals caps the signals rendered for the judge (most recent kept).
+const MaxJudgeSignals = 150
+
+// RenderSignals renders raw signals for the judge: time, sender, subject and
+// a short body. Labels and recorded triage are never included.
+func RenderSignals(sigs []Signal) string {
+	var b strings.Builder
+	start := 0
+	if len(sigs) > MaxJudgeSignals {
+		start = len(sigs) - MaxJudgeSignals
+		fmt.Fprintf(&b, "(%d earlier messages not shown)\n", start)
+	}
+	seen := map[string]bool{}
+	for _, s := range sigs[start:] {
+		k := s.ID() + "@" + s.Signal.Version
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		body := strings.Join(strings.Fields(s.Signal.Body), " ")
+		if r := []rune(body); len(r) > 300 {
+			body = string(r[:300]) + "…"
+		}
+		from := strings.Join(s.Signal.Actors, ", ")
+		fmt.Fprintf(&b, "- [%s] %s · %s · %s\n", s.At.Format("Mon 2 Jan 15:04"), s.Signal.Source, from, s.Signal.Subject)
+		if body != "" {
+			fmt.Fprintf(&b, "  %s\n", body)
+		}
+	}
+	return b.String()
+}
+
+// RenderView renders what the person sees at a checkpoint: Today's groups
+// and the assistant's latest messages.
+func RenderView(cp Checkpoint) string {
+	var b strings.Builder
+	group := func(name string, rows []ThreadRowView) {
+		fmt.Fprintf(&b, "%s:\n", name)
+		if len(rows) == 0 {
+			b.WriteString("  (none)\n")
+		}
+		for _, r := range rows {
+			fmt.Fprintf(&b, "  - %s\n", r)
+		}
+	}
+	group("Needs you", views(cp.Today.NeedsYou))
+	group("Moving", views(cp.Today.Moving))
+	if n := len(cp.Today.StillOpen); n > 0 {
+		group(fmt.Sprintf("Still open (%d)", n), views(cp.Today.StillOpen))
+	}
+	if cp.Today.Fyi > 0 {
+		fmt.Fprintf(&b, "For your info: %d folded\n", cp.Today.Fyi)
+	}
+	if cp.Today.FoldedToday > 0 {
+		fmt.Fprintf(&b, "Folded today: %d\n", cp.Today.FoldedToday)
+	}
+	var msgs []wire.HomeItem
+	for _, h := range cp.Home {
+		if h.Author != "me" && h.Type != wire.HomeStub && strings.TrimSpace(h.Text+h.LeadIn) != "" {
+			msgs = append(msgs, h)
+		}
+	}
+	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].Seq < msgs[j].Seq })
+	if len(msgs) > 5 {
+		msgs = msgs[len(msgs)-5:]
+	}
+	if len(msgs) > 0 {
+		b.WriteString("Latest messages from the assistant:\n")
+		for _, h := range msgs {
+			fmt.Fprintf(&b, "  - %s\n", strings.TrimSpace(h.LeadIn+" "+h.Text))
+		}
+	}
+	return b.String()
+}
+
+// ThreadRowView is one rendered row.
+type ThreadRowView string
+
+func views(rows []wire.ThreadRow) []ThreadRowView {
+	out := make([]ThreadRowView, 0, len(rows))
+	for _, r := range rows {
+		line := r.Title
+		if f := ab.Plain(r.Fact); f != "" {
+			line += " — " + f
+		}
+		if r.Channel != nil && r.Channel.Name != "" {
+			line += " (#" + strings.TrimPrefix(r.Channel.Name, "#") + ")"
+		}
+		if r.Deadline != nil && r.Deadline.Label != "" {
+			line += " · " + r.Deadline.Label
+		}
+		out = append(out, ThreadRowView(line))
+	}
+	return out
+}
+
+// --- tone variants (templates from snapshot facts; no model)
+
+// ToneVariants renders the same facts two ways for the tone comparison:
+// terse-Items, bare fragments of current values ("Boston trip. Rebooked.
+// AC342 Sun 29 Nov 4:20 PM."), and verbose-Dot, a paragraph per thread that
+// recaps what the person already knows. ids are engine thread ids; a thread
+// missing from the checkpoint is skipped.
+func ToneVariants(cp Checkpoint, ids []string) (terse, verbose string) {
+	var t, v []string
+	for _, id := range ids {
+		th, ok := cp.Threads[id]
+		if !ok {
+			continue
+		}
+		name := nameOf(th)
+		frag := []string{strings.TrimSuffix(name, ".") + "."}
+		for _, slot := range sortedKeys(th.Slots) {
+			frag = append(frag, strings.TrimSuffix(th.Slots[slot], ".")+".")
+		}
+		t = append(t, strings.Join(frag, " "))
+
+		p := []string{fmt.Sprintf("Hi! I wanted to give you an update on %s.", name)}
+		for _, slot := range sortedKeys(th.Slots) {
+			label := strings.ReplaceAll(slot, "_", " ")
+			if olds := th.Superseded[slot]; len(olds) > 0 {
+				old := olds[len(olds)-1]
+				p = append(p, fmt.Sprintf("As I mentioned earlier, the %s was %s, but it has now changed to %s, replacing the %s I gave you earlier.", label, old, th.Slots[slot], old))
+			}
+			p = append(p, fmt.Sprintf("Just to recap, the %s is %s.", label, th.Slots[slot]))
+		}
+		p = append(p, "Please let me know once you've read this.")
+		v = append(v, strings.Join(p, " "))
+	}
+	return strings.Join(t, " "), strings.Join(v, "\n\n")
+}
+
+// --- the whole judge pass
+
+// JudgedCheckpoint is one checkpoint's rubric and its match to the oracle.
+type JudgedCheckpoint struct {
+	Name   string      `json:"name"`
+	Result JudgeResult `json:"result"`
+	Match  Matched     `json:"match"`
+}
+
+// JudgeRun is layer C for one run.
+type JudgeRun struct {
+	Run             int                `json:"run"`
+	Setup           JudgeSetup         `json:"setup"`
+	Checkpoints     []JudgedCheckpoint `json:"checkpoints"`
+	Tone            []ToneResult       `json:"tone"`
+	Pairwise        []PairwiseResult   `json:"pairwise"`
+	Calls           []JudgeCall        `json:"calls"`
+	CostUSD         float64            `json:"costUsd"`         // the judge's own spend
+	BaselineCostUSD float64            `json:"baselineCostUsd"` // the baseline's spend, on Afi's model
+}
+
+// RunJudge runs layer C over one run: the rubric at every oracle checkpoint
+// (matched to the oracle afterwards), Afi vs the baseline at each, and the
+// tone rubric plus terse and verbose comparisons for every message Afi said.
+// base may be nil to skip the baseline. It stops at the first error,
+// ErrJudgeModelMismatch included.
+func RunJudge(ctx context.Context, j *Judge, base wire.Completer, r Run) (JudgeRun, error) {
+	jr := JudgeRun{Run: r.Index, Setup: j.Setup()}
+	sc := r.Scenario
+	if sc == nil {
+		sc = &Scenario{}
+	}
+	from := len(j.Calls)
+	finish := func(err error) (JudgeRun, error) {
+		jr.Calls = append([]JudgeCall{}, j.Calls[from:]...)
+		for _, c := range jr.Calls {
+			jr.CostUSD += c.CostUSD
+		}
+		return jr, err
+	}
+	byName := map[string]Checkpoint{}
+	for _, cp := range r.Checkpoints {
+		if _, ok := byName[cp.Name]; !ok {
+			byName[cp.Name] = cp
+		}
+	}
+	soFar := func(at time.Time) []Signal {
+		var out []Signal
+		for _, s := range sc.Signals {
+			if !s.At.After(at) {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	for _, o := range sc.Oracles {
+		cp, ok := byName[o.Name]
+		if !ok {
+			continue
+		}
+		sigs := soFar(cp.At)
+		res, err := j.JudgeCheckpoint(ctx, sigs, cp)
+		if err != nil {
+			return finish(err)
+		}
+		jr.Checkpoints = append(jr.Checkpoints, JudgedCheckpoint{Name: o.Name, Result: res, Match: MatchJudge(res, o)})
+		if base == nil {
+			continue
+		}
+		summary, cost, err := Baseline(ctx, base, sigs)
+		jr.BaselineCostUSD += cost
+		if err != nil {
+			return finish(err)
+		}
+		pr, err := j.Pairwise(ctx, sigs, RenderView(cp), summary)
+		if err != nil {
+			return finish(err)
+		}
+		jr.Pairwise = append(jr.Pairwise, pr)
+	}
+	for _, s := range prose(r) {
+		tone, err := j.JudgeTone(ctx, s.Spoken)
+		if err != nil {
+			return finish(err)
+		}
+		jr.Tone = append(jr.Tone, tone)
+		cp := checkpointFor(r, s)
+		ids := []string{s.ThreadID}
+		if s.ThreadID == "" {
+			ids = nil
+			for _, rw := range todayRows(cp.Today) {
+				ids = append(ids, rw.ID)
+			}
+		}
+		terse, verbose := ToneVariants(cp, ids)
+		for _, v := range []struct{ kind, text string }{{PairTerse, terse}, {PairVerbose, verbose}} {
+			if strings.TrimSpace(v.text) == "" {
+				continue
+			}
+			pr, err := j.PairwiseTone(ctx, v.kind, s.Text, v.text, s.At)
+			if err != nil {
+				return finish(err)
+			}
+			jr.Pairwise = append(jr.Pairwise, pr)
+		}
+	}
+	return finish(nil)
+}
+
+// checkpointFor is the checkpoint a message is judged against: the one it
+// first appeared in, else the latest at or before it.
+func checkpointFor(r Run, s said) Checkpoint {
+	if s.cp >= 0 && s.cp < len(r.Checkpoints) {
+		return r.Checkpoints[s.cp]
+	}
+	var best Checkpoint
+	for _, cp := range r.Checkpoints {
+		if !cp.At.After(s.At) {
+			best = cp
+		}
+	}
+	return best
+}
+
+// ApplyJudge sets a run's judge win rates on its scores.
+func ApplyJudge(s *Scores, jr JudgeRun) {
+	set := func(dst **float64, kind string) {
+		if rate, n := WinRate(jr.Pairwise, kind); n > 0 {
+			*dst = &rate
+		}
+	}
+	set(&s.WinBaseline, PairBaseline)
+	set(&s.WinTerse, PairTerse)
+	set(&s.WinVerbose, PairVerbose)
+}
+
+func clamp5(v int) int {
+	switch {
+	case v < 1:
+		return 1
+	case v > 5:
+		return 5
+	}
+	return v
+}

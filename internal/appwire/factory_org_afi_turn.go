@@ -9,6 +9,13 @@ import (
 
 const FeatureAfiTurnEffects = "afi_turn_effects"
 
+// FeatureAfiResultAnchors says Afi's results carry their causes: turn.tool
+// ends name the source items a call acted on (causes), Afi reply entries and
+// automation runs carry their text with cause markers removed plus anchors
+// where each caused sentence ends, runs list their acting calls (results), and
+// organization turn effects carry causes and action.
+const FeatureAfiResultAnchors = "afi_result_anchors"
+
 type afiTurnParams struct {
 	OrgConn
 	WS   string `json:"ws"`

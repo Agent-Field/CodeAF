@@ -1,0 +1,364 @@
+package main
+
+import (
+	"context"
+	"log"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/sources"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/home"
+)
+
+// THE LOCAL ENGINE HOSTS PERSONAL AFI'S BRAIN (AFI-ARCHITECTURE §12).
+//
+// The host owns the brain's private store (v3/afibrain/afi-brain.db, 0600 in
+// a 0700 folder), the model Completer (afibrain_completer.go), the person's
+// Google sources, and the clock that steps the Runner. appwire reaches the
+// brain through [appBackend.AfiBrain], and hello offers "afi.topics" only
+// while it answers.
+//
+// THE FACTORY SEAM. The brain (internal/afibrain/brain) and the runner
+// (internal/afibrain/run) are built in their own packages, so the host
+// builds them only through these package variables, which the integrator
+// fills from a file of its own:
+//
+//	func init() {
+//		newAfiBrain = func(d AfiDeps) (wire.Brain, wire.HomeWriter) { ... }
+//		newAfiRunner = func(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) { ... }
+//		newAfiAgents = func(d AfiDeps) wire.AgentJobs { ... } // optional
+//	}
+//
+// While newAfiBrain is nil the brain is off: no store is opened, no clock
+// runs and hello omits afi.topics. A nil newAfiRunner hosts the brain with no
+// clock.
+//
+// SWITCHES. CODEAF_AFI_BRAIN=0 (or off, false) turns all of it off.
+// CODEAF_AFI_REPLAY=<jsonl> with CODEAF_AFI_CASSETTE=<file> replaces the live
+// sources: the host builds none, hands both paths to the runner factory in
+// AfiDeps, and runs the clock on them.
+//
+// The clock logs counts only, never a subject, a body, a prompt or a key.
+
+// The brain's factories; see the file header.
+var (
+	newAfiBrain  func(AfiDeps) (wire.Brain, wire.HomeWriter)
+	newAfiRunner func(AfiDeps, wire.HomeWriter) (wire.Runner, wire.Meter)
+	newAfiAgents func(AfiDeps) wire.AgentJobs
+)
+
+// AfiDeps is what the host hands the factories.
+type AfiDeps struct {
+	Store     *store.Store
+	Completer wire.Completer
+	// Sources are the connected live sources; empty in replay or when
+	// nothing is connected.
+	Sources []ab.Source
+	// Agents is nil until newAfiAgents is wired.
+	Agents wire.AgentJobs
+	Now    func() time.Time
+	Loc    *time.Location
+	// Model is the configured provider's model at start ("" when unknown);
+	// the Completer reads the live one on every call.
+	Model  string
+	CapUSD float64
+	// ReplayPath and CassettePath are set only in replay (CODEAF_AFI_REPLAY).
+	ReplayPath   string
+	CassettePath string
+}
+
+const (
+	afiBrainEnv    = "CODEAF_AFI_BRAIN"
+	afiReplayEnv   = "CODEAF_AFI_REPLAY"
+	afiCassetteEnv = "CODEAF_AFI_CASSETTE"
+	// afiCapUSD is the brain's own daily model cap (AFI-ARCHITECTURE §3).
+	afiCapUSD = 0.50
+	// afiStepEvery is the clock's interval, plus up to afiStepJitter.
+	afiStepEvery  = 2 * time.Minute
+	afiStepJitter = 20 * time.Second
+	// afiStepWithin bounds one step.
+	afiStepWithin = 5 * time.Minute
+)
+
+// afiRoot is the brain's private folder.
+func afiRoot() string { return home.Join("v3", "afibrain") }
+
+// afiHostOptions is everything the host reads from its surroundings.
+type afiHostOptions struct {
+	Root   string
+	Getenv func(string) string
+	// Google is the connected Google account's client and address, or an
+	// error when it is not connected.
+	Google    func(context.Context) (*http.Client, string, error)
+	Completer wire.Completer
+	Now       func() time.Time
+	Loc       *time.Location
+	Model     string
+	Every     time.Duration
+	Jitter    func() time.Duration
+	Logf      func(format string, args ...any)
+}
+
+// afiHost is a running brain.
+type afiHost struct {
+	store   *store.Store
+	brain   wire.Brain
+	cancel  context.CancelFunc
+	started chan struct{}
+	closed  atomic.Bool
+	once    sync.Once
+
+	mu        sync.Mutex
+	runner    wire.Runner
+	meter     wire.Meter
+	stopClock func()
+}
+
+// afiOff reads the off switch.
+func afiOff(getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv(afiBrainEnv))) {
+	case "0", "off", "false", "no":
+		return true
+	}
+	return false
+}
+
+// openAfiHost starts the brain, or answers nil when it is off. The store and
+// the brain are ready when it returns, so hello can offer them; the sources,
+// the runner and its clock start behind it, because reaching Google can take
+// a network round trip the app's first screen must not wait for.
+func openAfiHost(o afiHostOptions) (*afiHost, error) {
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
+	if newAfiBrain == nil || afiOff(o.Getenv) {
+		return nil, nil
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Loc == nil {
+		o.Loc = time.Local
+	}
+	if o.Logf == nil {
+		o.Logf = log.Printf
+	}
+	st, err := store.Open(o.Root)
+	if err != nil {
+		return nil, err
+	}
+	deps := AfiDeps{Store: st, Completer: o.Completer, Now: o.Now, Loc: o.Loc, Model: o.Model, CapUSD: afiCapUSD}
+	if replay := strings.TrimSpace(o.Getenv(afiReplayEnv)); replay != "" {
+		deps.ReplayPath, deps.CassettePath = replay, strings.TrimSpace(o.Getenv(afiCassetteEnv))
+	}
+	if newAfiAgents != nil {
+		deps.Agents = newAfiAgents(deps)
+	}
+	brain, writer := newAfiBrain(deps)
+	if brain == nil {
+		_ = st.Close()
+		return nil, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &afiHost{store: st, brain: brain, cancel: cancel, started: make(chan struct{})}
+	guard.Go("app/afi-start", func() {
+		defer close(h.started)
+		h.startRunner(ctx, o, deps, writer)
+	})
+	return h, nil
+}
+
+// startRunner builds the live sources (none in replay), the runner and its
+// clock. The clock runs only when there is something to step: a connected
+// source, or a replay.
+func (h *afiHost) startRunner(ctx context.Context, o afiHostOptions, deps AfiDeps, writer wire.HomeWriter) {
+	if newAfiRunner == nil {
+		return
+	}
+	if deps.ReplayPath == "" && o.Google != nil {
+		deps.Sources = afiGoogleSources(ctx, o)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	runner, meter := newAfiRunner(deps, writer)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.runner, h.meter = runner, meter
+	if runner == nil || ctx.Err() != nil || (deps.ReplayPath == "" && len(deps.Sources) == 0) {
+		return
+	}
+	every := o.Every
+	if every <= 0 {
+		every = afiStepEvery
+	}
+	jitter := o.Jitter
+	if jitter == nil {
+		jitter = func() time.Duration { return rand.N(afiStepJitter) }
+	}
+	h.stopClock = startAfiClock(afiClock{
+		Step: func(ctx context.Context, now time.Time) (wire.StepResult, error) {
+			return runner.Step(ctx, ab.ScopePersonal, now)
+		},
+		Every: every, Jitter: jitter, Now: o.Now, Logf: o.Logf,
+	})
+}
+
+// afiGoogleSources is Gmail and Calendar on the connected Google account,
+// or nothing when there is none.
+func afiGoogleSources(ctx context.Context, o afiHostOptions) []ab.Source {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	client, account, err := o.Google(ctx)
+	if err != nil || client == nil {
+		return nil
+	}
+	return []ab.Source{
+		&sources.GmailSource{Client: client, Owner: account},
+		&sources.CalendarSource{Client: client, Owner: account, Now: o.Now},
+	}
+}
+
+// Brain is the hosted brain, or false once it is closed.
+func (h *afiHost) Brain() (wire.Brain, bool) {
+	if h == nil || h.closed.Load() || h.brain == nil {
+		return nil, false
+	}
+	return h.brain, true
+}
+
+// Close stops the clock, waiting for a step in hand, and closes the store.
+func (h *afiHost) Close() {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() {
+		h.closed.Store(true)
+		h.cancel()
+		<-h.started
+		h.mu.Lock()
+		stop := h.stopClock
+		h.mu.Unlock()
+		if stop != nil {
+			stop()
+		}
+		_ = h.store.Close()
+	})
+}
+
+// AfiBrain is the brain appwire serves the afi.* methods from.
+func (b *appBackend) AfiBrain() (wire.Brain, bool) {
+	return b.afi.Load().Brain()
+}
+
+// startAfiBrain starts the brain before the protocol says hello, and answers
+// what stops it.
+func (b *appBackend) startAfiBrain() (stop func()) {
+	// The model named at start is the configured default, read from the
+	// settings file alone; the Completer resolves the live route, pins
+	// included, on every call, off the app's first screen.
+	h, err := openAfiHost(afiHostOptions{
+		Root:      afiRoot(),
+		Google:    b.afiGoogle,
+		Completer: b.afiCompleterFor(),
+		Now:       b.now,
+		Loc:       time.Local,
+		Model:     appDefaultModel(),
+	})
+	if err != nil {
+		log.Printf("afi brain: off: the store could not open")
+		return func() {}
+	}
+	if h == nil {
+		return func() {}
+	}
+	b.afi.Store(h)
+	return h.Close
+}
+
+// afiGoogle is the local Google connection's client and address.
+func (b *appBackend) afiGoogle(ctx context.Context) (*http.Client, string, error) {
+	m, err := b.pluginManager()
+	if err != nil {
+		return nil, "", err
+	}
+	client, err := m.Client(ctx, "google")
+	if err != nil {
+		return nil, "", err
+	}
+	account := ""
+	for _, s := range m.Services() {
+		if s.ID == "google" {
+			account = s.Account
+		}
+	}
+	return client, account, nil
+}
+
+// afiClock steps the runner: once at start, then every Every plus jitter
+// after the last step ended, so a slow step delays the next and never
+// overlaps it.
+type afiClock struct {
+	Step   func(ctx context.Context, now time.Time) (wire.StepResult, error)
+	Every  time.Duration
+	Jitter func() time.Duration
+	Now    func() time.Time
+	Logf   func(format string, args ...any)
+}
+
+// startAfiClock runs the clock until the answer is called, which waits for
+// the step in hand.
+func startAfiClock(c afiClock) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	guard.Go("app/afi-clock", func() {
+		defer close(done)
+		for {
+			c.step(ctx)
+			wait := c.Every
+			if c.Jitter != nil {
+				wait += c.Jitter()
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	})
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (c afiClock) step(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, afiStepWithin)
+	defer cancel()
+	r, err := c.Step(ctx, c.Now())
+	if c.Logf == nil {
+		return
+	}
+	if err != nil {
+		c.Logf("afi brain: step failed")
+		return
+	}
+	if r.Signals > 0 || r.Created > 0 || r.Updated > 0 || r.Pings > 0 {
+		c.Logf("afi brain: step: %d signals, %d dropped, %d triaged, %d new threads, %d updated, %d home items, %d pings, $%.4f",
+			r.Signals, r.Dropped, r.Triaged, r.Created, r.Updated, r.HomeItems, r.Pings, r.SpendUSD)
+	}
+}
