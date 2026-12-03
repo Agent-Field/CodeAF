@@ -339,13 +339,13 @@ const maxTitleWords = 6
 
 // title is a title fit to speak: one line, at most maxTitleWords words, and
 // never repeating a superseded value. It returns "" when it can't be.
-func title(s string, superseded []string) string {
+func title(s string, stale []string) string {
 	w := strings.Fields(s)
 	if len(w) > maxTitleWords {
 		w = w[:maxTitleWords]
 	}
 	s = strings.Join(w, " ")
-	if s == "" || len(voice.LintReply(s, superseded, false)) > 0 {
+	if s == "" || len(voice.LintReply(s, stale, false)) > 0 {
 		return ""
 	}
 	return s

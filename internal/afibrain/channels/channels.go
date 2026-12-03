@@ -17,6 +17,17 @@ import (
 // Below it the thread lives only in the home chat, the catch-all.
 const PlaceThreshold = 0.5
 
+// Placement weights: a name match, the channel's recent share of this kind,
+// and the share of the thread's actors the channel has seen recently.
+const (
+	WeightName   = 0.6
+	WeightKinds  = 0.3
+	WeightActors = 0.2
+)
+
+// eps absorbs float error at the thresholds.
+const eps = 1e-9
+
 // ActionChannelCreate is the trust-ladder action type for proposing a new
 // channel: Afi asks first and is trusted after enough approvals.
 const ActionChannelCreate = "channel_create"
@@ -65,9 +76,9 @@ type Placement struct {
 //   - a thread from an agent channel's own Automation goes there (score 1);
 //   - the person's latest learned move matching kind and actor or sender
 //     domain wins outright (score 1);
-//   - otherwise each channel scores 0.6 when its name is the proposed name,
-//     the thread's area or the kind's default area, plus up to 0.3 for the
-//     share of its recent threads of this kind, plus up to 0.2 for the share
+//   - otherwise each channel scores WeightName when its name is the proposed name,
+//     the thread's area or the kind's default area, plus up to WeightKinds for the
+//     share of its recent threads of this kind, plus up to WeightActors for the share
 //     of the thread's actors it has seen recently. The best channel wins at
 //     or above PlaceThreshold; ties go to the earlier channel.
 //
@@ -104,22 +115,22 @@ func Place(t ThreadInfo, chans []ChannelInfo, moves []LearnedMove, proposed stri
 		}
 		score, why := 0.0, []string{}
 		if names[ab.ChannelName(c.Name)] {
-			score += 0.6
+			score += WeightName
 			why = append(why, "name")
 		}
 		if s := kindShare(c.RecentKinds, t.Kind); s > 0 {
-			score += 0.3 * s
+			score += WeightKinds * s
 			why = append(why, "recent kinds")
 		}
 		if s := actorShare(t.Actors, c.RecentActors); s > 0 {
-			score += 0.2 * s
+			score += WeightActors * s
 			why = append(why, "actors")
 		}
 		if score > best.Score {
 			best = Placement{ChannelID: c.ID, Score: score, Reason: strings.Join(why, ", ")}
 		}
 	}
-	if best.Score < PlaceThreshold-1e-9 {
+	if best.Score < PlaceThreshold-eps {
 		return Placement{Score: best.Score, Reason: "below threshold: home chat only"}
 	}
 	return best
@@ -148,14 +159,11 @@ func domain(actor string) string {
 }
 
 func kindShare(kinds map[ab.Kind]int, k ab.Kind) float64 {
-	total := 0
-	for _, n := range kinds {
-		total += n
-	}
-	if total == 0 {
+	n := total(kinds)
+	if n == 0 {
 		return 0
 	}
-	return float64(kinds[k]) / float64(total)
+	return float64(kinds[k]) / float64(n)
 }
 
 func actorShare(actors, recent []string) float64 {
@@ -299,7 +307,7 @@ func Merges(chans []ChannelInfo) []MergeProposal {
 				continue
 			}
 			o := (kindOverlap(a.RecentKinds, b.RecentKinds) + jaccard(a.RecentActors, b.RecentActors)) / 2
-			if o < MergeOverlap-1e-9 {
+			if o < MergeOverlap-eps {
 				continue
 			}
 			from, into := a, b
