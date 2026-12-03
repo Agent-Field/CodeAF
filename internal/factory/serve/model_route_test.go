@@ -410,8 +410,8 @@ func TestP1_1_UpstreamSeesOnlyTheOrgKeyAndTheChatSeesNone(t *testing.T) {
 	}
 	reject.Store(true)
 	refused := callHostedModel(rg, ownChat, testHostedBody)
-	// The provider's refusal identifies organization model access without repeating provider details.
-	if refused.Code != 401 || !strings.Contains(refused.Body.String(), hostedOrgKeyRefused) || strings.Contains(refused.Body.String(), "invalid key") ||
+	// Item 0: a key the provider refuses is a plain sentence worded as the person's own, never the provider's words.
+	if refused.Code != 401 || !strings.Contains(refused.Body.String(), hostedOwnKeyRefused) || strings.Contains(refused.Body.String(), "invalid key") ||
 		strings.Contains(refused.Body.String(), testHostedOwnKey) || strings.Contains(fmt.Sprint(refused.Header()), testHostedOwnKey) {
 		t.Fatalf("upstream refusal = %d %v %s", refused.Code, refused.Header(), refused.Body)
 	}
@@ -421,7 +421,7 @@ func TestP1_1_UpstreamSeesOnlyTheOrgKeyAndTheChatSeesNone(t *testing.T) {
 			keys = append(keys, request.header.Get("Authorization"))
 		}
 	}
-	if !slices.Equal(keys, []string{"Bearer " + testHostedOrgKey, "Bearer " + testHostedOrgKey, "Bearer " + testHostedOrgKey}) {
+	if !slices.Equal(keys, []string{"Bearer " + testHostedOrgKey, "Bearer " + testHostedOwnKey, "Bearer " + testHostedOwnKey}) {
 		t.Fatalf("upstream saw %v", keys)
 	}
 }
@@ -432,26 +432,70 @@ func installHostedKeyHook(t *testing.T, hook func(string, string) (string, bool,
 	t.Cleanup(func() { hostedKeyForHook = nil })
 }
 
-func TestHostedSessionsIgnorePersonalModelKeys(t *testing.T) {
-	installHostedKeyHook(t, func(string, string) (string, bool, error) {
-		t.Error("hosted model requests must not read a personal key")
-		return "", true, errors.New("personal key unavailable")
-	})
-	rg := newMeteredRig(t, 0, func(ctx context.Context, key, model string) (*ai.Response, error) {
-		if key != testHostedOrgKey {
-			t.Error("a hosted session must use the organization's model key")
+func TestP1_5_OwnKeyIsUsedForItsPersonOnly(t *testing.T) {
+	own := true
+	installHostedKeyHook(t, func(person, provider string) (string, bool, error) {
+		if own && person == "santosh" && provider == "openrouter" {
+			return testHostedOwnKey, true, nil
 		}
+		return "", false, nil
+	})
+	var seen []string
+	rg := newMeteredRig(t, 0, func(ctx context.Context, key, model string) (*ai.Response, error) {
+		seen = append(seen, key)
 		return meteredAnswer(ctx, model, "hi", 0.0123), nil
 	})
-	for _, person := range []string{"santosh", "mia"} {
-		id := rg.create(t, person)
+	chat := rg.create(t, "santosh")
+	b := rg.create(t, "mia")
+	for _, id := range []string{chat, b, chat} {
 		if w := callHostedModel(rg, id, testHostedBody); w.Code != 200 {
-			t.Fatalf("model call: %d %s", w.Code, w.Body)
+			t.Fatalf("call = %d %s", w.Code, w.Body)
 		}
-		rows := hostedSpendRows(t, rg, myHostedSpace(t, rg, person).Workstream.ID)
-		if len(rows) != 1 || rows[0].Chat != "hosted:"+id || rows[0].By != person {
-			t.Fatalf("organization-paid spend: %+v", rows)
+		if id == b {
+			own = false
 		}
+	}
+	if !slices.Equal(seen, []string{testHostedOwnKey, testHostedOrgKey, testHostedOrgKey}) {
+		t.Fatalf("selected %v", seen)
+	}
+	space := myHostedSpace(t, rg, "santosh")
+	rows := hostedSpendRows(t, rg, space.Workstream.ID)
+	if len(rows) != 2 || rows[0].Chat != "hosted:"+chat+":own" || rows[1].Chat != "hosted:"+chat {
+		t.Fatalf("own-key spend = %+v", rows)
+	}
+}
+
+func TestP1_5_OwnKeyThatCannotBeOpenedRefusesNeverFallsBack(t *testing.T) {
+	installHostedKeyHook(t, func(string, string) (string, bool, error) {
+		return "", true, errors.New("test key could not be opened")
+	})
+	var calls atomic.Int64
+	rg := newMeteredRig(t, 0, func(context.Context, string, string) (*ai.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("unexpected model call")
+	})
+	hostedModelErrorIs(t, callHostedModel(rg, rg.create(t, "santosh"), testHostedBody), 402, "insufficient_quota",
+		"Your own model key could not be opened on this server, so this chat paused instead of using the organization's.")
+	if calls.Load() != 0 {
+		t.Fatal("the model was called")
+	}
+}
+
+func TestP1_5_UpstreamRejectingAnOwnKeyIsReturnedNotRetriedWithTheOrgKey(t *testing.T) {
+	installHostedKeyHook(t, func(string, string) (string, bool, error) {
+		return testHostedOwnKey, true, nil
+	})
+	var seen []string
+	rg := newMeteredRig(t, 0, func(_ context.Context, key, _ string) (*ai.Response, error) {
+		seen = append(seen, key)
+		return nil, &provider.APIError{Status: 401, Message: "invalid key"}
+	})
+	w := callHostedModel(rg, rg.create(t, "santosh"), testHostedBody)
+	// Item 0 changed the words, never the refusal: the person's key is named as
+	// theirs and the provider's own words are not passed on.
+	hostedModelErrorIs(t, w, 401, "", hostedOwnKeyRefused)
+	if !slices.Equal(seen, []string{testHostedOwnKey}) {
+		t.Fatalf("upstream got %v", seen)
 	}
 }
 
@@ -485,7 +529,14 @@ func TestP1_1_OnlyModelRoutesReachUpstream(t *testing.T) {
 	}
 }
 
-func TestP1_2_IdleCloseSettlesTheReceiptBeforeReopening(t *testing.T) {
+func TestP1_2_IdleCloseSettlesTheOriginalKeysReceiptBeforeReopening(t *testing.T) {
+	own := true
+	installHostedKeyHook(t, func(string, string) (string, bool, error) {
+		if own {
+			return testHostedOwnKey, true, nil
+		}
+		return "", false, nil
+	})
 	settle := make(chan func(), 1)
 	var calls atomic.Int64
 	rg := newMeteredRig(t, 0.25, func(ctx context.Context, _, model string) (*ai.Response, error) {
@@ -506,6 +557,7 @@ func TestP1_2_IdleCloseSettlesTheReceiptBeforeReopening(t *testing.T) {
 	}
 	finish := sync.OnceFunc(<-settle)
 	defer finish()
+	own = false
 
 	registry := &rg.h.config.Hosted.state.models
 	registry.mu.Lock()
@@ -546,7 +598,7 @@ func TestP1_2_IdleCloseSettlesTheReceiptBeforeReopening(t *testing.T) {
 	}
 	space := myHostedSpace(t, rg, "santosh")
 	rows := hostedSpendRows(t, rg, space.Workstream.ID)
-	if calls.Load() != 1 || len(rows) != 1 || rows[0].Chat != "hosted:"+id || rows[0].USD != 0.25 {
+	if calls.Load() != 1 || len(rows) != 1 || rows[0].Chat != "hosted:"+id+":own" || rows[0].USD != 0.25 {
 		t.Fatalf("%d upstream calls, rows %+v", calls.Load(), rows)
 	}
 }
@@ -693,5 +745,39 @@ func TestItem0_ARecoveredKeyThatFailsAgainIsLoggedAgain(t *testing.T) {
 	state.refused(time.Now().Add(hostedRefusalEvery+time.Minute), false, "santosh", 401)
 	if got := lines(); len(got) != 3 {
 		t.Fatalf("after the quiet period the line repeats: %q", got)
+	}
+}
+
+// Item 0: a person's own sealed key that the provider rejects gets the same
+// treatment, worded as their key, with one operator line that names the person
+// and never the key, and the organization's key is neither used nor named.
+func TestItem0_OwnKeyRefusedByTheProviderIsWordedAsTheirKey(t *testing.T) {
+	installHostedKeyHook(t, func(string, string) (string, bool, error) {
+		return testHostedOwnKey, true, nil
+	})
+	var seen []string
+	rg := newMeteredRig(t, 0, func(_ context.Context, key, _ string) (*ai.Response, error) {
+		seen = append(seen, key)
+		return nil, &provider.APIError{Status: 403, Message: "forbidden " + key}
+	})
+	lines := operatorLog(t, rg)
+	chat := rg.create(t, "santosh")
+	for range 2 {
+		w := callHostedModel(rg, chat, testHostedBody)
+		hostedModelErrorIs(t, w, 401, "", hostedOwnKeyRefused)
+		if strings.Contains(w.Body.String(), testHostedOwnKey) || strings.Contains(w.Body.String(), "forbidden") {
+			t.Fatalf("the refusal carries the key or the provider's words: %s", w.Body)
+		}
+	}
+	if !slices.Equal(seen, []string{testHostedOwnKey, testHostedOwnKey}) {
+		t.Fatalf("upstream got %v", seen)
+	}
+	got := lines()
+	if len(got) != 1 || !strings.Contains(got[0], "own model key") || !strings.Contains(got[0], "santosh") ||
+		strings.Contains(got[0], testHostedOwnKey) || strings.Contains(got[0], "organization") {
+		t.Fatalf("operator lines = %q, want one naming the person's own key", got)
+	}
+	if strings.Contains(hostedOwnKeyRefused+hostedOrgKeyRefused, "bearer") {
+		t.Fatal("plain words")
 	}
 }
