@@ -67,8 +67,15 @@ type fakeModel struct {
 func (m *fakeModel) Complete(_ context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	subject := req.User
+	if i := strings.Index(subject, "subject: "); i >= 0 {
+		subject = subject[i:]
+		if j := strings.Index(subject, "\n"); j >= 0 {
+			subject = subject[:j+1]
+		}
+	}
 	for frag, raw := range m.answers {
-		if strings.Contains(req.User, frag) {
+		if strings.Contains(subject, frag) {
 			m.calls = append(m.calls, frag)
 			return []byte(raw), triage.Usage{Model: triage.Model, CostUSD: m.cost}, nil
 		}
@@ -212,5 +219,94 @@ func TestStepReplayedPollIsANoOp(t *testing.T) {
 	}
 	if len(g.model.calls) != 1 || g.home.count() != 1 {
 		t.Fatalf("model calls %v, home rows %d", g.model.calls, g.home.count())
+	}
+}
+
+func receiptJSON(merchant string) string {
+	return `{"kind":"expense","needs_you":false,"importance":0,"topic":{"key":"expense:` + strings.ToLower(merchant) + `","title":"` + merchant + ` receipt","match":null},
+"facts":[{"slot":"merchant","value":"` + merchant + `","confidence":0.9}],"confidence":0.9}`
+}
+
+func TestStepOverBudgetLeavesSignalsForALaterStep(t *testing.T) {
+	g := newRig(t)
+	g.model.cost = 0.0012 // the first call's actual cost leaves no room for a second reservation
+	g.r = New(Deps{Store: g.st, Topics: topics.New(g.st), Sources: []ab.Source{g.src}, Completer: g.model, Home: g.home,
+		Now: func() time.Time { return g.now }, Loc: toronto, CapUSD: 0.0015})
+	g.model.answers["Stripe receipt"] = receiptJSON("Stripe")
+	g.model.answers["Figma receipt"] = receiptJSON("Figma")
+	g.src.push(mail("m-stripe", "Your Stripe receipt", "US$49.00", nil, t0), mail("m-figma", "Your Figma receipt", "US$45.00", nil, t0.Add(time.Minute)))
+	res := g.step()
+	if res.Signals != 2 || res.Triaged != 1 || len(g.openThreads()) != 1 {
+		t.Fatalf("over budget step = %+v, threads %d; want one triaged and one left", res, len(g.openThreads()))
+	}
+	spent, err := g.r.SpentToday(context.Background(), ab.ScopePersonal, g.now)
+	if err != nil || spent > g.r.CapUSD() || spent <= 0 {
+		t.Fatalf("spent today = %v (cap %v) %v", spent, g.r.CapUSD(), err)
+	}
+	// The next day the budget is fresh and the left signal is triaged.
+	g.now = g.now.Add(24 * time.Hour)
+	res = g.step()
+	if res.Triaged != 1 || len(g.openThreads()) != 2 {
+		t.Fatalf("next day step = %+v, threads %d", res, len(g.openThreads()))
+	}
+}
+
+func cancelJSON(n int) string {
+	return `{"kind":"travel","needs_you":true,"importance":3,"deadline":"2026-11-23T16:20:00-05:00","topic":{"key":"booking:B` + itoa(n) + `","title":"Trip ` + itoa(n) + `","match":null},
+"facts":[{"slot":"status","value":"cancelled","confidence":0.9}],"question":"Rebook?","options":["Rebook","Other options"],"recommended":"Rebook","confidence":0.9}`
+}
+
+func TestStepPingsAtMostThreeADayAndNeverInQuietHours(t *testing.T) {
+	g := newRig(t)
+	for i := 1; i <= 5; i++ {
+		g.model.answers["booking B"+itoa(i)+" "] = cancelJSON(i)
+		g.src.push(mail("m-cancel-"+itoa(i), "Your booking B"+itoa(i)+" has been cancelled", "Refund pending.", nil, t0.Add(time.Duration(i)*time.Minute)))
+	}
+	res := g.step()
+	if res.Pings != 3 || len(g.pings) != 3 {
+		t.Fatalf("pings = %d (%v), want 3 of 5 same-day disruptions", res.Pings, g.pings)
+	}
+	if res.HomeItems != 5 {
+		t.Fatalf("home rows = %d, want all 5 (they need you)", res.HomeItems)
+	}
+	n, err := g.r.PingsToday(context.Background(), ab.ScopePersonal, g.now)
+	if err != nil || n != 3 {
+		t.Fatalf("pings today = %d %v", n, err)
+	}
+
+	q := newRig(t)
+	q.now = time.Date(2026, 11, 23, 22, 30, 0, 0, toronto) // quiet hours
+	answer := strings.ReplaceAll(cancelJSON(1), "2026-11-23T16:20:00-05:00", "2026-11-23T23:50:00-05:00")
+	answer = strings.Replace(answer, `"importance":3`, `"importance":2`, 1)
+	q.model.answers["booking B1 "] = answer
+	q.src.push(mail("m-cancel-1", "Your booking B1 has been cancelled", "Refund pending.", nil, q.now))
+	if res := q.step(); res.Pings != 0 || res.HomeItems != 1 {
+		t.Fatalf("quiet-hours step = %+v, want a home row and no ping", res)
+	}
+}
+
+func TestStepBelowPlacementThresholdLivesInHomeOnly(t *testing.T) {
+	g := newRig(t)
+	ctx := context.Background()
+	if _, err := g.st.CreateTopic(ctx, ab.Topic{Scope: ab.ScopePersonal, Kind: ab.KindGeneric, Class: ab.ClassCollection, Key: "channel:money", Title: "money", Origin: ab.OriginAuto}); err != nil {
+		t.Fatal(err)
+	}
+	g.model.answers["Stripe receipt"] = receiptJSON("Stripe")
+	g.model.answers["RFP"] = `{"kind":"opportunity","needs_you":false,"importance":2,"topic":{"key":"rfp:acme","title":"Acme RFP","match":null},"facts":[{"slot":"org","value":"Acme","confidence":0.9}],"confidence":0.9}`
+	g.src.push(mail("m-stripe", "Your Stripe receipt", "US$49.00", nil, t0), mail("m-rfp", "Acme RFP intro", "Let's talk.", nil, t0.Add(time.Minute)))
+	g.step()
+	byKey := map[string]ab.Topic{}
+	for _, th := range g.openThreads() {
+		byKey[th.Key] = th
+	}
+	money, err := g.st.FindChannelByName(ctx, ab.ScopePersonal, "money")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := byKey["expense:stripe"].Channel; got != money.ID {
+		t.Fatalf("receipt channel = %q, want #money %q", got, money.ID)
+	}
+	if got := byKey["rfp:acme"].Channel; got != "" {
+		t.Fatalf("rfp channel = %q, want home chat only", got)
 	}
 }
