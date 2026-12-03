@@ -427,7 +427,7 @@ func hasFigure(title, figure string) bool {
 }
 
 // nextOwner normalizes a next step's owner: "me", "afi", or "@handle"
-// (letters, digits, '.', '_' and '-'), lowercased.
+// (letters, digits, '.', '_' and '-'), lowercased, with a name's spaces as '-'.
 func nextOwner(raw string) (string, bool) {
 	o := strings.ToLower(strings.TrimSpace(raw))
 	switch o {
@@ -435,6 +435,9 @@ func nextOwner(raw string) (string, bool) {
 		return o, true
 	}
 	h, ok := strings.CutPrefix(o, "@")
+	// A party named as written ("@Air Canada") is the same handle.
+	h = strings.Join(strings.Fields(h), "-")
+	o = "@" + h
 	if !ok || h == "" || len(h) > 64 {
 		return "", false
 	}
