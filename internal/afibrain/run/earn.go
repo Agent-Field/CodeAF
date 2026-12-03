@@ -55,6 +55,9 @@ func (p *pass) earn(ctx context.Context, now time.Time) error {
 		if t.Channel != "" {
 			continue
 		}
+		if t.State.Open() && t.ExpiresAt != nil && !t.ExpiresAt.After(now) {
+			continue // expired already, though the sweep at the end of the step moves it
+		}
 		a, err := p.threadArea(ctx, t)
 		if err != nil {
 			return err

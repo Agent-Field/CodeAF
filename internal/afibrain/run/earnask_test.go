@@ -108,3 +108,28 @@ func TestAtMostOneChannelProposalAWeek(t *testing.T) {
 		t.Fatalf("proposed %v in two days, want one", m.Proposed)
 	}
 }
+
+// A THREAD PAST ITS EXPIRY IS NOT AREA HISTORY: earning counts open and
+// resolved threads, and one whose expiry passed is expired even before the
+// sweep at the end of the step moves it.
+func TestAnExpiredThreadDoesNotEarnAChannel(t *testing.T) {
+	gone := strings.Replace(threadLine("incident", "Queue", "2026-11-24T09:00:00-05:00"),
+		`"importance":1,`, `"importance":1,"expires":"2026-11-24T10:45:00-05:00",`, 1)
+	fixture := strings.Join([]string{
+		gone,
+		threadLine("incident", "Search", "2026-11-24T10:30:00-05:00"),
+		threadLine("incident", "Billing", "2026-11-24T11:00:00-05:00"),
+	}, "\n") + "\n"
+	path := filepath.Join(t.TempDir(), "expired.jsonl")
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toronto, _ := time.LoadLocation("America/Toronto")
+	m, err := RunReplay(context.Background(), path, "", ReplayOptions{Dir: t.TempDir(), Loc: toronto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Proposed) != 0 || len(m.Channels) != 0 {
+		t.Fatalf("an expired thread earned a channel: proposed %v channels %v", m.Proposed, m.Channels)
+	}
+}
