@@ -140,7 +140,7 @@ func TestPluginsConnectLocalAndTheGitHubFeature(t *testing.T) {
 
 	e := &localPluginsEngine{}
 	h := withPluginsFeature(Hello{}, e)
-	if strings.Join(h.Features, ",") != FeaturePlugins+","+FeaturePluginsGitHub {
+	if strings.Join(h.Features, ",") != FeaturePlugins+","+FeaturePluginsKeyReads+","+FeaturePluginsGitHub {
 		t.Fatalf("features: %v", h.Features)
 	}
 	out, err := methods["plugins.connect_local"].call(e, json.RawMessage(`{"id":"github"}`))

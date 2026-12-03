@@ -8439,3 +8439,54 @@ Entries for hello words added by lane w4. Append below this line only.
   the chat is private), a caller who cannot edit the workstream answers 403,
   a chat on the server answers 409, and any other state answers 422. It is
   kept in memory only.
+
+## Method index: later additions
+
+Each method below is served only by an engine that announces the hello
+feature named in its row; any other engine answers `unknown_method`. Params
+marked `in.OrgConn` carry `{connection, factory?}` as everywhere else.
+
+| method | params | result |
+|---|---|---|
+| `afi.asks.context` | `{connection, askId}` | `{askId, line?, happened, why, outcomes, sources, since, sinceKnown, model, costUSD, cached, generatedAt}` (hello `ask-context`) |
+| `afi.asks.thread` | `{connection, askId}` | `{threadId}`: the thread an ask came from (hello `ask-context`) |
+| `devices.chat_share` | `{chat, device, watch?, drive?}` | `{chat, shares, line?}`: who may watch or drive a chat (hello `devices.chat_share`) |
+| `devices.chat_shares` | `{chat}` | `{chat, shares, line?}` (hello `devices.chat_share`) |
+| `invites.inbox` | `{}` | `{invites, open}`: invite links saved on this computer (hello `invites.inbox`) |
+| `invites.inbox_add` | `{link}` | `{link, added_at, access}` (hello `invites.inbox`) |
+| `invites.inbox_remove` | `{link}` | `{}` (hello `invites.inbox`) |
+| `factory.access_decline` | `{link, caller}` | `FactoryAccess`: declines a saved invite (hello `invites.inbox`) |
+| `factory.agentfield_change_trigger` | `{factory, trigger, revision, viewer, remove?, changes?}` | `{factory, connection?}` (hello `factory.agentfield_change_trigger`) |
+| `factory.org_chat_local_send` | `{connection, id, chat, text, approval?}` | `{estimate?, agent?}`: a turn of an organization chat run on this computer (hello `org_chat_local_turns`) |
+| `factory.org_chat_state_set` | `{connection, id, chat, state}` | `{state, ttl_s?}` (hello `org_chat_run_on_state`) |
+| `factory.org_person_role` | `{connection, handle, role}` | the member row; an administrator names a member admin or member (hello `org_person_roles`) |
+| `factory.org_recover_owner` | `{factory}` | `Empty` (hello `org_recover_owner`) |
+| `factory.org_task_place_transfer` | `in.OrgTaskParams` plus `transfer` | the moved task (hello `org_task_place_transfer`) |
+| `factory.repo_branch_prefix_set` | `{connection, repo, prefix}` | `{repo, prefix}` (hello `factory.repo_branch_prefix`) |
+| `factory.step_model_estimates` | `{connection, repo, step}` | `{factory, repo, step, models}` (hello `factory.rerun_model_estimate`) |
+| `knowledge.build_estimate` | `{}` | `{estimate, usd, suggested_cap_usd, model, chats, jobs, input_bytes}` (hello `knowledge.build_estimate`) |
+| `knowledge.exclude` | `{chat, exclude}` | `{excluded}` (hello `knowledge.exclusions`) |
+| `knowledge.hold` | `{on}` | `{on}` (hello `knowledge.hold_learned`) |
+| `links.unfurl_local` | `{url, consent_site}` | `{resolved_url, provider_key, title, description, metadata}`: a preview made on this computer (hello `links.unfurl_local`) |
+| `org.access.ask` | `in.OrgConn` plus the ask | `{sent}` (hello `org.access.asks`) |
+| `org.access.ask_close` | `{connection, ask}` | `Empty` (hello `org.access.asks`) |
+| `org.access.asks` | `in.OrgConn` | `{for_you, mine}` (hello `org.access.asks`) |
+| `org.canvas.writer` | `{connection, id}` | the canvas's writer (hello `org.canvas.writer`) |
+| `org.chat_mention` | `{connection, chat, message, mentions}` | `{told, already, skipped}` (hello `org.chat_mentions`) |
+| `org.chat_people` | `{connection, chat}` | `{people}`: people addressable in an organization chat (hello `org.chat_people`) |
+| `org.chats.around` | `{connection, workstream, chat, seq, owner?}` | `{lines}` around a search hit (hello `org.chats_around`) |
+| `org.chats.search` | `{connection, workstream, query}` | `{hits, truncated?}`: the caller's own chats (hello `org.chats_search`) |
+| `org.invites.suggestions` | `in.OrgConn` | the people worth inviting (hello `org.invites.suggestions`) |
+| `org.library.learning` | `in.OrgConn` | `OrgLearning` (hello `org.library.learning`) |
+| `org.library.learning.quote` | `in.OrgConn` | `{id, model, calls, input_bytes, call_usd, total_usd, estimate, expires_at}` (hello `org.library.learning.run`) |
+| `org.library.learning.run` | `in.OrgConn` plus the quote to run | `{model, cap_usd, spent_usd, calls, calls_total, pages, state, reason?, by, started_at, finished_at?}` (hello `org.library.learning.run`) |
+| `org.library.learning.set` | `in.OrgConn` plus the settings | `OrgLearning` (hello `org.library.learning`) |
+| `org.library.review` | `{connection, page}` plus the review | the reviewed page (hello `org.library.review`) |
+| `org.teams.limit` | `{connection, team, set?, week_usd?, revision?}` | `{team, week_usd?, revision, start, spent_usd, can_edit}`: a team's weekly limit, enforced (hello `org.teams.limit`) |
+| `org.teams.rules_get` | `{connection, team}` | the team's rules (hello `org.teams.rules`) |
+| `org.teams.rules_set` | `{connection, team, revision, monthly_limit_usd, library_collection}` | the team's rules (hello `org.teams.rules`) |
+| `pictures.quote` | `{workspace?, width, height, n, from_photo}` | `{estimated_usd, max_pictures?}` (hello `pictures.quote`) |
+| `roles.from_chat` | `{chat}` | `{name, instructions, model?, …setup}`: a role drafted from a chat (hello `roles.from_chat`) |
+| `skills.draft.estimate` | `{chat?, brief?, model?}` | `{id?, model, provider?, input_tokens, max_output_tokens, estimated_usd?, expires_at?}` (hello `skills.draft`) |
+| `skills.draft` | `{estimate, approve}` | `{served_model?, draft, model, usage}` (hello `skills.draft`) |
+| `skills.personal_scope_set` | `{name, new_chats, scripts}` | the catalog row (hello `skills.personal_scope`) |
