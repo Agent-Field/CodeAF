@@ -109,7 +109,7 @@ type routesRead struct {
 	route.MatchCounts
 }
 
-// routeQuestionsWeek counts the AI answers kept since since on these
+// routeQuestionsWeek counts the AI answers kept after since on these
 // (readable) jobs, for each current rule.
 func routeQuestionsWeek(since time.Time, current map[string]int, items []factory.Item) map[string]route.Questions {
 	var out map[string]route.Questions
