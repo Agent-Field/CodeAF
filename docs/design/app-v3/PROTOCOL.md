@@ -104,6 +104,69 @@ again. A budget is never past the $10 a month cap. An answered or outdated
 with `detail: {taken, suggestions}` by `afi.channel.draft` and
 `afi.channel.create`.
 
+## afi messages
+
+Hello `afi.messages` advertises replies, threads and emoji reactions on Afi's
+conversations. It is served by the same brain as `afi.topics` and is
+advertised exactly with it. Every method runs in the `personal` scope.
+
+A conversation is `conv`: `"home"` is Afi's home chat, whose top-level
+messages are the desk's (an entry id, `client:<clientId>` before the entry
+lands, or `order:<orderId>:<runId>` for a brief); the engine holds only what
+hangs off them. `"channel:<channelId>"` is a channel, whose top-level
+messages the engine holds.
+
+Shapes: `Message {id ("m_…"), conv, parentId?, author, text, quote?,
+alsoSent?, at, editedAt?, deletedAt?}`, where `author` is `me`, `afi` or an
+`@handle`, and a deleted message keeps its place with text `""` and
+`deletedAt` set. `Quote {messageId, text, start?, end?, author?}`.
+`MessageMeta {reactions: ReactionGroup[], thread?: ThreadLine, quote?}`, with
+`ReactionGroup {emoji, by: Author[] (first-reacted order), mine}` and
+`ThreadLine {replies, lastAt, people (distinct repliers, newest first, at most
+5)}`. A meta map is keyed by message id; an id with nothing is absent.
+
+| method | params | result |
+|---|---|---|
+| `afi.messages.meta` | `{conv, ids}` (at most 500 ids) | `{meta}` |
+| `afi.channel.messages` | `{id, beforeAt?, limit?}` | `{messages, meta}` (top-level only, oldest first) |
+| `afi.channel.post` | `{id, text, quote?}` | `{messages}` (yours, then Afi's answer) |
+| `afi.thread.messages` | `{conv, parentId}` | `{replies, meta, root?: {author, text}}` (`root` when the engine holds it) |
+| `afi.message.reply` | `{conv, parentId, text, quote?, alsoSend?, parentAuthor?, parentText?}` | `{messages}` (yours, then Afi's when it answers) |
+| `afi.message.quote` | `{conv, messageId, quote}` | `Empty` (the quote a desk-held home message carried) |
+| `afi.message.react` | `{conv, messageId, emoji, on, messageAuthor?, messageText?}` | `{meta}` |
+| `afi.message.edit` | `{conv, id, text}` | `{message}` (your own engine-held messages only) |
+| `afi.message.delete` | `{conv, id}` | `Empty` (your own only) |
+| `afi.reactions.meanings` | `{}` | `{meanings: {emoji, meaning}[]}` |
+| `afi.reactions.meanings.set` | `{emoji, meaning: confirm\|less\|none}` | `{meanings}` |
+
+Afi answers a thread reply when the text mentions `@afi`, or the thread's root
+is Afi's (`parentAuthor: "afi"` for a desk-held root, or an engine-held root
+by Afi), with the root, the earlier replies and the quote as context. It
+answers every channel post: channels are single-person today, so `author` is
+`me` or `afi`. A post with a quote is answered about exactly the quoted text.
+Both answers price the model call and count it against the daily limit, like
+`afi.home.send`. `alsoSend` on a channel thread reply also posts the reply as
+a top-level channel message quoting the root; on `home` the desk sends the
+words to Afi's chat itself. A reply to a missing channel message is
+`not_found`; changing someone else's message is `forbidden`.
+
+`afi.message.react` is per person: `on: true` adds your emoji, `false` takes
+it back, and adding it again changes nothing. A new reaction of yours on an
+Afi message (`messageAuthor: "afi"`, or an engine-held message by Afi) is the
+typed act `react {emoji, message_id}`, always kept. Its meaning comes from the
+reaction-meanings table, seeded `👍 confirm`, `✅ confirm` and `👎 less` and
+editable with `afi.reactions.meanings.set`: `confirm` records an
+`afi_message` policy for the conversation the way an answer does, `less` the
+way a dismissal does, and `none` (any unlisted emoji) teaches nothing. Taking
+a reaction back undoes nothing already learned.
+
+A steer of an agent channel, and an approval that changed its job, also join
+the channel's messages: your words, then Afi's change line.
+
+Events `afi.messages.changed` `{conv, messageId?, parentId?}` after every
+post, reply, quote, reaction, edit and delete, and after a steer joins a
+channel. The desk reads the conversation again.
+
 ## agents methods
 
 An engine with hello's `archive_preflight` accepts
