@@ -227,7 +227,7 @@ func (p Policy) Check(tool string, args json.RawMessage) Decision {
 	}
 	base := p.base(tool, args)
 	if tool != ToolBash {
-		return p.maybeAllowSelfAsking(tool, p.maybeAllowReadOnly(tool, args, base))
+		return accessFloor(tool, args, p.maybeAllowSelfAsking(tool, p.maybeAllowReadOnly(tool, args, base)))
 	}
 	// A bash call whose command cannot be read cannot be matched against the
 	// patterns. An allow becomes a prompt so the person sees the raw arguments.
@@ -294,6 +294,10 @@ func (p Policy) checkBash(command string, base Decision) Decision {
 	if decision.Action == ActionAllow {
 		if hit, ok := criticalHit(command, segments); ok {
 			return Decision{Action: ActionPrompt, Rule: fmt.Sprintf(criticalCommandRulePrefix+"%q", hit)}
+		}
+		// And so is a change of who may reach something (access.go).
+		if rule, ok := CommandChangesAccess(command); ok {
+			return Decision{Action: ActionPrompt, Rule: rule}
 		}
 	}
 	// A read-only line — `git status` and its flags — is not a question in

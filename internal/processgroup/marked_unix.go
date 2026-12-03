@@ -18,27 +18,32 @@ func ReapMarked(name, value string) int {
 // MarkedTree holds process identities observed while their ancestry was
 // still intact. The launcher may exit before the final sweep.
 type MarkedTree struct {
-	entry string
+	// roots finds the processes the tree grows from, and holds checks one
+	// again with its identity pinned; nil roots is an empty tree.
+	roots func() []int
+	holds func(pid int) bool
 	seen  map[int]uint64
 }
 
 func CaptureMarked(name, value string) *MarkedTree {
 	tree := &MarkedTree{seen: make(map[int]uint64)}
 	if name != "" && value != "" {
-		tree.entry = name + "=" + value
+		entry := name + "=" + value
+		tree.roots = func() []int { return markedProcesses(entry) }
+		tree.holds = func(pid int) bool { return processHasMarker(pid, entry) }
 		tree.capture()
 	}
 	return tree
 }
 
 func (tree *MarkedTree) capture() {
-	roots := markedProcesses(tree.entry)
+	roots := tree.roots()
 	if len(roots) == 0 && len(tree.seen) == 0 {
 		return
 	}
 	owned := make(map[int]bool)
 	for _, pid := range roots {
-		if start, ok := readProcessStart(pid); ok && processHasMarker(pid, tree.entry) {
+		if start, ok := readProcessStart(pid); ok && tree.holds(pid) {
 			tree.seen[pid] = start
 		}
 	}
@@ -81,7 +86,7 @@ type processRelation struct {
 // Reap gives the captured processes one second to exit after SIGTERM,
 // including any more children that appeared before the grace expired.
 func (tree *MarkedTree) Reap() int {
-	if tree.entry == "" {
+	if tree.roots == nil {
 		return 0
 	}
 	tree.capture()
