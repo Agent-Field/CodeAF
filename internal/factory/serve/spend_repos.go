@@ -33,28 +33,58 @@ func (h *Handler) spendRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	out, ok := h.spendByRepo(w, r, q.Get("from"), q.Get("to"), h.clock().Location())
+	out, ok := h.spendByRepo(w, r, q.Get("from"), q.Get("to"), h.clock().Location(), "")
 	if ok {
 		h.write(w, http.StatusOK, out)
 	}
 }
 
+// phoneSpendToday answers GET /v1/phone/spend/today: today's job spend, on
+// the factory's own calendar day.
+//
+// IN AN ORGANIZATION IT ASKS THE SPEND READERS' RULE ITSELF (spend_readers.go),
+// because every member's phone reaches it and the report it totals from counts
+// the whole organization. An administrator reads the organization's day, scope
+// "all". Anyone else reads the day of their own jobs among those they can see,
+// scope "mine": reading every repository is not a way to read what everybody
+// spent. A Factory on one computer answers as it always did, with no scope.
 func (h *Handler) phoneSpendToday(w http.ResponseWriter, r *http.Request) {
 	if !h.require(w, h.seam.Load != nil) {
 		return
 	}
+	own, scope := "", ""
+	if h.mode() == api.FactoryTeam {
+		scope = "all"
+		if !h.readsOrgSpend(r) {
+			handle, err := h.callerHandle(r)
+			if handle = factory.NormalizeHandle(handle); err != nil || handle == "" {
+				h.fail(w, http.StatusUnauthorized, "Sign in to read today's spend.")
+				return
+			}
+			own, scope = handle, "mine"
+		}
+	}
 	now := h.clock()
 	day := now.Format(time.DateOnly)
-	out, ok := h.spendByRepo(w, r, day, day, now.Location())
+	out, ok := h.spendByRepo(w, r, day, day, now.Location(), own)
 	if ok {
-		h.write(w, http.StatusOK, map[string]any{
+		body := map[string]any{
 			"v": 1, "currency": "USD", "day": day, "time_zone": out.TimeZone,
 			"today_usd": out.TotalUSD, "limit": "none", "cap_usd": nil, "remaining_usd": nil, "over": nil,
-		})
+		}
+		if scope != "" {
+			body["scope"] = scope
+		}
+		h.write(w, http.StatusOK, body)
 	}
 }
 
-func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to string, zone *time.Location) (api.SpendByRepo, bool) {
+// spendByRepo totals job spend by repository over [from, to]. In an
+// organization an empty own counts every job, the ones the caller cannot see
+// unnamed (the caller is an administrator: spendRepos and phoneSpendToday
+// decide that before they ask); a handle counts only that person's own jobs
+// among those they can see, and nothing unnamed.
+func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to string, zone *time.Location, own string) (api.SpendByRepo, bool) {
 	start, end, err := factory.SpendRange(from, to, zone)
 	if err != nil {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
@@ -72,7 +102,8 @@ func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to s
 	out := api.SpendByRepo{From: from, To: to, TimeZone: zoneName(zone, os.LookupEnv, os.Readlink), Repos: []api.RepoSpend{}}
 	index := map[string]int{}
 	items, seen := snap.Items, map[int]bool{}
-	if h.mode() == api.FactoryTeam {
+	everyJob := h.mode() == api.FactoryTeam && own == ""
+	if everyJob {
 		for _, it := range snap.Items {
 			seen[it.ID] = true
 		}
@@ -81,10 +112,10 @@ func (h *Handler) spendByRepo(w http.ResponseWriter, r *http.Request, from, to s
 	for _, it := range items {
 		repo := spendRepo(it)
 		usd, in := factory.SpentIn(it, start, end)
-		if repo == "" || !in {
+		if repo == "" || !in || own != "" && it.Person() != own {
 			continue
 		}
-		if h.mode() == api.FactoryTeam && !seen[it.ID] {
+		if everyJob && !seen[it.ID] {
 			out.OtherUSD += usd
 			out.OtherJobs++
 			out.TotalUSD += usd

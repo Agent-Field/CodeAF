@@ -398,8 +398,8 @@ status to distinguish a refusal or unsupported server.
 | `/v1/phone/queue`, `/v1/phone/jobs/{id}` | Existing Factory queue (`jobs`, `capacity`, `needs_you` when applicable) and job detail (`steps`, `can` when applicable). |
 | `/v1/phone/runners` | `{factory,runners,people?,slots_policy?}`. Use the returned runner IDs for detail on the phone. |
 | `/v1/phone/spending` | Existing Org spending view under its normal policy. |
-| `/v1/phone/spend/repos?from=YYYY-MM-DD&to=YYYY-MM-DD` | Existing report with `total_usd`, `time_zone`, and authorized repository rows in the Factory's calendar. |
-| `/v1/phone/spend/today` | `{v:1,day,time_zone,currency:"USD",today_usd,limit:"none",cap_usd:null,remaining_usd:null,over:null}`. Uses the same repository visibility and accounting day. |
+| `/v1/phone/spend/repos?from=YYYY-MM-DD&to=YYYY-MM-DD` | Existing report with `total_usd`, `time_zone`, and authorized repository rows in the Factory's calendar. In an Org it is the Org's report: its administrators read it, and any other member is answered 403 `only the organization's administrators read what the whole organization spends`. |
+| `/v1/phone/spend/today` | `{v:1,day,time_zone,currency:"USD",today_usd,limit:"none",cap_usd:null,remaining_usd:null,over:null,scope?}`. Uses the same accounting day. In an Org it carries `scope`: `"all"` for an administrator, whose `today_usd` is the whole Org's day, and `"mine"` for any other member, whose `today_usd` counts only their own jobs among those they can see. A Personal Factory sends no `scope` and counts the repositories its reader can see. |
 
 Org Factory defaults such as `default_budget_usd` and `auto_start_max_usd`
 apply per job. The Org daily summary has no shared daily cap. Use

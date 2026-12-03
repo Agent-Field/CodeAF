@@ -248,3 +248,68 @@ func TestAnAdministratorsSpendReportsTotalTheWholeOrganization(t *testing.T) {
 		t.Fatalf("the administrator's report by model counts %g, want the whole organization's %g", models.UnknownUSD, whole.TotalUSD)
 	}
 }
+
+// A PHONE'S DAILY SPEND FOLLOWS THE ONE RULE FOR WHAT AN ORGANIZATION SPENDS.
+// GET /v1/phone/spend/today totals the same jobs the report by repository
+// counts, and that report totals the whole organization because only an
+// administrator reaches it. The phone's read is open to every member, so it
+// asks the rule itself: an administrator reads the whole organization's day
+// (scope "all"), and anyone else reads the day of the jobs that are theirs
+// (scope "mine"), however many repositories they can read. Being able to read
+// every repository is not a way to read what everybody spent.
+func TestAPhonesDailySpendInAnOrganizationFollowsTheSpendReadersRule(t *testing.T) {
+	h, clock, g := visibilityFloor(t, map[string]map[string]bool{
+		"priya": {"acme/api": true, "acme/web": true},
+		"mia":   {"acme/api": true},
+	})
+	priya := signViewer(t, h, g, clock, "priya")
+	mia := signViewer(t, h, g, clock, "mia")
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.config.Store = st
+	if _, err := st.SetPersonRole("mia", roleAdmin, "owner", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.config.Now = func() time.Time { return time.Date(2026, time.November, 1, 9, 0, 0, 0, time.UTC) }
+	today := time.Date(2026, time.November, 1, 1, 0, 0, 0, time.UTC)
+	h.seam.Load = func() (factory.Snapshot, error) {
+		return factory.Snapshot{Repos: []factory.Repo{{Name: "acme/api"}, {Name: "acme/web"}, {Name: "acme/payroll"}}, Items: []factory.Item{
+			{ID: 1, Repo: "acme/api", Starter: "priya", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: .5}},
+			{ID: 2, Repo: "acme/web", Starter: "sam", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: 2}},
+			{ID: 3, Repo: "acme/payroll", Starter: "sam", State: factory.StateRunning, Stream: &factory.Stream{Started: today, Spent: 4}},
+			{ID: 4, Repo: "acme/api", Starter: "priya", State: factory.StateShipped, Stream: &factory.Stream{Started: today.AddDate(0, 0, -1), Spent: 8}},
+		}}, nil
+	}
+	for _, tc := range []struct {
+		who, token, scope string
+		usd               float64
+	}{
+		{"the operator", "floor-secret", "all", 6.5},
+		{"an administrator who reads one repository", mia, "all", 6.5},
+		{"a member who reads two repositories", priya, "mine", .5},
+	} {
+		w := identityRequest(h, "GET", "/v1/phone/spend/today", "", tc.token, nil)
+		var got struct {
+			TodayUSD float64 `json:"today_usd"`
+			Scope    string  `json:"scope"`
+			Day      string  `json:"day"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("%s: GET = %d %s", tc.who, w.Code, w.Body)
+		}
+		if got.TodayUSD != tc.usd || got.Scope != tc.scope || got.Day != "2026-11-01" {
+			t.Errorf("%s read %s, want $%g with scope %q", tc.who, w.Body, tc.usd, tc.scope)
+		}
+		if body := w.Body.String(); strings.Contains(body, "payroll") || strings.Contains(body, "sam") {
+			t.Errorf("%s: the answer names a repository or a person: %s", tc.who, body)
+		}
+	}
+	// The phone's report by repository is the organization's report: its
+	// administrators' alone, in the rule's one sentence.
+	w := identityRequest(h, "GET", "/v1/phone/spend/repos?from=2026-11-01&to=2026-11-01", "", priya, nil)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), orgSpendReadersOnly) {
+		t.Errorf("a member's phone report by repository = %d %s, want 403 in the rule's words", w.Code, w.Body)
+	}
+}

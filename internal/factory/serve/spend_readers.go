@@ -17,6 +17,8 @@ import (
 // Every read of organization-wide spend asks readsOrgSpend:
 //
 //	GET /v1/spend/repos, /v1/spend/models   an organization's reports by repository and by model
+//	GET /v1/phone/spend/repos               the same report, by a phone
+//	GET /v1/phone/spend/today               scope "all"; anyone else reads the day of their own jobs
 //	GET /v1/factory/spend, /spend/top,
 //	    /spend/jobs/{job}                   scope "all"; anyone else reads the jobs they started
 //	GET /v1/org/spend/ledger                everyone's rows; anyone else reads their own
