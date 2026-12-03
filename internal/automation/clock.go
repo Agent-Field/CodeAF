@@ -659,6 +659,11 @@ func (c *Clock) finish(run Run) {
 	}
 	if err := c.Store.Finish(run); err != nil {
 		c.log(fmt.Sprintf("could not record run %d: %v", run.ID, err))
+		return
+	}
+	// Listeners hear the run as the store recorded it: over, with its end.
+	if recorded, err := c.Store.Run(run.ID); err == nil {
+		runDone(recorded)
 	}
 }
 
