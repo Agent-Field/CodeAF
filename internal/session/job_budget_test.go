@@ -3,13 +3,14 @@ package session
 import (
 	"context"
 	"errors"
-	"github.com/Agent-Field/agentfield/sdk/go/ai"
-	"github.com/Agent-Field/codeaf/internal/factory"
-	"github.com/Agent-Field/codeaf/internal/provider"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 )
 
 type liveBudgetStub struct {
@@ -162,7 +163,7 @@ func TestAJobsConversationNamesItsJobOnEveryModelCall(t *testing.T) {
 	var jobs []int
 	model := &scriptedCompleter{steps: []step{func(ctx context.Context, _ []ai.Message) (*ai.Response, error) {
 		mu.Lock()
-		jobs = append(jobs, provider.FactoryJob(ctx))
+		jobs = append(jobs, jobctx.Of(ctx))
 		mu.Unlock()
 		return textResponse("done"), nil
 	}}}

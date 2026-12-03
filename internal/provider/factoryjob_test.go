@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 )
 
 // A model call made under a Factory job's context names the job to the
@@ -32,7 +34,7 @@ func TestAModelCallNamesTheFactoryJobItIsForToTheDoorAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	job := WithFactoryJob(context.Background(), 17)
+	job := jobctx.With(context.Background(), 17)
 	call("/v1/factory/model", job)
 	call("/v1/factory/model", context.Background())
 	call("/api/v1", job)

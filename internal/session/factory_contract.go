@@ -256,7 +256,7 @@ func (a *Agent) factoryJobName() string {
 
 // JobLedgerNumber is the optional half of a [JobChat] that numbers the job
 // its calls are spent for, so each model call names it to the organization's
-// model door ([provider.WithFactoryJob]).
+// model door ([jobctx.With]).
 type JobLedgerNumber interface {
 	FactoryJobID() int
 }
