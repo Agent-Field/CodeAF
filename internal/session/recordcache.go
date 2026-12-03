@@ -550,8 +550,13 @@ func recordVectors(record Record) int64 {
 			entry := &entries[i]
 			cost += int64(len(entry.ImageRefs))*int64(unsafe.Sizeof("")) +
 				int64(len(entry.ReplyTags))*int64(unsafe.Sizeof(TaskReplyTag{})) +
-				int64(len(entry.CompletionTasks))*int64(unsafe.Sizeof(TaskReplyTag{})) +
 				int64(len(entry.Team))*int64(unsafe.Sizeof(TeamLine{}))
+			if receipts := entry.DisplayEntryReceipts; receipts != nil {
+				cost += int64(unsafe.Sizeof(*receipts)) + int64(len(receipts.CompletionTasks))*int64(unsafe.Sizeof(TaskReplyTag{}))
+				if receipts.Pass != nil {
+					cost += int64(unsafe.Sizeof(*receipts.Pass))
+				}
+			}
 			if entry.Person != nil {
 				cost += composedSizes(entry.Person.Composed)
 				cost += int64(unsafe.Sizeof(PersonMark{})) +
@@ -628,7 +633,7 @@ func entriesCost(entries []DisplayEntry) int64 {
 	cost := int64(cap(entries)) * int64(unsafe.Sizeof(DisplayEntry{}))
 	for i := range entries {
 		entry := &entries[i]
-		cost += int64(len(entry.RunID) + len(entry.Role) + len(entry.Text) + len(entry.Tool) + len(entry.Hint) +
+		cost += int64(len(entry.RefKey) + len(entry.RunID) + len(entry.Role) + len(entry.Text) + len(entry.Tool) + len(entry.Hint) +
 			len(entry.CallID) + len(entry.Args) + len(entry.Output) + len(entry.Caption) + len(entry.CaptionCategory))
 		cost += int64(cap(entry.ImageRefs)) * int64(unsafe.Sizeof(""))
 		for _, ref := range entry.ImageRefs {
@@ -638,15 +643,17 @@ func entriesCost(entries []DisplayEntry) int64 {
 		for _, tag := range entry.ReplyTags {
 			cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
 		}
-		cost += int64(cap(entry.CompletionTasks)) * int64(unsafe.Sizeof(TaskReplyTag{}))
-		for _, tag := range entry.CompletionTasks {
-			cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
+		if receipts := entry.DisplayEntryReceipts; receipts != nil {
+			cost += int64(unsafe.Sizeof(*receipts)) + int64(cap(receipts.CompletionTasks))*int64(unsafe.Sizeof(TaskReplyTag{}))
+			for _, tag := range receipts.CompletionTasks {
+				cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
+			}
+			if pass := receipts.Pass; pass != nil {
+				cost += int64(unsafe.Sizeof(*pass)) + int64(len(pass.Summary)+len(pass.Model)+len(pass.Failed))
+			}
 		}
 		if entry.Steer != nil {
 			cost += int64(unsafe.Sizeof(SteerMark{})) + int64(len(entry.Steer.Landing))
-		}
-		if entry.Pass != nil {
-			cost += int64(unsafe.Sizeof(CompactionFact{})) + int64(len(entry.Pass.Summary)+len(entry.Pass.Model)+len(entry.Pass.Failed))
 		}
 		if entry.ToolProcess != nil {
 			cost += int64(unsafe.Sizeof(ToolProcess{})) + int64(len(entry.ToolProcess.Service))
@@ -722,7 +729,6 @@ func cloneEntries(entries []DisplayEntry) []DisplayEntry {
 		entry := &out[i]
 		entry.ImageRefs = slices.Clone(entry.ImageRefs)
 		entry.ReplyTags = slices.Clone(entry.ReplyTags)
-		entry.CompletionTasks = slices.Clone(entry.CompletionTasks)
 		entry.Team = slices.Clone(entry.Team)
 		if entry.Person != nil {
 			person := PersonMark{Authored: entry.Person.Authored, Attachments: cloneAttachments(entry.Person.Attachments), Reads: cloneReads(entry.Person.Reads), Composed: cloneComposed(entry.Person.Composed), Queued: entry.Person.Queued, ClientID: entry.Person.ClientID, From: entry.Person.From}
@@ -732,9 +738,14 @@ func cloneEntries(entries []DisplayEntry) []DisplayEntry {
 			steer := *entry.Steer
 			entry.Steer = &steer
 		}
-		if entry.Pass != nil {
-			pass := *entry.Pass
-			entry.Pass = &pass
+		if entry.DisplayEntryReceipts != nil {
+			receipts := *entry.DisplayEntryReceipts
+			receipts.CompletionTasks = slices.Clone(receipts.CompletionTasks)
+			if receipts.Pass != nil {
+				pass := *receipts.Pass
+				receipts.Pass = &pass
+			}
+			entry.DisplayEntryReceipts = &receipts
 		}
 		if entry.ToolProcess != nil {
 			process := *entry.ToolProcess

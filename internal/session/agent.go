@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -5632,11 +5633,7 @@ type DisplayEntry struct {
 	// mark, so a line from a file written before the mark existed still arrives as
 	// "user", which is exactly what it always was.
 	Role string
-	// Pass is a compaction pass a READER placed in a listing it built from a
-	// [Record] ([Record.Passes]); this package's own shaping never sets it.
-	Pass *CompactionFact
-	// CompletionTasks keeps the receipt's original task identities independently of the later answer's attribution.
-	CompletionTasks []TaskReplyTag
+	*DisplayEntryReceipts
 	// RoutineCompletion is a delivery receipt whose full result belongs to
 	// its task or process. It is retained as data rather than another chat row.
 	RoutineCompletion bool
@@ -5812,6 +5809,45 @@ type DisplayEntry struct {
 	// and the zero time when the record never said (entrytime.go). A tool entry
 	// carries its call's message's instant.
 	At time.Time
+}
+
+// DisplayEntryReceipts keeps the optional receipt fields off ordinary entries.
+type DisplayEntryReceipts struct {
+	// Pass is a compaction pass a reader placed in a listing from Record.Passes.
+	Pass *CompactionFact
+	// CompletionTasks keeps the receipt's task identities independently of a later answer.
+	CompletionTasks []TaskReplyTag
+}
+
+// CompletionReceiptTasks returns the identities kept on a completion receipt.
+func (e DisplayEntry) CompletionReceiptTasks() []TaskReplyTag {
+	if e.DisplayEntryReceipts == nil {
+		return nil
+	}
+	return e.CompletionTasks
+}
+
+// A remote transcript has always carried both flattened receipt fields, with
+// null values on ordinary entries. The local entry can leave the object absent.
+type displayEntryJSON DisplayEntry
+
+var emptyDisplayEntryReceipts DisplayEntryReceipts
+
+func (e DisplayEntry) MarshalJSON() ([]byte, error) {
+	if e.DisplayEntryReceipts == nil {
+		e.DisplayEntryReceipts = &emptyDisplayEntryReceipts
+	}
+	return json.Marshal(displayEntryJSON(e))
+}
+
+func (e *DisplayEntry) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*displayEntryJSON)(e)); err != nil {
+		return err
+	}
+	if e.DisplayEntryReceipts != nil && e.Pass == nil && e.CompletionTasks == nil {
+		e.DisplayEntryReceipts = nil
+	}
+	return nil
 }
 
 // PersonMark is what a person's message carried beyond the words a reading
@@ -6074,18 +6110,22 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 		if role == "assistant" {
 			displayText, update = UserFacingUpdate(displayText)
 		}
+		var receipts *DisplayEntryReceipts
+		if tasks := completionTaskTags(journal, msg, routineCompletion, presentation); tasks != nil {
+			receipts = &DisplayEntryReceipts{CompletionTasks: tasks}
+		}
 		entries = append(entries, DisplayEntry{
-			Role:              role,
-			RunID:             run,
-			RoutineCompletion: routineCompletion,
-			CompletionTasks:   completionTaskTags(journal, msg, routineCompletion, presentation),
-			Answer:            role == "assistant" && !interrupted && (len(msg.ToolCalls) == 0 || update),
-			Addressed:         role == "aside" && attention || role == "assistant" && (update || interrupted && explicitlyHuman),
-			Interrupted:       interrupted,
-			Text:              displayText,
-			ImageRefs:         journal.imageRefs(msg),
-			Person:            person,
-			ReplyTags:         tags,
+			Role:                 role,
+			RunID:                run,
+			RoutineCompletion:    routineCompletion,
+			DisplayEntryReceipts: receipts,
+			Answer:               role == "assistant" && !interrupted && (len(msg.ToolCalls) == 0 || update),
+			Addressed:            role == "aside" && attention || role == "assistant" && (update || interrupted && explicitlyHuman),
+			Interrupted:          interrupted,
+			Text:                 displayText,
+			ImageRefs:            journal.imageRefs(msg),
+			Person:               person,
+			ReplyTags:            tags,
 			// The journal is the only thing that remembers a user line was typed
 			// INTO the turn above it rather than opening one of its own: the
 			// message itself is an ordinary user message, because that is what the

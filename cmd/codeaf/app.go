@@ -3781,7 +3781,7 @@ func appRecordPlaced(record session.Record) ([]session.DisplayEntry, []int) {
 			if pass.Entry < 0 {
 				continue
 			}
-			items = append(items, session.DisplayEntry{Role: appSummaryRole, Pass: &pass})
+			items = append(items, session.DisplayEntry{Role: appSummaryRole, DisplayEntryReceipts: &session.DisplayEntryReceipts{Pass: &pass}})
 			places = append(places, -1)
 		}
 	}
@@ -4671,7 +4671,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 		}
 		switch item.Role {
 		case appSummaryRole:
-			if item.Pass != nil && item.Pass.Seq > 0 {
+			if item.DisplayEntryReceipts != nil && item.Pass != nil && item.Pass.Seq > 0 {
 				entry = appCompactionEntry(agent, *item.Pass, appCompactionState(*item.Pass))
 			} else {
 				entry.ID, entry.Kind, entry.Text = "c"+strconv.Itoa(max(n, 0))+".s"+strconv.Itoa(c), appwire.EntrySummary, appCompactionWords

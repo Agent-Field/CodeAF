@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -487,6 +488,31 @@ func TestCloneAndCostCoverEveryFieldOfAnEntry(t *testing.T) {
 	}
 	if got, want := entriesCost(record.Entries), deepCost(reflect.ValueOf(record.Entries)); got != want {
 		t.Fatalf("entriesCost = %d, the fields hold %d", got, want)
+	}
+}
+
+func TestDisplayEntryReceiptsKeepTheirTranscriptFields(t *testing.T) {
+	for _, entry := range []DisplayEntry{
+		{Role: "assistant", Text: "Done"},
+		{Role: "aside", DisplayEntryReceipts: &DisplayEntryReceipts{
+			Pass: &CompactionFact{Seq: 1}, CompletionTasks: []TaskReplyTag{{ID: 2}},
+		}},
+	} {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields["Pass"] == nil || fields["CompletionTasks"] == nil || fields["DisplayEntryReceipts"] != nil {
+			t.Fatalf("receipt fields changed: %s", raw)
+		}
+		var got DisplayEntry
+		if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, entry) {
+			t.Fatalf("receipt did not round trip: %+v, %v", got, err)
+		}
 	}
 }
 

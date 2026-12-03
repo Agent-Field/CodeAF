@@ -10,3 +10,7 @@ invalidates:
   - "Runtime completion notes used to replay as extra conversation rows. New receipts carry their presentation audience through compaction and reopen; exact standalone older receipts are grouped without rewriting their journal; uncertain ownership stays in a background-work disclosure and ambiguous mixed messages remain visible."
   - "A focused terminal previously had no temporary completion signal for work out of sight. A six-second coalesced notification now offers View work and dismiss using existing screen space, without replaying notifications for restored history."
 ---
+
+Display entries keep task identities and compaction passes together in an
+optional receipt. Remote transcripts still carry the same `Pass` and
+`CompletionTasks` fields, with null values on ordinary entries.

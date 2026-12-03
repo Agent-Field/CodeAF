@@ -140,7 +140,7 @@ func TestCompletionGroupingRetainsReceiptSourcesAcrossReopenWithoutEditingJourna
 		t.Fatal(err)
 	}
 	entries := shapeEntries(saved.messages, &sessionFile{presentation: saved.presentation, notes: saved.notes, replyTags: saved.replyTags})
-	if len(entries) != 2 || !entries[0].RoutineCompletion || len(entries[0].CompletionTasks) != 1 || entries[0].CompletionTasks[0] != tag || entries[0].Text != receipt.text() {
+	if len(entries) != 2 || !entries[0].RoutineCompletion || len(entries[0].CompletionReceiptTasks()) != 1 || entries[0].CompletionReceiptTasks()[0] != tag || entries[0].Text != receipt.text() {
 		t.Fatalf("grouped receipt lost exact source facts: %#v", entries)
 	}
 	if len(entries[0].ReplyTags) != 0 || len(entries[1].ReplyTags) != 1 || entries[1].ReplyTags[0] != tag {

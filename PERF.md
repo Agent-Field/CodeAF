@@ -262,12 +262,13 @@ one optional pointer carries the job's registry number and start, or the kept
 service's id, from the exact tool-result occurrence. Ordinary entries allocate
 no process identity. This pays eight bytes per entry so history can name the
 same process as the live tool end without parsing output or guessing from a
-clock that excludes approval waits. Completion receipts retain their own task
-identities independently of the assistant answer's tags, adding a 24-byte
-`CompletionTasks` slice. Packing `RoutineCompletion` with the other boolean
-fields removes eight bytes of merge padding; the flag itself adds no bytes.
-Both exported receipt fields remain available to surface constructors. The
-person-mark layout guard in `internal/session/submission_test.go` pins the bound.
+clock that excludes approval waits. An optional `DisplayEntryReceipts` object
+holds compaction passes and the task identities on completion receipts. The
+object costs eight bytes per entry for its pointer and allocates only when the
+entry carries a receipt. This leaves room for the search message fingerprint
+and reasoning duration within the same bound. The cache counts the optional
+object, its backing storage and the fingerprint strings. The person-mark layout
+guard in `internal/session/submission_test.go` pins the bound.
 
 ## Recorded media reference lookup
 
