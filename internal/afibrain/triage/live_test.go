@@ -3,6 +3,9 @@ package triage
 import (
 	"strings"
 	"testing"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 )
 
 // A live model's partial promise (no one it is owed to, or no one who
@@ -37,5 +40,17 @@ func TestAPaidExpenseThatAsksNothingIsFiled(t *testing.T) {
 	unpaid := strings.Replace(paid, `,{"slot":"card","value":"card ending 0007","confidence":0.9}`, ``, 1)
 	if d := run(t, unpaid, cancelMail(), nil, nil); d.Close != "" {
 		t.Fatalf("an expense not yet paid was filed: %+v", d)
+	}
+}
+
+// The model reads the signal's date as the person reads their own clock:
+// in the signal's zone, with its weekday and offset, never shifted to UTC,
+// so a departure at 2:57 PM local is not taken as already gone at 16:54Z.
+func TestTheSignalDateIsShownInItsOwnZone(t *testing.T) {
+	zone := time.FixedZone("", -5*3600)
+	sig := ab.Signal{ID: "s1", Source: ab.SourceGmail, Subject: "x", Body: "y", OccurredAt: time.Date(2026, 11, 29, 11, 54, 0, 0, zone)}
+	req := BuildRequest(sig, nil, nil)
+	if !strings.Contains(req.User, "date: Sun 29 Nov 2026 11:54 AM (2026-11-29T11:54:00-05:00)") {
+		t.Fatalf("date line:\n%s", req.User)
 	}
 }

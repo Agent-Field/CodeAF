@@ -91,7 +91,11 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	d, u, err := triage.Triage(ctx, r.d.Completer, p.budget, sig, cands, nil)
+	asRead := sig // the model reads the date on the person's clock
+	if r.d.Loc != nil {
+		asRead.OccurredAt = sig.OccurredAt.In(r.d.Loc)
+	}
+	d, u, err := triage.Triage(ctx, r.d.Completer, p.budget, asRead, cands, nil)
 	p.res.SpendUSD += u.CostUSD
 	switch {
 	case isOverBudget(err), errors.Is(err, triage.ErrUnpriced):
