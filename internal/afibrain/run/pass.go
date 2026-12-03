@@ -1,0 +1,393 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	ab "github.com/Agent-Field/codeaf/internal/afibrain"
+	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
+	"github.com/Agent-Field/codeaf/internal/afibrain/home"
+	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
+	"github.com/Agent-Field/codeaf/internal/afibrain/store"
+	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
+	"github.com/Agent-Field/codeaf/internal/afibrain/voice"
+	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
+)
+
+// Action types the runner reads policy memory for.
+const (
+	// ActionThreadUpdate is a thread change reaching the person (home row, ping).
+	ActionThreadUpdate = "thread_update"
+	// ActionThreadMove is the person moving a thread to a channel. Its
+	// policies' Match holds "kind", "channel" and "actor" or "domain"; they
+	// are the learned moves placement follows.
+	ActionThreadMove = "thread_move"
+)
+
+// Discusser is an optional HomeWriter extension: whether a thread was
+// discussed in the home chat (quoted, or Afi answered about it).
+type Discusser interface {
+	Discussed(ctx context.Context, scope ab.Scope, threadID string) (bool, error)
+}
+
+// pass is one Step's or one Backfill's run over signals.
+type pass struct {
+	r        *Runner
+	scope    ab.Scope
+	budget   triage.Budget
+	backfill bool
+	over     bool
+	res      wire.StepResult
+	touched  map[string]bool
+	chans    []channels.ChannelInfo
+	moves    []channels.LearnedMove
+	loaded   bool
+}
+
+func (r *Runner) pass(scope ab.Scope, now time.Time, b triage.Budget, backfill bool) *pass {
+	return &pass{r: r, scope: scope, budget: b, backfill: backfill, touched: map[string]bool{}}
+}
+
+// signal runs one untriaged signal through rules, triage, placement, apply
+// and (outside a backfill) the home gate. now is the step's time; a
+// backfill applies at the signal's own time instead.
+func (p *pass) signal(ctx context.Context, sig ab.Signal, now time.Time) error {
+	r := p.r
+	p.res.Signals++
+	if v := triage.Rules(sig); v.Drop {
+		p.res.Dropped++
+		return r.mark(ctx, p.scope, sig.ID, markDropped, v.Reason)
+	}
+	if p.over {
+		return nil // left untriaged: a later step retries it
+	}
+	cands, err := p.candidates(ctx, sig)
+	if err != nil {
+		return err
+	}
+	d, u, err := triage.Triage(ctx, r.d.Completer, p.budget, sig, cands, nil)
+	p.res.SpendUSD += u.CostUSD
+	switch {
+	case isOverBudget(err):
+		p.over = true
+		return nil
+	case errors.Is(err, triage.ErrUnreadable):
+		return r.mark(ctx, p.scope, sig.ID, markUnreadable, "true")
+	case err != nil:
+		return err
+	}
+	p.res.Triaged++
+	at := now
+	if p.backfill {
+		at = sig.OccurredAt
+	}
+	if d.Noise || d.FYI {
+		return r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), "")
+	}
+	prev, err := p.prevState(ctx, d, sig)
+	if err != nil {
+		return err
+	}
+	place, err := p.place(ctx, d, sig)
+	if err != nil {
+		return err
+	}
+	up := update(d, sig, place.ChannelID, at)
+	applied, err := r.d.Topics.Apply(ctx, p.scope, up)
+	if errors.Is(err, store.ErrStale) {
+		applied, err = r.d.Topics.Apply(ctx, p.scope, up)
+	}
+	if err != nil {
+		return err
+	}
+	t := applied.Topic
+	if err := r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), t.ID); err != nil {
+		return err
+	}
+	switch {
+	case applied.Created:
+		p.res.Created++
+	case len(applied.Changes) > 0 || applied.AskOpened != nil || applied.Reopened:
+		p.res.Updated++
+	}
+	if err := p.posts(store.WithAt(ctx, at), applied); err != nil {
+		return err
+	}
+	p.touched[t.ID] = true
+	if p.backfill {
+		return nil
+	}
+	return p.gate(ctx, applied, prev, d, now)
+}
+
+// update maps a disposed proposal onto a Topic update.
+func update(d triage.Disposed, sig ab.Signal, channel string, at time.Time) topics.Update {
+	u := topics.Update{Key: d.Topic.Key, ThreadKey: sig.ThreadKey, Title: d.Topic.Title, Kind: d.Kind,
+		MatchID: d.Topic.Match, Channel: channel, NeedsYou: d.NeedsYou, Question: d.Question, Options: d.Options,
+		Recommended: d.Recommended, Deadline: d.Deadline, Expires: d.Expires, Importance: d.Importance,
+		SignalID: sig.ID, Links: sig.Links, Reopen: d.Reopen, At: at}
+	from := sig.OccurredAt
+	for _, f := range d.Facts {
+		v := from
+		u.Facts = append(u.Facts, store.FactInput{Slot: f.Slot, Value: f.Value, ValidFrom: &v, ValidTo: f.ValidTo,
+			Confidence: f.Confidence, Signal: sig.ID, Origin: ab.OriginInferred})
+	}
+	return u
+}
+
+// posts writes the thread's stream: one "new" post when it opened, else one
+// delta per changed slot. That is what makes a thread and its channel unread.
+func (p *pass) posts(ctx context.Context, a topics.Applied) error {
+	st := p.r.d.Store
+	if a.Created {
+		_, err := st.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostNew, Item: voice.NewItem(a.Topic)})
+		return err
+	}
+	for _, c := range a.Changes {
+		it := voice.DeltaItem(a.Topic, c.Slot, c.From, c.To)
+		if _, err := st.AppendPost(ctx, p.scope, ab.Post{TopicID: a.Topic.ID, Author: ab.AuthorAfi, Kind: ab.PostDelta, Item: it}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prevState is the state of the open Topic the proposal will land on, or "".
+func (p *pass) prevState(ctx context.Context, d triage.Disposed, sig ab.Signal) (ab.TopicState, error) {
+	st := p.r.d.Store
+	if d.Topic.Match != "" {
+		t, err := st.GetTopic(ctx, p.scope, d.Topic.Match)
+		if err == nil && t.State.Open() && t.Class == ab.ClassCase {
+			return t.State, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+	}
+	key := strings.TrimSpace(d.Topic.Key)
+	if key == "" {
+		key = sig.ThreadKey
+	}
+	t, err := st.FindOpenByKey(ctx, p.scope, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return t.State, err
+}
+
+// candidates offers the open threads most likely to be this signal's: the
+// same mail or event thread first, then title overlap with the subject, then
+// the most recently updated.
+func (p *pass) candidates(ctx context.Context, sig ab.Signal) ([]triage.Candidate, error) {
+	open, err := p.r.d.Store.ListTopics(ctx, p.scope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
+	if err != nil {
+		return nil, err
+	}
+	type scored struct {
+		c     triage.Candidate
+		score float64
+		order int
+	}
+	var all []scored
+	for i, t := range open {
+		keys, _, err := p.r.d.Store.ThreadSignals(ctx, p.scope, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		c := triage.Candidate{ID: t.ID, Key: t.Key, Title: t.Title, Kind: t.Kind, Facts: map[string]string{}, ThreadKeys: keys}
+		for _, f := range t.Facts {
+			if f.Current() {
+				c.Facts[f.Slot] = f.Value
+			}
+		}
+		s := triage.Overlap(t.Title, sig.Subject)
+		for _, k := range keys {
+			if k == sig.ThreadKey && k != "" {
+				s += 2
+			}
+		}
+		all = append(all, scored{c, s, i})
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].score != all[j].score {
+			return all[i].score > all[j].score
+		}
+		return all[i].order < all[j].order
+	})
+	var out []triage.Candidate
+	for _, s := range all {
+		if len(out) == triage.MaxCandidates {
+			break
+		}
+		out = append(out, s.c)
+	}
+	return out, nil
+}
+
+// place picks the thread's channel with channels.Place; below the threshold
+// it is "" and the thread lives only in the home chat.
+func (p *pass) place(ctx context.Context, d triage.Disposed, sig ab.Signal) (channels.Placement, error) {
+	if err := p.loadChannels(ctx); err != nil {
+		return channels.Placement{}, err
+	}
+	info := channels.ThreadInfo{Kind: d.Kind, Title: d.Topic.Title, Actors: actorAddresses(sig.Actors), Area: ab.KindArea[d.Kind]}
+	return channels.Place(info, p.chans, p.moves, ""), nil
+}
+
+// loadChannels reads the channels with their recent kinds and actors, and
+// the learned moves, once per pass (earning a channel reloads them).
+func (p *pass) loadChannels(ctx context.Context) error {
+	if p.loaded {
+		return nil
+	}
+	st := p.r.d.Store
+	cols, err := st.ListTopics(ctx, p.scope, store.ListFilter{Class: ab.ClassCollection})
+	if err != nil {
+		return err
+	}
+	since := p.r.d.Now().Add(-ab.ChannelEarnWindow)
+	p.chans = p.chans[:0]
+	for _, c := range cols {
+		info := channels.ChannelInfo{ID: c.ID, Name: c.Title, Origin: c.Origin, Muted: c.Muted, RecentKinds: map[ab.Kind]int{}}
+		if c.Rule != nil {
+			info.AgentJob = c.Rule.Agent
+		}
+		members, err := st.ListTopics(ctx, p.scope, store.ListFilter{Class: ab.ClassCase, CollectionID: c.ID, IncludeArchived: true})
+		if err != nil {
+			return err
+		}
+		for _, m := range members {
+			if m.UpdatedAt.Before(since) {
+				continue
+			}
+			info.RecentKinds[m.Kind]++
+			_, actors, err := st.ThreadSignals(ctx, p.scope, m.ID)
+			if err != nil {
+				return err
+			}
+			info.RecentActors = append(info.RecentActors, actorAddresses(actors)...)
+		}
+		p.chans = append(p.chans, info)
+	}
+	pols, err := st.PoliciesFor(ctx, p.scope, ActionThreadMove)
+	if err != nil {
+		return err
+	}
+	p.moves = p.moves[:0]
+	for _, pol := range pols {
+		m := channels.LearnedMove{Kind: ab.Kind(pol.Match["kind"]), Actor: pol.Match["actor"], Domain: pol.Match["domain"], ChannelID: pol.Match["channel"]}
+		if m.ChannelID != "" && m.Kind != "" {
+			p.moves = append(p.moves, m)
+		}
+	}
+	p.loaded = true
+	return nil
+}
+
+// actorAddresses reduces "Name <a@b>" to "a@b" so actors compare by address.
+func actorAddresses(actors []string) []string {
+	out := make([]string, 0, len(actors))
+	for _, a := range actors {
+		a = strings.TrimSpace(a)
+		if i := strings.LastIndex(a, "<"); i >= 0 {
+			a = strings.TrimSuffix(strings.TrimSpace(a[i+1:]), ">")
+		}
+		if a != "" {
+			out = append(out, strings.ToLower(a))
+		}
+	}
+	return out
+}
+
+// gate decides whether a change enters the home chat and whether it pings.
+func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d triage.Disposed, now time.Time) error {
+	r, t := p.r, a.Topic
+	change := home.Change{
+		NeedsYouNow:  a.AskOpened != nil || (t.State == ab.StateWaitingYou && prev != ab.StateWaitingYou),
+		TimeCritical: timeCritical(t, now, r.d.Loc),
+	}
+	if !a.Created && !a.Reopened && len(a.Changes) == 0 && !change.NeedsYouNow {
+		return nil // nothing the person could see changed
+	}
+	discussed := false
+	if dh, ok := r.d.Home.(Discusser); ok {
+		var err error
+		if discussed, err = dh.Discussed(ctx, p.scope, t.ID); err != nil {
+			return err
+		}
+	}
+	day := r.day(now)
+	pings, err := r.d.Store.PingsOn(ctx, p.scope, day)
+	if err != nil {
+		return err
+	}
+	rules, err := p.rules(ctx)
+	if err != nil {
+		return err
+	}
+	impact := policy.ImpactMinor
+	if change.NeedsYouNow || t.Importance >= ab.ImportanceHigh {
+		impact = policy.ImpactMatters
+	}
+	inFocus := r.d.InFocus != nil && r.d.InFocus(now)
+	v := policy.Decide(policy.Proposal{TopicID: t.ID, ActionType: ActionThreadUpdate, Certainty: d.Confidence, Impact: impact,
+		Reversibility: ab.ReversibleEasy, TimeCritical: change.TimeCritical, DeadlineAt: t.DeadlineAt, Importance: t.Importance},
+		policy.Context{Now: now, PingsToday: pings, QuietHours: r.d.QuietHours, Location: r.d.Loc, InFocusOrMeeting: inFocus,
+			Muted: t.Muted, Policies: rules, NaturalMoments: r.d.Moments})
+	if !home.Enters(change, t, discussed, v.Outcome) {
+		return nil
+	}
+	lead := home.LeadIn(t, change)
+	group := wire.GroupNeedsYou
+	if !change.NeedsYouNow && t.State != ab.StateWaitingYou {
+		group = "moving"
+	}
+	if _, err := r.d.Home.PostThreadRow(ctx, p.scope, t.ID, lead, group, now); err != nil {
+		return err
+	}
+	p.res.HomeItems++
+	if (v.Outcome != ab.OutcomePing && v.Outcome != ab.OutcomePingAsk) || v.Deliver != policy.DeliverNow {
+		return nil
+	}
+	ok, err := r.d.Store.TakePing(ctx, p.scope, day, policy.MaxPingsPerDay)
+	if err != nil || !ok {
+		return err
+	}
+	p.res.Pings++
+	if r.d.Ping != nil {
+		return r.d.Ping(ctx, p.scope, t.ID, lead)
+	}
+	return nil
+}
+
+// rules are the person's procedural policies for thread updates.
+func (p *pass) rules(ctx context.Context) ([]policy.Rule, error) {
+	pols, err := p.r.d.Store.PoliciesFor(ctx, p.scope, ActionThreadUpdate)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]policy.Rule, 0, len(pols))
+	for _, pol := range pols {
+		out = append(out, policy.Rule{ActionType: pol.ActionType, Effect: pol.Effect})
+	}
+	return out, nil
+}
+
+// timeCritical: the deadline is within the ping window, or it is a same-day
+// travel disruption (a critical travel thread that needs you, due today).
+func timeCritical(t ab.Topic, now time.Time, loc *time.Location) bool {
+	if t.DeadlineAt == nil || !t.DeadlineAt.After(now) {
+		return false
+	}
+	if t.DeadlineAt.Sub(now) <= policy.PingWindow {
+		return true
+	}
+	y1, m1, d1 := t.DeadlineAt.In(loc).Date()
+	y2, m2, d2 := now.In(loc).Date()
+	sameDay := y1 == y2 && m1 == m2 && d1 == d2
+	return sameDay && t.Kind == ab.KindTravel && t.Importance >= ab.ImportanceCritical && topics.NeedsYou(t)
+}
