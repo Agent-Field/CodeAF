@@ -8,6 +8,12 @@ An invite is a link that works for **7 days** for one person. The person lands i
 
 Inviting the same email again adds the new team and workstreams to the same invite and makes a fresh link; it never invites them twice.
 
+## Invite a guest to specific projects
+
+A guest invite names at least one project. Guests can open the projects they
+were invited to. The organization's People and Teams pages are for members.
+A guest who joins separately as a member can use those pages.
+
 ## does it send an email? — Copy an invite link when the server has no mail
 
 When the organization's server is set up to send mail, the line under the form says **They get an email with a link. Or Copy an invite link that works for 7 days.** and **Send invite** emails it.

@@ -23,8 +23,11 @@ func (h *Handler) memberList() []api.Member {
 		joined   time.Time
 		lastSeen time.Time
 		sessions int
+		member   bool
 	}
 	by := map[string]*row{}
+	guestTokens := map[string]bool{}
+	guests := map[string]bool{}
 	take := func(handle string) *row {
 		if by[handle] == nil {
 			by[handle] = &row{}
@@ -32,13 +35,16 @@ func (h *Handler) memberList() []api.Member {
 		return by[handle]
 	}
 	for _, tok := range h.tokenRows() {
+		if tok.Invite != nil && tok.Invite.Guest {
+			guestTokens[tok.ID] = true
+			for _, joiner := range tok.Members() {
+				guests[factory.NormalizeHandle(joiner.Profile.Handle)] = true
+			}
+			continue
+		}
 		// An invite ended by Remove from <organization> (closeInvitesOf) no longer makes its joiner a member: the
 		// person removed is gone from People, while the row keeps counting its use so the link never reopens.
 		if tok.Invite != nil && tok.Revoked {
-			continue
-		}
-		// A guest joins projects, never the organization.
-		if tok.Invite != nil && tok.Invite.Guest {
 			continue
 		}
 		for _, joiner := range tok.Members() {
@@ -48,6 +54,7 @@ func (h *Handler) memberList() []api.Member {
 			}
 			m := take(joiner.Profile.Handle)
 			m.profile = joiner.Profile
+			m.member = true
 			if !joiner.Joined.IsZero() && (m.joined.IsZero() || joiner.Joined.Before(m.joined)) {
 				m.joined = joiner.Joined
 			}
@@ -85,6 +92,7 @@ func (h *Handler) memberList() []api.Member {
 		}
 		m := take(session.profile.Handle)
 		m.sessions++
+		m.member = m.member || !guestTokens[session.tokenID]
 		if session.lastSeen.After(m.lastSeen) {
 			m.lastSeen = session.lastSeen
 		}
@@ -99,6 +107,11 @@ func (h *Handler) memberList() []api.Member {
 
 	handles := make([]string, 0, len(by))
 	for handle, m := range by {
+		// The viewer cache tracks guest sign-ins too. A guest needs a separate
+		// non-guest join or session to belong to the organization's roster.
+		if guests[factory.NormalizeHandle(handle)] && !m.member {
+			continue
+		}
 		if m.lastSeen.IsZero() {
 			m.lastSeen = m.joined
 		}
