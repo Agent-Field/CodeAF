@@ -543,23 +543,31 @@ func RenderSignals(sigs []Signal) string {
 	return b.String()
 }
 
-// RenderView renders what the person sees at a checkpoint: Today's groups
-// and the assistant's latest messages.
+// RenderView renders what the person sees at a checkpoint, as the wire
+// serves it and the desk draws it: Today's groups (afi.today.threads), each
+// open row with its fact, channel, deadline and state word, then the latest
+// of the home chat (afi.home.items). A home card is drawn from its live row
+// under its lead-in, once per case (the latest card). A card whose case has
+// ended leaves the chat like any ended case leaves the lists of open work, a
+// stub ("moved down") is not drawn, and a card whose lead-in said the case
+// needs you shows the case as it is now when it no longer does, without the
+// stale lead-in. Your own messages are left out.
 func RenderView(cp Checkpoint) string {
 	var b strings.Builder
-	group := func(name string, rows []ThreadRowView) {
+	group := func(name string, rows []wire.ThreadRow) {
 		fmt.Fprintf(&b, "%s:\n", name)
-		if len(rows) == 0 {
+		open := openRows(rows)
+		if len(open) == 0 {
 			b.WriteString("  (none)\n")
 		}
-		for _, r := range rows {
-			fmt.Fprintf(&b, "  - %s\n", r)
+		for _, r := range open {
+			fmt.Fprintf(&b, "  - %s\n", rowLine(r))
 		}
 	}
-	group("Needs you", views(cp.Today.NeedsYou))
-	group("Moving", views(cp.Today.Moving))
-	if n := len(cp.Today.StillOpen); n > 0 {
-		group(fmt.Sprintf("Still open (%d)", n), views(cp.Today.StillOpen))
+	group("Needs you", cp.Today.NeedsYou)
+	group("Moving", cp.Today.Moving)
+	if open := openRows(cp.Today.StillOpen); len(open) > 0 {
+		group(fmt.Sprintf("Still open (%d)", len(open)), open)
 	}
 	if cp.Today.Fyi > 0 {
 		fmt.Fprintf(&b, "For your info: %d folded\n", cp.Today.Fyi)
@@ -567,44 +575,98 @@ func RenderView(cp Checkpoint) string {
 	if cp.Today.FoldedToday > 0 {
 		fmt.Fprintf(&b, "Folded today: %d\n", cp.Today.FoldedToday)
 	}
-	var msgs []wire.HomeItem
-	for _, h := range cp.Home {
-		if h.Author != "me" && h.Type != wire.HomeStub && strings.TrimSpace(h.Text+h.LeadIn) != "" {
-			msgs = append(msgs, h)
+	if lines := chatLines(cp); len(lines) > 0 {
+		b.WriteString("Latest in the chat:\n")
+		for _, l := range lines {
+			fmt.Fprintf(&b, "  - %s\n", l)
 		}
 	}
-	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].Seq < msgs[j].Seq })
-	if len(msgs) > 5 {
-		msgs = msgs[len(msgs)-5:]
-	}
-	if len(msgs) > 0 {
-		b.WriteString("Latest messages from the assistant:\n")
-		for _, h := range msgs {
-			fmt.Fprintf(&b, "  - %s\n", strings.TrimSpace(h.LeadIn+" "+h.Text))
+	if len(cp.Proposed) > 0 {
+		names := make([]string, 0, len(cp.Proposed))
+		for _, n := range cp.Proposed {
+			names = append(names, "#"+strings.TrimPrefix(n, "#"))
 		}
+		fmt.Fprintf(&b, "Channels proposed, waiting for your answer: %s\n", strings.Join(names, ", "))
 	}
 	return b.String()
 }
 
-// ThreadRowView is one rendered row.
-type ThreadRowView string
+// maxChatLines is how much of the home chat the judge reads: its latest.
+const maxChatLines = 5
 
-func views(rows []wire.ThreadRow) []ThreadRowView {
-	out := make([]ThreadRowView, 0, len(rows))
-	for _, r := range rows {
-		line := r.Title
-		if f := ab.Plain(r.Fact); f != "" {
-			line += " — " + f
+// chatLines is the home chat's latest lines as drawn: Afi's messages as
+// written, and each case's latest card from its live row.
+func chatLines(cp Checkpoint) []string {
+	items := append([]wire.HomeItem{}, cp.Home...)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Seq < items[j].Seq })
+	latest := map[string]int64{}
+	for _, h := range items {
+		if h.Type == wire.HomeThreadRow && h.ThreadID != "" {
+			latest[h.ThreadID] = h.Seq
 		}
-		if r.Channel != nil && r.Channel.Name != "" {
-			line += " (#" + strings.TrimPrefix(r.Channel.Name, "#") + ")"
+	}
+	var out []string
+	for _, h := range items {
+		if h.Author == "me" || h.Type == wire.HomeStub {
+			continue
 		}
-		if r.Deadline != nil && r.Deadline.Label != "" {
-			line += " · " + r.Deadline.Label
+		if h.Type != wire.HomeThreadRow {
+			if t := strings.TrimSpace(h.LeadIn + " " + h.Text); t != "" {
+				out = append(out, t)
+			}
+			continue
 		}
-		out = append(out, ThreadRowView(line))
+		r, ok := cp.Rows[h.ThreadID]
+		if !ok || latest[h.ThreadID] != h.Seq || !ab.TopicState(r.State).Open() {
+			continue // a dead reference, an older card or an ended case
+		}
+		line := rowLine(r)
+		lead := strings.TrimSpace(h.LeadIn)
+		if h.Group == wire.GroupNeedsYou && !rowNeedsYou(r) {
+			lead = ""
+		}
+		if lead != "" {
+			line = lead + " " + line
+		}
+		out = append(out, line)
+	}
+	if len(out) > maxChatLines {
+		out = out[len(out)-maxChatLines:]
 	}
 	return out
+}
+
+// openRows leaves out ended cases, as the desk's lists of open work do.
+func openRows(rows []wire.ThreadRow) []wire.ThreadRow {
+	out := make([]wire.ThreadRow, 0, len(rows))
+	for _, r := range rows {
+		if ab.TopicState(r.State).Open() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// rowNeedsYou is the desk's reading of a row: red and gold need you.
+func rowNeedsYou(r wire.ThreadRow) bool { return r.Dot == "red" || r.Dot == "gold" }
+
+// rowLine is one thread row as drawn: title, fact, channel, deadline and
+// the state word.
+func rowLine(r wire.ThreadRow) string {
+	line := r.Title
+	if f := ab.Plain(r.Fact); f != "" {
+		line += " — " + f
+	}
+	if r.Channel != nil && r.Channel.Name != "" {
+		line += " (#" + strings.TrimPrefix(r.Channel.Name, "#") + ")"
+	}
+	if r.Deadline != nil && r.Deadline.Label != "" {
+		line += " · " + r.Deadline.Label
+	}
+	if r.DotWord != "" {
+		line += " · " + r.DotWord
+	}
+	return line
 }
 
 // --- tone variants (templates from snapshot facts; no model)
