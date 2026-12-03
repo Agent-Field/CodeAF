@@ -1,7 +1,7 @@
 ---
 kind: added
 title: An ask carries several separate questions, and asks.context writes Catch me up for a chat ask
-pr: 0
+pr: 3027
 surface: [engine, app]
 invalidates:
   - "Was true: the model's `ask` held one question, so three settings arrived as one free-text question. Is true now: `ask` takes `questions: [{id, question, options?: [{id?, label, recommended?, detail?}], allow_other?, optional?}]` (at most 8); the app's ask carries them as `questions`, `asks.answer` takes `answers: {<question id>: <option id or words>}`, and the model reads one `<id>: <answer>` line per question plus `left to you:` for optional questions left blank. `you_decide` takes each recommended answer."

@@ -1,6 +1,6 @@
 ---
 kind: fixed
-pr: 0
+pr: 3027
 title: An Afi agent channel that reads the calendar no longer lists it as missing when Google is connected
 surface: [app]
 ---

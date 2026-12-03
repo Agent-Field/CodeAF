@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Crew proposals seat the saved roles a person names, and an app conversation can raise one
-pr: 0
+pr: 3027
 surface: [engine, app]
 invalidates:
   - "crews.propose only asked the conversation's model for a crew, so /helpers seat @product, @design and @marketing produced a crew of the model's choosing. crews.propose now takes seat (saved role names or @handles) and goal; a seated proposal is built from those saved roles with no model asked and arrives as the same crew_proposal card. Unknown roles are refused by name. Hello feature crews.propose.seat."

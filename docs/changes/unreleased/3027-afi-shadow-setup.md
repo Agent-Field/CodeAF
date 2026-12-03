@@ -1,6 +1,6 @@
 ---
 kind: added
-pr: 0
+pr: 3027
 title: Afi's shadow mode names the setup it still needs, and Afi's brain can be pinned from the app
 surface: [app, docs]
 ---
