@@ -34,11 +34,11 @@ var errLiveCap = errors.New("live triage: the run's spend cap is reached")
 // with the key read from keyProfile's config ("" is the state root's
 // profile). It is a seam so the tests run with no key and no network.
 var LiveTriage = func(rates triage.Rates, keyProfile string) (triage.Completer, error) {
-	key := config.PersistedAPIKey(keyProfile)
-	if key == "" {
+	cfg, ok := config.PersistedClientConfig(keyProfile)
+	if !ok {
 		return nil, errors.New("live triage: the profile holds no provider key")
 	}
-	return triage.ProviderCompleter{Config: provider.Config{APIKey: key, BaseURL: config.DefaultBaseURL}, Price: rates}, nil
+	return triage.ProviderCompleter{Config: cfg, Price: rates}, nil
 }
 
 // liveMeter wraps a live completer: reasoning off (as the host's brain
