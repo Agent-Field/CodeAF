@@ -55,10 +55,11 @@ func TestTheWorkerPullCarriesEveryStepsWholeReport(t *testing.T) {
 				}
 				f.Set(reflect.Zero(f.Type()))
 			}
-			// Claim.Check stays on the runner too (Lost names why).
+			// Claim.Check and Claim.CannotShow stay on the runner too (Lost names why).
 			w.Claims = append([]factory.Claim(nil), w.Claims...)
 			for c := range w.Claims {
 				w.Claims[c].Check = ""
+				w.Claims[c].CannotShow = ""
 			}
 			want = &w
 		}

@@ -129,6 +129,12 @@ var Lost = map[string]string{
 	"Item.GitHubIssueID":          "service-owned permanent GitHub identity; workers send RunReport deltas through run.ApplyReport, never replacement Items",
 	"Item.SourceClosed":           "service-owned automatic close provenance; RunReport has no such field; starting work clears it through TouchIssue",
 	"Item.PersonTouched":          "service-owned reconciliation exclusion; RunReport cannot replace it; store.RecordIssueTouch preserves ownership",
+	"Item.AuthorAccount":          "service-owned: the outside account the source verified never crosses; readers see author_handle, resolved from the confirmed identity link at each answer so a revoked link stops naming them (c0efcc808c)",
+	"Item.SourceThread":           "service-owned: the outside conversation's key is read only by the factory's own collaboration count, which readers see as the count",
+	"Item.JiraJQLMatched":         "service-owned: the queries the factory's own Jira read found the ticket with, read only by its routing pass; readers see the rule that matched as route",
+	"Stream.HeldBy":               "carried as held_by_person only while the hold stands (a queued, paused job: factory.QueueHoldOf), and put back on the stream by ToItem; a job in any other state has no hold to carry",
+	"Stream.HeldSince":            "carried as held_by_person.since with the handle it belongs to, under the same condition",
+	"Item.StepMessages":           "service-owned: the factory keeps a person's step messages pending and hands them to the runner as the step_message signal, which the runner answers with step_messages receipts; readers see them through job_step_conversation",
 
 	"Item.MemorySpent":             "runner-local provenance already included in total cost; completed-round checks compare only charges since local admission, so readers and a newly admitted worker need no historical split",
 	"Item.SpentCleared":            "the service's own record of what a Bring back cleared from the job; only the factory's spending totals read it, and a job never carries it, so a fresh job reads $0",
@@ -770,6 +776,16 @@ func ToItem(j Job) factory.Item {
 		it.Failure = failureItem(f)
 	}
 	it.Stages, it.Stream = unsteps(j)
+	// A person's hold on a queued job crosses as held_by_person (FromItem reads
+	// it through factory.QueueHoldOf, which needs the stream), so it is put
+	// back on the stream or a remote page would draw a held job as waiting.
+	if h := j.HeldByPerson; h != nil && it.Stream != nil {
+		it.Stream.HeldBy, it.Stream.HeldSince = h.Handle, h.Since
+	}
+	if j.TeamRequest != nil {
+		sent := j.TeamRequest.TeamRequested
+		it.TeamRequest = &sent
+	}
 	if it.Stream == nil {
 		it.ChatSpent = j.Cost
 	}
@@ -1709,8 +1725,21 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 		StartLabels:   append([]string(nil), h.StartLabels...),
 		Approver:      h.Approver,
 		Pass:          h.Pass,
+		StepPass:      maps.Clone(h.StepPass),
 		Approvers:     maps.Clone(h.Approvers),
+		AtBudget:      h.AtBudget,
+		Merge:         cloneMergeConditions(h.Merge),
 	}
+}
+
+// cloneMergeConditions copies the factory's merge conditions so the wire and
+// the store never share one. Nil stays nil: it says nothing is asked.
+func cloneMergeConditions(m *factory.MergeConditions) *factory.MergeConditions {
+	if m == nil {
+		return nil
+	}
+	c := *m
+	return &c
 }
 
 // cloneStartRules copies a job's start rules; nil stays nil.
