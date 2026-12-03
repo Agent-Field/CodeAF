@@ -294,6 +294,9 @@ func runClock(args []string) error {
 		cfg.BriefTimeZone = clockProfileTimeZone
 		return cfg, err
 	}, store.Root())
+	looks, closeLooks := afiClockLooks(os.Getenv)
+	defer closeLooks()
+	runner = automation.WithLooks{Runner: runner, Tools: looks}
 	clock := &automation.Clock{Store: store, Presence: automation.NewPresence(root), Runner: runner, Log: logf, Env: clockEnvironment(root), Orphaned: parentGone()}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
