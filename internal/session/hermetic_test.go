@@ -151,6 +151,9 @@ func runTests(m *testing.M) int {
 	programCopyRoot = func() string { return filepath.Join(root, "worktrees") }
 	programCopyShared = func() string { return filepath.Join(root, "worktrees") }
 
+	// The real plandb CLI is built once for the run, beside its other files.
+	planE2EBuildDir = filepath.Join(root, "plandb-cli")
+
 	code := m.Run()
 	cellstore.StopSpawned() // no engine daemon outlives the run
 
@@ -235,6 +238,14 @@ func keepModuleCache() {
 	}
 	if base != "" {
 		_ = os.Setenv("GOMODCACHE", filepath.Join(base, "pkg", "mod"))
+	}
+	// AND GO'S BUILD CACHE, for the same reason: unset, it follows HOME too, so
+	// every go build a test runs (the real plandb CLI) compiled the whole module
+	// cold into the throwaway home, ten seconds a build under load.
+	if os.Getenv("GOCACHE") == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			_ = os.Setenv("GOCACHE", filepath.Join(dir, "go-build"))
+		}
 	}
 }
 
