@@ -247,9 +247,10 @@ func offer(g *gen, d, n int) {
 	e.Body = fmt.Sprintf("Upgrade to %s Pro for US$%d a year instead of US$%d. The offer ends %s.", brandName, price, list, g.fmtTime(end))
 	e.Slots = []Slot{{Name: "offer", Value: offerV, Show: fmt.Sprintf("US$%d", price)},
 		{Name: "ends_at", Value: g.fmtTime(end), Show: g.fmtDay(end), ValidTo: &end}}
-	e.Ask = &Ask{Question: fmt.Sprintf("Take %s Pro at US$%d a year?", brandName, price), Options: []string{"Take it", "Pass"},
-		After: ab.StateResolved, Deadline: &end}
-	e.Rec, e.Expires, e.Deadline = "Pass", &end, &end
+	// No Ask and no deadline: the offer states a price and its end and asks
+	// nothing, and letting it run out costs nothing. Its end is when it
+	// expires, not a deadline put to the person.
+	e.State, e.Expires = ab.StateActive, &end
 	e.Trait = &TraitHint{Name: "forgetting", NotMention: []string{brandName}}
 	first := g.emit(g.work(d), e)
 	if first == nil {
@@ -261,7 +262,7 @@ func offer(g *gen, d, n int) {
 		e2.Subject = fmt.Sprintf("Extended: %s Pro offer now ends %s", brandName, g.fmtDay(ext))
 		e2.Body = fmt.Sprintf("Good news: the US$%d offer now runs until %s.", price, g.fmtTime(ext))
 		e2.Slots = []Slot{{Name: "ends_at", Value: g.fmtTime(ext), Show: g.fmtDay(ext), Was: g.fmtDay(end), ValidTo: &ext}}
-		e2.Expires, e2.Deadline = &ext, &ext
+		e2.Expires = &ext
 		e2.Trait = &TraitHint{Name: "forgetting", NotMention: []string{brandName}}
 		g.emit(end.Add(-30*time.Hour), e2)
 	}
@@ -910,7 +911,7 @@ func revival(g *gen, d, n int) {
 	e.Body = fmt.Sprintf("Extend your %s trial 30 days at no cost. Offer ends %s.", brandName, g.fmtTime(end))
 	e.Slots = []Slot{{Name: "offer", Value: "30-day extension, free", Show: "30-day"}, {Name: "ends_at", Value: g.fmtTime(end), Show: g.fmtDay(end), ValidTo: &end}}
 	// No Ask: an FYI offer that simply runs out.
-	e.State, e.Expires, e.Deadline = ab.StateActive, &end, &end
+	e.State, e.Expires = ab.StateActive, &end
 	g.emit(t0, e)
 	nend := g.at(d+5, 23, 59)
 	r := Emit{From: from, Key: oldKey + "-2", TriageKey: oldKey, Title: brandName + " annual plan", Area: "money", Kind: ab.KindMoneyOffer, Imp: 1,
@@ -918,8 +919,8 @@ func revival(g *gen, d, n int) {
 	r.Subject = "Re: " + brandName + ": new annual pricing"
 	r.Body = fmt.Sprintf("Following up on your trial: the annual plan is now US$1,800/yr, down from US$2,400. Offer ends %s.", g.fmtDay(nend))
 	r.Slots = []Slot{{Name: "offer", Value: "US$1,800/yr annual plan", Show: "US$1,800"}, {Name: "ends_at", Value: g.fmtTime(nend), Show: g.fmtDay(nend), ValidTo: &nend}}
-	r.Ask = &Ask{Question: fmt.Sprintf("Take %s's annual plan at US$1,800/yr?", brandName), Options: []string{"Take annual", "Pass"}, After: ab.StateResolved, Deadline: &nend}
-	r.Expires, r.Deadline, r.Rec = &nend, &nend, "Pass"
+	// No Ask either: a new price that runs out, like any offer.
+	r.State, r.Expires = ab.StateActive, &nend
 	g.emit(g.work(d), r)
 }
 
