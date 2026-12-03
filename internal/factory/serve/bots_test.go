@@ -456,3 +456,47 @@ func TestContractC6BotTaskReadsDoNotInheritHostRepositoryAccess(t *testing.T) {
 		t.Fatalf("bot's task list includes jobs outside the organization: %+v", tasks.Tasks)
 	}
 }
+
+// THE CANVAS COMMAND DOOR IS NOT A BOT'S. It draws as the person's Afi with the
+// person's whole access, so a bot whose own scope is view would edit, delete
+// and make canvases through it with its creator's rights. A bot is refused
+// before any command is read, whatever the command.
+func TestContractC6BotCannotUseTheCanvasCommandDoor(t *testing.T) {
+	o := newWSOrg(t)
+	o.h.config.Canvas = canvasrpc.New(filepath.Join(t.TempDir(), "unused-sidecar"), o.st.CanvasRoot())
+	o.h.workstreamCanvasCommandRoutes()
+	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Sponsor owned"})
+	door := "/v1/workstreams/" + ws.ID + "/canvas/command"
+	for _, scope := range []string{"view", ""} {
+		bot := o.contractBot(t, "abir", "Bot "+scope, scope)
+		o.botDo(t, bot.Token, "GET", "/v1/workstreams/"+ws.ID, -1, nil, 200, nil)
+		for _, args := range [][]string{
+			{"put", "cv_0123456789abcdef01234567", "--json", "{}"},
+			{"del", "cv_0123456789abcdef01234567", "n_1"},
+			{"new", "--title", "A bot's canvas"},
+			{"doc-reply", "cv_0123456789abcdef01234567", "m_1", "--text", "Done."},
+			{"show", "cv_0123456789abcdef01234567"},
+			{"list"},
+		} {
+			w := o.botDo(t, bot.Token, "POST", door, -1, api.CanvasCommand{Args: args}, 403, nil)
+			assertBotRefusal(t, w, botRouteRefused)
+		}
+	}
+	all, err := o.st.Canvases()
+	if err != nil || len(all) != 0 {
+		t.Fatalf("a bot made a canvas: %v %v", all, err)
+	}
+
+	// The handler refuses an agent call by itself too, so the door cannot be
+	// reached with a narrowing it would drop if the route list ever changes.
+	data, _ := json.Marshal(api.CanvasCommand{Args: []string{"new", "--title", "No"}})
+	r := httptest.NewRequest("POST", door, bytes.NewReader(data))
+	r.SetPathValue("id", ws.ID)
+	r = r.WithContext(context.WithValue(r.Context(), agentCallKey{}, agentCall{handle: "abir", agent: "bot:b1", bot: "b1", only: []string{"view"}}))
+	w := httptest.NewRecorder()
+	o.h.postCanvasCommand(w, r)
+	if w.Code != 403 {
+		t.Fatalf("the handler answered an agent call: %d %s", w.Code, w.Body)
+	}
+	assertBotRefusal(t, w, botRouteRefused)
+}

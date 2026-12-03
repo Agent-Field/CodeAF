@@ -36,6 +36,14 @@ func (h *Handler) postCanvasCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The door below acts with the asker's whole access as Afi. A bot, or any
+	// other agent call, carries a narrowing of its own (its scope, its only
+	// verbs) that the door would drop, so it is refused here as it is on the
+	// bot route list.
+	if _, agent := agentCallOf(r); agent {
+		h.fail(w, http.StatusForbidden, botRouteRefused)
+		return
+	}
 	asker := h.orgActor(r)
 	if asker == "" {
 		h.fail(w, http.StatusForbidden, "drawing a canvas needs a signed-in person")

@@ -74,6 +74,11 @@ func botRouteRefusal(r *http.Request) string {
 		if rest == "requestable" || rest == "import" || first == "requests" || first == "driver" || first == "jobs" {
 			return botRouteRefused
 		}
+		// The canvas command door draws as the person's Afi, with the
+		// person's whole access and none of the bot's own narrowing.
+		if first == "canvas" {
+			return botRouteRefused
+		}
 		if r.Method != http.MethodGet && first == "tasks" {
 			task, _, _ := strings.Cut(tail, "/")
 			if _, job := factory.IsJobTask(task); job {
