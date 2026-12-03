@@ -507,3 +507,25 @@ func TestNegatedAnswersOldPostsAndValuesThatCameBack(t *testing.T) {
 		t.Fatalf("offer slot %+v", got)
 	}
 }
+
+// An answer that leaves nothing for anyone to do ends the thread: no open
+// question, no next step and nothing scheduled. A thread with a step left
+// (Afi's, someone's, or a time) stays open.
+func TestAnAnswerThatLeavesNothingToDoResolvesTheThread(t *testing.T) {
+	w := newWorld(t)
+	exp := w.apply(t, topics.Update{Key: "expense:ride-9", Kind: ab.KindExpense, Title: "Ride receipt", NeedsYou: true,
+		Question: "Expense the US$18.40 ride?", Options: []string{"Expense it", "Personal"}, Recommended: "Expense it"})
+	v, _ := w.b.Thread(ctx, personal, exp.ID)
+	got, err := w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: v.Asks[0].ID, Answer: "Expense it"})
+	if err != nil || got.Thread.State != string(ab.StateResolved) {
+		t.Fatalf("an answer with nothing left kept the thread %q: %v", got.Thread.State, err)
+	}
+	inc := w.apply(t, topics.Update{Key: "inc:queue-9", Kind: ab.KindIncident, Title: "queue lag", NeedsYou: true,
+		Question: "Roll back deploy 9c2e?", Options: []string{"Roll back", "Keep investigating"}, Recommended: "Roll back",
+		Next: ab.Next{Step: "Roll back or fix forward", Owner: ab.OwnerAfi}})
+	v, _ = w.b.Thread(ctx, personal, inc.ID)
+	got, err = w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: v.Asks[0].ID, Answer: "Roll back"})
+	if err != nil || !ab.TopicState(got.Thread.State).Open() {
+		t.Fatalf("a thread with Afi's step left closed: %q %v", got.Thread.State, err)
+	}
+}

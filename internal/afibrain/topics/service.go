@@ -82,6 +82,8 @@ type Applied struct {
 	// why a proposed close was refused ("" when none was).
 	Resolved     bool   `json:"resolved,omitempty"`
 	CloseRefused string `json:"closeRefused,omitempty"`
+	// Joined: the update landed on a resolved case and left it resolved.
+	Joined bool `json:"joined,omitempty"`
 }
 
 // Apply puts one update on the right Topic:
@@ -89,8 +91,9 @@ type Applied struct {
 //  1. MatchID, if it exists, is open, is a thread and is in scope;
 //  2. else the open Topic with the key;
 //  3. else a resolved Topic with the key is reopened when Update.Reopen says
-//     so; otherwise a new Topic is created, following the latest terminal one
-//     with that key.
+//     so, and otherwise joined (Applied.Joined: it stays resolved and nothing
+//     else changes); else a new Topic is created, following the latest
+//     terminal (expired or dismissed) one with that key.
 //
 // Then each fact is set (a new value supersedes the old one), the question
 // opens an Ask unless the same one is already open, the next step, deadline,
@@ -125,6 +128,20 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 	t, err := s.resolve(ctx, scope, key, u, &out)
 	if err != nil {
 		return Applied{}, err
+	}
+	if out.Joined {
+		// The case is over: the signal is linked as one of its sources;
+		// its facts, question and next step change nothing the person sees.
+		if len(u.Links) > 0 {
+			if t, err = s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
+				x.Sources = mergeLinks(x.Sources, u.Links)
+				return nil
+			}); err != nil {
+				return Applied{}, err
+			}
+		}
+		out.Topic = t
+		return out, nil
 	}
 	for _, f := range u.Facts {
 		if f.Signal == "" {
@@ -302,6 +319,11 @@ func (s *Service) resolve(ctx context.Context, scope ab.Scope, key string, u Upd
 			}
 			out.Reopened = true
 			return t, nil
+		case err == nil && last.State == ab.StateResolved && last.Class == ab.ClassCase:
+			// Later news on a finished case joins it and leaves it
+			// resolved: only a contradicting signal (Reopen) reopens it.
+			out.Joined = true
+			return last, nil
 		case err == nil:
 			follows = last.ID
 		case !errors.Is(err, store.ErrNotFound):

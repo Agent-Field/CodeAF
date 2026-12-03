@@ -437,7 +437,13 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 				next = ab.Next{Step: handoffStep(p.Answer), Owner: h}
 			}
 		}
-		if want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now()); want != t.State || next != t.Next {
+		want := store.DeriveState(t.Kind, t.NeedsYou > 0, next, b.now())
+		// The answer left nothing for anyone to do: no open question, no
+		// next step, nothing scheduled. The case is over.
+		if t.NeedsYou == 0 && next == (ab.Next{}) {
+			want = ab.StateResolved
+		}
+		if want != t.State || next != t.Next {
 			if _, err := b.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
 				x.State, x.Next = want, next
 				return nil

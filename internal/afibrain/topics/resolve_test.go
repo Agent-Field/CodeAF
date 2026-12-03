@@ -95,3 +95,28 @@ func TestAResolvingSignalWithNewFactsSettlesTheOpenAsk(t *testing.T) {
 		t.Fatalf("the resolved incident stayed %s (%s)", done.Topic.State, done.CloseRefused)
 	}
 }
+
+// Later news on a resolved case joins it and leaves it resolved (§1: only a
+// contradicting signal reopens it; only expired and dismissed cases are
+// followed by a new one). Nothing changes that the person would see.
+func TestLaterNewsOnAResolvedCaseJoinsIt(t *testing.T) {
+	r := newRig(t)
+	me := ab.ScopePersonal
+	first := r.apply(me, Update{Key: "offer:quill-2", Kind: ab.KindMoneyOffer, Title: "Quill plan offer", Resolve: true,
+		Facts: []store.FactInput{{Slot: "offer", Value: "annual at US$120"}}})
+	if first.Topic.State != ab.StateResolved {
+		t.Fatalf("setup: %s", first.Topic.State)
+	}
+	r.advance(72 * time.Hour)
+	later := r.apply(me, Update{Key: "offer:quill-2", Kind: ab.KindMoneyOffer, Question: "Take it now?",
+		Facts: []store.FactInput{{Slot: "ends_at", Value: "Tue 10 Mar"}}})
+	if later.Topic.ID != first.Topic.ID || later.Created || later.Topic.State != ab.StateResolved ||
+		len(later.Changes) != 0 || later.AskOpened != nil {
+		t.Fatalf("later news on a resolved case: %+v", later)
+	}
+	back := r.apply(me, Update{Key: "offer:quill-2", Kind: ab.KindMoneyOffer, Reopen: true,
+		Facts: []store.FactInput{{Slot: "offer", Value: "annual at US$140"}}})
+	if back.Topic.ID != first.Topic.ID || !back.Reopened || !back.Topic.State.Open() {
+		t.Fatalf("a contradicting signal did not reopen it: %+v", back)
+	}
+}
