@@ -1,6 +1,6 @@
 # Exact production caller inventory. Exceptions are audit debt, not proof of missing charges.
 cmd/codeaf/appknowledge_recall.go:appBackend.KnowledgeRecallApproved:CompleteWithMessages	owner: Personal Library spend ledger (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
-cmd/codeaf/approles_build.go:appBackend.RoleBuild:CompleteWithMessages	owner: role draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
+cmd/codeaf/approles_build.go:appBackend.spendDraftQuote:CompleteWithMessages	owner: role and skill draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/carried.go:wireCompleter.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:consolidateFacts:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:digestTerritory:CompleteWithMessages	exception: untraced terminal helpers
