@@ -285,6 +285,9 @@ func (j *job) clearMirror() {
 		return
 	}
 	_ = os.Remove(j.o.Mirror.ItemPath(j.id))
+	// Every claim file a report kept was handed over before that report was
+	// prepared, so the factory holds what the job names and these are spare.
+	_ = j.o.Mirror.DeleteClaimFiles(j.id)
 }
 
 // A separately keyed, zero-cost question makes a deterministic reporting block

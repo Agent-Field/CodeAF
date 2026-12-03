@@ -807,6 +807,10 @@ func (h *Handler) throwAway(it factory.Item, lead string) {
 		if err := h.config.Store.DeleteStepConversations(it.ID); err != nil {
 			h.noteKept(it.ID, lead+" · its steps' conversations were not deleted: "+err.Error())
 		}
+		// So are the files its claims named.
+		if err := h.config.Store.DeleteClaimFiles(it.ID); err != nil {
+			h.noteKept(it.ID, lead+" · its claims' files were not deleted: "+err.Error())
+		}
 	}
 	if h.config.DeleteChats == nil || h.config.Store == nil {
 		return

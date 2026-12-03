@@ -133,6 +133,33 @@ and a proof that says done with no claims
 `not reported: you reported done with no claims: add each claim with what shows it, or report done: false`;
 an honest shortfall, `done: false` or a claim marked not ok, is never refused.
 
+## a claim's screenshots and files — the proof step attaches its screenshot, log or recording, see the image when you approve the proof
+
+A claim in `stage_result` may list `files`: the files its evidence produced, such as a
+screenshot, a log or a recording. A claim shown by a screenshot lists the screenshot. A path is
+relative to the step's checkout, or absolute inside the step's scratch folder. A claim carries
+at most 6 files, each at most 8 MB.
+
+When the step reports, the factory reads each file and keeps a copy with the job, so it outlives
+the checkout. The file's type comes from its bytes, never from its name, and an image keeps its
+width and height. The job's claim then shows each file with its name, type and size. A
+screenshot opens full size from the proof, and any other file opens as a file. This works for a
+runner on another machine too: the runner sends each file's bytes to the factory before the
+report that names it. A file the factory never received is left off the claim, so every file
+shown opens.
+
+A file the step cannot hand over refuses the whole report in the same turn, with
+`not reported:` and what to fix:
+- a path outside the checkout and scratch folder, including through a link:
+  `… is outside this step's checkout and scratch folder; save evidence there and name that file`
+- a missing file: `there is no file at …`
+- a file over 8 MB: `… is over the 8 MB limit for a claim's file`
+- a claim with more than 6 files: `… a claim carries at most 6 files`
+
+A report the factory writes for a step that never reported lists no files. Dropping a job
+deletes its claims' files. The desktop app reads a file with method `factory.claim_file`
+(route `GET /v1/jobs/{id}/files/{file}`), under the same rule as reading the job.
+
 ## a second round — the review found the same thing again, fix then check, how many rounds
 
 A step that falls short goes round again, in a fresh conversation, until its rounds run out.

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -112,8 +113,30 @@ func TestStageResultHandsTheDoorWhatTheModelReported(t *testing.T) {
 		Claims: []factory.Claim{{Text: "refunds count once", OK: true, Evidence: "TestRefund passes", Medium: "test"}}}
 	got := door.reports[0]
 	if got.Done != want.Done || got.Findings != want.Findings || got.Output != want.Output ||
-		len(got.Notes) != 1 || got.Notes[0] != want.Notes[0] || len(got.Claims) != 1 || got.Claims[0] != want.Claims[0] {
+		len(got.Notes) != 1 || got.Notes[0] != want.Notes[0] || len(got.Claims) != 1 || !got.Claims[0].Same(want.Claims[0]) {
 		t.Fatalf("door got %+v, want %+v", got, want)
+	}
+}
+
+// A claim shown by a screenshot names the screenshot, and the door is handed
+// the paths as the model wrote them, to read on the runner's machine.
+func TestStageResultHandsTheDoorAClaimsFiles(t *testing.T) {
+	door := &fakeStageDoor{}
+	a := stageAgent(t, door)
+	tool := stageToolNamed(t, a, "stage_result")
+	if !strings.Contains(string(tool.Schema), `"files":{"type":"array","maxItems":6`) {
+		t.Fatalf("the claim schema offers no files: %s", tool.Schema)
+	}
+	out, isErr := callStageTool(t, tool, `{"done":true,
+		"claims":[{"text":"the slider bounces","ok":true,"evidence":"proof-live.png shows it","medium":"screenshot",
+		"files":[" proof-live.png ","","/tmp/scratch/run.log"]}]}`)
+	if isErr || out != "reported" {
+		t.Fatalf("result = %q (error %v)", out, isErr)
+	}
+	got := door.reports[0].Claims[0].Files
+	want := []factory.ClaimFile{{Source: "proof-live.png"}, {Source: "/tmp/scratch/run.log"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("door got files %+v, want %+v", got, want)
 	}
 }
 

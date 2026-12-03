@@ -447,6 +447,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.route("/v1/access/revoke-sessions", map[string]http.HandlerFunc{http.MethodPost: h.revokeSessions})
 	h.read("/v1/queue", h.queue)
 	h.read("/v1/jobs/{id}", h.job)
+	h.read("/v1/jobs/{id}/files/{file}", h.claimFile)
 	h.read("/v1/jobs/{id}/thread", h.thread)
 	h.read("/v1/jobs/{id}/steps/{step}/conversation", h.stepConversation)
 	h.read("/v1/events", h.events)

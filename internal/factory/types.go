@@ -480,6 +480,10 @@ type Claim struct {
 	// says so asks the person at once instead of spending another round
 	// ([ProofStall]).
 	CannotShow string `json:",omitempty"`
+	// Files are the files the claim's evidence produced (a screenshot, a log,
+	// a recording), whose bytes the job keeps by their ID ([ReadClaimFile]).
+	// At most [ClaimFilesMost].
+	Files []ClaimFile `json:",omitempty"`
 }
 
 // Pull-request states the factory records after it opens one. THE JOB'S OWN
