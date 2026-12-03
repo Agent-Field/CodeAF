@@ -19,13 +19,14 @@ type SweepResult struct {
 	Archived []string `json:"archived,omitempty"`
 	// Aged are Asks that newly moved into "Still open".
 	Aged []string `json:"aged,omitempty"`
-	// Due are scheduled threads whose step of yours came due (waiting_you).
+	// Due are open threads whose step of yours, or flagged deadline or
+	// dated step, came due (waiting_you).
 	Due []string `json:"due,omitempty"`
 }
 
 // Sweep runs the clock rules as of now, silently: open threads past their
-// expiry become expired (their Asks close with them); a scheduled step of
-// yours that comes due moves its thread to waiting_you; terminal threads past
+// expiry become expired (their Asks close with them); a step of yours, or a
+// flagged thread's deadline, that comes due moves its thread to waiting_you; terminal threads past
 // afibrain.ArchiveAt are archived; unanswered Asks older than StillOpenAfter
 // move into "Still open" once. No message is sent.
 func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (SweepResult, error) {
@@ -54,10 +55,11 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 			out.Archived = append(out.Archived, t.ID)
 		}
 	}
-	// A scheduled step of yours needs you once its moment comes (the
-	// Lookahead reaches it).
+	// A step of yours, or a flagged thread's deadline or dated step, needs
+	// you once its moment comes (the Lookahead reaches it), whichever open
+	// state the thread waited in.
 	for _, t := range open {
-		if t.State != ab.StateScheduled || (t.ExpiresAt != nil && !t.ExpiresAt.After(now)) {
+		if t.State == ab.StateWaitingYou || (t.ExpiresAt != nil && !t.ExpiresAt.After(now)) {
 			continue
 		}
 		if store.DeriveState(t.Kind, t.NeedsYou > 0, t.Next, now) != ab.StateWaitingYou {
