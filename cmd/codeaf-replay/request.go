@@ -404,6 +404,14 @@ var callSiteRoles = map[string]lane.Role{
 	"intake":     lane.RoleAuxiliary,
 	"careful":    lane.RoleAuxiliary,
 	"distill":    lane.RoleAuxiliary,
+	// cmd/codeaf/factory_afi.go sends every priced Afi call through one quoted
+	// completion, and each of these is a one-shot pass nobody's seconds are
+	// being spent on, the same family as the brief above: the sample brief in a
+	// chosen voice, Afi's proposed moves, and one chunk of the organization's
+	// learning run.
+	"afi_brief_preview": lane.RoleAuxiliary,
+	"organize_suggest":  lane.RoleAuxiliary,
+	"org_learning":      lane.RoleAuxiliary,
 	// internal/session/errand_insight.go registers the page-AI family, and
 	// errandRole answers auxiliary for every one of them, so these rows are that
 	// file's own reading.

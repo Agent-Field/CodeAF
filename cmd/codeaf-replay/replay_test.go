@@ -254,6 +254,16 @@ var derivedTags = map[string]func(yield func(tag, where string)){
 		yield("tool", "internal/session/toolask.go, a call with no tool named")
 		yield("tool:a_tool_nobody_has_added_yet", "internal/session/toolask.go, qualified by the tool")
 	},
+	// cmd/codeaf/factory_afi.go's factoryQuotedComplete tags its one quoted call
+	// with the word its caller hands it: factoryAfiWrite's brief and sample
+	// brief, the proposed moves, and the organization's learning run. Those four
+	// calls are the whole of what the variable can be.
+	"tag": func(yield func(tag, where string)) {
+		yield("afi_brief", "cmd/codeaf/factory_afi.go, Afi's brief")
+		yield("afi_brief_preview", "cmd/codeaf/factory_afi.go, Afi's sample brief")
+		yield("organize_suggest", "cmd/codeaf/factory_afi.go, Afi's proposed moves")
+		yield("org_learning", "cmd/codeaf/factory_afi.go, one chunk of the organization's learning run")
+	},
 	// cmd/codeaf/chat.go's errandContext passes the errand's own name straight
 	// through; its call sites are walked for the literals they hand it.
 	"task": func(yield func(tag, where string)) {},
