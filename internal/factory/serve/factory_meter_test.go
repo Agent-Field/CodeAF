@@ -179,7 +179,7 @@ func TestAJobAtItsBudgetIsRefusedBeforeTheCall(t *testing.T) {
 	var state api.FactoryModelGrantState
 	r := rg.send(testRunnerToken, http.MethodGet, api.FactoryModelAccessPath+"/21", nil)
 	if err := json.Unmarshal(r.Body.Bytes(), &state); err != nil || state.State != api.FactoryGrantCapped ||
-		!strings.Contains(state.Words, "@abir") || state.SpentUSD != 0.09 {
+		!strings.Contains(state.Words, "@abir") || state.SpentUSD != 0.09 || state.NodeSpentUSD != 0 {
 		t.Fatalf("grant state = %d %s", r.Code, r.Body)
 	}
 	rg.grant(t, api.FactoryModelGrant{Job: 21, Step: "build", Repo: "acme/api", StartedBy: "abir", BudgetUSD: 1})
@@ -213,6 +213,11 @@ func TestTheLedgerKeepsTheBilledCostAndFlagsAnOverQuote(t *testing.T) {
 	rg.grant(t, api.FactoryModelGrant{Job: 40, Repo: "acme/api", StartedBy: "abir", Services: []string{"swe-af"}})
 	if w := rg.call(testSweafToken, 3); w.Code != http.StatusOK { // quoted $0.0003
 		t.Fatalf("call = %d %s", w.Code, w.Body)
+	}
+	var state api.FactoryModelGrantState
+	r := rg.send(testRunnerToken, http.MethodGet, api.FactoryModelAccessPath+"/40", nil)
+	if err := json.Unmarshal(r.Body.Bytes(), &state); err != nil || state.NodeSpentUSD != 0.56 {
+		t.Fatalf("grant state = %d %s, want the node's $0.56", r.Code, r.Body)
 	}
 	job, _ := rg.st.FactoryJobSpend(40)
 	if job.USD != 0.56 || job.OverQuote != 1 {

@@ -636,8 +636,13 @@ func (h *Handler) factoryGrants(w http.ResponseWriter, r *http.Request) {
 			writeHostedModelError(w, http.StatusNotFound, factoryNoSuchGrant)
 			return
 		}
-		if spent, err := h.config.Store.FactoryJobSpend(job); err == nil {
-			state.SpentUSD = spent.USD
+		if calls, err := h.config.Store.FactoryJobCalls(job); err == nil {
+			for _, c := range calls {
+				state.SpentUSD += c.CostUSD
+				if c.Service != FactoryRunner {
+					state.NodeSpentUSD += c.CostUSD
+				}
+			}
 		}
 		writeJSONBody(w, http.StatusOK, state)
 	case http.MethodDelete:

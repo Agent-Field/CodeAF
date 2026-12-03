@@ -54,12 +54,16 @@ type FactoryModelAccess struct {
 // FactoryModelGrantState is whether a job's model access is still open, and
 // when it is capped, the sentence that says which limit and what to do.
 type FactoryModelGrantState struct {
-	Job       int     `json:"job"`
-	State     string  `json:"state"`
-	Words     string  `json:"words,omitempty"`
-	Limit     string  `json:"limit,omitempty"`
-	SpentUSD  float64 `json:"spent_usd"`
-	BudgetUSD float64 `json:"budget_usd,omitempty"`
+	Job      int     `json:"job"`
+	State    string  `json:"state"`
+	Words    string  `json:"words,omitempty"`
+	Limit    string  `json:"limit,omitempty"`
+	SpentUSD float64 `json:"spent_usd"`
+	// NodeSpentUSD is the part of SpentUSD the reasoner nodes (every service
+	// but the runner) spent: what the runner copies into the job's own books,
+	// which already hold the runner's own calls.
+	NodeSpentUSD float64 `json:"node_spent_usd"`
+	BudgetUSD    float64 `json:"budget_usd,omitempty"`
 }
 
 // FactorySpendRow is one group's Factory spend in a window.

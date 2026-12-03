@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
+)
+
+// fakeDoor is the organization server's grant routes, as the runner sees them.
+type fakeDoor struct {
+	mu      sync.Mutex
+	grants  []api.FactoryModelGrant
+	deleted []string
+	state   api.FactoryModelGrantState
+	bearers []string
+}
+
+func (d *fakeDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.bearers = append(d.bearers, r.Header.Get("Authorization"))
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == api.FactoryModelAccessPath:
+		var g api.FactoryModelGrant
+		_ = json.NewDecoder(r.Body).Decode(&g)
+		d.grants = append(d.grants, g)
+		_ = json.NewEncoder(w).Encode(api.FactoryModelAccess{Job: g.Job, Token: "cfj_x", ModelURL: api.FactoryModelPath})
+	case r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(d.state)
+	case r.Method == http.MethodDelete:
+		d.deleted = append(d.deleted, r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func meteredStep(t *testing.T, door *fakeDoor, result string) (factory.Item, error) {
+	t.Helper()
+	appDayProfile(t)
+	prev := afRemoteEvery
+	afRemoteEvery = 10 * time.Millisecond
+	t.Cleanup(func() { afRemoteEvery = prev })
+	srv := httptest.NewServer(door)
+	t.Cleanup(srv.Close)
+	st, it, stage := afStepJob(t)
+	_ = st.Update(it.ID, func(it *factory.Item) error {
+		it.Cap, it.Starter, it.Product = 2, "abir", "Platform"
+		return nil
+	})
+	it, _ = st.Get(it.ID)
+	cp := &afFakeCP{tree: afNode("exec-root", "build_issue", "succeeded", "2026-11-07T12:00:00Z", "2026-11-07T12:00:05Z"),
+		result: json.RawMessage(result)}
+	meter := newFactoryMeterClient(func(k string) string {
+		return map[string]string{"CODEAF_FACTORY_METER_URL": srv.URL, "CODEAF_FACTORY_RUNNER_MODEL_TOKEN": "cfs_runner-token-0000000000000000"}[k]
+	})
+	r := &afRemote{items: st, floor: st, meter: meter, conn: func() (afClient, string, bool) { return cp, "workaf-node", true }}
+	_, err := r.Step(context.Background(), factoryrun.Job{Item: it, Stage: stage})
+	after, _ := st.Get(it.ID)
+	return after, err
+}
+
+// BEFORE A STEP GOES TO ITS NODE THE RUNNER OPENS THE JOB'S MODEL ACCESS, so
+// the node's calls are the job's; after the run it copies what the node spent
+// into the job's books, where the job's budget sees it, and ends the access.
+func TestAMeteredStepRegistersItsGrantAndBooksWhatItsNodeSpent(t *testing.T) {
+	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantOpen, SpentUSD: 0.6, NodeSpentUSD: 0.56}}
+	after, err := meteredStep(t, door, `{"success":true,"summary":"done","pr_url":"https://github.com/o/r/pull/9"}`)
+	if err != nil {
+		t.Fatalf("step = %v", err)
+	}
+	if len(door.grants) != 1 {
+		t.Fatalf("grants = %+v", door.grants)
+	}
+	g := door.grants[0]
+	if g.Job != after.ID || g.Step != "build" || g.Repo != "santoshkumarradha/factory-demo" || g.StartedBy != "abir" ||
+		g.Team != "Platform" || g.BudgetUSD != 2 || len(g.Services) != 1 || g.Services[0] != "swe-af" || g.Role != "worker" {
+		t.Fatalf("grant = %+v", g)
+	}
+	if after.NodeSpent != 0.56 || factory.JobLifetimeSpent(after) < 0.56 {
+		t.Fatalf("the job's books = node %g, lifetime %g; want the node's $0.56", after.NodeSpent, factory.JobLifetimeSpent(after))
+	}
+	if len(door.deleted) != 1 || door.bearers[0] != "Bearer cfs_runner-token-0000000000000000" {
+		t.Fatalf("deleted %v, bearers %v", door.deleted, door.bearers)
+	}
+}
+
+// A run the door stopped at a cap ends its step with the cap's own sentence.
+func TestAStepTheDoorCappedSaysWhichLimit(t *testing.T) {
+	words := "The repository santoshkumarradha/factory-demo has reached its monthly Factory cap of $5.00, so its jobs are paused."
+	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Words: words, NodeSpentUSD: 5}}
+	_, err := meteredStep(t, door, `{"success":false,"summary":"model refused: 402"}`)
+	if err == nil || !strings.Contains(err.Error(), "monthly Factory cap of $5.00") {
+		t.Fatalf("err = %v", err)
+	}
+}
