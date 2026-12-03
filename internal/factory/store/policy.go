@@ -100,6 +100,8 @@ func copyPolicy(p acl.Policy) acl.Policy {
 	}
 	p.Defaults = maps.Clone(p.Defaults)
 	p.Agents.Scopes = maps.Clone(p.Agents.Scopes)
+	p.Factory.RepoMonthlyCapUSD = maps.Clone(p.Factory.RepoMonthlyCapUSD)
+	p.Factory.TeamMonthlyCapUSD = maps.Clone(p.Factory.TeamMonthlyCapUSD)
 	return p
 }
 

@@ -129,6 +129,9 @@ type afRemote struct {
 	// news tells the app a step's transcript grew.
 	news func(file string)
 	now  func() time.Time
+	// meter is the organization's Factory model door, nil for a solo factory
+	// (factory_meter_client.go).
+	meter *factoryMeterClient
 
 	mu        sync.Mutex
 	files     map[string]*afMirror // by execution id
@@ -239,7 +242,7 @@ func (r *afRemote) clock() time.Time {
 }
 
 // Run is Options.Remote.
-func (r *afRemote) Run(ctx context.Context, job int) error {
+func (r *afRemote) Run(ctx context.Context, job int) (err error) {
 	it, err := r.items.Get(job)
 	if err != nil {
 		return err
@@ -248,12 +251,28 @@ func (r *afRemote) Run(ctx context.Context, job int) error {
 	if !ok {
 		return errors.New(factoryrun.NoRemoteWords)
 	}
+	ctx, err = r.meter.open(ctx, it, "run", strings.TrimSpace(it.RunOn))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if capped := r.meter.settle(r.items, job); capped != nil && err != nil {
+			err = capped
+			// A run a cap stopped is over: a yes to the job's ask starts a
+			// new one rather than following this one again.
+			var capStop factory.SpendCapStop
+			if errors.As(capped, &capStop) {
+				_ = r.items.Update(job, func(it *factory.Item) error { it.AgentField = nil; return nil })
+			}
+		}
+	}()
 	run := it.AgentField
 	if run == nil || run.ExecutionID == "" {
 		if it.ModelQuote != nil {
 			return provider.ErrQuoteUnsupported
 		}
 		input := map[string]any{"job": it.ID, "title": it.Title, "body": it.Body, "event": afJobEvent(it)}
+		afHandAccess(ctx, client, strings.TrimSpace(it.RunOn), input)
 		fresh, err := r.dispatch(ctx, client, node, strings.TrimSpace(it.RunOn), input)
 		if err != nil {
 			return err
@@ -272,7 +291,33 @@ func (r *afRemote) Run(ctx context.Context, job int) error {
 // step, and ends when the run does — done when it succeeded, the run's own
 // words when it failed. A run this step already started and that has not
 // ended (a restart, a lease taken again) is followed, never started twice.
+//
+// In an organization the step first opens the job's model access at the
+// organization's model door, so what the node spends is the job's and is held
+// to its budget, and after the run books what the node spent into the job and
+// ends the access. A run the door stopped at a limit ends with that limit's
+// own sentence.
 func (r *afRemote) Step(ctx context.Context, job factoryrun.Job) (factory.StageResult, error) {
+	if r.meter == nil {
+		return r.step(ctx, job)
+	}
+	target, _ := factory.AgentFieldTargetWord(firstNonEmpty(job.Stage.Target, job.Stage.Ask))
+	it, err := r.items.Get(job.Item.ID)
+	if err != nil {
+		return factory.StageResult{}, err
+	}
+	ctx, err = r.meter.open(ctx, it, job.Stage.Name, target)
+	if err != nil {
+		return factory.StageResult{}, err
+	}
+	res, err := r.step(ctx, job)
+	if capped := r.meter.settle(r.items, it.ID); capped != nil && err != nil {
+		err = capped
+	}
+	return res, err
+}
+
+func (r *afRemote) step(ctx context.Context, job factoryrun.Job) (factory.StageResult, error) {
 	st := job.Stage
 	target, err := factory.AgentFieldTargetWord(firstNonEmpty(st.Target, st.Ask))
 	if err != nil {
@@ -2289,22 +2334,18 @@ func afSubjectLabel(base, subject string) string {
 	return base + " · " + subject
 }
 
-// afTypedInput is input with each value in the type the reasoner's input
-// schema names for its field, when the control plane lists that schema: a
-// number field gets a number ("12" is 12) and a string field a string (12 is
-// "12"). A field the schema does not type, or a value that is not that type in
-// any spelling, is sent as it is, and so is all of it when the schema cannot
-// be read: the reasoner then says what it refuses.
-func afTypedInput(ctx context.Context, client afClient, target string, input map[string]any) map[string]any {
+// afFieldTypes is each input field's type as the target reasoner declares it,
+// false when the control plane's nodes could not be read.
+func afFieldTypes(ctx context.Context, client afClient, target string) (map[string]string, bool) {
 	lister, ok := client.(interface {
 		Nodes(context.Context) ([]agentfield.NodeReasoners, error)
 	})
 	if !ok {
-		return input
+		return nil, false
 	}
 	nodes, err := lister.Nodes(ctx)
 	if err != nil {
-		return input
+		return nil, false
 	}
 	node, reasoner, _ := strings.Cut(target, ".")
 	types := map[string]string{}
@@ -2320,6 +2361,41 @@ func afTypedInput(ctx context.Context, client afClient, target string, input map
 			}
 		}
 	}
+	return types, true
+}
+
+// afHandAccess hands a reasoner that declares the model_access field its job's
+// own access, so its model calls are the job's. It reads the reasoner's fields
+// only when there is an access to hand.
+func afHandAccess(ctx context.Context, client afClient, target string, input map[string]any) {
+	if factoryModelAccess(ctx) == "" {
+		return
+	}
+	if types, ok := afFieldTypes(ctx, client, target); ok {
+		afGiveAccess(ctx, types, input)
+	}
+}
+
+// afGiveAccess puts the job's own access in the model_access field when the
+// reasoner's field types declare it.
+func afGiveAccess(ctx context.Context, types map[string]string, input map[string]any) {
+	if token := factoryModelAccess(ctx); token != "" && types[factoryModelAccessField] != "" {
+		input[factoryModelAccessField] = token
+	}
+}
+
+// afTypedInput is input with each value in the type the reasoner's input
+// schema names for its field, when the control plane lists that schema: a
+// number field gets a number ("12" is 12) and a string field a string (12 is
+// "12"). A field the schema does not type, or a value that is not that type in
+// any spelling, is sent as it is, and so is all of it when the schema cannot
+// be read: the reasoner then says what it refuses.
+func afTypedInput(ctx context.Context, client afClient, target string, input map[string]any) map[string]any {
+	types, ok := afFieldTypes(ctx, client, target)
+	if !ok {
+		return input
+	}
+	afGiveAccess(ctx, types, input)
 	for k, v := range input {
 		switch types[k] {
 		case "integer", "number":

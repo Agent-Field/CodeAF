@@ -277,6 +277,7 @@ func FromItem(it factory.Item) Job {
 	// what its chat spent ([factory.JobSpent]).
 	j.Cost = factory.JobSpent(it)
 	j.LifetimeCost = factory.JobLifetimeSpent(it)
+	j.NodeCost = it.NodeSpent
 	j.Scout = fromScout(it)
 	// A JOB AN AGENTFIELD RUN HAS NOT REACHED YET HAS NO STEP: its steps are
 	// the run's calls, and the stream it was started with still holds the
@@ -782,7 +783,8 @@ func ToItem(j Job) factory.Item {
 	if it.Stream == nil {
 		it.ChatSpent = j.Cost
 	}
-	it.SpentBefore = max(0, j.LifetimeCost-j.Cost)
+	it.NodeSpent = j.NodeCost
+	it.SpentBefore = max(0, j.LifetimeCost-j.Cost-j.NodeCost)
 	it.Scout = toScout(j.Scout)
 	unquestions(&it, j.Questions)
 	return it

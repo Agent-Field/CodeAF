@@ -1079,6 +1079,12 @@ type Item struct {
 	Talk string
 	// SpentBefore holds spending from runs whose work was cleared.
 	SpentBefore float64 `json:",omitempty"`
+	// NodeSpent is what the reasoner nodes (SWE-AF, PR-AF) spent on this job
+	// through the organization's model door, as the door's Factory ledger
+	// billed it: a whole-life figure the runner copies from the server, never
+	// added to, so reading it again cannot count money twice. A run clearing
+	// leaves it alone.
+	NodeSpent float64 `json:",omitempty"`
 	// SpentCleared is what the job had spent when a Bring back made it fresh
 	// ([ForgetJobSpend]). The money was spent, so the factory's spending
 	// totals still count it ([SpentIn]); the job's own total and its budget

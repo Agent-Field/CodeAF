@@ -1076,6 +1076,15 @@ var OperatorEnvPins = []string{
 	"CODEAF_HOSTED_MODEL_URL",
 	"CODEAF_HOSTED_MODEL_UPSTREAM",
 	"CODEAF_HOSTED_MODEL_KEY",
+	// The Factory meter (cmd/codeaf/factory_meter_settings.go): its upstream, address and the key only the server holds.
+	"CODEAF_FACTORY_MODEL_KEY",
+	"CODEAF_FACTORY_MODEL_UPSTREAM",
+	"CODEAF_FACTORY_MODEL_URL",
+	"CODEAF_FACTORY_METER_URL",
+	// Each Factory service's scoped access to the meter: credentials, so plumbing.
+	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
+	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
+	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
 	"CODEAF_SERVER_KEY",
 	"CODEAF_HOSTED_SESSION_CAP_USD",
 	"CODEAF_HOSTED_HEARTBEAT",

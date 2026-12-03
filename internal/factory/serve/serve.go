@@ -266,6 +266,9 @@ type Config struct {
 	// its model through (hosted_proxy.go). Nil, the default, registers
 	// nothing and changes no path's answer.
 	Hosted *HostedConfig
+	// FactoryMeter turns on the Factory's model door, its grants and its
+	// spend reads (factory_meter.go). Nil, the default, registers nothing.
+	FactoryMeter *FactoryMeterConfig
 }
 
 // Handler keeps the seam and host identity together for every response.
@@ -518,6 +521,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.chatRoutes()
 	h.accessRoutes()
 	h.hostedRoutes()
+	h.factoryMeterRoutes()
 	h.botRoutes()
 	h.reconcileChatFolders()
 	h.backfillChats()
@@ -579,6 +583,7 @@ func (h *Handler) Close() {
 	if h != nil {
 		h.closeHostedGuests()
 		h.closeHostedModels()
+		h.closeFactoryModels()
 		h.closeHostedRemovals()
 		h.closeGrantSweep()
 		h.closeOrders()
@@ -662,6 +667,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// unless hosted chats are turned on, which leaves every path as it was.
 	if h.modelPath(r) {
 		h.modelProxy(w, r)
+		return
+	}
+	// A Factory service's model call and the runner's grants prove themselves
+	// with a Factory credential and have no sign-in (factory_meter.go).
+	if h.factoryMeterPath(r) {
+		h.factoryMeter(w, r)
 		return
 	}
 	if r.URL.Path == afiOAuthCallbackPath {
