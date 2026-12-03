@@ -45,7 +45,7 @@ func TestSlackEntryKeepsTheVerifiedAccountAndAGenericOneCannotClaimIt(t *testing
 		t.Fatalf("author = %q, account = %q", got.File.Author, got.File.AuthorAccount)
 	}
 	generic := json.RawMessage(`{"title":"Fix the ledger","author":"U061F7AUR","author_account":"slack:T061EG9R6:U061F7AUR"}`)
-	forged, err := Translate(Meta{Source: "generic_bearer"}, generic, "")
+	forged, err := Translate(Meta{Source: "generic_bearer", IdempotencyKey: "k-forged"}, generic, "")
 	if err != nil || forged.File == nil {
 		t.Fatalf("translation = %+v, %v", forged, err)
 	}
