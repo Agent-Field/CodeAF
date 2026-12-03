@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/money"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/search"
@@ -1110,6 +1111,15 @@ var OperatorEnvPins = []string{
 	// without them an invite is a link to copy.
 	"CODEAF_SMTP_URL",
 	"CODEAF_SMTP_FROM",
+	// The organization server uses these credentials and its callback origin
+	// to connect a person's external accounts. The operator configures them
+	// once for the server.
+	"CODEAF_AFI_SOURCE_KEY",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
 	// The id this computer's factory registers under on an AgentField control
 	// plane (internal/factory/agentfield), so two computers on one control
 	// plane each keep their own node. Launch plumbing: the node's name, not a
@@ -1186,6 +1196,10 @@ var OperatorEnvPins = []string{
 	// still be found and ended (internal/processgroup). codeaf sets it and reads
 	// it back, and a person has nothing to say to it, so it is plumbing too.
 	"CODEAF_DELEGATE_RUN",
+	// The runner marks child processes with their job and step so it can reap
+	// them if the step ends before its children do.
+	processgroup.JobMarkerEnv,
+	processgroup.StepMarkerEnv,
 	// The descriptor a program's process holds its host's hold on its folder
 	// by (internal/delegate's HoldEnv), so the folder stays held until the
 	// program has gone too. codeaf sets it on the launch and the program reads
