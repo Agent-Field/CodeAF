@@ -18,10 +18,16 @@ import (
 // approved planning quote names its own model for that one turn; the quote
 // says so itself.
 func (h *Handler) agentServingModel(ws factory.OrgWorkstream, v wsViewer, seat agentSeat) (string, string) {
-	if h.config.WorkstreamAgent == nil || h.config.WorkstreamAgentModel == nil || h.config.Store == nil || !v.canWrite(ws) {
+	if seat.chat == "" && !ws.Space && h.agentRunner() != factory.AgentRunnerServer {
 		return "", ""
 	}
-	if seat.chat == "" && !ws.Space && h.agentRunner() != factory.AgentRunnerServer {
+	return h.serverModel(ws, v, seat)
+}
+
+// serverModel is agentServingModel for a conversation this server answers
+// whatever runs Afi's pane: a person's own chat, started or not.
+func (h *Handler) serverModel(ws factory.OrgWorkstream, v wsViewer, seat agentSeat) (string, string) {
+	if h.config.WorkstreamAgent == nil || h.config.WorkstreamAgentModel == nil || h.config.Store == nil || !v.canWrite(ws) {
 		return "", ""
 	}
 	// The turn's own profile, as [Handler] hands the runner its folder: the

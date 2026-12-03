@@ -807,7 +807,7 @@ the layer, the path, the rule, and the first four characters and length of the m
 | Check | What fails |
 | --- | --- |
 | A1 | a finding of trivy's secret scanner (pinned by digest; its built-in rules plus `gate/trivy-secret.yaml`, which adds OpenRouter and Anthropic keys) |
-| A2 | a key or token shape (OpenRouter, Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe, JWT, a PEM private-key block, a registry `auth` blob) in the bytes of any file of any layer, binaries included. Skipped: package docs, man pages, locale and zoneinfo data, package databases, CA bundles, the Python and Perl standard libraries |
+| A2 | a key or token shape (OpenRouter, Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe, JWT, a PEM private-key block, a registry `auth` blob) in the bytes of any file of any layer, binaries included. Skipped: package docs, man pages, locale and zoneinfo data, package databases, CA bundles, the Python and Perl standard libraries, the Go toolchain copied from the pinned Go image |
 | B1 | an `ENV` or label whose name says secret (key, token, secret, password, credential, auth) with a value that is not empty, a path, a number or a boolean, or any value shaped like a key |
 | B2 | the build history shows an `ARG` whose name says secret (valued or not: a secret is never a build argument), a `NAME=value` that B1 would refuse, or a key shape |
 | C1 | `railway.app`, `up.railway`, `railway.internal`, or credentials in a `localhost` URL anywhere, compiled programs included; any other `.internal` host name (except `metadata.google.internal` and Docker's own) and any `10.`, `192.168.` or `172.16`-`172.31.` address in the TEXT files our build added, outside the distribution's own trees (`/usr/lib`, `/usr/share`, `/bin`, `/usr/bin`, ...). Compiled programs come from public source, so an example address in an error message is not a leak; a range with a `/prefix` is not an address |
@@ -1012,12 +1012,12 @@ What it leaves for you:
   no variable here, such as `loopback_trust` (always off for this team server; see "Claim the organization"), cannot be
   changed in this stack, and a hand edit of the file is replaced.
 - One replica of each service; no high availability.
-- **A hosted chat's sandbox has a small toolbox.** The chats' machine is the `codeaf` image's runtime, which carries `python3`
-  (3.11 in the production run), `git`, `curl` and `openssh-client` and nothing else a project is likely to need: no `pip`, no
-  `pytest`, no `go`, no `node`, no `make`, no `gcc`, and a chat's Linux user is not root, so it cannot install them. A chat can work on
-  a project that needs only the standard library; the production run's first test project needed one third-party Python
-  package and its tests could not run at all. There is no setting for this. The tools come from the `apt-get install` line in the
-  runtime stage of `codeaf.Dockerfile`, and a different set means building your own image from it, which was not tried.
+- **A hosted chat's sandbox has a fixed toolbox.** The chats' machine is the `codeaf` image's runtime, which carries `python3`
+  (3.11 on Debian bookworm), Node.js with `npm` (Debian bookworm's own packages), Go (the toolchain of the pinned `GO_IMAGE`,
+  linked into `/usr/local/bin`), `make`, `git`, `curl` and `openssh-client`, and nothing else: no `pip`, no `pytest`, and a chat's Linux
+  user is not root, so it cannot install system packages. A Python project that needs a third-party package still cannot run its
+  tests. There is no setting for this. The tools come from the `apt-get install` line and the `gotoolchain` stage of
+  `codeaf.Dockerfile`, and a different set means building your own image from it, which was not tried.
 - **Factory spend that is not attributed to a job.** The Factory services' calls are metered through the Factory model door
   ("Factory spend").
   - A SWE-AF or PR-AF call made while two jobs run on that node at once is recorded under no job. It is still held to the

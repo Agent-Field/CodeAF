@@ -15,7 +15,7 @@ WHAT IT CHECKS (README.md "Published images" repeats this list; change both toge
       blocks, a docker/npm "auth" blob) in the bytes of every file of EVERY layer, binaries included, and in every
       layer a later layer deleted (the layer, not the merged filesystem, is what gets pushed). Skipped: package
       documentation, man pages, locale and zoneinfo data, the package databases, CA bundles, the Python and Perl
-      standard libraries (NOISE_PREFIXES below).
+      standard libraries, the Go toolchain copied whole from the digest-pinned Go image (NOISE_PREFIXES below).
   B1  the image configuration: every ENV and label value, the entrypoint, command and health check. A variable whose name
       says secret (key, token, secret, password, credential, auth) with a value that is not empty, a path, a number or a
       boolean fails; so does any value shaped like a key (A2's shapes).
@@ -70,6 +70,9 @@ NOISE_PREFIXES = (
     "usr/share/git-core/", "usr/share/gitweb/", "usr/share/ca-certificates/", "usr/lib/python3", "usr/lib/git-core/",
     "usr/lib/ssl/", "var/lib/dpkg/", "var/lib/apt/", "var/cache/", "var/log/", "lib/apk/", "etc/ssl/certs/",
     "etc/ca-certificates",
+    # The Go toolchain the hosted chats build with, copied whole from the digest-pinned GO_IMAGE (codeaf.Dockerfile,
+    # stage gotoolchain): public, not ours, and its sources and test data hold example keys and private addresses.
+    "usr/local/go/",
 )
 # Excluded from the weak host patterns only (private addresses, .internal names): the distribution's own trees, whose
 # binaries and data hold such strings legitimately. Everything else, and `usr/local`, is ours.

@@ -86,6 +86,10 @@ RUN rev="${RAILWAY_GIT_COMMIT_SHA:-${SOURCE_COMMIT:-unknown}}" \
 FROM scratch AS context-probe
 COPY . /ctx
 
+# The Go toolchain a hosted chat builds and tests with, taken whole from the pinned GO_IMAGE. Nothing runs
+# here; the runtime stage copies /usr/local/go out of it, so it needs no build context and works in every mode.
+FROM ${GO_IMAGE} AS gotoolchain
+
 # The stage whose /out/codeaf the runtime image takes. `COPY --from` does not expand a build argument,
 # but `FROM` does, so the chosen stage is given one fixed name here.
 FROM ${CODEAF_BINARY_FROM} AS binary
@@ -94,15 +98,22 @@ FROM ${RUNTIME_IMAGE} AS runtime
 ARG ORG_DIR
 # git: every checkout and branch the runner makes. python3: the runner's driver.
 # openssh-client: git over ssh. tini: reaps the processes a harness leaves behind.
+# The hosted chats run their commands in this same image, and a chat's Linux user is not root, so the tools a
+# project's build and tests need are installed here: make (a project's own targets), nodejs and npm (JavaScript
+# projects, from Debian bookworm like the rest of this line), and Go from the gotoolchain stage.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git openssh-client python3 tini \
+        ca-certificates curl git make nodejs npm openssh-client python3 tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 codeaf \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/codeaf --shell /bin/bash codeaf \
     && mkdir -p /data && chown codeaf:codeaf /data
 COPY --from=binary /out/codeaf /usr/local/bin/codeaf
+COPY --from=gotoolchain /usr/local/go /usr/local/go
 COPY ${ORG_DIR}/scripts/ /opt/org/
-RUN chmod 0755 /opt/org/*.sh /opt/org/*.py
+# go and gofmt are linked into /usr/local/bin because a chat's commands run with the sessionhost's own fixed
+# PATH (/usr/local/bin:/usr/bin:/bin), not this image's; go finds its tree through the link.
+RUN chmod 0755 /opt/org/*.sh /opt/org/*.py \
+    && ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 ENV HOME=/home/codeaf CODEAF_HOME=/data/codeaf \
     CODEAF_TELEMETRY=off DO_NOT_TRACK=1 CODEAF_NO_UPDATE_CHECK=1
 WORKDIR /data
