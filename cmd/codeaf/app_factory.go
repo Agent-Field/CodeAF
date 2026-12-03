@@ -625,6 +625,17 @@ func (h *appFactoryHost) targets() []factoryTarget {
 			out = append(out, factoryTarget{saved.URL, token})
 		}
 	}
+	// THE ORGANIZATION'S SERVER RUNNER: the server the operator's .env names
+	// is a target of its own, reached with the runner's service access.
+	if server, ok := serverRunnerTargetNow(); ok {
+		known := false
+		for _, t := range out {
+			known = known || strings.TrimRight(t.url, "/") == server.url
+		}
+		if !known {
+			out = append(out, server)
+		}
+	}
 	if len(out) == 0 && h.defaultTarget != nil {
 		if target, err := h.defaultTarget(); err == nil {
 			if token := h.credentials.FactorySession(target.url); token != "" {
@@ -794,7 +805,22 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		takes[lease.EveryRepo] = true
 	}
 	var me api.Me
-	for ctx.Err() == nil {
+	server := serverRunnerTarget(target)
+	if server {
+		// The server runner has no person to ask about: it is the
+		// organization's, under its service identity, on a team factory.
+		me.Handle, me.Mode = factory.ServerRunnerHandle, api.FactoryTeam
+	}
+	// A RUNNER THAT REGISTERS STARTS ITS AGENTFIELD NODE when this host is
+	// connected to a control plane, so a job it leases that runs on an
+	// AgentField reasoner finds the node up. A node already running on what is
+	// kept is left as it is.
+	if node := h.agentFieldNode(); node != nil {
+		if _, _, kept := node.Conn.Kept(); kept && h.ctx != nil && h.ctx.Err() == nil {
+			_ = node.Refresh(h.ctx)
+		}
+	}
+	for ctx.Err() == nil && !server {
 		if appFactoryRequest(ctx, target, "GET", "/v1/me", nil, &me) == nil {
 			break
 		}
@@ -804,7 +830,9 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 		case <-time.After(time.Second):
 		}
 	}
-	if me.Mode == api.FactorySolo || (me.Mode == "" && factoryLoopback(target.url)) {
+	shape := serverRunnerWorker(target, factoryAttachShape{handle: me.Handle, takes: takes})
+	me.Handle, takes = shape.handle, shape.takes
+	if !server && (me.Mode == api.FactorySolo || (me.Mode == "" && factoryLoopback(target.url))) {
 		takes[lease.EveryRepo] = true
 		if runtime.GOOS == "darwin" {
 			kind = api.RunnerThisMac
