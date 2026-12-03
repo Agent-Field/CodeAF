@@ -138,11 +138,14 @@ func TestYesAtAnOrganizationCapWaitsWhileACapIsStillInTheWay(t *testing.T) {
 	if err := g.r.Launch(id); err != nil {
 		t.Fatal(err)
 	}
-	g.asked(id, repoCapWords+factory.SpendCapAsk)
+	first := g.asked(id, repoCapWords+factory.SpendCapAsk)
 	if err := g.r.Answer(id, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	it := g.asked(id, teamWords+factory.SpendCapAsk)
+	if !it.NeedsAt.After(first.NeedsAt) {
+		t.Fatalf("the re-ask kept the answered wait (%v), so it keeps its question id", it.NeedsAt)
+	}
 	if it.QKind != factory.QKindSpendCap || rounds.Load() != 1 {
 		t.Fatalf("kind %q rounds %d: a yes ran the step while the team's cap was in the way", it.QKind, rounds.Load())
 	}

@@ -3843,16 +3843,23 @@ func (lp *floorLoop) askSpendCap(c *loopCtl, i int, stop factory.SpendCapStop) b
 			lp.stop(c)
 			return false
 		}
-		clear := lp.r.opts.SpendCapClear
-		if clear == nil {
+		capClear := lp.r.opts.SpendCapClear
+		if capClear == nil {
 			return true
 		}
-		still, err := clear(c.ctx, c.id, stop)
+		// The answered question leaves needs_you while the door is asked, so
+		// a re-ask is a new wait with its own question id, even in the same
+		// words, and a second answer to the first is not taken for it.
+		if lp.write(c, func(it *factory.Item) error {
+			it.State = factory.StateRunning
+			it.Question, it.QKind = "", ""
+			return nil
+		}) != nil {
+			return false
+		}
+		still, err := capClear(c.ctx, c.id, stop)
 		if err != nil || still.Words == "" {
 			return true
-		}
-		if still.QuoteUSD == 0 {
-			still.QuoteUSD = stop.QuoteUSD
 		}
 		stop, said = still, factory.SpendCapStill+still.Words
 	}

@@ -24,9 +24,9 @@ func TestTheCapCheckSaysWhetherTheRefusedQuoteNowFits(t *testing.T) {
 		}
 	}
 	setRepoCap(0.005)
-	grant := api.FactoryModelGrant{Job: 30, Step: "build", Repo: "acme/api", StartedBy: "abir"}
+	grant := api.FactoryModelGrant{Job: 30, Step: "build", Repo: "acme/api", StartedBy: "mia"}
 	access := rg.grant(t, grant)
-	grant.BudgetUSD = 0.001 // the job's own budget, which the check leaves to its own ask
+	grant.BudgetUSD = 0.001                                                    // the job's own budget, which the check leaves to its own ask
 	if w := rg.call(access.Token, 100); w.Code != http.StatusPaymentRequired { // quoted $0.01
 		t.Fatalf("call past the repo cap = %d %s", w.Code, w.Body)
 	}

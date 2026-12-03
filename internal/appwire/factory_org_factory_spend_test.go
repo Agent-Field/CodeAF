@@ -45,14 +45,14 @@ func TestOrgFactorySpendForwardsThreeFixedReads(t *testing.T) {
 		if len(e.got) != 1 || e.got[0].Method != http.MethodGet || e.got[0].Path != c.path {
 			t.Fatalf("%s: requests %+v, want GET %s", c.method, e.got, c.path)
 		}
-		b, _ := json.Marshal(out)
-		if json.Valid(b) && string(b) != "" {
-			var m map[string]any
-			_ = json.Unmarshal(b, &m)
-			for _, list := range []string{"rows", "calls", "jobs", "repos", "people", "teams"} {
-				if v, ok := m[list]; ok && v == nil {
-					t.Fatalf("%s: %s is null in %s", c.method, list, b)
-				}
+		b, err := json.Marshal(out)
+		var m map[string]any
+		if err != nil || json.Unmarshal(b, &m) != nil {
+			t.Fatalf("%s: answer %s, err %v", c.method, b, err)
+		}
+		for _, list := range []string{"rows", "calls", "jobs", "repos", "people", "teams"} {
+			if v, ok := m[list]; ok && v == nil {
+				t.Fatalf("%s: %s is null in %s", c.method, list, b)
 			}
 		}
 		if c.method == "factory.org_factory_spend_job" {

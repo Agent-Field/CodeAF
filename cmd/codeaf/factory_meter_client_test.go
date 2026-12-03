@@ -169,7 +169,7 @@ func TestTheRunnerAsksTheDoorWhetherTheCapNowAllowsTheQuote(t *testing.T) {
 	t.Cleanup(srv.Close)
 	st, it, _ := afStepJob(t)
 	_ = st.Update(it.ID, func(it *factory.Item) error {
-		it.Cap, it.Starter, it.Product, it.Repo = 2, "abir", "Platform", "acme/api"
+		it.Cap, it.Starter, it.Product, it.Repo = 2, "mia", "Platform", "acme/api"
 		return nil
 	})
 	meter := newFactoryMeterClient(func(k string) string {
@@ -184,7 +184,7 @@ func TestTheRunnerAsksTheDoorWhetherTheCapNowAllowsTheQuote(t *testing.T) {
 		t.Fatalf("still = %+v, err %v", still, err)
 	}
 	if len(door.checks) != 1 || door.checks[0].QuoteUSD != 0.25 || door.checks[0].Grant.Job != it.ID ||
-		door.checks[0].Grant.Repo != "acme/api" || door.checks[0].Grant.Team != "Platform" || door.checks[0].Grant.StartedBy != "abir" {
+		door.checks[0].Grant.Repo != "acme/api" || door.checks[0].Grant.Team != "Platform" || door.checks[0].Grant.StartedBy != "mia" {
 		t.Fatalf("checks = %+v", door.checks)
 	}
 	door.checked = api.FactoryModelGrantState{Job: it.ID, State: api.FactoryGrantOpen}

@@ -43,8 +43,8 @@ type orgFactorySpendTopParams struct {
 func factorySpendWindow(w string) (string, error) {
 	switch w {
 	case "":
-		return "month", nil
-	case "month", "30d":
+		return api.FactoryWindowMonth, nil
+	case api.FactoryWindowMonth, api.FactoryWindow30d:
 		return w, nil
 	}
 	return "", Errorf(CodeBadParams, "window is month or 30d")
@@ -73,14 +73,14 @@ func init() {
 				return OrgRequest{}, err
 			}
 			q := url.Values{"by": {by}, "window": {window}}
-			return OrgRequest{Method: http.MethodGet, Path: "/v1/factory/spend?" + q.Encode()}, nil
+			return OrgRequest{Method: http.MethodGet, Path: api.FactorySpendPath + "?" + q.Encode()}, nil
 		}), func(s *api.FactorySpend) { s.Rows = nonNil(s.Rows) })
 	methods["factory.org_factory_spend_job"] = filled(orgMethod[orgFactorySpendJobParams, api.FactoryJobSpend]("factory.org_factory_spend_job",
 		func(p orgFactorySpendJobParams) (OrgRequest, error) {
 			if p.Job <= 0 {
 				return OrgRequest{}, Errorf(CodeBadParams, "job is a job number")
 			}
-			return OrgRequest{Method: http.MethodGet, Path: "/v1/factory/spend/jobs/" + strconv.Itoa(p.Job)}, nil
+			return OrgRequest{Method: http.MethodGet, Path: api.FactorySpendPath + "/jobs/" + strconv.Itoa(p.Job)}, nil
 		}), func(j *api.FactoryJobSpend) { j.Calls = nonNil(j.Calls) })
 	methods["factory.org_factory_spend_top"] = filled(orgMethod[orgFactorySpendTopParams, api.FactoryTopSpend]("factory.org_factory_spend_top",
 		func(p orgFactorySpendTopParams) (OrgRequest, error) {
@@ -88,7 +88,7 @@ func init() {
 			if err != nil {
 				return OrgRequest{}, err
 			}
-			return OrgRequest{Method: http.MethodGet, Path: "/v1/factory/spend/top?window=" + window}, nil
+			return OrgRequest{Method: http.MethodGet, Path: api.FactorySpendPath + "/top?window=" + window}, nil
 		}), func(t *api.FactoryTopSpend) {
 		t.Jobs, t.Repos, t.People, t.Teams = nonNil(t.Jobs), nonNil(t.Repos), nonNil(t.People), nonNil(t.Teams)
 	})
