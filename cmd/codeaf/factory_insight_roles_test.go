@@ -5,6 +5,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/roles"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // THE FACTORY'S READ AND LOOK RIDE THE PAGE AI'S ROLES: a pin on
@@ -13,6 +14,9 @@ import (
 // wrote — the page AI has no default of its own (internal/roles'
 // background.go); with no row either, it is the factory's own model.
 func TestTheFactoryReadAndLookFollowTheirInsightRoles(t *testing.T) {
+	// THE PROCESS-WIDE PARENT IS CLEARED: an earlier test's engine boot may
+	// have left a one-model parent there, which answers before any role.
+	resetFactoryParent(t, session.Config{})
 	model := func(profile string, role roles.Role) string {
 		t.Helper()
 		m, err := factoryRoleModel(config.Config{ProfileDir: profile, Model: "profile/default"}, role)
