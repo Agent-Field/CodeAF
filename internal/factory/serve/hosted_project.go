@@ -326,10 +326,12 @@ func (h *Handler) codingChatsIn(r *http.Request, ws factory.OrgWorkstream, v Vie
 	v.acc.prefetchResources(filed)
 	nameOf := h.personNames()
 	owners := map[string]map[string]api.CodingChat{}
+	// One read of the canvas index answers for every chat filed here.
+	sources := h.hostedCanvasSources()
 	for _, res := range filed {
 		// The row carries the chat's title, so it follows every rule the
 		// chat's own list does: a view of the chat and of each canvas it read.
-		if !can(v, res.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, res.ref.ID) {
+		if !can(v, res.item, acl.VerbView) || !sources.mayRead(v, res.ref.ID) {
 			continue
 		}
 		owner := res.item.Owner.ID

@@ -242,7 +242,10 @@ type hostedSessionsList struct {
 	Models       []string        `json:"models,omitempty"`
 }
 
-func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer, path string) (hostedSessionsList, []accessResource, bool) {
+// hostedOwnList and hostedSharedList answer one request between them, so they
+// ask the canvas-source rule of the same sources: the canvas index is read once
+// for every row of both lists.
+func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer, path string, sources *hostedCanvasSources) (hostedSessionsList, []accessResource, bool) {
 	hs := h.config.Hosted.state
 	hs.registry.RLock()
 	defer hs.registry.RUnlock()
@@ -294,7 +297,7 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 		if !hostedRegistration(row) || row.Owner.ID != v.Handle {
 			continue
 		}
-		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) && h.mayReadHostedCanvasInputs(v, row.ID) {
+		if item := h.resourceItem(row, factory.OrgWorkstream{}); can(v, item, acl.VerbView) && sources.mayRead(v, row.ID) {
 			kept = append(kept, hostedWithVerbs(raw, hostedVerbsOn(v, item), h.visibleHostedProject(v, links[row.ID])))
 		}
 	}
@@ -302,12 +305,12 @@ func (h *Handler) hostedOwnList(w http.ResponseWriter, r *http.Request, v Viewer
 	return own, others, true
 }
 
-func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Viewer, others []accessResource) ([]hostedSharedRow, bool) {
+func (h *Handler) hostedSharedList(w http.ResponseWriter, r *http.Request, v Viewer, others []accessResource, sources *hostedCanvasSources) ([]hostedSharedRow, bool) {
 	v.acc.prefetchResources(others)
 	links := h.hostedProjectLinks()
 	owners := map[string]map[string]hostedSharedRow{}
 	for _, res := range others {
-		if !can(v, res.item, acl.VerbView) || !h.mayReadHostedCanvasInputs(v, res.ref.ID) {
+		if !can(v, res.item, acl.VerbView) || !sources.mayRead(v, res.ref.ID) {
 			continue
 		}
 		row := hostedMetadata(v, res.item)

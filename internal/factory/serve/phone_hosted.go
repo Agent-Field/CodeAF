@@ -27,7 +27,8 @@ func (h *Handler) phoneOrgHostedRows(r *http.Request, caller string) []phonefeed
 	defer cancel()
 	r = r.WithContext(ctx)
 	w := httptest.NewRecorder()
-	own, others, ok := h.hostedOwnList(w, r, viewer, "/v1/sessions?phone=1")
+	sources := h.hostedCanvasSources()
+	own, others, ok := h.hostedOwnList(w, r, viewer, "/v1/sessions?phone=1", sources)
 	if !ok {
 		return nil
 	}
@@ -61,7 +62,7 @@ func (h *Handler) phoneOrgHostedRows(r *http.Request, caller string) []phonefeed
 			}
 		}
 	}
-	shared, _ := h.hostedSharedList(w, r, viewer, others)
+	shared, _ := h.hostedSharedList(w, r, viewer, others, sources)
 	for _, chat := range shared {
 		rows = appendHostedTitle(rows, chat.hostedStatusFields)
 	}

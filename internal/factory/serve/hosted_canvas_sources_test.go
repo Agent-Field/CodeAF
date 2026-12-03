@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // keepCanvasRecord writes a canvas straight into the organization's index, so
@@ -160,6 +163,101 @@ func TestAPurgedProjectsCanvasNoLongerClosesAHostedChat(t *testing.T) {
 		t.Fatal("a chat with an unshared source is still on the reader's list")
 	}
 	opens("santosh", http.StatusOK, "the owner still views every source that exists")
+}
+
+// THE CANVAS INDEX IS READ ONCE FOR A REQUEST, HOWEVER MANY CHATS AND READERS
+// IT ASKS ABOUT. The index is one document that holds every canvas of the
+// organization, and the source rule read and decoded it once for every source
+// of every chat: a project's chat list paid that for each chat filed there,
+// the chat list for each row, and a share with the whole organization for each
+// member, inside the request that made the grant. Each of them now reads the
+// index once.
+func TestTheCanvasSourceRuleReadsTheCanvasIndexOnceForARequest(t *testing.T) {
+	rig := newHostedRig(t)
+	const chats, sources = 4, 5
+	shared := []factory.Share{{Kind: "person", ID: "mia", Role: "view"}, {Kind: "person", ID: "santosh", Role: "view"}}
+	holder := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Sprites"})
+	rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+holder.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shared}, http.StatusOK, nil)
+	var ids []string
+	for i := range sources {
+		c := factory.OrgCanvas{ID: fmt.Sprintf("cv_%024x", i+1), Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shared, CreatedBy: "abir", CreatedAt: rig.h.clock()}
+		if i%2 == 1 {
+			// Some sources are reached through a project, whose record is read too.
+			c.Workstream, c.Shares = holder.ID, nil
+		}
+		keepCanvasRecord(t, rig, c)
+		ids = append(ids, c.ID)
+	}
+	project := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout"})
+	rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+project.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shared}, http.StatusOK, nil)
+	var filed []string
+	for range chats {
+		chat := rig.create(t, "abir")
+		rig.do(t, "abir", http.MethodPost, hostedSessionsPath+"/"+chat+"/project", -1, map[string]string{"project": project.ID}, http.StatusOK, nil)
+		if err := rig.st.KeepSessionCanvases(chat, ids); err != nil {
+			t.Fatal(err)
+		}
+		hostedGrant(t, rig, "abir", chat, "mia", "view")
+		filed = append(filed, chat)
+	}
+	// reads counts the index reads one request makes, and answers its body.
+	reads := func(who, method, path string, body any, status int) (int, string) {
+		t.Helper()
+		var n atomic.Int64
+		stop := store.Observe(func(op string) {
+			if op == "Canvases" {
+				n.Add(1)
+			}
+		})
+		defer stop()
+		w := rig.send(who, method, path, body, nil)
+		if w.Code != status {
+			t.Fatalf("%s %s %s: %d %s, want %d", who, method, path, w.Code, w.Body, status)
+		}
+		return int(n.Load()), w.Body.String()
+	}
+	every := func(body, what string) {
+		t.Helper()
+		for _, chat := range filed {
+			if !strings.Contains(body, chat) {
+				t.Fatalf("%s leaves out a chat whose sources the reader may all view: %s", what, body)
+			}
+		}
+	}
+
+	n, body := reads("mia", http.MethodGet, "/v1/workstreams/"+project.ID+"/chats", nil, http.StatusOK)
+	every(body, "the project's chat list")
+	if n != 1 {
+		t.Fatalf("the project's chat list read the canvas index %d times for %d chats of %d sources, want once", n, chats, sources)
+	}
+	n, body = reads("mia", http.MethodGet, "/v1/hosted/sessions", nil, http.StatusOK)
+	every(body, "the chat list")
+	if n != 1 {
+		t.Fatalf("the chat list read the canvas index %d times for %d chats of %d sources, want once", n, chats, sources)
+	}
+	// A share with the whole organization asks the rule of every member.
+	n, _ = reads("abir", http.MethodPost, "/v1/resources/session/"+filed[0]+"/grants", api.GrantNew{Subject: acl.Subject{Kind: "org", ID: "*"}, Role: "view"}, http.StatusCreated)
+	if n != 1 {
+		t.Fatalf("sharing a chat with the organization read the canvas index %d times, want once", n)
+	}
+	if n, body = reads("santosh", http.MethodGet, "/v1/profile/activity", nil, http.StatusOK); !strings.Contains(body, filed[0]) || !strings.Contains(body, "shared with you") {
+		t.Fatalf("a member who views every source was not told of the share: %s", body)
+	} else if n > 1 {
+		t.Fatalf("the activity history read the canvas index %d times, want once at most", n)
+	}
+	// A chat that read no canvas costs no read of the index at all.
+	plain := rig.create(t, "santosh")
+	if n, _ = reads("santosh", http.MethodGet, "/v1/hosted/sessions/"+plain, nil, http.StatusOK); n != 0 {
+		t.Fatalf("opening a chat with no canvas source read the canvas index %d times", n)
+	}
+	// The rule itself is unchanged: a reader who loses one source loses every chat that read it.
+	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: ids[0], Owner: factory.WorkstreamOwner{Kind: "person", ID: "abir"}, Shares: shared[1:], CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	if _, body = reads("mia", http.MethodGet, "/v1/workstreams/"+project.ID+"/chats", nil, http.StatusOK); strings.Contains(body, filed[0]) || strings.Contains(body, filed[chats-1]) {
+		t.Fatalf("the project's chat list names a chat whose source mia may not view: %s", body)
+	}
+	if _, body = reads("mia", http.MethodGet, "/v1/hosted/sessions", nil, http.StatusOK); strings.Contains(body, filed[0]) || strings.Contains(body, filed[chats-1]) {
+		t.Fatalf("the chat list names a chat whose source mia may not view: %s", body)
+	}
 }
 
 // A SESSION'S CANVAS SEARCH IS BOUNDED AND HOLDS NO LOCK. Each canvas looked at

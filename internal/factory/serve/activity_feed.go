@@ -70,9 +70,11 @@ func (h *Handler) activityFeed(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	// One read of the canvas index answers for every notice on the page.
+	sources := h.hostedCanvasSources()
 	for i := range feed.Notices {
 		n := &feed.Notices[i]
-		if !h.activityVisible(r, v, all, n.Target) {
+		if !h.activityVisible(r, v, all, sources, n.Target) {
 			n.Title, n.Source, n.Preview = "Source unavailable", "", ""
 			n.Target = factory.ActivityTarget{}
 		}
@@ -101,9 +103,10 @@ func (h *Handler) updateActivity(w http.ResponseWriter, r *http.Request) {
 	// age out of the history (store.ActivityKeepFor counts from its date) and
 	// would sit above everything real, so it is not kept.
 	latest := h.clock().Add(24 * time.Hour).UnixMilli()
+	sources := h.hostedCanvasSources()
 	for _, n := range update.Notices {
 		if n.ID == "" || len(n.ID) > 512 || n.At < 1 || n.At > latest || n.Title == "" || len(n.Title) > 1024 ||
-			len(n.Source) > 1024 || len(n.Preview) > 8192 || !h.activityVisible(r, v, all, n.Target) {
+			len(n.Source) > 1024 || len(n.Preview) > 8192 || !h.activityVisible(r, v, all, sources, n.Target) {
 			h.fail(w, http.StatusUnprocessableEntity, "The activity source could not be recorded.")
 			return
 		}
@@ -114,7 +117,10 @@ func (h *Handler) updateActivity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWorkstreams, target factory.ActivityTarget) bool {
+// activityVisible is whether v may still open what a notice is about. sources
+// is the caller's one read of the canvas index, shared by every notice it asks
+// about.
+func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWorkstreams, sources *hostedCanvasSources, target factory.ActivityTarget) bool {
 	switch target.Kind {
 	case "task", "file", "workstream":
 		ws, ok := all[target.WS]
@@ -127,7 +133,7 @@ func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWork
 		}
 		return true
 	case "canvas":
-		c, ok, err := h.config.Store.Canvas(target.Object)
+		c, ok, err := sources.canvas(target.Object)
 		return err == nil && ok && can(hostedWithoutOperator(v), canvasItemIn(c, all[c.Workstream]), acl.VerbView)
 	case "chat":
 		resource, ok, err := h.config.Store.Resource(store.SessionKind, target.Object)
@@ -137,7 +143,7 @@ func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWork
 		// A hosted chat opens only for a reader who may view every canvas it
 		// read from (hosted_canvas.go); its notice follows the same rule.
 		return can(hostedWithoutOperator(v), h.resourceItem(resource, all[resource.Parent.ID]), acl.VerbView) &&
-			h.mayReadHostedCanvasInputs(v, resource.Resource.ID)
+			sources.mayRead(v, resource.Resource.ID)
 	default:
 		return false
 	}
@@ -385,9 +391,14 @@ func (h *Handler) keepShareActivity(res accessResource, v Viewer, g acl.Grant) {
 	recipients = slices.DeleteFunc(recipients, func(id string) bool { return id == "" || id == v.Handle })
 	if target.Kind == "chat" {
 		// Nobody is told of a chat they cannot open: one that read a canvas
-		// the recipient may not view answers them as no chat at all.
+		// the recipient may not view answers them as no chat at all. The
+		// chat's sources, the canvas index and the stored grants are read
+		// once for the whole notice, however many people it goes to.
+		sources, acc := h.hostedCanvasSources(), h.access()
 		recipients = slices.DeleteFunc(recipients, func(id string) bool {
-			return !h.mayReadHostedCanvasInputs(h.viewerOf(id), res.item.ID)
+			reader := h.viewerOf(id)
+			reader.acc = acc
+			return !sources.mayRead(reader, res.item.ID)
 		})
 	}
 	if len(recipients) == 0 {

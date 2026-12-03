@@ -397,8 +397,9 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 		return false
 	}
 	readers := h.hostedCanvasReaders(row)
+	index := h.hostedCanvasSources()
 	for _, id := range ids {
-		c, found, err := h.config.Store.Canvas(id)
+		c, found, err := index.canvas(id)
 		if h.failed(w, err) {
 			return false
 		}
@@ -411,39 +412,133 @@ func (h *Handler) keepHostedCanvasInputs(w http.ResponseWriter, row store.Resour
 }
 
 // mayReadHostedCanvasInputs is whether v may view every canvas the session
-// read from. A SOURCE THAT NO LONGER EXISTS ASKS NOTHING: a deleted canvas
-// cannot be shared again, so holding it against a reader would close the chat
-// to everyone for good, its owner included. A CANVAS WHOSE PROJECT WAS REMOVED
-// FOR GOOD ASKS NOTHING EITHER: a purge leaves the canvas its own record, but
-// the project's owner and shares, which is how its readers reached it, went
-// with the project and cannot be given back. A canvas that still exists and
-// was unshared keeps refusing, and so does a source, or a source's project,
-// that cannot be read from the store.
+// read from, for a door that asks about one chat and one reader. A door that
+// asks about several of either makes one hostedCanvasSources and asks it.
 func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session string) bool {
-	ids, err := h.config.Store.SessionCanvases(session)
-	if err != nil {
+	return h.hostedCanvasSources().mayRead(v, session)
+}
+
+// hostedCanvasSources answers the canvas-source rule for any number of chats
+// and readers from ONE READ OF THE CANVAS INDEX. The index is one document
+// that holds every canvas of the organization, and store.Canvas decodes all of
+// it to answer for one id. Asked per source, a list of chats decoded it once
+// for every source of every chat, and a share with the whole organization once
+// for every source and every member, inside the request that made the grant.
+// One of these reads the index once, each source's project once and each
+// chat's source list once, and reads no index at all while no chat it is asked
+// about has a source. It lives for one request or one notice: it remembers
+// what it read and is never kept.
+//
+// THE RULE. A reader needs view on every canvas the chat read from.
+//
+//   - A SOURCE THAT NO LONGER EXISTS ASKS NOTHING: a deleted canvas cannot be
+//     shared again, so holding it against a reader would close the chat to
+//     everyone for good, its owner included.
+//   - A CANVAS WHOSE PROJECT WAS REMOVED FOR GOOD ASKS NOTHING EITHER: a purge
+//     leaves the canvas its own record, but the project's owner and shares,
+//     which is how its readers reached it, went with the project and cannot
+//     be given back.
+//   - A canvas that still exists and was unshared keeps refusing, and so does
+//     a source, or a source's project, that cannot be read from the store.
+type hostedCanvasSources struct {
+	h        *Handler
+	read     bool
+	canvases factory.OrgCanvases
+	err      error
+	projects map[string]hostedSourceProject
+	items    map[string]*Item
+	sessions map[string]hostedSessionSources
+}
+
+// hostedSourceProject is one read of a source's project: kept is false when
+// the server holds no such project any more.
+type hostedSourceProject struct {
+	ws   factory.OrgWorkstream
+	kept bool
+	err  error
+}
+
+// hostedSessionSources is the access shape of each source of one chat that
+// still asks something; ok is false when the sources could not be read.
+type hostedSessionSources struct {
+	items []Item
+	ok    bool
+}
+
+func (h *Handler) hostedCanvasSources() *hostedCanvasSources {
+	return &hostedCanvasSources{h: h, projects: map[string]hostedSourceProject{}, items: map[string]*Item{}, sessions: map[string]hostedSessionSources{}}
+}
+
+// mayRead is whether v may view every source of the session.
+func (s *hostedCanvasSources) mayRead(v Viewer, session string) bool {
+	sources := s.of(session)
+	if !sources.ok {
 		return false
 	}
-	for _, id := range ids {
-		c, found, err := h.config.Store.Canvas(id)
-		if err != nil {
-			return false
-		}
-		if !found {
-			continue
-		}
-		var project factory.OrgWorkstream
-		if c.Workstream != "" {
-			var kept bool
-			if project, kept, err = h.config.Store.Workstream(c.Workstream); err != nil {
-				return false
-			} else if !kept {
-				continue
+	v = hostedWithoutOperator(v)
+	return !slices.ContainsFunc(sources.items, func(it Item) bool { return !can(v, it, acl.VerbView) })
+}
+
+func (s *hostedCanvasSources) of(session string) hostedSessionSources {
+	if known, ok := s.sessions[session]; ok {
+		return known
+	}
+	var out hostedSessionSources
+	ids, err := s.h.config.Store.SessionCanvases(session)
+	if err == nil {
+		out.ok = true
+		for _, id := range ids {
+			it, err := s.item(id)
+			if err != nil {
+				out = hostedSessionSources{}
+				break
+			}
+			if it != nil {
+				out.items = append(out.items, *it)
 			}
 		}
-		if !can(hostedWithoutOperator(v), canvasItemIn(c, project), acl.VerbView) {
-			return false
+	}
+	s.sessions[session] = out
+	return out
+}
+
+// canvas is the canvas's record from this request's one read of the index.
+func (s *hostedCanvasSources) canvas(id string) (factory.OrgCanvas, bool, error) {
+	if !s.read {
+		s.read = true
+		s.canvases, s.err = s.h.config.Store.Canvases()
+	}
+	c, found := s.canvases[id]
+	return c, found && s.err == nil, s.err
+}
+
+// item is the access shape of source id, and nil when the source asks nothing.
+func (s *hostedCanvasSources) item(id string) (*Item, error) {
+	if it, ok := s.items[id]; ok {
+		return it, nil
+	}
+	c, found, err := s.canvas(id)
+	if err != nil {
+		return nil, err
+	}
+	var it *Item
+	if found {
+		var project hostedSourceProject
+		if c.Workstream != "" {
+			var known bool
+			if project, known = s.projects[c.Workstream]; !known {
+				project.ws, project.kept, project.err = s.h.config.Store.Workstream(c.Workstream)
+				s.projects[c.Workstream] = project
+			}
+			if project.err != nil {
+				return nil, project.err
+			}
+		}
+		if c.Workstream == "" || project.kept {
+			shape := canvasItemIn(c, project.ws)
+			it = &shape
 		}
 	}
-	return true
+	s.items[id] = it
+	return it, nil
 }

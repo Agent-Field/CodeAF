@@ -428,11 +428,12 @@ func (h *Handler) hostedList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions")
+	sources := h.hostedCanvasSources()
+	own, others, ok := h.hostedOwnList(w, r, v, "/v1/sessions", sources)
 	if !ok {
 		return
 	}
-	shared, ok := h.hostedSharedList(w, r, v, others)
+	shared, ok := h.hostedSharedList(w, r, v, others, sources)
 	if !ok {
 		return
 	}
