@@ -20,6 +20,17 @@ func speakable(text string, pc voice.ProseContext) bool {
 	return strings.TrimSpace(text) != "" && len(voice.LintProse(text, voice.Update, pc)) == 0
 }
 
+// reasks reports a question already put to the person on the thread
+// (voice rule P2).
+func reasks(text string, pc voice.ProseContext) bool {
+	for _, v := range voice.LintProse(text, voice.Update, pc) {
+		if v.Rule == "P2" {
+			return true
+		}
+	}
+	return false
+}
+
 // proseContext is what a thread already holds: its superseded values and
 // every question asked on it.
 func proseContext(ctx context.Context, st *store.Store, scope ab.Scope, topicID string) (voice.ProseContext, error) {

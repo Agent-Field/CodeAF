@@ -152,6 +152,11 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 				return err
 			}
 			if !speakable(d.Question, pc) {
+				if reasks(d.Question, pc) {
+					// The Ask that put it to you carries its need: open,
+					// it holds the thread on you; answered, it spent it.
+					d.NeedsYou = false
+				}
 				d.DropQuestion()
 			}
 		}

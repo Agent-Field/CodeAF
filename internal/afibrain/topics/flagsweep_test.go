@@ -60,3 +60,48 @@ func TestADeadlineOnlyFlagComesDueWithItsDeadline(t *testing.T) {
 		t.Fatalf("on the deadline's day the flagged thread is %s, listed %v; want waiting_you in Needs you", st, listed)
 	}
 }
+
+// An Ask carries the flags raised while it was open: answering it spends
+// them. A flag raised after an earlier Ask was answered is new need, and
+// comes due with its deadline like any other.
+func TestAFlagAfterAnAnsweredAskStillComesDue(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	me := ab.ScopePersonal
+	fri := time.Date(2026, 12, 11, 17, 0, 0, 0, toronto)
+	filing := ab.Next{Step: "File the form", Owner: ab.OwnerAfi, DueAt: &fri}
+	answer := func(id string) {
+		t.Helper()
+		asks, err := r.st.AsksOf(ctx, me, id)
+		if err != nil || len(asks) != 1 {
+			t.Fatalf("asks %v %v", asks, err)
+		}
+		if _, err := r.st.AnswerAsk(ctx, me, asks[0].ID, "Online"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r.now = time.Date(2026, 12, 7, 9, 0, 0, 0, toronto) // Mon
+	before := r.apply(me, Update{Key: "form:renewal", Kind: ab.KindGeneric, Title: "Permit renewal", At: r.now, NeedsYou: true,
+		Question: "Renew online or by mail?", Options: []string{"Online", "By mail"}})
+	r.flag(me, before.Topic.ID, "m-renewal-1")
+	r.now = r.now.Add(time.Hour)
+	answer(before.Topic.ID)
+	r.now = time.Date(2026, 12, 8, 9, 0, 0, 0, toronto) // Tue: new need, after the answer
+	r.apply(me, Update{Key: "form:renewal", Kind: ab.KindGeneric, At: r.now, NeedsYou: true, Deadline: &fri, Next: filing})
+	r.flag(me, before.Topic.ID, "m-renewal-2")
+
+	carried := r.apply(me, Update{Key: "form:lease", Kind: ab.KindGeneric, Title: "Lease form", At: r.now, NeedsYou: true, Deadline: &fri, Next: filing,
+		Question: "Sign online or on paper?", Options: []string{"Online", "On paper"}})
+	r.flag(me, carried.Topic.ID, "m-lease")
+	r.now = time.Date(2026, 12, 9, 9, 0, 0, 0, toronto) // Wed: answering spends the flag it carried
+	answer(carried.Topic.ID)
+
+	r.now = time.Date(2026, 12, 11, 8, 0, 0, 0, toronto) // Fri: the deadline's day
+	if st, listed := r.sweptState(me, before.Topic.ID); st != ab.StateWaitingYou || !listed {
+		t.Fatalf("a flag raised after the Ask was answered is %s, listed %v; want waiting_you in Needs you", st, listed)
+	}
+	if st, listed := r.sweptState(me, carried.Topic.ID); st == ab.StateWaitingYou || listed {
+		t.Fatalf("a flag the answered Ask carried came back: %s, listed %v", st, listed)
+	}
+}

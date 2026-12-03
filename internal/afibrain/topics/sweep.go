@@ -120,28 +120,28 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 // flagged reports a thread whose latest triage said it needs you, now that
 // its deadline or dated step of yours is within the lookahead
 // (store.FlagBacked): the flag waited for that evidence, and comes due now.
-// A thread that was asked a question carries its need in the Ask: an open
-// Ask already holds it in waiting on you, and an answered one spent the
-// flag that came with it.
+// An Ask carries the flags raised while it was open: one still open holds
+// the thread in waiting on you, and one answered or closed since spent
+// them. A flag raised after every Ask on the thread had closed is new need.
 func (s *Service) flagged(ctx context.Context, scope ab.Scope, t ab.Topic, now time.Time) (bool, error) {
 	if !store.FlagBacked(t.Kind, t.DeadlineAt, t.Next, now) {
 		return false, nil
+	}
+	raw, received, ok, err := s.st.LatestThreadTriage(ctx, scope, t.ID)
+	if err != nil || !ok {
+		return false, err
 	}
 	asks, err := s.st.AsksOf(ctx, scope, t.ID)
 	if err != nil {
 		return false, err
 	}
 	for _, a := range asks {
-		if !store.HomeAsk(a.Kind) {
+		if !store.HomeAsk(a.Kind) && (a.ClosedAt == nil || !a.ClosedAt.Before(received)) {
 			return false, nil
 		}
 	}
-	raws, err := s.st.ThreadTriages(ctx, scope, t.ID)
-	if err != nil || len(raws) == 0 {
-		return false, err
-	}
 	var last struct{ NeedsYou bool }
-	if json.Unmarshal(raws[len(raws)-1], &last) != nil {
+	if json.Unmarshal(raw, &last) != nil {
 		return false, nil
 	}
 	return last.NeedsYou, nil

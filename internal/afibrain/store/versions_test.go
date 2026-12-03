@@ -49,4 +49,10 @@ func TestThreadTriagesStayInTheirScope(t *testing.T) {
 	if raws, err := s.ThreadTriages(ctx, ab.OrgScope("acme"), tp.ID); err != nil || len(raws) != 0 {
 		t.Fatalf("another scope read %d triages %v", len(raws), err)
 	}
+	if _, at, ok, err := s.LatestThreadTriage(ctx, ab.ScopePersonal, tp.ID); err != nil || !ok || !at.Equal(*now) {
+		t.Fatalf("own scope: latest received %v, ok %v, %v", at, ok, err)
+	}
+	if raw, _, ok, err := s.LatestThreadTriage(ctx, ab.OrgScope("acme"), tp.ID); err != nil || ok || raw != nil {
+		t.Fatalf("another scope read the latest triage %s (ok %v) %v", raw, ok, err)
+	}
 }
