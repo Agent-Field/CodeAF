@@ -32,7 +32,17 @@ type Result struct {
 	Recommended string         `json:"recommended"`
 	WatchIDs    []string       `json:"watch_ids"`
 	Reopen      bool           `json:"reopen"`
+	Next        *ResultNext    `json:"next"`
 	Confidence  float64        `json:"confidence"`
+}
+
+// ResultNext is the thread's next step and whose it is: "me" (the person),
+// "afi", or an "@handle" the thread now waits on. dueAt keeps the recorded
+// cassettes' spelling.
+type ResultNext struct {
+	Step  string  `json:"step"`
+	Owner string  `json:"owner"`
+	DueAt *string `json:"dueAt"`
 }
 
 // ResultPromise is a commitment the model read in the signal.
@@ -112,7 +122,16 @@ func Schema(reg *ab.Registry) json.RawMessage {
 			"recommended": str,
 			"watch_ids":   map[string]any{"type": "array", "items": str},
 			"reopen":      map[string]any{"type": "boolean"},
-			"confidence":  map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+			"next": map[string]any{
+				"type":                 []string{"object", "null"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"step":  str,
+					"owner": map[string]any{"type": "string", "description": `"me", "afi", or "@handle" of who owes the step`},
+					"dueAt": nullableTime,
+				},
+			},
+			"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
 		},
 	}
 	raw, err := json.Marshal(schema)

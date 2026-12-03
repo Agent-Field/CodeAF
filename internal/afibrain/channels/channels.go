@@ -52,6 +52,9 @@ type ChannelInfo struct {
 	RecentActors []string
 	Muted        bool
 	AgentJob     *ab.AgentJob
+	// NamedByYou: the person named this channel (RenamedByYou); no automatic
+	// rename or merge touches it.
+	NamedByYou bool
 }
 
 // LearnedMove is policy memory: the person moved a thread of this kind, from
@@ -296,14 +299,15 @@ const MergeOverlap = 0.6
 // Merges proposes channel pairs that overlap enough to merge. Overlap is the
 // mean of the recent-kind overlap (shared share of each kind) and the actor
 // overlap (shared actors over all actors). Pairs at or above MergeOverlap are
-// taken best first, at most one proposal per channel, never an agent channel.
+// taken best first, at most one proposal per channel, never an agent channel
+// and never a channel the person named.
 // The channel with a starter name, else more recent threads, else the
 // earlier name, is the one kept (Into).
 func Merges(chans []ChannelInfo) []MergeProposal {
 	var all []MergeProposal
 	for i, a := range chans {
 		for _, b := range chans[i+1:] {
-			if isAgent(a) || isAgent(b) {
+			if isAgent(a) || isAgent(b) || a.NamedByYou || b.NamedByYou {
 				continue
 			}
 			o := (kindOverlap(a.RecentKinds, b.RecentKinds) + jaccard(a.RecentActors, b.RecentActors)) / 2

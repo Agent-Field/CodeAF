@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strings"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
@@ -20,14 +19,11 @@ import (
 const (
 	// ActionChannelRename records that the person named a channel; a later
 	// auto-name must not overwrite it (RenamedByYou).
-	ActionChannelRename = "channel_rename"
+	ActionChannelRename = channels.ActionChannelRename
 	// ActionThreadMove records that the person moved a thread of a kind,
 	// from an actor, into a channel (LearnedMoves feeds channels.Place).
-	ActionThreadMove = "thread_move"
+	ActionThreadMove = channels.ActionThreadMove
 )
-
-// moveHome is the channel a learned move records for "back to the home chat".
-const moveHome = "home"
 
 // allSeen marks every post seen (MarkSeen caps it at the last post).
 const allSeen = math.MaxInt64
@@ -91,24 +87,15 @@ func (b *Brain) renameChannel(ctx context.Context, scope ab.Scope, c ab.Topic, r
 			return err
 		}
 	}
-	_, err := b.st.RecordPolicy(ctx, scope, store.Policy{ActionType: ActionChannelRename,
-		Match: map[string]string{"channel": c.ID}, Effect: store.EffectSuppress, Origin: store.PolicyExplicit})
+	_, err := b.st.RecordPolicy(ctx, scope, channels.RenamePolicy(c.ID))
 	return err
 }
 
 // RenamedByYou reports whether the person named this channel, so an
 // automatic rename must leave it alone.
 func RenamedByYou(ctx context.Context, st *store.Store, scope ab.Scope, channelID string) (bool, error) {
-	ps, err := st.PoliciesFor(ctx, scope, ActionChannelRename)
-	if err != nil {
-		return false, err
-	}
-	for _, p := range ps {
-		if p.Origin == store.PolicyExplicit && p.Match["channel"] == channelID {
-			return true, nil
-		}
-	}
-	return false, nil
+	named, err := channels.RenamedByYou(ctx, st, scope)
+	return named[channelID], err
 }
 
 func (b *Brain) channelSeen(ctx context.Context, scope ab.Scope, c ab.Topic, seq int64) error {
@@ -255,7 +242,7 @@ func (b *Brain) ThreadAct(ctx context.Context, scope ab.Scope, p wire.ThreadActP
 // moveThread places the thread by the person's hand and records the move
 // as policy for its kind and first actor, the shape channels.Place reads.
 func (b *Brain) moveThread(ctx context.Context, scope ab.Scope, t ab.Topic, target string) error {
-	recorded := moveHome
+	recorded := ""
 	if target == "" {
 		if t.Channel != "" {
 			if err := b.st.RemoveMember(ctx, scope, t.Channel, t.ID); err != nil {
@@ -278,11 +265,9 @@ func (b *Brain) moveThread(ctx context.Context, scope ab.Scope, t ab.Topic, targ
 	}
 	actor := ""
 	if len(actors) > 0 {
-		actor = strings.ToLower(actors[0])
+		actor = actors[0]
 	}
-	_, err = b.st.RecordPolicy(ctx, scope, store.Policy{ActionType: ActionThreadMove,
-		Match:  map[string]string{"kind": string(t.Kind), "actor": actor, "channel": recorded},
-		Effect: store.EffectAct, Origin: store.PolicyExplicit})
+	_, err = b.st.RecordPolicy(ctx, scope, channels.MovePolicy(t.Kind, actor, recorded))
 	return err
 }
 
@@ -291,48 +276,7 @@ func (b *Brain) moveThread(ctx context.Context, scope ab.Scope, t ab.Topic, targ
 // and actor counts, and a move back to the home chat cancels the earlier
 // ones, so it is left out.
 func LearnedMoves(ctx context.Context, st *store.Store, scope ab.Scope) ([]channels.LearnedMove, error) {
-	ps, err := st.PoliciesFor(ctx, scope, ActionThreadMove)
-	if err != nil {
-		return nil, err
-	}
-	sort.SliceStable(ps, func(i, j int) bool {
-		if !ps[i].UpdatedAt.Equal(ps[j].UpdatedAt) {
-			return ps[i].UpdatedAt.Before(ps[j].UpdatedAt)
-		}
-		return ps[i].ID < ps[j].ID
-	})
-	latest := map[string]store.Policy{}
-	var order []string
-	for _, p := range ps {
-		if p.Origin != store.PolicyExplicit || p.Effect != store.EffectAct {
-			continue
-		}
-		key := p.Match["kind"] + "\x00" + p.Match["actor"]
-		if _, ok := latest[key]; ok {
-			order = removeKey(order, key)
-		}
-		latest[key] = p
-		order = append(order, key)
-	}
-	var out []channels.LearnedMove
-	for _, key := range order {
-		p := latest[key]
-		if p.Match["channel"] == "" || p.Match["channel"] == moveHome {
-			continue
-		}
-		out = append(out, channels.LearnedMove{Kind: ab.Kind(p.Match["kind"]), Actor: p.Match["actor"], ChannelID: p.Match["channel"]})
-	}
-	return out, nil
-}
-
-func removeKey(keys []string, key string) []string {
-	out := keys[:0]
-	for _, k := range keys {
-		if k != key {
-			out = append(out, k)
-		}
-	}
-	return out
+	return channels.LearnedMoves(ctx, st, scope)
 }
 
 var yesWords = map[string]bool{"yes": true, "y": true, "yeah": true, "yep": true, "ok": true, "okay": true,

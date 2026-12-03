@@ -32,6 +32,8 @@ func TestRules(t *testing.T) {
 		{"bulk flight cancellation is kept", mail("noreply@aircanada.example", "Your flight AC342 has been cancelled", "", map[string]string{HeaderListUnsubscribe: "<x>", HeaderPrecedence: "bulk"}), false, ReasonKept, ab.KindTravel},
 		{"promotions booking is kept", mail("hotel@stay.example", "Booking confirmed: 2 nights", "", map[string]string{HeaderGmailLabels: "CATEGORY_PROMOTIONS"}), false, ReasonKept, ab.KindTravel},
 		{"receipt from a bot is kept", mail("noreply@store.example", "Your receipt from Store", "Total $12.00", nil), false, ReasonKept, ab.KindExpense},
+		{"a bot's charge is a receipt and is kept", mail("Uber Receipts <noreply@uber.example>", "Your Sunday morning trip with Uber", "Total C$23.40. Charged to card ending 4242.", nil), false, ReasonKept, ab.KindExpense},
+		{"a bulk mail's price is not a charge", mail("offers@shop.example", "Save US$129 this week", "Charged nothing until you upgrade: US$129.", map[string]string{HeaderListUnsubscribe: "<x>"}), true, ReasonBulk, ""},
 		{"refund is kept", mail("noreply@air.example", "Refund processed", "", map[string]string{HeaderPrecedence: "bulk"}), false, ReasonKept, ab.KindExpense},
 		{"invoice is kept", mail("billing@saas.example", "Invoice #2041", "", map[string]string{HeaderListUnsubscribe: "<x>"}), false, ReasonKept, ab.KindExpense},
 		{"verification is kept", mail("noreply@id.example", "Your verification code", "", nil), false, ReasonKept, ""},
