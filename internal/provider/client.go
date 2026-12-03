@@ -2668,6 +2668,9 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	c.applyRequestIdentity(httpRequest)
+	if err := openFactoryJob(httpRequest); err != nil {
+		return nil, err
+	}
 	if apiKey != "" {
 		httpRequest.Header.Set("Authorization", "Bearer "+apiKey)
 	}

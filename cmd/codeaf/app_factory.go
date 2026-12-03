@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/Agent-Field/codeaf/internal/env"
 	"log"
 	"net"
 	"net/http"
@@ -22,6 +21,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/provider"
 
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/config"
@@ -759,6 +761,18 @@ func (h *appFactoryHost) runWorker(ctx context.Context, target factoryTarget, ne
 	// A JOB FILED WITH run_on IS RUN BY ITS AGENTFIELD REASONER, over this
 	// factory's own connection, and kept here as an ordinary job.
 	remote := &afRemote{items: mirror, floor: h.floor, conn: h.agentFieldConn, news: afTellNews, meter: newFactoryMeterClient(env.Get)}
+	if remote.meter != nil {
+		// The runner's own model calls for a job (its conversations, judging,
+		// triage) name the job to the organization's model door; the door must
+		// hold the job's access first. The job is this runner's or its floor's.
+		provider.SetFactoryJobOpener(remote.meter.jobOpener(func(job int) (factory.Item, error) {
+			if it, err := mirror.Get(job); err == nil {
+				return it, nil
+			}
+			return h.floor.Get(job)
+		}))
+		defer provider.SetFactoryJobOpener(nil)
+	}
 	runner := buildFactoryRunnerWith(mirror, h.floor, h.workspace, h.profile, maker, turns, remote.Run, factoryrun.ExecutorFunc(remote.Step), remote.Answer, remote.SpendCapClear)
 	dial := h.runnerDial(target)
 	machine, _ := os.Hostname()
