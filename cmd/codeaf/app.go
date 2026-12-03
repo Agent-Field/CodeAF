@@ -60,6 +60,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -740,6 +741,12 @@ type appBackend struct {
 	libraryWatch    sync.Once
 	roleBuild       appRoleBuild
 	knowledgeRecall appKnowledgeRecall
+	// askContexts keeps asks.context's summaries; the three funcs are its
+	// key, price and model call, nil for the real ones (appask_context.go).
+	askContexts     appAskContexts
+	askContextKey   func() string
+	askContextPrice func(context.Context, string, string) (factory.AfiPrice, error)
+	askContextRun   func(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error)
 	libraryInboxMu  sync.Mutex
 	pluginPauses    map[string]appPluginPause
 	pluginOllama    appPluginOllama
@@ -2475,6 +2482,7 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		ask.Options = append(ask.Options, appwire.AskOption{ID: option.id, Label: option.label})
 	}
 	ask.Subject = appAskSubject(agent, q.Subject)
+	ask.Questions = appAskQuestionsOf(q.Questions)
 	if q.SecretAnswer() {
 		ask.Secret = &appwire.AskSecret{Placeholder: strings.TrimSpace(q.Input.Prompt)}
 		// Only the model's own question keeps what was typed in a file
@@ -2485,6 +2493,21 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		}
 	}
 	return ask
+}
+
+// appAskQuestionsOf is a question's several questions in the app's words,
+// each saying whether it takes words beside its options.
+func appAskQuestionsOf(items []session.AskItem) []appwire.AskItem {
+	var out []appwire.AskItem
+	for _, item := range items {
+		other := item.AllowsOther()
+		row := appwire.AskItem{ID: item.ID, Question: item.Question, AllowOther: &other, Optional: item.Optional}
+		for _, option := range item.Options {
+			row.Options = append(row.Options, appwire.AskItemOption{ID: option.ID, Label: option.Label, Recommended: option.Recommended, Detail: option.Detail})
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // appAskSubject is what a question is about, in the app's words: an order is

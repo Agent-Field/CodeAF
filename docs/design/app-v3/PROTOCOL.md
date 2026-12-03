@@ -335,13 +335,36 @@ its link ends or the holder reports that the call ended; later results return
 
 | method | params | result |
 |---|---|---|
-| `asks.answer` | `{agent, batch_item, id, later, option, scope, text, why, you_decide}` | `Empty` |
+| `asks.answer` | `{agent, answers, batch_item, id, later, option, scope, text, why, you_decide}` | `Empty` |
 | `asks.answer_batch` | `{agent, id, rev, client_id, rows, why?}` | `ApprovalBatchResult` |
 | `asks.answer_secret` | `{agent, id, secret}` | `Empty` |
+| `asks.context` | `{agent?, askId, text?}` | `factory.AfiAskContext` |
 | `asks.defer` | `in.askAt` | `AskResult` |
 | `asks.hold` | `{agent, id}` | `Empty` |
 | `asks.list` | `in.AgentParams` | `AsksResult` |
 | `asks.shown` | `in.askAt` | `AskResult` |
+
+An ask with several separate questions carries `questions: [{id, question,
+options?: [{id, label, recommended?, detail?}], allow_other, optional?}]`, one
+row each. `asks.answer {agent, id, answers: {<question id>: <option id or
+words>}}` answers them together: words go only to a question with
+`allow_other: true`, and only an `optional` question may be left out (it is
+left to the agent). `you_decide` takes each recommended answer and leaves the
+rest to the agent; `later` is unchanged.
+
+`asks.context {agent?, askId, text?}` (hello feature `asks-context`) is Catch
+me up for one ask: `{askId, line, happened, why, outcomes: [{answer, effects}],
+sources: [{kind: "message", id, label, at}], since, sinceKnown, model, costUSD,
+cached, generatedAt}`, written by one `deepseek/deepseek-v4.1-flash` call
+through the person's OpenRouter connection under a small price ceiling and
+recorded in spend. `outcomes` covers every option, then `Later` and, on a
+question, `Let agent decide`. `askId` is an `asks.list` id, or a stable id the
+app made for a card with none (`inline:<hash>`), summarized from `text` alone:
+the card's visible words, at most 4096 bytes, read as untrusted data. The
+summary is kept per ask id, so a second call answers `cached: true` and
+`costUSD: 0`. A refusal is `ask_context` with `detail.reason` `no_key`,
+`no_ask`, `answered`, `too_costly` or `failed`; the ask itself is never
+touched.
 
 An ask whose answer is a credential carries `secret: {placeholder?, keeps_for_s?}`.
 The app draws one masked box, never shows the value back, and sends it with
