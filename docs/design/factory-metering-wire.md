@@ -152,7 +152,9 @@ organization cap is the limit, the job pauses too: it asks the person who
 started it (`needs you`, a spending limit, question kind `spend_cap`) with the
 cap's sentence and "Carry on once the cap is raised, or stop?". Yes runs the
 step again, quoted against the cap as it then stands; no stops the job. Auto
-never answers it.
+never answers it. The job's `needs_you` carries it as its `question`, kind
+`spend_cap`, options `yes` and `no`, with its own `id`; only the job's person
+may answer it.
 
 ## Runner routes (not for the desk)
 
