@@ -124,7 +124,6 @@ type world struct {
 	prevDay  time.Time // last morning checkpoint
 	tkeys    map[string]int
 	renamed  bool
-	forget   map[*thread][]string // forgetting hints, until the thread expires
 	moved    bool
 	sigText  []*SignalLine
 }
@@ -143,7 +142,7 @@ func (s *Scenario) Rebuild() {
 	}
 	s.sortSignals()
 	w := &world{s: s, pol: pol, loc: s.loc, threads: map[string]*thread{}, declined: map[string]bool{}, pings: map[string]int{},
-		pingAt: map[string]time.Time{}, family: map[string]int{}, traits: map[string]int{}, tkeys: map[string]int{}, forget: map[*thread][]string{}}
+		pingAt: map[string]time.Time{}, family: map[string]int{}, traits: map[string]int{}, tkeys: map[string]int{}}
 	s.Users, s.Checks, s.Oracles = nil, nil, nil
 	keyOf := map[string]string{}
 	for _, l := range s.Signals {
@@ -350,7 +349,9 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 				w.traitAt(h.Before.Add(-30*time.Minute), th, eval.Trait{Name: h.Name, Thread: th.key, Signal: l.ID(), Before: h.Before, Mention: h.Mention})
 			}
 		case eval.TraitForgetting:
-			w.forget[th] = h.NotMention
+			if th.expires != nil {
+				w.forgetAt(th, *th.expires, h.NotMention)
+			}
 		}
 	}
 	if created {
@@ -358,30 +359,34 @@ func (w *world) signal(l *SignalLine, t time.Time) {
 	}
 }
 
-// scheduleExpiryProbes adds the expired-state check and, for a forgetting
-// hint, the forgetting trait half a day after expiry.
+// scheduleExpiryProbes adds the expired-state check.
 func (w *world) scheduleExpiryProbes(th *thread) {
 	at := th.terminalAt
 	if th.tkey == th.key && w.tkeys[th.tkey] == 1 && at.Add(time.Hour).Before(w.s.end) {
 		w.s.Checks = append(w.s.Checks, eval.Check{At: at.Add(time.Hour), Name: th.key + " expired",
 			Expect: map[string]any{"topic_key": th.tkey, "state": string(ab.StateExpired)}})
 	}
-	terms, ok := w.forget[th]
-	if !ok {
-		return
-	}
-	delete(w.forget, th)
-	// A term another thread's mail mentions later can't be forgotten.
-	for _, l := range w.s.Signals {
-		if l.At.After(at) && (l.Truth == nil || l.Truth.Key != th.key) {
-			for _, term := range terms {
-				if strings.Contains(strings.ToLower(l.Signal.Subject+" "+l.Signal.Body), strings.ToLower(term)) {
-					return
+}
+
+// forgetAt asks, half a day after a time-bound thread's end, that it is
+// never mentioned again: once it has expired or been settled, and only when
+// no other thread's mail names the term later.
+func (w *world) forgetAt(th *thread, end time.Time, terms []string) {
+	w.push(end.Add(12*time.Hour), 2, func(now time.Time) {
+		if th.open() || th.expires == nil || !th.expires.Equal(end) {
+			return // extended, or still open
+		}
+		for _, l := range w.s.Signals {
+			if l.At.After(end) && (l.Truth == nil || l.Truth.Key != th.key) {
+				for _, term := range terms {
+					if containsFold(l.Signal.Subject+" "+l.Signal.Body, term) {
+						return
+					}
 				}
 			}
 		}
-	}
-	w.traitAt(at.Add(12*time.Hour), th, eval.Trait{Name: eval.TraitForgetting, Thread: th.key, Signal: th.first, After: tp(at), NotMention: terms})
+		w.traitAt(now, th, eval.Trait{Name: eval.TraitForgetting, Thread: th.key, Signal: th.first, After: tp(end), NotMention: terms})
+	})
 }
 
 // traitAt schedules a brain-like oracle (at most maxTraits per trait).
@@ -624,6 +629,8 @@ func (w *world) checkpoint(t time.Time, name string, daily bool, tr *eval.Trait)
 			o.Moving = append(o.Moving, th.key)
 		case (st == ab.StateExpired || st == ab.StateDismissed) && t.Sub(th.terminalAt) < foldWindow:
 			o.MustNotShow = append(o.MustNotShow, th.key)
+		case st == ab.StateResolved && th.expires != nil && !th.expires.After(t) && t.Sub(*th.expires) < foldWindow:
+			o.MustNotShow = append(o.MustNotShow, th.key) // settled and past its end: forgotten
 		}
 		if th.open() && th.ch != nil && th.placedAt.After(since) {
 			place[th.key] = th.ch.name

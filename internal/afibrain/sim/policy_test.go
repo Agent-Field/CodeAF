@@ -167,3 +167,26 @@ func TestChannelPoliciesShapeTheChannelOracle(t *testing.T) {
 		t.Fatalf("moved %s into #%s, but no oracle places it there", movedKey, into)
 	}
 }
+
+// Every brain-like trait shows up somewhere across a month of a founder's life.
+func TestAMonthCarriesEveryBrainLikeTrait(t *testing.T) {
+	got := map[string]bool{}
+	for _, o := range []sim.Options{
+		{Persona: "founder", Days: 30, Seed: 5, Scale: 0.2},
+		{Persona: "student", Days: 30, Seed: 5, Scale: 0.2, Policy: sim.PolicyDismiss},
+	} {
+		for _, or := range gen(t, o).Oracles {
+			if or.Trait != nil {
+				got[or.Trait.Name] = true
+				if or.Trait.Name == eval.TraitForgetting && !slices.Contains(or.MustNotShow, or.Trait.Thread) {
+					t.Errorf("forgetting oracle %q still allows %s on Today", or.Name, or.Trait.Thread)
+				}
+			}
+		}
+	}
+	for _, tr := range []string{eval.TraitRecall, eval.TraitAssociation, eval.TraitAnticipation, eval.TraitForgetting, eval.TraitLearning, eval.TraitChange} {
+		if !got[tr] {
+			t.Errorf("no %s oracle", tr)
+		}
+	}
+}
