@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	forge "github.com/Agent-Field/codeaf/internal/praf/github"
@@ -26,6 +27,8 @@ type doorRig struct {
 	seen []string
 	// graphql is each GraphQL body GitHub was sent, in order.
 	graphql []string
+	// hang makes the git host answer nothing until the call is given up.
+	hang bool
 }
 
 // doorNodes are the GraphQL nodes the fake GitHub knows: a node id's type
@@ -48,7 +51,12 @@ func newDoorRig(t *testing.T) *doorRig {
 		}
 		d.mu.Lock()
 		d.seen = append(d.seen, r.Method+" "+r.URL.RequestURI()+" "+pass)
+		hang := d.hang
 		d.mu.Unlock()
+		if hang {
+			<-r.Context().Done()
+			return
+		}
 		if r.URL.Path == "/graphql" {
 			body, _ := io.ReadAll(r.Body)
 			d.mu.Lock()
@@ -372,5 +380,29 @@ func TestTheJobGitHubAPIDoorOpensOnlyTheJobsGraphQLOperationsOnItsRepository(t *
 		"acme/api refused 404"
 	if strings.Join(classes, "|") != want {
 		t.Fatalf("the starter reads %q\nwant %q", strings.Join(classes, "|"), want)
+	}
+}
+
+// A JOB'S GIT DOOR KEEPS THE CLONE'S TIME LIMIT: a git host that never
+// finishes answering is given up when the door's wait is up, rather than
+// holding the door open for ever.
+func TestTheJobGitDoorGivesUpOnAGitHostPastItsWait(t *testing.T) {
+	if jobGitWait != 15*time.Minute {
+		t.Fatalf("the door's wait = %s, want a direct clone's 15m", jobGitWait)
+	}
+	d := newDoorRig(t)
+	previous := jobGitWait
+	jobGitWait = 200 * time.Millisecond
+	t.Cleanup(func() { jobGitWait = previous })
+	d.mu.Lock()
+	d.hang = true
+	d.mu.Unlock()
+	began := time.Now()
+	code := d.call("GET", d.gitURL(d.held, "acme/api", "info/refs?service=git-upload-pack"), testRunnerToken)
+	if code != http.StatusBadGateway {
+		t.Fatalf("a git host past the wait = %d", code)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("the door took %s past a 200ms wait", took)
 	}
 }

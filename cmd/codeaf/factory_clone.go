@@ -107,7 +107,16 @@ func factoryCloneDoorVia(st *store.Store, token func(context.Context) string, vi
 		if via != nil {
 			// THE SERVER RUNNER CLONES THROUGH THE JOB'S GIT DOOR, never with
 			// a token of this machine's.
-			text, cerr := via.Run(filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			// The clone keeps its time limit there too.
+			var text string
+			var cerr error
+			if timed, ok := via.(interface {
+				RunContext(context.Context, string, ...string) (string, error)
+			}); ok {
+				text, cerr = timed.RunContext(ctx, filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			} else {
+				text, cerr = via.Run(filepath.Dir(dir), "clone", "https://github.com/"+full+".git", dir)
+			}
 			out, err = []byte(text), cerr
 		} else {
 			if token != nil {

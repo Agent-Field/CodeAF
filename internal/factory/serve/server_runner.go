@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -149,6 +150,10 @@ func (h *Handler) runnerGitTransport() http.RoundTripper {
 	return runnerGitDefaultTransport
 }
 
+// jobGitWait bounds one call through a job's git door: the runner's own
+// limit on a clone (factoryCloneWait), so neither side outlasts the other.
+var jobGitWait = 15 * time.Minute
+
 var runnerGitDefaultTransport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 60 * time.Second, IdleConnTimeout: 90 * time.Second}
 
 // The job git door's own refusals.
@@ -276,6 +281,11 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 		http.Error(rec, gitHostDenied, http.StatusForbidden)
 		return
 	}
+	// A CALL THROUGH THE DOOR KEEPS A DIRECT CLONE'S TIME LIMIT: a git host
+	// that never finishes answering is given up, not held open for ever.
+	ctx, cancel := context.WithTimeout(r.Context(), jobGitWait)
+	defer cancel()
+	r = r.WithContext(ctx)
 	proxyGit(rec, r, target, request, key, h.runnerGitTransport(), func() {})
 }
 
