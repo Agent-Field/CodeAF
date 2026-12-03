@@ -100,7 +100,7 @@ func TestDeskGroupEveryCase(t *testing.T) {
 
 func TestFactPrefersTheOpenAsk(t *testing.T) {
 	tp := ab.Topic{Kind: ab.KindExpense, Facts: []ab.Fact{cur("merchant", "Uber")}, Next: ab.Next{Step: "classify it"}}
-	q := []ab.Segment{ab.R(ab.RefMoney, "C$23.40"), ab.T(" on the AgentField card. Business or personal?")}
+	q := []ab.Segment{ab.R(ab.RefMoney, "C$23.40"), ab.T(" on the Brightpath card. Business or personal?")}
 	if got := FactWithAsk(tp, q); !reflect.DeepEqual(got, q) {
 		t.Fatalf("FactWithAsk = %q, want the ask's question", ab.Plain(got))
 	}

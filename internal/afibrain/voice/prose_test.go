@@ -14,7 +14,7 @@ func TestLintProseSoundsLikeAChiefOfStaff(t *testing.T) {
 	}{
 		{"update with a point of view", Update, "Air Canada cancelled your return, so I held a seat on AC342 at 6:05 pm. I'd take it; want me to book?"},
 		{"update saying a change once", Update, "Changed: the Northwind call moved from 2:30 PM to 2:00 PM. Nothing else needs you."},
-		{"warm brief", Brief, "Morning. Two things need you today: the Uber expense from Tuesday and Rhea's RFP questions, which he wants by Thursday. I filed the hotel receipt and declined the duplicate invite. The refund from Air Canada is still with them; I'll tell you when it lands."},
+		{"warm brief", Brief, "Morning. Two things need you today: the Uber expense from Tuesday and Rhea's RFP questions, which Rhea wants by Thursday. I filed the hotel receipt and declined the duplicate invite. The refund from Air Canada is still with them; I'll tell you when it lands."},
 		{"reply", Reply, "You land at 6:05 pm on AC342. I've put the car on hold for 6:45 and told Dana you'll join dinner late."},
 	}
 	for _, c := range ok {
