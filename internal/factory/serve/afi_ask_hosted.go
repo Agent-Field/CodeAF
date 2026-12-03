@@ -32,6 +32,11 @@ func (h *Handler) readAfiHostedAsk(r *http.Request, v Viewer, id string) (afiAsk
 	if hostedWireClassFor(v, h.resourceItem(row, factory.OrgWorkstream{}), row.Owner.ID) != hostedWireOwner {
 		return afiAskInput{}, errAskContextHidden
 	}
+	// A session that read a canvas opens only to someone who may still view
+	// that canvas, here as on its wire and its list row.
+	if !h.mayReadHostedCanvasInputs(v, chatID) {
+		return afiAskInput{}, errAskContextHidden
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	hs := h.config.Hosted.state
