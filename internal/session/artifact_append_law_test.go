@@ -38,6 +38,9 @@ func artifactAppendViolations(path string, file *ast.File) (funnels int, violati
 		"renderlog.go":    {"renderLedger.append"},
 		"sessionfile.go":  {"openSessionFile", "sessionFile.appendLine"},
 		"task_index.go":   {"appendTaskIndex"},
+		// A node's timeline is its own per-node journal of phase moves, kept
+		// beside the deliverable index and never read as one.
+		"task_timeline.go": {"appendTaskTimeline"},
 		// A remote task's mirrored money and step events are their own ledgers.
 		"task_remote_money.go":  {"appendRemoteUsage"},
 		"task_remote_record.go": {"remoteStepMirror.append"},
