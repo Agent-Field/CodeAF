@@ -438,11 +438,18 @@ func (h *Handler) mayReadHostedCanvasInputs(v Viewer, session, owner string) boo
 //
 //   - A SOURCE THAT NO LONGER EXISTS ASKS NOTHING: a deleted canvas cannot be
 //     shared again, so holding it against a reader would close the chat to
-//     everyone for good, its owner included.
-//   - A CANVAS WHOSE PROJECT WAS REMOVED FOR GOOD ASKS NOTHING EITHER: a purge
-//     leaves the canvas its own record, but the project's owner and shares,
-//     which is how its readers reached it, went with the project and cannot
-//     be given back.
+//     everyone for good, its owner included. Only a canvas whose own record
+//     is gone is such a source.
+//   - A CANVAS WHOSE RECORD EXISTS IS ALWAYS ASKED, BY ITS OWN RECORD. While
+//     its project exists, the project's owner, shares and privacy reach it
+//     (canvasItemIn). A project that was removed for good contributes
+//     nothing: the canvas is then its record's owner's, with its own shares
+//     and grants, exactly as every other door reads it (canvasItem). It is
+//     still alive, still restricted, and its owner can still share it, so a
+//     chat that read it stays closed to whoever that record does not let in.
+//     An earlier build asked nothing of such a canvas, which opened the chat
+//     to every person it was shared with the moment an operator purged the
+//     project, people who had been refused until then included.
 //   - A canvas that still exists and was unshared keeps refusing, and so does
 //     a source, or a source's project, that cannot be read from the store.
 //   - THE CHAT'S OWNER IS ASKED AS THEMSELVES. A hosted chat opens to nobody
@@ -461,7 +468,7 @@ type hostedCanvasSources struct {
 }
 
 // hostedSourceProject is one read of a source's project: kept is false when
-// the server holds no such project any more.
+// the server holds no such project any more, and ws is then empty.
 type hostedSourceProject struct {
 	ws   factory.OrgWorkstream
 	kept bool
@@ -531,7 +538,8 @@ func (s *hostedCanvasSources) canvas(id string) (factory.OrgCanvas, bool, error)
 	return c, found && s.err == nil, s.err
 }
 
-// item is the access shape of source id, and nil when the source asks nothing.
+// item is the access shape of source id, and nil when the source asks nothing:
+// when no canvas is kept by that id.
 func (s *hostedCanvasSources) item(id string) (*Item, error) {
 	if it, ok := s.items[id]; ok {
 		return it, nil
@@ -553,10 +561,10 @@ func (s *hostedCanvasSources) item(id string) (*Item, error) {
 				return nil, project.err
 			}
 		}
-		if c.Workstream == "" || project.kept {
-			shape := canvasItemIn(c, project.ws)
-			it = &shape
-		}
+		// A project that is gone leaves project.ws empty, so the canvas is
+		// shaped from its own record alone.
+		shape := canvasItemIn(c, project.ws)
+		it = &shape
 	}
 	s.items[id] = it
 	return it, nil

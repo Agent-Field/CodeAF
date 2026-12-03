@@ -93,76 +93,83 @@ func TestADeletedCanvasSourceNoLongerClosesAHostedChat(t *testing.T) {
 	opens("santosh", http.StatusOK, "the owner still views every source")
 }
 
-// A PURGED PROJECT'S CANVASES STOP BEING A REASON TO REFUSE. Removing a
-// project for good leaves its canvases their own records, without the
-// project's owner and shares that everyone reached them through. Held against
-// a reader, such a source closed the chat to the people it was shared with and
-// to its own owner, for good: the access they had cannot be given back. While
-// the project is there its canvas keeps asking, and so does a canvas that
-// still exists outside it.
-func TestAPurgedProjectsCanvasNoLongerClosesAHostedChat(t *testing.T) {
+// A PURGED PROJECT'S CANVAS IS STILL ASKED, BY ITS OWN RECORD. Removing a
+// project for good leaves each of its canvases its own record: its owner
+// still opens it, can share it, make it private or move it. The project's
+// owner and shares no longer reach it, and nothing else changes. A hosted chat
+// that read it is closed to everyone that record does not let in: people who
+// reached it only through the project, people who never had the project and
+// were being refused already, and anyone the chat is shared with afterwards.
+// An earlier build asked nothing of such a canvas, so an operator's cleanup
+// opened the chat to every person it was shared with. Only a canvas whose
+// record is gone stops being a reason to refuse.
+func TestAPurgedProjectsCanvasIsStillAskedByItsOwnRecord(t *testing.T) {
 	rig := newHostedRig(t)
-	const inProject, alone = "cv_0123456789abcdef01234567", "cv_89abcdef0123456701234567"
+	const source = "cv_0123456789abcdef01234567"
 	abir := factory.WorkstreamOwner{Kind: "person", ID: "abir"}
 	project := rig.wsOrg.create(t, "abir", api.WorkstreamNew{Name: "Checkout"})
-	share := func(people ...string) {
+	shares := []factory.Share{{Kind: "person", ID: "santosh", Role: "view"}}
+	rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+project.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+	keep := func(private bool, own ...factory.Share) {
 		t.Helper()
-		shares := []factory.Share{}
-		for _, who := range people {
-			shares = append(shares, factory.Share{Kind: "person", ID: who, Role: "view"})
-		}
-		rig.do(t, "abir", http.MethodPut, "/v1/workstreams/"+project.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, http.StatusOK, nil)
+		keepCanvasRecord(t, rig, factory.OrgCanvas{ID: source, Workstream: project.ID, Owner: abir, Shares: own, Private: private, CreatedBy: "abir", CreatedAt: rig.h.clock()})
 	}
-	share("santosh", "mia")
-	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: inProject, Workstream: project.ID, Owner: abir, CreatedBy: "abir", CreatedAt: rig.h.clock()})
+	keep(false)
+	// santosh's chat read the canvas, which he reaches through the project.
+	// It is shared with mia, who never had the project.
 	chat := rig.create(t, "santosh")
-	hostedGrant(t, rig, "santosh", chat, "mia", "view")
-	if err := rig.st.KeepSessionCanvases(chat, []string{inProject}); err != nil {
+	if err := rig.st.KeepSessionCanvases(chat, []string{source}); err != nil {
 		t.Fatal(err)
 	}
-	opens := func(who string, status int, why string) {
+	hostedGrant(t, rig, "santosh", chat, "mia", "view")
+	opens := func(who string, want bool, why string) {
 		t.Helper()
-		if w := rig.send(who, http.MethodGet, "/v1/hosted/sessions/"+chat, nil, nil); w.Code != status {
-			t.Fatalf("%s: %s opening the chat answered %d %s, want %d", why, who, w.Code, w.Body, status)
+		w := rig.send(who, http.MethodGet, "/v1/hosted/sessions/"+chat, nil, nil)
+		if got := w.Code == http.StatusOK; got != want {
+			t.Fatalf("%s: %s opening the chat answered %d %s, want open %v", why, who, w.Code, w.Body, want)
+		}
+		listed := strings.Contains(rig.send(who, http.MethodGet, "/v1/hosted/sessions", nil, nil).Body.String(), chat)
+		if listed != want {
+			t.Fatalf("%s: the chat is on %s's list: %v, want %v", why, who, listed, want)
 		}
 	}
-	listed := func(who string) bool {
-		t.Helper()
-		w := rig.send(who, http.MethodGet, "/v1/hosted/sessions", nil, nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s listing chats: %d %s", who, w.Code, w.Body)
-		}
-		return strings.Contains(w.Body.String(), chat)
-	}
-	opens("santosh", http.StatusOK, "the project is shared with the chat's owner")
-	opens("mia", http.StatusOK, "the project is shared with the reader")
-
-	// While the project exists, its canvas asks: taken from mia, it closes the chat to her.
-	share("santosh")
-	opens("mia", http.StatusNotFound, "the project that holds the source was unshared")
-	opens("santosh", http.StatusOK, "the owner still views the source")
-	share("santosh", "mia")
+	opens("santosh", true, "the project is shared with the chat's owner")
+	opens("mia", false, "the reader never had the project")
 
 	rig.do(t, "owner", http.MethodDelete, "/v1/workstreams/"+project.ID+"?purge=1", -1, nil, http.StatusNoContent, nil)
-	if _, found, err := rig.st.Canvas(inProject); err != nil || !found {
-		t.Fatalf("the purge is expected to leave the canvas its own record: found %v, %v", found, err)
+	if c, found, err := rig.st.Canvas(source); err != nil || !found || c.Owner != abir {
+		t.Fatalf("the purge is expected to leave the canvas its own record: %+v %v %v", c, found, err)
 	}
-	opens("santosh", http.StatusOK, "the source's project was removed for good")
-	opens("mia", http.StatusOK, "the source's project was removed for good")
-	if !listed("santosh") || !listed("mia") {
-		t.Fatal("a purged project's canvas took the chat off its readers' lists")
-	}
+	// The canvas is its record's owner's alone now.
+	opens("mia", false, "the purge opened the chat to a reader who never had the project")
+	opens("santosh", false, "the reader reached the canvas only through the project that is gone")
+	// Its owner can still share the canvas itself, and that is what opens the chat.
+	keep(false, factory.Share{Kind: "person", ID: "santosh", Role: "view"})
+	opens("santosh", true, "the canvas's owner shared it again")
+	opens("mia", false, "the canvas is not shared with this reader")
+	// Shared after the purge: with the canvas's owner, who opens it, and with
+	// someone the canvas's record does not let in.
+	hostedGrant(t, rig, "santosh", chat, "abir", "view")
+	hostedGrant(t, rig, "santosh", chat, "owner", "view")
+	opens("abir", true, "the canvas's own record names this reader its owner")
+	opens("owner", false, "the chat was shared after the purge with someone the canvas is not shared with")
+	// Made private afterwards, it is its owner's alone again.
+	keep(true, factory.Share{Kind: "person", ID: "santosh", Role: "view"})
+	opens("santosh", false, "the canvas was made private")
+	opens("mia", false, "the canvas was made private")
+	opens("owner", false, "the canvas was made private")
+	opens("abir", true, "a private canvas is still its owner's")
 
-	// A canvas that still exists, in no project, and is not shared with mia keeps refusing her.
-	keepCanvasRecord(t, rig, factory.OrgCanvas{ID: alone, Owner: abir, Shares: []factory.Share{{Kind: "person", ID: "santosh", Role: "view"}}, CreatedBy: "abir", CreatedAt: rig.h.clock()})
-	if err := rig.st.KeepSessionCanvases(chat, []string{alone}); err != nil {
+	// Only a canvas whose record is gone stops being a reason to refuse.
+	if _, err := rig.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		delete(all, source)
+		return true, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	opens("mia", http.StatusNotFound, "a source that still exists is not shared with the reader")
-	if listed("mia") {
-		t.Fatal("a chat with an unshared source is still on the reader's list")
+	for _, who := range []string{"santosh", "mia", "abir", "owner"} {
+		opens(who, true, "the canvas itself was deleted")
 	}
-	opens("santosh", http.StatusOK, "the owner still views every source that exists")
 }
 
 // THE CANVAS INDEX IS READ ONCE FOR A REQUEST, HOWEVER MANY CHATS AND READERS
