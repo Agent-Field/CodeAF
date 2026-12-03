@@ -1,6 +1,6 @@
 # Chats inside a workstream, and the tools an agent there uses on its tasks and files
 
-## a chat inside a workstream is private — what is private and what is shared, can others see my chat's name
+## a chat inside a workstream is private — what is private and what is shared, can my teammates see my chat's name
 
 Use **New chat** in the Chats header to open a private conversation. What you and the chat say stays private to you. Its tasks and files are shared in the workstream. The Chats tab lists your own chats; another person's chat appears there only once they share it with you. The organization's server lists a chat to anyone else only after it is shared with them (see "Are chats private by default" in the organization sharing page); until then not even its name leaves you, and the operator does not see it either.
 

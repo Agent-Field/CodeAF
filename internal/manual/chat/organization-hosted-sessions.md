@@ -179,6 +179,22 @@ A message sent to a chat on the organization's server while its turn is still ru
 
 If a waiting message cannot run, every window that has the chat open shows it as an error with its words, so it can be sent again. When a window comes back to a chat it lost (the laptop slept, the connection dropped), it checks its queue against the chat: a message that ran meanwhile leaves the queue, because the conversation already shows it, and one that was stopped before it ran is shown as `This message was waiting to be sent and did not run. Send it again if it is still needed.` with its words.
 
+## browse, preview, save, upload and download the files of a hosted chat — the chat's folder on the server, the 16 MB limit and the ZIP
+
+A chat on the organization's server works in a folder of its own on that server, and the desktop app lists it: its folders and files, up to 2,000 entries of one folder at a time. Anyone who can view the chat can open that list, preview a PNG, JPEG, GIF or WebP picture, save any file to their computer and download a folder as a ZIP. Sharing a chat for viewing therefore shares every file in its folder, not only the files sent with messages. The chat's conversation, its credentials and the engine's own files are kept outside that folder and are never listed.
+
+Only the chat's owner can upload. An upload goes into the folder `Uploads` and never replaces a file: a second upload called the same is refused with `this session already has an upload with that name`. Someone the chat is shared with reads `This chat is shared with you. Only its owner can do that.`
+
+One file is at most 16 MB in either direction: `This file is larger than the 16 MB transfer limit.` A ZIP is put together on your computer from the same reads, so the limit holds for each file in it. A folder with more entries than one list holds, or a file whose title a ZIP cannot carry, stops the download, and so does four minutes; nothing is left at the place you chose. Any other file that is not a picture answers `This file cannot be previewed as an image.` and can still be saved.
+
+## choose or change the model of a hosted chat — the models the organization enabled, and `This model is not enabled for sessions in this organization.`
+
+A chat on the organization's server uses the model the organization chose as its default. When the organization has enabled more, the desktop app offers them when you start a chat and in the chat itself. Only the chat's owner changes the model of a chat, and only while they may send messages in it.
+
+A model that is not on the organization's list is refused with `This model is not enabled for sessions in this organization.`, when starting a chat and when changing one. An organization that enabled nothing more offers no choice.
+
+For the operator: the default is `CODEAF_SESSIONHOST_MODEL`, and `CODEAF_SESSIONHOST_MODELS` is a comma-separated list of further model IDs to offer. Both are read when the chats' computer starts.
+
 ## how many chats can I have on the server at once — limits and waiting
 
 The operator sets how many chats may run at once, and how many one person may have running. When you are over your own limit you read: `You already have 2 chats running; stop one first.` (the number is the operator's). When the whole server is full you read: `Waiting for a free slot (3 of 3 in use).` Try again in a moment, or stop a chat you are not using.
