@@ -1,0 +1,122 @@
+package api
+
+// The Factory's model door: the organization server's address that Factory
+// services (the runner, SWE-AF, PR-AF) reach their model through, the job
+// grants the runner registers with it, and the Factory spend reads. Factory
+// spend is kept in a ledger of its own and never in the chat spend.
+// docs/design/factory-metering-wire.md is the wire note for the app.
+
+const (
+	// FactoryModelPath is the base URL a Factory service is given in place of
+	// its provider's: an OpenAI-style client appends /chat/completions.
+	FactoryModelPath = "/v1/factory/model"
+	// FactoryModelAccessPath is where the runner registers a job's grant
+	// (POST), reads it (GET /{job}) and ends it (DELETE /{job}).
+	FactoryModelAccessPath = "/v1/factory/model-access"
+	// FactorySpendPath is the read side: ?by=…&window=…, /jobs/{job}, /top.
+	FactorySpendPath = "/v1/factory/spend"
+
+	FactoryGrantOpen   = "open"
+	FactoryGrantCapped = "capped"
+
+	FactoryWindowMonth = "month"
+	FactoryWindow30d   = "30d"
+)
+
+// FactoryModelGrant is what the runner registers for one job's step before it
+// dispatches it: who and what the job's model calls are for, and its budget.
+type FactoryModelGrant struct {
+	Job  int    `json:"job"`
+	Step string `json:"step,omitempty"`
+	// Role is worker, planner or checker; empty is worker.
+	Role string `json:"role,omitempty"`
+	Repo string `json:"repo,omitempty"`
+	// StartedBy is the handle of the person who started the job.
+	StartedBy string `json:"started_by,omitempty"`
+	Team      string `json:"team,omitempty"`
+	// Services are the Factory services (swe-af, pr-af) the step is sent to,
+	// whose calls are attributed to this job while the grant is live.
+	Services []string `json:"services,omitempty"`
+	// BudgetUSD is the job's whole budget; zero uses the organization's
+	// default job budget, if it set one.
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+}
+
+// FactoryModelAccess is a grant's answer: the job's own model access.
+type FactoryModelAccess struct {
+	Job       int     `json:"job"`
+	ModelURL  string  `json:"model_url"`
+	Token     string  `json:"token"`
+	ExpiresAt string  `json:"expires_at"`
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+}
+
+// FactoryModelGrantState is whether a job's model access is still open, and
+// when it is capped, the sentence that says which limit and what to do.
+type FactoryModelGrantState struct {
+	Job       int     `json:"job"`
+	State     string  `json:"state"`
+	Words     string  `json:"words,omitempty"`
+	Limit     string  `json:"limit,omitempty"`
+	SpentUSD  float64 `json:"spent_usd"`
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+}
+
+// FactorySpendRow is one group's Factory spend in a window.
+type FactorySpendRow struct {
+	Key       string  `json:"key"`
+	USD       float64 `json:"usd"`
+	QuoteUSD  float64 `json:"quote_usd"`
+	Calls     int     `json:"calls"`
+	OverQuote int     `json:"over_quote"`
+}
+
+// FactorySpend is GET /v1/factory/spend.
+type FactorySpend struct {
+	By     string            `json:"by"`
+	Window string            `json:"window"`
+	Since  string            `json:"since"`
+	Scope  string            `json:"scope"`
+	USD    float64           `json:"usd"`
+	Rows   []FactorySpendRow `json:"rows"`
+}
+
+// FactoryCall is one metered call on a job's page.
+type FactoryCall struct {
+	At           string  `json:"at"`
+	Step         string  `json:"step,omitempty"`
+	Role         string  `json:"role,omitempty"`
+	Model        string  `json:"model"`
+	Service      string  `json:"service,omitempty"`
+	TokensIn     int     `json:"tokens_in"`
+	TokensOut    int     `json:"tokens_out"`
+	Cached       int     `json:"cached,omitempty"`
+	QuoteUSD     float64 `json:"quote_usd"`
+	USD          float64 `json:"usd"`
+	OverQuote    bool    `json:"over_quote,omitempty"`
+	GenerationID string  `json:"generation_id,omitempty"`
+}
+
+// FactoryJobSpend is GET /v1/factory/spend/jobs/{job}: one job's quote
+// against what the provider billed, call by call.
+type FactoryJobSpend struct {
+	Job       int           `json:"job"`
+	Repo      string        `json:"repo,omitempty"`
+	StartedBy string        `json:"started_by,omitempty"`
+	Team      string        `json:"team,omitempty"`
+	USD       float64       `json:"usd"`
+	QuoteUSD  float64       `json:"quote_usd"`
+	OverQuote int           `json:"over_quote"`
+	Calls     []FactoryCall `json:"calls"`
+}
+
+// FactoryTopSpend is GET /v1/factory/spend/top: the biggest spenders.
+type FactoryTopSpend struct {
+	Window string            `json:"window"`
+	Since  string            `json:"since"`
+	Scope  string            `json:"scope"`
+	Jobs   []FactorySpendRow `json:"jobs"`
+	Repos  []FactorySpendRow `json:"repos"`
+	People []FactorySpendRow `json:"people"`
+	Teams  []FactorySpendRow `json:"teams"`
+}
