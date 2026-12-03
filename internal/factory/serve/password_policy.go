@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	_ "embed"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"io"
 	"regexp"
 	"slices"
@@ -181,7 +182,7 @@ const (
 // cleanUsername is the username as it is kept, or "" when it is not one.
 func cleanUsername(raw string) string {
 	u := strings.ToLower(strings.TrimSpace(raw))
-	if !usernameShape.MatchString(u) {
+	if !usernameShape.MatchString(u) || u == factory.ServerRunnerHandle {
 		return ""
 	}
 	return u

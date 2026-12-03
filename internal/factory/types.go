@@ -1192,6 +1192,13 @@ func (it Item) Person() string {
 // such a job waiting in the queue forever.
 const LocalRunnerHandle = "this-computer"
 
+// ServerRunnerHandle is the service identity of an organization's own server
+// runner: the runner its operator registers with the server-runner access
+// (not a person's sign-in), which may take any member's job and runs each one
+// as the member who started it. THE DOUBLE DASH IS NO GITHUB LOGIN, and the
+// server refuses it as a username, so no person can ever be it.
+const ServerRunnerHandle = "org--runner"
+
 // NormalizeHandle lets workers and stored ownership compare forge handles
 // without treating display prefixes or case as a different person.
 func NormalizeHandle(handle string) string {

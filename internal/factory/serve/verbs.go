@@ -394,6 +394,10 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 	if !h.mayAnswer(w, r, it) {
 		return
 	}
+	if it.QKind == factory.QKindGitHubAccess && h.config.Store != nil {
+		h.answerGitHubAccess(w, r, it, yes || factory.IsContinue(yes, words))
+		return
+	}
 	if factory.IsContinue(yes, words) && it.QKind == "cap" && h.config.Store != nil {
 		now := time.Now()
 		if h.workers != nil {
@@ -489,7 +493,7 @@ func (h *Handler) applyChoice(w http.ResponseWriter, yes *bool, words, choice, r
 // mayAnswer refuses a job-person kind when the caller is not that person.
 // A job with no person yet, and a free question, are not this check.
 func (h *Handler) mayAnswer(w http.ResponseWriter, r *http.Request, it factory.Item) bool {
-	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindSpendCap {
+	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindSpendCap || it.QKind == factory.QKindGitHubAccess {
 		return h.owns(w, r, it)
 	}
 	if h.mode() == api.FactorySolo {

@@ -17,6 +17,12 @@ const (
 	// whether the repo, team and organization caps now leave room for a
 	// refused quote, before a yes at a cap runs the step again.
 	FactoryCapCheckPath = FactoryModelAccessPath + "/check"
+	// FactoryGitPath is the organization's server runner's git door:
+	// {job}/{host}/{owner}/{repo}.git/… with the runner's service access as
+	// the Basic password. The server calls the git host with the GitHub
+	// access of the member who started the job the runner holds, never a
+	// shared token.
+	FactoryGitPath = "/v1/factory/git/"
 	// FactorySpendPath is the read side: ?by=…&window=…, /jobs/{job}, /top.
 	FactorySpendPath = "/v1/factory/spend"
 

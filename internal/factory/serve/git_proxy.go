@@ -44,7 +44,12 @@ type hostedGitRequest struct {
 }
 
 func parseHostedGitRequest(r *http.Request) (hostedGitRequest, bool) {
-	rest := strings.TrimPrefix(r.URL.Path, gitPrefix)
+	return parseGitRequest(r, strings.TrimPrefix(r.URL.Path, gitPrefix))
+}
+
+// parseGitRequest reads {host}/{owner}/{repo}[.git]/{smart-http path} from
+// rest, the path after a git door's own prefix.
+func parseGitRequest(r *http.Request, rest string) (hostedGitRequest, bool) {
 	if strings.ContainsAny(rest, "\\\x00") || strings.Contains(rest, "..") ||
 		strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") || path.Clean("/"+rest) != "/"+rest {
 		return hostedGitRequest{}, false
@@ -116,6 +121,18 @@ func (h *Handler) hostedGit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, gitNoAccess, http.StatusForbidden)
 		return
 	}
+	audit := sync.OnceFunc(func() {
+		if request.rest == "info/refs" {
+			h.hostedAudit(row.person, row.session, "git", request.host, request.repo, request.service)
+		}
+	})
+	proxyGit(w, r, target, request, key, hs.modelTransport, audit)
+}
+
+// proxyGit sends one smart-HTTP git request to target with key as the
+// GitHub access, and nothing else of the caller's; audit runs once the host
+// answered or failed.
+func proxyGit(w http.ResponseWriter, r *http.Request, target *url.URL, request hostedGitRequest, key string, transport http.RoundTripper, audit func()) {
 	if r.ContentLength > gitRequestCap {
 		http.Error(w, gitTooLarge, http.StatusRequestEntityTooLarge)
 		return
@@ -125,11 +142,6 @@ func (h *Handler) hostedGit(w http.ResponseWriter, r *http.Request) {
 	target.RawPath = ""
 	target.RawQuery = r.URL.RawQuery
 
-	audit := sync.OnceFunc(func() {
-		if request.rest == "info/refs" {
-			h.hostedAudit(row.person, row.session, "git", request.host, request.repo, request.service)
-		}
-	})
 	(&httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = target
@@ -147,7 +159,7 @@ func (h *Handler) hostedGit(w http.ResponseWriter, r *http.Request) {
 			pr.Out.SetBasicAuth("x-access-token", key)
 		},
 		FlushInterval: -1,
-		Transport:     hs.modelTransport,
+		Transport:     transport,
 		ErrorLog:      log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			audit()

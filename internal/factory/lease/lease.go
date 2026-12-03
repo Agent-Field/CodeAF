@@ -121,6 +121,17 @@ type Worker struct {
 	Owners []string
 	// QuotedRetry is what this pull can enforce. Old workers leave it false.
 	QuotedRetry bool
+	// Server is the organization's own server runner ([factory.ServerRunnerHandle]),
+	// registered by the operator with its own service identity. It takes any
+	// member's job and never unassigned work, since a job runs as its member.
+	// Only the reserved handle counts: a person's worker that says Server is
+	// still that person's runner.
+	Server bool
+}
+
+// serverRunner is whether worker is the organization's server runner.
+func serverRunner(worker Worker) bool {
+	return worker.Server && factory.NormalizeHandle(worker.Handle) == factory.ServerRunnerHandle
 }
 
 // Options makes time deterministic in tests; a zero TTL uses DefaultTTL.
@@ -683,6 +694,12 @@ func eligible(it factory.Item, worker Worker) bool {
 	}
 	if worker.Solo {
 		return true
+	}
+	// THE ORGANIZATION'S SERVER RUNNER takes every member's job, and runs it
+	// as that member. A job with no member has nobody to run as and stays for
+	// the personal runners' consented rule below.
+	if serverRunner(worker) {
+		return it.Person() != ""
 	}
 	if owner := it.Person(); owner != "" {
 		return owner == worker.Handle
