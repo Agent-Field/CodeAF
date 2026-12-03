@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/replyrefs"
 	"github.com/Agent-Field/codeaf/internal/session"
@@ -577,8 +578,12 @@ type Entry struct {
 	Caveat *TurnCaveat `json:"caveat,omitempty"`
 	// References are real rows observed and named in this reply.
 	References []replyrefs.Reference `json:"references,omitempty"`
-	Link       *EntryLink            `json:"link,omitempty"`
-	Why        string                `json:"why,omitempty"`
+	// Anchors place what the reply's sentences caused: Text has the reply's
+	// cause markers removed and each anchor's At is the UTF-16 offset in Text
+	// where a caused sentence ends ([FeatureAfiResultAnchors]).
+	Anchors []afiresult.Anchor `json:"anchors,omitempty"`
+	Link    *EntryLink         `json:"link,omitempty"`
+	Why     string             `json:"why,omitempty"`
 
 	RunID string `json:"run_id,omitempty"`
 	ID    string `json:"id"`
@@ -1175,6 +1180,9 @@ type (
 		// ahead of Agent.SpentUSD, saved at turn end, and is omitted when zero
 		// or unknown.
 		SpentUSD *float64 `json:"spent_usd,omitempty"`
+		// Causes are the source items a finished, successful call acted on,
+		// as cause ids such as mail:<message id> ([FeatureAfiResultAnchors]).
+		Causes []string `json:"causes,omitempty"`
 		ToolFacts
 	}
 	TurnDone struct {

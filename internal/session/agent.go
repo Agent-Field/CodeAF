@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	preferences "github.com/Agent-Field/codeaf/internal/config"
@@ -6110,7 +6111,8 @@ func shapeInto(messages []ai.Message, journal *sessionFile, facts *recordEntryFa
 				refs, refsRun = nil, run
 			}
 			if role == "assistant" || interrupted && role == "aside" {
-				if named := refs.Match(displayText); len(named) > 0 {
+				clean, _ := afiresult.ParseAnchors(displayText)
+				if named := refs.Match(clean); len(named) > 0 {
 					if facts.refs == nil {
 						facts.refs = map[int][]replyrefs.Reference{}
 					}

@@ -13,6 +13,11 @@ type TurnEffect struct {
 	Provider              string `json:"provider,omitempty"`
 	ObjectID              string `json:"object_id,omitempty"`
 	UndoUnavailableReason string `json:"undo_unavailable_reason,omitempty"`
+	// Causes are the source items the creation acted on, as cause ids such
+	// as mail:<message id>, and Action is the tool or action that made it.
+	// Both are absent while the turn's receipts do not record them.
+	Causes []string `json:"causes,omitempty"`
+	Action string   `json:"action,omitempty"`
 }
 
 type TurnEffects struct {
