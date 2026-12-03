@@ -306,3 +306,27 @@ func TestConversationModelsMigrateOnlyTheLegacyFallbackPlaceholder(t *testing.T)
 		})
 	}
 }
+
+// A conversation launched with one model never uses a fallback, so a chat that
+// arrives carrying one from a computer without that restriction continues
+// without it instead of failing to move. Without the restriction it keeps the
+// fallback it came with.
+func TestContinuingWithAnotherModelDropsTheFallbackOnlyUnderOneModel(t *testing.T) {
+	for _, oneModel := range []bool{true, false} {
+		a, _ := newTestAgent(t, chained(nil), func(cfg *Config) {
+			cfg.OneModel = oneModel
+			cfg.ConversationModels = &ConversationModels{Main: "test/model", Fallback: "chosen/backup"}
+		})
+		if err := a.ContinueWithModel("local/default", "This chat continues with local/default."); err != nil {
+			t.Fatalf("one model %v: %v", oneModel, err)
+		}
+		pair, ok := a.ConversationModelPair()
+		want := "chosen/backup"
+		if oneModel {
+			want = ""
+		}
+		if !ok || pair.Main != "local/default" || pair.Fallback != want {
+			t.Fatalf("one model %v: pair %+v, want main local/default and fallback %q", oneModel, pair, want)
+		}
+	}
+}

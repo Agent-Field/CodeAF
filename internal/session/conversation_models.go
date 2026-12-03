@@ -59,6 +59,16 @@ func (a *Agent) ContinueWithModel(model, notice string) error {
 		if pair.Fallback == model {
 			pair.Fallback = ""
 		}
+		// A conversation launched with one model never uses a fallback, and
+		// setConversationModels refuses one. A chat that arrives carrying a
+		// fallback from a computer without that restriction continues without it
+		// rather than failing to move at all.
+		a.mu.Lock()
+		oneModel := a.config.OneModel
+		a.mu.Unlock()
+		if oneModel {
+			pair.Fallback = ""
+		}
 		_, err := a.setConversationModels(pair, notice)
 		return err
 	}
