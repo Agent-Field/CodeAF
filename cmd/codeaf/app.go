@@ -750,15 +750,12 @@ type appBackend struct {
 	askContexts     appAskContexts
 	askContextKey   func() string
 	askContextPrice func(context.Context, string, string) (factory.AfiPrice, error)
-	askContextRun   func(ctx context.Context, key, model, input string, price factory.AfiPrice, maxTokens int) (string, string, float64, error)
-	// askContextThinks reports a model that reasons even when told not to
-	// (provider.ReasoningUnavoidable); a test stands in for the memo.
-	askContextThinks func(model string) bool
-	libraryInboxMu   sync.Mutex
-	pluginPauses     map[string]appPluginPause
-	pluginOllama     appPluginOllama
-	pluginAuth       map[string]*appPluginAttempt
-	chats            appChats
+	askContextRun   func(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error)
+	libraryInboxMu  sync.Mutex
+	pluginPauses    map[string]appPluginPause
+	pluginOllama    appPluginOllama
+	pluginAuth      map[string]*appPluginAttempt
+	chats           appChats
 	// credentials is what a door gave this launch to keep, waiting for the
 	// app to take it (appkept_credentials.go).
 	credentials appKeptCredentials

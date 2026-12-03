@@ -18,7 +18,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/phonefeed"
-	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -26,13 +25,6 @@ import (
 // worst case (every input byte a token, every output token used), so a call it
 // admits costs far less; one it refuses is an input no summary is worth.
 const appAskContextCeilingUSD = 0.01
-
-// appAskContextThinkingTokens is the summary's answer cap for a model that
-// reasons even when told not to: the model is sent its lowest effort in place
-// of off, and a live low pass on the summary model spent the whole 700-token
-// answer before writing a word. Four times the cap leaves it room and stays
-// far under the ceiling at the summary model's price.
-const appAskContextThinkingTokens = 4 * factory.AfiAskContextMaxTokens
 
 // The two answers every ask has beside its own options, in the desk's words.
 const (
@@ -142,16 +134,8 @@ func (b *appBackend) writeAskContext(askID string, in appAskContextInput, source
 	if err != nil {
 		return nil, err
 	}
-	thinks := b.askContextThinks
-	if thinks == nil {
-		thinks = provider.ReasoningUnavoidable
-	}
-	maxTokens := factory.AfiAskContextMaxTokens
-	if thinks(model) {
-		maxTokens = appAskContextThinkingTokens
-	}
 	price.RunUSD = (max(price.Prompt, price.Input)*float64(len(raw)+len(appAskContextSystem)) +
-		price.Completion*float64(maxTokens)) / 1e6
+		price.Completion*factory.AfiAskContextMaxTokens) / 1e6
 	if !(price.RunUSD > 0) {
 		return nil, appwire.AskContextRefused(appwire.AskContextFailed, "the summary model has no price")
 	}
@@ -163,7 +147,7 @@ func (b *appBackend) writeAskContext(askID string, in appAskContextInput, source
 	if run == nil {
 		run = appAskContextComplete
 	}
-	reply, served, cost, err := run(ctx, secret, model, string(raw), price, maxTokens)
+	reply, served, cost, err := run(ctx, secret, model, string(raw), price)
 	var labels []string
 	if len(in.Options) > 0 {
 		labels = make([]string, len(in.Options))
@@ -182,10 +166,10 @@ func (b *appBackend) writeAskContext(askID string, in appAskContextInput, source
 // appAskContextComplete is the model call: JSON out, reasoning off, held to
 // the quote and recorded in this computer's AI spend under afi_ask_context
 // ([factoryQuotedReply]).
-func appAskContextComplete(ctx context.Context, key, model, input string, price factory.AfiPrice, maxTokens int) (string, string, float64, error) {
+func appAskContextComplete(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error) {
 	ctx = afiAskContextEffort(ctx)
 	price.Prompt = max(price.Prompt, price.Input)
-	return factoryQuotedReply(ctx, key, model, "afi_ask_context", appAskContextSystem, input, maxTokens, price,
+	return factoryQuotedReply(ctx, key, model, "afi_ask_context", appAskContextSystem, input, factory.AfiAskContextMaxTokens, price,
 		func(req *ai.Request) error {
 			req.ResponseFormat = &ai.ResponseFormat{Type: "json_object"}
 			return nil

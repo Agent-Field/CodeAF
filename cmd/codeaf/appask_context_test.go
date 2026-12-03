@@ -19,7 +19,6 @@ type askContextModel struct {
 	mu     sync.Mutex
 	inputs []string
 	quotes []factory.AfiPrice
-	caps   []int
 }
 
 func (m *askContextModel) install(b *appBackend) {
@@ -27,11 +26,10 @@ func (m *askContextModel) install(b *appBackend) {
 	b.askContextPrice = func(context.Context, string, string) (factory.AfiPrice, error) {
 		return factory.AfiPrice{Prompt: 0.2, Input: 0.2, Completion: 0.8}, nil
 	}
-	b.askContextRun = func(_ context.Context, key, model, input string, price factory.AfiPrice, maxTokens int) (string, string, float64, error) {
+	b.askContextRun = func(_ context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error) {
 		m.mu.Lock()
 		m.inputs = append(m.inputs, input)
 		m.quotes = append(m.quotes, price)
-		m.caps = append(m.caps, maxTokens)
 		m.mu.Unlock()
 		var in struct {
 			Options []struct{ Label string }
@@ -145,37 +143,6 @@ func TestAppAskContextSummarizesAnInlineCardFromItsText(t *testing.T) {
 	}
 	if inputs := model.calls(); len(inputs) != 1 || !strings.Contains(inputs[0], "Deploy the release now?") {
 		t.Fatalf("the model read %q", inputs)
-	}
-}
-
-// A model that has shown it reasons even when told not to (the live chat-ask
-// summary: deepseek's disable ignored on one provider, remembered for the
-// model) is sent "low" in place of "off", and low thinking ate the whole
-// summary-sized answer. Such a model gets an answer cap with room to think,
-// and the summary's quote is priced for that cap, still under its ceiling.
-func TestAppAskContextLeavesRoomToThinkForAModelThatCannotStop(t *testing.T) {
-	for _, thinks := range []bool{false, true} {
-		b, _, _ := workBackend(t, &fakeConversation{})
-		model := &askContextModel{}
-		model.install(b)
-		b.askContextThinks = func(string) bool { return thinks }
-		if _, err := b.AskContext(appwire.AskContextParams{AskID: "inline:room", Text: "Deploy the release now?"}); err != nil {
-			t.Fatal(err)
-		}
-		want := factory.AfiAskContextMaxTokens
-		if thinks {
-			want = appAskContextThinkingTokens
-		}
-		model.mu.Lock()
-		caps, quote, input := model.caps, model.quotes[0], model.inputs[0]
-		model.mu.Unlock()
-		if len(caps) != 1 || caps[0] != want {
-			t.Fatalf("thinks=%v: answer cap = %v, want %d", thinks, caps, want)
-		}
-		priced := (quote.Prompt*float64(len(input)+len(appAskContextSystem)) + quote.Completion*float64(want)) / 1e6
-		if quote.RunUSD != priced || quote.RunUSD > appAskContextCeilingUSD {
-			t.Fatalf("thinks=%v: quote = $%v, want $%v for that cap, under $%v", thinks, quote.RunUSD, priced, appAskContextCeilingUSD)
-		}
 	}
 }
 
