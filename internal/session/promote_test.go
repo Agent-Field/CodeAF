@@ -15,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,9 +141,31 @@ func TestAForegroundCommandThatRunsOutOfTimeBecomesAJob(t *testing.T) {
 // M1: the background-after clock returns the existing promotion result and
 // roster row promptly, then carries the real exit into the next model boundary.
 func TestTheBackgroundAfterClockKeepsTheCommandAndTheConversationMovesOn(t *testing.T) {
+	// THE COMMAND FINISHES WHEN THE TEST SAYS, NOT WHEN A TIMER DOES. It used to
+	// be `sleep 5` against a two-second clock with a four-second ceiling on the
+	// foreground turn, so the verdict depended on a loaded runner scheduling the
+	// turn's return within two seconds of the clock: the nightly measured 4.77s.
+	// What the contract says is that the turn comes back WHILE THE COMMAND IS
+	// STILL RUNNING, and that is read directly: the command waits for a file the
+	// test creates after the turn has returned, so only the clock can have ended
+	// the foreground wait. The release timer is a backstop for a turn that never
+	// returns, and a return after it fired is a failure.
+	gate := filepath.Join(t.TempDir(), "release")
+	var released atomic.Bool
+	release := func() {
+		if released.CompareAndSwap(false, true) {
+			_ = os.WriteFile(gate, nil, 0o600)
+		}
+	}
+	backstop := time.AfterFunc(20*time.Second, release)
+	defer backstop.Stop()
+	command, err := json.Marshal(map[string]string{"command": "while [ ! -e " + gate + " ]; do sleep 0.05; done; echo late"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	completer := &scriptedCompleter{steps: []step{
 		func(context.Context, []ai.Message) (*ai.Response, error) {
-			return toolResponse("clock-call", "bash", `{"command":"sleep 5; echo late"}`), nil
+			return toolResponse("clock-call", "bash", string(command)), nil
 		},
 		func(context.Context, []ai.Message) (*ai.Response, error) {
 			return textResponse("I moved on while it finishes."), nil
@@ -164,9 +188,14 @@ func TestTheBackgroundAfterClockKeepsTheCommandAndTheConversationMovesOn(t *test
 	job := awaitJob(t, lane, JobRunning)
 	collect(t, turn)
 	elapsed := time.Since(started)
-	if elapsed < 1500*time.Millisecond || elapsed > 4*time.Second {
-		t.Fatalf("the foreground turn returned after %v, want the two-second clock", elapsed)
+	if released.Load() {
+		t.Fatalf("the foreground turn waited for the command (returned after %v), want the two-second clock", elapsed)
 	}
+	if elapsed < 1500*time.Millisecond {
+		t.Fatalf("the foreground turn returned after %v, before the two-second clock", elapsed)
+	}
+	// The turn is back and the command is still running: let it finish.
+	release()
 
 	request := completer.request(1)
 	result := roleText(request, "tool")

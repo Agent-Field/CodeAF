@@ -33,6 +33,10 @@ type accessResource struct {
 	label     string
 	createdBy *acl.Principal
 	createdAt *time.Time
+	// added says when each of its own shares was added and by whom, when the
+	// item kept it ("person:<handle>" keys; a workstream's PeopleAdded), so
+	// its history covers shares, not only grants (C2).
+	added, addedBy map[string]string
 }
 
 // accessRoutes mounts the policy, resources and grants routes.
@@ -81,7 +85,7 @@ func workstreamResource(ws factory.OrgWorkstream) accessResource {
 	}
 	creator := acl.Principal{Kind: "person", ID: ws.CreatedBy}
 	return accessResource{item: workstreamItem(ws), ref: Ref{Kind: kind, ID: ws.ID}, label: ws.Name,
-		createdBy: &creator, createdAt: &ws.CreatedAt}
+		createdBy: &creator, createdAt: &ws.CreatedAt, added: ws.PeopleAdded, addedBy: ws.PeopleAddedBy}
 }
 
 // canvasResource is a canvas seen as a resource, inheriting what its
@@ -107,6 +111,10 @@ func (h *Handler) canvasResource(c factory.OrgCanvas, ws factory.OrgWorkstream, 
 func (h *Handler) resourceItem(row store.Resource, parent factory.OrgWorkstream) Item {
 	it := Item{Kind: row.Kind, ID: row.ID, Parent: row.Parent, Visibility: row.Visibility, registered: true,
 		Owner: factory.WorkstreamOwner{Kind: row.Owner.Kind, ID: row.Owner.ID}, Private: row.Visibility == acl.Private}
+	// A hosted session has its own audience. Its workstream is placement only.
+	if hostedSessionItem(it) {
+		return it
+	}
 	if parent.ID != "" && !parent.Private {
 		it.Shares, it.parentOwner = parent.Shares, parent.Owner
 	}
@@ -264,7 +272,8 @@ func accessResourceWire(res accessResource, v Viewer) api.OrgResource {
 		out.CreatedAt = res.createdAt
 	}
 	// A shared child must not identify a private parent the caller cannot see.
-	if it.Parent.ID != "" && (res.parent == nil || !res.parent.Private || can(v, *res.parent, acl.VerbView)) {
+	parentVisible := res.parent != nil && can(v, *res.parent, acl.VerbView)
+	if it.Parent.ID != "" && (parentVisible || !hostedSessionItem(it) && (res.parent == nil || !res.parent.Private)) {
 		out.Parent = &it.Parent
 	}
 	return out

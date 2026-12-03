@@ -24,12 +24,14 @@ type HostedListResult struct {
 
 // HostedFacts describes the caller's access to a chat on their organization's server.
 type HostedFacts struct {
-	Org     string   `json:"org"`
-	Session string   `json:"session"`
-	Owner   string   `json:"owner,omitempty"`
-	Role    string   `json:"role,omitempty"`
-	Verbs   []string `json:"verbs"`
-	Note    string   `json:"note,omitempty"`
+	Workstream string   `json:"workstream,omitempty"`
+	Org        string   `json:"org"`
+	Session    string   `json:"session"`
+	Owner      string   `json:"owner,omitempty"`
+	OwnerName  string   `json:"owner_name,omitempty"`
+	Role       string   `json:"role,omitempty"`
+	Verbs      []string `json:"verbs"`
+	Note       string   `json:"note,omitempty"`
 }
 
 const (
@@ -99,8 +101,8 @@ type hostedActionRefuser interface {
 
 func hostedActionRefusal(e Engine, name string, raw json.RawMessage) error {
 	switch name {
-	case "agents.open", "agents.entries", "agents.send", "agents.stop", "agents.close",
-		"asks.list", "asks.answer", MethodAnswerSecret:
+	case "agents.open", "agents.entries", "agents.send", "agents.set_model", "agents.stop", "agents.close", "agents.delete", "agents.hosted_files",
+		"attachments.add", "attachments.remove", "asks.list", "asks.answer", MethodAnswerSecret:
 		return nil
 	}
 	door, ok := e.(hostedActionRefuser)

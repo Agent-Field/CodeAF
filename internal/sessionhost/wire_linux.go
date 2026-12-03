@@ -13,12 +13,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/coder/websocket"
 )
 
 const (
-	wireReadLimit = 4 << 20
-	childGrace    = 2 * time.Second
+	childGrace = 2 * time.Second
 )
 
 type wireAttach struct {
@@ -210,7 +210,11 @@ func (s *supervisor) startWire(id string, attach *wireAttach) *engineChild {
 	if s.registry.put(row) != nil {
 		return nil
 	}
-	attach.child, err = s.launcher.start(row.UID, folders, engineEnv(s.cfg, folders, s.creds[id]))
+	cfg := s.cfg
+	if row.Model != "" {
+		cfg.Model = row.Model
+	}
+	attach.child, err = s.launcher.start(row.UID, folders, engineEnv(cfg, folders, s.creds[id]))
 	if err != nil {
 		s.log.Warn("could not start the chat connection process", "id", id)
 	}
@@ -250,7 +254,7 @@ func (s *supervisor) finishWire(id string, attach *wireAttach) {
 func bridge(ctx context.Context, conn *websocket.Conn, child *engineChild, window *windowNamed, tap io.Writer) {
 	tunnel := websocket.NetConn(ctx, conn, websocket.MessageBinary)
 	// NetConn clears the library read limit, so restore it before copying.
-	conn.SetReadLimit(wireReadLimit)
+	conn.SetReadLimit(remote.SessionMessageFrameMax)
 	var fromWindow io.Reader = tunnel
 	if window != nil {
 		fromWindow = &windowRenamer{src: tunnel, window: *window}

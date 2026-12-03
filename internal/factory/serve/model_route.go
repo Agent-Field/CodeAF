@@ -22,7 +22,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
-	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
 	"github.com/Agent-Field/codeaf/internal/teams"
@@ -36,11 +35,9 @@ const (
 	hostedChatLimit  = "This chat has reached its spending limit of %s, so it is paused. Start a new chat to carry on."
 	hostedMonthLimit = "You have reached your monthly limit of %s, so this chat is paused. The organization's operator can raise it in Settings."
 	hostedModelBusy  = "This chat is already making as many requests as it may at once. Try again in a moment."
-	hostedOwnKey     = "Your own model key could not be opened on this server, so this chat paused instead of using the organization's."
 	// A provider that refuses a key (401 or 403) is a fact about the key, not a
 	// hiccup: the chat says so once, in a sentence, and is not retried.
 	hostedOrgKeyRefused = "The organization's model access was refused by its provider, so this chat paused. Ask the organization's operator to check the model key."
-	hostedOwnKeyRefused = "Your own model key was refused by its provider, so this chat paused. Replace it or remove it, then send your message again."
 	hostedLimitCheck    = "This chat could not check its limit just now."
 )
 
@@ -59,12 +56,6 @@ type hostedModel struct {
 	inFlight int
 	idle     *time.Timer
 	closing  chan struct{}
-
-	// Only the two metering callbacks set this flag, for the duration of
-	// their synchronous call into modelapi's bank. Receipts keep the original
-	// flag even when a later request has already selected a different key.
-	billingMu sync.Mutex
-	ownCharge bool
 }
 
 type hostedModelRefusal struct {
@@ -106,12 +97,7 @@ func (h *Handler) serveHostedCompletion(w http.ResponseWriter, r *http.Request, 
 	}
 	defer cfg.state.models.release(row.session, entry)
 
-	key, own, err := h.chooseHostedModelKey(row.person)
-	if err != nil {
-		writeHostedModelError(w, http.StatusPaymentRequired, hostedOwnKey)
-		return
-	}
-	call := &hostedModelCall{key: key, own: own}
+	call := &hostedModelCall{key: h.hostedOrgModelKey()}
 	request := r.Clone(context.WithValue(r.Context(), hostedModelCallKey{}, call))
 	request.URL.Path = modelapi.ChatURL("/v1")
 	request.URL.RawPath = ""
@@ -297,28 +283,24 @@ func (h *Handler) hostedKeyLookup() func(person, provider string) (string, bool,
 	return h.hostedKeyFor
 }
 
-func (h *Handler) chooseHostedModelKey(person string) (string, bool, error) {
-	if key, own, err := h.hostedKeyLookup()(person, modelsource.DefaultID); err != nil || own {
-		return key, own, err
-	}
+func (h *Handler) hostedOrgModelKey() string {
 	cfg := h.config.Hosted
 	if key := cfg.state.upstreamKey; key != "" {
-		return key, false, nil
+		return key
 	}
 	if key := h.orgModelKey(); key != "" {
-		return key, false, nil
+		return key
 	}
 	if cfg.ModelUpstream != "" {
-		return "keyless", false, nil
+		return "keyless"
 	}
-	return "", false, nil
+	return ""
 }
 
 type hostedModelCallKey struct{}
 
 type hostedModelCall struct {
 	key      string
-	own      bool
 	called   atomic.Bool
 	rejected atomic.Pointer[string]
 }
@@ -351,7 +333,6 @@ func (h *Handler) openHostedModel(row bearerRow, space factory.OrgWorkstream, ce
 					return nil, errors.New(modelNotAnswer)
 				}
 
-				ctx = entry.withBillingSource(ctx, call.own)
 				call.called.Store(true)
 				answer, err := completer.CompleteWithMessages(ctx, messages, opts...)
 				// THE PROVIDER REFUSING THE KEY IS ANSWERED AS A REFUSAL, NEVER AS A
@@ -362,19 +343,16 @@ func (h *Handler) openHostedModel(row bearerRow, space factory.OrgWorkstream, ce
 				// echo a key); the operator gets one line naming the cause.
 				if status, _ := provider.StatusOf(err); status == http.StatusUnauthorized || status == http.StatusForbidden {
 					message := hostedOrgKeyRefused
-					if call.own {
-						message = hostedOwnKeyRefused
-					}
 					call.rejected.Store(&message)
-					cfg.state.refusals.refused(h.clock(), call.own, row.person, status)
+					cfg.state.refusals.refused(h.clock(), false, row.person, status)
 				} else if err == nil {
-					cfg.state.refusals.accepted(call.own, row.person)
+					cfg.state.refusals.accepted(false, row.person)
 				}
 				return answer, err
 			})
 		},
 		Bank: func(charge modelapi.Charge) {
-			h.postHostedSpend(space, row, entry.ownCharge, charge.CostUSD)
+			h.postHostedSpend(space, row, charge.CostUSD)
 		},
 		Unbilled: func(string) {
 			log.Print("hosted model: one call could not be priced")
@@ -387,24 +365,7 @@ func (h *Handler) openHostedModel(row bearerRow, space factory.OrgWorkstream, ce
 	return entry, nil
 }
 
-func (m *hostedModel) withBillingSource(ctx context.Context, own bool) context.Context {
-	bank := provider.BillingSinkFrom(ctx)
-	receipt := provider.ReconcileSinkFrom(ctx)
-	ctx = provider.WithBilling(ctx, func(bill provider.Billed) {
-		m.billingMu.Lock()
-		defer m.billingMu.Unlock()
-		m.ownCharge = own
-		bank(bill)
-	})
-	return provider.WithReconcile(ctx, func(bill provider.Reconciled) {
-		m.billingMu.Lock()
-		defer m.billingMu.Unlock()
-		m.ownCharge = own
-		receipt(bill)
-	})
-}
-
-func (h *Handler) postHostedSpend(space factory.OrgWorkstream, row bearerRow, own bool, usd float64) {
+func (h *Handler) postHostedSpend(space factory.OrgWorkstream, row bearerRow, usd float64) {
 	if usd == 0 {
 		return
 	}
@@ -413,9 +374,6 @@ func (h *Handler) postHostedSpend(space factory.OrgWorkstream, row bearerRow, ow
 	_, _ = rand.Read(suffix[:])
 	chat := "hosted:" + row.session
 	key := fmt.Sprintf("%s:%d:%x", chat, now.UnixNano(), suffix)
-	if own {
-		chat += ":own"
-	}
 	spend := store.Spend{At: now.Format(time.RFC3339Nano), By: row.person, USD: usd, Chat: chat, Key: key}
 	// A charge approximates who prompted it by recording whoever last put words into the chat through this server.
 	if asker := h.config.Hosted.state.askerOf(row.session); asker != row.person {
@@ -544,7 +502,7 @@ func (w *hostedModelWriter) hostedJSON(p []byte) []byte {
 			}
 		}
 	}
-	if key := w.call.key; key != "" && (key != "keyless" || w.call.own) {
+	if key := w.call.key; key != "" && key != "keyless" {
 		p = scrubHostedModelKey(p, key)
 	}
 	return p

@@ -177,3 +177,18 @@ type CanvasImport struct {
 	Shares      []factory.Share  `json:"shares,omitempty"`
 	Private     bool             `json:"private,omitempty"`
 }
+
+// CanvasCommand is one `canvas` command line run in a workstream for the
+// signed-in person (POST /v1/workstreams/{id}/canvas/command): Args are the
+// words after `canvas`, Input what it reads from stdin, Files the files it
+// names, by plain name, each a text file's words.
+type CanvasCommand struct {
+	Args  []string          `json:"args"`
+	Input string            `json:"input,omitempty"`
+	Files map[string]string `json:"files,omitempty"`
+}
+
+// CanvasCommandAnswer is what the command printed.
+type CanvasCommandAnswer struct {
+	Output string `json:"output"`
+}

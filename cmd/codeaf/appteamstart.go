@@ -122,11 +122,18 @@ func (b *appBackend) CrewStart(ask appwire.CrewCreate) (appwire.CrewStartResult,
 		ClientID: ask.ClientID, Goal: words,
 	}
 	claims := b.startClaims()
+	// THE MARK GOES UP BEFORE THE CLAIM CAN BE READ. A claim becomes visible to
+	// another caller inside create, a moment before create returns; a caller that
+	// reads an intent claim in that moment and finds no mark would call this live
+	// start a lost one and answer "uncertain" where the contract says "busy". We
+	// hold startMu, so no other start of this process touches the mark.
+	b.locked(func() { b.starting = ask.RequestID })
+	defer b.locked(func() { b.starting = "" })
 	made, err := claims.create(claim)
-	if made {
-		// From the claim on, an intent claim of this request is this start.
-		b.locked(func() { b.starting = ask.RequestID })
-		defer b.locked(func() { b.starting = "" })
+	if !made {
+		// The claim is another process's, or the write failed: this start owns
+		// nothing, and the replay below must read the claim as somebody else's.
+		b.locked(func() { b.starting = "" })
 	}
 	if err != nil || !made {
 		b.takeBack(transcript)

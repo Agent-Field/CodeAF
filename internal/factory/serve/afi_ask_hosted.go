@@ -43,7 +43,9 @@ func (h *Handler) readAfiHostedAsk(r *http.Request, v Viewer, id string) (afiAsk
 	if status != http.StatusOK || json.Unmarshal(body, &chat) != nil || chat.State != hostedStateRunning {
 		return afiAskInput{}, errAskContextMissing
 	}
-	ws, _ := hs.dialGuestHost(ctx, chatID, v.Handle)
+	// This read names no window: it sends nothing a person would be credited
+	// with, and its own hello says what it is.
+	ws, _ := hs.dialGuestHost(ctx, chatID, v.Handle, "", "")
 	if ws == nil {
 		return afiAskInput{}, errAskContextProvider
 	}

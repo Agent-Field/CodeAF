@@ -305,7 +305,7 @@ func TestP2_9_HostedListIncludesPolicyWords(t *testing.T) {
 			}
 			var result struct{ Hosting map[string]json.RawMessage }
 			rg.do(t, "abir", http.MethodGet, hostedSessionsPath, -1, nil, http.StatusOK, &result)
-			want := map[string]json.RawMessage{"local_sessions": json.RawMessage(`"` + tc.effective + `"`)}
+			want := map[string]json.RawMessage{"local_sessions": json.RawMessage(`"` + tc.effective + `"`), "workstream_sessions": json.RawMessage(`true`)}
 			if tc.words != "" {
 				want["words"], _ = json.Marshal(tc.words)
 			}

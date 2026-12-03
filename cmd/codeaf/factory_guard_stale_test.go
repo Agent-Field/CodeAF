@@ -256,7 +256,7 @@ func TestGuardOwedAbsoluteMeasuredCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := 7
-	old := verification.Check{Args: []string{"/usr/local/go/bin/go", "test", "./..."}, Command: "/usr/local/go/bin/go test ./...", Cwd: root, Context: make([]string, 8), Exit: &failed, Before: at, After: at, ID: "saved", Source: "old"}
+	old := verification.Check{Args: []string{"/usr/local/go/bin/go", "test", "./..."}, Command: "/usr/local/go/bin/go test ./...", Cwd: root, Context: verification.CheckContext(), Exit: &failed, Before: at, After: at, ID: "saved", Source: "old"}
 	if err := verification.Inherit(file, []verification.Check{old}); err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +273,35 @@ func TestGuardOwedAbsoluteMeasuredCommand(t *testing.T) {
 	run("go test ./...")
 	if err := door.Report(t.Context(), factory.StageResult{Done: true}); err != nil {
 		t.Fatalf("portable rerun did not clear saved absolute failure: %v", err)
+	}
+}
+
+func TestGuardOwedAbsoluteMeasuredCommandContext(t *testing.T) {
+	root, file, run := staleGuardFixture(t)
+	at, err := verification.SnapshotAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOWORK", "off")
+	failed := 7
+	old := verification.Check{Args: []string{"/usr/local/go/bin/go", "test", "./..."}, Command: "/usr/local/go/bin/go test ./...", Cwd: root, Context: verification.CheckContext(), Exit: &failed, Before: at, After: at, ID: "saved", Source: "old"}
+	if err := verification.Inherit(file, []verification.Check{old}); err != nil {
+		t.Fatal(err)
+	}
+	door := &receiptStageDoor{StageDoor: &repairReportDoor{}, file: file, dir: root, requireFresh: true, requireAnyCheck: true}
+	t.Cleanup(door.closeVerification)
+	// A rerun under a different target context must keep the saved failure owed.
+	t.Setenv("GOOS", "darwin")
+	run("go test ./...")
+	if err := door.Report(t.Context(), factory.StageResult{Done: true}); err == nil || !strings.Contains(err.Error(), "'go' 'test' './...'") {
+		t.Fatalf("different GOOS context must keep saved failure owed: %v", err)
+	}
+	// A portable rerun in the matching non-empty context clears it.
+	t.Setenv("GOOS", "linux")
+	run("go test ./...")
+	if err := door.Report(t.Context(), factory.StageResult{Done: true}); err != nil {
+		t.Fatalf("matching context portable rerun did not clear saved absolute failure: %v", err)
 	}
 }
 

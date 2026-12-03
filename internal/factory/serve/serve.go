@@ -537,6 +537,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	// After presence and the documents, so a canvas registers its own
 	// presence kind and the canvas half of the documents' access.
 	h.canvasRoutes()
+	h.workstreamCanvasCommandRoutes()
 	if config.Store != nil {
 		// A team that owns an organization workstream cannot be deleted.
 		h.SetTeamOwnership(config.Store)
@@ -669,6 +670,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.gitPath(r) {
 		h.hostedGit(w, r)
+		return
+	}
+	if h.config.Hosted != nil && h.config.Hosted.state != nil && r.URL.Path == hostedCanvasPath {
+		h.hostedCanvasRequest(w, r)
 		return
 	}
 	if markPreMutation(r) {

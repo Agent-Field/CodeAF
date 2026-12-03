@@ -210,6 +210,59 @@ func TestCanvasRolesAndPrivacy(t *testing.T) {
 	o.do(t, "santosh", "GET", path, -1, nil, 404, nil)
 }
 
+func TestCanvasCommentThreadActivity(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{Title: "Design review", Shares: []factory.Share{{Kind: "person", ID: "mia", Role: "comment"}}}, 201, &cv)
+	id := cv["id"].(string)
+	path := "/v1/canvases/" + id
+	const frame = "f_launch00000a"
+	o.do(t, "santosh", "POST", path+"/ops", -1, ops(`{"t":"put","id":"f_launch00000a","type":"frame","props":{"kind":"board","name":"One"}}`), 200, nil)
+
+	var root, reply struct {
+		ID, By, Frame string
+	}
+	o.do(t, "mia", "POST", path+"/marks", -1, map[string]any{"frame": frame, "shape": map[string]any{"x": 8, "y": 10}, "text": "Please adjust the color."}, 201, &root)
+	post := func(who, action, target, words string, status int, out any) {
+		t.Helper()
+		o.do(t, who, "POST", path+"/marks", -1, map[string]any{"shape": map[string]string{action: target}, "text": words}, status, out)
+	}
+	post("santosh", "reply_to", root.ID, "I will take a look.", 201, &reply)
+	if root.By != "person:mia" || reply.By != "person:santosh" || reply.Frame != frame {
+		t.Fatalf("comment authors and reply frame: root=%+v reply=%+v", root, reply)
+	}
+	post("mia", "reply_to", reply.ID, "Nested reply", 400, nil)
+	post("santosh", "resolve_mark", root.ID, "", 403, nil)
+	post("mia", "resolve_mark", root.ID, "", 201, nil)
+	post("santosh", "reply_to", root.ID, "Late reply", 409, nil)
+
+	checkNotice := func(who, verb, markID, words string) {
+		t.Helper()
+		var feed factory.ActivityFeed
+		o.do(t, who, "GET", "/v1/profile/activity", -1, nil, 200, &feed)
+		var canvasNotices []factory.ActivityNotice
+		for _, n := range feed.Notices {
+			if strings.HasPrefix(n.ID, "canvas/") {
+				canvasNotices = append(canvasNotices, n)
+			}
+		}
+		if len(canvasNotices) != 1 {
+			t.Fatalf("%s: expected only the other person's notice, got %+v", who, canvasNotices)
+		}
+		n := canvasNotices[0]
+		target := factory.ActivityTarget{Kind: "canvas", Object: id, Sub: root.ID}
+		if n.ID != "canvas/"+id+"/"+markID || n.Read || n.Title != "New Canvas "+verb || n.Preview != words || n.Source == "" || n.Target != target {
+			t.Fatalf("%s: incorrect notice %+v", who, n)
+		}
+	}
+	checkNotice("santosh", "comment", root.ID, "Please adjust the color.")
+	checkNotice("mia", "reply", reply.ID, "I will take a look.")
+	feed, err := o.st.ActivityFeed("abir", 0, "")
+	if err != nil || len(feed.Notices) != 0 {
+		t.Fatalf("unshared canvas reached Abir: %+v %v", feed, err)
+	}
+}
+
 // A CHANGE IS HEARD by those who may view the canvas, with its seq and who
 // wrote it, and by nobody else.
 func TestCanvasEventsReachOnlyItsPeople(t *testing.T) {
@@ -265,6 +318,14 @@ func TestCanvasImportMovesALaptopCanvasInOnce(t *testing.T) {
 	w := o.raw(t, "santosh", "GET", "/v1/canvases/"+first["id"].(string)+"/assets/"+sha, nil)
 	if w.Code != 200 || w.Body.String() != string(img) || w.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("asset: %d %q %s", w.Code, w.Body, w.Header())
+	}
+	// A canvas with no pictures moves too (owner's test, 2026-11-26: the server
+	// sent canvas-core "assets": null and every picture-free move failed).
+	plain := api.CanvasImport{Snapshot: json.RawMessage(`{"id":"cv_laptop000002","meta":{"title":"Invite"},"tokens":[],"members":[],"leases":[],"items":[],"seq":1,"nodes":[]}`), FromLocalID: "cv_laptop000002"}
+	var invite map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases/import", -1, plain, 201, &invite)
+	if invite["title"] != "Invite" {
+		t.Fatalf("a canvas with no pictures: %v", invite)
 	}
 	// Someone else moving their own laptop canvas of the same id gets their own.
 	var abirs map[string]any

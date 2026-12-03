@@ -368,7 +368,13 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sha := r.PathValue("sha")
+	h.writeCanvasAsset(w, r, c, r.PathValue("sha"), canvasActor(v))
+}
+
+// writeCanvasAsset answers one asset's bytes as viewer sees the canvas: a
+// picture try its author has neither shared nor used is not found for anyone
+// else (canvas-core's privacy rule, asked through viewer_asset).
+func (h *Handler) writeCanvasAsset(w http.ResponseWriter, r *http.Request, c factory.OrgCanvas, sha, viewer string) {
 	if !canvasSha.MatchString(sha) {
 		h.fail(w, http.StatusNotFound, "asset not found")
 		return
@@ -378,7 +384,7 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		Path string `json:"path"`
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_asset", "viewer": canvasActor(v), "sha": sha}, &a)) {
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_asset", "viewer": viewer, "sha": sha}, &a)) {
 		return
 	}
 	// The path canvas-core answers is inside this canvas's own folder; one
@@ -395,6 +401,8 @@ func (h *Handler) canvasAsset(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("Content-Type", a.Mime)
 	w.Header().Set("X-Canvas-Asset-Name", a.Name)
+	// What a viewer may fetch depends on whose picture tries are shared, so
+	// the answer is never kept.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
@@ -833,8 +841,14 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	if handsOnly {
 		verb = factory.RoleComment
 	}
-	if !can(v, h.canvasItem(c), verb) {
+	item := h.canvasItem(c)
+	if !can(v, item, verb) {
 		h.refuse(w, http.StatusForbidden, canvasRefusal(verb), "role", "", nil, "")
+		return
+	}
+	hasComments := slices.ContainsFunc(ops, func(op map[string]any) bool { return op["t"] == "mark" })
+	if hasComments && !can(v, item, factory.RoleComment) {
+		h.refuse(w, http.StatusForbidden, canvasRefusal(factory.RoleComment), "role", "", nil, "")
 		return
 	}
 	if v.Handle == "" {
@@ -864,6 +878,9 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	}
 	if !handsOnly {
 		c = h.touchCanvas(c, v)
+	}
+	if hasComments {
+		h.keepCanvasOpComments(c, v, out.Ops)
 	}
 	h.publishCanvasSeq(api.EventCanvasChanged, c, v.Handle, out.Seq)
 	h.dropRemovedNodes(r.Context(), c.ID, before)
@@ -951,13 +968,17 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if strings.TrimSpace(mark.Text) == "" {
+	if strings.TrimSpace(mark.Text) == "" && canvasCommentActionOf(mark.Shape).Resolve == "" {
 		h.fail(w, http.StatusBadRequest, "a comment needs words")
 		return
 	}
 	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "mark": mark})
 	if h.canvasFailed(w, err) {
 		return
+	}
+	var saved canvasCommentNotice
+	if json.Unmarshal(raw, &saved) == nil {
+		h.keepCanvasComments(c, v, []canvasCommentNotice{saved})
 	}
 	h.publishCanvasSeq(api.EventCanvasChanged, c, v.Handle, 0)
 	h.write(w, http.StatusCreated, raw)
@@ -1069,7 +1090,9 @@ func (h *Handler) importCanvas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.FromLocal = from
-	var assets []map[string]any
+	// Never null: canvas-core reads "assets" as a list, and a canvas with no
+	// pictures (most of them) was refused as "bad JSON … expected a sequence".
+	assets := []map[string]any{}
 	for _, a := range body.Assets {
 		if !canvasSha.MatchString(a.Sha) || len(a.Data) > canvasAssetMost {
 			h.fail(w, http.StatusBadRequest, "each asset is its sha256 and at most 25 MB of bytes")

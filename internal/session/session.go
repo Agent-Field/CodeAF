@@ -2634,6 +2634,10 @@ type Config struct {
 	// DOOR. When it is set the belt is `workstream_pages` and nothing else:
 	// the server's agent touches no shell, file or machine.
 	Workstream WorkstreamDoor
+	// HostedCanvases is the read-only door a hosted organization session has
+	// onto the canvases every reader of the session may open
+	// (tools_hosted_canvas.go). Without an address the canvas tool is off the belt.
+	HostedCanvases HostedCanvasAccess
 	// ProjectSourceGuard rechecks the hosted source policy before model dispatch.
 	ProjectSourceGuard func(context.Context) error
 	// WebLeashWords, on a server workstream agent, are the words of this run

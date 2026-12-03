@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
@@ -13,13 +14,12 @@ import (
 )
 
 // A REPOSITORY'S SPEND IS PLACED ON THE DAY ITS RUN STARTED, in the factory's
-// own zone, and a caller sees only the repositories they can read. Job 2
+// own zone. Job 2
 // started at 23:30 on 30 September in the factory's zone, which is already
 // 1 October in UTC: it is September's. Job 4 never ran, so its chat's spend is
 // placed on the day it was created. A job that spent nothing is not counted.
-func TestSpendByRepoPlacesEachJobOnItsRunsStartDayForWhatTheCallerCanSee(t *testing.T) {
-	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"priya": {"acme/api": true}})
-	priya := signViewer(t, h, g, clock, "priya")
+func TestSpendByRepoPlacesEachJobOnItsRunsStartDay(t *testing.T) {
+	h, _, _ := visibilityFloor(t, nil)
 	zone, err := time.LoadLocation("America/Chicago")
 	if err != nil {
 		t.Skipf("no zone database: %v", err)
@@ -57,10 +57,6 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDayForWhatTheCallerCanSee(t *test
 	if got := read("floor-secret", october, 200); !reflect.DeepEqual(got, want) {
 		t.Fatalf("owner's October = %+v, want %+v", got, want)
 	}
-	want = api.SpendByRepo{From: "2026-10-01", To: "2026-10-31", TimeZone: "America/Chicago", TotalUSD: 1.375, Repos: []api.RepoSpend{{Repo: "acme/api", SpentUSD: 1.375, Jobs: 2}}}
-	if got := read(priya, october, 200); !reflect.DeepEqual(got, want) {
-		t.Fatalf("priya's October = %+v, want %+v", got, want)
-	}
 	want = api.SpendByRepo{From: "2026-09-01", To: "2026-09-30", TimeZone: "America/Chicago", TotalUSD: 2, Repos: []api.RepoSpend{{Repo: "acme/api", SpentUSD: 2, Jobs: 1}}}
 	if got := read("floor-secret", "?from=2026-09-01&to=2026-09-30", 200); !reflect.DeepEqual(got, want) {
 		t.Fatalf("September = %+v, want %+v", got, want)
@@ -94,8 +90,8 @@ func TestSpendByRepoPlacesEachJobOnItsRunsStartDayForWhatTheCallerCanSee(t *test
 
 // A PERSONAL JOB ON A FOLDER ON THIS COMPUTER IS SPEND LIKE ANY OTHER: its
 // receipt counts in the repository and the model split under the folder's
-// name, never its absolute path, and a viewer who cannot see the folder's job
-// sees neither its dollars nor its name.
+// name, never its absolute path. In an organization both reports are the
+// admin's, so a member is refused before any dollars or names are read.
 func TestSpendCountsAFolderJobUnderTheFoldersName(t *testing.T) {
 	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"priya": {"acme/api": true}})
 	priya := signViewer(t, h, g, clock, "priya")
@@ -129,13 +125,54 @@ func TestSpendCountsAFolderJobUnderTheFoldersName(t *testing.T) {
 	if models.UnknownUSD != .5 {
 		t.Fatalf("unknown = %g, want the repo job's unrecorded 0.5", models.UnknownUSD)
 	}
-	repos, models = api.SpendByRepo{}, api.SpendByModel{}
-	body += get(priya, "/v1/spend/repos", &repos)
-	body += get(priya, "/v1/spend/models", &models)
-	if repos.TotalUSD != .5 || len(models.Models) != 0 {
-		t.Fatalf("priya sees the folder job: repos %+v models %+v", repos, models)
+	for _, path := range []string{"/v1/spend/repos", "/v1/spend/models"} {
+		w := identityRequest(h, "GET", path+"?from=2026-10-01&to=2026-10-31", "", priya, nil)
+		if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "compass") {
+			t.Fatalf("priya's GET %s = %d, want 403 and no folder name: %s", path, w.Code, w.Body)
+		}
+		body += w.Body.String()
 	}
 	if strings.Contains(body, "/home/") {
 		t.Fatalf("spend answered a folder's path: %s", body)
 	}
+}
+
+func TestOrganizationSpendReportsRequireAdmin(t *testing.T) {
+	// Even permission to every repository does not grant access to organization reports.
+	h, clock, g := visibilityFloor(t, map[string]map[string]bool{"priya": {"acme/api": true, "acme/web": true}})
+	priya := signViewer(t, h, g, clock, "priya")
+	h.seam.Load = func() (factory.Snapshot, error) {
+		return factory.Snapshot{}, nil
+	}
+	for _, path := range []string{"/v1/spend/models", "/v1/spend/repos"} {
+		t.Run(path, func(t *testing.T) {
+			url := path + "?from=2026-10-01&to=2026-10-31"
+			for _, tc := range []struct {
+				token string
+				want  int
+			}{
+				{"floor-secret", 200},
+				{priya, 403},
+			} {
+				w := identityRequest(h, "GET", url, "", tc.token, nil)
+				if w.Code != tc.want {
+					t.Fatalf("GET %s = %d, want %d: %s", url, w.Code, tc.want, w.Body)
+				}
+			}
+		})
+	}
+}
+
+func TestSignedInAdminControlsOrganizationSpending(t *testing.T) {
+	org := newWSOrg(t, func(seam *factory.Seam) {
+		seam.Load = func() (factory.Snapshot, error) { return factory.Snapshot{}, nil }
+	})
+	query := "?from=2026-10-01&to=2026-10-31"
+	for _, path := range []string{"/v1/spend/models", "/v1/spend/repos"} {
+		org.do(t, "owner", http.MethodGet, path+query, -1, nil, 200, nil)
+		org.do(t, "mia", http.MethodGet, path+query, -1, nil, 403, nil)
+	}
+	defaultBudget := map[string]float64{"default_budget_usd": 20}
+	org.do(t, "mia", http.MethodPatch, "/v1/spending", -1, defaultBudget, 403, nil)
+	org.do(t, "owner", http.MethodPatch, "/v1/spending", -1, defaultBudget, 200, nil)
 }

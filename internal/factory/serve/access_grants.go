@@ -29,9 +29,37 @@ func (h *Handler) listAccessGrants(w http.ResponseWriter, r *http.Request) {
 			Subject: acl.Subject{Kind: data.OwnerKind, ID: data.OwnerID}, Resource: res.ref, Role: p.OwnerRole}, Source: "owner", Live: true},
 	}}
 	if !data.Private || data.Closed {
+		// WHAT COMES FROM ITS SPACE SAYS SO (C4, 2026-11-27): a canvas or chat in
+		// a workstream holds the workstream's shares, owner and grants too, and
+		// listing them as its own let a Share sheet copy them onto it, or try to
+		// take away the workstream's grant from the canvas. They are "inherited",
+		// with the workstream as their resource.
+		fromParent := func(share acl.Share) bool {
+			if res.parent == nil {
+				return false
+			}
+			if p := accessSubject(res.parent.Owner.Kind, res.parent.Owner.ID); p.Kind == share.Kind && p.ID == share.ID && share.Role == v.acc.rules().OwnerRole {
+				return true
+			}
+			return slices.ContainsFunc(res.parent.Shares, func(s factory.Share) bool {
+				sub := accessSubject(s.Kind, s.ID)
+				return sub.Kind == share.Kind && sub.ID == share.ID && s.Role == share.Role
+			})
+		}
 		for _, share := range data.Shares {
-			out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: acl.Grant{ID: "share:" + share.Kind + ":" + share.ID,
-				Subject: acl.Subject{Kind: share.Kind, ID: share.ID}, Resource: res.ref, Role: share.Role}, Source: "share", Live: true})
+			if fromParent(share) {
+				out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: acl.Grant{ID: "inherited:" + share.Kind + ":" + share.ID,
+					Subject: acl.Subject{Kind: share.Kind, ID: share.ID}, Resource: res.item.Parent, Role: share.Role}, Source: "inherited", Live: true})
+				continue
+			}
+			g := acl.Grant{ID: "share:" + share.Kind + ":" + share.ID, Subject: acl.Subject{Kind: share.Kind, ID: share.ID}, Resource: res.ref, Role: share.Role}
+			if at, err := time.Parse(time.RFC3339, res.added[share.Kind+":"+share.ID]); err == nil {
+				g.CreatedAt = at
+				if by := res.addedBy[share.Kind+":"+share.ID]; by != "" {
+					g.GrantedBy = acl.Principal{Kind: "person", ID: by}
+				}
+			}
+			out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: g, Source: "share", Live: true})
 		}
 		for _, g := range data.Grants {
 			if !g.Live(now) {
@@ -40,6 +68,9 @@ func (h *Handler) listAccessGrants(w http.ResponseWriter, r *http.Request) {
 			source := "grant"
 			if g.GrantedBy.Kind == "system" {
 				source = "policy"
+			}
+			if g.Resource != res.ref {
+				source = "inherited"
 			}
 			out.Grants = append(out.Grants, api.GrantTuple{AccessGrant: g, Source: source, Live: true})
 		}
@@ -137,6 +168,7 @@ func (h *Handler) addAccessGrant(w http.ResponseWriter, r *http.Request) {
 	raw.Grants = append(slices.Clone(raw.Grants), g)
 	after := v.acc.policyItem(res.item, raw)
 	h.grantChanged(r, res, v, before, after, "shared")
+	h.keepShareActivity(res, v, g)
 	if g.ExpiresAt != nil {
 		h.scheduleGrantSweep()
 	}

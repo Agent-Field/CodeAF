@@ -24,14 +24,14 @@ func TestATeamReviewHoldsARequestUntilItsReviewerAnswers(t *testing.T) {
 	}
 	by := TaskEventBy{Kind: TaskByPerson, ID: "abir", Name: "Abir"}
 	// Only the reviewer answers.
-	if _, err := AnswerTask(held, asks[0].ID, TeamReviewTake, "", TaskActor{Handle: "priya", Edit: true}, TaskEventBy{Kind: TaskByPerson, ID: "priya"}, Standin{}, newID, now); err == nil {
+	if _, err := AnswerTask(held, asks[0].ID, TeamReviewTake, "", TaskActor{Handle: "priya", Edit: true, Answer: true}, TaskEventBy{Kind: TaskByPerson, ID: "priya"}, Standin{}, newID, now); err == nil {
 		t.Fatal("someone other than the reviewer took the request")
 	}
-	took, err := AnswerTask(held, asks[0].ID, TeamReviewTake, "", TaskActor{Handle: "abir", Edit: true}, by, Standin{}, newID, now)
+	took, err := AnswerTask(held, asks[0].ID, TeamReviewTake, "", TaskActor{Handle: "abir", Edit: true, Answer: true}, by, Standin{}, newID, now)
 	if err != nil || took.Task.State != TaskUpNext {
 		t.Fatalf("taken = %+v, %v", took.Task, err)
 	}
-	declined, err := AnswerTask(held, asks[0].ID, TeamReviewDecline, "", TaskActor{Handle: "abir", Edit: true}, by, Standin{}, newID, now)
+	declined, err := AnswerTask(held, asks[0].ID, TeamReviewDecline, "", TaskActor{Handle: "abir", Edit: true, Answer: true}, by, Standin{}, newID, now)
 	if err != nil || declined.Task.State != TaskWontDo {
 		t.Fatalf("declined = %+v, %v", declined.Task, err)
 	}

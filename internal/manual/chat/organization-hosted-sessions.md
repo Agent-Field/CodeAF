@@ -1,5 +1,14 @@
 # Chats that run on the organization's server
 
+
+## find canvases and use their assets in a hosted session
+
+Ask your session for a canvas by name or paste a WorkAF canvas link. The session can read the canvas outline, an individual frame and its comments, and the available assets. It can save selected assets into its workspace under `canvas-assets/`. The `org_canvas` tool returns links to the material it used.
+
+A session reads a canvas as everyone who can view the session would. It lists and saves the assets the canvas shows. A picture try that its author has not shared or used stays out of the session, including for the author.
+
+The organization checks Canvas access for everyone who can view the session. People who lose access to a source canvas or join the session later need access to that canvas before they can open the session. A session started from a task can bring its linked canvases along in the unsent draft.
+
 ## where does my chat run when I use --org — on the organization's server, not on your computer
 
 `codeaf chat --org https://your-organization` opens a chat that runs on a machine the organization keeps, and shows it in your terminal. The folder it works in, its files, its shell, git and every command it runs are there, not on your computer. Your computer only shows the screen and sends what you type.

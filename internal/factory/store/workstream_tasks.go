@@ -226,7 +226,10 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 	// A transcript authorization must follow a task that changes hands.
 	_, err = w.tx.Exec(`UPDATE resources SET owner_kind=?, owner_id=? WHERE kind=? AND id=?
 		AND (owner_kind<>? OR owner_id<>?)`, t.Owner.Kind, t.Owner.ID, SessionKind, TaskSessionID(t.WS, t.ID), t.Owner.Kind, t.Owner.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	return w.keepTaskNotices(t)
 }
 
 // Delete forgets task id of ws; its thread stays only when the task moves
@@ -254,6 +257,11 @@ func (w TaskWrite) Move(from, to, id string) error {
 	if _, err := w.tx.Exec(`UPDATE task_follows SET ws = ? WHERE ws = ? AND task = ?`, to, from, id); err != nil {
 		return err
 	}
+	if _, err := w.tx.Exec(`UPDATE activity_feed SET body = json_set(body, '$.target.ws', ?)
+		WHERE json_extract(body, '$.target.kind') = 'task'
+		AND json_extract(body, '$.target.ws') = ? AND json_extract(body, '$.target.object') = ?`, to, from, id); err != nil {
+		return err
+	}
 	return deleteResource(w.tx, SessionKind, TaskSessionID(from, id))
 }
 
@@ -265,6 +273,9 @@ func (w TaskWrite) Append(ws string, events ...factory.WorkstreamTaskEvent) erro
 			return err
 		}
 		if _, err := w.tx.Exec(`INSERT INTO task_events (ws, task, id, doc) VALUES (?, ?, ?, ?)`, ws, e.Task, e.ID, string(doc)); err != nil {
+			return err
+		}
+		if err := w.keepTaskEventNotice(ws, e); err != nil {
 			return err
 		}
 	}

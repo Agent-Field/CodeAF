@@ -87,8 +87,34 @@ type Sidecar struct {
 }
 
 // New is a sidecar keeping its canvases under root.
+//
+// The root is kept as its real path: canvas-core names a canvas's manager and
+// an agent's seat by the working directory it reads, which is always the real
+// one, so a root under a symlink (macOS's /var is /private/var) would seat an
+// agent canvas-core then does not recognize.
 func New(bin, root string) *Sidecar {
-	return &Sidecar{Bin: bin, Root: root, turns: map[string]*sync.Mutex{}}
+	return &Sidecar{Bin: bin, Root: realPath(root), turns: map[string]*sync.Mutex{}}
+}
+
+// realPath is path with its symlinks resolved, even when its last folders
+// are not made yet: the deepest one that exists is resolved and the rest
+// kept as they are.
+func realPath(path string) string {
+	if path == "" {
+		return path
+	}
+	path = filepath.Clean(path)
+	rest := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 // turn is canvas id's lock; "" (a create or an import, which make a new

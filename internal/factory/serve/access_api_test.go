@@ -649,3 +649,59 @@ func TestAccessSharedChatHidesPrivateParent(t *testing.T) {
 	}
 	o.do(t, "owner", "GET", accessWorkstreamPath(ws.ID), -1, nil, 404, nil)
 }
+
+// C4 (2026-11-27): a canvas in a workstream lists what reaches it through the
+// workstream as "inherited", with the workstream as its resource, so a Share
+// sheet neither copies those onto the canvas nor tries to remove them there.
+func TestAccessCanvasListsWhatItInheritsAsInherited(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Project"})
+	shares := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+ws.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	o.do(t, "santosh", "POST", accessWorkstreamPath(ws.ID)+"/grants", -1, api.GrantNew{Subject: acl.Subject{Kind: "team", ID: "tm_design"}, Role: "view"}, 201, nil)
+	const canvas = "cv_demo01234567"
+	if _, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all[canvas] = factory.OrgCanvas{ID: canvas, Workstream: ws.ID, Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"},
+			Shares: []factory.Share{{Kind: "person", ID: "mia", Role: "comment"}}}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got api.ResourceGrants
+	o.do(t, "santosh", "GET", "/v1/resources/canvas/"+canvas+"/grants", -1, nil, 200, &got)
+	source := map[string]string{}
+	from := map[string]string{}
+	for _, g := range got.Grants {
+		source[g.Subject.ID], from[g.Subject.ID] = g.Source, g.Resource.ID
+	}
+	if source["mia"] != "share" || from["mia"] != canvas {
+		t.Fatalf("the canvas's own share: %s from %s", source["mia"], from["mia"])
+	}
+	if source["abir"] != "inherited" || from["abir"] != ws.ID {
+		t.Fatalf("the workstream's share: %s from %s", source["abir"], from["abir"])
+	}
+	if source["tm_design"] != "inherited" || from["tm_design"] != ws.ID {
+		t.Fatalf("the workstream's grant: %s from %s", source["tm_design"], from["tm_design"])
+	}
+}
+
+// C2 (2026-11-27): a workstream's shares list when they were added and by whom,
+// so the Share sheet's history covers them, not only grants.
+func TestAccessSharesSayWhenAndWhoAddedThem(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Project"})
+	shares := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+ws.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &shares}, 200, nil)
+	var got api.ResourceGrants
+	o.do(t, "santosh", "GET", accessWorkstreamPath(ws.ID)+"/grants", -1, nil, 200, &got)
+	for _, g := range got.Grants {
+		if g.Subject.ID != "abir" {
+			continue
+		}
+		if g.Source != "share" || g.CreatedAt.IsZero() || g.GrantedBy.ID != "santosh" {
+			t.Fatalf("abir's share: source %s, created %v, by %+v", g.Source, g.CreatedAt, g.GrantedBy)
+		}
+		return
+	}
+	t.Fatalf("no row for abir: %+v", got.Grants)
+}

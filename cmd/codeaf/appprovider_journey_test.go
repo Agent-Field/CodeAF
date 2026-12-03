@@ -153,6 +153,14 @@ func TestAppWireCustomStorageFailureCanRetryWithoutDuplicate(t *testing.T) {
 	var check appwire.KeyCheck
 	w.must("keys.check", params, &check)
 	params["connection"] = check.Connection
+	// THE PROFILE FILE IS WRITTEN BY THE START-UP WARM-UP, which the hello starts
+	// in the background (appBackend.Warm settles the day limit, and settling
+	// writes config.json). The rename below needs that file, so the test settles
+	// it itself rather than racing the goroutine; settling is idempotent and
+	// holds the same lock Warm does, so whichever runs second finds it done.
+	if err := b.settleDayLimit(); err != nil {
+		t.Fatal(err)
+	}
 	// A directory at the profile file makes the real profile writer fail.
 	path := filepath.Join(profile, "config.json")
 	if err := os.Rename(path, path+".backup"); err != nil {

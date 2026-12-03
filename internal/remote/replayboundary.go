@@ -35,8 +35,12 @@ func (a *Agent) ReplayCovers(ev session.Event) bool {
 // Keep announcing before the first token. The predicate reads identity at
 // admission, not at announcement: a hidden tab may receive it after completion.
 func (c *Client) followStream(id uint64, said string) {
-	s := c.stream(id)
-	c.follows(Following{Said: said, Events: s.events(), Covered: c.streamCovered(s)})
+	c.followTurn(Turn{Stream: id, Said: said})
+}
+
+func (c *Client) followTurn(turn Turn) {
+	s := c.stream(turn.Stream)
+	c.follows(Following{Said: turn.Said, From: turn.From, ClientID: turn.ClientID, Attachments: turn.Attachments, Events: s.events(), Covered: c.streamCovered(s)})
 }
 
 // ReplayCoversStream also supplies ownership for locally queued follow-ups,

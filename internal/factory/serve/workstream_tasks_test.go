@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -303,5 +304,39 @@ func TestTaskJobNamesTheJobThatDoesIt(t *testing.T) {
 	}
 	if n := taskJob(factory.WorkstreamTask{ID: "tk_b"}); n != 0 {
 		t.Fatalf("a task no job does names job %d", n)
+	}
+}
+
+// "CAN COMMENT" COMMENTS (owner, 2026-11-26: Cat had Can comment and every
+// comment was refused with "only … for edit can change this workstream"). The
+// comment verb is enough for a plain comment; any other note still needs Edit,
+// and Can view is refused in words that say what is missing.
+func TestCanCommentPostsAPlainCommentAndNothingMore(t *testing.T) {
+	o, path := taskOrg(t, "comment")
+	// The row says what the role allows, so the app hides the task's Owner and Done by (owner's video, 2026-11-26).
+	var row api.Workstream
+	o.do(t, "abir", "GET", path, -1, nil, 200, &row)
+	if row.MyRole != "comment" || strings.Join(row.MyVerbs, ",") != "view,comment" {
+		t.Fatalf("comment's row: role %q verbs %v", row.MyRole, row.MyVerbs)
+	}
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var said api.WorkstreamTaskEvent
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{"text": "Hi, this is Abir."}, 201, &said)
+	if said.Text != "Hi, this is Abir." {
+		t.Fatalf("comment = %+v", said)
+	}
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{"kind": "offer", "text": "Afi can add this", "offer_for": said.ID}, 403, nil)
+	var after api.WorkstreamTask
+	o.do(t, "abir", "GET", path+"/tasks/"+made.ID, -1, nil, 200, &after)
+	if after.Rev != made.Rev {
+		t.Fatalf("a comment changed the task: rev %d → %d", made.Rev, after.Rev)
+	}
+
+	v, vpath := taskOrg(t, "view")
+	vt := v.task(t, "santosh", vpath, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var refused map[string]any
+	v.do(t, "abir", "POST", vpath+"/tasks/"+vt.ID+"/comment", -1, map[string]string{"text": "Hi"}, 403, &refused)
+	if !strings.Contains(fmt.Sprint(refused), "not comment") {
+		t.Fatalf("view's refusal = %v", refused)
 	}
 }

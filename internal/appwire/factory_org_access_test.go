@@ -39,6 +39,7 @@ func TestOrgAccessMethodsBuildOneFixedRequestEach(t *testing.T) {
 			OrgRequest{Method: http.MethodPost, Path: "/v1/workstreams/ws_1/chats/ch_01M4NDBP10N35T1E290XX087HF/always-off", IfMatch: "3"}},
 		{"factory.org_policy_set", `{` + conn + `,"policy":{"rev":3,"roles":[]}}`,
 			OrgRequest{Method: http.MethodPut, Path: "/v1/org/policy", Body: json.RawMessage(`{"rev":3,"roles":[]}`)}},
+		{"factory.org_resource", `{` + conn + `,"kind":"workstream","id":"ws_1"}`, OrgRequest{Method: http.MethodGet, Path: "/v1/resources/workstream/ws_1"}},
 		{"factory.org_grants", `{` + conn + `,"kind":"chat","id":"ch_x"}`, OrgRequest{Method: http.MethodGet, Path: "/v1/resources/chat/ch_x/grants"}},
 		{"factory.org_grant_add", `{` + conn + `,` + grant + `}`, OrgRequest{Method: http.MethodPost, Path: "/v1/resources/workstream/ws_1/grants",
 			Body: map[string]any{"subject": OrgGrantSubject{Kind: "person", ID: "mia"}, "role": "edit", "expires_at": "2027-01-02T03:04:05Z", "note": "for the launch"}}},
