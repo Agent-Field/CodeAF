@@ -165,7 +165,7 @@ registers with its own Factory service access, so it has a service identity of i
   carries clone, fetch and push. The GitHub API door, `/v1/factory/github/{job}/...`, carries `user`, reads of the job's
   own repository's REST API (`repos/{owner}/{repo}/...`), writes to its pull requests and issues, and the four GraphQL
   operations a job sends (mark ready, resolve a review thread, read review threads, page a thread's comments) for its
-  own repository only; any other GraphQL, every other repository and every other write are refused. A git door call
+  own repository only; any other GraphQL, every other repository and every other write are refused. A fetch or clone through the git door
   is given up after 15 minutes, like a direct clone. The runner holds
   no GitHub token: its clones, fetches, pushes and pull request calls for a job all go through that job's doors with
   the runner's service access.

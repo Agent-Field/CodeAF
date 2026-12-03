@@ -6,6 +6,13 @@ package api
 // and each is recorded where admins and that member can read it
 // ([FactoryGitAuditPath]).
 
+import "time"
+
+// FactoryCloneWait bounds one clone a runner makes, directly or through a
+// job's git door: a large repository takes minutes, and a clone that never
+// ends must still fail its round.
+const FactoryCloneWait = 15 * time.Minute
+
 const (
 	// FactoryGitHubPath is a job's GitHub API door:
 	// {job}/user and {job}/repos/{owner}/{repo}[/…] for the job's own

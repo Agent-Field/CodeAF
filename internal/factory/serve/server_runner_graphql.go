@@ -44,9 +44,10 @@ const (
 // recorded by, the node kind its $id must be ("" when it names the
 // repository in $owner and $repo), and its variables with their JSON kinds.
 type jobGraphQLOp struct {
-	name string
-	node string
-	vars map[string]string
+	query string
+	name  string
+	node  string
+	vars  map[string]string
 }
 
 // jobGraphQLOps are the operations a job sends ([forge.GraphQLMarkReady] and
@@ -97,28 +98,55 @@ func (h *Handler) jobGraphQL(w http.ResponseWriter, r *http.Request, job int) {
 		http.Error(rec, jobGraphQLOtherRepo, http.StatusForbidden)
 		return
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	r.ContentLength = int64(len(body))
+	// GITHUB IS SENT WHAT WAS CHECKED, rebuilt, and no query in the address.
+	checked, err := json.Marshal(map[string]any{"query": op.query, "variables": vars})
+	if err != nil {
+		http.Error(rec, jobGraphQLOnly, http.StatusNotFound)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(checked))
+	r.ContentLength = int64(len(checked))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Del("Content-Encoding")
+	r.URL.RawQuery = ""
 	h.proxyJobAPI(rec, r, "graphql", key)
 }
 
 // parseJobGraphQL reads body as one of [jobGraphQLOps] with exactly its
-// variables, each of its kind.
+// variables, each of its kind. Keys are matched exactly, never without regard
+// to case, and the caller forwards the body this answers, rebuilt from what
+// was checked, never the bytes it was sent.
 func parseJobGraphQL(body []byte) (jobGraphQLOp, map[string]any, bool) {
-	var req struct {
-		Query     string         `json:"query"`
-		Variables map[string]any `json:"variables"`
-	}
+	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	dec.UseNumber()
-	if dec.Decode(&req) != nil || dec.More() {
+	if dec.Decode(&top) != nil || dec.More() {
 		return jobGraphQLOp{}, nil, false
+	}
+	var req struct {
+		Query     string
+		Variables map[string]any
+	}
+	for key, raw := range top {
+		var err error
+		switch key {
+		case "query":
+			err = json.Unmarshal(raw, &req.Query)
+		case "variables":
+			vars := json.NewDecoder(bytes.NewReader(raw))
+			vars.UseNumber()
+			err = vars.Decode(&req.Variables)
+		default:
+			return jobGraphQLOp{}, nil, false
+		}
+		if err != nil {
+			return jobGraphQLOp{}, nil, false
+		}
 	}
 	op, ok := jobGraphQLOps[req.Query]
 	if !ok || len(req.Variables) > len(op.vars) {
 		return jobGraphQLOp{}, nil, false
 	}
+	op.query = req.Query
 	for name, kind := range op.vars {
 		v, present := req.Variables[name]
 		switch kind {

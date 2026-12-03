@@ -20,7 +20,9 @@ import (
 // DOORS. factoryLocalJobs builds a door for each job a worker on this machine
 // holds for a remote factory, and its refetch reads this machine's own GitHub
 // token. That is a person's window's path: it is reached only through
-// factoryConnection.compose, which only the window seams call. This test
+// factoryConnection.compose, which only the window seams
+// (factoryLaunchSeam, factoryAttachedSeam) call, and those have no caller
+// outside tests today. The test reads this platform's build. This test
 // type-checks the program and follows every use of factoryLocalJobs back
 // through the functions that use it: none of them is reached from main or
 // any package-level initialisation, so the server runner, which runs from

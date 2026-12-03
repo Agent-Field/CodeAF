@@ -9,9 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -47,9 +47,8 @@ import (
 // token reaches the child only through its environment: NEVER ON A COMMAND
 // LINE, AND NEVER IN THE WORDS A FAILURE SAYS.
 
-// factoryCloneWait bounds one clone the runner makes: a large repository takes
-// minutes, and a clone that never ends must still fail its round.
-const factoryCloneWait = 15 * time.Minute
+// factoryCloneWait bounds one clone the runner makes ([api.FactoryCloneWait]).
+const factoryCloneWait = api.FactoryCloneWait
 
 // factoryCloneFolder is where full is cloned under the store's root.
 func factoryCloneFolder(root, full string) string {

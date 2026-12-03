@@ -39,7 +39,7 @@ import (
 const (
 	jobAuditLimit    = 500
 	jobAPIRequestCap = 16 << 20
-	jobAPIOnly       = "A job's GitHub API door opens user and its own repository's REST API only."
+	jobAPIOnly       = "A job's GitHub API door opens user, its own repository's REST API and the GraphQL a job sends for it only."
 )
 
 // runnerGitHubAPIHook replaces the GitHub API the job's API door calls, in

@@ -83,7 +83,7 @@ as it does today.
 4. **gh CLI.** If the reasoner shells out to `gh`, replace those calls with
    REST calls to `api_url`. `gh` cannot be pointed at a plain-HTTP API base
    for github.com, so it would fall back to a shared token.
-5. **Time limit.** A call through the git door is given up after 15 minutes,
+5. **Time limit.** A fetch or clone through the git door is given up after 15 minutes,
    the same limit as a direct clone.
 
 ## What the operator sees

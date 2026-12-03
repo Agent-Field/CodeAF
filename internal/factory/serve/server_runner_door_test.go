@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -387,7 +388,7 @@ func TestTheJobGitHubAPIDoorOpensOnlyTheJobsGraphQLOperationsOnItsRepository(t *
 // finishes answering is given up when the door's wait is up, rather than
 // holding the door open for ever.
 func TestTheJobGitDoorGivesUpOnAGitHostPastItsWait(t *testing.T) {
-	if jobGitWait != 15*time.Minute {
+	if jobGitWait != 15*time.Minute || api.FactoryCloneWait != 15*time.Minute {
 		t.Fatalf("the door's wait = %s, want a direct clone's 15m", jobGitWait)
 	}
 	d := newDoorRig(t)
@@ -404,5 +405,35 @@ func TestTheJobGitDoorGivesUpOnAGitHostPastItsWait(t *testing.T) {
 	}
 	if took := time.Since(began); took > 10*time.Second {
 		t.Fatalf("the door took %s past a 200ms wait", took)
+	}
+}
+
+// THE DOOR SENDS GITHUB ONLY WHAT IT CHECKED: a body whose keys differ only
+// in case, or a query in the address, cannot carry another query or another
+// node past the check.
+func TestTheJobGraphQLDoorSendsGitHubOnlyWhatItChecked(t *testing.T) {
+	d := newDoorRig(t)
+	target := api.FactoryGitHubPath + strconv.Itoa(d.held) + "/graphql"
+	evil := "mutation($id:ID!){deleteRef(input:{refId:$id}){clientMutationId}}"
+	for _, body := range []string{
+		`{"query":` + strconv.Quote(evil) + `,"QUERY":` + strconv.Quote(forge.GraphQLMarkReady) + `,"variables":{"id":"PR_api"}}`,
+		`{"query":` + strconv.Quote(forge.GraphQLMarkReady) + `,"variables":{"id":"PR_secret"},"Variables":{"id":"PR_api"}}`,
+		`{"query":` + strconv.Quote(forge.GraphQLMarkReady) + `,"variables":{"id":"PR_secret","ID":"PR_api"}}`,
+	} {
+		_ = d.post(target, testRunnerToken, body)
+	}
+	_ = d.post(target+"?query="+url.QueryEscape(evil), testRunnerToken, gql(forge.GraphQLMarkReady, map[string]any{"id": "PR_api"}))
+	d.mu.Lock()
+	sent := append([]string(nil), d.graphql...)
+	d.mu.Unlock()
+	for _, body := range sent {
+		if strings.Contains(body, "deleteRef") || strings.Contains(body, "PR_secret") {
+			t.Fatalf("GitHub was sent %s", body)
+		}
+	}
+	for _, s := range d.upstream() {
+		if strings.Contains(s, "deleteRef") || strings.Contains(s, "?") {
+			t.Fatalf("GitHub was called at %s", s)
+		}
 	}
 }

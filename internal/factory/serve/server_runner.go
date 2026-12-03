@@ -150,9 +150,9 @@ func (h *Handler) runnerGitTransport() http.RoundTripper {
 	return runnerGitDefaultTransport
 }
 
-// jobGitWait bounds one call through a job's git door: the runner's own
-// limit on a clone (factoryCloneWait), so neither side outlasts the other.
-var jobGitWait = 15 * time.Minute
+// jobGitWait bounds one fetch through a job's git door: a runner's own limit
+// on a clone ([api.FactoryCloneWait]), so neither side outlasts the other.
+var jobGitWait = api.FactoryCloneWait
 
 var runnerGitDefaultTransport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 60 * time.Second, IdleConnTimeout: 90 * time.Second}
 
@@ -281,11 +281,14 @@ func (h *Handler) jobGit(w http.ResponseWriter, r *http.Request) {
 		http.Error(rec, gitHostDenied, http.StatusForbidden)
 		return
 	}
-	// A CALL THROUGH THE DOOR KEEPS A DIRECT CLONE'S TIME LIMIT: a git host
-	// that never finishes answering is given up, not held open for ever.
-	ctx, cancel := context.WithTimeout(r.Context(), jobGitWait)
-	defer cancel()
-	r = r.WithContext(ctx)
+	// A FETCH THROUGH THE DOOR KEEPS A DIRECT CLONE'S TIME LIMIT: a git
+	// host that never finishes answering is given up, not held open for
+	// ever. A push keeps the no limit a direct push has.
+	if call.Class == "fetch" {
+		ctx, cancel := context.WithTimeout(r.Context(), jobGitWait)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	proxyGit(rec, r, target, request, key, h.runnerGitTransport(), func() {})
 }
 
