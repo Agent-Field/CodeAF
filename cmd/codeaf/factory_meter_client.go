@@ -71,15 +71,13 @@ func factoryMeterRole(target string) string {
 	return "worker"
 }
 
-// factoryMeterGrant is the grant a job's step registers: who started the job,
-// its repo and team, its budget, and the node the step goes to.
+// factoryMeterGrant is the grant a job's step registers: whose the job's
+// spend is, its repo and team, its budget, and the node the step goes to. The
+// person is the one the organization's ledger and a phone's day count the job
+// as ([factory.SpendPerson]), so "mine" is the same jobs in the meter.
 func factoryMeterGrant(it factory.Item, step, target string) api.FactoryModelGrant {
-	by := it.Starter
-	if it.StartedBy != nil && strings.TrimSpace(it.StartedBy.By) != "" {
-		by = it.StartedBy.By
-	}
 	node, _, _ := strings.Cut(target, ".")
-	return api.FactoryModelGrant{Job: it.ID, Step: step, Role: factoryMeterRole(target), Repo: it.Repo, StartedBy: by,
+	return api.FactoryModelGrant{Job: it.ID, Step: step, Role: factoryMeterRole(target), Repo: it.Repo, StartedBy: factory.SpendPerson(it),
 		Team: it.Product, Services: []string{factoryMeterService(node), serve.FactoryRunner}, BudgetUSD: max(it.Cap, 0)}
 }
 

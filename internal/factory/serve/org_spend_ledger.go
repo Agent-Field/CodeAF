@@ -195,17 +195,10 @@ func mostFirst(a, b float64, ka, kb string) int {
 }
 
 // jobPerson is whose word a job's spend was made on: its latest start's
-// person, else who started, took or was assigned it. Author is never it.
+// person, else who started, took or was assigned it. Author is never it. The
+// rule is [factory.SpendPerson], which the Factory meter's grant asks too.
 func jobPerson(it factory.Item) string {
-	if it.StartedBy != nil && it.StartedBy.By != "" {
-		return factory.NormalizeHandle(it.StartedBy.By)
-	}
-	for _, who := range []string{it.Starter, it.Taker, it.Assignee} {
-		if who != "" {
-			return factory.NormalizeHandle(who)
-		}
-	}
-	return ""
+	return factory.SpendPerson(it)
 }
 
 // visibleJobTitles are the titles of the jobs the caller may read, by id.
