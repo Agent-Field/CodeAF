@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +24,9 @@ import (
 //     of yours the model left undated ("sign the NDA", "join the sync") or
 //     its needs_you with nothing behind it never fills Needs you;
 //   - the traveler's receipts: a charge with its amount that asks nothing is
-//     filed, though the mail never names the card.
+//     filed, though the mail never names the card;
+//   - the assistant's week: a question on news ("booking confirmed, anything
+//     to do?") sent with needs_you false opens no Ask.
 func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 	rates := triage.Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}
 	replay := func(t *testing.T, name string) eval.Run {
@@ -75,6 +78,14 @@ func TestLiveAnswersKeepTheirFixes(t *testing.T) {
 				if strings.HasPrefix(m, "expense:uber-2 ") {
 					t.Errorf("%s: %s; a receipt that asks nothing is filed", cp.Name, m)
 				}
+			}
+		}
+	})
+	t.Run("ea-news-question.jsonl", func(t *testing.T) {
+		s := eval.Decisions(replay(t, "ea-news-question.jsonl"))
+		for _, cp := range s.Checkpoints {
+			if cp.Name == "d01 morning" && slices.Contains(cp.Extra, "trip:s-o-paulo-2") {
+				t.Errorf("%s: a confirmed booking's question put the trip in Needs you", cp.Name)
 			}
 		}
 	})

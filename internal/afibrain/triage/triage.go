@@ -291,6 +291,10 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("next owner %q is not me, afi or an @handle; cleared", r.Next.Owner))
 		}
 	}
+	if d.Question != "" && !d.NeedsYou {
+		d.Notes = append(d.Notes, fmt.Sprintf("question %q came with needs_you false; cleared", d.Question))
+		d.Question, d.Options, d.Recommended, d.ClosesOn = "", nil, "", nil
+	}
 	if d.Question != "" && len(d.Options) < MinOptions {
 		// An Ask is a choice between ready answers. A question with none,
 		// or with one, is not one, and the needs_you it came with goes
