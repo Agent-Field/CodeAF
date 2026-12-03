@@ -153,6 +153,54 @@ func canvasActor(v Viewer) string {
 	return "person:" + v.Handle
 }
 
+// ── who wrote a mark ──
+//
+// THE SERVER SAYS WHO WROTE A MARK, NEVER THE REQUEST. canvas-core reads a
+// mark's writer from the shape's "by", so a "by" the client sent would sign a
+// pin, a reply or a resolution as anybody, and one that is not a string made
+// the canvas's marks unreadable for everyone. Every route that writes a mark
+// therefore does two things with the caller it authenticated:
+//
+//   - it sends them to canvas-core as the request's own "author" (the same
+//     `person:<handle>` it sends as "actor"), which canvas-core takes the
+//     writer from, and
+//   - it writes that same value over any "by" in the mark's shape, and refuses
+//     a "by" that is not a string, so a canvas-core that still reads the shape
+//     reads the truth too.
+//
+// A shape that carries no "by" is left without one, and a shape that is not
+// an object cannot carry one.
+
+// errCanvasMarkAuthor refuses a mark whose shape carries a "by" that is not a string.
+var errCanvasMarkAuthor = invalidf("a comment's author is set by the server: send no `by`, or send it as text")
+
+// ownCanvasMarkAuthor writes author over the "by" of a mark's decoded shape.
+// changed says the shape was rewritten.
+func ownCanvasMarkAuthor(shape map[string]any, author string) (changed bool, err error) {
+	sent, has := shape["by"]
+	if !has {
+		return false, nil
+	}
+	if _, text := sent.(string); !text {
+		return false, errCanvasMarkAuthor
+	}
+	shape["by"] = author
+	return true, nil
+}
+
+// ownCanvasMarkShape is ownCanvasMarkAuthor for a shape still in its bytes.
+func ownCanvasMarkShape(raw json.RawMessage, author string) (json.RawMessage, error) {
+	var shape map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &shape) != nil || shape == nil {
+		return raw, nil
+	}
+	changed, err := ownCanvasMarkAuthor(shape, author)
+	if err != nil || !changed {
+		return raw, err
+	}
+	return json.Marshal(shape)
+}
+
 // ── who is asking ──
 
 // findCanvas is the canvas the path names when the caller may do verb to it.
@@ -761,6 +809,11 @@ func cleanCanvasOps(raw []json.RawMessage, v Viewer, now time.Time) (ops []map[s
 			if props, ok := op["props"].(map[string]any); ok && t == "put" && op["type"] == "version" {
 				props["by"] = me
 			}
+			if shape, ok := op["shape"].(map[string]any); ok && t == "mark" {
+				if _, err := ownCanvasMarkAuthor(shape, me); err != nil {
+					return nil, false, invalidf("op %d: %s", i+1, err.Error())
+				}
+			}
 		case "meta":
 			handsOnly = false
 			key, _ := op["key"].(string)
@@ -869,7 +922,12 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	if deletesNodes(ops) {
 		before = h.nodesBeforeRemoval(r.Context(), c.ID)
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}, &out)) {
+	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}
+	if hasComments {
+		// Who wrote the batch's marks, said by the server (ownCanvasMarkAuthor).
+		apply["author"] = canvasActor(v)
+	}
+	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, apply, &out)) {
 		return
 	}
 	if k := out.Conflict; k != nil {
@@ -974,7 +1032,15 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusBadRequest, "a comment needs words")
 		return
 	}
-	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "mark": mark})
+	if v.Handle == "" {
+		h.fail(w, http.StatusForbidden, "sign in to comment on a canvas")
+		return
+	}
+	var err error
+	if mark.Shape, err = ownCanvasMarkShape(mark.Shape, canvasActor(v)); h.workstreamRefused(w, err) {
+		return
+	}
+	raw, err := h.config.Canvas.Raw(r.Context(), c.ID, h.canvasMarkRequest(v, c, mark))
 	if h.canvasFailed(w, err) {
 		return
 	}
@@ -984,6 +1050,13 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publishCanvasSeq(api.EventCanvasChanged, c, v.Handle, 0)
 	h.write(w, http.StatusCreated, raw)
+}
+
+// canvasMarkRequest is the canvas-core request that writes mark on c as v.
+// "author" is who wrote it, from the caller this server authenticated
+// (ownCanvasMarkAuthor).
+func (h *Handler) canvasMarkRequest(v Viewer, c factory.OrgCanvas, mark any) map[string]any {
+	return map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "author": canvasActor(v), "mark": mark}
 }
 
 func (h *Handler) putCanvasAsset(w http.ResponseWriter, r *http.Request) {

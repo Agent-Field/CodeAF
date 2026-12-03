@@ -2860,9 +2860,13 @@ it is, in the one vocabulary the desk's canvas writes. A pin (its spot, `{x, y}`
 "resolved", thread}` closes that thread; its words are the outcome, and it is the one
 mark `factory.org_canvas_mark_create` takes with no words. `{doc: "pending"}` is a request
 to an agent to write, not a comment. Anyone who may add a mark (`comment` and above) may
-reply to or resolve a thread, whoever started it. Who wrote a mark is canvas-core's: `by`
-on the mark, and `shape.by` on a thread and a reply. The server reads these shapes and no
-others. A comment and a reply reach the canvas's other readers' `factory.org_activity` as
+reply to or resolve a thread, whoever started it. Who wrote a mark is said by the
+server, never by the request: it sends the signed-in caller to canvas-core as the
+request's `author` (`person:<handle>`, the value it sends as `actor`), writes that value
+over any `by` a mark's `shape` carried, in `factory.org_canvas_mark_create` and in a
+`mark` op alike, and refuses a `by` that is not text (`bad_params`). A client sends no
+`by`; it reads the writer as `by` on the mark (and `shape.by` on a thread and a reply).
+The server reads these shapes and no others. A comment and a reply reach the canvas's other readers' `factory.org_activity` as
 `New Canvas comment` and `New Canvas reply` with `target: {kind: "canvas", object: <canvas
 id>, sub: <first comment's mark id>}`; a resolution, a request to write and a mark with no
 words are not news. A comment on a picture try its author has not shared or used tells
