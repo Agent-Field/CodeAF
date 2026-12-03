@@ -293,6 +293,29 @@ func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
 	}
 }
 
+// A comment that starts a named agent's paid turn needs Edit, as the estimate
+// it is approved from does: Comment alone adds words and spends nothing.
+func TestCanCommentCannotStartAnAgentTurnFromAComment(t *testing.T) {
+	o, path := taskOrg(t, "comment")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft notes", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	var refused map[string]any
+	o.do(t, "abir", "POST", path+"/tasks/"+made.ID+"/comment", -1, map[string]string{
+		"text": "Tighten this.", "agent_chat": "ch_01J00000000000000000000000", "model": "openai/gpt-5", "approval": "quote",
+	}, 403, &refused)
+	if !strings.Contains(fmt.Sprint(refused), "for edit") {
+		t.Fatalf("comment's agent turn refusal = %v", refused)
+	}
+	var thread struct {
+		Events []api.WorkstreamTaskEvent `json:"events"`
+	}
+	o.do(t, "santosh", "GET", path+"/tasks/"+made.ID, -1, nil, 200, &thread)
+	for _, e := range thread.Events {
+		if e.Text == "Tighten this." {
+			t.Fatalf("the refused comment was kept: %+v", e)
+		}
+	}
+}
+
 // EW7: a task's repository comes from the Factory job that does it, whether
 // the task stands for the job or names it as its doer.
 func TestTaskJobNamesTheJobThatDoesIt(t *testing.T) {

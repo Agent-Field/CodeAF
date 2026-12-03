@@ -1133,12 +1133,14 @@ func (h *Handler) answerJob(w http.ResponseWriter, r *http.Request, n int, t fac
 func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	// A PLAIN COMMENT NEEDS THE COMMENT VERB, NOT EDIT (owner, 2026-11-26: "Can
 	// comment" could not comment). The body is read first to know which it is;
-	// every other kind of note, and an answer to an offer, still needs Edit.
+	// every other kind of note, an answer to an offer, and a comment that
+	// starts a named agent's paid turn still need Edit.
 	var body api.TaskComment
 	if !h.decode(w, r, &body, false) {
 		return
 	}
-	plain := body.Offer == nil && (body.Kind == "" || body.Kind == factory.TaskEventComment)
+	agentTurn := body.AgentChat != "" || body.Model != "" || body.Approval != ""
+	plain := body.Offer == nil && !agentTurn && (body.Kind == "" || body.Kind == factory.TaskEventComment)
 	var ws factory.OrgWorkstream
 	var v wsViewer
 	var ok bool
@@ -1179,7 +1181,7 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 	var turn commentTurn
 	var words string
 	var usd float64
-	if body.AgentChat != "" || body.Model != "" || body.Approval != "" {
+	if agentTurn {
 		if turn, ok = h.checkCommentTurn(w, r, ws, v, body); !ok {
 			return
 		}
