@@ -32,8 +32,11 @@ func When(value string, ref time.Time) (time.Time, bool) {
 		year = nearestYear(day, month, ref)
 	}
 	t := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	if t.Day() != day {
+		return time.Time{}, false // no such day ("31 Feb")
+	}
 	if h, m, ok := clock(v); ok {
-		return t.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute), true
+		return time.Date(year, month, day, h, m, 0, 0, loc), true
 	}
 	return endOfDay(t), true
 }

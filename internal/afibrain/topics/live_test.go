@@ -97,3 +97,20 @@ func TestSlotValuesHoldAbsoluteDays(t *testing.T) {
 		t.Errorf("outbound dated %v", f.ValidTo)
 	}
 }
+
+// A date that does not exist is no date, and a time on a clock-change day
+// is the wall-clock time the slot names.
+func TestWhenRefusesImpossibleDaysAndKeepsTheWallClock(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	ref := time.Date(2026, 3, 1, 9, 0, 0, 0, ny)
+	if at, ok := When("Tue 31 Feb", ref); ok {
+		t.Fatalf("31 Feb read as %v", at)
+	}
+	at, ok := When("Sun 8 Mar 9:40 AM", ref)
+	if !ok || at.Hour() != 9 || at.Minute() != 40 {
+		t.Fatalf("9:40 AM on the change day read as %v", at)
+	}
+}

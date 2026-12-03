@@ -70,3 +70,22 @@ func TestAReplayKeepsThePersonsQuietHours(t *testing.T) {
 		}
 	}
 }
+
+// A slot's local time is read on the person's clock: "1:00 PM" in a start
+// slot ends at 1 PM where the person is, not at 1 PM UTC.
+func TestASlotTimeIsReadOnThePersonsClock(t *testing.T) {
+	g := newRig(t)
+	g.model.answers["Review moved"] = `{"kind":"meeting_prep","importance":1,"topic":{"key":"review-q4","title":"Quarterly review","match":null},
+"facts":[{"slot":"start_at","value":"Mon 23 Nov 1:00 PM","confidence":0.9}],"confidence":0.9}`
+	g.src.push(mail("m-moved", "Review moved", "Now at 1:00 PM.", nil, g.now))
+	g.step()
+	open := g.openThreads()
+	if len(open) != 1 {
+		t.Fatalf("%d threads", len(open))
+	}
+	f, ok := open[0].CurrentFact("start_at")
+	want := time.Date(2026, 11, 23, 13, 0, 0, 0, toronto)
+	if !ok || f.ValidTo == nil || !f.ValidTo.Equal(want) {
+		t.Fatalf("start_at %+v, want it to end at %v", f, want)
+	}
+}

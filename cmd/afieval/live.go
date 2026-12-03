@@ -86,8 +86,11 @@ func (l *liveMeter) Complete(ctx context.Context, req triage.StructuredRequest) 
 			return nil, u, fmt.Errorf("%w: asked %s, served %q", errServedModel, l.model, u.Model)
 		}
 		if err != nil && u.CostUSD <= 0 && attempt == 0 && ctx.Err() == nil {
-			time.Sleep(2 * time.Second)
-			continue
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+				continue
+			}
 		}
 		if err != nil {
 			err = errors.New(redact.Secrets(err.Error()))
