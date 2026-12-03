@@ -336,6 +336,13 @@ func needsYou(it factory.Item) *NeedsYou {
 		ny.Question = needsQuestion(it)
 		ny.Question.Kind = factory.QKindSpendCap
 	}
+	// A JOB WAITING ON ITS STARTER'S GITHUB ACCESS asks the starter alone
+	// ([factory.QKindGitHubAccess]): yes once they added it, no to stop.
+	if it.QKind == factory.QKindGitHubAccess {
+		ny.Question = needsQuestion(it)
+		ny.Question.Kind = factory.QKindGitHubAccess
+		ny.WhoCanAnswer = factory.WhoJobPerson
+	}
 	switch asked {
 	case factory.NeedsApprovePlan:
 		ny.BackTo, _ = factory.PlanSendsBack(it)

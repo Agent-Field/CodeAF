@@ -367,7 +367,8 @@ func (h *Handler) machineOwners(r *http.Request, handle string) []string {
 // after GitHub is one runner under one owner.
 func ownerShown(owners []string, handle string) string {
 	handle = factory.NormalizeHandle(handle)
-	if len(owners) > 0 && slices.Contains(owners, handle) {
+	// The organization's server runner is its own owner, never the viewer's.
+	if handle != factory.ServerRunnerHandle && len(owners) > 0 && slices.Contains(owners, handle) {
 		return owners[0]
 	}
 	return handle

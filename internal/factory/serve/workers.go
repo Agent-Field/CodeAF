@@ -301,6 +301,17 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Name, body.Handle = strings.TrimSpace(body.Name), factory.NormalizeHandle(body.Handle)
+	// THE ORGANIZATION'S SERVER RUNNER attaches with the runner's service
+	// access under its own service identity, whatever handle it sends, and
+	// never with a person's sign-in (server_runner.go).
+	server := h.serverRunnerAttach(r)
+	if server {
+		body.Handle, body.TakesUnassigned = factory.ServerRunnerHandle, nil
+		r.Header.Del(api.WorkerBindSessionHeader)
+	} else if body.Handle == factory.ServerRunnerHandle {
+		h.fail(w, http.StatusForbidden, "only the organization's server runner attaches under that name")
+		return
+	}
 	local := h.attachLocal(r)
 	session, signedIn := h.credential(r)
 	parent := ""
@@ -315,11 +326,11 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if h.mode() == api.FactoryTeam && !local && !h.floorToken(bearer(r)) && (!signedIn || session.profile == nil) {
+	if h.mode() == api.FactoryTeam && !server && !local && !h.floorToken(bearer(r)) && (!signedIn || session.profile == nil) {
 		h.fail(w, http.StatusForbidden, "Sign in with GitHub through an access link")
 		return
 	}
-	if signedIn && session.profile != nil {
+	if !server && signedIn && session.profile != nil {
 		if body.Handle != "" && body.Handle != session.profile.Handle {
 			h.fail(w, http.StatusForbidden, "worker handle must match the signed-in caller")
 			return
@@ -376,7 +387,7 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("slot is one of the runner's slots, 1 to %d", api.MaxRunnerSlots))
 		return
 	}
-	worker := lease.Worker{Machine: body.Machine, ID: "worker_" + id, Handle: body.Handle, TakesUnassigned: body.TakesUnassigned, Slots: body.Slots, Slot: body.Slot}
+	worker := lease.Worker{Machine: body.Machine, ID: "worker_" + id, Handle: body.Handle, TakesUnassigned: body.TakesUnassigned, Slots: body.Slots, Slot: body.Slot, Server: server}
 	// Live reaps expired leases as a side effect (an asleep one past
 	// AsleepCeiling included), sending their jobs back to the queue before
 	// this attach reads what is held.
@@ -397,10 +408,11 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 	if saved := h.workers.machineSlotsLocked(h.mode(), worker); saved > 0 {
 		body.Slots, worker.Slots = saved, saved
 	}
-	newRunner, org := true, false
+	// The server runner is the organization's from the start.
+	newRunner, org := true, server
 	for _, row := range h.workers.credentials {
 		if row.Worker.Handle == worker.Handle && row.Worker.Machine == worker.Machine {
-			newRunner, org = false, row.Org
+			newRunner, org = false, row.Org || server
 			if body.Checkouts == nil {
 				body.Checkouts = row.Checkouts
 			}
@@ -631,6 +643,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		orgCapErr := h.checkOrgMonthlyCap(0)
+		githubAsks := map[int]bool{}
 		pullLooks.Add(1)
 		spendBlocked := false
 		var held lease.Lease
@@ -650,12 +663,17 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 						allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
 					}
 					spendBlocked = spendBlocked || !allowed
-					return allowed
+					// The server runner's own rule comes after the spend gates,
+					// so a job held at a cap is never asked about GitHub.
+					return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
 				})
 				return err
 			})
 		})
 		h.workers.mu.RUnlock()
+		// A member's job the server runner left for want of its starter's
+		// GitHub access asks the starter, now the pull's locks are let go.
+		h.askGitHubAccess(githubAsks)
 		if h.workerSessionRefused(w, err) {
 			return
 		}

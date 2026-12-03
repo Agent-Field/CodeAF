@@ -433,7 +433,7 @@ func WhoCanAnswer(kind string) string {
 // QuestionForm is the question object for a free question or an
 // out-of-attempts ask. Other needs-you kinds have no question object.
 func QuestionForm(it Item) (kind string, options []string, who string) {
-	if it.QKind == QKindSpendStopped || it.QKind == QKindSpendCap {
+	if it.QKind == QKindSpendStopped || it.QKind == QKindSpendCap || it.QKind == QKindGitHubAccess {
 		return AskYesNo, []string{"yes", "no"}, WhoJobPerson
 	}
 	switch QuestionKind(it) {

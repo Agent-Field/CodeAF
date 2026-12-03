@@ -1098,6 +1098,10 @@ var OperatorEnvPins = []string{
 	"CODEAF_FACTORY_RUNNER_MODEL_TOKEN",
 	"CODEAF_FACTORY_SWEAF_MODEL_TOKEN",
 	"CODEAF_FACTORY_PRAF_MODEL_TOKEN",
+	// The organization server the stack's runner joins as its server runner
+	// (cmd/codeaf/factory_server_runner.go), reached with the runner's service
+	// access above: deployment wiring the operator's .env sets, so plumbing.
+	"CODEAF_ORG_RUNNER_URL",
 	"CODEAF_SERVER_KEY",
 	"CODEAF_HOSTED_SESSION_CAP_USD",
 	"CODEAF_HOSTED_HEARTBEAT",

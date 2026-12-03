@@ -698,6 +698,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.hostedGit(w, r)
 		return
 	}
+	// The organization's server runner proves itself with the runner's
+	// service access and has no sign-in (server_runner.go): its registration
+	// and its jobs' git door.
+	if h.jobGitPath(r) {
+		h.jobGit(w, r)
+		return
+	}
+	if h.serverRunnerAttach(r) {
+		defer h.machineEvents()
+		h.attachWorker(w, r)
+		return
+	}
 	if markPreMutation(r) {
 		w.Header().Set(api.PhaseHeader, api.PhasePreMutation)
 	}
