@@ -22,13 +22,18 @@ type SweepResult struct {
 	// Due are open threads whose step of yours, or flagged deadline or
 	// dated step, came due (waiting_you).
 	Due []string `json:"due,omitempty"`
+	// Lapsed are threads waiting on you that nothing typed holds there any
+	// more (a flag whose deadline has passed); they stay open.
+	Lapsed []string `json:"lapsed,omitempty"`
 }
 
 // Sweep runs the clock rules as of now, silently: open threads past their
 // expiry become expired (their Asks close with them); a step of yours, or a
-// flagged thread's deadline, that comes due moves its thread to waiting_you; terminal threads past
-// afibrain.ArchiveAt are archived; unanswered Asks older than StillOpenAfter
-// move into "Still open" once. No message is sent.
+// flagged thread's deadline, that comes due moves its thread to waiting_you,
+// and one that nothing typed holds there any more leaves it (a flag whose
+// deadline has passed); terminal threads past afibrain.ArchiveAt are
+// archived; unanswered Asks older than StillOpenAfter move into "Still
+// open" once. No message is sent.
 func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (SweepResult, error) {
 	var out SweepResult
 	if !scope.Valid() {
@@ -59,7 +64,25 @@ func (s *Service) Sweep(ctx context.Context, scope ab.Scope, now time.Time) (Swe
 	// you once its moment comes (the Lookahead reaches it), whichever open
 	// state the thread waited in.
 	for _, t := range open {
-		if t.State == ab.StateWaitingYou || (t.ExpiresAt != nil && !t.ExpiresAt.After(now)) {
+		if t.ExpiresAt != nil && !t.ExpiresAt.After(now) {
+			continue
+		}
+		if t.State == ab.StateWaitingYou {
+			// Nothing typed holds it on you any more: no open Ask, no
+			// step of yours due, and no deadline ahead or dated step
+			// backing its flag (store.FlagBacked; a passed deadline backs
+			// nothing). The thread stays open until it expires.
+			to := store.DeriveState(t.Kind, t.NeedsYou > 0, t.Next, now)
+			if to == ab.StateWaitingYou || store.FlagBacked(t.Kind, t.DeadlineAt, t.Next, now) {
+				continue
+			}
+			if _, err := s.st.UpdateTopic(ctx, scope, t.ID, t.Rev, func(x *ab.Topic) error {
+				x.State = to
+				return nil
+			}); err != nil {
+				return out, err
+			}
+			out.Lapsed = append(out.Lapsed, t.ID)
 			continue
 		}
 		if store.DeriveState(t.Kind, t.NeedsYou > 0, t.Next, now) != ab.StateWaitingYou {

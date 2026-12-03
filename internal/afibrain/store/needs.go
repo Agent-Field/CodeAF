@@ -17,11 +17,13 @@ func DueNow(kind ab.Kind, next ab.Next, now time.Time) bool {
 }
 
 // FlagBacked reports typed evidence for triage's needs_you as of now: a
-// deadline, or a dated step of yours (an appointment's prep included), on
-// or before the Lookahead. needs_you with neither never needs you.
+// deadline still ahead, or a dated step of yours (an appointment's prep
+// included), on or before the Lookahead. needs_you with neither never
+// needs you. A passed deadline backs nothing (gold, never red, §14.6): the
+// thread can still need you through an open Ask or a step of yours.
 func FlagBacked(kind ab.Kind, deadline *time.Time, next ab.Next, now time.Time) bool {
 	by := Lookahead(kind, now)
-	if deadline != nil && !deadline.After(by) {
+	if deadline != nil && deadline.After(now) && !deadline.After(by) {
 		return true
 	}
 	// Owner "me" rather than YourStep: an appointment's dated step backs

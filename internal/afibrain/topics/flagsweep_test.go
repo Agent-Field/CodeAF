@@ -105,3 +105,38 @@ func TestAFlagAfterAnAnsweredAskStillComesDue(t *testing.T) {
 		t.Fatalf("a flag the answered Ask carried came back: %s, listed %v", st, listed)
 	}
 }
+
+// A deadline backs triage's needs-you flag only while it is ahead: once
+// it has passed (gold, never red, §14.6) a flag with nothing else behind
+// it stops holding the thread on you, and a later flag can't raise it on
+// that deadline. The thread stays open until it expires (§1). An open Ask
+// still holds its thread on you past the deadline.
+func TestAPassedDeadlineStopsBackingTheFlag(t *testing.T) {
+	r := newRig(t)
+	me := ab.ScopePersonal
+	r.now = time.Date(2026, 12, 7, 9, 0, 0, 0, toronto) // Mon
+	due := time.Date(2026, 12, 7, 17, 0, 0, 0, toronto)
+	flagged := r.apply(me, Update{Key: "form:renewal", Kind: ab.KindGeneric, Title: "Permit renewal", At: r.now, NeedsYou: true, Deadline: &due})
+	r.flag(me, flagged.Topic.ID, "m-renewal")
+	asked := r.apply(me, Update{Key: "form:lease", Kind: ab.KindGeneric, Title: "Lease form", At: r.now, NeedsYou: true, Deadline: &due,
+		Question: "Sign online or on paper?", Options: []string{"Online", "On paper"}})
+	if st, listed := r.sweptState(me, flagged.Topic.ID); st != ab.StateWaitingYou || !listed {
+		t.Fatalf("a flag due today is %s, listed %v; want waiting_you in Needs you", st, listed)
+	}
+
+	r.now = time.Date(2026, 12, 7, 18, 0, 0, 0, toronto) // the deadline passed an hour ago
+	if st, listed := r.sweptState(me, flagged.Topic.ID); st == ab.StateWaitingYou || !st.Open() || listed {
+		t.Fatalf("past its deadline the flagged thread is %s, listed %v; want open and off Needs you", st, listed)
+	}
+	again := r.apply(me, Update{Key: "form:renewal", Kind: ab.KindGeneric, At: r.now, NeedsYou: true})
+	r.flag(me, flagged.Topic.ID, "m-renewal-2")
+	if again.Topic.State == ab.StateWaitingYou {
+		t.Fatal("a flag backed only by a passed deadline put the thread back on you")
+	}
+	if st, listed := r.sweptState(me, flagged.Topic.ID); st == ab.StateWaitingYou || listed {
+		t.Fatalf("the sweep raised a flag backed only by a passed deadline: %s, listed %v", st, listed)
+	}
+	if st, listed := r.sweptState(me, asked.Topic.ID); st != ab.StateWaitingYou || !listed {
+		t.Fatalf("an open Ask past its deadline is %s, listed %v; want waiting_you in Needs you", st, listed)
+	}
+}
