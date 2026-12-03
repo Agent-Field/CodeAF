@@ -11,7 +11,7 @@ cmd/codeaf/chat.go:reflectAcrossJobs:CompleteWithMessages	exception: untraced te
 cmd/codeaf/chat.go:repairCraft:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:titleGoal:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:unlockedWhileThinking.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
-cmd/codeaf/factory_afi.go:factoryAfiCompleteAs:CompleteWithinQuote	owner: Afi brief (store Afi quote reservation and settlement) and Afi proposed moves (store.ReserveOrganizeSuggest -> store.SettleOrganizeSuggest), with Factory usage accounting via factoryAIAccounting
+cmd/codeaf/factory_afi.go:factoryQuotedComplete:CompleteWithinQuote	owner: Afi brief (store Afi quote reservation and settlement), Afi proposed moves (store.ReserveOrganizeSuggest -> store.SettleOrganizeSuggest) and the organization's learning run (its approved quote and cap, SpentUSD on the run), with Factory usage accounting via factoryAIAccounting
 cmd/codeaf/factory_afi_planning.go:factoryAfiPlanning:CompleteQuotedText	owner: Private planning reservation and settlement (store.ReserveAfiPlanning -> store.SettleAfiPlanning)
 cmd/codeaf/factory_judge.go:factoryAICall:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_scout.go:factoryScoutChat:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
