@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	forge "github.com/Agent-Field/codeaf/internal/praf/github"
 )
 
 // doorRig is an organization whose server runner holds one of abir's jobs,
@@ -23,6 +24,18 @@ type doorRig struct {
 
 	mu   sync.Mutex
 	seen []string
+	// graphql is each GraphQL body GitHub was sent, in order.
+	graphql []string
+}
+
+// doorNodes are the GraphQL nodes the fake GitHub knows: a node id's type
+// and the repository it is in.
+var doorNodes = map[string][2]string{
+	"PR_api":        {"PullRequest", "acme/api"},
+	"PR_secret":     {"PullRequest", "acme/secret"},
+	"THREAD_api":    {"PullRequestReviewThread", "Acme/API"},
+	"THREAD_secret": {"PullRequestReviewThread", "acme/secret"},
+	"ISSUE_api":     {"Issue", "acme/api"},
 }
 
 func newDoorRig(t *testing.T) *doorRig {
@@ -36,6 +49,28 @@ func newDoorRig(t *testing.T) *doorRig {
 		d.mu.Lock()
 		d.seen = append(d.seen, r.Method+" "+r.URL.RequestURI()+" "+pass)
 		d.mu.Unlock()
+		if r.URL.Path == "/graphql" {
+			body, _ := io.ReadAll(r.Body)
+			d.mu.Lock()
+			d.graphql = append(d.graphql, string(body))
+			d.mu.Unlock()
+			var q struct {
+				Query     string
+				Variables map[string]any
+			}
+			_ = json.Unmarshal(body, &q)
+			if strings.Contains(q.Query, "nameWithOwner") {
+				id, _ := q.Variables["id"].(string)
+				node, ok := doorNodes[id]
+				if !ok {
+					_, _ = io.WriteString(w, `{"data":{"node":null}}`)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"node": map[string]any{
+					"__typename": node[0], "repository": map[string]any{"nameWithOwner": node[1]}}}})
+				return
+			}
+		}
 		if r.URL.Path == "/acme/api.git/git-receive-pack" {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -67,6 +102,18 @@ func (d *doorRig) call(method, target, password string) int {
 	if password != "" {
 		r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+password)))
 	}
+	w := httptest.NewRecorder()
+	d.h.ServeHTTP(w, r)
+	return w.Code
+}
+
+// post sends body through a job's door with password as the Basic password,
+// answering the status.
+func (d *doorRig) post(target, password, body string) int {
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	r.RemoteAddr = "192.0.2.9:1234"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+password)))
 	w := httptest.NewRecorder()
 	d.h.ServeHTTP(w, r)
 	return w.Code
@@ -202,7 +249,6 @@ func TestTheJobGitHubAPIDoorOpensUserAndTheJobsRepositoryOnly(t *testing.T) {
 		method, path string
 		code         int
 	}{
-		{"POST", "/graphql", http.StatusNotFound},
 		{"GET", "/repos/acme/secret/pulls", http.StatusForbidden},
 		{"DELETE", "/repos/acme/api/git/refs/heads/main", http.StatusNotFound},
 		{"GET", "/user/repos", http.StatusNotFound},
@@ -227,8 +273,103 @@ func TestTheJobGitHubAPIDoorOpensUserAndTheJobsRepositoryOnly(t *testing.T) {
 		classes = append(classes, c.Door+" "+c.Method+" "+c.Class+" "+strconv.Itoa(c.Status))
 	}
 	want := "api GET user 200|api GET repo 200|api POST pulls 200|api PATCH pulls/:n 200|api GET commits/:sha/check-runs 200|" +
-		"api POST refused 404|api GET pulls 403|api DELETE refused 404|api GET refused 404|" +
+		"api GET pulls 403|api DELETE refused 404|api GET refused 404|" +
 		"api PUT refused 404|api POST refused 404|api PATCH refused 404|api POST refused 404|api POST refused 404"
+	if strings.Join(classes, "|") != want {
+		t.Fatalf("the starter reads %q\nwant %q", strings.Join(classes, "|"), want)
+	}
+}
+
+// gql is a GraphQL request body.
+func gql(query string, vars map[string]any) string {
+	data, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
+	return string(data)
+}
+
+// THE GITHUB API DOOR OPENS THE FOUR GRAPHQL OPERATIONS A JOB SENDS, each held
+// to the job's own repository: the review threads of a pull request named by
+// owner and repo, and marking ready, resolving and paging a thread named by
+// node id, which the door first asks GitHub about with the starter's access.
+// Any other query, mutation or variable is refused before it reaches GitHub,
+// and every call is recorded.
+func TestTheJobGitHubAPIDoorOpensOnlyTheJobsGraphQLOperationsOnItsRepository(t *testing.T) {
+	d := newDoorRig(t)
+	target := api.FactoryGitHubPath + strconv.Itoa(d.held) + "/graphql"
+	threads := map[string]any{"owner": "acme", "repo": "api", "number": 12, "cursor": nil}
+	for _, ok := range []string{
+		gql(forge.GraphQLReviewThreads, threads),
+		gql(forge.GraphQLReviewThreads, map[string]any{"owner": "ACME", "repo": "api", "number": 12, "cursor": "Y3Vy"}),
+		gql(forge.GraphQLMarkReady, map[string]any{"id": "PR_api"}),
+		gql(forge.GraphQLResolveThread, map[string]any{"id": "THREAD_api"}),
+		gql(forge.GraphQLThreadComments, map[string]any{"id": "THREAD_api", "cursor": nil}),
+	} {
+		if code := d.post(target, testRunnerToken, ok); code != 200 {
+			t.Fatalf("%s = %d", ok, code)
+		}
+	}
+	forwarded := len(d.upstream())
+	for _, refused := range []struct {
+		body string
+		code int
+	}{
+		{gql(forge.GraphQLReviewThreads, map[string]any{"owner": "acme", "repo": "secret", "number": 12, "cursor": nil}), http.StatusForbidden},
+		{gql(forge.GraphQLMarkReady, map[string]any{"id": "PR_secret"}), http.StatusForbidden},
+		{gql(forge.GraphQLResolveThread, map[string]any{"id": "THREAD_secret"}), http.StatusForbidden},
+		{gql(forge.GraphQLMarkReady, map[string]any{"id": "THREAD_api"}), http.StatusForbidden},
+		{gql(forge.GraphQLResolveThread, map[string]any{"id": "ISSUE_api"}), http.StatusForbidden},
+		{gql(forge.GraphQLMarkReady, map[string]any{"id": "NOPE"}), http.StatusForbidden},
+		{gql("mutation($id:ID!){deleteRef(input:{refId:$id}){clientMutationId}}", map[string]any{"id": "PR_api"}), http.StatusNotFound},
+		{gql(forge.GraphQLMarkReady+" ", map[string]any{"id": "PR_api"}), http.StatusNotFound},
+		{gql(forge.GraphQLMarkReady, map[string]any{"id": "PR_api", "extra": 1}), http.StatusNotFound},
+		{gql(forge.GraphQLReviewThreads, map[string]any{"owner": "acme", "repo": "api", "number": "12", "cursor": nil}), http.StatusNotFound},
+		{`{"query":` + strconv.Quote(forge.GraphQLMarkReady) + `,"variables":{"id":"PR_api"},"operationName":"x"}`, http.StatusNotFound},
+		{"", http.StatusNotFound},
+	} {
+		if code := d.post(target, testRunnerToken, refused.body); code != refused.code {
+			t.Fatalf("%s = %d, want %d", refused.body, code, refused.code)
+		}
+	}
+	if code := d.call("GET", target, testRunnerToken); code != http.StatusNotFound {
+		t.Fatalf("GET graphql = %d", code)
+	}
+	if code := d.post(target, "", gql(forge.GraphQLMarkReady, map[string]any{"id": "PR_api"})); code != http.StatusUnauthorized {
+		t.Fatalf("no access = %d", code)
+	}
+	// Only node lookups reached GitHub for the refused calls: the five
+	// refused by node id were each looked up once, nothing else was sent.
+	seen := d.upstream()
+	if len(seen) != forwarded+5 {
+		t.Fatalf("GitHub saw %d calls after the allowed ones, want 5 lookups: %q", len(seen)-forwarded, seen[forwarded:])
+	}
+	for _, s := range seen {
+		if s != "POST /graphql gh-abir" {
+			t.Fatalf("GitHub saw %q", s)
+		}
+	}
+	d.mu.Lock()
+	sent := append([]string(nil), d.graphql...)
+	d.mu.Unlock()
+	mutations := 0
+	for _, body := range sent {
+		if strings.Contains(body, "mutation") {
+			mutations++
+		}
+	}
+	if mutations != 2 {
+		t.Fatalf("GitHub was sent %d mutations, want the two allowed: %q", mutations, sent)
+	}
+	var all api.FactoryGitCalls
+	d.do(t, "abir", "GET", api.FactoryGitAuditPath, -1, nil, 200, &all)
+	classes := []string{}
+	for _, c := range all.Calls {
+		classes = append(classes, c.Repo+" "+c.Class+" "+strconv.Itoa(c.Status))
+	}
+	want := "acme/api graphql/reviewThreads 200|acme/api graphql/reviewThreads 200|acme/api graphql/markPullRequestReadyForReview 200|" +
+		"acme/api graphql/resolveReviewThread 200|acme/api graphql/reviewThreadComments 200|" +
+		"acme/api graphql/reviewThreads 403|acme/api graphql/markPullRequestReadyForReview 403|acme/api graphql/resolveReviewThread 403|" +
+		"acme/api graphql/markPullRequestReadyForReview 403|acme/api graphql/resolveReviewThread 403|acme/api graphql/markPullRequestReadyForReview 403|" +
+		"acme/api graphql 404|acme/api graphql 404|acme/api graphql 404|acme/api graphql 404|acme/api graphql 404|acme/api graphql 404|" +
+		"acme/api refused 404"
 	if strings.Join(classes, "|") != want {
 		t.Fatalf("the starter reads %q\nwant %q", strings.Join(classes, "|"), want)
 	}

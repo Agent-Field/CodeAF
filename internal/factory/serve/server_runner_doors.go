@@ -27,8 +27,9 @@ import (
 // /v1/factory/github/{job}/…, for the calls a job makes to publish: who the
 // access belongs to (user), reading its own repository's REST API
 // (repos/{owner}/{repo}/…), and writing its pull requests and issues. It answers with the GitHub access of the member
-// who started the job, like the git door. GraphQL and every other repository
-// are refused: a GraphQL query cannot be held to one repository here.
+// who started the job, like the git door. Every other repository is refused.
+// GRAPHQL OPENS ONLY THE OPERATIONS A JOB SENDS ([jobGraphQLOps]), word for
+// word, each held to the job's own repository (server_runner_graphql.go).
 //
 // EVERY CALL THROUGH EITHER DOOR THAT NAMES A JOB IS RECORDED, refused ones
 // too: the job, its starter, the repository, the door, the method, the kind of
@@ -205,6 +206,11 @@ func jobAuditFor(file string, keep func(api.FactoryGitCall) bool) ([]api.Factory
 func (h *Handler) jobGitHub(w http.ResponseWriter, r *http.Request) {
 	jobPart, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, api.FactoryGitHubPath), "/")
 	job, err := strconv.Atoi(jobPart)
+	if err == nil && job > 0 && strconv.Itoa(job) == jobPart && rest == "graphql" && r.Method == http.MethodPost &&
+		!strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		h.jobGraphQL(w, r, job)
+		return
+	}
 	repo, class, valid := parseJobAPIRequest(r, rest)
 	if err != nil || job <= 0 || strconv.Itoa(job) != jobPart || !valid {
 		h.refuseJobDoor(w, r, job, api.FactoryDoorAPI, jobAPIOnly)
@@ -227,6 +233,11 @@ func (h *Handler) jobGitHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(rec, r.Body, jobAPIRequestCap)
+	h.proxyJobAPI(rec, r, rest, key)
+}
+
+// proxyJobAPI sends r to GitHub's API at rest with key, the starter's access.
+func (h *Handler) proxyJobAPI(rec http.ResponseWriter, r *http.Request, rest, key string) {
 	target := h.runnerGitHubAPI()
 	target.Path = strings.TrimRight(target.Path, "/") + "/" + rest
 	target.RawPath = ""

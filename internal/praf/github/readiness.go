@@ -178,7 +178,7 @@ func (c *client) markPullReady(ctx context.Context, owner, repo string, n int, h
 	if err != nil {
 		return err
 	}
-	payload := map[string]any{"query": "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft headRefOid}}}", "variables": map[string]any{"id": p.NodeID}}
+	payload := map[string]any{"query": GraphQLMarkReady, "variables": map[string]any{"id": p.NodeID}}
 	raw, err = c.request(ctx, http.MethodPost, c.baseURL+"/graphql", headers, payload, 60*time.Second)
 	if err != nil {
 		return fmt.Errorf("ready-for-review outcome uncertain; re-read the PR before retrying: %w", err)
