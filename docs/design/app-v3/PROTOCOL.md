@@ -1890,7 +1890,8 @@ file's name and id so it opens them with `ws_file_read`; the line's `text` stays
 what the person wrote. Files are uploaded first through the workstream's files
 route.
 
-The operator alone reads `factory.org_monthly_cap {connection}` and writes
+The organization's administrators (the operator and every member named an
+administrator) read `factory.org_monthly_cap {connection}`, and the operator alone writes
 `factory.org_monthly_cap_set {connection, limit_usd}` (`GET` and `PUT /v1/org/monthly-cap`).
 They return `{month, limit_usd?, spent_usd, at_limit}`. The month is in UTC. The
 amount is absent until saved, and zero stops new spend. The allowed amount is
@@ -1950,7 +1951,8 @@ the project. An empty list turns off delivery. Selected recipients read
 `{proofs: [{job,title,claims}]}` after checking their current project and
 repository access. The server reads claims from the original job.
 
-`factory.org_myspace_totals` `GET /v1/myspace/totals` answers `{month, limit_usd,
+`factory.org_myspace_totals` `GET /v1/myspace/totals` answers the organization's
+administrators `{month, limit_usd,
 people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing in it
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
@@ -1961,8 +1963,8 @@ removes a person, their space goes to the heir as one private workstream named
 job?, title?}], more?, people: [{person, name?, usd}], jobs: [{job, title?,
 person?, usd}]}`. `kind` is `agent` (a project agent's turn), `chat` (any other
 receipt) or `job` (a Factory job's spend, in the month its ledger places it,
-under the person whose start it ran on). The operator reads everyone's rows
-(`everyone: true`); anyone else, administrators too, only their own. A row from a
+under the person whose start it ran on). The organization's administrators read
+everyone's rows (`everyone: true`); anyone else reads only their own. A row from a
 person's space names neither project, chat nor job; a job the reader cannot see has
 no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
@@ -3490,6 +3492,23 @@ were kept; it is omitted when there is none. The model costs and
 `unknown_usd` add up to `factory.spend_by_repo`'s `total_usd` for the same
 days. A triage read, a scout, and page AI that is not booked on a job are in
 neither total. A factory older than the route answers not found.
+
+Who reads what the whole organization spends is one rule on every such read:
+the organization's administrators, who are the operator and every member named
+an administrator (`role: "admin"` on their row of `factory.people`). It covers
+`factory.spend_by_repo` and `factory.spend_by_model` in an organization,
+`factory.org_myspace_totals`, everyone's rows of `factory.org_spend_ledger`,
+`week_spent_usd`, the reads of `factory.org_monthly_cap` and of the organization's
+limits, and scope `all` of the Factory meter's reads (`GET /v1/factory/spend`,
+`/spend/top`, `/spend/jobs/{job}`). Anyone else is answered `forbidden` with
+`only the organization's administrators read what the whole organization spends`,
+which names no repository, folder, person or amount, or is answered only their own
+rows where the read keeps rows by person (the ledger, the Factory meter). Saving a
+limit, a cap or the policy stays the operator's alone. A window tells whether its
+person is an administrator from data it already has: their own row of
+`factory.people` (`you: true`) says `operator: true` or `role: "admin"`, and the
+reads that keep rows by person say it themselves (`everyone` on the ledger, `scope`
+on the Factory meter).
 
 An engine whose hello carries `factory.pipeline_performance` serves
 `factory.pipeline_performance {factory, from, to}`: each pipeline's record over
@@ -7820,7 +7839,7 @@ and an absent field means unknown.
 - `spend.report_workstream`: `spend.report` cells carry the same
   `workstream`, so a Project breakdown can group cells by it.
 - `factory.week_spent`: `factory.spending` carries `week_spent_usd` for the
-  operator only. It is job spending this UTC week, from Monday, counted the
+  organization's administrators only (on your own computer, for its one operator). It is job spending this UTC week, from Monday, counted the
   same way the weekly limit counts it. The organization keeps a weekly limit
   and per-repository day caps. It has no monthly limit and no per-person caps.
 - `search.message_workstream`: `search.all` message hits from personal chats

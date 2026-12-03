@@ -50,8 +50,8 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out := api.SpendingRead{Spending: saved}
-		// The week's spend is the whole organization's: the operator's only.
-		if h.isOperator(r) {
+		// The week's spend is the whole organization's: its administrators' only (spend_readers.go).
+		if h.readsOrgSpend(r) {
 			if weekly, _, err := h.periodSpent(); err == nil {
 				out.WeekSpentUSD = &weekly
 			}

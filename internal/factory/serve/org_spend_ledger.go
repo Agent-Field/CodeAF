@@ -12,9 +12,10 @@ import (
 )
 
 // orgSpendLedger is GET /v1/org/spend/ledger (D2-S03): the month's spending
-// in the organization by person and by job. The operator reads everyone's
-// rows (as only the operator reads what each person's space spends, see
-// mySpaceTotals); anyone else, administrators too, only their own. It reads
+// in the organization by person and by job. An administrator (the operator
+// or a member named one) reads everyone's rows, by the one rule every
+// organization-wide spend read asks (spend_readers.go); anyone else reads
+// only their own. It reads
 // the same receipts the monthly caps count, and each Factory job's spend in
 // the month its ledger places it.
 func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +32,7 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		start = at.UTC()
 	}
 	end := start.AddDate(0, 1, 0)
-	everyone := h.isOperator(r)
+	everyone := h.readsOrgSpend(r)
 	me := ""
 	if !everyone {
 		who, err := h.callerHandle(r)

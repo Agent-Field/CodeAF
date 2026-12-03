@@ -28,7 +28,7 @@ Everything My space spends is recorded under your name, and is paid with the org
 
 ## What the organization's admin can see of my space — totals only
 
-The operator sees two numbers for each person's space: what it spent this month and how many things it holds. Never a title, a document, a chat or a word of what they say. The operator is not told a private workstream or a private canvas exists either — not even its name.
+The operator, and a member named an administrator, see two numbers for each person's space: what it spent this month and how many things it holds. Never a title, a document, a chat or a word of what they say. Neither is told a private workstream or a private canvas exists either — not even its name.
 
 When the operator removes someone from the organization, everything that person owned, their space included, goes to the person the operator names. Their space arrives as one private workstream called "<name>'s space"; the heir keeps their own My space. That is the only way anyone else reaches it.
 

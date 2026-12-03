@@ -27,10 +27,8 @@ for reference. The Go types are in `internal/factory/api/factory_meter.go`.
 
 ## Who sees what
 
-The organization's operator sees everything; `scope` reads `all`. Everyone
-else, a member named an administrator included, sees only the jobs they
-started; `scope` reads `mine`. The organization's other spending reports keep
-the same rule.
+Admins see everything; `scope` reads `all`. The admins are the organization's
+operator and every member named an administrator. Everyone else sees only the jobs they started; `scope` reads `mine`.
 Someone else's job comes back as 404 "That job has no Factory spend.", the same
 answer as a job with no spend.
 

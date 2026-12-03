@@ -14,9 +14,10 @@ import (
 // dollars as spendRepos, split by the model recorded on each priced call.
 // Spend with no recorded model is unknown_usd. A job from before that record
 // contributes its whole spend there. Nothing is guessed from the job's model
-// or a step's model. An organization reserves this report for its admin.
+// or a step's model. An organization reserves this report for its
+// administrators (spend_readers.go).
 func (h *Handler) spendModels(w http.ResponseWriter, r *http.Request) {
-	if h.mode() == api.FactoryTeam && !h.requireOperator(w, r) {
+	if h.mode() == api.FactoryTeam && !h.requireOrgSpendReader(w, r) {
 		return
 	}
 	if !h.require(w, h.seam.Load != nil) {

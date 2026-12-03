@@ -1853,10 +1853,16 @@ A Personal job on a folder on this computer counts like any other, under the
 folder's own name (its last part), never its path. Two folders with the same
 name share one line.
 
-In an organization, spending by repository and by model is the admin's report.
-Another member who asks for it is refused, even one who can read every
-repository; they still see the cost on each job they can open. A Factory on
-your own computer keeps these reports as they were.
+In an organization, what the whole organization spends is read by its
+administrators: the operator and every member named an administrator. That is spending by repository and by model, Factory spending
+by job, repository, person and team, everyone's rows in the month's spending
+by person, and the organization's own week and month totals. Another member
+who asks for a report of the whole organization is refused, even one who can
+read every repository, and reads `only the organization's administrators read
+what the whole organization spends`. A member still sees the cost on each job
+they can open, the Factory spending of the jobs they started, and their own
+rows of the month. Being named an administrator lets someone read the
+spending; limits and caps are still set only by the operator. A Factory on your own computer keeps these reports as they were.
 
 App job and queue reads show only saved spending. Ledger tags and workspace
 paths can be shared by jobs from different factories, so ledger recovery is
