@@ -113,3 +113,36 @@ func TestOldFyiNewsLeavesMoving(t *testing.T) {
 		t.Fatal("a thread waiting on others left Moving while unread")
 	}
 }
+
+// Across the fall-back (Sun 1 Nov 2026 in Toronto), an offer asked on the
+// Friday before (EDT) and ending the Friday after (EST) is still open on the
+// DST Monday, with the right expiry; its unanswered Ask has aged into Still
+// open, the way every Ask does after a day.
+func TestAnOfferAcrossTheDSTChangeKeepsItsExpiry(t *testing.T) {
+	ctx := context.Background()
+	tz, err := time.LoadLocation("America/Toronto")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	r := newRig(t)
+	me := ab.ScopePersonal
+	r.now = time.Date(2026, 10, 30, 11, 0, 0, 0, tz)
+	ends := time.Date(2026, 11, 6, 23, 59, 0, 0, tz)
+	a := r.apply(me, Update{Key: "offer:kestrel", Kind: ab.KindMoneyOffer, Title: "Kestrel annual plan", At: r.now,
+		Question: "Take the annual plan?", Deadline: &ends, Expires: &ends})
+	r.now = time.Date(2026, 11, 2, 8, 0, 0, 0, tz)
+	if _, err := r.svc.Sweep(ctx, me, r.now); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.st.GetTopic(ctx, me, a.Topic.ID)
+	if got.State != ab.StateWaitingYou || got.ExpiresAt == nil || !got.ExpiresAt.Equal(ends) {
+		t.Fatalf("on the DST Monday the offer is %s, expires %v; want waiting_you until %v", got.State, got.ExpiresAt, ends)
+	}
+	if _, off := got.ExpiresAt.In(tz).Zone(); off != -5*3600 {
+		t.Fatalf("expiry offset %d, want EST", off)
+	}
+	today, _ := r.svc.Today(ctx, me, r.now)
+	if len(today.StillOpen) != 1 || today.StillOpen[0].Ask.TopicID != a.Topic.ID {
+		t.Fatalf("the 69-hour-old Ask is not in Still open: %+v", today.StillOpen)
+	}
+}
