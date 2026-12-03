@@ -2860,7 +2860,12 @@ it is, in the one vocabulary the desk's canvas writes. A pin (its spot, `{x, y}`
 "resolved", thread}` closes that thread; its words are the outcome, and it is the one
 mark `factory.org_canvas_mark_create` takes with no words. `{doc: "pending"}` is a request
 to an agent to write, not a comment. Anyone who may add a mark (`comment` and above) may
-reply to or resolve a thread, whoever started it. Who wrote a mark is said by the
+reply to a thread, whoever started it. Whoever can change the canvas (`edit` and above)
+resolves any thread; someone who may comment and not change it resolves only a thread they
+started, and is refused another's (HTTP 403, reason `role`) in canvas-core's words (`Only
+whoever started this thread, or someone who can change the canvas, can resolve it.`). The server
+says which the caller is to canvas-core (`commenter: true` on the request for a caller
+below `edit`), and canvas-core holds the rule. Who wrote a mark is said by the
 server, never by the request: it sends the signed-in caller to canvas-core as the
 request's `author` (`person:<handle>`, the value it sends as `actor`), writes that value
 over any `by` a mark's `shape` carried, in `factory.org_canvas_mark_create` and in a

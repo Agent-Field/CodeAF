@@ -24,7 +24,11 @@ import (
 // Everything here that reads a comment (the activity notices, a hosted
 // session's reading of a frame) reads it through canvasCommentOf, so there is
 // one reading of a shape. The server adds no rule of its own to a thread:
-// whoever may add a mark may reply or resolve. Who wrote each mark is kept by
+// whoever may add a mark may reply, and canvas-core decides who may resolve
+// (whoever can change the canvas resolves any thread; someone who may only
+// comment resolves the threads they started), which it can only do because
+// the server tells it when the caller may only comment (canvasMarkRequest in
+// canvases.go). Who wrote each mark is kept by
 // canvas-core and said to it by this server from the caller it authenticated,
 // never read from the request (ownCanvasMarkAuthor in canvases.go).
 

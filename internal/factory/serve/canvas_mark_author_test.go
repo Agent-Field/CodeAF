@@ -108,3 +108,32 @@ func TestTheServerSaysWhoWroteACanvasMark(t *testing.T) {
 		t.Fatal("a batch with no mark was sent on with an author")
 	}
 }
+
+// WHO ONLY COMMENTS IS SAID TO CANVAS-CORE. Its rule is that someone who may
+// comment and not change the canvas resolves the threads they started and
+// nobody else's, and it applies it only when the request says "commenter".
+// The server never said it, so anyone with the comment permission could close
+// anyone's thread. It is sent for a caller below edit and left out otherwise.
+func TestACommentersMarkSaysSoToCanvasCore(t *testing.T) {
+	o, canvas, id := scriptedCanvasOrg(t, map[string]string{"viewer_mark": `{"id":"m_saved","frame":"f_1","text":"","shape":{}}`})
+	resolve := map[string]any{"frame": "f_1", "shape": map[string]any{"doc": "resolved", "thread": "m_a"}, "text": ""}
+	for who, commenter := range map[string]bool{"mia": true, "abir": false, "santosh": false} {
+		o.do(t, who, "POST", "/v1/canvases/"+id+"/marks", -1, resolve, 201, nil)
+		asked := canvas.asked("viewer_mark")
+		req := asked[len(asked)-1]
+		if flag, _ := req["commenter"].(bool); flag != commenter {
+			t.Fatalf("%s's mark was sent with commenter %v, want %v", who, req["commenter"], commenter)
+		}
+		if _, has := req["commenter"]; has && !commenter {
+			t.Fatalf("%s can change the canvas and the request still carries commenter", who)
+		}
+	}
+
+	// canvas-core's refusal under that rule reaches the person as a 403 in its own words.
+	refusing := `{"error":{"code":"role","message":"Only whoever started this thread, or someone who can change the canvas, can resolve it."}}`
+	o, _, id = scriptedCanvasOrg(t, map[string]string{"viewer_mark": refusing})
+	w := o.raw(t, "mia", "POST", "/v1/canvases/"+id+"/marks", resolve)
+	if w.Code != 403 || !strings.Contains(errorOf(t, w.Body.Bytes()), "Only whoever started this thread") {
+		t.Fatalf("canvas-core's refusal of a commenter's resolve reached the person as %d %s", w.Code, w.Body)
+	}
+}

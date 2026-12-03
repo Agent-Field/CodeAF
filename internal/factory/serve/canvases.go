@@ -1053,10 +1053,18 @@ func (h *Handler) createCanvasMark(w http.ResponseWriter, r *http.Request) {
 }
 
 // canvasMarkRequest is the canvas-core request that writes mark on c as v.
+//
 // "author" is who wrote it, from the caller this server authenticated
-// (ownCanvasMarkAuthor).
+// (ownCanvasMarkAuthor). "commenter" says the caller may comment on the canvas
+// and not change it: canvas-core then lets them resolve a thread they started
+// and nobody else's, where someone who can change the canvas resolves any. It
+// is left out for a caller who can change the canvas.
 func (h *Handler) canvasMarkRequest(v Viewer, c factory.OrgCanvas, mark any) map[string]any {
-	return map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "author": canvasActor(v), "mark": mark}
+	req := map[string]any{"cmd": "viewer_mark", "viewer": canvasActor(v), "actor": canvasActor(v), "author": canvasActor(v), "mark": mark}
+	if !can(v, h.canvasItem(c), factory.RoleEdit) {
+		req["commenter"] = true
+	}
+	return req
 }
 
 func (h *Handler) putCanvasAsset(w http.ResponseWriter, r *http.Request) {
