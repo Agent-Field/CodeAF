@@ -54,10 +54,8 @@ const planE2ECLIPackage = "github.com/Agent-Field/codeaf/cmd/plandb"
 // time, and the whole point of the ordering is what it decides there.
 func planE2EArmCLI(t *testing.T, place Place) {
 	t.Helper()
-	bin := t.TempDir()
-	out := filepath.Join(bin, "plandb")
-	build := exec.Command("go", "build", "-o", out, planE2ECLIPackage)
-	if output, err := build.CombinedOutput(); err != nil {
+	bin, output, err := planE2EBuiltCLI()
+	if err != nil {
 		t.Skipf("cannot build the real plandb CLI (go build %s: %v)\n%s", planE2ECLIPackage, err, output)
 	}
 	// THE ORDER IS THE TEST: the built binary first, the session's shim
@@ -68,6 +66,38 @@ func planE2EArmCLI(t *testing.T, place Place) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+
 		filepath.Join(place.Dir, "bin")+string(os.PathListSeparator)+
 		os.Getenv("PATH"))
+}
+
+// planE2EBuildDir is where the run builds the real plandb CLI; TestMain names it
+// under the run's own temporary home, so it goes when the run does.
+var planE2EBuildDir string
+
+var planE2EBuild struct {
+	once   sync.Once
+	bin    string
+	output []byte
+	err    error
+}
+
+// planE2EBuiltCLI builds the real plandb CLI once per test binary and answers
+// the directory holding it. Every arm reads the same binary and none writes it.
+func planE2EBuiltCLI() (string, []byte, error) {
+	planE2EBuild.once.Do(func() {
+		dir := planE2EBuildDir
+		if dir == "" {
+			dir, planE2EBuild.err = os.MkdirTemp("", "codeaf-plandb-cli-")
+			if planE2EBuild.err != nil {
+				return
+			}
+		}
+		if planE2EBuild.err = os.MkdirAll(dir, 0o755); planE2EBuild.err != nil {
+			return
+		}
+		build := exec.Command("go", "build", "-o", filepath.Join(dir, "plandb"), planE2ECLIPackage)
+		planE2EBuild.output, planE2EBuild.err = build.CombinedOutput()
+		planE2EBuild.bin = dir
+	})
+	return planE2EBuild.bin, planE2EBuild.output, planE2EBuild.err
 }
 
 // ── the four-lane completer ─────────────────────────────────────────────────

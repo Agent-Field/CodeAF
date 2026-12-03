@@ -35,6 +35,26 @@ const knowledgeSafetyTick = 5 * time.Second
 // moving one batch a second and the timer stops once a look finds nothing new.
 const knowledgeCatchUp = time.Second
 
+// knowledgeClock carries one agent's capture intervals; a zero field is the
+// product's constant.
+type knowledgeClock struct {
+	safety, catchUp time.Duration
+}
+
+func (c knowledgeClock) safetyTick() time.Duration {
+	if c.safety > 0 {
+		return c.safety
+	}
+	return knowledgeSafetyTick
+}
+
+func (c knowledgeClock) catchUpDelay() time.Duration {
+	if c.catchUp > 0 {
+		return c.catchUp
+	}
+	return knowledgeCatchUp
+}
+
 // knowledgeWroteConsentAge is how old the shared consent answer may be for a
 // look a write woke: a turn written just after consent changed elsewhere is
 // captured on the trailing look, a second later, not at the next safety tick.
@@ -139,11 +159,12 @@ func (a *Agent) startKnowledge() {
 		close(j.done)
 		return
 	}
+	clock := a.config.knowledgeClock
 	go func() {
 		defer close(j.done)
-		safety := time.NewTicker(knowledgeSafetyTick)
+		safety := time.NewTicker(clock.safetyTick())
 		defer safety.Stop()
-		catchUpTimer := time.NewTimer(knowledgeCatchUp)
+		catchUpTimer := time.NewTimer(clock.catchUpDelay())
 		catchUpTimer.Stop()
 		defer catchUpTimer.Stop()
 		var catchUp <-chan time.Time
@@ -160,7 +181,7 @@ func (a *Agent) startKnowledge() {
 		}
 		// trail asks for one more look knowledgeCatchUp from now.
 		trail := func() {
-			catchUpTimer.Reset(knowledgeCatchUp)
+			catchUpTimer.Reset(clock.catchUpDelay())
 			catchUp = catchUpTimer.C
 		}
 		// A resumed chat may already have durable lines waiting for capture,
