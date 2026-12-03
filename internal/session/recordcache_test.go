@@ -384,6 +384,24 @@ func TestTheReservationCoversShortLineRecords(t *testing.T) {
 	}
 }
 
+// A CHAT OF SHORT MESSAGES IS KEPT TOO. Every told message carries its
+// RefKey behind a DisplayExtras block, so the estimate must cover that shape
+// for the shortest ordinary lines.
+func TestTheReservationCoversShortMessageChats(t *testing.T) {
+	var journal strings.Builder
+	journal.WriteString(`{"type":"session","version":1,"id":"n1","cwd":"/tmp/lab"}` + "\n")
+	for n := range 300 {
+		journal.WriteString(`{"type":"message","role":"user","content":"question ` + strconv.Itoa(n) + `"}` + "\n")
+		journal.WriteString(`{"type":"message","role":"assistant","content":"answer ` + strconv.Itoa(n) + `"}` + "\n")
+	}
+	path := filepath.Join(t.TempDir(), "chat.jsonl")
+	writeRecord(t, path, journal.String())
+	record := ReadTranscript(path)
+	if estimate, cost := recordReserve(int64(journal.Len())), recordCost(record); estimate < cost {
+		t.Fatalf("reservation %d does not cover measured record %d (%d entries)", estimate, cost, len(record.Entries))
+	}
+}
+
 // READINGS OF ONE UNCHANGED FILE SHARE ONE PARSE.
 func TestTwoReadingsOfOneFileShareOneParse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "node.jsonl")
