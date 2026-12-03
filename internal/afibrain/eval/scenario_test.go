@@ -31,7 +31,7 @@ func TestDotWeekKeepsItsCountsAndEarnsMoney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sc.Signals) != 315 || len(sc.Checks) != 6 || len(sc.Users) != 2 {
+	if len(sc.Signals) != 316 || len(sc.Checks) != 6 || len(sc.Users) != 2 {
 		t.Fatalf("signals %d checks %d users %d", len(sc.Signals), len(sc.Checks), len(sc.Users))
 	}
 	last := sc.Oracles[len(sc.Oracles)-1]

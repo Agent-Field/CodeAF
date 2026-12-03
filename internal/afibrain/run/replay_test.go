@@ -108,7 +108,7 @@ func TestDotWeekGate(t *testing.T) {
 	if !contains(m.Channels, "money") || len(m.Proposed) != 0 {
 		t.Errorf("channels %v proposed %v, want #money made after the yes", m.Channels, m.Proposed)
 	}
-	if m.Signals != 315 || m.Dropped != 280 || m.Pings != 1 || m.SupersededLeaks != 0 || m.RulesLeaks != 0 ||
+	if m.Signals != 316 || m.Dropped != 280 || m.Pings != 1 || m.SupersededLeaks != 0 || m.RulesLeaks != 0 ||
 		m.NoTopicLeaks != 0 || m.RedactLeaks != 0 || m.LintViolations != 0 || m.Nags != 0 || len(m.Failed()) > 0 {
 		t.Fatalf("dot week gate failed: %+v", m.Failed())
 	}
