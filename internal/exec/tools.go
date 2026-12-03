@@ -23,6 +23,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/guard"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/rtk"
 	commandshell "github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/store"
@@ -1485,6 +1486,11 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 	// is refused rather than run (internal/approval's access.go).
 	if rule, hit := approval.CommandChangesAccess(command); hit {
 		return errorf("%s", approval.AccessChangeRefusal(rule))
+	}
+	// Nor does it stop a process it did not start (processgroup's
+	// signalguard.go).
+	if why := processgroup.SignalRefusal(command, executor.AgentMarkers(ctx)); why != "" {
+		return errorf("%s", why)
 	}
 	if _, err := commandshell.Bash(); err != nil {
 		return errorf("%s", err)

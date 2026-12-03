@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
 // WithEnvironment routes conventional scratch/cache variables per seat. This is
@@ -72,3 +74,33 @@ func mergeEnvironment(base, extra []string) []string {
 }
 
 func (s environmentSeat) CheckSettingsWork() error { return CheckSettingsWork(s.Seat) }
+
+// SeatEnvironment is every variable the seat's [WithEnvironment] layers add to
+// a command, outermost first. A name set twice reaches the command with the
+// innermost layer's value, but both entries are listed: an agent built inside
+// another runs with its parent's marker and owns its own as well.
+func SeatEnvironment(seat Seat) []string {
+	var out []string
+	for seat != nil {
+		switch s := seat.(type) {
+		case environmentSeat:
+			out = append(out, s.environment...)
+			seat = s.Seat
+		case fenceSeat:
+			seat = s.Seat
+		case gated:
+			seat = s.Seat
+		default:
+			return out
+		}
+	}
+	return out
+}
+
+// AgentMarkers is what marks the processes a tool loop with no session gate
+// started (the senior-dev delegate, the exec toolbox): the marker entries of
+// its seat and of its own process, which a delegate program was launched with
+// ([processgroup.OwnershipMarkers]).
+func AgentMarkers(ctx context.Context) []string {
+	return processgroup.OwnershipMarkers(append(os.Environ(), SeatEnvironment(For(ctx))...))
+}

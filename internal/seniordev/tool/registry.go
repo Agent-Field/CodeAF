@@ -17,6 +17,8 @@ import (
 	"sync"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
+	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/seniordev/baked"
 	"github.com/Agent-Field/codeaf/internal/seniordev/config"
 	"github.com/Agent-Field/codeaf/internal/seniordev/core"
@@ -410,6 +412,18 @@ func (r *Registry) Execute(ctx context.Context, call steploop.ToolCall) (steploo
 	// who may reach something is refused here (internal/approval's access.go).
 	if rule, hit := approval.ChangesAccess(call.Name, call.Input); hit {
 		return steploop.ToolResult{}, errors.New(approval.AccessChangeRefusal(rule))
+	}
+	// Nor does it stop a process it did not start (processgroup's
+	// signalguard.go): its own are the ones carrying its markers.
+	if call.Name == "bash" {
+		var input struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(call.Input, &input) == nil {
+			if why := processgroup.SignalRefusal(input.Command, executor.AgentMarkers(ctx)); why != "" {
+				return steploop.ToolResult{}, errors.New(why)
+			}
+		}
 	}
 	var result steploop.ToolResult
 	var err error
