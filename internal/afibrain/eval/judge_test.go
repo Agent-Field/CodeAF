@@ -169,17 +169,17 @@ func TestMatchJudgeCountsMissesAndNoiseAgainstTheOracle(t *testing.T) {
 	}
 	m := MatchJudge(JudgeResult{
 		Missed: []string{"The Northwind RFP status", "Your dentist appointment"},
-		Noise:  []string{"The Lumora Cyber Monday offer", "Uber C$23.40 still open"},
+		Noise:  []string{"The Lumora Cyber Monday offer", "Uber C$23.40 still open", "The Air Canada refund"},
 		Wrong:  []string{"Boston trip shows the old 2:57 PM flight"},
 	}, day3)
 	if len(m.Misses) != 1 || m.Misses[0].Key != "rfp:northwind" {
 		t.Fatalf("misses %+v", m.Misses)
 	}
-	if len(m.Noise) != 1 || m.Noise[0].Key != "offer:lumora-cm" {
+	if len(m.Noise) != 2 || m.Noise[0].Key != "offer:lumora-cm" || m.Noise[1].Key != "expense:uber-1129" {
 		t.Fatalf("noise %+v", m.Noise)
 	}
-	if len(m.Disagree) != 1 || m.Disagree[0].Key != "expense:uber-1129" {
-		t.Fatalf("the oracle wants Uber shown: %+v", m.Disagree)
+	if len(m.Disagree) != 1 || m.Disagree[0].Key != "refund:QXZ7KP" {
+		t.Fatalf("the oracle wants the refund shown: %+v", m.Disagree)
 	}
 	if len(m.Wrong) != 1 || m.Wrong[0].Key != "booking:QXZ7KP" {
 		t.Fatalf("wrong %+v", m.Wrong)

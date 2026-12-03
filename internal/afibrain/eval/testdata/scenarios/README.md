@@ -20,8 +20,8 @@ Expected outcomes:
 - 316 signals; 280 are newsletters dropped by rules. (315 until 2 Dec: the Lumora billing receipt on Tue 24 Nov was added. The plan offer is bulk mail, and the rules keep bulk mail only from a sender you know; that receipt is the evidence you pay for the plan, so the offer reaches triage.)
 - In the recorded triage, `close: "resolved"` (with `close_reason`) is the model proposing that a signal finishes its thread: the spec you sent Raj, and each receipt Afi files. An absent `close` means none. The engine disposes: a thread with an open Ask or a next step of yours stays open.
 - 1 ping all week, for the same-day cancellation.
-- The expense threads earn the `money` channel (option C: channels are areas, named from the starter list); Afi asks first and the person says yes on Wednesday evening. Travel has only 1 case, so it gets no channel. The day-3 `check` line still says `collections=["Expenses"]`; it is kept byte-for-byte for the existing harness, and the oracle's `channels: ["money"]` is the truth.
-- On day 3, the open topics are Uber (Still open), the RFP (waiting on @milo/Rhea) and the refund (waiting on Air Canada). The trip, the talk and the offer are folded; the spec and the four filed receipts are resolved.
+- The expense threads earn the `money` channel (option C: channels are areas, named from the starter list). Filed receipts count toward it, but the question needs an open thread of the area to sit on, so Afi asks on Tuesday, when the refund opens, and the person says yes on Wednesday evening. Travel has only 1 case, so it gets no channel. The day-3 `check` line still says `collections=["Expenses"]`; it is kept byte-for-byte for the existing harness, and the oracle's `channels: ["money"]` is the truth.
+- On day 3, the open topics are the RFP (waiting on @milo/Rhea) and the refund (waiting on Air Canada). The trip, the talk and the offer are folded; the spec and the five filed receipts (Uber among them) are resolved.
 
 # Eval extensions (layers A–C, `internal/afibrain/eval`)
 
@@ -86,3 +86,13 @@ A signal's **id** in the eval is its `externalId`. Versions and duplicates share
 | `change` | after `after`, exactly one message announces the change (contains `to`, plus `from` or a change word), and no other message contains `from` |
 
 New user acts: `dismiss` (the person dismisses the thread `topic_key`), and `accept_channel` with `value` = the channel name (the person says yes to Afi's channel proposal).
+
+## Oracle changes
+
+An oracle changes only when it contradicts the scenario's one event truth (the owner's rule: an oracle is never weakened). Each change, with its reason:
+
+| Date | Scenario | Rows | Was | Now | Event-truth reason |
+|---|---|---|---|---|---|
+| 3 Dec | `dot-week.jsonl` (`gen_dot_week.py`) | the Uber receipt (`expense:uber-1129`): its recorded triage, its label, Needs you on Sunday, Still open Tue to Thu, the day-3 state, the `uber filed` and day-3 checks | an Ask "business or personal?", Needs you, then Still open | filed on arrival (resolved), no Ask | AFI-ARCHITECTURE §14.8: a paid confirmation is filed unless typed evidence shows a decision pending. The receipt's body asks nothing, the four earlier receipts were filed with no answer, and no filing policy is stored. |
+| 3 Dec | `dot-week.jsonl` | `channels` on Sunday's two oracles | `["money"]` | `[]` | Follows from the row above: the proposal sat on the open Uber thread. With Uber filed, no open expense thread exists until the refund on Tuesday, and a proposal needs one to carry its question (the engine's `earn` and the simulator agree). |
+| 3 Dec | the simulator's ride receipt (`sim/events.go`, `expense`): every generated ride receipt, the six in `traveler-7d-s108` among them; corpus and regress weeks regenerated | the receipt's recorded triage, label and oracle rows | an Ask "Expense the … ride?" (Expense it / Personal), Needs you until answered | filed on arrival (resolved), no Ask | §14.8 as above: the receipt says only "We charged …", the simulator stores no filing policy, and its people have no answering history to go on. Pinned by `sim.TestAnExpenseWhoseBodyAsksNothingIsFiled`. |

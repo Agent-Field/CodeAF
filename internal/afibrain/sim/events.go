@@ -355,7 +355,9 @@ func expense(g *gen, d, n int) {
 	e.Body = fmt.Sprintf("Thanks for riding. We charged %s on %s.", amt, g.fmtDay(at))
 	e.Slots = []Slot{{Name: "merchant", Value: app.Name, Show: app.Name}, {Name: "amount", Value: amt, Show: amt},
 		{Name: "date", Value: g.fmtDay(at), Show: g.fmtDay(at)}}
-	e.Ask = &Ask{Question: fmt.Sprintf("Expense the %s %s ride?", amt, app.Name), Options: []string{"Expense it", "Personal"}, After: ab.StateResolved}
+	// The receipt asks nothing and no filing policy is stored, so no
+	// decision is pending: it is filed when it arrives (AFI-ARCHITECTURE §14.8).
+	e.Resolves = true
 	e.Expires = &exp
 	g.emit(at, e)
 }
