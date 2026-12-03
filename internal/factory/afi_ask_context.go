@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-const AfiAskContextModel = "deepseek/deepseek-v4.1-flash"
 const AfiAskContextMaxTokens = 700
 
 type AfiAskContext struct {

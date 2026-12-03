@@ -365,11 +365,14 @@ func (h *Handler) summarizeAfiAsk(r *http.Request, v Viewer, id string, input af
 		return out, nil
 	}
 
-	const model = factory.AfiAskContextModel
+	// The summary answers on the model of the brief quote the person
+	// approved (the organization's Afi model, resolved when the quote was
+	// made): no model is named here.
 	q := state.Brief.Quote
+	model := q.Model
 	now := h.clock()
 	key := h.orgModelKey()
-	if q.ID == "" || q.Model != model || q.Overrun != nil || state.AskContextHeldQuote == q.ID || !now.Before(q.ExpiresAt) ||
+	if q.ID == "" || model == "" || q.Overrun != nil || state.AskContextHeldQuote == q.ID || !now.Before(q.ExpiresAt) ||
 		h.config.AfiAskContextRun == nil || h.config.AfiBriefPrice == nil || key == "" {
 		return out, errAfiQuote
 	}

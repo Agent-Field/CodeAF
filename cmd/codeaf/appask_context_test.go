@@ -19,11 +19,20 @@ type askContextModel struct {
 	mu     sync.Mutex
 	inputs []string
 	quotes []factory.AfiPrice
+	priced []string
 }
+
+// askContextRoleModel stands in for the afi role's resolved model: a summary
+// names no model of its own.
+const askContextRoleModel = "sim/afi-pinned"
 
 func (m *askContextModel) install(b *appBackend) {
 	b.askContextKey = func() string { return "sk-test" }
-	b.askContextPrice = func(context.Context, string, string) (factory.AfiPrice, error) {
+	b.askContextModel = func() (string, error) { return askContextRoleModel, nil }
+	b.askContextPrice = func(_ context.Context, _, model string) (factory.AfiPrice, error) {
+		m.mu.Lock()
+		m.priced = append(m.priced, model)
+		m.mu.Unlock()
 		return factory.AfiPrice{Prompt: 0.2, Input: 0.2, Completion: 0.8}, nil
 	}
 	b.askContextRun = func(_ context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error) {
@@ -58,7 +67,7 @@ func (m *askContextModel) install(b *appBackend) {
 			summary["line"] = "The agent needs three settings before it writes the tool."
 		}
 		reply, _ := json.Marshal(summary)
-		return string(reply), factory.AfiAskContextModel, 0.0004, nil
+		return string(reply), model, 0.0004, nil
 	}
 }
 
@@ -100,7 +109,7 @@ func TestAppAskContextSummarizesAnOpenAskOnceAndKeepsIt(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.AskID != ask.ID || out.Line == "" || out.Why == "" || out.Cached || out.CostUSD != 0.0004 || out.Model != factory.AfiAskContextModel || out.GeneratedAt.IsZero() {
+	if out.AskID != ask.ID || out.Line == "" || out.Why == "" || out.Cached || out.CostUSD != 0.0004 || out.Model != askContextRoleModel || out.GeneratedAt.IsZero() {
 		t.Fatalf("the summary = %+v", out)
 	}
 	var answers []string
@@ -174,5 +183,38 @@ func TestAppAskContextRefusesWithAReason(t *testing.T) {
 	}
 	if n := len(model.calls()); n != 0 {
 		t.Fatalf("a refused summary made %d model calls", n)
+	}
+}
+
+// THE SUMMARY ANSWERS ON THE AFI ROLE'S MODEL (the owner's pin, else the
+// background ladder), priced on that model; a model with no price is not
+// estimated: Catch me up says it isn't available, and nothing is spent.
+func TestAppAskContextRunsOnTheAfiRolesModelAndRefusesAnUnpricedOne(t *testing.T) {
+	b, _, _ := workBackend(t, &fakeConversation{})
+	model := &askContextModel{}
+	model.install(b)
+	out, err := b.AskContext(appwire.AskContextParams{AskID: "inline:role", Text: "Deploy the release now?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.mu.Lock()
+	priced := append([]string(nil), model.priced...)
+	model.mu.Unlock()
+	if out.Model != askContextRoleModel || len(priced) != 1 || priced[0] != askContextRoleModel {
+		t.Fatalf("the summary ran on %q, priced %v; want the afi role's %q", out.Model, priced, askContextRoleModel)
+	}
+
+	b, _, _ = workBackend(t, &fakeConversation{})
+	unpriced := &askContextModel{}
+	unpriced.install(b)
+	b.askContextPrice = func(context.Context, string, string) (factory.AfiPrice, error) {
+		return factory.AfiPrice{}, errors.New("the configured Afi model is unavailable, disallowed or unpriced")
+	}
+	_, err = b.AskContext(appwire.AskContextParams{AskID: "inline:unpriced", Text: "Deploy the release now?"})
+	if reason := askContextReason(t, err); reason != appwire.AskContextUnavailable || !strings.Contains(err.Error(), "Catch me up isn't available") {
+		t.Fatalf("an unpriced model refused for %q: %v", reason, err)
+	}
+	if n := len(unpriced.calls()); n != 0 {
+		t.Fatalf("an unpriced summary made %d model calls", n)
 	}
 }

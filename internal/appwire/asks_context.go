@@ -47,7 +47,7 @@ const CodeAskContext = "ask_context"
 // ask is no longer open), too_costly (the call would pass its price ceiling)
 // or failed (the model call or its reply failed).
 type AskContextRefusal struct {
-	Reason string `json:"reason" enum:"no_key,no_ask,answered,too_costly,failed"`
+	Reason string `json:"reason" enum:"no_key,no_ask,answered,too_costly,unavailable,failed"`
 }
 
 // The reasons of an [AskContextRefusal].
@@ -56,7 +56,10 @@ const (
 	AskContextNoAsk     = "no_ask"
 	AskContextAnswered  = "answered"
 	AskContextTooCostly = "too_costly"
-	AskContextFailed    = "failed"
+	// AskContextUnavailable is a summary model that is unset or has no price:
+	// the call is refused rather than estimated.
+	AskContextUnavailable = "unavailable"
+	AskContextFailed      = "failed"
 )
 
 // AskContextRefused is the refusal for reason, with the sentence the surface

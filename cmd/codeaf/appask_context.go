@@ -119,7 +119,10 @@ func (b *appBackend) writeAskContext(askID string, in appAskContextInput, source
 	if secret == "" {
 		return nil, appwire.AskContextRefused(appwire.AskContextNoKey, "connect OpenRouter in Settings first")
 	}
-	const model = factory.AfiAskContextModel
+	model, err := b.askContextModelNow()
+	if err != nil || model == "" {
+		return nil, appwire.AskContextRefused(appwire.AskContextUnavailable, "Catch me up isn't available: no model is set for Afi")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	priceOf := b.askContextPrice
@@ -128,7 +131,8 @@ func (b *appBackend) writeAskContext(askID string, in appAskContextInput, source
 	}
 	price, err := priceOf(ctx, secret, model)
 	if err != nil {
-		return nil, appwire.AskContextRefused(appwire.AskContextFailed, "the summary model has no price: %v", err)
+		// An unpriced model is never estimated: the summary is refused.
+		return nil, appwire.AskContextRefused(appwire.AskContextUnavailable, "Catch me up isn't available: %s has no price", model)
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -174,6 +178,22 @@ func appAskContextComplete(ctx context.Context, key, model, input string, price 
 			req.ResponseFormat = &ai.ResponseFormat{Type: "json_object"}
 			return nil
 		})
+}
+
+// askContextModelNow is the model the summary answers on: the afi role's, as
+// Afi's brain resolves it (the owner's pin, else the background ladder down to
+// the person's model, or the one-model pin). No model is named here.
+func (b *appBackend) askContextModelNow() (string, error) {
+	if b.askContextModel != nil {
+		return b.askContextModel()
+	}
+	settings, err := config.LoadKeyless()
+	if err != nil {
+		return "", err
+	}
+	settings.Model = v3TalkModel("", settings)
+	model, err := afiModelFor(settings)
+	return strings.TrimSpace(model), err
 }
 
 // askContextKeyNow is the person's OpenRouter key, or empty without one. An

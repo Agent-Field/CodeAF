@@ -747,8 +747,11 @@ type appBackend struct {
 	knowledgeRecall appKnowledgeRecall
 	// askContexts keeps asks.context's summaries; the three funcs are its
 	// key, price and model call, nil for the real ones (appask_context.go).
-	askContexts     appAskContexts
-	askContextKey   func() string
+	askContexts   appAskContexts
+	askContextKey func() string
+	// askContextModel is the summary's model (the afi role's, [afiModelFor]);
+	// a test stands in for the settings file.
+	askContextModel func() (string, error)
 	askContextPrice func(context.Context, string, string) (factory.AfiPrice, error)
 	askContextRun   func(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error)
 	libraryInboxMu  sync.Mutex
