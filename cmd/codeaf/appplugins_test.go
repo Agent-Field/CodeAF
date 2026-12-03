@@ -129,7 +129,7 @@ func TestAppPluginsKeyResultReportsOnlyPassedProbes(t *testing.T) {
 		status, calls          int
 		checked                bool
 	}{
-		{name: "unchecked", id: "stripe", key: "fixture-key"},
+		{name: "unchecked", id: "aircall", key: "fixture-key"},
 		{name: "checked", id: "breezy", key: "fixture-key", status: 200, calls: 1, checked: true},
 		{name: "refused", id: "breezy", key: "fixture-key", status: 401, calls: 1, failure: "refused"},
 		{name: "no answer", id: "breezy", key: "fixture-key", calls: 1, failure: "no_answer"},

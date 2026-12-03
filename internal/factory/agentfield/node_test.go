@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -595,7 +596,16 @@ func TestTheClientRefusesAWrongKeyInWords(t *testing.T) {
 	if !RefusedAs(err, RefusedKey) || !strings.Contains(err.Error(), "did not accept that API key") || strings.Contains(err.Error(), "wrong") {
 		t.Fatalf("a wrong key: %v", err)
 	}
-	if _, err := Check(context.Background(), nil, "http://127.0.0.1:1", "k"); err == nil || !strings.Contains(err.Error(), "could not be reached") {
+	// A port nothing listens on: the fixed port 1 can drop packets instead of
+	// refusing the connection, so ask the system for a free one and close it,
+	// which keeps the real dial and the default client.
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goneURL := "http://" + gone.Addr().String()
+	gone.Close()
+	if _, err := Check(context.Background(), nil, goneURL, "k"); err == nil || !strings.Contains(err.Error(), "could not be reached") {
 		t.Fatalf("an unreachable control plane: %v", err)
 	}
 }
