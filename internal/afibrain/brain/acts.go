@@ -151,8 +151,8 @@ func (b *Brain) ChannelCreate(ctx context.Context, scope ab.Scope, d wire.Draft)
 	return row, automationID, err
 }
 
-// ChannelSteer is afi.channel.steer: the message updates the Automation and
-// Afi posts the one-line change in the channel.
+// ChannelSteer is afi.channel.steer: the message updates the Automation, and
+// AgentJobs.Steer posts the change line in the channel.
 func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text string) (wire.ChannelRow, string, error) {
 	if err := checkScope(scope); err != nil {
 		return wire.ChannelRow{}, "", err
@@ -169,12 +169,8 @@ func (b *Brain) ChannelSteer(ctx context.Context, scope ab.Scope, id, text strin
 	if err != nil {
 		return wire.ChannelRow{}, "", err
 	}
-	if change = updateLine(change); change != "" {
-		if _, err := b.st.AppendPost(ctx, scope, ab.Post{TopicID: c.ID, Author: ab.AuthorAfi, Kind: ab.PostResult,
-			Item: ab.Item{TopicID: c.ID, Kind: ab.ItemResult, Head: []ab.Segment{ab.T(change)}}}); err != nil {
-			return wire.ChannelRow{}, "", err
-		}
-	}
+	// AgentJobs.Steer posts the change line in the channel itself.
+	change = updateLine(change)
 	row, err := b.channelRowByID(ctx, scope, c.ID)
 	return row, change, err
 }

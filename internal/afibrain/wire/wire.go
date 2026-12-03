@@ -294,7 +294,8 @@ type AgentJobs interface {
 	// Create makes the collection Topic (Origin agent) and a real Automation,
 	// returning the channel id and automation id.
 	Create(ctx context.Context, scope ab.Scope, d Draft) (channelID, automationID string, err error)
-	// Steer applies a message to the Automation and returns the one-line change.
+	// Steer applies a message to the Automation, posts the change line in the
+	// channel, and returns that line. Callers never post it again.
 	Steer(ctx context.Context, scope ab.Scope, channelID, text string) (change string, err error)
 	// Approve answers a pending change a steer left (approve false is "not
 	// now"): yes applies it, posts the change and answers its line.
