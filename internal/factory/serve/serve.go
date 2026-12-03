@@ -1038,6 +1038,11 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	}
 	if sw.OffJob(it) {
 		offJob(&jobs[0])
+		// A removed repository's finished job is history, not work waiting
+		// for its repository: it does not say "turn it on in Repos".
+		if sw.Removed(factory.RepoOf(it)) && factory.JobState(it) == api.StateDone {
+			jobs[0].RepoOff = false
+		}
 	} else {
 		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
 	}

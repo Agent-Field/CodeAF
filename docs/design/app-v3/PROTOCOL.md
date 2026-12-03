@@ -968,6 +968,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.repo_issues` | `in.FactoryRepoIssuesParams` | `FactoryRepoIssues` |
 | `factory.repo_read` | `in.FactoryRepoReadParams` | `FactoryRepoRead` |
 | `factory.runner_join_command` | `in.FactoryRef` | `FactoryRunnerJoinCommand` |
+| `factory.repo_remove` | `in.FactoryRepoRemoveParams` | `RepoRemoved` |
 | `factory.repo_set` | `in.FactoryRepoSetParams` | `FactoryRepoSetDone` |
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.repos_refresh` | `in.FactoryRef` | `FactoryRepos` |
@@ -4441,6 +4442,18 @@ job takes the prefix at its first start and keeps it for its life, so a prefix
 changed later names only branches not made yet; a job whose branch is already
 made or recorded keeps that branch, and a runner older than the prefix names
 the branch as before.
+
+An engine whose hello carries the feature `factory.repo_remove` serves
+`factory.repo_remove {connection, repo}`, carried once to
+`DELETE /v1/repos/{owner}/{repo}` and answered `{repo, removed: true}`. It
+removes a connected repository from the factory: it leaves the watched list,
+the settings the factory kept for it (keeper, branch prefix) are forgotten,
+nothing works on it, and the operator's removal is recorded as `disconnected
+repo`. Its finished jobs stay on `factory.queue` and readable by their own
+read. GitHub's link, tokens and discovered list are not touched. Only the
+operator may remove (403 otherwise); a repository with a job running, queued
+or waiting on a person is refused as `conflict` naming them (the factory's 409
+`has_running`), and one not connected is not found (404).
 
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,
