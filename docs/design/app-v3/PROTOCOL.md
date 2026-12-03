@@ -798,6 +798,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
+| `factory.org_chat_payer` | `in.OrgChatPayerParams` | `ChatPayer` |
 | `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |

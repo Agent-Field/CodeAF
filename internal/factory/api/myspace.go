@@ -257,3 +257,48 @@ type ChatRunOnState struct {
 	State string `json:"state"`
 	TTL   int    `json:"ttl_s,omitempty"`
 }
+
+// ChatPayer is GET /v1/me/chat-payer's answer: who pays for one kind of chat
+// the caller is about to talk in, and what stops it now. Kind is
+// ChatPayerProject (a chat in a project, or in the caller's own space when no
+// project was named) or ChatPayerCoding (a hosted chat with its own computer).
+type ChatPayer struct {
+	Kind string `json:"kind"`
+	// Model is what the chat answers on, "" when this server cannot say (a
+	// coding chat's model is chosen where it runs).
+	Model string `json:"model,omitempty"`
+	// Key is ChatPayerKeyOrg or ChatPayerKeyOwn: the organization's model key,
+	// or the caller's own stored one.
+	Key string `json:"key"`
+	// Limit is the monthly limit the chat counts against, absent when none
+	// applies or the caller may not read it. The organization's cap is never
+	// told here.
+	Limit *ChatPayerLimit `json:"limit,omitempty"`
+	// Cannot is the one sentence that says why the chat takes no message now,
+	// absent when it can.
+	Cannot string `json:"cannot,omitempty"`
+	// Admins are who can raise a limit: the operator and the administrators,
+	// the caller left out.
+	Admins []string `json:"admins"`
+}
+
+// ChatPayerLimit is one monthly limit as a chat's payer reads it. Of is
+// ChatPayerOfYou (the caller's own monthly limit) or ChatPayerOfProject.
+type ChatPayerLimit struct {
+	Of       string  `json:"of"`
+	LimitUSD float64 `json:"limit_usd"`
+	SpentUSD float64 `json:"spent_usd"`
+	// Month is the calendar month (UTC) the spend is for, "2026-12".
+	Month   string `json:"month"`
+	AtLimit bool   `json:"at_limit"`
+}
+
+// The words of a ChatPayer.
+const (
+	ChatPayerProject   = "project"
+	ChatPayerCoding    = "coding"
+	ChatPayerKeyOrg    = "org"
+	ChatPayerKeyOwn    = "own"
+	ChatPayerOfYou     = "you"
+	ChatPayerOfProject = "project"
+)

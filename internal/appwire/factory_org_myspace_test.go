@@ -66,3 +66,34 @@ func TestOrgWorkstreamChatNewCarriesChosenSkills(t *testing.T) {
 		t.Fatalf("hello lacks %s: %v", FeatureOrgChatNewSkills, got.Features)
 	}
 }
+
+func TestOrgChatPayerAsksOneSafeQuery(t *testing.T) {
+	const hs = "hs_0123456789abcdef01234567"
+	for _, c := range []struct{ params, path string }{
+		{`{"connection":"c1"}`, "/v1/me/chat-payer"},
+		{`{"connection":"c1","project":"ws_1","chat":"ch_01J00000000000000000000000"}`, "/v1/me/chat-payer?chat=ch_01J00000000000000000000000&project=ws_1"},
+		{`{"connection":"c1","coding":true,"chat":"` + hs + `"}`, "/v1/me/chat-payer?chat=" + hs + "&coding=1"},
+		{`{"connection":"c1","project":"ws_1&coding=1"}`, "/v1/me/chat-payer?project=ws_1%26coding%3D1"},
+	} {
+		e := &orgChatNewEngine{}
+		if _, err := methods["factory.org_chat_payer"].call(e, json.RawMessage(c.params)); err != nil {
+			t.Fatalf("%s: %v", c.params, err)
+		}
+		if e.sent.Path != c.path {
+			t.Fatalf("%s asked %s, want %s", c.params, e.sent.Path, c.path)
+		}
+	}
+	for _, bad := range []string{
+		`{"connection":"c1","project":"../x"}`,
+		`{"connection":"c1","coding":true,"chat":"ch_01J00000000000000000000000"}`,
+		`{"connection":"c1","chat":"` + hs + `"}`,
+		`{"connection":"c1","coding":true,"project":"ws_1"}`,
+	} {
+		if _, err := methods["factory.org_chat_payer"].call(&orgChatNewEngine{}, json.RawMessage(bad)); err == nil {
+			t.Fatalf("%s was accepted", bad)
+		}
+	}
+	if got := withFactoryOrgMySpaceFeature(Hello{}, &orgSpaceEngine{}); !slices.Contains(got.Features, FeatureOrgChatPayer) {
+		t.Fatalf("hello lacks %s: %v", FeatureOrgChatPayer, got.Features)
+	}
+}

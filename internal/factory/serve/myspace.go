@@ -59,6 +59,7 @@ func (h *Handler) mySpaceRoutes() {
 	h.route("/v1/myspace/totals", map[string]http.HandlerFunc{http.MethodGet: h.mySpaceTotals})
 	h.route("/v1/org/spend/ledger", map[string]http.HandlerFunc{http.MethodGet: h.orgSpendLedger})
 	h.route("/v1/myspace/limit", map[string]http.HandlerFunc{http.MethodPut: h.putMySpaceLimit})
+	h.route("/v1/me/chat-payer", map[string]http.HandlerFunc{http.MethodGet: h.getChatPayer})
 }
 
 // spacesServed is whether this server keeps spaces: an organization's, with a
