@@ -35,7 +35,20 @@ const (
 	// ReasonKept marks mail a drop rule matched but a keep word saved
 	// (travel, receipts, security).
 	ReasonKept = "kept"
+	// ReasonKnownSender marks bulk mail kept because you know its sender
+	// (see Relationship).
+	ReasonKnownSender = "known_sender"
 )
+
+// Relationship is what you have with a mail's sender domain, computed by the
+// runner from the signal store before this mail (no model call).
+type Relationship struct {
+	// Known: the domain has mailed you outside a list (an account or billing
+	// mail, a person), or you have written to it.
+	Known bool
+	// Paying: a receipt from the domain says you pay for its product.
+	Paying bool
+}
 
 // RuleVerdict is the free filter's answer. Kind is a hint for kept mail.
 type RuleVerdict struct {
@@ -61,7 +74,21 @@ var botPrefixes = []string{"noreply", "no-reply", "no_reply", "donotreply", "do-
 // edits (only when the host has stamped the attendee change as "false", see
 // NoteCalendarChange) and bot chatter, but never a mail about travel, receipts, refunds,
 // invoices or account security.
-func Rules(sig ab.Signal) RuleVerdict {
+func Rules(sig ab.Signal) RuleVerdict { return RulesWith(sig, Relationship{}) }
+
+// RulesWith is Rules for a sender you may know. The bulk rule drops list
+// mail you never open, so bulk mail is kept for triage when the sender is
+// Known, or when you are Paying for its product and the mail is an offer
+// with a deadline. Promotions, Social and bot rules are unchanged.
+func RulesWith(sig ab.Signal, rel Relationship) RuleVerdict {
+	v := rules(sig)
+	if v.Drop && v.Reason == ReasonBulk && (rel.Known || rel.Paying && DeadlineOffer(sig)) {
+		return RuleVerdict{Reason: ReasonKnownSender}
+	}
+	return v
+}
+
+func rules(sig ab.Signal) RuleVerdict {
 	switch sig.Source {
 	case ab.SourceGmail:
 		return mailRules(sig)
@@ -80,9 +107,8 @@ func Rules(sig ab.Signal) RuleVerdict {
 func mailRules(sig ab.Signal) RuleVerdict {
 	drop := ""
 	labels := strings.ToUpper(header(sig, HeaderGmailLabels))
-	precedence := strings.ToLower(header(sig, HeaderPrecedence))
 	switch {
-	case header(sig, HeaderListUnsubscribe) != "" || precedence == "bulk" || precedence == "list" || precedence == "junk":
+	case IsBulk(sig):
 		drop = ReasonBulk
 	case strings.Contains(labels, "CATEGORY_PROMOTIONS"):
 		drop = ReasonPromotions
@@ -118,6 +144,32 @@ func keepWord(subject string) (ab.Kind, bool) {
 		}
 	}
 	return kind, found
+}
+
+// deadline is an end date in an offer: "ends Tue 1 Dec", "expires Friday",
+// "until 30 Nov", "last day".
+var deadline = regexp.MustCompile(`(?i)\b(?:ends?|ending|expires?|expiring|until|deadline|last day)\b`)
+
+// price is a currency amount.
+var price = regexp.MustCompile(`(?:[A-Z]{0,3}\$|€|£)\s?\d`)
+
+// DeadlineOffer reports a mail that offers a price with an end date.
+func DeadlineOffer(sig ab.Signal) bool {
+	text := sig.Subject + "\n" + sig.Body
+	return deadline.MatchString(text) && price.MatchString(text)
+}
+
+// IsReceipt reports a mail the rules keep as money: a receipt, invoice or
+// refund by its subject, or a bot's charged amount.
+func IsReceipt(sig ab.Signal) bool {
+	v := rules(sig)
+	return !v.Drop && v.Reason == ReasonKept && v.Kind == ab.KindExpense
+}
+
+// IsBulk reports list or bulk mail by its headers.
+func IsBulk(sig ab.Signal) bool {
+	p := strings.ToLower(header(sig, HeaderPrecedence))
+	return header(sig, HeaderListUnsubscribe) != "" || p == "bulk" || p == "list" || p == "junk"
 }
 
 // charge is a charged amount: "charged" and a currency amount.

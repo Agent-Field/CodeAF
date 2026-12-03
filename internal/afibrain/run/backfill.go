@@ -92,7 +92,11 @@ func (r *Runner) Backfill(ctx context.Context, scope ab.Scope, source string, da
 			continue
 		}
 		p.res.Signals++
-		if v := triage.Rules(sig); v.Drop {
+		v, err := r.rules(ctx, scope, sig)
+		if err != nil {
+			return wire.Backfill{}, err
+		}
+		if v.Drop {
 			p.res.Dropped++
 			if err := r.mark(ctx, scope, sig.ID, markDropped, v.Reason); err != nil {
 				return wire.Backfill{}, err

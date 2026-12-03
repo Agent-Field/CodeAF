@@ -63,7 +63,11 @@ func (r *Runner) pass(scope ab.Scope, now time.Time, b triage.Budget, backfill b
 // backfill applies at the signal's own time instead.
 func (p *pass) signal(ctx context.Context, sig ab.Signal, now time.Time) error {
 	p.res.Signals++
-	if v := triage.Rules(sig); v.Drop {
+	v, err := p.r.rules(ctx, p.scope, sig)
+	if err != nil {
+		return err
+	}
+	if v.Drop {
 		p.res.Dropped++
 		return p.r.mark(ctx, p.scope, sig.ID, markDropped, v.Reason)
 	}
