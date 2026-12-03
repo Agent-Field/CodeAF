@@ -40,6 +40,133 @@ For anonymous objects the index names their fields; the schema provides their
 full types, optional fields, enums and bounds. Method-specific validation still
 decides which combinations are accepted.
 
+## afi brain methods
+
+Hello `afi.topics` advertises these, and only when the engine hosts a running
+brain: its store opened, it was wired, and the person has not turned it off
+(`CODEAF_AFI_BRAIN=0`). An engine without the feature answers each with
+`unknown_method`. Every method runs in the person's own (`personal`) scope.
+The UI says channel and thread; the brain says collection and case Topic.
+
+| method | params | result |
+|---|---|---|
+| `afi.channels.list` | `{unreadOnly?}` | `{channels: ChannelRow[], quiet, archived, emptyLine?}` |
+| `afi.channel.get` | `{id}` | `{channel, agent?: AgentHeader, threads: ThreadRow[], folded}` |
+| `afi.channel.act` | `{id, rev, act: rename\|mute\|unmute\|seen\|archive, name?, seq?}` | `{channel}` |
+| `afi.channel.draft` | `{sentence}` | `{draft}` (quoted before any model spend) |
+| `afi.channel.create` | `{draft}` | `{channel, automationId}` |
+| `afi.channel.steer` | `{id, text}` | `{channel, change}` |
+| `afi.channel.approve` | `{id, pendingId, approve}` | `{channel, change}` (`approve: false` posts nothing; `change` is empty) |
+| `afi.threads.list` | `{channel?, states?, includeDone?}` | `{threads: ThreadRow[]}` |
+| `afi.thread.get` | `{id}` | `{thread, row, now, posts, asks, history, body}` |
+| `afi.thread.act` | `{id, rev, act: resolve\|dismiss\|move\|seen\|mute\|unmute, channel?, seq?}` | `{thread}` |
+| `afi.thread.reply` | `{id, text}` | `{posts}` |
+| `afi.ask.answer` | `{askId, answer, always?}` | `{thread, receipt?}` |
+| `afi.home.items` | `{afterSeq?, beforeSeq?, limit?}` | `{chatId, items, rows, needsYou}` |
+| `afi.home.send` | `{text, quotedThreadId?}` | `{items}` |
+| `afi.home.whats_new` | `{}` | `{items}` (marks them seen) |
+| `afi.today.threads` | `{}` | `{needsYou, moving, fyi, stillOpen, foldedToday}` |
+| `afi.brain.memory.list` | `{}` | `MemoryView` |
+| `afi.brain.memory.edit` | `{id, value}` | `{fact}` |
+| `afi.brain.memory.forget` | `{id}` | `Empty` |
+| `afi.brain.status` | `{}` | `{model, spendTodayUSD, capUSD, pingsToday, backfill?, replayAt?, setup?: SetupStep[]}` |
+
+In shadow mode (`CODEAF_AFI_SHADOW=1`, never in a replay) `setup` lists each
+step the shadow week still needs, in the order to ask it, and is absent once
+nothing is missing. A `SetupStep` is `{kind: model_pin|google, recommended?,
+candidates?}`. `model_pin` means the `afi` role has no pin of its own:
+`recommended` is `{id, provider?, name, inPerM, outPerM}`, the model the role
+resolves to unpinned (the one model, a small-work row the person wrote, then
+their model), named and priced as the task models list it, when it is priced,
+reachable and allowed; otherwise `candidates` lists up to five such models,
+cheapest first, unless one model answers every rung (one-model mode, or a
+profile whose task models nobody chose, which a pin write sets down to the
+default's one model): a pin would not move the brain then, so the step carries
+neither and the person changes the model in Models. The answer is `settings.models.set` with `pins.afi`, which
+refuses a model with no published price (`bad_params`) because every brain
+call is priced before it is sent. `google` means no Google account is
+connected; the answer is the app's Google connect.
+
+A `rev` is the revision the person read; an older one is refused `stale` and
+nothing changes. An unknown id, or one outside the caller's scope, is
+`not_found`. `limit` defaults to 50 and is at most 200. Methods that may run
+a model (`draft`, `steer`, `reply`, `home.send`, `whats_new`) price the call
+before it is sent and count it against the daily limit.
+
+A steer that would loosen an agent channel's job (a higher budget, or an
+action it may take alone) is not applied. It is refused `needs_approval` with
+`detail: {pendingId, why, proposed: AgentJob, change}`, where `change` is the
+question to ask. `afi.channel.approve` is the person's answer: yes applies the
+proposal over the automation's revision, posts the change and records one
+approval of `agent_steer`; no settles it and the same proposal is not asked
+again. A budget is never past the $10 a month cap. An answered or outdated
+`pendingId` is `stale`. A channel name already in use is refused `name_taken`
+with `detail: {taken, suggestions}` by `afi.channel.draft` and
+`afi.channel.create`.
+
+## afi messages
+
+Hello `afi.messages` advertises replies, threads and emoji reactions on Afi's
+conversations. It is served by the same brain as `afi.topics` and is
+advertised exactly with it. Every method runs in the `personal` scope.
+
+A conversation is `conv`: `"home"` is Afi's home chat, whose top-level
+messages are the desk's (an entry id, `client:<clientId>` before the entry
+lands, or `order:<orderId>:<runId>` for a brief); the engine holds only what
+hangs off them. `"channel:<channelId>"` is a channel, whose top-level
+messages the engine holds.
+
+Shapes: `Message {id ("m_…"), conv, parentId?, author, text, quote?,
+alsoSent?, at, editedAt?, deletedAt?}`, where `author` is `me`, `afi` or an
+`@handle`, and a deleted message keeps its place with text `""` and
+`deletedAt` set. `Quote {messageId, text, start?, end?, author?}`.
+`MessageMeta {reactions: ReactionGroup[], thread?: ThreadLine, quote?}`, with
+`ReactionGroup {emoji, by: Author[] (first-reacted order), mine}` and
+`ThreadLine {replies, lastAt, people (distinct repliers, newest first, at most
+5)}`. A meta map is keyed by message id; an id with nothing is absent.
+
+| method | params | result |
+|---|---|---|
+| `afi.messages.meta` | `{conv, ids}` (at most 500 ids) | `{meta}` |
+| `afi.channel.messages` | `{id, beforeAt?, limit?}` | `{messages, meta}` (top-level only, oldest first) |
+| `afi.channel.post` | `{id, text, quote?}` | `{messages}` (yours, then Afi's answer) |
+| `afi.thread.messages` | `{conv, parentId}` | `{replies, meta, root?: {author, text}}` (`root` when the engine holds it) |
+| `afi.message.reply` | `{conv, parentId, text, quote?, alsoSend?, parentAuthor?, parentText?}` | `{messages}` (yours, then Afi's when it answers) |
+| `afi.message.quote` | `{conv, messageId, quote}` | `Empty` (the quote a desk-held home message carried) |
+| `afi.message.react` | `{conv, messageId, emoji, on, messageAuthor?, messageText?}` | `{meta}` |
+| `afi.message.edit` | `{conv, id, text}` | `{message}` (your own engine-held messages only) |
+| `afi.message.delete` | `{conv, id}` | `Empty` (your own only) |
+| `afi.reactions.meanings` | `{}` | `{meanings: {emoji, meaning}[]}` |
+| `afi.reactions.meanings.set` | `{emoji, meaning: confirm\|less\|none}` | `{meanings}` |
+
+Afi answers a thread reply when the text mentions `@afi`, or the thread's root
+is Afi's (`parentAuthor: "afi"` for a desk-held root, or an engine-held root
+by Afi), with the root, the earlier replies and the quote as context. It
+answers every channel post: channels are single-person today, so `author` is
+`me` or `afi`. A post with a quote is answered about exactly the quoted text.
+Both answers price the model call and count it against the daily limit, like
+`afi.home.send`. `alsoSend` on a channel thread reply also posts the reply as
+a top-level channel message quoting the root; on `home` the desk sends the
+words to Afi's chat itself. A reply to a missing channel message is
+`not_found`; changing someone else's message is `forbidden`.
+
+`afi.message.react` is per person: `on: true` adds your emoji, `false` takes
+it back, and adding it again changes nothing. A new reaction of yours on an
+Afi message (`messageAuthor: "afi"`, or an engine-held message by Afi) is the
+typed act `react {emoji, message_id}`, always kept. Its meaning comes from the
+reaction-meanings table, seeded `👍 confirm`, `✅ confirm` and `👎 less` and
+editable with `afi.reactions.meanings.set`: `confirm` records an
+`afi_message` policy for the conversation the way an answer does, `less` the
+way a dismissal does, and `none` (any unlisted emoji) teaches nothing. Taking
+a reaction back undoes nothing already learned.
+
+A steer of an agent channel, and an approval that changed its job, also join
+the channel's messages: your words, then Afi's change line.
+
+Events `afi.messages.changed` `{conv, messageId?, parentId?}` after every
+post, reply, quote, reaction, edit and delete, and after a steer joins a
+channel. The desk reads the conversation again.
+
 ## agents methods
 
 An engine with hello's `archive_preflight` accepts
@@ -335,13 +462,36 @@ its link ends or the holder reports that the call ended; later results return
 
 | method | params | result |
 |---|---|---|
-| `asks.answer` | `{agent, batch_item, id, later, option, scope, text, why, you_decide}` | `Empty` |
+| `asks.answer` | `{agent, answers, batch_item, id, later, option, scope, text, why, you_decide}` | `Empty` |
 | `asks.answer_batch` | `{agent, id, rev, client_id, rows, why?}` | `ApprovalBatchResult` |
 | `asks.answer_secret` | `{agent, id, secret}` | `Empty` |
+| `asks.context` | `{agent?, askId, text?}` | `factory.AfiAskContext` |
 | `asks.defer` | `in.askAt` | `AskResult` |
 | `asks.hold` | `{agent, id}` | `Empty` |
 | `asks.list` | `in.AgentParams` | `AsksResult` |
 | `asks.shown` | `in.askAt` | `AskResult` |
+
+An ask with several separate questions carries `questions: [{id, question,
+options?: [{id, label, recommended?, detail?}], allow_other, optional?}]`, one
+row each. `asks.answer {agent, id, answers: {<question id>: <option id or
+words>}}` answers them together: words go only to a question with
+`allow_other: true`, and only an `optional` question may be left out (it is
+left to the agent). `you_decide` takes each recommended answer and leaves the
+rest to the agent; `later` is unchanged.
+
+`asks.context {agent?, askId, text?}` (hello feature `asks-context`) is Catch
+me up for one ask: `{askId, line, happened, why, outcomes: [{answer, effects}],
+sources: [{kind: "message", id, label, at}], since, sinceKnown, model, costUSD,
+cached, generatedAt}`, written by one `deepseek/deepseek-v4.1-flash` call
+through the person's OpenRouter connection under a small price ceiling and
+recorded in spend. `outcomes` covers every option, then `Later` and, on a
+question, `Let agent decide`. `askId` is an `asks.list` id, or a stable id the
+app made for a card with none (`inline:<hash>`), summarized from `text` alone:
+the card's visible words, at most 4096 bytes, read as untrusted data. The
+summary is kept per ask id, so a second call answers `cached: true` and
+`costUSD: 0`. A refusal is `ask_context` with `detail.reason` `no_key`,
+`no_ask`, `answered`, `too_costly` or `failed`; the ask itself is never
+touched.
 
 An ask whose answer is a credential carries `secret: {placeholder?, keeps_for_s?}`.
 The app draws one masked box, never shows the value back, and sends it with
@@ -711,6 +861,10 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_readiness` | `in.OrgConn` | `OrgReadiness` |
 | `factory.org_key_set` | `in.OrgKeySetParams` | `OrgKey` |
 | `factory.org_key_delete` | `in.OrgKeyParams` | `Empty` |
+| `factory.org_scope` | `in.OrgConn` | `OrgScope` |
+| `factory.my_keys` | `in.OrgConn` | `MyKeys` |
+| `factory.my_key_set` | `in.MyKeySetParams` | `Empty` |
+| `factory.my_key_delete` | `in.MyKeyParams` | `Empty` |
 | `factory.org_workstream_agent` | `in.OrgWorkstreamAgentParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_send` | `in.OrgWorkstreamAgentSendParams` | `OrgWorkstreamAgent` |
 | `factory.org_workstream_agent_send_estimate` | `in.OrgWorkstreamAgentEstimateParams` | `AgentMessageEstimate` |
@@ -745,6 +899,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
 | `factory.org_myspace_totals` | `in.OrgConn` | `{month, limit_usd, people}` |
+| `factory.org_spend_ledger` | `in.orgSpendLedgerParams` | `OrgSpendLedger` |
 | `factory.org_myspace_limit_set` | `in.OrgMySpaceLimitParams` | `{month, limit_usd, people}` |
 | `factory.org_monthly_cap` | `in.OrgConn` | `OrgMonthlyCap` |
 | `factory.org_monthly_cap_set` | `in.OrgMonthlyCapParams` | `OrgMonthlyCap` |
@@ -889,6 +1044,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.job_chats` | `in.FactoryJobChatsParams` | `FactoryJobChats` |
 | `factory.job_step_conversation` | `in.FactoryJobStepConversationParams` | `FactoryJobStepConversation` |
 | `factory.job_step_message` | `in.FactoryJobStepMessageParams` | `FactoryJobStepMessageSent` |
+| `factory.claim_file` | `in.FactoryClaimFileParams` | `FactoryClaimFile` |
 | `factory.agentfield_run` | `in.FactoryAgentFieldRunParams` | `FactoryAgentFieldRun` |
 | `factory.agentfield_reasoners` | `in.FactoryAgentFieldReasonersParams` | `FactoryAgentFieldReasoners` |
 | `factory.foreman_open` | `in.FactoryRef` | `FactoryForeman` |
@@ -998,6 +1154,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.repo_issues` | `in.FactoryRepoIssuesParams` | `FactoryRepoIssues` |
 | `factory.repo_read` | `in.FactoryRepoReadParams` | `FactoryRepoRead` |
 | `factory.runner_join_command` | `in.FactoryRef` | `FactoryRunnerJoinCommand` |
+| `factory.repo_remove` | `in.FactoryRepoRemoveParams` | `RepoRemoved` |
 | `factory.repo_set` | `in.FactoryRepoSetParams` | `FactoryRepoSetDone` |
 | `factory.repo_branch_prefix_set` | `in.FactoryRepoBranchPrefixParams` | `api.RepoBranchPrefixSet` with the saved prefix for new job branches |
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
@@ -1589,6 +1746,17 @@ ready, and those online that need a model provider; it is absent on a server
 that keeps no runners. Anyone but the operator is refused (403), because it
 names every runner and the server's own GitHub identity.
 
+An engine whose hello carries `org_scope` answers `factory.org_scope` `GET /v1/org/scope`
+to any signed-in person: `{operator, model: {model?, effort?, runner, provider, payer},
+reach: {github?: {connected, login?}, repositories, git_hosts?}, personal_keys: {served,
+providers}}`. `payer` is `org` when the organization keeps a key for `provider` and `none`
+otherwise; `model` and `effort` are absent on a server that runs no agents; the GitHub
+`login` is named to the operator only, and no key, key tail or setter is ever carried.
+With `org_my_keys`, `factory.my_keys` `GET /v1/hosted/keys` answers the caller's own keys
+as `{keys: [{provider, last4, at, source}]}`, `factory.my_key_set {provider, key}` `PUT
+/v1/hosted/keys/{provider}` keeps one and `factory.my_key_delete {provider}` `DELETE`
+forgets it. Any sign-in works; a server that cannot keep keys refuses a set as conflict.
+
 An engine whose hello carries `org_agent_server` speaks to the organization's own
 model keys and to a workstream's agent on the server. `factory.org_keys` `GET
 /v1/org/keys`, `factory.org_key_set {provider, key}` `PUT /v1/org/keys/{provider}` and
@@ -1738,6 +1906,20 @@ can read their project's cap and editors can change it. Hello
 `crew_monthly_limits` adds scope `crew`, with the crew agent ID as `id`.
 The crew's owner can read and set the cap.
 Receipts attribute new hosted task and chat turns to the crew they ran under.
+A project's receipt also carries `split {agent_usd, chats_usd, jobs_usd}`:
+its month as the project agent's turns, its other receipts (chats) and its
+Factory jobs, adding up to `spent_usd`. The organization's and a crew's
+receipts have no `split`.
+Hello `project_at_cap_choice` adds an optional `at_cap_behavior` to a
+project's `limits.scope_set`: `pause` (stop new paid work, the default),
+`ask` (paid work stops until someone who can change the project answers
+Keep going on its limit Ask, or sends `approve_past_limit: true` with the
+cap, which lets it go on until the month ends) or
+`continue` (paid work goes on; the project's spending change is pushed once
+a month when it passes the limit, and the receipt reads `at_limit`). The
+project receipt's `at_cap_behavior` is the saved choice, and
+`past_limit_approved` is true while an `ask` project's owner has let it go
+on this month. The organization and a crew refuse `at_cap_behavior`.
 
 With hello `project_settings`, `project.settings_get {connection,id}` reads
 the access-checked project document and effective rules. Hello
@@ -1766,7 +1948,16 @@ people: [{person, name?, spent_usd, items, at_limit?}]}`, totals only: nothing i
 names a space's things. `factory.org_myspace_limit_set {limit_usd}` `PUT
 /v1/myspace/limit` (operator, 0–10000; default 20) answers the totals. When the operator
 removes a person, their space goes to the heir as one private workstream named
-"<handle>'s space". Hello `org_chat_message_count` adds `message_count` to each
+"<handle>'s space". Hello `org_spend_ledger`: `factory.org_spend_ledger {month?}`
+`GET /v1/org/spend/ledger?month=YYYY-MM` answers the UTC month's spending as
+`{month, everyone, spent_usd, rows: [{at, person, kind, usd, project?, chat?,
+job?, title?}], more?, people: [{person, name?, usd}], jobs: [{job, title?,
+person?, usd}]}`. `kind` is `agent` (a project agent's turn), `chat` (any other
+receipt) or `job` (a Factory job's spend, in the month its ledger places it,
+under the person whose start it ran on). The operator reads everyone's rows
+(`everyone: true`); anyone else, administrators too, only their own. A row from a
+person's space names neither project, chat nor job; a job the reader cannot see has
+no title. Rows are the newest 500; `more` counts the rest. Hello `org_chat_message_count` adds `message_count` to each
 own chat row: the person's messages and the agent's answers in the whole
 conversation, without steps, notes or proposed cards.
 `factory.org_workstream_chats {id}` `GET .../chats` lists the
@@ -2122,6 +2313,19 @@ The hello capabilities are `afi_turn_effects`, `afi_task_policy`,
 and `work_next_attention`. Turn undo has a 30-second window and requires the
 creation revision. External receipts use a local receipt ID and can expose an
 original `object_id`, a `provider` and an `undo_unavailable_reason`.
+
+Hello `afi_result_anchors` says Afi's results carry their causes. A cause id
+is `mail:<message id>`, `calendar:<event id>`, `slack:<channel>/<ts>`,
+`job:<factory>/<number>` or `run:<automation id>/<run id>`. A `turn.tool` end
+of a successful call adds `causes`, the items its arguments acted on. An
+answer or update entry's `text` has the model's `[[cause: …]]` markers
+removed, and `anchors` (`{at, causes}`, `at` a UTF-16 offset in `text` where
+the caused sentence ends) says where they stood; streamed `turn.delta` text
+never carries a marker. An `orders.list` / `orders.runs` run's `detail` and
+`line` have markers removed, with `anchors` on `detail`, and `results`
+(`{call, action, title?, causes}`) lists the run's successful calls that could
+change something, read from the run's own conversation. An organization
+`TurnEffect` may carry `causes` and `action`.
 
 Hello `afi_order_pause_runs` adds `pause_after_runs` (0 to 100, 0 or absent
 is off) to the preferences. A standing order Afi wrote (`words_by: "afi"`)
@@ -3501,6 +3705,12 @@ rule names no `repo`, `pipeline` or `run_on` (`bad_params`); on a team server
 on the job (`routing rule <name>: only a verified ticket is sent to a team`),
 as is one whose team takes no requests or whose intake is full; the activity
 row says `routing rule <name> · sent to <workstream>'s requests`.
+With the feature `factory.route_questions_week`, `factory.routes` carries
+`questions_week: {<rule>: {asked, yes, usd?}}`: for each current rule, the AI
+answers kept in the last seven days on the jobs the caller may read, how many
+said yes, and what those whose cost was recorded cost. A job keeps one answer
+per rule, so a question asked again after the item's words changed counts
+once. Answers kept before their cost was recorded add nothing to `usd`.
 
 `factory.job_set_repo` in hello features says the engine serves
 `factory.job_set_repo {factory, job, repo, expect?}`: giving a job that never
@@ -4474,6 +4684,18 @@ changed later names only branches not made yet; a job whose branch is already
 made or recorded keeps that branch, and a runner older than the prefix names
 the branch as before.
 
+An engine whose hello carries the feature `factory.repo_remove` serves
+`factory.repo_remove {connection, repo}`, carried once to
+`DELETE /v1/repos/{owner}/{repo}` and answered `{repo, removed: true}`. It
+removes a connected repository from the factory: it leaves the watched list,
+the settings the factory kept for it (keeper, branch prefix) are forgotten,
+nothing works on it, and the operator's removal is recorded as `disconnected
+repo`. Its finished jobs stay on `factory.queue` and readable by their own
+read. GitHub's link, tokens and discovered list are not touched. Only the
+operator may remove (403 otherwise); a repository with a job running, queued
+or waiting on a person is refused as `conflict` naming them (the factory's 409
+`has_running`), and one not connected is not found (404).
+
 An engine whose hello carries the feature `factory.repo_read` (and
 `FactoryCapabilities.repo_read`) serves `factory.repo_read {factory, repo, op,
 path?, pattern?, from?, to?, job?}`: one read-only look at the factory's own
@@ -5355,6 +5577,12 @@ the model the person chose. Since 2026-11-16 the engine has no default model for
 absent; the key stays in the shape for older clients. `follows: "insight"`
 marks each override. Pins are stored in the `models.roles` row beside the other
 role pins and checked as the other pins are.
+
+`settings.models.set` also takes `pins.afi` as `{id, provider?}` or `null`: Afi's
+brain, an errand role Auto never picks, stored in the same `models.roles` row.
+It is checked as the other pins are and, beyond them, refused when the model
+has no published price on that provider. `settings.models.get` carries no row
+for it; `afi.brain.status` names the model it resolves to.
 
 ## setup methods
 
@@ -6364,6 +6592,24 @@ first; a step with messages but no kept round answers `round: 0`, `rounds:
 []` and no entries rather than `not_found`. Dropping a job, or bringing it
 back fresh, forgets its step messages.
 
+Under hello `factory.claim_files`, a claim's `evidence` (on `factory.job`'s
+`claims[]` and in a step's report) may carry `files: [{id, name, media, size,
+width?, height?}]`: the files the claim's evidence produced, such as a proof
+step's screenshot or a log. `id` is the sha256 of the bytes in hex, `name` the
+file's base name, `media` the MIME type sniffed from the bytes (never the
+extension), `size` in bytes, and `width` and `height` an image's, from its
+header, absent when unknown. A claim carries at most 6 files of at most 8 MB
+each. `factory.claim_file {factory, job, file}` reads one by its `id` and
+answers `{name, media, size, data}`, `data` being the bytes in base64. It is
+carried to the factory's `GET /v1/jobs/{id}/files/{file}` under the job read's
+own rule. Only a file that job's claims name is answered; any other id, and a
+job the caller may not see, is `not_found`. A file id that is not 64 hex
+characters, or a job below 1, is `bad_params`. Every file listed opens: a
+runner hands each file's bytes to the factory before the report that names it
+(`PUT /v1/workers/leases/{lease}/claim-files/{id}`), wherever the runner is,
+and a file the factory never received is left off the claim. Dropping a job
+deletes its claims' files.
+
 ## The factory's own manager (`factory.foreman_open`)
 
 The hello feature `factory.foreman_open` announces the factory-wide manager,
@@ -6537,6 +6783,7 @@ The optional `plugins` hello feature enables these methods. They use
 | `plugins.connect_local` | `in.PluginID` | `PluginKeyResult` |
 | `plugins.set_capability` | `in.PluginCapabilityParams` | `Empty` |
 | `plugins.disconnect` | `in.PluginDisconnectParams` | `Empty` |
+| `plugins.google_day` | `in.PluginsGoogleDayParams` | `GoogleDayData` |
 
 ### Key reads
 
@@ -6769,6 +7016,20 @@ each `sources` entry adds `kind?` (`chat`, `job`, `file`) and `title?` (a
 file's name), and each conflict adds `sides: [{claim, text, value?}]` in
 `claims` order, where `value` is the few words where two accounts differ
 ("72 hours" and "24 hours"), absent when they differ in more than that.
+
+Hello feature `org.library.recall_whole`: `org.library.recall_estimate` and
+`org.library.recall` take `pages:[]` as the whole Library. The organization's
+server reads the published pages whose title or words best meet the question,
+at most eight within the payload bound, never a learned page still waiting for
+review; the same question over the same Library chooses the same pages, so the
+approved estimate binds the answer. `read` names the pages chosen. A question
+no page's words meet is refused (422) before any estimate.
+
+A learned organization Library page (`learned: true`) carries
+`learned_from: [string]` to the operator only: the headings of the records the
+learning call that wrote it read ("<project> / <chat or job>", "Drive /
+<file>"), at most eight. Learning never rewrites a published page, so a page
+waiting in Review is always new.
 
 `org.library.questions` lists the organization's shared questions newest
 first, at most `limit` (1 to 50, default 50) after `before` (the last page's
@@ -7522,6 +7783,13 @@ and an absent field means unknown.
   (`/v1/searchref/workstreams/{id}/agent?chat=&seq=`). Chats that other
   people shared with the caller by name are searched too, and each hit from
   one carries `owner`, the handle that owns the chat.
+- `org.chats_around`: `org.chats.around {factory, workstream, chat, seq,
+  owner?}` returns `{lines: [{seq, kind, by?, at, text}]}`: the person and
+  agent lines around one `org.chats.search` hit (up to two before, the hit,
+  one after; text clipped near 600 bytes). It reads only the chats the search
+  reads: the caller's own, or with `owner` one that person shared with the
+  caller by name. Any other chat is not found. Steps and tool records are never
+  in a window, and memory expiry is honoured.
 - `skills.personal_file_sizes`: `skills.personal_read` carries
   `file_sizes: {[file]: bytes}`, keyed by the entries in `files`.
 - `settings.follow_focus`: `settings.get` carries `follow_focus` (default
@@ -8216,3 +8484,54 @@ Entries for hello words added by lane w4. Append below this line only.
   the chat is private), a caller who cannot edit the workstream answers 403,
   a chat on the server answers 409, and any other state answers 422. It is
   kept in memory only.
+
+## Method index: later additions
+
+Each method below is served only by an engine that announces the hello
+feature named in its row; any other engine answers `unknown_method`. Params
+marked `in.OrgConn` carry `{connection, factory?}` as everywhere else.
+
+| method | params | result |
+|---|---|---|
+| `afi.asks.context` | `{connection, askId}` | `{askId, line?, happened, why, outcomes, sources, since, sinceKnown, model, costUSD, cached, generatedAt}` (hello `ask-context`) |
+| `afi.asks.thread` | `{connection, askId}` | `{threadId}`: the thread an ask came from (hello `ask-context`) |
+| `devices.chat_share` | `{chat, device, watch?, drive?}` | `{chat, shares, line?}`: who may watch or drive a chat (hello `devices.chat_share`) |
+| `devices.chat_shares` | `{chat}` | `{chat, shares, line?}` (hello `devices.chat_share`) |
+| `invites.inbox` | `{}` | `{invites, open}`: invite links saved on this computer (hello `invites.inbox`) |
+| `invites.inbox_add` | `{link}` | `{link, added_at, access}` (hello `invites.inbox`) |
+| `invites.inbox_remove` | `{link}` | `{}` (hello `invites.inbox`) |
+| `factory.access_decline` | `{link, caller}` | `FactoryAccess`: declines a saved invite (hello `invites.inbox`) |
+| `factory.agentfield_change_trigger` | `{factory, trigger, revision, viewer, remove?, changes?}` | `{factory, connection?}` (hello `factory.agentfield_change_trigger`) |
+| `factory.org_chat_local_send` | `{connection, id, chat, text, approval?}` | `{estimate?, agent?}`: a turn of an organization chat run on this computer (hello `org_chat_local_turns`) |
+| `factory.org_chat_state_set` | `{connection, id, chat, state}` | `{state, ttl_s?}` (hello `org_chat_run_on_state`) |
+| `factory.org_person_role` | `{connection, handle, role}` | the member row; an administrator names a member admin or member (hello `org_person_roles`) |
+| `factory.org_recover_owner` | `{factory}` | `Empty` (hello `org_recover_owner`) |
+| `factory.org_task_place_transfer` | `in.OrgTaskParams` plus `transfer` | the moved task (hello `org_task_place_transfer`) |
+| `factory.repo_branch_prefix_set` | `{connection, repo, prefix}` | `{repo, prefix}` (hello `factory.repo_branch_prefix`) |
+| `factory.step_model_estimates` | `{connection, repo, step}` | `{factory, repo, step, models}` (hello `factory.rerun_model_estimate`) |
+| `knowledge.build_estimate` | `{}` | `{estimate, usd, suggested_cap_usd, model, chats, jobs, input_bytes}` (hello `knowledge.build_estimate`) |
+| `knowledge.exclude` | `{chat, exclude}` | `{excluded}` (hello `knowledge.exclusions`) |
+| `knowledge.hold` | `{on}` | `{on}` (hello `knowledge.hold_learned`) |
+| `links.unfurl_local` | `{url, consent_site}` | `{resolved_url, provider_key, title, description, metadata}`: a preview made on this computer (hello `links.unfurl_local`) |
+| `org.access.ask` | `in.OrgConn` plus the ask | `{sent}` (hello `org.access.asks`) |
+| `org.access.ask_close` | `{connection, ask}` | `Empty` (hello `org.access.asks`) |
+| `org.access.asks` | `in.OrgConn` | `{for_you, mine}` (hello `org.access.asks`) |
+| `org.canvas.writer` | `{connection, id}` | the canvas's writer (hello `org.canvas.writer`) |
+| `org.chat_mention` | `{connection, chat, message, mentions}` | `{told, already, skipped}` (hello `org.chat_mentions`) |
+| `org.chat_people` | `{connection, chat}` | `{people}`: people addressable in an organization chat (hello `org.chat_people`) |
+| `org.chats.around` | `{connection, workstream, chat, seq, owner?}` | `{lines}` around a search hit (hello `org.chats_around`) |
+| `org.chats.search` | `{connection, workstream, query}` | `{hits, truncated?}`: the caller's own chats (hello `org.chats_search`) |
+| `org.invites.suggestions` | `in.OrgConn` | the people worth inviting (hello `org.invites.suggestions`) |
+| `org.library.learning` | `in.OrgConn` | `OrgLearning` (hello `org.library.learning`) |
+| `org.library.learning.quote` | `in.OrgConn` | `{id, model, calls, input_bytes, call_usd, total_usd, estimate, expires_at}` (hello `org.library.learning.run`) |
+| `org.library.learning.run` | `in.OrgConn` plus the quote to run | `{model, cap_usd, spent_usd, calls, calls_total, pages, state, reason?, by, started_at, finished_at?}` (hello `org.library.learning.run`) |
+| `org.library.learning.set` | `in.OrgConn` plus the settings | `OrgLearning` (hello `org.library.learning`) |
+| `org.library.review` | `{connection, page}` plus the review | the reviewed page (hello `org.library.review`) |
+| `org.teams.limit` | `{connection, team, set?, week_usd?, revision?}` | `{team, week_usd?, revision, start, spent_usd, can_edit}`: a team's weekly limit, enforced (hello `org.teams.limit`) |
+| `org.teams.rules_get` | `{connection, team}` | the team's rules (hello `org.teams.rules`) |
+| `org.teams.rules_set` | `{connection, team, revision, monthly_limit_usd, library_collection}` | the team's rules (hello `org.teams.rules`) |
+| `pictures.quote` | `{workspace?, width, height, n, from_photo}` | `{estimated_usd, max_pictures?}` (hello `pictures.quote`) |
+| `roles.from_chat` | `{chat}` | `{name, instructions, model?, …setup}`: a role drafted from a chat (hello `roles.from_chat`) |
+| `skills.draft.estimate` | `{chat?, brief?, model?}` | `{id?, model, provider?, input_tokens, max_output_tokens, estimated_usd?, expires_at?}` (hello `skills.draft`) |
+| `skills.draft` | `{estimate, approve}` | `{served_model?, draft, model, usage}` (hello `skills.draft`) |
+| `skills.personal_scope_set` | `{name, new_chats, scripts}` | the catalog row (hello `skills.personal_scope`) |

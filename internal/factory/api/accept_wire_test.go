@@ -16,7 +16,7 @@ func TestTheWorkersWireCarriesTheAcceptRecordAndTheCheck(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	claim := factory.Claim{Text: "go test still fails.", Medium: factory.MediumAccepted, Check: "'go' 'test' './...'",
 		Carried: factory.CarriedAcceptance{Step: "test", Round: 2, Check: "'go' 'test' './...'", Revision: "a b"}}
-	if back := toClaim(fromClaim(claim)); back != claim {
+	if back := toClaim(fromClaim(claim)); !back.Same(claim) {
 		t.Fatalf("a claim crossed the wire as %+v", back)
 	}
 	rec := &factory.StepAcceptance{By: factory.AcceptedByOwner, Round: 2, At: now, Checks: []factory.AcceptedCheck{{Args: []string{"go", "test", "./..."}, Words: "x", ID: "'go' 'test' './...'", Revision: "a b"}}, Result: "d"}
@@ -33,7 +33,7 @@ func TestTheWorkersWireCarriesTheAcceptRecordAndTheCheck(t *testing.T) {
 		t.Fatalf("the pull lost the accept record: %+v", step)
 	}
 	ph := toPhase(*step)
-	if ph.Accepted == nil || ph.Accepted.By != factory.AcceptedByOwner || ph.Accepted.Checks[0].ID != rec.Checks[0].ID || ph.Result.Claims[0] != claim {
+	if ph.Accepted == nil || ph.Accepted.By != factory.AcceptedByOwner || ph.Accepted.Checks[0].ID != rec.Checks[0].ID || !ph.Result.Claims[0].Same(claim) {
 		t.Fatalf("the runner rebuilt %+v with %+v", ph.Accepted, ph.Result)
 	}
 	if reader := FromItem(it); reader.Steps[0].Accepted != nil {

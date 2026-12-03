@@ -565,6 +565,7 @@ func (c *Client) wirePreferences(model string, knobs callKnobs) *providerPrefs {
 		return nil
 	}
 	prefs := hedgePreference(c.providerPreferences(model, knobs), knobs)
+	prefs = c.withCallerOrder(prefs, knobs)
 	// AND THE LANES A RETRY OF THIS CALL ALREADY SAW FAIL (retryavoid.go) go in
 	// beside the hedge's demand, before the ladder and the set-servable law read
 	// the object — so a widened rung can still take the list off and the law can

@@ -138,7 +138,7 @@ func TestInvalidRuntimeWordsAreProblemsNotSettings(t *testing.T) {
 			t.Errorf("%s -> %v", y, f.Problems)
 		}
 	}
-	f, _ := Parse("steps:\n  write:\n    prompt: do it\n    timeout: 15s\n    ask: y\n")
+	f, _ := Parse("steps:\n  write:\n    prompt: do it\n    flavor: x\n    ask: y\n")
 	if len(f.Problems) != 2 {
 		t.Fatalf("unknown keys must not be silent: %v", f.Problems)
 	}

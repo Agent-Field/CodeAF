@@ -10,8 +10,6 @@ invalidates:
 A computer that has only been started holds nothing to lose, so it joins
 without being told to replace. Files staged or committed in its own repository,
 including ones whose names are only spaces, still count as work.
-The chat search index created at startup also leaves a computer ready to pair
-while it contains no posted messages.
 
 The local relay's build hook builds the reactor beside the tree and moves it
 into place only when its bytes differ, and `npm run dev` caps Node's heap at

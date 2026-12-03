@@ -10,7 +10,7 @@ import (
 // ── add_step, remove_step and move_step on the wire ─────────────────────────
 
 const (
-	wireAdd    = `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"run the linter","model":"openai/gpt-5"}`
+	wireAdd    = `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"run the linter"}`
 	wireRemove = `{"op":"remove_step","pipeline":"pr","name":"review"}`
 	wireMove   = `{"op":"move_step","pipeline":"issue","name":"test","after":""}`
 )
@@ -45,7 +45,6 @@ func TestStructuralEditsAreForwardedExactly(t *testing.T) {
 	}
 	got := eng.previews[0].Edits
 	if len(got) != 3 || got[0].Op != "add_step" || got[0].Pipeline != "issue" || got[0].After == nil || *got[0].After != "write" || *got[0].Prompt != "run the linter" ||
-		got[0].Model == nil || *got[0].Model != "openai/gpt-5" ||
 		got[1].Op != "remove_step" || got[1].Pipeline != "pr" || got[1].After != nil ||
 		got[2].Op != "move_step" || got[2].After == nil || *got[2].After != "" {
 		t.Fatalf("%+v", got)
@@ -63,7 +62,7 @@ func TestStructuralEditShapeIsStrict(t *testing.T) {
 		"add without pipeline": `{"op":"add_step","name":"lint","after":"write","prompt":"x"}`,
 		"add without prompt":   `{"op":"add_step","pipeline":"issue","name":"lint","after":"write"}`,
 		"add a kind":           `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"x","kind":"check"}`,
-		"invalid model id":     `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"x","model":"two words"}`,
+		"add a model":          `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"x","model":"gpt"}`,
 		"add a loop":           `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"x","loop":2}`,
 		"add enabled":          `{"op":"add_step","pipeline":"issue","name":"lint","after":"write","prompt":"x","enabled":false}`,
 		"add an approve":       `{"op":"add_step","pipeline":"issue","name":"approve","after":"write","prompt":"x"}`,

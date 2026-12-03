@@ -25,6 +25,11 @@ import (
 const (
 	TaskModelsAuto = "auto"
 	TaskModelsOne  = "one"
+	// TaskModelsDefault is settings.models.set's Use default: the chosen one
+	// model and Auto both dropped, every role on the workspace default model.
+	// A read never answers it as a mode: it reads as one model with
+	// follows_default ([FeatureTaskModelsDefault]).
+	TaskModelsDefault = "default"
 
 	RoleWorker  = "worker"
 	RolePlanner = "planner"
@@ -50,6 +55,11 @@ const (
 	RoleInsightViews        = "insight_views"
 	RoleInsightFactoryRead  = "insight_factory_read"
 	RoleInsightFactoryScout = "insight_factory_scout"
+	// RoleAfi is Afi's brain: the calls that read what arrives for the
+	// person. settings.models.set takes pins.afi as the other errand pins,
+	// and refuses a model with no published price, because every brain call
+	// is priced before it is sent. Auto never picks it.
+	RoleAfi = "afi"
 
 	// WarnPinNotAllowed is a role pinned to a model the allowed models no
 	// longer admit: the pin is kept, and the role runs on Auto until the
@@ -116,10 +126,14 @@ type TaskModels struct {
 	Mode     string `json:"mode" enum:"auto,one"`
 	// OneModel is the model one-model mode runs, kept while Auto is on so the
 	// choice comes back; null when none was ever chosen.
-	OneModel        *ModelRef            `json:"one_model"`
-	OneModelWarning *string              `json:"one_model_warning" enum:"provider_unavailable,pin_unknown"`
-	Roles           TaskModelRoles       `json:"roles"`
-	Providers       []TaskModelsProvider `json:"providers"`
+	OneModel        *ModelRef `json:"one_model"`
+	OneModelWarning *string   `json:"one_model_warning" enum:"provider_unavailable,pin_unknown"`
+	// FollowsDefault says one_model is the workspace default model, followed
+	// because nobody chose how tasks get models or the person chose Use
+	// default. Absent once they chose One or Auto.
+	FollowsDefault bool                 `json:"follows_default,omitempty"`
+	Roles          TaskModelRoles       `json:"roles"`
+	Providers      []TaskModelsProvider `json:"providers"`
 }
 
 // TaskModelRoles is the three roles, each by its exact key.
@@ -193,6 +207,18 @@ func withTaskModelsInsightFeature(h Hello, e Engine) Hello {
 		return h
 	}
 	return withFeature(h, FeatureTaskModelsInsight)
+}
+
+// FeatureTaskModelsDefault is the hello's word for an engine whose
+// settings.models.set takes mode "default" (Use default) and whose
+// settings.models.get says follows_default.
+const FeatureTaskModelsDefault = "settings.models.default"
+
+func withTaskModelsDefaultFeature(h Hello, e Engine) Hello {
+	if _, ok := e.(TaskModelsLister); !ok {
+		return h
+	}
+	return withFeature(h, FeatureTaskModelsDefault)
 }
 
 // FeatureTaskModelsAuxiliary is the hello's word for an engine whose
@@ -366,7 +392,7 @@ type TaskModelAllowed struct {
 // TaskModelsPatchWire is settings.models.set's params as they travel.
 type TaskModelsPatchWire struct {
 	Revision string             `json:"revision,omitempty"`
-	Mode     *string            `json:"mode,omitempty" enum:"auto,one"`
+	Mode     *string            `json:"mode,omitempty" enum:"auto,one,default"`
 	OneModel *ModelRef          `json:"one_model,omitempty"`
 	Pins     *TaskModelPinsWire `json:"pins,omitempty"`
 	Allowed  []TaskModelAllowed `json:"allowed,omitempty"`
@@ -390,6 +416,9 @@ type TaskModelPinsWire struct {
 	InsightViews        *ModelRef `json:"insight_views,omitempty" nullable:"true"`
 	InsightFactoryRead  *ModelRef `json:"insight_factory_read,omitempty" nullable:"true"`
 	InsightFactoryScout *ModelRef `json:"insight_factory_scout,omitempty" nullable:"true"`
+	// Afi is Afi's brain ([RoleAfi]); a model with no published price is
+	// refused, and null gives the role back to its ladder.
+	Afi *ModelRef `json:"afi,omitempty" nullable:"true"`
 }
 
 // TaskModelsResult is settings.models.get's and settings.models.set's answer.
@@ -539,8 +568,8 @@ func decodeTaskModelsPatch(raw json.RawMessage) (TaskModelsPatch, error) {
 			}
 		case "mode":
 			var mode string
-			if json.Unmarshal(value, &mode) != nil || (mode != TaskModelsAuto && mode != TaskModelsOne) {
-				return patch, Errorf(CodeBadParams, "mode is auto or one")
+			if json.Unmarshal(value, &mode) != nil || (mode != TaskModelsAuto && mode != TaskModelsOne && mode != TaskModelsDefault) {
+				return patch, Errorf(CodeBadParams, "mode is auto, one or default")
 			}
 			patch.Mode = &mode
 		case "one_model":
@@ -556,12 +585,12 @@ func decodeTaskModelsPatch(raw json.RawMessage) (TaskModelsPatch, error) {
 		case "pins":
 			var pins map[string]json.RawMessage
 			if json.Unmarshal(value, &pins) != nil || pins == nil {
-				return patch, Errorf(CodeBadParams, "pins is {worker?, planner?, checker?, auxiliary?, %s? …}", strings.Join(InsightRoleKeys, "?, "))
+				return patch, Errorf(CodeBadParams, "pins is {worker?, planner?, checker?, auxiliary?, afi?, %s? …}", strings.Join(InsightRoleKeys, "?, "))
 			}
 			patch.Pins = map[string]*ModelRef{}
 			for role, pin := range pins {
-				if !taskModelRole(role) && role != RoleAuxiliary && !slices.Contains(InsightRoleKeys, role) {
-					return patch, Errorf(CodeBadParams, "pins: %q is not a role · worker, planner, checker, auxiliary or %s", role, strings.Join(InsightRoleKeys, ", "))
+				if !taskModelRole(role) && role != RoleAuxiliary && role != RoleAfi && !slices.Contains(InsightRoleKeys, role) {
+					return patch, Errorf(CodeBadParams, "pins: %q is not a role · worker, planner, checker, auxiliary, afi or %s", role, strings.Join(InsightRoleKeys, ", "))
 				}
 				if string(pin) == "null" {
 					patch.Pins[role] = nil
@@ -604,6 +633,9 @@ func decodeTaskModelsPatch(raw json.RawMessage) (TaskModelsPatch, error) {
 		default:
 			return patch, Errorf(CodeBadParams, "settings.models.set has no %s", name)
 		}
+	}
+	if patch.Mode != nil && *patch.Mode == TaskModelsDefault && patch.OneModel != nil {
+		return patch, Errorf(CodeBadParams, "mode default goes without one_model")
 	}
 	if patch.Mode == nil && patch.OneModel == nil && patch.Pins == nil && patch.Allowed == nil {
 		return patch, Errorf(CodeBadParams, "settings.models.set needs mode, one_model, pins or allowed")

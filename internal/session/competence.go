@@ -154,40 +154,38 @@ func exitReading(code int) (competence.Outcome, bool) {
 // runTasks is the run's root and everything under it. A conversation's plan
 // store may hold more than one run, and only this one's tasks are its.
 func runTasks(all []*plandb.Task, root string) []*plandb.Task {
-	return indexRunTasks(all).tasks(root)
+	return newPlanIndex(all).run(root)
 }
 
-// runTaskIndex is one plan store's tasks keyed by id and by parent, so each
-// run's tree is found without scanning the whole plan again.
-type runTaskIndex struct {
+// planIndex indexes a plan's tasks by parent once, so a listing that asks for
+// many runs' tasks walks one index instead of rebuilding it per run.
+type planIndex struct {
 	byID     map[string]*plandb.Task
 	children map[string][]*plandb.Task
 }
 
-// indexRunTasks reads every task of a plan once.
-func indexRunTasks(all []*plandb.Task) runTaskIndex {
-	index := runTaskIndex{
-		byID:     make(map[string]*plandb.Task, len(all)),
-		children: make(map[string][]*plandb.Task),
-	}
+func newPlanIndex(all []*plandb.Task) *planIndex {
+	tree := &planIndex{byID: make(map[string]*plandb.Task, len(all)), children: make(map[string][]*plandb.Task, len(all))}
 	for _, task := range all {
-		index.byID[task.ID] = task
-		index.children[task.ParentID] = append(index.children[task.ParentID], task)
+		if _, seen := tree.byID[task.ID]; !seen {
+			tree.byID[task.ID] = task
+		}
+		tree.children[task.ParentID] = append(tree.children[task.ParentID], task)
 	}
-	return index
+	return tree
 }
 
-// tasks is the run's root and everything under it, root first.
-func (index runTaskIndex) tasks(root string) []*plandb.Task {
+// run is root and everything under it, root first, then breadth first.
+func (tree *planIndex) run(root string) []*plandb.Task {
 	var out []*plandb.Task
-	if task := index.byID[root]; task != nil {
+	if task := tree.byID[root]; task != nil {
 		out = append(out, task)
 	}
 	queue := []string{root}
 	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
-		for _, child := range index.children[id] {
+		for _, child := range tree.children[id] {
 			if child.ID == root {
 				continue
 			}

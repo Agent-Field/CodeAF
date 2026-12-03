@@ -96,3 +96,48 @@ func TestTaskModelsDefaultToTheWorkspaceModelForEveryRole(t *testing.T) {
 		t.Errorf("the default's model was not written down: %+v %v", one, ok)
 	}
 }
+
+// USE DEFAULT CLEARS A CHOSEN ONE MODEL (t-4c4l). Once "One model for every
+// task" was picked there was no way back to the workspace default: only Auto
+// per role or another model. Use default drops the chosen one model and
+// follows the workspace default again, and says so (FollowsDefault), even on
+// a profile that set Auto up (a rule) before, and a later rule change does not
+// freeze the default's model into a chosen one.
+func TestUseDefaultClearsAChosenOneModelAndFollowsTheWorkspaceModel(t *testing.T) {
+	dir := untouchedProfile(t)
+	if err := WriteChatModel(dir, "deepseek/deepseek-v4-flash"); err != nil {
+		t.Fatal(err)
+	}
+	applyTaskModels(t, dir, TaskModelsChange{Ticks: []TaskModelTick{{Model: "moonshotai/kimi-k3", Provider: "openrouter", Allowed: false}}})
+	applyTaskModels(t, dir, TaskModelsChange{Mode: modePtr(crewroute.ModeOne), One: &CrewPin{Model: "z-ai/glm-5.3-flash"}})
+	if state, _, err := TaskModelsAt(context.Background(), dir); err != nil || state.FollowsDefault {
+		t.Fatalf("a chosen one model reads as the default: %+v %v", state, err)
+	}
+
+	applyTaskModels(t, dir, TaskModelsChange{UseDefault: true})
+	if _, held := persistedValue(dir, KeyTaskModelsOne); held {
+		t.Error("Use default kept the chosen one model")
+	}
+	state, _, err := TaskModelsAt(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.FollowsDefault || state.Mode != crewroute.ModeOne || state.One == nil || state.One.Model != "deepseek/deepseek-v4-flash" {
+		t.Errorf("after Use default Task models read %q one=%+v follows=%v, want the workspace default", state.Mode, state.One, state.FollowsDefault)
+	}
+	if d, err := RouteCrew(dir, CrewAsk{Task: crewroute.Task{Text: openTask}}); err != nil || d.Seat(crewroute.Worker).Model != "deepseek/deepseek-v4-flash" {
+		t.Errorf("after Use default a task runs %+v, %v", d.Seat(crewroute.Worker), err)
+	}
+	// It follows the workspace model as it changes, through a later rule change.
+	applyTaskModels(t, dir, TaskModelsChange{Ticks: []TaskModelTick{{Model: "moonshotai/kimi-k3", Provider: "openrouter", Allowed: true}}})
+	if err := WriteChatModel(dir, "moonshotai/kimi-k3"); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _ := TaskModelsAt(context.Background(), dir); !state.FollowsDefault || state.One == nil || state.One.Model != "moonshotai/kimi-k3" {
+		t.Errorf("the default did not follow the workspace model: %+v", state)
+	}
+	// Use default goes with no other part of a change.
+	if err := ApplyTaskModels(context.Background(), dir, TaskModelsChange{UseDefault: true, Mode: modePtr(crewroute.ModeAuto)}); err == nil {
+		t.Error("Use default with a mode was accepted")
+	}
+}

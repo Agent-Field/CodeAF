@@ -25,7 +25,7 @@ func TestStandingUpgradeInventoryAndOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"5 standing orders", "1 rule", "1 paused", "1 retired", "2 unreadable or unknown-format files", "/automations", "/remember", filepath.Join(home, "v3/standing-upgrade-report.txt")} {
+	for _, want := range []string{"5 automations", "1 rule", "1 paused", "1 retired", "2 unreadable or unknown-format files", "/automations", "/remember", filepath.Join(home, "v3/standing-upgrade-report.txt")} {
 		if !strings.Contains(line, want) {
 			t.Errorf("notice %q lacks %q", line, want)
 		}

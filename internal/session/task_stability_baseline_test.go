@@ -95,7 +95,6 @@ type originalTaskNotice struct {
 	Copy                                                  *TaskCopyRecord
 	WorkspaceSet                                          *WorkspaceSet
 	RecoveredCompletion                                   bool
-	RetriedAs                                             uint64
 	PendingRun                                            *PendingRunRecord
 	PlanTask                                              string
 	Merge                                                 string
@@ -103,7 +102,6 @@ type originalTaskNotice struct {
 	Context                                               string
 	Mending                                               string
 	Waiting                                               string
-	WaitingWhy                                            string
 	Paused                                                bool
 	Settling                                              string
 	Stopped                                               bool

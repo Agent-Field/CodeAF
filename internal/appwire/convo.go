@@ -412,6 +412,9 @@ type AskAnswer struct {
 	BatchItem string
 	Later     bool
 	YouDecide bool
+	// Answers answer an ask's several questions: question id to an option
+	// id or the person's own words ([Ask.Questions]).
+	Answers map[string]string
 }
 
 // The data of this wave's events.

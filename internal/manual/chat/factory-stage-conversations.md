@@ -133,6 +133,33 @@ and a proof that says done with no claims
 `not reported: you reported done with no claims: add each claim with what shows it, or report done: false`;
 an honest shortfall, `done: false` or a claim marked not ok, is never refused.
 
+## a claim's screenshots and files — the proof step attaches its screenshot, log or recording, see the image when you approve the proof
+
+A claim in `stage_result` may list `files`: the files its evidence produced, such as a
+screenshot, a log or a recording. A claim shown by a screenshot lists the screenshot. A path is
+relative to the step's checkout, or absolute inside the step's scratch folder. A claim carries
+at most 6 files, each at most 8 MB.
+
+When the step reports, the factory reads each file and keeps a copy with the job, so it outlives
+the checkout. The file's type comes from its bytes, never from its name, and an image keeps its
+width and height. The job's claim then shows each file with its name, type and size. A
+screenshot opens full size from the proof, and any other file opens as a file. This works for a
+runner on another machine too: the runner sends each file's bytes to the factory before the
+report that names it. A file the factory never received is left off the claim, so every file
+shown opens.
+
+A file the step cannot hand over refuses the whole report in the same turn, with
+`not reported:` and what to fix:
+- a path outside the checkout and scratch folder, including through a link:
+  `… is outside this step's checkout and scratch folder; save evidence there and name that file`
+- a missing file: `there is no file at …`
+- a file over 8 MB: `… is over the 8 MB limit for a claim's file`
+- a claim with more than 6 files: `… a claim carries at most 6 files`
+
+A report the factory writes for a step that never reported lists no files. Dropping a job
+deletes its claims' files. The desktop app reads a file with method `factory.claim_file`
+(route `GET /v1/jobs/{id}/files/{file}`), under the same rule as reading the job.
+
 ## a second round — the review found the same thing again, fix then check, how many rounds
 
 A step that falls short goes round again, in a fresh conversation, until its rounds run out.
@@ -286,6 +313,21 @@ step's conversation), so a `go test` or `npm test` it runs is measured wherever 
 sign-ins such as `~/.ssh`, or use docker. A blocked command reads `codeaf blocked this: …`.
 `"jail.allow"` in the repository's `.codeaf/config.json` allows more. "What an unattended run may
 touch" has the whole list.
+
+## a step's command that hangs — Timed out after 10 min, the factory command limit
+
+Every foreground command a step runs has a hard limit: `factory.command_timeout_seconds`,
+shown in settings as the factory command limit, default 600 seconds. A hung command, such as a
+headless browser taking a screenshot that never answers, is stopped there. codeaf sends SIGTERM
+to the command and everything it started, waits one second, then sends SIGKILL. That includes a
+child that left the command's process group (`setsid`, a re-parented daemon, a browser's
+launcher), on Linux and macOS.
+
+The call's first line is `Timed out after 10 min` (the limit in minutes, or `Timed out after N s`
+for a limit that is not whole minutes). It is the first line of that call's result in the step's
+conversation. The step goes on: it can try again with a smaller budget or report the claim as not
+shown. A model's own shorter timeout ends the command with `Command timed out after N seconds`.
+A command started with `background:true` has no such limit and ends with the step.
 
 ## what the manager hears — the progress lines in the item's chat
 

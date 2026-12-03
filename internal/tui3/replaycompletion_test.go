@@ -16,7 +16,7 @@ func historicalCompletionFixture() []session.DisplayEntry {
 		{Role: "tool", Tool: "jobs", CallID: "job-start", Output: "job 3 started; log at /tmp/manual.log", Answered: true},
 		{Role: "assistant", Text: "The manual build is running.", Answer: true},
 		{Role: "user", Text: "Keep this new discussion separate"},
-		{Role: "aside", Text: "EXACT TASK RECEIPT", RoutineCompletion: true, DisplayEntryReceipts: &session.DisplayEntryReceipts{CompletionTasks: []session.TaskReplyTag{task}}},
+		{Role: "aside", Text: "EXACT TASK RECEIPT", RoutineCompletion: true, DisplayExtras: &session.DisplayExtras{CompletionTasks: []session.TaskReplyTag{task}}},
 		{Role: "aside", Text: "task 9 crew · bugfix · worker a · planner b · checker c · $0.310", RoutineCompletion: true},
 		{Role: "assistant", Text: "The parser handles the empty map.", Answer: true, ReplyTags: []session.TaskReplyTag{task}},
 		{Role: "aside", Text: "job 3 exited 0: manual ready", RoutineCompletion: true},
@@ -178,8 +178,8 @@ func TestHistoricalTaskAttemptsKeepTheirOwnIdentityAndRequest(t *testing.T) {
 	second := session.TaskReplyTag{ID: 9, Title: "Second parser attempt", Request: "Second request", State: session.TaskDone, Revision: 2}
 	a := newTestApp(&fakeAgent{model: "m"})
 	a.entries, _ = a.replayBlocks([]session.DisplayEntry{
-		{Role: "user", Text: first.Request}, {Role: "aside", Text: "First attempt details", RoutineCompletion: true, DisplayEntryReceipts: &session.DisplayEntryReceipts{CompletionTasks: []session.TaskReplyTag{first}}},
-		{Role: "user", Text: second.Request}, {Role: "aside", Text: "Second attempt details", RoutineCompletion: true, DisplayEntryReceipts: &session.DisplayEntryReceipts{CompletionTasks: []session.TaskReplyTag{second}}},
+		{Role: "user", Text: first.Request}, {Role: "aside", Text: "First attempt details", RoutineCompletion: true, DisplayExtras: &session.DisplayExtras{CompletionTasks: []session.TaskReplyTag{first}}},
+		{Role: "user", Text: second.Request}, {Role: "aside", Text: "Second attempt details", RoutineCompletion: true, DisplayExtras: &session.DisplayExtras{CompletionTasks: []session.TaskReplyTag{second}}},
 		{Role: "assistant", Text: "The second attempt passes.", ReplyTags: []session.TaskReplyTag{second}, Answer: true},
 	}, chatReplay(0))
 	for _, e := range a.entries {
@@ -227,7 +227,7 @@ func TestReopenedRequestedAlertsAndAmbiguousMixedMessagesRemainVisibleOutsideWor
 func TestRepeatedOriginalRequestDoesNotReassignHistoricalTask(t *testing.T) {
 	a := newTestApp(&fakeAgent{model: "m"})
 	tag := session.TaskReplyTag{ID: 9, Title: "Parser", Request: "Check parser", State: session.TaskDone}
-	a.entries, _ = a.replayBlocks([]session.DisplayEntry{{Role: "user", Text: "Check parser"}, {Role: "assistant", Text: "Working.", Answer: true}, {Role: "user", Text: "Check parser"}, {Role: "aside", Text: "task receipt", RoutineCompletion: true, DisplayEntryReceipts: &session.DisplayEntryReceipts{CompletionTasks: []session.TaskReplyTag{tag}}}}, chatReplay(0))
+	a.entries, _ = a.replayBlocks([]session.DisplayEntry{{Role: "user", Text: "Check parser"}, {Role: "assistant", Text: "Working.", Answer: true}, {Role: "user", Text: "Check parser"}, {Role: "aside", Text: "task receipt", RoutineCompletion: true, DisplayExtras: &session.DisplayExtras{CompletionTasks: []session.TaskReplyTag{tag}}}}, chatReplay(0))
 	c := a.entries[len(a.entries)-1].completion
 	if c == nil || c.owner != 0 {
 		t.Fatalf("ambiguous repeated request assigned to wrong occurrence: %+v", c)

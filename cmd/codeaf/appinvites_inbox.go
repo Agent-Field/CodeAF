@@ -80,17 +80,13 @@ func (b *appBackend) InviteInboxAdd(ctx context.Context, link string) (appwire.I
 	return appwire.InviteInboxRow{Link: link, AddedAt: now, Access: access}, nil
 }
 
-// appInviteInboxRows reads the kept links under the inbox lock. The lock is
-// released from a defer so a panic a guard absorbs cannot leave it held.
-func appInviteInboxRows() []appInviteRow {
-	appInviteInboxMu.Lock()
-	defer appInviteInboxMu.Unlock()
-	return appReadInviteInbox()
-}
-
 // InviteInboxList checks every kept link afresh.
 func (b *appBackend) InviteInboxList(ctx context.Context) (appwire.InviteInboxResult, error) {
-	rows := appInviteInboxRows()
+	rows := func() []appInviteRow {
+		appInviteInboxMu.Lock()
+		defer appInviteInboxMu.Unlock()
+		return appReadInviteInbox()
+	}()
 	out := appwire.InviteInboxResult{Invites: make([]appwire.InviteInboxRow, 0, len(rows))}
 	for _, r := range rows {
 		access, err := b.FactoryAccessCheck(ctx, appInviteCaller, r.Link)

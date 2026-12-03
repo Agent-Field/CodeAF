@@ -14,17 +14,15 @@ type passiveRoute struct{ method, pattern string }
 type passiveReadKey struct{}
 type passiveCredential func(*http.Request) (accessSession, bool)
 
-type passiveReadPolicy struct {
-	resolve passiveCredential
-	// Repository issues and routing counts still need current GitHub visibility.
-	probeRepos bool
-}
-
 // passiveRead is a request's saved-floor projection. It shares one
 // credential and caller resolution with the normal authorization checks.
 type passiveRead struct {
 	handler *Handler
-	passiveReadPolicy
+	resolve passiveCredential
+	// asksGitHub lets the read ask GitHub whether the caller sees a
+	// repository ([Handler.markPassiveReadAskingGitHub]); every other
+	// passive read answers from saved sight alone.
+	asksGitHub bool
 
 	credentialOnce sync.Once
 	session        accessSession
@@ -39,24 +37,34 @@ type passiveRead struct {
 // Register it when mounting the route. The handler must use the projection
 // for job and lease facts and still enforce the normal visibility checks.
 func (h *Handler) markPassiveRead(method, pattern string) {
-	h.markPassiveReadWith(method, pattern, passiveReadPolicy{})
+	h.markPassiveReadWithCredential(method, pattern, h.resolveCredential)
 }
 
-func (h *Handler) markPassiveReadWith(method, pattern string, policy passiveReadPolicy) {
-	if policy.resolve == nil {
-		policy.resolve = h.resolveCredential
-	}
+func (h *Handler) markPassiveReadWithCredential(method, pattern string, resolve passiveCredential) {
 	if h.passiveReads == nil {
-		h.passiveReads = map[passiveRoute]passiveReadPolicy{}
+		h.passiveReads = map[passiveRoute]passiveCredential{}
 	}
-	h.passiveReads[passiveRoute{method, pattern}] = policy
+	h.passiveReads[passiveRoute{method, pattern}] = resolve
+}
+
+// markPassiveReadAskingGitHub is [Handler.markPassiveRead] for a route that
+// reads GitHub itself (a repository's issues): it skips floor maintenance like
+// any passive read, but its repository visibility check still asks GitHub, so
+// an unsaved answer reads as GitHub's and not as a missing repository.
+func (h *Handler) markPassiveReadAskingGitHub(method, pattern string) {
+	h.markPassiveRead(method, pattern)
+	if h.passiveGitHub == nil {
+		h.passiveGitHub = map[passiveRoute]bool{}
+	}
+	h.passiveGitHub[passiveRoute{method, pattern}] = true
 }
 
 func (h *Handler) bindPassiveRead(r *http.Request) *http.Request {
 	if len(h.passiveReads) != 0 {
 		_, pattern := h.mux.Handler(r)
-		if policy, passive := h.passiveReads[passiveRoute{r.Method, pattern}]; passive {
-			return r.WithContext(context.WithValue(r.Context(), passiveReadKey{}, &passiveRead{handler: h, passiveReadPolicy: policy}))
+		route := passiveRoute{r.Method, pattern}
+		if resolve, passive := h.passiveReads[route]; passive {
+			return r.WithContext(context.WithValue(r.Context(), passiveReadKey{}, &passiveRead{handler: h, resolve: resolve, asksGitHub: h.passiveGitHub[route]}))
 		}
 	}
 	return r

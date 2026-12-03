@@ -19,7 +19,7 @@ overrun also pauses the schedule and shows the actual charge.
 ## Reopen a recorded Today
 
 Today history keeps brief paragraphs, task references, completed work,
-standing order runs and task counts recorded by scheduled observations.
+automation runs and task counts recorded by scheduled observations.
 Pick the date and timezone used when it was recorded. Your history is
 private to you, and a day can disappear if you lose access to a workstream
 it refers to.
@@ -54,19 +54,19 @@ Your organization operator configures the provider app once. If the app is
 unavailable, the source shows its setup status. Revoking the connection clears
 the credential stored by the organization and turns off its watch.
 
-## Pause a standing order after failed or rejected runs
+## Pause an automation after failed or rejected runs
 
 Afi's preferences in a project can set **Pause after N runs** (1 to 100; off
-by default). A standing order Afi wrote for you switches itself off, before it
+by default). An automation Afi wrote for you switches itself off, before it
 would run again, once its newest N finished runs in a row failed, never
 reported back, or were answered **Not right**. A run that finished, was
 skipped with **Skip this one**, or is still waiting or working ends or leaves
 the streak. The order keeps its settings; switch it back on to run it again.
 Orders a person wrote are never paused this way.
 
-## Ask Afi to pause a standing order — switch one off for now, keep it, turn it back on
+## Ask Afi to pause an automation — switch one off for now, keep it, turn it back on
 
-In a project's private chat with Afi, name the standing order and ask it to
+In a project's private chat with Afi, name the automation and ask it to
 pause that order. Afi switches it off as you would, so the orders list shows it
 off straight away; its schedule, budget, trust and history are kept.
 

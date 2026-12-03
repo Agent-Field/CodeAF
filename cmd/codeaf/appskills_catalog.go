@@ -131,7 +131,7 @@ func (b *appBackend) SkillRead(name string) (appwire.PersonalSkill, error) {
 			return appwire.PersonalSkill{}, appEngineError(err)
 		}
 		return appwire.PersonalSkill{Name: skill.Name, Source: skill.Root, SkillMD: read.SkillMD, Files: read.Files, FileSizes: read.Sizes, More: read.More,
-			Uses: skills.UsesOf(config.ProfileDir(), skill.Name)}, nil
+			Uses: skills.UsesOf(config.ProfilePath(b.profileDir, ""), skill.Name)}, nil
 	}
 	return appwire.PersonalSkill{}, appwire.Errorf(appwire.CodeNotFound, "there is no skill %s", name)
 }

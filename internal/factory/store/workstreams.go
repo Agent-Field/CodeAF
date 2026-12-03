@@ -996,6 +996,54 @@ func (st *Store) ProjectMonthSpend(id string, now time.Time) (float64, error) {
 	return usd, err
 }
 
+// AgentReceiptKey is the key a project agent's turn posts its receipt
+// under: AgentReceiptKey + the turn's id.
+const AgentReceiptKey = "agent:"
+
+// ProjectMonthAgentSpend is the part of [Store.ProjectMonthSpend] the
+// project agent's own turns posted (keyed [AgentReceiptKey]).
+func (st *Store) ProjectMonthAgentSpend(id string, now time.Time) (float64, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return 0, err
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var usd float64
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM spend WHERE ws = ? AND key LIKE ? AND at >= ? AND at < ?`,
+		id, AgentReceiptKey+"%", start.Format("2006-01"), start.AddDate(0, 1, 0).Format("2006-01")).Scan(&usd)
+	return usd, err
+}
+
+// SpendRow is one kept receipt and the workstream it was kept against.
+type SpendRow struct {
+	WS string
+	Spend
+}
+
+// SpendRows are every receipt kept from from up to to (RFC 3339 prefixes,
+// compared as kept: every post is written in UTC), oldest first.
+func (st *Store) SpendRows(from, to string) ([]SpendRow, error) {
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT ws, at, by, usd, job, chat, key, crew FROM spend WHERE at >= ? AND at < ? ORDER BY at`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SpendRow
+	for rows.Next() {
+		var r SpendRow
+		if err := rows.Scan(&r.WS, &r.At, &r.By, &r.USD, &r.Job, &r.Chat, &r.Key, &r.Crew); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // CrewMonthSpend uses the crew fixed on the receipt when the turn ran.
 func (st *Store) CrewMonthSpend(id string, now time.Time) (float64, error) {
 	db, err := st.wsDB(false)

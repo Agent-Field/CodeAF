@@ -51,7 +51,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		if h.failed(w, err) {
 			return
 		}
-		visible := h.repoVisible(r, itemRepo(it)) && h.jobVisible(r, it)
+		visible := h.jobReadable(r, it)
 		if h.authFailed(w, r) {
 			return
 		}

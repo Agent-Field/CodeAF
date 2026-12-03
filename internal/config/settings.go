@@ -16,7 +16,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/money"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
-	"github.com/Agent-Field/codeaf/internal/processgroup"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 	"github.com/Agent-Field/codeaf/internal/search"
@@ -1090,6 +1089,10 @@ var OperatorEnvPins = []string{
 	// CODEAF_APP_LOCAL_GUI; the engine consumes it at start. It is launch
 	// plumbing a person never sets, not a preference.
 	"CODEAF_APP_LOCAL_GUI",
+	// CODEAF_COMMAND marks every process a bash call starts (internal/processgroup)
+	// so a timed-out command can end them all. The engine sets it on its own
+	// children; a person never sets it, so plumbing.
+	"CODEAF_COMMAND",
 	// Factory worker routing and stage posture are launch plumbing, not
 	// editable profile preferences.
 	"CODEAF_FACTORY_BENCHES",
@@ -1111,15 +1114,6 @@ var OperatorEnvPins = []string{
 	// without them an invite is a link to copy.
 	"CODEAF_SMTP_URL",
 	"CODEAF_SMTP_FROM",
-	// The organization server uses these credentials and its callback origin
-	// to connect a person's external accounts. The operator configures them
-	// once for the server.
-	"CODEAF_AFI_SOURCE_KEY",
-	"CODEAF_AFI_REDIRECT_ORIGIN",
-	"CODEAF_AFI_GOOGLE_CLIENT_ID",
-	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
-	"CODEAF_AFI_SLACK_CLIENT_ID",
-	"CODEAF_AFI_SLACK_CLIENT_SECRET",
 	// The id this computer's factory registers under on an AgentField control
 	// plane (internal/factory/agentfield), so two computers on one control
 	// plane each keep their own node. Launch plumbing: the node's name, not a
@@ -1168,6 +1162,41 @@ var OperatorEnvPins = []string{
 	// CODEAF_FURROW names a furrow to use instead of the one codeaf carries
 	// (internal/furrow). A path to a program is plumbing.
 	"CODEAF_FURROW",
+	// Afi's brain (cmd/codeaf afibrain_host.go): CODEAF_AFI_BRAIN=0 turns the
+	// brain off for a run; CODEAF_AFI_REPLAY and CODEAF_AFI_CASSETTE name a
+	// synthetic fixture and its recorded answers for an eval replay, played at
+	// CODEAF_AFI_REPLAY_SPEED, through the real model with
+	// CODEAF_AFI_REPLAY_LIVE; CODEAF_AFI_SHADOW runs the brain read-only on the
+	// real sources with pings off. Paths and run switches for evaluation, never
+	// a person's preference.
+	"CODEAF_AFI_BRAIN",
+	"CODEAF_AFI_CASSETTE",
+	"CODEAF_AFI_REPLAY",
+	"CODEAF_AFI_REPLAY_LIVE",
+	"CODEAF_AFI_REPLAY_SPEED",
+	"CODEAF_AFI_SHADOW",
+	// An organization's Afi sources (cmd/codeaf factory_command.go): the OAuth
+	// app credentials the org server signs Google and Slack in with, the
+	// origin their redirects return to, and the key that seals stored source
+	// tokens. Credentials and addresses an operator deploys, never a setting.
+	"CODEAF_AFI_GOOGLE_CLIENT_ID",
+	"CODEAF_AFI_GOOGLE_CLIENT_SECRET",
+	"CODEAF_AFI_SLACK_CLIENT_ID",
+	"CODEAF_AFI_SLACK_CLIENT_SECRET",
+	"CODEAF_AFI_REDIRECT_ORIGIN",
+	"CODEAF_AFI_SOURCE_KEY",
+	// CODEAF_BROWSER names a browser program in place of the ones the headless
+	// finder looks for (internal/headless); a program path is plumbing.
+	"CODEAF_BROWSER",
+	// The engine sets these on the processes it starts, never a person:
+	// CODEAF_CLI names the codeaf running a Factory step; CODEAF_FACTORY_STEP
+	// and CODEAF_FACTORY_JOB mark a step's and a drive's processes so they can
+	// be reaped; CODEAF_AGENT_RUN tags an agent's commands so a signal it sends
+	// is checked against what it started (internal/processgroup).
+	"CODEAF_CLI",
+	"CODEAF_FACTORY_STEP",
+	"CODEAF_FACTORY_JOB",
+	"CODEAF_AGENT_RUN",
 	// CODEAF_ENGINE_DAEMON=0 makes every engine verb spawn the engine instead
 	// of asking its long-lived daemon (internal/cellstore). It is an escape
 	// hatch that changes speed and never results, so it is plumbing.
@@ -1196,10 +1225,6 @@ var OperatorEnvPins = []string{
 	// still be found and ended (internal/processgroup). codeaf sets it and reads
 	// it back, and a person has nothing to say to it, so it is plumbing too.
 	"CODEAF_DELEGATE_RUN",
-	// The runner marks child processes with their job and step so it can reap
-	// them if the step ends before its children do.
-	processgroup.JobMarkerEnv,
-	processgroup.StepMarkerEnv,
 	// The descriptor a program's process holds its host's hold on its folder
 	// by (internal/delegate's HoldEnv), so the folder stays held until the
 	// program has gone too. codeaf sets it on the launch and the program reads
@@ -2363,6 +2388,12 @@ func (s *Settings) build() []Setting {
 			Label: "background after", Unit: "s", Hint: BashBackgroundAfterHint,
 			read:  func() string { return strconv.Itoa(BashBackgroundAfterAt(dir)) },
 			write: func(raw string) error { return writeProfileCount(dir, KeyBashBackgroundAfter, raw) },
+		},
+		Setting{
+			Key: KeyFactoryCommandTimeout, Category: CategorySafety, Kind: SettingCount,
+			Label: "factory command limit", Unit: "s", Hint: FactoryCommandTimeoutHint,
+			read:  func() string { return strconv.Itoa(FactoryCommandTimeoutAt(dir)) },
+			write: func(raw string) error { return writeProfileCount(dir, KeyFactoryCommandTimeout, raw) },
 		},
 		Setting{
 			Key: KeyRouting, Category: CategoryModels, Kind: SettingChoice,

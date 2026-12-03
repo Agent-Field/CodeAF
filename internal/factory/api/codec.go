@@ -128,12 +128,6 @@ var Lost = map[string]string{
 	"Item.GitHubIssueID":          "service-owned permanent GitHub identity; workers send RunReport deltas through run.ApplyReport, never replacement Items",
 	"Item.SourceClosed":           "service-owned automatic close provenance; RunReport has no such field; starting work clears it through TouchIssue",
 	"Item.PersonTouched":          "service-owned reconciliation exclusion; RunReport cannot replace it; store.RecordIssueTouch preserves ownership",
-	"Item.AuthorAccount":          "service-owned: the outside account the source verified never crosses; readers see author_handle, resolved from the confirmed identity link at each answer so a revoked link stops naming them (c0efcc808c)",
-	"Item.SourceThread":           "service-owned: the outside conversation's key is read only by the factory's own collaboration count, which readers see as the count",
-	"Item.JiraJQLMatched":         "service-owned: the queries the factory's own Jira read found the ticket with, read only by its routing pass; readers see the rule that matched as route",
-	"Stream.HeldBy":               "carried as held_by_person only while the hold stands (a queued, paused job: factory.QueueHoldOf), and put back on the stream by ToItem; a job in any other state has no hold to carry",
-	"Stream.HeldSince":            "carried as held_by_person.since with the handle it belongs to, under the same condition",
-	"Item.StepMessages":           "service-owned: the factory keeps a person's step messages pending and hands them to the runner as the step_message signal, which the runner answers with step_messages receipts; readers see them through job_step_conversation",
 
 	"Item.MemorySpent":             "runner-local provenance already included in total cost; completed-round checks compare only charges since local admission, so readers and a newly admitted worker need no historical split",
 	"Item.SpentCleared":            "the service's own record of what a Bring back cleared from the job; only the factory's spending totals read it, and a job never carries it, so a fresh job reads $0",
@@ -171,6 +165,12 @@ var Lost = map[string]string{
 	"Item.RouteRefused":   "the service's routing refusal crosses on queue reads as route_refusal",
 	"Item.RepoSetBy":      "who gave the job its repository is the service's own routing input, read where the intake runs; the repository itself crosses as repo",
 	"Item.OverLimit":      "known gap: crosses as over_limit only while the job is queued, which is the only time it means anything; a round trip of any other state loses it",
+	"Item.AuthorAccount":  "the outside account as the source verified it stays with the service, which matches it against confirmed identity links; readers see the member it names as author_handle",
+	"Item.SourceThread":   "service-owned collaboration evidence, read only by the service that counts who worked together (factory.CollaborationAmong)",
+	"Item.JiraJQLMatched": "the routing rules' JQL matches are the service's own routing input, read where the intake runs; the rule that decided crosses as route",
+	"Item.StepMessages":   "a person's step messages cross through the step's conversation route (messages) and reach the runner as step_message signals; the runner reports back receipts",
+	"Stream.HeldBy":       "crosses as held_by_person only while the job is held in the queue, which is the only time it means anything",
+	"Stream.HeldSince":    "crosses as held_by_person.since only while the job is held in the queue",
 	"Item.NeedsAt":        "each store's own clock of when the job's wait on a person began, kept at its writes (factory.NoteWait); it crosses as needs_you.since for a wait with no clock of its own",
 }
 
@@ -752,6 +752,10 @@ func ToItem(j Job) factory.Item {
 	}
 	it.AskedFirstReason = j.AskedFirstReason
 	it.House = cloneHouse(j.HouseRules)
+	if tr := j.TeamRequest; tr != nil {
+		req := tr.TeamRequested
+		it.TeamRequest = &req
+	}
 	it.RunnerTime = slices.Clone(j.RunnerTime)
 	it.PipelineCopy = j.PipelineCopy.Clone()
 	it.BranchPrefix = j.BranchPrefix
@@ -775,16 +779,6 @@ func ToItem(j Job) factory.Item {
 		it.Failure = failureItem(f)
 	}
 	it.Stages, it.Stream = unsteps(j)
-	// A person's hold on a queued job crosses as held_by_person (FromItem reads
-	// it through factory.QueueHoldOf, which needs the stream), so it is put
-	// back on the stream or a remote page would draw a held job as waiting.
-	if h := j.HeldByPerson; h != nil && it.Stream != nil {
-		it.Stream.HeldBy, it.Stream.HeldSince = h.Handle, h.Since
-	}
-	if j.TeamRequest != nil {
-		sent := j.TeamRequest.TeamRequested
-		it.TeamRequest = &sent
-	}
 	if it.Stream == nil {
 		it.ChatSpent = j.Cost
 	}
@@ -1049,8 +1043,11 @@ func fromClaim(c factory.Claim) Claim {
 		carried := c.Carried
 		out.Carried = &carried
 	}
-	if c.Evidence != "" || c.Medium != "" {
+	if c.Evidence != "" || c.Medium != "" || len(c.Files) > 0 {
 		out.Evidence = &Evidence{Kind: c.Medium, Ref: c.Evidence}
+		for _, f := range c.Files {
+			out.Evidence.Files = append(out.Evidence.Files, EvidenceFile{ID: f.ID, Name: f.Name, Media: f.Media, Size: f.Size, Width: f.Width, Height: f.Height})
+		}
 	}
 	return out
 }
@@ -1062,6 +1059,9 @@ func toClaim(c Claim) factory.Claim {
 	}
 	if c.Evidence != nil {
 		out.Medium, out.Evidence = c.Evidence.Kind, c.Evidence.Ref
+		for _, f := range c.Evidence.Files {
+			out.Files = append(out.Files, factory.ClaimFile{ID: f.ID, Name: f.Name, Media: f.Media, Size: f.Size, Width: f.Width, Height: f.Height})
+		}
 	}
 	return out
 }
@@ -1724,15 +1724,14 @@ func cloneHouse(h *factory.HouseRules) *factory.HouseRules {
 		StartLabels:   append([]string(nil), h.StartLabels...),
 		Approver:      h.Approver,
 		Pass:          h.Pass,
-		StepPass:      maps.Clone(h.StepPass),
 		Approvers:     maps.Clone(h.Approvers),
+		StepPass:      maps.Clone(h.StepPass),
 		AtBudget:      h.AtBudget,
 		Merge:         cloneMergeConditions(h.Merge),
 	}
 }
 
-// cloneMergeConditions copies the factory's merge conditions so the wire and
-// the store never share one. Nil stays nil: it says nothing is asked.
+// cloneMergeConditions copies the factory's merge conditions; nil stays nil.
 func cloneMergeConditions(m *factory.MergeConditions) *factory.MergeConditions {
 	if m == nil {
 		return nil
@@ -1829,5 +1828,5 @@ func acceptedPass(a factory.StepAcceptance) *StepPassed {
 	default:
 		return nil
 	}
-	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true}
+	return &StepPassed{By: by, Handle: a.Handle, Why: a.Why, Accepted: true, Waived: slices.Clone(a.Waived)}
 }

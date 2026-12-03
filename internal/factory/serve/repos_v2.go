@@ -92,6 +92,83 @@ func (h *Handler) repoPower(w http.ResponseWriter, r *http.Request) {
 	h.finish(w, h.operatorEvent(r, record.ReposChanged, "repo:"+repo, detail))
 }
 
+// repoRemove is DELETE /v1/repos/{owner}/{repo}: the operator removes a
+// connected repository from the factory ([store.Store.RemoveRepo]). It is the
+// same operator door as turning it off, and the same refusal while any of its
+// jobs is under way (409 has_running), with no stop: work under way is never
+// ended by a removal. Its finished jobs stay readable and on the queue as
+// history; GitHub's link, tokens and discovered list are not touched. It is
+// recorded as the operator's "disconnected repo".
+func (h *Handler) repoRemove(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) || !h.requireVerb(w, h.config.Store != nil) {
+		return
+	}
+	repo := r.PathValue("owner") + "/" + r.PathValue("repo")
+	if !store.RepoName(repo) {
+		h.fail(w, http.StatusUnprocessableEntity, "repo must be owner/name")
+		return
+	}
+	h.reposMu.Lock()
+	repos, err := h.watchedNow()
+	if err != nil {
+		h.reposMu.Unlock()
+		h.failed(w, err)
+		return
+	}
+	var connected string
+	for _, name := range repos {
+		if strings.EqualFold(name, repo) {
+			connected = name
+		}
+	}
+	if connected == "" {
+		h.reposMu.Unlock()
+		h.fail(w, http.StatusNotFound, repo+" is not connected to this factory")
+		return
+	}
+	busy, err := h.underWay([]string{connected})
+	if err != nil || len(busy) > 0 {
+		h.reposMu.Unlock()
+		if !h.failed(w, err) {
+			h.refuse(w, http.StatusConflict, strings.TrimSuffix(runningWords([]string{connected}, busy), ".")+", so it was not removed.", api.ReasonHasRunning, "", nil, "")
+		}
+		return
+	}
+	clearPhase(w)
+	err = h.config.Store.RemoveRepo(connected)
+	h.reposMu.Unlock()
+	if h.failed(w, err) {
+		return
+	}
+	if h.failed(w, h.removedEvent(r, connected)) {
+		return
+	}
+	h.write(w, http.StatusOK, struct {
+		Factory api.Factory `json:"factory"`
+		api.RepoRemoved
+	}{h.factory, api.RepoRemoved{Repo: connected, Removed: true}})
+}
+
+// removedEvent records the removal as "disconnected repo" by the person who
+// asked, the operator ([Handler.operatorEvent] names the factory's operator
+// claim, which a loopback caller does not carry).
+func (h *Handler) removedEvent(r *http.Request, repo string) error {
+	if h.config.Record == nil {
+		return nil
+	}
+	handle, _ := h.callerHandle(r)
+	if handle = factory.NormalizeHandle(handle); handle == "" {
+		handle = h.operatorLogin(r)
+	}
+	name := ""
+	if handle != "" {
+		name = "@" + handle
+	}
+	_, err := h.config.Record.Append(r.Context(), record.Event{Kind: record.ReposChanged, Handle: handle, Object: "repo:" + repo,
+		Actor: record.Actor{Kind: "person", Name: name, Operator: true}, Detail: "removed " + repo + " as operator"})
+	return err
+}
+
 // setRepos is PUT /v1/repos, the whole watched list at once. Every repository
 // it would leave off obeys the same rule as one turned off by repoPower, with
 // ONE refusal naming the work under way on all of them, and "stop" on the body

@@ -247,12 +247,6 @@ var funnelKnownSecondTransports = map[string]string{
 	// for the claude-code service, and it answers the funnel's own request by
 	// running the person's Claude Code rather than dialling anything.
 	"internal/claudemodel/claudemodel.go": "the provider funnel's Claude Code adapter",
-	// The prompt eval is a measuring rig that lives in a package because the
-	// scenarios in other packages' *_prompteval_test.go files import it. It pins
-	// one model and one provider order and records every call's cost, so a
-	// request that went through the funnel's lanes and fallbacks would be
-	// measuring the funnel and not the prompt. It skips unless AFI_PE=1.
-	"internal/prompteval/prompteval.go": "the prompt eval rig's deliberate flat transport, run only on request",
 }
 
 // TestNothingOutsideTheFunnelTalksToAModelEndpoint is law (a).

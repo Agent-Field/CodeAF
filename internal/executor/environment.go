@@ -5,6 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/processgroup"
 )
 
 // WithEnvironment routes conventional scratch/cache variables per seat. This is
@@ -30,6 +33,7 @@ func (s environmentSeat) NoteModelCall(call ModelCall)    { NoteModelCall(s.Seat
 func (s environmentSeat) Interrupted() Interrupted        { return InterruptedOn(s.Seat) }
 func (s environmentSeat) Settle(ctx context.Context)      { Settle(ctx, s.Seat) }
 func (s environmentSeat) Drain(ctx context.Context) error { return Drain(ctx, s.Seat) }
+func (s environmentSeat) capturesBeneath() bool           { return Captures(s.Seat) }
 
 // CheckWork keeps the ownership gate beneath answering user admission.
 func (s environmentSeat) CheckWork() error { return CheckWork(s.Seat) }
@@ -72,3 +76,38 @@ func mergeEnvironment(base, extra []string) []string {
 }
 
 func (s environmentSeat) CheckSettingsWork() error { return CheckSettingsWork(s.Seat) }
+
+// SeatEnvironment is every variable the seat's [WithEnvironment] layers add to
+// a command, outermost first. A name set twice reaches the command with the
+// innermost layer's value, but both entries are listed: an agent built inside
+// another runs with its parent's marker and owns its own as well.
+func SeatEnvironment(seat Seat) []string {
+	var out []string
+	for seat != nil {
+		switch s := seat.(type) {
+		case environmentSeat:
+			out = append(out, s.environment...)
+			seat = s.Seat
+		case fenceSeat:
+			seat = s.Seat
+		case gated:
+			seat = s.Seat
+		default:
+			return out
+		}
+	}
+	return out
+}
+
+// AgentMarkers is what marks the processes a tool loop with no session gate
+// started (the senior-dev delegate, the exec toolbox): the marker entries of
+// its seat, and the run marker a delegate program was launched with. The
+// process's other markers are not its own: an engine started from inside a
+// marked tree would otherwise own every process that tree holds.
+func AgentMarkers(ctx context.Context) []string {
+	owned := processgroup.OwnershipMarkers(SeatEnvironment(For(ctx)))
+	if run := env.Get(processgroup.RunMarkerEnv); run != "" {
+		owned = append(owned, processgroup.RunMarkerEnv+"="+run)
+	}
+	return owned
+}

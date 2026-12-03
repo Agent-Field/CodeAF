@@ -282,12 +282,12 @@ func CleanRules(r *WorkstreamRules) error {
 			continue
 		}
 		if len(id) > RulesOrderIDMost || strings.IndexFunc(id, unicode.IsControl) >= 0 || !utf8.ValidString(id) {
-			return errors.New("a standing order's id is 1–128 plain characters")
+			return errors.New("an automation's id is 1–128 plain characters")
 		}
 		orders = append(orders, id)
 	}
 	if len(orders) > RulesOrdersMost {
-		return fmt.Errorf("a workstream keeps at most %d standing orders running", RulesOrdersMost)
+		return fmt.Errorf("a workstream keeps at most %d automations running", RulesOrdersMost)
 	}
 	r.KeepsRunning.Orders = orders
 	switch r.AsksBefore {

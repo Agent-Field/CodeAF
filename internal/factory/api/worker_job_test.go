@@ -55,10 +55,16 @@ func TestTheWorkerPullCarriesEveryStepsWholeReport(t *testing.T) {
 				}
 				f.Set(reflect.Zero(f.Type()))
 			}
-			// Claim.CannotShow stays on the runner because it owns the proof wait.
+			// Claim.CannotShow stays on the runner too (Lost names why), and
+			// a claim file's Source is the runner's own path, never sent
+			// (factory.ClaimFile.Source, json:"-").
 			w.Claims = append([]factory.Claim(nil), w.Claims...)
 			for c := range w.Claims {
 				w.Claims[c].CannotShow = ""
+				w.Claims[c].Files = append([]factory.ClaimFile(nil), w.Claims[c].Files...)
+				for f := range w.Claims[c].Files {
+					w.Claims[c].Files[f].Source = ""
+				}
 			}
 			want = &w
 		}

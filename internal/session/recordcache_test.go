@@ -1,7 +1,6 @@
 package session
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -385,6 +384,24 @@ func TestTheReservationCoversShortLineRecords(t *testing.T) {
 	}
 }
 
+// A CHAT OF SHORT MESSAGES IS KEPT TOO. Every told message carries its
+// RefKey behind a DisplayExtras block, so the estimate must cover that shape
+// for the shortest ordinary lines.
+func TestTheReservationCoversShortMessageChats(t *testing.T) {
+	var journal strings.Builder
+	journal.WriteString(`{"type":"session","version":1,"id":"n1","cwd":"/tmp/lab"}` + "\n")
+	for n := range 300 {
+		journal.WriteString(`{"type":"message","role":"user","content":"question ` + strconv.Itoa(n) + `"}` + "\n")
+		journal.WriteString(`{"type":"message","role":"assistant","content":"answer ` + strconv.Itoa(n) + `"}` + "\n")
+	}
+	path := filepath.Join(t.TempDir(), "chat.jsonl")
+	writeRecord(t, path, journal.String())
+	record := ReadTranscript(path)
+	if estimate, cost := recordReserve(int64(journal.Len())), recordCost(record); estimate < cost {
+		t.Fatalf("reservation %d does not cover measured record %d (%d entries)", estimate, cost, len(record.Entries))
+	}
+}
+
 // READINGS OF ONE UNCHANGED FILE SHARE ONE PARSE.
 func TestTwoReadingsOfOneFileShareOneParse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "node.jsonl")
@@ -491,31 +508,6 @@ func TestCloneAndCostCoverEveryFieldOfAnEntry(t *testing.T) {
 	}
 }
 
-func TestDisplayEntryReceiptsKeepTheirTranscriptFields(t *testing.T) {
-	for _, entry := range []DisplayEntry{
-		{Role: "assistant", Text: "Done"},
-		{Role: "aside", DisplayEntryReceipts: &DisplayEntryReceipts{
-			Pass: &CompactionFact{Seq: 1}, CompletionTasks: []TaskReplyTag{{ID: 2}},
-		}},
-	} {
-		raw, err := json.Marshal(entry)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &fields); err != nil {
-			t.Fatal(err)
-		}
-		if fields["Pass"] == nil || fields["CompletionTasks"] == nil || fields["DisplayEntryReceipts"] != nil {
-			t.Fatalf("receipt fields changed: %s", raw)
-		}
-		var got DisplayEntry
-		if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, entry) {
-			t.Fatalf("receipt did not round trip: %+v, %v", got, err)
-		}
-	}
-}
-
 // R1: neither the first callback nor a cache hit may edit the kept process.
 func TestRecordCacheToolProcessIsOwnedByEachCallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "node.jsonl")
@@ -566,8 +558,8 @@ func TestComposedCostCountsSpareCapacity(t *testing.T) {
 	var entry DisplayEntry
 	fill(reflect.ValueOf(&entry).Elem())
 	completionTasks := make([]TaskReplyTag, 1, 4)
-	copy(completionTasks, entry.CompletionTasks)
-	entry.CompletionTasks = completionTasks
+	copy(completionTasks, entry.CompletionTasks())
+	entry.DisplayExtras.CompletionTasks = completionTasks
 	mark := entry.Person.Composed
 	media := make([]MessageMedia, 1, 7)
 	copy(media, mark.Media)

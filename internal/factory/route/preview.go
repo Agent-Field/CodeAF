@@ -24,6 +24,18 @@ type MatchCounts struct {
 	RecordedMatchesByRepo          map[string]map[string]int `json:"recorded_matches_by_repo,omitempty"`
 	RecordedMatchesByRepoTruncated bool                      `json:"recorded_matches_by_repo_truncated,omitempty"`
 	RecordedMatchesTruncated       bool                      `json:"recorded_matches_truncated,omitempty"`
+	// QuestionsWeek counts, per current rule that asks the AI, the answers
+	// kept on readable jobs in the last seven days (one per job: an answer
+	// asked again after the item's words changed replaces the earlier one).
+	QuestionsWeek map[string]Questions `json:"questions_week,omitempty"`
+}
+
+// Questions is one rule's AI questions in a window: how many were asked, how
+// many said yes, and what the ones whose cost is known cost.
+type Questions struct {
+	Asked int     `json:"asked"`
+	Yes   int     `json:"yes"`
+	USD   float64 `json:"usd,omitempty"`
 }
 
 // Tried is what a table would do with one job, read with only the answers

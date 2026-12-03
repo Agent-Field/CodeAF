@@ -45,7 +45,7 @@ func (h *Handler) listTeamOrderRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !mayReadTeamOrderRuns(v, team) {
-		h.fail(w, http.StatusForbidden, "only the team's members and the operator read its standing orders' runs")
+		h.fail(w, http.StatusForbidden, "only the team's members and the operator read its automations' runs")
 		return
 	}
 	limit := 20

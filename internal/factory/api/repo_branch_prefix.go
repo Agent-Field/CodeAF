@@ -18,3 +18,10 @@ type RepoBranchPrefixSet struct {
 	Repo   string `json:"repo"`
 	Prefix string `json:"prefix"`
 }
+
+// RepoRemoved is the answer of DELETE /v1/repos/{owner}/{repo}: the repository
+// the operator removed from the factory, spelled as the factory kept it.
+type RepoRemoved struct {
+	Repo    string `json:"repo"`
+	Removed bool   `json:"removed"`
+}

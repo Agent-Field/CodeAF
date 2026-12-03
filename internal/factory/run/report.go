@@ -417,9 +417,10 @@ func applyPipeline(it *factory.Item, change *factory.PipelineChange) error {
 }
 
 func mergeClaims(it *factory.Item, claims []factory.Claim) {
+	// A report can reach a job with no run yet; its claims carry no round.
 	round := 0
-	if cur := it.Stream.Cur; cur >= 0 && cur < len(it.Stream.Phases) {
-		round = it.Stream.Phases[cur].Round
+	if s := it.Stream; s != nil && s.Cur >= 0 && s.Cur < len(s.Phases) {
+		round = s.Phases[s.Cur].Round
 	}
 	for _, claim := range claims {
 		claim.Round = round

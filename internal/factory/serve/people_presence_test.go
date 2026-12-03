@@ -18,7 +18,7 @@ func TestPersonCardMachinesFollowPresenceWithoutListingAnotherHandle(t *testing.
 		t.Helper()
 		var p api.Person
 		f.request(t, "GET", "/v1/people/sam", "", nil, 200, &p)
-		if p.Role != "outside" || len(p.Machines) != 1 || p.Machines[0].Name != "sam-desk" {
+		if p.Role != "member" || len(p.Machines) != 1 || p.Machines[0].Name != "sam-desk" {
 			t.Fatalf("person = %+v", p)
 		}
 		return p

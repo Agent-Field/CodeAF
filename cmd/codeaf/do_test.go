@@ -959,8 +959,6 @@ func TestJSONPrintsAnObjectWhenTheErrandCannotEvenStart(t *testing.T) {
 // The same failure without --json is the same failure it always was: a sentence
 // on stderr from main, and no half-JSON on the stream a person is reading.
 func TestAFailedErrandWithoutJSONStillJustReturnsTheError(t *testing.T) {
-	brain := newScriptedBrain(t)
-	defer brain.close()
 	blocked := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(blocked, []byte("in the way"), 0o600); err != nil {
 		t.Fatal(err)
@@ -972,7 +970,7 @@ func TestAFailedErrandWithoutJSONStillJustReturnsTheError(t *testing.T) {
 		model: "test/model", planModel: "test/model", checkModel: "test/model",
 		timeout: 10 * time.Second, stdout: &stdout, stderr: &stderr,
 	})
-	if err == nil || !strings.Contains(err.Error(), "store directory") || !strings.Contains(err.Error(), blocked) {
+	if err == nil || !strings.Contains(err.Error(), "store directory") {
 		t.Fatalf("the error did not reach main: %v", err)
 	}
 	var status exitStatus

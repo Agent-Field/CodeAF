@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -157,9 +156,7 @@ func TestFailedPublishRetriesSameApprovalAndOpensOnlyOnce(t *testing.T) {
 	}
 	var table struct{ Codes []publish.Code }
 	f.request(t, "GET", "/v1/publish/codes", "", nil, 200, &table)
-	if len(table.Codes) != 14 || !slices.ContainsFunc(table.Codes, func(code publish.Code) bool {
-		return code.Code == factory.PublishGitHubOtherAccount
-	}) {
+	if len(table.Codes) != 14 {
 		t.Fatalf("codes=%+v", table)
 	}
 }

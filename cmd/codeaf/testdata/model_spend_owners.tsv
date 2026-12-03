@@ -1,6 +1,7 @@
 # Exact production caller inventory. Exceptions are audit debt, not proof of missing charges.
+cmd/afieval/judge.go:providerText.Text:CompleteWithMessages	owner: afieval invocation spend cap (spend.admit quotes each call before it is sent; -spend-cap)
 cmd/codeaf/appknowledge_recall.go:appBackend.KnowledgeRecallApproved:CompleteWithMessages	owner: Personal Library spend ledger (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
-cmd/codeaf/approles_build.go:appBackend.spendDraftQuote:CompleteWithMessages	owner: role and skill draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
+cmd/codeaf/approles_build.go:appBackend.spendDraftQuote:CompleteWithMessages	owner: role draft accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/carried.go:wireCompleter.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:consolidateFacts:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:digestTerritory:CompleteWithMessages	exception: untraced terminal helpers
@@ -11,7 +12,7 @@ cmd/codeaf/chat.go:reflectAcrossJobs:CompleteWithMessages	exception: untraced te
 cmd/codeaf/chat.go:repairCraft:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:titleGoal:CompleteWithMessages	exception: untraced terminal helpers
 cmd/codeaf/chat.go:unlockedWhileThinking.CompleteWithMessages:CompleteWithMessages	exception: untraced terminal helpers
-cmd/codeaf/factory_afi.go:factoryQuotedComplete:CompleteWithinQuote	owner: Afi brief (store Afi quote reservation and settlement), Afi proposed moves (store.ReserveOrganizeSuggest -> store.SettleOrganizeSuggest) and the organization's learning run (its approved quote and cap, SpentUSD on the run), with Factory usage accounting via factoryAIAccounting
+cmd/codeaf/factory_afi.go:factoryQuotedReply:CompleteWithinQuote	owner: Afi brief (store Afi quote reservation and settlement) and Afi proposed moves (store.ReserveOrganizeSuggest -> store.SettleOrganizeSuggest), with Factory usage accounting via factoryAIAccounting
 cmd/codeaf/factory_afi_planning.go:factoryAfiPlanning:CompleteQuotedText	owner: Private planning reservation and settlement (store.ReserveAfiPlanning -> store.SettleAfiPlanning)
 cmd/codeaf/factory_judge.go:factoryAICall:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
 cmd/codeaf/factory_scout.go:factoryScoutChat:CompleteWithMessages	owner: Factory page accounting (factoryAIAccounting -> recordFactoryAIUsage -> session.RecordUsage)
@@ -21,6 +22,7 @@ cmd/codeaf/factory_workstream_agent.go:factoryCrewAdvice:CompleteWithMessages	ow
 cmd/codeaf/image.go:runImage:GenerateImage	exception: untraced image and media transport
 cmd/codeaf/poolrecord.go:poolJudgeAsk:CompleteWithMessages	exception: pool judge
 cmd/codeaf/subharness_env.go:headlessEnv.AI:CompleteWithMessages	exception: untraced execution helpers
+internal/afibrain/triage/provider.go:ProviderCompleter.Complete:CompleteWithMessages	owner: Afi brain daily model budget (triage.Budget.Reserve before the call, settled at the confirmed cost) under a per-call strict QuoteBudget
 internal/exec/document.go:Toolbox.parseDocument:ParseDocument	exception: untraced execution helpers
 internal/exec/linear.go:Linear.complete:CompleteWithMessages	exception: untraced execution helpers
 internal/exec/media.go:Toolbox.generateImage:GenerateImage	exception: untraced image and media transport
@@ -93,3 +95,4 @@ internal/shaped/shaped.go:repair:CompleteWithMessages	exception: untraced shaped
 internal/subharness/exec_model.go:modelEnv.say:CompleteWithMessages	exception: untraced execution helpers
 internal/subharness/exec_model.go:modelEnv.work:ExecuteToolCallLoop	exception: untraced execution helpers
 internal/factory/serve/org_library_recall.go:Handler.organizationRecallApply:CompleteWithMessages	owner: organization and member spend ledger (provider billing -> store.AddSpend on My space)
+cmd/codeaf/afibrain_completer.go:afiProviderSend:CompleteWithMessages	owner: Afi brain model calls (priced at the route rates and cleared against the daily limit by afiCompleter.Text before the send, under a strict QuoteBudget) with usage booked via factoryAIAccounting -> recordFactoryAIUsage

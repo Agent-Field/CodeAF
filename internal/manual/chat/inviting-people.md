@@ -8,12 +8,6 @@ An invite is a link that works for **7 days** for one person. The person lands i
 
 Inviting the same email again adds the new team and workstreams to the same invite and makes a fresh link; it never invites them twice.
 
-## Invite a guest to specific projects
-
-A guest invite names at least one project. Guests can open the projects they
-were invited to. The organization's People and Teams pages are for members.
-A guest who joins separately as a member can use those pages.
-
 ## does it send an email? — Copy an invite link when the server has no mail
 
 When the organization's server is set up to send mail, the line under the form says **They get an email with a link. Or Copy an invite link that works for 7 days.** and **Send invite** emails it.
@@ -94,7 +88,7 @@ when the charge was recorded. Shared projects count once, and older charges
 without a saved team attribution do not contribute to the team total.
 
 The operator can restrict roles, skills, repositories, pipelines, triggers,
-and standing orders for team-owned projects. These restrictions apply when a project uses the resource.
+and automations for team-owned projects. These restrictions apply when a project uses the resource.
 Ordinary project and resource permissions still apply. Team members can read
 the policy alongside capability flags for the resource kinds the server supports.
 Team collections group projects owned by that team. Access follows team
@@ -109,10 +103,9 @@ destination needs the same audience. A preview expires after two minutes.
 
 ## link your Slack account to your handle — a one-time code you post from Slack
 
-You can link your own Slack account to your organization handle, so work that arrives from Slack can be told apart as yours. Nobody can claim an account by naming it: codeaf gives you a one-time code (`codeaf-link-` and ten letters) that lasts **30 minutes**. Post it from your Slack account in a channel the organization's Slack trigger hears. That message files no job; the account id Slack itself reports for whoever posted it becomes the link's account. Check the account it shows, then confirm it.
+You can link your own Slack account to your organization handle, so work that arrives from Slack can be told apart as yours. Nobody can claim an account by naming it: codeaf gives you a one-time code (`codeaf-link-` and ten letters) that lasts **30 minutes**. Post it from your Slack account in a channel the organization's Slack trigger hears. That message files no job; the account Slack says posted it becomes the link's account. Check the account it shows, then confirm it.
 
 - A job filed from a Slack message you posted then names you by your handle, beside the Slack author. Revoking the link stops that at once; jobs filed before codeaf recorded the Slack account never name anyone.
-- The Factory operator can see Slack jobs that are waiting for a repository. Jobs in a workstream still follow that workstream's access rules.
 - Suggested teams and teammates can then show how many Slack threads two linked people both posted in and how many jobs one filed from Slack that the other worked on, counted only over jobs you can read.
 - Only you can start or confirm a link for yourself. The admin (operator) can see your links and revoke them; nobody else can see them, and an agent cannot.
 - One Slack account belongs to one person: an account already linked to someone else cannot be linked again until that link is revoked.

@@ -337,7 +337,19 @@ func (s *Store) List() ([]Automation, error) {
 // alone too, which moves a one-time moment's instant as much as a new one. A watch
 // whose look or condition changed forgets what it had seen, so its first new
 // "yes" speaks.
-func (s *Store) Update(a Automation) (Automation, error) {
+func (s *Store) Update(a Automation) (Automation, error) { return s.update(a, -1) }
+
+// UpdateIf is [Store.Update] over the revision the caller read: a change
+// made since is refused with [ErrOrderRevision] rather than written over.
+func (s *Store) UpdateIf(a Automation, revision int64) (Automation, error) {
+	if revision < 0 {
+		return Automation{}, ErrOrderRevision
+	}
+	return s.update(a, revision)
+}
+
+// update is Update; a revision of -1 saves over whatever is stored.
+func (s *Store) update(a Automation, revision int64) (Automation, error) {
 	now := s.now()
 	var saved Automation
 	err := s.write(func(tx *sql.Tx, seq int64) error {
@@ -350,6 +362,9 @@ func (s *Store) Update(a Automation) (Automation, error) {
 		}
 		if current.ArchivedAt != nil {
 			return ErrOrderArchived
+		}
+		if revision >= 0 && current.Revision != revision {
+			return ErrOrderRevision
 		}
 		a.ArchivedAt = nil
 		a.Created, a.Updated = current.Created, now

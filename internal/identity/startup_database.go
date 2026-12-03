@@ -83,13 +83,10 @@ func addStartupIndexes(out map[string]string, bases ...string) {
 }
 
 func graphStartupTables() map[string]string {
-	out := startupTables("events", "nodes", "edges", "messages", "commands", "sessions", "agent_questions", "usage", "usage_turns", "transcript", "surprises", "task_budgets", "role_bindings", "self_receipts", "self_inquiry_lines", "services", "facts", "question_practices", "scope_aliases", "retrospective_watermark", "resident_watermarks", "meta_parameters")
+	out := startupTables("events", "nodes", "edges", "messages", "commands", "sessions", "agent_questions", "usage", "usage_turns", "transcript", "surprises", "task_budgets", "role_bindings", "self_receipts", "self_inquiry_lines", "services", "facts", "question_practices", "scope_aliases", "retrospective_watermark", "resident_watermarks", "meta_parameters", "message_refs")
 	for name, predicate := range workRows {
 		out[name] = predicate
 	}
-	// Opening the graph creates this table. Its rows are written only when a
-	// chat posts a message to the graph, so a row still counts as local work.
-	out["message_refs"] = "1"
 	// Store.ensureSpine writes this root event before the person starts work.
 	out["events"] = "NOT coalesce(kind='" + string(store.EventSpineCreated) + "' AND node_id='" + graphRoot + "' AND json_extract(payload,'$.id')='" + graphRoot + "', 0)"
 	// These journal rows belong to the memories that Joinable has always merged.
@@ -119,18 +116,25 @@ func automationStartup(path string) (bool, error) {
 	return databaseWork(path, out, false)
 }
 
+// afiBrainStartup is the brain's database as the app's start leaves it: every
+// table empty. Any row, or a table this list does not know, is work.
+func afiBrainStartup(path string) (bool, error) {
+	return databaseWork(path, startupTables("signals", "cursors", "topics", "topic_members", "topic_events", "topic_posts",
+		"home_chats", "home_items", "live_cards", "backfills", "asks", "facts", "commitments", "policies", "trust",
+		"suppressions", "budget"), false)
+}
+
 func knowledgeStartup(path string) (bool, error) {
 	out := startupTables("state", "events", "publications", "receipts", "collections", "overrides", "pages", "history_errors", "cursors", "proposals", "source_windows", "claim_keys", "proposal_sources", "watch_terms", "watches", "wakes")
 	// Vault.runPass records a job with nothing in it: unbuilt while memory is off,
-	// waiting once it is on. The empty pass also records when it finished.
-	// Other state, including errors and saved content, counts as use.
+	// waiting once it is on, with the time that empty pass finished (70a489d909). No other state document, error, source, or
+	// person-edited configuration is startup.
 	out["state"] = `NOT coalesce(json_valid(payload) AND (
  (key='config' AND json_extract(payload,'$.enabled')=1 AND json_extract(payload,'$.schema')=1
  AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('enabled','schema','created_at')))
  OR (key='job' AND json_extract(payload,'$.phase')='waiting'
  AND json_extract(payload,'$.backfill')=0 AND json_extract(payload,'$.sources')=0
  AND json_extract(payload,'$.problems')=0 AND json_extract(payload,'$.error')=''
- AND (json_type(payload,'$.finished_at') IS NULL OR (json_type(payload,'$.finished_at')='text' AND julianday(json_extract(payload,'$.finished_at')) IS NOT NULL))
  AND NOT EXISTS(SELECT 1 FROM json_each(payload) WHERE key NOT IN ('backfill','chats','error','finished_at','imported','inventory_hash','phase','problems','sources')))
  OR (key='job' AND json_extract(payload,'$.phase')='unbuilt'
  AND json_extract(payload,'$.chats')=0 AND json_extract(payload,'$.problems')=0 AND json_extract(payload,'$.error')=''

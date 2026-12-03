@@ -62,7 +62,6 @@ func TestAFactoryThatStopsAnsweringSaysSinceWhenAndHowManyTries(t *testing.T) {
 	}
 
 	down.Store(false)
-	list = appwire.FactoryList{}
 	w.must("factory.list", map[string]any{}, &list)
 	if list.Factories[0].State != appwire.FactoryOK || list.Factories[0].Trouble != nil {
 		t.Fatalf("back: %+v", list.Factories[0])

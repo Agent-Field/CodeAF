@@ -3,7 +3,6 @@ package appwire
 import (
 	"encoding/json"
 	"github.com/Agent-Field/codeaf/internal/connect"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -141,7 +140,7 @@ func TestPluginsConnectLocalAndTheGitHubFeature(t *testing.T) {
 
 	e := &localPluginsEngine{}
 	h := withPluginsFeature(Hello{}, e)
-	if !slices.Equal(h.Features, []string{FeaturePlugins, FeaturePluginsKeyReads, FeaturePluginsGitHub}) {
+	if strings.Join(h.Features, ",") != FeaturePlugins+","+FeaturePluginsKeyReads+","+FeaturePluginsGitHub {
 		t.Fatalf("features: %v", h.Features)
 	}
 	out, err := methods["plugins.connect_local"].call(e, json.RawMessage(`{"id":"github"}`))

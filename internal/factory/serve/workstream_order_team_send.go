@@ -48,7 +48,7 @@ func (h *Handler) sendTeamStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t.CameFrom.Kind != factory.TaskByOrder {
-		h.fail(w, http.StatusUnprocessableEntity, "only a standing order's run sends a status to the team")
+		h.fail(w, http.StatusUnprocessableEntity, "only an automation's run sends a status to the team")
 		return
 	}
 	if ws.Owner.Kind != factory.ShareToTeam {

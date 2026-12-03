@@ -45,9 +45,7 @@ func TestSlackEntryKeepsTheVerifiedAccountAndAGenericOneCannotClaimIt(t *testing
 		t.Fatalf("author = %q, account = %q", got.File.Author, got.File.AuthorAccount)
 	}
 	generic := json.RawMessage(`{"title":"Fix the ledger","author":"U061F7AUR","author_account":"slack:T061EG9R6:U061F7AUR"}`)
-	// A generic event is filed under the delivery's own idempotency key (inbox.Validate refuses a
-	// job with no external id), so the forged claim is delivered with one and reaches the account check.
-	forged, err := Translate(Meta{Source: "generic_bearer", IdempotencyKey: "idem-forged"}, generic, "")
+	forged, err := Translate(Meta{Source: "generic_bearer", IdempotencyKey: "k-forged"}, generic, "")
 	if err != nil || forged.File == nil {
 		t.Fatalf("translation = %+v, %v", forged, err)
 	}

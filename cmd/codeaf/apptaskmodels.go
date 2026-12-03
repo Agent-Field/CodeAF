@@ -125,6 +125,7 @@ func (b *appBackend) taskModelsWire(profile string, state config.TaskModelsState
 	if state.One != nil {
 		out.OneModel = &appwire.ModelRef{ID: state.One.Model, Provider: state.One.Provider}
 		out.OneModelWarning = wireWord(state.OneWarning)
+		out.FollowsDefault = state.FollowsDefault
 	}
 	view := func(r config.TaskModelRole) appwire.TaskModelRole {
 		view := appwire.TaskModelRole{Warning: wireWord(r.Warning), EligibleCount: r.Eligible}
@@ -298,7 +299,9 @@ func taskModelsCursorAt(cursor, fingerprint string) (int, error) {
 func (b *appBackend) SetTaskModels(p appwire.TaskModelsPatch) (appwire.TaskModels, error) {
 	profile := config.ProfileDir()
 	change := config.TaskModelsChange{Revision: p.Revision}
-	if p.Mode != nil {
+	if p.Mode != nil && *p.Mode == appwire.TaskModelsDefault {
+		change.UseDefault = true
+	} else if p.Mode != nil {
 		mode := crewroute.ModeAuto
 		if *p.Mode == appwire.TaskModelsOne {
 			mode = crewroute.ModeOne
@@ -311,7 +314,7 @@ func (b *appBackend) SetTaskModels(p appwire.TaskModelsPatch) (appwire.TaskModel
 	if p.Pins != nil {
 		change.Pins = map[crewroute.Seat]*config.CrewPin{}
 		for role, ref := range p.Pins {
-			if slices.Contains(appwire.InsightRoleKeys, role) {
+			if slices.Contains(appwire.InsightRoleKeys, role) || role == appwire.RoleAfi {
 				if change.RolePins == nil {
 					change.RolePins = map[roles.Role]*config.CrewPin{}
 				}

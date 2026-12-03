@@ -307,26 +307,37 @@ func TestConversationModelsMigrateOnlyTheLegacyFallbackPlaceholder(t *testing.T)
 	}
 }
 
-// A conversation launched with one model never uses a fallback, so a chat that
-// arrives carrying one from a computer without that restriction continues
-// without it instead of failing to move. Without the restriction it keeps the
-// fallback it came with.
-func TestContinuingWithAnotherModelDropsTheFallbackOnlyUnderOneModel(t *testing.T) {
-	for _, oneModel := range []bool{true, false} {
-		a, _ := newTestAgent(t, chained(nil), func(cfg *Config) {
-			cfg.OneModel = oneModel
-			cfg.ConversationModels = &ConversationModels{Main: "test/model", Fallback: "chosen/backup"}
-		})
-		if err := a.ContinueWithModel("local/default", "This chat continues with local/default."); err != nil {
-			t.Fatalf("one model %v: %v", oneModel, err)
-		}
-		pair, ok := a.ConversationModelPair()
-		want := "chosen/backup"
-		if oneModel {
-			want = ""
-		}
-		if !ok || pair.Main != "local/default" || pair.Fallback != want {
-			t.Fatalf("one model %v: pair %+v, want main local/default and fallback %q", oneModel, pair, want)
-		}
+// A SAVED DEFAULT MODEL PINS THE TEXT CALLS BUT NOT THE PERSON'S FALLBACK.
+// The default pin rides [Config.OneModel] so no crew rung or auxiliary role
+// picks another model; a fallback the person names for this conversation is
+// still theirs, unlike under the `--one-model` launch flag.
+func TestADefaultPinKeepsTheFallbackThePersonNames(t *testing.T) {
+	c := chained(nil, blindCutStep(provider.CutSilent, ""), blindCutStep(provider.CutSilent, ""), func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("fallback answer"), nil })
+	a, _ := newTestAgent(t, c, func(cfg *Config) {
+		cfg.OneModel, cfg.DefaultPinned = true, true
+	})
+	if _, err := a.SetConversationModels(ConversationModels{Main: "test/model", Fallback: "chosen/backup"}); err != nil {
+		t.Fatalf("a default pin refused the person's fallback: %v", err)
+	}
+	if reason := a.automaticModelsLockReason(); reason == "" || strings.Contains(reason, "one-model") {
+		t.Fatalf("a default pin says %q", reason)
+	}
+	events, err := a.Submit(context.Background(), "respond")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := collect(t, events); func() bool { _, bad := firstOfKind(got, EventError); return bad }() {
+		t.Fatalf("request failed: %v", textsOfKind(got, EventError))
+	}
+	if c.model(2) != "chosen/backup" {
+		t.Fatalf("wrong request models: %q", c.models)
+	}
+}
+
+// THE LAUNCH FLAG STILL REFUSES A FALLBACK.
+func TestTheOneModelFlagRefusesAFallback(t *testing.T) {
+	a, _ := newTestAgent(t, chained(nil), func(cfg *Config) { cfg.OneModel = true })
+	if _, err := a.SetConversationModels(ConversationModels{Main: "test/model", Fallback: "chosen/backup"}); err == nil {
+		t.Fatal("the one-model flag accepted a fallback")
 	}
 }

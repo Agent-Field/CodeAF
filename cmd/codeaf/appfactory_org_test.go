@@ -581,32 +581,18 @@ func TestOrgPersonalSessionsUseTheCurrentConnection(t *testing.T) {
 
 func TestOrgSearchScopeNeverSendsAReplacementCredential(t *testing.T) {
 	server, wire, id := attachOrg(t)
-	old := "Bearer " + wire.backend.factoryHub().tokenFor(id)
-	server.mu.Lock()
-	before := len(server.bearers)
 	server.answer = func(method, uri string) (int, any) {
 		switch uri {
 		case "/v1/searchref/work?query=launch":
 			wire.backend.factoryHub().hold(id, "replacement-fixture-token", 0)
 			return 200, api.WorkHome{}
 		case "/v1/searchref/people?query=launch":
+			t.Error("directory request left after the sign-in changed")
 			return 200, api.People{}
 		}
 		return 0, nil
 	}
-	server.mu.Unlock()
 	wire.mustFail("search.all", map[string]any{"connection": id, "query": "launch"}, appwire.CodeConflict)
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	// Work and people are read concurrently under the same captured sign-in.
-	if len(server.bearers) == before {
-		t.Fatal("the search sent no request, so no credential was checked")
-	}
-	for _, bearer := range server.bearers[before:] {
-		if bearer != old {
-			t.Fatal("search sent a credential outside its original sign-in")
-		}
-	}
 }
 
 func TestOrgSearchReadLeavesConnectionAndSubscriptionUntouched(t *testing.T) {

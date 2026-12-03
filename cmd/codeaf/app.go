@@ -49,6 +49,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/catalog"
@@ -60,6 +61,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/filelock"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -268,6 +270,9 @@ func runApp(args []string) error {
 		defer keepAutomationsWindow("app")()
 	}
 	guard.Go("app/orders", func() { backend.watchOrders(backend.sweepStop) })
+	// Personal Afi's brain is up before hello, which offers afi.topics only
+	// while it runs (afibrain_host.go).
+	defer backend.startAfiBrain()()
 	// And what the last quit stopped in the middle of a reply waits for the
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
@@ -740,6 +745,15 @@ type appBackend struct {
 	libraryWatch    sync.Once
 	roleBuild       appRoleBuild
 	knowledgeRecall appKnowledgeRecall
+	// askContexts keeps asks.context's summaries; the three funcs are its
+	// key, price and model call, nil for the real ones (appask_context.go).
+	askContexts   appAskContexts
+	askContextKey func() string
+	// askContextModel is the summary's model (the afi role's, [afiModelFor]);
+	// a test stands in for the settings file.
+	askContextModel func() (string, error)
+	askContextPrice func(context.Context, string, string) (factory.AfiPrice, error)
+	askContextRun   func(ctx context.Context, key, model, input string, price factory.AfiPrice) (string, string, float64, error)
 	libraryInboxMu  sync.Mutex
 	pluginPauses    map[string]appPluginPause
 	pluginOllama    appPluginOllama
@@ -783,8 +797,8 @@ type appBackend struct {
 	// orderStore is the automations store standing orders are kept in
 	// (apporders.go); nil is standing orders off.
 	orderStore appOrderStore
-	// orderAnswers records which run verdicts were given in this backend.
-	orderAnswers sync.Map
+	// afi is personal Afi's brain while it runs (afibrain_host.go); nil is off.
+	afi atomic.Pointer[afiHost]
 	// stopPhases puts the engine's phase news back the way it was, and
 	// stopProgress the factory runner's progress news (appfactory_progress.go).
 	stopPhases   func()
@@ -2477,6 +2491,7 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		ask.Options = append(ask.Options, appwire.AskOption{ID: option.id, Label: option.label})
 	}
 	ask.Subject = appAskSubject(agent, q.Subject)
+	ask.Questions = appAskQuestionsOf(q.Questions)
 	if q.SecretAnswer() {
 		ask.Secret = &appwire.AskSecret{Placeholder: strings.TrimSpace(q.Input.Prompt)}
 		// Only the model's own question keeps what was typed in a file
@@ -2487,6 +2502,21 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		}
 	}
 	return ask
+}
+
+// appAskQuestionsOf is a question's several questions in the app's words,
+// each saying whether it takes words beside its options.
+func appAskQuestionsOf(items []session.AskItem) []appwire.AskItem {
+	var out []appwire.AskItem
+	for _, item := range items {
+		other := item.AllowsOther()
+		row := appwire.AskItem{ID: item.ID, Question: item.Question, AllowOther: &other, Optional: item.Optional}
+		for _, option := range item.Options {
+			row.Options = append(row.Options, appwire.AskItemOption{ID: option.ID, Label: option.Label, Recommended: option.Recommended, Detail: option.Detail})
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // appAskSubject is what a question is about, in the app's words: an order is
@@ -3281,6 +3311,14 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 	}
 	var reply strings.Builder
 	var refs replyrefs.List
+	// markers keeps the reply's cause markers off the streamed words; the
+	// reply's entry carries them as anchors instead ([afiresult.ParseAnchors]).
+	var markers afiresult.Stream
+	sayText := func(text string) {
+		if shown := markers.Write(text); shown != "" {
+			live.box.Delta(id, turn, msg, appwire.DeltaText, shown)
+		}
+	}
 	// replyRun is the run that streamed the reply so far, or empty once two
 	// runs have streamed into it.
 	var replyRun string
@@ -3312,13 +3350,18 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			withheld = true
 			replyRun = ""
 			thoughtMS = 0
+			markers = afiresult.Stream{}
 		}()
 		if words == "" || session.IsNoChangeReply(words) {
 			return
 		}
 		if withheld {
-			live.box.Delta(id, turn, msg, appwire.DeltaText, reply.String())
+			sayText(reply.String())
 		}
+		if rest := markers.Flush(); rest != "" {
+			live.box.Delta(id, turn, msg, appwire.DeltaText, rest)
+		}
+		words, anchors := afiresult.ParseAnchors(words)
 		b.locked(func() { live.lastAnswer = words })
 		at := msg
 		msg++
@@ -3326,7 +3369,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 		if kind == appwire.EntryAnswer && !discarded {
 			latestAnswer = entryID
 		}
-		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), ThinkingMS: thoughtMS})
+		entry(appwire.Entry{ID: entryID, Kind: kind, Text: words, Msg: &at, RunID: run, References: refs.Match(words), Anchors: anchors, ThinkingMS: thoughtMS})
 	}
 	// A THOUGHT IS SHOWN WHILE IT HAPPENS AND NEVER SAVED: its words go out
 	// as turn.thinking, and its length once the agent moves on.
@@ -3378,10 +3421,10 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			reply.WriteString(event.Text)
 			switch {
 			case !withheld:
-				live.box.Delta(id, turn, msg, appwire.DeltaText, event.Text)
+				sayText(event.Text)
 			case !strings.HasPrefix(session.NoChangeReply, strings.TrimLeft(reply.String(), " \t\r\n")):
 				withheld = false
-				live.box.Delta(id, turn, msg, appwire.DeltaText, reply.String())
+				sayText(reply.String())
 			}
 		case session.EventAssistantDone:
 			// THE REPLY IS IN THE RECORD AND COMPLETE, made in words alone, so
@@ -3398,6 +3441,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 			// The attempt is void: what it streamed is dropped, here and on
 			// the page, and a move to another model is said once.
 			reply.Reset()
+			markers = afiresult.Stream{}
 			withheld = true
 			thoughtAt, thoughtMS = time.Time{}, 0
 			// A wait already said with its countdown is not said twice; the
@@ -3512,7 +3556,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				}
 				notice.Skills = append([]string(nil), event.Skills...)
 				if len(event.Skills) > 0 {
-					_ = skills.NoteUses(config.ProfileDir(), event.Skills, id, b.now())
+					_ = skills.NoteUses(config.ProfilePath(b.profileDir, ""), event.Skills, id, b.now())
 				}
 				notice.Unrecorded = event.Unrecorded
 				entry(notice)
@@ -3521,7 +3565,7 @@ func (b *appBackend) pump(a *appAgent, id string, live *appLive, turn uint64, n 
 				// that cannot be written costs a count, never the turn.
 				if event.NoticeKind == session.NoticeKindSkills && len(event.Skills) > 0 {
 					dir, names := config.ProfilePath(b.profileDir, ""), append([]string(nil), event.Skills...)
-					guard.Go("app/skill use record", func() { _ = skills.RecordUse(dir, id, names, time.Now()) })
+					guard.Go("app/skills-record-use", func() { _ = skills.RecordUse(dir, id, names, time.Now()) })
 				}
 				// AN UNRECORDED NOTICE IS IN NO RECORD A RETURNING SURFACE
 				// REDRAWS ([session.Event.Unrecorded]): memory's lines and a
@@ -3781,7 +3825,7 @@ func appRecordPlaced(record session.Record) ([]session.DisplayEntry, []int) {
 			if pass.Entry < 0 {
 				continue
 			}
-			items = append(items, session.DisplayEntry{Role: appSummaryRole, DisplayEntryReceipts: &session.DisplayEntryReceipts{Pass: &pass}})
+			items = append(items, session.DisplayEntry{Role: appSummaryRole, Pass: &pass})
 			places = append(places, -1)
 		}
 	}
@@ -4671,7 +4715,7 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 		}
 		switch item.Role {
 		case appSummaryRole:
-			if item.DisplayEntryReceipts != nil && item.Pass != nil && item.Pass.Seq > 0 {
+			if item.Pass != nil && item.Pass.Seq > 0 {
 				entry = appCompactionEntry(agent, *item.Pass, appCompactionState(*item.Pass))
 			} else {
 				entry.ID, entry.Kind, entry.Text = "c"+strconv.Itoa(max(n, 0))+".s"+strconv.Itoa(c), appwire.EntrySummary, appCompactionWords
@@ -4723,7 +4767,8 @@ func appEntryShapes(agent string, items []session.DisplayEntry, at time.Time, ma
 			}
 			msg := m
 			entry.ID, entry.Kind, entry.Text, entry.Msg = appAnswerEntryID(n, msg), appwire.EntryAnswer, strings.TrimSpace(item.Text), &msg
-			entry.ThinkingMS = item.ThinkingMS
+			entry.Text, entry.Anchors = afiresult.ParseAnchors(entry.Text)
+			entry.ThinkingMS = item.ThinkingMS()
 			if update[i] && item.Role == "assistant" {
 				entry.Kind = appwire.EntryUpdate
 			}

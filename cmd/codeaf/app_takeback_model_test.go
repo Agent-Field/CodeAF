@@ -49,12 +49,10 @@ func TestAppTakeC1bSavedModelTravelsBack(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// Only A saves a default. A saved default holds a conversation to one
-			// model (3c78f102b7), and B must be free to give this chat a model and
-			// a fallback of its own; A's saved default is what an unavailable model
-			// continues with when the chat comes back.
-			if err := config.WriteChatModel(homeA, x); err != nil {
-				t.Fatal(err)
+			for _, dir := range []string{homeA, homeB} {
+				if err := config.WriteChatModel(dir, x); err != nil {
+					t.Fatal(err)
+				}
 			}
 			a, b := e2StartApp(t, homeA), e2StartApp(t, homeB)
 			created := machineCall[struct{ Agent appwire.Agent }](t, a.w, "agents.create", map[string]any{"workspace": workspace, "model": x}).Agent
@@ -80,16 +78,13 @@ func TestAppTakeC1bSavedModelTravelsBack(t *testing.T) {
 				return len(a.events)
 			}()
 			taken := machineCall[appwire.TakeResult](t, a.w, "agents.take", appwire.TakeParams{Cell: back.Cell, Seen: back.Seen}).Agent
-			want, wantFallback, notices, line := y, fallback, 0, ""
+			want, notices, line := y, 0, ""
 			if !available {
-				// A holds its conversations to one model, so the chat continues
-				// with A's saved default and sheds B's fallback, which a one-model
-				// conversation can never use (the move used to be refused).
-				want, wantFallback, notices = x, "", 1
+				want, notices = x, 1
 				line = "This chat used " + y + " on B. It isn't set up here, so it continues with " + x + "."
 			}
-			if taken.Model != want || taken.ModelIdentity == nil || taken.ModelIdentity.Models == nil || taken.ModelIdentity.Models.Main != want || taken.ModelIdentity.Models.Fallback != wantFallback {
-				t.Fatalf("C1b take back: model=%q identity=%+v, want main=%s fallback=%q", taken.Model, taken.ModelIdentity, want, wantFallback)
+			if taken.Model != want || taken.ModelIdentity == nil || taken.ModelIdentity.Models == nil || taken.ModelIdentity.Models.Main != want || taken.ModelIdentity.Models.Fallback != fallback {
+				t.Fatalf("C1b take back: model=%q identity=%+v, want main=%s fallback=%s", taken.Model, taken.ModelIdentity, want, fallback)
 			}
 			for len(requested) > 0 {
 				<-requested

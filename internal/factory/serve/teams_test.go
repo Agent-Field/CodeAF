@@ -187,10 +187,10 @@ func TestTheOperatorNamesATeamLeadFromItsMembers(t *testing.T) {
 	if team.Lead != "priya" {
 		t.Fatalf("lead: %+v", team)
 	}
-	var afterLeave api.Team
-	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &afterLeave)
-	if afterLeave.Lead != "" {
-		t.Fatalf("removing the lead must clear it: %+v", afterLeave)
+	var left api.Team // fresh: an empty lead is left out of the reply
+	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &left)
+	if left.Lead != "" {
+		t.Fatalf("removing the lead must clear it: %+v", left)
 	}
 }
 
@@ -216,9 +216,7 @@ func TestATeamTakesRequestsIntoAWorkstreamItOwns(t *testing.T) {
 	if sent.WS != ws.ID || sent.Owner.ID != "priya" {
 		t.Fatalf("sent: %+v", sent)
 	}
-	// The receipt leaves an empty receiver out, so it is read into a fresh value: decoding into the
-	// populated team would keep the receiver it had before and hide whether the member's leaving cleared it.
-	var left api.Team
+	var left api.Team // fresh: an empty receiver is left out of the reply
 	f.request(t, "DELETE", "/v1/teams/"+team.ID+"/members/priya", op, nil, 200, &left)
 	if left.Intake == nil || left.Intake.Receiver != "" {
 		t.Fatalf("receiver must leave with the member: %+v", left.Intake)

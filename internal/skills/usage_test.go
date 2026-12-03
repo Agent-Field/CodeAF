@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -45,5 +46,17 @@ func TestSkillUsesAreKeptAndCounted(t *testing.T) {
 	}
 	if got, err := ReadUses(t.TempDir()); err != nil || got != nil {
 		t.Fatalf("no log = %v, %v", got, err)
+	}
+}
+
+// A profile nobody named is not the current directory: an empty profile
+// writes nothing, the way RecordUse refuses one.
+func TestNoteUsesWithNoProfileWritesNothingWhereItRuns(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := NoteUses("", []string{"review"}, "chat1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(UsageFileName); !os.IsNotExist(err) {
+		t.Fatalf("an unnamed profile wrote %s in the working directory (stat: %v)", UsageFileName, err)
 	}
 }

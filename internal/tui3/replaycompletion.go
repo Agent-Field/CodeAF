@@ -14,9 +14,9 @@ func replayCompletionEntries(e session.DisplayEntry, blocks []entry, turn int) [
 	if !e.RoutineCompletion {
 		return nil
 	}
-	if tasks := e.CompletionReceiptTasks(); len(tasks) > 0 {
-		out := make([]entry, 0, len(tasks))
-		for _, tag := range tasks {
+	if len(e.CompletionTasks()) > 0 {
+		out := make([]entry, 0, len(e.CompletionTasks()))
+		for _, tag := range e.CompletionTasks() {
 			facts := session.TaskFacts{State: tag.State}
 			if tag.Stopped {
 				facts.Ending = session.TaskEndingStopped

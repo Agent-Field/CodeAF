@@ -567,6 +567,8 @@ func (b *appBackend) updateRole(p appwire.RolePatch) (appwire.Role, error) {
 			}
 			r.RoleSetup = setup
 		}
+		// The version is kept before the answer is copied, so the answer
+		// carries the history the file now holds.
 		recordRoleChange(r, was, reason, b.now())
 		role = *r
 		for key, m := range f.Members {

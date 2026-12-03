@@ -85,6 +85,10 @@ type Job struct {
 	Last *factory.StageResult
 	// Dir is the repository's checkout on this machine, "" when unknown.
 	Dir string
+	// KeepClaimFile keeps the bytes of a file a claim names with the job,
+	// under its content id ([factory.ClaimFile.ID]). Nil keeps none, and a
+	// report whose claims name files is refused.
+	KeepClaimFile func(id string, data []byte) error
 	// Rules are the sentences every step must follow: the repository's own
 	// `rules` and the factory's (the job's [factory.Item.House]), in that
 	// order, each once. A chat step's brief quotes them; nil says nothing.

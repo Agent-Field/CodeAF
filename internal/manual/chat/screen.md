@@ -231,13 +231,14 @@ the selected row.
 ## Desktop conversation names, short tab names, vague first messages and personal renames
 
 The desktop asks the configured `title` model for a name in 2–4 words and at most
-24 characters in your language, as the terminal does. It uses sentence case,
-keeps your words and proper nouns, and puts the distinguishing word first. Examples are
-"Release review" and "Why is CI slow?". It reads up to 20 other open names on
-each call to avoid repeats. Renamed, closed and archived tabs are reflected in
-the next call. The desktop gives the model up to 600 characters
-from your first message. That message or your attached file names supply a
-placeholder of up to 40 characters while naming runs.
+24 characters, in the language you wrote in; the terminal asks for the same kind of
+name. It asks for sentence case with proper nouns kept, as in
+"Release review" and "Why is CI slow?". It puts the distinguishing word first,
+using your own words and names, and reads up to 20 other currently open conversation
+names at each naming call to avoid repeats. Renamed, closed and archived tabs
+are reflected in the next call.
+Your first message, or attached file names when you type nothing, supplies the
+placeholder while naming runs. The placeholder can use up to 40 characters.
 
 If your first message has fewer than four words, or the model gives a generic
 name, the engine looks for a concrete topic in the first three finished
@@ -271,7 +272,7 @@ title does not wait for the answer to finish.
 1. `+` opens a new-conversation message box. An empty box creates no conversation tab.
 2. A nonempty draft uses your input as its temporary tab name. Clearing the unsent draft
    removes that tab. After the first prompt is sent, its words remain the temporary name.
-3. The background model is asked for **2–4 words in up to 24 characters**. Home displays
+3. The background model is asked for one descriptive **5–8 word phrase**. Home displays
    that full title, shortening it with `...` when needed. Tabs shorten the same title to
    their available width; there is no separately generated tab label. The title also
    reaches an idle chat or a chat you have switched away from.

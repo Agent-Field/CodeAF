@@ -713,15 +713,17 @@ func assertComparableProviderConfig(t *testing.T, got, want provider.Config) {
 		if !field.Type.Comparable() {
 			continue
 		}
+		gotField, wantField := gotValue.Field(index), wantValue.Field(index)
+		// An unexported field cannot be read through Interface; it is still
+		// compared, by value, so a new private field never escapes the check.
 		if !field.IsExported() {
-			// Private provider limits still have to agree, even though reflection cannot expose them as interfaces.
-			if !gotValue.Field(index).Equal(wantValue.Field(index)) {
-				t.Errorf("provider.Config.%s differs from the default", field.Name)
+			if !gotField.Equal(wantField) {
+				t.Errorf("provider.Config.%s = %v, want %v", field.Name, gotField, wantField)
 			}
 			continue
 		}
-		if !reflect.DeepEqual(gotValue.Field(index).Interface(), wantValue.Field(index).Interface()) {
-			t.Errorf("provider.Config.%s = %#v, want %#v", field.Name, gotValue.Field(index).Interface(), wantValue.Field(index).Interface())
+		if !reflect.DeepEqual(gotField.Interface(), wantField.Interface()) {
+			t.Errorf("provider.Config.%s = %#v, want %#v", field.Name, gotField.Interface(), wantField.Interface())
 		}
 	}
 }

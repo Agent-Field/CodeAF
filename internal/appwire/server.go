@@ -253,6 +253,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)
+	hello = withAsksContextFeature(hello, engine)
 	hello = withBigWork3Features(hello, engine)
 	if _, ok := engine.(modelAvailabilityReader); ok {
 		hello = withFeature(hello, FeatureModelAvailability)
@@ -266,8 +267,11 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	}
 	hello = withInboxDismissFeature(hello, engine)
 	hello = withTaskModelsAuxiliaryFeature(hello, engine)
+	hello = withTaskModelsDefaultFeature(hello, engine)
 	hello = withMemorySettingsFeature(hello, engine)
 	hello = withManualMemoryNotesFeature(hello, engine)
+	hello = withAfiTopicsFeature(hello, engine)
+	hello = withAfiMessagesFeature(hello, engine)
 	hello = withRemoteControlSettingsFeature(hello, engine)
 	hello = withYouSettingsFeature(hello, engine)
 	if _, ok := engine.(SpendReporter); ok {
@@ -306,6 +310,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withFactoryJobStartedByFeature(hello, engine)
 	hello = withFactoryRepoKeeperFeature(hello, engine)
 	hello = withFactoryRepoBranchPrefixFeature(hello, engine)
+	hello = withFactoryRepoRemoveFeature(hello, engine)
 	hello = withFactoryStepCheckResultsFeature(hello, engine)
 	hello = withOrgReadinessFeature(hello, engine)
 	hello = withFactoryCheckRunTimesFeature(hello, engine)
@@ -339,6 +344,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withOnboardSearchFeatures(hello, engine)
 	hello = withFactoryJobChatsFeature(hello, engine)
 	hello = withFactoryJobStepConversationFeature(hello, engine)
+	hello = withFactoryClaimFileFeature(hello, engine)
 	hello = withFactoryJobStepMessageFeature(hello, engine)
 	hello = withFactoryAgentFieldRunFeature(hello, engine)
 	hello = withFactoryAgentFieldReasonersFeature(hello, engine)
@@ -958,19 +964,22 @@ var methods = map[string]method{
 		BatchItem string `json:"batch_item"`
 		Later     bool   `json:"later"`
 		YouDecide bool   `json:"you_decide"`
+		// Answers is question id to option id or words, for an ask with
+		// several questions.
+		Answers map[string]string `json:"answers"`
 	}) (*Empty, error) {
 		if strings.TrimSpace(p.Agent) == "" || strings.TrimSpace(p.ID) == "" {
 			return nil, Errorf(CodeBadParams, "asks.answer needs an agent and an id")
 		}
-		if strings.TrimSpace(p.Option) == "" && strings.TrimSpace(p.Text) == "" && !p.Later && !p.YouDecide {
-			return nil, Errorf(CodeBadParams, "asks.answer needs an option, some text, later or you_decide")
+		if strings.TrimSpace(p.Option) == "" && strings.TrimSpace(p.Text) == "" && !p.Later && !p.YouDecide && len(p.Answers) == 0 {
+			return nil, Errorf(CodeBadParams, "asks.answer needs an option, some text, answers, later or you_decide")
 		}
 		if t, ok := e.(Talker); ok {
 			return done(t.AnswerAskWith(p.Agent, p.ID, AskAnswer{
-				Scope: p.Scope, Option: strings.TrimSpace(p.Option), Text: p.Text, Why: p.Why, BatchItem: p.BatchItem, Later: p.Later, YouDecide: p.YouDecide,
+				Scope: p.Scope, Option: strings.TrimSpace(p.Option), Text: p.Text, Why: p.Why, BatchItem: p.BatchItem, Later: p.Later, YouDecide: p.YouDecide, Answers: p.Answers,
 			}))
 		}
-		if p.Scope != "" || p.Later || p.YouDecide || p.BatchItem != "" || p.Why != "" {
+		if p.Scope != "" || p.Later || p.YouDecide || p.BatchItem != "" || p.Why != "" || len(p.Answers) > 0 {
 			return nil, Errorf(CodeBadParams, "this engine answers with an option and words only")
 		}
 		return done(e.AnswerAsk(p.Agent, p.ID, strings.TrimSpace(p.Option), p.Text))

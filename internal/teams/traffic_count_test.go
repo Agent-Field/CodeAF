@@ -6,12 +6,9 @@ import "testing"
 // are not.
 func TestCountMessagesCountsOnlyWhatWasSaid(t *testing.T) {
 	dir := t.TempDir()
-	for _, e := range []Entry{
-		{Kind: KindStart, From: FromManager, To: "a"},
-		{Kind: KindYou, From: FromYou, To: "a", Text: "go"},
-		{Kind: KindNote, From: "a", To: ToManager, Text: "done"},
-		{Kind: KindEvent, From: "a", To: ToManager, Text: "finished"},
-	} {
+	// Every line names a from and a to, as AppendTraffic has required since 5cc4bfa83f.
+	for _, e := range []Entry{{Kind: KindStart, From: FromManager, To: "a", Text: "brief"}, {Kind: KindYou, From: "you", To: ToManager, Text: "go"},
+		{Kind: KindNote, From: "a", To: ToManager, Text: "done"}, {Kind: KindEvent, From: FromSystem, To: ToManager, Text: "finished"}} {
 		if err := AppendTraffic(dir, "crew1", e); err != nil {
 			t.Fatal(err)
 		}

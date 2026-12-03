@@ -71,6 +71,17 @@ func timeoutSentence(backgroundAfter int) string {
 		strconv.Itoa(BashCeilingSeconds) + " seconds. Background calls never time out."
 }
 
+// foregroundSentence is [timeoutSentence], or, under a command limit
+// ([Config.CommandLimitSeconds]), what that limit does instead.
+func (a *Agent) foregroundSentence() string {
+	limit := a.config.CommandLimitSeconds
+	if limit <= 0 {
+		return timeoutSentence(a.config.BashBackgroundAfterSeconds)
+	}
+	return " bash WAITS for the command, for as long as your own timeout argument says, up to " + strconv.Itoa(min(limit, BashCeilingSeconds)) +
+		"s. A command still running then is killed with its children and the call says it timed out; run what must outlive that (a dev server) with background:true."
+}
+
 // BashCeilingSeconds is THE bound on a foreground bash call — one number, read
 // everywhere, typed once.
 //
@@ -148,11 +159,17 @@ func BashBoundSeconds(args json.RawMessage, backgroundAfter int) float64 {
 // and args that do not decode belong to bare's own error wording, not this
 // wrapper's.
 func withTimeoutLaw(args json.RawMessage) json.RawMessage {
+	return withTimeoutCeiling(args, BashCeilingSeconds)
+}
+
+// withTimeoutCeiling is [withTimeoutLaw] under a lower ceiling: the model's
+// figure when it is under both, else the lower of the two.
+func withTimeoutCeiling(args json.RawMessage, ceiling float64) json.RawMessage {
 	var fields map[string]json.RawMessage
 	if err := decodeToolArguments(args, &fields); err != nil {
 		return args
 	}
-	seconds := BashTimeoutSeconds(args)
+	seconds := min(BashTimeoutSeconds(args), ceiling)
 	if raw, set := fields["timeout"]; set {
 		var asked float64
 		if err := json.Unmarshal(raw, &asked); err == nil && asked == seconds {
@@ -186,7 +203,7 @@ const backgroundProperty = `{"type":"boolean","description":"Spawn the command a
 func (a *Agent) backgroundBash(inner bare.Tool) bare.Tool {
 	return bare.Tool{
 		Name:        inner.Name,
-		Description: inner.Description + backgroundSentence + timeoutSentence(a.config.BashBackgroundAfterSeconds) + a.keepSentence(),
+		Description: inner.Description + backgroundSentence + a.foregroundSentence() + a.keepSentence(),
 		Schema:      a.schemaWithKeep(schemaWithBackground(inner.Schema)),
 		Execute: func(ctx context.Context, args json.RawMessage) (string, bool, error) {
 			// A factory must judge the check itself, not grep/tail's exit.
@@ -235,6 +252,14 @@ func (a *Agent) backgroundBash(inner bare.Tool) bare.Tool {
 				// background:true can never carry it — it left this function on
 				// the other side of the branch and was a job from the first
 				// instant, with nothing to promote and no timeout to promote at.
+				// A STEP'S COMMAND HAS A HARD LIMIT: no promotion door, so the
+				// timer kills the group and the call says it timed out.
+				// The bound that holds is the lower of the limit and the bash
+				// ceiling, as [Agent.foregroundSentence] tells the model, and its
+				// timed-out line names that bound.
+				if limit := min(a.config.CommandLimitSeconds, BashCeilingSeconds); limit > 0 {
+					return inner.Execute(bare.WithCommandLimit(ctx, limit), withTimeoutCeiling(args, float64(limit)))
+				}
 				return inner.Execute(a.promotable(ctx), withTimeoutLaw(args))
 			}
 			if strings.TrimSpace(parsed.Command) == "" {

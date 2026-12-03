@@ -130,12 +130,12 @@ func (b *appBackend) dismissOrderRun(ask string) error {
 	}
 	// Dismissed already (a second press before the next orders poll closes the
 	// ask): nothing more to do, and the first press's mark must stay.
-	if was, ok := b.orderAnswers.Load(run); ok && was == appwire.ResolvedDismissed {
+	if was, ok := appOrderAnswered.Load(run); ok && was == appwire.ResolvedDismissed {
 		return nil
 	}
-	b.orderAnswers.Store(run, appwire.ResolvedDismissed)
+	appOrderAnswered.Store(run, appwire.ResolvedDismissed)
 	if _, err := b.OrderVerdict(r.AutomationID, run, appwire.VerdictSkip); err != nil {
-		b.orderAnswers.Delete(run)
+		appOrderAnswered.Delete(run)
 		return err
 	}
 	return nil

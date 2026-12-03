@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"net/url"
 	"os"
 	"strings"
@@ -208,4 +209,16 @@ func EnsurePersistedAPIKey(profileDir string) (bool, string, error) {
 		return false, path, fmt.Errorf("persist api key: %w", err)
 	}
 	return persisted, path, nil
+}
+
+// PersistedClientConfig is the provider client for a profile's own saved key
+// at the default endpoint (cmd/afieval's live run). It is here because only
+// internal/config turns an account into provider settings. ok is false when
+// the profile holds no key.
+func PersistedClientConfig(profileDir string) (cfg provider.Config, ok bool) {
+	key := PersistedAPIKey(profileDir)
+	if key == "" {
+		return provider.Config{}, false
+	}
+	return provider.Config{APIKey: key, BaseURL: DefaultBaseURL}, true
 }

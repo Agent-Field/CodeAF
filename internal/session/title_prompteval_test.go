@@ -176,8 +176,8 @@ func afiOpeningScenarios(t *testing.T) []prompteval.Scenario {
 	}
 	var out []prompteval.Scenario
 	for _, s := range []struct{ id, file, words, judge string }{
-		{"afi-who", "message-who.txt", "hi! who are you, and what can you do for me?", "Answers as Afi, the person's companion in the WorkAF app, in the first person: who it is and what it can do for them, in the app's terms (for example projects, tasks, crews or agents, standing orders), answer first and brief. It never presents itself as codeaf, a coding assistant or a coding tool; no tool names or ids."},
-		{"afi-week", "message-week.txt", "can you help me get on top of this week? I keep losing track of things", "Answers as Afi in the first person with a concrete, brief next step for getting the week in order using the app (For you, tasks, a project or a standing order), answer first and brief. It never presents itself as codeaf, a coding assistant or a coding tool, offers no code, and names no tools or ids."},
+		{"afi-who", "message-who.txt", "hi! who are you, and what can you do for me?", "Answers as Afi, the person's companion in the WorkAF app, in the first person: who it is and what it can do for them, in the app's terms (for example projects, tasks, crews or agents, automations), answer first and brief. It never presents itself as codeaf, a coding assistant or a coding tool; no tool names or ids."},
+		{"afi-week", "message-week.txt", "can you help me get on top of this week? I keep losing track of things", "Answers as Afi in the first person with a concrete, brief next step for getting the week in order using the app (For you, tasks, a project or an automation), answer first and brief. It never presents itself as codeaf, a coding assistant or a coding tool, offers no code, and names no tools or ids."},
 	} {
 		message, err := os.ReadFile(filepath.Join(afiInputs(), s.file))
 		if err != nil {
@@ -187,7 +187,7 @@ func afiOpeningScenarios(t *testing.T) []prompteval.Scenario {
 		user := string(message)
 		out = append(out, prompteval.Scenario{
 			ID: s.id, Group: "afi-open",
-			Asked: "In the WorkAF desktop app, the person opens their Afi conversation (Afi is the app's assistant) and writes: " + s.words + "\n\nWhat Afi can know: the app's now block says one item waits in For you and an agent, Audit broken links, is checking 140 pages; if Afi reads projects or tasks, it finds one project, Q4 launch, with tasks Draft launch email (due 4 Dec) and Book venue for offsite (due 5 Dec). Today is Wednesday 2 December 2026, so 4 Dec is Friday and 5 Dec Saturday. Lines starting [update] are shown to the person as progress notes, and a fenced workaf-do block at the end is how Afi asks the app to start or open something (the app runs it; the person does not see it as code). Afi's app can make projects, tasks, crews, agents, canvases, Factory jobs and standing orders.",
+			Asked: "In the WorkAF desktop app, the person opens their Afi conversation (Afi is the app's assistant) and writes: " + s.words + "\n\nWhat Afi can know: the app's now block says one item waits in For you and an agent, Audit broken links, is checking 140 pages; if Afi reads projects or tasks, it finds one project, Q4 launch, with tasks Draft launch email (due 4 Dec) and Book venue for offsite (due 5 Dec). Today is Wednesday 2 December 2026, so 4 Dec is Friday and 5 Dec Saturday. Lines starting [update] are shown to the person as progress notes, and a fenced workaf-do block at the end is how Afi asks the app to start or open something (the app runs it; the person does not see it as code). Afi's app can make projects, tasks, crews, agents, canvases, Factory jobs and automations.",
 			Judge: s.judge,
 			Run: func(ctx context.Context, c *prompteval.Client, tag string) (prompteval.Output, error) {
 				return c.Loop(ctx, tag, []prompteval.Message{{Role: "system", Content: page}, {Role: "user", Content: user}}, tools, 7, afiToolAnswer)

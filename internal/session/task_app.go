@@ -412,19 +412,19 @@ func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {
 		return AppTaskView{}, false, err
 	}
 	for _, row := range rows {
-		if row.ID != id {
-			continue
+		if row.ID == id {
+			appTaskRecordDetail(&row)
+			a.appTaskPlanDetail(&row, id)
+			return row, true, nil
 		}
-		readAppTaskFacts(&row)
-		a.readAppPlanTaskDetails(&row)
-		return row, true, nil
 	}
 	return AppTaskView{}, false, nil
 }
 
-// readAppTaskFacts adds what only a page read pays for: the branch's commits
-// and file changes, the node's timeline and the thinking its journal holds.
-func readAppTaskFacts(row *AppTaskView) {
+// appTaskRecordDetail adds what only a page read pays for off the task's own
+// records: the branch's commits and file changes, its timeline, and the
+// thinking its journal reported.
+func appTaskRecordDetail(row *AppTaskView) {
 	// A page read says what the branch did (W06): commits, and each
 	// file's kind of change. A list never pays for git.
 	if facts := readAppBranchFacts(row.copyRecord, row.Branch); facts.Commits != nil || len(facts.Files) > 0 {
@@ -438,15 +438,15 @@ func readAppTaskFacts(row *AppTaskView) {
 	}
 }
 
-// readAppPlanTaskDetails fills what the row has none of from the plan task's
-// own page: its program, brief, result, notes, steps and work log.
-func (a *Agent) readAppPlanTaskDetails(row *AppTaskView) {
-	page, source, ok := a.planTaskPageFor(row.ID, false)
+// appTaskPlanDetail fills a plan task's page from its plan page: the program,
+// and the brief, result, notes, steps and work log the row did not carry.
+func (a *Agent) appTaskPlanDetail(row *AppTaskView, id string) {
+	// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
+	// whole-log read (task_app_program.go).
+	page, source, ok := a.planTaskPageFor(id, false)
 	if !ok {
 		return
 	}
-	// THE PROGRAM IS READ WITHIN ITS OWN BUDGET, never through the page's
-	// whole-log read (task_app_program.go).
 	ctx, cancel := context.WithTimeout(context.Background(), appProgramReadTime)
 	row.Program = a.appProgramRead(ctx, source, -1, "")
 	cancel()

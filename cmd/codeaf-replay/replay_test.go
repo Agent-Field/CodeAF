@@ -254,16 +254,6 @@ var derivedTags = map[string]func(yield func(tag, where string)){
 		yield("tool", "internal/session/toolask.go, a call with no tool named")
 		yield("tool:a_tool_nobody_has_added_yet", "internal/session/toolask.go, qualified by the tool")
 	},
-	// cmd/codeaf/factory_afi.go's factoryQuotedComplete tags its one quoted call
-	// with the word its caller hands it: factoryAfiWrite's brief and sample
-	// brief, the proposed moves, and the organization's learning run. Those four
-	// calls are the whole of what the variable can be.
-	"tag": func(yield func(tag, where string)) {
-		yield("afi_brief", "cmd/codeaf/factory_afi.go, Afi's brief")
-		yield("afi_brief_preview", "cmd/codeaf/factory_afi.go, Afi's sample brief")
-		yield("organize_suggest", "cmd/codeaf/factory_afi.go, Afi's proposed moves")
-		yield("org_learning", "cmd/codeaf/factory_afi.go, one chunk of the organization's learning run")
-	},
 	// cmd/codeaf/chat.go's errandContext passes the errand's own name straight
 	// through; its call sites are walked for the literals they hand it.
 	"task": func(yield func(tag, where string)) {},
@@ -289,6 +279,16 @@ var derivedTags = map[string]func(yield func(tag, where string)){
 	"name": func(yield func(tag, where string)) {
 		yield("factory filter", "cmd/codeaf/factory_judge.go, an AI filter's question")
 		yield("factory search", "cmd/codeaf/appfactory_ai_search.go, the jobs search bar's Ask AI")
+	},
+	// cmd/codeaf/factory_afi.go's factoryQuotedReply tags its call with the tag
+	// it is handed, and its callers (factory_afi.go, appask_context.go) hand it
+	// exactly these.
+	"tag": func(yield func(tag, where string)) {
+		yield("afi_brief", "cmd/codeaf/factory_afi.go, a job's brief")
+		yield("afi_brief_preview", "cmd/codeaf/factory_afi.go, a brief's style preview")
+		yield("organize_suggest", "cmd/codeaf/factory_afi.go, an organize suggestion")
+		yield("org_learning", "cmd/codeaf/factory_afi.go, an org learning")
+		yield("afi_ask_context", "cmd/codeaf/factory_afi.go and appask_context.go, an ask's Catch me up")
 	},
 	// internal/session/clientdoor.go is the ONE place that package writes a tag
 	// now, and what it writes is whatever purpose its caller handed it. It

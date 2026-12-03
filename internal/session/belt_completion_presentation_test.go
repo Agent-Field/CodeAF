@@ -26,10 +26,10 @@ func TestPlainBeltLandingReceiptRetainsExactTaskIdentityAcrossReopen(t *testing.
 	a.deliverBeltRunLanding(run, summary, RunLanding{})
 	assert := func(entries []DisplayEntry) {
 		t.Helper()
-		if len(entries) != 1 || !entries[0].RoutineCompletion || entries[0].Text != original || len(entries[0].CompletionReceiptTasks()) != 1 {
+		if len(entries) != 1 || !entries[0].RoutineCompletion || entries[0].Text != original || len(entries[0].CompletionTasks()) != 1 {
 			t.Fatalf("plain belt receipt has no grouping provenance: %#v", entries)
 		}
-		tag := entries[0].CompletionReceiptTasks()[0]
+		tag := entries[0].CompletionTasks()[0]
 		if tag.ID != 9 || tag.Title != "Parser" || tag.Request != "repair parser" || tag.State != TaskDone {
 			t.Fatalf("run identity changed: %+v", tag)
 		}
@@ -78,7 +78,7 @@ func TestOwedBeltLandingGroupsReceiptButKeepsTheActualAnswerVisible(t *testing.T
 	for _, e := range a.Transcript() {
 		if e.RoutineCompletion {
 			receipt = true
-			if len(e.CompletionReceiptTasks()) != 1 || e.CompletionReceiptTasks()[0].ID != 9 || e.CompletionReceiptTasks()[0].Request != question || !strings.Contains(e.Text, "Root output preserved.") {
+			if len(e.CompletionTasks()) != 1 || e.CompletionTasks()[0].ID != 9 || e.CompletionTasks()[0].Request != question || !strings.Contains(e.Text, "Root output preserved.") {
 				t.Fatalf("owed receipt lost source or result: %+v", e)
 			}
 		}

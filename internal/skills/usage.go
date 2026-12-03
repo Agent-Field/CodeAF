@@ -47,7 +47,7 @@ func readUses(path string) map[string]Uses {
 
 // NoteUses records that chat's turn at at carried names.
 func NoteUses(profile string, names []string, chat string, at time.Time) error {
-	if len(names) == 0 || chat == "" {
+	if profile == "" || len(names) == 0 || chat == "" {
 		return nil
 	}
 	path := filepath.Join(profile, UsageFileName)

@@ -22,17 +22,25 @@ type AfiDebit struct {
 	Overrun *factory.AfiQuoteOverrun
 }
 
+type AfiAskCache struct {
+	PendingUntil time.Time
+	Revision     string
+	Context      factory.AfiAskContext
+}
+
 type AfiViewer struct {
-	Connections   map[string]AfiSourceGrant
-	CaptureQuotes map[string]factory.AfiCaptureQuote
-	Brief         AfiApproval
-	Quotes        map[string]AfiApproval
-	Debits        []AfiDebit
-	LastInput     string
-	Notes         []time.Time
-	NextKind      string
-	Today         map[string]factory.AfiToday
-	Sources       map[string]factory.AfiSource
+	AskContextHeldQuote string
+	AskContexts         map[string]AfiAskCache
+	Connections         map[string]AfiSourceGrant
+	CaptureQuotes       map[string]factory.AfiCaptureQuote
+	Brief               AfiApproval
+	Quotes              map[string]AfiApproval
+	Debits              []AfiDebit
+	LastInput           string
+	Notes               []time.Time
+	NextKind            string
+	Today               map[string]factory.AfiToday
+	Sources             map[string]factory.AfiSource
 	// PreviewQuotes are brief-preview prices answered and not yet used, with
 	// the per-token price each was read at; LastPreview is the latest sample.
 	PreviewQuotes map[string]AfiPreviewApproval `json:",omitempty"`

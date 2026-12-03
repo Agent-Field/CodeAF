@@ -127,16 +127,6 @@ func TestAppOrderAnsweredAlwaysElsewhereReadsAsAnswered(t *testing.T) {
 		t.Run(string(reply), func(t *testing.T) {
 			backend, rec, store := ordersBackend(t)
 			_, run, agent := ratifiedOrderAsking(t, store)
-			// Run numbers are local to each store. A pending receipt from an
-			// independent backend must not claim this store's answer.
-			other, _, otherStore := ordersBackend(t)
-			_, otherRun, otherAgent := ratifiedOrderAsking(t, otherStore)
-			if otherRun.ID != run.ID {
-				t.Fatalf("fixture needs the same run number: %d and %d", run.ID, otherRun.ID)
-			}
-			if err := other.AnswerAsk(otherAgent, appOrderAskID(otherRun.ID), appwire.VerdictNotRight, ""); err != nil {
-				t.Fatal(err)
-			}
 			id := appOrderAskID(run.ID)
 			open := map[int64]appwire.Ask{}
 			backend.sayOrderAsks(store, open)

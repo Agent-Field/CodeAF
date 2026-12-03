@@ -59,6 +59,15 @@ repository is still not there does the switch say `repository not found`. The
 factory's GitHub connection has to be able to read the repository for either
 to find it.
 
+## remove a repository from the factory — Remove repo…, turn off or remove, Can't undo, "so it was not removed"
+
+Factory › Repos › ⋯ › **Remove repo…** removes a connected repository from the organization. Only the operator sees it, and only on an engine that serves `factory.repo_remove`. **Turn off…** hides the repository's jobs and brings them back as they were when it is turned on; **Remove repo…** drops the connection.
+
+- **It asks first and is held to confirm.** "Remove owner/name?" says the organization stops working on it and forgets its settings here (who keeps it, its branch prefix), its finished jobs stay in Done, and GitHub access is not changed. "Can't undo." Hold **Remove repo** to confirm; **Keep it** changes nothing.
+- **Finished jobs stay.** They stay in Done, with the repository's name, and open as before. Jobs not started are hidden; adding the repository again from Add repos brings them back and starts its settings fresh.
+- **Work under way is never ended by a removal.** While a job of the repository is running, queued or waiting on you, removal is refused with "owner/name has 1 job running (name#12), so it was not removed." Stop or finish those jobs, then remove it.
+- **GitHub is not touched**: the connection to GitHub, its tokens and the app installation stay as they were. The removal shows in Activity as "disconnected repo" by the person who removed it.
+
 ## save a job note after steps finish — who reads it and PR comments
 
 A `factory_item` note asks `save a note on the job?`. After your yes, it stays
@@ -285,9 +294,8 @@ registrations that have been silent past the runner timeout and hold no job,
 so the list of registrations does not grow without end.
 
 Each slot says which one it is when it attaches, and a job names the slot that
-holds it beside its computer ("Runs on build-02 · slot 3"). The job names the
-computer alone when the worker or the factory predates slot reporting. The
-worker can still attach to an older factory.
+holds it beside its computer ("Runs on build-02 · slot 3"). A job held by an
+older codeaf that does not say its slot names the computer alone.
 
 Idle Follow PR monitoring uses the factory's background GitHub poll, with no
 execution slot or model turn. New actionable review feedback, failing CI or a
@@ -308,8 +316,6 @@ The config key `loopback_trust` sets this. Unset, it is `true` in solo mode and 
 When the GitHub rate limit for a team factory's token is spent, `codeaf factory serve` still answers its address at once; only its GitHub reads pause. The factory logs one line when it meets the limit, `GitHub is rate-limited until HH:MM; the factory keeps serving and reads GitHub again then`, and one line when a GitHub read succeeds again, `GitHub's rate limit has cleared; the factory reads GitHub again`. While the limit is spent, the factory's `/v1/about` carries that sentence as `github_limited` and the reset time as `github_resumes_at`.
 
 The operator access link of a fresh team factory is printed at once: it is not named for any GitHub login, so it never waits on GitHub's limit (see "claim the organization with a password"). A GitHub read whose limit resets more than ninety seconds later is not retried in a loop; the factory's next poll after the reset reads it.
-
-Reading a repository's issues checks your GitHub access. If that check hits a limit, the Factory answers `GitHub's rate limit is spent; retry after the reset` and gives the retry time. Routing counts include only jobs you can read.
 
 ## join an organization — an invite link, joining a factory, where Factory settings went in the desktop app
 
@@ -1320,8 +1326,6 @@ A factory that was never given repositories to watch has no switch, so nothing o
 **What a prefix can be.** One word of lower-case letters, digits and dashes, at most 32 characters, not starting or ending with a dash; a trailing `/` is optional. `team-a/web` or `Fix Me` is refused, because a runner that restarts finds a job's branch again only under a one-word prefix. An empty prefix puts the repository back on the default.
 
 **A job keeps the branch it has.** A job takes its repository's prefix when it first starts and keeps it. Changing the prefix later names only branches not made yet: a job that already has a branch, or already started under another prefix, keeps its branch. Only the operator can set or change a prefix.
-
-The HTTP response for a saved prefix includes the factory identity, repository and normalized prefix.
 
 ## connect GitHub in the app — sign in with GitHub in the browser, the one-time code, gh already signed in, paste a token instead
 

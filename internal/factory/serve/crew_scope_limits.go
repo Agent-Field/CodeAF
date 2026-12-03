@@ -34,6 +34,9 @@ func (h *Handler) crewScopeLimit(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if h.projectOnlyRefused(w, change) {
+			return
+		}
 		saved, err := h.config.Store.EditOrgAgents(func(all factory.OrgAgents) error {
 			current, found := all[id]
 			if !found || current.Helper == "" || factory.NormalizeHandle(current.Owner) != viewer.Handle {

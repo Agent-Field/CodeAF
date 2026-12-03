@@ -528,12 +528,13 @@ func sameStamp(info os.FileInfo, stamp recordStamp) bool {
 
 // recordReserve is what a journal of size bytes is expected to cost once read.
 // The record keeps the display text of each line, capped, plus a fixed shape
-// of 328 bytes per entry on 64-bit hosts. Short journal lines can expand
-// beyond four times the file, before their strings and nested metadata are
-// counted. Reserve five times the file plus room for small records. This is
-// still an estimate: a record that comes out larger is read but not kept.
+// of 312 bytes per entry on 64-bit hosts, and every told message also carries
+// its RefKey behind a 48-byte DisplayExtras. A chat of short messages expands
+// to about seven times the file once those are counted. Reserve six times the
+// file plus room for small records. This is still an estimate: a record that
+// comes out larger is read but not kept.
 func recordReserve(size int64) int64 {
-	return 5*size + 64<<10
+	return 6*size + 64<<10
 }
 
 // recordVectors is what a copy of a record costs: its own slices, with the
@@ -550,13 +551,8 @@ func recordVectors(record Record) int64 {
 			entry := &entries[i]
 			cost += int64(len(entry.ImageRefs))*int64(unsafe.Sizeof("")) +
 				int64(len(entry.ReplyTags))*int64(unsafe.Sizeof(TaskReplyTag{})) +
+				int64(len(entry.CompletionTasks()))*int64(unsafe.Sizeof(TaskReplyTag{})) +
 				int64(len(entry.Team))*int64(unsafe.Sizeof(TeamLine{}))
-			if receipts := entry.DisplayEntryReceipts; receipts != nil {
-				cost += int64(unsafe.Sizeof(*receipts)) + int64(len(receipts.CompletionTasks))*int64(unsafe.Sizeof(TaskReplyTag{}))
-				if receipts.Pass != nil {
-					cost += int64(unsafe.Sizeof(*receipts.Pass))
-				}
-			}
 			if entry.Person != nil {
 				cost += composedSizes(entry.Person.Composed)
 				cost += int64(unsafe.Sizeof(PersonMark{})) +
@@ -633,7 +629,7 @@ func entriesCost(entries []DisplayEntry) int64 {
 	cost := int64(cap(entries)) * int64(unsafe.Sizeof(DisplayEntry{}))
 	for i := range entries {
 		entry := &entries[i]
-		cost += int64(len(entry.RefKey) + len(entry.RunID) + len(entry.Role) + len(entry.Text) + len(entry.Tool) + len(entry.Hint) +
+		cost += int64(len(entry.RunID) + len(entry.Role) + len(entry.Text) + len(entry.Tool) + len(entry.Hint) +
 			len(entry.CallID) + len(entry.Args) + len(entry.Output) + len(entry.Caption) + len(entry.CaptionCategory))
 		cost += int64(cap(entry.ImageRefs)) * int64(unsafe.Sizeof(""))
 		for _, ref := range entry.ImageRefs {
@@ -643,17 +639,18 @@ func entriesCost(entries []DisplayEntry) int64 {
 		for _, tag := range entry.ReplyTags {
 			cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
 		}
-		if receipts := entry.DisplayEntryReceipts; receipts != nil {
-			cost += int64(unsafe.Sizeof(*receipts)) + int64(cap(receipts.CompletionTasks))*int64(unsafe.Sizeof(TaskReplyTag{}))
-			for _, tag := range receipts.CompletionTasks {
+		if extras := entry.DisplayExtras; extras != nil {
+			cost += int64(unsafe.Sizeof(DisplayExtras{})) + int64(len(extras.RefKey))
+			cost += int64(cap(extras.CompletionTasks)) * int64(unsafe.Sizeof(TaskReplyTag{}))
+			for _, tag := range extras.CompletionTasks {
 				cost += int64(len(tag.Title) + len(tag.Request) + len(tag.Obligation) + len(tag.State))
-			}
-			if pass := receipts.Pass; pass != nil {
-				cost += int64(unsafe.Sizeof(*pass)) + int64(len(pass.Summary)+len(pass.Model)+len(pass.Failed))
 			}
 		}
 		if entry.Steer != nil {
 			cost += int64(unsafe.Sizeof(SteerMark{})) + int64(len(entry.Steer.Landing))
+		}
+		if entry.Pass != nil {
+			cost += int64(unsafe.Sizeof(CompactionFact{})) + int64(len(entry.Pass.Summary)+len(entry.Pass.Model)+len(entry.Pass.Failed))
 		}
 		if entry.ToolProcess != nil {
 			cost += int64(unsafe.Sizeof(ToolProcess{})) + int64(len(entry.ToolProcess.Service))
@@ -729,6 +726,11 @@ func cloneEntries(entries []DisplayEntry) []DisplayEntry {
 		entry := &out[i]
 		entry.ImageRefs = slices.Clone(entry.ImageRefs)
 		entry.ReplyTags = slices.Clone(entry.ReplyTags)
+		if entry.DisplayExtras != nil {
+			extras := *entry.DisplayExtras
+			extras.CompletionTasks = slices.Clone(extras.CompletionTasks)
+			entry.DisplayExtras = &extras
+		}
 		entry.Team = slices.Clone(entry.Team)
 		if entry.Person != nil {
 			person := PersonMark{Authored: entry.Person.Authored, Attachments: cloneAttachments(entry.Person.Attachments), Reads: cloneReads(entry.Person.Reads), Composed: cloneComposed(entry.Person.Composed), Queued: entry.Person.Queued, ClientID: entry.Person.ClientID, From: entry.Person.From}
@@ -738,14 +740,9 @@ func cloneEntries(entries []DisplayEntry) []DisplayEntry {
 			steer := *entry.Steer
 			entry.Steer = &steer
 		}
-		if entry.DisplayEntryReceipts != nil {
-			receipts := *entry.DisplayEntryReceipts
-			receipts.CompletionTasks = slices.Clone(receipts.CompletionTasks)
-			if receipts.Pass != nil {
-				pass := *receipts.Pass
-				receipts.Pass = &pass
-			}
-			entry.DisplayEntryReceipts = &receipts
+		if entry.Pass != nil {
+			pass := *entry.Pass
+			entry.Pass = &pass
 		}
 		if entry.ToolProcess != nil {
 			process := *entry.ToolProcess

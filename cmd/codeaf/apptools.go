@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/afiresult"
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -300,6 +301,9 @@ func (b *appBackend) rowLocked(agent string, c *appCall) appwire.TurnTool {
 	}
 	row := appwire.TurnTool{RunID: c.run, Agent: agent, Turn: c.turn, Call: c.id, Name: c.tool, Title: c.title, Phase: phase, OK: c.ok, Summary: c.summary, Detail: c.detail}
 	row.ToolFacts = c.factsLocked()
+	if c.ended && c.ok != nil && *c.ok && !c.facts.Refused && !c.facts.RejectedBeforeRun {
+		row.Causes = afiresult.CausesOf(c.tool, json.RawMessage(c.args))
+	}
 	return row
 }
 
@@ -319,6 +323,9 @@ func (c *appCall) factsLocked() appwire.ToolFacts {
 	}
 	if c.facts.Files != nil {
 		facts.Files = append([]appwire.FileChange(nil), c.facts.Files...)
+	}
+	if c.facts.Canvases != nil {
+		facts.Canvases = append([]appwire.CanvasWrite(nil), c.facts.Canvases...)
 	}
 	tail := c.tail
 	if c.partial != "" {
@@ -457,6 +464,13 @@ func (b *appBackend) callEnded(a *appAgent, agent string, turn uint64, event ses
 		}
 		if !c.streamed && strings.TrimSpace(event.Output) != "" {
 			log.writeLocked(c, redact.Secrets(event.Output))
+		}
+		if c.facts.Kind == appwire.ToolRun && ok {
+			said := event.Output
+			if strings.TrimSpace(said) == "" {
+				said = strings.Join(append(append([]string(nil), c.tail...), c.partial), "\n")
+			}
+			c.facts.Canvases = appCanvasWrites(said)
 		}
 		if c.partial != "" && c.file == nil {
 			c.lines++
@@ -661,6 +675,9 @@ func (b *appBackend) appEntryFacts(a *appAgent, item session.DisplayEntry) appwi
 			code = *exit
 		}
 		facts.ExitCode = &code
+		if code == 0 {
+			facts.Canvases = appCanvasWrites(item.Output)
+		}
 	}
 	if item.Tool == appShareTool {
 		return facts
@@ -739,3 +756,51 @@ func (b *appBackend) sweepOutputs() {
 		return nil
 	})
 }
+
+// appCanvasMaxWrites bounds how many canvases one command is said to have
+// written: a loop over many frames is still one line in the app.
+const appCanvasMaxWrites = 20
+
+// appCanvasWrites reads the canvases a command wrote from the canvas tool's
+// answers in its output. The tool answers every write with one JSON line that
+// holds the seq it stored and the canvas's link
+// (workaf://canvas/<id>[#<frame>]); a read answers without a seq or without a
+// link, so it names nothing. Each canvas and frame is named once, in order.
+func appCanvasWrites(output string) []appwire.CanvasWrite {
+	var out []appwire.CanvasWrite
+	seen := map[appwire.CanvasWrite]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") || !strings.Contains(line, `"seq"`) || !strings.Contains(line, appCanvasLink) {
+			continue
+		}
+		var answer struct {
+			Seq  *json.Number `json:"seq"`
+			Link string       `json:"link"`
+		}
+		if json.Unmarshal([]byte(line), &answer) != nil || answer.Seq == nil {
+			continue
+		}
+		where, ok := strings.CutPrefix(answer.Link, appCanvasLink)
+		if !ok {
+			continue
+		}
+		id, frame, _ := strings.Cut(where, "#")
+		if id == "" || strings.ContainsAny(id, "/?# ") || strings.ContainsAny(frame, "/?# ") {
+			continue
+		}
+		write := appwire.CanvasWrite{Canvas: id, Frame: frame}
+		if seen[write] {
+			continue
+		}
+		seen[write] = true
+		out = append(out, write)
+		if len(out) == appCanvasMaxWrites {
+			break
+		}
+	}
+	return out
+}
+
+// appCanvasLink is how the canvas tool links a canvas in its answers.
+const appCanvasLink = "workaf://canvas/"

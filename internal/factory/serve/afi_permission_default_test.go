@@ -29,8 +29,7 @@ func TestAfiPermissionDefaultIsInheritedByProjectsWithoutTheirOwn(t *testing.T) 
 	if got.Mode != "never" || !got.Inherited || got.Rev != 0 || got.Effective {
 		t.Fatalf("a project without its own choice = %+v", got)
 	}
-	// A reply leaves out what is false or empty, so each read decodes into a fresh value.
-	got = api.AfiPermission{}
+	got = api.AfiPermission{} // a fresh value: inherited false is left out of the reply
 	o.do(t, "abir", "GET", project(ws.ID), -1, nil, 200, &got)
 	if got.Mode != "do_it" || got.Inherited {
 		t.Fatalf("another person followed Mia's default: %+v", got)
@@ -42,7 +41,6 @@ func TestAfiPermissionDefaultIsInheritedByProjectsWithoutTheirOwn(t *testing.T) 
 		t.Fatalf("a project's own choice = %+v", got)
 	}
 	o.do(t, "mia", "PUT", def, 1, map[string]string{"mode": "do_it"}, 200, nil)
-	got = api.AfiPermission{}
 	o.do(t, "mia", "GET", project(other.ID), -1, nil, 200, &got)
 	if got.Mode != "ask" {
 		t.Fatalf("the default overrode a project's own choice: %+v", got)

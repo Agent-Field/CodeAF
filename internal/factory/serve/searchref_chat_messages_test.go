@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,4 +75,49 @@ func TestOrgChatSearchReadsChatsSharedWithTheCaller(t *testing.T) {
 	if len(mia.Hits) != 0 {
 		t.Fatalf("a chat shared with abir reached mia: %+v", mia.Hits)
 	}
+}
+
+// A hit's window is the person and agent lines around it (two before, one
+// after), never a step, read under the same rules the search reads under:
+// the caller's own chat, or one shared with them by name.
+func TestOrgChatAroundReadsLinesAroundAHit(t *testing.T) {
+	o := newWSOrg(t)
+	ws, _ := chatsSharedWorkstream(t, o)
+	chat := contractChat(t, o, ws, "")
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var lines []byte
+	for _, e := range []api.AgentEntry{
+		{Seq: 1, At: now, Kind: "person", By: "santosh", Text: "first"},
+		{Seq: 2, At: now, Kind: "agent", Text: "second"},
+		{Seq: 3, At: now, Kind: "step", Text: "read_file plan.md"},
+		{Seq: 4, At: now, Kind: "person", By: "santosh", Text: "the Rollout date"},
+		{Seq: 5, At: now, Kind: "agent", Text: "after"},
+		{Seq: 6, At: now, Kind: "person", By: "santosh", Text: "later"},
+	} {
+		line, _ := json.Marshal(e)
+		lines = append(append(lines, line...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(o.h.chatDir(ws, "santosh", chat.ID), agentEntriesFile), lines, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	own := "/v1/searchref/workstreams/" + ws + "/messages/around?chat=" + chat.ID + "&seq=4"
+	var mine api.OrgChatWindow
+	o.do(t, "santosh", "GET", own, -1, nil, 200, &mine)
+	var seqs []int
+	for _, line := range mine.Lines {
+		seqs = append(seqs, line.Seq)
+	}
+	if fmt.Sprint(seqs) != "[1 2 4 5]" || mine.Lines[2].Text != "the Rollout date" || mine.Lines[2].Kind != "person" {
+		t.Fatalf("window = %+v", mine.Lines)
+	}
+	shared := own + "&owner=santosh"
+	o.do(t, "abir", "GET", own, -1, nil, 404, nil)
+	o.do(t, "abir", "GET", shared, -1, nil, 404, nil)
+	o.do(t, "santosh", "POST", "/v1/resources/chat/"+chat.ID+"/grants", -1, personGrant("abir", "view"), 201, nil)
+	var theirs api.OrgChatWindow
+	o.do(t, "abir", "GET", shared, -1, nil, 200, &theirs)
+	if len(theirs.Lines) != 4 {
+		t.Fatalf("shared window = %+v", theirs.Lines)
+	}
+	o.do(t, "mia", "GET", shared, -1, nil, 404, nil)
 }

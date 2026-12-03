@@ -12,7 +12,7 @@ permissions, starting, stopping and sending work back.
 
 A workstream's Tasks tab is the shared list of its work; everyone in the workstream sees the same list. A task is one piece of work with ONE owner and one doer. The owner is always a person: the one who answers for it, decides its questions and can send it back. The doer is who does the work: a person, Afi, a named agent or crew, or a Factory job. A task a chat does reads "Your chat" (or "Lena's chat" when it is hers), and its facts say "In the chat <name>". Afi refuses `owner: everyone` when making a task: choose the person talking to Afi ("me") or one person in the workstream, named by their id from `ws_tasks`. There is no shared owner: Everyone is no longer offered as an owner, and a task that already has it keeps it.
 
-A task has a title, a few lines saying what is wanted (the request), a brief when an agent does it (see "a task's brief"), its owner, who does it, where it came from (a chat, a person, the Factory, a standing order), its state, what it waits on, an optional due date, an optional heading that groups it, the files or links it made, the files it uses, and an optional checklist of its steps. There are no sub-tasks, priorities, estimates or custom fields: steps of one piece of work go on its checklist.
+A task has a title, a few lines saying what is wanted (the request), a brief when an agent does it (see "a task's brief"), its owner, who does it, where it came from (a chat, a person, the Factory, an automation), its state, what it waits on, an optional due date, an optional heading that groups it, the files or links it made, the files it uses, and an optional checklist of its steps. There are no sub-tasks, priorities, estimates or custom fields: steps of one piece of work go on its checklist.
 
 The list's sections are always in this order: Waiting on you, Waiting on others, Running, Up next, Done. Empty sections are absent. Under the Open chip, Up next and Done are folded rows at the foot with their counts ("› Up next 18", "› Done 221"); press one to open it. The first section the list draws is never folded: when every task is Up next, Up next starts open, and only the sections after it fold. Waiting on you shows three tasks, then "3 more". The first group in the list starts open and every later group starts folded, until you open it. Everyone shows all the work; Mine shows what you own, do, or need to answer. Work that ended without finishing sits in the appropriate waiting section, in the app's words: Failed (with its reason), Interrupted, Stopped by you (to whoever pressed Stop; everyone else reads "Stopped by Marco"), Didn't report back. A heading such as "Release 2.4" or "Factory" sits in the most urgent section any of its other tasks is in, with them under it. A task waiting on you is the exception: it is drawn under Waiting on you, with its heading's name in the Group column, and not again under its heading, whose "0 of 7 done" still counts it. So Waiting on you always holds the rows it counts.
 
@@ -86,7 +86,7 @@ Every Ask you decide reaches you, not only the task's own: a task's second and t
 
 The amber dot and number on Inbox in the app's left rail count only what waits on you: a chat's question to you, every Ask you decide (a task's own, the decision check's, and the ones that reach you as a workstream's fallback person), and your work that was cut off before it finished (stopped by a restart, or ended without its report). Nothing else turns it amber. A task that failed is red in Tasks and is not counted; due dates, work sent back to someone else, and comments for you have their own Inbox rows without the dot. A workstream's number in the Work list counts the same things for that workstream.
 
-Who owns a new task: whoever asked for it. Work nobody asked for directly (from the Factory or a standing order) goes to the workstream's default owner.
+Who owns a new task: whoever asked for it. Work nobody asked for directly (from the Factory or an automation) goes to the workstream's default owner.
 
 ## who is doing this task — what Your chat means, Factory for Marco, and what the row says
 
@@ -330,6 +330,7 @@ On an organization’s server, a standard Afi task run is **paused with a questi
 
 - **Spending:** past the task's cap, the question reads "Afi has spent $0.61 on this · keep going?". The cap is the workstream's **Start without asking** amount when one is set, and **$0.50** otherwise.
 - **The workstream's budget**, once it is spent. This is checked before the run spends anything and every few seconds while it runs; raise the budget first, or Afi pauses again.
+- **The project's monthly limit**, as its **At 100%** choice says. **Stop new paid work** (the default) pauses the run; Keep going checks the limit again, so raise it first. **Ask the owner first** pauses it too ("This project asks its owner at its monthly limit…"), and Keep going from someone who can change the project lets paid work go on until the month ends; they can also say Keep going from the project's monthly budget in People and rules, which covers chats and Factory jobs. **Keep going and tell me** never pauses; the project's spending shows it past the limit.
 - **Steps:** at 60 tool calls.
 - **Time:** at 15 minutes.
 
@@ -432,9 +433,9 @@ scope. Its normal settings govern permission to spend, publish or send.
 
 Your task follows and thread read positions are private to you. Followed
 tasks show new thread activity. Opening a task's thread marks it read.
-A follow records your handle and when you started it. Only you can start
-your own follow. New saved versions of a followed page or document name who
-saved each one.
+A follow shows when you started it. Only you can start your own follow;
+Afi and agents cannot follow on your behalf. New saved versions of a
+followed page or document name who saved each one.
 
 Work can point to an open Ask you can answer or the next approval in a
 Factory job. The engine estimates when an approval may be ready only

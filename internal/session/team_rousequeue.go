@@ -86,6 +86,19 @@ var rouseQueue struct {
 	// nudge wakes the goroutine's sleep when a wake is queued, so one due
 	// sooner than the wake it is sleeping for is not left waiting behind it.
 	nudge chan struct{}
+	// trying counts attempts under way outside the lock, and settled is
+	// signalled under mu whenever one ends: [forgetRouses] waits on it, so an
+	// attempt that began before the queue was emptied has finished touching
+	// its profile when forgetRouses returns.
+	trying  int
+	settled *sync.Cond
+}
+
+func rouseSettled() *sync.Cond {
+	if rouseQueue.settled == nil {
+		rouseQueue.settled = sync.NewCond(&rouseQueue.mu)
+	}
+	return rouseQueue.settled
 }
 
 // queueRouse keeps member's wake and reports whether its failure is to be
@@ -124,10 +137,17 @@ func queueRouse(profile, teamID string, member teams.Member, reason string) bool
 
 // forgetRouses empties the queue (tests: the queue is the process's, and a
 // fixture's owed wake must not outlive its home).
+//
+// It also waits out an attempt already under way: the attempt reads and may
+// write the fixture's profile, and a test removes that home as soon as this
+// returns. An attempt that ends after the queue was emptied says nothing.
 func forgetRouses() {
 	rouseQueue.mu.Lock()
 	defer rouseQueue.mu.Unlock()
 	rouseQueue.pending = nil
+	for rouseQueue.trying > 0 {
+		rouseSettled().Wait()
+	}
 }
 
 // rouseOwed reports whether a wake is queued for a transcript (tests).
@@ -182,13 +202,21 @@ func runRouseQueue() {
 func retryRouse(file string) {
 	rouseQueue.mu.Lock()
 	owed := rouseQueue.pending[file]
-	rouseQueue.mu.Unlock()
 	if owed == nil {
+		rouseQueue.mu.Unlock()
 		return
 	}
+	rouseQueue.trying++
+	rouseQueue.mu.Unlock()
 	done, gone := rouseQueueAttempt(owed)
 	rouseQueue.mu.Lock()
 	defer rouseQueue.mu.Unlock()
+	rouseQueue.trying--
+	rouseSettled().Broadcast()
+	if rouseQueue.pending[file] != owed {
+		// Forgotten while it was being tried: nothing is owed and nothing said.
+		return
+	}
 	if done {
 		delete(rouseQueue.pending, file)
 		if gone != "" {

@@ -9,6 +9,3 @@ invalidates:
 ---
 
 A new order still asks first, five go's still make it trusted, and skip, not right, run now, reminders and watches that only look are as they were. Agreeing to an order with its trust set to trusted already saved it trusted, and its first run already started with no question; that is now pinned by a test. An engine that takes the new answer names `orders.always` in hello, so a surface draws the button only against one that does; `orders.run` refuses `always` as `bad_params` against one that does not. The desktop half, which draws the button and the trust control, comes separately.
-
-Inbox receipts remember which app answered a run. Two independent order
-stores can reuse a run number without sharing the earlier run's answer.

@@ -44,7 +44,7 @@ When the operator removes someone from the organization, their agents go to the 
 
 ## Switch Always on or Bring in helpers in a project chat
 
-In your project chat, open the doer menu and choose **Switch Always on**. Give the agent a name and instructions. It keeps its conversation and memory in place and gains a private entry under your agents. The project's standing orders stay in the project. A chat that's answering needs to finish or stop first.
+In your project chat, open the doer menu and choose **Switch Always on**. Give the agent a name and instructions. It keeps its conversation and memory in place and gains a private entry under your agents. The project's automations stay in the project. A chat that's answering needs to finish or stop first.
 
 **Bring in helpers** makes a two-member crew from your chat. Name the crew, tell its manager what to do, and write the helper's brief. The helper gives advice to the manager on the current request. The manager has the project's usual tools and works under its usual rules and budget. From a project, this also adds a crew doer to the project's Agents list. A task the crew does starts from the task's brief and has its own run. The chat's history stays with you.
 

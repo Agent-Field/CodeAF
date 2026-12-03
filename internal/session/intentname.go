@@ -41,7 +41,7 @@ const (
 // reason [titlePrompt] does: the one naming convention ([conversationName]),
 // then what only the desktop's namer has — the other open names, and a topic
 // that may not have arrived yet.
-const intentPrompt = conversationName + " Name only a concrete topic from the opening, files or exchange. Do not invent one. Avoid other open names. If no topic, answer KEEP_NAME. Return only the name."
+const intentPrompt = conversationName + " Name only a concrete topic from the opening, its files or this exchange, and invent none. Choose a name that differs from the other open names above. When there is no concrete topic yet, answer KEEP_NAME. Answer with the name only."
 
 // titleIntent carries the opening words and attachments, the sibling names to
 // distinguish them from, and the reply context for a second attempt.

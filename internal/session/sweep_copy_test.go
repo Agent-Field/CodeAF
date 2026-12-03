@@ -18,6 +18,13 @@ import (
 func unfinishedSweepCopy(t *testing.T, now time.Time) (string, string, string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	return unfinishedSweepCopyHere(t, now)
+}
+
+// unfinishedSweepCopyHere is [unfinishedSweepCopy] under the HOME the test has
+// already moved, so concurrent rounds of one test can each make their own.
+func unfinishedSweepCopyHere(t *testing.T, now time.Time) (string, string, string) {
+	t.Helper()
 	root := t.TempDir()
 	original := filepath.Join(root, "bucket", "older-chat")
 	writeFile(t, filepath.Join(original, "transcript.jsonl"), "older conversation\n")
@@ -217,8 +224,27 @@ func TestSweepAndLaunchesNeverCopyOneChatTwiceAtOnce(t *testing.T) {
 	if testing.Short() {
 		rounds = 20
 	}
+	// Every round has its own chat, copy and sweep, so rounds run a few at a time:
+	// the invariant is per round, and the count of rounds is unchanged.
+	t.Setenv("HOME", t.TempDir())
+	var rounds4 sync.WaitGroup
+	slots := make(chan struct{}, 4)
 	for round := 0; round < rounds; round++ {
-		root, original, _ := unfinishedSweepCopy(t, now)
+		slots <- struct{}{}
+		rounds4.Add(1)
+		go func() {
+			defer func() { <-slots; rounds4.Done() }()
+			sweepAndLaunchRound(t, now, round)
+		}()
+	}
+	rounds4.Wait()
+}
+
+// sweepAndLaunchRound is one round of [TestSweepAndLaunchesNeverCopyOneChatTwiceAtOnce].
+// It reports with Errorf because it runs on its own goroutine.
+func sweepAndLaunchRound(t *testing.T, now time.Time, round int) {
+	{
+		root, original, _ := unfinishedSweepCopyHere(t, now)
 		var inside, worst, failures, reaped atomic.Int32
 		prepare := func(context.Context, cell.Cell) error {
 			n := inside.Add(1)
@@ -275,7 +301,7 @@ func TestSweepAndLaunchesNeverCopyOneChatTwiceAtOnce(t *testing.T) {
 			t.Logf("round 0: %d reaps, %d failed launches", reaped.Load(), failures.Load())
 		}
 		if got := worst.Load(); got > 1 {
-			t.Fatalf("round %d: %d launches copied one chat at once", round, got)
+			t.Errorf("round %d: %d launches copied one chat at once", round, got)
 		}
 	}
 }

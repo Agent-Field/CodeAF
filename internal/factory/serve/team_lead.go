@@ -47,7 +47,7 @@ func (h *Handler) setTeamLead(w http.ResponseWriter, r *http.Request) {
 	if lead != "" {
 		detail = "@" + lead
 	}
-	h.recordTeam(r, id, "named team lead", detail)
+	h.recordTeam(r, id, "set team lead", detail)
 	h.teamChanged(r, id)
 	h.write(w, http.StatusOK, saved)
 }

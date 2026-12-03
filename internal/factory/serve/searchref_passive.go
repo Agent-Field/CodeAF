@@ -26,8 +26,8 @@ func (h *Handler) searchRefRoutes() {
 		"/workstreams/{id}": h.searchRefProject, "/workstreams/{id}/tasks/{tid}": h.searchRefTask,
 		"/workstreams/{id}/files": h.searchRefFile, "/workstreams/{id}/chats": h.searchRefChat,
 		"/workstreams/{id}/agent": h.searchRefMessage, "/jobs/{id}": h.searchRefJob,
-		"/workstreams/{id}/messages": h.searchRefChatMessages,
-		"/workstreams/{id}/agents":   h.listWorkstreamAgents, "/agents": h.listOrgAgents,
+		"/workstreams/{id}/messages": h.searchRefChatMessages, "/workstreams/{id}/messages/around": h.searchRefChatWindow,
+		"/workstreams/{id}/agents": h.listWorkstreamAgents, "/agents": h.listOrgAgents,
 		"/teams": h.listTeams, "/library/{page}": h.searchRefLibraryPage,
 		"/collaboration": h.peopleCollaboration,
 	} {
@@ -292,7 +292,7 @@ func (h *Handler) searchRefTask(w http.ResponseWriter, r *http.Request) {
 		if h.failed(w, readErr) {
 			return
 		}
-		if err == nil && h.jobWorkstreamOf(item, member) == ws.ID && h.repoVisible(r, itemRepo(item)) && h.jobVisible(r, item) {
+		if err == nil && h.jobWorkstreamOf(item, member) == ws.ID && h.jobReadable(r, item) {
 			jobs[n] = item
 		}
 		if h.authFailed(w, r) {

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
-	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
@@ -56,10 +55,8 @@ func TestQAMoveWaitsForBackgroundJobAndItsReply(t *testing.T) {
 	}))
 	defer model.Close()
 	t.Setenv("CODEAF_BASE_URL", model.URL)
-	// The loopback relay exercises the handoff protocol without requiring its
-	// storage backend to keep up with the two apps' publication loops.
-	relay := e2WireRelay(t)
-	dirA, dirB := outageHomes(t, relay.URL)
+	_, _, _ = heldChatRelay(t, "fixture")
+	dirA, dirB := outageHomes(t, os.Getenv(syncsetup.URLVar))
 	a, b := e2StartApp(t, dirA), e2StartApp(t, dirB)
 	created := machineCall[struct {
 		Agent appwire.Agent `json:"agent"`
@@ -120,12 +117,6 @@ func TestQAMoveWaitsForBackgroundJobAndItsReply(t *testing.T) {
 	if process.EndedAt == nil || process.EndedAt.Sub(process.StartedAt) < time.Second {
 		t.Fatal("the moved job lost its real elapsed time")
 	}
-	// The chat and its process records can open while the carried logs are
-	// still being installed. Read the log after the receiver finishes arrival.
-	root := takeRootForAt(dirB, row.Cell)
-	appSyncWait(t, "the moved workspace and process logs to arrive", func() bool {
-		return !cell.WorkspaceArriving(root, taken.Workspace)
-	})
 	log := machineCall[appwire.LinesNextLineResult](t, b.w, "processes.output", map[string]any{"id": process.ID, "from_line": 0})
 	if !strings.Contains(strings.Join(log.Lines, "\n"), output) {
 		t.Fatal("the moved job lost its output log")

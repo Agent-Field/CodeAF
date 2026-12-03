@@ -190,6 +190,13 @@ var salienceTable = []salienceCase{
 		ev: session.Event{Kind: session.EventQuestionDiscussion, Discussion: &session.QuestionDiscussion{
 			ID: "clarify-1", Seq: 1, Event: &session.Event{Kind: session.EventTextDelta, Text: "the command only reads the report"},
 		}}},
+	// FLAGGED FOR THE SALIENCE OWNER. The fourteen rows from EventKeepRunning to
+	// EventModelAvailability were added when this law began reading the engine's
+	// event kinds with the Go parser: the regular expression it used before never
+	// saw the explicitly numbered kinds, so none of them was held to this table.
+	// Each row records what the rooms draw for the kind TODAY, and the chatOnly
+	// reasons below were written by the pass that added them, not by whoever
+	// decided the behaviour. Confirm or correct each one.
 	{name: "EventKeepRunning", chatOnly: "the process permission card belongs to the person who can keep the command running",
 		ev: session.Event{Kind: session.EventKeepRunning, Keep: &session.KeepNotice{ID: 1, Name: "preview server"}}},
 	{name: "EventRenderUpdate", ev: session.Event{Kind: session.EventRenderUpdate, Render: &session.RenderRecord{ID: "render-1"}}},

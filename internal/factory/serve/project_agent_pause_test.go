@@ -34,18 +34,24 @@ func TestAPausedProjectAgentStartsNoNewWork(t *testing.T) {
 	o.do(t, "santosh", "PATCH", path, ws.Rev, api.WorkstreamPatch{Rules: &rules}, 200, &ws)
 	var made api.WorkstreamOrder
 	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{When: "every 1h", Does: "Tidy the board.", BudgetPerRunUSD: 1}, 201, &made)
-	var started api.WorkstreamOrderRun
-	o.do(t, "santosh", "POST", path+"/orders/"+made.ID+"/run", made.Rev, nil, 202, &started)
+	// Running an order answers 202 with the task it made (a73cbd09af).
+	var ran api.WorkstreamOrderRun
+	o.do(t, "santosh", "POST", path+"/orders/"+made.ID+"/run", made.Rev, nil, 202, &ran)
 	var run api.WorkstreamTask
-	o.do(t, "santosh", "GET", path+"/tasks/"+started.Task, -1, nil, 200, &run)
-	if run.State != factory.TaskNeeds {
+	for _, task := range o.tasks(t, "santosh", path) {
+		if task.ID == ran.Task {
+			run = task
+		}
+	}
+	if run.ID == "" || run.State != factory.TaskNeeds {
 		t.Fatalf("a paused agent's order run started alone: %+v", run)
 	}
 
 	o.do(t, "santosh", "GET", path+"/agent-pause", -1, nil, 200, &state)
-	var after api.ProjectAgentPause
-	o.do(t, "santosh", "PUT", path+"/agent-pause", state.Rev, resumed, 200, &after)
-	if after.Paused || after.Pause != nil {
-		t.Fatalf("after resume: %+v", after)
+	rev := state.Rev
+	state = api.ProjectAgentPause{} // a fresh value: a cleared pause is left out of the reply
+	o.do(t, "santosh", "PUT", path+"/agent-pause", rev, resumed, 200, &state)
+	if state.Paused || state.Pause != nil {
+		t.Fatalf("after resume: %+v", state)
 	}
 }

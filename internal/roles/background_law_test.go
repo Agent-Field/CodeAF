@@ -141,7 +141,4 @@ var modelLiteralHomes = map[string]string{
 	"internal/selector/replay/main.go": "a replay tool's fixture",
 	"internal/tui3/models.go":          "model-author names seeded for connection-name collision checks",
 	"cmd/harness-design/main.go":       "a developer tool's default flag",
-	// The prompt eval measures one prompt against one pinned model, by design,
-	// and runs only on request (AFI_PE=1). It is not a seat of the product.
-	"internal/prompteval/prompteval.go": "the prompt eval rig's one pinned model",
 }

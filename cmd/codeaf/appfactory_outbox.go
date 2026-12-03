@@ -113,7 +113,7 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 	}
 	if !o.started {
 		o.started = true
-		guard.Go("app/factory outbox", o.loop)
+		guard.Go("app/factory-outbox", o.loop)
 	}
 	return item, nil
 }
@@ -123,30 +123,15 @@ func (o *appFactoryOutbox) add(a appwire.FactoryJobAnswerParams) (appwire.Factor
 func (o *appFactoryOutbox) resume(items []appwire.FactoryOutboxItem) {
 	for _, it := range items {
 		if it.State == "waiting" {
-			if o.claimLoop() {
-				guard.Go("app/factory outbox", o.loop)
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if !o.started {
+				o.started = true
+				guard.Go("app/factory-outbox", o.loop)
 			}
 			return
 		}
 	}
-}
-
-// claimLoop says whether the caller is the one to start the sending loop, and
-// marks it started. The lock is released from a defer so a panic a guard
-// absorbs cannot leave the outbox locked.
-func (o *appFactoryOutbox) claimLoop() bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	start := !o.started
-	o.started = true
-	return start
-}
-
-// releaseLoop marks the sending loop as ended, so the next reply starts it again.
-func (o *appFactoryOutbox) releaseLoop() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.started = false
 }
 
 func (o *appFactoryOutbox) read() ([]appwire.FactoryOutboxItem, error) {
@@ -192,10 +177,17 @@ func (o *appFactoryOutbox) loop() {
 			return
 		}
 		if waiting := o.flush(context.Background()); !waiting {
-			o.releaseLoop()
+			o.stop()
 			return
 		}
 	}
+}
+
+// stop marks the send loop finished, so the next waiting reply starts one.
+func (o *appFactoryOutbox) stop() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.started = false
 }
 
 // flush tries each waiting reply once, oldest first, and stops at the first

@@ -12,7 +12,7 @@ Work opens the page across the workstreams you belong to. It never includes a wo
 
 A workstream opens on “Overview”, before “Tasks”, “Chats” and “Files”. “Create workstream” lands here too; the retired offer to draft a brief and tasks does not appear. The purpose is the same field as the workstream's goal. “Edit purpose” saves it for the workstream and its Afi.
 
-Overview shows at most two Asks, four Running rows and two results from today. With fewer than four running tasks it opens their last three work steps. A larger list uses one row per piece of work, grouping tasks under their shared heading. “All tasks” opens Tasks. Empty sections and side blocks are absent. Standing orders show their real schedules; an order switched off says "Off".
+Overview shows at most two Asks, four Running rows and two results from today. With fewer than four running tasks it opens their last three work steps. A larger list uses one row per piece of work, grouping tasks under their shared heading. “All tasks” opens Tasks. Empty sections and side blocks are absent. Automations show their real schedules; an automation switched off says "Off".
 
 A result previews the first four lines, up to 600 characters, of the actual result document in Files. An upload or link has no invented text preview. “Send back” opens that task's existing Send back composer: the same task action and doer rules apply.
 
@@ -35,3 +35,14 @@ In an organization the archive is kept on its server, so “Archived · N” and
 ## Move a task between Personal and an organization
 
 Ask Afi to move the task and name its destination. Review the destination on the card and press **Move task**. The task keeps its owner and conversation. If the move is interrupted, reopen the conversation in the original space and press **Finish move**. Stop a running task before moving it. Tasks that still belong to a job, chat, or linked set stay in their project.
+
+## Catch me up on an Ask
+
+Catch me up gives you a private Afi summary of the question, why it is waiting
+for you, what each answer would do, and links to the work Afi used. It works
+on open workstream Asks, Factory gates and supported permissions and questions
+in your hosted chats. The summary uses a small OpenRouter call under your
+active Afi quote and daily cap. Opening the same Ask again reuses its
+summary while the source context stays the same. Open a private Afi thread
+to ask a follow-up. Reading a summary or opening the thread leaves the Ask
+waiting for your answer.

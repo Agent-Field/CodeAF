@@ -23,25 +23,19 @@ func (h *Handler) memberList() []api.Member {
 		joined   time.Time
 		lastSeen time.Time
 		sessions int
-		member   bool
 	}
 	by := map[string]*row{}
-	guestTokens := map[string]bool{}
-	guests := map[string]bool{}
 	take := func(handle string) *row {
 		if by[handle] == nil {
 			by[handle] = &row{}
 		}
 		return by[handle]
 	}
+	// guests joined only through a guest invite: their sign-in and sight
+	// below do not make them members either (guests.go). One who also joined
+	// by another link is a member.
+	guests, joined := map[string]bool{}, map[string]bool{}
 	for _, tok := range h.tokenRows() {
-		if tok.Invite != nil && tok.Invite.Guest {
-			guestTokens[tok.ID] = true
-			for _, joiner := range tok.Members() {
-				guests[factory.NormalizeHandle(joiner.Profile.Handle)] = true
-			}
-			continue
-		}
 		// An invite ended by Remove from <organization> (closeInvitesOf) no longer makes its joiner a member: the
 		// person removed is gone from People, while the row keeps counting its use so the link never reopens.
 		if tok.Invite != nil && tok.Revoked {
@@ -52,19 +46,31 @@ func (h *Handler) memberList() []api.Member {
 			if joiner.Profile.Handle == "" || !joiner.Removed.IsZero() {
 				continue
 			}
+			// A guest joins projects, never the organization.
+			if tok.Invite != nil && tok.Invite.Guest {
+				guests[factory.NormalizeHandle(joiner.Profile.Handle)] = true
+				continue
+			}
+			joined[factory.NormalizeHandle(joiner.Profile.Handle)] = true
 			m := take(joiner.Profile.Handle)
 			m.profile = joiner.Profile
-			m.member = true
 			if !joiner.Joined.IsZero() && (m.joined.IsZero() || joiner.Joined.Before(m.joined)) {
 				m.joined = joiner.Joined
 			}
 		}
+	}
+	guestOnly := func(handle string) bool {
+		handle = factory.NormalizeHandle(handle)
+		return guests[handle] && !joined[handle]
 	}
 	// Copy under each lock separately. Holding the viewer lock and then the
 	// session lock would invert the lock order liveSession uses.
 	if h.viewer != nil {
 		h.viewer.mu.Lock()
 		for handle, person := range h.viewer.people {
+			if guestOnly(handle) {
+				continue
+			}
 			m := take(handle)
 			if m.profile.Handle == "" {
 				m.profile = person.profile
@@ -87,12 +93,11 @@ func (h *Handler) memberList() []api.Member {
 	}
 	h.sessions.mu.Lock()
 	for _, session := range h.sessions.ids {
-		if session.profile == nil || !h.sessionUsable(session) {
+		if session.profile == nil || !h.sessionUsable(session) || guestOnly(session.profile.Handle) {
 			continue
 		}
 		m := take(session.profile.Handle)
 		m.sessions++
-		m.member = m.member || !guestTokens[session.tokenID]
 		if session.lastSeen.After(m.lastSeen) {
 			m.lastSeen = session.lastSeen
 		}
@@ -107,11 +112,6 @@ func (h *Handler) memberList() []api.Member {
 
 	handles := make([]string, 0, len(by))
 	for handle, m := range by {
-		// The viewer cache tracks guest sign-ins too. A guest needs a separate
-		// non-guest join or session to belong to the organization's roster.
-		if guests[factory.NormalizeHandle(handle)] && !m.member {
-			continue
-		}
 		if m.lastSeen.IsZero() {
 			m.lastSeen = m.joined
 		}

@@ -86,9 +86,6 @@ func TestAfiGlanceListsDidntFinishAndWordsTheDay(t *testing.T) {
 		{ID: "d2", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
 		{ID: "d3", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
 		{ID: "d4", WS: "launch", Title: "Done", State: factory.TaskDone, Owner: me, DoneAt: today},
-		// Three asks and two up next are five open: steady is five through eleven.
-		{ID: "u1", WS: "launch", Title: "Next 1", State: factory.TaskUpNext, Owner: me},
-		{ID: "u2", WS: "launch", Title: "Next 2", State: factory.TaskUpNext, Owner: me},
 	}
 	g := afiGlanceOf("abir", now, loc, tasks, nil)
 	if len(g.DidntFinish) != 1 || g.DidntFinish[0].ID != "f1" || g.DidntFinish[0].Step != "2 of 3 formats" {
@@ -97,7 +94,8 @@ func TestAfiGlanceListsDidntFinishAndWordsTheDay(t *testing.T) {
 	if len(g.NeedsYouBy) != 2 || g.NeedsYouBy[0] != (api.AfiGlanceWorkstreamCount{Workstream: "launch", Count: 2}) || g.NeedsYouBy[1].Workstream != "billing" {
 		t.Fatalf("needs_you_by = %+v", g.NeedsYouBy)
 	}
-	if g.Day.Load != api.AfiDayLoadSteady || g.Day.Track != api.AfiDayMostlyOnTrack {
+	// Three open asks is light (under 5, PROTOCOL afi.glance day).
+	if g.Day.Load != api.AfiDayLoadLight || g.Day.Track != api.AfiDayMostlyOnTrack {
 		t.Fatalf("day = %+v", g.Day)
 	}
 	empty := afiGlanceOf("abir", now, loc, nil, nil)

@@ -140,7 +140,7 @@ func TestFactoryPipelinePreviewParamsAreStrictAndBounded(t *testing.T) {
 		"no verb":            editGoodPreview(`[{"name":"write","prompt":"x"}]`),
 		"unknown edit field": editGoodPreview(`[{"op":"set_budget","value":3,"model":"x"}]`),
 		"effort":             editGoodPreview(`[{"op":"set_step","name":"write","effort":"high"}]`),
-		"malformed model":    editGoodPreview(`[{"op":"set_step","name":"write","model":"two words"}]`),
+		"model":              editGoodPreview(`[{"op":"set_step","name":"write","model":"gpt"}]`),
 		"only_if":            editGoodPreview(`[{"op":"set_step","name":"write","only_if":"x"}]`),
 		"position":           editGoodPreview(`[{"op":"set_step","name":"write","after":"plan"}]`),
 		"step budget":        editGoodPreview(`[{"op":"set_step","name":"write","budget":2}]`),
@@ -199,7 +199,7 @@ func TestFactoryPipelinePreviewGoodParamsArePassedOnceAndExactly(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{
 		"factory": " f ", "repo": " Acme/api ", "base_sha": " " + upper + " ", "base_text": base,
 		"edits": []map[string]any{
-			{"op": "set_step", "name": "write", "prompt": "  keep my spaces  ", "until": "", "max": 4, "model": "openai/gpt-5"},
+			{"op": "set_step", "name": "write", "prompt": "  keep my spaces  ", "until": "", "max": 4},
 			{"op": "set_budget", "value": 2.5},
 		},
 	})
@@ -212,8 +212,7 @@ func TestFactoryPipelinePreviewGoodParamsArePassedOnceAndExactly(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	e0 := got.Edits[0]
-	if e0.Op != "set_step" || e0.Name != "write" || e0.Prompt == nil || *e0.Prompt != "  keep my spaces  " || e0.Until == nil || *e0.Until != "" ||
-		e0.Max == nil || *e0.Max != 4 || e0.Model == nil || *e0.Model != "openai/gpt-5" || e0.Value != nil {
+	if e0.Op != "set_step" || e0.Name != "write" || e0.Prompt == nil || *e0.Prompt != "  keep my spaces  " || e0.Until == nil || *e0.Until != "" || e0.Max == nil || *e0.Max != 4 || e0.Value != nil {
 		t.Fatalf("edits are forwarded exactly: %+v", e0)
 	}
 	if e1 := got.Edits[1]; e1.Op != "set_budget" || e1.Value == nil || *e1.Value != 2.5 || e1.Name != "" || e1.Prompt != nil {
@@ -261,8 +260,9 @@ func TestFactoryPipelineEditPassesTheEnginesErrorAndAsksOnce(t *testing.T) {
 	}
 }
 
-// The schema names both methods and their capabilities, with exactly the
-// documented fields so clients can distinguish edits from unsupported inputs.
+// THE FIELDS ARE EXACTLY THOSE DOCUMENTED (model and path each behind their own
+// hello feature), nothing about only_if or reviewers is on the wire, and the schema names both methods and
+// the capability.
 func TestFactoryPipelineEditSchemaIsTheDocumentedFieldsAndNothingElse(t *testing.T) {
 	for ty, want := range map[reflect.Type][]string{
 		reflect.TypeFor[FactoryPipelineSourceParams](): {"factory", "repo", "ref"},

@@ -472,3 +472,37 @@ func TestAPassNobodyAskedForGetsAPageToThinkIn(t *testing.T) {
 		t.Fatalf("a thousand-token answer at max = %d, want 20000", got)
 	}
 }
+
+// A REQUIRED OFF IS SENT AS OFF to a model only remembered for ignoring the
+// disable once. That memo is the model's, learned from whichever endpoint
+// served one call; live, deepseek ignored it on one provider while another
+// honoured it on every call, and a summary sent "low" in its place spent its
+// whole answer thinking. A caller that requires off (a small answer cap) gets
+// off; one that merely configured it still gets the lowest effort and room. A
+// model that refuses the disable outright (a 400) is still sent its lowest
+// effort, because off would only be refused.
+func TestARequiredOffStaysOffForAModelOnlyRememberedForIgnoringIt(t *testing.T) {
+	quirksAt(t, "quiet/ignored-once", "strict/always-reasons")
+	NoteReasoningDisableIgnored("quiet/ignored-once")
+	client, recorded := newTestClient(t, Config{Model: "quiet/ignored-once", SupportsParameter: func(string, string) (bool, bool) { return true, true }})
+	if _, err := client.CompleteWithMessages(WithRequiredReasoningEffort(context.Background(), EffortOff), userMessages("summarize")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CompleteWithMessages(WithConfiguredReasoningEffort(context.Background(), EffortOff), userMessages("plan")); err != nil {
+		t.Fatal(err)
+	}
+	if reasoning, _ := recorded.body(0)["reasoning"].(map[string]any); reasoning["enabled"] != false {
+		t.Fatalf("required off = %#v, want the disable itself", recorded.body(0)["reasoning"])
+	}
+	if reasoning, _ := recorded.body(1)["reasoning"].(map[string]any); reasoning["effort"] != "low" {
+		t.Fatalf("configured off = %#v, want the lowest effort for a model remembered as thinking anyway", recorded.body(1)["reasoning"])
+	}
+
+	strict, sent := newStrictClient(t, "strict/always-reasons")
+	if _, err := strict.CompleteWithMessages(WithRequiredReasoningEffort(context.Background(), EffortOff), userMessages("summarize")); err != nil {
+		t.Fatal(err)
+	}
+	if reasoning, _ := sent.body(sent.count() - 1)["reasoning"].(map[string]any); reasoning["effort"] != "low" {
+		t.Fatalf("a model that refuses the disable = %#v, want its lowest effort", sent.body(sent.count() - 1)["reasoning"])
+	}
+}

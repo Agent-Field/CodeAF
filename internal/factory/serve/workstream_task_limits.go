@@ -195,6 +195,11 @@ func limitAsk(p runPause, cap float64, stamp string) factory.TaskAsk {
 // pauseTaskRun puts a pause's Ask on a task that still says running.
 func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPause) {
 	var paused factory.WorkstreamTask
+	asksOwner := false
+	if p.kind == pauseProjectMonthlyBudget {
+		fresh, found, err := h.config.Store.Workstream(ws.ID)
+		asksOwner = err == nil && found && fresh.AtCapChoice() == factory.AtCapAsk
+	}
 	err := h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		t, ok := keptTask(tw, ws.ID, taskID)
 		if !ok || t.State != factory.TaskRunning {
@@ -202,6 +207,9 @@ func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPau
 		}
 		stamp := h.clock().UTC().Format(time.RFC3339Nano)
 		ask := limitAsk(p, taskSpendCap(ws), stamp)
+		if asksOwner {
+			ask.Detail = "This project asks its owner at its monthly limit. Keep going from someone who can change the project lets paid work go on until the month ends."
+		}
 		ask.AskedAt = stamp
 		read := t.Rev
 		t.Ask, t.State = &ask, factory.TaskNeeds
@@ -221,6 +229,11 @@ func (h *Handler) pauseTaskRun(ws factory.OrgWorkstream, taskID string, p runPau
 
 // isLimitAsk is whether ask is a pause's.
 func isLimitAsk(ask factory.TaskAsk) bool { return strings.HasPrefix(ask.ID, limitAskPrefix) }
+
+// isProjectCapAsk is whether ask is a pause at the project's monthly limit.
+func isProjectCapAsk(ask factory.TaskAsk) bool {
+	return strings.HasPrefix(ask.ID, limitAskPrefix+pauseProjectMonthlyBudget+"_")
+}
 
 // keepGoingWords is what Afi is told when a person answers Keep going.
 func keepGoingWords(t factory.WorkstreamTask, ask factory.TaskAsk, who, text string) string {

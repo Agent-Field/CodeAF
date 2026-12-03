@@ -172,10 +172,10 @@ func (s *Store) Stop(id string) (Automation, error) {
 }
 
 // ErrOrderArchived refuses a change to a retained, archived order.
-var ErrOrderArchived = errors.New("the standing order is archived")
+var ErrOrderArchived = errors.New("the automation is archived")
 
 // ErrOrderRevision means the order settings changed after they were read.
-var ErrOrderRevision = errors.New("the standing order changed; read it again")
+var ErrOrderRevision = errors.New("the automation changed; read it again")
 
 // Archive stops a checked standing order, retaining the order and its history.
 func (s *Store) Archive(id string, rev int64) (Automation, error) {

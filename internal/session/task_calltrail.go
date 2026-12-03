@@ -142,28 +142,22 @@ func (a *Agent) trailCalls(node *TaskNode, base TaskPhaseNotice, role roles.Role
 	return t
 }
 
-type callTrailKey struct{}
-
 // watching is ctx with this trail listening to every request made under it.
 func (t *callTrail) watching(ctx context.Context) context.Context {
 	if t == nil {
 		return ctx
 	}
-	return watchCallProgress(context.WithValue(ctx, callTrailKey{}, t), nil)
+	return provider.WithCallProgress(ctx, t.heard)
 }
 
-// watchCallProgress lets a stall timer hear the same progress as the node's
-// trail. A detached errand can use the timer without creating a node record.
-func watchCallProgress(ctx context.Context, activity func()) context.Context {
-	trail, _ := ctx.Value(callTrailKey{}).(*callTrail)
-	return provider.WithCallProgress(ctx, func(progress provider.CallProgress) {
-		if activity != nil {
-			activity()
-		}
-		if trail != nil {
-			trail.heard(progress)
-		}
-	})
+// watchErrandProgress is ctx with alive called on every sign of progress a
+// request under it reports. An errand (errand.go) runs on no node, so it has no
+// trail, journal or row to keep; its stall watch only needs to know the call is
+// still moving. It lives here because this file is the package's one door onto
+// the provider's progress (TestOnlyTheCallTrailWatchesARequestRun), and a node's
+// request is never watched this way.
+func watchErrandProgress(ctx context.Context, alive func()) context.Context {
+	return provider.WithCallProgress(ctx, func(provider.CallProgress) { alive() })
 }
 
 // heard is the provider's watcher. It queues and it nudges, and that is all it
