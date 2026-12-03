@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -77,7 +79,7 @@ func factoryMeterGrant(it factory.Item, step, target string) api.FactoryModelGra
 	}
 	node, _, _ := strings.Cut(target, ".")
 	return api.FactoryModelGrant{Job: it.ID, Step: step, Role: factoryMeterRole(target), Repo: it.Repo, StartedBy: by,
-		Team: it.Product, Services: []string{factoryMeterService(node)}, BudgetUSD: max(it.Cap, 0)}
+		Team: it.Product, Services: []string{factoryMeterService(node), serve.FactoryRunner}, BudgetUSD: max(it.Cap, 0)}
 }
 
 func (c *factoryMeterClient) do(ctx context.Context, method, path string, body any, out any) error {
@@ -129,16 +131,27 @@ func (c *factoryMeterClient) settle(items *store.Store, job int) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var state api.FactoryModelGrantState
-	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/%d", api.FactoryModelAccessPath, job), nil, &state); err != nil {
+	grant := fmt.Sprintf("%s/%d", api.FactoryModelAccessPath, job)
+	if err := c.do(ctx, http.MethodGet, grant, nil, &state); err != nil {
+		log.Printf("factory meter: job %d: could not read what its nodes spent: %v", job, err)
 		return ""
 	}
 	if items != nil {
-		_ = items.Update(job, func(it *factory.Item) error {
+		if err := items.Update(job, func(it *factory.Item) error {
 			it.NodeSpent = max(it.NodeSpent, state.NodeSpentUSD)
+			// The organization's default job budget stopped a job with none of
+			// its own: it becomes the job's, so the job's budget stop asks.
+			if state.State == api.FactoryGrantCapped && state.Limit == api.FactoryLimitJob && it.Cap <= 0 {
+				it.Cap = state.BudgetUSD
+			}
 			return nil
-		})
+		}); err != nil {
+			log.Printf("factory meter: job %d: could not book $%.6f its nodes spent: %v", job, state.NodeSpentUSD, err)
+		}
 	}
-	_ = c.do(ctx, http.MethodDelete, fmt.Sprintf("%s/%d", api.FactoryModelAccessPath, job), nil, nil)
+	if err := c.do(ctx, http.MethodDelete, grant, nil, nil); err != nil {
+		log.Printf("factory meter: job %d: could not end its model access: %v", job, err)
+	}
 	if state.State == api.FactoryGrantCapped {
 		return state.Words
 	}

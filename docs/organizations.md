@@ -160,8 +160,8 @@ The factory runner, SWE-AF and PR-AF hold no provider key. Each one holds a Fact
   limit. Chat spend is never part of a job's budget.
 - **Attributed.** Each call records its job, step, repo, role (worker, planner or checker), model and service, plus the
   @handle of the person who started the job and the job's team.
-  - Before a step goes to its node, the runner opens the job's model access at the door. The node's calls are then the
-    job's.
+  - Before a step goes to its node, the runner opens the job's model access at the door. The node's calls, and the
+    runner's own calls for the job, are then the job's.
   - If two jobs run on the same node at once, a node call cannot tell which job it belongs to. It is recorded under no
     job and held to the smallest budget either job has left.
 - **Billed cost.** A call is recorded at what the provider billed: `usage.cost` in the reply, or OpenRouter's generation
@@ -172,8 +172,10 @@ The factory runner, SWE-AF and PR-AF hold no provider key. Each one holds a Fact
   - the team's monthly cap;
   - the organization's monthly Factory cap.
 
-  A call that would go past one of them is refused with a sentence that names the limit. Nothing is spent on it.
+  A call that would go past one of them is refused with a sentence that names the limit. Nothing is spent on it. Calls
+  still out hold their quotes, so jobs running at once never pass a shared cap between them.
   - When the job's budget is the limit, the job pauses and asks the person who started it to raise the budget or stop.
+    A job with no budget of its own takes the policy's `job_budget_usd` as its budget when that stops it.
   - When a repo, team or organization cap is the limit, the step ends with that cap's sentence.
 
 The caps are set in the policy's `factory` section. All of them are optional, and zero means no limit:
@@ -189,7 +191,7 @@ To read Factory spend:
 - `GET /v1/factory/spend/jobs/{job}`: one job's quotes against what the provider billed.
 - `GET /v1/factory/spend/top`: the biggest spenders.
 
-The operator reads all of it. Everyone else reads only the jobs they started.
+The operator and named administrators read all of it. Everyone else reads only the jobs they started.
 [docs/design/factory-metering-wire.md](design/factory-metering-wire.md) has the fields.
 
 A solo factory, with no organization server, still calls its provider with its own key. That is the only Factory that

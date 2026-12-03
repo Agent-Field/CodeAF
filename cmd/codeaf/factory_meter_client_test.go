@@ -43,6 +43,10 @@ func (d *fakeDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func meteredStep(t *testing.T, door *fakeDoor, result string) (factory.Item, error) {
+	return meteredStepCapped(t, door, result, 2)
+}
+
+func meteredStepCapped(t *testing.T, door *fakeDoor, result string, cap float64) (factory.Item, error) {
 	t.Helper()
 	appDayProfile(t)
 	prev := afRemoteEvery
@@ -52,7 +56,7 @@ func meteredStep(t *testing.T, door *fakeDoor, result string) (factory.Item, err
 	t.Cleanup(srv.Close)
 	st, it, stage := afStepJob(t)
 	_ = st.Update(it.ID, func(it *factory.Item) error {
-		it.Cap, it.Starter, it.Product = 2, "abir", "Platform"
+		it.Cap, it.Starter, it.Product, it.Repo = cap, "abir", "Platform", "acme/api"
 		return nil
 	})
 	it, _ = st.Get(it.ID)
@@ -80,8 +84,8 @@ func TestAMeteredStepRegistersItsGrantAndBooksWhatItsNodeSpent(t *testing.T) {
 		t.Fatalf("grants = %+v", door.grants)
 	}
 	g := door.grants[0]
-	if g.Job != after.ID || g.Step != "build" || g.Repo != "santoshkumarradha/factory-demo" || g.StartedBy != "abir" ||
-		g.Team != "Platform" || g.BudgetUSD != 2 || len(g.Services) != 1 || g.Services[0] != "swe-af" || g.Role != "worker" {
+	if g.Job != after.ID || g.Step != "build" || g.Repo != "acme/api" || g.StartedBy != "abir" ||
+		g.Team != "Platform" || g.BudgetUSD != 2 || len(g.Services) != 2 || g.Services[0] != "swe-af" || g.Services[1] != "runner" || g.Role != "worker" {
 		t.Fatalf("grant = %+v", g)
 	}
 	if after.NodeSpent != 0.56 || factory.JobLifetimeSpent(after) < 0.56 {
@@ -94,10 +98,22 @@ func TestAMeteredStepRegistersItsGrantAndBooksWhatItsNodeSpent(t *testing.T) {
 
 // A run the door stopped at a cap ends its step with the cap's own sentence.
 func TestAStepTheDoorCappedSaysWhichLimit(t *testing.T) {
-	words := "The repository santoshkumarradha/factory-demo has reached its monthly Factory cap of $5.00, so its jobs are paused."
+	words := "The repository acme/api has reached its monthly Factory cap of $5.00, so its jobs are paused."
 	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Words: words, NodeSpentUSD: 5}}
 	_, err := meteredStep(t, door, `{"success":false,"summary":"model refused: 402"}`)
 	if err == nil || !strings.Contains(err.Error(), "monthly Factory cap of $5.00") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A job with no budget of its own that the organization's default job budget
+// stopped takes that budget as its own, so the job's budget stop pauses it and
+// asks the person who started it to raise the budget or stop the job.
+func TestAJobStoppedAtTheDefaultBudgetTakesItAsItsOwn(t *testing.T) {
+	door := &fakeDoor{state: api.FactoryModelGrantState{Job: 1, State: api.FactoryGrantCapped, Limit: "job",
+		Words: "Factory job #1 has reached its budget of $2.00, so it is paused.", BudgetUSD: 2, NodeSpentUSD: 2}}
+	after, _ := meteredStepCapped(t, door, `{"success":false,"summary":"model refused: 402"}`, 0)
+	if after.Cap != 2 || after.NodeSpent != 2 {
+		t.Fatalf("job = cap %v, node spent %v; want the $2 default budget as its own", after.Cap, after.NodeSpent)
 	}
 }

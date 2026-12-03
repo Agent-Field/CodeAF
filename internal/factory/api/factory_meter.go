@@ -19,6 +19,12 @@ const (
 	FactoryGrantOpen   = "open"
 	FactoryGrantCapped = "capped"
 
+	// The limits a Factory call can be stopped at.
+	FactoryLimitJob  = "job"
+	FactoryLimitRepo = "repo"
+	FactoryLimitTeam = "team"
+	FactoryLimitOrg  = "org"
+
 	FactoryWindowMonth = "month"
 	FactoryWindow30d   = "30d"
 )

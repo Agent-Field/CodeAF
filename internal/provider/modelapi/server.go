@@ -606,17 +606,8 @@ func (s *Server) estimate(request *call, model string) (float64, bool) {
 	if s.config.ModelPrice == nil {
 		return 0, false
 	}
-	cap := request.outputCap
-	if cap <= 0 {
-		cap = defaultOutputCap
-	}
 	price := func(candidate string) (float64, bool) {
-		input, output, known := s.config.ModelPrice(candidate)
-		if !known || input < 0 || output < 0 || math.IsNaN(input) || math.IsNaN(output) ||
-			math.IsInf(input, 0) || math.IsInf(output, 0) {
-			return 0, false
-		}
-		return float64(request.inputBytes)*input + float64(cap)*output, true
+		return quoteAt(request, candidate, s.config.ModelPrice)
 	}
 	reserve, known := price(model)
 	seat := strings.TrimSpace(s.config.Seat)
@@ -630,6 +621,32 @@ func (s *Server) estimate(request *call, model string) (float64, bool) {
 		reserve = max(reserve, fallback)
 	}
 	return reserve, known
+}
+
+// quoteAt is one call's quote on one model: its whole encoded input at the
+// input price and its output allowance at the output price.
+func quoteAt(request *call, model string, modelPrice func(string) (float64, float64, bool)) (float64, bool) {
+	input, output, known := modelPrice(model)
+	if !known || input < 0 || output < 0 || math.IsNaN(input) || math.IsNaN(output) ||
+		math.IsInf(input, 0) || math.IsInf(output, 0) {
+		return 0, false
+	}
+	allowance := request.outputCap
+	if allowance <= 0 {
+		allowance = defaultOutputCap
+	}
+	return float64(request.inputBytes)*input + float64(allowance)*output, true
+}
+
+// Quote is the quote a server with no seat admits a chat-completions body on,
+// for a caller that must hold it before the call reaches a server: false when
+// the body does not decode or its model has no published price.
+func Quote(body []byte, modelPrice func(string) (float64, float64, bool)) (float64, bool) {
+	request, err := decodeRequest(body)
+	if err != nil || modelPrice == nil {
+		return 0, false
+	}
+	return quoteAt(request, request.asked, modelPrice)
 }
 
 func (s *Server) release(reserved float64) {

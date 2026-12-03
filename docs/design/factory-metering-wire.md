@@ -27,8 +27,8 @@ for reference. The Go types are in `internal/factory/api/factory_meter.go`.
 
 ## Who sees what
 
-Admins see everything; `scope` reads `all`. The organization's operator is the
-admin. Everyone else sees only the jobs they started; `scope` reads `mine`.
+Admins see everything; `scope` reads `all`. The admins are the organization's
+operator and every member named an administrator. Everyone else sees only the jobs they started; `scope` reads `mine`.
 Someone else's job comes back as 404 "That job has no Factory spend.", the same
 answer as a job with no spend.
 
@@ -131,7 +131,9 @@ budget is the one the person set on the job.
 
 Before each call, the door quotes it against the smallest room left among four
 limits: the job's budget, its repo's cap, its team's cap and the
-organization's cap. It refuses the call with HTTP 402 when the limit is already
+organization's cap. Calls still out hold their quotes on every limit they
+count toward, so two jobs in one repo running at once never pass its cap
+between them. It refuses the call with HTTP 402 when the limit is already
 reached or when the quote would pass what is left. The refusal names the limit:
 
 - job: "Factory job #21 has reached its budget of $0.10, so it is paused. @abir

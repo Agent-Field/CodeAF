@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -30,6 +31,10 @@ type factoryRig struct {
 	cost  float64
 	calls int
 	keys  []string
+	// gate, when set, holds every answered call until it is closed; started
+	// hears each call that reached the provider.
+	gate    chan struct{}
+	started chan struct{}
 }
 
 func newFactoryRig(t *testing.T) *factoryRig {
@@ -47,8 +52,14 @@ func newFactoryRig(t *testing.T) *factoryRig {
 					rg.mu.Lock()
 					rg.calls++
 					rg.keys = append(rg.keys, key)
-					cost := rg.cost
+					cost, gate, started := rg.cost, rg.gate, rg.started
 					rg.mu.Unlock()
+					if started != nil {
+						started <- struct{}{}
+					}
+					if gate != nil {
+						<-gate
+					}
 					return meteredAnswer(ctx, model, "ok", cost), nil
 				})
 			}
@@ -258,4 +269,62 @@ func TestFactorySpendReadsKeepMembersToTheirOwnJobs(t *testing.T) {
 		t.Fatalf("top = %d %s", w.Code, w.Body)
 	}
 	_ = provider.Billed{}
+}
+
+// TWO JOBS IN FLIGHT SHARE ONE CAP. A call still out holds its quote against
+// every limit it counts toward, so a second job's call in the same repo is
+// quoted against what the first left, not against the whole cap.
+func TestTwoJobsInFlightCannotTogetherPassTheirRepoCap(t *testing.T) {
+	rg := newFactoryRig(t)
+	policy, _ := rg.st.OrgPolicy()
+	policy.Factory.RepoMonthlyCapUSD = map[string]float64{"acme/api": 0.015}
+	if _, err := rg.st.SavePolicy(policy, policy.Rev); err != nil {
+		t.Fatal(err)
+	}
+	rg.gate, rg.started = make(chan struct{}), make(chan struct{}, 4)
+	a := rg.grant(t, api.FactoryModelGrant{Job: 50, Repo: "acme/api", StartedBy: "abir"})
+	b := rg.grant(t, api.FactoryModelGrant{Job: 51, Repo: "acme/api", StartedBy: "mia"})
+	first := make(chan int, 1)
+	go func() { first <- rg.call(a.Token, 100).Code }() // quoted $0.01
+	<-rg.started
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- rg.call(b.Token, 100) }() // quoted $0.01, $0.005 left
+	select {
+	case w := <-second:
+		if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "acme/api") {
+			t.Errorf("second job's call = %d %s", w.Code, w.Body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the second job's call was let through while the first held the repo's room")
+	}
+	close(rg.gate)
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("first job's call = %d", code)
+	}
+}
+
+// A job whose starter is not known still says who can act, without a broken
+// handle.
+func TestAJobWithNoStarterIsRefusedInPlainWords(t *testing.T) {
+	rg := newFactoryRig(t)
+	access := rg.grant(t, api.FactoryModelGrant{Job: 60, BudgetUSD: 0.001})
+	w := rg.call(access.Token, 100)
+	if w.Code != http.StatusPaymentRequired || strings.Contains(w.Body.String(), "@the") || !strings.Contains(w.Body.String(), "budget of $0.00") {
+		t.Fatalf("refusal = %d %s", w.Code, w.Body)
+	}
+}
+
+// An organization admin who is not the operator also sees every job's spend.
+func TestAnAdminReadsEveryonesFactorySpend(t *testing.T) {
+	rg := newFactoryRig(t)
+	if _, err := rg.st.SetPersonRole("abir", "admin", "owner", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := rg.grant(t, api.FactoryModelGrant{Job: 2, Repo: "acme/web", StartedBy: "mia"})
+	rg.call(m.Token, 100)
+	var all api.FactorySpend
+	w := rg.send(rg.tokens["abir"], http.MethodGet, api.FactorySpendPath+"?by=person", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil || all.Scope != "all" || len(all.Rows) != 1 || all.Rows[0].Key != "mia" {
+		t.Fatalf("admin's spend = %d %s", w.Code, w.Body)
+	}
 }

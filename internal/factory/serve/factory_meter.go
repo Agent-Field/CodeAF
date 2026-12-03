@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,12 +68,17 @@ const (
 	factoryBadGrant       = "A grant names a job number above zero, and a role of worker, planner or checker."
 	factoryNoSuchGrant    = "There is no model access for that job."
 	factoryLimitCheck     = "The Factory's budgets could not be checked just now."
-	factoryBusy           = "This job is making as many model requests as it may at once. Try again in a moment."
+	factoryTooLarge       = "That request is larger than one Factory model call may carry."
+	factoryModelBodyCap   = 64 << 20
+	// factoryDust is the money below which a room counts as used up.
+	factoryDust = 1e-12
+	factoryBusy = "This job is making as many model requests as it may at once. Try again in a moment."
 
-	factoryJobWords  = "Factory job #%d has reached its budget of %s, so it is paused. @%s can raise the budget or stop the job."
-	factoryRepoWords = "The repository %s has reached its monthly Factory cap of %s, so its jobs are paused. An admin can raise the cap in the organization's policy."
-	factoryTeamWords = "The team %s has reached its monthly Factory cap of %s, so its jobs are paused. An admin can raise the cap in the organization's policy."
-	factoryOrgWords  = "The organization has reached its monthly Factory cap of %s, so Factory jobs are paused. An admin can raise the cap in the organization's policy."
+	factoryJobWords   = "Factory job #%d has reached its budget of %s, so it is paused. %s can raise the budget or stop the job."
+	factoryJobStarter = "The person who started it"
+	factoryRepoWords  = "The repository %s has reached its monthly Factory cap of %s, so its jobs are paused. An admin can raise the cap in the organization's policy."
+	factoryTeamWords  = "The team %s has reached its monthly Factory cap of %s, so its jobs are paused. An admin can raise the cap in the organization's policy."
+	factoryOrgWords   = "The organization has reached its monthly Factory cap of %s, so Factory jobs are paused. An admin can raise the cap in the organization's policy."
 )
 
 // FactoryServiceAccessShape says token can be a Factory service's access: at
@@ -119,6 +126,11 @@ type factoryMeterState struct {
 	tokens   map[string]int    // sha256 of a job access to its job
 	services map[string]string // sha256 of a service access to its name
 	models   map[string]*factoryModel
+	// held is the quotes of the calls still out, by the limit they count
+	// toward ("job:21", "repo:acme/api", "team:Platform", "org"). A call is
+	// quoted against each limit's room less what is held on it, so calls in
+	// flight together never pass a limit between them.
+	held     map[string]float64
 	closed   bool
 	upstream *url.URL
 	proxy    *http.Transport
@@ -142,11 +154,20 @@ type factoryAttribution struct {
 	service string
 }
 
+// key names one attribution's metered server: every call on it books to the
+// same job, step, role and service.
+func (a factoryAttribution) key() string {
+	g := a.grant
+	return strings.Join([]string{a.service, strconv.Itoa(g.Job), g.Step, g.Role, g.Repo, g.StartedBy, g.Team}, "\x00")
+}
+
 type factoryLimit struct {
-	kind  string // job, repo, team or org
+	kind  string // api.FactoryLimitJob, …Repo, …Team or …Org
 	words string
 	room  float64
 	set   bool
+	// pools are every limit the call counts toward, binding or not.
+	pools []string
 }
 
 func (h *Handler) factoryMeterRoutes() {
@@ -156,7 +177,7 @@ func (h *Handler) factoryMeterRoutes() {
 	}
 	own := *fc
 	own.state = &factoryMeterState{grants: map[int]*factoryGrant{}, tokens: map[string]int{}, services: map[string]string{},
-		models: map[string]*factoryModel{}, proxy: http.DefaultTransport.(*http.Transport).Clone()}
+		models: map[string]*factoryModel{}, held: map[string]float64{}, proxy: http.DefaultTransport.(*http.Transport).Clone()}
 	for name, token := range fc.Services {
 		if name = strings.TrimSpace(name); name != "" && FactoryServiceAccessShape(token) {
 			own.state.services[bearerHash(token)] = name
@@ -258,7 +279,9 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 // budget, its repo's and team's monthly caps and the organization's, with the
 // sentence of the limit that binds. An unattributed call is held to the
 // smallest room of every job it might belong to.
-func (h *Handler) factoryRoom(attr factoryAttribution, candidates []api.FactoryModelGrant) (factoryLimit, error) {
+//
+// held is the quotes of the calls still out, by limit (nil leaves them out).
+func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[string]float64) (factoryLimit, error) {
 	policy, err := h.config.Store.OrgPolicy()
 	if err != nil {
 		return factoryLimit{}, err
@@ -266,11 +289,13 @@ func (h *Handler) factoryRoom(attr factoryAttribution, candidates []api.FactoryM
 	limits := policy.Factory
 	since := monthStart(h.clock())
 	var best factoryLimit
-	consider := func(kind, words string, capUSD, spent float64) {
+	var pools []string
+	consider := func(kind, pool, words string, capUSD, spent float64) {
 		if capUSD <= 0 {
 			return
 		}
-		if room := capUSD - spent; !best.set || room < best.room {
+		pools = append(pools, pool)
+		if room := capUSD - spent - held[pool]; !best.set || room < best.room {
 			best = factoryLimit{kind: kind, words: words, room: room, set: true}
 		}
 	}
@@ -287,21 +312,21 @@ func (h *Handler) factoryRoom(attr factoryAttribution, candidates []api.FactoryM
 			if err != nil {
 				return factoryLimit{}, err
 			}
-			consider("job", fmt.Sprintf(factoryJobWords, g.Job, limitMoney(budget), firstNonEmpty(g.StartedBy, "the person who started it")), budget, spent.USD)
+			consider(api.FactoryLimitJob, "job:"+strconv.Itoa(g.Job), factoryJobSentence(g, budget), budget, spent.USD)
 		}
 		if capUSD := limits.RepoCap(g.Repo); capUSD > 0 {
 			spent, err := monthly(store.FactoryByRepo, g.Repo)
 			if err != nil {
 				return factoryLimit{}, err
 			}
-			consider("repo", fmt.Sprintf(factoryRepoWords, g.Repo, limitMoney(capUSD)), capUSD, spent)
+			consider(api.FactoryLimitRepo, "repo:"+strings.ToLower(g.Repo), fmt.Sprintf(factoryRepoWords, g.Repo, limitMoney(capUSD)), capUSD, spent)
 		}
 		if capUSD := limits.TeamCap(g.Team); capUSD > 0 {
 			spent, err := monthly(store.FactoryByTeam, g.Team)
 			if err != nil {
 				return factoryLimit{}, err
 			}
-			consider("team", fmt.Sprintf(factoryTeamWords, g.Team, limitMoney(capUSD)), capUSD, spent)
+			consider(api.FactoryLimitTeam, "team:"+strings.ToLower(g.Team), fmt.Sprintf(factoryTeamWords, g.Team, limitMoney(capUSD)), capUSD, spent)
 		}
 	}
 	if capUSD := limits.MonthlyCapUSD; capUSD > 0 {
@@ -313,9 +338,20 @@ func (h *Handler) factoryRoom(attr factoryAttribution, candidates []api.FactoryM
 		for _, row := range rows {
 			spent += row.USD
 		}
-		consider("org", fmt.Sprintf(factoryOrgWords, limitMoney(capUSD)), capUSD, spent)
+		consider(api.FactoryLimitOrg, "org", fmt.Sprintf(factoryOrgWords, limitMoney(capUSD)), capUSD, spent)
 	}
+	best.pools = slices.Compact(slices.Sorted(slices.Values(pools)))
 	return best, nil
+}
+
+// factoryJobSentence is the job limit's sentence: which job, its budget, and
+// who can raise it or stop the job.
+func factoryJobSentence(g api.FactoryModelGrant, budget float64) string {
+	who := factoryJobStarter
+	if g.StartedBy != "" {
+		who = "@" + g.StartedBy
+	}
+	return fmt.Sprintf(factoryJobWords, g.Job, limitMoney(budget), who)
 }
 
 // factoryCompletion meters one Factory call. EVERY REFUSAL COMES BEFORE THE
@@ -328,22 +364,27 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
 		return
 	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, factoryModelBodyCap))
+	if err != nil {
+		writeHostedModelError(w, http.StatusRequestEntityTooLarge, factoryTooLarge)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	quote, _ := modelapi.Quote(body, fc.ModelPrice)
 	now := h.clock()
 	attr, candidates := st.attribution(service, job, now)
-	limit, err := h.factoryRoom(attr, candidates)
+	limit, release, err := h.factoryHold(candidates, quote)
 	if err != nil {
 		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
 		return
 	}
-	if limit.set && limit.room <= 1e-12 {
+	if release == nil {
 		h.factoryCapped(candidates, limit)
 		writeHostedModelError(w, http.StatusPaymentRequired, limit.words)
 		return
 	}
-	key := "service:" + service
-	if attr.grant.Job > 0 {
-		key = fmt.Sprintf("job:%d", attr.grant.Job)
-	}
+	defer release()
+	key := attr.key()
 	entry, status, words := h.factoryAdmit(key, attr, limit)
 	if entry == nil {
 		writeHostedModelError(w, status, words)
@@ -368,6 +409,35 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 		return entry.limit.words
 	}}
 	entry.server.Handler().ServeHTTP(reply, request)
+}
+
+// factoryHold quotes a call against the room left on every limit it counts
+// toward, less the quotes of the calls still out, and holds its quote on each
+// of them until release. It answers no release, with the binding limit, when
+// a limit is already reached or the quote would pass what is left of one.
+func (h *Handler) factoryHold(candidates []api.FactoryModelGrant, quote float64) (factoryLimit, func(), error) {
+	st := h.config.FactoryMeter.state
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	limit, err := h.factoryRoom(candidates, st.held)
+	if err != nil {
+		return factoryLimit{}, nil, err
+	}
+	if limit.set && (limit.room <= factoryDust || quote > limit.room+factoryDust) {
+		return limit, nil, nil
+	}
+	for _, pool := range limit.pools {
+		st.held[pool] += quote
+	}
+	return limit, func() {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for _, pool := range limit.pools {
+			if st.held[pool] -= quote; st.held[pool] <= factoryDust {
+				delete(st.held, pool)
+			}
+		}
+	}, nil
 }
 
 type factoryModelCallKey struct{}
@@ -399,14 +469,12 @@ func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factor
 			return nil, http.StatusServiceUnavailable, modelNotAnswer
 		}
 		entry.limit = limit
+		entry.call = attr
 		st.models[key] = entry
 	}
 	if entry.inFlight >= factoryModelInFlight {
 		return nil, http.StatusTooManyRequests, factoryBusy
 	}
-	entry.mu.Lock()
-	entry.call = attr
-	entry.mu.Unlock()
 	entry.inFlight++
 	return entry, 0, ""
 }
@@ -510,7 +578,7 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 		log.Printf("factory model: job %d was billed $%.6f for a call quoted at $%.6f", g.Job, call.CostUSD, call.QuoteUSD)
 	}
 	if g.Job > 0 {
-		if limit, err := h.factoryRoom(attr, []api.FactoryModelGrant{g}); err == nil && limit.set && limit.room <= 1e-12 {
+		if limit, err := h.factoryRoom([]api.FactoryModelGrant{g}, nil); err == nil && limit.set && limit.room <= factoryDust {
 			h.factoryCapped([]api.FactoryModelGrant{g}, limit)
 		}
 	}
@@ -645,13 +713,20 @@ func (h *Handler) factoryGrants(w http.ResponseWriter, r *http.Request) {
 			writeHostedModelError(w, http.StatusNotFound, factoryNoSuchGrant)
 			return
 		}
-		if calls, err := h.config.Store.FactoryJobCalls(job); err == nil {
-			for _, c := range calls {
-				state.SpentUSD += c.CostUSD
-				if c.Service != FactoryRunner {
-					state.NodeSpentUSD += c.CostUSD
-				}
+		calls, err := h.config.Store.FactoryJobCalls(job)
+		policy, perr := h.config.Store.OrgPolicy()
+		if err != nil || perr != nil {
+			writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
+			return
+		}
+		for _, c := range calls {
+			state.SpentUSD += c.CostUSD
+			if c.Service != FactoryRunner {
+				state.NodeSpentUSD += c.CostUSD
 			}
+		}
+		if state.BudgetUSD <= 0 {
+			state.BudgetUSD = policy.Factory.JobBudgetUSD
 		}
 		writeJSONBody(w, http.StatusOK, state)
 	case http.MethodDelete:
@@ -720,8 +795,8 @@ func (st *factoryMeterState) dropLocked(job int) {
 
 // ── THE READ SIDE ──────────────────────────────────────────────────────────
 
-// factoryViewer is who reads Factory spend: an admin (the operator) reads all
-// of it, anyone else only the jobs they started.
+// factoryViewer is who reads Factory spend: an admin (the operator or a named
+// administrator) reads all of it, anyone else only the jobs they started.
 func (h *Handler) factoryViewer(w http.ResponseWriter, r *http.Request) (handle string, admin, ok bool) {
 	if h.config.Store == nil {
 		h.fail(w, http.StatusServiceUnavailable, factoryLimitCheck)
@@ -734,6 +809,9 @@ func (h *Handler) factoryViewer(w http.ResponseWriter, r *http.Request) (handle 
 	if handle = factory.NormalizeHandle(handle); err != nil || handle == "" {
 		h.fail(w, http.StatusUnauthorized, "Sign in to read Factory spend.")
 		return "", false, false
+	}
+	if h.isStoredAdmin(handle) {
+		return "", true, true
 	}
 	return handle, false, true
 }
