@@ -38,7 +38,7 @@ var jobSchema = func() json.RawMessage {
 		"required": []string{"name", "altNames", "job", "summary", "sources", "schedule", "mayAlone", "budgetUsd"},
 		"properties": map[string]any{
 			"name": text, "altNames": list(maxAltNames), "job": map[string]any{"type": "string", "enum": jobs},
-			"summary": text, "sources": list(maxSources), "schedule": text, "mayAlone": list(maxAlone),
+			"summary": text, "sources": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": sourceIDs}, "maxItems": maxSources}, "schedule": text, "mayAlone": list(maxAlone),
 			"budgetUsd": map[string]any{"type": "number"},
 		},
 	})
@@ -56,7 +56,7 @@ var draftSystem = `You draft an agent channel for Afi, a chief of staff, from on
 - altNames: up to ` + fmt.Sprint(maxAltNames) + ` other one-word names that also fit, best first.
 - job: "watch" (route matching mail or events into the channel as they arrive), "post" (post a digest on a schedule), or "work" (do a task on a schedule).
 - summary: ` + summaryRule + `, like "AI news, 5 items each weekday at 8".
-- sources: lowercase names of what it reads (gmail, calendar, web, rss, github). Connected now: %s. Name what it needs even when it is not connected.
+- sources: the ids of what it reads, from: ` + sourceMenu + `. Connected now: %s. Name what it needs even when it is not connected.
 - schedule: ` + scheduleRule + `. Each weekday at 8 is "0 8 * * 1-5"; every Monday at 9 is "0 9 * * 1".
 - mayAlone: action types it may take without asking, ONLY when the sentence explicitly says so (for example "archive them without asking"). Otherwise [].
 - budgetUsd: the monthly budget in USD the sentence names, or 0.`

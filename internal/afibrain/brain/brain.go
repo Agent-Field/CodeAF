@@ -152,15 +152,9 @@ func (b *Brain) kit(ctx context.Context, scope ab.Scope) (*rowKit, error) {
 	return k, nil
 }
 
-// homeDot is the thread's dot as package home sees it (working included),
-// with the open Ask's age so a stuck thread turns red.
+// homeDot is the thread's dot as package home sees it (working included).
 func (k *rowKit) homeDot(t ab.Topic) (string, string) {
-	var opened *time.Time
-	if a, ok := k.asks[t.ID]; ok {
-		at := a.OpenedAt
-		opened = &at
-	}
-	return home.DotWithAsk(t, Working(t), opened, k.now)
+	return home.Dot(t, Working(t), k.now)
 }
 
 func (k *rowKit) row(t ab.Topic) wire.ThreadRow {

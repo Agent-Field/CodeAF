@@ -24,6 +24,9 @@ type Bundle struct {
 	Scored   []RunScore `json:"scores"`
 	Judge    []JudgeRun `json:"judge,omitempty"`
 	Gate     bool       `json:"gate"` // every run passed
+	// Diverged are the cassette runs that differ from the first (Diverged);
+	// any fails the gate.
+	Diverged []int `json:"diverged,omitempty"`
 }
 
 // Score scores runs and applies each run's judge results (matched by run

@@ -42,7 +42,9 @@ func TestDotEveryCase(t *testing.T) {
 		{"needs you, due in 2h", withDeadline(topic(ab.StateWaitingYou), at(2*time.Hour)), false, nil, DotRed, "urgent"},
 		{"needs you, due in 90m while working", withDeadline(topic(ab.StateWaitingYou), at(90*time.Minute)), true, nil, DotRed, "urgent"},
 		{"needs you, due in 3h", withDeadline(topic(ab.StateWaitingYou), at(3*time.Hour)), false, nil, DotGold, "needs you"},
-		{"stuck: ask open 4 days, deadline passed", withDeadline(topic(ab.StateWaitingYou), at(-time.Hour)), false, at(-96 * time.Hour), DotRed, "urgent"},
+		{"needs you, due in 2h01m", withDeadline(topic(ab.StateWaitingYou), at(2*time.Hour+time.Minute)), false, nil, DotGold, "needs you"},
+		// A passed deadline is gold, never red, however long its Ask has been open (AFI-ARCHITECTURE §14.6).
+		{"ask open 4 days, deadline passed", withDeadline(topic(ab.StateWaitingYou), at(-time.Hour)), false, at(-96 * time.Hour), DotGold, "needs you"},
 		{"ask open 2 days, deadline passed", withDeadline(topic(ab.StateWaitingYou), at(-time.Hour)), false, at(-48 * time.Hour), DotGold, "needs you"},
 		{"ask open 4 days, no deadline", topic(ab.StateWaitingYou), false, at(-96 * time.Hour), DotGold, "needs you"},
 		{"needs you", topic(ab.StateWaitingYou), false, nil, DotGold, "needs you"},
@@ -61,7 +63,7 @@ func TestDotEveryCase(t *testing.T) {
 		{"dismissed", topic(ab.StateDismissed), false, nil, DotGray, "for your info"},
 	}
 	for _, c := range cases {
-		dot, word := DotWithAsk(c.t, c.working, c.ask, now)
+		dot, word := Dot(c.t, c.working, now)
 		if dot != c.dot || word != c.word {
 			t.Errorf("%s: got %s %q, want %s %q", c.name, dot, word, c.dot, c.word)
 		}
@@ -339,7 +341,7 @@ func TestDotOfYourScheduledStep(t *testing.T) {
 	now := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
 	due := now.Add(48 * time.Hour)
 	th := ab.Topic{State: ab.StateScheduled, Next: ab.Next{Step: "Fly", Owner: ab.OwnerMe, DueAt: &due}}
-	if dot, word := DotWithAsk(th, false, nil, now); dot != DotBlue || word != "scheduled" {
+	if dot, word := Dot(th, false, now); dot != DotBlue || word != "scheduled" {
 		t.Fatalf("dot %s %q, want blue scheduled", dot, word)
 	}
 }
