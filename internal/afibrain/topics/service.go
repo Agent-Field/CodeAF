@@ -8,7 +8,7 @@ import (
 	"time"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
-	_ "github.com/Agent-Field/codeaf/internal/afibrain/kinds" // built-in kinds
+	"github.com/Agent-Field/codeaf/internal/afibrain/kinds" // built-in kinds
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 )
 
@@ -145,9 +145,27 @@ func (s *Service) Apply(ctx context.Context, scope ab.Scope, u Update) (Applied,
 		out.Topic = t
 		return out, nil
 	}
+	slots := ab.Default.Kind(t.Kind)
 	for _, f := range u.Facts {
+		if !slots.HasSlot(f.Slot) {
+			// Triaged as another kind than the thread it landed on: the
+			// thread keeps its own kind's slots.
+			continue
+		}
 		if f.Signal == "" {
 			f.Signal = u.SignalID
+		}
+		ref := now
+		if f.ValidFrom != nil {
+			ref = *f.ValidFrom
+		}
+		f.Value = Absolute(f.Value, ref)
+		if f.ValidTo == nil && kinds.TimeSlot(t.Kind, f.Slot) {
+			// The engine dates a time slot itself: expiry follows from
+			// the value, whether or not the model said when it ends.
+			if at, ok := When(f.Value, ref); ok {
+				f.ValidTo = &at
+			}
 		}
 		res, err := s.st.SetFact(ctx, scope, t.ID, t.Rev, f)
 		if err != nil {

@@ -75,3 +75,31 @@ func sinceCreated(d time.Duration) func(ab.Topic, time.Time) *time.Time {
 		return &at
 	}
 }
+
+// identity is the slot whose value names one case of a kind for good: a
+// trip's booking reference is on every mail about that trip, whatever the
+// mail calls it.
+var identity = map[ab.Kind]string{ab.KindTravel: "booking"}
+
+// Identity is the kind's identifying slot, "" when the kind has none.
+func Identity(k ab.Kind) string { return identity[k] }
+
+// timeSlots are the slots whose value is the time the fact stops
+// mattering: an offer's end, a meeting's start, a departure.
+// A value there that names an absolute time dates the fact (its ValidTo)
+// when the model gave none, so the kind's expiry follows from it.
+var timeSlots = map[ab.Kind][]string{
+	ab.KindMoneyOffer:  {"ends_at"},
+	ab.KindMeetingPrep: {"start_at"},
+	ab.KindTravel:      {"outbound", "return"},
+}
+
+// TimeSlot says the kind's slot holds the time its fact stops mattering.
+func TimeSlot(k ab.Kind, slot string) bool {
+	for _, s := range timeSlots[k] {
+		if s == slot {
+			return true
+		}
+	}
+	return false
+}

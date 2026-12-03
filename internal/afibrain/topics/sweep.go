@@ -156,6 +156,9 @@ func (s *Service) Today(ctx context.Context, scope ab.Scope, now time.Time) (Tod
 		byTopic[a.TopicID] = append(byTopic[a.TopicID], a)
 	}
 	for _, t := range open {
+		if t.ExpiresAt != nil && !t.ExpiresAt.After(now) {
+			continue // past its expiry: the next sweep folds it; Today never shows it
+		}
 		fresh := 0
 		var history []ab.Fact
 		for _, a := range byTopic[t.ID] {

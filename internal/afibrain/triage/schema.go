@@ -107,6 +107,7 @@ func Schema(reg *ab.Registry) json.RawMessage {
 			"commitment": map[string]any{
 				"type":                 []string{"object", "null"},
 				"additionalProperties": false,
+				"required":             []string{"by", "to", "what"},
 				"properties":           map[string]any{"by": str, "to": str, "what": str, "due": nullableTime},
 			},
 			"topic": map[string]any{

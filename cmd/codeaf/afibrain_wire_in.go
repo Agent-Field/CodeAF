@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -62,7 +63,7 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 	if d.Completer != nil {
 		deps.Completer = afiTriage{c: d.Completer}
 	}
-	var users []afirun.Line // the fixture's scripted acts, in replay
+	var users, lines []afirun.Line // the fixture's scripted acts, and all its lines, in replay
 	if d.ReplayPath != "" {
 		clock := d.Now
 		if clock == nil {
@@ -85,6 +86,7 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 			d.OnClose(rp.Close) // the cassette stays open while the runner steps
 		}
 		deps.Sources = rp.Sources
+		lines = rp.Lines
 		for _, l := range rp.Lines {
 			if l.T == afirun.LineUser {
 				users = append(users, l)
@@ -114,7 +116,7 @@ func wireAfiRunner(d AfiDeps, hw wire.HomeWriter) (wire.Runner, wire.Meter) {
 	// Shadow mode is for the real sources: a replay with scripted acts
 	// plays them and writes no shadow.log, even with CODEAF_AFI_SHADOW=1.
 	if len(users) > 0 && b != nil {
-		return &afiReplayActs{Runner: r, st: d.Store, b: b, users: users}, r
+		return &afiReplayActs{Runner: r, st: d.Store, b: b, lines: lines, users: users}, r
 	}
 	if d.Shadow && d.Root != "" {
 		return &afiShadowRunner{Runner: r, path: filepath.Join(d.Root, afiShadowLog), loc: d.Loc}, r
@@ -193,6 +195,7 @@ type afiReplayActs struct {
 	*afirun.Runner
 	st    *store.Store
 	b     *brain.Brain
+	lines []afirun.Line // the whole fixture: an act finds its thread through its case's signals
 	users []afirun.Line // in fixture order; played ones are dropped
 
 	mu sync.Mutex
@@ -201,7 +204,9 @@ type afiReplayActs struct {
 func (a *afiReplayActs) Step(ctx context.Context, scope ab.Scope, now time.Time) (wire.StepResult, error) {
 	a.mu.Lock()
 	for len(a.users) > 0 && !a.users[0].At.After(now) {
-		if err := afirun.PlayUser(ctx, a.st, a.b, a.users[0]); err != nil {
+		if err := afirun.PlayUser(ctx, a.st, a.b, a.lines, a.users[0]); errors.Is(err, afirun.ErrActUnplayed) {
+			log.Printf("afi brain: replay: a scripted act found nothing to act on")
+		} else if err != nil {
 			log.Printf("afi brain: replay: a scripted act could not be played")
 		}
 		a.users = a.users[1:]

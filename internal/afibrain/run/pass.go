@@ -7,10 +7,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/channels"
 	"github.com/Agent-Field/codeaf/internal/afibrain/home"
+	"github.com/Agent-Field/codeaf/internal/afibrain/kinds"
 	"github.com/Agent-Field/codeaf/internal/afibrain/memory"
 	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
@@ -89,6 +91,11 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if r.d.Loc != nil {
+		// The signal is read on the person's clock: the model's date line,
+		// and the day and zone its slot values ("1:00 PM") are dated in.
+		sig.OccurredAt = sig.OccurredAt.In(r.d.Loc)
+	}
 	d, u, err := triage.Triage(ctx, r.d.Completer, p.budget, sig, cands, nil)
 	p.res.SpendUSD += u.CostUSD
 	switch {
@@ -109,6 +116,16 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 	}
 	if d.Noise || d.FYI {
 		return r.d.Store.SetSignalTriage(ctx, p.scope, sig.ID, triageJSON(d), "")
+	}
+	if d.Topic.Match == "" {
+		id, err := p.sameCase(ctx, d)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			d.Topic.Match = id
+			d.Notes = append(d.Notes, "matched by its identifying "+kinds.Identity(d.Kind))
+		}
 	}
 	target, err := p.target(ctx, d, sig)
 	if err != nil {
@@ -195,6 +212,46 @@ func (p *pass) triage(ctx context.Context, sig ab.Signal, now time.Time) error {
 		return nil
 	}
 	return p.gate(withSignal(ctx, sig), applied, prev, d, now)
+}
+
+// sameCase is the open thread of the proposal's kind whose identifying slot
+// (kinds.Identity: a booking reference) holds the value this signal brings,
+// "" when none does: the same case, whatever key the model wrote for it.
+func (p *pass) sameCase(ctx context.Context, d triage.Disposed) (string, error) {
+	slot := kinds.Identity(d.Kind)
+	if slot == "" {
+		return "", nil
+	}
+	want := ""
+	for _, f := range d.Facts {
+		if f.Slot == slot {
+			want = identityValue(f.Value)
+		}
+	}
+	if want == "" {
+		return "", nil
+	}
+	open, err := p.r.d.Store.ListTopics(ctx, p.scope, store.ListFilter{Class: ab.ClassCase, States: store.OpenStates})
+	if err != nil {
+		return "", err
+	}
+	for _, t := range open {
+		if f, ok := t.CurrentFact(slot); ok && t.Kind == d.Kind && identityValue(f.Value) == want {
+			return t.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// identityValue compares references by their letters and digits alone.
+func identityValue(v string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(v) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // update maps a disposed proposal onto a Topic update.
@@ -507,7 +564,7 @@ func (p *pass) gate(ctx context.Context, a topics.Applied, prev ab.TopicState, d
 	}
 	inFocus := r.d.InFocus != nil && r.d.InFocus(now)
 	v := policy.Decide(policy.Proposal{TopicID: t.ID, ActionType: ActionThreadUpdate, Certainty: d.Confidence, Impact: impact,
-		Reversibility: ab.ReversibleEasy, TimeCritical: change.TimeCritical, DeadlineAt: t.DeadlineAt, Importance: t.Importance},
+		Reversibility: ab.ReversibleEasy, TimeCritical: change.TimeCritical, DeadlineAt: actBy(t, now), Importance: t.Importance},
 		policy.Context{Now: now, PingsToday: pings, QuietHours: r.d.QuietHours, Location: r.d.Loc, InFocusOrMeeting: inFocus,
 			Muted: t.Muted, Policies: rules, NaturalMoments: r.d.Moments})
 	if !home.Enters(change, t, discussed, v.Outcome) {
@@ -561,16 +618,34 @@ func (p *pass) rules(ctx context.Context) ([]policy.Rule, error) {
 	return out, nil
 }
 
+// actBy is when acting on the thread stops helping: its deadline, else the
+// earliest time still ahead among its dated time slots (a departure, a
+// start), whether or not the model named a deadline.
+func actBy(t ab.Topic, now time.Time) *time.Time {
+	if t.DeadlineAt != nil {
+		return t.DeadlineAt
+	}
+	var by *time.Time
+	for _, f := range t.Facts {
+		if f.Current() && f.ValidTo != nil && f.ValidTo.After(now) && kinds.TimeSlot(t.Kind, f.Slot) && (by == nil || f.ValidTo.Before(*by)) {
+			v := *f.ValidTo
+			by = &v
+		}
+	}
+	return by
+}
+
 // timeCritical: the deadline is within the ping window, or it is a same-day
 // travel disruption (a critical travel thread that needs you, due today).
 func timeCritical(t ab.Topic, now time.Time, loc *time.Location) bool {
-	if t.DeadlineAt == nil || !t.DeadlineAt.After(now) {
+	by := actBy(t, now)
+	if by == nil || !by.After(now) {
 		return false
 	}
-	if t.DeadlineAt.Sub(now) <= policy.PingWindow {
+	if by.Sub(now) <= policy.PingWindow {
 		return true
 	}
-	y1, m1, d1 := t.DeadlineAt.In(loc).Date()
+	y1, m1, d1 := by.In(loc).Date()
 	y2, m2, d2 := now.In(loc).Date()
 	sameDay := y1 == y2 && m1 == m2 && d1 == d2
 	return sameDay && t.Kind == ab.KindTravel && t.Importance >= ab.ImportanceCritical && topics.NeedsYou(t)

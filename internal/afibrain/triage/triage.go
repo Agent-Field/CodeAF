@@ -236,9 +236,15 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 		d.Facts = append(d.Facts, fact)
 	}
-	if r.Commitment != nil && strings.TrimSpace(r.Commitment.What) != "" {
-		d.Commitment = &Promise{By: strings.TrimSpace(r.Commitment.By), To: strings.TrimSpace(r.Commitment.To),
-			What: strings.TrimSpace(r.Commitment.What), Due: when(r.Commitment.Due)}
+	if c := r.Commitment; c != nil && strings.TrimSpace(c.What) != "" {
+		p := Promise{By: strings.TrimSpace(c.By), To: strings.TrimSpace(c.To), What: strings.TrimSpace(c.What), Due: when(c.Due)}
+		if p.By != "" && p.To != "" {
+			d.Commitment = &p
+		} else {
+			// The ledger keeps a promise by someone to someone; half of
+			// one is dropped here, never a failed write later.
+			d.Notes = append(d.Notes, fmt.Sprintf("commitment %q names no one who owes it or no one it is owed to; dropped", p.What))
+		}
 	}
 	if r.Question != nil {
 		d.Question = oneLine(*r.Question)
@@ -297,6 +303,10 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 			d.Notes = append(d.Notes, fmt.Sprintf("close %q is not resolved; cleared", c))
 		}
 	}
+	if d.Close == "" && paidAndDone(d) {
+		d.Close, d.CloseReason = CloseResolved, "paid; nothing asked of anyone"
+		d.Notes = append(d.Notes, "a paid expense that asks nothing is filed")
+	}
 	known := map[string]bool{}
 	for _, w := range watches {
 		known[w.ID] = true
@@ -310,6 +320,20 @@ func Dispose(reg *ab.Registry, r Result, sig ab.Signal, candidates []Candidate, 
 		}
 	}
 	return d
+}
+
+// paidAndDone is an expense with the card it was paid with that asks nothing
+// of anyone: no question, no needs-you, no next step and no deadline. It is
+// done the moment it arrives, so it is filed, never left waiting.
+func paidAndDone(d Disposed) bool {
+	if d.Kind != ab.KindExpense || d.NeedsYou || d.Question != "" || d.Next != (ab.Next{}) || d.Deadline != nil || d.Commitment != nil {
+		return false
+	}
+	has := map[string]bool{}
+	for _, f := range d.Facts {
+		has[f.Slot] = true
+	}
+	return has["card"] && has["amount"]
 }
 
 // nextOwner normalizes a next step's owner: "me", "afi", or "@handle"

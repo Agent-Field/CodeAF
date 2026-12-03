@@ -46,6 +46,12 @@ type RunOptions struct {
 	// Rates price the replay's triage (-afi-model and its prices); zero
 	// replays as a recording.
 	Rates triage.Rates
+	// LiveTriage, with -live-triage, triages every kept signal on Afi's
+	// model instead of the recorded answers.
+	LiveTriage triage.Completer
+	// LiveExport is where the live run's answers are written back into the
+	// scenario (run.ReplayOptions.LiveExport); "" writes none.
+	LiveExport string
 }
 
 // RunFunc replays a scenario once and returns its snapshots: replayRun
@@ -80,6 +86,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	afiOut := fs.Float64("afi-out-per-m", 0, "Afi's model's output price, USD per million tokens (prices the replay's triage)")
 	seed := fs.Int64("seed", 1, "the judge's seed and A/B shuffle seed")
 	judgeBudget := fs.Float64("judge-budget", 2.0, "USD cap on judge calls per run (0: none)")
+	liveTriage := fs.Bool("live-triage", false, "triage every kept signal live on -afi-model at its prices, scored by the same oracles (layer B, no judge)")
+	keyProfile := fs.String("key-profile", "", "with -live-triage: the profile directory whose config holds the provider key (read only; default the state root's profile)")
+	liveCap := fs.Float64("live-cap", 0.5, "with -live-triage: USD cap on live triage calls for this invocation (0: none)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -112,6 +121,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "afieval: -afi-model needs its prices (-afi-out-per-m above 0, -afi-in-per-m at least 0); an unknown price is never counted as free")
 			return 2
 		}
+	}
+	var meter *liveMeter
+	if *liveTriage {
+		if *live {
+			fmt.Fprintln(stderr, "afieval: -live-triage is layer B alone; -live already triages live with the judge")
+			return 2
+		}
+		if *afiModel == "" {
+			fmt.Fprintln(stderr, "afieval: -live-triage needs -afi-model and its prices")
+			return 2
+		}
+		c, err := LiveTriage(rates, *keyProfile)
+		if err != nil {
+			fmt.Fprintln(stderr, "afieval:", err)
+			return 2
+		}
+		meter = newLiveMeter(c, *afiModel, *liveCap)
 	}
 	cfg := eval.JudgeConfig{Model: *judgeModel, ApprovedModel: *approved, InputPerMUSD: *judgeIn, OutputPerMUSD: *judgeOut, BaselineModel: *afiModel}
 	var judge eval.JudgeCompleter
@@ -157,12 +183,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var judged []eval.JudgeRun
 	var stop error
 	for i := 0; i < *runs && stop == nil; i++ {
-		r, err := RunFunc(ctx, sc, RunOptions{Index: i, Live: *live, Path: *path, Rates: rates})
+		ro := RunOptions{Index: i, Live: *live, Path: *path, Rates: rates}
+		if meter != nil {
+			ro.LiveTriage = meter
+			ro.LiveExport = filepath.Join(dir, fmt.Sprintf("live-%d.jsonl", i))
+		}
+		r, err := RunFunc(ctx, sc, ro)
+		if meter != nil {
+			s := meter.summary()
+			fmt.Fprintln(stdout, s.line())
+			if werr := writeLiveSummary(dir, s); werr != nil {
+				fmt.Fprintln(stderr, "afieval:", werr)
+			}
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "afieval: run %d: %v\n", i, err)
 			return 1
 		}
-		r.Index, r.Scenario, r.ScenarioName, r.Live = i, sc, sc.Name, *live
+		r.Index, r.Scenario, r.ScenarioName, r.Live = i, sc, sc.Name, *live || meter != nil
 		all = append(all, r)
 		if judge == nil {
 			continue

@@ -112,6 +112,10 @@ type Run struct {
 	SpendByDay map[string]float64 `json:"spendByDay,omitempty"` // local date → USD
 	CapUSD     float64            `json:"capUsd,omitempty"`     // per day; 0 uses the scenario's
 	Model      string             `json:"model"`                // the model id recorded from responses
+	// Unplayed are the scenario's scripted acts that found nothing to act
+	// on (no thread held a signal of their case, or it had nothing the act
+	// needs): the moment the scenario scripts never happened.
+	Unplayed []string `json:"unplayed,omitempty"`
 }
 
 // index resolves engine threads to truth keys for one run.

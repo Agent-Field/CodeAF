@@ -22,6 +22,7 @@ import (
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/brain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
+	"github.com/Agent-Field/codeaf/internal/afibrain/policy"
 	"github.com/Agent-Field/codeaf/internal/afibrain/store"
 	"github.com/Agent-Field/codeaf/internal/afibrain/topics"
 	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
@@ -71,6 +72,10 @@ type Label struct {
 	TimeCritical bool   `json:"time_critical"`
 	PingOK       bool   `json:"ping_ok"`
 	Resolves     bool   `json:"resolves"`
+	// ThreadTruth is the true case the signal belongs to (the simulator's
+	// label); a scripted act on a case key finds its thread through the
+	// signals labeled with it.
+	ThreadTruth *string `json:"thread_truth"`
 }
 
 // Line is one fixture line: a signal with its recorded triage and label, a
@@ -192,6 +197,8 @@ type ReplayOptions struct {
 	Real triage.Completer
 	// CapUSD is the daily budget (default DefaultCapUSD).
 	CapUSD float64
+	// QuietHours are the person's (default policy.DefaultQuietHours).
+	QuietHours policy.Window
 	// Rates is the triage price the replay books spend at: the fixture's
 	// recorded answers cost their token estimate at Rates and report
 	// Rates.Model, and a cassette's replay is reserved at Rates (its answers
@@ -207,6 +214,16 @@ type ReplayOptions struct {
 	// Eval, when set, is filled with the run's snapshots for the eval
 	// package (eval.Run): checkpoints, pings, acts, asks, spend and speech.
 	Eval *eval.Run
+	// Live, when set, triages every kept signal on a real model (layer B):
+	// its answers go to disposal raw, as the host's live triage sends them
+	// (no recorded key is translated), and no cassette or recorded answer
+	// is read. Rates is then ignored; Live prices its own calls.
+	Live triage.Completer
+	// LiveExport, with Live, is a file the fixture is written to with each
+	// signal's recorded triage replaced by the live model's answer (a match
+	// naming an open topic's id rewritten to that topic's key, which a
+	// recorded replay translates back): the live run, replayable offline.
+	LiveExport string
 }
 
 // Check is one evaluated fixture check.
@@ -234,6 +251,8 @@ type Metrics struct {
 	// Nags counts home rows for a thread whose facts and open asks had not
 	// changed since its previous row.
 	Nags int `json:"nags"`
+	// Unplayed lists the scripted acts that found nothing to act on.
+	Unplayed []string `json:"unplayed,omitempty"`
 	// RulesLeaks counts model calls for signals labeled rules_drop.
 	RulesLeaks int `json:"rulesLeaks"`
 	// NoTopicLeaks counts no_topic signals linked to a thread.
@@ -328,7 +347,11 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 
 	svc := topics.New(st)
 	rates := opts.Rates
-	if rates == (triage.Rates{}) {
+	if opts.Live != nil {
+		if rates, err = triage.RatesOf(ctx, opts.Live); err != nil {
+			return m, fmt.Errorf("afibrain: replay: %w", err)
+		}
+	} else if rates == (triage.Rates{}) {
 		rates = triage.Recorded()
 	} else if !rates.Known() {
 		return m, fmt.Errorf("afibrain: replay: %w", triage.ErrUnpriced)
@@ -336,8 +359,14 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 	b := newReplayBrain(st, clock, opts.Loc, rates.Model)
 	h := &replay{st: st, svc: svc, b: b, lines: lines, loc: opts.Loc, pingsByDay: map[string]int{},
 		home: &replayHome{st: st, writer: b, last: map[string]rowState{}}}
-	inner, closeFn, err := replayCompleter(st, lines, cassette, opts.Real, rates, &h.m.RulesLeaks)
-	if err != nil {
+	var inner triage.Completer
+	closeFn := func() {}
+	var tap *leakCounter
+	if opts.Live != nil {
+		tap = liveCompleter(st, lines, opts.Live, &h.m.RulesLeaks)
+		tap.fixture = path
+		inner = tap
+	} else if inner, closeFn, err = replayCompleter(st, lines, cassette, opts.Real, rates, &h.m.RulesLeaks); err != nil {
 		return m, err
 	}
 	defer closeFn()
@@ -353,8 +382,12 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 		h.rec = newEvalRec(opts.Eval, st, b, opts.Loc, lines, capUSD)
 		inner = modelOf{inner: inner, rec: h.rec}
 	}
-	r := New(Deps{Store: st, Topics: svc, Sources: sources, Completer: &keyMatch{st: st, inner: inner},
-		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: capUSD,
+	var comp triage.Completer = &keyMatch{st: st, inner: inner}
+	if opts.Live != nil {
+		comp = inner // a live model saw this run's ids
+	}
+	r := New(Deps{Store: st, Topics: svc, Sources: sources, Completer: comp,
+		Home: h.home, Now: clock, Loc: opts.Loc, CapUSD: capUSD, QuietHours: opts.QuietHours,
 		Ping: func(ctx context.Context, _ ab.Scope, threadID, leadIn string) error {
 			if h.rec != nil {
 				h.rec.ping(ctx, threadID, leadIn, now)
@@ -369,7 +402,12 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 				return m, err
 			}
 		case LineUser:
-			if err := h.user(ctx, l, now); err != nil {
+			if err := h.user(ctx, l, now); errors.Is(err, ErrActUnplayed) {
+				h.m.Unplayed = append(h.m.Unplayed, err.Error())
+				if h.rec != nil {
+					h.rec.run.Unplayed = append(h.rec.run.Unplayed, err.Error())
+				}
+			} else if err != nil {
 				return m, err
 			}
 		case LineCheck:
@@ -393,6 +431,9 @@ func RunReplay(ctx context.Context, path, cassette string, opts ReplayOptions) (
 		}
 	}
 	m, err = h.finish(ctx)
+	if err == nil && tap != nil && opts.LiveExport != "" {
+		err = tap.export(opts.LiveExport)
+	}
 	if err != nil || h.rec == nil {
 		return m, err
 	}
@@ -463,72 +504,177 @@ func (h *replay) user(ctx context.Context, l Line, now time.Time) error {
 	default:
 		return nil // undo and seen leave nothing a replay measures
 	}
-	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	ts, err := h.actThreads(ctx, l.TopicKey, now)
 	if err != nil {
 		return err
 	}
-	asks, err := h.st.AsksOf(ctx, replayScope, t.ID)
-	if err != nil {
-		return err
-	}
-	for _, a := range asks {
-		if a.Open() && a.Kind != AskChannelCreate {
-			_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
+	asked := false
+	for _, t := range ts {
+		asks, err := h.st.AsksOf(ctx, replayScope, t.ID)
+		if err != nil {
 			return err
 		}
+		for _, a := range asks {
+			if a.Kind == AskChannelCreate {
+				continue
+			}
+			asked = true
+			if a.Open() {
+				_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
+				return err
+			}
+		}
 	}
-	return nil
+	switch {
+	case len(ts) == 0:
+		return unplayed(l, "no thread holds a signal of its case")
+	case !asked:
+		return unplayed(l, "its thread was never asked a question")
+	}
+	return nil // events already settled or closed the question: nothing left to answer
+}
+
+// ErrActUnplayed is a scripted act that found nothing to act on: no thread
+// carries a signal of its case, or that thread has nothing the act needs.
+var ErrActUnplayed = errors.New("afibrain: replay: a scripted act found nothing to act on")
+
+func unplayed(l Line, why string) error {
+	return fmt.Errorf("%w: %s on %q at %s: %s", ErrActUnplayed, l.Act, l.TopicKey, l.At.Format(time.RFC3339), why)
+}
+
+// actThreads are the threads a person acting on a case sees for it: the
+// threads that hold the case's signals so far, open ones first, the one
+// with its latest signal first. A case is named by the fixture's key and
+// found through the signals labeled with it, never through the key a
+// model gave its thread; a fixture with no labels falls back to the key.
+func (h *replay) actThreads(ctx context.Context, key string, now time.Time) ([]ab.Topic, error) {
+	var out, closed []ab.Topic
+	seen := map[string]bool{}
+	labeled := false
+	for i := len(h.lines) - 1; i >= 0; i-- {
+		l := h.lines[i]
+		if l.T != LineSignal || l.At.After(now) || !labels(l, key) {
+			continue
+		}
+		labeled = true
+		sig, err := h.signalOf(ctx, *l.Signal)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		_, id, err := h.st.SignalTriage(ctx, replayScope, sig.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		t, err := h.st.GetTopic(ctx, replayScope, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if t.State.Open() {
+			out = append(out, t)
+		} else {
+			closed = append(closed, t)
+		}
+	}
+	if !labeled {
+		t, err := h.st.FindOpenByKey(ctx, replayScope, key)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []ab.Topic{t}, nil
+	}
+	return append(out, closed...), nil
+}
+
+// labels says the signal line belongs to the case key: its labeled topic
+// key (what the act names) or its true thread.
+func labels(l Line, key string) bool {
+	if key == "" {
+		return false
+	}
+	return l.Label.TopicKey == key || l.Label.ThreadTruth != nil && *l.Label.ThreadTruth == key
 }
 
 // PlayUser plays one fixture user line through the brain's own acts, at the
 // line's time, the way RunReplay plays it: the engine's own replay
-// (CODEAF_AFI_REPLAY) uses it so the scripted person acts there too.
-func PlayUser(ctx context.Context, st *store.Store, b *brain.Brain, l Line) error {
+// (CODEAF_AFI_REPLAY) uses it so the scripted person acts there too. lines
+// are the fixture's, through which the act finds its thread. An act that
+// finds nothing to act on is ErrActUnplayed.
+func PlayUser(ctx context.Context, st *store.Store, b *brain.Brain, lines []Line, l Line) error {
 	if l.T != LineUser || st == nil || b == nil {
 		return nil
 	}
-	return (&replay{st: st, b: b}).user(ctx, l, l.At)
+	return (&replay{st: st, b: b, lines: lines}).user(ctx, l, l.At)
 }
 
 // answerAsk answers the oldest open Ask of the line's kind, on its thread
-// when it names one. Nothing open is a no-op, as for answer.
+// when it names one. A named thread never asked such a question is
+// ErrActUnplayed; a question already settled or closed leaves nothing to do.
 func (h *replay) answerAsk(ctx context.Context, l Line, now time.Time) error {
 	var asks []store.Ask
 	var err error
 	if l.TopicKey != "" {
-		t, ferr := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-		if errors.Is(ferr, store.ErrNotFound) {
-			return nil
-		}
+		ts, ferr := h.actThreads(ctx, l.TopicKey, now)
 		if ferr != nil {
 			return ferr
 		}
-		asks, err = h.st.AsksOf(ctx, replayScope, t.ID)
+		for _, t := range ts {
+			more, err := h.st.AsksOf(ctx, replayScope, t.ID)
+			if err != nil {
+				return err
+			}
+			asks = append(asks, more...)
+		}
 	} else {
 		asks, err = h.st.OpenAsks(ctx, replayScope)
 	}
 	if err != nil {
 		return err
 	}
+	asked := false
 	for _, a := range asks {
-		if a.Open() && (l.AskKind == "" || a.Kind == l.AskKind) {
-			_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
-			return err
+		if l.AskKind == "" || a.Kind == l.AskKind {
+			asked = true
+			if a.Open() {
+				_, err := h.b.AskAnswer(store.WithAt(ctx, now), replayScope, wire.AskAnswerParams{AskID: a.ID, Answer: l.Value})
+				return err
+			}
 		}
 	}
-	return nil
+	if !asked && l.TopicKey != "" {
+		return unplayed(l, "no question of that kind on its thread")
+	}
+	return nil // nothing open: settled, closed, or (with no thread named) never asked
+}
+
+// openThread is the open thread a person acting on the case sees.
+func (h *replay) openThread(ctx context.Context, l Line) (ab.Topic, error) {
+	ts, err := h.actThreads(ctx, l.TopicKey, l.At)
+	if err != nil {
+		return ab.Topic{}, err
+	}
+	if len(ts) == 0 || !ts[0].State.Open() {
+		return ab.Topic{}, unplayed(l, "no open thread")
+	}
+	return ts[0], nil
 }
 
 // dismiss dismisses the open thread with the line's key, through the
 // brain's act (it takes the thread's revision). Nothing open is a no-op.
 func (h *replay) dismiss(ctx context.Context, l Line) error {
-	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	t, err := h.openThread(ctx, l)
 	if err != nil {
 		return err
 	}
@@ -554,10 +700,7 @@ func (h *replay) renameChannel(ctx context.Context, l Line) error {
 // named by Value, through the brain's own act. Nothing open, or no such
 // channel, is a no-op.
 func (h *replay) moveThread(ctx context.Context, l Line) error {
-	t, err := h.st.FindOpenByKey(ctx, replayScope, l.TopicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	t, err := h.openThread(ctx, l)
 	if err != nil {
 		return err
 	}
@@ -671,6 +814,112 @@ func replayCompleter(st *store.Store, lines []Line, cassette string, real triage
 		}
 	}
 	return f, noop, nil
+}
+
+// liveCompleter is a live model's triage, counting a call for a signal the
+// fixture labels rules_drop as a leak (the rules should have dropped it).
+func liveCompleter(st *store.Store, lines []Line, live triage.Completer, leaks *int) *leakCounter {
+	drop := map[string]bool{}
+	for _, l := range lines {
+		if l.T == LineSignal && l.Label.RulesDrop {
+			drop[l.Signal.Source+"\x00"+l.Signal.ExternalID+"\x00"+l.Signal.Version] = true
+		}
+	}
+	return &leakCounter{st: st, inner: live, drop: drop, leaks: leaks, answers: map[string]json.RawMessage{}}
+}
+
+type leakCounter struct {
+	st    *store.Store
+	inner triage.Completer
+	drop  map[string]bool
+	mu    sync.Mutex
+	leaks *int
+	// answers are the live answers by signal (source, external id,
+	// version), a match id rewritten to its topic's key.
+	answers map[string]json.RawMessage
+	fixture string // the fixture's path, for export
+}
+
+func (l *leakCounter) Rates(ctx context.Context) (triage.Rates, error) { return l.inner.Rates(ctx) }
+
+func (l *leakCounter) Complete(ctx context.Context, req triage.StructuredRequest) ([]byte, triage.Usage, error) {
+	if sig, err := l.st.GetSignal(ctx, replayScope, req.Key); err == nil && l.drop[sig.Source+"\x00"+sig.ExternalID+"\x00"+sig.Version] {
+		l.mu.Lock()
+		*l.leaks++
+		l.mu.Unlock()
+	}
+	raw, u, err := l.inner.Complete(ctx, req)
+	if err == nil {
+		l.keep(ctx, req.Key, raw)
+	}
+	return raw, u, err
+}
+
+// keep records a live answer for export, while the topic it names by id
+// still reads as it did when the model saw it.
+func (l *leakCounter) keep(ctx context.Context, sigID string, raw []byte) {
+	sig, err := l.st.GetSignal(ctx, replayScope, sigID)
+	if err != nil {
+		return
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil {
+		return // unreadable: triage asks again, and that answer is kept
+	}
+	if tp, _ := obj["topic"].(map[string]any); tp != nil {
+		if id, _ := tp["match"].(string); id != "" {
+			if t, err := l.st.GetTopic(ctx, replayScope, id); err == nil {
+				tp["match"] = t.Key
+			}
+		}
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	l.answers[sig.Source+"\x00"+sig.ExternalID+"\x00"+sig.Version] = out
+	l.mu.Unlock()
+}
+
+// export writes the fixture with each signal's triage the live answer (none
+// for a signal the model was never asked about).
+func (l *leakCounter) export(path string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	src, err := os.ReadFile(l.fixture)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	for _, raw := range strings.Split(string(src), "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+			return err
+		}
+		var head struct {
+			T      string     `json:"t"`
+			Signal *ab.Signal `json:"signal"`
+		}
+		_ = json.Unmarshal([]byte(raw), &head)
+		if head.T == LineSignal && head.Signal != nil {
+			if ans, ok := l.answers[head.Signal.Source+"\x00"+head.Signal.ExternalID+"\x00"+head.Signal.Version]; ok {
+				obj["triage"] = ans
+			} else {
+				obj["triage"] = json.RawMessage("null")
+			}
+		}
+		out, err := json.Marshal(obj)
+		if err != nil {
+			return err
+		}
+		b.Write(out)
+		b.WriteByte('\n')
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
 // pricedAt is a replayed completer reserved at the replay's rates.

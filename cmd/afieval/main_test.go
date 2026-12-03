@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/afibrain/eval"
+	"github.com/Agent-Field/codeaf/internal/afibrain/triage"
 	"github.com/Agent-Field/codeaf/internal/afibrain/wire"
 )
 
@@ -138,6 +139,55 @@ func TestABareScenarioNameIsFound(t *testing.T) {
 	got := scenarioPath("dot-week", "../../internal/afibrain/eval/testdata/scenarios")
 	if _, err := os.Stat(got); err != nil {
 		t.Fatalf("dot-week resolved to %q: %v", got, err)
+	}
+}
+
+// liveStub is a live model that answers every signal as noise and reports
+// the model it was served by.
+type liveStub struct{ served string }
+
+func (l liveStub) Rates(context.Context) (triage.Rates, error) {
+	return triage.Rates{Model: "vendor/model-a", InPerM: 0.05, OutPerM: 0.5}, nil
+}
+
+func (l liveStub) Complete(context.Context, triage.StructuredRequest) ([]byte, triage.Usage, error) {
+	return []byte(`{"kind":"noise","needs_you":false,"noise":true,"importance":0,"topic":{"key":"","title":"","match":null},"facts":[],"confidence":0.9}`),
+		triage.Usage{Model: l.served, InTokens: 10, OutTokens: 5, CostUSD: 0.001}, nil
+}
+
+// -live-triage replays on the live model at the flags' model and prices,
+// records what it spent and which model served it, and stops when an
+// answer comes from another model.
+func TestLiveTriageRunsOnTheModelAndChecksWhoServedIt(t *testing.T) {
+	RunFunc = replayRun
+	defer func() { RunFunc = nil }()
+	var gotRates triage.Rates
+	served := "vendor/model-a"
+	LiveTriage = func(r triage.Rates, _ string) (triage.Completer, error) {
+		gotRates = r
+		return liveStub{served: served}, nil
+	}
+	flags := []string{"-scenario", scenario, "-live-triage", "-afi-model", "vendor/model-a", "-afi-in-per-m", "0.05", "-afi-out-per-m", "0.5"}
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	run(append(flags, "-out", dir), &out, &errb)
+	if gotRates.Model != "vendor/model-a" || !strings.Contains(out.String(), "served vendor/model-a×") {
+		t.Fatalf("rates %+v, stdout %q, stderr %q", gotRates, out.String(), errb.String())
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "live.json"))
+	var s LiveSummary
+	if err != nil || json.Unmarshal(raw, &s) != nil || s.Calls == 0 || s.SpendUSD <= 0 {
+		t.Fatalf("live.json %v %+v", err, s)
+	}
+	served = "vendor/model-b"
+	out.Reset()
+	errb.Reset()
+	if code := run(append(flags, "-out", t.TempDir()), &out, &errb); code != 1 || !strings.Contains(errb.String(), "another model") {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	// Without Afi's model there is nothing to run live on.
+	if code := run([]string{"-scenario", scenario, "-live-triage", "-out", t.TempDir()}, &out, &errb); code != 2 {
+		t.Fatalf("code %d", code)
 	}
 }
 
