@@ -625,8 +625,17 @@ func (h *appFactoryHost) targets() []factoryTarget {
 			out = append(out, factoryTarget{saved.URL, token})
 		}
 	}
+	if len(out) == 0 && h.defaultTarget != nil {
+		if target, err := h.defaultTarget(); err == nil {
+			if token := h.credentials.FactorySession(target.url); token != "" {
+				target.token = token
+			}
+			out = append(out, target)
+		}
+	}
 	// THE ORGANIZATION'S SERVER RUNNER: the server the operator's .env names
-	// is a target of its own, reached with the runner's service access.
+	// is a target of its own, reached with the runner's service access,
+	// beside this machine's own factory, which it keeps working.
 	if server, ok := serverRunnerTargetNow(); ok {
 		known := false
 		for _, t := range out {
@@ -634,14 +643,6 @@ func (h *appFactoryHost) targets() []factoryTarget {
 		}
 		if !known {
 			out = append(out, server)
-		}
-	}
-	if len(out) == 0 && h.defaultTarget != nil {
-		if target, err := h.defaultTarget(); err == nil {
-			if token := h.credentials.FactorySession(target.url); token != "" {
-				target.token = token
-			}
-			out = append(out, target)
 		}
 	}
 	return out
