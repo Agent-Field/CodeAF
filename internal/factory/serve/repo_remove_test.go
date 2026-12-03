@@ -61,7 +61,7 @@ func TestRepoRemoveDropsTheConnectionAndKeepsFinishedJobsReadable(t *testing.T) 
 			t.Fatalf("a removed repository is still connected: %+v", q.Repos)
 		}
 	}
-	if j := f.read(t, done); j.ID != done.ID || j.Repo != "acme/api" {
+	if j := f.read(t, done); j.ID != done.ID || j.Repo != "acme/api" || j.RepoOff || j.Can.RunAgain {
 		t.Fatalf("finished job read = %+v", j)
 	}
 	prefixes, err := f.st.RepoBranchPrefixes()

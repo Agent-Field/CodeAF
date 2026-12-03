@@ -66,7 +66,7 @@ func (h *Handler) refuseOff(w http.ResponseWriter, repo, state string) bool {
 func onlyOn(s factory.Snapshot, sw factory.RepoSwitch) factory.Snapshot {
 	items := make([]factory.Item, 0, len(s.Items))
 	for _, it := range s.Items {
-		if !sw.OffJob(it) || (sw.Removed(factory.RepoOf(it)) && factory.JobState(it) == "done") {
+		if !sw.OffJob(it) || (sw.Removed(factory.RepoOf(it)) && factory.JobState(it) == api.StateDone) {
 			items = append(items, it)
 		}
 	}

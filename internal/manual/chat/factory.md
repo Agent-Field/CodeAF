@@ -59,6 +59,15 @@ repository is still not there does the switch say `repository not found`. The
 factory's GitHub connection has to be able to read the repository for either
 to find it.
 
+## remove a repository from the factory — Remove repo…, turn off or remove, Can't undo, "so it was not removed"
+
+Factory › Repos › ⋯ › **Remove repo…** removes a connected repository from the organization. Only the operator sees it, and only on an engine that serves `factory.repo_remove`. **Turn off…** hides the repository's jobs and brings them back as they were when it is turned on; **Remove repo…** drops the connection.
+
+- **It asks first and is held to confirm.** "Remove owner/name?" says the organization stops working on it and forgets its settings here (who keeps it, its branch prefix), its finished jobs stay in Done, and GitHub access is not changed. "Can't undo." Hold **Remove repo** to confirm; **Keep it** changes nothing.
+- **Finished jobs stay.** They stay in Done, with the repository's name, and open as before. Jobs not started are hidden; adding the repository again from Add repos brings them back and starts its settings fresh.
+- **Work under way is never ended by a removal.** While a job of the repository is running, queued or waiting on you, removal is refused with "owner/name has 1 job running (name#12), so it was not removed." Stop or finish those jobs, then remove it.
+- **GitHub is not touched**: the connection to GitHub, its tokens and the app installation stay as they were. The removal shows in Activity as "disconnected repo" by the person who removed it.
+
 ## save a job note after steps finish — who reads it and PR comments
 
 A `factory_item` note asks `save a note on the job?`. After your yes, it stays

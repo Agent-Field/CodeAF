@@ -207,16 +207,16 @@ func (st *Store) RemoveRepo(repo string) error {
 		return err
 	}
 	return st.wsTx(func(tx *sql.Tx) error {
-		for _, stmt := range []string{repoKeepersSchema, repoBranchPrefixesSchema, `DELETE FROM repo_keepers WHERE repo=?`, `DELETE FROM repo_branch_prefixes WHERE repo=?`} {
-			args := []any{}
-			if strings.HasPrefix(stmt, "DELETE") {
-				args = append(args, key)
-			}
-			if _, err := tx.Exec(stmt, args...); err != nil {
+		for _, schema := range []string{repoKeepersSchema, repoBranchPrefixesSchema} {
+			if _, err := tx.Exec(schema); err != nil {
 				return err
 			}
 		}
-		return nil
+		if _, err := tx.Exec(`DELETE FROM repo_keepers WHERE repo=?`, key); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM repo_branch_prefixes WHERE repo=?`, key)
+		return err
 	})
 }
 
