@@ -335,25 +335,51 @@ func removeKey(keys []string, key string) []string {
 	return out
 }
 
-var yesWords = map[string]bool{"yes": true, "y": true, "yeah": true, "yep": true, "ok": true, "okay": true, "approve": true,
-	"approved": true, "go": true, "sure": true, "confirm": true, "always": true, "do": true}
+var yesWords = map[string]bool{"yes": true, "y": true, "yeah": true, "yep": true, "ok": true, "okay": true,
+	"approve": true, "approved": true, "sure": true, "confirm": true, "always": true}
 
-var noWords = map[string]bool{"no": true, "n": true, "nope": true, "don't": true, "dont": true, "never": true, "stop": true,
+var noWords = map[string]bool{"no": true, "n": true, "nope": true, "never": true, "stop": true,
 	"skip": true, "dismiss": true, "decline": true, "cancel": true}
 
-// firstWord is the answer's first word, lower-cased, without punctuation.
-func firstWord(s string) string {
-	f := strings.Fields(strings.ToLower(s))
-	if len(f) == 0 {
-		return ""
+// negations turn any answer into a no: "do not book it" is never a yes.
+var negations = map[string]bool{"no": true, "not": true, "don't": true, "dont": true, "never": true, "nope": true,
+	"won't": true, "wont": true, "can't": true, "cant": true, "shouldn't": true}
+
+// answerWords is the answer lower-cased, split into words without punctuation.
+func answerWords(s string) []string {
+	var out []string
+	for _, f := range strings.Fields(strings.ToLower(strings.NewReplacer("’", "'").Replace(s))) {
+		if w := strings.Trim(f, ".,!?;:\"'"); w != "" {
+			out = append(out, w)
+		}
 	}
-	return strings.Trim(f[0], ".,!?;:\"'")
+	return out
+}
+
+// answerVerdict reads an answer as a yes, a no, or neither. A negation
+// anywhere makes it a no; a yes needs a yes word first (or the recommended
+// answer verbatim) and no negation.
+func answerVerdict(answer, recommended string) (yes, no bool) {
+	words := answerWords(answer)
+	if len(words) == 0 {
+		return false, false
+	}
+	for _, w := range words {
+		if negations[w] {
+			return false, true
+		}
+	}
+	if noWords[words[0]] {
+		return false, true
+	}
+	rec := recommended != "" && strings.EqualFold(strings.TrimSpace(answer), strings.TrimSpace(recommended))
+	return yesWords[words[0]] || rec, false
 }
 
 // AskAnswer is afi.ask.answer: the answer closes the Ask, the thread's
 // state is recomputed, and trust learns from it when the Ask names an
 // action type: a yes (or the recommended answer) is an approval (always
-// when the person said so), a no is a demotion. No Actor runs: Afi never
+// when the person said so), a no or any negation is a demotion. No Actor runs: Afi never
 // acts on another person here, so there is no receipt.
 func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerParams) (wire.AskAnswered, error) {
 	if err := checkScope(scope); err != nil {
@@ -363,16 +389,18 @@ func (b *Brain) AskAnswer(ctx context.Context, scope ab.Scope, p wire.AskAnswerP
 	if err != nil {
 		return wire.AskAnswered{}, err
 	}
+	if _, err := b.thread(ctx, scope, a.TopicID); err != nil {
+		return wire.AskAnswered{}, err
+	}
 	if _, err := b.st.AnswerAsk(ctx, scope, a.ID, p.Answer); err != nil {
 		return wire.AskAnswered{}, err
 	}
 	if a.ActionType != "" {
-		w := firstWord(p.Answer)
-		yes := yesWords[w] || (a.Recommended != "" && strings.EqualFold(strings.TrimSpace(p.Answer), a.Recommended))
+		yes, no := answerVerdict(p.Answer, a.Recommended)
 		switch {
 		case yes:
 			_, err = b.st.RecordApproval(ctx, scope, a.ActionType, p.Always)
-		case noWords[w]:
+		case no:
 			_, err = b.st.Demote(ctx, scope, a.ActionType, store.PolicyDismissal)
 		}
 		if err != nil {

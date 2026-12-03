@@ -454,3 +454,44 @@ func TestReplyNeverReAsksAndSteerPostsAShortUpdate(t *testing.T) {
 		t.Fatalf("steer post %+v", posts)
 	}
 }
+
+// Review fixes: a negated answer is never an approval; a value that came
+// back is current, not "was"; an old value in an earlier post never reaches
+// the prompt as current text; the person's message is not sent twice.
+func TestNegatedAnswersOldPostsAndValuesThatCameBack(t *testing.T) {
+	w := newWorld(t)
+	v, _ := w.b.Thread(ctx, personal, w.trip.ID)
+	if _, err := w.b.AskAnswer(ctx, personal, wire.AskAnswerParams{AskID: v.Asks[0].ID, Answer: "do not book it"}); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _ := w.st.TrustOf(ctx, personal, "rebook"); tr.Level != automation.TrustAsksFirst || tr.Approved != 0 {
+		t.Fatalf("a negated answer was an approval: %+v", tr)
+	}
+
+	w.post(t, w.trip.ID, "Your return was AC342 before the cancellation")
+	w.comp.replies = []string{"UA902 it is."}
+	if _, err := w.b.ThreadReply(ctx, personal, w.trip.ID, "remind me of the return"); err != nil {
+		t.Fatal(err)
+	}
+	user := w.comp.reqs[0].User
+	if strings.Count(user, "remind me of the return") != 1 {
+		t.Fatalf("message sent twice:\n%s", user)
+	}
+	posts := user[strings.Index(user, "Recent posts"):]
+	if strings.Contains(posts, "AC342") {
+		t.Fatalf("an old value reached the prompt's posts:\n%s", posts)
+	}
+
+	cur, _ := w.st.GetTopic(ctx, personal, w.offer.ID)
+	for _, val := range []string{"monthly plan", "annual plan"} {
+		res, err := w.st.SetFact(ctx, personal, cur.ID, cur.Rev, store.FactInput{Slot: "offer", Value: val})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.Rev = res.Rev
+	}
+	ov, _ := w.b.Thread(ctx, personal, w.offer.ID)
+	if got := ov.Body.Slots["offer"]; got.Value != "annual plan" || len(got.Was) != 1 || got.Was[0] != "monthly plan" {
+		t.Fatalf("offer slot %+v", got)
+	}
+}

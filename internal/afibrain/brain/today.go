@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 
 	ab "github.com/Agent-Field/codeaf/internal/afibrain"
 	"github.com/Agent-Field/codeaf/internal/afibrain/home"
@@ -40,6 +41,9 @@ func (b *Brain) Today(ctx context.Context, scope ab.Scope) (wire.Today, error) {
 			continue
 		}
 		t, err := b.thread(ctx, scope, a.Ask.TopicID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return wire.Today{}, err
 		}

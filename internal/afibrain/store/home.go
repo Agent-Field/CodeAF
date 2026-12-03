@@ -67,18 +67,31 @@ func (s *Store) HomeChat(ctx context.Context, scope ab.Scope) (HomeChat, error) 
 	if err := s.ensureHome(ctx); err != nil {
 		return HomeChat{}, err
 	}
+	if out, err := homeChatRow(ctx, s.db, scope); !errors.Is(err, ErrNotFound) {
+		return out, err
+	}
 	var out HomeChat
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO home_chats(id, scope, owner, created_at) VALUES (?,?,'',?)
  ON CONFLICT(scope, owner) DO NOTHING`, tpNewID("hc_"), string(scope), ms(s.now())); err != nil {
 			return err
 		}
-		var seen, created int64
-		err := tx.QueryRowContext(ctx, `SELECT id, seen_seq, seen_at, created_at FROM home_chats WHERE scope = ? AND owner = ''`, string(scope)).
-			Scan(&out.ID, &out.SeenSeq, &seen, &created)
-		out.Scope, out.SeenAt, out.CreatedAt = scope, fromMSP(seen), fromMS(created)
+		var err error
+		out, err = homeChatRow(ctx, tx, scope)
 		return err
 	})
+	return out, err
+}
+
+func homeChatRow(ctx context.Context, q tpQuerier, scope ab.Scope) (HomeChat, error) {
+	out := HomeChat{Scope: scope}
+	var seen, created int64
+	err := q.QueryRowContext(ctx, `SELECT id, seen_seq, seen_at, created_at FROM home_chats WHERE scope = ? AND owner = ''`, string(scope)).
+		Scan(&out.ID, &out.SeenSeq, &seen, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return HomeChat{}, ErrNotFound
+	}
+	out.SeenAt, out.CreatedAt = fromMSP(seen), fromMS(created)
 	return out, err
 }
 
@@ -188,8 +201,8 @@ func (s *Store) HomeItems(ctx context.Context, scope ab.Scope, chatID string, af
 }
 
 func homeStubItem(ctx context.Context, q tpQuerier, chatID string, seq int64, text string) error {
-	res, err := q.ExecContext(ctx, `UPDATE home_items SET type = ?, text = ?, lead_in = '', grp = '' WHERE chat_id = ? AND seq = ?`,
-		homeStub, text, chatID, seq)
+	res, err := q.ExecContext(ctx, `UPDATE home_items SET type = ?, text = ?, lead_in = '', grp = '' WHERE chat_id = ? AND seq = ? AND type IN ('thread_row', ?)`,
+		homeStub, text, chatID, seq, homeStub)
 	if err != nil {
 		return err
 	}
@@ -199,7 +212,7 @@ func homeStubItem(ctx context.Context, q tpQuerier, chatID string, seq int64, te
 	return nil
 }
 
-// StubItem turns an item into a stub in place ("#travel · moved down"); it
+// StubItem turns a thread row into a stub in place ("#travel · moved down"); it
 // keeps its thread so the stub can still open it.
 func (s *Store) StubItem(ctx context.Context, scope ab.Scope, chatID string, seq int64, text string) error {
 	if err := s.ensureHome(ctx); err != nil {
@@ -246,6 +259,9 @@ func homeSetLiveCard(ctx context.Context, q tpQuerier, chatID, topicID string, s
 func (s *Store) SetLiveCard(ctx context.Context, scope ab.Scope, chatID, topicID string, seq int64, discussed bool) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if err := homeChatIn(ctx, tx, scope, chatID); err != nil {
+			return err
+		}
+		if _, err := tpLoad(ctx, tx, scope, topicID); err != nil {
 			return err
 		}
 		return homeSetLiveCard(ctx, tx, chatID, topicID, seq, discussed)

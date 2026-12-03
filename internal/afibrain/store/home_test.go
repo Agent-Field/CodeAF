@@ -83,6 +83,13 @@ func TestHomeRefusesAnotherScope(t *testing.T) {
 	if err := s.SetHomeSeen(ctx, org, chat.ID, it.Seq, *now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("seen across scope: %v", err)
 	}
+	orgTrip := newTrip(t, s, org, "booking:ORG1")
+	if err := s.SetLiveCard(ctx, ab.ScopePersonal, chat.ID, orgTrip.ID, 0, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("live card naming another scope's thread: %v", err)
+	}
+	if err := s.StubItem(ctx, ab.ScopePersonal, chat.ID, it.Seq, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a message was stubbed: %v", err)
+	}
 }
 
 func TestAnchorThreadRowStubsTheOldRowOnce(t *testing.T) {

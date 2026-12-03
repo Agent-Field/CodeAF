@@ -93,19 +93,33 @@ func (b *Brain) Thread(ctx context.Context, scope ab.Scope, id string) (wire.Thr
 
 // slotViews is each slot's current value and its superseded values, oldest
 // first, from the fact history (which is in the order Afi learned them).
+// A value that came back (A → B → A) is current, so it is not listed as was.
 func slotViews(hist []ab.Fact) map[string]wire.SlotView {
 	out := map[string]wire.SlotView{}
 	for _, f := range hist {
-		if f.Slot == "" {
+		if f.Slot != "" && f.Current() {
+			out[f.Slot] = wire.SlotView{Value: f.Value}
+		}
+	}
+	for _, f := range hist {
+		if f.Slot == "" || f.Current() {
 			continue
 		}
 		v := out[f.Slot]
-		if f.Current() {
-			v.Value = f.Value
-		} else {
-			v.Was = append(v.Was, f.Value)
+		if f.Value == v.Value || contains(v.Was, f.Value) {
+			continue
 		}
+		v.Was = append(v.Was, f.Value)
 		out[f.Slot] = v
 	}
 	return out
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

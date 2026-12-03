@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ const (
 // The voice is a chief of staff's: natural first-person prose with a point
 // of view, warm but brief.
 const voiceRules = `Speak like a trusted chief of staff: natural first-person prose, warm but brief.
-Lead with what matters. Say what you did and what you need from them. Give your view ("I'd take UA902; want me to book it?").
+Lead with what matters. Say what you did and what you need from them. Give your view ("I'd take the earlier flight; want me to book it?").
 No recaps of facts they already know, no filler, no read receipts, at most 120 words.
 Never repeat a superseded value, and never re-ask a question already put to them.`
 
@@ -107,10 +108,13 @@ func (p ContextPack) Prompt(message string) string {
 		}
 		if len(p.Was) > 0 {
 			b.WriteString("Was (superseded, no longer true; never repeat):\n")
-			for _, f := range p.Facts {
-				if vs := p.Was[f.Slot]; len(vs) > 0 {
-					fmt.Fprintf(&b, "- %s: %s\n", f.Slot, strings.Join(vs, ", "))
-				}
+			slots := make([]string, 0, len(p.Was))
+			for slot := range p.Was {
+				slots = append(slots, slot)
+			}
+			sort.Strings(slots)
+			for _, slot := range slots {
+				fmt.Fprintf(&b, "- %s: %s\n", slot, strings.Join(p.Was[slot], ", "))
 			}
 		}
 		if len(p.Asks) > 0 {
@@ -187,14 +191,30 @@ func (b *Brain) threadPack(ctx context.Context, scope ab.Scope, t ab.Topic, mess
 	if err != nil {
 		return p, err
 	}
+	// The person's message is the turn itself; don't send it twice.
+	if n := len(posts); n > 0 && posts[n-1].Author == ab.AuthorMe && ab.Plain(posts[n-1].Item.Head) == message {
+		posts = posts[:n-1]
+	}
 	if len(posts) > PackPosts {
 		posts = posts[len(posts)-PackPosts:]
 	}
+	old := p.Superseded()
 	for _, post := range posts {
-		p.Posts = append(p.Posts, post.Author+": "+postLine(post.Item))
+		p.Posts = append(p.Posts, post.Author+": "+scrub(postLine(post.Item), old))
 	}
 	p.Memory, err = b.memoryLines(ctx, scope, []string{t.Title}, message)
 	return p, err
+}
+
+// scrub replaces superseded values in a line with a marker, so an old post
+// never puts one in front of the model as current text.
+func scrub(line string, superseded []string) string {
+	for _, v := range superseded {
+		if v = strings.TrimSpace(v); v != "" {
+			line = strings.ReplaceAll(line, v, "(an old value)")
+		}
+	}
+	return line
 }
 
 // postLine is one post as the prompt sees it. A delta names only its new
