@@ -337,7 +337,11 @@ func (h *afiHost) Brain() (wire.Brain, bool) {
 		return nil, false
 	}
 	if h.modelNow != nil || h.setup != nil {
-		return afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, setup: h.setup}, true
+		live := afiLiveStatusBrain{Brain: h.brain, now: h.modelNow, setup: h.setup}
+		if m, ok := h.brain.(wire.Messages); ok {
+			return afiLiveMessagesBrain{afiLiveStatusBrain: live, Messages: m}, true
+		}
+		return live, true
 	}
 	return h.brain, true
 }
